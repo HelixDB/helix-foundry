@@ -10,7 +10,9 @@ import {
   detectProvider,
   emptyForm,
   isDatabaseProvider,
+  providerEngines,
   providerHints,
+  providerPlaceholders,
   rdsBundleUrl,
   suggestedName,
   type ConnectionForm,
@@ -46,6 +48,9 @@ describe("detectProvider", () => {
     ["app.mysql.database.azure.com", "azure"],
     ["app.postgres.database.usgovcloudapi.net", "azure"],
     ["app.mysql.database.chinacloudapi.cn", "azure"],
+    ["abcdefghij-useast1-1.horizon.psdb.cloud", "planetscale"],
+    ["aws.connect.psdb.cloud", "planetscale"],
+    ["psdb.cloud.example.com", undefined],
     // Anything else, IP addresses among them, is no service's.
     ["34.120.1.9", undefined],
     ["db.example.com", undefined],
@@ -369,5 +374,74 @@ describe("the mock's hosted databases", () => {
       test({ host, user: "foundry_readonly.abcdefghijklmnopqrst", ca: CA })
         .status,
     ).toBe(200);
+  });
+});
+
+describe("PlanetScale", () => {
+  it("offers Postgres, Neki and MySQL (Vitess), Neki as PostgreSQL", () => {
+    expect(
+      providerEngines("planetscale").map((e) => [e.value, e.kind, e.label]),
+    ).toEqual([
+      ["postgres", "postgres", "Postgres"],
+      ["neki", "postgres", "Neki"],
+      ["mysql", "mysql", "MySQL (Vitess)"],
+    ]);
+    // A provider without engines of its own offers its kinds.
+    expect(providerEngines("rds").map((e) => e.label)).toEqual([
+      "PostgreSQL",
+      "MySQL",
+    ]);
+  });
+
+  it("takes an engine's placeholders over the provider's", () => {
+    expect(providerPlaceholders("planetscale", "neki").database).toBe(
+      "postgres",
+    );
+    expect(providerPlaceholders("planetscale", "postgres").host).toMatch(
+      /\.horizon\.psdb\.cloud$/,
+    );
+    expect(providerPlaceholders("planetscale").host).toBeUndefined();
+    expect(providerPlaceholders("neon", "neki")).toEqual(
+      DATABASE_PROVIDERS.neon.placeholders,
+    );
+  });
+
+  it("names a connection on either engine, and suggests its name", () => {
+    expect(
+      connectorProvider({
+        kind: "mysql",
+        config: { mysql: { host: "aws.connect.psdb.cloud" } },
+      }),
+    ).toBe("planetscale");
+    expect(
+      connectorProvider({
+        kind: "postgres",
+        config: { postgres: { host: "x-useast1-1.horizon.psdb.cloud" } },
+      }),
+    ).toBe("planetscale");
+    expect(suggestedName(pg({}), "planetscale")).toBe("PlanetScale");
+  });
+
+  it("hints at a Postgres host on the MySQL engine, and at PgBouncer's port", () => {
+    expect(
+      providerHints(
+        my({ host: "x-useast1-1.horizon.psdb.cloud" }),
+        "planetscale",
+      ),
+    ).toEqual([
+      "This is a PlanetScale Postgres host: choose Postgres as the engine.",
+    ]);
+    expect(
+      providerHints(
+        pg({ host: "x-useast1-1.horizon.psdb.cloud", port: "6432" }),
+        "planetscale",
+      )[0],
+    ).toMatch(/^Port 6432 is PlanetScale’s PgBouncer/);
+    expect(
+      providerHints(
+        pg({ host: "x-useast1-1.horizon.psdb.cloud", port: "5432" }),
+        "planetscale",
+      ),
+    ).toEqual([]);
   });
 });

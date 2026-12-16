@@ -324,9 +324,11 @@ test("only owners and admins connect an app", async ({ browser }) => {
   );
   // Nor does he see Connected apps.
   await alan.goto("/settings");
-  await expect(alan.getByRole("tab", { name: "Connected apps" })).toHaveCount(
-    0,
-  );
+  await expect(
+    alan
+      .getByRole("navigation", { name: "Settings pages" })
+      .getByRole("link", { name: "Connected apps" }),
+  ).toHaveCount(0);
   await alan.goto(authorizePath());
   await refusal.getByRole("button", { name: "Cancel" }).click();
   await alan.waitForURL((url) => url.origin === "https://northwind.example");

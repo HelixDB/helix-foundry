@@ -4,18 +4,9 @@ import type {
   InviteWorkspaceMemberRequest,
   ListWorkspaceInvitationsResponse,
   UpdateMemberRoleRequest,
-  WorkspaceMember,
   WorkspaceRole,
 } from "../../src/shared/wfe";
-import {
-  fail,
-  id,
-  now,
-  ok,
-  type MockReply,
-  type MockRoute,
-  type Principal,
-} from "../http";
+import { fail, id, now, ok, type MockReply, type Principal } from "../http";
 import { escape, page, send } from "../pages";
 import {
   LOCAL_TOKEN,
@@ -23,14 +14,19 @@ import {
   config,
   db,
   displayName,
-  isReply,
-  membership,
   onReset,
   SEED_EMAIL,
   type Membership,
   type MockUser,
 } from "../state";
-import { invitations, manages, projectAccess } from "./workspaces";
+import {
+  EMAIL,
+  ROLES,
+  invitations,
+  manages,
+  member,
+  setRole,
+} from "./workspaces";
 
 // A team install's sign-in and people (MOCK_TEAM, mock/state.ts), with the
 // install's rules (the team build's contract: /v1/team/* and the directory's
@@ -145,7 +141,10 @@ function signIn(email: string, name: string): MockUser | string {
     return `${domain} addresses can't sign in to this Foundry.`;
   let user = [...db.users.values()].find((u) => u.email === lower);
   const invited = invitations.find(
-    (i) => i.workspaceId === workspace() && i.email === lower,
+    (i) =>
+      i.workspaceId === workspace() &&
+      i.email === lower &&
+      i.state === "pending",
   );
   if (user && state.removed.has(user.id) && !invited && !isOwnerEmail(lower))
     return "You were removed from this Foundry. Ask an owner or admin to add you again.";
@@ -179,19 +178,6 @@ function signIn(email: string, name: string): MockUser | string {
   else if (isOwnerEmail(lower) || invited) setRole(m, role);
   if (invited) invitations.splice(invitations.indexOf(invited), 1);
   return user;
-}
-
-/** Changes a membership's role (a seeded one's may be a getter: replaced). */
-function setRole(m: Membership, role: WorkspaceRole) {
-  const i = db.memberships.indexOf(m);
-  db.memberships[i] = {
-    id: m.id,
-    workspaceId: m.workspaceId,
-    userId: m.userId,
-    role,
-    createdAt: m.createdAt,
-  };
-  return db.memberships[i]!;
 }
 
 /**
@@ -348,34 +334,10 @@ function authorizePage(
 
 // ---------------------------------------------------------------- people
 
-const ROLES = new Set<WorkspaceRole>([
-  "WORKSPACE_ROLE_OWNER",
-  "WORKSPACE_ROLE_ADMIN",
-  "WORKSPACE_ROLE_MEMBER",
-]);
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// The people routes (./workspaces.ts serves them, hosted or a team's) in a
+// team install, with the install's rules.
+
 const OWNER: WorkspaceRole = "WORKSPACE_ROLE_OWNER";
-
-function member(m: Membership): WorkspaceMember {
-  const user = db.users.get(m.userId)!;
-  return {
-    // The install names a member by their user id.
-    id: m.userId,
-    workspaceId: m.workspaceId,
-    role: m.role,
-    user: {
-      id: user.id,
-      email: user.email,
-      displayName: displayName(user),
-      timestamps: { createdAt: user.createdAt, updatedAt: user.createdAt },
-    },
-    timestamps: { createdAt: m.createdAt, updatedAt: m.createdAt },
-    projectAccess: projectAccess(m),
-  };
-}
-
-/** A local or hosted API answers the team's people routes so. */
-const notTeam = () => fail("FAILED_PRECONDITION", "local mode has one owner");
 
 /**
  * Whether `caller` may move `target` to `role` (undefined: remove them),
@@ -449,7 +411,10 @@ export function teamInvite(
     return ok({});
   }
   const pending = invitations.find(
-    (i) => i.workspaceId === caller.workspaceId && i.email === email,
+    (i) =>
+      i.workspaceId === caller.workspaceId &&
+      i.email === email &&
+      i.state === "pending",
   );
   if (pending?.role === OWNER && caller.role !== OWNER)
     return ownerInvitation();
@@ -461,96 +426,83 @@ export function teamInvite(
       email,
       role: body.role,
       invitedBy: caller.userId,
+      createdAt: now(),
+      state: "pending",
     });
   return ok({});
 }
 
-const at = new Map<string, string>();
-const invitedAt = (inviteId: string) => {
-  if (!at.has(inviteId)) at.set(inviteId, now());
-  return at.get(inviteId)!;
-};
+/** GET .../invitations in a team install: every role given, whole. */
+export function teamInvitations(caller: Membership): MockReply {
+  if (!manages(caller)) return fail("PERMISSION_DENIED", "permission denied");
+  return ok({
+    invitations: invitations
+      .filter((i) => i.workspaceId === caller.workspaceId)
+      .filter((i) => i.state === "pending")
+      .map((i) => ({
+        id: i.id,
+        workspaceId: i.workspaceId,
+        email: i.email,
+        role: i.role,
+        timestamps: { createdAt: i.createdAt },
+      })),
+    nextPageToken: "",
+  } satisfies ListWorkspaceInvitationsResponse);
+}
 
-export const teamRoutes: MockRoute[] = [
-  {
-    method: "GET",
-    path: "/v1/workspaces/{workspaceId}/invitations",
-    handle: ({ params, principal: { user } }) => {
-      if (!TEAM_MODE) return notTeam();
-      const m = membership(params.workspaceId!, user.id);
-      if (isReply(m)) return m;
-      if (!manages(m)) return fail("PERMISSION_DENIED", "permission denied");
-      return ok({
-        invitations: invitations
-          .filter((i) => i.workspaceId === m.workspaceId)
-          .map((i) => ({
-            id: i.id,
-            workspaceId: i.workspaceId,
-            email: i.email,
-            role: i.role,
-            timestamps: { createdAt: invitedAt(i.id) },
-          })),
-        nextPageToken: "",
-      } satisfies ListWorkspaceInvitationsResponse);
-    },
-  },
-  {
-    method: "DELETE",
-    path: "/v1/workspaces/{workspaceId}/invitations/{invitationId}",
-    handle: ({ params, principal: { user } }) => {
-      if (!TEAM_MODE) return notTeam();
-      const m = membership(params.workspaceId!, user.id);
-      if (isReply(m)) return m;
-      if (!manages(m)) return fail("PERMISSION_DENIED", "permission denied");
-      const i = invitations.findIndex(
-        (x) => x.id === params.invitationId && x.workspaceId === m.workspaceId,
-      );
-      if (i < 0) return fail("NOT_FOUND", "invitation not found");
-      if (invitations[i]!.role === OWNER && m.role !== OWNER)
-        return ownerInvitation();
-      invitations.splice(i, 1);
-      return ok({});
-    },
-  },
-  {
-    method: "PATCH",
-    path: "/v1/workspaces/{workspaceId}/members/{userId}",
-    handle: ({ params, body, principal: { user } }) => {
-      if (!TEAM_MODE) return notTeam();
-      const m = membership(params.workspaceId!, user.id);
-      if (isReply(m)) return m;
-      const target = db.memberships.find(
-        (x) => x.workspaceId === m.workspaceId && x.userId === params.userId,
-      );
-      if (!target || state.removed.has(target.userId))
-        return fail("NOT_FOUND", "member not found");
-      const role = (body as Partial<UpdateMemberRoleRequest> | undefined)?.role;
-      if (!role || !ROLES.has(role))
-        return fail("INVALID_ARGUMENT", "role is required");
-      const refused = mayChange(m, target, role);
-      if (refused) return refused;
-      return ok({ member: member(setRole(target, role)) });
-    },
-  },
-  {
-    method: "DELETE",
-    path: "/v1/workspaces/{workspaceId}/members/{userId}",
-    handle: ({ params, principal: { user } }) => {
-      if (!TEAM_MODE) return notTeam();
-      const m = membership(params.workspaceId!, user.id);
-      if (isReply(m)) return m;
-      const target = db.memberships.find(
-        (x) => x.workspaceId === m.workspaceId && x.userId === params.userId,
-      );
-      if (!target || state.removed.has(target.userId))
-        return fail("NOT_FOUND", "member not found");
-      const refused = mayChange(m, target);
-      if (refused) return refused;
-      db.memberships.splice(db.memberships.indexOf(target), 1);
-      state.removed.add(target.userId);
-      for (const [token, s] of state.sessions)
-        if (s.userId === target.userId) state.sessions.delete(token);
-      return ok({});
-    },
-  },
-];
+/** DELETE .../invitations/{invitationId} in a team install: gone at once. */
+export function teamRevoke(
+  caller: Membership,
+  invitationId: string,
+): MockReply {
+  if (!manages(caller)) return fail("PERMISSION_DENIED", "permission denied");
+  const i = invitations.findIndex(
+    (x) =>
+      x.id === invitationId &&
+      x.workspaceId === caller.workspaceId &&
+      x.state === "pending",
+  );
+  if (i < 0) return fail("NOT_FOUND", "invitation not found");
+  if (invitations[i]!.role === OWNER && caller.role !== OWNER)
+    return ownerInvitation();
+  invitations.splice(i, 1);
+  return ok({});
+}
+
+/** The member `userId` of the caller's workspace, unless removed. */
+const memberOf = (caller: Membership, userId: string) =>
+  db.memberships.find(
+    (x) =>
+      x.workspaceId === caller.workspaceId &&
+      x.userId === userId &&
+      !state.removed.has(x.userId),
+  );
+
+/** PATCH .../members/{userId} in a team install. */
+export function teamUpdateRole(
+  caller: Membership,
+  userId: string,
+  body: Partial<UpdateMemberRoleRequest> | undefined,
+): MockReply {
+  const target = memberOf(caller, userId);
+  if (!target) return fail("NOT_FOUND", "member not found");
+  const role = body?.role;
+  if (!role || !ROLES.has(role))
+    return fail("INVALID_ARGUMENT", "role is required");
+  const refused = mayChange(caller, target, role);
+  if (refused) return refused;
+  return ok({ member: member(setRole(target, role)) });
+}
+
+/** DELETE .../members/{userId} in a team install: signed out at once. */
+export function teamRemove(caller: Membership, userId: string): MockReply {
+  const target = memberOf(caller, userId);
+  if (!target) return fail("NOT_FOUND", "member not found");
+  const refused = mayChange(caller, target);
+  if (refused) return refused;
+  db.memberships.splice(db.memberships.indexOf(target), 1);
+  state.removed.add(target.userId);
+  for (const [token, s] of state.sessions)
+    if (s.userId === target.userId) state.sessions.delete(token);
+  return ok({});
+}

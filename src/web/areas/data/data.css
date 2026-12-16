@@ -293,7 +293,7 @@
 }
 /* A connection's set's logo reads larger than its row's text: its glyph
    fills more of its box than the kit's (a wordmark already does). */
-.dt-row > .hf-logo :is(img, svg) {
+.dt-row > .hf-logo:not(.is-tile) :is(img, svg) {
   width: 88%;
   height: 88%;
 }
@@ -531,7 +531,7 @@
   border: 0;
   border-radius: calc(var(--hf-radius-lg) - 1px);
 }
-.hf-page-header-icon > .hf-logo img {
+.hf-page-header-icon > .hf-logo:not(.is-tile) img {
   width: 88%;
   height: 88%;
 }
@@ -974,8 +974,8 @@
 .dc-tile > .hf-logo {
   border-radius: var(--hf-radius);
 }
-.dc-tile > .hf-logo:not(.is-wordmark) img,
-.dt-grid-name > .hf-logo:not(.is-wordmark) img {
+.dc-tile > .hf-logo:not(.is-wordmark, .is-tile) img,
+.dt-grid-name > .hf-logo:not(.is-wordmark, .is-tile) img {
   width: 78%;
   height: 78%;
 }

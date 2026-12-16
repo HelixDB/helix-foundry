@@ -44,6 +44,11 @@ type agentStore struct {
 	currentLoad string
 	// generations are Sales graph's, by id.
 	generations map[string]*foundrymodel.OntologyGeneration
+	// groups and autoSettle are how people keep their threads
+	// (agent_organize_test.go): every person's groups, in the order made,
+	// and settings by "<workspace> <user>".
+	groups     []*foundrymodel.FoundryAgentThreadGroup
+	autoSettle map[string]foundrymodel.FoundryThreadAutoSettle
 }
 
 func (s *agentStore) GetOntologyGeneration(_ context.Context, ontologyID, id string) (*foundrymodel.OntologyGeneration, error) {

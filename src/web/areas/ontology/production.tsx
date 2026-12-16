@@ -7,31 +7,34 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Check, ChevronDown, Copy, Rocket } from "lucide-react";
-import type { FoundryOntology } from "../../../shared/wfe";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
+import { Check, ChevronDown, Copy, Rocket, Zap } from "lucide-react";
+import { FOUNDER, SELF_HOSTED } from "../../../shared/deployment";
 import { Button, ButtonLink, cx, readStorage, writeStorage } from "../../kit";
+import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
+import { agentQueries } from "../agent/queries";
 import { MCP_URL } from "./agent-setup";
-import { ontologyPaths as paths } from "./paths";
 import {
   cardStartsMinimised,
-  hasOwnOntology,
-  parseProductionState,
-  productionKey,
-  productionProgress,
-  type ProductionState,
+  gettingStarted,
+  gettingStartedKey,
+  ownOntologies,
+  parseGettingStartedState,
 } from "./production-model";
-import { productionPrompt } from "./production-prompt";
-import { ontologyQueries } from "./queries";
+import { connectAgentPrompt } from "./production-prompt";
+import { ontologyQueries, questionQueries } from "./queries";
 import { useOntology } from "./scope";
 import { useSampleOntology } from "./use-sample-ontology";
 
-// Getting into production: creating an ontology, then querying it through the
-// Helix MCP with a prompt for the user's own agent: a card under the Analyst's
-// bar. A local install has no Helix MCP, so no card.
+// Getting started: loading the workspace's own data, then asking it a
+// question, with the next steps under them (Create agent, and Connect agent,
+// a prompt for the user's own agent that adds the Helix MCP): a card under
+// the Analyst's bar. Connect agent is hosted only: a self-hosted build's MCP
+// isn't the Helix MCP the prompt signs in to.
 
-const TITLE = "Getting into production";
+const TITLE = "Getting started";
 
 // What this browser remembers. Another tab's change comes through `storage`.
 const listeners = new Set<() => void>();
@@ -45,50 +48,35 @@ const subscribe = (listener: () => void) => {
 };
 
 /**
- * The workspace's steps (`progress`, undefined until they can be told, from
- * the list the app already keeps and the sample's hook), what this browser
- * remembers of them, and copying the prompt for an ontology.
+ * The workspace's steps (`progress`, undefined until they can be told), from
+ * what the app already keeps: the ontology list, the sample's hook, and, read
+ * from the cache only, the own ontologies' questions and Founder's threads
+ * (not read yet is not asked yet). And whether the card was minimised.
  */
-function useProduction() {
-  const { id, name, notify } = useWorkspace(),
-    key = productionKey(id);
+function useGettingStarted(open: string) {
+  const { id } = useWorkspace(),
+    key = gettingStartedKey(id);
   const raw = useSyncExternalStore(subscribe, () => readStorage(key)),
-    state = useMemo(() => parseProductionState(raw), [raw]);
+    state = useMemo(() => parseGettingStartedState(raw), [raw]);
   const list = useQuery({ ...ontologyQueries.list(id), enabled: false }).data,
-    ontologies = list && (list.ontologies || []),
-    sample = useSampleOntology(),
-    own = hasOwnOntology(ontologies, sample);
-  const update = (change: Partial<ProductionState>) => {
-    writeStorage(
-      key,
-      JSON.stringify({
-        ...parseProductionState(readStorage(key)),
-        ...change,
-      }),
-    );
-    listeners.forEach((listener) => listener());
-  };
-  const copy = (ontology: FoundryOntology) =>
-    navigator.clipboard
-      .writeText(
-        productionPrompt({
-          origin: window.location.origin,
-          mcpUrl: MCP_URL,
-          workspace: { id, name },
-          ontology,
-        }),
-      )
-      .then(() => {
-        update({ copied: true });
-        notify("Copied the prompt: paste it into your agent.");
-      })
-      .catch(() => notify("Couldn’t copy the prompt.", true));
+    own = ownOntologies(list && (list.ontologies || []), useSampleOntology());
+  const questions = useQueries({
+      queries: (own || []).map((o) => ({
+        ...questionQueries.list(id, o.id),
+        enabled: false,
+      })),
+    }),
+    threads = useQuery({ ...agentQueries.threads(id), enabled: false }).data;
+  const asked =
+    questions.some((q) => !!q.data?.questions?.length) ||
+    (FOUNDER && threads !== "off" && !!threads?.threads?.length);
   return {
     state,
-    update,
-    copy,
-    progress:
-      own === undefined ? undefined : productionProgress(own, state.copied),
+    minimise: (minimised: boolean) => {
+      writeStorage(key, JSON.stringify({ ...state, minimised }));
+      listeners.forEach((listener) => listener());
+    },
+    progress: own && gettingStarted(own, open, asked),
   };
 }
 
@@ -96,14 +84,15 @@ function useProduction() {
  * The Analyst's card: a box under the bar's right that opens over the
  * conversation, or on a phone a row the conversation sits under
  * (production.css). Whether it starts open is decided once, before it paints,
- * so copying leaves it open until the next visit.
+ * so a step done meanwhile leaves it open until the next visit.
  */
 export function ProductionCard() {
-  const { role } = useWorkspace(),
+  const { id, name, role, notify } = useWorkspace(),
     { ontology } = useOntology(),
-    { state, update, copy, progress } = useProduction();
+    { state, minimise, progress } = useGettingStarted(ontology.id),
+    navigate = useNavigate();
   const card = useRef<HTMLElement>(null),
-    stepsId = useId(),
+    bodyId = useId(),
     [open, setOpen] = useState(false),
     known = !!progress;
   useLayoutEffect(() => {
@@ -119,6 +108,19 @@ export function ProductionCard() {
       );
   }, [known]);
   if (!progress) return null;
+  const manager = canManage(role);
+  const copy = () =>
+    navigator.clipboard
+      .writeText(
+        connectAgentPrompt({
+          origin: window.location.origin,
+          mcpUrl: MCP_URL,
+          workspace: { id, name },
+          ontology,
+        }),
+      )
+      .then(() => notify("Copied the prompt."))
+      .catch(() => notify("Couldn’t copy the prompt.", true));
   return (
     <div className="pd-room">
       <section
@@ -130,11 +132,11 @@ export function ProductionCard() {
           type="button"
           className="pd-card-head"
           aria-expanded={open}
-          aria-controls={open ? stepsId : undefined}
+          aria-controls={open ? bodyId : undefined}
           title={open ? "Minimise" : "Show the steps"}
           onClick={() => {
             setOpen(!open);
-            update({ minimised: open });
+            minimise(open);
           }}
         >
           <Rocket size={14} className="pd-card-icon" aria-hidden />
@@ -143,58 +145,121 @@ export function ProductionCard() {
           <ChevronDown size={16} className="pd-card-chevron" aria-hidden />
         </button>
         {open && (
-          <ol id={stepsId} className="pd-steps">
-            {progress.steps.map((s, i) => (
-              <li
-                key={s.id}
-                className={cx("pd-step", `is-${s.state}`)}
-                aria-current={s.state === "current" ? "step" : undefined}
-              >
-                <span className="pd-step-mark" aria-hidden>
-                  {s.state === "done" ? <Check size={12} /> : i + 1}
-                </span>
-                <div className="pd-step-text">
-                  <span className="pd-step-title">
-                    {s.title}
-                    {s.state === "done" && (
-                      <span className="hf-sr-only"> (done)</span>
-                    )}
+          <div id={bodyId} className="pd-body">
+            <ol className="pd-steps">
+              {progress.steps.map((s, i) => (
+                <li
+                  key={s.id}
+                  className={cx("pd-step", `is-${s.state}`)}
+                  aria-current={s.state === "current" ? "step" : undefined}
+                >
+                  <span className="pd-step-mark" aria-hidden>
+                    {s.state === "done" ? <Check size={12} /> : i + 1}
                   </span>
-                  {s.id === "query" ? (
-                    <>
+                  <div className="pd-step-text">
+                    <span className="pd-step-title">
+                      {s.title}
+                      {s.state === "done" && (
+                        <span className="hf-sr-only"> (done)</span>
+                      )}
+                    </span>
+                    {s.state === "done" ? null : s.id === "ask" ? (
+                      <>
+                        <p className="pd-step-note">
+                          Ask about your own data, in words: the answer cites
+                          what it read.
+                        </p>
+                        {progress.ask && progress.ask !== ontology.id ? (
+                          <ButtonLink
+                            size="sm"
+                            to={paths.ask(progress.ask, { new: true })}
+                          >
+                            Ask a question
+                          </ButtonLink>
+                        ) : (
+                          <Button
+                            size="sm"
+                            disabled={!progress.ask}
+                            onClick={() => {
+                              // The page's composer, else (a narrow screen's
+                              // threads, a thread read only) a new thread.
+                              const input = document.querySelector<HTMLElement>(
+                                "main .ag-composer .ag-input",
+                              );
+                              if (input) input.focus();
+                              else if (progress.ask)
+                                navigate(
+                                  paths.ask(progress.ask, { new: true }),
+                                );
+                            }}
+                          >
+                            Ask a question
+                          </Button>
+                        )}
+                      </>
+                    ) : progress.load?.kind === "loading" ? (
+                      <>
+                        <p className="pd-step-note">
+                          Your data is loading: this is done once it finishes.
+                        </p>
+                        <ButtonLink
+                          size="sm"
+                          to={paths.ontology(progress.load.ontologyId)}
+                        >
+                          See progress
+                        </ButtonLink>
+                      </>
+                    ) : !manager ? (
                       <p className="pd-step-note">
-                        A prompt for Claude Code, Codex or another agent: it
-                        adds the MCP, queries this ontology and helps wire it
-                        into your app.
+                        An owner or admin of this workspace does this.
                       </p>
-                      <Button
-                        size="sm"
-                        icon={Copy}
-                        disabled={s.state === "upcoming"}
-                        onClick={() => copy(ontology)}
-                      >
-                        Copy prompt
-                      </Button>
-                    </>
-                  ) : s.state === "done" ? null : canManage(role) ? (
-                    <>
-                      <p className="pd-step-note">
-                        The sample shows how it works. Production needs your own
-                        data.
-                      </p>
-                      <ButtonLink size="sm" to={paths.newOntology()}>
-                        New ontology
-                      </ButtonLink>
-                    </>
-                  ) : (
-                    <p className="pd-step-note">
-                      An owner or admin of this workspace creates one.
-                    </p>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ol>
+                    ) : progress.load?.kind === "load" ? (
+                      <>
+                        <p className="pd-step-note">
+                          Your ontology holds nothing yet: load your data into
+                          it.
+                        </p>
+                        <ButtonLink
+                          size="sm"
+                          to={paths.newLoad(progress.load.ontologyId)}
+                        >
+                          Load data
+                        </ButtonLink>
+                      </>
+                    ) : (
+                      <>
+                        <p className="pd-step-note">
+                          The sample shows how it works. Connect your own data
+                          to build an ontology of it.
+                        </p>
+                        <ButtonLink size="sm" to={paths.newOntology()}>
+                          Connect data
+                        </ButtonLink>
+                      </>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <div className="pd-next">
+              <span className="pd-next-title">Next steps</span>
+              <p className="pd-step-note">
+                {SELF_HOSTED
+                  ? "Have an agent work on your data for you."
+                  : "Have an agent work on your data, or connect yours (Claude Code, Codex) through the Helix MCP."}
+              </p>
+              <div className="pd-next-actions">
+                <ButtonLink size="sm" icon={Zap} to={paths.newAutomation()}>
+                  Create agent
+                </ButtonLink>
+                {!SELF_HOSTED && (
+                  <Button size="sm" icon={Copy} onClick={copy}>
+                    Connect agent
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
         )}
       </section>
     </div>

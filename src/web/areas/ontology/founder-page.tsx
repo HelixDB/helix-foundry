@@ -49,7 +49,7 @@ import { OntologyPicker, ontologyName, useOntology } from "./scope";
 
 // /ask/:ontologyId where the build has Founder: Founder, full page. The
 // Analyst page's chrome (its slim bar with the thread's title and the
-// Ontology and Load pickers, Getting into production's card under it)
+// Ontology and Load pickers, Getting started's card under it)
 // around the dock's conversation (its turns, the Analyst's cited answers
 // inline, cards, Undo) and composer, which sends this page (the ontology
 // and the load picked) with each message. Its
@@ -260,53 +260,57 @@ export function FounderPage() {
       <ChatBar>{picker}</ChatBar>
       <div className="ak-scroll">
         <div className="ak-start fd-start" data-replay-block>
-          <LoadNotice selection={selection} />
-          <h1 className="ak-hello">What do you want to know about {name}?</h1>
-          <PartNote />
-          {nothing && (
-            <p className="fd-note">
-              {grantee
-                ? "Nothing shared with you is loaded yet."
-                : "Nothing is loaded yet, so Founder can’t answer questions about the data until it is; it can help you load it."}
-            </p>
-          )}
-          {runtime}
-          <Composer
-            key={seed.n}
-            takeFocus={takeFocus}
-            threadId=""
-            runtime={where?.runtime ?? "api"}
-            hostState={where?.state ?? "ready"}
-            placeholder={
-              grantee
-                ? "Ask about the data shared with you…"
-                : preview ||
-                  `Ask about ${name}, or ask Founder to do something…`
-            }
-            initialText={seed.text}
-            minRows={3}
-            onSent={sent}
-          />
-          {starting && load && (
-            <AskStart
-              load={load}
-              where="founder"
-              asked={asked?.o === o ? asked.id : null}
-              onAsked={(id) => setAsked({ o, id })}
+          <div className="fd-hero">
+            <LoadNotice selection={selection} />
+            <h1 className="ak-hello">What do you want to know about {name}?</h1>
+            <PartNote />
+            {nothing && (
+              <p className="fd-note">
+                {grantee
+                  ? "Nothing shared with you is loaded yet."
+                  : "Nothing is loaded yet, so Founder can’t answer questions about the data until it is; it can help you load it."}
+              </p>
+            )}
+            {runtime}
+            <Composer
+              key={seed.n}
+              takeFocus={takeFocus}
+              threadId=""
+              runtime={where?.runtime ?? "api"}
+              hostState={where?.state ?? "ready"}
+              placeholder={
+                grantee
+                  ? "Ask about the data shared with you…"
+                  : preview ||
+                    `Ask about ${name}, or ask Founder to do something…`
+              }
+              initialText={seed.text}
+              minRows={3}
+              onSent={sent}
             />
-          )}
-          <FounderSuggestions
-            ontologyId={o}
-            name={name}
-            versioned={!!ontology?.currentVersionId}
-            questions={suggestions}
-            asking={starting}
-            onPreview={setPreview}
-            onPick={(prompt) => {
-              setPreview("");
-              setSeed((s) => ({ text: prompt, n: s.n + 1 }));
-            }}
-          />
+          </div>
+          <div className="fd-tail">
+            {starting && load && (
+              <AskStart
+                load={load}
+                where="founder"
+                asked={asked?.o === o ? asked.id : null}
+                onAsked={(id) => setAsked({ o, id })}
+              />
+            )}
+            <FounderSuggestions
+              ontologyId={o}
+              name={name}
+              versioned={!!ontology?.currentVersionId}
+              questions={suggestions}
+              asking={starting}
+              onPreview={setPreview}
+              onPick={(prompt) => {
+                setPreview("");
+                setSeed((s) => ({ text: prompt, n: s.n + 1 }));
+              }}
+            />
+          </div>
         </div>
       </div>
     </div>,

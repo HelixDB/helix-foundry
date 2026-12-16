@@ -5,6 +5,7 @@ import type { Connector, ConnectorKind, ConnectorSignIn } from "@/shared/wfe";
 import type { MockReply } from "../../mock/http";
 import { dataRoutes } from "../../mock/routes/data";
 import { signInRoutes } from "../../mock/routes/sign-ins";
+import { workspaceRoutes } from "../../mock/routes/workspaces";
 import { config, db, resetState } from "../../mock/state";
 
 // The mock's connector sign-ins follow the backend's rules (plan
@@ -14,10 +15,12 @@ import { config, db, resetState } from "../../mock/state";
 // account in place of a key.
 
 const ACME = "ws_acme";
-const routes = [...dataRoutes, ...signInRoutes].map((r) => ({
-  ...r,
-  c: compileTemplate(r.path),
-}));
+const routes = [...dataRoutes, ...signInRoutes, ...workspaceRoutes].map(
+  (r) => ({
+    ...r,
+    c: compileTemplate(r.path),
+  }),
+);
 process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI =
   "http://localhost:3100/login/callback";
 process.env.MOCK_ORIGIN = "http://127.0.0.1:4110";
@@ -99,16 +102,27 @@ async function consent(id: string, account = "", action = "authorize") {
   return new URL(location);
 }
 /** Starts, authorizes and finishes a GitHub sign-in; the connector it made. */
-async function connectGitHub(repos: string[] = [], account = "ada") {
-  const s = started({
-    kind: "github",
-    name: "GitHub",
-    config: { github: { repos, reviewDays: 30 } },
-  });
-  ok(authorize(s.id));
+async function connectGitHub(
+  repos: string[] = [],
+  account = "ada",
+  userId = "usr_ada",
+) {
+  const s = started(
+    {
+      kind: "github",
+      name: "GitHub",
+      config: { github: { repos, reviewDays: 30 } },
+    },
+    userId,
+  );
+  ok(authorize(s.id, userId));
   const back = await consent(s.id, account);
   const done = ok<{ signIn: ConnectorSignIn }>(
-    finish(s.id, { connectCode: back.searchParams.get("connect_code") }),
+    finish(
+      s.id,
+      { connectCode: back.searchParams.get("connect_code") },
+      userId,
+    ),
   ).signIn;
   expect(done.status).toBe("CONNECTOR_SIGN_IN_STATUS_CONNECTED");
   return done;
@@ -534,6 +548,27 @@ describe("a signed-in connector", () => {
       "ACCOUNT_OWNER_ONLY",
     );
     ok(patch(["ACME/API"]));
+  });
+
+  it("breaks once the member who signed it in is removed", async () => {
+    Object.assign(config, { alanRole: "WORKSPACE_ROLE_ADMIN" });
+    const { connectorId } = await connectGitHub([], "alan", "usr_alan");
+    const remove = (userId: string) =>
+      ok(call("DELETE", `/v1/workspaces/${ACME}/members/${userId}`));
+    // Removing someone else leaves it signed in.
+    remove("usr_eve");
+    expect(connector(connectorId!).account).toMatchObject({
+      state: "CONNECTOR_ACCOUNT_STATE_CONNECTED",
+      connectedBy: "Alan Turing",
+    });
+    remove("usr_alan");
+    const c = connector(connectorId!);
+    expect(c.account).toMatchObject({
+      state: "CONNECTOR_ACCOUNT_STATE_NEEDS_SIGN_IN",
+      broken: "CONNECTOR_ACCOUNT_BROKEN_MEMBER_LEFT",
+      connectedBy: "a former member",
+    });
+    expect(c.lastSync?.status).toBe("CONNECTOR_SYNC_STATUS_FAILED");
   });
 
   it("breaks: frozen until it is signed in again, as another account", async () => {

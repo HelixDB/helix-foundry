@@ -259,7 +259,8 @@ test("asks about a load: streamed steps, a plain-text answer, chips that open th
   await expect(page.getByText("1–50 of 62 breaks")).toBeVisible();
 
   // An Analyst thread from before Founder: listed under the sidebar's
-  // Analyst threads, marked so, and read only, with the way on to Founder.
+  // Settled, which opens on it, marked so, and read only, with the way on
+  // to Founder.
   await page.goBack();
   await expect(
     page
@@ -453,12 +454,10 @@ test("draws counts by day as a line on a time axis, every day there is", async (
     }),
   );
   expect((xs[2]! - xs[1]!) / (xs[1]! - xs[0]!)).toBeCloseTo(7, 0);
-  // Hovering by a day says its count and date. Getting into production
-  // opens over the conversation's right, where the last day is; minimised,
-  // it leaves that edge to hover.
-  const production = page.getByRole("button", {
-    name: /^Getting into production/,
-  });
+  // Hovering by a day says its count and date. Getting started opens over
+  // the conversation's right, where the last day is; minimised, it leaves
+  // that edge to hover.
+  const production = page.getByRole("button", { name: /^Getting started/ });
   if ((await production.getAttribute("aria-expanded")) === "true")
     await production.click();
   const plot = byDay.locator(".recharts-cartesian-grid");
@@ -809,10 +808,7 @@ test("asks a thread as of a date, its follow-ups as of the same day", async ({
   });
   await signIn(page);
   await uploadAndLoadContract(page);
-  await page
-    .getByRole("navigation", { name: "Main navigation" })
-    .getByRole("link", { name: "Founder", exact: true })
-    .click();
+  await page.getByRole("link", { name: "New chat" }).click();
   await page.getByLabel("Answer as of").fill("2026-03-01");
   const form = page.getByRole("form", { name: "Ask a question" });
   await expect(form).toContainText("as of 2026-03-01");

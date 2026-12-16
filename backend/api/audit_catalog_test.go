@@ -69,7 +69,7 @@ func TestEveryMethodIsCatalogued(t *testing.T) {
 			t.Errorf("the audit catalog names %s, which no service serves", method)
 		}
 	}
-	if len(served) != 218 || len(entries()) != 116 {
+	if len(served) != 225 || len(entries()) != 117 {
 		t.Errorf("%d methods, %d recorded: update the counts with the catalog", len(served), len(entries()))
 	}
 }
@@ -87,6 +87,11 @@ var auditPinnedSkips = map[string]auditSkipReason{
 	foundryv1.FoundryService_ResearchFoundryCompany_FullMethodName:              skipDraft,
 	foundryv1.FoundryService_DraftFoundryGoal_FullMethodName:                    skipDraft,
 	foundryv1.FoundryEventsService_SendFoundryEvents_FullMethodName:             skipPieceSend,
+	foundryv1.FoundryService_UpdateFoundryAgentThread_FullMethodName:            skipPersonal,
+	foundryv1.FoundryService_CreateFoundryAgentThreadGroup_FullMethodName:       skipPersonal,
+	foundryv1.FoundryService_UpdateFoundryAgentThreadGroup_FullMethodName:       skipPersonal,
+	foundryv1.FoundryService_DeleteFoundryAgentThreadGroup_FullMethodName:       skipPersonal,
+	foundryv1.FoundryService_SetFoundryAgentThreadSettings_FullMethodName:       skipPersonal,
 	foundryv1.FoundryEventsService_CallFoundryGateway_FullMethodName:            skipInternalDoor,
 	foundryv1.FoundryEventsService_CreateFoundryReminder_FullMethodName:         skipInternalDoor,
 	foundryv1.FoundryEventsService_StopFoundryReminders_FullMethodName:          skipInternalDoor,
@@ -328,8 +333,8 @@ func TestTxEntriesAreSecuritySet(t *testing.T) {
 	}
 }
 
-// Every action is recorded by some entry or is a worker's (System), never
-// both.
+// Every action is recorded by some entry, or is a worker's (System) or
+// only a host's (Host), and then no entry's.
 func TestEveryActionUsed(t *testing.T) {
 	used := map[audit.Action]bool{}
 	for _, e := range entries() {
@@ -339,7 +344,9 @@ func TestEveryActionUsed(t *testing.T) {
 		switch {
 		case a.System() && used[a]:
 			t.Errorf("%s is a worker's and an API entry's", a.Key())
-		case !a.System() && !used[a]:
+		case a.Host() && used[a]:
+			t.Errorf("%s is only a host's and an API entry's", a.Key())
+		case !a.System() && !a.Host() && !used[a]:
 			t.Errorf("no entry records %s", a.Key())
 		}
 	}

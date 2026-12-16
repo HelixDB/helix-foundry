@@ -11,6 +11,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { FOUNDER } from "../../shared/deployment";
+import { founderParams, founderView } from "../areas/ontology/founder-model";
 import type {
   AreaShell,
   NavChild,
@@ -69,13 +70,14 @@ const item = (
 // Questions about an ontology's database, the main page (/ opens it): with
 // Founder in the build, Founder's page, whose answers are the Analyst's;
 // else the Analyst's. Each opens the ontology last opened, and picks another
-// in its header. Founder wears the agent's icon, as its dock button does.
-const ask = (label: string, icon: LucideIcon, hint: string) =>
-  item("ask", "/ask", label, icon, hint, ["/ask"]);
+// in its header. It has no link among the sections: New chat (newChat), at
+// the sidebar's top, opens it, and its threads show in the sidebar wherever
+// a section has no panel (sidebarBlocks). Founder wears the agent's icon,
+// as its dock button does.
+const ask = FOUNDER
+  ? item("ask", "/ask", "Founder", Bot, "Opens a new chat", ["/ask"])
+  : item("ask", "/ask", "Analyst", Sparkles, "Opens a new thread", ["/ask"]);
 export const primaryNav: NavItem[] = [
-  FOUNDER
-    ? ask("Founder", Bot, "Opens a new chat")
-    : ask("Analyst", Sparkles, "Opens a new thread"),
   // Tiles of queries over ontologies' loads, pinned ones first.
   item(
     "dashboards",
@@ -93,11 +95,7 @@ export const primaryNav: NavItem[] = [
   item("ontology", "/ontology", "Ontologies", Shapes, "Opens your ontologies", [
     "/ontology",
   ]),
-];
-// The sections at the sidebar's foot, above Feedback: where the data comes
-// from, set up once and then mostly left (a grantee and an onboarding
-// workspace have none).
-export const footNav: NavItem[] = [
+  // Where the data comes from (a grantee has none).
   item("data", "/data", "Connectors", Cable, "Opens your connectors", [
     "/data",
   ]),
@@ -117,13 +115,14 @@ const shownAs: Partial<Record<SectionId, SectionId>> = { explore: "ontology" };
 /** The sidebar's link for a section: its own, or the one it sits under. */
 export const navSection = (id: SectionId | undefined) =>
   (id && shownAs[id]) || id;
-// A grantee's sections (a member restricted to what source grants give):
-// Ask (Founder, read-only, with Founder in the build; else the Analyst), the
-// pinned dashboards and the ontologies its grants cover (with their
-// Explorer, whose Records read their shared loads; there is no graph for
-// it). Agents are people's: a grantee has none.
+// A grantee's sections (a member restricted to what source grants give),
+// beside New chat (Founder, read-only, with Founder in the build; else the
+// Analyst): the pinned dashboards and the ontologies its grants cover (with
+// their Explorer, whose Records read their shared loads; there is no graph
+// for it). Agents are people's and Connectors the workspace's: a grantee
+// has neither.
 export const granteeNav: NavItem[] = primaryNav.filter(
-  (n) => n.id === "ask" || n.id === "dashboards" || n.id === "ontology",
+  (n) => n.id === "dashboards" || n.id === "ontology",
 );
 // While the workspace is onboarding, its one section: the wizard, so Settings
 // (where an AI provider is chosen) has a way back.
@@ -142,12 +141,9 @@ export const secondaryNav: NavItem[] = [
     ["/settings"],
   ),
 ];
-// Every linked section, in the sidebar's order.
-export const linkedSections: NavItem[] = [
-  ...primaryNav,
-  ...footNav,
-  ...secondaryNav,
-];
+// Every linked section, in the sidebar's order (Ask's is New chat), for the
+// command palette and the sidebar's fallback.
+export const linkedSections: NavItem[] = [ask, ...primaryNav, ...secondaryNav];
 // Every section, linked or not.
 export const allSections: NavItem[] = [...linkedSections, explorer];
 export const paletteSources: PaletteSource[] = areas.flatMap(
@@ -185,4 +181,60 @@ export function childActive(pathname: string, child: NavChild) {
     (child.end ? pathname === path : under(pathname, path)) ||
     (child.match || []).some((m) => under(pathname, m))
   );
+}
+
+/**
+ * What the sidebar's New chat (New thread, without Founder) opens from the
+ * page at `pathname` and `search`, and whether that page is open (it is
+ * current there). On an ontology's Ask page: a new chat about it, keeping
+ * its `?load=` (and Founder's side pane); anywhere else, /ask's, which opens
+ * the ontology last opened and keeps the query.
+ *
+ * @example
+ * newChat("/dashboards", ""); // { to: "/ask?new=1", current: false }
+ * newChat("/ask/o1", "?chat=t1&load=l1"); // Founder: { to: "/ask/o1?load=l1&new=1", current: false }
+ * newChat("/ask/o1", "?new=1"); // { to: "/ask/o1?new=1", current: true }
+ */
+export function newChat(
+  pathname: string,
+  search: string,
+): { to: string; current: boolean } {
+  if (!pathname.startsWith("/ask/"))
+    return { to: "/ask?new=1", current: false };
+  const params = new URLSearchParams(search),
+    load = params.get("load");
+  // The Analyst's page has no side pane, and `focus` is a new thread about
+  // one entity, not New thread's page.
+  const q = FOUNDER
+    ? founderParams(params, { new: true })
+    : new URLSearchParams(load ? { load, new: "1" } : { new: "1" });
+  return {
+    to: `${pathname}?${q}`,
+    current: FOUNDER
+      ? founderView(params).kind === "new"
+      : !params.get("thread") && !params.get("focus"),
+  };
+}
+
+/**
+ * What the labelled sidebar shows under the sections on `pathname`, top to
+ * bottom, each a block of its own in one region that scrolls: the open
+ * section's own content (Agents' list), then Ask's threads. Both only where
+ * the section has no panel showing (a panel is the section's sidebar, beside
+ * the rail: Ontologies, the Explorer, Connectors, Settings), and each only
+ * on the paths its `shows`, given, accepts.
+ *
+ * @example
+ * sidebarBlocks("/ask/o1").map((b) => b.label); // ["Threads"]
+ * sidebarBlocks("/agents/a1").map((b) => b.label); // ["Agents", "Threads"]
+ * sidebarBlocks("/data"); // []
+ */
+export function sidebarBlocks(pathname: string): SidebarSection[] {
+  const section = activeSection(pathname),
+    panel = section && sectionPanels[section];
+  if (panel && (!panel.shows || panel.shows(pathname))) return [];
+  return [
+    section && section !== "ask" ? sectionSidebars[section] : undefined,
+    sectionSidebars.ask,
+  ].filter((b): b is SidebarSection => !!b && (!b.shows || b.shows(pathname)));
 }

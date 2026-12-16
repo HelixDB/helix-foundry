@@ -593,5 +593,15 @@
     "key": "agent_host_paired",
     "area": "founder",
     "label": "Paired a Founder helper"
+  },
+  {
+    "key": "agent_key_updated",
+    "area": "access",
+    "label": "Updated an agent key"
+  },
+  {
+    "key": "role_permissions_set",
+    "area": "access",
+    "label": "Changed what roles can do"
   }
 ]

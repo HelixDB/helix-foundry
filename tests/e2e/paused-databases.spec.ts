@@ -70,7 +70,7 @@ test("offers billing or a new Foundry workspace, never a new database, while a l
   await create.getByRole("button", { name: "Create workspace" }).click();
   await expect(page).toHaveURL(/\/ontology\/new$/);
   await expect(
-    page.getByRole("button", { name: "Workspace: Acme Foundry" }),
+    page.getByRole("button", { name: "Account and workspace: Acme Foundry" }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { level: 1, name: "Get started" }),

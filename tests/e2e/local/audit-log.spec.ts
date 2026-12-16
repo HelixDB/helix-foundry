@@ -3,7 +3,7 @@ import { expect, test as base, type Page } from "@playwright/test";
 import { e2eLocalPorts } from "../../../mock/env";
 import { choose } from "../support/mock";
 
-// Settings › Audit log in a local build, against its own mock: the owner
+// Settings › Security's audit log in a local build, against its own mock: the owner
 // (Ada, never signed in) sees Acme's whole history, with no plan's gate,
 // changes made through Founder say so, and Export downloads JSON Lines.
 
@@ -30,8 +30,11 @@ test("the owner reads the whole log and exports JSON Lines", async ({
   page,
 }) => {
   await page.goto("/settings");
-  await page.getByRole("tab", { name: "Audit log" }).click();
-  await expect(page).toHaveURL(/\/settings\/audit$/);
+  await page
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("link", { name: "Security" })
+    .click();
+  await expect(page).toHaveURL(/\/settings\/security$/);
   await expect(grid(page)).not.toHaveAttribute("aria-busy", "true");
   // No plan: no 30-day note, and Export.
   await expect(page.getByText("Free shows the last 30 days")).toHaveCount(0);
@@ -63,7 +66,7 @@ test("the owner reads the whole log and exports JSON Lines", async ({
     .fill("Production");
   await expect(grid(page)).toContainText("Created a project");
   await page.getByRole("button", { name: "Clear", exact: true }).click();
-  await expect(page).toHaveURL(/\/settings\/audit$/);
+  await expect(page).toHaveURL(/\/settings\/security$/);
 
   // Changes made through Founder: Ada's, and the agent key's.
   await choose(

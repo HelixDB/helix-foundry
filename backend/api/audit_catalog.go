@@ -86,6 +86,10 @@ const (
 	// skipInternalDoor is a host's or relay's internal call, whose person's
 	// decision is recorded on the public side.
 	skipInternalDoor
+	// skipPersonal is how a person keeps their own Founder threads (pins,
+	// groups, settle marks and their auto-settle setting): it changes
+	// nothing of the workspace's and no one else sees it.
+	skipPersonal
 )
 
 // auditSkip records nothing of a method's calls.
@@ -338,6 +342,8 @@ var auditRecorded = map[string]auditEntry{
 		changed: []string{"name", "member_user_ids"}},
 	foundryv1.FoundryService_DeleteFoundryTeam_FullMethodName: {action: audit.ActionTeamDeleted, durability: inTx,
 		resource: audit.ResourceTypeTeam, id: rq("team_id"), name: readBefore},
+	foundryv1.FoundryService_SetFoundryRolePermissions_FullMethodName: {action: audit.ActionRolePermissionsSet, durability: afterSuccess,
+		resource: audit.ResourceTypeWorkspace, id: theWorkspace, count: rq("permissions")},
 
 	// Slack and its relay.
 	foundryv1.FoundryService_StartFoundrySlackInstall_FullMethodName: {action: audit.ActionSlackInstallStarted, durability: afterSuccess,
@@ -476,6 +482,7 @@ var auditSkipped = map[auditSkipReason][]string{
 		foundryv1.FoundryService_ListFoundryOllamaModels_FullMethodName,
 		foundryv1.FoundryService_ListFoundryAccess_FullMethodName,
 		foundryv1.FoundryService_GetMyFoundryAccess_FullMethodName,
+		foundryv1.FoundryService_GetFoundryRolePermissions_FullMethodName,
 		foundryv1.FoundryService_ListFoundrySourceAudiences_FullMethodName,
 		foundryv1.FoundryService_GetFoundrySlack_FullMethodName,
 		foundryv1.FoundryService_ListFoundrySlackLinks_FullMethodName,
@@ -510,6 +517,13 @@ var auditSkipped = map[auditSkipReason][]string{
 	},
 	skipPieceSend: {
 		foundryv1.FoundryEventsService_SendFoundryEvents_FullMethodName,
+	},
+	skipPersonal: {
+		foundryv1.FoundryService_UpdateFoundryAgentThread_FullMethodName,
+		foundryv1.FoundryService_CreateFoundryAgentThreadGroup_FullMethodName,
+		foundryv1.FoundryService_UpdateFoundryAgentThreadGroup_FullMethodName,
+		foundryv1.FoundryService_DeleteFoundryAgentThreadGroup_FullMethodName,
+		foundryv1.FoundryService_SetFoundryAgentThreadSettings_FullMethodName,
 	},
 	skipInternalDoor: {
 		foundryv1.FoundryEventsService_CallFoundryGateway_FullMethodName,
@@ -562,7 +576,7 @@ func (e auditEntry) resolved(method string) (auditEntry, error) {
 	}
 	in, out := md.Input(), md.Output()
 	switch {
-	case !e.action.Valid() || e.action.System():
+	case !e.action.Valid() || e.action.System() || e.action.Host():
 		return e, fmt.Errorf("action %d is no API action", e.action)
 	case !e.resource.Valid():
 		return e, fmt.Errorf("resource type %d is none of the set", e.resource)

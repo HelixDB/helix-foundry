@@ -218,7 +218,7 @@ describe("the Enrich people form", () => {
     };
     const html = render(plain, "Person", on, settings);
     expect(html).toContain(NOTICE);
-    expect(html).toContain('href="/settings/enrichment"');
+    expect(html).toContain('href="/settings#people-enrichment"');
     // Allowed, switched off, or before the setting is read: no note.
     expect(
       render(plain, "Person", on, { ...settings, enabled: true }),
@@ -310,7 +310,7 @@ describe("the Enrich people form", () => {
   });
 });
 
-/** Settings › People enrichment, with the setting already read. */
+/** Settings › General's People enrichment, with the setting already read. */
 const settingsPage = (
   e: wfe.FoundryEnrichment,
   role: WorkspaceRole = "owner",
@@ -355,7 +355,7 @@ const PAUSED =
 const UNKNOWN =
   "Helix can’t read this workspace’s plan just now. Try again later to allow People enrichment or change its cap; turning it off still works.";
 
-describe("Settings › People enrichment", () => {
+describe("Settings › General's People enrichment", () => {
   it("offers the owner the cap on Pro", () => {
     const html = settingsPage(ON);
     expect(input(html, "Allow People enrichment")).toContain("checked");

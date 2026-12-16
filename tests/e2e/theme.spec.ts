@@ -1,8 +1,8 @@
 import type { Page } from "@playwright/test";
 import { expect, loadContracts, signIn, test } from "./support/mock";
 
-// The theme: System, Light or Dark from the account menu or the command
-// palette, kept per browser, applied before first paint on every page (the
+// The theme: System, Light or Dark from Settings › Appearance or the
+// command palette, kept per browser, applied before first paint on every page (the
 // sign-in pages too), and followed by the explorer's canvas at once.
 
 const LIGHT_BG = "#fdfcf9",
@@ -18,32 +18,40 @@ const backgroundToken = (page: Page) =>
       .trim(),
   );
 
-async function chooseFromMenu(page: Page, name: "System" | "Light" | "Dark") {
-  await page.getByRole("button", { name: "Account" }).click();
-  await page.getByRole("menuitemradio", { name }).click();
+// The palette offers the themes not in use, on any page (the explorer's too).
+async function chooseFromPalette(page: Page, name: "dark" | "system") {
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "Search your workspace" });
+  await palette.getByRole("combobox").fill("theme");
+  await palette
+    .getByRole("option", { name: new RegExp(`Use the ${name} theme`) })
+    .click();
 }
 
-test("switches between System, Light and Dark from the account menu", async ({
+const themeChoice = (page: Page, name: "System" | "Light" | "Dark") =>
+  page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name });
+
+test("switches between System, Light and Dark in Settings › Appearance", async ({
   page,
 }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await signIn(page);
+  await page.goto("/settings/appearance");
   // System is the default: no data-theme, and the OS decides.
-  await page.getByRole("button", { name: "Account" }).click();
-  await expect(
-    page.getByRole("menuitemradio", { name: "System" }),
-  ).toHaveAttribute("aria-checked", "true");
-  await page.keyboard.press("Escape");
+  await expect(themeChoice(page, "System")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
   expect(await theme(page)).toBeNull();
   expect(await backgroundToken(page)).toBe(LIGHT_BG);
   await page.emulateMedia({ colorScheme: "dark" });
   expect(await backgroundToken(page)).toBe(DARK_BG);
 
   // An explicit choice wins over the OS, and is kept across a reload.
-  await chooseFromMenu(page, "Light");
+  await themeChoice(page, "Light").click();
   expect(await theme(page)).toBe("light");
   expect(await backgroundToken(page)).toBe(LIGHT_BG);
-  await chooseFromMenu(page, "Dark");
+  await themeChoice(page, "Dark").click();
   expect(await theme(page)).toBe("dark");
   await page.emulateMedia({ colorScheme: "light" });
   expect(await backgroundToken(page)).toBe(DARK_BG);
@@ -59,14 +67,13 @@ test("switches between System, Light and Dark from the account menu", async ({
     page.getByRole("navigation", { name: "Main navigation" }),
   ).toBeVisible();
   expect(await theme(page)).toBe("dark");
-  await page.getByRole("button", { name: "Account" }).click();
-  await expect(
-    page.getByRole("menuitemradio", { name: "Dark" }),
-  ).toHaveAttribute("aria-checked", "true");
-  await page.keyboard.press("Escape");
+  await expect(themeChoice(page, "Dark")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
 
   // Back to System: the stored choice goes, and the OS decides again.
-  await chooseFromMenu(page, "System");
+  await themeChoice(page, "System").click();
   expect(await theme(page)).toBeNull();
   expect(await backgroundToken(page)).toBe(LIGHT_BG);
   expect(
@@ -188,10 +195,10 @@ test("redraws the explorer's canvas when the theme changes", async ({
       return w.frames === before;
     });
   await expect.poll(idle, { timeout: 30_000 }).toBe(true);
-  await chooseFromMenu(page, "Dark");
+  await chooseFromPalette(page, "dark");
   await expect.poll(corner).toBe("rgb(23, 20, 16)");
   // System follows the OS while the page is open.
-  await chooseFromMenu(page, "System");
+  await chooseFromPalette(page, "system");
   await expect.poll(corner).toBe("rgb(253, 252, 249)");
   await page.emulateMedia({ colorScheme: "dark" });
   await expect.poll(corner).toBe("rgb(23, 20, 16)");

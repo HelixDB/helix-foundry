@@ -5,7 +5,8 @@
 const enc = encodeURIComponent;
 
 export const automationPaths = {
-  // The overview: the workspace's runs of the last days and its agents.
+  // The section's link: it opens the new agent's page (the agents are
+  // listed in the sidebar), keeping its query.
   automations: () => "/agents",
   // A new one: Founder's composer, or, from a template (TEMPLATES'
   // ids, "blank" from scratch), a draft on the full canvas, on the
@@ -34,8 +35,14 @@ export const automationPaths = {
     (view ? "?view=" + view : ""),
 };
 
-/** The agent a path opens (its canvas or one of its runs); undefined on the overview and the new page. */
+/** The agent a path opens (its canvas or one of its runs); undefined on the new page. */
 export const openAutomation = (pathname: string) => {
   const id = /^\/agents\/([^/]+)/.exec(pathname)?.[1];
   return id && id !== "new" ? decodeURIComponent(id) : undefined;
+};
+
+/** The run a path opens; undefined anywhere but a run's page. */
+export const openAutomationRun = (pathname: string) => {
+  const id = /^\/agents\/[^/]+\/runs\/([^/]+)/.exec(pathname)?.[1];
+  return id ? decodeURIComponent(id) : undefined;
 };

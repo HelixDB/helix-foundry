@@ -220,6 +220,8 @@ type ReadStore interface {
 	ListFoundryQuestionHistory(ctx context.Context, q *model.FoundryQuestion, limit int) ([]*model.FoundryQuestion, error)
 	ListFoundryQuestionEvents(ctx context.Context, questionID string, afterSeq, limit int) ([]model.FoundryQuestionEvent, error)
 	SumFoundryQuestionSpend(ctx context.Context, workspaceID string, since time.Time) (model.FoundryQuestionSpend, error)
+	// What loads and questions spent on each UTC day from since on (Settings › Usage's days).
+	ListFoundryUsageDays(ctx context.Context, workspaceID string, since time.Time) ([]model.FoundryUsageDay, error)
 	SumFoundryGranteeQuestionSpend(ctx context.Context, workspaceID string, grantee access.Principal, since time.Time) (model.FoundryQuestionSpend, error)
 	// The caller's own ratings of answers, by question ID, of those that have one.
 	ListFoundryQuestionRatings(ctx context.Context, userID string, questionIDs []string) (map[string]model.FoundryQuestionRating, error)
@@ -313,6 +315,8 @@ type ReadStore interface {
 	GetFoundryAgentAction(ctx context.Context, workspaceID, id string) (*model.FoundryAgentAction, error)
 	GetFoundryAgentActionByPayload(ctx context.Context, turnID, payloadHash string) (*model.FoundryAgentAction, error)
 	ListFoundryAgentActions(ctx context.Context, threadID string) ([]*model.FoundryAgentAction, error)
+	// How a person keeps their threads: groups and auto-settle (foundry_agent_organize.go)
+	GetFoundryAgentThreadKeeping(ctx context.Context, workspaceID, userID string) (model.FoundryAgentThreadKeeping, error)
 
 	// Helix Foundry for Slack: installs, links, threads and replies (foundry_slack.go)
 	GetFoundrySlackInstall(ctx context.Context, workspaceID string) (*model.SlackInstall, error)
@@ -374,6 +378,10 @@ type ReadStore interface {
 
 	// How the workspace's answers read (foundry_answer_settings.go)
 	GetFoundryAnswerSettings(ctx context.Context, workspaceID string) (model.FoundryAnswerSettings, error)
+
+	// What the workspace's admins and members may do in each area: every
+	// call of theirs reads it (foundry_role_permissions.go)
+	GetFoundryRolePermissions(ctx context.Context, workspaceID string) (model.FoundryRolePermissions, error)
 
 	// Automations and their runs (foundry_automations.go)
 	GetFoundryAutomation(ctx context.Context, workspaceID, id string) (*model.FoundryAutomation, error)
@@ -666,6 +674,13 @@ type Store interface {
 	DeleteFoundryAgentThread(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, id string) error
 	RecordFoundryAgentThreadGrants(ctx context.Context, workspaceID, id string, granted *model.FoundryAgentThreadGrants) error
 	MarkFoundryAgentThreadSlackSearched(ctx context.Context, workspaceID, id string) error
+	// How a person keeps their threads: pins, groups, settle marks and
+	// auto-settle (foundry_agent_organize.go)
+	UpdateFoundryAgentThread(ctx context.Context, workspaceID, userID, id string, change model.FoundryAgentThreadChange) (*model.FoundryAgentThread, error)
+	CreateFoundryAgentThreadGroup(ctx context.Context, g *model.FoundryAgentThreadGroup, limit int) (*model.FoundryAgentThreadGroup, error)
+	RenameFoundryAgentThreadGroup(ctx context.Context, workspaceID, userID, id, name string) (*model.FoundryAgentThreadGroup, error)
+	DeleteFoundryAgentThreadGroup(ctx context.Context, workspaceID, userID, id string) error
+	SetFoundryAgentThreadAutoSettle(ctx context.Context, workspaceID, userID string, setting model.FoundryThreadAutoSettle) error
 	CancelFoundryAgentTurn(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, id string) (*model.FoundryAgentTurn, error)
 	EditFoundryAgentTurn(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, id, text string) (*model.FoundryAgentTurn, error)
 	// TitleFoundryAgentThread retitles a thread whose title is still from.
@@ -807,6 +822,10 @@ type Store interface {
 	// How the workspace's answers read: an owner's or admin's change
 	// (foundry_answer_settings.go)
 	SetFoundryAnswerSettings(ctx context.Context, settings model.FoundryAnswerSettings) error
+
+	// What the workspace's admins and members may do in each area: an
+	// owner's change (foundry_role_permissions.go)
+	SetFoundryRolePermissions(ctx context.Context, workspaceID string, levels access.RolePermissions, byUserID string) error
 
 	// Automations: people's edits, approvals and runs by hand, and the
 	// foundry-automation-worker's fires and runs (foundry_automations.go)

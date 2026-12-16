@@ -9,7 +9,7 @@ import {
   planUnknown,
 } from "@/web/areas/workspace/enrichment-api";
 
-// Settings › People enrichment's words, and the load dialog's row
+// Settings › General's People enrichment's words, and the load dialog's row
 //.
 
 const on: FoundryEnrichment = {

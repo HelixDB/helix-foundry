@@ -66,7 +66,7 @@ import {
 import { membersQuery } from "./members";
 import { ProGate, isProRequired } from "./pro-gate";
 
-// Settings › Audit log: who changed what in the workspace, newest first,
+// Settings › Security's audit log: who changed what in the workspace, newest first,
 // owners' and admins' only. Its filters live in the URL (audit-model.ts
 // readFilters), every one applied by the WFE; free text also sends the
 // actors whose names match it, since Foundry keeps people by id only. A
@@ -501,8 +501,8 @@ function AuditLog() {
       </Panel>
       {!SELF_HOSTED && (
         <p className="wk-note">
-          Members, invitations, roles, agent keys, projects and databases
-          changed in Helix aren’t listed here: the Helix dashboard keeps them.
+          Projects and databases changed in Helix aren’t listed here: the Helix
+          dashboard keeps them.
         </p>
       )}
       {open && (

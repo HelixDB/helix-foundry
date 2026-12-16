@@ -494,8 +494,8 @@ export const hostAccepted = (request: Request, origin: string) =>
 
 /**
  * /papi in a team build: the session cookie's token as the bearer, the
- * hosted allowlist and the team's own routes (teamPapiRoutes), the same
- * origin and CSRF checks, and the session's remaining seconds on every
+ * hosted allowlist (whose people routes the install's directory serves too),
+ * the same origin and CSRF checks, and the session's remaining seconds on every
  * answer. The API refusing the token ends the session here too.
  */
 export async function handleTeamPapiRequest(
@@ -546,6 +546,5 @@ export async function handleTeamPapiRequest(
     wfeOrigin: config.apiOrigin,
     csrfSecret: config.secret,
     csrfCookie: teamCsrfCookie(config),
-    team: true,
   });
 }

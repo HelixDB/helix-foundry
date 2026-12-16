@@ -24,7 +24,10 @@ import type {
   AgentRuntime,
   AgentReview,
   AgentReviewEntity,
+  AgentThreadGroupResponse,
   AgentThreadResponse,
+  AgentThreadSettings,
+  AgentThreadUpdateResponse,
   AgentTurnResponse,
   AutomationAction,
   AutomationSpec,
@@ -41,6 +44,7 @@ import type {
   AgentQuestionAnswer,
   FoundryAgentEvent,
   FoundryAgentThread,
+  FoundryAgentThreadGroup,
   FoundryAgentTurn,
   FoundryAutomation,
   FoundryAutomationRun,
@@ -50,6 +54,7 @@ import type {
   FoundryLoad,
   FoundryOntology,
   FoundryQuestion,
+  FoundryThreadAutoSettle,
   ListAgentThreadsResponse,
   ListAgentTurnEventsResponse,
   OntologyGeneration,
@@ -364,6 +369,21 @@ type StoredThread = {
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
+  // How its person keeps it (PATCH threads/{id}), none of it activity:
+  // pinned when, its group ("" none), and its settle mark.
+  pinnedAt: string | null;
+  groupId: string;
+  settle: {
+    mark: "FOUNDRY_THREAD_SETTLE_SETTLED" | "FOUNDRY_THREAD_SETTLE_KEPT";
+    at: string;
+  } | null;
+};
+/** A person's group of their threads in one workspace. */
+type StoredThreadGroup = FoundryAgentThreadGroup & {
+  workspaceId: string;
+  userId: string;
+  clientToken: string;
+  createdAt: string;
 };
 type StoredTurn = {
   id: string;
@@ -449,9 +469,14 @@ const state = {
   threads: [] as StoredThread[],
   turns: [] as StoredTurn[],
   actions: [] as StoredAction[],
+  groups: [] as StoredThreadGroup[],
+  // Each person's auto-settle setting, by `<workspace> <user>`.
+  autoSettle: new Map<string, FoundryThreadAutoSettle>(),
 };
 onReset(() => {
   state.threads = [];
+  state.groups = [];
+  state.autoSettle = new Map();
   state.turns = [];
   state.actions = [];
   delete knobs.agentStepMs;
@@ -697,6 +722,12 @@ const toThread = (t: StoredThread): FoundryAgentThread => {
     ...(first?.surface === "FOUNDRY_AGENT_SURFACE_SLACK" && {
       surface: first.surface,
     }),
+    ...(t.pinnedAt && { pinnedAt: t.pinnedAt }),
+    ...(t.groupId && { groupId: t.groupId }),
+    ...(t.settle && {
+      settleMark: t.settle.mark,
+      settleMarkedAt: t.settle.at,
+    }),
   };
 };
 const toTurn = (t: StoredTurn): FoundryAgentTurn => ({
@@ -783,6 +814,59 @@ function threadOf(
       granteeReads(t, grantee),
   );
 }
+/** The person's groups of threads in a workspace, in the order made. */
+const groupsOf = (workspaceId: string, userId: string) =>
+  state.groups.filter(
+    (g) => g.workspaceId === workspaceId && g.userId === userId,
+  );
+const toGroup = (g: StoredThreadGroup): FoundryAgentThreadGroup => ({
+  id: g.id,
+  name: g.name,
+  createdAt: g.createdAt,
+});
+/** The longest group name, and how many groups a person keeps per workspace. */
+const GROUP_NAME_MAX = 80,
+  GROUPS_MAX = 50;
+/**
+ * A group's name as the backend takes it: trimmed, 1 to 80 characters,
+ * unique among the person's groups whatever its case (`except` is the one
+ * renamed); a refusal otherwise.
+ */
+function groupName(
+  raw: unknown,
+  groups: StoredThreadGroup[],
+  except = "",
+): string | MockReply {
+  const name = typeof raw === "string" ? raw.trim() : "";
+  if (!name || [...name].length > GROUP_NAME_MAX || /\p{Cc}/u.test(name))
+    return fail(
+      "INVALID_ARGUMENT",
+      `name must be 1 to ${GROUP_NAME_MAX} characters, with no control characters`,
+    );
+  if (
+    groups.some(
+      (g) =>
+        g.id !== except &&
+        g.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+    )
+  )
+    return fail("ALREADY_EXISTS", `you already have a group called "${name}"`);
+  return name;
+}
+const SETTLES = [
+  "FOUNDRY_THREAD_SETTLE_UNSPECIFIED",
+  "FOUNDRY_THREAD_SETTLE_SETTLED",
+  "FOUNDRY_THREAD_SETTLE_KEPT",
+] as const;
+// The settings a person may store: UNSPECIFIED is one who never chose.
+const AUTO_SETTLES: readonly FoundryThreadAutoSettle[] = [
+  "FOUNDRY_THREAD_AUTO_SETTLE_OFF",
+  "FOUNDRY_THREAD_AUTO_SETTLE_HOUR",
+  "FOUNDRY_THREAD_AUTO_SETTLE_DAY",
+  "FOUNDRY_THREAD_AUTO_SETTLE_THREE_DAYS",
+  "FOUNDRY_THREAD_AUTO_SETTLE_WEEK",
+];
+
 function turnOf(
   workspaceId: string,
   userId: string,
@@ -4028,6 +4112,9 @@ export function queueAutomationTurn(p: {
       createdAt: now(),
       updatedAt: now(),
       deletedAt: null,
+      pinnedAt: null,
+      groupId: "",
+      settle: null,
     };
     state.threads.push(thread);
   }
@@ -5254,6 +5341,9 @@ export const agentRoutes: MockRoute[] = [
           createdAt: now(),
           updatedAt: now(),
           deletedAt: null,
+          pinnedAt: null,
+          groupId: "",
+          settle: null,
         };
         state.threads.push(thread);
       }
@@ -5404,9 +5494,16 @@ export const agentRoutes: MockRoute[] = [
       );
       // As the worker has them now: live, titled, active.
       for (const t of mine) advanceThread(t.id);
-      mine.sort(
-        (a, b) =>
-          b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id),
+      // Pinned first, newest pin first, then the rest by activity, as the
+      // backend pages them, so a pin long idle is on the first page.
+      mine.sort((a, b) =>
+        a.pinnedAt || b.pinnedAt
+          ? !a.pinnedAt
+            ? 1
+            : !b.pinnedAt
+              ? -1
+              : b.pinnedAt.localeCompare(a.pinnedAt) || b.id.localeCompare(a.id)
+          : b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id),
       );
       // The tokens it returns: a later page's offset.
       const token = req.query.get("pageToken") || "",
@@ -5417,11 +5514,16 @@ export const agentRoutes: MockRoute[] = [
           "page_token is not one this list returned",
         );
       const page = mine.slice(from, from + PAGE);
+      const autoSettle = state.autoSettle.get(
+        `${req.params.workspaceId} ${p.userId}`,
+      );
       return ok({
         threads: page.map(toThread),
         ...(from + PAGE < mine.length && {
           nextPageToken: String(from + PAGE),
         }),
+        groups: groupsOf(req.params.workspaceId!, p.userId).map(toGroup),
+        ...(autoSettle && { autoSettle }),
       } satisfies ListAgentThreadsResponse);
     },
   },
@@ -5468,6 +5570,134 @@ export const agentRoutes: MockRoute[] = [
           Object.assign(x, { status: "cancelled", finishedAt: now() });
       t.deletedAt = now();
       return ok({});
+    },
+  },
+  // How a person keeps their threads (backend/api/agent_organize.go): a pin,
+  // a group, a settle mark, none of it activity (updatedAt stays). What is
+  // left out stays; the settle mark is set first, then the pin, which
+  // clears a SETTLED mark.
+  {
+    method: "PATCH",
+    path: `${BASE}/threads/{id}`,
+    handle: (req) => {
+      const p = person(req);
+      if (!isPerson(p)) return p;
+      const ws = req.params.workspaceId!;
+      const t = threadOf(ws, p.userId, req.params.id!, p.grantee);
+      if (!t) return fail("NOT_FOUND", "thread not found");
+      const body = (req.body || {}) as Record<string, unknown>;
+      if (body.pinned !== undefined && typeof body.pinned !== "boolean")
+        return fail("INVALID_ARGUMENT", "pinned must be true or false");
+      if (body.groupId !== undefined && typeof body.groupId !== "string")
+        return fail("INVALID_ARGUMENT", "group_id must be a string");
+      const settle = SETTLES.find((x) => x === body.settle);
+      if (body.settle !== undefined && !settle)
+        return fail("INVALID_ARGUMENT", "settle is not a settle mark");
+      if (
+        body.groupId &&
+        !groupsOf(ws, p.userId).some((g) => g.id === body.groupId)
+      )
+        return fail("INVALID_ARGUMENT", "group_id is not one of your groups");
+      if (settle)
+        t.settle =
+          settle === "FOUNDRY_THREAD_SETTLE_UNSPECIFIED"
+            ? null
+            : { mark: settle, at: now() };
+      if (body.pinned === true) {
+        t.pinnedAt ??= now();
+        if (t.settle?.mark === "FOUNDRY_THREAD_SETTLE_SETTLED") t.settle = null;
+      } else if (body.pinned === false) t.pinnedAt = null;
+      if (typeof body.groupId === "string") t.groupId = body.groupId;
+      advanceThread(t.id);
+      return ok({ thread: toThread(t) } satisfies AgentThreadUpdateResponse);
+    },
+  },
+  {
+    method: "POST",
+    path: `${BASE}/thread-groups`,
+    handle: (req) => {
+      const p = person(req);
+      if (!isPerson(p)) return p;
+      const ws = req.params.workspaceId!,
+        body = (req.body || {}) as Record<string, unknown>,
+        groups = groupsOf(ws, p.userId);
+      const token =
+        typeof body.clientToken === "string" ? body.clientToken.trim() : "";
+      if (!token) return fail("INVALID_ARGUMENT", "client_token is required");
+      const again = groups.find((g) => g.clientToken === token);
+      if (again)
+        return ok({ group: toGroup(again) } satisfies AgentThreadGroupResponse);
+      const name = groupName(body.name, groups);
+      if (typeof name !== "string") return name;
+      if (groups.length >= GROUPS_MAX)
+        return fail(
+          "FAILED_PRECONDITION",
+          `you have ${GROUPS_MAX} groups, the most there can be; delete one first`,
+        );
+      const g: StoredThreadGroup = {
+        id: id("tgr"),
+        name,
+        workspaceId: ws,
+        userId: p.userId,
+        clientToken: token,
+        createdAt: now(),
+      };
+      state.groups.push(g);
+      return ok({ group: toGroup(g) } satisfies AgentThreadGroupResponse);
+    },
+  },
+  {
+    method: "PATCH",
+    path: `${BASE}/thread-groups/{id}`,
+    handle: (req) => {
+      const p = person(req);
+      if (!isPerson(p)) return p;
+      const groups = groupsOf(req.params.workspaceId!, p.userId),
+        g = groups.find((x) => x.id === req.params.id);
+      if (!g) return fail("NOT_FOUND", "group not found");
+      const name = groupName(
+        ((req.body || {}) as Record<string, unknown>).name,
+        groups,
+        g.id,
+      );
+      if (typeof name !== "string") return name;
+      g.name = name;
+      return ok({ group: toGroup(g) } satisfies AgentThreadGroupResponse);
+    },
+  },
+  {
+    method: "DELETE",
+    path: `${BASE}/thread-groups/{id}`,
+    handle: (req) => {
+      const p = person(req);
+      if (!isPerson(p)) return p;
+      const g = groupsOf(req.params.workspaceId!, p.userId).find(
+        (x) => x.id === req.params.id,
+      );
+      if (!g) return fail("NOT_FOUND", "group not found");
+      state.groups = state.groups.filter((x) => x !== g);
+      // Its threads stay, in no group.
+      for (const t of state.threads)
+        if (t.userId === p.userId && t.groupId === g.id) t.groupId = "";
+      return ok({});
+    },
+  },
+  {
+    method: "PUT",
+    path: `${BASE}/thread-settings`,
+    handle: (req) => {
+      const p = person(req);
+      if (!isPerson(p)) return p;
+      const autoSettle = AUTO_SETTLES.find(
+        (x) => x === ((req.body || {}) as Record<string, unknown>).autoSettle,
+      );
+      if (!autoSettle)
+        return fail(
+          "INVALID_ARGUMENT",
+          "auto_settle must be OFF, HOUR, DAY, THREE_DAYS or WEEK",
+        );
+      state.autoSettle.set(`${req.params.workspaceId} ${p.userId}`, autoSettle);
+      return ok({ autoSettle } satisfies AgentThreadSettings);
     },
   },
   {

@@ -15,7 +15,7 @@ import { useWorkspace } from "../../ui";
 import { dashboardQueries, setPublicLinks } from "../dashboards/queries";
 import { membersQuery } from "./members";
 
-// Settings › Sharing: whether the workspace's dashboards may be published at
+// Settings › Security's public links: whether the workspace's dashboards may be published at
 // public links. Owners turn them off for the whole workspace: every public
 // link of it then shows nothing at once and none can be published, until an
 // owner turns them on again (the links not unpublished meanwhile, and not

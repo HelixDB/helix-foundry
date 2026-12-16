@@ -32,7 +32,6 @@ import {
   isLiveRun,
   runImpact,
   assessing,
-  listTriggerText,
   moveNode,
   newNodeId,
   nextFire,
@@ -63,7 +62,11 @@ import {
   ACTIVE_POLL_MS,
   automationQueries,
 } from "@/web/areas/automations/queries";
-import { automationPaths, openAutomation } from "@/web/areas/automations/paths";
+import {
+  automationPaths,
+  openAutomation,
+  openAutomationRun,
+} from "@/web/areas/automations/paths";
 
 // An automation's spec as the site reads it (src/web/areas/automations/
 // model.ts), a port of the backend's package automation: what ParseSpec
@@ -870,9 +873,6 @@ describe("words", () => {
         names,
       ),
     ).toBe("at least 1 card waits for review in an ontology");
-    expect(listTriggerText("reviews_waiting", "o1", names)).toBe(
-      "When reviews wait in “Sales”",
-    );
     expect(triggerText({ kind: "document_arrived", set_id: "s1" }, names)).toBe(
       "documents arrive in “General”",
     );
@@ -901,20 +901,6 @@ describe("words", () => {
     expect(conditionText({ check: "count", op: "at_least", value: 1 })).toBe(
       "the count is at least 1",
     );
-    expect(listTriggerText("schedule", "", names)).toBe("On a schedule");
-    expect(listTriggerText("sync_finished", "c1", names)).toBe(
-      "After syncs of “Stripe”",
-    );
-    expect(listTriggerText("load_ready", "o1", names)).toBe(
-      "When a load of “Sales” is ready",
-    );
-    expect(listTriggerText("document_arrived", "s1", names)).toBe(
-      "When documents arrive in “General”",
-    );
-    expect(listTriggerText("generation_finished", "o1", names)).toBe(
-      "After drafts of “Sales”",
-    );
-    expect(listTriggerText("manual", undefined, names)).toBe("Run by hand");
   });
 
   it("says a notify step as this Foundry sends it", () => {
@@ -1784,6 +1770,22 @@ describe("the overview's reads", () => {
   });
 });
 
+describe("an agent's runs, a page at a time", () => {
+  const runs = automationQueries.runs("ws", "a 1");
+  it("shares one key between its page and the sidebar, and pages by token", () => {
+    expect(runs.queryKey).toEqual(["ws", "automations", "a 1", "runs"]);
+    expect(runs.initialPageParam).toBe("");
+    expect(
+      runs.getNextPageParam({ runs: [], nextPageToken: "50" }, [], "", [""]),
+    ).toBe("50");
+    // The last page says no more.
+    expect(runs.getNextPageParam({ runs: [] }, [], "", [""])).toBeUndefined();
+    expect(
+      runs.getNextPageParam({ nextPageToken: "" }, [], "", [""]),
+    ).toBeUndefined();
+  });
+});
+
 // How much each ontology an automation uses helped it, in words.
 describe("an automation's ontologies' impact", () => {
   const o = { ontologyId: "o1", ontologyName: "Sales" };
@@ -1962,4 +1964,16 @@ describe("the agents' paths", () => {
     ["/agents", undefined],
     ["/automations/a1", undefined],
   ])("opens %s as %s", (path, id) => expect(openAutomation(path)).toBe(id));
+
+  it.each([
+    ["/agents/a1/runs/r%201", "r 1"],
+    ["/agents/a1/runs/r1/more", "r1"],
+    ["/agents/a1/runs", undefined],
+    ["/agents/a1", undefined],
+    ["/agents/new", undefined],
+    ["/agents", undefined],
+    ["/automations/a1/runs/r1", undefined],
+  ])("opens the run of %s as %s", (path, id) =>
+    expect(openAutomationRun(path)).toBe(id),
+  );
 });

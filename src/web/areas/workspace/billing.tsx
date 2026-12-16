@@ -36,7 +36,7 @@ import {
   type Tier,
 } from "./plan";
 
-// Settings → Plan & billing: the workspace's Foundry plan (Free, Pro or Max)
+// Settings › Plan: the workspace's Foundry plan (Free, Pro or Max)
 // as Autumn reports it, buying Pro or Max (on Stripe Checkout, or at once with a card on file), switching
 // between them, cancelling and resuming at the period end, and the hosted
 // billing portal. Checkout returns here (the WFE's return URL is
