@@ -18,7 +18,6 @@ import type {
   RunAutomationRequest,
   UpdateAutomationRequest,
 } from "../../../shared/wfe";
-import { SELF_HOSTED } from "../../../shared/deployment";
 import { api, refusalOf } from "../../api";
 import { trackEvent, type AutomationCall } from "../../analytics";
 import { connectorsQuery } from "../data/data-api";
@@ -46,21 +45,6 @@ import { NO_STEP_EVENTS, foldStepEvents, type StepEvents } from "./run-view";
 
 const enc = encodeURIComponent;
 const at = (ws: string) => `/v1/workspaces/${enc(ws)}/foundry/automations`;
-
-/**
- * Whether this Foundry sends email: hosted always does; a standalone or team
- * install only once its owner set up SMTP (`local.mail`), which the
- * automations list's `email` says (the backend's `Host.SendsMail`, the same
- * value its notify worker runs on). Only a self-hosted build reads it, and
- * until it is read, or when the JSON leaves a false out, says none.
- */
-export function useSendsEmail(ws: string): boolean {
-  const list = useQuery({
-    ...automationQueries.list(ws),
-    enabled: SELF_HOSTED,
-  });
-  return !SELF_HOSTED || !!list.data?.email;
-}
 
 /** A live run's page, and an automation whose run is live, read again this often. */
 export const RUN_POLL_MS = 1500;

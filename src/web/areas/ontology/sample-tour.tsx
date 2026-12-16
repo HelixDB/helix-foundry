@@ -20,7 +20,6 @@ import {
 import { trackEvent } from "../../analytics";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
-import { useSendsEmail } from "../automations/queries";
 import {
   connectorsQuery,
   createConnector,
@@ -34,6 +33,7 @@ import {
   uploadDocument,
 } from "../documents/documents-api";
 import { sentence } from "../../api";
+import { useSendsEmail } from "../../workspaces";
 import { fileRead } from "../documents/model";
 import { AiGate, useAiConfigured } from "../workspace/ai-gate";
 import { AgentSetup } from "./agent-setup";
@@ -268,7 +268,7 @@ let walking = Promise.resolve();
 
 export function SampleTour() {
   const { id, role, name: workspace } = useWorkspace(),
-    mailed = useSendsEmail(id),
+    mailed = useSendsEmail(),
     qc = useQueryClient(),
     aiReady = useAiConfigured(),
     sample = useSampleOntology();

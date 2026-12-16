@@ -35,7 +35,7 @@ import {
 import { paths } from "../../paths";
 import { trackEvent } from "../../analytics";
 import { canManage, useWorkspace } from "../../ui";
-import { useSendsEmail } from "../automations/queries";
+import { useSendsEmail } from "../../workspaces";
 import { ConnectData } from "../data/connect-data";
 import { SignInReturn } from "../data/sign-in";
 import { connectorsQuery } from "../data/data-api";
@@ -345,7 +345,7 @@ export const forgetNewOntology = (ws: string) => {
 
 export function NewOntologyPage() {
   const { id, role, onboarding, name: workspace, user } = useWorkspace(),
-    mailed = useSendsEmail(id),
+    mailed = useSendsEmail(),
     navigate = useNavigate(),
     qc = useQueryClient(),
     [params, setParams] = useSearchParams();

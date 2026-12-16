@@ -30,7 +30,7 @@ import {
 } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
-import { useSendsEmail } from "../automations/queries";
+import { useSendsEmail } from "../../workspaces";
 import { connectorsQuery } from "../data/data-api";
 import { documentSetQueries } from "../documents/documents-api";
 import { andList } from "../documents/model";
@@ -101,7 +101,7 @@ export function GenerationPage({ generationId }: { generationId: string }) {
   const { id, role } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     qc = useQueryClient(),
-    mailed = useSendsEmail(id);
+    mailed = useSendsEmail();
   const query = useQuery(ontologyQueries.generation(id, o, generationId));
   const g = query.data?.generation;
   const now = useNow(tick(isLive(g))),

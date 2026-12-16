@@ -47,6 +47,7 @@ import {
   useTitle,
 } from "../../kit";
 import { useWorkspace } from "../../ui";
+import { useSendsEmail } from "../../workspaces";
 import { Inspector, RemoveStep } from "./inspector";
 import {
   KIND_HEADS,
@@ -78,7 +79,6 @@ import {
   saveLayout,
   updateAutomation,
   useNames,
-  useSendsEmail,
 } from "./queries";
 import {
   ApproveDialog,
@@ -344,7 +344,7 @@ function Editor({
     qc = useQueryClient(),
     lists = useNames(ws);
   // Whether notify steps email (useSendsEmail).
-  const email = useSendsEmail(ws);
+  const email = useSendsEmail();
   const phone = useMedia("(max-width: 760px)");
   const [params, setParams] = useSearchParams();
   const asked = params.get("tab") as Tab | null;

@@ -88,6 +88,7 @@ const configure = (config: {
   // Its owner set up SMTP (local.mail): it sends the emails people asked
   // for, as the backend's Host.SendsMail.
   localMail?: boolean;
+  automationsDisabled?: boolean;
 }) =>
   fetch(`${MOCK}/__mock/config`, {
     method: "POST",
@@ -2254,6 +2255,32 @@ test("runs an agent, which notes what it found where it can't email", async ({
   await expect(steps.getByRole("listitem").nth(2)).toContainText(
     "Not emailed: this install sends no email.",
   );
+});
+
+test("says a first draft is emailed once the install has SMTP", async ({
+  page,
+}) => {
+  // Whoami (the install's directory) says it emails, read before the shell
+  // opens, so the wizard never says otherwise first, and whether or not
+  // agents are on.
+  await configure({ localMail: true, automationsDisabled: true });
+  await createGlobex(page);
+  await page.getByRole("button", { name: "Set up here" }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Upload documents" }).click();
+  await (
+    await chooser
+  ).setFiles([file("renewals.md", "# Renewals\n\nGlobex renews every March.")]);
+  await expect(uploadCard(page, "renewals.md")).toContainText("Uploaded");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
+  await expect(
+    page.getByText(
+      "Foundry creates it, its agent drafts it, then Foundry loads it and emails you.",
+      { exact: true },
+    ),
+  ).toBeVisible();
 });
 
 test("emails what an agent found once the install has SMTP", async ({

@@ -224,10 +224,17 @@ export type WorkspaceMember = {
   directoryRole?: boolean;
 };
 
-/** v1WhoamiResponse: GET /v1/whoami. `workspaces` are the user's memberships. */
+/**
+ * v1WhoamiResponse: GET /v1/whoami. `workspaces` are the user's memberships.
+ * `sendsEmail` is a standalone or team install's directory's alone
+ * (contract/directory.swagger.json): whether it emails (local.mail, the
+ * backend's `Host.SendsMail`). Hosted's WFE sends none, as hosted always
+ * emails.
+ */
 export type WhoamiResponse = {
   user: User;
   workspaces?: WorkspaceMember[];
+  sendsEmail?: boolean;
 };
 
 // ---------------------------------------------------------------- Workspaces
@@ -5744,7 +5751,8 @@ export type AutomationRunSummary = {
 export type ListAutomationsResponse = {
   automations?: FoundryAutomation[];
   canCreate?: boolean;
-  // Whether a notify step emails here (false on a local build).
+  // Whether a notify step emails here: false on a standalone or team install
+  // without SMTP (the backend's Host.SendsMail, whoami's sendsEmail too).
   email?: boolean;
   summary?: AutomationRunSummary | null;
 };

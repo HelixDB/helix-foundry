@@ -36,12 +36,12 @@ import {
   type MockRoute,
 } from "../http";
 import {
-  LOCAL_TOKEN,
   config,
   db,
   isReply,
   membership,
   onReset,
+  sendsMail,
   type Membership,
 } from "../state";
 import { foundryPrecondition as refused } from "./ai";
@@ -104,8 +104,9 @@ import { roleLevel } from "./roles";
 //   the mock's scripted agent (./agent.ts queueAutomationTurn), and waits
 //   for it; a condition checks the step before it; a notify step "emails"
 //   (a local or team install's records that it sent none, unless
-//   `localMail` stands for its owner having set up SMTP, as the backend's
-//   `Host.SendsMail`, which the list's `email` says too). A failure stops
+//   `localMail` stands for its owner having set up SMTP: `sendsMail` in
+//   ../state.ts, the backend's `Host.SendsMail`, which the list's `email`
+//   and whoami's `sendsEmail` say too). A failure stops
 //   the steps after it.
 // A failed run holds the next back 5 minutes, doubling; 3 in a row pause
 // an active automation. A workspace keeps 50 automations and starts 200
@@ -124,7 +125,6 @@ type Knobs = {
   automationStepMs?: number;
   automationRunsPerDay?: number;
   automationsDisabled?: boolean;
-  localMail?: boolean;
 };
 const knobs = config as typeof config & Knobs;
 
@@ -229,12 +229,7 @@ onReset(() => {
   delete knobs.automationStepMs;
   delete knobs.automationRunsPerDay;
   delete knobs.automationsDisabled;
-  delete knobs.localMail;
 });
-
-// Whether this Foundry sends email: hosted always, a local or team install
-// only with SMTP set up (`localMail`).
-const sendsMail = () => !LOCAL_TOKEN || !!knobs.localMail;
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const clock = () => Date.now() + (knobs.automationClockMs ?? 0);

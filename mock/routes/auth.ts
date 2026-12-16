@@ -19,7 +19,9 @@ import {
   db,
   displayName,
   EMAIL_CODE,
+  LOCAL_TOKEN,
   PASSWORD_MIN,
+  sendsMail,
   SSO_DOMAIN,
   stats,
   type MockUser,
@@ -325,6 +327,8 @@ export const authRoutes: MockRoute[] = [
             timestamps: { createdAt: m.createdAt, updatedAt: now() },
             projectAccess: projectAccess(m),
           })),
+        // A local or team install's directory says whether it emails.
+        ...(LOCAL_TOKEN && { sendsEmail: sendsMail() }),
       } satisfies WhoamiResponse),
   },
 ];

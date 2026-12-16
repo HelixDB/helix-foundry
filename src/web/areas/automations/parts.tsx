@@ -24,6 +24,7 @@ import type {
 import { SourceLogo, type Status } from "../../kit";
 import { LOCAL } from "../../../shared/deployment";
 import { useWorkspace } from "../../ui";
+import { useSendsEmail } from "../../workspaces";
 import { membersQuery } from "../workspace/members";
 import {
   actionText,
@@ -39,7 +40,7 @@ import {
   TEMPLATES,
 } from "./model";
 import { automationPaths as paths } from "./paths";
-import { useSendsEmail, type useNames } from "./queries";
+import type { useNames } from "./queries";
 import type { TargetKind } from "./run-view";
 
 // What the automations' pages share: how an automation, a run and a step
@@ -224,13 +225,12 @@ const NEEDS: Record<Template["needs"][number], string> = {
 /**
  * The templates a new automation starts from on the canvas, each saying what
  * it needs that the workspace lacks. Where notify steps send no email (the
- * list's `email`, `useSendsEmail`: false on a standalone or team install
+ * `useSendsEmail`: false on a standalone or team install
  * without SMTP), the reviews digest, an email and nothing
  * else, isn't offered.
  */
 export function Templates({ lists }: { lists: ReturnType<typeof useNames> }) {
-  const { id: ws } = useWorkspace();
-  const email = useSendsEmail(ws);
+  const email = useSendsEmail();
   const has = {
     connector: !!lists.connectors.length,
     ontology: !!lists.ontologies.length,

@@ -13,8 +13,7 @@ import { Link } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { Button, ButtonLink, formatNumber, plural } from "../../kit";
 import { paths } from "../../paths";
-import { useWorkspace } from "../../ui";
-import { useSendsEmail } from "../automations/queries";
+import { useSendsEmail } from "../../workspaces";
 import { useOntology } from "../ontology/scope";
 import type { Decidable, Effect } from "./advice";
 import type { Walk } from "./walk";
@@ -60,7 +59,7 @@ export function WalkDone({
   spot: ReactNode;
 }) {
   const { id: o } = useOntology(),
-    mailed = useSendsEmail(useWorkspace().id);
+    mailed = useSendsEmail();
   const [spotShown, setSpotShown] = useState(true);
   const of = (kinds: readonly string[]) =>
     walk.order.filter((k) => kinds.includes(walk.outcomes.get(k)?.kind ?? ""));
