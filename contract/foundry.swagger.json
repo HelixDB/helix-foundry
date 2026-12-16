@@ -18012,7 +18012,7 @@
         },
         "email": {
           "type": "boolean",
-          "description": "Whether a notify step emails here: false on a standalone install, which\nsends no email and records the step as skipped."
+          "description": "Whether a notify step emails here: false on a standalone or team install\nwithout SMTP (local.mail), which sends no email and records the step as\nskipped. The site reads it too for whether a first draft's requester is\nemailed."
         },
         "summary": {
           "$ref": "#/definitions/v1FoundryAutomationRunSummary",
