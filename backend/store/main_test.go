@@ -25,6 +25,10 @@ var (
 	testDB *sql.DB
 	// testDSN opens testSchema, for a test that needs a connection of its own.
 	testDSN string
+	// wipeTables empties every table newTestStore resets, in one round trip
+	// (testDSN allows multiple statements). The tables are listed once, in
+	// TestMain: no store test creates or drops a table in testSchema.
+	wipeTables string
 )
 
 func TestMain(m *testing.M) {
@@ -38,6 +42,10 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	testDB = db
+	if wipeTables, err = wipeStatement(db); err != nil {
+		fmt.Fprintf(os.Stderr, "integration tests: %v\n", err)
+		os.Exit(1)
+	}
 	code := m.Run()
 	_ = db.Close()
 	os.Exit(code)
@@ -140,39 +148,45 @@ func id26(tag string) string {
 	return tag + strings.Repeat("0", width-len(tag))
 }
 
-// newTestStore returns a Store bound to the shared test connection. The
-// caller's table state is wiped on Cleanup so tests stay independent and
-// order-agnostic.
+// newTestStore returns a Store bound to the shared test connection, with every
+// table emptied first so tests stay independent and order-agnostic. Each test
+// empties the tables as it starts, so a test leaves its rows for the next one
+// to clear rather than clearing them again on Cleanup.
 func newTestStore(t *testing.T) store.Store {
 	t.Helper()
-	truncateAll(t)
-	t.Cleanup(func() { truncateAll(t) })
+	if _, err := testDB.Exec(wipeTables); err != nil {
+		t.Fatalf("empty the tables: %v", err)
+	}
 	return store.NewMySQL(testDB, hostWorkspaces{})
 }
 
-// truncateAll empties every table of the test schema but goose's.
-func truncateAll(t *testing.T) {
-	t.Helper()
-	rows, err := testDB.Query(`SELECT table_name FROM information_schema.tables
-WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND table_name <> 'goose_db_version'`)
+// wipeStatement is one DELETE per table of the test schema but goose's. The
+// schema has no foreign keys, triggers or AUTO_INCREMENT columns, so a DELETE
+// leaves a table as TRUNCATE would, without TRUNCATE's DDL (a dropped and
+// recreated tablespace, flushed to disk) on every table for every test.
+func wipeStatement(db *sql.DB) (string, error) {
+	rows, err := db.Query(`SELECT table_name FROM information_schema.tables
+WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND table_name <> 'goose_db_version'
+ORDER BY table_name`)
 	if err != nil {
-		t.Fatalf("list tables: %v", err)
+		return "", fmt.Errorf("list tables: %w", err)
 	}
-	var tables []string
+	defer rows.Close()
+	var stmts []string
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			t.Fatal(err)
+			return "", err
 		}
-		tables = append(tables, name)
+		stmts = append(stmts, "DELETE FROM `"+name+"`")
 	}
-	_ = rows.Close()
-	// The schema has no foreign keys, so a plain TRUNCATE works.
-	for _, table := range tables {
-		if _, err := testDB.Exec("TRUNCATE TABLE " + table); err != nil {
-			t.Fatalf("truncate %s: %v", table, err)
-		}
+	if err := rows.Err(); err != nil {
+		return "", err
 	}
+	if len(stmts) == 0 {
+		return "", errors.New("the test schema has no tables")
+	}
+	return strings.Join(stmts, ";\n"), nil
 }
 
 // createWorkspace adds a live workspace of the host's, as one would exist for
