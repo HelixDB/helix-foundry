@@ -2709,16 +2709,13 @@ export function threadScope(
             return { kind: "all" };
           case "only": {
             // The engine records a pin of the base as base alone: it is
-            // still that pick.
+            // still that pick. A record with no pin opened only base (an
+            // only record's opens are base or pinned), so it is every open.
             const pinned = record.opened.flatMap((o) =>
               o.by === "pinned" ? [o.subgraph] : [],
             );
             return pickOf(
-              pinned.length
-                ? pinned
-                : record.opened.flatMap((o) =>
-                    o.by === "base" ? [o.subgraph] : [],
-                  ),
+              pinned.length ? pinned : record.opened.map((o) => o.subgraph),
             );
           }
           case "route":
