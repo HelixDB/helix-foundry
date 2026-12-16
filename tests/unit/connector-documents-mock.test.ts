@@ -483,7 +483,10 @@ describe("Slack's, Notion's, Attio's, HubSpot's and Google Workspace's documents
 
   it("writes no Notion page once the choice leaves out the pages table, and empties its set", async () => {
     await connect("Tables only", {
-      notion: { token: "ntn_tables1234", tables: ["users", "customer_accounts"] },
+      notion: {
+        token: "ntn_tables1234",
+        tables: ["users", "customer_accounts"],
+      },
     });
     expect(await setOf("pages")).toBeUndefined();
     const connectorId = await connect("Acme Notion", {

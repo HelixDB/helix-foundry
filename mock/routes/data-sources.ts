@@ -3801,44 +3801,44 @@ export function documentStreams(
         stream: notionRowsOnly(s.notion) ? notionRowsStream : notionStream,
         // A choice without the pages table syncs no stream of it, so the
         // syncer's prune empties its set.
-        documents: (s.notion.tables?.length &&
-        !s.notion.tables.includes("pages")
-          ? null
-          : notionRowsOnly(s.notion)
-            ? notionRowTables(s.notion).flatMap(notionRowPages)
-            : notionPages
-        )?.map((p) => ({
-          externalId: p.id,
-          // notion.go's version: "2|", the page's last edit in RFC 3339
-          // (Go's, no trailing zeros) and the week of its weekly re-read,
-          // offset by its id so pages aren't all read again in one sync. A
-          // page read again unchanged is updated in place.
-          version: `2|${p.editedAt.replace(/\.?0+Z$/, "Z")}|${Math.floor(
-            (Math.floor(Date.parse(syncedAt) / 1000) +
-              Number(
-                createHash("sha256").update(p.id).digest().readBigUInt64BE() %
-                  BigInt(NOTION_REREAD),
-              )) /
-              NOTION_REREAD,
-          )}`,
-          at: p.editedAt,
-          title: p.title,
-          url: p.url,
-          // Its title and id, then its body; its last edit is its time.
-          text: [
-            `# ${p.title}`,
-            "",
-            `Page id: ${p.id}`,
-            "",
-            "## Overview",
-            "",
-            `${p.owner} keeps this page up to date.`,
-            "",
-            "- Status: in use",
-            `- Owner: ${p.owner}`,
-            "",
-          ].join("\n"),
-        })),
+        documents:
+          (s.notion.tables?.length && !s.notion.tables.includes("pages")
+            ? null
+            : notionRowsOnly(s.notion)
+              ? notionRowTables(s.notion).flatMap(notionRowPages)
+              : notionPages
+          )?.map((p) => ({
+            externalId: p.id,
+            // notion.go's version: "2|", the page's last edit in RFC 3339
+            // (Go's, no trailing zeros) and the week of its weekly re-read,
+            // offset by its id so pages aren't all read again in one sync. A
+            // page read again unchanged is updated in place.
+            version: `2|${p.editedAt.replace(/\.?0+Z$/, "Z")}|${Math.floor(
+              (Math.floor(Date.parse(syncedAt) / 1000) +
+                Number(
+                  createHash("sha256").update(p.id).digest().readBigUInt64BE() %
+                    BigInt(NOTION_REREAD),
+                )) /
+                NOTION_REREAD,
+            )}`,
+            at: p.editedAt,
+            title: p.title,
+            url: p.url,
+            // Its title and id, then its body; its last edit is its time.
+            text: [
+              `# ${p.title}`,
+              "",
+              `Page id: ${p.id}`,
+              "",
+              "## Overview",
+              "",
+              `${p.owner} keeps this page up to date.`,
+              "",
+              "- Status: in use",
+              `- Owner: ${p.owner}`,
+              "",
+            ].join("\n"),
+          })) ?? null,
       },
     ];
   if ("google" in s) {
