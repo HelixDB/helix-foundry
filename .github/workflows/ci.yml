@@ -98,14 +98,15 @@ jobs:
           docker rm -f agent
   # The suite runs serially within one server set (playwright.config.ts: the
   # mock WFE holds one shared state), so it is split across machines instead:
-  # each shard starts its own mock and app servers.
+  # each shard starts its own mock and app servers and runs an equal share of
+  # the tests (fullyParallel shards by test, not by file).
   e2e-shard:
-    name: e2e (shard ${{ matrix.shard }}/4)
+    name: e2e (shard ${{ matrix.shard }}/8)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
@@ -115,7 +116,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      # Next.js's build cache for the two e2e builds (their NEXT_DIST_DIR in
+      # Next.js's build cache for the three e2e builds (their NEXT_DIST_DIR in
       # playwright.config.ts), kept from the last run on the same lockfile.
       # Every run restores it; only merges into dev and main save it (below),
       # once per commit: a PR reads its base branch's copy, and per-branch and
@@ -126,10 +127,11 @@ jobs:
           path: |
             .next-e2e/cache
             .next-e2e-local/cache
+            .next-e2e-team/cache
           key: next-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
           restore-keys: next-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
       # Builds the app against the mock WFE: no secrets needed.
-      - run: pnpm e2e --shard=${{ matrix.shard }}/4
+      - run: pnpm e2e --shard=${{ matrix.shard }}/8
       # Every shard builds the same app, so one copy is enough.
       - if: github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && matrix.shard == 1
         uses: actions/cache/save@v4
@@ -137,6 +139,7 @@ jobs:
           path: |
             .next-e2e/cache
             .next-e2e-local/cache
+            .next-e2e-team/cache
           key: next-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
