@@ -238,6 +238,42 @@ func TestLimitsFromEnvironment(t *testing.T) {
 	}
 }
 
+// An install gives each Helix request of a load longer in local/.env, which
+// local/compose.yaml passes to foundry as these variables; a lease or a
+// backoff under twice the timeout stops it before it starts, naming the
+// variable to raise.
+func TestGraphTimeoutFromEnvironment(t *testing.T) {
+	secrets(t)
+	cfg, err := load("foundry.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults := foundryconfig.Defaults().Foundry.Graph
+	if g := cfg.foundry().Foundry.Graph; g.HelixTimeoutSecs != defaults.HelixTimeoutSecs || g.Lease != defaults.Lease || g.RetryBackoff != defaults.RetryBackoff {
+		t.Fatalf("foundry.graph helix_timeout_secs %d, lease %s, retry_backoff %s", g.HelixTimeoutSecs, g.Lease, g.RetryBackoff)
+	}
+	t.Setenv("HELIX_FOUNDRY__GRAPH__HELIX_TIMEOUT_SECS", "180")
+	t.Setenv("HELIX_FOUNDRY__GRAPH__LEASE", "6m")
+	t.Setenv("HELIX_FOUNDRY__GRAPH__RETRY_BACKOFF", "6m")
+	if cfg, err = load("foundry.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if g := cfg.foundry().Foundry.Graph; g.HelixTimeoutSecs != 180 || g.Lease != 6*time.Minute || g.RetryBackoff != 6*time.Minute {
+		t.Fatalf("foundry.graph helix_timeout_secs %d, lease %s, retry_backoff %s", g.HelixTimeoutSecs, g.Lease, g.RetryBackoff)
+	}
+	t.Setenv("HELIX_FOUNDRY__GRAPH__LEASE", "2m")
+	if _, err := load("foundry.yaml"); err == nil || !strings.Contains(err.Error(),
+		"foundry.graph.lease (FOUNDRY_GRAPH_LEASE) is 2m0s, under twice helix_timeout_secs (FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS) (180s): raise the lease to at least 6m0s") {
+		t.Fatalf("load = %v", err)
+	}
+	t.Setenv("HELIX_FOUNDRY__GRAPH__LEASE", "6m")
+	t.Setenv("HELIX_FOUNDRY__GRAPH__RETRY_BACKOFF", "5m")
+	if _, err := load("foundry.yaml"); err == nil || !strings.Contains(err.Error(),
+		"foundry.graph.retry_backoff (FOUNDRY_GRAPH_RETRY_BACKOFF) is 5m0s, under twice helix_timeout_secs (FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS) (180s): raise the backoff to at least 6m0s") {
+		t.Fatalf("load = %v", err)
+	}
+}
+
 // An install keeps its audit log for ever unless its .env says otherwise,
 // and a retention Foundry refuses stops it before it starts.
 func TestAuditRetentionFromEnvironment(t *testing.T) {

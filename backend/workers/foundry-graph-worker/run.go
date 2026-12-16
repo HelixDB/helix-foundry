@@ -977,8 +977,7 @@ func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version
 		r.snapshots.Forget(tables, result.Source)
 		return retry("the ontology agent could not read a synced table; Helix will retry", fmt.Errorf("source %s unavailable", result.Source))
 	case ontologyagent.IngestOutcomeUnknown:
-		return retry("a write may not have landed; Helix will retry once the database settles",
-			fmt.Errorf("mapping %s pass %s chunk %d: %s", result.Mapping, result.Pass, result.Chunk, result.Error))
+		return inDoubt(result, r.cfg.Host.Local)
 	case ontologyagent.IngestCancelled:
 		return retry("the load was stopped; Helix will retry", nil)
 	case ontologyagent.IngestDiffUnsupported:
@@ -988,6 +987,28 @@ func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version
 	default:
 		return retry("the database refused a write; Helix will retry", errors.New(result.Error))
 	}
+}
+
+// sweepFailed opens the agent's error for the constraint sweep that follows
+// a load's writes (the engine's IngestError::Sweep, "sweeping the created
+// entities: …"), whose outcome_unknown names no mapping: no chunk's write
+// was in doubt, and the store didn't answer the sweep's reads in time.
+const sweepFailed = "sweeping the created entities: "
+
+// inDoubt words an Ingest that ended outcome_unknown. A sweep's timeout comes
+// after the rows were written, so it says so, and, on a standalone install,
+// which setting gives each Helix request longer; anything else is a write
+// that may not have landed, the retry waiting for it to settle either way.
+func inDoubt(result ontologyagent.IngestResult, local bool) error {
+	if result.Mapping == "" && strings.HasPrefix(result.Error, sweepFailed) {
+		message := "the rows were written, but the constraint sweep after the write timed out; Helix will retry"
+		if local {
+			message += " (raising FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS, with FOUNDRY_GRAPH_LEASE and FOUNDRY_GRAPH_RETRY_BACKOFF at least twice it, gives it longer)"
+		}
+		return retry(message, errors.New(result.Error))
+	}
+	return retry("a write may not have landed; Helix will retry once the database settles",
+		fmt.Errorf("mapping %s pass %s chunk %d: %s", result.Mapping, result.Pass, result.Chunk, result.Error))
 }
 
 // mismatch ends an attempt that found the job's load held at storedVersion:
