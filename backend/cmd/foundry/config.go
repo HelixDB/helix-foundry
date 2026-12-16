@@ -109,8 +109,13 @@ type LocalConfig struct {
 	AWSSecrets AWSSecretsConfig `koanf:"aws_secrets"`
 	// Mail is the SMTP server the install emails through: off unless its
 	// host is set. Its password is local.secrets_dir's smtp-password or
-	// local.aws_secrets.smtp_password, never foundry.yaml's.
+	// local.aws_secrets.smtp_password, never foundry.yaml's or the
+	// environment's: local.mail has no field for it.
 	Mail localmail.Config `koanf:"mail"`
+	// mailPasswordFile is local.secrets_dir's smtp-password, when local.mail
+	// signs in with it (fillSecrets found it there, not empty): read again at
+	// every send, so a password init-secrets replaced is used at once.
+	mailPasswordFile string
 }
 
 // TeamConfig is a team install (local.team): its one workspace, who owns
@@ -261,6 +266,11 @@ func load(path string) (*Config, error) {
 			return nil, fmt.Errorf("load env: %w", err)
 		}
 	}
+	// local.mail has no password field, so one set here would be dropped
+	// unread: refused, naming where it goes.
+	if k.Exists("local.mail.password") {
+		return nil, errors.New("local.mail.password is never read from foundry.yaml or the environment: put the SMTP password in local.secrets_dir's smtp-password (local/.env's FOUNDRY_SMTP_PASSWORD) or local.aws_secrets.smtp_password")
+	}
 	var cfg Config
 	if err := k.UnmarshalWithConf("", &cfg, koanf.UnmarshalConf{
 		Tag: "koanf",
@@ -386,7 +396,7 @@ func (c *Config) validate() error {
 	if err := c.Local.Team.validate(c.Local.AWSSecrets); err != nil {
 		return err
 	}
-	if err := c.Local.Mail.Validate(c.Local.Team.Enabled, c.Local.Mail.Password != "" || c.Local.AWSSecrets.SMTPPassword != ""); err != nil {
+	if err := c.Local.Mail.Validate(c.Local.Team.Enabled, c.Local.mailPasswordFile != "" || c.Local.AWSSecrets.SMTPPassword != ""); err != nil {
 		return err
 	}
 	if strings.TrimSpace(c.AWS.Region) == "" {

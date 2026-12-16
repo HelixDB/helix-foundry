@@ -212,28 +212,16 @@ func replace(path, value string, mode fs.FileMode, owner ids) error {
 // fillSecrets fills each secret c lacks from local.secrets_dir, if it is
 // set: the site token, the store's secret, the database's password (into
 // db.dsn, when it has none), the connector key and, for local.mail with a
-// username, the SMTP password when the directory holds one. A value already
+// username, where the SMTP password is when the directory holds one. A value already
 // configured wins over the file. A secret it must fill that the directory
-// lacks is an error naming it.
+// lacks is an error naming it. The SMTP password alone isn't copied into c:
+// it is read from its file at every send, so a rotated one is used at once.
 func (c *Config) fillSecrets() error {
 	dir := c.Local.SecretsDir
 	if dir == "" {
 		return nil
 	}
-	read := func(file string) (string, error) {
-		b, err := os.ReadFile(filepath.Join(dir, file))
-		if errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("local.secrets_dir %s has no %s: run foundry init-secrets", dir, file)
-		}
-		if err != nil {
-			return "", fmt.Errorf("local.secrets_dir: %w", err)
-		}
-		v := string(bytes.TrimSpace(b))
-		if v == "" {
-			return "", fmt.Errorf("local.secrets_dir %s: %s is empty", dir, file)
-		}
-		return v, nil
-	}
+	read := func(file string) (string, error) { return readSecretFile(filepath.Join(dir, file)) }
 	for _, field := range []struct {
 		file string
 		to   *string
@@ -255,11 +243,15 @@ func (c *Config) fillSecrets() error {
 		*field.to = v
 	}
 	// The owner's to give: missing, local.mail's validation says where.
-	if m := &c.Local.Mail; m.Username != "" && m.Password == "" && c.Local.AWSSecrets.SMTPPassword == "" {
-		if _, err := os.Stat(filepath.Join(dir, secretSMTPPassword)); err == nil {
-			if m.Password, err = read(secretSMTPPassword); err != nil {
+	// Only its file is kept, read now to check it holds a password and again
+	// at every send (newMail).
+	if c.Local.Mail.Username != "" && c.Local.AWSSecrets.SMTPPassword == "" {
+		path := filepath.Join(dir, secretSMTPPassword)
+		if _, err := os.Stat(path); err == nil {
+			if _, err := read(secretSMTPPassword); err != nil {
 				return err
 			}
+			c.Local.mailPasswordFile = path
 		}
 	}
 	if strings.TrimSpace(c.DB.DSN) == "" || c.Local.AWSSecrets.DB != "" {
@@ -277,6 +269,26 @@ func (c *Config) fillSecrets() error {
 	}
 	c.DB.DSN = dsn.FormatDSN()
 	return nil
+}
+
+// readSecretFile is the secret in the file at path, its spaces trimmed: an
+// error naming the file when it is missing or empty, never holding the
+// secret.
+func readSecretFile(path string) (string, error) {
+	dir, file := filepath.Split(path)
+	dir = filepath.Clean(dir)
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("local.secrets_dir %s has no %s: run foundry init-secrets", dir, file)
+	}
+	if err != nil {
+		return "", fmt.Errorf("local.secrets_dir: %w", err)
+	}
+	v := string(bytes.TrimSpace(b))
+	if v == "" {
+		return "", fmt.Errorf("local.secrets_dir %s: %s is empty", dir, file)
+	}
+	return v, nil
 }
 
 // runInitSecrets is `foundry init-secrets`:

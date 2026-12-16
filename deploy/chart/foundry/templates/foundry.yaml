@@ -52,9 +52,25 @@ spec:
         - name: work
           emptyDir: { sizeLimit: {{ .Values.persistence.work }} }
         - name: secrets
+          {{- if and (not $team) .Values.mail.host .Values.mail.passwordSecret.name }}
+          # The install's secrets and, as smtp-password beside them, the SMTP
+          # password from the Secret mail.passwordSecret names: foundry reads
+          # it from the directory at every send, so a change to that Secret
+          # is used once the kubelet updates the volume, with no restart.
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: {{ include "foundry.secretName" . }}
+              - secret:
+                  name: {{ .Values.mail.passwordSecret.name | quote }}
+                  items:
+                    - { key: {{ .Values.mail.passwordSecret.key | quote }}, path: smtp-password }
+          {{- else }}
           secret:
             secretName: {{ include "foundry.secretName" . }}
             defaultMode: 0440
+          {{- end }}
       {{- if not $team }}
       initContainers:
         - name: wait-for-mysql
@@ -132,7 +148,8 @@ spec:
             {{- with .Values.mail }}
             {{- if .host }}
             # Email over SMTP (local.mail): its password from Secrets Manager
-            # in team mode, else from the Secret passwordSecret names.
+            # in team mode, else the secrets volume's smtp-password, from the
+            # Secret passwordSecret names (never an environment variable).
             - { name: HELIX_LOCAL__MAIL__HOST, value: {{ .host | quote }} }
             {{- if .port }}
             - { name: HELIX_LOCAL__MAIL__PORT, value: {{ .port | toString | quote }} }
@@ -148,11 +165,6 @@ spec:
             {{- end }}
             {{- else }}
             - { name: HELIX_LOCAL__MAIL__TO, value: {{ .to | quote }} }
-            {{- if .passwordSecret.name }}
-            - name: HELIX_LOCAL__MAIL__PASSWORD
-              valueFrom:
-                secretKeyRef: { name: {{ .passwordSecret.name | quote }}, key: {{ .passwordSecret.key | quote }} }
-            {{- end }}
             {{- end }}
             {{- end }}
             {{- end }}

@@ -224,7 +224,7 @@ FOUNDRY_SMTP_TO=you@example.com
 
 - **`FOUNDRY_SMTP_TO`** is required: this install's owner has no email address of its own (Foundry calls it `owner@localhost`). Every email goes there.
 - **`FOUNDRY_SMTP_TLS`** is `starttls` (the default, port 587), `tls` (TLS from the first byte, port 465) or `none`. Foundry refuses a server that doesn't offer STARTTLS rather than send in the clear, and checks its certificate. `none` is for a relay you trust on your own network (port 25), and takes no username or password. `FOUNDRY_SMTP_PORT` sets another port.
-- **The password** never reaches Foundry's environment: the first service writes it into the `secrets` volume (`smtp-password`), replaces it when you change it, and keeps it when you remove the line. Use an app password where your provider has them (Gmail, Microsoft 365, Fastmail).
+- **The password** never reaches Foundry's environment: the first service writes it into the `secrets` volume (`smtp-password`), replaces it when you change it (`docker compose up -d` runs it again; Foundry reads the file at every send, so it uses the new one without a restart), and keeps it when you remove the line. Use an app password where your provider has them (Gmail, Microsoft 365, Fastmail).
 
 Foundry won't start with a setting it can't use (a sender or address that isn't one, a username without a password, a password over `none`), and says why in `docker compose logs foundry`. As it starts it checks it can sign in to the server and logs whether it could; it starts either way. Links in the emails open this install's site, `http://localhost:3000`, so they work on this computer. To turn email off, unset `FOUNDRY_SMTP_HOST`.
 

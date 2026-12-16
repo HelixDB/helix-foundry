@@ -88,8 +88,11 @@ helm template t "$chart" -f "$chart/ci/local-values.yaml" --set mail.host=smtp.a
   --set mail.to=ada@acme.example --set mail.passwordSecret.name=smtp >"$mail"
 has "$mail" 'HELIX_LOCAL__MAIL__HOST, value: "smtp\.acme\.example"' "local names the SMTP server"
 has "$mail" 'HELIX_LOCAL__MAIL__TO, value: "ada@acme\.example"' "local emails its owner"
-has "$mail" 'name: HELIX_LOCAL__MAIL__PASSWORD$' "local reads the password from a Secret"
-has "$mail" 'secretKeyRef: \{ name: "smtp", key: "password" \}' "the Secret is the one named"
+lacks "$mail" 'HELIX_LOCAL__MAIL__PASSWORD' "local puts no password in the environment"
+has "$mail" '^          projected:$' "local projects the password into the secrets volume"
+has "$mail" 'name: "smtp"$' "the Secret is the one named"
+has "$mail" '\{ key: "password", path: smtp-password \}' "as the secrets directory's smtp-password"
+lacks "$local" '^          projected:$' "local without mail keeps the plain secrets volume"
 lacks "$mail" 'HELIX_LOCAL__AWS_SECRETS__SMTP_PASSWORD' "local reads no AWS secret"
 mail=$work/mail-team.yaml
 # shellcheck disable=SC2086

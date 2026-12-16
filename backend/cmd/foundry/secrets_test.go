@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"io/fs"
@@ -399,27 +400,55 @@ func TestSMTPPasswordSecret(t *testing.T) {
 	if err := c.fillSecrets(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Local.Mail.Password != "" {
-		t.Fatal("read a password for local.mail without a username")
+	if c.Local.mailPasswordFile != "" {
+		t.Fatal("took a password for local.mail without a username")
 	}
 	c.Local.Mail.Username = "foundry"
 	if err := c.fillSecrets(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Local.Mail.Password != "rotated-password" {
-		t.Fatalf("password = %q", c.Local.Mail.Password)
+	if c.Local.mailPasswordFile != path {
+		t.Fatalf("password file = %q", c.Local.mailPasswordFile)
+	}
+	// Read at every send: init-secrets replacing it while foundry runs (a
+	// changed FOUNDRY_SMTP_PASSWORD and `docker compose up -d`, which
+	// restarts init-secrets alone) is used at the next send.
+	password, err := mailPassword(context.Background(), c)
+	if err != nil || password == nil {
+		t.Fatalf("password: %v", err)
+	}
+	if got, err := password(context.Background()); err != nil || got != "rotated-password" {
+		t.Fatalf("password = %q, %v", got, err)
+	}
+	if err := initSecrets(dir, own(), given("third-password"), logged(&log)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := password(context.Background()); err != nil || got != "third-password" {
+		t.Fatalf("after a rotation, password = %q, %v", got, err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(" \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := password(context.Background()); err == nil || strings.Contains(err.Error(), "third-password") {
+		t.Fatalf("an emptied file: %v", err)
+	}
+	if err := c.fillSecrets(); err == nil || !strings.Contains(err.Error(), "is empty") {
+		t.Fatalf("an empty file as foundry starts: %v", err)
 	}
 	// Given elsewhere, the file isn't read; and a directory without one
 	// leaves it to local.mail's validation to say where it goes.
-	c.Local.Mail.Password, c.Local.AWSSecrets.SMTPPassword = "", "smtp"
-	if err := c.fillSecrets(); err != nil || c.Local.Mail.Password != "" {
-		t.Fatalf("with local.aws_secrets.smtp_password: %q, %v", c.Local.Mail.Password, err)
+	c.Local.mailPasswordFile, c.Local.AWSSecrets.SMTPPassword = "", "smtp"
+	if err := c.fillSecrets(); err != nil || c.Local.mailPasswordFile != "" {
+		t.Fatalf("with local.aws_secrets.smtp_password: %q, %v", c.Local.mailPasswordFile, err)
 	}
 	c.Local.AWSSecrets.SMTPPassword = ""
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.fillSecrets(); err != nil || c.Local.Mail.Password != "" {
-		t.Fatalf("without the file: %q, %v", c.Local.Mail.Password, err)
+	if err := c.fillSecrets(); err != nil || c.Local.mailPasswordFile != "" {
+		t.Fatalf("without the file: %q, %v", c.Local.mailPasswordFile, err)
 	}
 }

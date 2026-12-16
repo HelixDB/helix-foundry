@@ -173,7 +173,10 @@ mail:
   to: ""
   # Local mode: an existing Secret in the release's namespace holding the
   # password, made outside the chart (team mode reads
-  # aws.secrets.smtpPassword). Needed with username.
+  # aws.secrets.smtpPassword). Needed with username. It is mounted as the
+  # secrets directory's smtp-password, never an environment variable, and
+  # read at every send: a changed Secret is used once the kubelet updates
+  # the volume.
   passwordSecret:
     name: ""
     key: password

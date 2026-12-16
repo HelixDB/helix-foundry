@@ -155,6 +155,9 @@ func run(parent context.Context, cfg *Config) error {
 	if team {
 		directorySvc.EnableTeam(cfg.teamPolicy(), cfg.Local.Team.WorkspaceName)
 	}
+	if fcfg.Host.SendsMail() {
+		directorySvc.EnableMail()
+	}
 	switch seeded, err := directorySvc.SeedWorkspace(ctx); {
 	case err != nil:
 		return err

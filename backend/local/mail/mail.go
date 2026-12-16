@@ -53,21 +53,20 @@ const (
 var defaultPort = map[TLS]int{StartTLS: 587, ImplicitTLS: 465, NoTLS: 25}
 
 // Config is local.mail: the SMTP server, who the emails are from and, on a
-// standalone install, the owner's address. Its password is never read from
-// foundry.yaml: local.secrets_dir's smtp-password (local/.env's
+// standalone install, the owner's address. It holds no password, so none
+// can be set in foundry.yaml or the environment: the Sender reads it at
+// each send from local.secrets_dir's smtp-password (local/.env's
 // FOUNDRY_SMTP_PASSWORD, which init-secrets writes there) or
-// local.aws_secrets.smtp_password give it, or a HELIX_LOCAL__MAIL__PASSWORD
-// a deployment sets from a secret of its own.
+// local.aws_secrets.smtp_password.
 type Config struct {
 	// Host is the SMTP server's name, which its certificate must hold. Empty
 	// turns mail off.
 	Host string `koanf:"host"`
 	// Port is the server's port; 0 is the mode's usual one.
 	Port int `koanf:"port"`
-	// Username and Password sign in (AUTH PLAIN, else LOGIN), over TLS
-	// only. No username signs in as no one.
+	// Username signs in (AUTH PLAIN, else LOGIN) with the password the
+	// Sender reads, over TLS only. No username signs in as no one.
 	Username string `koanf:"username"`
-	Password string `koanf:"password"`
 	// From is who the emails are from: an address, with a name or not
 	// ("Foundry <foundry@acme.com>").
 	From string `koanf:"from"`
@@ -122,8 +121,6 @@ func (c Config) Validate(team, hasPassword bool) error {
 		return fmt.Errorf("local.mail.host must be the SMTP server's name, got %q", c.Host)
 	case c.Port < 0 || c.Port > 65535:
 		return fmt.Errorf("local.mail.port is a port, 1 to 65535 (0 for the mode's usual one), got %d", c.Port)
-	case c.Password != "" && c.Username == "":
-		return errors.New("local.mail has a password but no username")
 	case c.Username != "" && c.Mode() == NoTLS:
 		return errors.New("local.mail.username needs TLS: with local.mail.tls none a password would go in plaintext")
 	case c.Username != "" && !hasPassword:
@@ -347,7 +344,10 @@ func checkAddress(addr string) error {
 	return nil
 }
 
-// parseFrom reads From: an address, with a name or not.
+// parseFrom reads From: an address, with a name or not. The name is
+// checked as decoded, as ParseAddress decodes an RFC 2047 encoded-word
+// (=?utf-8?q?A=0D=0AB?=): one holding a CR or LF would be refused at every
+// send, so it is refused here, as the install starts.
 func parseFrom(raw string) (*mail.Address, error) {
 	if hasControl(raw) {
 		return nil, errors.New("holds a control character")
@@ -355,6 +355,9 @@ func parseFrom(raw string) (*mail.Address, error) {
 	a, err := mail.ParseAddress(raw)
 	if err != nil {
 		return nil, fmt.Errorf("%q is not an address: %w", raw, err)
+	}
+	if hasControl(a.Name) {
+		return nil, fmt.Errorf("%q has a name holding a control character", raw)
 	}
 	if err := checkAddress(a.Address); err != nil {
 		return nil, err

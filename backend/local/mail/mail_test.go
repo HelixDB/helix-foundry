@@ -68,7 +68,8 @@ func TestValidate(t *testing.T) {
 		"a team's owner":            {ok, true, false, "a team install emails each member"},
 		"a password in plaintext":   {with(ok, func(c *Config) { c.TLS, c.Username = NoTLS, "foundry" }), false, true, "needs TLS"},
 		"a username, no password":   {with(ok, func(c *Config) { c.Username = "foundry" }), false, false, "needs a password"},
-		"a password, no username":   {with(ok, func(c *Config) { c.Password = "secret" }), false, true, "no username"},
+		"an encoded name with a line": {with(ok, func(c *Config) { c.From = "=?utf-8?q?A=0D=0AB?= <foundry@acme.com>" }), false, false,
+			"control character"},
 		"set, but no host or other": {Config{Port: 587}, false, false, "local.mail.host"},
 	} {
 		if err := c.cfg.Validate(c.team, c.pass); err == nil || !strings.Contains(err.Error(), c.want) {

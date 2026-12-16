@@ -64,8 +64,12 @@ func TestMailConfig(t *testing.T) {
 		"no owner":                {map[string]string{"HELIX_LOCAL__MAIL__TO": ""}, "local.mail.to is required"},
 		"a mode":                  {map[string]string{"HELIX_LOCAL__MAIL__TLS": "ssl"}, "local.mail.tls"},
 		"a username, no password": {map[string]string{"HELIX_LOCAL__MAIL__USERNAME": "foundry"}, "needs a password"},
-		"a password in the clear": {map[string]string{"HELIX_LOCAL__MAIL__USERNAME": "foundry", "HELIX_LOCAL__MAIL__PASSWORD": "pw",
-			"HELIX_LOCAL__MAIL__TLS": "none"}, "needs TLS"},
+		"a username in the clear": {map[string]string{"HELIX_LOCAL__MAIL__USERNAME": "foundry", "HELIX_LOCAL__MAIL__TLS": "none"},
+			"needs TLS"},
+		// local.mail has no password: one in the environment (or foundry.yaml)
+		// is refused rather than dropped unread.
+		"a password in the environment": {map[string]string{"HELIX_LOCAL__MAIL__USERNAME": "foundry", "HELIX_LOCAL__MAIL__PASSWORD": "pw"},
+			"never read"},
 		"no host, but the rest": {map[string]string{"HELIX_LOCAL__MAIL__HOST": ""}, "local.mail.host"},
 		"a site the links can't use": {map[string]string{"HELIX_LOCAL__SITE_ORIGIN": "http://127.0.0.1:3000"},
 			"foundry.notify.site_url"},
@@ -105,7 +109,7 @@ func TestTeamMail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Local.Mail.Password != "" || !cfg.foundry().Host.SendsMail() || cfg.foundry().Foundry.Notify.SiteURL != "https://foundry.acme.com" {
+	if cfg.Local.mailPasswordFile != "" || !cfg.foundry().Host.SendsMail() || cfg.foundry().Foundry.Notify.SiteURL != "https://foundry.acme.com" {
 		t.Fatalf("cfg = %+v", cfg.Local.Mail)
 	}
 	if _, _, err := newMail(context.Background(), cfg, nil); err == nil || !strings.Contains(err.Error(), "no value yet") {
