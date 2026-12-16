@@ -114,7 +114,7 @@ Traps when lining these up with the schema:
 3. Reuse `eval::assess::{Mode, Source, class, Error, Report, Tally}`, as `titles` does. Replay is the default; `--record` requires `--max-usd`.
 4. **Rows:** `hillclimb::Results::open(out)`, skip `is_graded` slots, `append` each row as it ends, then `write_trace` and `Summary::write_if_absent`. An answer the engine can't read is graded 0; a failed call is `Outcome::Failed` with a class.
 5. Add `Command::<Name>` and its dispatch in `bin/agent-eval.rs`, plus a usage line in its module doc. Print the report, and return `Err` if any row failed.
-6. Tests: parse refusals, hand-made grades, a scripted model recorded under `Cached`+`Metered` then replayed at $0, `not_recorded`, resume, `--only`, doctests. On the box: `cargo test -j 2 -p eval --lib <name>`, then `--doc`, `cargo clippy -p eval --all-targets -- -D warnings` and `cargo fmt --all -- --check`.
+6. Tests: parse refusals, hand-made grades, a scripted model recorded under `Cached`+`Metered` then replayed at $0, `not_recorded`, resume, `--only`, doctests. On the box: `cargo test -j 2 -p eval --lib <name>`, then `--doc`, `cargo clippy -j 2 -p eval --all-targets -- -D warnings` and `cargo fmt --all -- --check`.
 
 ## Adapters must
 

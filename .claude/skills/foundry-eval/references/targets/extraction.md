@@ -45,7 +45,7 @@ What each lever stales or ships: §6.
 
 ## 3. Evals and how to run one case
 
-All on the EC2 box (`../ec2.md`). No paid call without the user's yes. Build as `setup.sh` l.129 does: `cargo build --release --bin extract --bin derive --bin agent-eval`.
+All on the EC2 box (`../ec2.md`). No paid call without the user's yes. Build as `setup.sh` l.129 does: `cargo build -j 2 --release --bin extract --bin derive --bin agent-eval`.
 
 | Eval                                                                                                                        | Measures                                                                                                  | Gold                                                     | Live?                                                     |
 | --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------- |
@@ -92,11 +92,11 @@ agent-eval saved-load <load-dir> --out <out> --max-usd 2 \
 
 **Suite.** `agent-eval suite --baseline crates/eval/baseline/p0.json --phase LegalForm` (the shipped phase, `crates/eval/tests/suite.rs:18`); Helix: `--store helix --helix-url … --baseline crates/eval/baseline/p0-helix.json`.
 
-**Certify.** `agent-eval certify-cells --labels L.jsonl --ontology-version V --verifier anthropic/claude-sonnet-5-5@high --prompt-version 9 --out DIR`. Real-label check: `FACTS_LABELS=path cargo test -p eval --lib real_labels_are_counted_once_and_judged_as_reported -- --ignored`.
+**Certify.** `agent-eval certify-cells --labels L.jsonl --ontology-version V --verifier anthropic/claude-sonnet-5-5@high --prompt-version 9 --out DIR`. Real-label check: `FACTS_LABELS=path cargo test -j 2 -p eval --lib real_labels_are_counted_once_and_judged_as_reported -- --ignored`.
 
-**Planted verifier claims.** `ANTHROPIC_API_KEY=… EXTRACTOR_MODEL=claude-haiku-5-5 ABLATE=1 cargo test -p extraction --test layout_live -- --ignored --nocapture` (`VERIFIER_MODEL` default `claude-sonnet-5-5`).
+**Planted verifier claims.** `ANTHROPIC_API_KEY=… EXTRACTOR_MODEL=claude-haiku-5-5 ABLATE=1 cargo test -j 2 -p extraction --test layout_live -- --ignored --nocapture` (`VERIFIER_MODEL` default `claude-sonnet-5-5`).
 
-**No-model graph build.** `cargo test -p eval --test gold` (`eval::fake::Gold` over `crates/eval/fixtures/gold`): resolution and commit only, no prompts.
+**No-model graph build.** `cargo test -j 2 -p eval --test gold` (`eval::fake::Gold` over `crates/eval/fixtures/gold`): resolution and commit only, no prompts.
 
 **Adapter.** None maps extraction output yet (`../../../foundry-hillclimb/scripts/adapters/` has `agent-eval-ask`, `agent-eval-run`, `ask-quality`, `documents-live`, `findings-eval`, `voice-eval`, on `lib.mjs`). `score.py` writes run-level metrics only, so a per-document row needs per-doc triple counts: write `extraction-bench.mjs` on `lib.mjs` if a climb needs rows; else treat each full run as one sample and repeat runs.
 
@@ -177,4 +177,4 @@ agent-eval saved-load <load-dir> --out <out> --max-usd 2 \
 - **Verifier batches:** a claim's score depends on the other claims in its call. Compare claim-set changes with repeats, never one run.
 - **No export tool:** nothing exports a live Foundry load as a saved-load dir. Artifacts sit under `document.ArtifactKey(workspace, doc, key)` in the documents bucket; how the kit's loads were exported is undocumented.
 - **Memory store:** `saved-load` replays into a memory store, not Helix. Confirm a commit-path change on Helix (`suite --store helix`).
-- **Review advice** is a separate verify-model call (`backend/reviewadvice`); its target file `review-advice.md` is not written yet.
+- **Review advice** is a separate verify-model call (`backend/reviewadvice`); its target file is [review-advice.md](review-advice.md).

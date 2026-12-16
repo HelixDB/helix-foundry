@@ -8,21 +8,21 @@ Paths: `crates/…` and `bench/…` are the engine (ontology repo). `backend/…
 
 ## Quick audit
 
-| Check                              | How                                                                                 | Command (engine unless noted)                                                                                     |
-| ---------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Runs at all                        | replay a few cases (needs an earlier run's store)                                   | `agent-eval ask --fixture FIX --out OUT --questions q.json --replay`                                              |
-| Tapes match the code               | every `NotRecorded` or `Stale` is a changed request, not a model miss               | `python3 -I bench/e3_tapes.py fetch`, then `agent-eval ask-quality --set story`                                   |
-| CQ contamination                   | score the `cq` set apart from vague, out_of_scope and the hard sets                 | `agent-eval ask … --questions bench/ask/hard/orders.json`                                                         |
-| Eval vs production limits          | diff the eval's limits against `foundry.ask`                                        | `grep -n 'MaxReads:' backend/config/config.go` (foundry); `--limit-reads 12`                                      |
-| helix_query is live                | pass a real Helix, else every call fails                                            | `agent-eval ask … --helix-url http://localhost:6969`                                                              |
-| Contract pin                       | the two versions must be equal                                                      | `grep 'ContractVersion =' backend/ontologyagent/contract.go`; `grep 'CONTRACT_VERSION:' crates/agent/src/turn.rs` |
-| Frozen graders still pass          | re-grade committed answers at $0                                                    | `cargo test -p ask --test documents_live`                                                                         |
-| Grade a live run on frozen graders | held-out gate included                                                              | `DOCUMENTS_LIVE_RECORDED=live.jsonl cargo test -p ask --test documents_live recorded -- --nocapture`              |
-| Harness unchanged between arms     | `harness_sha` in `summary.json` (`backend/evals`, being built; the flag is planned) | `go run ./cmd/foundry-evals <eval> --out DIR --replay --expect-harness SHA` (foundry `backend/`)                  |
-| Headline recomputes                | mean over scored rows only (`M` = the metric)                                       | the `jq` line under this table                                                                                    |
-| Decisions floats                   | run on amd64 (CI or an x86 box)                                                     | `go test ./backend/findings/... ./backend/cmd/findings-eval/...` (decisions-access, read only)                    |
+| Check                              | How                                                                   | Command (engine unless noted)                                                                                     |
+| ---------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Runs at all                        | replay a few cases (needs an earlier run's store)                     | `agent-eval ask --fixture FIX --out OUT --questions q.json --replay`                                              |
+| Tapes match the code               | every `NotRecorded` or `Stale` is a changed request, not a model miss | `python3 -I bench/e3_tapes.py fetch`, then `agent-eval ask-quality --set story`                                   |
+| CQ contamination                   | score the `cq` set apart from vague, out_of_scope and the hard sets   | `agent-eval ask … --questions bench/ask/hard/orders.json`                                                         |
+| Eval vs production limits          | diff the eval's limits against `foundry.ask`                          | `grep -n 'MaxReads:' backend/config/config.go` (foundry); `--limit-reads 12`                                      |
+| helix_query is live                | pass a real Helix, else every call fails                              | `agent-eval ask … --helix-url http://localhost:6969`                                                              |
+| Contract pin                       | the two versions must be equal                                        | `grep 'ContractVersion =' backend/ontologyagent/contract.go`; `grep 'CONTRACT_VERSION:' crates/agent/src/turn.rs` |
+| Frozen graders still pass          | re-grade committed answers at $0                                      | `cargo test -j 2 -p ask --test documents_live`                                                                    |
+| Grade a live run on frozen graders | held-out gate included                                                | `DOCUMENTS_LIVE_RECORDED=live.jsonl cargo test -j 2 -p ask --test documents_live recorded -- --nocapture`         |
+| Harness unchanged between arms     | `harness_sha` in `summary.json` (Go evals; a mismatch exits 2)        | `go run ./cmd/foundry-evals <eval> --out DIR --replay --expect-harness SHA` (foundry `backend/`)                  |
+| Headline recomputes                | mean over scored rows only (`M` = the metric)                         | the `jq` line under this table                                                                                    |
+| Decisions floats                   | run on amd64 (CI or an x86 box)                                       | `go test ./backend/findings/... ./backend/cmd/findings-eval/...` (decisions-access, read only)                    |
 
-Headline: `jq -s '[.[]|select(.error==null)|.grade.M]|add/length' results.jsonl`
+Headline, over the rows the report scores (Go `truncated` and Rust `error` rows left out): `jq -s '[.[]|select((.status // "ok") == "ok")|.grade.M]|add/length' results.jsonl`
 
 ## 1. Task design
 
@@ -59,7 +59,7 @@ Headline: `jq -s '[.[]|select(.error==null)|.grade.M]|add/length' results.jsonl`
   - Ask: `HELD_OUT_GATE` (5 loads) in `crates/ask/tests/held_out_gate/mod.rs`.
   - Decisions (read only): `backend/api/testdata/drafts_heldout{,2,3,4}.json` with `*_intents.json`, swapped in by `FINDINGS_EVAL_DRAFTS_FILE`.
   - Extraction bench: held-out docs score 0.03 to 0.12 lower than pilot docs in the same run (`bench/RESULTS.md` l.61), so some tuning may fit the pilot.
-- **must_ask was never scored.** `fixture.rs:283,358` loads `gold/must_ask.json`, but `agent-eval run` drives one first Turn and committed `score.rs` ignores it. A drafting climb so far could not see question rounds. `score::score_round` (uncommitted, being built) scores it, and `agent-eval run --hillclimb DIR` is planned: use them before you claim anything about questions.
+- **must_ask was unscored until `score_round`.** `fixture.rs:283,358` loads `gold/must_ask.json`; the old `score.rs` ignored it, so earlier drafting results say nothing about question rounds. `score::score_round` (`crates/eval/src/score.rs`) now scores it, and `agent-eval run --hillclimb DIR` (or `rescore --hillclimb DIR`) writes those scores as rows: use them before you claim anything about questions.
 - **Model-made gold.**
   - Decisions `tests/findings/acme/labels.json`: 6 labels from plants, the other 44 from a second model (`rater`).
   - Assess verdicts are model output, never gold.
@@ -71,13 +71,13 @@ Headline: `jq -s '[.[]|select(.error==null)|.grade.M]|add/length' results.jsonl`
 
 **Plumbing is not a model failure**
 
-- `agent-eval ask` has no errors sidecar: a question that failed counts 0 in the CQ recall average (`crates/eval/src/ask/score.rs` header: "one not answered scores 0"). Read each failure's error before counting it. The hillclimb rows (`crates/eval/src/hillclimb.rs`, being built) put a failed attempt in `errors.jsonl` and give it `status: error` and no grade, out of every mean.
+- `agent-eval ask` has no errors sidecar: a question that failed counts 0 in the CQ recall average (`crates/eval/src/ask/score.rs` header: "one not answered scores 0"). Read each failure's error before counting it. The hillclimb rows (`crates/eval/src/hillclimb.rs`) put a failed attempt in `errors.jsonl` and give it `status: error` and no grade, out of every mean.
 - "No answer" is not a negative answer: a crash or empty reply must not land on `cannot_answer`.
 - `budget_exhausted` is a graded outcome. Report it as its own share, never as wrong.
 - A reply cut at `max_tokens` is `status: truncated`. Check the longest case fits. Ask steps get 16,000 tokens, 32,000 on reissue (`crates/ask/src/run.rs:99,106`). In the workspace eval (local branch workflow-code-tools), 6 of 13 Haiku misses on Founder's loop were replies cut at 16,384.
 - A stop at a call cap is not an answer: workspace-eval OpenCode runs that hit the cap showed as `answered`.
 - The voice eval (`backend/agent/voice_eval_test.go`) reports and never fails. Its counts are the result.
-- A case retried whole is graded strictly: passed only on retry is a fail, and every attempt's usage counts.
+- Retries: every attempt's usage counts. A case that passed after a retry is scored normally, not as a fail (a known gap, `runner-contract.md`): filter on `retries > 0` where that matters.
 
 **Eval config differs from production. Diff it before you trust a transfer.** The runner must call the app's real entry point, never a re-implementation.
 
@@ -93,7 +93,7 @@ Headline: `jq -s '[.[]|select(.error==null)|.grade.M]|add/length' results.jsonl`
 
 **Replay and tapes**
 
-- Engine tapes (`llm::messages::Tape`) are keyed by the sha256 of the whole request body (`Request::key`); the Go `tape` (`backend/evals/tape`, being built) is meant to match. Any byte of prompt, tool text, schema or limits wording makes the step `NotRecorded`, and E3 marks it `Fared::Stale`, never a pass.
+- Engine tapes (`llm::messages::Tape`) are keyed by the sha256 of the whole request body (`Request::key`); the Go `tape` (`backend/evals/tape/tape.go`) keys on the sha256 of canonical `{model, rep, n, request}` (`runner-contract.md`, Tapes). Any byte of prompt, tool text, schema or limits wording makes the step `NotRecorded`, and E3 marks it `Fared::Stale`, never a pass.
 - E3 tapes were last re-recorded 2026-11-06 (`crates/eval/tapes/e3.pin.json`), and `context.rs` changed after that (last 2026-12-14). Expect Stale on the current head. A real baseline needs `--record --max-usd`.
 - Replay makes only the baseline arm free. Every candidate prompt is a live recording.
 - E3 refuses tapes that are pinned but not fetched, for replay and recording. After a recording, `bench/e3_tapes.py pin` and commit the pin.
@@ -101,7 +101,7 @@ Headline: `jq -s '[.[]|select(.error==null)|.grade.M]|add/length' results.jsonl`
 **Served model**
 
 - E3 refuses any turn not served by `ASK_MODEL`, which is `HOSTED.ask` (`crates/eval/src/ask_quality.rs:220`).
-- The `foundry-evals` runner (being built) is to record the served model and whether it came from the response or the binding. Check it on a smoke case, then assert it on every row.
+- `foundry-evals` rows record the bound model (`meta.model_source: "binding"`, `backend/evals/runner/rows.go`): `llm.Model`'s stream carries no served id, so the served model isn't recorded. Check it at the provider on a smoke case.
 - Founder offers several providers per message. Name the one you mean.
 
 **Environment**

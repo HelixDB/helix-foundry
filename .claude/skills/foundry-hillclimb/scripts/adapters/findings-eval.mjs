@@ -20,12 +20,23 @@
 //                         "    rejected: ..."; the last line "N signals, N verified, N notes"
 //
 // Gates: a row is a gate (grade `pass`, 1 for PASS) unless its threshold starts "reported" or
-// it is REPORTED, which carry only their numbers (status "reported" when they have none); a
-// PENDING row is a harness error (it hasn't run). Every row but a lenses row also gets the first
-// "a/b" of its measured (`share`, else its first "x%" as a fraction) and its first "$x" (`usd`);
-// a lenses row gives one row a lens instead. Drafts: one row a text, recall and precision; a draft the
-// provider failed (couldn't answer, refused, took too long, call failed) is a harness error,
-// one cut at the output limit is "truncated". Replay: one row a signal, `verified`.
+// it is REPORTED, which carry only their numbers (status "reported" when they have none). These
+// are harness errors, not grades: a PENDING row (it hasn't run), and a FAIL row the harness
+// failed rather than the gate: measured "did not run" (drafts.go:46, gates.go:171: the go test
+// printed no total), or measured not the shape its gate's threshold says (`RUN_SHAPES`: those
+// gates print err.Error() as measured when a fixture, recording or replay fails to load).
+// Every row but a lenses row also gets `share`, the first "a/b" of its measured (else its first
+// "x%" as a fraction), the fraction the gate holds, higher better; none for a gate whose
+// threshold is an upper bound ("≤ 5%": lower is better) or a hunter row (its per-variant
+// `in_intent.*` say it). Read `share` per gate (case): its mean across gates mixes recalls,
+// precisions and rejection rates. A "$x" in measured is spend, `meta.harness_usd`, never a
+// grade. A lenses row gives one row a lens: `valid_read_share` (reads not refused as invalid),
+// its refused proposals and spend in meta. A swarm replay whose reads missed the recording
+// ("N not recorded" in its cost per run) marks every row of that swarm `meta.not_recorded` and
+// the summary `suspicious`: its verdicts rest on missing tape. Drafts: one row a text, recall
+// and precision; a draft the provider failed (couldn't answer, refused, took too long, call
+// failed) is a harness error, one cut at the output limit is "truncated". Replay: one row a
+// signal, `verified`.
 // `findings-eval swarm --out` JSON holds no grade a row could carry, so it is skipped, saying so.
 
 import process from "node:process";
@@ -47,6 +58,34 @@ const PROVIDER = [
 ];
 const CUT =
   "failed: the hunt was too long for the model to write in one answer";
+
+/**
+ * The measured a gate prints when it ran, by its threshold, for the gates that print
+ * err.Error() as measured when their inputs fail to load (decisions-access,
+ * backend/cmd/findings-eval). A FAIL row whose measured isn't its shape is a run error. `null`:
+ * the gate prints a row only on such an error.
+ */
+const RUN_SHAPES = new Map([
+  // gates.go:247-282 load and replay errors; gates.go:307 "%d/10"
+  ["100% (10/10), replayed and live", /^\d+\/10$/],
+  // gates.go:511 replay error; gates.go:525 "%d/%d"
+  ["6/6, replayed and live", /^\d+\/\d+$/],
+  // gates.go:544 load error; gates.go:551 "%d runs for %d hits (limit %d)"
+  ["≤ ⌈hits/20⌉ runs", /^\d+ runs for \d+ hits/],
+  // hunter.go:229,233 hunter errors; hunter.go:250 "found map[...]; baseline map[...]"
+  ["V6, V7, X13 proposed; no-op baseline 0", /^found map\[/],
+  // gates.go:414,418: "VC missed deals" is a row only when the VC fixture fails to load
+  ["see §14", null],
+]);
+
+/** A FAIL row's harness failure class, or undefined when the gate itself failed. */
+function harnessFailure(row) {
+  if (row.measured === "did not run") return "did_not_run";
+  if (!RUN_SHAPES.has(row.threshold)) return undefined;
+  return RUN_SHAPES.get(row.threshold)?.test(row.measured)
+    ? undefined
+    : "run_error";
+}
 
 /** A string's characters, so column offsets count runes as the Go printer does. */
 const runes = (s) => Array.from(s);
@@ -100,17 +139,20 @@ function tables(text) {
   return found;
 }
 
-/** The numbers a measured string gives, by the rules in the header. */
+/** A measured string's first fraction ("a/b", else "x%") and first "$x", by the header's rules. */
 function numbers(measured) {
-  const grade = {};
   const frac = /(\d+)\/(\d+)/.exec(measured);
   const pct = /(\d+(?:\.\d+)?)%/.exec(measured);
-  if (frac && Number(frac[2]) > 0)
-    grade.share = Number(frac[1]) / Number(frac[2]);
-  else if (pct) grade.share = Number(pct[1]) / 100;
   const usd = /\$(\d+(?:\.\d+)?)/.exec(measured);
-  if (usd) grade.usd = Number(usd[1]);
-  return grade;
+  return {
+    share:
+      frac && Number(frac[2]) > 0
+        ? Number(frac[1]) / Number(frac[2])
+        : pct
+          ? Number(pct[1]) / 100
+          : undefined,
+    usd: usd ? Number(usd[1]) : undefined,
+  };
 }
 
 /** A table row's items: the row, and for a lenses row one more a lens. */
@@ -135,11 +177,22 @@ function gateItems(row, path) {
     ];
   const report =
     row.status === "REPORTED" || row.threshold.startsWith("reported");
+  const failure =
+    row.status === "FAIL" && !report ? harnessFailure(row) : undefined;
+  if (failure)
+    return [
+      { ...base, error: row.measured || failure, failure_class: failure },
+    ];
   const lenses = row.gate.endsWith(": lenses");
+  const hunter = /\bproposed, \d+% in the intent/.test(row.measured);
   // A lenses row's numbers are each lens's, so they go on the lenses' own rows.
+  const { share, usd } = lenses ? {} : numbers(row.measured);
+  if (usd !== undefined) base.meta.harness_usd = usd;
   const grade = {
     ...(report ? {} : { pass: row.status === "PASS" ? 1 : 0 }),
-    ...(lenses ? {} : numbers(row.measured)),
+    ...(share !== undefined && !hunter && !row.threshold.startsWith("≤")
+      ? { share }
+      : {}),
   };
   const proven = /^(\d+) verified \((\d+) decisions\) of (\d+) proposals/.exec(
     row.measured,
@@ -179,18 +232,17 @@ function gateItems(row, path) {
         id: `${row.gate}.${name}`,
         prompt: `${row.gate}: ${name}`,
         tags: [stratum(row.gate), "lens"],
-        grade: {
-          ...(Number(reads) > 0
-            ? { invalid_read_share: Number(invalid) / Number(reads) }
-            : {}),
-          refused_proposals: Number(refused),
-          usd: Number(usd),
-        },
+        grade:
+          Number(reads) > 0
+            ? { valid_read_share: 1 - Number(invalid) / Number(reads) }
+            : {},
+        ...(Number(reads) > 0 ? {} : { status: "reported" }),
         tool_calls: Number(calls),
         meta: {
           source: path,
           stop,
           reads: Number(reads),
+          refused_proposals: Number(refused),
           harness_usd: Number(usd),
         },
       });
@@ -264,6 +316,7 @@ const { inputs, out, force } = parseArgs(process.argv.slice(2), {
   usage: USAGE,
 });
 const skipped = [];
+const suspicious = [];
 const items = [];
 for (const path of inputs) {
   const text = readText(path);
@@ -284,6 +337,17 @@ for (const path of inputs) {
       `${path}: ${unknown.length} table row(s) with no known result`,
     );
   const fromTables = rows.flatMap((r) => gateItems(r, path));
+  // swarm.go:159: "$C (R reads, M not recorded)": M reads the replay answered not_recorded.
+  for (const r of rows) {
+    const swarm = /^(.+): cost per run$/.exec(r.gate)?.[1];
+    const missed = Number(/, (\d+) not recorded\)/.exec(r.measured)?.[1] ?? 0);
+    if (!swarm || missed === 0) continue;
+    for (const item of fromTables)
+      if (item.id.startsWith(`${swarm}: `)) item.meta.not_recorded = missed;
+    suspicious.push(
+      `${path}: ${swarm} answered ${missed} read(s) not_recorded, so its verdicts rest on missing tape`,
+    );
+  }
   const drafts = draftItems(text, path);
   const replay = /^\d+ signals, \d+ verified, \d+ notes$/m.test(text)
     ? replayItems(text, path)
@@ -307,5 +371,8 @@ writeVariant({
     "per-finding precision verdicts (precision prints totals, its details only for rows that didn't pass)",
     "traces",
   ],
-  summary: { description: `findings-eval, ${inputs.length} output(s)` },
+  summary: {
+    description: `findings-eval, ${inputs.length} output(s)`,
+    suspicious: suspicious.length ? suspicious.join("; ") : undefined,
+  },
 });

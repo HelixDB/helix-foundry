@@ -75,6 +75,12 @@ export function reportsCleanly(flow) {
   return r.stderr;
 }
 
+/** The metric the lite report over `flow` heads with: build it with `reportsCleanly` first. */
+export const headline = (flow) =>
+  /Per-case values are the mean of <code>([^<]*)<\/code>/.exec(
+    readFileSync(join(flow, "report.html"), "utf8"),
+  )?.[1];
+
 /** The rows of `rows` with id `id`, by rep. */
 export const byId = (rows, id) =>
   rows.filter((r) => r.prompt_id === id).sort((a, b) => a.rep - b.rep);

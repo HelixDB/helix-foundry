@@ -2,7 +2,8 @@
 
 > **Local and unpushed.** This flow lives only on the `decisions-access` branches:
 > helix-foundry `11d113e1f` (2026-12-16) and ontology `2562b693c` (2026-12-15), engine contract 4.41.0, under
-> `/Users/xav/GitHub/decisions-worktrees/{helix-foundry,ontology}`. **Hold this file back** (and `findings-eval.mjs`)
+> `$DECISIONS_TREES/{helix-foundry,ontology}` (the user's local checkouts; ask where; the runbook is
+> `$DECISIONS_TREES/vr1-runbook.md`). **Hold this file back** (and `findings-eval.mjs`)
 > if the branch hasn't shipped. That tree is **read only**: `cat`, `git -C <dir> show decisions-access:<path>`,
 > `git archive`. Never checkout, build, commit or run tests in it. A recording job may be live there.
 
@@ -76,14 +77,15 @@ Exit 0 all PASS or REPORTED, 1 a FAIL (or an error), 2 only PENDING (recording m
 | `replay --recording f [--only text]`                                                              | each signal's gate verdict                                                                                                              | none                       | 1 recording                        |
 
 Run it on an EC2 box (`../ec2.md`: the template has no Go, install 1.26.3 there), never the laptop or the decisions tree.
-Copy, read only, to the exact path `../ec2.md` requires:
+Copy, read only, into a directory of its own (`../ec2.md` §9). Never over the synced `~/work/helix-foundry`: the
+untar mixes the two trees, and the next `--delete` sync wipes it.
 
 ```
-git -C /Users/xav/GitHub/decisions-worktrees/helix-foundry archive decisions-access \
-  | ssh <box> 'mkdir -p ~/work/helix-foundry && tar -x -C ~/work/helix-foundry'
+git -C "$DECISIONS_TREES/helix-foundry" archive decisions-access \
+  | ssh <box> 'mkdir -p ~/work/helix-foundry-decisions && tar -x -C ~/work/helix-foundry-decisions'
 ```
 
-Then, from `~/work/helix-foundry/backend`:
+Then, from `~/work/helix-foundry-decisions/backend`:
 
 ```
 # free
@@ -109,8 +111,8 @@ FINDINGS_EVAL_DRAFTS=live FINDINGS_EVAL_DRAFTS_FILE=testdata/drafts_heldout2.jso
 
 **Adapter:** `../../../foundry-hillclimb/scripts/adapters/findings-eval.mjs` maps findings-eval's outputs into
 hillclimb `results.jsonl` (its header says which inputs). Shared flags (`lib.mjs`): `--out DIR`, `--reps-from`,
-`--force`. PENDING rows are not scored: the adapter treats them as harness errors, never a zero (`../runner-contract.md`
-is cited elsewhere but **does not exist yet**).
+`--force`. PENDING rows are not scored: the adapter treats them as harness errors, never a zero
+([runner-contract.md](../runner-contract.md), Adapters must).
 
 What a climb can move, by sub-target:
 
@@ -123,15 +125,15 @@ What a climb can move, by sub-target:
 
 ## 4. Ground truth and contamination
 
-| Source                                                                                                    | Where                                                                                                                   | Made by                                                                                                                                           |
-| --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Acme plants P1-P14, P16 with expected numbers (P15 is a history golden, `testdata/history/acme-p15.json`) | `local/acme/eval/{planted.json,anchor.sql,anchor+7d.sql,eval-v1.json,eval-v2.json,crm_accounts.csv}`                    | `scripts/sample-company.mjs --plant`                                                                                                              |
-| VC fund: leads V*, non-leads X*, series T\*                                                               | `tests/findings/vc/planted.json`, `hunt.json`                                                                           | `scripts/vc-fund.mjs`                                                                                                                             |
-| 5k fund                                                                                                   | `tests/findings/vc/5k/` (gitignored, pinned by `5k.sha256`)                                                             | `node scripts/vc-fund.mjs --scale 5k`                                                                                                             |
-| Draft intents and answer sets                                                                             | `tests/findings/vc/drafts.json` (5, the gate)                                                                           | hand                                                                                                                                              |
-| Held-out drafts                                                                                           | `backend/api/testdata/drafts_heldout{,2,3,4}.json` + `*_intents.json` (4+10+10+10 = 34 texts)                           | "not used by any gate"; per their notes the drafter was changed for set 1-2 misses and set 3 was partly read; only set 4 is "never read per text" |
-| Precision labels                                                                                          | `tests/findings/acme/labels.json` (50)                                                                                  | 6 from plants, the rest `rater` "second AI model"                                                                                                 |
-| Engine gold (no model)                                                                                    | engine `crates/eval/fixtures/findings/{series,access}`, `cargo test -p eval --test findings` / `--test findings_access` | computed from rows                                                                                                                                |
+| Source                                                                                                    | Where                                                                                                                        | Made by                                                                                                                                           |
+| --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Acme plants P1-P14, P16 with expected numbers (P15 is a history golden, `testdata/history/acme-p15.json`) | `local/acme/eval/{planted.json,anchor.sql,anchor+7d.sql,eval-v1.json,eval-v2.json,crm_accounts.csv}`                         | `scripts/sample-company.mjs --plant`                                                                                                              |
+| VC fund: leads V*, non-leads X*, series T\*                                                               | `tests/findings/vc/planted.json`, `hunt.json`                                                                                | `scripts/vc-fund.mjs`                                                                                                                             |
+| 5k fund                                                                                                   | `tests/findings/vc/5k/` (gitignored, pinned by `5k.sha256`)                                                                  | `node scripts/vc-fund.mjs --scale 5k`                                                                                                             |
+| Draft intents and answer sets                                                                             | `tests/findings/vc/drafts.json` (5, the gate)                                                                                | hand                                                                                                                                              |
+| Held-out drafts                                                                                           | `backend/api/testdata/drafts_heldout{,2,3,4}.json` + `*_intents.json` (4+10+10+10 = 34 texts)                                | "not used by any gate"; per their notes the drafter was changed for set 1-2 misses and set 3 was partly read; only set 4 is "never read per text" |
+| Precision labels                                                                                          | `tests/findings/acme/labels.json` (50)                                                                                       | 6 from plants, the rest `rater` "second AI model"                                                                                                 |
+| Engine gold (no model)                                                                                    | engine `crates/eval/fixtures/findings/{series,access}`, `cargo test -j 2 -p eval --test findings` / `--test findings_access` | computed from rows                                                                                                                                |
 
 Traps:
 

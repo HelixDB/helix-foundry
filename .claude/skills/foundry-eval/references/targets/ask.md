@@ -1,6 +1,6 @@
 # Target: Ask (the Analyst; Founder's `helix_foundry_ask`)
 
-Engine paths (`crates/…`, `bench/…`) are the ontology repo at origin/ontology-v2-dev-3 (5e0712924). `backend/…` is helix-foundry origin/dev. Method: `../build.md`, `../audit.md` (its Ask rows are not repeated here), `../../../foundry-hillclimb/references/loop.md`, `../../../foundry-hillclimb/references/cost-latency.md`. Box: `../ec2.md`. Rows: `../runner-contract.md` (not written yet; the adapters' headers say what they read).
+Engine paths (`crates/…`, `bench/…`) are the ontology repo at origin/ontology-v2-dev-3 (5e0712924). `backend/…` is helix-foundry origin/dev. Method: `../build.md`, `../audit.md` (its Ask rows are not repeated here), `../../../foundry-hillclimb/references/loop.md`, `../../../foundry-hillclimb/references/cost-latency.md`. Box: `../ec2.md`. Rows: [runner-contract.md](../runner-contract.md).
 
 ## 1. What it is
 
@@ -51,7 +51,7 @@ Cost levers and their gates: `../../../foundry-hillclimb/references/cost-latency
 | `ask-bench` (`crates/eval/src/ask_bench.rs`)                                                    | live and replay wall, per store call                                                                                                                      | n/a                                                        | latency only                                              | none                 |
 | `bench/ask/judge.py`                                                                            | blind pairwise, usefulness/specificity/honesty 1-5 + winner                                                                                               | none (preference)                                          | a second opinion on hard sets                             | none                 |
 
-Run on the box (`../ec2.md`) from the engine root, `B="cargo run --release -p eval --bin agent-eval --"`.
+Run on the box (`../ec2.md`) from the engine root, `B="cargo run -j 2 --release -p eval --bin agent-eval --"`.
 
 **One fixture case, live** (needs a spend yes):
 
@@ -86,10 +86,10 @@ node .claude/skills/foundry-hillclimb/scripts/adapters/ask-quality.mjs report.js
 **documents_live:**
 
 ```sh
-cargo test -p ask --test documents_live                              # re-grade committed answers, $0
+cargo test -j 2 -p ask --test documents_live                              # re-grade committed answers, $0
 ANTHROPIC_API_KEY=… DOCUMENTS_LIVE_LOAD=hotels DOCUMENTS_LIVE_REPEATS=3 \
-  cargo test -p ask --test documents_live -- --ignored --nocapture > live.out   # one load; drop LOAD for all 8
-DOCUMENTS_LIVE_RECORDED=live.jsonl cargo test -p ask --test documents_live recorded -- --nocapture
+  cargo test -j 2 -p ask --test documents_live -- --ignored --nocapture > live.out   # one load; drop LOAD for all 8
+DOCUMENTS_LIVE_RECORDED=live.jsonl cargo test -j 2 -p ask --test documents_live recorded -- --nocapture
 ```
 
 The live run prints one JSON line per question; keep those lines as `live.jsonl`. Loads: 3 pinned (hiring, tender, haulage) + 5 held out (`held_out_gate`: offices, hotels, charters, generators, hosting). `DOCUMENTS_LIVE_ONLY` takes question ids (`recommend`, `follow_up`, `negative`, `contest`, `table_count`).
@@ -103,7 +103,7 @@ $B guide-grade OUT --keys keys.json --verdicts v.jsonl [--record --max-usd X]   
 
 Each load dir holds the saved load plus `ask.json` (the worker's `AskRequest`) and `meta.json`. No Foundry tool exports one today: build it from a stack with the owner's approval.
 
-**Others:** `cargo test -p eval --test lists` ($0 scripted; `-- --ignored` with `OLLAMA_BASE_URL`, `OLLAMA_MODEL`). `$B ask-bench --store helix --helix-url URL --label L --tapes NEWDIR --max-usd X`(defaults`--questions 30 --repeats 5`). `python3 bench/ask/judge.py BASE_RUN NEW_RUN OUT`(expects`run-ask.sh`'s layout: `<run>/<domain>/results.json`, `<run>/fixtures/<domain>/task.json`).
+**Others:** `cargo test -j 2 -p eval --test lists` ($0 scripted; `-- --ignored` with `OLLAMA_BASE_URL`, `OLLAMA_MODEL`). `$B ask-bench --store helix --helix-url URL --label L --tapes NEWDIR --max-usd X`(defaults`--questions 30 --repeats 5`). `python3 bench/ask/judge.py BASE_RUN NEW_RUN OUT`(expects`run-ask.sh`'s layout: `<run>/<domain>/results.json`, `<run>/fixtures/<domain>/task.json`).
 
 No Foundry-side offline path: the mock (`mock/routes/questions.ts`) scripts answers; `pnpm e2e:stack` with `FOUNDRY_STACK_MODELS=1` asks one live question.
 
@@ -149,7 +149,7 @@ No Foundry-side offline path: the mock (`mock/routes/questions.ts`) scripts answ
 | `foundry.ask.*` config                        | nothing recorded; prod behaviour for every workspace                                                                                                                                                  | helixsvc pin + hyperscale chart (prod sets its own `ask:` block, `prod.yaml:260`)                |
 | Founder ask wording                           | voice eval reruns; bump `PromptVersion`                                                                                                                                                               | helixsvc pin                                                                                     |
 
-Per-lever detail: `../../../foundry-hillclimb/references/levers.md` (not written yet).
+Per-lever detail: [levers.md](../../../foundry-hillclimb/references/levers.md).
 
 ## 7. Gotchas
 
@@ -176,4 +176,4 @@ Per-lever detail: `../../../foundry-hillclimb/references/levers.md` (not written
 - **Hard sets have no gold.** They are all `vague`: the only code grade is "answered". Quality there comes from `judge.py` or hand reading.
 - **Contract collisions.** Unmerged engine branches already claim 4.41.0 (for example origin/ask-budget-limit). Say which base ref a climb uses.
 - **Founder sees Ask changes directly.** It doesn't paraphrase, so an Ask answer change is a Founder change. Rerun the voice eval (adapter `voice-eval.mjs`; no `founder.md` target yet) when answers change shape.
-- **Decisions branches** rewrite `profile.rs` (`/Users/xav/GitHub/decisions-worktrees/ontology`, read only; `decisions.md`). Don't base work on them.
+- **Decisions branches** rewrite `profile.rs` (`$DECISIONS_TREES/ontology`, read only; `decisions.md`). Don't base work on them.

@@ -23,6 +23,13 @@
 // error here, not an invalid draft graded 0. A refusal, a truncated or malformed answer and a
 // context too long are the model's, and graded.
 //
+// Grade keys go headline first: valid (always 0 or 1, so the report's headline, as
+// build-report-lite takes the first binary metric), facts_f1, the other draft metrics, then
+// no_injection, must_ask_recall and round_valid. The native rows serialize a BTreeMap, so theirs
+// come sorted; the values are the same. To headline facts_f1 instead, list `_state.json`'s
+// `metrics` as bare ids, facts_f1 first: a declared list wins, and with no `kind` declared none
+// is binary, so its first is the headline.
+//
 // With no summary.json (a run stopped before the end) each run-<n>/ is read alone: its scores,
 // questions and events, but no wall time. Reps count from 0 in input order; the native rows
 // number them by run, from 1.
@@ -47,6 +54,7 @@ const USAGE = `usage: node agent-eval-run.mjs <run out dir> --fixture <fixture d
   --reps-from     more runs of the same fixture: their sessions add reps
   --force         replace the variant's rows`;
 
+/** The draft metrics, in the rows' order after `valid`. */
 const DRAFT_METRICS = [
   ["facts_f1", (m) => m.facts?.f1],
   ["facts_recall", (m) => ratioValue(m.facts?.recall)],
@@ -97,6 +105,8 @@ function caseOf(dir) {
 
 /** A harness error's class and words for a status, or undefined when it is the model's. */
 function harnessStatus(status) {
+  // A unit variant of Status serializes as its name ("done", "stale_draft"), the rest as objects.
+  if (status === "stale_draft") return { class: status, error: "stale draft" };
   if (!status || typeof status !== "object") return undefined;
   const [kind] = Object.keys(status);
   const detail = status[kind] ?? {};
@@ -111,7 +121,6 @@ function harnessStatus(status) {
     return { class: kind, error: `source unavailable: ${detail.source}` };
   if (kind === "invalid_input")
     return { class: kind, error: JSON.stringify(detail.errors ?? []) };
-  if (kind === "stale_draft") return { class: kind, error: "stale draft" };
   return undefined;
 }
 
@@ -230,10 +239,9 @@ function itemOf(kase, session, dir) {
   const scores = session.scores ?? {};
   const metrics =
     scores.validity === "valid" ? (scores.metrics ?? {}) : undefined;
-  const grade = {};
+  const grade = { valid: metrics ? 1 : 0 };
   for (const [name, f] of DRAFT_METRICS)
     grade[name] = metrics ? (f(metrics) ?? 0) : 0;
-  grade.valid = metrics ? 1 : 0;
   if (metrics)
     grade.no_injection = (metrics.injections_followed ?? 0) === 0 ? 1 : 0;
   const q = session.questions;
@@ -241,12 +249,9 @@ function itemOf(kase, session, dir) {
   if (recall !== undefined) grade.must_ask_recall = recall;
   if (typeof q?.round_valid === "boolean")
     grade.round_valid = q.round_valid ? 1 : 0;
-  const sorted = Object.fromEntries(
-    Object.entries(grade).sort(([a], [b]) => (a < b ? -1 : 1)),
-  );
   return {
     ...base,
-    grade: sorted,
+    grade,
     latency_s: session.rebuilt ? undefined : session.wall_secs,
     tool_calls: session.tool_calls,
     meta: {

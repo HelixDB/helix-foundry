@@ -1,0 +1,7 @@
+gate                                          threshold (plan §14)  measured                                                                                                                                                                                              result
+--------------------------------------------  --------------------  ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------  ------
+Swarm on acme.json, replay: lenses            reported              pricing: stopped done after 12 calls, 30 reads (3 refused as invalid), $0.4100, 1 refused proposals; churn: stopped cap after 20 calls, 0 reads (0 refused as invalid), $0.9000, 0 refused proposals  PASS
+Swarm on acme.json, replay: decisions proven  reported              4 verified (2 decisions) of 8 proposals by 2 agents; ended done                                                                                                                                       PASS
+Swarm on acme.json, replay: cost per run      ≤ $2.00               $1.3100 (30 reads, 2 not recorded)                                                                                                                                                                    PASS
+
+3 pass, 0 fail, 0 pending

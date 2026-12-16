@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   errorsAreNotGraded,
+  headline,
   reportsCleanly,
   run,
   testdata,
@@ -42,8 +43,8 @@ test("a row per session, graded as the native rows are; provider failures are er
   assert.equal(valid.grade.no_injection, 0);
   assert.equal(valid.grade.must_ask_recall, 0.5);
   assert.equal(valid.grade.round_valid, 1);
-  const keys = Object.keys(valid.grade);
-  assert.deepEqual(keys, [...keys].sort());
+  // Headline first: build-report-lite heads its report with the first binary metric.
+  assert.deepEqual(Object.keys(valid.grade).slice(0, 2), ["valid", "facts_f1"]);
   assert.equal(valid.model, "claude-opus-5-5-20261101");
   assert.equal(valid.latency_s, 61.5);
   assert.equal(valid.tool_calls, 2);
@@ -66,6 +67,26 @@ test("a row per session, graded as the native rows are; provider failures are er
 
   assert.deepEqual(r.traces, [`${ID}_rep0.json`, `${ID}_rep2.json`]);
   assert.equal(r.summary.model, "claude-opus-5-5-20261101");
+  reportsCleanly(r.flow);
+  assert.equal(headline(r.flow), "valid");
+});
+
+test("a stale_draft turn, a bare string status, is a harness error", (t) => {
+  const r = run(t, "agent-eval-run.mjs", [
+    data("stale"),
+    "--fixture",
+    data("fixture"),
+  ]);
+  assert.equal(r.code, 0, r.stderr);
+  const [stale, done] = r.rows;
+  assert.equal(stale.status, "error");
+  assert.equal(stale.error, "stale draft");
+  assert.deepEqual(
+    errorsAreNotGraded(r).map((e) => e.prompt_id),
+    [ID],
+  );
+  assert.equal(r.errors[0].failure_class, "stale_draft");
+  assert.equal(done.grade.valid, 0);
   reportsCleanly(r.flow);
 });
 

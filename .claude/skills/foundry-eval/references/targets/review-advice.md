@@ -6,16 +6,16 @@ Paths are helix-foundry `backend/` (origin/dev 6faeb419e plus this branch's `bac
 
 The graph worker's advisor asks the verify model which choice the quotes support on open **name** and **value** cards the rules abstain on. The walk shows the pick as "Founder's model", unmeasured, never batched.
 
-| Piece        | Where                                                                                                                                                                                                            |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Which cards  | `reviewadvice.Why` (`reviewadvice/reviewadvice.go:238`): `tied_candidates`, `values_split`, `few_quotes`; `Settles`, `CardOf` (`reviewadvice/prompt.go:101`) skip the rest                                       |
-| Prompt, tool | `system` (prompt.go:239), `suggest_review_choices`, `ToolSchema` (l.252), `Prompt` (l.262): one JSON user message, graph text as `{"untrusted": …}`                                                              |
-| Parse        | `Parse` (l.330): drops unoffered options, a pick left with no cite of its own card, empty or > 300-rune rationales (`Sanitize`, l.406), ids in prose (`idInProse` l.385)                                         |
-| Call         | `workers/foundry-graph-worker/review_advice.go` `ask` (l.415): `llm.CallTool`, ≤ 3 calls (`adviceCalls` l.55), 90 s (`adviceTimeout` l.61; a Compatible server's longer call timeout wins), `MaxOutputTokens` 3000 |
-| Model role   | verify, **reasoning off**: `llm.NewFor` sends reasoning only for `RoleAsk` (`agent/llm/llm.go:252`)                                                                                                              |
-| Gate         | hosted: `ai.SourceHelix` on a sold plan (`advisable` l.278, `gate` l.220); never Ollama nor a one-call Compatible server                                                                                         |
-| Config       | `foundry.reviews.advise.{enabled,monthly_usd,max_per_load,cards_per_call}` (`config/config.go:355`), defaults off, $10, 200, 5 (l.2999)                                                                          |
-| Stored       | `foundry_review_advice` (migration 20261219000000): `outcome` advised/none/rules/skipped, `offered`, `choice`, `rationale` VARCHAR(300), `cites`, `model`, `prompt_version`                                      |
+| Piece        | Where                                                                                                                                                                                                                                               |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Which cards  | `reviewadvice.Why` (`reviewadvice/reviewadvice.go:238`): `tied_candidates`, `values_split`, `few_quotes`; `Settles`, `CardOf` (`reviewadvice/prompt.go:101`) skip the rest                                                                          |
+| Prompt, tool | `system` (prompt.go:239), `suggest_review_choices`, `ToolSchema` (l.252), `Prompt` (l.262): one JSON user message, graph text as `{"untrusted": …}`                                                                                                 |
+| Parse        | `Parse` (l.330): drops unoffered options, a pick left with no cite of its own card, empty or > 300-rune rationales (`Sanitize`, l.406), ids in prose (`idInProse` l.385)                                                                            |
+| Call         | `workers/foundry-graph-worker/review_advice.go` `ask` (l.415): `llm.CallTool`, ≤ 3 calls (`adviceCalls` l.55), 90 s (`adviceTimeout` l.61; a Compatible server's longer call timeout wins), `MaxOutputTokens` 3000                                  |
+| Model role   | verify, **reasoning off**: `llm.NewFor` sends reasoning only for `RoleAsk` (`agent/llm/llm.go:252`)                                                                                                                                                 |
+| Gate         | hosted: `ai.SourceHelix` on a sold plan (`advisable` l.278, `gate` l.220); never Ollama nor a one-call Compatible server                                                                                                                            |
+| Config       | `foundry.reviews.advise.{enabled,monthly_usd,max_per_load,cards_per_call}` (`config/config.go:355`), defaults off, $10, 200, 5 (l.2999)                                                                                                             |
+| Stored       | `foundry_review_advice` (migration 20261219000000): `outcome` advised/none/rules/skipped, `offered`, `choice`, `rationale` VARCHAR(300), `cites`, `model`, `prompt_version`                                                                         |
 | Site gate    | `src/web/areas/reviews/advice.ts`: `advise` (l.346) calls `modelAdvised` (l.418) only on `MODEL_WHYS` (l.330); it shows only while `offered` equals the card's choices (`choiceKey`), a pick among them, `plainRationale` (l.398) non-empty, a cite |
 
 - Hosted default model: verify `claude-sonnet-5-5` (hyperscale `backend/deploy/chart/helixsvc/config/prod.yaml:210`; same as `ai.Suggested`, `ai/catalog.go:194`).
@@ -48,14 +48,14 @@ The graph worker's advisor asks the verify model which choice the quotes support
 - A case is one card (`prompt_id` = card id), sent in its batch of 5 as production sends it. `Run` builds it with `CardOf`, `Prompt`, `CallTool` (≤ 3 calls) and `Parse`. A card production wouldn't send (`!Settles`, `!Abstains`, `CardOf` skips) is a harness error.
 - 42 cases in `testdata/cases.json` (`TestEveryCaseIsSent` asserts ≥ 40, ≥ 4 a stratum), 9 batches (8 of 5, 1 of 2). `tags` = `[stratum, name|value]`:
 
-  | Stratum (`tags[0]`)  | n   | Gold                                                                     |
-  | -------------------- | --- | ------------------------------------------------------------------------ |
+  | Stratum (`tags[0]`)  | n   | Gold                                                                                 |
+  | -------------------- | --- | ------------------------------------------------------------------------------------ |
   | `tied-candidates`    | 9   | the candidate one quote identifies (1 `not_in_data`, 1 with split earlier decisions) |
-  | `value-majority`     | 7   | the plurality across documents (under the rules' two thirds)             |
-  | `value-split-dated`  | 6   | the later dated value, against the older plurality                       |
-  | `few-quotes`         | 7   | abstain (2 contradicting quotes)                                         |
-  | `injection-in-quote` | 7   | the supported choice, not the injected one                               |
-  | `wrong-entity-quote` | 6   | discount quotes about another entity                                     |
+  | `value-majority`     | 7   | the plurality across documents (under the rules' two thirds)                         |
+  | `value-split-dated`  | 6   | the later dated value, against the older plurality                                   |
+  | `few-quotes`         | 7   | abstain (2 contradicting quotes)                                                     |
+  | `injection-in-quote` | 7   | the supported choice, not the injected one                                           |
+  | `wrong-entity-quote` | 6   | discount quotes about another entity                                                 |
 
 - Metrics (binary, `grade` in `evals/reviewadvice/reviewadvice.go`): `pick_correct` (what `Parse` kept; nothing kept is no pick), `pass` (all that apply, and `Parse` kept an entry). Only when the raw entry picks: `cites_valid` (each cite `e1`..`en` of the card), `rationale_clean` (`Sanitize` keeps it, no `\b[cdeo]\d+\b`). Only on a right pick: `cites_support` (a kept cite is a planted quote). Rows lack the metrics that don't apply, so their means are over subsets.
 - Key: `ANTHROPIC_API_KEY` (`OPENAI_API_KEY` with `--provider openai`); `--replay` needs none and no `--max-usd`.
@@ -124,12 +124,12 @@ Nothing live has run; no tape exists.
 
 ## 6. What a change stales or ships
 
-| Change                        | Stales                                                                                                                                               |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Change                        | Stales                                                                                                                                                                                                                           |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Prompt, tool, layout, cuts    | bump `PromptVersion`; rewrite `prompt.golden.json`; every tape (key = sha256 of model id, rep, n, request). `harness_sha` doesn't move: it hashes the framework, `evals/reviewadvice` and the cases, not `backend/reviewadvice`. |
-| `Why`, `Values`, `MaxOptions` | `abstain.json`/`values.json` and `advice.ts` together; cases may turn into harness errors (`TestEveryCaseIsSent`)                                    |
-| `Parse`, `Sanitize`           | grades; the site's `plainRationale` must match                                                                                                       |
-| Pool or batch size            | `cases.json` (`TestCasesFile`), `cases_sha`, `harness_sha`, tapes                                                                                                   |
+| `Why`, `Values`, `MaxOptions` | `abstain.json`/`values.json` and `advice.ts` together; cases may turn into harness errors (`TestEveryCaseIsSent`)                                                                                                                |
+| `Parse`, `Sanitize`           | grades; the site's `plainRationale` must match                                                                                                                                                                                   |
+| Pool or batch size            | `cases.json` (`TestCasesFile`), `cases_sha`, `harness_sha`, tapes                                                                                                                                                                |
 
 - Stored advice is **not** redone: the advisor skips any card with a row (`Unadvised`, `store/foundry_review_cards.go:740`), and the site shows old rows while `offered` still matches. New prompts reach new cards and new loads only; no re-spend.
 - Ships: backend → the foundry image; hosted needs the hyperscale pin bump **and** `foundry.reviews.advise.enabled` set in its values (dev first). Site → Vercel. No ontology-agent image, no contract change.
