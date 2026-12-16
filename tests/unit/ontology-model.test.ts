@@ -2064,6 +2064,13 @@ describe("Ask's path", () => {
     expect(ontologyPaths.ask("o", { focus: "Customer:k", new: true })).toBe(
       "/ask/o?focus=Customer%3Ak&new=1",
     );
+    // A subgraph's Ask about it: the Analyst's pick and Founder's message.
+    expect(
+      ontologyPaths.ask("o", {
+        subgraph: "billing",
+        about: "the billing subgraph",
+      }),
+    ).toBe("/ask/o?about=the+billing+subgraph&subgraph=billing");
   });
 });
 

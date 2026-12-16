@@ -160,7 +160,10 @@ export const ontologyPaths = {
   // would show the threads. The page keeps `?load=` as the other views do.
   // On Founder's page (founder-page.tsx), `chat` is one of Founder's
   // threads, `thread` an Analyst thread read only, and `about` a name a new
-  // chat's message starts with.
+  // chat's message starts with. On the Analyst's page, `subgraph` preselects
+  // asking only that subgraph of a version with subgraphs (a name the load's
+  // version lacks is dropped); Founder's page ignores it, as the Analyst's
+  // ignores `about`.
   ask: (
     ontologyId: string,
     view?: {
@@ -168,6 +171,7 @@ export const ontologyPaths = {
       chat?: string;
       focus?: string;
       about?: string;
+      subgraph?: string;
       new?: boolean;
     },
   ) => {
@@ -176,6 +180,7 @@ export const ontologyPaths = {
     if (view?.chat) q.set("chat", view.chat);
     if (view?.focus) q.set("focus", view.focus);
     if (view?.about) q.set("about", view.about);
+    if (view?.subgraph) q.set("subgraph", view.subgraph);
     if (view?.new) q.set("new", "1");
     return "/ask/" + enc(ontologyId) + (q.size ? "?" + q : "");
   },
