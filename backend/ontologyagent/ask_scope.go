@@ -6,8 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"unicode/utf8"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // ask_scope.go is where a question of a version with subgraphs reads
@@ -19,37 +20,22 @@ import (
 const (
 	// MaxSubgraphs is the most subgraphs an ontology declares, so the most
 	// names a scope gives.
-	MaxSubgraphs = 16
+	MaxSubgraphs = model.MaxSubgraphs
 	// maxSubgraphNameBytes bounds a subgraph's name, in bytes; a hint is
 	// bounded alike, in characters.
 	maxSubgraphNameBytes = 64
-	// internalPrefix starts every name Foundry keeps for itself.
-	internalPrefix = "foundry_"
 )
-
-// reservedSubgraphs are the words no subgraph is named: what a scope, a
-// filter or Foundry's own labels say.
-var reservedSubgraphs = []string{"all", "auto", "bridges", "default", "foundry", "none"}
 
 // ValidSubgraphName reports whether name is a subgraph's name as the engine
 // reads one (ask_request.json $defs/SubgraphName): a lower-case letter, then
 // lower-case letters, digits or `_`, at most 64 bytes, and not `all`,
-// `auto`, `bridges`, `default`, `foundry`, `none` or `foundry_…`.
+// `auto`, `bridges`, `default`, `foundry`, `none` or `foundry_…`. It is
+// model.ValidSubgraphName, which the store's question scopes check too.
 //
 //	ValidSubgraphName("billing")    // true
 //	ValidSubgraphName("Billing")    // false
 //	ValidSubgraphName("foundry_x")  // false
-func ValidSubgraphName(name string) bool {
-	if name == "" || len(name) > maxSubgraphNameBytes || name[0] < 'a' || name[0] > 'z' {
-		return false
-	}
-	for _, c := range []byte(name) {
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
-			return false
-		}
-	}
-	return !slices.Contains(reservedSubgraphs, name) && !strings.HasPrefix(name, internalPrefix)
-}
+func ValidSubgraphName(name string) bool { return model.ValidSubgraphName(name) }
 
 // The engine's words for a scope it refuses (crates/ask contract.rs), which
 // the API shows the asker as they are.

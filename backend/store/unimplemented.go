@@ -891,6 +891,10 @@ func (u Unimplemented) ListFoundryQuestionHistory(context.Context, *model.Foundr
 	u.unimplemented("ListFoundryQuestionHistory")
 	return nil, nil
 }
+func (u Unimplemented) ListFoundryQuestionThreadScopes(context.Context, *model.FoundryQuestion, int) ([]model.ThreadScopeRow, error) {
+	u.unimplemented("ListFoundryQuestionThreadScopes")
+	return nil, nil
+}
 func (u Unimplemented) ListFoundryQuestionEvents(context.Context, string, int, int) ([]model.FoundryQuestionEvent, error) {
 	u.unimplemented("ListFoundryQuestionEvents")
 	return nil, nil

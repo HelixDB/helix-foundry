@@ -224,6 +224,7 @@ type ReadStore interface {
 	GetFoundryQuestionByClientToken(ctx context.Context, ontologyID, clientToken string) (*model.FoundryQuestion, error)
 	ListFoundryQuestions(ctx context.Context, ontologyID, threadID, pageToken string, limit int, grantee *access.Principal) ([]*model.FoundryQuestion, string, error)
 	ListFoundryQuestionHistory(ctx context.Context, q *model.FoundryQuestion, limit int) ([]*model.FoundryQuestion, error)
+	ListFoundryQuestionThreadScopes(ctx context.Context, q *model.FoundryQuestion, limit int) ([]model.ThreadScopeRow, error)
 	ListFoundryQuestionEvents(ctx context.Context, questionID string, afterSeq, limit int) ([]model.FoundryQuestionEvent, error)
 	SumFoundryQuestionSpend(ctx context.Context, workspaceID string, since time.Time) (model.FoundryQuestionSpend, error)
 	// What loads and questions spent on each UTC day from since on (Settings › Usage's days).
