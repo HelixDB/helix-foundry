@@ -130,6 +130,10 @@ aws:
     # RDS's own secret for the master user (manage_master_user_password):
     # JSON {"username", "password"}, rotated by RDS.
     db: ""
+    # The SMTP server's password (mail, below), a plain string the customer
+    # puts there: needed with mail.username. Read as foundry starts, which
+    # refuses while it has no value, and again at every send.
+    smtpPassword: ""
 
 # Team mode: the MySQL 8.0 database (RDS). Its password is aws.secrets.db's.
 mysql:
@@ -149,6 +153,30 @@ mysql:
 storage:
   s3:
     bucket: ""
+
+# Email, off until host is set (local/README.md, Email): foundry then sends
+# what people asked for (a first draft loaded, an agent's run or pause), and
+# nothing else, over SMTP. Team mode emails each member at the address their
+# identity provider verified; local mode emails `to`, required there.
+mail:
+  # Such as smtp.example.com.
+  host: ""
+  # Empty is the TLS mode's usual port: 587, 465 or 25.
+  port: ""
+  # starttls (the server must offer it), tls (TLS from the first byte) or
+  # none (a relay inside the network, never with a username).
+  tls: starttls
+  username: ""
+  # Such as "Foundry <foundry@acme.com>".
+  from: ""
+  # Local mode only.
+  to: ""
+  # Local mode: an existing Secret in the release's namespace holding the
+  # password, made outside the chart (team mode reads
+  # aws.secrets.smtpPassword). Needed with username.
+  passwordSecret:
+    name: ""
+    key: password
 
 # Nothing leaves the cluster for analytics unless this is changed (local mode
 # only: team mode is always off).

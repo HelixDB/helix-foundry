@@ -37,9 +37,11 @@ blueprint sets the team values below from its Terraform's outputs.
 | `aws.secrets.connectorKey`                                                              | `""`                                                       | Team, required: Secrets Manager secret of the connector key, which seals every stored credential. Foundry fills it once, on first start.                                                                       |
 | `aws.secrets.oidcClientSecret`                                                          | `""`                                                       | Team, required: Secrets Manager secret the customer puts the OIDC client secret in. Sign-in waits until it has a value.                                                                                        |
 | `aws.secrets.db`                                                                        | `""`                                                       | Team, required: RDS's own secret for its master user (`manage_master_user_password`).                                                                                                                          |
+| `aws.secrets.smtpPassword` | `""` | Team, with `mail.username`: Secrets Manager secret the customer puts the SMTP password in. Foundry refuses to start while it has no value. |
 | `mysql.external.host`, `port`, `database`, `username`, `tls`                            | `""`, `3306`, `foundry`, `foundry`, `preferred`            | Team, `host` required: RDS. No password: Foundry reads it from `aws.secrets.db` for each new connection, so RDS's rotation works. `preferred` encrypts without verifying RDS's CA.                             |
 | `storage.s3.bucket`                                                                     | `""`                                                       | Team, required: the AWS S3 bucket. Its CORS must allow `site.origin` (browsers upload through presigned URLs).                                                                                                 |
 | `telemetry`                                                                             | `off`                                                      | Local only; team mode is always off.                                                                                                                                                                           |
+| `mail.host`, `port`, `tls`, `username`, `from`, `to`, `passwordSecret.name`, `passwordSecret.key` | `""`, `""`, `starttls`, `""`, `""`, `""`, `""`, `password` | Email over SMTP, off until `host` is set: only what people asked for (a first draft loaded, an agent's run or pause). `tls` is `starttls`, `tls` or `none` (no username then). Team emails each member at the address their identity provider verified, its password from `aws.secrets.smtpPassword`; local emails `to`, required, its password from the Secret `passwordSecret` names. |
 | `ai.provider`, `ai.baseUrl`, `ai.model`                                                 | `none`                                                     | The install's AI default. Team installs leave it `none`: the customer's key is entered in Settings › AI models, never in values.                                                                               |
 | `persistence.*`                                                                         |                                                            | `storageClassName`, and disk sizes: `helix` and `work` (both modes), `mysql` and `storage` (local only).                                                                                                       |
 | `agentWork.maxJobBytes`, `keepBytes`                                                    | `3221225472`, `4294967296`                                 | What one load or draft may unpack into `/work`, and what each of the two snapshot caches keeps there. 7 times `maxJobBytes` plus twice `keepBytes` must fit `persistence.work`.                                |
@@ -47,7 +49,9 @@ blueprint sets the team values below from its Terraform's outputs.
 
 Rendering refuses values a mode can't run with: team without owners, an
 https origin, the OIDC app, RDS, the bucket, the three secrets or the team
-site's image; local on a non-loopback origin or exposed.
+site's image; local on a non-loopback origin or exposed; and mail without a
+sender, with a password in the clear, without its password, or (local)
+without `mail.to` or on an origin other than `localhost`.
 
 ## What team mode needs outside the chart
 
@@ -56,9 +60,10 @@ them in the customer's account:
 
 - RDS MySQL 8.0, with `manage_master_user_password` and `require_secure_transport`;
 - an S3 bucket, with CORS for the site's origin;
-- an IAM role for the pod (that bucket; read of the three secrets; writing the
-  connector key's), bound to `serviceAccount.name` in the install's namespace
-  through an EKS Pod Identity association;
+- an IAM role for the pod (that bucket; read of the three secrets, and of
+  `aws.secrets.smtpPassword`'s when mail is on; writing the connector key's),
+  bound to `serviceAccount.name` in the install's namespace through an EKS Pod
+  Identity association;
 - the empty Secrets Manager secrets for the OIDC client secret and the connector key.
 
 The in-cluster Secret the `init-secrets` Job makes holds the site token, the
