@@ -52,11 +52,15 @@
         }
       },
       "questions": {
-        "questions_asked": 2,
+        "questions_asked": 3,
+        "blocking_asked": 2,
         "must_ask_recall": { "value": 0.5, "num": 1, "den": 2 },
+        "must_ask_mentioned": { "value": 1, "num": 2, "den": 2 },
         "unneeded_questions": 1,
-        "round_valid": true,
-        "coverage": []
+        "coverage": [
+          { "id": "Q1", "covered_by": ["Q1"], "mentioned_by": [] },
+          { "id": "Q2", "covered_by": [], "mentioned_by": ["Q3"] }
+        ]
       }
     },
     {
@@ -95,6 +99,14 @@
         "validity": "invalid",
         "stage": "check",
         "errors": ["link Order.customer names no type"]
+      },
+      "questions": {
+        "questions_asked": 0,
+        "blocking_asked": 0,
+        "must_ask_recall": null,
+        "must_ask_mentioned": null,
+        "unneeded_questions": 0,
+        "coverage": []
       }
     },
     {

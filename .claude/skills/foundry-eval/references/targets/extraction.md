@@ -1,6 +1,6 @@
 # Target: document extraction + verifier
 
-Engine paths (`crates/…`, `bench/…`) are the ontology repo at origin/ontology-v2-dev-3 (5e0712924, contract 4.40.0). `backend/…` is helix-foundry origin/dev. Method: `../build.md`, `../audit.md`; climbing: `../../../foundry-hillclimb/references/loop.md`, `cost-latency.md`.
+Engine paths (`crates/…`, `bench/…`) are the ontology repo at origin/ontology-v2-dev-3 (5e0712924, contract 4.40.0). `backend/…` is helix-foundry origin/dev. Method: `../build.md`, `../audit.md`; climbing: `../../../foundry-hillclimb/references/loop.md`, `../../../foundry-hillclimb/references/cost-latency.md`.
 
 ## 1. What it is
 
@@ -158,7 +158,7 @@ agent-eval saved-load <load-dir> --out <out> --max-usd 2 \
   - It is Anthropic only (extract.rs:14), so RESULTS' Sol-verifier numbers can't be rerun with it.
 - **`agent-eval` provider defaults:** `--verifier-provider` defaults to **openai** (the `Extraction` args in `crates/eval/src/bin/agent-eval.rs`). Pass `--verifier-provider anthropic` for Sonnet, as gate.sh does.
 - **Bench vs production:** RESULTS' bench used October prompts and the Sol verifier. Production is Haiku + Sonnet at prompt 9. The Sol key has expired (l.5857, 5892).
-- **Old worktree:** `~/GitHub/ontology-extraction-bench` (Oct 16) is stale. Its `extract` has no `--load` and its Helix is v0.0.12. Use dev's `bench/`.
+- **Old bench checkout** (local only: an Oct 16 `ontology-extraction-bench` worktree on the user's laptop) is stale. Its `extract` has no `--load` and its Helix is v0.0.12. Use dev's `bench/`.
 - **`bench/ec2` vs the helix-dev-box template:**
 
   |          | `bench/ec2/setup.sh`                                                     | helix-dev-box (`../ec2.md`)                                     |

@@ -34,7 +34,7 @@ Floors already measured (re-measure; don't reuse blindly):
 
 | Flow                                    | Floor                                      | Source                                                        |
 | --------------------------------------- | ------------------------------------------ | ------------------------------------------------------------- |
-| Extraction F1, Re-DocRED and DWIE pilot | ±0.006                                     | `ontology-extraction-bench/bench/RESULTS.md`                  |
+| Extraction F1, Re-DocRED and DWIE pilot | ±0.006                                     | engine `bench/RESULTS.md` l.61-62                             |
 | Extraction F1, BioRED pilot             | ±0.05                                      | same                                                          |
 | Ask hero question                       | right pick 4 of 6 cold repeats (GTM guide) | foundry-guides `gtm/usage-based-expansion/verified/cold.json` |
 
@@ -146,8 +146,8 @@ ssh -o ServerAliveInterval=60 ubuntu@$BOX 'cd /home/ubuntu/work/helix-foundry/ba
 - Engine flows run the matching `agent-eval` command from `/home/ubuntu/work/ontology`, then the adapter.
 - Before the first unattended round, show the user this exact command and ask them to allow it for the session. That allowlist entry is the loop's security boundary, so keep it to this one command. Never pass a harness-approval flag in an unattended round.
 - "How is it going?" gets one line from `progress.txt`.
-- On exit, verify on disk: `results.jsonl` has n × R rows (Go: less the slots in `errors.jsonl`, which a re-launch runs again), and `summary.json` exists. Don't report a score until every case has landed.
-- Rows short, or the ssh dropped? Re-launch the same command. The Go runner resumes at (case, rep) from `results.jsonl`; engine stores replay what is already recorded.
+- On exit, verify on disk: `results.jsonl` has n × R rows (Go: less the slots still unscored, which `errors.jsonl` lists and a re-launch runs again; its `interrupted` lines only keep spend), and `summary.json` exists. Don't report a score until every case has landed.
+- Rows short, or the ssh dropped? Re-launch the same command into the same `--out`. The Go runner resumes at (case, rep) from `results.jsonl`, and refuses (exit 2) an `--out` whose `run.json` names another eval, harness, cases file, role, provider or model; engine stores replay what is already recorded.
 - An error profile grossly unlike baseline's voids the round: re-run it, don't compare it.
 - Build the report on the box: `node .claude/skills/foundry-hillclimb/scripts/build-report-lite.mjs .claude/hillclimb/<flow>/`. Then rsync the flow dir back.
 - Copy `v<N>/` to S3 if the box may go. Terminate the box when the loop ends (ec2.md); never leave it running.

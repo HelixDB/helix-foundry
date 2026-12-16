@@ -10,12 +10,14 @@ What `foundry-evals` (Go), the engine's hillclimb writers (Rust) and the adapter
 | `rep` starts at                       | 0                           | 1 (`run`: the run number)                                                         | 0, per id in input order                                |
 | `progress.txt`                        | yes                         | no                                                                                | no                                                      |
 | Harness hash                          | yes, `--expect-harness`     | no                                                                                | no                                                      |
+| Refuses another run's directory       | yes, `run.json` (exit 2)    | `run --hillclimb` only: a graded slot without its events (exit 1)                 | no                                                      |
 | `summary.json`                        | rewritten at each run's end | written once, if absent                                                           | written each time                                       |
+| Declares `metrics` (headline first)   | yes, the eval's order       | yes: `run` `valid`, `assess`/`titles` `pass`                                      | no                                                      |
 | Exit codes                            | 0, 1, 2, 3 (below)          | 0 or 1; clap usage errors 2                                                       | 0; 1 rows exist without `--force` or bad input; 2 usage |
 
 ## The `results.jsonl` row
 
-| Field                             | Go (`backend/evals/runner/rows.go:45`)                                                                     | Rust (`crates/eval/src/hillclimb.rs:100`, wire form `RowRepr` :155)                                                          |
+| Field                             | Go (`backend/evals/runner/rows.go:47`)                                                                     | Rust (`crates/eval/src/hillclimb.rs:100`, wire form `RowRepr` :155)                                                          |
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `prompt_id`                       | case id                                                                                                    | case id (`run`: `<domain>.<seed>.<naming>.<size>.<tables>.<shape>`)                                                          |
 | `rep`                             | int from 0                                                                                                 | u32 from 1                                                                                                                   |
@@ -36,36 +38,40 @@ Traps when lining these up with the schema:
 
 - Count rows that have a `grade`, not lines: Rust and adapter files hold failures; Go's don't. loop.md's "n × R rows" check (line 149) is graded rows plus open errors.
 - Don't mix rep numbering in one variant directory. Variants pair by `prompt_id`.
-- Copy Go's `summary.json` `metrics` into `_state.json` `metrics`. Go graders explain code metrics, and the lite report infers any metric with an explanation as judge kind.
+- Copy `summary.json` `metrics` (Go, and Rust `run --hillclimb`, `assess`, `titles`) into `_state.json` `metrics`. Without them the lite report infers metrics from the rows (`inferMetrics`): first-seen key order (Rust's come sorted, a `BTreeMap`), any key with an explanation as judge kind (Go graders and Rust `assess`/`titles` explain code metrics), a float that is all 0 or 1 as binary. The headline is then not reliably `valid` or `pass`.
 - Rust `meta.status` is not the report's `status`: `assess` writes `assessed`, `invalid`, `failed`; `titles` `titled`, `no_title`, `invalid`, `failed`; `run` the engine's own state.
 - Rust rows have no `cost_usd`: price `usage` from `contract/ontology_agent/catalog.json`, or sum `meta.engine_usd`. Never write $0 for "not measured".
 
 ## summary.json, traces, errors.jsonl, progress.txt
 
-- **summary.json.** Go (`rows.go:142`): eval, description, target, role, provider, model, model_source, harness_sha, cases_sha, reps, metrics, counts{cases, planned, before, ok, truncated, errors, not_run}, spend{billed_usd, cost_usd, max_usd}, stopped (`max_usd` or `interrupted`, absent otherwise), tape, replay, started_at, finished_at. `spend` includes earlier runs of the directory; `counts` are this run's. Rust (`hillclimb.rs:544`): description, target, model, suspicious. Adapters: description, the adapter's own keys (`model`, `suspicious` where it sets them), adapter{name, sources, skipped, gaps}, generated_at.
-- **traces/`<prompt_id>`\_rep`<k>`.json**, a list of turns. Go (`runner/trace.go`): `{role, content, name, thinking, call}`. The first turn of each call carries `call` (canonical request, chunks, error, attempts, seconds). It ends with `eval_output` (what Run read) or `harness_error`, and is written for failed cases too. Rust: `{role, content, name}`; `assess`/`titles` write system, user, assistant (the outcome JSON).
-- **errors.jsonl.** Go `ErrorRow` (`rows.go:96`): prompt_id, rep, failure_class (`timeout`, `model_error`, `not_recorded`, `run_error`, `grade_error`, `panic`), error, model, usage, latency_s, retries, calls, cost_usd, billed_usd. Rust `ErrorLine` (`hillclimb.rs:246`): prompt_id, rep, failure_class (`agent_failed`, `agent_start_failed`, `not_recorded`, `over_budget`, `model_call_failed`), error, retries, model, usage, latency_s. It is history: a resume that later scores the slot doesn't prune it, so the report's error badge can count failures since fixed.
+- **summary.json.** Go (`Summary`, `rows.go:160`): the `Identity` (eval, harness_sha, cases_sha, role, provider, model), description, target, model_source, reps, metrics, counts{cases, planned, before, ok, truncated, errors, not_run}, spend{billed_usd, cost_usd, max_usd}, stopped (`max_usd` or `interrupted`, absent otherwise), tape, replay, started_at, finished_at. `spend` includes earlier runs of the directory, results' and errors' rows alike; `counts` are this run's (an interrupted case is `not_run`, not `errors`). Rust (`hillclimb.rs:589`): description, target, model, suspicious, metrics. Adapters: description, the adapter's own keys (`model`, `suspicious` where it sets them), adapter{name, sources, skipped, gaps}, generated_at.
+- **run.json** (Go only): the `Identity` (`rows.go:150`), written by the first run into an empty directory and checked on every resume (below).
+- **traces/`<prompt_id>`\_rep`<k>`.json**, a list of turns. Go (`runner/trace.go`): `{role, content, name, thinking, call}`. The first turn of each call carries `call` (canonical request, chunks, error, attempts, seconds). It ends with `eval_output` (what Run read) or `harness_error`, and is written for failed cases too (not for an interrupted one). Rust: `{role, content, name}`; `assess`/`titles` write system, user, assistant (the outcome JSON).
+- **errors.jsonl.** Go `ErrorRow` (`rows.go:102`): prompt_id, rep, failure_class (`timeout`, `model_error`, `not_recorded`, `run_error`, `grade_error`, `panic`, `interrupted`), error, model, usage, latency_s, retries, calls, cost_usd, billed_usd. `interrupted` is written only for a case in flight at SIGINT/SIGTERM that used tokens: it keeps that spend (a resume counts it toward `--max-usd` and `cost_usd`) but is no failure, not in `counts.errors`, and the slot runs again. Filter it out when counting errors. Rust `ErrorLine` (`hillclimb.rs:246`): prompt_id, rep, failure_class (`agent_failed`, `agent_start_failed`, `not_recorded`, `over_budget`, `model_call_failed`), error, retries, model, usage, latency_s. It is history: a resume that later scores the slot doesn't prune it, so the report's error badge can count failures since fixed.
 - **progress.txt** (Go only): `[<eval>] k/N done (a ok, b truncated, c failed), Ns elapsed, ~Ns left, $X billed`, on stderr every `--progress` (30 s) and at the end; N is this run's slots. Rust prints a JSON report at the end (`assess`/`titles`: per rep graded, failed, skipped, unstarted; spent_usd; means).
 
 ## Resume
 
-- **Go:** run the same command. A slot is done when results.jsonl has a readable row for it (`readPrior`, `rows.go:225`). Error slots and a torn last line run again; the torn line is sealed first. On SIGINT or SIGTERM, cases in flight write nothing.
-- **Rust:** `Results::open` skips and counts unreadable lines. `append` writes one graded row per slot (`AlreadyGraded`); a failed slot runs again. `run --hillclimb` rescores a graded run from `run-<n>/events.ndjson` instead of rerunning the agent; `rescore` replaces one fixture's rows atomically.
-- Resume checks no flags: a new `--model`, cases file or grader into the same directory mixes rows. One directory per variant; pass `--expect-harness` on resumes too.
+- **Go:** run the same command. A slot is done when results.jsonl has a readable row for it (`readPrior`, `rows.go:239`). Error slots and a torn last line run again; the torn line is sealed first. On SIGINT or SIGTERM, cases in flight write no results row and no trace, only an `interrupted` errors row when they spent.
+- **Go identity check** (`claim`, `rows.go:273`), before any call: once either file holds a readable row, `run.json` must name the same eval, harness_sha, cases_sha, role, provider and model, else exit 2 naming each field that differs ("use a new --out"). Rows with no `run.json`, or a `run.json` that doesn't parse, are refused the same way.
+  - Not in the identity: `--reps`, `--only`, `--concurrency`, `--timeout`, `--max-usd`, `--tape`/`--replay`, and the production prompts and parsers (the lever: harness_sha leaves them out). A prompt change into the same directory resumes and mixes rows: one directory per variant still. A higher `--reps` adds reps to a directory.
+- **Rust:** `Results::open` skips and counts unreadable lines. `append` writes one graded row per slot (`AlreadyGraded`); a failed slot runs again. `run --hillclimb` rescores a graded run from `run-<n>/events.ndjson` instead of rerunning the agent, and refuses the whole run first (`RunError::NoEvents`, exit 1, before any turn) when a graded slot's events file is missing (an `--out` other than the rows'). `rescore` replaces one fixture's rows atomically. No identity check: one directory per variant.
+- Pass `--expect-harness` on Go resumes too.
 
 ## Retries, ceilings, served model
 
 - **Go retries** (`runner/recorder.go`): only a retryable `*llm.Error` (rate limited, unavailable), after `Base·2ⁿ` capped at `Max`, times a jitter in [0.5, 1.5). `DefaultBackoff` is 1 s doubling to 60 s, 5 attempts, never past the case's deadline. `retries` counts them; `usage` and cost include failed attempts, `latency_s` doesn't.
 - A case that passed after a retry is scored normally. build.md's "a case that passed only on retry scores as a fail" is not implemented: filter on `retries > 0` if you want it.
 - `--timeout` (5 m) bounds each (case, rep), else a `timeout` error. Each call attempt is bounded at 2 min (`models.Config.CallTimeout`'s default; no flag).
-- A call that failed for good fails the case whatever Run returned (`runner.go:396`), so `llm.CallTool` folding a refusal into text can't turn into a zero. A call stopped at its output bound makes the row `truncated`.
+- **Settle:** past its ceiling, or on interrupt, a case gets 2 s more (`settle`, `runner.go:359`) to end its calls so their usage counts; after that its row is written without what they still report.
+- A call that failed for good fails the case whatever Run returned (`runner.go:421`), so `llm.CallTool` folding a refusal into text can't turn into a zero. Every later call of that case fails at once with `errAfterFailure` (`recorder.go:105`), unsent and unbilled; it wraps no `*llm.Error`, so `CallTool` doesn't retry it. A call stopped at its output bound makes the row `truncated`.
 - **Rust:** the writers don't retry (`retries: 0`).
 - **Served model, Go:** always the binding's (`ModelSource = "binding"`, `rows.go:42`). `llm.Model` streams carry no served id, so a provider-side alias swap can't be seen. Name the model with `--model` when it matters.
-- **Served model, Rust:** `run` takes `turn_started`'s model (`meta.model_source: "turn_started"`), else `"request"`. `assess`/`titles` record the requested spec (`"request"`), with `meta.model_id`, the id the store is keyed by.
+- **Served model, Rust:** always the requested model, `meta.model_source: "request"`. `run` takes `turn_started`'s model, else `HOSTED.draft`, but that event echoes the model the request named, not one that answered: no event names a served model. `assess`/`titles` record the requested spec, with `meta.model_id`, the id the store is keyed by.
 
 ## Spend guard
 
-- **Go `--max-usd`** is required unless `--replay`. `next()` (`runner.go:283`) checks it before each case starts, against this directory's billed spend, earlier runs' results and errors included. Billed is live calls priced from `ai.VendoredCatalog` (`llm.Pricer`, micro-USD rounded up). Tape hits bill 0 but count in `cost_usd`.
+- **Go `--max-usd`** is required unless `--replay`. `next()` (`runner.go:286`) checks it before each case starts, against this directory's billed spend, earlier runs' results and errors (`interrupted` ones too) included. Billed is live calls priced from `ai.VendoredCatalog` (`llm.Pricer`, micro-USD rounded up). Tape hits bill 0 but count in `cost_usd`.
 - Cases in flight finish, so a run can pass the cap by up to `--concurrency` cases. It then stops with `stopped: "max_usd"` and exit 3.
 - **Rust `assess`/`titles` `--record --max-usd`** (clap: each requires the other): an `llm::Meter`. No case starts once it's spent (counted `unstarted`), and `Metered` checks before each call, so a call can overshoot. A refused call is an `over_budget` row.
 - A Rust run that stopped at the cap with cases unstarted exits 0 if no row failed: read `unstarted`.
@@ -82,7 +88,7 @@ Traps when lining these up with the schema:
 - **Go** (`cmd/foundry-evals/main.go:33`):
   - 0: every slot scored.
   - 1: some not scored (errors.jsonl), interrupted, or a write failed mid-run. Rerun to resume.
-  - 2: refused, nothing called (flags, unknown eval, no key, bad cases, unknown `--only` id, hash mismatch).
+  - 2: refused, nothing called (flags, unknown eval, no key, bad cases, unknown `--only` id, hash mismatch, an `--out` whose `run.json` names another run or holds rows without one).
   - 3: stopped at `--max-usd`.
 - **Rust `assess`/`titles`:** 1 if any row failed, or the run was refused (no rep store in replay, unknown `--only`); else 0.
 
@@ -112,7 +118,7 @@ Traps when lining these up with the schema:
 1. Add `crates/eval/src/<name>.rs` with `pub mod <name>;` in `lib.rs`, `CASES` (`fixtures/<name>/cases.json`) and `TAPES` (`tapes/<name>`).
 2. Call the engine's own function (as `engine::assess`), with the model built the way the server builds it.
 3. Reuse `eval::assess::{Mode, Source, class, Error, Report, Tally}`, as `titles` does. Replay is the default; `--record` requires `--max-usd`.
-4. **Rows:** `hillclimb::Results::open(out)`, skip `is_graded` slots, `append` each row as it ends, then `write_trace` and `Summary::write_if_absent`. An answer the engine can't read is graded 0; a failed call is `Outcome::Failed` with a class.
+4. **Rows:** a `pub const METRICS` (headline first, binary), `hillclimb::Results::open(out)`, `Summary { metrics: Metric::declare(METRICS), .. }.write_if_absent`, skip `is_graded` slots, `append` each row as it ends, then `write_trace`. Test that every grade key is declared and `METRICS[0]` is binary (`every_grade_key_is_declared_and_the_headline_is_binary`). An answer the engine can't read is graded 0; a failed call is `Outcome::Failed` with a class.
 5. Add `Command::<Name>` and its dispatch in `bin/agent-eval.rs`, plus a usage line in its module doc. Print the report, and return `Err` if any row failed.
 6. Tests: parse refusals, hand-made grades, a scripted model recorded under `Cached`+`Metered` then replayed at $0, `not_recorded`, resume, `--only`, doctests. On the box: `cargo test -j 2 -p eval --lib <name>`, then `--doc`, `cargo clippy -j 2 -p eval --all-targets -- -D warnings` and `cargo fmt --all -- --check`.
 

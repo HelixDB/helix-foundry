@@ -148,16 +148,16 @@ Traps:
 
 ## 5. Cost per run and noise floor
 
-| Run                                                                                              | Cost                                                                   | Time                              | Source                                          |
-| ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- | --------------------------------- | ----------------------------------------------- |
-| Offline swarm, no-AI Acme anchor (score.sh passes no `--recording`), Sonnet ask+verify, 4 lenses | $0.2556 ($0.0602-0.0685 a lens), 23 reads, 23 not recorded, 0 verified | minutes                           | `st-results/score-acme-model/swarm.txt` (12-16) |
-| Drafts live, 5 texts, Haiku                                                                      | $0.0169, recall 0.93, precision 0.97                                   | minutes                           | `st-results/rec-drafts.log` (12-16)             |
-| 34 held-out drafts, one rep                                                                      | about $0.11                                                            |                                   | estimate, scaled from the row above             |
-| `final score` (gates + swarm + precision)                                                        | about $0.30                                                            | about 3 min                       | `vr1-runbook.md` §5                             |
-| `acme-model` recording                                                                           | $0.317 over 14 runs, 8,373 Helix requests                              | 2.5 h                             | `st-results/day-d.txt`                          |
-| Fund model snapshot                                                                              | $0.4-0.8 each (estimate)                                               | up to about 6 h (measured on x86) | `vr1-runbook.md` key points, §3                 |
-| Latest `gates` (12-16, arm64)                                                                    | 45 pass, 5 fail, 4 pending, 2 reported                                 |                                   | `st-results/score-acme-model/gates.txt`         |
-| Hunter live, `--runs 3`                                                                          | not measured here; gate allows $1.25 × runs                            |                                   | `swarm.go` `hunterCommand`                      |
+| Run                                                                                              | Cost                                                                   | Time                              | Source                                                           |
+| ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- | --------------------------------- | ---------------------------------------------------------------- |
+| Offline swarm, no-AI Acme anchor (score.sh passes no `--recording`), Sonnet ask+verify, 4 lenses | $0.2556 ($0.0602-0.0685 a lens), 23 reads, 23 not recorded, 0 verified | minutes                           | `$DECISIONS_TREES/st-results/score-acme-model/swarm.txt` (12-16) |
+| Drafts live, 5 texts, Haiku                                                                      | $0.0169, recall 0.93, precision 0.97                                   | minutes                           | `$DECISIONS_TREES/st-results/rec-drafts.log` (12-16)             |
+| 34 held-out drafts, one rep                                                                      | about $0.11                                                            |                                   | estimate, scaled from the row above                              |
+| `final score` (gates + swarm + precision)                                                        | about $0.30                                                            | about 3 min                       | `vr1-runbook.md` §5                                              |
+| `acme-model` recording                                                                           | $0.317 over 14 runs, 8,373 Helix requests                              | 2.5 h                             | `$DECISIONS_TREES/st-results/day-d.txt`                          |
+| Fund model snapshot                                                                              | $0.4-0.8 each (estimate)                                               | up to about 6 h (measured on x86) | `vr1-runbook.md` key points, §3                                  |
+| Latest `gates` (12-16, arm64)                                                                    | 45 pass, 5 fail, 4 pending, 2 reported                                 |                                   | `$DECISIONS_TREES/st-results/score-acme-model/gates.txt`         |
+| Hunter live, `--runs 3`                                                                          | not measured here; gate allows $1.25 × runs                            |                                   | `swarm.go` `hunterCommand`                                       |
 
 Noise: no eval here has ever been run with reps. Before a climb, run the baseline at ≥3 reps (`loop.md` Step 0.5).
 
@@ -167,13 +167,13 @@ Noise: no eval here has ever been run with reps. Before a climb, run the baselin
 
 ## 6. What a change stales or ships
 
-| Change                                    | Stales                                                                                                 | Re-make                                                               |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| Lens, refuter or read-tool prompt         | swarm.vN digest; the 4 model recordings (`acme-model/`, `vc/{vc,vc+7d,vc+14d}.model.json`)             | bump, pin; `final acme-model`, `vc-model-{base,7d,14d}`               |
-| Hunter guide or `variant` schema          | hunter.vN digest; the VC model recordings (they run and confirm hunter variants)                       | as above                                                              |
-| Draft prompt, value lists, fixture        | `findings/testdata/drafts/vc.json` (`TestTheDraftRecordingIsOfTheCurrentPrompt` always runs and fails) | `final drafts <slot> <wt>` (minutes)                                  |
-| Gate, detectors, words, what a run stores | possibly all 9 stack recordings                                                                        | `vr1-runbook.md` §5 step 3: only those it touches                     |
-| Finding text, names                       | `findings/testdata/mock/*.json`                                                                        | `go test ./findings -run TestMockGolden -update` (`build-spec.md` §6) |
+| Change                                    | Stales                                                                                                 | Re-make                                                                                |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| Lens, refuter or read-tool prompt         | swarm.vN digest; the 4 model recordings (`acme-model/`, `vc/{vc,vc+7d,vc+14d}.model.json`)             | bump, pin; `final acme-model`, `vc-model-{base,7d,14d}`                                |
+| Hunter guide or `variant` schema          | hunter.vN digest; the VC model recordings (they run and confirm hunter variants)                       | as above                                                                               |
+| Draft prompt, value lists, fixture        | `findings/testdata/drafts/vc.json` (`TestTheDraftRecordingIsOfTheCurrentPrompt` always runs and fails) | `final drafts <slot> <wt>` (minutes)                                                   |
+| Gate, detectors, words, what a run stores | possibly all 9 stack recordings                                                                        | `vr1-runbook.md` §5 step 3: only those it touches                                      |
+| Finding text, names                       | `findings/testdata/mock/*.json`                                                                        | `go test ./findings -run TestMockGolden -update` (`$DECISIONS_TREES/build-spec.md` §6) |
 
 - **Recordings:** 9 stack recordings (`acme-noai`, `acme-model`, `vc-noai-{base,7d,14d}`, `vc-model-{base,7d,14d}`,
   `vc-5k`) plus drafts, from `tests/stack/slots/final <task> <slot> <wt>`, then `final pull`, then `final score`.
@@ -181,8 +181,8 @@ Noise: no eval here has ever been run with reps. Before a climb, run the baselin
   workspace a UTC day** (`backend/README.md:288`), so it waits for day rollover (`day-room` lines). Start after 00:00 UTC.
 - A recording can't be resumed: a failed one is made again from scratch.
 - Today: `drafts/vc.json` is from 12-01 and the draft inputs moved on 12-09, so the committed recording is stale; the
-  12-16 live re-record ($0.0169) is in `decisions-worktrees/st-results/keep-drafts/`, not committed.
-- Shipping: each step needs its own approval (`build-spec.md` §6, end). Contract 4.41.0 here collides with other
+  12-16 live re-record ($0.0169) is in `$DECISIONS_TREES/st-results/keep-drafts/`, not committed.
+- Shipping: each step needs its own approval (`$DECISIONS_TREES/build-spec.md` §6, end). Contract 4.41.0 here collides with other
   4.41.0 engine branches; helix-foundry origin/dev is at 4.40.0.
 
 ## 7. Gotchas
@@ -191,8 +191,8 @@ Noise: no eval here has ever been run with reps. Before a climb, run the baselin
   (`vr1-runbook.md` l.243).
 - **amd64.** Go on arm64 fuses multiply-adds: `TestMockGolden` and three findings-worker tests fail on arm64, pass on
   amd64 (`vr1-runbook.md` l.131). CI is amd64 (`ubuntu-latest`). Check recordings with `go test ./findings/...
-./cmd/findings-eval/...` on amd64. The dev-box template is arm64; an amd64 fleet used its own launch template
-  (`rf-results/fleet.json`): ask before making one. An arch-only diff is a code bug, never a recording edit.
+./cmd/findings-eval/...` on amd64. The dev-box template is arm64; an amd64 box was used once
+  (`$DECISIONS_TREES/rf-results/box/setup.sh`); how it was launched isn't recorded: ask before making one. An arch-only diff is a code bug, never a recording edit.
 - **Offline swarm is weak for climbing.** `worldOf` (`cmd/findings-eval/swarm.go:23`) answers only the recording's
   measure reads; anything the model writes itself answers `not_recorded` (`harness.go:86,119`). Last run: 23 of 23 reads
   not recorded, 0 verified, precision@5 FAIL "no verified findings". `--validate` checks reads against the engine's

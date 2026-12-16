@@ -49,9 +49,9 @@ All rows are from the engine's `bench/RESULTS.md`, on m6id.2xlarge in us-west-1.
 | Review advice batch      | `foundry.reviews.advise.cards_per_call` (1 to 10), `max_per_load`                                           | 5, 200                                                                                                                      | loop hygiene        |
 | Per-job caps             | below                                                                                                       |                                                                                                                             | bound, not a saving |
 
-Caps (`backend/config/config.go` `Defaults()`; `backend/cmd/foundry/foundry.yaml` for local):
+Caps (`backend/config/config.go` `Defaults()`, which dev mostly keeps; `backend/cmd/foundry/foundry.yaml` for local). Hosted prod overrides some in helix-hyperscale `backend/deploy/chart/helixsvc/config/prod.yaml`: draft $5, 150, 1,200 s (dev $10, 200, 1,200 s); graph $10 a job, $50 a month; ask `monthly_usd` $15 (dev $30, and dev ask `max_usd` $1.00).
 
-| Keys                                                                              | Hosted default        | Local                                     |
+| Keys                                                                              | Config default        | Local                                     |
 | --------------------------------------------------------------------------------- | --------------------- | ----------------------------------------- |
 | `foundry.ask.{max_usd,max_steps,max_wall_secs}`                                   | $0.50, 20, 240 s      | $0.50, 20, 299 s                          |
 | `foundry.ask.{read_wall_ms,read_scan_entities,helix_timeout_secs}`                | 5,000, 20,000, 30     | 150,000, 1,000,000, 150                   |
@@ -68,7 +68,7 @@ Caps (`backend/config/config.go` `Defaults()`; `backend/cmd/foundry/foundry.yaml
 
 - **Verifier thresholds** (`crates/extraction/src/support.rs` `ACCEPT` 0.9, `REVIEW` 0.6). They decide what is held vs written, not what is spent; E4 (`crates/eval/src/calibration.rs`) measures them per verifier model. A new verify model needs its verdicts recorded and checked again before any comparison.
 - **Ask wall time at or past 300 s.** `run.rs` refuses `max_wall_secs` above `MAX_WALL_SECS` (299) because the user turn's cache lives 5 minutes.
-- **A model swap on E3.** `ask_quality::ASK_MODEL` is pinned to `HOSTED.ask`; tapes refuse a turn another model served. Use `agent-eval ask --model M` on the hard sets instead (`targets/ask.md`).
+- **A model swap on E3.** `ask_quality::ASK_MODEL` is pinned to `HOSTED.ask`; tapes refuse a turn another model served. Use `agent-eval ask --model M` on the hard sets instead (`../../foundry-eval/references/targets/ask.md`).
 - **Effort inside one measured session.** It changes the rendered request, so the cache and every tape key move with it.
 
 ## Search order
@@ -125,7 +125,7 @@ Before handing over a latency result with several kept changes, remove each once
 - **Usage from rows, measured.** Sum `usage` per row (`../../foundry-eval/references/runner-contract.md`); price it from `catalog.json`. Never estimate tokens from text length.
 - **Cache rates per config:** read share = cache reads / (input + reads + writes). Report it beside every cost.
 - **Production rows:** `foundry_questions` holds `usd_micros`, `input_tokens`, `output_tokens`; cache reads and writes are in `result`'s `usage` (`cache_read`, `cache_write`, per `contract/ontology_agent/ask_result.json`). Prod reads are read-only and owner-approved.
-- **Served model.** Engine hillclimb rows (`crates/eval/src/hillclimb.rs`) carry the model the response named. `foundry-evals` rows carry the binding's (`meta.model_source: "binding"`: Go's `llm` stream has no served id), so confirm the served model another way on a smoke case.
+- **Served model.** Engine hillclimb rows (`crates/eval/src/hillclimb.rs`) carry the requested model (`meta.model_source: "request"`, [runner-contract.md](../../foundry-eval/references/runner-contract.md)). `foundry-evals` rows carry the binding's (`meta.model_source: "binding"`: Go's `llm` stream has no served id), so confirm the served model another way on a smoke case.
 - **Replays cost $0 and time nothing.** A replayed row's `latency_s` measures the harness. Time only live runs.
 - **Fixed concurrency for timed runs,** low enough to stay clear of rate limits. Defaults: `agent-eval ask` 4; `ask-bench` one ask at a time, no flag; `ask-quality --record` 1 (the RESULTS.md recordings used `--concurrency 8`). Pin it and keep it fixed for the whole search.
 - **Interleave configs** (A, B, A, B) inside one run, so service drift lands on both.

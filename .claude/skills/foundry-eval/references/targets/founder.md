@@ -18,7 +18,7 @@ A person's private threads with a model over Foundry's own MCP tools. The foundr
 | Model binding         | `agent/llm/llm.go` `New` l.210: the message's pick (`llm.Pick`, `pick.go:61`), else the workspace's ask model; output room `pick.go:43` 8,192 / 16,384 / 32,768 / 65,536 (no pick, Low, Medium, High)        |
 | Model gate            | `agent/llm/check.go` `CheckTools` l.31: the tool check run when an AI setting is saved; a model that fails it can't run Founder                                                                              |
 | Thread titler         | `agent/title.go`: consts l.27-51, `titleToolSchema` l.54, `TitlePrompt` l.60, `CleanTitle` l.88, `Titler.Write` binds `ai.RoleExtract` l.210, 15 s timeout l.35                                              |
-| Eval hook             | `agent/eval_hooks.go` `EvalFirstRequest` l.40: a turn's first request as the worker builds it (evals only)                                                                                                   |
+| Eval hook             | `agent/eval_hooks.go` `EvalFirstRequest` l.48: a turn's first request as the worker builds it (evals only)                                                                                                   |
 
 - **Role:** Founder has no role of its own: no pick binds the ask model (`llm.New`). The site offers more per message (`FoundryAi.agentModels`: the setting's models, the price table's rows for its kind, extras such as Helix's OpenAI beside Claude on the default only).
 - **Hosted default:** `claude-sonnet-5-5` as the ask model (`ai.Suggested`, `ai/catalog.go:192`), no thinking on Claude with no pick (`llm.New`'s doc). Unverified here (hyperscale not read): that prod's `prod.yaml` names it (l.208), sets only `agent.enabled: true` (l.280-281, so the config defaults hold) and names no `ai.extra`.
@@ -82,7 +82,7 @@ go run ./cmd/foundry-evals founder-routing --out /home/ubuntu/hc/founder-routing
 go run ./cmd/foundry-evals titles --out /home/ubuntu/hc/titles/v0 --only dq-overdue,inj-name-it --reps 3 --max-usd 1
 ```
 
-Flags (`cmd/foundry-evals/main.go:128-140`, Go `flag`): `--out` (required), `--provider`, `--model`, `--reps` (1), `--concurrency` (4), `--timeout` (5m a case), `--max-usd` (required unless `--replay`), `--tape`, `--replay`, `--only`, `--cases`, `--expect-harness`, `--progress` (30s). A live run needs the provider's key env (`ANTHROPIC_API_KEY` by default). Exit 0 all scored, 1 some unscored (rerun resumes), 2 refused, 3 hit `--max-usd`. There is no effort flag: `RoleFounder` binds `llm.Pick{}` (`evals/models/models.go:167`), so `--model` swaps the ask model only.
+Flags (`cmd/foundry-evals/main.go:132-144`, Go `flag`): `--out` (required), `--provider`, `--model`, `--reps` (1), `--concurrency` (4), `--timeout` (5m a case), `--max-usd` (required unless `--replay`), `--tape`, `--replay`, `--only`, `--cases`, `--expect-harness`, `--progress` (30s). A live run needs the provider's key env (`ANTHROPIC_API_KEY` by default). Exit 0 all scored, 1 some unscored (rerun resumes), 2 refused (an `--out` of another model, cases file or harness too: `run.json`), 3 hit `--max-usd`. There is no effort flag: `RoleFounder` binds `llm.Pick{}` (`evals/models/models.go:167`), so `--model` swaps the ask model only.
 
 **Workspace.** Read only here: `git show workflow-code-tools:backend/agent/workspace_eval_test.go` in the user's helix-foundry checkout that holds that branch (local, unpushed; head `ad92833e6`). Needs Linux, Docker, gVisor, the image and `BEDROCK_TOKEN` (Bedrock us-east-1). Caps per run: 60 calls, 15 min, $1.50 (l.61-63). Env: `EVAL_RUNS` (1), `EVAL_ONLY`, `EVAL_MODELS` (claude, openai, local, haiku, qwen-next, gpt-oss), `EVAL_ENGINES` (founder, opencode), `EVAL_PARALLEL` (8), `EVAL_OUT`.
 
@@ -116,14 +116,14 @@ Rows: `{engine, model, task, run, passed, stop, check, calls, usd_micros, usage{
 
 ## 5. Cost per run and noise floor
 
-| Run                                 | Cost / time                                                                                                                      | Source                                                   |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| Workspace eval, full pass, 780 runs | $122. Pass 1 (180 rows): median $0.10 and 54 s a run, max $0.58 and 713 s                                                        | README on the branch; `pass1-results.jsonl`              |
-| Voice eval, 180 replies             | estimate $0.5-4 (≈9k input tokens a reply, mostly the cached system prompt; Sonnet $2/M in, $10/M out, $0.20/M cache read)       | estimate; catalog `contract/ontology_agent/catalog.json` |
-| `founder-routing`, 58 cases × 1 rep | estimate $0.5-2.5 (15-25k input tokens a call for owners, bytes/4; `TestRequestSize` logs the real size per asker, not yet read) | estimate, unverified                                     |
-| `titles`, 58 × 1                    | estimate under $0.01 (mean 947 request bytes, max 2,794, as logged by `TestRequestSize`; Haiku $0.10/M in)                       | build report, unverified                                 |
-| Replays, scripted tests             | $0                                                                                                                               | —                                                        |
-| Prod turn cost                      | `foundry_agent_turns.usd_micros`: query, not measured here                                                                       | —                                                        |
+| Run                                 | Cost / time                                                                                                                                  | Source                                                   |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Workspace eval, full pass, 780 runs | $122. Pass 1 (180 rows): median $0.10 and 54 s a run, max $0.58 and 713 s                                                                    | README on the branch; `pass1-results.jsonl`              |
+| Voice eval, 180 replies             | estimate $0.5-4 (≈9k input tokens a reply, mostly the cached system prompt; Sonnet $2/M in, $10/M out, $0.20/M cache read)                   | estimate; catalog `contract/ontology_agent/catalog.json` |
+| `founder-routing`, 58 cases × 1 rep | about $1.9 a rep at Sonnet $2/M in before cache reads: ~935k input tokens (owner/admin ~17.3k a call, member ~15.1k, grantee ~9.5k; bytes/4) | `TestRequestSize` on the box, 2026-12-16                 |
+| `titles`, 58 × 1                    | estimate under $0.01 (mean 947 request bytes, max 2,794, as logged by `TestRequestSize`; Haiku $0.10/M in)                                   | `TestRequestSize` on the box, 2026-12-16                 |
+| Replays, scripted tests             | $0                                                                                                                                           | —                                                        |
+| Prod turn cost                      | `foundry_agent_turns.usd_micros`: query, not measured here                                                                                   | —                                                        |
 
 **Noise.**
 
@@ -152,7 +152,7 @@ Rows: `{engine, model, task, run, passed, stop, check, calls, usd_micros, usage{
 - **Routing stand-ins.** `helix_list_projects` and `helix_list_databases` are hosted Helix's; the eval registers short made-up descriptions (`founderrouting.go:278-289`), so `create_ontology` routing differs from prod.
 - **Routing member.** Modeled with query access. A hosted member without query access sees no ask. The prompt and `integration.memberOperations` offer members the 3 dashboard ops and the 6 `*_workflow` ops (`integration/foundry_schema.go:33`), not dashboards alone as AGENTS.md's mock line says: the gold follows the code.
 - **Owner = admin in routing.** Identical tool lists; admin cases test only the label.
-- **Routing state (build report, unverified).** Its final edits may not have been re-run, nor golangci-lint, `-race` or `-cover`. Run `go vet`, golangci-lint and `go test -race -cover ./evals/founderrouting/... ./cmd/foundry-evals/...` before the first baseline.
+- **Routing state (checked on the box 2026-12-16).** gofmt, `go vet`, golangci-lint and `go test -race -cover ./evals/... ./cmd/foundry-evals/` pass (founderrouting 97.2%). Re-run them after any edit, before the first baseline.
 - **Prompt cache.** `system()` appends the workspace id at the end; edits near the top move the whole cached prefix for every workspace. In routing, cases of one asker share system and tools, so caching hits after the first calls (concurrency 4 writes a few at once).
 - **Integration text is shared.** Founder reads the MCP's tool descriptions. A routing win from a description edit changes Claude Code, ChatGPT and every other client: check `ask.md`'s and other targets' evals too.
 - **Founder shows Ask answers verbatim.** An Ask change is a Founder change: rerun voice (`ask_answered`) when answers change shape.

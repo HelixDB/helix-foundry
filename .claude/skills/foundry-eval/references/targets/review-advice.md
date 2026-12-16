@@ -1,6 +1,6 @@
 # Target: review advice
 
-Paths are helix-foundry `backend/` (origin/dev 6faeb419e plus this branch's `backend/evals`) unless they start `src/`, `tests/`, `local/`. Hosted config is helix-hyperscale origin/dev c4947a7d9. Method: `../build.md`, `../audit.md`, `../ec2.md`; climbing: `../../../foundry-hillclimb/references/loop.md`, `cost-latency.md`.
+Paths are helix-foundry `backend/` (origin/dev 6faeb419e plus this branch's `backend/evals`) unless they start `src/`, `tests/`, `local/`. Hosted config is helix-hyperscale origin/dev c4947a7d9. Method: `../build.md`, `../audit.md`, `../ec2.md`; climbing: `../../../foundry-hillclimb/references/loop.md`, `../../../foundry-hillclimb/references/cost-latency.md`.
 
 ## 1. What it is
 
@@ -131,7 +131,7 @@ Nothing live has run; no tape exists.
 | `Parse`, `Sanitize`           | grades; the site's `plainRationale` must match                                                                                                                                                                                   |
 | Pool or batch size            | `cases.json` (`TestCasesFile`), `cases_sha`, `harness_sha`, tapes                                                                                                                                                                |
 
-- Stored advice is **not** redone: the advisor skips any card with a row (`Unadvised`, `store/foundry_review_cards.go:740`), and the site shows old rows while `offered` still matches. New prompts reach new cards and new loads only; no re-spend.
+- Stored advice is **not** redone: the advisor skips any card with a row (`Unadvised`, `store/foundry_review_cards.go:739`), and the site shows old rows while `offered` still matches. New prompts reach new cards and new loads only; no re-spend.
 - Ships: backend → the foundry image; hosted needs the hyperscale pin bump **and** `foundry.reviews.advise.enabled` set in its values (dev first). Site → Vercel. No ontology-agent image, no contract change.
 
 ## 7. Gotchas
@@ -140,6 +140,7 @@ Nothing live has run; no tape exists.
 - **Cost per row is the batch's.** With a tape every row carries the shared call's `cost_usd`: summing rows overstates spend ~5×. Use `summary.json` `spend.billed_usd` (replayed rows bill 0).
 - **Split leaks.** A batch mixes strata, so a train trace shows test cards' quotes. Split by batch, or regenerate at `-cards-per-call 1` for analysis (production sends 5).
 - **`--only` still sends the whole batch**, and the other four cards' answers aren't graded.
+- **A new batch size takes a new `--out`.** A `--cases` file other than the one a directory's rows came from changes `cases_sha`, so that directory refuses it (exit 2, `run.json`).
 - **Verify is one role.** A model swap for advice moves the extraction verifier too; `--model` is for comparison, not a lever on its own.
 - **Served model** is the binding's (`model_source: "binding"`); confirm it on a smoke case.
 - **Unusable answers** are graded (`pass` 0, "no pick"), not errors; provider refusals are harness errors with one call made (`failFast`).

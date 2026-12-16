@@ -175,5 +175,5 @@ Per-lever detail: [levers.md](../../../foundry-hillclimb/references/levers.md).
 - **Prompt shape varies by request.** `valid_at`, visibility (`PARTIAL`, `THROUGH_ITS_SOURCES`) and documents (`DOCUMENTS`, `HELD`) pick different sections. A climb on one shape says nothing about the others.
 - **Hard sets have no gold.** They are all `vague`: the only code grade is "answered". Quality there comes from `judge.py` or hand reading.
 - **Contract collisions.** Unmerged engine branches already claim 4.41.0 (for example origin/ask-budget-limit). Say which base ref a climb uses.
-- **Founder sees Ask changes directly.** It doesn't paraphrase, so an Ask answer change is a Founder change. Rerun the voice eval (adapter `voice-eval.mjs`; no `founder.md` target yet) when answers change shape.
+- **Founder sees Ask changes directly.** It doesn't paraphrase, so an Ask answer change is a Founder change. Rerun the voice eval ([founder.md](founder.md) §3, adapter `voice-eval.mjs`) when answers change shape.
 - **Decisions branches** rewrite `profile.rs` (`$DECISIONS_TREES/ontology`, read only; `decisions.md`). Don't base work on them.

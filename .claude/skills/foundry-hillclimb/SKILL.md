@@ -1,6 +1,6 @@
 ---
 name: foundry-hillclimb
-description: Iteratively improve a Helix Foundry model flow (Ask/the Analyst, extraction, drafting, Founder, review advice, titles, company research, suggestions, Assess, the Decisions agents) by changing its prompt, tools, model, effort or code against an eval, one change a round, judged on a held-out test split; also cost and latency climbs that hold quality. Use when asked to hillclimb, tune, optimize or improve a Foundry prompt or flow against an eval, or to make one cheaper or faster.
+description: Iteratively improve a Helix Foundry model flow (Ask/the Analyst, extraction and the verifier, the drafting Turn and its question rounds, Founder, review advice, titles, company research, suggestions, Assess, the Decisions agents) by changing its prompt, tools, model, effort or code against an eval, one change a round, judged on a held-out test split; also cost and latency climbs (model, effort, caching, max_tokens, caps) that hold quality. Use when asked to hillclimb, hill-climb, tune, optimize or improve a Foundry prompt, tool description or flow against an eval, to compare models or efforts on one, or to make one cheaper or faster.
 ---
 
 # Hillclimb a Foundry model flow
@@ -146,7 +146,7 @@ Commands run on the box. Go from `backend/`; `agent-eval` from the ontology repo
 | Assess                    | `agent-eval assess --out V [--reps N] [--only IDS] [--model M]`; record: `--record --max-usd X`                                                        | replays `crates/eval/tapes/assess/rep-<k>.redb`; none recorded yet |
 | Generation titles         | `agent-eval titles --out V …`, same flags as assess                                                                                                    | tapes `crates/eval/tapes/titles/`; none recorded yet               |
 
-`foundry-evals` flags: `--model`, `--provider`, `--concurrency`, `--timeout`, `--only`, `--cases`, `--expect-harness SHA` (exit 2 on mismatch), `--progress`. `go run ./cmd/foundry-evals list` names them all. Exit 1 means some slots unscored: re-run to resume.
+`foundry-evals` flags: `--model`, `--provider`, `--concurrency`, `--timeout`, `--only`, `--cases`, `--expect-harness SHA` (exit 2 on mismatch), `--progress`. `go run ./cmd/foundry-evals --help` lists them; `list` names the evals. Exit 1 means some slots unscored: re-run to resume. Exit 2 also refuses an `--out` holding another run's rows (`run.json`): each variant takes its own.
 
 **Adapters** (`scripts/adapters/*.mjs`, Node only, no deps). All take `--out V [--reps-from IN2,…] [--force]`; harness errors become `status: "error"` rows and `errors.jsonl`, never zeros.
 

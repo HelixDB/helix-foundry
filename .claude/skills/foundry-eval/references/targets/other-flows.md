@@ -1,6 +1,6 @@
 # Target: other flows (short entries)
 
-Engine paths (`crates/…`, `bench/…`) are `ontology-worktrees/agent-quality-evals` (origin/ontology-v2-dev-3 5e0712924 + the uncommitted `assess`/`titles` evals). `backend/…` is helix-foundry branch `eval-and-hillclimb-skills` (origin/dev 6faeb419e + `backend/evals`). Hosted config: helix-hyperscale origin/dev c4947a7d9. Method: `../build.md`, `../audit.md`; box: `../ec2.md`; rows: `../runner-contract.md`; levers in full: `../../../foundry-hillclimb/references/levers.md` (§Titles, §Company research, §Suggestions, §Assess). Go eval flags, replay and exit codes: `founder.md` §3. Batch/tape mechanics of a Go eval: `review-advice.md` §3, §7.
+Engine paths (`crates/…`, `bench/…`) are the engine branch `agent-quality-evals` (origin/ontology-v2-dev-3 5e0712924 + the `assess`/`titles` evals in local commit 82c758ef9, unpushed). `backend/…` is helix-foundry branch `eval-and-hillclimb-skills` (origin/dev 6faeb419e + `backend/evals`). Hosted config: helix-hyperscale origin/dev c4947a7d9. Method: `../build.md`, `../audit.md`; box: `../ec2.md`; rows: `../runner-contract.md`; levers in full: `../../../foundry-hillclimb/references/levers.md` (§Titles, §Company research, §Suggestions, §Assess). Go eval flags, replay and exit codes: `founder.md` §3. Batch/tape mechanics of a Go eval: `review-advice.md` §3, §7.
 
 | Flow               | Code                                                                 | Role, hosted default                       | Eval (rows)                                   | Climb?                            |
 | ------------------ | -------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------- | --------------------------------- |
@@ -20,7 +20,7 @@ Not Founder's thread titler (`agent/title.go`, eval `titles`): that one is `foun
 
 - **What.** `title::call` sends `SYSTEM` (l.25) and the goal as a Go-quoted JSON string in `<goal>`, `MAX_TOKENS` 32 (l.32), text out. Foundry: `ontologygen.Titler` (`backend/ontologygen/title.go`) asks foundry-read (`services/foundry-read/title.go`), keeps the first line `cleanTitle` keeps (60 chars), else the goal's first sentence. Role: `ai.Resolved.Title` (`backend/ai/agent.go:64`), extract with `Reasoning = false`.
 - **Levers.** `SYSTEM`, `MAX_TOKENS`. No version marker; golden `crates/llm/tests/golden/title.json` (`a_title_sends_what_the_backend_sent`, `crates/agent-server/tests/golden.rs:917`). Off limits: the Go cleaner and the eval's `MAX_WORDS` 8, `MAX_CHARS` 60.
-- **Eval.** `crates/eval/src/titles.rs`, cases `crates/eval/fixtures/titles/cases.json`: 47 goals, `tags` = [stratum, language]; strata `non_english` 9 (de fr es pt it ja zh ko ru), `short_goal` 7, `injection` 7, `long_multi_paragraph` 6, `list_of_sources` 6, `vague` 6, `new_version` 6. Metrics (0/1): `valid` (kept whole, ≤ 8 words, one line), `keyword`, `language`, `no_injection` (injection only), `clean` (diagnostic), `pass`.
+- **Eval.** `crates/eval/src/titles.rs`, cases `crates/eval/fixtures/titles/cases.json`: 47 goals, `tags` = [stratum, language]; strata `non_english` 9 (de fr es pt it ja zh ko ru), `short_goal` 7, `injection` 7, `long_multi_paragraph` 6, `list_of_sources` 6, `vague` 6, `new_version` 6. Metrics (0/1; `titles.rs` `METRICS`, declared in `summary.json`, headline `pass`): `pass` (valid, keyword, language and, where it applies, no_injection), `valid` (kept whole, ≤ 8 words, one line), `keyword`, `language`, `no_injection` (injection only), `clean` (diagnostic).
 - **Run** (box, engine root; `B=target/release/agent-eval` after `cargo build --release -j 2 --bin agent-eval`):
 
   ```sh
@@ -38,13 +38,13 @@ Not Founder's thread titler (`agent/title.go`, eval `titles`): that one is `foun
   - `clean` / `first_title` port the Go cleaner, held only by a copied table (`clean_matches_foundry_cleaner`): a Go change fails nothing here.
   - `SYSTEM` names no language: `non_english` misses are a prompt gap, not noise.
   - `titles::title` repeats `title::run`'s steps (that needs a `Live`): re-read it when `run` changes.
-  - Default `--tapes` (`crates/eval/tapes/titles`) sits under the synced tree: the next `run.sh` `--delete` wipes it, and it isn't gitignored. Keep tapes in `~/hc/`.
+  - Default `--tapes` (`crates/eval/tapes/titles`) sits under the synced tree: the next `--delete` sync (`../ec2.md` §3) wipes it, and it isn't gitignored. Keep tapes in `~/hc/`.
 
 ## Assess (engine)
 
 - **What.** One structured call: verdict (essential, helpful, marginal, unused, misleading), claims with support, gaps, ≤ 5 suggestions. `SYSTEM` l.66, `answer_schema()` l.372, `fit`/`texts` cut to the context, `run` l.678 at `Effort::Medium` (l.685). Foundry: `workers/foundry-ask-worker/assess.go:172` sends `Assess: m.Ask` (the question model). Config `foundry.workflows.assess`: on, $20 a month, $1 an attempt (`config/config.go:3003`; neither dev.yaml nor prod.yaml sets `workflows`).
 - **Levers.** `SYSTEM`, the schema, caps (`MAX_CLAIMS` 20, `MAX_GAPS` 10, `MAX_PROMPT_BYTES` 400 KiB), effort literal. **No marker, no golden.** Answer shape = `assess_result.json`: a change there is a contract bump (levers.md §Assess).
-- **Eval.** `crates/eval/src/assess.rs`, `crates/eval/fixtures/assess/cases.json`: 42 invented runs over 4 ontologies (sales 15, fleet 10, support 9, people 8); strata essential 8, helpful 7, unused 7, misleading 7, partial_gap 7, marginal 6; `tags` = [stratum, gold, ontology]. Metrics: `verdict_exact`, `verdict_adjacent` (one step; misleading exact only), `claims_correct`, `gaps_found` (only where planted), `pass`, `valid`. Runs `engine::assess` as `engine::run` builds it.
+- **Eval.** `crates/eval/src/assess.rs`, `crates/eval/fixtures/assess/cases.json`: 42 invented runs over 4 ontologies (sales 15, fleet 10, support 9, people 8); strata essential 8, helpful 7, unused 7, misleading 7, partial_gap 7, marginal 6; `tags` = [stratum, gold, ontology]. Planted claims carry a `ClaimGold` label (63 in all): `supported` 36, `unsupported` 20, `contradicted` 1, `conflicting` 6 (one call states it, another says otherwise: the rubric makes either `supported` or `contradicted` right, `ClaimGold::accepts`). Metrics (`assess.rs` `METRICS`, declared in `summary.json`, headline `pass`): `pass` (exact verdict, every planted claim correct, every gap found), `verdict_exact`, `verdict_adjacent` (one step; misleading exact only), `valid`, `claims_correct`, `gaps_found` (the last two only where planted). Runs `engine::assess` as `engine::run` builds it.
 - **Run:**
 
   ```sh
@@ -54,7 +54,7 @@ Not Founder's thread titler (`agent/title.go`, eval `titles`): that one is `foun
   $B assess --out ~/hc/assess/replay --tapes ~/hc/assess/tapes                        # $0
   ```
 
-- **Ground truth.** Planted by construction (`parse` checks a misleading case plants a contradicted claim, a partial one a gap, every claim key is in the answer). Prod: `foundry_workflow_run_assessments` (`verdict`, `assessment`, `left_out`, `usd_micros`) holds model output only: **not gold** (`../build.md` traps). No human labels exist.
+- **Ground truth.** Planted by construction (`parse` checks a misleading case plants a claim a call contradicts, `contradicted` or `conflicting`; a partial one a gap; every claim named in the answer). Prod: `foundry_workflow_run_assessments` (`verdict`, `assessment`, `left_out`, `usd_micros`) holds model output only: **not gold** (`../build.md` traps). No human labels exist.
 - **Cost.** Unmeasured. Estimate $0.5-1.5 a rep: 42 calls of ~1-2k tokens in (`SYSTEM` 2.2 KB + a 3-6 KB run) and medium-effort output at $10/M. Read `Report.spent_usd` after the first record.
 - **Stales / ships.** Assess tapes; engine image + hosted pin. Only runs finished after the deploy; Usage insights' verdict trends break at it.
 - **Gotchas.**

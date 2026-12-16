@@ -99,7 +99,7 @@ The template role reads and writes only the sccache bucket. E3 and bench tapes a
    ```
    Engine flows: the `agent-eval` command from `~/work/ontology` (`cargo build -j 2 --release --bin agent-eval` first).
 3. **Watch:** `$SSH ubuntu@$IP 'cat ~/hc/<flow>/v<N>/progress.txt'` (`k/N done … ~Ns left`).
-4. **Exit codes** (`foundry-evals`): 0 all scored; 1 some unscored or interrupted (re-run to resume); 2 refused, nothing called (flags, key, `--expect-harness`); 3 stopped at `--max-usd`.
+4. **Exit codes** (`foundry-evals`): 0 all scored; 1 some unscored or interrupted (re-run to resume); 2 refused, nothing called (flags, key, `--expect-harness`, an `--out` whose `run.json` names another eval, harness, cases, role, provider or model); 3 stopped at `--max-usd`.
 5. **Copy back** often: `rsync -az -e "$SSH" ubuntu@$IP:/home/ubuntu/hc/<flow>/ <worktree>/.claude/hillclimb/<flow>/`. A session-driven loop (`run_in_background: true`) follows `loop.md` "Run on EC2" instead.
 
 ## 8. Engine `bench/ec2` scripts
@@ -116,7 +116,7 @@ They assume Amazon Linux 2023, user `ec2-user`, NVMe at `/mnt/nvme` (`bench/ec2/
 Decisions recordings are made on arm64 and checked on amd64: Go on arm64 fuses multiply-adds, so `TestMockGolden` and three findings-worker tests differ there (`$DECISIONS_TREES/vr1-runbook.md` l.131-134). Run `go test ./findings/... ./cmd/findings-eval/...` from `backend/` (no `go.work` at the root).
 
 - CI is amd64 (`ubuntu-latest`), but the branch is unpushed: CI sees it only once it is pushed.
-- The `helix-dev-box` template is arm64 only. An amd64 box needs the user's yes first: ask how to get one (an amd64 fleet once used its own launch template, `targets/decisions.md` §7). Never write your own `run-instances`.
+- The `helix-dev-box` template is arm64 only. An amd64 box needs the user's yes first: ask how to get one (an amd64 box was used once, `$DECISIONS_TREES/rf-results/box/setup.sh`; how it was launched isn't recorded; [decisions.md](targets/decisions.md) §7). Never write your own `run-instances`.
 - Decisions trees are read only. Ship a snapshot into its own directory, never over the synced `~/work/helix-foundry` (the untar would mix two trees, and the next `--delete` sync wipes it): `git -C "$DECISIONS_TREES/helix-foundry" archive decisions-access | $SSH ubuntu@$IP 'mkdir -p ~/work/helix-foundry-decisions && tar -x -C ~/work/helix-foundry-decisions'`.
 
 ## 10. Tear down

@@ -59,7 +59,7 @@ Headline, over the rows the report scores (Go `truncated` and Rust `error` rows 
   - Ask: `HELD_OUT_GATE` (5 loads) in `crates/ask/tests/held_out_gate/mod.rs`.
   - Decisions (read only): `backend/api/testdata/drafts_heldout{,2,3,4}.json` with `*_intents.json`, swapped in by `FINDINGS_EVAL_DRAFTS_FILE`.
   - Extraction bench: held-out docs score 0.03 to 0.12 lower than pilot docs in the same run (`bench/RESULTS.md` l.61), so some tuning may fit the pilot.
-- **must_ask was unscored until `score_round`.** `fixture.rs:283,358` loads `gold/must_ask.json`; the old `score.rs` ignored it, so earlier drafting results say nothing about question rounds. `score::score_round` (`crates/eval/src/score.rs`) now scores it, and `agent-eval run --hillclimb DIR` (or `rescore --hillclimb DIR`) writes those scores as rows: use them before you claim anything about questions.
+- **must_ask was unscored until `score_round`.** `fixture.rs:283,358` loads `gold/must_ask.json`; the old `score.rs` ignored it, so earlier drafting results say nothing about question rounds. `score::score_round` (`crates/eval/src/score.rs`) now scores it, and `agent-eval run --hillclimb DIR` (or `rescore --hillclimb DIR`) writes those scores as rows: use them before you claim anything about questions. `must_ask_recall` counts blocking questions only and `must_ask_mentioned` any; a `questions.json` from before `blocking_asked` counted any question as recall, so its recall is not comparable (the adapter grades it as mentioned).
 - **Model-made gold.**
   - Decisions `tests/findings/acme/labels.json`: 6 labels from plants, the other 44 from a second model (`rater`).
   - Assess verdicts are model output, never gold.

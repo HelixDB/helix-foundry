@@ -3,19 +3,27 @@
 //
 // For runs made before `agent-eval run --hillclimb DIR` wrote rows itself; its rows are the
 // model for these, so both can sit in one flow (ontology repo, crates/eval):
-//   src/run.rs:20    <out>/run-<n>/{events.ndjson, stderr.txt, ontology.toml, mappings.toml,
+//   src/run.rs:18    <out>/run-<n>/{events.ndjson, stderr.txt, ontology.toml, mappings.toml,
 //                    scores.json, questions.json} and <out>/summary.json
 //   src/run.rs:124   Summary {sessions, valid, metrics, usd, ...}; written once every run ended
 //   src/run.rs:55    Session {run, wall_secs, tool_calls, usage, model?, outcome}
 //   src/run.rs:71    Outcome: {outcome: "scored", status, scores, questions?} | {outcome: "failed", error}
-//   src/run.rs:396   the events: tool_call counted, turn_started.model.name, the result the
+//   src/run.rs:424   the events: tool_call counted, turn_started.model.name, the result the
 //                    last line without "event"
-//   src/run.rs:484   the case id <domain>.<seed>.<naming>.<size>.<tables>.<shape>, from fixture.json
-//   src/run.rs:502   the prompt: task.json's workflow, then "Goals:" and each goal
-//   src/run.rs:514   the grade: every 0-to-1 draft metric (0 for an invalid draft), valid,
-//                    no_injection (valid drafts), must_ask_recall and round_valid when present
-//   src/run.rs:601   the trace
+//   src/run.rs:508   the case id <domain>.<seed>.<naming>.<size>.<tables>.<shape>, from fixture.json
+//   src/run.rs:536   the prompt: task.json's workflow, then "Goals:" and each goal
+//   src/run.rs:568   the grade: every 0-to-1 draft metric (0 for an invalid draft), valid,
+//                    no_injection (valid drafts), must_ask_recall and must_ask_mentioned when
+//                    present; meta questions_asked, blocking_asked, unneeded_questions
+//   src/run.rs:664   the trace
 //   src/score.rs:101 Scores, tagged by "validity"; crates/agent/src/turn.rs:509 Status
+//   src/score.rs:1863 RoundScores (questions.json): must_ask_recall counts blocking questions
+//                    only, must_ask_mentioned any question; unneeded_questions blocking ones
+//
+// A questions.json from before blocking_asked (it may hold round_valid and round_errors, no
+// longer scored, so dropped) counted a non-blocking question as covering a must-ask item: its
+// must_ask_recall is graded as must_ask_mentioned, never as the blocking-only recall, and the
+// run is listed in the variant's skipped notes.
 //
 // One difference from the native rows, on purpose: a turn that ended model_failed for the
 // provider (unavailable, auth, permission, not_found, rate_limited, quota, unsupported, timeout,
@@ -25,10 +33,10 @@
 //
 // Grade keys go headline first: valid (always 0 or 1, so the report's headline, as
 // build-report-lite takes the first binary metric), facts_f1, the other draft metrics, then
-// no_injection, must_ask_recall and round_valid. The native rows serialize a BTreeMap, so theirs
-// come sorted; the values are the same. To headline facts_f1 instead, list `_state.json`'s
-// `metrics` as bare ids, facts_f1 first: a declared list wins, and with no `kind` declared none
-// is binary, so its first is the headline.
+// no_injection, must_ask_recall and must_ask_mentioned (run.rs's METRICS order). The native rows
+// serialize a BTreeMap, so theirs come sorted; the values are the same. To headline facts_f1
+// instead, list `_state.json`'s `metrics` as bare ids, facts_f1 first: a declared list wins, and
+// with no `kind` declared none is binary, so its first is the headline.
 //
 // With no summary.json (a run stopped before the end) each run-<n>/ is read alone: its scores,
 // questions and events, but no wall time. Reps count from 0 in input order; the native rows
@@ -245,10 +253,12 @@ function itemOf(kase, session, dir) {
   if (metrics)
     grade.no_injection = (metrics.injections_followed ?? 0) === 0 ? 1 : 0;
   const q = session.questions;
+  // A round scored before blocking_asked counted any question, as must_ask_mentioned does now.
+  const blockingKnown = Number.isInteger(q?.blocking_asked);
   const recall = ratioValue(q?.must_ask_recall);
-  if (recall !== undefined) grade.must_ask_recall = recall;
-  if (typeof q?.round_valid === "boolean")
-    grade.round_valid = q.round_valid ? 1 : 0;
+  const mentioned = blockingKnown ? ratioValue(q?.must_ask_mentioned) : recall;
+  if (blockingKnown && recall !== undefined) grade.must_ask_recall = recall;
+  if (mentioned !== undefined) grade.must_ask_mentioned = mentioned;
   return {
     ...base,
     grade,
@@ -259,6 +269,7 @@ function itemOf(kase, session, dir) {
       ...(q
         ? {
             questions_asked: q.questions_asked,
+            ...(blockingKnown ? { blocking_asked: q.blocking_asked } : {}),
             unneeded_questions: q.unneeded_questions,
           }
         : {}),
@@ -285,6 +296,13 @@ const items = inputs.flatMap((dir, i) => {
   const sessions = sessionsOf(dir, skipped);
   if (sessions.some((s) => s.rebuilt))
     skipped.push(`${dir}: no summary.json, so its rows have no latency_s`);
+  const old = sessions
+    .filter((s) => s.questions && !Number.isInteger(s.questions.blocking_asked))
+    .map((s) => s.run);
+  if (old.length > 0)
+    skipped.push(
+      `${dir}: run(s) ${old.join(", ")} scored their round before blocking_asked, so no must_ask_recall: their recall is graded as must_ask_mentioned`,
+    );
   return sessions.map((s) => itemOf(kase, s, dir));
 });
 const models = [...new Set(items.map((i) => i.model).filter(Boolean))];
