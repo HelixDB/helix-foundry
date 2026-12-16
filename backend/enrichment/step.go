@@ -950,7 +950,8 @@ func (p *planCalls) close() {
 	if p.stop != nil {
 		p.stop()
 	}
-	_ = p.file.Close() // best-effort: unlinked, the copy is gone either way
+	closeTempFile(p.file)
+	p.file = nil
 }
 
 // lease keeps a step's lease while it runs, and fences its calls on it.
