@@ -46,7 +46,17 @@ for mode in local team; do
   has "$work/$mode.yaml" 'HELIX_FOUNDRY__GRAPH__AGENT__MAX_WORK_BYTES, value: "3221225472"' "$mode caps a load's work"
   has "$work/$mode.yaml" 'HELIX_FOUNDRY__ONTOLOGY__AGENT__CACHE_KEEP_BYTES, value: "4294967296"' "$mode caps the draft cache"
   has "$work/$mode.yaml" 'sizeLimit: 32Gi' "$mode's work volume holds them"
+  has "$work/$mode.yaml" 'HELIX_FOUNDRY__GRAPH__HELIX_TIMEOUT_SECS, value: "60"' "$mode sets each Helix request's time of a load"
+  has "$work/$mode.yaml" 'HELIX_FOUNDRY__GRAPH__LEASE, value: "2m"' "$mode sets a load's lease"
+  has "$work/$mode.yaml" 'HELIX_FOUNDRY__GRAPH__RETRY_BACKOFF, value: "2m"' "$mode sets a load's retry wait"
 done
+
+# A longer Helix timeout of a load renders with its lease and retry wait.
+helm template t "$chart" -f "$chart/ci/team-values.yaml" \
+  --set graph.helixTimeoutSecs=180 --set graph.lease=6m --set graph.retryBackoff=6m >"$work/graph.yaml"
+has "$work/graph.yaml" 'HELIX_FOUNDRY__GRAPH__HELIX_TIMEOUT_SECS, value: "180"' "graph.helixTimeoutSecs renders"
+has "$work/graph.yaml" 'HELIX_FOUNDRY__GRAPH__LEASE, value: "6m"' "graph.lease renders"
+has "$work/graph.yaml" 'HELIX_FOUNDRY__GRAPH__RETRY_BACKOFF, value: "6m"' "graph.retryBackoff renders"
 
 # Team mode: RDS, S3, the team site, a Route, and nothing for Helix.
 team=$work/team.yaml

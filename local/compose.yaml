@@ -195,7 +195,10 @@ services:
       # volume; syncs, all of them of the one workspace if need be, how long
       # one attempt of a sync may run, and one table's rows and bytes (at
       # most 4 GiB); each read of a question: its time, its matches, each
-      # Helix request's time, and the question's lease, at least twice that.
+      # Helix request's time, and the question's lease, at least twice that;
+      # each Helix request of a load, a revision and an audit, and a load's
+      # lease and first retry's wait, each at least twice that. Unset, the
+      # three graph values are Foundry's own (60, 2m, 2m).
       HELIX_FOUNDRY__GRAPH__CONCURRENCY: ${FOUNDRY_LOADS_AT_ONCE:-3}
       HELIX_FOUNDRY__GRAPH__DOCUMENTS_IN_FLIGHT: ${FOUNDRY_LOAD_DOCUMENTS_AT_ONCE:-12}
       HELIX_FOUNDRY__GRAPH__TIMEOUT: ${FOUNDRY_LOAD_TIMEOUT:-6h}
@@ -212,6 +215,9 @@ services:
       HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES: ${FOUNDRY_ASK_READ_SCAN_ENTITIES:-1000000}
       HELIX_FOUNDRY__ASK__HELIX_TIMEOUT_SECS: ${FOUNDRY_ASK_HELIX_TIMEOUT_SECS:-150}
       HELIX_FOUNDRY__ASK__LEASE: ${FOUNDRY_ASK_LEASE:-5m}
+      HELIX_FOUNDRY__GRAPH__HELIX_TIMEOUT_SECS: ${FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS:-60}
+      HELIX_FOUNDRY__GRAPH__LEASE: ${FOUNDRY_GRAPH_LEASE:-2m}
+      HELIX_FOUNDRY__GRAPH__RETRY_BACKOFF: ${FOUNDRY_GRAPH_RETRY_BACKOFF:-2m}
     volumes: ["work:/work", "secrets:/secrets:ro"]
     # As the chart's pods: time for a load or question in flight to finish or
     # be handed back uncounted (the graph worker waits up to about 115 s).
