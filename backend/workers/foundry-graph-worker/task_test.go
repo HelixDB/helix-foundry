@@ -1974,8 +1974,7 @@ func TestLoadOutcomes(t *testing.T) {
 		"a sweep that timed out": {func(h *harness) {
 			h.agent.ingest = ingestResult(`{"status":"outcome_unknown","mapping":"","pass":"create","chunk":0,` +
 				`"error":"sweeping the created entities: the store did not answer within 60s"}`)
-		}, retried, "the rows were written, but the constraint sweep after the write timed out; Helix will retry: " +
-			"sweeping the created entities: the store did not answer within 60s"},
+		}, retried, "the rows were written, but the constraint sweep after the write timed out (the store did not answer within 60s); Helix will retry"},
 		// A write that isn't a chunk's names none either, and may not have landed.
 		"an unnamed write in doubt": {func(h *harness) {
 			h.agent.ingest = ingestResult(`{"status":"outcome_unknown","mapping":"","pass":"create","chunk":0,"error":"store: timed out"}`)
@@ -4758,9 +4757,10 @@ func TestInDoubt(t *testing.T) {
 		local  bool
 		want   string
 	}{
-		"a hosted sweep": {sweep, false, "the rows were written, but the constraint sweep after the write timed out; Helix will retry: " +
-			"sweeping the created entities: the store did not answer within 60s"},
-		"a local sweep": {sweep, true, "the rows were written, but the constraint sweep after the write timed out; Helix will retry " +
+		"a hosted sweep": {sweep, false, "the rows were written, but the constraint sweep after the write timed out " +
+			"(the store did not answer within 60s); Helix will retry: sweeping the created entities: the store did not answer within 60s"},
+		"a local sweep": {sweep, true, "the rows were written, but the constraint sweep after the write timed out " +
+			"(the store did not answer within 60s); Helix will retry " +
 			"(raising FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS, with FOUNDRY_GRAPH_LEASE and FOUNDRY_GRAPH_RETRY_BACKOFF at least twice it, gives it longer): " +
 			"sweeping the created entities: the store did not answer within 60s"},
 		"a chunk's write": {chunk, true, "a write may not have landed; Helix will retry once the database settles: " +

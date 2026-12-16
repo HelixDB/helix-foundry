@@ -996,12 +996,13 @@ func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version
 const sweepFailed = "sweeping the created entities: "
 
 // inDoubt words an Ingest that ended outcome_unknown. A sweep's timeout comes
-// after the rows were written, so it says so, and, on a standalone install,
-// which setting gives each Helix request longer; anything else is a write
-// that may not have landed, the retry waiting for it to settle either way.
+// after the rows were written, so it says so with what the store said (the
+// job keeps a failure's message alone), and, on a standalone install, which
+// setting gives each Helix request longer; anything else is a write that may
+// not have landed, the retry waiting for it to settle either way.
 func inDoubt(result ontologyagent.IngestResult, local bool) error {
-	if result.Mapping == "" && strings.HasPrefix(result.Error, sweepFailed) {
-		message := "the rows were written, but the constraint sweep after the write timed out; Helix will retry"
+	if why, ok := strings.CutPrefix(result.Error, sweepFailed); ok && result.Mapping == "" {
+		message := clip("the rows were written, but the constraint sweep after the write timed out (" + why + "); Helix will retry")
 		if local {
 			message += " (raising FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS, with FOUNDRY_GRAPH_LEASE and FOUNDRY_GRAPH_RETRY_BACKOFF at least twice it, gives it longer)"
 		}
