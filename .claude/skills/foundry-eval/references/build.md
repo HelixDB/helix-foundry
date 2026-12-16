@@ -19,15 +19,15 @@ Read `audit.md` before Step 0. Treat each of its items as a build requirement, a
 
 Ask which flow needs a number first. Then open its target file. It names the code path, the model role, the hosted default, the existing harnesses and the traps.
 
-| Flow | Code | Role | Target |
-|---|---|---|---|
-| Analyst (engine Ask) | engine `crates/ask`, Foundry `backend/workers/foundry-ask-worker` | ask | `targets/ask.md` |
-| Extraction + verifier | engine `crates/extraction`, `crates/agent-server/src/extract.rs` | extract, verify | `targets/extraction.md` |
-| Decisions agents | decisions-access branches (read only) | see file | `targets/decisions.md` |
-| Drafting Turn, question rounds | engine `crates/agent` | draft | `targets/drafting.md` |
-| Founder | `backend/agent` (`prompt.go`) | ask model or picked | `targets/founder.md` |
-| Review advice | `backend/reviewadvice` | verify | `targets/review-advice.md` |
-| Titlers, company research, suggestions, Assess, heal Check/fill | `backend/agent/title.go`, `backend/companyresearch`, `backend/automation/suggest`, engine `crates/agent-server/src/{title,assess,check}.rs`, `crates/heal` | extract / ask | `targets/other-flows.md` |
+| Flow                                                            | Code                                                                                                                                                       | Role                | Target                     |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | -------------------------- |
+| Analyst (engine Ask)                                            | engine `crates/ask`, Foundry `backend/workers/foundry-ask-worker`                                                                                          | ask                 | `targets/ask.md`           |
+| Extraction + verifier                                           | engine `crates/extraction`, `crates/agent-server/src/extract.rs`                                                                                           | extract, verify     | `targets/extraction.md`    |
+| Decisions agents                                                | decisions-access branches (read only)                                                                                                                      | see file            | `targets/decisions.md`     |
+| Drafting Turn, question rounds                                  | engine `crates/agent`                                                                                                                                      | draft               | `targets/drafting.md`      |
+| Founder                                                         | `backend/agent` (`prompt.go`)                                                                                                                              | ask model or picked | `targets/founder.md`       |
+| Review advice                                                   | `backend/reviewadvice`                                                                                                                                     | verify              | `targets/review-advice.md` |
+| Titlers, company research, suggestions, Assess, heal Check/fill | `backend/agent/title.go`, `backend/companyresearch`, `backend/automation/suggest`, engine `crates/agent-server/src/{title,assess,check}.rs`, `crates/heal` | extract / ask       | `targets/other-flows.md`   |
 
 Then pin down:
 
@@ -44,30 +44,30 @@ Ask where its gold came from: written by a person, checked by a person, or made 
 
 ### Sources, best usable first
 
-| # | Source | Where | Rule |
-|---|---|---|---|
-| 1 | Seeded fixtures with exact gold | `agent-eval generate` writes `gold/{ontology.toml,mappings.toml,cqs.json,must_ask.json,traps.json}`; E3 temporal `gold/questions.json`; `crates/eval/src/ask/lists.rs` | Free and exact. Mind the CQ trap below. |
-| 2 | Planted defects | E4 perturbations (`bench/perturb.py`, `bench/e4_context.py`), chaos (`crates/eval/src/chaos`), heal E7 (`crates/eval/src/heal`), `crates/ask/tests/documents_live.rs` and `held_out_gate` | Label by construction. Best for verifier and Ask edge cases. |
-| 3 | New Go eval cases | `backend/evals/<name>/testdata/cases.json`, a JSON array of `{id, prompt, tags, input, gold}` (`evals.Spec`; the package is still being built) | Invented. `Load` refuses a case with no `tags[0]` stratum. At least 40 where practical. |
-| 4 | Public gold | `bench/prepare.py` (Re-DocRED, DWIE, BioRED) | Noisy: in one sample, 28% of the "wrong" facts were right. Hand-check misses. |
-| 5 | Invented companies | `~/GitHub/foundry-guides/<vertical>/<guide>`, where `scripts/verify.mjs` works out the answer | Real-shaped data with decoys. Live on dev only. |
-| 6 | Saved loads (`agent-eval saved-load`, `guide-ask`) | Not in either repo. Where they live is unverified: ask (the engine's `bench/RESULTS.md` keeps results in S3 `extraction-bench-20261015-d054c9`, us-west-1) | Customer text. Keep on the box. Only ids or keys go in the repo. |
-| 7 | Product labels (read only) | `foundry_review_labels`, `foundry_review_decisions`, `foundry_review_advice`, `foundry_question_ratings` (1 to 5 + note), `foundry_questions` | Real, but sparse. Review and advice labels exist where the walkthrough ran (dev). |
-| 8 | Founder transcripts (read only) | `foundry_agent_turns`, `foundry_agent_events`, `foundry_agent_messages` | Customer text. Rewrite before use. |
-| 9 | Synthesized by you | from the prompt, tools and tests | Lowest fidelity. Anchor on 3 to 5 real-shaped seeds plus "what makes this hard". |
+| #   | Source                                             | Where                                                                                                                                                                                     | Rule                                                                                    |
+| --- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| 1   | Seeded fixtures with exact gold                    | `agent-eval generate` writes `gold/{ontology.toml,mappings.toml,cqs.json,must_ask.json,traps.json}`; E3 temporal `gold/questions.json`; `crates/eval/src/ask/lists.rs`                    | Free and exact. Mind the CQ trap below.                                                 |
+| 2   | Planted defects                                    | E4 perturbations (`bench/perturb.py`, `bench/e4_context.py`), chaos (`crates/eval/src/chaos`), heal E7 (`crates/eval/src/heal`), `crates/ask/tests/documents_live.rs` and `held_out_gate` | Label by construction. Best for verifier and Ask edge cases.                            |
+| 3   | New Go eval cases                                  | `backend/evals/<name>/testdata/cases.json`, a JSON array of `{id, prompt, tags, input, gold}` (`evals.Spec`; the package is still being built)                                            | Invented. `Load` refuses a case with no `tags[0]` stratum. At least 40 where practical. |
+| 4   | Public gold                                        | `bench/prepare.py` (Re-DocRED, DWIE, BioRED)                                                                                                                                              | Noisy: in one sample, 28% of the "wrong" facts were right. Hand-check misses.           |
+| 5   | Invented companies                                 | `~/GitHub/foundry-guides/<vertical>/<guide>`, where `scripts/verify.mjs` works out the answer                                                                                             | Real-shaped data with decoys. Live on dev only.                                         |
+| 6   | Saved loads (`agent-eval saved-load`, `guide-ask`) | Not in either repo. Where they live is unverified: ask (the engine's `bench/RESULTS.md` keeps results in S3 `extraction-bench-20261015-d054c9`, us-west-1)                                | Customer text. Keep on the box. Only ids or keys go in the repo.                        |
+| 7   | Product labels (read only)                         | `foundry_review_labels`, `foundry_review_decisions`, `foundry_review_advice`, `foundry_question_ratings` (1 to 5 + note), `foundry_questions`                                             | Real, but sparse. Review and advice labels exist where the walkthrough ran (dev).       |
+| 8   | Founder transcripts (read only)                    | `foundry_agent_turns`, `foundry_agent_events`, `foundry_agent_messages`                                                                                                                   | Customer text. Rewrite before use.                                                      |
+| 9   | Synthesized by you                                 | from the prompt, tools and tests                                                                                                                                                          | Lowest fidelity. Anchor on 3 to 5 real-shaped seeds plus "what makes this hard".        |
 
 - **Prod or dev rows (7, 8):** read with `pscale connect <db> main --role reader` and `SET SESSION TRANSACTION READ ONLY`, from the box; close the tunnel after. Ask about retention and PII first, then keep ids only (fetch at run time), let the user anonymize a sample, or rewrite each case into an invented one of the same shape and show the rewrites.
 - **Synthesized (9):** invented, Acme-style names only; realistic-looking ids (unverified: that Founder reacts to fake-looking ids; its prompt only says "Don't guess ids: read them").
 
 ### Contamination traps
 
-| Trap | Effect | Do |
-|---|---|---|
-| CQs in Ask's prompt (`crates/ask/src/context.rs` `cq_queries`; `crates/eval/src/ask/mod.rs` injects each gold CQ as `cq.<id>`) | The `cq` set measures copying the worked query | Score `cq` apart, or strip `cq.*` items. Prefer the vague, out_of_scope, E3, documents_live and guide sets. Analyst start questions are CQs too. |
-| Gold made by a model | Rewards imitating that model | Step-0 labels, Assess verdicts and the incumbent's recorded answers are not gold for a comparison. Human-check a sample, or use pairwise. |
-| Advice anchoring | Decisions on cards that showed a suggestion lean to its pick | Split by `foundry_review_advice.outcome = 'advised'`. Prefer random spot-check labels (`drawn = 'random'`). |
-| Pilot overfit | Extraction's held-out docs scored 0.03 to 0.12 below the pilot | Keep a held-out slice no one tunes on. |
-| Stale tapes | A replay over a changed prompt shows Stale or NotRecorded | Not a baseline. Record (Step 3). |
+| Trap                                                                                                                           | Effect                                                         | Do                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| CQs in Ask's prompt (`crates/ask/src/context.rs` `cq_queries`; `crates/eval/src/ask/mod.rs` injects each gold CQ as `cq.<id>`) | The `cq` set measures copying the worked query                 | Score `cq` apart, or strip `cq.*` items. Prefer the vague, out_of_scope, E3, documents_live and guide sets. Analyst start questions are CQs too. |
+| Gold made by a model                                                                                                           | Rewards imitating that model                                   | Step-0 labels, Assess verdicts and the incumbent's recorded answers are not gold for a comparison. Human-check a sample, or use pairwise.        |
+| Advice anchoring                                                                                                               | Decisions on cards that showed a suggestion lean to its pick   | Split by `foundry_review_advice.outcome = 'advised'`. Prefer random spot-check labels (`drawn = 'random'`).                                      |
+| Pilot overfit                                                                                                                  | Extraction's held-out docs scored 0.03 to 0.12 below the pilot | Keep a held-out slice no one tunes on.                                                                                                           |
+| Stale tapes                                                                                                                    | A replay over a changed prompt shows Stale or NotRecorded      | Not a baseline. Record (Step 3).                                                                                                                 |
 
 ### Size
 
@@ -90,14 +90,14 @@ Offer: tokens, cost, `latency_s`, steps or tool calls, reads against `max_reads`
 
 Most Foundry gold is exact, so most grading is code.
 
-| Flow | Code grade |
-|---|---|
-| Ask | chosen entity keys vs gold, `cannot_answer` where gold says so, every `[cN]` resolves |
-| Extraction | triple P/R/F1 at accepted, reviewable and candidates; verifier precision per score band |
-| Drafting | `agent-eval score` (facts, props, keys, `cq_answerability`); `must_ask` coverage and extra questions |
-| Founder | first tool in the allowed set, no forbidden tool (`founder-routing`); word caps and forbidden regexes (voice eval) |
-| Review advice | pick = gold, abstains where gold abstains, cites valid, rationale names no ids |
-| Titles | `CleanTitle` limits, keyword hit, language match, injection not followed |
+| Flow          | Code grade                                                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Ask           | chosen entity keys vs gold, `cannot_answer` where gold says so, every `[cN]` resolves                              |
+| Extraction    | triple P/R/F1 at accepted, reviewable and candidates; verifier precision per score band                            |
+| Drafting      | `agent-eval score` (facts, props, keys, `cq_answerability`); `must_ask` coverage and extra questions               |
+| Founder       | first tool in the allowed set, no forbidden tool (`founder-routing`); word caps and forbidden regexes (voice eval) |
+| Review advice | pick = gold, abstains where gold abstains, cites valid, rationale names no ids                                     |
+| Titles        | `CleanTitle` limits, keyword hit, language match, injection not followed                                           |
 
 - With positives and negatives (pick vs abstain, answer vs `cannot_answer`, accept vs hold), report precision, recall, specificity and false-positive rate as separate metrics.
 - Keep tradeoffs continuous. List the criteria you dropped, one line on why. Don't score one property twice.
@@ -105,12 +105,12 @@ Most Foundry gold is exact, so most grading is code.
 
 ### Judges in use
 
-| Judge | Where | Model | Note |
-|---|---|---|---|
-| E3 (`ask-quality --judge`) | `crates/eval/src/judge.rs` | `openai/gpt-6.1-sol@high` | Needs `OPENAI_API_KEY` (`--openai-api-key-env`). Check the key works before you plan on it. Chaos (E5) has no judge: it records the production verifier's verdicts (`verdicts::SOL`, `@medium`). |
-| guide-grade | `agent-eval guide-grade` | `claude-opus-5-5` (default) | Grades against `Key{right, decoys, decides}`. Verdicts cached in `--verdicts`. |
-| Pairwise | `bench/ask/judge.py` | `claude-opus-5-5` | One pass per question: a few wins on 20 questions are noise. |
-| Founder tone | `backend/agent/voice_eval_test.go` | `claude-haiku-5-5` | Strict and noisy. Compare two prompts at equal runs, never absolute scores. |
+| Judge                      | Where                              | Model                       | Note                                                                                                                                                                                             |
+| -------------------------- | ---------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| E3 (`ask-quality --judge`) | `crates/eval/src/judge.rs`         | `openai/gpt-6.1-sol@high`   | Needs `OPENAI_API_KEY` (`--openai-api-key-env`). Check the key works before you plan on it. Chaos (E5) has no judge: it records the production verifier's verdicts (`verdicts::SOL`, `@medium`). |
+| guide-grade                | `agent-eval guide-grade`           | `claude-opus-5-5` (default) | Grades against `Key{right, decoys, decides}`. Verdicts cached in `--verdicts`.                                                                                                                   |
+| Pairwise                   | `bench/ask/judge.py`               | `claude-opus-5-5`           | One pass per question: a few wins on 20 questions are noise.                                                                                                                                     |
+| Founder tone               | `backend/agent/voice_eval_test.go` | `claude-haiku-5-5`          | Strict and noisy. Compare two prompts at equal runs, never absolute scores.                                                                                                                      |
 
 ### When a judge is allowed
 
@@ -136,14 +136,14 @@ Only for what code can't see: tone, whether the reasons match `Key.decides`, a p
 
 ### Use the existing harness
 
-| Flow | Runner | Tape |
-|---|---|---|
-| Ask | `agent-eval ask`, `ask-quality`, `guide-ask` + `guide-grade`; `cargo test -p ask --test documents_live` (regrades the committed recording at $0; the live run is `#[ignore]`d, `-- --ignored`, about $1.50 a repeat) | redb (`agent-eval ask --responses`, `--replay`; `ask-quality --tapes`, `--record`) |
-| Extraction | `agent-eval saved-load`, `recall-sample`/`recall-label`/`recall-funnel`, `bench/ec2/run.sh` + `bench/score.py` | redb `--responses` |
-| Drafting | `agent-eval run` (`--runs`, default 3; `--hillclimb DIR` rows are planned, not in the engine yet); `ontology-agent turn --responses` / `--replay` | redb |
-| Assess, generation Title | planned `agent-eval assess` / `titles`: not in the engine yet, so build them first | redb |
-| Founder routing, titles, review advice, company research, suggestions | `go run ./cmd/foundry-evals <eval> --out DIR` (`backend/`; being built: only `backend/evals/evals.go` exists, so check the command and its flags first) | JSONL `--tape FILE` (unverified) |
-| Founder voice | `go test -tags voiceeval -run TestVoice ./agent` (live, `VOICE_EVAL_OUT`) | none |
+| Flow                                                                  | Runner                                                                                                                                                                                                               | Tape                                                                               |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Ask                                                                   | `agent-eval ask`, `ask-quality`, `guide-ask` + `guide-grade`; `cargo test -p ask --test documents_live` (regrades the committed recording at $0; the live run is `#[ignore]`d, `-- --ignored`, about $1.50 a repeat) | redb (`agent-eval ask --responses`, `--replay`; `ask-quality --tapes`, `--record`) |
+| Extraction                                                            | `agent-eval saved-load`, `recall-sample`/`recall-label`/`recall-funnel`, `bench/ec2/run.sh` + `bench/score.py`                                                                                                       | redb `--responses`                                                                 |
+| Drafting                                                              | `agent-eval run` (`--runs`, default 3; `--hillclimb DIR` rows are planned, not in the engine yet); `ontology-agent turn --responses` / `--replay`                                                                    | redb                                                                               |
+| Assess, generation Title                                              | planned `agent-eval assess` / `titles`: not in the engine yet, so build them first                                                                                                                                   | redb                                                                               |
+| Founder routing, titles, review advice, company research, suggestions | `go run ./cmd/foundry-evals <eval> --out DIR` (`backend/`; being built: only `backend/evals/evals.go` exists, so check the command and its flags first)                                                              | JSONL `--tape FILE` (unverified)                                                   |
+| Founder voice                                                         | `go test -tags voiceeval -run TestVoice ./agent` (live, `VOICE_EVAL_OUT`)                                                                                                                                            | none                                                                               |
 
 Things to check per runner:
 
@@ -178,13 +178,13 @@ After the run, replace the projection with the measured cost wherever you wrote 
 
 ### What to keep
 
-| Artifact | Where |
-|---|---|
-| Cases (invented), graders, runner | commit |
-| `.claude/hillclimb/<flow>/` without `traces/` | commit; gitignore `**/traces/`, `report.html`, `trajectory/` |
-| `foundry-evals` JSONL tapes of invented cases | commit if small, else S3 |
-| Engine redb tapes | S3; commit only `<dir>.pin.json` (`python3 -I bench/e3_tapes.py pin s3://… --region us-west-1 --tapes DIR`) |
-| Anything holding customer text: tapes, loads, exports, traces | S3 or nowhere, never git. The repo keeps ids only. |
+| Artifact                                                      | Where                                                                                                       |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Cases (invented), graders, runner                             | commit                                                                                                      |
+| `.claude/hillclimb/<flow>/` without `traces/`                 | commit; gitignore `**/traces/`, `report.html`, `trajectory/`                                                |
+| `foundry-evals` JSONL tapes of invented cases                 | commit if small, else S3                                                                                    |
+| Engine redb tapes                                             | S3; commit only `<dir>.pin.json` (`python3 -I bench/e3_tapes.py pin s3://… --region us-west-1 --tapes DIR`) |
+| Anything holding customer text: tapes, loads, exports, traces | S3 or nowhere, never git. The repo keeps ids only.                                                          |
 
 - Ask with `AskUserQuestion`, quoting file count and MB. Commit locally on the eval's branch; push only when told.
 - Tear down the box (`ec2.md`), delete exports, close any `pscale` tunnel.

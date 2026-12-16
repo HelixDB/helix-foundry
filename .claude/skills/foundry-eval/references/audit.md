@@ -8,30 +8,32 @@ Paths: `crates/…` and `bench/…` are the engine (ontology repo). `backend/…
 
 ## Quick audit
 
-| Check | How | Command (engine unless noted) |
-|---|---|---|
-| Runs at all | replay a few cases (needs an earlier run's store) | `agent-eval ask --fixture FIX --out OUT --questions q.json --replay` |
-| Tapes match the code | every `NotRecorded` or `Stale` is a changed request, not a model miss | `python3 -I bench/e3_tapes.py fetch`, then `agent-eval ask-quality --set story` |
-| CQ contamination | score the `cq` set apart from vague, out_of_scope and the hard sets | `agent-eval ask … --questions bench/ask/hard/orders.json` |
-| Eval vs production limits | diff the eval's limits against `foundry.ask` | `grep -n 'MaxReads:' backend/config/config.go` (foundry); `--limit-reads 12` |
-| helix_query is live | pass a real Helix, else every call fails | `agent-eval ask … --helix-url http://localhost:6969` |
-| Contract pin | the two versions must be equal | `grep 'ContractVersion =' backend/ontologyagent/contract.go`; `grep 'CONTRACT_VERSION:' crates/agent/src/turn.rs` |
-| Frozen graders still pass | re-grade committed answers at $0 | `cargo test -p ask --test documents_live` |
-| Grade a live run on frozen graders | held-out gate included | `DOCUMENTS_LIVE_RECORDED=live.jsonl cargo test -p ask --test documents_live recorded -- --nocapture` |
-| Harness unchanged between arms | `harness_sha` in `summary.json` (`backend/evals`, being built; the flag is planned) | `go run ./cmd/foundry-evals <eval> --out DIR --replay --expect-harness SHA` (foundry `backend/`) |
-| Headline recomputes | mean over scored rows only (`M` = the metric) | the `jq` line under this table |
-| Decisions floats | run on amd64 (CI or an x86 box) | `go test ./backend/findings/... ./backend/cmd/findings-eval/...` (decisions-access, read only) |
+| Check                              | How                                                                                 | Command (engine unless noted)                                                                                     |
+| ---------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Runs at all                        | replay a few cases (needs an earlier run's store)                                   | `agent-eval ask --fixture FIX --out OUT --questions q.json --replay`                                              |
+| Tapes match the code               | every `NotRecorded` or `Stale` is a changed request, not a model miss               | `python3 -I bench/e3_tapes.py fetch`, then `agent-eval ask-quality --set story`                                   |
+| CQ contamination                   | score the `cq` set apart from vague, out_of_scope and the hard sets                 | `agent-eval ask … --questions bench/ask/hard/orders.json`                                                         |
+| Eval vs production limits          | diff the eval's limits against `foundry.ask`                                        | `grep -n 'MaxReads:' backend/config/config.go` (foundry); `--limit-reads 12`                                      |
+| helix_query is live                | pass a real Helix, else every call fails                                            | `agent-eval ask … --helix-url http://localhost:6969`                                                              |
+| Contract pin                       | the two versions must be equal                                                      | `grep 'ContractVersion =' backend/ontologyagent/contract.go`; `grep 'CONTRACT_VERSION:' crates/agent/src/turn.rs` |
+| Frozen graders still pass          | re-grade committed answers at $0                                                    | `cargo test -p ask --test documents_live`                                                                         |
+| Grade a live run on frozen graders | held-out gate included                                                              | `DOCUMENTS_LIVE_RECORDED=live.jsonl cargo test -p ask --test documents_live recorded -- --nocapture`              |
+| Harness unchanged between arms     | `harness_sha` in `summary.json` (`backend/evals`, being built; the flag is planned) | `go run ./cmd/foundry-evals <eval> --out DIR --replay --expect-harness SHA` (foundry `backend/`)                  |
+| Headline recomputes                | mean over scored rows only (`M` = the metric)                                       | the `jq` line under this table                                                                                    |
+| Decisions floats                   | run on amd64 (CI or an x86 box)                                                     | `go test ./backend/findings/... ./backend/cmd/findings-eval/...` (decisions-access, read only)                    |
 
 Headline: `jq -s '[.[]|select(.error==null)|.grade.M]|add/length' results.jsonl`
 
 ## 1. Task design
 
 **Auditing a set at scale**
+
 - Tier 1, all cases by script: duplicates, `tags[0]` balance, length spread, schema errors.
 - Tier 2, close-read 20 to 50 cases stratified by `tags[0]`. Ask the user to read five too: this is the build's inputs sign-off.
 - Tier 3, one cheap model call per case: ambiguous, gold suspect, answerable from memory, grader too strict or too lenient, cheatable. It is paid: give the estimate ("N cases, ~$X") and ask first. Cluster the flags and cite case ids.
 
 **Per-case checks**
+
 - Two experts would agree on pass or fail.
 - The gold answer passes the grader. A case at 0% on every variant is usually broken, not hard.
 - Re-derive ten gold answers by hand.
@@ -46,6 +48,7 @@ Headline: `jq -s '[.[]|select(.error==null)|.grade.M]|add/length' results.jsonl`
 - For generated cases, fix the generator and regenerate. Don't hand-patch items.
 
 **Foundry traps**
+
 - **CQ contamination (Ask).** `agent-eval ask` writes each gold CQ into `draft_json` as item `cq.<id>` (`crates/eval/src/ask/mod.rs` ~356-385), for every question, `--questions` files included. `cq_queries()` (`crates/ask/src/context.rs:903`) prints each with its worked typed query, and ROLE tells the model to plan from the nearest one (l.39-40). The `cq` set therefore measures copying.
   - Report `cq` apart. Vague, out_of_scope and `bench/ask/hard/*.json` still see the CQs, but their gold isn't a CQ's answer.
   - Before calling E3, documents_live or guide-ask clean, check whether their requests carry `cq.*` items.
@@ -67,6 +70,7 @@ Headline: `jq -s '[.[]|select(.error==null)|.grade.M]|add/length' results.jsonl`
 ## 2. Harness design
 
 **Plumbing is not a model failure**
+
 - `agent-eval ask` has no errors sidecar: a question that failed counts 0 in the CQ recall average (`crates/eval/src/ask/score.rs` header: "one not answered scores 0"). Read each failure's error before counting it. The hillclimb rows (`crates/eval/src/hillclimb.rs`, being built) put a failed attempt in `errors.jsonl` and give it `status: error` and no grade, out of every mean.
 - "No answer" is not a negative answer: a crash or empty reply must not land on `cannot_answer`.
 - `budget_exhausted` is a graded outcome. Report it as its own share, never as wrong.
@@ -77,34 +81,38 @@ Headline: `jq -s '[.[]|select(.error==null)|.grade.M]|add/length' results.jsonl`
 
 **Eval config differs from production. Diff it before you trust a transfer.** The runner must call the app's real entry point, never a re-implementation.
 
-| Setting | Eval default | Production |
-|---|---|---|
-| `max_reads` | none (`agent-eval ask` without `--limit-reads`) | 12 (`backend/config/config.go:2876`) |
-| wall | engine `DEFAULT_LIMITS` 240 s; E3 299 s (`MAX_WALL_SECS`) | hosted 240 s; local 299 s (`backend/cmd/foundry/foundry.yaml:148`) |
-| style | none (`--style JSON` to set) | the workspace's answer settings |
-| visibility | none | grantees get `visibility`; a reader of part of a load gets no documents section |
-| history, focus | none | follow-ups send history |
-| helix_query | memory store points at `http://127.0.0.1:9` (`ask/mod.rs:391`): every call fails | real Helix |
-| Founder tools | voice eval passes name-only stubs ("A Foundry tool.", l.424) | real schemas |
+| Setting        | Eval default                                                                     | Production                                                                      |
+| -------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `max_reads`    | none (`agent-eval ask` without `--limit-reads`)                                  | 12 (`backend/config/config.go:2876`)                                            |
+| wall           | engine `DEFAULT_LIMITS` 240 s; E3 299 s (`MAX_WALL_SECS`)                        | hosted 240 s; local 299 s (`backend/cmd/foundry/foundry.yaml:148`)              |
+| style          | none (`--style JSON` to set)                                                     | the workspace's answer settings                                                 |
+| visibility     | none                                                                             | grantees get `visibility`; a reader of part of a load gets no documents section |
+| history, focus | none                                                                             | follow-ups send history                                                         |
+| helix_query    | memory store points at `http://127.0.0.1:9` (`ask/mod.rs:391`): every call fails | real Helix                                                                      |
+| Founder tools  | voice eval passes name-only stubs ("A Foundry tool.", l.424)                     | real schemas                                                                    |
 
 **Replay and tapes**
+
 - Engine tapes (`llm::messages::Tape`) are keyed by the sha256 of the whole request body (`Request::key`); the Go `tape` (`backend/evals/tape`, being built) is meant to match. Any byte of prompt, tool text, schema or limits wording makes the step `NotRecorded`, and E3 marks it `Fared::Stale`, never a pass.
 - E3 tapes were last re-recorded 2026-11-06 (`crates/eval/tapes/e3.pin.json`), and `context.rs` changed after that (last 2026-12-14). Expect Stale on the current head. A real baseline needs `--record --max-usd`.
 - Replay makes only the baseline arm free. Every candidate prompt is a live recording.
 - E3 refuses tapes that are pinned but not fetched, for replay and recording. After a recording, `bench/e3_tapes.py pin` and commit the pin.
 
 **Served model**
+
 - E3 refuses any turn not served by `ASK_MODEL`, which is `HOSTED.ask` (`crates/eval/src/ask_quality.rs:220`).
 - The `foundry-evals` runner (being built) is to record the served model and whether it came from the response or the binding. Check it on a smoke case, then assert it on every row.
 - Founder offers several providers per message. Name the one you mean.
 
 **Environment**
+
 - Workers refuse an agent of another contract version (`backend/workers/foundry-ask-worker/run.go:160`). Engine and Foundry are both at `4.40.0`; keep them equal.
 - Decisions recordings are made on arm64 boxes but checked on amd64. Go on arm64 fuses multiply-adds, so some floats differ (`vr1-runbook.md` l.131). A diff that is only architecture is a code bug. Never edit a recording.
 - `bench/ec2/run.sh` calls `extract` without its required `--load` (l.87). Fix it before a paid run.
 - Use Helix `a29a8d4` (`bench/ec2/run.sh` `HELIX_IMAGE`), not an old bench checkout's.
 
 **Isolation and determinism**
+
 - One store per trial. E3 runs on memory because Helix loads are named by build time and don't replay.
 - `agent-eval ask` fixes `asked_at` to the day after the gold's latest date. Keep any new case's date fixed too.
 - Replays are time-sensitive only through the wall cap: a step near it is told to wrap up.
@@ -112,6 +120,7 @@ Headline: `jq -s '[.[]|select(.error==null)|.grade.M]|add/length' results.jsonl`
 - Vary the scaffold with the model fixed (or the reverse) before blaming either.
 
 **Runner duties** (all in `runner-contract.md`)
+
 - Jittered backoff with retries counted per row.
 - A hard per-case wall ceiling. A timeout is an error, never a zero.
 - Full traces per (case, rep), with the grader's inputs and outputs.
@@ -139,6 +148,7 @@ Headline: `jq -s '[.[]|select(.error==null)|.grade.M]|add/length' results.jsonl`
 ## 4. Grader design
 
 **Code graders: know the match rule**
+
 - E3 `names()` (`ask_quality.rs:837`) matches gold as whole words, case, punctuation and spacing aside, and not inside another of the subject's values ("Senior Account Executive" doesn't name "Account Executive"; the value also written alone does).
 - Ask CQ's looser name match needs whole words, so `7` doesn't match `[c7]` or `2027` (`score.rs` header).
 - When you write a grader, make gold word-bounded and normalised the same way: dates, `4` vs `4.0`, thousands separators, a sentence around the value.
@@ -156,11 +166,11 @@ Headline: `jq -s '[.[]|select(.error==null)|.grade.M]|add/length' results.jsonl`
 
 **LLM judges in Foundry**
 
-| Judge | Use | Known issue |
-|---|---|---|
-| Voice tone judge, claude-haiku-5-5 (`voice_eval_test.go:248`) | Founder voice | Strict and noisy. Compare prompts at equal run counts, never on absolute counts. |
-| `bench/ask/judge.py`, claude-opus-5-5 | blind pairwise of two Ask runs | One judgement per question; its docstring: a few wins either way on 20 are noise. Same family as Ask (self-preference). A/B order fixed per question by hash. |
-| E3 judge `crates/eval/src/judge.rs`, `openai/gpt-6.1-sol@high` | build answers only | Advisory. Its OpenAI key has expired (`bench/RESULTS.md` l.1787, l.5892). |
+| Judge                                                          | Use                            | Known issue                                                                                                                                                   |
+| -------------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Voice tone judge, claude-haiku-5-5 (`voice_eval_test.go:248`)  | Founder voice                  | Strict and noisy. Compare prompts at equal run counts, never on absolute counts.                                                                              |
+| `bench/ask/judge.py`, claude-opus-5-5                          | blind pairwise of two Ask runs | One judgement per question; its docstring: a few wins either way on 20 are noise. Same family as Ask (self-preference). A/B order fixed per question by hash. |
+| E3 judge `crates/eval/src/judge.rs`, `openai/gpt-6.1-sol@high` | build answers only             | Advisory. Its OpenAI key has expired (`bench/RESULTS.md` l.1787, l.5892).                                                                                     |
 
 - **Gate:** calibrate a judge against human labels before it steers a climb: about 90% agreement on clear cases.
 - Label sources (dev only): `foundry_review_labels` spot checks; `foundry_question_ratings`, 1 to 5 per answer; walk decisions.

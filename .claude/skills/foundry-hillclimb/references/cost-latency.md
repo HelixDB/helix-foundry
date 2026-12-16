@@ -15,15 +15,15 @@ Read this when the round's goal is fewer dollars or fewer seconds at the same qu
 
 All rows are from the engine's `bench/RESULTS.md`, on m6id.2xlarge in us-west-1.
 
-| Flow | Measured | Section | Basis |
-|---|---|---|---|
-| Ask, E3 story | 702 asks, $14.54, $0.021 an ask, 10 min 21 s at `--concurrency 8` | P1.14 | sonnet-5-5, run ledger |
-| Ask, E3 other recordings | $0.018 to $0.020 an ask | P0.12, P1.18, temporal-p1rec | same |
-| Ask latency on Helix | live p50 5.6 s, p95 8.2 s; replay p50 27 ms, p95 33 ms. P1.14: live p50 6.0 s, p95 10.5 s | P0.12 (`agent-eval ask-bench --store helix --questions 30 --repeats 5`), P1.14 | 30 questions x 5 passes |
-| Extraction bench | about $0.01 a document; verifier 62% of spend | Summary, "What we tried" | Haiku 5.5 high + GPT-6.1 Sol verifier (not the hosted pair) |
-| Extractor model | Opus 5.5 high +0.05 F1 at about 12x ($17.32 vs $1.43 per 150 pilot docs) | Model choice | pilot, original prompts |
-| Smaller verifier | Haiku as verifier: F1 0.160 | "What we tried" | a cost cut that failed quality |
-| Stack run | draft $1.08 in 3.5 min; 4 questions $0.17 | "The full stack, end to end (P1.18)" | one run, one draft |
+| Flow                     | Measured                                                                                  | Section                                                                        | Basis                                                       |
+| ------------------------ | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------- |
+| Ask, E3 story            | 702 asks, $14.54, $0.021 an ask, 10 min 21 s at `--concurrency 8`                         | P1.14                                                                          | sonnet-5-5, run ledger                                      |
+| Ask, E3 other recordings | $0.018 to $0.020 an ask                                                                   | P0.12, P1.18, temporal-p1rec                                                   | same                                                        |
+| Ask latency on Helix     | live p50 5.6 s, p95 8.2 s; replay p50 27 ms, p95 33 ms. P1.14: live p50 6.0 s, p95 10.5 s | P0.12 (`agent-eval ask-bench --store helix --questions 30 --repeats 5`), P1.14 | 30 questions x 5 passes                                     |
+| Extraction bench         | about $0.01 a document; verifier 62% of spend                                             | Summary, "What we tried"                                                       | Haiku 5.5 high + GPT-6.1 Sol verifier (not the hosted pair) |
+| Extractor model          | Opus 5.5 high +0.05 F1 at about 12x ($17.32 vs $1.43 per 150 pilot docs)                  | Model choice                                                                   | pilot, original prompts                                     |
+| Smaller verifier         | Haiku as verifier: F1 0.160                                                               | "What we tried"                                                                | a cost cut that failed quality                              |
+| Stack run                | draft $1.08 in 3.5 min; 4 questions $0.17                                                 | "The full stack, end to end (P1.18)"                                           | one run, one draft                                          |
 
 - Latency: nearly all of an Ask is the model (5.6 s live vs 27 ms replayed). Store tuning won't move it.
 - Everything else (Founder turns, titles, research, suggestions, review advice, Assess) has **no measured cost**. Label any figure for them an estimate.
@@ -31,35 +31,35 @@ All rows are from the engine's `bench/RESULTS.md`, on m6id.2xlarge in us-west-1.
 
 ## Levers that exist
 
-| Lever | Where | Default | Kind |
-|---|---|---|---|
-| Model per role | `backend/ai/catalog.go` `Suggested()`; engine `crates/agent-server/src/cli.rs` `HOSTED` | draft opus-5-5, ask sonnet-5-5, extract haiku-5-5, verify sonnet-5-5 (hosted's chart config may override; not checked here) | tradeoff |
-| Ask effort | `crates/ask/src/run.rs` `EFFORT` (doctest asserts it) | Medium, engine-wide | tradeoff |
-| Drafting effort | `crates/agent/src/harness.rs` `EFFORT` (doctest) | High | tradeoff |
-| Assess effort | `crates/agent-server/src/assess.rs` (`at_effort(Effort::Medium)`, a literal) | Medium | tradeoff |
-| Extraction effort | JSON calls default in `crates/llm/src/provider/mod.rs`; model ids carry it (`@high`) | high | tradeoff |
-| Founder model and effort | per message: `backend/agent/llm/pick.go` (`Effort`, `MaxOutput`) | no pick: ask model, no thinking on Claude | tradeoff |
-| Ask output room | `run.rs` `MAX_TOKENS` 16,000, `REISSUE_MAX_TOKENS` 32,000, `MIN_STEP_TOKENS` 1,024 | as stated | output hygiene |
-| Founder output room | `pick.go` `MaxOutput`: 8,192 / 16,384 / 32,768 / 65,536 (no pick, Low, Medium, High) | 8,192 | output hygiene |
-| Caching, engine | `llm::wire::caches` (`crates/llm/src/wire/mod.rs`) decides whether; Ask's `request()` in `run.rs` sets TTLs | 1 h breakpoint on system (tools render before it), 5 min top-level | free |
-| Caching, Go | `backend/agent/llm/anthropic.go` `params()` | ephemeral on system and top-level | free |
-| Ask read budget | `foundry.ask.max_reads` (config 12); `agent-eval ask --limit-reads` | 12 hosted and local, none in the eval | loop hygiene |
-| Ask tool results | `crates/ask/src/tools.rs` `MAX_RESULT_BYTES` 6,144 | as stated | input hygiene |
-| Founder history | `foundry.agent.context_tokens` (oldest turns past it dropped, first message kept) | 100,000 | input hygiene |
-| Review advice batch | `foundry.reviews.advise.cards_per_call` (1 to 10), `max_per_load` | 5, 200 | loop hygiene |
-| Per-job caps | below | | bound, not a saving |
+| Lever                    | Where                                                                                                       | Default                                                                                                                     | Kind                |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| Model per role           | `backend/ai/catalog.go` `Suggested()`; engine `crates/agent-server/src/cli.rs` `HOSTED`                     | draft opus-5-5, ask sonnet-5-5, extract haiku-5-5, verify sonnet-5-5 (hosted's chart config may override; not checked here) | tradeoff            |
+| Ask effort               | `crates/ask/src/run.rs` `EFFORT` (doctest asserts it)                                                       | Medium, engine-wide                                                                                                         | tradeoff            |
+| Drafting effort          | `crates/agent/src/harness.rs` `EFFORT` (doctest)                                                            | High                                                                                                                        | tradeoff            |
+| Assess effort            | `crates/agent-server/src/assess.rs` (`at_effort(Effort::Medium)`, a literal)                                | Medium                                                                                                                      | tradeoff            |
+| Extraction effort        | JSON calls default in `crates/llm/src/provider/mod.rs`; model ids carry it (`@high`)                        | high                                                                                                                        | tradeoff            |
+| Founder model and effort | per message: `backend/agent/llm/pick.go` (`Effort`, `MaxOutput`)                                            | no pick: ask model, no thinking on Claude                                                                                   | tradeoff            |
+| Ask output room          | `run.rs` `MAX_TOKENS` 16,000, `REISSUE_MAX_TOKENS` 32,000, `MIN_STEP_TOKENS` 1,024                          | as stated                                                                                                                   | output hygiene      |
+| Founder output room      | `pick.go` `MaxOutput`: 8,192 / 16,384 / 32,768 / 65,536 (no pick, Low, Medium, High)                        | 8,192                                                                                                                       | output hygiene      |
+| Caching, engine          | `llm::wire::caches` (`crates/llm/src/wire/mod.rs`) decides whether; Ask's `request()` in `run.rs` sets TTLs | 1 h breakpoint on system (tools render before it), 5 min top-level                                                          | free                |
+| Caching, Go              | `backend/agent/llm/anthropic.go` `params()`                                                                 | ephemeral on system and top-level                                                                                           | free                |
+| Ask read budget          | `foundry.ask.max_reads` (config 12); `agent-eval ask --limit-reads`                                         | 12 hosted and local, none in the eval                                                                                       | loop hygiene        |
+| Ask tool results         | `crates/ask/src/tools.rs` `MAX_RESULT_BYTES` 6,144                                                          | as stated                                                                                                                   | input hygiene       |
+| Founder history          | `foundry.agent.context_tokens` (oldest turns past it dropped, first message kept)                           | 100,000                                                                                                                     | input hygiene       |
+| Review advice batch      | `foundry.reviews.advise.cards_per_call` (1 to 10), `max_per_load`                                           | 5, 200                                                                                                                      | loop hygiene        |
+| Per-job caps             | below                                                                                                       |                                                                                                                             | bound, not a saving |
 
 Caps (`backend/config/config.go` `Defaults()`; `backend/cmd/foundry/foundry.yaml` for local):
 
-| Keys | Hosted default | Local |
-|---|---|---|
-| `foundry.ask.{max_usd,max_steps,max_wall_secs}` | $0.50, 20, 240 s | $0.50, 20, 299 s |
-| `foundry.ask.{read_wall_ms,read_scan_entities,helix_timeout_secs}` | 5,000, 20,000, 30 | 150,000, 1,000,000, 150 |
-| `foundry.ask.{monthly_usd,per_hour}` | $30, 30 | $30, 30 |
-| `foundry.agent.{max_usd,max_steps,max_wall_secs,monthly_usd}` (Founder) | $0.50, 20, 240 s, $30 | same |
-| `foundry.ontology.agent.limits.{max_usd,max_steps,max_wall_secs}` (draft attempt) | $10, 200, 600 s | $10, 200, 2,400 s |
-| `foundry.graph.{max_job_usd,monthly_usd}` | $20, $100 | same |
-| `foundry.reviews.advise.monthly_usd` | $10 | $10 (`FOUNDRY_REVIEW_ADVICE_MONTHLY_USD`) |
+| Keys                                                                              | Hosted default        | Local                                     |
+| --------------------------------------------------------------------------------- | --------------------- | ----------------------------------------- |
+| `foundry.ask.{max_usd,max_steps,max_wall_secs}`                                   | $0.50, 20, 240 s      | $0.50, 20, 299 s                          |
+| `foundry.ask.{read_wall_ms,read_scan_entities,helix_timeout_secs}`                | 5,000, 20,000, 30     | 150,000, 1,000,000, 150                   |
+| `foundry.ask.{monthly_usd,per_hour}`                                              | $30, 30               | $30, 30                                   |
+| `foundry.agent.{max_usd,max_steps,max_wall_secs,monthly_usd}` (Founder)           | $0.50, 20, 240 s, $30 | same                                      |
+| `foundry.ontology.agent.limits.{max_usd,max_steps,max_wall_secs}` (draft attempt) | $10, 200, 600 s       | $10, 200, 2,400 s                         |
+| `foundry.graph.{max_job_usd,monthly_usd}`                                         | $20, $100             | same                                      |
+| `foundry.reviews.advise.monthly_usd`                                              | $10                   | $10 (`FOUNDRY_REVIEW_ADVICE_MONTHLY_USD`) |
 
 - These keys are **shared with hosted Helix** (AGENTS.md, Backend). Change them on purpose, never as a side effect, and say which stamp's values you mean: hosted overrides them in its own chart config.
 - A lower cap cuts the tail by ending work. Gate it on `budget_exhausted` share, not only the score. Size it first by counting, on runs already recorded, how many cases it would have ended.
@@ -104,7 +104,7 @@ Skip multi-model topologies (a cheap helper beside a strong lead). Foundry alrea
 - Walk readings are cache-cold unless each cell is warmed. Say which, and state each cell's billing basis.
 - If the top row fails the floor, the flow is at the model's limit: report a quality problem, not a cost one.
 - The walk never fires the expensive corner. If the ceiling is wanted, run one declared quality-reference cell (top tier, high effort) outside the walk, marked as such.
-- The walk stops itself: no unprobed cell projects under c*. Don't probe "to be sure".
+- The walk stops itself: no unprobed cell projects under c\*. Don't probe "to be sure".
 - Ask, drafting and Assess efforts are engine code: a change ships to every workspace, through the agent image and the hosted pin (`levers.md`).
 
 ## Adoption gates: register before round 1
@@ -139,13 +139,13 @@ Before handing over a latency result with several kept changes, remove each once
 
 ## Where latency is measured
 
-| What | Gives | Notes |
-|---|---|---|
-| `agent-eval ask-bench` (`crates/eval/src/ask_bench.rs`) | Ask live wall, replay wall, each store call, by percentile with bootstrap intervals | live passes into new `--tapes`, then replays; `--max-usd` required |
-| `agent-eval ask` (`crates/eval/src/ask/score.rs`) | wall p50 and p95 per run | nearest-rank percentiles |
-| `foundry-evals <eval> --out DIR` | `latency_s` per row | live runs only. **Not built yet** (`backend/cmd/foundry-evals` is empty; the row types are in `backend/evals/runner/rows.go`). Planned: `titles`, `founder-routing`, `review-advice`, `company-research`, `suggestions` |
-| Engine hillclimb rows | `latency_s` | **Not wired yet:** `crates/eval/src/hillclimb.rs` defines the row, but no `agent-eval` subcommand writes it (`assess`, `titles` and `run --hillclimb` don't exist). Check before relying on it |
-| `foundry_questions` | `created_at` to `started_at` is queue wait; `started_at` to `finished_at` is the run | `started_at` is the first claim's start (`COALESCE`), so retries count in the run |
+| What                                                    | Gives                                                                                | Notes                                                                                                                                                                                                                   |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent-eval ask-bench` (`crates/eval/src/ask_bench.rs`) | Ask live wall, replay wall, each store call, by percentile with bootstrap intervals  | live passes into new `--tapes`, then replays; `--max-usd` required                                                                                                                                                      |
+| `agent-eval ask` (`crates/eval/src/ask/score.rs`)       | wall p50 and p95 per run                                                             | nearest-rank percentiles                                                                                                                                                                                                |
+| `foundry-evals <eval> --out DIR`                        | `latency_s` per row                                                                  | live runs only. **Not built yet** (`backend/cmd/foundry-evals` is empty; the row types are in `backend/evals/runner/rows.go`). Planned: `titles`, `founder-routing`, `review-advice`, `company-research`, `suggestions` |
+| Engine hillclimb rows                                   | `latency_s`                                                                          | **Not wired yet:** `crates/eval/src/hillclimb.rs` defines the row, but no `agent-eval` subcommand writes it (`assess`, `titles` and `run --hillclimb` don't exist). Check before relying on it                          |
+| `foundry_questions`                                     | `created_at` to `started_at` is queue wait; `started_at` to `finished_at` is the run | `started_at` is the first claim's start (`COALESCE`), so retries count in the run                                                                                                                                       |
 
 - Production waits include queueing (`foundry.ask.max_running`, 2 per workspace) that no eval sees. Size those from rows, not from an eval.
 - The bench numbers above came from us-west-1 on m6id.2xlarge; the dev box is c8g.2xlarge in us-east-2 (`../../foundry-eval/references/ec2.md`). Re-baseline there; don't compare seconds across hosts.

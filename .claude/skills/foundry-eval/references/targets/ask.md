@@ -6,17 +6,17 @@ Engine paths (`crates/…`, `bench/…`) are the ontology repo at origin/ontolog
 
 One question over one load: a tool loop on `agent::driver`, ending in `answer` or `cannot_answer`.
 
-| Piece | Where |
-|---|---|
-| Loop, request per step | `crates/ask/src/run.rs` (`Ask::run`, `request()` at l.642) |
-| System prompt | `crates/ask/src/context.rs`: `ROLE` l.33, `system()` l.466, `cq_queries()` l.903, `user()` l.1295 |
-| Tools | `crates/ask/src/tools.rs`: `Tool::ALL` l.169, 12 reads + `answer` + `cannot_answer` |
-| First read | `crates/ask/src/profile.rs`: `load_profile`, recorded as evidence e1 |
-| Citation check | `crates/ask/src/cite.rs`: every `[cN]` names a target a result showed |
-| gRPC | `crates/agent-server/src/ask.rs`; sidecar `--max-concurrent-asks` |
-| Foundry request builder | `backend/workers/foundry-ask-worker/run.go` `request()` l.333; models `ai.Resolved.Ask()` (`backend/ai/agent.go:52`) at l.186 |
-| Contract | `4.40.0`: `crates/agent/src/turn.rs:69`, `backend/ontologyagent/contract.go:24`; the worker refuses a mismatch (`run.go:160`) |
-| Founder's use | MCP tool `helix_foundry_ask` (`backend/integration/foundry.go`, text `askTodayText`/`askDocumentText` l.146-150); prompt `backend/agent/prompt.go` l.34, 59, 66 |
+| Piece                   | Where                                                                                                                                                           |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Loop, request per step  | `crates/ask/src/run.rs` (`Ask::run`, `request()` at l.642)                                                                                                      |
+| System prompt           | `crates/ask/src/context.rs`: `ROLE` l.33, `system()` l.466, `cq_queries()` l.903, `user()` l.1295                                                               |
+| Tools                   | `crates/ask/src/tools.rs`: `Tool::ALL` l.169, 12 reads + `answer` + `cannot_answer`                                                                             |
+| First read              | `crates/ask/src/profile.rs`: `load_profile`, recorded as evidence e1                                                                                            |
+| Citation check          | `crates/ask/src/cite.rs`: every `[cN]` names a target a result showed                                                                                           |
+| gRPC                    | `crates/agent-server/src/ask.rs`; sidecar `--max-concurrent-asks`                                                                                               |
+| Foundry request builder | `backend/workers/foundry-ask-worker/run.go` `request()` l.333; models `ai.Resolved.Ask()` (`backend/ai/agent.go:52`) at l.186                                   |
+| Contract                | `4.40.0`: `crates/agent/src/turn.rs:69`, `backend/ontologyagent/contract.go:24`; the worker refuses a mismatch (`run.go:160`)                                   |
+| Founder's use           | MCP tool `helix_foundry_ask` (`backend/integration/foundry.go`, text `askTodayText`/`askDocumentText` l.146-150); prompt `backend/agent/prompt.go` l.34, 59, 66 |
 
 - **Role:** ask. **Hosted default:** `claude-sonnet-5-5` (helix-hyperscale origin/dev (c4947a7d9) `backend/deploy/chart/helixsvc/config/prod.yaml:208`; engine `HOSTED.ask`, `crates/agent-server/src/cli.rs:44`; Bedrock `global.anthropic.claude-sonnet-5-5`, `backend/ai/catalog.go` `Suggested()`). Workspaces may bring their own provider.
 - **Founder:** writes its own question text, calls the tool (at most 3 a turn, `maxAsksPerTurn`, `backend/agent/loop.go:56`), and is told to show the answer as it comes (`prompt.go:34`, l.113). The question runs through the same worker and spends the Ask budget. Its rows are `origin = 'founder'` (migration `20261231030000`).
@@ -25,31 +25,31 @@ One question over one load: a tool loop on `agent::driver`, ending in `answer` o
 
 No Ask prompt-version constant exists. The guard is the tape: any request byte changes `Request::key`.
 
-| Lever | Where | Version marker |
-|---|---|---|
-| Prompt text: `ROLE`, `DOCUMENTS` l.315, `HELD` l.417, `FOLLOW_UP` l.458, `VALID_AT` l.535, `THROUGH_ITS_SOURCES` l.551, `PARTIAL` l.559, `STYLE`/`SHORT`/`DETAILED` l.1220-1233 | `context.rs` | none; tapes stale |
-| CQ section, query reference, graph card | `context.rs` `cq_queries`, `query_reference` l.964; `crates/ask/src/graph.rs` `card()` | none |
-| Tool names, descriptions, schemas, result shaping (`MAX_RESULT_BYTES` 6,144, l.92) | `tools.rs` | none; llm goldens `crates/llm/tests/golden/ask_*.json` |
-| `EFFORT` Medium l.92, `MAX_TOKENS` 16,000 l.99, `REISSUE_MAX_TOKENS` 32,000 l.106, `MIN_STEP_TOKENS` 1,024 l.114, `REMINDERS` 2 l.121, `MAX_WALL_SECS` 299 l.130, `STALL_DIVISOR` 3 l.145, `DEFAULT_LIMITS` $0.50/20/240 s l.158, `NEAR_READS` 2 l.1109 | `run.rs` | doctests pin `EFFORT`, `MAX_TOKENS`, `REMINDERS`, `NEAR_READS`, `DEFAULT_LIMITS`; the rest only bounds |
-| Profile (`MAX_READS` 40, `MAX_TIME` 8 s, …) | `profile.rs` l.104-173 | none |
-| Per-question caps | `backend/config/config.go` `AskConfig` (struct l.779, defaults l.2863): `max_usd` 0.5, `max_steps` 20, `max_wall_secs` 240, `max_reads` 12, `read_wall_ms` 5000, `read_scan_entities` 20000, `helix_timeout_secs` 30; local `backend/cmd/foundry/foundry.yaml:140` (299 s wall, reads 150 s / 1,000,000, helix 150 s) | config keys shared with hosted: change on purpose |
-| Model per role | `ai.Suggested()`, hyperscale `prod.yaml` | E3 refuses other models (§7) |
-| Founder's ask wording | `backend/agent/prompt.go` | `PromptVersion` `assistant-25` (l.13) |
+| Lever                                                                                                                                                                                                                                                   | Where                                                                                                                                                                                                                                                                                                                 | Version marker                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Prompt text: `ROLE`, `DOCUMENTS` l.315, `HELD` l.417, `FOLLOW_UP` l.458, `VALID_AT` l.535, `THROUGH_ITS_SOURCES` l.551, `PARTIAL` l.559, `STYLE`/`SHORT`/`DETAILED` l.1220-1233                                                                         | `context.rs`                                                                                                                                                                                                                                                                                                          | none; tapes stale                                                                                      |
+| CQ section, query reference, graph card                                                                                                                                                                                                                 | `context.rs` `cq_queries`, `query_reference` l.964; `crates/ask/src/graph.rs` `card()`                                                                                                                                                                                                                                | none                                                                                                   |
+| Tool names, descriptions, schemas, result shaping (`MAX_RESULT_BYTES` 6,144, l.92)                                                                                                                                                                      | `tools.rs`                                                                                                                                                                                                                                                                                                            | none; llm goldens `crates/llm/tests/golden/ask_*.json`                                                 |
+| `EFFORT` Medium l.92, `MAX_TOKENS` 16,000 l.99, `REISSUE_MAX_TOKENS` 32,000 l.106, `MIN_STEP_TOKENS` 1,024 l.114, `REMINDERS` 2 l.121, `MAX_WALL_SECS` 299 l.130, `STALL_DIVISOR` 3 l.145, `DEFAULT_LIMITS` $0.50/20/240 s l.158, `NEAR_READS` 2 l.1109 | `run.rs`                                                                                                                                                                                                                                                                                                              | doctests pin `EFFORT`, `MAX_TOKENS`, `REMINDERS`, `NEAR_READS`, `DEFAULT_LIMITS`; the rest only bounds |
+| Profile (`MAX_READS` 40, `MAX_TIME` 8 s, …)                                                                                                                                                                                                             | `profile.rs` l.104-173                                                                                                                                                                                                                                                                                                | none                                                                                                   |
+| Per-question caps                                                                                                                                                                                                                                       | `backend/config/config.go` `AskConfig` (struct l.779, defaults l.2863): `max_usd` 0.5, `max_steps` 20, `max_wall_secs` 240, `max_reads` 12, `read_wall_ms` 5000, `read_scan_entities` 20000, `helix_timeout_secs` 30; local `backend/cmd/foundry/foundry.yaml:140` (299 s wall, reads 150 s / 1,000,000, helix 150 s) | config keys shared with hosted: change on purpose                                                      |
+| Model per role                                                                                                                                                                                                                                          | `ai.Suggested()`, hyperscale `prod.yaml`                                                                                                                                                                                                                                                                              | E3 refuses other models (§7)                                                                           |
+| Founder's ask wording                                                                                                                                                                                                                                   | `backend/agent/prompt.go`                                                                                                                                                                                                                                                                                             | `PromptVersion` `assistant-25` (l.13)                                                                  |
 
 Cost levers and their gates: `../../../foundry-hillclimb/references/cost-latency.md`.
 
 ## 3. Evals
 
-| Eval | Measures | Gold | Use it for | Adapter |
-|---|---|---|---|---|
-| `agent-eval ask` (`crates/eval/src/ask/`) | outcome (answered vs cannot_answer), CQ entity recall/precision/named, steps, reads, $, wall | `gold/cqs.json`; set expectations | quick fixture loop; model swaps (`--model`); `--style` | `agent-eval-ask.mjs` |
-| …with `bench/ask/hard/*.json` | 20 questions (4 × 5 domains), all set `vague` | none beyond answered | realistic open questions; pair with `judge.py` | same |
-| E3 `agent-eval ask-quality` (`crates/eval/src/ask_quality.rs`) | temporal story and update chains: correct / abstain / wrong / build / error / stale, citation precision, hallucinated as-of, held_not_cited, Wilson gates | `crates/eval/fixtures/temporal/<set>/gold/questions.json` | the main code-graded baseline; prompt climbs; no CQ items | `ask-quality.mjs` |
-| `documents_live` + held-out gate (`crates/ask/tests/documents_live.rs`, `held_out_gate/mod.rs`) | documents behaviour: right (3 graders), covered, kept hedges; recommend and contest answers end `Recommendation: <name>` | frozen code graders (475d0bbcd, bef6d0e10) | document-reading changes; the 5-load gate is held out | `documents-live.mjs` |
-| `guide-ask` / `guide-grade` (`crates/eval/src/guide.rs`) | real questions on saved real loads, at their own `asked_at` | hand-written `Key` (right + decoys), judge verdicts cached | confirming a fixture win on real data | none |
-| `lists` (`crates/eval/src/ask/lists.rs`) | count stated, list complete, no unexplained partial (60/121/250/250) | the generated world | list and paging changes | none (asserts) |
-| `ask-bench` (`crates/eval/src/ask_bench.rs`) | live and replay wall, per store call | n/a | latency only | none |
-| `bench/ask/judge.py` | blind pairwise, usefulness/specificity/honesty 1-5 + winner | none (preference) | a second opinion on hard sets | none |
+| Eval                                                                                            | Measures                                                                                                                                                  | Gold                                                       | Use it for                                                | Adapter              |
+| ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------- | -------------------- |
+| `agent-eval ask` (`crates/eval/src/ask/`)                                                       | outcome (answered vs cannot_answer), CQ entity recall/precision/named, steps, reads, $, wall                                                              | `gold/cqs.json`; set expectations                          | quick fixture loop; model swaps (`--model`); `--style`    | `agent-eval-ask.mjs` |
+| …with `bench/ask/hard/*.json`                                                                   | 20 questions (4 × 5 domains), all set `vague`                                                                                                             | none beyond answered                                       | realistic open questions; pair with `judge.py`            | same                 |
+| E3 `agent-eval ask-quality` (`crates/eval/src/ask_quality.rs`)                                  | temporal story and update chains: correct / abstain / wrong / build / error / stale, citation precision, hallucinated as-of, held_not_cited, Wilson gates | `crates/eval/fixtures/temporal/<set>/gold/questions.json`  | the main code-graded baseline; prompt climbs; no CQ items | `ask-quality.mjs`    |
+| `documents_live` + held-out gate (`crates/ask/tests/documents_live.rs`, `held_out_gate/mod.rs`) | documents behaviour: right (3 graders), covered, kept hedges; recommend and contest answers end `Recommendation: <name>`                                  | frozen code graders (475d0bbcd, bef6d0e10)                 | document-reading changes; the 5-load gate is held out     | `documents-live.mjs` |
+| `guide-ask` / `guide-grade` (`crates/eval/src/guide.rs`)                                        | real questions on saved real loads, at their own `asked_at`                                                                                               | hand-written `Key` (right + decoys), judge verdicts cached | confirming a fixture win on real data                     | none                 |
+| `lists` (`crates/eval/src/ask/lists.rs`)                                                        | count stated, list complete, no unexplained partial (60/121/250/250)                                                                                      | the generated world                                        | list and paging changes                                   | none (asserts)       |
+| `ask-bench` (`crates/eval/src/ask_bench.rs`)                                                    | live and replay wall, per store call                                                                                                                      | n/a                                                        | latency only                                              | none                 |
+| `bench/ask/judge.py`                                                                            | blind pairwise, usefulness/specificity/honesty 1-5 + winner                                                                                               | none (preference)                                          | a second opinion on hard sets                             | none                 |
 
 Run on the box (`../ec2.md`) from the engine root, `B="cargo run --release -p eval --bin agent-eval --"`.
 
@@ -103,7 +103,7 @@ $B guide-grade OUT --keys keys.json --verdicts v.jsonl [--record --max-usd X]   
 
 Each load dir holds the saved load plus `ask.json` (the worker's `AskRequest`) and `meta.json`. No Foundry tool exports one today: build it from a stack with the owner's approval.
 
-**Others:** `cargo test -p eval --test lists` ($0 scripted; `-- --ignored` with `OLLAMA_BASE_URL`, `OLLAMA_MODEL`). `$B ask-bench --store helix --helix-url URL --label L --tapes NEWDIR --max-usd X` (defaults `--questions 30 --repeats 5`). `python3 bench/ask/judge.py BASE_RUN NEW_RUN OUT` (expects `run-ask.sh`'s layout: `<run>/<domain>/results.json`, `<run>/fixtures/<domain>/task.json`).
+**Others:** `cargo test -p eval --test lists` ($0 scripted; `-- --ignored` with `OLLAMA_BASE_URL`, `OLLAMA_MODEL`). `$B ask-bench --store helix --helix-url URL --label L --tapes NEWDIR --max-usd X`(defaults`--questions 30 --repeats 5`). `python3 bench/ask/judge.py BASE_RUN NEW_RUN OUT`(expects`run-ask.sh`'s layout: `<run>/<domain>/results.json`, `<run>/fixtures/<domain>/task.json`).
 
 No Foundry-side offline path: the mock (`mock/routes/questions.ts`) scripts answers; `pnpm e2e:stack` with `FOUNDRY_STACK_MODELS=1` asks one live question.
 
@@ -121,18 +121,19 @@ No Foundry-side offline path: the mock (`mock/routes/questions.ts`) scripts answ
 
 ## 5. Cost per run and noise floor
 
-| Run | Cost / time | Source |
-|---|---|---|
-| E3 story record, 702 asks (234 × 3) | $14.54, $0.021 an ask, 10 min 21 s at `--concurrency 8` | `bench/RESULTS.md:601` |
-| E3 all three sets, 538 questions, 1,614 asks | $44.13 incl. re-passes (story $17.29, chains $10.80, chains-p3 $12.96, judge $0.03) | `bench/RESULTS.md:1467-1474` |
-| E3 chains only | $3.01 | `bench/RESULTS.md:3714` |
-| E3 replay, adapters, documents_live re-grade, lists scripted | $0 | — |
-| documents_live live | about $1.50 a repeat (all loads, as far as the text says) | `#[ignore]` text, `documents_live.rs:1805` |
-| `ask-bench` 30 × 5 live + replay | $2.42 to $2.99 | `bench/RESULTS.md:338`, l.652 |
-| `agent-eval ask`, 20 hard questions on medium fixtures | estimate $0.4-1 (E3's $0.02 an ask, larger fixtures) | estimate |
-| Ask live latency | p50 5.6 s, p95 8.2 s (replay p50 27 ms) | `bench/RESULTS.md:347-348` |
+| Run                                                          | Cost / time                                                                         | Source                                     |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------- | ------------------------------------------ |
+| E3 story record, 702 asks (234 × 3)                          | $14.54, $0.021 an ask, 10 min 21 s at `--concurrency 8`                             | `bench/RESULTS.md:601`                     |
+| E3 all three sets, 538 questions, 1,614 asks                 | $44.13 incl. re-passes (story $17.29, chains $10.80, chains-p3 $12.96, judge $0.03) | `bench/RESULTS.md:1467-1474`               |
+| E3 chains only                                               | $3.01                                                                               | `bench/RESULTS.md:3714`                    |
+| E3 replay, adapters, documents_live re-grade, lists scripted | $0                                                                                  | —                                          |
+| documents_live live                                          | about $1.50 a repeat (all loads, as far as the text says)                           | `#[ignore]` text, `documents_live.rs:1805` |
+| `ask-bench` 30 × 5 live + replay                             | $2.42 to $2.99                                                                      | `bench/RESULTS.md:338`, l.652              |
+| `agent-eval ask`, 20 hard questions on medium fixtures       | estimate $0.4-1 (E3's $0.02 an ask, larger fixtures)                                | estimate                                   |
+| Ask live latency                                             | p50 5.6 s, p95 8.2 s (replay p50 27 ms)                                             | `bench/RESULTS.md:347-348`                 |
 
 **Noise:**
+
 - E3 asks each question 3 times (`SAMPLES`, `ask_quality.rs:182`) and gates on Wilson bounds.
 - A tool-wording change moved one question from 3/3 to 1/3 with identical taped tool outputs (`RESULTS.md:1470`, l.1473). Read single-question moves as noise.
 - `agent-eval ask` asks once per run. `judge.py` judges once; its docstring says a few wins either way on 20 are noise.
@@ -140,13 +141,13 @@ No Foundry-side offline path: the mock (`mock/routes/questions.ts`) scripts answ
 
 ## 6. What a change stales or ships
 
-| Change | Stales | Ships via |
-|---|---|---|
+| Change                                        | Stales                                                                                                                                                                                                | Ships via                                                                                        |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | Any `crates/ask` prompt, tool or profile byte | every E3 tape (re-record, then `bench/e3_tapes.py pin s3://…tar.gz --region us-west-1` and commit the pin); every `agent-eval ask` store; llm goldens; `documents_live` pinned grades if answers move | ontology-agent image, then the hosted pin; local `FOUNDRY_AGENT_IMAGE` (`local/compose.yaml:34`) |
-| A run constant | its doctest, same patch | same |
-| An Ask request field | `contract/ontology_agent/*.json` + `VERSION`, `backend/ontologyagent`, engine `CONTRACT_VERSION`: released together | both images in one deploy |
-| `foundry.ask.*` config | nothing recorded; prod behaviour for every workspace | helixsvc pin + hyperscale chart (prod sets its own `ask:` block, `prod.yaml:260`) |
-| Founder ask wording | voice eval reruns; bump `PromptVersion` | helixsvc pin |
+| A run constant                                | its doctest, same patch                                                                                                                                                                               | same                                                                                             |
+| An Ask request field                          | `contract/ontology_agent/*.json` + `VERSION`, `backend/ontologyagent`, engine `CONTRACT_VERSION`: released together                                                                                   | both images in one deploy                                                                        |
+| `foundry.ask.*` config                        | nothing recorded; prod behaviour for every workspace                                                                                                                                                  | helixsvc pin + hyperscale chart (prod sets its own `ask:` block, `prod.yaml:260`)                |
+| Founder ask wording                           | voice eval reruns; bump `PromptVersion`                                                                                                                                                               | helixsvc pin                                                                                     |
 
 Per-lever detail: `../../../foundry-hillclimb/references/levers.md` (not written yet).
 
@@ -159,17 +160,17 @@ Per-lever detail: `../../../foundry-hillclimb/references/levers.md` (not written
 - **Record on an idle box.** At `--concurrency 8` next to builds, questions ran past their time and left 101 asks unrecorded (`RESULTS.md:1469`). Other agents share the box: check first.
 - **Eval vs production requests** (`run.go:333` vs `crates/eval/src/ask/mod.rs:416-437`):
 
-  | Field | Production | `agent-eval ask` | E3 | documents_live |
-  |---|---|---|---|---|
-  | `draft_json` | version draft (real CQs) | gold CQs | `{}` | `{}` |
-  | `questions_json` | drafter's questions | `[]` | `[]` | per load |
-  | `history` | last 5 turns (`MaxAskHistory`, `backend/ontologyagent/ask.go:25`) | none | none | follow-up questions only |
-  | `max_reads` | 12 | none unless `--limit-reads` | none | none |
-  | `max_usd` / wall | $0.50 / 240 s (local 299) | $0.50 / 240 | $0.50 / 299 | $1.00 / 240 |
-  | `read` limits | 5 s / 20,000 (local 150 s / 1,000,000) | none | none | none |
-  | `helix_query` | live | fails on memory (`127.0.0.1:9`, `mod.rs:391`) | fails (`127.0.0.1:9`, l.1817) | fails (memory store) |
-  | style, focus, visibility | per workspace, question, grantee | `--style` only | none | none |
-  | `goal` | generation goal (none for grantees) | fixture goals | fixed `GOAL` | per load |
+  | Field                    | Production                                                        | `agent-eval ask`                              | E3                            | documents_live           |
+  | ------------------------ | ----------------------------------------------------------------- | --------------------------------------------- | ----------------------------- | ------------------------ |
+  | `draft_json`             | version draft (real CQs)                                          | gold CQs                                      | `{}`                          | `{}`                     |
+  | `questions_json`         | drafter's questions                                               | `[]`                                          | `[]`                          | per load                 |
+  | `history`                | last 5 turns (`MaxAskHistory`, `backend/ontologyagent/ask.go:25`) | none                                          | none                          | follow-up questions only |
+  | `max_reads`              | 12                                                                | none unless `--limit-reads`                   | none                          | none                     |
+  | `max_usd` / wall         | $0.50 / 240 s (local 299)                                         | $0.50 / 240                                   | $0.50 / 299                   | $1.00 / 240              |
+  | `read` limits            | 5 s / 20,000 (local 150 s / 1,000,000)                            | none                                          | none                          | none                     |
+  | `helix_query`            | live                                                              | fails on memory (`127.0.0.1:9`, `mod.rs:391`) | fails (`127.0.0.1:9`, l.1817) | fails (memory store)     |
+  | style, focus, visibility | per workspace, question, grantee                                  | `--style` only                                | none                          | none                     |
+  | `goal`                   | generation goal (none for grantees)                               | fixture goals                                 | fixed `GOAL`                  | per load                 |
 
 - **Prompt shape varies by request.** `valid_at`, visibility (`PARTIAL`, `THROUGH_ITS_SOURCES`) and documents (`DOCUMENTS`, `HELD`) pick different sections. A climb on one shape says nothing about the others.
 - **Hard sets have no gold.** They are all `vague`: the only code grade is "answered". Quality there comes from `judge.py` or hand reading.

@@ -18,12 +18,12 @@ Use the skill's Launch block as is. Tag `Name=eval-<flow>`, keep `$ID` and `$IP`
 
 The image has Rust (with clippy, rustfmt, sccache), docker, AWS CLI, git, rsync, jq. Foundry needs:
 
-| Tool | Version | Source of truth |
-|---|---|---|
-| Go | 1.26.3 | `backend/go.mod` |
+| Tool          | Version | Source of truth                            |
+| ------------- | ------- | ------------------------------------------ |
+| Go            | 1.26.3  | `backend/go.mod`                           |
 | golangci-lint | v1.62.2 | `.github/workflows/backend-check.yml` l.39 |
-| Node | 24 | `.node-version`, `package.json` `engines` |
-| pnpm | 10.17.0 | `package.json` `packageManager` |
+| Node          | 24      | `.node-version`, `package.json` `engines`  |
+| pnpm          | 10.17.0 | `package.json` `packageManager`            |
 
 ```bash
 $SSH ubuntu@$IP 'set -e; sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -yq python3 zstd
@@ -62,14 +62,15 @@ Only after the user's yes on the spend (`build.md` Step 3). Never in argv, the r
 
 ## 5. Containers
 
-| For | Container | Command (verified in) |
-|---|---|---|
-| Helix for engine evals (`agent-eval ask --helix-url`, `suite --store helix`, extraction bench) | `ghcr.io/helixdb/helixdb:a29a8d4`, host 6969 → 8080 | `bench/ec2/run.sh` l.34, l.57-59 |
-| Postgres for cryptic arm `readable-pg` | `pg-cryptic`, `postgres:16`, host 55445 | `bench/cryptic/run.sh` l.39, l.50 (the script starts it) |
-| Postgres fixtures (`agent-eval generate` defaults to `--tables postgres`) | any Postgres, `seed.sql` loaded, `EVAL_PG_URL` set | `agent-eval.rs` l.130-133, `crates/eval/src/fixture.rs` l.25 |
-| Foundry store tests only (not the Go evals) | `backend/compose.test.yaml` (MySQL, Vitess, Postgres, SQL Server, Oracle, ClickHouse, MongoDB; arm64 images for SQL Server and Oracle unverified) | `docker compose -f compose.test.yaml up -d --wait` from `backend/` |
+| For                                                                                            | Container                                                                                                                                         | Command (verified in)                                              |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Helix for engine evals (`agent-eval ask --helix-url`, `suite --store helix`, extraction bench) | `ghcr.io/helixdb/helixdb:a29a8d4`, host 6969 → 8080                                                                                               | `bench/ec2/run.sh` l.34, l.57-59                                   |
+| Postgres for cryptic arm `readable-pg`                                                         | `pg-cryptic`, `postgres:16`, host 55445                                                                                                           | `bench/cryptic/run.sh` l.39, l.50 (the script starts it)           |
+| Postgres fixtures (`agent-eval generate` defaults to `--tables postgres`)                      | any Postgres, `seed.sql` loaded, `EVAL_PG_URL` set                                                                                                | `agent-eval.rs` l.130-133, `crates/eval/src/fixture.rs` l.25       |
+| Foundry store tests only (not the Go evals)                                                    | `backend/compose.test.yaml` (MySQL, Vitess, Postgres, SQL Server, Oracle, ClickHouse, MongoDB; arm64 images for SQL Server and Oracle unverified) | `docker compose -f compose.test.yaml up -d --wait` from `backend/` |
 
 Helix, as `run.sh` starts it:
+
 ```bash
 docker run -d --name helix -p 6969:8080 -e HELIX_HTTP_ADDR=0.0.0.0:8080 -e HELIX_GRPC_ADDR=127.0.0.1:8081 \
   -e DB_PATH=db/ -e HELIX_DATA_DIR=/data -v /home/ubuntu/hc/helix:/data ghcr.io/helixdb/helixdb:a29a8d4
