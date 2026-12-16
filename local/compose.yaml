@@ -29,8 +29,8 @@ name: helix-foundry
 # set, since site and foundry have `build:` and a build tag cannot contain a
 # digest.
 x-images:
-  site: &site-image ${FOUNDRY_SITE_IMAGE:-ghcr.io/helixdb/foundry-site:0.1.11@sha256:ab3d066231b3152fbbbf2670f847751fc69eeaf917cb0e6e06a578105d092327}
-  foundry: &foundry-image ${FOUNDRY_IMAGE:-ghcr.io/helixdb/foundry:0.1.10@sha256:7b753b1c3272cf49abecce253a37203959804507de7df76db59ae8bc61cb31ea}
+  site: &site-image ${FOUNDRY_SITE_IMAGE:-ghcr.io/helixdb/foundry-site:0.1.12@sha256:ba96ee2a25dcaf92f28b8b2af40b3af1d1010fce112aa037d9b3254de8d1e62c}
+  foundry: &foundry-image ${FOUNDRY_IMAGE:-ghcr.io/helixdb/foundry:0.1.11@sha256:cf2c4e3b21fab8a60d2ef1a7c4d79409461143d22164dbf8a75675040e320111}
   agent: &agent-image ${FOUNDRY_AGENT_IMAGE:-ghcr.io/helixdb/ontology-agent:0.1.7@sha256:c8abf7cc1db7e56d7ada17cca02826e742ec15a85cd4d76898efbb620de2c5f7}
   helix: &helix-image ${FOUNDRY_HELIX_IMAGE:-ghcr.io/helixdb/helixdb:v0.0.22@sha256:6fb507d4ae9ebd8bdcae0280a1ffb72fbd4a8614675b2a157bc8ec0bf538bfd0}
   ollama: &ollama-image ollama/ollama:0.40.10@sha256:4c5b27871a3239a717048f9b93057680a51b60c8119a7016aebb57f938e25e35

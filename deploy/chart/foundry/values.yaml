@@ -17,18 +17,18 @@ mode: local
 images:
   foundry:
     repository: ghcr.io/helixdb/foundry
-    tag: "0.1.10"
-    digest: sha256:7b753b1c3272cf49abecce253a37203959804507de7df76db59ae8bc61cb31ea
+    tag: "0.1.11"
+    digest: sha256:cf2c4e3b21fab8a60d2ef1a7c4d79409461143d22164dbf8a75675040e320111
   # The local build of the site (NEXT_PUBLIC_FOUNDRY_MODE=local).
   site:
     repository: ghcr.io/helixdb/foundry-site
-    tag: "0.1.11"
-    digest: sha256:ab3d066231b3152fbbbf2670f847751fc69eeaf917cb0e6e06a578105d092327
+    tag: "0.1.12"
+    digest: sha256:ba96ee2a25dcaf92f28b8b2af40b3af1d1010fce112aa037d9b3254de8d1e62c
   # The team build of the site (NEXT_PUBLIC_FOUNDRY_MODE=team).
   siteTeam:
     repository: ghcr.io/helixdb/foundry-site-team
-    tag: "0.1.11"
-    digest: sha256:9aaf57286f1fe435c0cc2702ab20981cd86f071e920e8a2d032d2e3b1e154250
+    tag: "0.1.12"
+    digest: sha256:c4bfda653084015f4372cc1db69194ae3fe7a36940f5199e3b097a728c0a895e
   ontologyAgent:
     repository: ghcr.io/helixdb/ontology-agent
     tag: "0.1.7"
