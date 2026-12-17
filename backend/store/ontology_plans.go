@@ -25,6 +25,10 @@ import (
 // is paused, cancelled or done.
 var ErrPlanLive = errors.New("store: a subgraph plan is running on the ontology")
 
+// ErrPlanBaseMoved means a confirm found a version of the ontology newer
+// than the plan's base: the plan would draft over a stale head.
+var ErrPlanBaseMoved = errors.New("store: a newer version than the plan's base exists")
+
 const ontologyPlanColumns = `id, workspace_id, ontology_id, state, revision, plan, base_version_id, proposed_by_generation_id, review_after_first,
        acknowledged, pause_requested, max_usd_micros, load_when_done, hold_reason, hold_entry, hold_detail, estimate, driver_user_id,
        created_by_user_id, confirmed_at, expires_at, created_at, updated_at`
@@ -309,6 +313,20 @@ FROM foundry_ontology_plans WHERE id=? FOR UPDATE`, args.PlanID))
 		}
 		if !slices.Contains(args.From, p.State) || p.Revision != args.Revision {
 			return ErrConflict
+		}
+		if args.Update.Confirm {
+			// Under the ontology's lock, which every writer of its versions
+			// takes: a version written since the confirm read the base is
+			// never drafted over and dropped.
+			var newest sql.NullString
+			err := tx.db.QueryRowContext(ctx, `SELECT id FROM foundry_ontology_versions WHERE ontology_id=? ORDER BY version DESC LIMIT 1`,
+				ontologyID).Scan(&newest)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if base := p.BaseVersionID; newest.Valid != (base != nil) || base != nil && *base != newest.String {
+				return ErrPlanBaseMoved
+			}
 		}
 		if gen := args.Gen; gen != nil {
 			if gen.WorkspaceID != workspaceID || gen.OntologyID != ontologyID {

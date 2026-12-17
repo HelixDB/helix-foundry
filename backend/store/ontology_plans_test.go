@@ -382,6 +382,22 @@ JSON_EXTRACT(input, '$.revise') IS NULL AND (JSON_EXTRACT(input, '$.plan') IS NU
 				Change: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.x"}}}
 			return gen
 		}
+		// The person's version is newer than the plan's base (none): a
+		// confirm is refused under the ontology's lock, never drafted over it.
+		_, err := f.db.AdvanceOntologyPlan(ctx, model.AdvanceArgs{PlanID: p.ID, From: []model.PlanState{model.PlanProposed}, Revision: p.Revision,
+			Update: model.PlanUpdate{State: model.PlanRunning, Confirm: true}})
+		require.ErrorIs(t, err, store.ErrPlanBaseMoved)
+		still, err := f.db.GetOntologyPlan(ctx, f.o.ID, p.ID)
+		require.NoError(t, err)
+		assert.Equal(t, model.PlanProposed, still.State, "nothing written")
+		_, err = testDB.Exec(`UPDATE foundry_ontology_plans SET base_version_id=? WHERE id=?`, id26("PVER-P0"), p.ID)
+		require.NoError(t, err)
+		require.NoError(t, f.db.CreateOntologyVersion(ctx, person("P1")))
+		_, err = f.db.AdvanceOntologyPlan(ctx, model.AdvanceArgs{PlanID: p.ID, From: []model.PlanState{model.PlanProposed}, Revision: p.Revision,
+			Update: model.PlanUpdate{State: model.PlanRunning, Confirm: true}})
+		require.ErrorIs(t, err, store.ErrPlanBaseMoved, "a base that is not the newest")
+		_, err = testDB.Exec(`UPDATE foundry_ontology_plans SET base_version_id=? WHERE id=?`, id26("PVER-P1"), p.ID)
+		require.NoError(t, err)
 		p = f.confirm(t, p, nil)
 		check := func(when string) {
 			t.Helper()
@@ -393,7 +409,7 @@ JSON_EXTRACT(input, '$.revise') IS NULL AND (JSON_EXTRACT(input, '$.plan') IS NU
 			require.NoError(t, f.db.CancelOntologyGeneration(ctx, f.other.ID, id26("PGEN-O-"+when)))
 		}
 		check("running")
-		p, err := f.db.AdvanceOntologyPlan(ctx, model.AdvanceArgs{PlanID: p.ID, From: []model.PlanState{model.PlanRunning}, Revision: p.Revision,
+		p, err = f.db.AdvanceOntologyPlan(ctx, model.AdvanceArgs{PlanID: p.ID, From: []model.PlanState{model.PlanRunning}, Revision: p.Revision,
 			Update: model.PlanUpdate{State: model.PlanHolding, Hold: &model.PlanHold{Reason: model.HoldPaused}}})
 		require.NoError(t, err)
 		check("holding")
@@ -618,6 +634,9 @@ JSON_EXTRACT(input, '$.revise') IS NULL AND (JSON_EXTRACT(input, '$.plan') IS NU
 		assert.Equal(t, model.PlanCancelled, old.State, "the proposal replaces the older proposed plan")
 
 		// A second proposal finishes while the plan runs: it fails for good.
+		base := f.version("", "BASE", "done")
+		base.GenerationID, base.Source = nil, model.OntologySourceManual
+		require.NoError(t, f.db.CreateOntologyVersion(ctx, base), "the plan's base, so it confirms")
 		late := f.proposal("LATE", model.ProposeDraft)
 		require.NoError(t, f.db.EnqueueOntologyGeneration(ctx, late, 10))
 		_, err = f.db.AdvanceOntologyPlan(ctx, model.AdvanceArgs{PlanID: plan.ID, From: []model.PlanState{model.PlanProposed}, Revision: plan.Revision,
@@ -817,6 +836,7 @@ JSON_EXTRACT(input, '$.revise') IS NULL AND (JSON_EXTRACT(input, '$.plan') IS NU
 		// A second plan done while the first's load is live: its head is
 		// made current again, and no load is queued.
 		second := f.newPlan("B")
+		second.BaseVersionID = &v.ID
 		require.NoError(t, f.db.CreateOntologyPlan(ctx, second))
 		running := f.confirm(t, second, nil)
 		_, err = f.db.AdvanceOntologyPlan(ctx, model.AdvanceArgs{PlanID: second.ID, From: from, Revision: running.Revision, Update: done,
