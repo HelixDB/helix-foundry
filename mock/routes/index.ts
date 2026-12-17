@@ -28,6 +28,7 @@ import { slackRoutes } from "./slack";
 import { loadRoutes } from "./loads";
 import { ontologiesRoutes } from "./ontologies";
 import { ontologyRoutes } from "./ontology";
+import { ontologyPlanRoutes } from "./ontology-plans";
 import { questionRoutes } from "./questions";
 import { suggestionRoutes } from "./suggestions";
 import { usageRoutes } from "./usage";
@@ -65,6 +66,7 @@ export const routes: MockRoute[] = [
   ...eventSourceRoutes,
   ...ontologiesRoutes,
   ...ontologyRoutes,
+  ...ontologyPlanRoutes,
   ...companyResearchRoutes,
   ...documentRoutes,
   ...reviewRoutes,

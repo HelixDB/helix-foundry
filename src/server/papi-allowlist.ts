@@ -471,6 +471,51 @@ export const papiRoutes = [
     method: "POST",
     path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/generations/{id}:cancel",
   },
+  // Subgraph plans: the agent proposes a plan (an ontology with no version)
+  // or a split of a version, a person writes one (Add or Redraft a
+  // subgraph), edits it while proposed, then confirms, continues, pauses or
+  // cancels it; a subgraph is verified by its digest; and Generate and the
+  // wizard ask whether to plan at all.
+  {
+    area: "ontology",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/plans:propose",
+  },
+  {
+    area: "ontology",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/versions/{versionId}/subgraphs:propose",
+  },
+  {
+    area: "ontology",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/plans",
+  },
+  {
+    area: "ontology",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/plans/{planId}",
+  },
+  {
+    area: "ontology",
+    method: "PATCH",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/plans/{planId}",
+  },
+  {
+    area: "ontology",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/plans/{planId}:run",
+  },
+  {
+    area: "ontology",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/versions/{versionId}/subgraphs/{name}:verify",
+  },
+  {
+    area: "ontology",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontology-plans:advise",
+  },
   // What an ontology reads of the workspace's documents, with its current
   // load's extraction of each, and one of them. Read only: documents and
   // their sets are written in the Data area.

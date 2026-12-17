@@ -199,6 +199,7 @@ export const ontologiesRoutes: MockRoute[] = [
       return ok({
         ontologies: all.slice(from, from + PAGE).map(toOntology),
         nextPageToken: from + PAGE < all.length ? String(from + PAGE) : "",
+        subgraphPlans: splitSubgraphsOn(),
       } satisfies ListOntologiesResponse);
     },
   },
