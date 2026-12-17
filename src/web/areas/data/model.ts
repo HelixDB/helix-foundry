@@ -13,6 +13,7 @@ import type {
   DatabaseConnectorConfig,
   DatabricksConnectorConfig,
   DatabuddyConnectorConfig,
+  DealhubConnectorConfig,
   DocumentSetConnector,
   EventSourceCapacity,
   EventSourceField,
@@ -98,6 +99,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "google_ads",
   "amazon_seller",
   "sevdesk",
+  "dealhub",
   "events",
   "sharepoint_server",
 ];
@@ -1478,6 +1480,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "dealhub",
+    "DealHub",
+    "CPQ: quotes with their line items, answers and approvals, the product catalog and quote PDFs",
+    "applications",
+  ],
+  [
     "events",
     "API source",
     "Send pieces of data from your agent, over the Helix MCP. Foundry keeps every piece.",
@@ -2123,6 +2131,16 @@ export type ConnectionForm =
       serverId: number;
     }
   | {
+      kind: "dealhub";
+      // The instance's datacenter, or "other" for a host typed in `host`
+      // (a sandbox's); "" until chosen: Foundry assumes none.
+      instance: DealhubInstance | "";
+      host: string;
+      // Empty for a token that is one secret.
+      clientId: string;
+      clientSecret: string;
+    }
+  | {
       kind: "atlassian";
       // The Cloud site: https://<site>.atlassian.net, its bare name, or any
       // URL on it.
@@ -2525,6 +2543,8 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         customerIds: "",
         historyStart: "",
       };
+    case "dealhub":
+      return { kind, instance: "", host: "", clientId: "", clientSecret: "" };
     case "atlassian":
       return {
         kind,
@@ -2956,6 +2976,16 @@ export function formFromConfig(
         consumerKey: sf.consumerKey || "",
       };
     }
+    case "dealhub": {
+      const d = (config as { dealhub: DealhubConnectorConfig }).dealhub,
+        instance = dealhubInstanceOf(d.host || "");
+      return {
+        ...form,
+        instance,
+        host: instance === "other" ? d.host || "" : "",
+        clientId: d.clientId || "",
+      };
+    }
     case "atlassian": {
       const a = (config as { atlassian: AtlassianConnectorConfig }).atlassian;
       return {
@@ -3297,6 +3327,56 @@ export function shopifyStore(text: string): string {
   return /^[a-z0-9][a-z0-9-]{0,61}$/.test(name) ? name : "";
 }
 
+/** DealHub's datacenters' hosts, as its support names them. */
+export const DEALHUB_HOSTS = {
+  us: "service-us2.dealhub.io",
+  eu: "service-eu2.dealhub.io",
+  api: "api.dealhub.io",
+} as const;
+export type DealhubInstance = keyof typeof DEALHUB_HOSTS | "other";
+
+/**
+ * A DealHub host, from what a person typed: a <name>.dealhub.io host or
+ * any https URL on it, a bare name taken as one under dealhub.io; "" for
+ * anything else. The WFE checks it again (dealhub.go's dealhubHost).
+ *
+ * @example
+ * dealhubHost("https://Acme-Sandbox.dealhub.io/quotes"); // "acme-sandbox.dealhub.io"
+ * dealhubHost("dealhub.example.com"); // ""
+ */
+export function dealhubHost(text: string): string {
+  let typed = text.trim().toLowerCase();
+  if (!typed) return "";
+  if (!typed.includes("://")) typed = "https://" + typed;
+  try {
+    const u = new URL(typed);
+    return u.protocol === "https:" &&
+      !u.username &&
+      !u.port &&
+      /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.dealhub\.io$/.test(u.hostname)
+      ? u.hostname
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The instance a stored host is: one of DealHub's datacenters, else
+ * "other".
+ *
+ * @example
+ * dealhubInstanceOf("service-eu2.dealhub.io"); // "eu"
+ * dealhubInstanceOf("acme-sandbox.dealhub.io"); // "other"
+ */
+export function dealhubInstanceOf(host: string): DealhubInstance {
+  return (
+    (Object.keys(DEALHUB_HOSTS) as (keyof typeof DEALHUB_HOSTS)[]).find(
+      (k) => DEALHUB_HOSTS[k] === host,
+    ) ?? "other"
+  );
+}
+
 /**
  * An Atlassian site's name, from what a person typed: its bare name, its
  * host, or any URL on it; "" for anything that is no Cloud site. The WFE
@@ -3361,6 +3441,19 @@ export function toConfig(
       };
     case "sevdesk":
       return { sevdesk: { apiKey: form.apiKey.trim() } };
+    case "dealhub":
+      return {
+        dealhub: {
+          host:
+            form.instance === "other"
+              ? form.host.trim()
+              : form.instance
+                ? DEALHUB_HOSTS[form.instance]
+                : "",
+          clientId: form.clientId.trim(),
+          clientSecret: form.clientSecret.trim(),
+        },
+      };
     case "granola":
       return {
         granola: {
@@ -3896,6 +3989,8 @@ export function hasCredential(form: ConnectionForm) {
       return !!form.clientSecret.trim() && !!form.refreshToken.trim();
     case "atlassian":
       return !!form.apiToken.trim();
+    case "dealhub":
+      return !!form.clientSecret.trim();
     case "microsoft365":
     case "powerbi":
       return !!form.clientSecret.trim();
@@ -3967,6 +4062,12 @@ export function suggestedName(
     }
     case "sevdesk":
       return "sevdesk";
+    case "dealhub": {
+      const host = form.instance === "other" ? dealhubHost(form.host) : "";
+      return host
+        ? `DealHub (${host.replace(/\.dealhub\.io$/, "")})`
+        : "DealHub";
+    }
     case "slack":
       return "Slack";
     case "notion":
@@ -4205,6 +4306,7 @@ export function sourceSummary(c: Connector): string {
   }
   if ("salesforce" in config)
     return (config.salesforce.myDomain || "").replace(/^https:\/\//, "");
+  if ("dealhub" in config) return config.dealhub.host || "";
   if ("atlassian" in config) {
     const a = config.atlassian,
       keys = (list: string[] | undefined, one: string, every: string) =>

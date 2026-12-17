@@ -145,6 +145,8 @@ sevdesk app mark (the white bar chart on its orange-red #FB523B rounded square),
 Source: https://cdn.prod.website-files.com/65c9eb8b18a74904c71e4d3c/65ddcb8c00788f194d437e5d_sevdesk_logo.svg
 Used to name the integration (nominative use); the mark belongs to its owner.
 
+DealHub has no file here: DealHub publishes no brand kit, logo download or terms for using its marks, so its tiles draw Lucide's ReceiptText (`generic` in `src/web/kit/SourceLogo.tsx`), as SAP HANA's once drew a Lucide icon.
+
 Convex color symbol from its official brand kit, unmodified artwork in #F3B01C, #8D2676 and #EE342F; only the width and height were dropped and the viewBox tightened from 0 0 184 188 to the symbol.
 Source: https://www.convex.dev/resources/logos.zip (Logos/SVG/symbol-color.svg)
 Brand guidelines: https://www.convex.dev/brand

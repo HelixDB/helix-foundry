@@ -1120,7 +1120,8 @@ export type ConnectorKindName =
   | "meta_ads"
   | "google_ads"
   | "amazon_seller"
-  | "sevdesk";
+  | "sevdesk"
+  | "dealhub";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -1324,6 +1325,22 @@ export type HubSpotConnectorConfig = {
 export type SevdeskConnectorConfig = {
   // Write-only.
   apiKey?: string;
+};
+/**
+ * v1DealhubConnectorConfig: a DealHub CPQ instance: quotes with their line
+ * items, playbook answers and approvals, users, versions, the active
+ * version's products, and submitted quotes' PDFs.
+ */
+export type DealhubConnectorConfig = {
+  // The host its API answers on: service-us2.dealhub.io (US),
+  // service-eu2.dealhub.io (EU), api.dealhub.io, or another
+  // <name>.dealhub.io host, such as a sandbox's.
+  host?: string;
+  // The API token's client ID; empty for a token that is one secret.
+  clientId?: string;
+  // The token's client secret (or the whole token, without a client ID).
+  // Write-only.
+  clientSecret?: string;
 };
 /**
  * v1SalesforceConnectorConfig: a Salesforce org, signed in with the client
@@ -1857,7 +1874,8 @@ export type ConnectorConfig =
   | { metaAds: MetaAdsConnectorConfig }
   | { googleAds: GoogleAdsConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }
-  | { sevdesk: SevdeskConnectorConfig };
+  | { sevdesk: SevdeskConnectorConfig }
+  | { dealhub: DealhubConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

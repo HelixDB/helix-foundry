@@ -540,6 +540,9 @@ type Endpoints struct {
 	AmazonLWA    string
 	// Sevdesk is sevdesk's API root, for German and Austrian accounts alike.
 	Sevdesk string
+	// Dealhub is a DealHub instance's root, "{host}" where its host goes;
+	// tests give one without it, which every host's requests reach.
+	Dealhub string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -573,6 +576,7 @@ func DefaultEndpoints() Endpoints {
 		AmazonSeller:   "https://sellingpartnerapi-{region}.amazon.com",
 		AmazonLWA:      "https://api.amazon.com/auth/o2/token",
 		Sevdesk:        "https://my.sevdesk.de/api/v1",
+		Dealhub:        "https://{host}",
 	}
 }
 
@@ -646,6 +650,10 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
 		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
 		&sevdeskKind{base: endpoints.Sevdesk, http: saas},
+		// An instance's host is the customer's choice, so its requests go
+		// through guard; DealHub may generate a quote's PDF as it is asked.
+		&dealhubKind{base: endpoints.Dealhub,
+			http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
 	}}

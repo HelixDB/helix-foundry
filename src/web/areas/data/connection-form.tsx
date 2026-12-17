@@ -34,6 +34,8 @@ import {
   AMAZON_REGIONS,
   type AmazonRegion,
   DATABASE_DEFAULTS,
+  DEALHUB_HOSTS,
+  type DealhubInstance,
   ORACLE_PORT,
   DATABASE_PROVIDERS,
   SLACK_APP_HISTORY_DAYS,
@@ -1223,6 +1225,70 @@ export function ConnectionForm({
                 onChange={(e) => update("consumerSecret", e.target.value)}
               />
             </label>
+          </>
+        )}
+        {form.kind === "dealhub" && (
+          <>
+            <label className="span2">
+              Instance
+              <Select<DealhubInstance>
+                label="Instance"
+                value={form.instance as DealhubInstance}
+                placeholder="Choose where your DealHub instance runs…"
+                onChange={(instance) => change({ instance } as Partial<Form>)}
+                options={[
+                  { value: "us", label: "US", hint: DEALHUB_HOSTS.us },
+                  { value: "eu", label: "EU", hint: DEALHUB_HOSTS.eu },
+                  {
+                    value: "api",
+                    label: "api.dealhub.io",
+                    hint: DEALHUB_HOSTS.api,
+                  },
+                  { value: "other", label: "Other", hint: "a sandbox’s host" },
+                ]}
+              />
+            </label>
+            {form.instance === "other" && (
+              <label className="span2">
+                Host
+                <input
+                  required
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="acme-sandbox.dealhub.io"
+                  value={form.host}
+                  onChange={(e) => update("host", e.target.value)}
+                />
+              </label>
+            )}
+            <label>
+              Client ID
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                value={form.clientId}
+                onChange={(e) => update("clientId", e.target.value)}
+              />
+            </label>
+            <label>
+              Client secret
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint ? `Leave blank to keep ${secretHint}` : ""
+                }
+                value={form.clientSecret}
+                onChange={(e) => update("clientSecret", e.target.value)}
+              />
+            </label>
+            <p className="span2 muted small">
+              Leave Client ID blank for a token that is one secret. Use a token
+              an administrator made, which sees every quote.
+            </p>
           </>
         )}
         {form.kind === "amazon_seller" && (

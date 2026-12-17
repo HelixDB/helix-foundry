@@ -69,6 +69,7 @@ describe("categories", () => {
       "google_ads",
       "amazon_seller",
       "sevdesk",
+      "dealhub",
       "events",
       "nope",
     ])
@@ -143,6 +144,7 @@ describe("the catalog", () => {
       "google_ads",
       "amazon_seller",
       "sevdesk",
+      "dealhub",
       "events",
     ]);
   });
@@ -312,6 +314,8 @@ describe("the kinds a workspace may add", () => {
     expect(found("seller central")).toEqual(["amazon_seller"]);
     expect(found("bookkeeping")).toEqual(["sevdesk"]);
     expect(found("Invoices")).toContain("sevdesk");
+    expect(found("cpq")).toEqual(["dealhub"]);
+    expect(found("quote PDFs")).toEqual(["dealhub"]);
     expect(
       addableKinds(every, { gateway: true, term: "aurora" }).map(catalogSlug),
     ).toEqual(["rds"]);

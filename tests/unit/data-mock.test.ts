@@ -166,6 +166,7 @@ describe("connector kinds", () => {
       "google_ads:true",
       "amazon_seller:true",
       "sevdesk:true",
+      "dealhub:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -206,6 +207,7 @@ describe("connector kinds", () => {
       "google_ads:true",
       "amazon_seller:true",
       "sevdesk:true",
+      "dealhub:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -1373,6 +1375,193 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(key);
+  });
+
+  it("checks a DealHub host and token, lists its quotes, and says what a token can't read", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // A token's parts, built here: no vendor's pattern.
+    const secret = (word = "") => word + "s9".repeat(8) + "7d2e";
+    const dh = (extra: object = {}) => ({
+      dealhub: {
+        host: "service-us2.dealhub.io",
+        clientId: "cid777",
+        clientSecret: secret(),
+        ...extra,
+      },
+    });
+    for (const host of [
+      "",
+      "dealhub.example.com",
+      "http://service-us2.dealhub.io",
+      "https://service-us2.dealhub.io:8443",
+      "https://ada@service-us2.dealhub.io",
+      "dealhub.io",
+    ])
+      expect(test(dh({ host }))).toEqual({
+        status: 400,
+        message:
+          "choose your DealHub instance's host: service-us2.dealhub.io (US), service-eu2.dealhub.io (EU), api.dealhub.io, or another <name>.dealhub.io host, such as a sandbox's",
+      });
+    for (const clientSecret of ["", "  ", "has space", "x".repeat(1025)])
+      expect(test(dh({ clientSecret }))).toEqual({
+        status: 400,
+        message:
+          "enter the client secret of a DealHub API token, made in Control Panel › System Settings › API Settings",
+      });
+    for (const clientId of ["a.b", "a b", "c".repeat(257)])
+      expect(test(dh({ clientId }))).toEqual({
+        status: 400,
+        message:
+          "a DealHub client ID has no spaces or dots; copy it from Control Panel › System Settings › API Settings",
+      });
+    expect(test(dh({ clientSecret: secret("bad") }))).toEqual({
+      status: 400,
+      message:
+        "DealHub rejected the API token on service-us2.dealhub.io; check the host is your instance's and that the client ID and secret are current (Control Panel › System Settings › API Settings)",
+    });
+    expect(test(dh({ clientSecret: secret("nothing") }))).toEqual({
+      status: 400,
+      message:
+        "this DealHub token reads no quotes, users or versions on service-us2.dealhub.io; use a token an administrator made on your instance's host",
+    });
+
+    // A URL on a sandbox's host is that host; the secret is trimmed and
+    // never comes back.
+    const all = tested(
+      dh({
+        host: " https://Acme-Sandbox.dealhub.io/quotes ",
+        clientSecret: ` ${secret()}\n`,
+      }),
+    );
+    expect(all.config).toEqual({
+      dealhub: {
+        host: "acme-sandbox.dealhub.io",
+        clientId: "cid777",
+        clientSecret: "",
+      },
+    });
+    expect(all.discovery.unavailable).toEqual([]);
+    expect(keys(all)).toEqual({
+      quotes: "dealhub_quote_id",
+      quote_line_items: "dealhub_quote_id+id",
+      quote_answers: "dealhub_quote_id+position",
+      quote_approvals: "dealhub_quote_id+position",
+      users: "id",
+      versions: "version_id",
+      products: "version_id+sku",
+    });
+    expect(links(all, "quotes")).toEqual(["version_id>versions.version_id"]);
+    expect(links(all, "quote_answers")).toEqual([
+      "dealhub_quote_id>quotes.dealhub_quote_id",
+    ]);
+    // A legacy token is one secret, with no client ID.
+    expect(tested(dh({ clientId: "" })).config.dealhub.clientId).toBe("");
+
+    // A user's token: no users, versions or products, and no link to
+    // versions.
+    const member = tested(dh({ clientSecret: secret("member") }));
+    expect(member.discovery.unavailable).toEqual([
+      "users: DealHub doesn't let this token read users (Access denied); use a token an administrator made",
+      "versions: DealHub doesn't let this token read versions (Access denied); use a token an administrator made",
+      "products: DealHub doesn't let this token read versions (Access denied); use a token an administrator made",
+    ]);
+    expect(links(member, "quotes")).toEqual([]);
+    expect(
+      tested(dh({ clientSecret: secret("noversion") })).discovery.unavailable,
+    ).toEqual([
+      "products: DealHub has no active version, so it has no product catalog to read; activate a version in DealHub",
+    ]);
+
+    // More quotes than DealHub lists: the test passes, every sync fails
+    // and is retried.
+    expect(
+      tested(dh({ host: "toomany.dealhub.io" })).discovery.unavailable,
+    ).toEqual([]);
+    expect(
+      syncTables({
+        kind: "dealhub",
+        settings: { dealhub: { host: "toomany.dealhub.io" } },
+        secret: secret(),
+        workspaceId: ACME,
+      }),
+    ).toEqual({
+      error:
+        "this DealHub instance has more quotes than DealHub's API lists (at most 10050), so Helix can't read every quote and reads none rather than part of them",
+      permanent: false,
+    });
+
+    const c = create(dh());
+    expect(c.secretHint).toBe("…7d2e");
+    expect(c.config).toEqual({
+      dealhub: {
+        host: "service-us2.dealhub.io",
+        clientId: "cid777",
+        clientSecret: "",
+      },
+    });
+    // A blank secret keeps the stored one on the same host, whatever the
+    // client ID; another host needs it again.
+    const update = (config: unknown) =>
+      call("PATCH", `${base()}/connectors/${c.id}`, { config });
+    ok(update(dh({ clientId: "cid888", clientSecret: "" })));
+    expect(
+      refusal(update(dh({ host: "service-eu2.dealhub.io", clientSecret: "" })))
+        .message,
+    ).toBe(
+      "these settings connect to a different server; enter the credential again",
+    );
+    // Its first sync, queued as it was made, and the one the new client ID
+    // queued.
+    vi.advanceTimersByTime(6000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.find((t) => t.name === "quotes")).toMatchObject({
+      rowCount: "48",
+      primaryKey: ["dealhub_quote_id"],
+    });
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain(secret());
+  });
+
+  it("offers a PDF of each submitted or won DealHub quote, at its win, else its submission", () => {
+    const [stream] = documentStreams(
+      {
+        kind: "dealhub",
+        settings: { dealhub: { host: "service-eu2.dealhub.io" } },
+        secret: "s9".repeat(8),
+        workspaceId: ACME,
+      },
+      "2026-12-17T09:00:00.000Z",
+    );
+    expect(stream!.stream).toMatchObject({
+      name: "quote_documents",
+      table: "quotes",
+      title: "Quote documents",
+      mediaType: "application/pdf",
+      keepNewest: 1000,
+    });
+    const docs = stream!.documents!;
+    // Of 48 quotes, 8 drafts and 8 archived have none.
+    expect(docs).toHaveLength(32);
+    expect(docs.map((d) => d.externalId)).not.toContain("dq_0001");
+    expect(docs.map((d) => d.externalId)).not.toContain("dq_0005");
+    const won = docs.find((d) => d.externalId === "dq_0003")!;
+    expect(won).toMatchObject({
+      title: "Umbrella renewal 3 (Q-1003)",
+      at: "2026-09-07T00:00:00.000Z",
+      url: "https://service-eu2.dealhub.io/quote/dq_0003",
+    });
+    expect(won.version).toMatch(/^1\|[0-9a-f]{32}$/);
+    expect(docs.find((d) => d.externalId === "dq_0002")!.at).toBe(
+      "2026-09-03T00:00:00.000Z",
+    );
+    for (const d of docs)
+      expect((d.text as Buffer).subarray(0, 5).toString()).toBe("%PDF-");
   });
 
   it("checks a Convex deployment and deploy key, lists its tables, and follows a change page with a truncate and a delete", () => {

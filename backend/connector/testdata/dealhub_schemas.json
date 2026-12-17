@@ -1,0 +1,670 @@
+{
+  "_comment": "DealHub's response schemas, copied verbatim from the OpenAPI definitions DealHub publishes (sources), trimmed to the components the dealhub kind reads; Users and Versions wrap the array responses of getUsers and getVersions as their 200 answers declare them. Fetched 2026-12-17.",
+  "sources": {
+    "PaginatedQuotesResponse": "https://developers.dealhub.io/reference/getquotes.md",
+    "PaginationInfo": "https://developers.dealhub.io/reference/getquotes.md",
+    "Quote": "https://developers.dealhub.io/reference/getquotes.md",
+    "QuoteInfo": "https://developers.dealhub.io/reference/getquotes.md",
+    "QuoteSummary": "https://developers.dealhub.io/reference/getquotes.md",
+    "DealRoomInfo": "https://developers.dealhub.io/reference/getquotes.md",
+    "LineItem": "https://developers.dealhub.io/reference/getquotes.md",
+    "PlaybookAnswer": "https://developers.dealhub.io/reference/getquotes.md",
+    "Approval": "https://developers.dealhub.io/reference/getquotes.md",
+    "User": "https://developers.dealhub.io/reference/getusers.md",
+    "Version": "https://developers.dealhub.io/reference/getversions.md",
+    "ErrorResponse": "https://developers.dealhub.io/reference/getversions.md",
+    "VersionProductsResponse": "https://developers.dealhub.io/reference/getversionproducts.md",
+    "Info": "https://developers.dealhub.io/reference/getversionproducts.md",
+    "ProductBasic": "https://developers.dealhub.io/reference/getversionproducts.md",
+    "Users": "https://developers.dealhub.io/reference/getusers.md",
+    "Versions": "https://developers.dealhub.io/reference/getversions.md"
+  },
+  "schemas": {
+    "PaginatedQuotesResponse": {
+      "type": "object",
+      "properties": {
+        "info": {
+          "$ref": "#/components/schemas/PaginationInfo"
+        },
+        "quotes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Quote"
+          }
+        }
+      }
+    },
+    "PaginationInfo": {
+      "type": "object",
+      "properties": {
+        "more_results_matching_the_request": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "string"
+        }
+      }
+    },
+    "Quote": {
+      "type": "object",
+      "properties": {
+        "dealhub_quote_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "quote_upgrade_required": {
+          "type": "boolean"
+        },
+        "info": {
+          "$ref": "#/components/schemas/QuoteInfo"
+        },
+        "summary": {
+          "$ref": "#/components/schemas/QuoteSummary"
+        },
+        "deal_room_info": {
+          "$ref": "#/components/schemas/DealRoomInfo"
+        },
+        "line_items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/LineItem"
+          }
+        },
+        "answers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/PlaybookAnswer"
+          }
+        },
+        "approvals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Approval"
+          }
+        }
+      }
+    },
+    "QuoteInfo": {
+      "type": "object",
+      "properties": {
+        "external_opportunity_id": {
+          "type": "string",
+          "description": "External opportunity ID (CRM opportunity ID as provided during create quote call)."
+        },
+        "external_quote_id": {
+          "type": "string",
+          "description": "External quote ID (as provided during create quote call)."
+        },
+        "external_customer_id": {
+          "type": "string",
+          "description": "External customer ID (CRM customer account ID)."
+        },
+        "customer_id": {
+          "type": "string",
+          "description": "CPQ customer account ID."
+        },
+        "account_name": {
+          "type": "string",
+          "description": "Account name (as provided during quote creation)."
+        },
+        "contact_name": {
+          "type": "string",
+          "description": "Primary customer contact full name."
+        },
+        "contact_email": {
+          "type": "string",
+          "format": "email",
+          "description": "Primary customer contact email."
+        },
+        "dealhub_opportunity_id": {
+          "type": "string",
+          "description": "DealHub opportunity ID."
+        },
+        "dealhub_quote_name": {
+          "type": "string",
+          "description": "DealHub quote name."
+        },
+        "dealhub_quote_number": {
+          "type": "string",
+          "description": "Quote ID that is unique per account and presented to user in CPQ UI."
+        },
+        "duplicate_from_quote": {
+          "type": "string",
+          "description": "Represents the quote ID (also referred as **Quote Num** in the CPQ UI) from which the current quote was created using the duplication process. If the current quote was duplicated or cloned from another quote, this field will contain the original quote's ID. If the quote was not created through duplication, this field will be empty."
+        },
+        "primary_quote": {
+          "type": "boolean",
+          "description": "Primary quote flag."
+        },
+        "created_by": {
+          "type": "string",
+          "format": "email",
+          "description": "Login of the user who created the quote."
+        },
+        "creation_date": {
+          "type": "string",
+          "format": "date-time",
+          "description": "GMT date&time of quote creation."
+        },
+        "submitted_by": {
+          "type": "string",
+          "format": "email",
+          "description": "Login of the user who submitted the quote (if specific quote is submitted)."
+        },
+        "submission_date": {
+          "type": "string",
+          "format": "date-time",
+          "description": "GMT date&time of quote submission (if specific quote is submitted)."
+        },
+        "expiration_date": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Quote expiration date."
+        },
+        "won_date": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The date the quote was signed."
+        },
+        "geo_code": {
+          "type": "string",
+          "description": "Geographic code."
+        },
+        "currency": {
+          "type": "string",
+          "description": "Quote currency."
+        },
+        "playbook": {
+          "type": "string",
+          "description": "Playbook name."
+        },
+        "quote_url": {
+          "type": "string",
+          "format": "uri",
+          "description": "Quote URL."
+        },
+        "version_id": {
+          "type": "string",
+          "description": "ID of the version in which the quote is managed."
+        }
+      }
+    },
+    "QuoteSummary": {
+      "type": "object",
+      "properties": {
+        "currency": {
+          "type": "string",
+          "description": "Quote currency (ISO-4217 format)."
+        },
+        "total_list_price": {
+          "type": "number",
+          "format": "float",
+          "description": "The total list price of the quote."
+        },
+        "total_net_price": {
+          "type": "number",
+          "format": "float",
+          "description": "Total net price of the quote."
+        },
+        "total_discount": {
+          "type": "number",
+          "format": "float",
+          "description": "Total discount of the quote."
+        },
+        "sales_discount": {
+          "type": "number",
+          "format": "float",
+          "description": "Total discount provided by seller."
+        }
+      }
+    },
+    "DealRoomInfo": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "DealRoom URL."
+        }
+      }
+    },
+    "LineItem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier of the line item instance in this quote."
+        },
+        "sku": {
+          "type": "string",
+          "description": "Product catalog unique identifier."
+        },
+        "bundle_ref": {
+          "type": "string",
+          "description": "Reference of the line item to its bundle (Bundle SKU)."
+        },
+        "name": {
+          "type": "string",
+          "description": "Product catalog name."
+        },
+        "primary_tag": {
+          "type": "string",
+          "description": "Product primary tag."
+        },
+        "system_name": {
+          "type": "string",
+          "description": "System name, relevant in case of multi-system concept."
+        },
+        "system_id": {
+          "type": "string",
+          "description": "System ID, relevant in case of multi-system concept."
+        },
+        "system_ordinal": {
+          "type": "integer",
+          "description": "Defines the system's position/order within the quote."
+        },
+        "group_name": {
+          "type": "string",
+          "description": "Name of the group that triggered creation of the line item."
+        },
+        "ordinal": {
+          "type": "integer",
+          "description": "The position of the line item as displayed to the seller."
+        },
+        "msrp": {
+          "type": "number",
+          "format": "float",
+          "description": "Line item MSRP."
+        },
+        "msrp_discount": {
+          "type": "number",
+          "format": "float",
+          "description": "MSRP discount."
+        },
+        "list_price": {
+          "type": "number",
+          "format": "float",
+          "description": "Line item list price."
+        },
+        "user_price": {
+          "type": "number",
+          "format": "float",
+          "description": "End user price. Relevant for indirect sale (partners)."
+        },
+        "user_discount": {
+          "type": "number",
+          "format": "float",
+          "description": "End user discount. Relevant for indirect sale (partners)."
+        },
+        "net_per_unit": {
+          "type": "number",
+          "format": "float",
+          "description": "Unit net price."
+        },
+        "net_price": {
+          "type": "number",
+          "format": "float",
+          "description": "Total net price of the line item."
+        },
+        "partner_discounts": {
+          "type": "array",
+          "description": "List of partner level discounts (indirect sale).",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Partner program name."
+              },
+              "discount": {
+                "type": "number",
+                "format": "float",
+                "description": "Discount percentage."
+              },
+              "price": {
+                "type": "number",
+                "format": "float",
+                "description": "Price after partner discount."
+              }
+            }
+          }
+        },
+        "sales_discount": {
+          "type": "number",
+          "format": "float",
+          "description": "Sales discount."
+        },
+        "total_discount": {
+          "type": "number",
+          "format": "float",
+          "description": "Total discount."
+        },
+        "product_factors": {
+          "type": "object",
+          "description": "List of all products factors (e.g. quantity, duration, etc) relevant for specific line item.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "attributes": {
+          "type": "object",
+          "description": "List of line item attributes (aka proposal attributes).",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "PlaybookAnswer": {
+      "type": "object",
+      "properties": {
+        "system_name": {
+          "type": "string",
+          "description": "Name of the system, relevant for multi-system concept."
+        },
+        "system_id": {
+          "type": "string",
+          "description": "System ID, relevant for multi-system concept."
+        },
+        "group_id": {
+          "type": "string",
+          "description": "Group ID."
+        },
+        "group_name": {
+          "type": "string",
+          "description": "Group name."
+        },
+        "question_id": {
+          "type": "string",
+          "description": "Question ID."
+        },
+        "question": {
+          "type": "string",
+          "description": "Question text."
+        },
+        "answer": {
+          "type": "string",
+          "description": "The answer."
+        }
+      }
+    },
+    "Approval": {
+      "type": "object",
+      "properties": {
+        "reviewer": {
+          "type": "string",
+          "format": "email",
+          "description": "Login of the reviewer."
+        },
+        "step": {
+          "type": "integer",
+          "description": "Approval workflow step."
+        },
+        "reason": {
+          "type": "string",
+          "description": "List of approval reasons."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "waiting",
+            "rejected",
+            "approved"
+          ],
+          "description": "Status of the specific step within approval flow."
+        },
+        "impersonated_by": {
+          "type": "string",
+          "format": "email",
+          "description": "Login of the person who approved/rejected quote on behalf of approver."
+        },
+        "review_date": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Date of approval/rejection."
+        },
+        "reviewer_comment": {
+          "type": "string",
+          "description": "Note added by reviewer."
+        }
+      }
+    },
+    "User": {
+      "type": "object",
+      "properties": {
+        "login": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Login of the user."
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "DealHub user ID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 100,
+          "description": "Primary email of the user."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "User's full name."
+        },
+        "position": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "The role of the user in the organization (job title)."
+        },
+        "business_title": {
+          "type": "string",
+          "description": "Business title of the user in the CRM organization."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 50,
+          "description": "User's phone number."
+        },
+        "mobile": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "User's mobile phone number."
+        },
+        "fax": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "User's fax number."
+        },
+        "company": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "User's company name."
+        },
+        "street": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Street name."
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "City name."
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "State name."
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Country name."
+        },
+        "postal_code": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Postal code."
+        },
+        "user_manager_login": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Login of the user's manager."
+        },
+        "is_active": {
+          "type": "boolean",
+          "description": "Flag indicating if the user is active."
+        }
+      }
+    },
+    "Version": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the version."
+        },
+        "comment": {
+          "type": "string",
+          "description": "Comment provided during version creation."
+        },
+        "status": {
+          "type": "string",
+          "description": "Status of the version."
+        },
+        "version_id": {
+          "type": "string",
+          "description": "The unique identifier of the version."
+        }
+      }
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "description": "A generic error response. The specific message and code vary based on the context.",
+      "properties": {
+        "error": {
+          "type": "string",
+          "description": "Human-readable error message describing the issue."
+        },
+        "code": {
+          "type": "integer",
+          "description": "HTTP status code."
+        }
+      }
+    },
+    "VersionProductsResponse": {
+      "type": "object",
+      "properties": {
+        "info": {
+          "$ref": "#/components/schemas/Info"
+        },
+        "products": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ProductBasic"
+          }
+        }
+      }
+    },
+    "Info": {
+      "type": "object",
+      "properties": {
+        "version_id": {
+          "type": "string",
+          "description": "The ID of the version for which products were retrieved."
+        },
+        "version_status": {
+          "type": "string",
+          "description": "The status of the version."
+        },
+        "compared_with_version_id": {
+          "type": "string",
+          "description": "The ID of the version that was replaced by this one upon activation."
+        },
+        "more_results_matching_the_request": {
+          "type": "boolean",
+          "description": "Flag indicating if more results are available for pagination."
+        },
+        "offset": {
+          "type": "string",
+          "description": "The offset used in the request."
+        },
+        "limit": {
+          "type": "string",
+          "description": "The limit used in the request."
+        },
+        "error": {
+          "type": "string",
+          "description": "Error message if not all requested data could be retrieved."
+        }
+      }
+    },
+    "ProductBasic": {
+      "type": "object",
+      "properties": {
+        "sku": {
+          "type": "string",
+          "description": "Product catalog unique identifier."
+        },
+        "name": {
+          "type": "string",
+          "description": "Product name."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "PRODUCT",
+            "BUNDLE"
+          ],
+          "description": "Type of the product."
+        },
+        "description": {
+          "type": "string",
+          "description": "Product description."
+        },
+        "price": {
+          "type": "object",
+          "description": "List of price & currency pairs.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "attributes": {
+          "type": "array",
+          "description": "List of all product attributes defined for the version.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "bundle_items": {
+          "type": "array",
+          "description": "List of Product SKUs in the bundle (if type is BUNDLE).",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "Users": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/User"
+      }
+    },
+    "Versions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/Version"
+      }
+    }
+  }
+}
