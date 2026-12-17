@@ -214,6 +214,16 @@ agentWork:
   maxJobBytes: 3221225472
   keepBytes: 4294967296
 
+# Each Helix request of a load, in seconds (it also bounds a revision's and a
+# self-healing audit's), and a load's lease and first retry's wait, each at
+# least twice it, or foundry won't start: local/compose.yaml's
+# FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS, FOUNDRY_GRAPH_LEASE and
+# FOUNDRY_GRAPH_RETRY_BACKOFF.
+graph:
+  helixTimeoutSecs: 60
+  lease: 2m
+  retryBackoff: 2m
+
 resources:
   foundry:
     requests: { cpu: 200m, memory: 256Mi }

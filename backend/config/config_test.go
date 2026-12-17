@@ -110,6 +110,15 @@ func TestValidateRoles(t *testing.T) {
 			"foundry.graph.agent.addr"},
 		"the heal worker's timeout": {func(c *Config) { c.Foundry.Heal.Enabled, c.Foundry.Graph.HelixTimeoutSecs = true, 0 }, Roles{HealWorker: true},
 			"helix_timeout_secs"},
+		// Each names the value to raise, and hosted no .env variable.
+		"the graph worker's lease": {func(c *Config) { c.Foundry.Graph.HelixTimeoutSecs, c.Foundry.Graph.RetryBackoff = 90, 3*time.Minute }, Roles{GraphWorker: true},
+			"foundry.graph.lease is 2m0s, under twice helix_timeout_secs (90s): raise the lease to at least 3m0s, or lower the timeout"},
+		"the graph worker's backoff": {func(c *Config) { c.Foundry.Graph.HelixTimeoutSecs, c.Foundry.Graph.Lease = 90, 3*time.Minute }, Roles{GraphWorker: true},
+			"foundry.graph.retry_backoff is 2m0s, under twice helix_timeout_secs (90s): raise the backoff to at least 3m0s, or lower the timeout"},
+		// A timeout both are under names both at once.
+		"the graph worker's lease and backoff": {func(c *Config) { c.Foundry.Graph.HelixTimeoutSecs = 180 }, Roles{GraphWorker: true},
+			"foundry.graph.lease is 2m0s and foundry.graph.retry_backoff is 2m0s, under twice helix_timeout_secs (180s): " +
+				"raise the lease and the backoff to at least 6m0s, or lower the timeout"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := valid()

@@ -1970,6 +1970,34 @@ func TestLoadOutcomes(t *testing.T) {
 		"a write in doubt": {func(h *harness) {
 			h.agent.ingest = ingestResult(`{"status":"outcome_unknown","mapping":"m","pass":"create","chunk":0,"error":"t"}`)
 		}, retried, "settles"},
+		// The sweep after the writes names no mapping: its rows landed.
+		"a sweep that timed out": {func(h *harness) {
+			h.agent.ingest = ingestResult(`{"status":"outcome_unknown","mapping":"","pass":"create","chunk":0,` +
+				`"error":"sweeping the created entities: the store did not answer within 60s"}`)
+		}, retried, "the rows were written, but the constraint sweep after the write timed out (the store did not answer within 60s); Helix will retry"},
+		// One that failed otherwise says nothing of what the store said, nor of the timeout.
+		"a sweep that couldn't reach the database": {func(h *harness) {
+			h.agent.ingest = ingestResult(`{"status":"outcome_unknown","mapping":"","pass":"create","chunk":0,` +
+				`"error":"sweeping the created entities: helix: error sending request for url (http://gateway.internal/v1/query)"}`)
+		}, retried, "the rows were written, but the constraint sweep after the write could not reach the database; Helix will retry"},
+		// The engine whose sweep resumes names the page, and ends a page's
+		// reads that timed out store_failed: the same words.
+		"a resumed sweep's read that timed out": {func(h *harness) {
+			h.agent.ingest = ingestResult(`{"status":"store_failed","error":"sweeping the changed entities, page 2 of 5 ` +
+				`(1000 entities; an earlier run swept 1000): reading 16 of its entities: the store did not answer within 60s"}`)
+		}, retried, "the rows were written, but the constraint sweep after the write timed out (the store did not answer within 60s); Helix will retry"},
+		"a resumed sweep's records left unanswered": {func(h *harness) {
+			h.agent.ingest = ingestResult(`{"status":"outcome_unknown","mapping":"","pass":"create","chunk":0,` +
+				`"error":"sweeping the created entities, page 2 of 5 (1000 entities): recording its violations: connection reset"}`)
+		}, retried, "the rows were written, but the constraint sweep after the write could not reach the database; Helix will retry"},
+		"a sweep the store refused": {func(h *harness) {
+			h.agent.ingest = ingestResult(`{"status":"store_failed","error":"sweeping the created entities, page 1 of 1 (3 entities): ` +
+				`reading 3 of its entities: too large"}`)
+		}, retried, "the rows were written, but the database refused the constraint sweep after the write; Helix will retry"},
+		// A write that isn't a chunk's names none either, and may not have landed.
+		"an unnamed write in doubt": {func(h *harness) {
+			h.agent.ingest = ingestResult(`{"status":"outcome_unknown","mapping":"","pass":"create","chunk":0,"error":"store: timed out"}`)
+		}, retried, "a write may not have landed"},
 		"a cancelled load":         {func(h *harness) { h.agent.ingest = ingestResult(`{"status":"cancelled","report":{}}`) }, retried, "stopped"},
 		"a store that refused":     {func(h *harness) { h.agent.ingest = ingestResult(`{"status":"store_failed","error":"no"}`) }, retried, "refused"},
 		"an unreadable result":     {func(h *harness) { h.agent.ingest = ingestResult(`{"status":"exploded"}`) }, failed, "can't read"},
@@ -2055,6 +2083,10 @@ func TestLoadOutcomes(t *testing.T) {
 			}
 			if !strings.Contains(outcome.Error, tc.says) {
 				t.Fatalf("error %q does not say %q", outcome.Error, tc.says)
+			}
+			// What the store said of a request it never answered stays in the logs.
+			if strings.Contains(outcome.Error, "gateway.internal") {
+				t.Fatalf("error %q names the gateway", outcome.Error)
 			}
 		})
 	}
@@ -4733,4 +4765,47 @@ func sampleDocument(t *testing.T) (string, []byte) {
 		t.Fatal("no extraction is shipped for the sample's document")
 	}
 	return hex.EncodeToString(sum[:]), shipped
+}
+
+// An Ingest left in doubt says what was in doubt: a sweep's timeout comes
+// after the rows landed, and a standalone install is told which setting gives
+// it longer; any other is a write that may not have landed.
+func TestInDoubt(t *testing.T) {
+	sweep := ontologyagent.IngestResult{Status: ontologyagent.IngestOutcomeUnknown, Pass: "create",
+		Error: "sweeping the created entities: the store did not answer within 60s"}
+	chunk := ontologyagent.IngestResult{Status: ontologyagent.IngestOutcomeUnknown, Mapping: "customers", Pass: "create", Chunk: 2,
+		Error: "the store did not answer within 60s"}
+	for name, tc := range map[string]struct {
+		result ontologyagent.IngestResult
+		local  bool
+		want   string
+	}{
+		"a hosted sweep": {sweep, false, "the rows were written, but the constraint sweep after the write timed out " +
+			"(the store did not answer within 60s); Helix will retry: sweeping the created entities: the store did not answer within 60s"},
+		"a local sweep": {sweep, true, "the rows were written, but the constraint sweep after the write timed out " +
+			"(the store did not answer within 60s); Helix will retry " +
+			"(raising FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS, with FOUNDRY_GRAPH_LEASE and FOUNDRY_GRAPH_RETRY_BACKOFF at least twice it, gives it longer): " +
+			"sweeping the created entities: the store did not answer within 60s"},
+		// Any other sweep failure: no store text, which may name the gateway, and no hint.
+		"a sweep that couldn't connect": {ontologyagent.IngestResult{Status: ontologyagent.IngestOutcomeUnknown, Pass: "create",
+			Error: "sweeping the created entities: helix: error sending request for url (http://gateway.internal/v1/query)"}, true,
+			"the rows were written, but the constraint sweep after the write could not reach the database; Helix will retry: " +
+				"sweeping the created entities: helix: error sending request for url (http://gateway.internal/v1/query)"},
+		"a resumed sweep's page": {ontologyagent.IngestResult{Status: ontologyagent.IngestStoreFailed,
+			Error: "sweeping the created entities, page 2 of 5 (1000 entities): reading 16 of its entities: the store did not answer within 60s"}, true,
+			"the rows were written, but the constraint sweep after the write timed out (the store did not answer within 60s); Helix will retry " +
+				"(raising FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS"},
+		"a chunk's write": {chunk, true, "a write may not have landed; Helix will retry once the database settles: " +
+			"mapping customers pass create chunk 2: the store did not answer within 60s"},
+		// A sweep's words inside a chunk's error are the chunk's.
+		"a chunk named like a sweep": {ontologyagent.IngestResult{Mapping: "m", Pass: "create", Error: sweep.Error}, true,
+			"a write may not have landed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var f *failure
+			if err := inDoubt(tc.result, tc.local); !errors.As(err, &f) || f.Permanent || !strings.HasPrefix(err.Error(), tc.want) {
+				t.Fatalf("inDoubt = %v, want a retry saying %q", err, tc.want)
+			}
+		})
+	}
 }

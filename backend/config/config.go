@@ -1449,9 +1449,10 @@ func (g GraphConfig) MonthBudget(now time.Time) model.FoundryGraphBudget {
 	}
 }
 
-// GraphRetryFloor is the least foundry.graph.retry_backoff may be: twice the
-// agent's Helix timeout, so a write that timed out has committed or not by
-// the time the retry reads the store.
+// GraphRetryFloor is the least foundry.graph.retry_backoff and lease may be:
+// twice the agent's Helix timeout, so a write that timed out has committed or
+// not by the time the retry reads the store, and an attempt stops writing a
+// Helix timeout before its lease could lapse.
 func (g GraphConfig) GraphRetryFloor() time.Duration {
 	return 2 * time.Duration(g.HelixTimeoutSecs) * time.Second
 }
@@ -2452,6 +2453,39 @@ func (c *Config) validateLocal() error {
 	return nil
 }
 
+// localName is name, the local/.env variable that sets a setting, on an
+// install (a team install's chart names them in its README), and nothing
+// hosted, whose settings no .env sets.
+func (c *Config) localName(name string) string {
+	if c.Host.Local {
+		return name
+	}
+	return ""
+}
+
+// graphFloorError says which of foundry.graph's lease and retry_backoff are
+// under twice helix_timeout_secs, both at once when both are, and the least
+// each may be.
+func (c *Config) graphFloorError(g GraphConfig) error {
+	floor := g.GraphRetryFloor()
+	var under, raise []string
+	for _, v := range []struct {
+		key, env, what string
+		value          time.Duration
+	}{
+		{"lease", "FOUNDRY_GRAPH_LEASE", "the lease", g.Lease},
+		{"retry_backoff", "FOUNDRY_GRAPH_RETRY_BACKOFF", "the backoff", g.RetryBackoff},
+	} {
+		if v.value < floor {
+			under = append(under, fmt.Sprintf("foundry.graph.%s%s is %s", v.key, c.localName(" ("+v.env+")"), v.value))
+			raise = append(raise, v.what)
+		}
+	}
+	return fmt.Errorf("%s, under twice helix_timeout_secs%s (%ds): raise %s to at least %s, or lower the timeout",
+		strings.Join(under, " and "), c.localName(" (FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS)"), g.HelixTimeoutSecs,
+		strings.Join(raise, " and "), floor)
+}
+
 // validateRoles checks that every role the process runs has its listeners,
 // its sidecar and its own settings.
 func (c *Config) validateRoles(roles Roles) error {
@@ -2557,11 +2591,10 @@ func (c *Config) validateRoles(roles Roles) error {
 			return fmt.Errorf("foundry.graph poll_interval, lease, concurrency, timeout, max_attempts and shutdown_drain must be positive")
 		case g.HelixTimeoutSecs < 1 || g.ChunkRows < 1 || g.DocumentsInFlight < 1:
 			return fmt.Errorf("foundry.graph helix_timeout_secs, chunk_rows and documents_in_flight must be positive")
-		case g.Lease < 2*time.Duration(g.HelixTimeoutSecs)*time.Second:
-			// An attempt stops writing a Helix timeout before its lease could lapse; the rest is its time between renewals.
-			return fmt.Errorf("foundry.graph.lease %s must be at least twice helix_timeout_secs (%ds)", g.Lease, g.HelixTimeoutSecs)
-		case g.RetryBackoff < g.GraphRetryFloor():
-			return fmt.Errorf("foundry.graph.retry_backoff %s must be at least twice helix_timeout_secs (%s)", g.RetryBackoff, g.GraphRetryFloor())
+		case g.Lease < g.GraphRetryFloor() || g.RetryBackoff < g.GraphRetryFloor():
+			// An attempt stops writing a Helix timeout before its lease could lapse (the rest is its time between
+			// renewals), and a retry reads the store once a write that timed out has committed or not.
+			return c.graphFloorError(g)
 		case g.MaxJobUSD <= 0 || g.MonthlyUSD <= g.MaxJobUSD:
 			// Work no person started stops max_job_usd short of the month: at or below it, none would run.
 			return fmt.Errorf("foundry.graph max_job_usd must be positive and monthly_usd above max_job_usd")

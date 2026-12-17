@@ -101,6 +101,18 @@ A read stopped at a cap fails its step, which says which cap and its value, and 
 
 To change one, set its variable in `local/.env` (`local/.env.example` lists them) and run `docker compose up -d` again. A read's wall time past the Helix timeout helps only a read of several requests, so change both together. The question's lease, `FOUNDRY_ASK_LEASE` (5 minutes), must stay at least twice the Helix timeout, or foundry won't start: past 150 s, raise it too. More matches take more memory, and the answer to one Helix request is at most 32 MiB. These caps need `foundry` 0.1.2 and `ontology-agent` 0.1.1 or newer: older images read every question with the agent's own caps.
 
+## Loads
+
+Each request a load sends HelixDB ends at `FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS` (60 s). On a large load, or a machine where HelixDB answers slowly, a request can run past it; the attempt then stops and Helix retries it, and the load's error says which part timed out:
+
+| The load says                                                                                                                       | What timed out                                                                                                                                                                             |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `the rows were written, but the constraint sweep after the write timed out (the store did not answer within 60s); Helix will retry` | The check of the version's rules over the entities the load created, which reads them and records their rule breaks, after the rows landed: it didn't finish. A longer timeout is the fix. |
+| `the rows were written, but the constraint sweep after the write could not reach the database; Helix will retry`                    | The same check, failing otherwise (a connection refused or reset, an error answer): a longer timeout doesn't help.                                                                         |
+| `a write may not have landed; Helix will retry once the database settles`                                                           | A write itself: the retry waits until it has landed or not.                                                                                                                                |
+
+To give each request longer, set `FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS` in `local/.env` and raise `FOUNDRY_GRAPH_LEASE` and `FOUNDRY_GRAPH_RETRY_BACKOFF` (2 minutes each) to at least twice it, then run `docker compose up -d` again. Under twice the timeout, foundry won't start, and `docker compose logs foundry` says which to raise and to what: the lease is how long a load's attempt stays its own without a renewal (an attempt stops writing a timeout before it could lapse), and the backoff the first retry's wait, doubling after (a write that timed out has landed or not before the retry reads). The same timeout bounds each Helix request of a revision (the ontology worker's) and of a self-healing audit (the heal worker's), so a longer one lets those wait longer too. The review cards index reads through the same timeout, and holds a claim of the documents it reads for twice it once that is over 2 minutes, so a slow read still stores its cards.
+
 ## Limits
 
 What an install spends and how much it runs at once are set in `local/.env` (`local/.env.example` lists each with its default); run `docker compose up -d` again after a change.
