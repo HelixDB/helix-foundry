@@ -770,9 +770,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         apps, so Foundry syncs once a day. Its API shows at most 50,000 records
         in one search, and Foundry reads 100 a request: a team with more
         contacts, accounts, deals, emails or tasks than that, or than an hour’s
-        requests can read, can’t sync that table. Apollo lists no deletes: a deleted record leaves Foundry at
-        the daily full read. Delete the key in Apollo to revoke Foundry’s
-        access.
+        requests can read, can’t sync that table. Apollo lists no deletes: a
+        deleted record leaves Foundry at the daily full read. Delete the key in
+        Apollo to revoke Foundry’s access.
       </li>
     </ol>
   ),
