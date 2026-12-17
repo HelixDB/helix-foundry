@@ -1,7 +1,6 @@
 package ontologyagent
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -40,9 +39,9 @@ const (
 	// TurnTail is how long the turn's call may outlast the agent's wall-time
 	// cap, for the agent to finish its last step and send its draft.
 	TurnTail = 2 * time.Minute
-	// maxDefinitionBytes bounds a stored draft below gRPC's 4 MiB default,
+	// MaxDefinitionBytes bounds a stored draft below gRPC's 4 MiB default,
 	// which the backend's and WFE's clients keep, with room for the response.
-	maxDefinitionBytes = 3 << 20
+	MaxDefinitionBytes = 3 << 20
 	// maxStateBytes bounds the session state a generation waiting for
 	// answers keeps: the agent bounds it at about 1 MB.
 	maxStateBytes = 4 << 20
@@ -565,9 +564,9 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	if err != nil {
 		return result, fmt.Errorf("encode agent draft: %w", err)
 	}
-	if len(definition) > maxDefinitionBytes {
+	if len(definition) > MaxDefinitionBytes {
 		return result, &ontologygen.Failure{Permanent: true,
-			Message: fmt.Sprintf("the ontology agent's draft is %d KiB; Helix stores drafts of up to %d MiB", len(definition)>>10, maxDefinitionBytes>>20)}
+			Message: fmt.Sprintf("the ontology agent's draft is %d KiB; Helix stores drafts of up to %d MiB", len(definition)>>10, MaxDefinitionBytes>>20)}
 	}
 	result.Definition = definition
 	return result, nil
@@ -934,19 +933,8 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 			descriptions[conn.ID] = *settings.Description
 		}
 	}
-	// database is a database connector's database, as a key into another of
-	// its schemas reaches it: a Postgres database's schemas, or a MySQL
-	// server's databases. where is each declaring connector's database and
-	// schema (a MySQL database).
-	type database struct {
-		kind, host string
-		port       int
-		name       string
-	}
-	type place struct {
-		db     database
-		schema string
-	}
+	// where is each declaring connector's database and schema (a MySQL
+	// database).
 	where := map[string]place{}
 	synced := map[[2]string]table{}
 	for _, pin := range pins {
@@ -960,15 +948,10 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 		if err != nil {
 			return nil, nil, retry(fmt.Errorf("list connector %s tables: %w", conn.ID, err))
 		}
-		declares := record == nil && (conn.Kind == "postgres" || conn.Kind == "mysql")
+		at, declares := declaringPlace(conn)
+		declares = declares && record == nil
 		if declares {
-			var settings connector.DatabaseSettings
-			_ = json.Unmarshal(conn.Config, &settings) // prepared settings: a Postgres schema is set, and MySQL has its database only
-			db := database{conn.Kind, strings.ToLower(settings.Host), settings.Port, settings.Database}
-			if conn.Kind == "mysql" {
-				db.name = "" // a MySQL database is a schema of its server
-			}
-			where[conn.ID] = place{db, cmp.Or(settings.Schema, settings.Database)}
+			where[conn.ID] = at
 		}
 		for _, row := range rows {
 			t := table{conn.Name, model.FoundryLoadSource{

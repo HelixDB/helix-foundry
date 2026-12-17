@@ -1087,7 +1087,7 @@ func TestGenerator(t *testing.T) {
 
 	// Readers fetch a version through gRPC clients with a 4 MiB limit.
 	t.Run("fails a draft too large to store", func(t *testing.T) {
-		big := strings.Replace(testResult(`"done"`, 1), `"summary":"built a draft"`, `"summary":"`+strings.Repeat("x", maxDefinitionBytes)+`"`, 1)
+		big := strings.Replace(testResult(`"done"`, 1), `"summary":"built a draft"`, `"summary":"`+strings.Repeat("x", MaxDefinitionBytes)+`"`, 1)
 		h := newHarness(t, func(stream agentv1.Agent_TurnServer) error { return send(stream, testEvents, big) })
 		result, err := h.generator.Run(ctx, generation(), h.report)
 		if f := asFailure(t, err); !f.Permanent || !strings.Contains(f.Message, "up to 3 MiB") || result.Definition != nil {
