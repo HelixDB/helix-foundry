@@ -130,6 +130,13 @@ const LISTED = [
     types: 2,
   },
 ];
+// As a version lists them: each with its digest, and no review until one
+// is verified.
+const VERSION_LISTED = LISTED.map((s) => ({
+  ...s,
+  digest: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
+  review: null,
+}));
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -205,7 +212,7 @@ describe("a partition on :revise", () => {
     });
     const listed = await versions();
     expect(listed.map((v) => [v.version, v.subgraphs])).toEqual([
-      [4, LISTED],
+      [4, VERSION_LISTED],
       [3, []],
       [2, []],
       [1, []],
@@ -218,7 +225,7 @@ describe("a partition on :revise", () => {
       format: "ONTOLOGY_FORMAT_AGENT_BUNDLE",
       source: "ONTOLOGY_SOURCE_MANUAL",
       generationId: g.id,
-      subgraphs: LISTED,
+      subgraphs: VERSION_LISTED,
       splitAvailable: true,
       // Its parent's scope.
       documentSetIds: parent.documentSetIds,
@@ -336,6 +343,8 @@ describe("a partition on :revise", () => {
         name: "everything",
         description: "All of it.",
         types: 3,
+        digest: expect.stringMatching(/^sha256:/),
+        review: null,
         sources: expect.arrayContaining([
           { table: { connectorId: "conn_acme_stripe", table: "customers" } },
         ]),

@@ -14,6 +14,7 @@ import type {
   ProposeOntologyPlanRequest,
   RunOntologyPlanRequest,
   UpdateOntologyPlanRequest,
+  VerifyOntologySubgraphRequest,
 } from "../../src/shared/wfe";
 import {
   expandPlan,
@@ -32,7 +33,10 @@ import {
   planStepsOf,
   queuePlanStep,
   queueProposal,
+  queueSplitProposal,
+  splitProposalRefusal,
   splitSubgraphsOn,
+  verifySubgraph,
   versionPlanBase,
 } from "./ontology";
 import { manages } from "./workspaces";
@@ -68,8 +72,15 @@ import { manages } from "./workspaces";
 // longer manages the workspace (driver_gone; any owner or admin's Continue
 // takes it over). A step spends its units at the default rate, as the
 // estimate says. Done, with loadWhenDone, its last version is made current
-// and loaded. A holding plan expires after 14 days. The split proposal and
-// :verify are still UNIMPLEMENTED here.
+// and loaded. A holding plan expires after 14 days.
+//
+// subgraphs:propose queues a planning generation of kind split
+// (./ontology.ts queueSplitProposal) after the version checks the backend
+// makes, whose success leaves the mock agent's cut in its `proposal`
+// (./ontology-agent.ts proposeSplit). :verify records a person's review of
+// a subgraph's digest (./ontology.ts verifySubgraph), which every version's
+// subgraphs read from then on (`review`: verified at that digest, changed
+// for the same name at another).
 
 type Knobs = { planAdvice?: "plan" | "one_draft" };
 const knobs = config as typeof config & Knobs;
@@ -650,8 +661,6 @@ function resume(
   return null;
 }
 
-const unimplemented = () =>
-  fail("UNIMPLEMENTED", "the mock doesn't run subgraph plans yet");
 const planIn = (ontologyId: string, planId: string) => {
   const p = state.ontologyPlans.get(planId);
   return p && p.ontologyId === ontologyId ? expire(p) : undefined;
@@ -702,7 +711,20 @@ export const ontologyPlanRoutes: MockRoute[] = [
   {
     method: "POST",
     path: `${ONTOLOGY}/versions/{versionId}/subgraphs:propose`,
-    handle: planRoute(true, unimplemented),
+    handle: planRoute(true, ({ m, o }, req) => {
+      const unset = aiRefusal(m.workspaceId);
+      if (unset) return unset;
+      const versionId = req.params.versionId!;
+      const refused = splitProposalRefusal(o.id, versionId);
+      if (refused) return refused;
+      if (planRuns(o.id)) return planLive(m.workspaceId);
+      return queueSplitProposal(
+        req.principal.user.id,
+        m.workspaceId,
+        o.id,
+        versionId,
+      );
+    }),
   },
   {
     method: "POST",
@@ -824,7 +846,15 @@ export const ontologyPlanRoutes: MockRoute[] = [
   {
     method: "POST",
     path: `${ONTOLOGY}/versions/{versionId}/subgraphs/{name}:verify`,
-    handle: planRoute(true, unimplemented),
+    handle: planRoute(true, ({ o }, req) =>
+      verifySubgraph(
+        o.id,
+        req.params.versionId!,
+        req.params.name!,
+        ((req.body || {}) as Partial<VerifyOntologySubgraphRequest>).digest,
+        req.principal.user.id,
+      ),
+    ),
   },
   {
     method: "POST",

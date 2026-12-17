@@ -3,11 +3,19 @@ import { contractErrors } from "../../mock/agent-contract";
 import {
   AREAS_ONTOLOGY,
   AREAS_SPLIT,
+  AREAS_WHOLE,
+  CONTRACTS_SPLIT,
   seedSubgraphFixture,
 } from "../../mock/fixtures/subgraphs";
 import { routes } from "../../mock/routes";
 import { seedOntology } from "../../mock/routes/ontologies";
-import { proposePlan, type PlanSource } from "../../mock/routes/ontology-agent";
+import { ontologyVersion } from "../../mock/routes/ontology";
+import {
+  proposePlan,
+  proposeSplit,
+  type PlanSource,
+} from "../../mock/routes/ontology-agent";
+import { readAgentBundle } from "@/web/areas/ontology/model";
 import { config, db, resetState } from "../../mock/state";
 import {
   compileTemplate,
@@ -139,10 +147,22 @@ describe("the subgraph plan routes", () => {
         `${method} ${path}`,
       ).toBe("plan not found");
     for (const path of [
-      `${O}/versions/ver_seed_3/subgraphs:propose`,
-      `${O}/versions/ver_seed_3/subgraphs/core:verify`,
+      `${O}/versions/ver_x/subgraphs:propose`,
+      `${O}/versions/ver_x/subgraphs/core:verify`,
     ])
-      expect((await call("POST", path, {})).status, path).toBe(501);
+      expect((await call("POST", path, {})).body.message, path).toBe(
+        "ontology version not found",
+      );
+    // A version that isn't split has no subgraph to verify.
+    const unsplit = await call(
+      "POST",
+      `${O}/versions/ver_seed_3/subgraphs/core:verify`,
+      { digest: "sha256:00" },
+    );
+    expect([unsplit.status, unsplit.body.message]).toEqual([
+      404,
+      'this version has no subgraph called "core"',
+    ]);
   });
 });
 
@@ -1062,5 +1082,473 @@ describe("running a plan", () => {
       "refunds",
     ]);
     expect(after.id).not.toBe(version.id);
+  });
+});
+
+describe("verifying a subgraph", () => {
+  beforeEach(() => {
+    seedSubgraphFixture();
+    Object.assign(config, { ontologyStepMs: 0 });
+  });
+  const version = async (path: string, id: string) =>
+    (await call("GET", `${path}/versions/${id}`)).body
+      .version as wfe.OntologyVersion;
+  const verify = (path: string, id: string, name: string, body: unknown) =>
+    call("POST", `${path}/versions/${id}/subgraphs/${name}:verify`, body);
+  /** A version made by :revise with a partition, once it has ended. */
+  async function split(parent: string, partition: wfe.OntologyPartition) {
+    const g = (
+      await call("POST", `${O}/versions/${parent}:revise`, { partition })
+    ).body.generation as wfe.OntologyGeneration;
+    const done = await generation(O, g.id);
+    expect(done.status).toBe("ONTOLOGY_GENERATION_STATUS_SUCCEEDED");
+    return done.resultVersionId!;
+  }
+  const review = (v: wfe.OntologyVersion, name: string) =>
+    v.subgraphs!.find((s) => s.name === name)!.review;
+
+  it("gives every subgraph of a split version its digest, and no review until one is verified", async () => {
+    const v = await version(A, AREAS_SPLIT);
+    expect(v.subgraphs!.map((s) => s.name).sort()).toEqual(["billing", "core"]);
+    for (const s of v.subgraphs!) {
+      expect(s.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+      expect(s.review).toBeNull();
+    }
+    expect(new Set(v.subgraphs!.map((s) => s.digest)).size).toBe(2);
+    expect((await version(A, AREAS_WHOLE)).subgraphs).toEqual([]);
+  });
+
+  it("verifies the digest the caller read, by the caller, now, and lists it so", async () => {
+    const core = (await version(A, AREAS_SPLIT)).subgraphs!.find(
+      (s) => s.name === "core",
+    )!;
+    const done = await verify(A, AREAS_SPLIT, "core", {
+      digest: core.digest!,
+    } satisfies wfe.VerifyOntologySubgraphRequest);
+    expect(done.status).toBe(200);
+    const subgraph = (done.body as wfe.OntologyVersionSubgraphResponse)
+      .subgraph;
+    expect(subgraph).toMatchObject({
+      name: "core",
+      digest: core.digest,
+      review: {
+        state: "ONTOLOGY_SUBGRAPH_REVIEW_STATE_VERIFIED",
+        byName: "Ada Lovelace",
+      },
+    });
+    expect(Date.parse(subgraph!.review!.at!)).not.toBeNaN();
+    const listed = (await call("GET", `${A}/versions`)).body
+      .versions as wfe.OntologyVersion[];
+    const v = listed.find((x) => x.id === AREAS_SPLIT)!;
+    expect(review(v, "core")).toEqual(subgraph!.review);
+    expect(review(v, "billing")).toBeNull();
+    // Verifying it again writes the review anew.
+    expect(
+      (await verify(A, AREAS_SPLIT, "core", { digest: core.digest })).status,
+    ).toBe(200);
+  });
+
+  it("refuses a digest that isn't the subgraph's, or none", async () => {
+    for (const body of [{ digest: "sha256:00" }, {}, undefined]) {
+      const r = await verify(A, AREAS_SPLIT, "core", body);
+      expect([r.status, r.body.code, r.body.message]).toEqual([
+        400,
+        9,
+        "this subgraph isn't what you verified: reload the version and check it again",
+      ]);
+    }
+    const unknown = await verify(A, AREAS_SPLIT, "shipping", {
+      digest: "sha256:00",
+    });
+    expect([unknown.status, unknown.body.message]).toEqual([
+      404,
+      'this version has no subgraph called "shipping"',
+    ]);
+    expect(review(await version(A, AREAS_SPLIT), "core")).toBeNull();
+  });
+
+  it("asks for a new version when a subgraph was stored without a digest", async () => {
+    ontologyVersion(AREAS_ONTOLOGY, AREAS_SPLIT)!.subgraphs.find(
+      (s) => s.name === "core",
+    )!.digest = "";
+    const r = await verify(A, AREAS_SPLIT, "core", { digest: "" });
+    expect([r.status, r.body.message]).toEqual([
+      400,
+      "Create a new version to verify its subgraphs",
+    ]);
+  });
+
+  it("is an owner's or admin's", async () => {
+    const { digest } = (await version(A, AREAS_SPLIT)).subgraphs![0]!;
+    const name = (await version(A, AREAS_SPLIT)).subgraphs![0]!.name;
+    const r = await call(
+      "POST",
+      `${A}/versions/${AREAS_SPLIT}/subgraphs/${name}:verify`,
+      { digest },
+      "usr_alan",
+    );
+    expect(r.status).toBe(403);
+  });
+
+  it("keeps a verification through a rename and across versions, and says when a subgraph changed since", async () => {
+    const first = await split("ver_seed_3", CONTRACTS_SPLIT);
+    const v1 = await version(O, first);
+    const core = v1.subgraphs!.find((s) => s.name === "core")!;
+    expect(
+      (await verify(O, first, "core", { digest: core.digest })).status,
+    ).toBe(200);
+    // The same items under another name: the same digest, still verified.
+    const renamed = await split(first, {
+      subgraphs: {
+        shared: CONTRACTS_SPLIT.subgraphs.core!,
+        billing: { ...CONTRACTS_SPLIT.subgraphs.billing!, uses: ["shared"] },
+      },
+      homes: {
+        types: { Contract: "shared", Customer: "shared", Invoice: "billing" },
+      },
+    });
+    const v2 = await version(O, renamed);
+    expect(v2.subgraphs!.find((s) => s.name === "shared")!.digest).toBe(
+      core.digest,
+    );
+    expect(review(v2, "shared")?.state).toBe(
+      "ONTOLOGY_SUBGRAPH_REVIEW_STATE_VERIFIED",
+    );
+    // core described anew: changed since its newest review of that name.
+    const edited = await split(first, {
+      ...CONTRACTS_SPLIT,
+      subgraphs: {
+        ...CONTRACTS_SPLIT.subgraphs,
+        core: {
+          ...CONTRACTS_SPLIT.subgraphs.core!,
+          description: "Customers and every contract with them.",
+        },
+      },
+    });
+    const v3 = await version(O, edited);
+    expect(v3.subgraphs!.find((s) => s.name === "core")!.digest).not.toBe(
+      core.digest,
+    );
+    expect(review(v3, "core")).toMatchObject({
+      state: "ONTOLOGY_SUBGRAPH_REVIEW_STATE_CHANGED",
+      byName: "Ada Lovelace",
+    });
+    expect(review(v3, "billing")).toBeNull();
+    // The version that was verified still is.
+    expect(review(await version(O, first), "core")?.state).toBe(
+      "ONTOLOGY_SUBGRAPH_REVIEW_STATE_VERIFIED",
+    );
+  });
+
+  it("lists no digest or review while the deployment doesn't split", async () => {
+    const { digest } = (await version(A, AREAS_SPLIT)).subgraphs!.find(
+      (s) => s.name === "core",
+    )!;
+    await verify(A, AREAS_SPLIT, "core", { digest });
+    Object.assign(config, { subgraphSplit: false });
+    for (const s of (await version(A, AREAS_SPLIT)).subgraphs!)
+      expect([s.digest, s.review]).toEqual(["", null]);
+  });
+});
+
+describe("proposing a split of a version", () => {
+  beforeEach(() => Object.assign(config, { ontologyStepMs: 0 }));
+  const propose = (versionId: string, user?: string) =>
+    call("POST", `${O}/versions/${versionId}/subgraphs:propose`, {}, user);
+
+  it("queues a planning generation whose success is the agent's partition, which Revise takes", async () => {
+    const queued = await propose("ver_seed_3");
+    expect(queued.status).toBe(200);
+    const g = queued.body.generation as wfe.OntologyGeneration;
+    expect(g).toMatchObject({
+      status: "ONTOLOGY_GENERATION_STATUS_QUEUED",
+      title: "Propose subgraphs",
+      propose: { kind: "split", proposedPlanId: "", versionId: "ver_seed_3" },
+    });
+    expect(g.tables!.length).toBeGreaterThan(0);
+    const done = await generation(O, g.id);
+    expect(done.status).toBe("ONTOLOGY_GENERATION_STATUS_SUCCEEDED");
+    expect(done.resultVersionId).toBe("");
+    const proposal = JSON.parse(done.proposal!) as wfe.AgentPlanResult;
+    expect(contractErrors("plan_result", proposal)).toEqual([]);
+    expect(proposal.status).toBe("done");
+    const partition = (proposal as { partition: wfe.OntologyPartition })
+      .partition;
+    expect(Object.keys(partition.homes.types).sort()).toEqual([
+      "Contract",
+      "Customer",
+      "Invoice",
+    ]);
+    // Every type comes from Stripe's tables, or (the contract) is written
+    // by the route that fills the customer: one subgraph holds them all.
+    expect(new Set(Object.values(partition.homes.types))).toEqual(
+      new Set(Object.keys(partition.subgraphs)),
+    );
+    // No version: it drafts nothing, and lists leave its proposal out.
+    expect(
+      ((await call("GET", `${O}/versions`)).body.versions as unknown[]).length,
+    ).toBe(3);
+    const listed = (await call("GET", `${O}/generations`)).body
+      .generations as wfe.OntologyGeneration[];
+    expect(listed[0]!.proposal).toBeUndefined();
+    // Revise takes it as it is.
+    const revised = (
+      await call("POST", `${O}/versions/ver_seed_3:revise`, {
+        partition,
+        dryRun: true,
+      })
+    ).body.generation as wfe.OntologyGeneration;
+    expect((await generation(O, revised.id)).status).toBe(
+      "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
+    );
+  });
+
+  it("keeps the engine's failed result when the agent fails", async () => {
+    Object.assign(config, { ontologyOutcome: "fail" });
+    const g = (await propose("ver_seed_3")).body
+      .generation as wfe.OntologyGeneration;
+    const failed = await generation(O, g.id);
+    expect(failed.status).toBe("ONTOLOGY_GENERATION_STATUS_FAILED");
+    const proposal = JSON.parse(failed.proposal!);
+    expect(contractErrors("plan_result", proposal)).toEqual([]);
+    expect(proposal).toMatchObject({ status: "failed", error: failed.error });
+  });
+
+  it("fails when the version is deleted before the agent ends", async () => {
+    Object.assign(config, { ontologyStepMs: 60_000 });
+    const g = (await propose("ver_seed_3")).body
+      .generation as wfe.OntologyGeneration;
+    const v = ontologyVersion("ont_acme_contracts", "ver_seed_3")!;
+    v.id = "ver_gone";
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 10 * 60_000 });
+    try {
+      const failed = await generation(O, g.id);
+      expect([failed.status, failed.error]).toEqual([
+        "ONTOLOGY_GENERATION_STATUS_FAILED",
+        "the version to split was deleted",
+      ]);
+      expect(
+        contractErrors("plan_result", JSON.parse(failed.proposal!)),
+      ).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is refused for a version Revise can't take, and while the ontology has a live generation", async () => {
+    const v1 = await propose("ver_seed_1");
+    expect([v1.status, v1.body.message]).toEqual([
+      400,
+      "only an agent version with generation inputs can be revised",
+    ]);
+    Object.assign(config, { ontologyStepMs: 60_000 });
+    expect((await propose("ver_seed_3")).status).toBe(200);
+    const again = await propose("ver_seed_3");
+    expect([again.status, again.body.code]).toEqual([409, 6]);
+    expect((await propose("ver_seed_3", "usr_alan")).status).toBe(403);
+  });
+
+  it("is refused while a plan of the ontology runs", async () => {
+    seedSubgraphFixture();
+    const created = await call("POST", `${A}/plans`, {
+      plan: {
+        goal: "Refunds.",
+        entries: [
+          {
+            name: "refunds",
+            description: "Refunds of invoices.",
+            uses: ["core"],
+            sources: [
+              { table: { connectorId: "conn_acme_stripe", table: "refunds" } },
+            ],
+            mode: "draft",
+          },
+        ],
+      },
+    } satisfies wfe.CreateOntologyPlanRequest);
+    expect(created.status).toBe(200);
+    const plan = created.body.plan as wfe.OntologyPlan;
+    Object.assign(config, { ontologyStepMs: 60_000 });
+    const confirmed = await call("POST", `${A}/plans/${plan.id}:run`, {
+      revision: plan.revision!,
+      confirm: {},
+    } satisfies wfe.RunOntologyPlanRequest);
+    expect(confirmed.status).toBe(200);
+    const live = await call(
+      "POST",
+      `${A}/versions/${AREAS_SPLIT}/subgraphs:propose`,
+      {},
+    );
+    expect(live.body.details?.[0]?.reason).toBe(
+      "FOUNDRY_SUBGRAPH_PLAN_LIVE" satisfies wfe.OntologyPlanReason,
+    );
+  });
+});
+
+describe("the mock agent's split of a version", () => {
+  const ONTOLOGY = `version = "draft"
+
+[types.Account]
+description = "An account."
+props = { account_id = "string" }
+key = ["account_id"]
+
+[types.Invoice]
+description = "An invoice."
+props = { invoice_id = "string" }
+key = ["invoice_id"]
+
+[types.Event]
+description = "Something an account did."
+props = { event_id = "string" }
+key = ["event_id"]
+
+[types.Note]
+description = "A note on an account."
+props = { said = "string" }
+
+[types.Promise]
+description = "Something promised in a note."
+props = { what = "string" }
+
+[types.Orphan]
+description = "Nothing fills it."
+props = { x = "string" }
+
+[links.billed]
+from = "Invoice"
+to = "Account"
+description = "The invoice bills the account."
+cardinality = "one"
+
+[links.did]
+from = "Event"
+to = "Account"
+description = "The account did it."
+cardinality = "one"
+`;
+  const MAPPINGS = `version = "draft"
+ontology = "draft"
+
+[mappings.accounts]
+source = "src_crm"
+
+[mappings.accounts.bind.account]
+type = "Account"
+key = { account_id = "account_id" }
+missing = "create"
+
+[mappings.invoices]
+source = "src_billing"
+links = [{ link = "billed", from = "invoice", to = "account" }]
+
+[mappings.invoices.bind.account]
+type = "Account"
+key = { account_id = "account_id" }
+missing = "report"
+
+[mappings.invoices.bind.invoice]
+type = "Invoice"
+key = { invoice_id = "invoice_id" }
+missing = "create"
+
+[mappings.events]
+source = "src_events"
+links = [{ link = "did", from = "event", to = "account" }]
+
+[mappings.events.bind.account]
+type = "Account"
+key = { account_id = "account_id" }
+missing = "report"
+
+[mappings.events.bind.event]
+type = "Event"
+key = { event_id = "event_id" }
+missing = "create"
+
+[extractions.notes]
+documents = "all"
+
+[extractions.notes.types.Note]
+create = true
+props = ["said"]
+
+[extractions.notes.types.Promise]
+create = true
+props = ["what"]
+`;
+  const bundle = (ontology = ONTOLOGY, mappings = MAPPINGS) =>
+    readAgentBundle({ ontology_toml: ontology, mappings_toml: mappings });
+  const GROUPS: Record<string, string> = {
+    src_crm: "CRM",
+    src_billing: "Billing",
+    src_events: "Product events",
+  };
+
+  it("groups types by their sources, puts what several groups link to in core, and adds the exports and uses that needs", () => {
+    const r = proposeSplit(bundle(), (id) => GROUPS[id]);
+    expect(contractErrors("plan_result", r)).toEqual([]);
+    if (r.status !== "done") throw new Error(r.error);
+    // core first, then in the order of the types (by name) that start them.
+    expect(Object.keys(r.partition.subgraphs)).toEqual([
+      "core",
+      "product_events",
+      "billing",
+      "documents",
+    ]);
+    expect(r.partition.homes.types).toEqual({
+      Account: "core",
+      Invoice: "billing",
+      Event: "product_events",
+      Note: "documents",
+      Promise: "documents",
+      Orphan: "core",
+    });
+    expect(r.partition.subgraphs.core!.exports).toContain("Account");
+    expect(r.partition.subgraphs.billing!.uses).toEqual(["core"]);
+    expect(r.findings).toEqual([]);
+  });
+
+  it("keeps what one route writes in one subgraph, with the group of a type a table creates", () => {
+    const fills =
+      MAPPINGS + "\n[extractions.notes.types.Account]\nprops = []\n";
+    const r = proposeSplit(bundle(ONTOLOGY, fills), (id) => GROUPS[id]);
+    if (r.status !== "done") throw new Error(r.error);
+    const homes = r.partition.homes.types;
+    expect(new Set([homes.Note, homes.Promise, homes.Account]).size).toBe(1);
+  });
+
+  it("merges groups past 16 into the last kept, saying so", () => {
+    const many = Array.from({ length: 18 }, (_, i) => `T${i}`);
+    const ontology = many
+      .map(
+        (t) =>
+          `[types.${t}]\ndescription = "${t}."\nprops = { id = "string" }\nkey = ["id"]\n`,
+      )
+      .join("\n");
+    const mappings = many
+      .map(
+        (t) =>
+          `[mappings.m${t}]\nsource = "src_${t}"\n\n[mappings.m${t}.bind.x]\ntype = "${t}"\nkey = { id = "id" }\nmissing = "create"\n`,
+      )
+      .join("\n");
+    const r = proposeSplit(
+      bundle(`version = "draft"\n\n${ontology}`, mappings),
+      (id) => `group ${id.slice(4)}`,
+    );
+    expect(contractErrors("plan_result", r)).toEqual([]);
+    if (r.status !== "done") throw new Error(r.error);
+    expect(Object.keys(r.partition.subgraphs)).toHaveLength(16);
+    expect(r.findings.map((f) => f.kind)).toEqual([
+      "too_many_subgraphs",
+      "too_many_subgraphs",
+    ]);
+  });
+
+  it("fails a version without types", () => {
+    expect(proposeSplit(bundle("", ""), () => undefined)).toMatchObject({
+      status: "failed",
+      error: "this version has no types to group into subgraphs",
+    });
   });
 });

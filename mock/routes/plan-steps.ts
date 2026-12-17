@@ -8,6 +8,7 @@ import type {
 import {
   mappingSource,
   readAgentBundle,
+  type AgentBundle,
 } from "../../src/web/areas/ontology/model";
 import * as subgraphs from "../../src/web/areas/ontology/subgraphs";
 import { splitDefinition } from "./ontology-revise";
@@ -135,15 +136,15 @@ export function stepDefinition(
 }
 
 /**
- * `definition` cut by `partition`, after the exports and uses its crossings
- * need are added; or why it can't be.
+ * Adds to `partition`, in place, the exports and uses its crossings over
+ * `bundle` need (a link's end another subgraph doesn't export, a link or
+ * lookup into a subgraph it doesn't use), as many rounds as that takes. A
+ * crossing no export or use clears (a use that would close a loop) stays.
  */
-function cut(
-  definition: Record<string, unknown>,
+export function addCrossings(
+  bundle: AgentBundle,
   partition: OntologyPartition,
-  name: string,
-): { definition: Record<string, unknown> } | { error: string } {
-  const bundle = readAgentBundle(definition);
+) {
   const add = (subgraph: string, key: "uses" | "exports", value: string) => {
     const s = partition.subgraphs[subgraph];
     if (!s || subgraph === value) return false;
@@ -169,6 +170,18 @@ function cut(
     }
     if (!fixed) break;
   }
+}
+
+/**
+ * `definition` cut by `partition`, after the exports and uses its crossings
+ * need are added; or why it can't be.
+ */
+function cut(
+  definition: Record<string, unknown>,
+  partition: OntologyPartition,
+  name: string,
+): { definition: Record<string, unknown> } | { error: string } {
+  addCrossings(readAgentBundle(definition), partition);
   const result = splitDefinition(definition, partition);
   if (result.status !== "revised" || !result.definition)
     return {

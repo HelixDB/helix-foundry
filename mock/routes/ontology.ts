@@ -13,6 +13,7 @@ import type {
   OntologyVersion,
   OntologyVersionResponse,
   OntologyVersionSubgraph,
+  OntologyVersionSubgraphResponse,
   PlanSourceRef,
   PlanEntry,
   PlanStep,
@@ -46,7 +47,8 @@ import { PEOPLE, salesGraphBundle } from "../fixtures/sales-graph";
 import { viewOf } from "../graph/view";
 import { fail, id, now, ok, type MockReply, type MockRoute } from "../http";
 import { decisionsFor, pruneDecisions } from "../review-decisions";
-import { config, onReset } from "../state";
+import { config, db, displayName, onReset } from "../state";
+import { subgraphDigests } from "../subgraph-digests";
 import { routedSets } from "../graph/scope";
 import { pieceSettings, takesPieces } from "../event-pieces";
 import { connectionKind, workspaceConnectors } from "./data";
@@ -76,6 +78,7 @@ import {
   draftTitle,
   fileTable,
   proposePlan,
+  proposeSplit,
   sourceId,
   type DraftTable,
   type PlanSource,
@@ -289,8 +292,9 @@ type Plan = {
   };
   // It stops early at its time cap, after its continues.
   stopsEarly?: boolean;
-  // A planning generation: its plan, once proposed, loads when done.
-  propose?: { loadWhenDone: boolean };
+  // A planning generation: a plan's, whose plan, once proposed, loads when
+  // done, or a split's of a version.
+  propose?: { kind: "draft"; loadWhenDone: boolean } | { kind: "split" };
   // A subgraph plan's step: what its version is made of.
   step?: PlanStepSpec;
 };
@@ -309,24 +313,49 @@ export type PlanStepSpec = {
   units: number;
 };
 
+/**
+ * A person's verification of a subgraph's digest, as the backend's
+ * foundry_ontology_subgraph_reviews keeps it: one per ontology and digest,
+ * with the subgraph's name then.
+ */
+type SubgraphReview = {
+  ontologyId: string;
+  digest: string;
+  nameAt: string;
+  versionId: string;
+  userId: string;
+  at: string;
+};
+
 const state = {
   versions: [] as StoredVersion[],
   current: new Map<string, string>(),
   generations: [] as StoredGeneration[],
   plans: new Map<string, Plan>(),
+  // Newest first.
+  reviews: [] as SubgraphReview[],
 };
 
 const at = (iso: string, ms: number) =>
   new Date(Date.parse(iso) + ms).toISOString();
 
-/** A version as it is stored: with the subgraphs its definition declares. */
-const stored = (v: NewVersion): StoredVersion => ({
-  ...v,
-  subgraphs:
-    v.format === "ONTOLOGY_FORMAT_AGENT_BUNDLE"
-      ? subgraphs.subgraphsOf(readAgentBundle(v.definition).layout)
-      : [],
-});
+/**
+ * A version as it is stored: with the subgraphs its definition declares,
+ * each with its digest, as the engine's draft view gives them.
+ */
+const stored = (v: NewVersion): StoredVersion => {
+  if (v.format !== "ONTOLOGY_FORMAT_AGENT_BUNDLE")
+    return { ...v, subgraphs: [] };
+  const bundle = readAgentBundle(v.definition),
+    digests = subgraphDigests(bundle.ontologyToml, bundle.mappingsToml);
+  return {
+    ...v,
+    subgraphs: subgraphs.subgraphsOf(bundle.layout).map((s) => ({
+      ...s,
+      digest: digests.get(s.name) || "",
+    })),
+  };
+};
 
 /**
  * Adds a fixture's generations and versions to an ontology and makes one of
@@ -616,6 +645,7 @@ function seed() {
     [RENEWALS, "ver_renewals_1"],
   ]);
   state.plans.clear();
+  state.reviews = [];
   delete knobs.ontologyQuestions;
   delete knobs.ontologyStepMs;
   delete knobs.ontologyOutcome;
@@ -958,7 +988,8 @@ function advance(g: StoredGeneration) {
     return;
   }
   if (plan.propose) {
-    finishProposal(g, plan.propose.loadWhenDone, finishedAt);
+    if (plan.propose.kind === "split") finishSplitProposal(g, finishedAt);
+    else finishProposal(g, plan.propose.loadWhenDone, finishedAt);
     return;
   }
   if (plan.step) {
@@ -1605,10 +1636,91 @@ function finishProposal(
   });
 }
 
+/**
+ * A version's subgraphs as the WFE answers them: each with its digest and
+ * its review (verified when a review of the ontology has its digest, changed
+ * when the newest review of its name has another), as the backend's
+ * withSubgraphReviews adds them. Neither while the deployment doesn't
+ * split, nor for a grantee (`hidden`).
+ */
+function reviewedSubgraphs(
+  v: StoredVersion,
+  hidden: boolean,
+): OntologyVersionSubgraph[] {
+  return v.subgraphs.map((s) => {
+    if (hidden || !splitSubgraphsOn())
+      return { ...s, digest: "", review: null };
+    const reviews = state.reviews.filter((r) => r.ontologyId === v.ontologyId);
+    const verified = reviews.find((r) => !!s.digest && r.digest === s.digest),
+      r = verified ?? reviews.find((x) => x.nameAt === s.name);
+    const user = r && db.users.get(r.userId);
+    return {
+      ...s,
+      review: r
+        ? {
+            state: verified
+              ? "ONTOLOGY_SUBGRAPH_REVIEW_STATE_VERIFIED"
+              : "ONTOLOGY_SUBGRAPH_REVIEW_STATE_CHANGED",
+            byName: user ? displayName(user) : "",
+            at: r.at,
+          }
+        : null,
+    };
+  });
+}
+
+/**
+ * VerifyOntologySubgraph's checks and write, as the backend's: the
+ * version's subgraph by name (NOT_FOUND), with a digest (FAILED_PRECONDITION
+ * without one) that is the one the caller read; the review of that digest
+ * is written anew, by the caller, now.
+ */
+export function verifySubgraph(
+  ontologyId: string,
+  versionId: string,
+  name: string,
+  digest: unknown,
+  userId: string,
+): MockReply {
+  const v = ontologyVersion(ontologyId, versionId);
+  if (!v) return fail("NOT_FOUND", "ontology version not found");
+  const s = v.subgraphs.find((x) => x.name === name);
+  if (!s)
+    return fail(
+      "NOT_FOUND",
+      `this version has no subgraph called ${JSON.stringify(name)}`,
+    );
+  if (!s.digest)
+    return fail(
+      "FAILED_PRECONDITION",
+      "Create a new version to verify its subgraphs",
+    );
+  if (digest !== s.digest)
+    return fail(
+      "FAILED_PRECONDITION",
+      "this subgraph isn't what you verified: reload the version and check it again",
+    );
+  state.reviews = [
+    {
+      ontologyId,
+      digest: s.digest,
+      nameAt: s.name,
+      versionId: v.id,
+      userId,
+      at: now(),
+    },
+    ...state.reviews.filter(
+      (r) => !(r.ontologyId === ontologyId && r.digest === s.digest),
+    ),
+  ];
+  const [subgraph] = reviewedSubgraphs({ ...v, subgraphs: [s] }, false);
+  return ok({ subgraph } satisfies OntologyVersionSubgraphResponse);
+}
+
 // Lists leave the definition out, as the WFE does.
 // Responses carry every field, as the WFE's gateway emits unpopulated ones:
 // "" strings, 0, null timestamps and messages. Lists leave the definition out.
-const listed = (v: StoredVersion): OntologyVersion => ({
+const listed = (v: StoredVersion, granted = false): OntologyVersion => ({
   id: v.id,
   workspaceId: v.workspaceId,
   ontologyId: v.ontologyId,
@@ -1621,7 +1733,7 @@ const listed = (v: StoredVersion): OntologyVersion => ({
   isCurrent: state.current.get(v.ontologyId) === v.id,
   format: v.format || "ONTOLOGY_FORMAT_UNSPECIFIED",
   documentSetIds: [...v.documentSetIds],
-  subgraphs: structuredClone(v.subgraphs),
+  subgraphs: reviewedSubgraphs(v, granted),
   // Unset in lists.
   splitAvailable: false,
 });
@@ -1732,11 +1844,138 @@ export function queueProposal(
   state.plans.set(g.id, {
     stepMs: knobs.ontologyStepMs ?? STEP_MS,
     outcome: knobs.ontologyOutcome ?? "succeed",
-    propose: { loadWhenDone: body.loadWhenDone },
+    propose: { kind: "draft", loadWhenDone: body.loadWhenDone },
   });
   return ok({
     generation: generationOut(g),
   } satisfies OntologyGenerationResponse);
+}
+
+/**
+ * What refuses a split proposal of a version before it is queued, as the
+ * backend's ProposeOntologySubgraphs checks it after the caller and the
+ * workspace's AI: the version (NOT_FOUND), one Revise can take (a finished
+ * agent draft with a generation), and its generation's inputs, which the
+ * proposal reads. Null when none does.
+ */
+export function splitProposalRefusal(
+  ontologyId: string,
+  versionId: string,
+): MockReply | null {
+  const v = ontologyVersion(ontologyId, versionId);
+  if (!v) return fail("NOT_FOUND", "ontology version not found");
+  if (v.format !== "ONTOLOGY_FORMAT_AGENT_BUNDLE" || !v.generationId)
+    return fail(
+      "FAILED_PRECONDITION",
+      "only an agent version with generation inputs can be revised",
+    );
+  if (v.definition.status !== "done" || !v.definition.draft)
+    return fail(
+      "FAILED_PRECONDITION",
+      "only a finished agent draft can be revised",
+    );
+  if (!state.generations.some((g) => g.id === v.generationId))
+    return fail(
+      "FAILED_PRECONDITION",
+      "the version's generation is unavailable",
+    );
+  return null;
+}
+
+/**
+ * A planning generation proposing a split of a version (splitProposalRefusal
+ * passed), as the backend queues it: the ontology's one live generation,
+ * titled "Propose subgraphs", reading the version's generation's tables and
+ * files and the version's scope, under its goal. It drafts no version: its
+ * success leaves the agent's partition in `proposal`.
+ */
+export function queueSplitProposal(
+  userId: string,
+  workspaceId: string,
+  ontologyId: string,
+  versionId: string,
+): MockReply {
+  const mine = state.generations.filter((g) => g.ontologyId === ontologyId);
+  mine.forEach(advance);
+  if (mine.some(holds)) return fail("ALREADY_EXISTS", LIVE_GENERATION);
+  const v = ontologyVersion(ontologyId, versionId)!,
+    inputs = state.generations.find((g) => g.id === v.generationId)!;
+  const createdAt = now();
+  const g: StoredGeneration = {
+    id: id("gen"),
+    workspaceId,
+    ontologyId,
+    status: "ONTOLOGY_GENERATION_STATUS_QUEUED",
+    title: "Propose subgraphs",
+    ...(inputs.goal ? { goal: inputs.goal } : {}),
+    tables: (inputs.tables || []).map((t) => ({ ...t })),
+    documents: (inputs.documents || []).map((d) => ({ ...d })),
+    documentSetIds: [...v.documentSetIds],
+    baseVersionId: "",
+    attempts: 0,
+    requestedByUserId: userId,
+    createdAt,
+    nextAttemptAt: createdAt,
+    propose: { kind: "split", proposedPlanId: "", versionId },
+  };
+  state.generations.unshift(g);
+  state.plans.set(g.id, {
+    stepMs: knobs.ontologyStepMs ?? STEP_MS,
+    outcome: knobs.ontologyOutcome ?? "succeed",
+    propose: { kind: "split" },
+  });
+  return ok({
+    generation: generationOut(g),
+  } satisfies OntologyGenerationResponse);
+}
+
+/**
+ * A split proposal's end: the mock agent's cut of its version (proposeSplit),
+ * its types grouped by where their sources sit (a table's schema, else its
+ * connection; a file's set; a set or an API source's pieces as documents),
+ * kept whole in `proposal`. A version gone since, or one the agent can't
+ * cut, fails it.
+ */
+function finishSplitProposal(g: StoredGeneration, finishedAt: string) {
+  const v = ontologyVersion(g.ontologyId, g.propose?.versionId || "");
+  const connectors = workspaceConnectors(g.workspaceId!);
+  const refs = sourceRefs(g);
+  const groupOf = (id: string) => {
+    const ref = refs.get(id);
+    if (!ref) return undefined;
+    const t = ref.table;
+    if (t) {
+      const dot = t.table.indexOf(".");
+      return dot > 0
+        ? t.table.slice(0, dot)
+        : connectors.find((c) => c.id === t.connectorId)?.name || t.connectorId;
+    }
+    if (ref.file)
+      return (
+        setName(
+          (g.documents || []).find((d) => d.id === ref.file)?.setId || "",
+        ) || "files"
+      );
+    return "documents";
+  };
+  const result = v
+    ? proposeSplit(readAgentBundle(v.definition), groupOf)
+    : ({
+        status: "failed",
+        error: "the version to split was deleted",
+        failure: null,
+        usage: { input: 0, cache_read: 0, cache_write: 0, output: 0, usd: 0 },
+      } as const);
+  g.proposal = JSON.stringify(result);
+  Object.assign(g, {
+    status:
+      result.status === "done"
+        ? "ONTOLOGY_GENERATION_STATUS_SUCCEEDED"
+        : "ONTOLOGY_GENERATION_STATUS_FAILED",
+    error: result.status === "done" ? "" : result.error,
+    model: aiModel(g.workspaceId!, "draft") || MODEL,
+    finishedAt,
+  });
 }
 
 // For a caller who can't query the ontology's database (the
@@ -1760,7 +1999,7 @@ const full = (v: StoredVersion, granted = false): OntologyVersion => {
     delete definition.rules;
     delete definition.parent_version_id;
   }
-  const out = listed(v);
+  const out = listed(v, granted);
   if (!granted) {
     const sources = subgraphSources(v);
     out.subgraphs = out.subgraphs!.map((s) => ({
@@ -2285,7 +2524,7 @@ export const ontologyRoutes: MockRoute[] = [
         .filter((v) => v.ontologyId === scope.o.id)
         .sort((a, b) => b.version - a.version)
         .slice(0, limitOf(req.query))
-        .map(listed);
+        .map((v) => listed(v, !!req.grantee));
       return ok({ versions } satisfies ListOntologyVersionsResponse);
     },
   },

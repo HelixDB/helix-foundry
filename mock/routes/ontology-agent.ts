@@ -8,12 +8,18 @@ import type {
   AgentPlanFinding,
   AgentPlanResult,
   Connector,
+  OntologyPartition,
   SyncedTable,
 } from "../../src/shared/wfe";
+import {
+  mappingSource,
+  type AgentBundle,
+} from "../../src/web/areas/ontology/model";
 import { subgraphName } from "../../src/web/areas/ontology/subgraphs";
 import { PROFILE_DEFAULTS } from "../../src/web/areas/ontology/enrichment-fields";
 import { PEOPLE } from "../fixtures/sales-graph";
 import { measureClues } from "./enrichment";
+import { addCrossings } from "./plan-steps";
 
 // The mock's stand-in for the ontology agent: a first draft from the chosen
 // tables, in the agent_bundle shape the foundry-ontology-worker stores. One
@@ -719,3 +725,126 @@ export function proposePlan(
     },
   };
 }
+
+/**
+ * The mock's stand-in for the ontology agent's Plan call in split mode: a
+ * version's types grouped by where they come from (`groupOf` names a
+ * mapping's source's group: a table's schema, else its connection; a
+ * file's set; "documents" for a set). Types one mapping creates, or one
+ * route writes, stay together, since neither may span subgraphs: such a
+ * bundle takes the group of the first mapping that creates one of them,
+ * else "documents" when a route writes it, else `core`. A bundle linked to
+ * from two or more other groups goes to `core` too, listed first. Each
+ * group is a subgraph; past 16 the last are merged (too_many_subgraphs).
+ * The exports and uses its links need are added, as the agent's fit adds
+ * them; relations, rules and constraints are left to Foundry. A version
+ * without types fails. Deterministic.
+ */
+export function proposeSplit(
+  bundle: AgentBundle,
+  groupOf: (sourceId: string) => string | undefined,
+): Extract<AgentPlanResult, { partition: unknown }> | AgentPlanFailed {
+  const usage = {
+    input: 900,
+    cache_read: 0,
+    cache_write: 0,
+    output: 200,
+    usd: 0.03,
+  };
+  const types = bundle.ontology.ok ? bundle.ontology.value.types : [];
+  if (!types.length)
+    return {
+      status: "failed",
+      error: "this version has no types to group into subgraphs",
+      failure: null,
+      usage,
+    };
+  const mappings = bundle.mappings.ok ? bundle.mappings.value : [];
+  const routes = bundle.routes.ok ? bundle.routes.value : [];
+  // Bundles of types that must share a subgraph, by a union-find over what
+  // each mapping creates and each route writes.
+  const parent = new Map<string, string>();
+  const root = (t: string): string => {
+    const p = parent.get(t);
+    return p === undefined || p === t ? t : root(p);
+  };
+  const join = ([first, ...rest]: string[]) => {
+    for (const t of rest) {
+      const a = root(first!),
+        b = root(t);
+      if (a !== b) parent.set(b, a);
+    }
+  };
+  for (const m of mappings)
+    join(m.bindings.filter((b) => b.missing === "create").map((b) => b.type));
+  for (const r of routes) join(r.types.map((t) => t.name));
+  const group = new Map<string, string>();
+  for (const m of mappings) {
+    const g = groupOf(mappingSource(mappings, m) || "");
+    for (const b of m.bindings)
+      if (b.missing === "create" && g && !group.has(root(b.type)))
+        group.set(root(b.type), g);
+  }
+  for (const r of routes)
+    for (const t of r.types)
+      if (!group.has(root(t.name))) group.set(root(t.name), "documents");
+  const links = bundle.ontology.ok ? bundle.ontology.value.links : [];
+  const referrers = new Map<string, Set<string>>();
+  for (const l of links) {
+    const from = group.get(root(l.from)),
+      to = group.get(root(l.to));
+    if (!from || !to || from === to) continue;
+    referrers.set(
+      root(l.to),
+      (referrers.get(root(l.to)) ?? new Set()).add(from),
+    );
+  }
+  const CORE = "core";
+  const homeGroup = (t: string) =>
+    (referrers.get(root(t))?.size ?? 0) >= 2
+      ? CORE
+      : (group.get(root(t)) ?? CORE);
+  const groups = [...new Set(types.map((t) => homeGroup(t.name)))].sort(
+    (a, b) => (a === CORE ? -1 : b === CORE ? 1 : 0),
+  );
+  const taken = new Set<string>(),
+    names = new Map(groups.map((g) => [g, groupName(g, taken)]));
+  const findings: AgentPlanFinding[] = [];
+  const kept = groups.slice(0, 16);
+  for (const g of groups.slice(16))
+    findings.push({
+      kind: "too_many_subgraphs",
+      subgraph: names.get(g)!,
+      into: names.get(kept.at(-1)!)!,
+    });
+  const nameOf = (g: string) => names.get(kept.includes(g) ? g : kept.at(-1)!)!;
+  const partition: OntologyPartition = {
+    subgraphs: Object.fromEntries(
+      kept.map((g) => [
+        names.get(g)!,
+        {
+          description:
+            g === CORE
+              ? "What the other subgraphs share."
+              : `Everything from ${g}.`.slice(0, 240),
+          uses: [],
+          exports: [],
+        },
+      ]),
+    ),
+    // As the engine writes a plan: every key, relations, rules and
+    // constraints left to Foundry's placement.
+    homes: {
+      types: Object.fromEntries(
+        types.map((t) => [t.name, nameOf(homeGroup(t.name))]),
+      ),
+      relations: {},
+      rules: {},
+      constraints: {},
+    },
+  };
+  addCrossings(bundle, partition);
+  return { status: "done", findings, partition, usage };
+}
+
+type AgentPlanFailed = Extract<AgentPlanResult, { status: "failed" }>;
