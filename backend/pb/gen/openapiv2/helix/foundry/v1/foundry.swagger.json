@@ -10386,6 +10386,9 @@
         },
         "sevdesk": {
           "$ref": "#/definitions/v1SevdeskConnectorConfig"
+        },
+        "dealhub": {
+          "$ref": "#/definitions/v1DealhubConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -10446,7 +10449,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, sevdesk or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, sevdesk, dealhub or events."
         },
         "displayName": {
           "type": "string"
@@ -11080,6 +11083,24 @@
         }
       },
       "description": "DatabuddyConnectorConfig reads a Databuddy organization's web analytics:\nits websites, and per website its daily metrics, pages, referrers, custom\nevents, sessions and visitor profiles over a window of recent days."
+    },
+    "v1DealhubConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "The DealHub host the instance's API answers on: service-us2.dealhub.io\n(US), service-eu2.dealhub.io (EU), api.dealhub.io, or another\n\u003cname\u003e.dealhub.io host, such as a sandbox's."
+        },
+        "clientId": {
+          "type": "string",
+          "description": "The client ID of the API token made in Control Panel › System Settings ›\nAPI Settings; empty for a token that is one secret alone."
+        },
+        "clientSecret": {
+          "type": "string",
+          "description": "The token's client secret (or the whole token, without a client ID);\nwrite-only."
+        }
+      },
+      "description": "DealhubConnectorConfig reads a DealHub CPQ instance: quotes with their line\nitems, playbook answers and approvals, users, versions, the active\nversion's products, and submitted quotes' PDFs."
     },
     "v1DeleteFoundryDocumentSetResponse": {
       "type": "object"
