@@ -1121,7 +1121,7 @@ function Lanes({
       title="Subgraphs"
       subtitle="Drafted one at a time, in this order. Each step’s version is the next one’s base."
     >
-      <ol className="on-plan-lanes">
+      <ol className="on-plan-lanes" aria-label="The plan’s subgraphs">
         {lanes.map((lane) => {
           const link = ((): { to: string; text: string } | null => {
             switch (lane.state) {

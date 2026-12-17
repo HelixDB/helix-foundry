@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Browser, Page } from "@playwright/test";
 import {
   choose,
   expect,
@@ -15,8 +15,9 @@ import {
 // whose generation's page goes on to the plan once it is stored. Generate
 // offers the modes by the ontology's newest version: Plan subgraphs with
 // none, disabled until an unsplit one is split, and Add or Redraft a
-// subgraph over a split one, each making a plan. The plan's own page is
-// the next part's: here only its address is checked.
+// subgraph over a split one, each making a plan. The plan's page edits a
+// proposed plan in place, confirms it, and follows its run: a lane per
+// subgraph, its holds and their actions, Pause and Cancel, and its end.
 
 const AREAS = "/ontology/ont_acme_areas";
 const ADVICE =
@@ -253,5 +254,204 @@ test("Redraft a subgraph starts from it, says what others read of it, and makes 
   await page.goto(`${AREAS}/generate?mode=add`);
   await expect(
     page.getByText(/^This replaces the proposed plan from /),
+  ).toBeVisible();
+});
+
+/** Plans redrafting core of the split fixture, then billing, which uses it. */
+async function planRedraft(page: Page): Promise<string> {
+  await page.goto(`${AREAS}/generate?mode=redraft&subgraph=core`);
+  await page
+    .getByRole("checkbox", { name: "Then redraft the subgraphs that use it" })
+    .check();
+  await page.getByRole("button", { name: "Plan the redraft" }).click();
+  await expect(page).toHaveURL(new RegExp(`${AREAS}/plans/plan_\\w+$`));
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Review the subgraph plan" }),
+  ).toBeVisible();
+  return new URL(page.url()).pathname;
+}
+
+/** Plans adding refunds, over invoices, to the split fixture. */
+async function planAdd(page: Page): Promise<string> {
+  await page.goto(`${AREAS}/generate?mode=add`);
+  await page.getByLabel("Name").fill("refunds");
+  await page.getByLabel("Description").fill("Refunds of invoices.");
+  await page
+    .getByRole("checkbox", { name: "invoices (Stripe) in refunds" })
+    .check();
+  await page.getByRole("button", { name: "Plan this subgraph" }).click();
+  await expect(page).toHaveURL(new RegExp(`${AREAS}/plans/plan_\\w+$`));
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Review the subgraph plan" }),
+  ).toBeVisible();
+  return new URL(page.url()).pathname;
+}
+
+const lanes = (page: Page) =>
+  page.getByRole("list", { name: "The plan’s subgraphs" });
+
+test("a plan's page edits it in place, checked as it is typed, and saves it on leaving the field", async ({
+  page,
+}) => {
+  await mock.configure({ subgraphFixture: true });
+  await signIn(page);
+  const at = await planAdd(page);
+  const refunds = page.getByRole("region", { name: "1. refunds" });
+  await expect(refunds.getByText("New", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^About \$0\.25 and /)).toBeVisible();
+  const confirm = page.getByRole("button", { name: "Confirm" });
+  await expect(confirm).toBeEnabled();
+
+  // A check the plan fails shows beside its field, and nothing is saved.
+  const name = page.getByRole("textbox", { name: "Name" });
+  await name.fill("core");
+  await name.blur();
+  await expect(
+    page
+      .getByRole("region", { name: "1. core" })
+      .getByText(
+        "core is already a subgraph of this version: redraft it instead.",
+      ),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Not saved yet: fix what the checks say first."),
+  ).toBeVisible();
+  await expect(confirm).toBeDisabled();
+
+  await name.fill("refunds");
+  const description = refunds.getByLabel("Description");
+  await description.fill("Refunds and the invoices they return.");
+  await description.blur();
+  await expect(page.getByText("Saving…")).toHaveCount(0);
+  await expect(confirm).toBeEnabled();
+  await page.reload();
+  await expect(
+    page.getByRole("region", { name: "1. refunds" }).getByLabel("Description"),
+  ).toHaveValue("Refunds and the invoices they return.");
+
+  // A ceiling that isn't an amount keeps it from starting.
+  await page.getByLabel("Ceiling").fill("lots");
+  await expect(
+    page.getByText("Enter an amount in dollars, above $0."),
+  ).toBeVisible();
+  await expect(confirm).toBeDisabled();
+  await page.getByLabel("Ceiling").fill("1.00");
+
+  // Running, it pauses after its live step; cancelled, it is read only.
+  await mock.configure({ ontologyStepMs: 60_000 });
+  await confirm.click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Subgraph plan" }),
+  ).toBeVisible();
+  await expect(page.getByText("Drafting subgraphs")).toBeVisible();
+  await expect(lanes(page).getByRole("listitem")).toHaveCount(1);
+  await page.getByRole("button", { name: "Pause" }).click();
+  await expect(page.getByText("Pausing", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pause" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Cancel plan" }).click();
+  const dialog = page.getByRole("dialog", { name: "Cancel this plan?" });
+  await dialog.getByRole("button", { name: "Cancel plan" }).click();
+  await expect(page.getByText("This plan was cancelled")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Start a new plan" }),
+  ).toHaveAttribute("href", new RegExp(`${AREAS}/generate\\?mode=add`));
+  await expect(page.getByRole("button", { name: "Cancel plan" })).toHaveCount(
+    0,
+  );
+  expect(new URL(page.url()).pathname).toBe(at);
+});
+
+test("a running plan holds for review after its first subgraph, then drafts the rest", async ({
+  page,
+  browser,
+}) => {
+  await mock.configure({ subgraphFixture: true, ontologyStepMs: 300 });
+  await signIn(page);
+  const at = await planRedraft(page);
+  await expect(page.getByRole("region", { name: "1. core" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "2. billing" })).toBeVisible();
+  // A redraft keeps the version's name.
+  await expect(
+    page.getByRole("region", { name: "1. core" }).getByLabel("Name"),
+  ).toHaveAttribute("readonly", "");
+  await expect(page.getByLabel("Stop for review after core")).toBeChecked();
+  await page.getByRole("button", { name: "Confirm" }).click();
+
+  await expect(page.getByText("Waiting for your review")).toBeVisible();
+  const main = page.locator("#main");
+  await expect(main.getByRole("link", { name: "Review it" })).toHaveAttribute(
+    "href",
+    /\/versions\/ver_\w+\?tab=subgraphs&subgraph=core$/,
+  );
+  await expect(lanes(page).getByRole("listitem").first()).toContainText(
+    "Drafted",
+  );
+
+  // A member reads it, and is told who can continue it.
+  await memberSees(browser, at);
+
+  await main.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByText("Every subgraph is drafted")).toBeVisible();
+  await expect(
+    page.getByText("Review its last version, then make it current to load it."),
+  ).toBeVisible();
+  await expect(page.getByText(/^Versions made:/)).toBeVisible();
+});
+
+async function memberSees(browser: Browser, at: string) {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+  });
+  const as = await context.newPage();
+  await signIn(as, "alan@example.com");
+  await as.goto(at);
+  await expect(as.getByText("Waiting for your review")).toBeVisible();
+  await expect(
+    as.getByText(/An owner or admin can continue it\.$/),
+  ).toBeVisible();
+  await expect(
+    as.locator("#main").getByRole("button", { name: "Continue" }),
+  ).toHaveCount(0);
+  await expect(as.getByRole("button", { name: "Cancel plan" })).toHaveCount(0);
+  await context.close();
+}
+
+test("a plan holds at its ceiling and on a failed step, and goes on once told", async ({
+  page,
+}) => {
+  await mock.configure({ subgraphFixture: true, ontologyStepMs: 300 });
+  await signIn(page);
+  await planRedraft(page);
+  await page.getByLabel("Stop for review after core").uncheck();
+  await page.getByLabel("Ceiling").fill("0.10");
+  await mock.configure({ ontologyOutcome: "fail" });
+  await page.getByRole("button", { name: "Confirm" }).click();
+
+  await expect(page.getByText("The plan stopped")).toBeVisible();
+  await mock.configure({ ontologyOutcome: "succeed" });
+  await page.getByRole("button", { name: "Try again" }).click();
+
+  // Its first step spent more than the ceiling: it waits to be raised.
+  await expect(
+    page.getByText("Waiting for you", { exact: true }),
+  ).toBeVisible();
+  const raise = page.getByLabel("New ceiling");
+  await raise.fill("0.05");
+  await expect(
+    page.getByText(/^Above the \$[\d.]+ spent so far\.$/),
+  ).toBeVisible();
+  const go = page.getByRole("button", { name: "Raise and continue" });
+  await expect(go).toBeDisabled();
+  await raise.fill("2");
+  await go.click();
+  await expect(page.getByText("Every subgraph is drafted")).toBeVisible();
+});
+
+test("a plan the ontology lacks says so", async ({ page }) => {
+  await mock.configure({ subgraphFixture: true });
+  await signIn(page);
+  await page.goto(`${AREAS}/plans/plan_none`);
+  await expect(
+    page.getByText("This plan doesn’t exist in this ontology"),
   ).toBeVisible();
 });
