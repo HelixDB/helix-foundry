@@ -730,9 +730,14 @@ const redraft = (name: string, uses: string[] = []) =>
   entry(name, { mode: "redraft", uses });
 
 describe("expandPlan", () => {
-  it("leaves a plan without includeDependents as it is", () => {
-    const plan = { entries: [redraft("core")] };
-    expect(expandPlan(plan, BASE)).toBe(plan);
+  it("adds nothing to a plan without includeDependents, its descriptions trimmed", () => {
+    const plan = {
+      entries: [entry("core", { mode: "redraft", description: " Core. \n" })],
+    };
+    expect(expandPlan(plan, BASE)).toEqual({
+      entries: [entry("core", { mode: "redraft", description: "Core." })],
+    });
+    expect(plan.entries[0]!.description).toBe(" Core. \n");
   });
 
   it("adds each dependent after what it uses, in name order, once", () => {
@@ -892,6 +897,45 @@ describe("validatePlanDraft", () => {
       "returns isn't a subgraph of this version: add it as a new subgraph",
       'x is drafted or redrafted, not "rewrite"',
     ]);
+  });
+
+  it("refuses a blank description and reads descriptions trimmed, as the engine keeps them", () => {
+    expect(
+      validatePlanDraft(
+        {
+          entries: [
+            entry("core", { description: "" }),
+            entry("sales", { description: " \n\t", uses: ["core"] }),
+          ],
+        },
+        null,
+        {},
+      ),
+    ).toEqual([
+      {
+        entry: 0,
+        field: "description",
+        message: "core has no description: say what it holds",
+      },
+      {
+        entry: 1,
+        field: "description",
+        message: "sales has no description: say what it holds",
+      },
+    ]);
+    // A redraft whose description differs only by spaces is the same;
+    // 240 bytes with spaces around them fit.
+    expect(
+      messages(
+        {
+          entries: [
+            entry("core", { mode: "redraft", description: " core things \n" }),
+            entry("long", { description: ` ${"x".repeat(240)} ` }),
+          ],
+        },
+        BASE,
+      ),
+    ).toEqual([]);
   });
 
   it("keeps a redraft's description and uses, and bounds descriptions in bytes", () => {

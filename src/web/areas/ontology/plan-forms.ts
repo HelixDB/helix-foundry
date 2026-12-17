@@ -408,8 +408,14 @@ export function subgraphFormProblems(
   base: readonly BaseSubgraph[],
 ): PlanProblem[] {
   const plan = expandPlan(subgraphPlanDraft(form, base), base);
-  const problems = validatePlanDraft(plan, base, {});
-  if (form.kind === "add" && !form.description.trim())
+  // A blank description is the form's to say: a new subgraph's in its own
+  // words below, and a redraft's only when its subgraph is gone, which the
+  // name's problem already says.
+  const blank = !plan.entries[0]?.description;
+  const problems = validatePlanDraft(plan, base, {}).filter(
+    (p) => !(blank && p.entry === 0 && p.field === "description"),
+  );
+  if (form.kind === "add" && blank)
     problems.push({
       entry: 0,
       field: "description",

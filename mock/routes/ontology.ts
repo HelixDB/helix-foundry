@@ -2292,6 +2292,12 @@ function continueDraft(
       "FAILED_PRECONDITION",
       "only a draft that stopped early can be continued, once, and only until the ontology's next generation: generate again instead",
     );
+  // A plan step's draft goes on only in its plan.
+  if (from.planStep)
+    return fail(
+      "FAILED_PRECONDITION",
+      "this draft was a step of a subgraph plan, which only its plan continues: start a new plan or generate again",
+    );
   letStoppedGo(ontologyId);
   const createdAt = now(),
     tables = (from.tables || []).length + (from.documents || []).length;

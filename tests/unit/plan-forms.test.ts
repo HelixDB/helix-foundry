@@ -375,6 +375,10 @@ describe("Add and Redraft's plans", () => {
       "Say what the subgraph holds.",
     ]);
     expect(fields(redraft({ subgraph: "gone" }))[0]![0]).toBe("name");
+    // A gone subgraph has no description to keep: its name says why.
+    expect(
+      fields(redraft({ subgraph: "gone" })).map(([field]) => field),
+    ).not.toContain("description");
     // Over a version that isn't split: the plan is refused, not a field.
     expect(
       subgraphFormProblems(add(), []).map((p) => [p.entry, p.field]),

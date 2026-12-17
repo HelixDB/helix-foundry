@@ -659,11 +659,12 @@ function dependents(base: PlanBase, name: string): BaseSubgraph[] {
 }
 
 /**
- * A plan with `includeDependents`, after its entries, a redraft of every
- * base subgraph that uses one it redrafts, directly or through others,
- * and that it doesn't already hold, each as the base has it, in an order
- * where each follows what it uses (the backend's Expand, which runs before
- * its checks). Any other plan comes back as it is.
+ * A plan as the WFE stores it (the backend's Expand, which runs before its
+ * checks): each entry's description trimmed, as the engine keeps a scope's,
+ * and with `includeDependents`, after its entries, a redraft of every base
+ * subgraph that uses one it redrafts, directly or through others, and that
+ * it doesn't already hold, each as the base has it, in an order where each
+ * follows what it uses.
  *
  * @example
  * // base: core; sales uses core; support uses sales.
@@ -671,8 +672,11 @@ function dependents(base: PlanBase, name: string): BaseSubgraph[] {
  * // ["core", "sales", "support"]
  */
 export function expandPlan(plan: wfe.DraftPlan, base: PlanBase): wfe.DraftPlan {
-  if (!plan.includeDependents) return plan;
-  const entries = [...plan.entries];
+  const entries = plan.entries.map((e) => ({
+    ...e,
+    description: e.description.trim(),
+  }));
+  if (!plan.includeDependents) return { ...plan, entries };
   for (const e of plan.entries) {
     if (e.mode !== "redraft") continue;
     for (const d of dependents(base, e.name))
@@ -745,8 +749,12 @@ export function validatePlanDraft(
           "and not all, auto, bridges, default, foundry, none or foundry_…",
       );
     if (at.has(e.name)) add("name", `${e.name} is in the plan twice`);
-    const bytes = utf8Bytes(e.description);
-    if (bytes > MAX_DESCRIPTION_BYTES)
+    // Stored trimmed, as the engine keeps a scope's; it refuses a blank one.
+    const description = e.description.trim(),
+      bytes = utf8Bytes(description);
+    if (!description)
+      add("description", `${e.name} has no description: say what it holds`);
+    else if (bytes > MAX_DESCRIPTION_BYTES)
       add(
         "description",
         `${e.name}'s description is ${bytes} bytes; a subgraph's is at most ${MAX_DESCRIPTION_BYTES}`,
@@ -768,7 +776,7 @@ export function validatePlanDraft(
         "name",
         `${e.name} isn't a subgraph of this version: add it as a new subgraph`,
       );
-    else if (own && e.description !== own.description)
+    else if (own && description !== own.description.trim())
       add(
         "description",
         `${e.name}'s description differs from the version's: a redraft keeps its subgraph's description and uses`,

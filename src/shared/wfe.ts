@@ -3288,7 +3288,8 @@ export type FoundryOntology = {
   // every subgraph, and a pick is FAILED_PRECONDITION.
   subgraphScopes?: boolean;
   // Its live subgraph plan (proposed, running or holding); null or missing
-  // with none, and for a grantee.
+  // with none, and for a grantee. Shown whatever the deployment's flag says:
+  // with it off, the plan can still be read, paused and cancelled.
   livePlan?: FoundryOntologyLivePlan | null;
 };
 

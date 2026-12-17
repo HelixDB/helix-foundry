@@ -111,11 +111,14 @@ describe("the subgraph plan routes", () => {
       ).toBe(404);
   });
 
-  it("are refused with FOUNDRY_SUBGRAPH_SPLIT_OFF while the deployment doesn't split", async () => {
+  it("are refused with FOUNDRY_SUBGRAPH_SPLIT_OFF while the deployment doesn't split, but for reading, pausing and cancelling a plan", async () => {
     Object.assign(config, { subgraphSplit: false });
+    const run = (body: object) =>
+      ["POST", `${O}/plans/pln_1:run`, { revision: 1, ...body }] as const;
     for (const [method, path, body] of [
-      ...reads,
-      ...writes,
+      ...writes.filter(([, path]) => !path.endsWith(":run")),
+      run({ confirm: {} }),
+      run({ continue: {} }),
       ["POST", ADVISE, { goal: "Contracts." }] as const,
     ]) {
       const off = await call(method, path, body);
@@ -126,6 +129,15 @@ describe("the subgraph plan routes", () => {
         "FOUNDRY_SUBGRAPH_SPLIT_OFF" satisfies wfe.OntologyPlanReason,
       );
     }
+    // These reach the plan, which this ontology lacks.
+    for (const [method, path, body] of [
+      ...reads,
+      run({ pause: {} }),
+      run({ cancel: {} }),
+    ])
+      expect((await call(method, path, body)).status, `${method} ${path}`).toBe(
+        404,
+      );
   });
 
   it("take writes from owners and admins only, and reads from any member", async () => {
@@ -676,6 +688,61 @@ describe("running a plan", () => {
     ).toBe(404);
   });
 
+  // A plan made while the flag was on keeps other writers out until it
+  // ends: with the flag off it is still shown, read, paused and cancelled.
+  it("leaves a live plan to be seen and ended with the flag off", async () => {
+    const plan = await proposed();
+    const confirmed = await run(plan.id, { confirm: {} }, plan.revision!);
+    expect(confirmed.status).toBe(200);
+    Object.assign(config, { subgraphSplit: false });
+    const held = await get(plan.id);
+    expect(held.state).toBe("holding");
+    expect((await ontology(FRESH)).livePlan?.id).toBe(plan.id);
+    const refused = await run(plan.id, { continue: {} }, held.revision!);
+    expect(refused.body.details[0].reason).toBe(
+      "FOUNDRY_SUBGRAPH_SPLIT_OFF" satisfies wfe.OntologyPlanReason,
+    );
+    const cancelled = await run(plan.id, { cancel: {} }, held.revision!);
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.plan.state).toBe("cancelled");
+    expect((await ontology(FRESH)).livePlan).toBeUndefined();
+  });
+
+  // Continue is the resume, and writes the hold its move leads to: a
+  // review past the ceiling continues to the ceiling's hold, whose Raise
+  // goes on.
+  it("continues a review past the ceiling to the ceiling's hold", async () => {
+    const plan = await proposed();
+    await run(plan.id, { confirm: { maxUsdMicros: "100000" } }, plan.revision!);
+    const review = await get(plan.id);
+    expect([review.holdReason, review.spentUsdMicros]).toEqual([
+      "review",
+      "250000",
+    ]);
+    const ceiling = await run(plan.id, { continue: {} }, review.revision!);
+    expect(ceiling.status).toBe(200);
+    expect(ceiling.body.plan).toMatchObject({
+      state: "holding",
+      holdReason: "ceiling",
+      holdEntry: 1,
+      pauseRequested: false,
+    });
+    expect(ceiling.body.plan.steps).toHaveLength(1);
+    const again = await run(
+      plan.id,
+      { continue: {} },
+      ceiling.body.plan.revision,
+    );
+    expect(again.body.code).toBe(3);
+    const raised = await run(
+      plan.id,
+      { continue: { maxUsdMicros: "5000000" } },
+      ceiling.body.plan.revision,
+    );
+    expect(raised.status).toBe(200);
+    expect(raised.body.plan.steps).toHaveLength(2);
+  });
+
   it("drafts each entry in turn, holds for review after the first, and leaves a last version no load takes for review", async () => {
     const plan = await proposed();
     const confirmed = await run(
@@ -1206,6 +1273,20 @@ describe("running a plan", () => {
       const review = await get(plan.id);
       expect(review).toMatchObject({ holdReason: "review", holdEntry: 0 });
       expect(review.headVersionId).toBe(review.steps![1]!.resultVersionId);
+    });
+
+    it("leaves a step's stopped draft to its plan: Generate won't continue it", async () => {
+      const plan = await proposed({ planOutcome: "capped" });
+      await run(plan.id, { confirm: {} }, plan.revision!);
+      const capped = await get(plan.id);
+      await run(plan.id, { cancel: {} }, capped.revision!);
+      const refused = await call("POST", `${F}:generate`, {
+        continueGenerationId: capped.steps![0]!.generationId,
+      });
+      expect([refused.status, refused.body.message]).toEqual([
+        400,
+        "this draft was a step of a subgraph plan, which only its plan continues: start a new plan or generate again",
+      ]);
     });
 
     it("holds for what a step wanted, applies it as an exports step, then redrafts the entry", async () => {

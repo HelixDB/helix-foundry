@@ -52,7 +52,9 @@ import { manages } from "./workspaces";
 // Subgraph plans' routes (contract 4.49.0; wfe.ts "Ontology: subgraphs"),
 // in the WFE's order of checks: the ontology (NOT_FOUND), the deployment's
 // flag (`subgraphSplit: false`: FAILED_PRECONDITION with reason
-// FOUNDRY_SUBGRAPH_SPLIT_OFF on every route), then an owner or admin for
+// FOUNDRY_SUBGRAPH_SPLIT_OFF on every route but reading a plan, pausing
+// and cancelling one, so a plan made while it was on can always be seen
+// and ended, as its ontology's livePlan still shows it), then an owner or admin for
 // every write. A grantee never reaches them (./access.ts has no rule for
 // them, as the WFE's access rules deny them).
 //
@@ -85,7 +87,9 @@ import { manages } from "./workspaces";
 // that can't be built (refused: the workspace's AI, or an own source gone
 // or with nothing to read, in the backend's StepInput words; too_large).
 // Confirm and Continue refuse such a step FAILED_PRECONDITION in its words
-// instead, leaving the plan as it was. A step spends its units at the
+// instead, leaving the plan as it was. Continue is the resume: it clears a
+// pause asked for, and a move that leads to another hold (a review past
+// the ceiling) writes that hold; only the same hold again is refused. A step spends its units at the
 // default rate, as the estimate says. Done, with loadWhenDone, its last
 // version is made current and loaded. A holding plan expires after 14
 // days.
@@ -476,7 +480,6 @@ const liveOf = (ontologyId: string): StoredPlan | undefined =>
 export function livePlanOf(
   ontologyId: string,
 ): FoundryOntologyLivePlan | undefined {
-  if (!splitSubgraphsOn()) return undefined;
   const p = liveOf(ontologyId);
   if (!p) return undefined;
   return p.state === "holding"
@@ -649,11 +652,14 @@ const planRoute =
   (
     write: boolean,
     then: (scope: Scope, req: Parameters<MockRoute["handle"]>[0]) => MockReply,
+    // Whether the route needs the flag (reading a plan and :run don't;
+    // :run checks it for confirm and continue).
+    flagged = true,
   ): MockRoute["handle"] =>
   (req) => {
     const scope = ontologyOf(req);
     if (!isScope(scope)) return scope;
-    const off = splitOff(scope.m.workspaceId);
+    const off = flagged && splitOff(scope.m.workspaceId);
     if (off) return off;
     if (write && !manages(scope.m))
       return fail("PERMISSION_DENIED", "permission denied");
@@ -836,14 +842,20 @@ function resume(
           c.exports === "ONTOLOGY_PLAN_EXPORTS_SKIP"))
         ? [...p.acknowledged, last.generationId]
         : p.acknowledged,
-    pauseRequested: reason === "paused" ? false : p.pauseRequested,
+    // Continue is the resume: a pause asked for while a step ran is cleared.
+    pauseRequested: false,
     maxUsdMicros: c.maxUsdMicros ?? p.maxUsdMicros,
   };
   if (generationLive(p.ontologyId!))
     return fail("FAILED_PRECONDITION", DRAFT_LIVE_MESSAGE);
   const next = continued(p, working, steps, c);
   if ("status" in next) return next;
-  if (next.kind === "hold")
+  if (
+    next.kind === "hold" &&
+    next.reason === reason &&
+    next.entry === (p.holdEntry ?? 0) &&
+    (next.detail || "") === (p.holdDetail || "")
+  )
     return fail(
       "FAILED_PRECONDITION",
       next.detail ||
@@ -864,6 +876,11 @@ function resume(
     pauseRequested: working.pauseRequested,
     maxUsdMicros: working.maxUsdMicros,
   });
+  // What this continue settled leads to another hold: written with it.
+  if (next.kind === "hold") {
+    hold(p, next.reason, next.entry, next.detail, next.wanted);
+    return null;
+  }
   write(p, { state: "running", expiresAt: null, ...NO_HOLD });
   // Nothing left to draft (a review of the last entry): done at once.
   advance(p);
@@ -983,12 +1000,16 @@ export const ontologyPlanRoutes: MockRoute[] = [
   {
     method: "GET",
     path: `${ONTOLOGY}/plans/{planId}`,
-    handle: planRoute(false, ({ o }, req) => {
-      const p = planIn(o.id, req.params.planId!);
-      return p
-        ? ok({ plan: planOut(p) } satisfies OntologyPlanResponse)
-        : fail("NOT_FOUND", "plan not found");
-    }),
+    handle: planRoute(
+      false,
+      ({ o }, req) => {
+        const p = planIn(o.id, req.params.planId!);
+        return p
+          ? ok({ plan: planOut(p) } satisfies OntologyPlanResponse)
+          : fail("NOT_FOUND", "plan not found");
+      },
+      false,
+    ),
   },
   {
     method: "PATCH",
@@ -1019,38 +1040,46 @@ export const ontologyPlanRoutes: MockRoute[] = [
   {
     method: "POST",
     path: `${ONTOLOGY}/plans/{planId}:run`,
-    handle: planRoute(true, ({ m, o }, req) => {
-      const body = (req.body || {}) as Partial<RunOntologyPlanRequest>;
-      const p = planIn(o.id, req.params.planId!);
-      if (!p) return fail("NOT_FOUND", "plan not found");
-      const stale = atRevision(p, m.workspaceId, body.revision);
-      if (stale) return stale;
-      const userId = req.principal.user.id;
-      let refused: MockReply | null;
-      if (body.confirm) refused = confirm(p, userId, body.confirm);
-      else if (body.continue) refused = resume(p, userId, body.continue);
-      else if (body.pause) {
-        if (p.state !== "running")
+    handle: planRoute(
+      true,
+      ({ m, o }, req) => {
+        const body = (req.body || {}) as Partial<RunOntologyPlanRequest>;
+        const off = (body.confirm || body.continue) && splitOff(m.workspaceId);
+        if (off) return off;
+        const p = planIn(o.id, req.params.planId!);
+        if (!p) return fail("NOT_FOUND", "plan not found");
+        const stale = atRevision(p, m.workspaceId, body.revision);
+        if (stale) return stale;
+        const userId = req.principal.user.id;
+        let refused: MockReply | null;
+        if (body.confirm) refused = confirm(p, userId, body.confirm);
+        else if (body.continue) refused = resume(p, userId, body.continue);
+        else if (body.pause) {
+          if (p.state !== "running")
+            return fail(
+              "FAILED_PRECONDITION",
+              "only a running plan can be paused",
+            );
+          write(p, { pauseRequested: true });
+          advance(p);
+          refused = null;
+        } else if (body.cancel) {
+          if (!LIVE_STATES.has(p.state))
+            return fail("FAILED_PRECONDITION", "this plan already ended");
+          write(p, { state: "cancelled", expiresAt: null, ...NO_HOLD });
+          cancelPlanSteps(p.id);
+          refused = null;
+        } else
           return fail(
-            "FAILED_PRECONDITION",
-            "only a running plan can be paused",
+            "INVALID_ARGUMENT",
+            "choose confirm, continue, pause or cancel",
           );
-        write(p, { pauseRequested: true });
-        advance(p);
-        refused = null;
-      } else if (body.cancel) {
-        if (!LIVE_STATES.has(p.state))
-          return fail("FAILED_PRECONDITION", "this plan already ended");
-        write(p, { state: "cancelled", expiresAt: null, ...NO_HOLD });
-        cancelPlanSteps(p.id);
-        refused = null;
-      } else
-        return fail(
-          "INVALID_ARGUMENT",
-          "choose confirm, continue, pause or cancel",
+        return (
+          refused ?? ok({ plan: planOut(p) } satisfies OntologyPlanResponse)
         );
-      return refused ?? ok({ plan: planOut(p) } satisfies OntologyPlanResponse);
-    }),
+      },
+      false,
+    ),
   },
   {
     method: "POST",
