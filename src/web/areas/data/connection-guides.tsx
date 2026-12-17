@@ -729,7 +729,7 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
   apollo: () => (
     <ol>
       <li>
-        In Apollo, open{" "}
+        Only an Apollo admin can make the key. In Apollo, open{" "}
         <External href="https://developer.apollo.io/#/keys">
           Settings → Integrations → API Keys
         </External>{" "}
