@@ -134,22 +134,28 @@ type Caps struct {
 	MaxTables int
 }
 
-// Expand adds to a plan with IncludeDependents, after its entries, a
-// redraft of every base subgraph that uses one it redrafts, directly or
-// through others, and that it doesn't already hold: so those redrafts can
-// use what the redrafted subgraphs add. Each is the base's subgraph as it
-// is (description, uses, sources), in an order where each comes after
-// what it uses. A plan without IncludeDependents, or that holds them all,
-// comes back as it was; Expand of an expanded plan changes nothing.
+// Expand is plan as it is stored and run: each entry's description
+// trimmed, as the engine keeps a scope's (so a redraft compares with what it
+// wrote), and, with IncludeDependents, after its entries a redraft of every
+// base subgraph that uses one it redrafts, directly or through others, and
+// that it doesn't already hold: so those redrafts can use what the
+// redrafted subgraphs add. Each is the base's subgraph as it is
+// (description, uses, sources), in an order where each comes after what it
+// uses. A plan without IncludeDependents, or that holds them all, gains no
+// entry; Expand of an expanded plan changes nothing.
 //
 //	// base: core; sales uses core; support uses sales.
-//	Expand(model.DraftPlan{IncludeDependents: true, Entries: []model.PlanEntry{{Name: "core", Mode: model.PlanEntryRedraft}}}, base)
-//	// entries: core, sales, support (each a redraft)
+//	Expand(model.DraftPlan{IncludeDependents: true, Entries: []model.PlanEntry{{Name: "core", Description: " People. ", Mode: model.PlanEntryRedraft}}}, base)
+//	// entries: core ("People."), sales, support (each a redraft)
 func Expand(plan model.DraftPlan, base *Base) model.DraftPlan {
+	entries := slices.Clone(plan.Entries)
+	for i := range entries {
+		entries[i].Description = strings.TrimSpace(entries[i].Description)
+	}
+	plan.Entries = entries
 	if !plan.IncludeDependents {
 		return plan
 	}
-	entries := slices.Clone(plan.Entries)
 	held := func(name string) bool {
 		return slices.ContainsFunc(entries, func(e model.PlanEntry) bool { return e.Name == name })
 	}
@@ -182,7 +188,7 @@ func Expand(plan model.DraftPlan, base *Base) model.DraftPlan {
 //   - Names: valid subgraph names (model.ValidSubgraphName), each entry's
 //     once; a draft names a subgraph the base doesn't declare, a redraft
 //     one it does.
-//   - Descriptions of at most 240 bytes; a redraft keeps its subgraph's
+//   - Descriptions not blank and of at most 240 bytes; a redraft keeps its subgraph's
 //     description and uses (the engine refuses a scope that changes them).
 //   - Uses: each an earlier entry, or a base subgraph no later entry
 //     redrafts; never the entry itself, never twice.
@@ -251,7 +257,11 @@ func validateEntry(plan model.DraftPlan, i int, base *Base, caps Caps, at map[st
 	if _, ok := at[e.Name]; ok {
 		return fmt.Errorf("%s is in the plan twice", e.Name)
 	}
-	if len(e.Description) > maxDescriptionBytes {
+	switch {
+	case strings.TrimSpace(e.Description) == "":
+		// The engine refuses a scope, or a dependent, without one.
+		return fmt.Errorf("%s has no description: say what it holds", e.Name)
+	case len(e.Description) > maxDescriptionBytes:
 		return fmt.Errorf("%s's description is %d bytes; a subgraph's is at most %d", e.Name, len(e.Description), maxDescriptionBytes)
 	}
 	own, inBase := base.subgraph(e.Name)
@@ -262,7 +272,7 @@ func validateEntry(plan model.DraftPlan, i int, base *Base, caps Caps, at map[st
 		return fmt.Errorf("%s is already a subgraph of this version: redraft it instead", e.Name)
 	case e.Mode == model.PlanEntryRedraft && !inBase:
 		return fmt.Errorf("%s isn't a subgraph of this version: add it as a new subgraph", e.Name)
-	case e.Mode == model.PlanEntryRedraft && e.Description != own.Description:
+	case e.Mode == model.PlanEntryRedraft && strings.TrimSpace(e.Description) != strings.TrimSpace(own.Description):
 		return fmt.Errorf("%s's description differs from the version's: a redraft keeps its subgraph's description and uses", e.Name)
 	case e.Mode == model.PlanEntryRedraft && !sameSet(e.Uses, own.Uses):
 		return fmt.Errorf("%s's uses differ from the version's: a redraft keeps its subgraph's description and uses", e.Name)

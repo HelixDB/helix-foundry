@@ -317,6 +317,16 @@ func TestStepInputRedraft(t *testing.T) {
 		*gen.Goal != "Know what each customer ordered." || *gen.RequestedByUserID != "user_driver" {
 		t.Fatalf("generation = %+v", gen)
 	}
+	// A description with spaces around it (a plan stored before they were
+	// trimmed) is the subgraph's: sent trimmed, as the engine keeps it.
+	spaced := newFixture()
+	spaced.plan.Plan.Entries[0].Description = " Orders. \n"
+	spaced.plan.Plan.Entries[1].Description = "Tickets.  "
+	again, refusal, err := StepInput(context.Background(), spaced.deps, spaced.plan, Enqueue{Entry: 0, Mode: model.PlanStepRedraft}, spaced.head)
+	if err != nil || refusal != nil || again.Input.Scope.Description != "Orders." ||
+		!reflect.DeepEqual(again.Input.Scope.Dependents, []model.OntologyScopeDependent{{Name: "support", Description: "Tickets."}}) {
+		t.Fatalf("spaced: StepInput = (%+v, %+v, %v)", again.Input.Scope, refusal, err)
+	}
 	// The scope's JSON is the engine's, its lists never null.
 	raw, _ := json.Marshal(gen.Input.Scope)
 	for _, key := range []string{`"uses":["core"]`, `"interface":[`, `"bridges":[{`, `"constraint":"orders_customer_id_fkey"`} {

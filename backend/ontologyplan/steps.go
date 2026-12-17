@@ -194,7 +194,7 @@ func StepInput(ctx context.Context, deps Deps, plan *model.OntologyPlan, step En
 		Documents:      union(slices.Concat(baseInput.Documents, own.files, iface.files), func(d model.OntologyGenerationDocument) string { return d.ID }),
 		Plan:           &model.OntologyPlanStep{PlanID: plan.ID, Entry: step.Entry, Mode: step.Mode, Counted: step.Counted},
 		Scope: &model.OntologyScope{
-			Subgraph: entry.Name, Description: entry.Description, Uses: append([]string{}, entry.Uses...),
+			Subgraph: entry.Name, Description: strings.TrimSpace(entry.Description), Uses: append([]string{}, entry.Uses...),
 			Sources: own.ids, Interface: iface.ids, Bridges: bridges, Dependents: dependents(plan.Plan, step.Entry),
 		},
 	}
@@ -326,7 +326,8 @@ func fitsHead(base *Base, entry model.PlanEntry, mode model.PlanStepMode) *Refus
 		return refused("%s is already a subgraph of the version this step builds on: redraft it instead", entry.Name)
 	case mode == model.PlanStepRedraft && !ok:
 		return refused("%s isn't a subgraph of the version this step builds on: add it as a new subgraph", entry.Name)
-	case mode == model.PlanStepRedraft && (declared.Description != entry.Description || !sameSet(declared.Uses, entry.Uses)):
+	case mode == model.PlanStepRedraft && (strings.TrimSpace(declared.Description) != strings.TrimSpace(entry.Description) ||
+		!sameSet(declared.Uses, entry.Uses)):
 		return refused("%s's description or uses differ from the version this step builds on: a redraft keeps its subgraph's description and uses", entry.Name)
 	}
 	for _, u := range entry.Uses {
@@ -672,7 +673,7 @@ func dependents(plan model.DraftPlan, entry int) []model.OntologyScopeDependent 
 	for _, later := range plan.Entries[entry+1:] {
 		if slices.Contains(later.Uses, name) && !slices.Contains(uses, later.Name) &&
 			!slices.ContainsFunc(out, func(d model.OntologyScopeDependent) bool { return d.Name == later.Name }) {
-			out = append(out, model.OntologyScopeDependent{Name: later.Name, Description: later.Description})
+			out = append(out, model.OntologyScopeDependent{Name: later.Name, Description: strings.TrimSpace(later.Description)})
 		}
 	}
 	return out

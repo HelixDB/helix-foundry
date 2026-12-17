@@ -81,8 +81,15 @@ func TestValidate(t *testing.T) {
 			"core is in the plan twice"},
 		{"a long description", model.DraftPlan{Entries: []model.PlanEntry{{Name: "core", Description: strings.Repeat("x", 241), Mode: model.PlanEntryDraft,
 			Sources: []model.PlanSourceRef{tbl("a")}}}}, nil, caps, "description is 241 bytes"},
-		{"an unknown mode", model.DraftPlan{Entries: []model.PlanEntry{{Name: "core", Sources: []model.PlanSourceRef{tbl("a")}}}}, nil, caps,
+		{"an unknown mode", model.DraftPlan{Entries: []model.PlanEntry{{Name: "core", Description: "Core.", Sources: []model.PlanSourceRef{tbl("a")}}}}, nil, caps,
 			`not ""`},
+		// The engine refuses a scope, or a dependent, without a description.
+		{"no description", model.DraftPlan{Entries: []model.PlanEntry{{Name: "core", Mode: model.PlanEntryDraft,
+			Sources: []model.PlanSourceRef{tbl("a")}}}}, nil, caps, "core has no description"},
+		{"a blank description", model.DraftPlan{Entries: []model.PlanEntry{draft("core", nil, tbl("a")), {Name: "sales", Description: " \n\t",
+			Uses: []string{"core"}, Mode: model.PlanEntryDraft, Sources: []model.PlanSourceRef{tbl("b")}}}}, nil, caps, "sales has no description"},
+		{"a redraft whose description differs only by spaces", model.DraftPlan{Entries: []model.PlanEntry{{Name: "core", Description: " core. ",
+			Mode: model.PlanEntryRedraft, Sources: []model.PlanSourceRef{tbl("a")}}}}, splitBase(), caps, ""},
 		{"a draft of a base subgraph", model.DraftPlan{Entries: []model.PlanEntry{draft("core", nil, tbl("a"))}}, splitBase(), caps,
 			"core is already a subgraph of this version: redraft it instead"},
 		{"a redraft of a new subgraph", model.DraftPlan{Entries: []model.PlanEntry{redraft("ops", nil, tbl("a"))}}, splitBase(), caps,
@@ -231,5 +238,17 @@ func TestExpand(t *testing.T) {
 	}
 	if len(plan.Entries) != 1 {
 		t.Fatalf("Expand changed its argument: %+v", plan.Entries)
+	}
+	// Descriptions are stored trimmed, as the engine keeps a scope's, with
+	// or without dependents; the argument keeps its own.
+	for _, include := range []bool{false, true} {
+		spaced := model.DraftPlan{IncludeDependents: include, Entries: []model.PlanEntry{draft("ops", nil, tbl("x"))}}
+		spaced.Entries[0].Description = " Orders. \n"
+		if got := Expand(spaced, splitBase()); got.Entries[0].Description != "Orders." {
+			t.Fatalf("include %v: description %q", include, got.Entries[0].Description)
+		}
+		if spaced.Entries[0].Description != " Orders. \n" {
+			t.Fatalf("Expand changed its argument's description")
+		}
 	}
 }
