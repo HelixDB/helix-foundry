@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1009,6 +1010,50 @@ func TestDerivedClientToken(t *testing.T) {
 	later := send(bare)
 	assert.NotEqual(t, first, later, "a row sent as A, then B, then A again a minute on keeps A: its last send is no retry of its first")
 	assert.Equal(t, later, send(bare))
+}
+
+// A Clay HTTP API column's sends, as Clay's docs describe them (testdata/clay_requests.json):
+// each is taken with no client_token, its row forwarded compacted under its key, and the same row
+// sent again within the minute (a re-run, or Clay's own retry) is the same send.
+func TestClayRequests(t *testing.T) {
+	raw, err := os.ReadFile("testdata/clay_requests.json")
+	require.NoError(t, err)
+	var fixture struct {
+		Requests []struct {
+			Name    string            `json:"name"`
+			Headers map[string]string `json:"headers"`
+			Body    string            `json:"body"`
+			ID      string            `json:"id"`
+			Data    string            `json:"data"`
+		} `json:"requests"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &fixture))
+	require.Len(t, fixture.Requests, 3)
+	for _, c := range fixture.Requests {
+		t.Run(c.Name, func(t *testing.T) {
+			require.NotContains(t, c.Body, "client_token")
+			d := newDoor(t, nil)
+			send := func() string {
+				t.Helper()
+				r := httptest.NewRequest(http.MethodPost, sendPath, strings.NewReader(c.Body))
+				for k, v := range c.Headers {
+					r.Header.Set(k, strings.ReplaceAll(v, "<token>", liveToken))
+				}
+				r.Header.Set("X-Forwarded-For", address)
+				rec := d.do(r)
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				req := d.backend.last()
+				require.Len(t, req.GetPieces(), 1)
+				assert.Equal(t, c.ID, req.GetPieces()[0].GetId())
+				assert.Equal(t, c.Data, req.GetPieces()[0].GetDataJson())
+				assert.True(t, validClientToken(req.GetClientToken()), req.GetClientToken())
+				return req.GetClientToken()
+			}
+			first := send()
+			assert.True(t, strings.HasPrefix(first, derivedTokenPrefix), first)
+			assert.Equal(t, first, send(), "a re-run within the minute is the same send")
+		})
+	}
 }
 
 // The door forwards what it checked: each piece's data compacted, byte for byte as sent, as the
