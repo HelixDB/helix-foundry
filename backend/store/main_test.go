@@ -160,10 +160,11 @@ func newTestStore(t *testing.T) store.Store {
 	return store.NewMySQL(testDB, hostWorkspaces{})
 }
 
-// wipeStatement is one DELETE per table of the test schema but goose's. The
-// schema has no foreign keys, triggers or AUTO_INCREMENT columns, so a DELETE
-// leaves a table as TRUNCATE would, without TRUNCATE's DDL (a dropped and
-// recreated tablespace, flushed to disk) on every table for every test.
+// wipeStatement is one TRUNCATE per table of the test schema but goose's, sent
+// as one multi-statement round trip. TRUNCATE, not DELETE: a DELETE leaves
+// delete-marked index records until purge, which changes InnoDB's row and gap
+// locking, and the store's concurrency tests depend on starting from pristine
+// tables. The schema has no foreign keys, so a plain TRUNCATE works.
 func wipeStatement(db *sql.DB) (string, error) {
 	rows, err := db.Query(`SELECT table_name FROM information_schema.tables
 WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND table_name <> 'goose_db_version'
@@ -178,7 +179,7 @@ ORDER BY table_name`)
 		if err := rows.Scan(&name); err != nil {
 			return "", err
 		}
-		stmts = append(stmts, "DELETE FROM `"+name+"`")
+		stmts = append(stmts, "TRUNCATE TABLE `"+name+"`")
 	}
 	if err := rows.Err(); err != nil {
 		return "", err
