@@ -130,7 +130,7 @@ func (s *Service) ListFoundryOntologies(ctx context.Context, req *foundryv1.List
 	case err != nil:
 		return nil, status.Errorf(codes.Internal, "list ontologies: %v", err)
 	}
-	resp := &foundryv1.ListFoundryOntologiesResponse{NextPageToken: next}
+	resp := &foundryv1.ListFoundryOntologiesResponse{NextPageToken: next, SubgraphPlans: s.deps.Cfg.Foundry.Ontology.SplitSubgraphs}
 	for _, o := range ontologies {
 		out, err := s.foundryOntologyToProto(ctx, o)
 		if err != nil {
@@ -214,6 +214,9 @@ func (s *Service) granteeFoundryOntology(ctx context.Context, o *foundrymodel.Fo
 		}
 		out.Subgraphs = ontologySubgraphsToProto(subgraphs)
 	}
+	if out.LivePlan, err = s.livePlanOf(ctx, o.ID); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -289,8 +292,8 @@ func (s *Service) foundryOntologyResponse(ctx context.Context, o *foundrymodel.F
 
 // foundryOntologyToProto adds the database's name, the newest load job, the
 // current load, the live job, the document count: the uploaded documents
-// its reading version (foundryReader) has in scope, and its current
-// version's subgraphs. A database deleted since has no name.
+// its reading version (foundryReader) has in scope, its current version's
+// subgraphs, and its live subgraph plan (livePlanOf). A database deleted since has no name.
 func (s *Service) foundryOntologyToProto(ctx context.Context, o *foundrymodel.FoundryOntology) (*foundryv1.FoundryOntology, error) {
 	out := &foundryv1.FoundryOntology{
 		Id: o.ID, Name: o.Name, ProjectId: o.ProjectID, TenantId: o.TenantID, CurrentVersionId: o.CurrentVersionID,
@@ -355,6 +358,9 @@ func (s *Service) foundryOntologyToProto(ctx context.Context, o *foundrymodel.Fo
 			return nil, status.Errorf(codes.Internal, "get the current version's subgraphs: %v", err)
 		}
 		out.Subgraphs = ontologySubgraphsToProto(subgraphs)
+	}
+	if out.LivePlan, err = s.livePlanOf(ctx, o.ID); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

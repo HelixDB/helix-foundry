@@ -43,6 +43,17 @@ func (s *ontologyStore) GetActiveFoundryAIConfig(context.Context, string) (*foun
 	return nil, foundrystore.ErrNotFound
 }
 
+// LiveOntologyPlan answers none: the fakes hold no subgraph plan, which
+// ontology_plans_test.go's real store does.
+func (s *ontologyStore) LiveOntologyPlan(context.Context, string) (*foundrymodel.OntologyPlan, error) {
+	return nil, foundrystore.ErrNotFound
+}
+
+// ListSubgraphReviews answers none.
+func (s *ontologyStore) ListSubgraphReviews(context.Context, string) ([]foundrymodel.OntologySubgraphReview, error) {
+	return nil, nil
+}
+
 func (s *ontologyStore) ListConnectors(_ context.Context, workspaceID string) ([]*foundrymodel.Connector, error) {
 	var out []*foundrymodel.Connector
 	for _, c := range s.rows {
