@@ -985,16 +985,22 @@ func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version
 	case ontologyagent.IngestPositionMismatch:
 		return unsupported("the graph holds the tables at other positions than their snapshots")
 	default:
+		if err := sweepFailure(result, r.cfg.Host.Local); err != nil {
+			return err
+		}
 		return retry("the database refused a write; Helix will retry", errors.New(result.Error))
 	}
 }
 
 // sweepFailed opens the agent's error for the constraint sweep that follows
-// a load's writes (the engine's IngestError::Sweep, "sweeping the created
-// entities: …"), whose outcome_unknown names no mapping: the rows were
+// a load's writes (the engine's IngestError::Sweep: "sweeping the created
+// entities: …", or, from the engine whose sweep resumes, "sweeping the
+// created entities, page 2 of 5 (…): reading 16 of its entities: …" or
+// "…: recording its violations: …"), which names no mapping: the rows were
 // written, and the sweep, which reads the load and records its rule breaks,
-// didn't finish.
-const sweepFailed = "sweeping the created entities: "
+// didn't finish. A page's records left unanswered end outcome_unknown; its
+// reads that timed out, and anything the store refused, store_failed.
+const sweepFailed = "sweeping the "
 
 // storeTimedOut opens the engine's words for a store that didn't answer in
 // time (StoreError::Timeout, "the store did not answer within 60s"); any
@@ -1011,20 +1017,36 @@ const storeTimedOut = "the store did not answer within "
 // waits for the database to settle either way, and the agent's whole error
 // stays in the failure's Err for the logs.
 func inDoubt(result ontologyagent.IngestResult, local bool) error {
-	why, sweep := strings.CutPrefix(result.Error, sweepFailed)
-	switch {
-	case sweep && result.Mapping == "" && strings.HasPrefix(why, storeTimedOut):
-		message := clip("the rows were written, but the constraint sweep after the write timed out (" + why + "); Helix will retry")
+	if err := sweepFailure(result, local); err != nil {
+		return err
+	}
+	return retry("a write may not have landed; Helix will retry once the database settles",
+		fmt.Errorf("mapping %s pass %s chunk %d: %s", result.Mapping, result.Pass, result.Chunk, result.Error))
+}
+
+// sweepFailure words an Ingest whose constraint sweep failed after the rows
+// were written (sweepFailed), nil for any other: a store that timed out
+// with the engine's words for it and, on a standalone install, the settings
+// that give it longer; any other failure with none of the store's text: an
+// unanswered one couldn't reach the database, one the store answered failed
+// there.
+func sweepFailure(result ontologyagent.IngestResult, local bool) error {
+	if result.Mapping != "" || !strings.HasPrefix(result.Error, sweepFailed) {
+		return nil
+	}
+	if i := strings.Index(result.Error, storeTimedOut); i >= 0 {
+		message := clip("the rows were written, but the constraint sweep after the write timed out (" + result.Error[i:] + "); Helix will retry")
 		if local {
 			message += " (raising FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS, with FOUNDRY_GRAPH_LEASE and FOUNDRY_GRAPH_RETRY_BACKOFF at least twice it, gives it longer)"
 		}
 		return retry(message, errors.New(result.Error))
-	case sweep && result.Mapping == "":
+	}
+	if result.Status == ontologyagent.IngestOutcomeUnknown {
 		return retry("the rows were written, but the constraint sweep after the write could not reach the database; Helix will retry",
 			errors.New(result.Error))
 	}
-	return retry("a write may not have landed; Helix will retry once the database settles",
-		fmt.Errorf("mapping %s pass %s chunk %d: %s", result.Mapping, result.Pass, result.Chunk, result.Error))
+	return retry("the rows were written, but the database refused the constraint sweep after the write; Helix will retry",
+		errors.New(result.Error))
 }
 
 // mismatch ends an attempt that found the job's load held at storedVersion:
