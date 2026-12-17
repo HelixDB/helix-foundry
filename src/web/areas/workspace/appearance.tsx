@@ -83,9 +83,7 @@ function HelixMonoSliders() {
         <TextSlider setting={TEXT_WIDTH} label="Text width" text={widthText} />
       </div>
       <div className="wk-sliders-foot">
-        <p className="wk-note">
-          Text width 100% is Helix Mono as released. The logo keeps its own.
-        </p>
+        <p className="wk-note">Text width 100% is Helix Mono as released.</p>
         <Button
           variant="ghost"
           size="sm"
