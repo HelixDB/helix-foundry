@@ -13,9 +13,18 @@ import type {
   OntologyVersion,
   OntologyVersionResponse,
   OntologyVersionSubgraph,
+  PlanSourceRef,
+  ProposeOntologyPlanRequest,
   SetCurrentOntologyVersionRequest,
 } from "../../src/shared/wfe";
-import { readAgentBundle } from "../../src/web/areas/ontology/model";
+import {
+  mappingSource,
+  readAgentBundle,
+} from "../../src/web/areas/ontology/model";
+import {
+  planBaseOf,
+  type PlanBase,
+} from "../../src/web/areas/ontology/plan-model";
 import * as subgraphs from "../../src/web/areas/ontology/subgraphs";
 // A real ontology-agent result (its bench run on an orders fixture: a shop
 // database, a catalogue, returns and a warehouse export), its sources renamed
@@ -32,7 +41,7 @@ import foundryDefinition from "../fixtures/foundry-definition.json";
 // The Sales graph: public.people, and version 2 enriching its people.
 import { PEOPLE, salesGraphBundle } from "../fixtures/sales-graph";
 import { viewOf } from "../graph/view";
-import { fail, id, now, ok, type MockRoute } from "../http";
+import { fail, id, now, ok, type MockReply, type MockRoute } from "../http";
 import { pruneDecisions } from "../review-decisions";
 import { config, onReset } from "../state";
 import { routedSets } from "../graph/scope";
@@ -63,9 +72,12 @@ import {
   draftFromTables,
   draftTitle,
   fileTable,
+  proposePlan,
   sourceId,
   type DraftTable,
+  type PlanSource,
 } from "./ontology-agent";
+import { PLAN_UNIT_CAP, storeProposedPlan } from "./ontology-plans";
 
 // An ontology's versions and generations, as the backend serves them
 // (api/ontolog*.go): immutable versions numbered
@@ -144,6 +156,18 @@ import {
 // since it measures no load. `reviseLint: true` has every revised result,
 // of edits or of a split, carry one Lint finding, as the engine's does for
 // a draft with open lint.
+//
+// plans:propose (./ontology-plans.ts) queues a planning generation
+// (queueProposal): titled "Plan subgraphs", `propose.kind` draft, reading
+// what a draft of the same request would. It runs as a draft does, then
+// the mock's agent proposes a plan over its sources (./ontology-agent.ts
+// proposePlan): its `proposal` (GET of one generation only) is the
+// engine's plan_result, and the plan, its agent ids mapped back to the
+// sources they name, is stored proposed (`propose.proposedPlanId`). It
+// drafts no version. `ontologyOutcome: "fail"` fails it with a failed
+// plan_result. A version read alone gives each subgraph its `sources`:
+// those its mappings and routes read, by the home of the first type each
+// fills, named from the version's generation inputs.
 //
 // set-current also says what it did with the current load (`loadMove`, the
 // L2 contract's 4.4): nothing (null) for an ontology nobody split, for no
@@ -258,6 +282,8 @@ type Plan = {
   };
   // It stops early at its time cap, after its continues.
   stopsEarly?: boolean;
+  // A planning generation: its plan, once proposed, loads when done.
+  propose?: { loadWhenDone: boolean };
 };
 
 const state = {
@@ -678,11 +704,12 @@ const holds = (g: OntologyGeneration) =>
  * An ontology's drafts (not revisions) that ended, oldest first, with how:
  * what an automation's generation_finished trigger looks for
  * (./automations.ts). As the backend's, a draft waiting on its questions
- * hasn't ended, and one cancelled is no draft that finished.
+ * hasn't ended, one cancelled is no draft that finished, and a planning
+ * generation drafts nothing.
  */
 export function draftsEnded(ontologyId: string) {
   return state.generations
-    .filter((g) => g.ontologyId === ontologyId && !g.revision)
+    .filter((g) => g.ontologyId === ontologyId && !g.revision && !g.propose)
     .map((g) => (advance(g), g))
     .filter(
       (g) =>
@@ -885,14 +912,26 @@ function advance(g: StoredGeneration) {
     return;
   }
   if (plan.outcome === "fail" || plan.outcome === "auth") {
+    const error = draftFailure(
+      g.workspaceId!,
+      plan.outcome === "fail" ? "refused" : "auth",
+    );
     Object.assign(g, {
       status: "ONTOLOGY_GENERATION_STATUS_FAILED",
-      error: draftFailure(
-        g.workspaceId!,
-        plan.outcome === "fail" ? "refused" : "auth",
-      ),
+      error,
       finishedAt,
     });
+    // A proposal keeps the engine's failed result, as the backend does.
+    if (plan.propose)
+      g.proposal = JSON.stringify({
+        status: "failed",
+        error,
+        usage: { input: 0, cache_read: 0, cache_write: 0, output: 0, usd: 0 },
+      });
+    return;
+  }
+  if (plan.propose) {
+    finishProposal(g, plan.propose.loadWhenDone, finishedAt);
     return;
   }
   if (plan.revision && g.revision) {
@@ -1089,6 +1128,151 @@ function advance(g: StoredGeneration) {
   if (!("clientToken" in load) && !liveJob(o.id)) state.current.delete(o.id);
 }
 
+/**
+ * The agent's ids for what a generation read, each with the source it
+ * names in a plan: a table's src_ id (an API source's events table read
+ * structured), a table file's document id, a set's id (an API source's
+ * set of pieces read by extraction).
+ */
+function sourceRefs(g: StoredGeneration): Map<string, PlanSourceRef> {
+  const refs = new Map<string, PlanSourceRef>();
+  for (const t of g.tables || [])
+    refs.set(
+      sourceId(t.connectorId || "", t.table || ""),
+      takesPieces(connectionKind(t.connectorId || "") || "")
+        ? {
+            eventSource: {
+              connectorId: t.connectorId || "",
+              mode: "FOUNDRY_EVENT_SOURCE_MODE_STRUCTURED",
+            },
+          }
+        : { table: { connectorId: t.connectorId || "", table: t.table || "" } },
+    );
+  for (const d of g.documents || []) if (d.id) refs.set(d.id, { file: d.id });
+  const sets = documentSets(g.workspaceId!);
+  for (const id of g.documentSetIds || []) {
+    const pieces = sets.find((x) => x.id === id)?.connector;
+    refs.set(
+      id,
+      pieces && takesPieces(connectionKind(pieces.connectorId) || "")
+        ? {
+            eventSource: {
+              connectorId: pieces.connectorId,
+              mode: "FOUNDRY_EVENT_SOURCE_MODE_EXTRACTION",
+            },
+          }
+        : { set: id },
+    );
+  }
+  return refs;
+}
+
+/**
+ * A planning generation's end, as the backend's: the inventory of what it
+ * read (tables grouped by schema, else their connection, with the tables
+ * their foreign keys reference; read table files by set; sets holding
+ * text), the agent's plan over it, then the plan stored proposed. Nothing
+ * left to read, or a plan the checks refuse, fails it for good.
+ */
+function finishProposal(
+  g: StoredGeneration,
+  loadWhenDone: boolean,
+  finishedAt: string,
+) {
+  const connectors = workspaceConnectors(g.workspaceId!);
+  const scope = liveScope(g.workspaceId!, g.documentSetIds || []);
+  const inventory: PlanSource[] = [
+    ...(g.tables || []).flatMap((t): PlanSource[] => {
+      const c = connectors.find((x) => x.id === t.connectorId),
+        table = c?.tables?.find((x) => x.name === t.table);
+      if (!c || !table) return [];
+      const dot = table.name.indexOf(".");
+      return [
+        {
+          id: sourceId(c.id, table.name),
+          kind: "table",
+          name: table.name,
+          group: dot > 0 ? table.name.slice(0, dot) : c.name || c.id,
+          references: (table.foreignKeys || []).map((k) =>
+            sourceId(c.id, k.referencedTable),
+          ),
+        },
+      ];
+    }),
+    ...readTableFiles(g.workspaceId!, scope)
+      .filter((f) => (g.documents || []).some((d) => d.id === f.id))
+      .map(
+        (f): PlanSource => ({
+          id: f.id,
+          kind: "file",
+          name: f.name,
+          group: setName(f.setId) || "files",
+          references: [],
+        }),
+      ),
+    ...scope
+      .filter((id) => textDocumentCount(g.workspaceId!, [id]) > 0)
+      .map(
+        (id): PlanSource => ({
+          id,
+          kind: "set",
+          name: setName(id),
+          group: "documents",
+          references: [],
+        }),
+      ),
+  ];
+  const failWith = (error: string) =>
+    Object.assign(g, {
+      status: "ONTOLOGY_GENERATION_STATUS_FAILED",
+      error,
+      finishedAt,
+    });
+  if (!inventory.length) {
+    failWith(
+      "nothing to plan from is left: the tables, files and documents chosen were deleted or moved; choose others and try again",
+    );
+    return;
+  }
+  const result = proposePlan(inventory, PLAN_UNIT_CAP);
+  g.proposal = JSON.stringify(result);
+  const refs = sourceRefs(g);
+  const stored = storeProposedPlan(
+    {
+      id: g.id,
+      workspaceId: g.workspaceId!,
+      ontologyId: g.ontologyId,
+      by: g.requestedByUserId || "",
+    },
+    {
+      goal: g.goal || "",
+      entries: result.draft.subgraphs.map((e) => ({
+        name: e.name,
+        description: e.description,
+        uses: e.uses,
+        sources: e.sources.flatMap((s) => {
+          const ref = refs.get(s);
+          return ref ? [ref] : [];
+        }),
+        mode: "draft",
+      })),
+      leftOut: [],
+    },
+    loadWhenDone,
+  );
+  if ("error" in stored) {
+    failWith(stored.error);
+    return;
+  }
+  g.propose = { ...g.propose, kind: "draft", proposedPlanId: stored.planId };
+  Object.assign(g, {
+    status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
+    error: "",
+    model: aiModel(g.workspaceId!, "draft") || MODEL,
+    finishedAt,
+  });
+}
+
 // Lists leave the definition out, as the WFE does.
 // Responses carry every field, as the WFE's gateway emits unpopulated ones:
 // "" strings, 0, null timestamps and messages. Lists leave the definition out.
@@ -1129,6 +1313,100 @@ const splitAvailable = (v: StoredVersion) =>
 /** The subgraphs an ontology's version declares, for ./ontologies.ts. */
 export const versionSubgraphs = (ontologyId: string, versionId: string) =>
   structuredClone(ontologyVersion(ontologyId, versionId)?.subgraphs || []);
+/**
+ * The sources each subgraph of a version reads, as the WFE resolves them
+ * from its generation's inputs: a mapping's source and a route's sets go to
+ * the mapping's or route's home. A source its generation no longer names,
+ * or one without a home, is left out.
+ */
+function subgraphSources(v: StoredVersion): Map<string, PlanSourceRef[]> {
+  const by = new Map<string, PlanSourceRef[]>();
+  const g = state.generations.find((x) => x.id === v.generationId);
+  const bundle = readAgentBundle(v.definition);
+  if (!g || bundle.layout.kind === "whole") return by;
+  const refs = sourceRefs(g),
+    homes = bundle.layout.homes;
+  const add = (home: string | null | undefined, id: string) => {
+    const ref = refs.get(id);
+    if (!home || !ref) return;
+    const list = by.get(home) || [];
+    if (!list.some((r) => JSON.stringify(r) === JSON.stringify(ref)))
+      by.set(home, [...list, ref]);
+  };
+  const mappings = bundle.mappings.ok ? bundle.mappings.value : [];
+  for (const m of mappings)
+    add(homes.mappings.get(m.name), mappingSource(mappings, m) || "");
+  for (const r of bundle.routes.ok ? bundle.routes.value : [])
+    for (const id of r.documents.kind === "sets"
+      ? r.documents.ids
+      : g.documentSetIds || [])
+      add(homes.routes.get(r.name), id);
+  return by;
+}
+
+/** An ontology's newest version, for ./ontology-plans.ts: what a plan is made over. */
+export const newestVersionOf = (ontologyId: string) =>
+  ontologyVersions(ontologyId)[0];
+
+/** A version's subgraphs as a plan's base, with the sources each reads. */
+export function versionPlanBase(
+  ontologyId: string,
+  versionId: string,
+): PlanBase {
+  const v = ontologyVersion(ontologyId, versionId);
+  if (!v) return null;
+  const sources = subgraphSources(v);
+  return planBaseOf(
+    readAgentBundle(v.definition).layout,
+    v.subgraphs.map((s) => ({ ...s, sources: sources.get(s.name) || [] })),
+  );
+}
+
+/**
+ * A planning generation for an ontology with no version, as the backend's
+ * ProposeOntologyPlan queues it: one live generation per ontology, then
+ * what a draft of the same request reads, titled "Plan subgraphs".
+ */
+export function queueProposal(
+  userId: string,
+  workspaceId: string,
+  ontologyId: string,
+  body: Partial<ProposeOntologyPlanRequest> & { loadWhenDone: boolean },
+): MockReply {
+  const mine = state.generations.filter((g) => g.ontologyId === ontologyId);
+  mine.forEach(advance);
+  if (mine.some(holds)) return fail("ALREADY_EXISTS", LIVE_GENERATION);
+  const resolved = draftSources(workspaceId, body);
+  if ("status" in resolved) return resolved;
+  const createdAt = now(),
+    goal = (body.goal || "").trim();
+  const g: StoredGeneration = {
+    id: id("gen"),
+    workspaceId,
+    ontologyId,
+    status: "ONTOLOGY_GENERATION_STATUS_QUEUED",
+    title: "Plan subgraphs",
+    ...(goal ? { goal } : {}),
+    ...resolved,
+    baseVersionId: "",
+    attempts: 0,
+    requestedByUserId: userId,
+    createdAt,
+    nextAttemptAt: createdAt,
+    propose: { kind: "draft", proposedPlanId: "", versionId: "" },
+  };
+  letStoppedGo(ontologyId);
+  state.generations.unshift(g);
+  state.plans.set(g.id, {
+    stepMs: knobs.ontologyStepMs ?? STEP_MS,
+    outcome: knobs.ontologyOutcome ?? "succeed",
+    propose: { loadWhenDone: body.loadWhenDone },
+  });
+  return ok({
+    generation: generationOut(g),
+  } satisfies OntologyGenerationResponse);
+}
+
 // For a caller who can't query the ontology's database (the
 // `ontologyDatabaseHidden` knob), a revised version's draft items go without
 // their cards, which Revise measured on its load, as the backend answers; a
@@ -1150,8 +1428,16 @@ const full = (v: StoredVersion, granted = false): OntologyVersion => {
     delete definition.rules;
     delete definition.parent_version_id;
   }
+  const out = listed(v);
+  if (!granted) {
+    const sources = subgraphSources(v);
+    out.subgraphs = out.subgraphs!.map((s) => ({
+      ...s,
+      sources: sources.get(s.name) || [],
+    }));
+  }
   return {
-    ...listed(v),
+    ...out,
     definition,
     splitAvailable: !granted && splitAvailable(v),
     ...(withheld ? { evidenceWithheld: true } : {}),
@@ -1194,6 +1480,16 @@ const generationOut = (
   progress: g.progress ? { ...g.progress } : null,
   continuable: !!g.continuable,
   continuedFromGenerationId: g.continuedFromGenerationId || "",
+  planStep: null,
+  propose: g.propose
+    ? {
+        kind: g.propose.kind || "draft",
+        proposedPlanId: g.propose.proposedPlanId || "",
+        versionId: g.propose.versionId || "",
+      }
+    : null,
+  // A proposal's result comes with GET .../generations/{id} only.
+  ...(!listed && g.proposal ? { proposal: g.proposal } : {}),
   revision: g.revision
     ? {
         parentVersionId: g.revision.parentVersionId || "",
@@ -1336,6 +1632,149 @@ function readPartition(value: unknown): OntologyPartition {
       constraints: homes(placed.constraints),
     },
   };
+}
+
+/**
+ * The tables, sets and table files a draft of `body`'s sources reads, as
+ * GenerateOntology resolves them (the backend's draftSources, which plans:
+ * propose shares): each connector named (every one when none is, none with
+ * noConnectors), each API source in its mode, each set, and the read table
+ * files of those sets; or the WFE's refusal, in its order of checks. A
+ * sample's (`sample`) tables must all be synced.
+ */
+export function draftSources(
+  workspaceId: string,
+  body: Partial<GenerateOntologyRequest>,
+  sample = "",
+):
+  | MockReply
+  | {
+      tables: { connectorId: string; table: string }[];
+      documentSetIds: string[];
+      documents: { id: string; setId: string }[];
+    } {
+  const wanted = body.connectorIds || [],
+    none = body.noConnectors === true;
+  const connectors = workspaceConnectors(workspaceId);
+  const unknown = wanted.find((w) => !connectors.some((c) => c.id === w));
+  if (unknown) return fail("NOT_FOUND", `connector ${unknown} not found`);
+  const named = connectors.find(
+    (c) => takesPieces(c.kind) && wanted.includes(c.id),
+  );
+  if (named)
+    return fail(
+      "INVALID_ARGUMENT",
+      `connector ${named.id} is an API source: choose it in event_sources, with a mode`,
+    );
+  const tables = connectors
+    .filter(
+      (c) =>
+        !takesPieces(c.kind) &&
+        !none &&
+        (!wanted.length || wanted.includes(c.id)),
+    )
+    .flatMap((c) =>
+      (c.tables || []).map((t) => ({ connectorId: c.id, table: t.name })),
+    );
+  // Each API source chosen, once, with a mode: read through mappings,
+  // its table joins the tables once it holds rows (an empty table is no
+  // proof of data); by extraction, its own set joins the sets once it
+  // has a text field and a piece as a document.
+  const picks = body.eventSources || [];
+  const sets = documentSets(workspaceId),
+    extracted: string[] = [];
+  for (const [i, pick] of picks.entries()) {
+    const c = connectors.find((x) => x.id === pick.connectorId);
+    if (!c) return fail("NOT_FOUND", `connector ${pick.connectorId} not found`);
+    if (!takesPieces(c.kind))
+      return fail(
+        "INVALID_ARGUMENT",
+        `connector ${c.id} is not an API source: choose it in connector_ids`,
+      );
+    if (picks.findIndex((x) => x.connectorId === c.id) < i)
+      return fail(
+        "INVALID_ARGUMENT",
+        `event_sources names the API source ${c.id} twice`,
+      );
+    if (pick.mode === "FOUNDRY_EVENT_SOURCE_MODE_EXTRACTION") {
+      if (!(c.config && pieceSettings(c.config)?.textField))
+        return fail(
+          "FAILED_PRECONDITION",
+          `the API source ${JSON.stringify(c.name)} has no text field: choose the field that holds each piece's text on its page in Foundry, then wait for its next sync`,
+        );
+      const own = sets.find(
+        (x) =>
+          x.connector?.connectorId === c.id && x.connector.stream === "pieces",
+      );
+      if (!own || !textDocumentCount(workspaceId, [own.id]))
+        return fail(
+          "FAILED_PRECONDITION",
+          `the API source ${JSON.stringify(c.name)} has no pieces as documents yet: send some, and wait for its next sync (about a minute)`,
+        );
+      extracted.push(own.id);
+      continue;
+    }
+    if (pick.mode !== "FOUNDRY_EVENT_SOURCE_MODE_STRUCTURED")
+      return fail(
+        "INVALID_ARGUMENT",
+        `choose how this ontology reads the API source ${c.id}: structured mappings or entity extraction`,
+      );
+    if (!Number(c.tables?.find((t) => t.name === "events")?.rowCount))
+      return fail(
+        "FAILED_PRECONDITION",
+        `the API source ${JSON.stringify(c.name)} has no pieces in its table yet: send some, and wait for its first sync (about a minute)`,
+      );
+    tables.push({ connectorId: c.id, table: "events" });
+  }
+  const wantedSets = body.documentSetIds || [];
+  const noSet = wantedSets.find((s) => !sets.some((x) => x.id === s));
+  if (noSet) return fail("NOT_FOUND", `document set ${noSet} not found`);
+  // An event source's set is read only through its extraction pick.
+  const pieces = sets.find(
+    (x) =>
+      wantedSets.includes(x.id) &&
+      x.connector &&
+      takesPieces(connectionKind(x.connector.connectorId) || ""),
+  );
+  if (pieces)
+    return fail(
+      "INVALID_ARGUMENT",
+      `document set ${pieces.id} holds the API source ${pieces.connector!.connectorId}'s pieces: choose that source in event_sources with mode extraction`,
+    );
+  // As the WFE records them: the sets in their order, with the sets of
+  // the API sources picked for extraction; none asked for reads none.
+  const documentSetIds = sets
+    .filter((x) => wantedSets.includes(x.id) || extracted.includes(x.id))
+    .map((x) => x.id);
+  if (documentSetIds.length > MAX_SETS)
+    return fail(
+      "INVALID_ARGUMENT",
+      `a generation reads at most ${MAX_SETS} document sets; choose fewer`,
+    );
+  // Each set's table files that have been read, as the WFE records them.
+  const documents = readTableFiles(workspaceId, documentSetIds).map((f) => ({
+    id: f.id,
+    setId: f.setId,
+  }));
+  const missing =
+    sample && ACME_TABLES.find((t) => !tables.some((x) => x.table === t));
+  if (missing)
+    return fail(
+      "FAILED_PRECONDITION",
+      `the sample's table ${missing} isn't synced: wait for its database's first sync`,
+    );
+  const count = tables.length + documents.length;
+  if (!count && !textDocumentCount(workspaceId, documentSetIds))
+    return fail(
+      "FAILED_PRECONDITION",
+      "connect your data or upload documents first: a generation reads at least one synced table, one CSV, TSV, JSON, JSONL or Parquet file that has been read, or one document set holding Markdown, MDX, text, a WebVTT transcript or a PDF whose text has been read",
+    );
+  if (count > MAX_TABLES)
+    return fail(
+      "INVALID_ARGUMENT",
+      `these connectors and sets have ${count} tables (${tables.length} synced, ${documents.length} files) and one generation covers at most ${MAX_TABLES}; choose fewer connectors or sets`,
+    );
+  return { tables, documentSetIds, documents };
 }
 
 const limitOf = (query: URLSearchParams) => {
@@ -1645,126 +2084,9 @@ export const ontologyRoutes: MockRoute[] = [
       const mine = state.generations.filter((g) => g.ontologyId === o.id);
       mine.forEach(advance);
       if (mine.some(holds)) return fail("ALREADY_EXISTS", LIVE_GENERATION);
-      const connectors = workspaceConnectors(m.workspaceId);
-      const unknown = wanted.find((w) => !connectors.some((c) => c.id === w));
-      if (unknown) return fail("NOT_FOUND", `connector ${unknown} not found`);
-      const named = connectors.find(
-        (c) => takesPieces(c.kind) && wanted.includes(c.id),
-      );
-      if (named)
-        return fail(
-          "INVALID_ARGUMENT",
-          `connector ${named.id} is an API source: choose it in event_sources, with a mode`,
-        );
-      const tables = connectors
-        .filter(
-          (c) =>
-            !takesPieces(c.kind) &&
-            !none &&
-            (!wanted.length || wanted.includes(c.id)),
-        )
-        .flatMap((c) =>
-          (c.tables || []).map((t) => ({ connectorId: c.id, table: t.name })),
-        );
-      // Each API source chosen, once, with a mode: read through mappings,
-      // its table joins the tables once it holds rows (an empty table is no
-      // proof of data); by extraction, its own set joins the sets once it
-      // has a text field and a piece as a document.
-      const picks = body.eventSources || [];
-      const sets = documentSets(m.workspaceId),
-        extracted: string[] = [];
-      for (const [i, pick] of picks.entries()) {
-        const c = connectors.find((x) => x.id === pick.connectorId);
-        if (!c)
-          return fail("NOT_FOUND", `connector ${pick.connectorId} not found`);
-        if (!takesPieces(c.kind))
-          return fail(
-            "INVALID_ARGUMENT",
-            `connector ${c.id} is not an API source: choose it in connector_ids`,
-          );
-        if (picks.findIndex((x) => x.connectorId === c.id) < i)
-          return fail(
-            "INVALID_ARGUMENT",
-            `event_sources names the API source ${c.id} twice`,
-          );
-        if (pick.mode === "FOUNDRY_EVENT_SOURCE_MODE_EXTRACTION") {
-          if (!(c.config && pieceSettings(c.config)?.textField))
-            return fail(
-              "FAILED_PRECONDITION",
-              `the API source ${JSON.stringify(c.name)} has no text field: choose the field that holds each piece's text on its page in Foundry, then wait for its next sync`,
-            );
-          const own = sets.find(
-            (x) =>
-              x.connector?.connectorId === c.id &&
-              x.connector.stream === "pieces",
-          );
-          if (!own || !textDocumentCount(m.workspaceId, [own.id]))
-            return fail(
-              "FAILED_PRECONDITION",
-              `the API source ${JSON.stringify(c.name)} has no pieces as documents yet: send some, and wait for its next sync (about a minute)`,
-            );
-          extracted.push(own.id);
-          continue;
-        }
-        if (pick.mode !== "FOUNDRY_EVENT_SOURCE_MODE_STRUCTURED")
-          return fail(
-            "INVALID_ARGUMENT",
-            `choose how this ontology reads the API source ${c.id}: structured mappings or entity extraction`,
-          );
-        if (!Number(c.tables?.find((t) => t.name === "events")?.rowCount))
-          return fail(
-            "FAILED_PRECONDITION",
-            `the API source ${JSON.stringify(c.name)} has no pieces in its table yet: send some, and wait for its first sync (about a minute)`,
-          );
-        tables.push({ connectorId: c.id, table: "events" });
-      }
-      const wantedSets = body.documentSetIds || [];
-      const noSet = wantedSets.find((s) => !sets.some((x) => x.id === s));
-      if (noSet) return fail("NOT_FOUND", `document set ${noSet} not found`);
-      // An event source's set is read only through its extraction pick.
-      const pieces = sets.find(
-        (x) =>
-          wantedSets.includes(x.id) &&
-          x.connector &&
-          takesPieces(connectionKind(x.connector.connectorId) || ""),
-      );
-      if (pieces)
-        return fail(
-          "INVALID_ARGUMENT",
-          `document set ${pieces.id} holds the API source ${pieces.connector!.connectorId}'s pieces: choose that source in event_sources with mode extraction`,
-        );
-      // As the WFE records them: the sets in their order, with the sets of
-      // the API sources picked for extraction; none asked for reads none.
-      const documentSetIds = sets
-        .filter((x) => wantedSets.includes(x.id) || extracted.includes(x.id))
-        .map((x) => x.id);
-      if (documentSetIds.length > MAX_SETS)
-        return fail(
-          "INVALID_ARGUMENT",
-          `a generation reads at most ${MAX_SETS} document sets; choose fewer`,
-        );
-      // Each set's table files that have been read, as the WFE records them.
-      const documents = readTableFiles(m.workspaceId, documentSetIds).map(
-        (f) => ({ id: f.id, setId: f.setId }),
-      );
-      const missing =
-        sample && ACME_TABLES.find((t) => !tables.some((x) => x.table === t));
-      if (missing)
-        return fail(
-          "FAILED_PRECONDITION",
-          `the sample's table ${missing} isn't synced: wait for its database's first sync`,
-        );
-      const count = tables.length + documents.length;
-      if (!count && !textDocumentCount(m.workspaceId, documentSetIds))
-        return fail(
-          "FAILED_PRECONDITION",
-          "connect your data or upload documents first: a generation reads at least one synced table, one CSV, TSV, JSON, JSONL or Parquet file that has been read, or one document set holding Markdown, MDX, text, a WebVTT transcript or a PDF whose text has been read",
-        );
-      if (count > MAX_TABLES)
-        return fail(
-          "INVALID_ARGUMENT",
-          `these connectors and sets have ${count} tables (${tables.length} synced, ${documents.length} files) and one generation covers at most ${MAX_TABLES}; choose fewer connectors or sets`,
-        );
+      const resolved = draftSources(m.workspaceId, body, sample);
+      if ("status" in resolved) return resolved;
+      const { tables, documentSetIds, documents } = resolved;
       const createdAt = now();
       const g: StoredGeneration = {
         id: id("gen"),

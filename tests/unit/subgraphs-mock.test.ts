@@ -330,8 +330,16 @@ describe("a partition on :revise", () => {
     });
     const made = (await call("GET", `${O}/versions/${again.resultVersionId}`))
       .body.version;
+    // Read alone, each subgraph names the sources its mappings read.
     expect(made.subgraphs).toEqual([
-      { name: "everything", description: "All of it.", types: 3 },
+      {
+        name: "everything",
+        description: "All of it.",
+        types: 3,
+        sources: expect.arrayContaining([
+          { table: { connectorId: "conn_acme_stripe", table: "customers" } },
+        ]),
+      },
     ]);
     const items = made.definition.draft.draft.items;
     expect(Object.keys(items).filter((i) => i.startsWith("subgraph."))).toEqual(

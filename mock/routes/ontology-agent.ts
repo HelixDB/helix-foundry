@@ -4,9 +4,13 @@ import type {
   AgentBundleDefinition,
   AgentDraftItem,
   AgentDraftQuestion,
+  AgentPlanEntry,
+  AgentPlanFinding,
+  AgentPlanResult,
   Connector,
   SyncedTable,
 } from "../../src/shared/wfe";
+import { subgraphName } from "../../src/web/areas/ontology/subgraphs";
 import { PROFILE_DEFAULTS } from "../../src/web/areas/ontology/enrichment-fields";
 import { PEOPLE } from "../fixtures/sales-graph";
 import { measureClues } from "./enrichment";
@@ -572,4 +576,146 @@ export function draftTitle(goal: string): string {
     .join("")
     .replace(DANGLING, "");
   return kept.charAt(0).toUpperCase() + kept.slice(1);
+}
+
+// ---------------------------------------------------------------- Plans
+
+/**
+ * One source of a draft proposal's inventory (plan_request's draft
+ * sources): its agent id (a table's src_…, a file's document id, a set's
+ * id), its kind and name, the group its name puts it in (a table's schema,
+ * else its connection; a file's set; "documents" for a set), and the ids of
+ * the tables its foreign keys reference.
+ */
+export type PlanSource = {
+  id: string;
+  kind: "table" | "file" | "set";
+  name: string;
+  group: string;
+  references: string[];
+};
+
+/** A group's name as a subgraph name: lower-case, `_` for the rest, never reserved. */
+function groupName(group: string, taken: Set<string>): string {
+  const base =
+    group
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, "_")
+      .replace(/^[^a-z]+/, "")
+      .replace(/_+$/, "")
+      .slice(0, 48) || "part";
+  let name = subgraphName(base) ? base : `${base}_part`;
+  for (let n = 2; taken.has(name); n++) name = `${base}_${n}`;
+  taken.add(name);
+  return name;
+}
+
+/**
+ * The mock's stand-in for the ontology agent's Plan call in draft mode: its
+ * sources grouped by schema (or connection, set), the tables referenced
+ * from two or more groups drafted first as `core`, used by every group
+ * that references them; a group over `unitCap` sources split in parts
+ * (over_cap_split), and past 16 subgraphs the last merged
+ * (too_many_subgraphs). One group in all suggests one draft. Deterministic.
+ */
+export function proposePlan(
+  sources: readonly PlanSource[],
+  unitCap: number,
+): Extract<AgentPlanResult, { draft: unknown }> {
+  const findings: AgentPlanFinding[] = [];
+  const groupOf = new Map(sources.map((s) => [s.id, s.group]));
+  // The tables groups other than their own reference.
+  const referrers = new Map<string, Set<string>>();
+  for (const s of sources)
+    for (const r of s.references) {
+      const own = groupOf.get(r);
+      if (own === undefined) continue;
+      const by = referrers.get(r) ?? new Set<string>();
+      by.add(s.group);
+      referrers.set(r, by);
+    }
+  const core = new Set(
+    sources
+      .filter((s) => (referrers.get(s.id)?.size ?? 0) >= 2)
+      .map((s) => s.id),
+  );
+  const groups = new Map<string, PlanSource[]>();
+  for (const s of sources) {
+    if (core.has(s.id)) continue;
+    groups.set(s.group, [...(groups.get(s.group) ?? []), s]);
+  }
+  const taken = new Set<string>(),
+    entries: AgentPlanEntry[] = [];
+  if (core.size) {
+    taken.add("core");
+    entries.push({
+      name: "core",
+      description: "What the other subgraphs share.",
+      uses: [],
+      sources: sources.filter((s) => core.has(s.id)).map((s) => s.id),
+    });
+  }
+  for (const [group, members] of groups) {
+    const name = groupName(group, taken),
+      uses =
+        core.size && members.some((m) => m.references.some((r) => core.has(r)))
+          ? ["core"]
+          : [];
+    const parts = Math.max(1, Math.ceil(members.length / Math.max(1, unitCap)));
+    const names = [
+      name,
+      ...Array.from({ length: parts - 1 }, (_, i) =>
+        groupName(`${name}_${i + 2}`, taken),
+      ),
+    ];
+    if (parts > 1)
+      findings.push({
+        kind: "over_cap_split",
+        subgraph: name,
+        into: names,
+        units: members.length,
+      });
+    names.forEach((n, i) =>
+      entries.push({
+        name: n,
+        description: `Everything from ${group}.`.slice(0, 240),
+        uses,
+        sources: members.slice(i * unitCap, (i + 1) * unitCap).map((m) => m.id),
+      }),
+    );
+  }
+  while (entries.length > 16) {
+    const last = entries.pop()!,
+      into = entries[entries.length - 1]!;
+    into.sources = [...into.sources, ...last.sources];
+    into.uses = [...new Set([...into.uses, ...last.uses])].filter(
+      (u) => u !== into.name,
+    );
+    findings.push({
+      kind: "too_many_subgraphs",
+      subgraph: last.name,
+      into: into.name,
+    });
+  }
+  const names = entries.map((e) => e.name);
+  return {
+    status: "done",
+    findings,
+    draft: {
+      suggest: entries.length > 1 ? "plan" : "one_draft",
+      reason:
+        entries.length > 1
+          ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)} share little${core.size ? " beyond core" : ""}: each drafts on its own.`
+          : "These sources hang together: one draft covers them.",
+      subgraphs: entries,
+      left_out: [],
+    },
+    usage: {
+      input: 1200,
+      cache_read: 0,
+      cache_write: 0,
+      output: 300,
+      usd: 0.04,
+    },
+  };
 }
