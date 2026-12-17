@@ -69,12 +69,49 @@ func (v *OntologyVersion) LoadLabel() LoadLabel {
 
 // OntologyVersionSubgraph is one subgraph a version declares: a
 // `[subgraphs.<name>]` table of its ontology.toml, with how many of its types
-// name it as their `subgraph`. Its JSON is the stored column's and the
-// answer's.
+// name it as their `subgraph`, and, for an agent draft whose engine reported
+// them (contract 4.49.0 DraftView subgraphs), the digest of what it holds and
+// the source ids its mappings and routes read. Its JSON is the stored
+// column's and the answer's.
 type OntologyVersionSubgraph struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Types       int    `json:"types"`
+	// Digest is "sha256:<hex>" of the subgraph's own items and the exports
+	// it uses, its name left out; "" when the draft reported none (it can't
+	// be verified).
+	Digest  string   `json:"digest,omitempty"`
+	Sources []string `json:"sources,omitempty"`
+}
+
+// MergeDraftSubgraphs adds to subgraphs (OntologySubgraphs' list) the digest
+// and sources a definition's DraftView reports for each, by name: draftJSON
+// is the stored definition's `draft`, whose `subgraphs` is
+// [{"name", "digest", "sources"}]. A draft that does not read, or reports
+// none, adds nothing, and a name the list doesn't hold is left out.
+//
+//	MergeDraftSubgraphs([]OntologyVersionSubgraph{{Name: "core"}},
+//		json.RawMessage(`{"subgraphs": [{"name": "core", "digest": "sha256:ab", "sources": ["src_1"]}]}`))
+//	// [{Name: "core", Digest: "sha256:ab", Sources: ["src_1"]}]
+func MergeDraftSubgraphs(subgraphs []OntologyVersionSubgraph, draftJSON json.RawMessage) []OntologyVersionSubgraph {
+	var draft struct {
+		Subgraphs []struct {
+			Name    string   `json:"name"`
+			Digest  string   `json:"digest"`
+			Sources []string `json:"sources"`
+		} `json:"subgraphs"`
+	}
+	if len(draftJSON) == 0 || json.Unmarshal(draftJSON, &draft) != nil {
+		return subgraphs
+	}
+	for _, reported := range draft.Subgraphs {
+		i := slices.IndexFunc(subgraphs, func(s OntologyVersionSubgraph) bool { return s.Name == reported.Name })
+		if i < 0 {
+			continue
+		}
+		subgraphs[i].Digest, subgraphs[i].Sources = reported.Digest, reported.Sources
+	}
+	return subgraphs
 }
 
 const (

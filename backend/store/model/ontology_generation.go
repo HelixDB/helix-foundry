@@ -70,6 +70,18 @@ type OntologyGeneration struct {
 	// still holds its turn's state, which a generation of the ontology may
 	// continue (Input.ContinueFrom).
 	Continuable bool
+	// PlanID is a plan step's plan (Input.Plan); nil for every other
+	// generation, a plan's proposal included.
+	PlanID *string
+	// SpentUSDMicros is what every attempt of the generation spent, added at
+	// each attempt's end; 0 for one from before it was kept.
+	SpentUSDMicros int64
+	// Proposal is a planning generation's (Input.Propose) Plan result, as the
+	// engine returned it; GetOntologyGeneration reads it, lists leave it out.
+	Proposal json.RawMessage
+	// ProposedPlanID is the plan a draft proposal made, read by
+	// GetOntologyGeneration only.
+	ProposedPlanID *string
 }
 
 // OntologyGenerationLane is which of the ontology worker's queues a claim
@@ -327,6 +339,15 @@ type OntologyGenerationInput struct {
 	// its first turn carries on from it (Progress.Resume) with caps of its
 	// own. Empty for a draft from the brief.
 	ContinueFrom string `json:"continue_from,omitempty"`
+	// Plan is a plan step's place in its plan, nil for any other
+	// generation; only AdvanceOntologyPlan queues one.
+	Plan *OntologyPlanStep `json:"plan,omitempty"`
+	// Scope is a scoped draft's scope (the engine's Start.scope); only plan
+	// steps carry one.
+	Scope *OntologyScope `json:"scope,omitempty"`
+	// Propose is a planning generation, which drafts nothing: it proposes a
+	// plan, or a version's split.
+	Propose *OntologyPropose `json:"propose,omitempty"`
 }
 
 // FirstDraftLoadTokenPrefix, then the generation's id, is the client token
@@ -397,6 +418,17 @@ type OntologyGenerationOutcome struct {
 	ModelProvider string
 	InputTokens   int
 	OutputTokens  int
+	// SpentUSDMicros is what the attempt spent, added to the generation's.
+	SpentUSDMicros int64
+	// Proposal is a planning generation's Plan result, stored whatever the
+	// attempt ended as; only a generation with Input.Propose holds one.
+	Proposal json.RawMessage
+	// ProposedPlan is set exactly with the success of a draft proposal
+	// (Input.Propose kind draft), which succeeds without a Result: the plan
+	// it makes, proposed over Input.Propose.BaseVersionID, replacing an
+	// older proposed plan of the ontology. A plan running or holding fails
+	// the proposal for good in its place.
+	ProposedPlan *ProposedPlan
 	// Load is set only beside Result, for a first draft
 	// (OntologyGenerationInput.LoadWhenReady) that a load takes and the
 	// month's budget has room for: the load of Result that storing it
