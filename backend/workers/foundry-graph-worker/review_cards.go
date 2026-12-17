@@ -52,7 +52,8 @@ import (
 const (
 	// reviewLoadsInFlight is how many loads' claims a tick reads at once.
 	reviewLoadsInFlight = 4
-	// reviewLease is how long a claim of owed documents is held.
+	// reviewLease is how long a claim of owed documents is held, at least:
+	// reviewLeaseFor lengthens it for a longer Helix timeout.
 	reviewLease = 2 * time.Minute
 	// reviewReadGap is the least time between two reads of one database.
 	reviewReadGap = 2 * time.Second
@@ -108,14 +109,26 @@ type indexer struct {
 	gateway  graphproxy.Querier
 	workerID string
 	now      func() time.Time
+	// lease is how long a claim of owed documents is held (reviewLeaseFor).
+	lease time.Duration
 	// readGap is the least time between two reads of one database.
 	readGap time.Duration
 	// housekept is when the last housekeeping ran.
 	housekept time.Time
 }
 
-func newIndexer(db reviewStore, dbs ports.Databases, gateway graphproxy.Querier, workerID string) *indexer {
-	return &indexer{db: db, dbs: dbs, gateway: gateway, workerID: workerID, now: time.Now, readGap: reviewReadGap}
+func newIndexer(db reviewStore, dbs ports.Databases, gateway graphproxy.Querier, workerID string, lease time.Duration) *indexer {
+	return &indexer{db: db, dbs: dbs, gateway: gateway, workerID: workerID, now: time.Now, lease: lease, readGap: reviewReadGap}
+}
+
+// reviewLeaseFor is a claim's lease under foundry.graph.helix_timeout_secs:
+// reviewLease, or twice the timeout once that is longer, as the graph's own
+// lease must be, so a claim read through the gateway (which waits the
+// timeout and 10s more) still holds when its cards are stored. A claim whose
+// reads are split after failures may still outlast it; its documents are
+// then claimed and read again.
+func reviewLeaseFor(helixTimeoutSecs int) time.Duration {
+	return max(reviewLease, 2*time.Duration(helixTimeoutSecs)*time.Second)
 }
 
 // tick runs one round: housekeeping, then claims until none is due.
@@ -124,7 +137,7 @@ func (x *indexer) tick(ctx context.Context) {
 		log.From(ctx).Warn("review cards: housekeeping failed", "err", err)
 	}
 	for ctx.Err() == nil {
-		claims, err := x.db.ClaimFoundryReviewDocuments(ctx, x.workerID, reviewLease)
+		claims, err := x.db.ClaimFoundryReviewDocuments(ctx, x.workerID, x.lease)
 		if err != nil {
 			log.From(ctx).Warn("review cards: claim failed", "err", err)
 			return

@@ -176,6 +176,11 @@ spec:
             - { name: HELIX_FOUNDRY__ONTOLOGY__AGENT__MAX_WORK_BYTES, value: {{ .Values.agentWork.maxJobBytes | int64 | quote }} }
             - { name: HELIX_FOUNDRY__GRAPH__AGENT__CACHE_KEEP_BYTES, value: {{ .Values.agentWork.keepBytes | int64 | quote }} }
             - { name: HELIX_FOUNDRY__ONTOLOGY__AGENT__CACHE_KEEP_BYTES, value: {{ .Values.agentWork.keepBytes | int64 | quote }} }
+            # Each Helix request of a load, a revision and an audit, and a
+            # load's lease and first retry's wait, each at least twice it.
+            - { name: HELIX_FOUNDRY__GRAPH__HELIX_TIMEOUT_SECS, value: {{ .Values.graph.helixTimeoutSecs | int64 | quote }} }
+            - { name: HELIX_FOUNDRY__GRAPH__LEASE, value: {{ .Values.graph.lease | quote }} }
+            - { name: HELIX_FOUNDRY__GRAPH__RETRY_BACKOFF, value: {{ .Values.graph.retryBackoff | quote }} }
             - { name: HELIX_FOUNDRY__AI__DEFAULT__PROVIDER, value: {{ .Values.ai.provider | quote }} }
             {{- if .Values.ai.baseUrl }}
             - { name: HELIX_FOUNDRY__AI__DEFAULT__BASE_URL, value: {{ .Values.ai.baseUrl | quote }} }
