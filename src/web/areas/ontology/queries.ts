@@ -28,6 +28,8 @@ import type {
   ProposeOntologyPlanRequest,
   QuestionResponse,
   RateQuestionRequest,
+  RunOntologyPlanRequest,
+  UpdateOntologyPlanRequest,
   ResearchCompanyResponse,
   SetCurrentOntologyVersionRequest,
   StopLoadEnrichmentResponse,
@@ -709,5 +711,43 @@ export const createOntologyPlan = async (
     mode: first?.mode === "redraft" ? "redraft" : "add",
     dependents: !!body.plan.includeDependents,
   });
+  return r;
+};
+
+/**
+ * A proposed plan's new subgraphs, at the revision the page read
+ * (FOUNDRY_SUBGRAPH_PLAN_STALE when it moved on): answers the plan as
+ * stored, with its new estimate.
+ */
+export const updateOntologyPlan = (
+  ws: string,
+  o: string,
+  planId: string,
+  body: UpdateOntologyPlanRequest,
+) =>
+  api<OntologyPlanResponse>(`${at(ws, o)}/plans/${enc(planId)}`, body, "PATCH");
+
+/**
+ * Confirms, continues, pauses or cancels a plan at the revision the page
+ * read: answers the plan after it. A confirm or a continue may queue a
+ * step, which the job dock follows.
+ */
+export const runOntologyPlan = async (
+  ws: string,
+  o: string,
+  planId: string,
+  body: RunOntologyPlanRequest,
+) => {
+  const r = await api<OntologyPlanResponse>(
+    `${at(ws, o)}/plans/${enc(planId)}:run`,
+    body,
+  );
+  const live = r.plan?.steps?.findLast(
+    (s) =>
+      s.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" ||
+      s.status === "ONTOLOGY_GENERATION_STATUS_RUNNING",
+  );
+  if (live)
+    watchJob(ws, { kind: "generation", ontologyId: o, id: live.generationId });
   return r;
 };

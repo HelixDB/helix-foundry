@@ -19,6 +19,7 @@ import { LoadRuleBreaksPage } from "./load-rule-breaks";
 import { LoadPage } from "./loads";
 import { NewOntologyPage } from "./new-ontology";
 import { OpenOntology } from "./ontologies";
+import { PlanPage } from "./plan";
 import { SampleTour } from "./sample-tour";
 import { OntologyScope } from "./scope";
 import { VersionPage } from "./version";
@@ -70,6 +71,11 @@ export function OntologyVersionPage() {
 export function OntologyGenerationPage() {
   const { generationId = "" } = useParams();
   return <GenerationPage key={generationId} generationId={generationId} />;
+}
+// /ontology/:ontologyId/plans/:planId
+export function OntologyPlanPage() {
+  const { planId = "" } = useParams();
+  return <PlanPage key={planId} planId={planId} />;
 }
 // /ontology/:ontologyId/loads/:loadId
 export function OntologyLoadPage() {
@@ -140,6 +146,7 @@ export function OntologyRoutes() {
           path="generations/:generationId"
           element={<OntologyGenerationPage />}
         />
+        <Route path="plans/:planId" element={<OntologyPlanPage />} />
         <Route path="loads/:loadId" element={<OntologyLoadPage />} />
         <Route
           path="loads/:loadId/rule-breaks"
