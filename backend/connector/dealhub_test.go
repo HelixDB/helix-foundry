@@ -117,7 +117,7 @@ type dealhubInstance struct {
 	// quotes are as getQuoteById answers each, with every feature.
 	quotes []map[string]any
 	// ghosts are listed quotes that are gone by the time they are read.
-	ghosts []string
+	ghosts          []string
 	users, versions []map[string]any
 	products        map[string][]map[string]any
 	docs            map[string][]byte
@@ -623,7 +623,7 @@ func TestDealhubDiscover(t *testing.T) {
 	})
 	t.Run("a token DealHub rejects is the credential, naming the host", func(t *testing.T) {
 		for name, edit := range map[string]func(*dealhubInstance){
-			"Unauthenticated": func(d *dealhubInstance) { d.auth = "Bearer another" },
+			"Unauthenticated":     func(d *dealhubInstance) { d.auth = "Bearer another" },
 			"a 403 with no words": func(d *dealhubInstance) { d.refuse["/api/v2/quotes"] = dealhubRefusal{http.StatusForbidden, ""} },
 		} {
 			d := newDealhubInstance(t)
@@ -661,7 +661,7 @@ func TestDealhubDiscover(t *testing.T) {
 	t.Run("a 400 is DealHub's words, never the credential or a setting", func(t *testing.T) {
 		for words, want := range map[string]string{
 			"Cannot complete request execution as there is no active Version configured.": "DealHub refused to read its quotes because no version is active; activate a version in DealHub",
-			"Request failed: something else": "DealHub refused to read its quotes: Request failed: something else",
+			"Request failed: something else":                                              "DealHub refused to read its quotes: Request failed: something else",
 		} {
 			d := newDealhubInstance(t)
 			d.refuse["/api/v2/quotes"] = dealhubRefusal{http.StatusBadRequest, words}
@@ -810,7 +810,7 @@ func TestDealhubSync(t *testing.T) {
 	})
 	t.Run("answers that aren't DealHub's fail", func(t *testing.T) {
 		for body, want := range map[string]string{
-			`{"info":{}}`: "an answer without its quotes",
+			`{"info":{}}`:   "an answer without its quotes",
 			`{"quotes":[]}`: "an answer that doesn't say whether more quotes follow",
 			`{"info":{"more_results_matching_the_request":false},"quotes":[{"status":"Won"}]}`: "a quote without its id",
 		} {
@@ -1024,11 +1024,11 @@ func TestDealhubDocuments(t *testing.T) {
 	})
 	t.Run("drops the PDF DealHub says a quote has none of, and fails on other words", func(t *testing.T) {
 		for words, dropped := range map[string]bool{
-			"Cannot retrieve the document for the quote in 'Draft' status.":        true,
-			"Entity (ID = q_sent) not found":                                       true,
-			"EXCEL is not supported by the quote playbook.":                        true,
-			"Cannot generate PDF for the submitted quote (submitted with EXCEL)":   true,
-			"The quote does not have a template specified.":                        true,
+			"Cannot retrieve the document for the quote in 'Draft' status.":               true,
+			"Entity (ID = q_sent) not found":                                              true,
+			"EXCEL is not supported by the quote playbook.":                               true,
+			"Cannot generate PDF for the submitted quote (submitted with EXCEL)":          true,
+			"The quote does not have a template specified.":                               true,
 			"Cannot complete request execution as there is no active Version configured.": false,
 			"Unexpected error": false,
 		} {
