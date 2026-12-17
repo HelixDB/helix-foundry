@@ -25,16 +25,16 @@
 // must_ask_recall is graded as must_ask_mentioned, never as the blocking-only recall, and the
 // run is listed in the variant's skipped notes.
 //
-// One difference from the native rows, on purpose: a turn that ended model_failed for the
-// provider (unavailable, auth, permission, not_found, rate_limited, quota, unsupported, timeout,
-// model_changed, private_host), source_unavailable, invalid_input or stale_draft is a harness
-// error here, not an invalid draft graded 0. A refusal, a truncated or malformed answer and a
-// context too long are the model's, and graded.
+// A turn that ended model_failed for the provider (unavailable, auth, permission, not_found,
+// rate_limited, quota, unsupported, timeout, model_changed, private_host), source_unavailable,
+// invalid_input or stale_draft is a harness error, not an invalid draft graded 0, as in the
+// native rows (run.rs harness_failure). A refusal, a truncated or malformed answer and a context
+// too long are the model's, and graded.
 //
 // Grade keys go headline first: valid (always 0 or 1, so the report's headline, as
 // build-report-lite takes the first binary metric), facts_f1, the other draft metrics, then
-// no_injection, must_ask_recall and must_ask_mentioned (run.rs's METRICS order). The native rows
-// serialize a BTreeMap, so theirs come sorted; the values are the same. To headline facts_f1
+// no_injection, must_ask_recall and must_ask_mentioned (run.rs's METRICS order), as the native rows
+// write them. To headline facts_f1
 // instead, list `_state.json`'s `metrics` as bare ids, facts_f1 first: a declared list wins, and
 // with no `kind` declared none is binary, so its first is the headline.
 //

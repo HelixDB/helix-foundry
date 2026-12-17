@@ -38,7 +38,7 @@ Traps when lining these up with the schema:
 
 - Count rows that have a `grade`, not lines: Rust and adapter files hold failures; Go's don't. loop.md's "n × R rows" check (line 149) is graded rows plus open errors.
 - Don't mix rep numbering in one variant directory. Variants pair by `prompt_id`.
-- Copy `summary.json` `metrics` (Go, and Rust `run --hillclimb`, `assess`, `titles`) into `_state.json` `metrics`. Without them the lite report infers metrics from the rows (`inferMetrics`): first-seen key order (Rust's come sorted, a `BTreeMap`), any key with an explanation as judge kind (Go graders and Rust `assess`/`titles` explain code metrics), a float that is all 0 or 1 as binary. The headline is then not reliably `valid` or `pass`.
+- Copy `summary.json` `metrics` (Go, and Rust `run --hillclimb`, `assess`, `titles`) into `_state.json` `metrics`. Without them the lite report infers metrics from the rows (`inferMetrics`): first-seen key order (Rust writes them headline-first, `Results::order_grades`), any key with an explanation as judge kind (Go graders and Rust `assess`/`titles` explain code metrics), a float that is all 0 or 1 as binary. The headline is then not reliably `valid` or `pass`.
 - Rust `meta.status` is not the report's `status`: `assess` writes `assessed`, `invalid`, `failed`; `titles` `titled`, `no_title`, `invalid`, `failed`; `run` the engine's own state.
 - Rust rows have no `cost_usd`: price `usage` from `contract/ontology_agent/catalog.json`, or sum `meta.engine_usd`. Never write $0 for "not measured".
 
