@@ -4063,9 +4063,10 @@ export function suggestedName(
     case "sevdesk":
       return "sevdesk";
     case "dealhub": {
-      const host =
-        form.instance === "other" ? dealhubHost(form.host) : "";
-      return host ? `DealHub (${host.replace(/\.dealhub\.io$/, "")})` : "DealHub";
+      const host = form.instance === "other" ? dealhubHost(form.host) : "";
+      return host
+        ? `DealHub (${host.replace(/\.dealhub\.io$/, "")})`
+        : "DealHub";
     }
     case "slack":
       return "Slack";

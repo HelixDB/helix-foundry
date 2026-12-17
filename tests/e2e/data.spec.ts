@@ -837,7 +837,9 @@ test("connects DealHub on its instance's host with a client ID and secret, and s
   // Other asks for the host.
   await form.getByRole("combobox", { name: "Instance" }).click();
   await page.getByRole("option", { name: /^Other/ }).click();
-  await form.getByLabel("Host", { exact: true }).fill("acme-sandbox.dealhub.io");
+  await form
+    .getByLabel("Host", { exact: true })
+    .fill("acme-sandbox.dealhub.io");
   await secretField.fill(secret("bad"));
   await test();
   await expect(form.getByRole("alert")).toHaveText(

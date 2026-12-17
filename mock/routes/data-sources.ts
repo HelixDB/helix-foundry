@@ -10613,9 +10613,7 @@ export function prepare(
       } catch {
         // Not a URL: refused below.
       }
-      if (
-        !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.dealhub\.io$/.test(host)
-      )
+      if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.dealhub\.io$/.test(host))
         return invalid(
           "choose your DealHub instance's host: service-us2.dealhub.io (US), service-eu2.dealhub.io (EU), api.dealhub.io, or another <name>.dealhub.io host, such as a sandbox's",
         );

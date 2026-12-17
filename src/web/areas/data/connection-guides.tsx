@@ -782,12 +782,11 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         aren’t sure: the token works on its own instance’s host only.
       </li>
       <li>
-        Paste the client ID and secret below (a token that is one secret goes
-        in Client secret, with Client ID blank). Foundry only reads: every
-        quote with its line items, playbook answers and approvals, the users,
-        the versions and the active version’s products, and each submitted
-        quote’s PDF (the newest 1,000). Users’ phone numbers and addresses are
-        left out.
+        Paste the client ID and secret below (a token that is one secret goes in
+        Client secret, with Client ID blank). Foundry only reads: every quote
+        with its line items, playbook answers and approvals, the users, the
+        versions and the active version’s products, and each submitted quote’s
+        PDF (the newest 1,000). Users’ phone numbers and addresses are left out.
       </li>
       <li>
         DealHub lists no changes, so every sync reads everything, one request

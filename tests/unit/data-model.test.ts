@@ -3273,7 +3273,10 @@ describe("credential forms", () => {
 
   it("sends a DealHub host from its instance, a client ID and secret, trimmed", () => {
     const secret = "s9".repeat(16);
-    const empty = emptyForm("dealhub");
+    const empty = emptyForm("dealhub") as Extract<
+      ConnectionForm,
+      { kind: "dealhub" }
+    >;
     expect(empty).toEqual({
       kind: "dealhub",
       instance: "",

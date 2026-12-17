@@ -1508,9 +1508,8 @@ describe("testing and creating", () => {
       call("PATCH", `${base()}/connectors/${c.id}`, { config });
     ok(update(dh({ clientId: "cid888", clientSecret: "" })));
     expect(
-      refusal(
-        update(dh({ host: "service-eu2.dealhub.io", clientSecret: "" })),
-      ).message,
+      refusal(update(dh({ host: "service-eu2.dealhub.io", clientSecret: "" })))
+        .message,
     ).toBe(
       "these settings connect to a different server; enter the credential again",
     );

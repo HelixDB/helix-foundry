@@ -1239,7 +1239,11 @@ export function ConnectionForm({
                 options={[
                   { value: "us", label: "US", hint: DEALHUB_HOSTS.us },
                   { value: "eu", label: "EU", hint: DEALHUB_HOSTS.eu },
-                  { value: "api", label: "api.dealhub.io", hint: DEALHUB_HOSTS.api },
+                  {
+                    value: "api",
+                    label: "api.dealhub.io",
+                    hint: DEALHUB_HOSTS.api,
+                  },
                   { value: "other", label: "Other", hint: "a sandbox’s host" },
                 ]}
               />
@@ -1282,8 +1286,8 @@ export function ConnectionForm({
               />
             </label>
             <p className="span2 muted small">
-              Leave Client ID blank for a token that is one secret. Use a
-              token an administrator made, which sees every quote.
+              Leave Client ID blank for a token that is one secret. Use a token
+              an administrator made, which sees every quote.
             </p>
           </>
         )}
