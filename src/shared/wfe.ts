@@ -1887,7 +1887,7 @@ export type ConnectorConfig =
   | { googleAds: GoogleAdsConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }
   | { sevdesk: SevdeskConnectorConfig }
-  | { dealhub: DealhubConnectorConfig };
+  | { dealhub: DealhubConnectorConfig }
   | { apollo: ApolloConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
