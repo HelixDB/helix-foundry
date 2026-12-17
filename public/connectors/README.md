@@ -203,3 +203,5 @@ Brand guidelines: https://www.microsoft.com/en-us/legal/intellectualproperty/tra
 Used to name the integration (nominative use); the mark belongs to its owner.
 
 Apollo has no logo file: Apollo publishes no licence for its mark, so its tiles draw Lucide's generic Rocket icon (`generic` in `src/web/kit/SourceLogo.tsx`).
+
+Clay has no logo file: Clay grants no licence to use its logo in others' products, so its tile draws Lucide's generic Sheet icon (`generic` in `src/web/kit/SourceLogo.tsx`).

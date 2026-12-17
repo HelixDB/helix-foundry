@@ -106,8 +106,8 @@ export function ClayGuide({
       <ul className="dc-unavailable">
         <li>
           Clay can’t give each send its own <code>client_token</code>, so the
-          body leaves it out: Foundry stores the same body sent again within a
-          minute once.
+          body leaves it out: Foundry takes each call as a send of its own, and
+          a row sent again replaces its piece, which changes nothing.
         </li>
         <li>
           A cell that already holds a result doesn’t run again while the table’s{" "}

@@ -121,8 +121,8 @@ const labels: Record<string, string> = {
   clay: "Clay",
 };
 // Kinds without a logo file draw these. Clay grants no licence to its logo
-// for others' products, so its tile draws a sheet, as SAP HANA's draws a
-// generic mark.
+// for others' products, so its tile draws a sheet, as DealHub's and Apollo's
+// draw generic marks (public/connectors/README.md).
 const generic: Record<string, LucideIcon> = {
   events: Braces,
   clay: Sheet,

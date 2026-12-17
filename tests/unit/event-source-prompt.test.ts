@@ -582,8 +582,8 @@ describe("eventSourcePrompt over HTTP", () => {
       "The rules under Send hold, with `data` for `data_json`: the piece itself as a JSON object, not as text.",
     ],
     [
-      "client_token optional, and what leaving it out does",
-      "`client_token` is optional, and worth sending: without one, Foundry takes the body for the send, so the same body sent again within the same minute is stored once, and a retry after that stores the pieces again (which changes nothing, as pieces are merged by id). With one, a retry is the same send whenever it comes.",
+      "a client_token with every call",
+      "Send a `client_token` with every call: a new random value (a UUID) for each send, and the same one to retry it, so a retry is never stored twice, whenever it comes.",
     ],
     [
       "the size",

@@ -2,6 +2,7 @@ import { useContext, useEffect, useId, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, MessageSquarePlus, SearchX } from "lucide-react";
+import { CLAY } from "../../../shared/deployment";
 import type { Connector, ConnectorKindName } from "../../../shared/wfe";
 import {
   Button,
@@ -70,7 +71,10 @@ const OVER_HTTP = !!process.env.NEXT_PUBLIC_HELIX_EVENTS_URL;
 
 /** The kinds this workspace may add, from the WFE's catalog (see addableKinds). */
 export function useAddableKinds(
-  options: Omit<Parameters<typeof addableKinds>[1], "gateway" | "overHttp">,
+  options: Omit<
+    Parameters<typeof addableKinds>[1],
+    "gateway" | "overHttp" | "clay"
+  >,
 ) {
   const { id } = useWorkspace(),
     kinds = useQuery(connectorKindsQuery(id));
@@ -80,6 +84,7 @@ export function useAddableKinds(
       ...options,
       gateway: !!GATEWAY_URL,
       overHttp: OVER_HTTP,
+      clay: CLAY,
     }),
   };
 }
@@ -457,7 +462,7 @@ export function ConnectData({
     qc = useQueryClient();
   const initial = initialKind ? catalogEntry(initialKind) : undefined;
   const [entry, setEntry] = useState<CatalogEntry | null>(
-      initial && !(initial.clay && !OVER_HTTP) ? initial : null,
+      initial && !(initial.clay && !CLAY) ? initial : null,
     ),
     [bound, setBound] = useState(signIn || null),
     kind = entry?.kind;

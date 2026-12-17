@@ -10803,7 +10803,9 @@ export function prepare(
       let host = "";
       try {
         const u = new URL(typed);
-        if (u.protocol === "https:" && !u.username && !u.port)
+        // A typed port, even 443, which URL drops, is refused.
+        const ported = /^[^:]*:\/\/[^/?#]*:\d*(?:[/?#]|$)/.test(typed);
+        if (u.protocol === "https:" && !u.username && !u.port && !ported)
           host = u.hostname;
       } catch {
         // Not a URL: refused below.

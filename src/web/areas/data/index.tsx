@@ -11,7 +11,7 @@ import {
   useParams,
   useSearchParams,
 } from "react-router-dom";
-import { TEAM } from "../../../shared/deployment";
+import { CLAY, TEAM } from "../../../shared/deployment";
 import { paths } from "../../paths";
 import { NotFound } from "../../shell/ErrorBoundary";
 import { ConnectCallbackPage } from "./connect-callback";
@@ -25,14 +25,10 @@ import { ConnectorsPage } from "./overview";
 import { SlackPage } from "./slack-page";
 import { SyncedTablePage } from "./table";
 
-// Set per stamp in next.config.ts: empty where API sources take no HTTP,
-// which Clay's HTTP API column needs.
-const OVER_HTTP = !!process.env.NEXT_PUBLIC_HELIX_EVENTS_URL;
-
 // /data: every connection. The Helix MCP's connector links (?add=<kind>,
 // with the sign-in an agent started: &sign_in=<id>; add=teams, Microsoft
 // 365's form with Teams on; add=<provider>, a hosted database's; add=clay, an API source's with Clay's
-// steps, where the stamp takes HTTP; ?add=1, or a kind this build doesn't know, for
+// steps, where the build offers Clay (CLAY); ?add=1, or a kind this build doesn't know, for
 // any kind) open the new-connector pages in its place.
 export function DataHome() {
   const [params] = useSearchParams(),
@@ -42,7 +38,7 @@ export function DataHome() {
     return (
       <Navigate
         to={
-          entry && !(entry.clay && !OVER_HTTP)
+          entry && !(entry.clay && !CLAY)
             ? paths.newConnector(add, params.get("sign_in"))
             : paths.newConnector()
         }

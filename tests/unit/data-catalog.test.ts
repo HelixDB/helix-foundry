@@ -349,22 +349,38 @@ describe("the kinds a workspace may add", () => {
     ).toEqual([["microsoft365", "Microsoft Teams"]]);
     expect(found("http")).toEqual([]);
     expect(
-      addableKinds(every, { gateway: true, term: "http", overHttp: true }).map(
-        catalogSlug,
-      ),
+      addableKinds(every, {
+        gateway: true,
+        term: "http",
+        overHttp: true,
+        clay: true,
+      }).map(catalogSlug),
     ).toEqual(["events", "clay"]);
-    // Clay's tile shows only where the stamp takes pieces over HTTP.
+    // Clay's tile shows only where the build offers Clay (deployment.ts
+    // CLAY): HTTP alone (prod's door, which requires a client_token) isn't.
     expect(found("clay")).toEqual([]);
+    expect(found("clay", true)).toEqual([]);
     expect(
-      addableKinds(every, { gateway: true, term: "clay", overHttp: true }).map(
-        (k) => [catalogSlug(k), k.kind, k.title],
-      ),
+      addableKinds(every, {
+        gateway: true,
+        term: "http",
+        overHttp: true,
+      }).map(catalogSlug),
+    ).toEqual(["events"]);
+    expect(
+      addableKinds(every, {
+        gateway: true,
+        term: "clay",
+        overHttp: true,
+        clay: true,
+      }).map((k) => [catalogSlug(k), k.kind, k.title]),
     ).toEqual([["clay", "events", "Clay"]]);
     expect(
       addableKinds(every, {
         gateway: true,
         category: "applications",
         overHttp: true,
+        clay: true,
       })
         .slice(-2)
         .map(catalogSlug),

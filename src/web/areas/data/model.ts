@@ -1284,8 +1284,8 @@ export type ConnectorGroup =
  * `kind`) with the service's guide, a service of both engines with a
  * choice of engine. `clay` is Clay, no kind either: an API source that a
  * Clay table's HTTP API column sends each row to, so its entry opens the API
- * source's form with Clay's guide, only where the stamp takes pieces over
- * HTTP.
+ * source's form with Clay's guide, only where the build offers Clay
+ * (deployment.ts CLAY).
  */
 export type CatalogEntry = {
   kind: ConnectorKindName;
@@ -1617,8 +1617,9 @@ export type Addable = CatalogEntry & { available: boolean };
  * workspace's plan includes each (`available: false` opens the Pro gate).
  * A hosted database is offered while either of its engines is, as the
  * first of them offered, and available while either is. SharePoint Server
- * needs the stamp's foundry-events door (`gateway`), and Clay its HTTP
- * sends (`overHttp`: Clay can only POST); a kind the catalog
+ * needs the stamp's foundry-events door (`gateway`), and Clay a build that
+ * offers it (`clay`, deployment.ts CLAY: Clay can only POST, with no
+ * client_token); a kind the catalog
  * doesn't hold is left out. `category` keeps one
  * Connectors page's kinds; a search `term` (any case) keeps those whose
  * title or description holds it.
@@ -1631,9 +1632,9 @@ export type Addable = CatalogEntry & { available: boolean };
  * // [["snowflake", false], ["stripe", true]]
  * addableKinds([{ kind: "mysql" }], { gateway: false }).map(catalogSlug);
  * // ["mysql", "rds", "cloudsql", "azure", "planetscale"]
- * addableKinds([{ kind: "events" }], { gateway: true, overHttp: true }).map(catalogSlug);
+ * addableKinds([{ kind: "events" }], { gateway: true, overHttp: true, clay: true }).map(catalogSlug);
  * // ["events", "clay"]
- * addableKinds([{ kind: "events" }], { gateway: true }).map(catalogSlug);
+ * addableKinds([{ kind: "events" }], { gateway: true, overHttp: true }).map(catalogSlug);
  * // ["events"]
  */
 export function addableKinds(
@@ -1643,11 +1644,13 @@ export function addableKinds(
     category,
     term = "",
     overHttp = false,
+    clay = false,
   }: {
     gateway: boolean;
     category?: ConnectorCategory;
     term?: string;
     overHttp?: boolean;
+    clay?: boolean;
   },
 ): Addable[] {
   const kinds = new Map(offered.map((k) => [k.kind, k])),
@@ -1658,7 +1661,7 @@ export function addableKinds(
     ).flatMap((kind) => kinds.get(kind) ?? []);
     const first = engines[0];
     if (!first || (isGatewaySource(entry.kind) && !gateway)) return [];
-    if (entry.clay && !overHttp) return [];
+    if (entry.clay && !clay) return [];
     if (category && connectorCategory(entry.kind) !== category) return [];
     if (
       wanted &&
@@ -3377,11 +3380,14 @@ export type DealhubInstance = keyof typeof DEALHUB_HOSTS | "other";
  * @example
  * dealhubHost("https://Acme-Sandbox.dealhub.io/quotes"); // "acme-sandbox.dealhub.io"
  * dealhubHost("dealhub.example.com"); // ""
+ * dealhubHost("api.dealhub.io:443"); // ""
  */
 export function dealhubHost(text: string): string {
   let typed = text.trim().toLowerCase();
   if (!typed) return "";
   if (!typed.includes("://")) typed = "https://" + typed;
+  // A typed port, even https's own 443, which URL drops, as dealhub.go refuses it.
+  if (/^[^:]*:\/\/[^/?#]*:\d*(?:[/?#]|$)/.test(typed)) return "";
   try {
     const u = new URL(typed);
     return u.protocol === "https:" &&

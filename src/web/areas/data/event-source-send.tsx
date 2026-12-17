@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Copy, Terminal } from "lucide-react";
+import { CLAY } from "../../../shared/deployment";
 import type { Connector } from "../../../shared/wfe";
 import { ApiError } from "../../api";
 import { Button, Dialog, SkeletonText } from "../../kit";
@@ -37,8 +38,8 @@ const EVENTS_URL = process.env.NEXT_PUBLIC_HELIX_EVENTS_URL || "";
 
 /**
  * The send panel of a live API source: its tokens above the prompt, then
- * "Send over HTTP" and, folded, the Clay steps where the stamp has the
- * endpoint. `clay` (a source made from the Clay tile) shows the tokens and
+ * "Send over HTTP" where the stamp has the endpoint and, folded, the Clay
+ * steps where the build offers Clay (CLAY). `clay` (a source made from the Clay tile) shows the tokens and
  * the Clay steps alone. `focusCreate` focuses "Create a send token" when a
  * dialog opens on it.
  */
@@ -63,7 +64,7 @@ export function EventSourceSend({
       <EventSourceTokens source={source} focusCreate={focusCreate} />
       <EventSourcePrompt source={source} />
       {EVENTS_URL && <EventSourceHttp sourceId={source.id} />}
-      {EVENTS_URL && (
+      {CLAY && (
         <details className="disclosure">
           <summary>Sending from Clay?</summary>
           <ClayGuide sourceId={source.id} eventsUrl={EVENTS_URL} />

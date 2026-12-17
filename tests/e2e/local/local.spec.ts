@@ -468,6 +468,40 @@ test("connects GitHub and Linear with a key, never by signing in", async ({
   expect(kinds.filter((k) => k.signIn)).toEqual([]);
 });
 
+test("offers no Clay: no tile, ?add=clay opens the kinds, and its page is no connector", async ({
+  page,
+}) => {
+  // Clay's HTTP API column posts to the HTTP door, which a local build has none of.
+  await page.goto("/data/new");
+  const picker = page.locator(".dc-picker");
+  await expect(
+    picker.getByRole("link", { name: "PostgreSQL", exact: true }),
+  ).toBeVisible();
+  await expect(
+    picker.getByRole("link", { name: "Clay", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("searchbox", { name: "Search connectors" }).fill("clay");
+  await expect(picker.getByText("No connector matches “clay”")).toBeVisible();
+  await expect(picker.getByRole("link")).toHaveCount(0);
+
+  await page.goto("/data?add=clay");
+  await expect(page).toHaveURL(/\/data\/new$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "New connector" }),
+  ).toBeVisible();
+
+  await page.goto("/data/new/clay");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Unknown connector" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Foundry has no connector of that name"),
+  ).toBeVisible();
+  await expect(page.getByLabel("Name")).toHaveCount(0);
+  await page.getByRole("link", { name: "All connectors" }).click();
+  await expect(page).toHaveURL(/\/data\/new$/);
+});
+
 test("has no New API source in the palette", async ({ page }) => {
   await page.goto("/data");
   await expect(

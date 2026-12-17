@@ -1399,6 +1399,8 @@ describe("testing and creating", () => {
       "dealhub.example.com",
       "http://service-us2.dealhub.io",
       "https://service-us2.dealhub.io:8443",
+      "https://service-us2.dealhub.io:443",
+      "service-us2.dealhub.io:443",
       "https://ada@service-us2.dealhub.io",
       "dealhub.io",
     ])

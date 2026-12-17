@@ -1,6 +1,7 @@
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Cable } from "lucide-react";
+import { CLAY } from "../../../shared/deployment";
 import type { Connector } from "../../../shared/wfe";
 import {
   ButtonLink,
@@ -51,9 +52,9 @@ export function NewConnectionPage() {
     qc = useQueryClient(),
     [params, setParams] = useSearchParams(),
     signIn = params.get("sign_in");
-  // Clay can only POST: without the stamp's HTTP door it is no connector.
+  // Clay only where the build offers it (CLAY): elsewhere it is no connector.
   const found = catalogEntry(kind),
-    entry = found?.clay && !OVER_HTTP ? undefined : found;
+    entry = found?.clay && !CLAY ? undefined : found;
   const done = async (connector: Connector, message: string) => {
     void qc.invalidateQueries({ queryKey: [id, "connectors"] });
     notify(message);

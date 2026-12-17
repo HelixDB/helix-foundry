@@ -100,7 +100,7 @@ export function eventSourcePrompt(input: EventSourcePromptInput): string {
         "```",
         "",
         "- The rules under Send hold, with `data` for `data_json`: the piece itself as a JSON object, not as text. Its numbers are kept exactly as written.",
-        "- `client_token` is optional, and worth sending: without one, Foundry takes the body for the send, so the same body sent again within the same minute is stored once, and a retry after that stores the pieces again (which changes nothing, as pieces are merged by id). With one, a retry is the same send whenever it comes.",
+        "- Send a `client_token` with every call: a new random value (a UUID) for each send, and the same one to retry it, so a retry is never stored twice, whenever it comes.",
         "- At most about 1 MiB of data a call, counted without the whitespace between its JSON tokens, in a body of at most 2 MiB.",
         '- A 200 answers what `helix_foundry_send_pieces` would, so watch `capacity`, `warning` and `next` the same way. Foundry’s other answers are `{"error": {"code": …, "message": …}}`, with `piece` or `reason` beside `message` where said below.',
         "",
@@ -257,8 +257,9 @@ export const eventSourceSendUrl = ({
  * when you type `/`). One piece a row, its id the row's key column, its data
  * the columns to keep. Text columns are quoted; a number column isn't, so
  * the field is a number, which it stays (a field keeps its first JSON type).
- * It has no client_token: Clay can't make one a send, so the door takes the
- * body for the send (the same body again within a minute is stored once).
+ * It has no client_token: Clay can't make one a send, so the door gives each
+ * call one of its own (a re-run stores the row again, which changes nothing,
+ * as pieces are merged by id).
  * With the column's option to leave empty fields out on, an empty cell
  * drops its field rather than sending invalid JSON.
  *
