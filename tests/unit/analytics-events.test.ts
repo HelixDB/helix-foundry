@@ -16,8 +16,11 @@ import {
   cancelGeneration,
   cancelQuestion,
   createLoad,
+  createOntologyPlan,
   draftGoal,
   generateOntology,
+  planQueries,
+  proposeOntologyPlan,
   researchCompany,
   reviseOntologyVersion,
   setCurrentLoad,
@@ -430,6 +433,102 @@ describe("custom events of API calls", () => {
     call.mockRejectedValueOnce(new ApiError("already live", 409));
     await expect(generateOntology("ws", "o", {})).rejects.toThrow();
     expect(trackEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe("subgraph plans' events", () => {
+  const entry = (mode: "draft" | "redraft") => ({
+    name: "core",
+    description: "Customers.",
+    sources: [{ set: "s" }],
+    mode,
+  });
+  const reason = (r: string) =>
+    new ApiError("refused", 400, 9, [{ reason: r }]);
+
+  it("reports a proposal by where it was asked for, and its refusal by its plan reason", async () => {
+    await proposeOntologyPlan("ws", "o", { goal: "x" }, "wizard");
+    await proposeOntologyPlan("ws", "o", {}, "generate");
+    for (const [r, why] of [
+      ["FOUNDRY_SUBGRAPH_BASE_UNSPLIT", "base_unsplit"],
+      ["FOUNDRY_SUBGRAPH_BASE_SPLIT", "base_split"],
+      ["FOUNDRY_SUBGRAPH_PLAN_LIVE", "plan_live"],
+      ["FOUNDRY_SUBGRAPH_SPLIT_OFF", "off"],
+    ]) {
+      call.mockRejectedValueOnce(reason(r!));
+      await expect(
+        proposeOntologyPlan("ws", "o", {}, "generate"),
+      ).rejects.toThrow("refused");
+      expect(vi.mocked(trackEvent).mock.calls.at(-1)).toEqual([
+        "plan_refused",
+        { reason: why },
+      ]);
+    }
+    call.mockRejectedValueOnce(new ApiError("slow down", 429));
+    await expect(
+      proposeOntologyPlan("ws", "o", {}, "generate"),
+    ).rejects.toThrow();
+    // A live generation is followed, not reported.
+    call.mockRejectedValueOnce(new ApiError("already live", 409));
+    await expect(
+      proposeOntologyPlan("ws", "o", {}, "wizard"),
+    ).rejects.toThrow();
+    expect(vi.mocked(trackEvent).mock.calls.slice(0, 2)).toEqual([
+      ["plan_proposed", { source: "wizard" }],
+      ["plan_proposed", { source: "generate" }],
+    ]);
+    expect(vi.mocked(trackEvent).mock.calls.at(-1)).toEqual([
+      "plan_refused",
+      { reason: "rate_limit" },
+    ]);
+    expect(vi.mocked(trackEvent).mock.calls).toHaveLength(7);
+  });
+
+  it("reports a person's plan by its mode and whether it redrafts dependents, and its refusal", async () => {
+    await createOntologyPlan("ws", "o", {
+      plan: { entries: [entry("draft")] },
+    });
+    await createOntologyPlan("ws", "o", {
+      plan: { entries: [entry("redraft")], includeDependents: true },
+    });
+    call.mockRejectedValueOnce(reason("FOUNDRY_SUBGRAPH_PLAN_LIVE"));
+    await expect(
+      createOntologyPlan("ws", "o", { plan: { entries: [entry("draft")] } }),
+    ).rejects.toThrow();
+    call.mockRejectedValueOnce(new ApiError("bad plan", 400, 3));
+    await expect(
+      createOntologyPlan("ws", "o", { plan: { entries: [] } }),
+    ).rejects.toThrow();
+    expect(vi.mocked(trackEvent).mock.calls).toEqual([
+      ["plan_created", { mode: "add", dependents: false }],
+      ["plan_created", { mode: "redraft", dependents: true }],
+      ["plan_refused", { reason: "plan_live" }],
+      ["plan_refused", { reason: "refused" }],
+    ]);
+  });
+
+  it("reports the advice shown by what it suggests, and nothing when it fails", async () => {
+    const ask = planQueries.advice("ws", {
+      goal: "g",
+      connectorIds: [],
+      documentSetIds: [],
+      eventSources: [],
+    }).queryFn;
+    call.mockResolvedValueOnce({
+      suggest: "ONTOLOGY_PLAN_SUGGESTION_PLAN",
+      reason: "a and b",
+    });
+    await ask();
+    call.mockResolvedValueOnce({
+      suggest: "ONTOLOGY_PLAN_SUGGESTION_ONE_DRAFT",
+    });
+    await ask();
+    call.mockRejectedValueOnce(new ApiError("no", 400));
+    await expect(ask()).rejects.toThrow();
+    expect(vi.mocked(trackEvent).mock.calls).toEqual([
+      ["plan_advice_shown", { suggest: "plan" }],
+      ["plan_advice_shown", { suggest: "one_draft" }],
+    ]);
   });
 });
 

@@ -365,6 +365,18 @@ export type AnalyticsEvents = {
   split_failed: { mode: RevisionMode; subgraphs: SizeBucket };
   split_refused: { reason: Refusal | "off" };
   split_fix_applied: { boundary: BoundaryCode | "all"; fixes: SizeBucket };
+  // Subgraph plans: the agent asked to propose one, from the new-ontology
+  // wizard or Generate (`split`: the split editor's proposal); a person's
+  // plan of one subgraph made on Generate (Add or Redraft); the WFE
+  // refusing either (`plan_live`, `base_unsplit`, `base_split`, `off`:
+  // its plan reasons); and the advice on planning shown for a goal, by
+  // what it suggests.
+  plan_proposed: { source: "wizard" | "generate" | "split" };
+  plan_created: { mode: "add" | "redraft"; dependents: boolean };
+  plan_refused: {
+    reason: Refusal | "plan_live" | "base_unsplit" | "base_split" | "off";
+  };
+  plan_advice_shown: { suggest: "plan" | "one_draft" };
   // A split ontology read by one subgraph (`?subgraph=`), from the
   // Ontologies panel, the filter above a version, a card of its graph or a
   // row of the Subgraphs tab.

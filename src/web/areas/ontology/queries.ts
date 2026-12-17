@@ -1,5 +1,7 @@
 import type {
+  AdviseOntologyPlanRequest,
   CancelLoadResponse,
+  CreateOntologyPlanRequest,
   AnswerOntologyGenerationRequest,
   AskQuestionRequest,
   ReviseOntologyVersionRequest,
@@ -19,8 +21,11 @@ import type {
   LoadResponse,
   OntologyGeneration,
   OntologyGenerationResponse,
+  OntologyPlanResponse,
   OntologyResponse,
   OntologyVersionResponse,
+  PlanAdvice,
+  ProposeOntologyPlanRequest,
   QuestionResponse,
   RateQuestionRequest,
   ResearchCompanyResponse,
@@ -35,6 +40,7 @@ import {
   type SampleJob,
 } from "../../analytics";
 import { api, ApiError, refusalOf } from "../../api";
+import { planReason } from "./plan-model";
 import { isSplitOff, readLoadMove } from "./split-model";
 import { watchJob } from "./watched-jobs";
 
@@ -138,12 +144,21 @@ async function all<T>(
 }
 
 export const ontologyQueries = {
-  // The workspace's ontologies, newest first.
+  // The workspace's ontologies, newest first, and whether the deployment
+  // drafts subgraphs (its first page's word).
   list: (ws: string) => ({
     queryKey: [ws, "ontologies"],
-    queryFn: async (): Promise<ListOntologiesResponse> => ({
-      ontologies: await all(base(ws), (p) => p.ontologies),
-    }),
+    queryFn: async (): Promise<ListOntologiesResponse> => {
+      let subgraphPlans: boolean | undefined;
+      const ontologies = await all(base(ws), (p: ListOntologiesResponse) => {
+        subgraphPlans ??= p.subgraphPlans;
+        return p.ontologies;
+      });
+      return {
+        ontologies,
+        ...(subgraphPlans !== undefined ? { subgraphPlans } : {}),
+      };
+    },
   }),
   // One ontology: its database, current version, current load and live
   // job. Polled while a job is live, so pages see it end.
@@ -596,6 +611,103 @@ export const rateQuestion = async (
   trackEvent("answer_rated", {
     rating: body.rating,
     note: !!body.note?.trim(),
+  });
+  return r;
+};
+
+// ---------------------------------------------------------------- Subgraph plans
+
+/**
+ * How a plan route's refusal is reported: by its plan reason
+ * (planReason), else as any refusal.
+ */
+const planRefusal = (e: unknown) => {
+  const reason = planReason(e);
+  return reason === "FOUNDRY_SUBGRAPH_PLAN_LIVE"
+    ? "plan_live"
+    : reason === "FOUNDRY_SUBGRAPH_BASE_UNSPLIT"
+      ? "base_unsplit"
+      : reason === "FOUNDRY_SUBGRAPH_BASE_SPLIT"
+        ? "base_split"
+        : reason === "FOUNDRY_SUBGRAPH_SPLIT_OFF"
+          ? "off"
+          : refusalOf(e);
+};
+
+export const planQueries = {
+  // One plan of an ontology, with its steps, estimate and hold.
+  plan: (ws: string, o: string, id: string) => ({
+    queryKey: [ws, "ontology", o, "plan", id],
+    queryFn: () => api<OntologyPlanResponse>(`${at(ws, o)}/plans/${enc(id)}`),
+  }),
+  // Whether a goal over these sources is worth planning in subgraphs:
+  // asked once per goal and sources (the key holds both), never again in
+  // the page's life, and never retried (a refusal answers one draft).
+  advice: (ws: string, body: AdviseOntologyPlanRequest) => ({
+    queryKey: [ws, "plan-advice", body],
+    queryFn: async (): Promise<PlanAdvice> => {
+      const r = await api<PlanAdvice>(
+        `/v1/workspaces/${enc(ws)}/foundry/ontology-plans:advise`,
+        body,
+      );
+      trackEvent("plan_advice_shown", {
+        suggest:
+          r.suggest === "ONTOLOGY_PLAN_SUGGESTION_PLAN" ? "plan" : "one_draft",
+      });
+      return r;
+    },
+    staleTime: Infinity,
+    gcTime: 30 * 60_000,
+    retry: false,
+  }),
+};
+
+/**
+ * Asks the agent to propose a subgraph plan for an ontology with no
+ * version, from Generate's sources and goal: answers the planning
+ * generation, whose success stores the plan (`propose.proposedPlanId`).
+ * A 409 is a live generation, which callers follow.
+ */
+export const proposeOntologyPlan = async (
+  ws: string,
+  o: string,
+  body: ProposeOntologyPlanRequest,
+  source: "wizard" | "generate",
+) => {
+  const r = await api<OntologyGenerationResponse>(
+    `${at(ws, o)}/plans:propose`,
+    body,
+  ).catch((e: unknown) => {
+    if (!(e instanceof ApiError && e.status === 409))
+      trackEvent("plan_refused", { reason: planRefusal(e) });
+    throw e;
+  });
+  trackEvent("plan_proposed", { source });
+  if (r.generation?.id)
+    watchJob(ws, { kind: "generation", ontologyId: o, id: r.generation.id });
+  return r;
+};
+
+/**
+ * Stores a person's plan over the ontology's newest version (Add or Redraft
+ * a subgraph), proposed: it replaces a proposed plan, and is refused while
+ * one runs or holds.
+ */
+export const createOntologyPlan = async (
+  ws: string,
+  o: string,
+  body: CreateOntologyPlanRequest,
+) => {
+  const r = await api<OntologyPlanResponse>(`${at(ws, o)}/plans`, body).catch(
+    (e: unknown) => {
+      trackEvent("plan_refused", { reason: planRefusal(e) });
+      throw e;
+    },
+  );
+  const [first] = body.plan.entries;
+  trackEvent("plan_created", {
+    mode: first?.mode === "redraft" ? "redraft" : "add",
+    dependents: !!body.plan.includeDependents,
   });
   return r;
 };
