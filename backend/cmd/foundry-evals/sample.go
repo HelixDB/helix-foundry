@@ -18,7 +18,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	_ "github.com/go-sql-driver/mysql"
 
 	"github.com/helixdb/helix-foundry/backend/evals/prodsample"
@@ -167,7 +166,8 @@ type sink interface {
 }
 
 // sinkFor is a directory, or an S3 prefix for s3://BUCKET/PREFIX, whose
-// objects are written encrypted with the bucket's key.
+// objects take the bucket's default encryption: a request naming aws:kms
+// without a key would use the account's aws/s3 key instead of the bucket's.
 func sinkFor(ctx context.Context, out string) (sink, error) {
 	if out == "" {
 		return nil, errors.New("--out is required")
@@ -214,7 +214,7 @@ func (s s3Sink) key(name string) string {
 func (s s3Sink) put(ctx context.Context, name string, data []byte) error {
 	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket: aws.String(s.bucket), Key: aws.String(s.key(name)), Body: bytes.NewReader(data),
-		ContentType: aws.String("application/json"), ServerSideEncryption: s3types.ServerSideEncryptionAwsKms,
+		ContentType: aws.String("application/json"),
 	})
 	return err
 }
