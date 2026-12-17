@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -155,26 +156,101 @@ FROM foundry_ontology_generations WHERE plan_id=? ORDER BY created_at, id`, plan
 }
 
 // ListPlanStepResults returns what each of a plan's steps that stored a
-// version made (model.PlanStepResult), oldest first, reading two fields of
-// each version's definition rather than the definition.
+// version made (model.PlanStepResult), oldest first. A version's
+// definition never changes once stored, so the two fields read of it are
+// read once a process (stepResults) and the plan's polls touch no
+// definition after the first: a definition is a LOB of up to 3 MiB that
+// MySQL fetches whole for any JSON_EXTRACT of it.
 func (s *mysqlDB) ListPlanStepResults(ctx context.Context, planID string) ([]model.PlanStepResult, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT g.id, v.id,
-  COALESCE(JSON_UNQUOTE(JSON_EXTRACT(v.definition, '$.status')) = 'done', FALSE), JSON_EXTRACT(v.definition, '$.scoped.wanted')
+	rows, err := s.db.QueryContext(ctx, `SELECT g.id, v.id
 FROM foundry_ontology_generations g JOIN foundry_ontology_versions v ON v.id = g.result_version_id
 WHERE g.plan_id=? ORDER BY g.created_at, g.id`, planID)
 	if err != nil {
 		return nil, err
 	}
-	return scanAll(rows, func(row rowScanner) (r model.PlanStepResult, err error) {
-		var wanted sql.NullString
-		if err = row.Scan(&r.GenerationID, &r.VersionID, &r.Finished, &wanted); err != nil {
-			return r, err
-		}
-		if wanted.Valid && wanted.String != "null" {
-			r.Wanted = json.RawMessage(wanted.String)
-		}
-		return r, nil
+	results, err := scanAll(rows, func(row rowScanner) (r model.PlanStepResult, err error) {
+		return r, row.Scan(&r.GenerationID, &r.VersionID)
 	})
+	if err != nil {
+		return nil, err
+	}
+	made, unread := map[string]stepResult{}, []string{}
+	for _, r := range results {
+		if m, ok := stepResults.get(r.VersionID); ok {
+			made[r.VersionID] = m
+		} else {
+			unread = append(unread, r.VersionID)
+		}
+	}
+	if len(unread) > 0 {
+		args := make([]any, len(unread))
+		for i, v := range unread {
+			args[i] = v
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT id,
+  COALESCE(JSON_UNQUOTE(JSON_EXTRACT(definition, '$.status')) = 'done', FALSE), JSON_EXTRACT(definition, '$.scoped.wanted')
+FROM foundry_ontology_versions WHERE id IN (`+strings.TrimSuffix(strings.Repeat("?, ", len(unread)), ", ")+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := scanAll(rows, func(row rowScanner) (struct{}, error) {
+			var id string
+			var m stepResult
+			var wanted sql.NullString
+			if err := row.Scan(&id, &m.finished, &wanted); err != nil {
+				return struct{}{}, err
+			}
+			if wanted.Valid && wanted.String != "null" {
+				m.wanted = json.RawMessage(wanted.String)
+			}
+			made[id] = m
+			stepResults.put(id, m)
+			return struct{}{}, nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+	for i := range results {
+		m := made[results[i].VersionID]
+		results[i].Finished, results[i].Wanted = m.finished, m.wanted
+	}
+	return results, nil
+}
+
+// stepResult is what a plan step's version made, as ListPlanStepResults
+// reads it of the version's definition.
+type stepResult struct {
+	finished bool
+	wanted   json.RawMessage
+}
+
+// stepResults keeps what each plan step's version made, by version id: a
+// version's definition is never written again, so nothing it holds goes
+// stale. Bounded by maxStepResults, past which it starts again empty (a
+// plan holds a few dozen steps; tens of thousands of entries are a few MB).
+var stepResults = &stepResultCache{made: map[string]stepResult{}}
+
+const maxStepResults = 50_000
+
+type stepResultCache struct {
+	mu   sync.Mutex
+	made map[string]stepResult
+}
+
+func (c *stepResultCache) get(versionID string) (stepResult, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	made, ok := c.made[versionID]
+	return made, ok
+}
+
+func (c *stepResultCache) put(versionID string, made stepResult) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.made) >= maxStepResults {
+		c.made = map[string]stepResult{}
+	}
+	c.made[versionID] = made
 }
 
 // ListOntologyRateSamples returns at most limit of the workspace's newest

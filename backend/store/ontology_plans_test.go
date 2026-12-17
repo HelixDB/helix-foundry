@@ -997,6 +997,16 @@ func TestOntologyPlanRunReads(t *testing.T) {
 		assert.Equal(t, step2.ID, results[1].GenerationID)
 		assert.False(t, results[1].Finished, "a draft stopped at its caps isn't finished")
 		assert.Nil(t, results[1].Wanted, "a null wanted wants nothing")
+
+		// A version's definition is read once: a plan's polls read no
+		// definition again (versions are never written again, so a test
+		// rewriting one shows it wasn't read).
+		_, err = testDB.Exec(`UPDATE foundry_ontology_versions SET definition=? WHERE id=?`,
+			`{"format":"agent_bundle","status":"budget_exhausted","scoped":{"wanted":null}}`, v0.ID)
+		require.NoError(t, err)
+		again, err := f.db.ListPlanStepResults(ctx, p.ID)
+		require.NoError(t, err)
+		assert.Equal(t, results, again, "what a step's version made is read once")
 	})
 
 	// Rates read the workspace's succeeded drafts from the brief, newest
