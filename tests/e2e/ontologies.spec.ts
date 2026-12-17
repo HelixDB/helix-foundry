@@ -162,9 +162,9 @@ test("lists the ontologies in the section's own sidebar, with the open one's pag
   await nav.getByRole("link", { name: "Ontologies" }).click();
   await expect(page).toHaveURL(/\/ontology\/ont_acme_contracts$/);
   await expect(nav.getByRole("link")).toHaveText([
-    "Dashboards",
-    "Agents",
     "Ontologies",
+    "Agents",
+    "Dashboards",
     "Connectors",
   ]);
   await expect(panel).toBeVisible();
