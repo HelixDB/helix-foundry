@@ -123,7 +123,8 @@ func TestContract(t *testing.T) {
 		results, events := contracttest.Schema(t, "turn_result.json"), contracttest.Schema(t, "event.json")
 		for _, status := range []string{`"done"`, `"needs_input"`, `"approved"`, `"budget_exhausted"`, `"stale_draft"`,
 			`{"source_unavailable":{"source":"src_1"}}`, `{"model_failed":{"reason":"unavailable"}}`, `{"model_failed":{"reason":"refused"}}`, `{"model_failed":{"reason":"auth"}}`,
-			`{"invalid_input":{"errors":[{"item":"type.X","kind":"not_found","message":"no such item","hint":"check the id"}]}}`} {
+			`{"invalid_input":{"errors":[{"item":"type.X","kind":"not_found","message":"no such item","hint":"check the id"}]}}`,
+			`{"failed":{"error":"internal: a scoped turn changed items outside sales"}}`} {
 			if err := contracttest.Validate(t, results, []byte(testResult(status, 2))); err != nil {
 				t.Errorf("result %s: %v", status, err)
 			}
@@ -147,6 +148,8 @@ func TestContract(t *testing.T) {
 			`{"model_failed":{"reason":"refused"}}`:     {Kind: StatusModelFailed, Failure: ModelRefused},
 			`{"model_failed":{"reason":"quota"}}`:       {Kind: StatusModelFailed, Failure: ModelQuota},
 			`{"invalid_input":{"errors":[]}}`:           {Kind: StatusInvalidInput, Invalid: `{"errors":[]}`},
+			`{"failed":{"error":"internal: a scoped turn changed items outside sales"}}`: {Kind: StatusFailed,
+				Error: "internal: a scoped turn changed items outside sales"},
 		} {
 			got, err := DecodeTurnResult([]byte(testResult(status, 7)))
 			if err != nil {

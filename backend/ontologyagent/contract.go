@@ -386,6 +386,10 @@ const (
 	StatusModelFailed       StatusKind = "model_failed"
 	StatusInvalidInput      StatusKind = "invalid_input"
 	StatusStaleDraft        StatusKind = "stale_draft"
+	// StatusFailed is the engine failing the turn itself (contract 4.49.0):
+	// a scoped turn that changed items outside its subgraph. Its draft is
+	// not to be used, and the same state fails every later turn.
+	StatusFailed StatusKind = "failed"
 )
 
 // Status is how a turn ended, with the detail the worker acts on. The
@@ -399,6 +403,8 @@ type Status struct {
 	// Invalid is what the agent found wrong with the input, as it wrote it
 	// ({"errors": [...]}), for StatusInvalidInput: for the logs.
 	Invalid string
+	// Error is the engine's reason, for StatusFailed.
+	Error string
 }
 
 // UnmarshalJSON reads a status in either of its forms: a name ("done") or a
@@ -422,6 +428,9 @@ func (s *Status) UnmarshalJSON(data []byte) error {
 			Reason ModelFailure `json:"reason"`
 		} `json:"model_failed"`
 		InvalidInput json.RawMessage `json:"invalid_input"`
+		Failed       *struct {
+			Error string `json:"error"`
+		} `json:"failed"`
 	}
 	if err := json.Unmarshal(data, &tagged); err != nil {
 		return fmt.Errorf("read turn status: %w", err)
@@ -433,6 +442,8 @@ func (s *Status) UnmarshalJSON(data []byte) error {
 		*s = Status{Kind: StatusModelFailed, Failure: tagged.ModelFailed.Reason}
 	case tagged.InvalidInput != nil:
 		*s = Status{Kind: StatusInvalidInput, Invalid: string(tagged.InvalidInput)}
+	case tagged.Failed != nil:
+		*s = Status{Kind: StatusFailed, Error: tagged.Failed.Error}
 	default:
 		return fmt.Errorf("unknown turn status %s", data)
 	}

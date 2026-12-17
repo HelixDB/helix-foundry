@@ -603,6 +603,12 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		}
 		return result, &ontologygen.Failure{Message: "the ontology agent refused the request", Permanent: true,
 			Err: fmt.Errorf("invalid_input: %s", turn.Status.Invalid)}
+	case StatusFailed:
+		// The engine failed the turn itself (a scoped turn that wrote outside
+		// its subgraph): its draft is not to be used and the same state fails
+		// again, so the step fails for good in the engine's words.
+		return result, &ontologygen.Failure{Message: "the ontology agent failed the draft: " + turn.Status.Error, Permanent: true,
+			Err: fmt.Errorf("failed: %s", turn.Status.Error)}
 	default:
 		return result, &ontologygen.Failure{Message: "the ontology agent ended a draft's turn as " + string(turn.Status.Kind), Permanent: true}
 	}

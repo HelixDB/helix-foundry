@@ -237,6 +237,18 @@ func TestScopedTurn(t *testing.T) {
 		}
 	})
 
+	// The engine failing a scoped turn (4.49.0's frozen check) fails the
+	// step for good, its reason kept for the hold's copy and the logs.
+	t.Run("a turn the engine fails keeps its reason", func(t *testing.T) {
+		h, gen, _ := scopedHarness(t, respond(`{"failed":{"error":"internal: a scoped turn changed items outside sales"}}`))
+		_, err := h.generator.Run(ctx, gen, h.report)
+		f := asFailure(t, err)
+		if !f.Permanent || f.Message != "the ontology agent failed the draft: internal: a scoped turn changed items outside sales" ||
+			!strings.Contains(f.Err.Error(), "changed items outside sales") || len(h.agent.calls()) != 1 {
+			t.Fatalf("failure %+v after %d turns", f, len(h.agent.calls()))
+		}
+	})
+
 	t.Run("a base refused another way is never dropped", func(t *testing.T) {
 		h, gen, _ := scopedHarness(t, respond(`{"invalid_input":{"errors":[{"item":"type.Customer","kind":"invalid","message":"the base's item doesn't render"}]}}`))
 		_, err := h.generator.Run(ctx, gen, h.report)
