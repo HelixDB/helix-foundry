@@ -1,8 +1,8 @@
 package connector
 
 import (
-	"cmp"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -83,19 +83,19 @@ type apolloEndpoint struct{ method, scope string }
 // apolloEndpoints are the only paths the kind calls, every one free of
 // credits. The client refuses any other (apolloClient.do).
 var apolloEndpoints = map[string]apolloEndpoint{
-	"/api/v1/users/api_profile":       {http.MethodGet, "api/v1/users/api_profile"},
-	"/api/v1/contacts/search":         {http.MethodPost, "api/v1/contacts/search"},
-	"/api/v1/accounts/search":         {http.MethodPost, "api/v1/accounts/search"},
-	"/api/v1/opportunities/search":    {http.MethodGet, "deals/api/v1/opportunities/search"},
-	"/api/v1/opportunity_stages":      {http.MethodGet, "deals/api/v1/opportunity_stages/index"},
-	"/api/v1/contact_stages":          {http.MethodGet, "api/v1/contact_stages/index"},
-	"/api/v1/account_stages":          {http.MethodGet, "api/v1/account_stages/index"},
-	"/api/v1/labels":                  {http.MethodGet, "api/v1/labels/index"},
-	"/api/v1/users/search":            {http.MethodGet, "api/v1/users/search"},
+	"/api/v1/users/api_profile":        {http.MethodGet, "api/v1/users/api_profile"},
+	"/api/v1/contacts/search":          {http.MethodPost, "api/v1/contacts/search"},
+	"/api/v1/accounts/search":          {http.MethodPost, "api/v1/accounts/search"},
+	"/api/v1/opportunities/search":     {http.MethodGet, "deals/api/v1/opportunities/search"},
+	"/api/v1/opportunity_stages":       {http.MethodGet, "deals/api/v1/opportunity_stages/index"},
+	"/api/v1/contact_stages":           {http.MethodGet, "api/v1/contact_stages/index"},
+	"/api/v1/account_stages":           {http.MethodGet, "api/v1/account_stages/index"},
+	"/api/v1/labels":                   {http.MethodGet, "api/v1/labels/index"},
+	"/api/v1/users/search":             {http.MethodGet, "api/v1/users/search"},
 	"/api/v1/emailer_campaigns/search": {http.MethodPost, "api/v1/emailer_campaigns/search"},
-	"/api/v1/emailer_messages/search": {http.MethodGet, "api/v1/emailer_messages/search"},
-	"/api/v1/tasks/search":            {http.MethodPost, "api/v1/tasks/search"},
-	"/api/v1/typed_custom_fields":     {http.MethodGet, "api/v1/typed_custom_fields/index"},
+	"/api/v1/emailer_messages/search":  {http.MethodGet, "api/v1/emailer_messages/search"},
+	"/api/v1/tasks/search":             {http.MethodPost, "api/v1/tasks/search"},
+	"/api/v1/typed_custom_fields":      {http.MethodGet, "api/v1/typed_custom_fields/index"},
 }
 
 const apolloProfilePath = "/api/v1/users/api_profile"
@@ -719,7 +719,6 @@ func apolloUnreadable(path string, status int, body []byte) string {
 	}
 	return fmt.Sprintf("Apollo refused the API key access to %s (%s)", scope, cmp.Or(e.Details.Code, "HTTP 403"))
 }
-
 
 // apolloAnswer is one answer of a source: its records and, for a search,
 // its paging and whether Apollo cut it short.

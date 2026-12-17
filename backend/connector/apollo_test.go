@@ -27,12 +27,11 @@ var apolloTestKey = strings.Repeat("Zq7", 8)
 // apolloPublished is testdata/apollo/schemas.json: each endpoint the kind
 // reads, its method, where Apollo publishes it, and its 200 answer's schema.
 type apolloPublished struct {
-	Source   string                        `json:"source"`
-	Method   string                        `json:"method"`
-	Server   []string                      `json:"server"`
-	Schema   *jsonschema.Schema            `json:"schema"`
-	resolved *jsonschema.Resolved          `json:"-"`
-	props    map[string]*jsonschema.Schema `json:"-"`
+	Source   string               `json:"source"`
+	Method   string               `json:"method"`
+	Server   []string             `json:"server"`
+	Schema   *jsonschema.Schema   `json:"schema"`
+	resolved *jsonschema.Resolved `json:"-"`
 }
 
 var apolloSchemas = sync.OnceValues(func() (map[string]*apolloPublished, error) {
@@ -899,12 +898,12 @@ func TestApolloDecode(t *testing.T) {
 	contacts, _ := apolloSourceOf("contacts")
 	lists, _ := apolloSourceOf("lists")
 	for body, want := range map[string]string{
-		`{"contacts":null,"pagination":{"total_entries":0}}`:          "",
+		`{"contacts":null,"pagination":{"total_entries":0}}`:           "",
 		`{"contacts":[{"id":"c"}],"pagination":{"total_entries":"7"}}`: "",
-		`{"pagination":{"total_entries":0}}`:                          "has no contacts list",
-		`{"contacts":[{"name":"x"}]}`:                                 "a record with no id",
-		`{"contacts":["c"]}`:                                          "not an object",
-		`not json`:                                                    "decode Apollo",
+		`{"pagination":{"total_entries":0}}`:                           "has no contacts list",
+		`{"contacts":[{"name":"x"}]}`:                                  "a record with no id",
+		`{"contacts":["c"]}`:                                           "not an object",
+		`not json`:                                                     "decode Apollo",
 	} {
 		_, err := contacts.decode([]byte(body))
 		if (want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), want) {
