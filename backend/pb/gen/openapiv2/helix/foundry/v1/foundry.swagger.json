@@ -9922,6 +9922,16 @@
       },
       "description": "AmazonSellerConnectorConfig reads an Amazon seller account through the\nSelling Partner API as the seller's own private app: order lines from\nAmazon's order reports (no buyer details), finances (transactions,\npayouts, the last 90 days of settlement reports), FBA inventory, listings\nand catalog items, returns, and daily sales and traffic, as far as the\napp's roles allow. An update that changes the client secret or the\nrefresh token enters both; both blank keep the stored ones."
     },
+    "v1ApolloConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "apiKey": {
+          "type": "string",
+          "description": "Apollo API key, a scoped (non-master) key made in Settings ›\nIntegrations › API Keys; write-only."
+        }
+      },
+      "description": "ApolloConnectorConfig reads an Apollo.io team's CRM and engagement data:\ncontacts, accounts and deals with their stages, lists and who is on each,\nusers, sequences and who is in each, outreach emails (no bodies), tasks\nand custom field definitions. It calls only endpoints that spend no\ncredits, never enrichment or Apollo's people database."
+    },
     "v1AtlassianConnectorConfig": {
       "type": "object",
       "properties": {
@@ -10386,6 +10396,9 @@
         },
         "sevdesk": {
           "$ref": "#/definitions/v1SevdeskConnectorConfig"
+        },
+        "apollo": {
+          "$ref": "#/definitions/v1ApolloConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -10446,7 +10459,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, sevdesk or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, sevdesk, apollo or events."
         },
         "displayName": {
           "type": "string"
