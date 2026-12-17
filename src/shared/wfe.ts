@@ -1120,7 +1120,8 @@ export type ConnectorKindName =
   | "meta_ads"
   | "google_ads"
   | "amazon_seller"
-  | "sevdesk";
+  | "sevdesk"
+  | "apollo";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -1323,6 +1324,17 @@ export type HubSpotConnectorConfig = {
  */
 export type SevdeskConnectorConfig = {
   // Write-only.
+  apiKey?: string;
+};
+/**
+ * v1ApolloConnectorConfig: an Apollo.io team's CRM and engagement data:
+ * contacts, accounts and deals with their stages, lists and who is on
+ * each, users, sequences and who is in each, outreach emails (no bodies),
+ * tasks and custom field definitions. It calls only endpoints that spend
+ * no credits, never enrichment or Apollo's people database.
+ */
+export type ApolloConnectorConfig = {
+  // Write-only: a scoped (non-master) key from Settings › Integrations › API Keys.
   apiKey?: string;
 };
 /**
@@ -1857,7 +1869,8 @@ export type ConnectorConfig =
   | { metaAds: MetaAdsConnectorConfig }
   | { googleAds: GoogleAdsConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }
-  | { sevdesk: SevdeskConnectorConfig };
+  | { sevdesk: SevdeskConnectorConfig }
+  | { apollo: ApolloConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

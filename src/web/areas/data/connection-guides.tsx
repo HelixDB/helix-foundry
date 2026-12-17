@@ -726,6 +726,57 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  apollo: () => (
+    <ol>
+      <li>
+        In Apollo, open{" "}
+        <External href="https://developer.apollo.io/#/keys">
+          Settings → Integrations → API Keys
+        </External>{" "}
+        and click <strong>Create new key</strong> (
+        <External href="https://docs.apollo.io/docs/create-api-key">
+          Apollo’s guide
+        </External>
+        ). Name it “Helix Foundry”, choose the <strong>Private</strong>{" "}
+        integration type and leave <strong>Set as master key</strong> off: a
+        master key can do anything your Apollo account can.
+      </li>
+      <li>
+        Select exactly these endpoints, each of which spends no credits:{" "}
+        <code>api/v1/users/api_profile</code>,{" "}
+        <code>api/v1/contacts/search</code>,{" "}
+        <code>api/v1/accounts/search</code>,{" "}
+        <code>deals/api/v1/opportunities/search</code>,{" "}
+        <code>deals/api/v1/opportunity_stages/index</code>,{" "}
+        <code>api/v1/contact_stages/index</code>,{" "}
+        <code>api/v1/account_stages/index</code>,{" "}
+        <code>api/v1/labels/index</code>, <code>api/v1/users/search</code>,{" "}
+        <code>api/v1/emailer_campaigns/search</code>,{" "}
+        <code>api/v1/emailer_messages/search</code>,{" "}
+        <code>api/v1/tasks/search</code> and{" "}
+        <code>api/v1/typed_custom_fields/index</code>. Tables whose endpoint the
+        key lacks aren’t read.
+      </li>
+      <li>
+        Click <strong>Create API key</strong>, copy it and paste it below.
+        Foundry only reads: contacts, accounts and deals with their stages,
+        lists and who is on each, users, sequences and who is in each, outreach
+        emails (their status, never their text), tasks and custom fields. It
+        never enriches a record or searches Apollo’s database, so it spends no
+        credits.
+      </li>
+      <li>
+        Apollo limits each endpoint’s requests per team by the minute, hour
+        and day (600 a day on the Free plan), shared with your other Apollo
+        apps, so Foundry syncs once a day. Its API shows at most 50,000
+        records in one search: a team with more contacts, accounts, deals,
+        emails or tasks than that can’t sync that table. Sequences and outreach
+        emails need a paid Apollo plan. Apollo lists no deletes: a deleted
+        record leaves Foundry at the daily full read. Delete the key in Apollo
+        to revoke Foundry’s access.
+      </li>
+    </ol>
+  ),
   sevdesk: () => (
     <ol>
       <li>

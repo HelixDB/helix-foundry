@@ -145,7 +145,8 @@ const keyFields: Record<
   | "granola"
   | "attio"
   | "hubspot"
-  | "sevdesk",
+  | "sevdesk"
+  | "apollo",
   [label: string, placeholder: string]
 > = {
   stripe: ["Restricted API key", "rk_live_…"],
@@ -156,6 +157,7 @@ const keyFields: Record<
   attio: ["Access token", "64 characters"],
   hubspot: ["Service key or access token", "pat-na1-…"],
   sevdesk: ["API token", "32 hexadecimal characters"],
+  apollo: ["API key", "A scoped key, not a master key"],
 };
 
 type Field = { key: string; label: string; placeholder?: string };
@@ -678,7 +680,8 @@ export function ConnectionForm({
           form.kind === "granola" ||
           form.kind === "attio" ||
           form.kind === "hubspot" ||
-          form.kind === "sevdesk") &&
+          form.kind === "sevdesk" ||
+          form.kind === "apollo") &&
           !noKey && (
             <label className="span2">
               {keyFields[form.kind][0]}

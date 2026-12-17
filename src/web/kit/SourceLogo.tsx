@@ -3,6 +3,7 @@ import {
   Database,
   FileUp,
   Globe2,
+  Rocket,
   Workflow,
   type LucideIcon,
   Waypoints,
@@ -97,6 +98,7 @@ const labels: Record<string, string> = {
   google_ads: "Google Ads",
   amazon_seller: "Amazon Seller Central",
   sevdesk: "sevdesk",
+  apollo: "Apollo",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
@@ -120,6 +122,8 @@ const generic: Record<string, LucideIcon> = {
   rest: Globe2,
   api: Braces,
   pipeline: Workflow,
+  // Apollo licenses no logo file: a generic rocket stands for it.
+  apollo: Rocket,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",

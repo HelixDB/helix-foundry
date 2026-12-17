@@ -771,6 +771,7 @@ function responseConfig(
   if ("attio" in settings) return { attio: { apiKey: "" } };
   if ("hubspot" in settings) return { hubspot: { apiKey: "" } };
   if ("sevdesk" in settings) return { sevdesk: { apiKey: "" } };
+  if ("apollo" in settings) return { apollo: { apiKey: "" } };
   if ("convex" in settings)
     return { convex: { apiKey: "", tables: [], ...settings.convex } };
   if ("shopify" in settings)
