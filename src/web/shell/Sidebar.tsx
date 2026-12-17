@@ -127,7 +127,8 @@ function createPreviews() {
       // Enter on the page already open moves no address.
       onClick: () => cue({ type: "close" }),
       onFocus: (e) => {
-        if (e.currentTarget.matches(":focus-visible")) enter(id, e.currentTarget);
+        if (e.currentTarget.matches(":focus-visible"))
+          enter(id, e.currentTarget);
       },
       // A press on the card takes the focus: the pointer holds it there.
       onBlur: (e) => {
@@ -196,7 +197,10 @@ function PreviewHost({
   previews: Previews;
   items: NavItem[];
 }) {
-  const { intent, warm } = useSyncExternalStore(previews.subscribe, previews.get),
+  const { intent, warm } = useSyncExternalStore(
+      previews.subscribe,
+      previews.get,
+    ),
     { pathname } = useLocation(),
     { id: workspace } = useWorkspace(),
     key = shownPreview(intent),
