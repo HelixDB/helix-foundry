@@ -147,16 +147,14 @@ func (f *metaFake) answer(method, path string, q, form url.Values) (int, string)
 		return http.StatusOK, string(b)
 	case method == http.MethodGet && path == "/me/adaccounts":
 		return f.page(f.accounts, q)
-	case method == http.MethodGet && path == "/":
-		out := map[string]any{}
-		for _, id := range strings.Split(q.Get("ids"), ",") {
-			c, ok := f.creatives[id]
-			if !ok {
-				return http.StatusBadRequest, metaError(100, 33, "Unsupported get request. Object with ID '"+id+"' does not exist")
-			}
-			out[id] = c
+	case method == http.MethodGet && path == "/" && q.Has("ids"):
+		return http.StatusBadRequest, metaError(100, 0, "The ids parameter for Ad Creative is deprecated in v26.0")
+	case method == http.MethodGet && len(parts) == 1 && strings.HasPrefix(parts[0], "cr"):
+		c, ok := f.creatives[parts[0]]
+		if !ok {
+			return http.StatusBadRequest, metaError(100, 33, "Unsupported get request. Object with ID '"+parts[0]+"' does not exist")
 		}
-		b, _ := json.Marshal(out)
+		b, _ := json.Marshal(c)
 		return http.StatusOK, string(b)
 	case len(parts) == 1 && strings.HasPrefix(parts[0], "act_") && method == http.MethodGet:
 		for _, a := range f.accounts {
@@ -482,8 +480,10 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 	f.objects["1/ads"] = []map[string]any{
 		{"id": "a1", "adset_id": "s1", "campaign_id": "c1", "account_id": "1", "creative": map[string]any{"id": "cr1"}},
 		{"id": "a2", "adset_id": "s1", "campaign_id": "c1", "account_id": "1", "creative": map[string]any{"id": "cr2"}},
-		{"id": "a3", "adset_id": "s1", "campaign_id": "c1", "account_id": "1", "creative": map[string]any{"id": "cr1"}}}
+		{"id": "a3", "adset_id": "s1", "campaign_id": "c1", "account_id": "1", "creative": map[string]any{"id": "cr1"}},
+		{"id": "a4", "adset_id": "s1", "campaign_id": "c1", "account_id": "1", "creative": map[string]any{"id": "cr3"}}}
 	f.creatives["cr1"] = map[string]any{"id": "cr1", "account_id": "1", "name": "Hero", "body": "Shop now", "object_story_spec": map[string]any{"page_id": "9"}}
+	f.creatives["cr3"] = map[string]any{"id": "cr3", "account_id": "1", "name": "Launch"}
 	k := f.serve()
 	src := metaSource(`{"history_start":"2024-12-14"}`)
 
@@ -518,19 +518,20 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 		if _, err := k.Sync(ctx, src, Table{Name: "ad_creatives"}, &sink); err != nil {
 			t.Fatal(err)
 		}
-		if len(sink.rows) != 1 || sink.rows[0]["creative_id"] != "cr1" || sink.rows[0]["body"] != "Shop now" || sink.rows[0]["title"] != nil {
+		if len(sink.rows) != 2 || sink.rows[0]["creative_id"] != "cr1" || sink.rows[0]["body"] != "Shop now" ||
+			sink.rows[0]["title"] != nil || sink.rows[1]["creative_id"] != "cr3" {
 			t.Fatalf("rows = %v", sink.rows)
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		var reads []string
 		for _, call := range f.calls {
-			if strings.HasPrefix(call, "GET /?") {
-				q, _ := url.ParseQuery(strings.SplitN(call, "?", 2)[1])
-				reads = append(reads, q.Get("ids"))
+			path, _, _ := strings.Cut(call, "?")
+			if path == "GET /" || strings.HasPrefix(path, "GET /cr") {
+				reads = append(reads, path)
 			}
 		}
-		if !slices.Equal(reads, []string{"cr1,cr2", "cr1", "cr2"}) {
+		if !slices.Equal(reads, []string{"GET /cr1", "GET /cr2", "GET /cr3"}) {
 			t.Fatalf("reads = %v", reads)
 		}
 	})

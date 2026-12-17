@@ -76,8 +76,6 @@ const (
 	// metaAdsDefaultYears is the history a connector keeps when its
 	// history start is left empty.
 	metaAdsDefaultYears = 2
-	// metaAdsIDBatch is the creatives one read asks for by id (Graph's most).
-	metaAdsIDBatch = 50
 	// metaAdsPreviewRows are the rows a test shows of each object's table.
 	metaAdsPreviewRows = 5
 	// metaAdsJobsAtOnce are the reports of one table run together.
@@ -575,9 +573,8 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 	return table, nil
 }
 
-// creatives writes the creatives of an account's ads, read by id a batch
-// at a time: an account's creative listing stops at 50,000. A creative
-// Meta no longer has (a batch naming it is refused) is left out.
+// creatives writes the creatives of an account's ads by id: an account's
+// creative listing stops at 50,000. A creative Meta no longer has is left out.
 func (c *metaAdsClient) creatives(ctx context.Context, account string, write func(map[string]any) error) error {
 	ads := metaAdsObjectOf("ads")
 	var ids []string
@@ -592,39 +589,17 @@ func (c *metaAdsClient) creatives(ctx context.Context, account string, write fun
 		return err
 	}
 	slices.Sort(ids)
-	ids = slices.Compact(ids)
-	fields := metaAdsObjectOf("ad_creatives").fields
-	read := func(batch []string) error {
-		var byID map[string]map[string]any
-		if err := c.get(ctx, "/", url.Values{"ids": {strings.Join(batch, ",")}, "fields": {fields}}, &byID); err != nil {
+	q := url.Values{"fields": {metaAdsObjectOf("ad_creatives").fields}}
+	for _, id := range slices.Compact(ids) {
+		var raw map[string]any
+		if err := c.get(ctx, "/"+url.PathEscape(id), q, &raw); err != nil {
+			var e *metaAdsError
+			if errors.As(err, &e) && e.Code == 100 && e.Subcode == 33 {
+				continue
+			}
 			return err
 		}
-		for _, id := range batch {
-			if raw, ok := byID[id]; ok {
-				if err := write(raw); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	// gone is Meta refusing an id it no longer has (100/33).
-	gone := func(err error) bool {
-		var e *metaAdsError
-		return errors.As(err, &e) && e.Code == 100 && e.Subcode == 33
-	}
-	for batch := range slices.Chunk(ids, metaAdsIDBatch) {
-		err := read(batch)
-		if gone(err) && len(batch) > 1 {
-			// One id Meta no longer has refuses the batch: read them one by one.
-			for _, id := range batch {
-				if err := read([]string{id}); err != nil && !gone(err) {
-					return err
-				}
-			}
-			continue
-		}
-		if err != nil && !gone(err) {
+		if err := write(raw); err != nil {
 			return err
 		}
 	}
