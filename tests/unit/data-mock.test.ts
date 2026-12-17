@@ -1513,8 +1513,9 @@ describe("testing and creating", () => {
     ).toBe(
       "these settings connect to a different server; enter the credential again",
     );
-    syncOf(c.id);
-    vi.advanceTimersByTime(3000);
+    // Its first sync, queued as it was made, and the one the new client ID
+    // queued.
+    vi.advanceTimersByTime(6000);
     const read = ok<{ connector: Connector }>(
       call("GET", `${base()}/connectors/${c.id}`),
     ).connector;
