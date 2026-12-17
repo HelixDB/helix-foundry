@@ -132,6 +132,7 @@ const RESOURCES: Record<ResourceKey, true> = {
   slack_link: true,
   relay: true,
   relay_link: true,
+  ontology_plan: true,
 };
 const ACTOR_KINDS: Record<ActorKindKey, true> = {
   user: true,

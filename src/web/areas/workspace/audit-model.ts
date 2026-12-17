@@ -144,6 +144,7 @@ export const RESOURCE_LABELS: Record<FoundryAuditResourceType, string> = {
   FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_LINK: "Slack account",
   FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY: "Slack relay",
   FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK: "Local install’s Slack link",
+  FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_PLAN: "Subgraph plan",
 };
 
 /** A system actor's worker; a key this release doesn't know shows as itself. */
@@ -571,6 +572,22 @@ export const ACTION_LABELS: Record<
   FOUNDRY_AUDIT_ACTION_AUDIT_LOG_EXPORTED: {
     label: "Exported the audit log",
     area: "FOUNDRY_AUDIT_AREA_AUDIT",
+  },
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_CREATED: {
+    label: "Created a subgraph plan",
+    area: "FOUNDRY_AUDIT_AREA_ONTOLOGY",
+  },
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED: {
+    label: "Edited a subgraph plan",
+    area: "FOUNDRY_AUDIT_AREA_ONTOLOGY",
+  },
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN: {
+    label: "Confirmed, continued, paused or cancelled a subgraph plan",
+    area: "FOUNDRY_AUDIT_AREA_ONTOLOGY",
+  },
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED: {
+    label: "Verified a subgraph",
+    area: "FOUNDRY_AUDIT_AREA_ONTOLOGY",
   },
   FOUNDRY_AUDIT_ACTION_WORKSPACE_CREATED: {
     label: "Created a workspace",
