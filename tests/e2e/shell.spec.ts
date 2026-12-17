@@ -25,7 +25,7 @@ const CONTRACTS = "ont_acme_contracts";
 /** What Founder's page asks of a new chat on Customer contracts. */
 const HELLO = "What do you want to know about Customer contracts?";
 /** The sidebar's sections, in order: New chat sits above them. */
-const SECTIONS = ["Dashboards", "Agents", "Ontologies", "Connectors"];
+const SECTIONS = ["Ontologies", "Agents", "Dashboards", "Connectors"];
 
 /** The sidebar's section links, by their names. */
 const sectionNames = (nav: Locator) =>
