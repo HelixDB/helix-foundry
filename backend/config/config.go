@@ -1593,9 +1593,14 @@ type OntologyConfig struct {
 	// read and load, and making a version current still moves the load
 	// between versions that differ in subgraphs alone.
 	SplitSubgraphs bool `koanf:"split_subgraphs"`
-	// PlanAdvice bounds plan advice (AdviseOntologyPlan): one person's calls
-	// an hour and a workspace's monthly budget for them, apart from company
-	// research's, in the same ledger (kind plan_advice).
+	// PlanAdvice bounds plan advice (AdviseOntologyPlan), which only runs
+	// while SplitSubgraphs is on: plan_advice.per_user_per_hour is one
+	// person's calls an hour (30; HELIX_FOUNDRY__ONTOLOGY__PLAN_ADVICE__PER_USER_PER_HOUR)
+	// and plan_advice.monthly_usd a workspace's month of them (1.0;
+	// HELIX_FOUNDRY__ONTOLOGY__PLAN_ADVICE__MONTHLY_USD). They count the
+	// rows of kind plan_advice in company research's ledger, apart from its
+	// research and goals, which never count advice. A call past either
+	// answers one draft with no reason, as any failure of advice does.
 	PlanAdvice CompanyResearchConfig `koanf:"plan_advice"`
 }
 
