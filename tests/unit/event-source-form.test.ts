@@ -62,6 +62,17 @@ function find(node: unknown, tag: string): El | undefined {
   return el.type === tag ? el : find(el.props.children, tag);
 }
 
+/** The first element of a rendered tree of this component, depth first. */
+function findComponent(node: unknown, name: string): El | undefined {
+  if (Array.isArray(node))
+    return node.map((n) => findComponent(n, name)).find(Boolean);
+  if (!node || typeof node !== "object" || !("props" in node)) return;
+  const el = node as El;
+  return (el.type as { name?: string } | undefined)?.name === name
+    ? el
+    : findComponent(el.props.children, name);
+}
+
 /**
  * The form for `connector` (none makes one), with `edit` typed into its
  * fields (each a render of its own), then submitted, its calls settled.
@@ -69,11 +80,12 @@ function find(node: unknown, tag: string): El | undefined {
 async function submit(
   connector: Connector | undefined,
   edit: { name?: string; description?: string },
+  clay = false,
 ) {
   hooks.slots = [];
   const render = () => {
     hooks.at = 0;
-    return EventSourceForm({ connector, onDone: () => {} });
+    return EventSourceForm({ connector, onDone: () => {}, clay });
   };
   if (edit.name !== undefined)
     find(render(), "input")!.props.onChange({ target: { value: edit.name } });
@@ -84,6 +96,7 @@ async function submit(
   find(render(), "form")!.props.onSubmit({ preventDefault() {} });
   // The stand-ins answer at once: a macrotask settles every step after.
   await new Promise((done) => setTimeout(done));
+  return render();
 }
 
 const source: Connector = {
@@ -157,5 +170,22 @@ describe("the API source form", () => {
     ]);
     expect(JSON.stringify(sent.creates)).not.toContain("textField");
     expect(sent.updates).toEqual([]);
+  });
+
+  it("makes a Clay source as any other, and hands its send step Clay's", async () => {
+    const made = await submit(undefined, { name: "Clay companies" }, true);
+    expect(sent.creates).toEqual([
+      [
+        "ws_1",
+        { name: "Clay companies", config: { events: { description: "" } } },
+      ],
+    ]);
+    const send = findComponent(made, "EventSourceSend");
+    expect(send?.props).toMatchObject({ clay: true, source: { id: "c2" } });
+  });
+
+  it("hands any other source's send step no Clay", async () => {
+    const made = await submit(undefined, { name: "Orders" });
+    expect(findComponent(made, "EventSourceSend")?.props.clay).toBe(false);
   });
 });

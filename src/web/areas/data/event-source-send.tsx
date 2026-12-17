@@ -6,6 +6,7 @@ import { ApiError } from "../../api";
 import { Button, Dialog, SkeletonText } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { Callout } from "../ontology/parts";
+import { ClayGuide } from "./clay-guide";
 import { connectorQuery, eventBatchesQuery } from "./data-api";
 import {
   eventSourceCurl,
@@ -36,21 +37,38 @@ const EVENTS_URL = process.env.NEXT_PUBLIC_HELIX_EVENTS_URL || "";
 
 /**
  * The send panel of a live API source: its tokens above the prompt, then
- * "Send over HTTP" where the stamp has the endpoint. `focusCreate` focuses
- * "Create a send token" when a dialog opens on it.
+ * "Send over HTTP" and, folded, the Clay steps where the stamp has the
+ * endpoint. `clay` (a source made from the Clay tile) shows the tokens and
+ * the Clay steps alone. `focusCreate` focuses "Create a send token" when a
+ * dialog opens on it.
  */
 export function EventSourceSend({
   source,
   focusCreate = false,
+  clay = false,
 }: {
   source: Connector;
   focusCreate?: boolean;
+  clay?: boolean;
 }) {
+  if (clay && EVENTS_URL)
+    return (
+      <div className="dc-event-send">
+        <EventSourceTokens source={source} focusCreate={focusCreate} />
+        <ClayGuide sourceId={source.id} eventsUrl={EVENTS_URL} />
+      </div>
+    );
   return (
     <div className="dc-event-send">
       <EventSourceTokens source={source} focusCreate={focusCreate} />
       <EventSourcePrompt source={source} />
       {EVENTS_URL && <EventSourceHttp sourceId={source.id} />}
+      {EVENTS_URL && (
+        <details className="disclosure">
+          <summary>Sending from Clay?</summary>
+          <ClayGuide sourceId={source.id} eventsUrl={EVENTS_URL} />
+        </details>
+      )}
     </div>
   );
 }

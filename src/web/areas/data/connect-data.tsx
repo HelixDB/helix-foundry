@@ -176,13 +176,17 @@ export function KindTile({
 /**
  * How many connections of each catalog entry the workspace has: of its
  * kind, for Microsoft Teams those of Microsoft 365 with Teams on, and for a
- * hosted database those whose host is its service's.
+ * hosted database those whose host is its service's. Clay counts none: an
+ * API source doesn't say who sends to it, and the API source's tile counts
+ * them all.
  */
 export function useKindCounts() {
   const { id } = useWorkspace(),
     connectors = useQuery(connectorsQuery(id)).data?.connectors || [];
   return (entry: CatalogEntry) =>
-    connectors.filter((c) =>
+    entry.clay
+      ? 0
+      : connectors.filter((c) =>
       entry.provider
         ? connectorProvider(c) === entry.provider
         : c.kind === entry.kind &&
@@ -285,7 +289,8 @@ export function ConnectorPicker({
  * its agent started, for that sign-in's own kind (`onKind` moves to it),
  * until `onUnbind`. `teams` opens Microsoft 365's form with Teams on, and
  * `provider` a hosted database's engine's with its guide (a choice of its
- * engines the WFE offers above it). `onCreated` hears of a source as soon as it is made;
+ * engines the WFE offers above it), and `clay` an API source's with Clay's
+ * guide. `onCreated` hears of a source as soon as it is made;
  * `onDone` of the connection made, with what to say. A sign-in's callback
  * returns to `returnPath` (else the page's SignInReturn, else the new
  * connection's page).
@@ -293,6 +298,7 @@ export function ConnectorPicker({
 export function KindForm({
   kind: entryKind,
   teams = false,
+  clay = false,
   provider,
   signIn,
   onKind,
@@ -303,6 +309,7 @@ export function KindForm({
 }: {
   kind: ConnectorKindName;
   teams?: boolean;
+  clay?: boolean;
   provider?: DatabaseProvider;
   signIn?: string | null;
   onKind: (kind: ConnectorKindName) => void;
@@ -388,7 +395,9 @@ export function KindForm({
       </>
     );
   if (isEventSource(kind))
-    return <EventSourceForm onCreated={onCreated} onDone={onDone} />;
+    return (
+      <EventSourceForm clay={clay} onCreated={onCreated} onDone={onDone} />
+    );
   if (isGatewaySource(kind))
     return <GatewaySourceForm onCreated={onCreated} onDone={onDone} />;
   return (
@@ -446,8 +455,9 @@ export function ConnectData({
     location = useLocation(),
     page = useContext(SignInReturn),
     qc = useQueryClient();
+  const initial = initialKind ? catalogEntry(initialKind) : undefined;
   const [entry, setEntry] = useState<CatalogEntry | null>(
-      (initialKind && catalogEntry(initialKind)) || null,
+      initial && !(initial.clay && !OVER_HTTP) ? initial : null,
     ),
     [bound, setBound] = useState(signIn || null),
     kind = entry?.kind;
@@ -483,6 +493,7 @@ export function ConnectData({
           <KindForm
             kind={kind}
             teams={!!entry?.teams}
+            clay={!!entry?.clay}
             provider={entry?.provider}
             signIn={bound}
             onKind={(k) => setEntry(catalogEntry(k) || null)}

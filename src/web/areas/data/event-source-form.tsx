@@ -26,9 +26,12 @@ export function EventSourceForm({
   connector,
   onCreated,
   onDone,
+  clay = false,
 }: {
   // Editing this source rather than making one.
   connector?: Connector;
+  // Made from the Clay tile: its words and send step are Clay's.
+  clay?: boolean;
   onCreated?: (connector: Connector) => void;
   onDone: (connector: Connector, message: string) => void | Promise<void>;
 }) {
@@ -77,11 +80,21 @@ export function EventSourceForm({
     return (
       <div className="connect-data dc-event-made">
         <p role="status">
-          <strong>{made.name}</strong> is ready. Make a send token for an app or
-          agent that sends on its own, or copy the prompt for the agent you work
-          with. Pieces sync about a minute after they arrive.
+          {clay ? (
+            <>
+              <strong>{made.name}</strong> is ready. Make a send token, then add
+              an HTTP API column to your Clay table as below.
+            </>
+          ) : (
+            <>
+              <strong>{made.name}</strong> is ready. Make a send token for an
+              app or agent that sends on its own, or copy the prompt for the
+              agent you work with. Pieces sync about a minute after they
+              arrive.
+            </>
+          )}
         </p>
-        <EventSourceSend source={made} />
+        <EventSourceSend source={made} clay={clay} />
         <button
           className="button primary"
           onClick={() => void onDone(made, "API source created")}
@@ -101,7 +114,9 @@ export function EventSourceForm({
       >
         {!connector && (
           <p className="span2">
-            {OVER_HTTP
+            {clay && OVER_HTTP
+              ? "A Clay table sends it each row as a piece of data, through an HTTP API column: a JSON object keyed by a column such as the domain. Foundry keeps every piece, merges them by id into one table, and learns its fields from what arrives."
+              : OVER_HTTP
               ? "Your apps and agents send it pieces of data over HTTP or the Helix MCP: JSON objects, each with an id. Foundry keeps every piece, merges them by id into one table, and learns its fields from what arrives."
               : "Your agents send it pieces of data over the Helix MCP: JSON objects, each with an id. Foundry keeps every piece, merges them by id into one table, and learns its fields from what arrives."}
           </p>
@@ -111,7 +126,7 @@ export function EventSourceForm({
           <input
             required
             maxLength={120}
-            placeholder="e.g. Order lines"
+            placeholder={clay ? "e.g. Clay companies" : "e.g. Order lines"}
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
@@ -120,7 +135,11 @@ export function EventSourceForm({
           Description (optional)
           <textarea
             maxLength={MAX_DESCRIPTION}
-            placeholder="One line of a customer’s order: what was bought, how many and for how much."
+            placeholder={
+              clay
+                ? "A company from our Clay table: its domain, size and Claygent summary."
+                : "One line of a customer’s order: what was bought, how many and for how much."
+            }
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />

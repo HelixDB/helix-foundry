@@ -100,7 +100,7 @@ export function eventSourcePrompt(input: EventSourcePromptInput): string {
         "```",
         "",
         "- The rules under Send hold, with `data` for `data_json`: the piece itself as a JSON object, not as text. Its numbers are kept exactly as written.",
-        "- `client_token` is required: a send without one is refused.",
+        "- `client_token` is optional, and worth sending: without one, Foundry takes the body for the send, so the same body sent again within the same minute is stored once, and a retry after that stores the pieces again (which changes nothing, as pieces are merged by id). With one, a retry is the same send whenever it comes.",
         "- At most about 1 MiB of data a call, counted without the whitespace between its JSON tokens, in a body of at most 2 MiB.",
         '- A 200 answers what `helix_foundry_send_pieces` would, so watch `capacity`, `warning` and `next` the same way. Foundry’s other answers are `{"error": {"code": …, "message": …}}`, with `piece` or `reason` beside `message` where said below.',
         "",
@@ -231,7 +231,58 @@ export function eventSourceCurl({
   eventsUrl: string;
   sourceId: string;
 }): string {
-  return `printf 'Authorization: Bearer %s\\n' "$HELIX_EVENT_TOKEN" | curl -sS -X POST "${eventsUrl}/v1/sources/${encodeURIComponent(sourceId)}/pieces" -H @- -H "Content-Type: application/json" --data-binary @pieces.json`;
+  return `printf 'Authorization: Bearer %s\\n' "$HELIX_EVENT_TOKEN" | curl -sS -X POST "${eventSourceSendUrl({ eventsUrl, sourceId })}" -H @- -H "Content-Type: application/json" --data-binary @pieces.json`;
+}
+
+/**
+ * Where an API source takes pieces over HTTP: the URL the curl and a Clay
+ * HTTP API column POST to, the source id escaped as one path segment.
+ *
+ * ```ts
+ * eventSourceSendUrl({ eventsUrl: "https://ingest.helix-db.com", sourceId: "c1" });
+ * // "https://ingest.helix-db.com/v1/sources/c1/pieces"
+ * ```
+ */
+export const eventSourceSendUrl = ({
+  eventsUrl,
+  sourceId,
+}: {
+  eventsUrl: string;
+  sourceId: string;
+}) => `${eventsUrl}/v1/sources/${encodeURIComponent(sourceId)}/pieces`;
+
+/**
+ * The body a Clay HTTP API column sends for each row, as Clay's body editor
+ * shows it: a column's value goes where `/Column name` is (Clay inserts one
+ * when you type `/`). One piece a row, its id the row's key column, its data
+ * the columns to keep. Text columns are quoted; a number column isn't, so
+ * the field is a number, which it stays (a field keeps its first JSON type).
+ * It has no client_token: Clay can't make one a send, so the door takes the
+ * body for the send (the same body again within a minute is stored once).
+ * With the column's option to leave empty fields out on, an empty cell
+ * drops its field rather than sending invalid JSON.
+ *
+ * ```ts
+ * JSON.parse(clayBodyExample().replace("/Employee Count", "120")).pieces[0].id;
+ * // "/Domain"
+ * ```
+ */
+export function clayBodyExample(): string {
+  return [
+    "{",
+    '  "pieces": [',
+    "    {",
+    '      "id": "/Domain",',
+    '      "data": {',
+    '        "domain": "/Domain",',
+    '        "company": "/Company Name",',
+    '        "employees": /Employee Count,',
+    '        "summary": "/Claygent Summary"',
+    "      }",
+    "    }",
+    "  ]",
+    "}",
+  ].join("\n");
 }
 
 /**
