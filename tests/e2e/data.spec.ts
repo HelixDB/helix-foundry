@@ -804,6 +804,79 @@ test("connects sevdesk with an API token and says what a token can't read", asyn
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
+test("connects DealHub on its instance's host with a client ID and secret, and says what a token can't read", async ({
+  page,
+}) => {
+  // The token's parts, built here: no vendor's pattern.
+  const secret = (word = "") => word + "s9".repeat(8) + "e2e5";
+  const key = secret();
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=dealhub");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "DealHub" }),
+  ).toBeVisible();
+  const form = addData(page);
+  await expect(
+    form.getByRole("button", { name: "Connect with DealHub" }),
+  ).toHaveCount(0);
+  await expect(form.locator(".connection-guide")).toContainText(
+    "Control Panel → System Settings → API Settings",
+  );
+  const secretField = form.getByLabel("Client secret", { exact: true });
+  await expect(secretField).toHaveAttribute("type", "password");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await form.getByLabel("Client ID", { exact: true }).fill("cid777");
+  await secretField.fill(key);
+  // No instance chosen: the WFE says to choose one.
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "choose your DealHub instance's host: service-us2.dealhub.io (US), service-eu2.dealhub.io (EU), api.dealhub.io, or another <name>.dealhub.io host, such as a sandbox's",
+  );
+  // Other asks for the host.
+  await form.getByRole("combobox", { name: "Instance" }).click();
+  await page.getByRole("option", { name: /^Other/ }).click();
+  await form.getByLabel("Host", { exact: true }).fill("acme-sandbox.dealhub.io");
+  await secretField.fill(secret("bad"));
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "DealHub rejected the API token on acme-sandbox.dealhub.io; check the host is your instance's and that the client ID and secret are current (Control Panel › System Settings › API Settings)",
+  );
+  await form.getByRole("combobox", { name: "Instance" }).click();
+  await page.getByRole("option", { name: /^EU/ }).click();
+  await expect(form.getByLabel("Host", { exact: true })).toHaveCount(0);
+  // A user's token reads the quotes alone.
+  await secretField.fill(secret("member"));
+  await test();
+  const tables = form
+    .getByRole("group", { name: "DealHub objects this key can read" })
+    .locator(".table-selection > [role=listitem]");
+  await expect(tables).toHaveCount(4);
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "users: DealHub doesn't let this token read users (Access denied); use a token an administrator made",
+    "versions: DealHub doesn't let this token read versions (Access denied); use a token an administrator made",
+    "products: DealHub doesn't let this token read versions (Access denied); use a token an administrator made",
+  ]);
+  await secretField.fill(key);
+  await test();
+  await expect(tables).toHaveCount(7);
+  await expect(form.locator(".dc-unavailable li")).toHaveCount(0);
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "DealHub" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("service-eu2.dealhub.io");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
+  ).toHaveCount(7);
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
 test("connects Atlassian's Jira and Confluence with an API token, and says what the account can't read", async ({
   page,
 }) => {

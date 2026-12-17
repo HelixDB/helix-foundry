@@ -395,6 +395,23 @@ describe("SaaS guides", () => {
     expect(text(markup)).toContain("never runs its DATEV export");
   });
 
+  it("DealHub asks an administrator for a token on the instance's host, and says what a sync reads", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("dealhub"));
+    expect(hrefs(markup)).toEqual([
+      "https://developers.dealhub.io/docs/version-api-overview",
+    ]);
+    expect(text(markup)).toContain(
+      "Control Panel → System Settings → API Settings",
+    );
+    expect(text(markup)).toContain("DealHub shows the secret only once");
+    expect(text(markup)).toContain("service-us2.dealhub.io");
+    expect(text(markup)).toContain("service-eu2.dealhub.io");
+    expect(text(markup)).toContain("at most once a day");
+    expect(text(markup)).toContain("10,050 quotes");
+    expect(text(markup)).toContain("phone numbers and addresses are left out");
+  });
+
   it("Granola offers a workspace key first, linking both keys' pages", async () => {
     const t = await load();
     const markup = t.guide(t.form("granola"));
