@@ -4214,6 +4214,14 @@ export type AskUsage = {
   usd: number;
 };
 
+/**
+ * The cap that ended a budget_exhausted question (contract 4.41.0): its
+ * spend (`max_usd`), its steps (`max_steps`), its wall time
+ * (`max_wall_secs`) or the model's context window. Of caps reached at once
+ * the engine names the wall time, then the spend, then the steps.
+ */
+export type AskLimit = "spend" | "steps" | "wall_time" | "context";
+
 /** Contract 4.7.0's classification of why a question cannot be answered. */
 export type CannotAnswerKind =
   | "uncovered"
@@ -4241,7 +4249,11 @@ export type AskResult = (
       gap: string;
       kind?: CannotAnswerKind;
     }
-  | { status: "budget_exhausted" }
+  | {
+      status: "budget_exhausted";
+      // Absent in a result stored before contract 4.41.0.
+      limit?: AskLimit;
+    }
   | { status: "failed"; reason: AskFailure }
 ) & {
   // Every query it ran, by the evidence id of its result, with its output

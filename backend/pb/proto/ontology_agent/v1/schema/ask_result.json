@@ -81,13 +81,18 @@
       "description": "A cap (spend, steps, wall time or the context window) ended it first.",
       "type": "object",
       "properties": {
+        "limit": {
+          "description": "Which cap, from contract 4.41.0.",
+          "$ref": "#/$defs/Limit"
+        },
         "status": {
           "type": "string",
           "const": "budget_exhausted"
         }
       },
       "required": [
-        "status"
+        "status",
+        "limit"
       ]
     },
     {
@@ -746,7 +751,7 @@
       ]
     },
     "Failure": {
-      "description": "Why a question failed. A model call that failed says how, as the contract's model failures\ndo, each prefixed `model_`; one the provider was unavailable for is `model_failed`, and a\nquestion too long for the model ends `budget_exhausted` instead.",
+      "description": "Why a question failed. A model call that failed says how, as the contract's model failures\ndo, each prefixed `model_`; one the provider was unavailable for is `model_failed`, and a\nquestion too long for the model ends `budget_exhausted` instead (`limit: context`).",
       "oneOf": [
         {
           "description": "The model call failed, after retries: the provider was unavailable.",
@@ -1051,6 +1056,31 @@
             ]
           },
           "minProperties": 1
+        }
+      ]
+    },
+    "Limit": {
+      "description": "The cap that ended the question; of caps reached at once, the wall time, then the spend, then the steps.",
+      "oneOf": [
+        {
+          "description": "The spend cap, `max_usd`: what was left wouldn't pay for another model call.",
+          "type": "string",
+          "const": "spend"
+        },
+        {
+          "description": "The step cap, `max_steps`: every model call it allows was made.",
+          "type": "string",
+          "const": "steps"
+        },
+        {
+          "description": "The wall-time cap, `max_wall_secs`: the time left ran out, or wouldn't fit another call\nas long as the calls so far took.",
+          "type": "string",
+          "const": "wall_time"
+        },
+        {
+          "description": "The model's context window: the conversation outgrew it, or the question was too long\nfor the model to begin with.",
+          "type": "string",
+          "const": "context"
         }
       ]
     },

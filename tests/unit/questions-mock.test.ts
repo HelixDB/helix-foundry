@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
+import type { AskLimit } from "@/shared/wfe";
 import { compileTemplate, matchTemplate } from "@/shared/route-template";
 import {
   EMPTY_STREAM,
@@ -953,7 +954,14 @@ describe("mock questions", () => {
     const stopped = await end("budget_exhausted");
     await fitsContract(stopped.id);
     expect(stopped).toMatchObject({ status: "failed", usdMicros: "500000" });
-    expect(parseAskResult(stopped.resultJson)?.status).toBe("budget_exhausted");
+    // It names the cap that ended it (contract 4.41.0): steps unless set.
+    expect(parseAskResult(stopped.resultJson)).toMatchObject({
+      status: "budget_exhausted",
+      limit: "steps",
+    });
+    expect(stopped.error).toBe(
+      "the question used its 20 steps before an answer; ask something narrower",
+    );
     // The worker keeps a failed result, and words the failure itself.
     const failed = await end("failed");
     await fitsContract(failed.id);
@@ -965,6 +973,55 @@ describe("mock questions", () => {
       status: "failed",
       reason: "model_failed",
     });
+  });
+
+  it("names the cap that ended a budget stop as the knob says, in the worker's words", async () => {
+    const { load } = await loaded();
+    const stop = async (askBudgetLimit: AskLimit | null) => {
+      Object.assign(config, {
+        askStepMs: 10,
+        askOutcome: "budget_exhausted",
+        askBudgetLimit,
+      });
+      const q = (await ask({ loadId: load })).body.question;
+      later(10_000);
+      return (await call("GET", `${Q}/${q.id}`)).body.question;
+    };
+    const narrower = " before an answer; ask something narrower";
+    for (const [limit, error] of [
+      ["spend", `the question reached its spending limit of $0.50${narrower}`],
+      ["steps", `the question used its 20 steps${narrower}`],
+      [
+        "wall_time",
+        "the question ran past its 240-second limit before an answer; the model or the database may have been slow, so ask again or ask something narrower",
+      ],
+      [
+        "context",
+        `the question grew too long for the model's context window${narrower}`,
+      ],
+    ] as const) {
+      const stopped = await stop(limit);
+      await fitsContract(stopped.id);
+      expect(JSON.parse(stopped.resultJson)).toMatchObject({
+        status: "budget_exhausted",
+        limit,
+      });
+      expect(stopped.error).toBe(error);
+    }
+    // A result stored before 4.41.0 names none, which the contract now
+    // refuses: the worker words every cap.
+    const old = await stop(null);
+    expect(JSON.parse(old.resultJson)).not.toHaveProperty("limit");
+    expect(
+      contractErrors("ask_result", JSON.parse(old.resultJson)),
+    ).not.toEqual([]);
+    expect(parseAskResult(old.resultJson)).toMatchObject({
+      status: "budget_exhausted",
+    });
+    expect(parseAskResult(old.resultJson)).not.toHaveProperty("limit");
+    expect(old.error).toBe(
+      "the question reached its limit of $0.50, 20 steps or 240 seconds before an answer; ask something narrower",
+    );
   });
 
   it("answers as a 3.10.0 engine did, without outputs or visuals, when asked", async () => {
