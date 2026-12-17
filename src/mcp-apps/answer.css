@@ -3,14 +3,17 @@
    ontology.css's callouts), with the website's tokens. */
 :root {
   /* The website's Helix Mono comes from next/font, which the frame has
-     none of: it keeps the host's system faces. */
+     none of: it keeps the host's system faces, at their own spacing and
+     width (workspace.css's Helix Mono sliders don't apply). */
   --hf-font-sans: system-ui, sans-serif;
   --hf-font-display: system-ui, sans-serif;
   --hf-font-mono: ui-monospace, monospace;
+  --hf-tracking: normal;
 }
 html,
 body {
   margin: 0;
+  font-variation-settings: normal;
   font-family: var(--hf-font-sans);
   font-size: var(--hf-text-md);
   -webkit-font-smoothing: antialiased;
