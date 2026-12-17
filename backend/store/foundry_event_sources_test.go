@@ -926,8 +926,14 @@ func TestEventSourceTextField(t *testing.T) {
 			// names the waiter as the thread of the lock it makes explicit.
 			var finishConn, finishTrx uint64
 			require.NoError(t, finish.QueryRowContext(ctx, `SELECT CONNECTION_ID()`).Scan(&finishConn))
-			require.NoError(t, root.QueryRowContext(ctx, `SELECT trx_id FROM information_schema.innodb_trx WHERE trx_mysql_thread_id=?`,
-				finishConn).Scan(&finishTrx))
+			// InnoDB serves innodb_trx from a cache it refreshes only once
+			// nobody has read it for 0.1 s, so a read soon after the last
+			// round's can miss this transaction. Poll slower than that, or
+			// the polling itself keeps the cache from refreshing.
+			require.EventuallyWithT(t, func(collect *assert.CollectT) {
+				assert.NoError(collect, root.QueryRowContext(ctx, `SELECT trx_id FROM information_schema.innodb_trx WHERE trx_mysql_thread_id=?`,
+					finishConn).Scan(&finishTrx))
+			}, 10*time.Second, 150*time.Millisecond, "the finish's transaction shows in innodb_trx")
 
 			changed := make(chan error, 1)
 			go func() { changed <- db.UpdateEventSource(ctx, workspaceID, c.ID, textField("reply")) }()
