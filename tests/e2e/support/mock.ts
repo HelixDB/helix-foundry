@@ -296,6 +296,9 @@ export const mock = {
     // result carries the draft's one open Lint finding.
     subgraphSplit?: boolean;
     subgraphFixture?: boolean;
+    // The advice on planning suggests planning ("plan", its reason "sales,
+    // support and staffing") or one draft (the default) for every goal.
+    planAdvice?: "plan" | "one_draft";
     reviseLint?: boolean;
     // Workflow runs' assessments: off (finishing queues none), how long one
     // runs, and one the model refuses or the month's budget skips.
