@@ -540,6 +540,8 @@ type Endpoints struct {
 	AmazonLWA    string
 	// Sevdesk is sevdesk's API root, for German and Austrian accounts alike.
 	Sevdesk string
+	// Apollo is Apollo.io's API root; the kind adds /api/v1 paths.
+	Apollo string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -573,6 +575,7 @@ func DefaultEndpoints() Endpoints {
 		AmazonSeller:   "https://sellingpartnerapi-{region}.amazon.com",
 		AmazonLWA:      "https://api.amazon.com/auth/o2/token",
 		Sevdesk:        "https://my.sevdesk.de/api/v1",
+		Apollo:         "https://api.apollo.io",
 	}
 }
 
@@ -646,6 +649,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
 		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
 		&sevdeskKind{base: endpoints.Sevdesk, http: saas},
+		&apolloKind{base: endpoints.Apollo, http: saas},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
 	}}
