@@ -142,6 +142,7 @@ describe("kinds and roles", () => {
       "amazon_seller",
       "sevdesk",
       "dealhub",
+      "apollo",
       "events",
       "sharepoint_server",
     ]);
@@ -192,6 +193,8 @@ describe("kinds and roles", () => {
     expect(isDatabase("sevdesk")).toBe(false);
     expect(isKnownKind("dealhub")).toBe(true);
     expect(isDatabase("dealhub")).toBe(false);
+    expect(isKnownKind("apollo")).toBe(true);
+    expect(isDatabase("apollo")).toBe(false);
     expect(isKnownKind("pipedrive")).toBe(false);
     expect(isDatabase("mysql")).toBe(true);
     expect(isDatabase("postgres")).toBe(true);
@@ -3369,6 +3372,35 @@ describe("credential forms", () => {
     expect(dealhubInstanceOf("api.dealhub.io")).toBe("api");
     expect(dealhubInstanceOf("acme-sandbox.dealhub.io")).toBe("other");
     expect(dealhubInstanceOf("")).toBe("other");
+  });
+
+  it("sends an Apollo API key, trimmed, and nothing else", () => {
+    const key = "Zq7".repeat(6) + "4f2a";
+    expect(emptyForm("apollo")).toEqual({ kind: "apollo", apiKey: "" });
+    expect(toConfig({ kind: "apollo", apiKey: ` ${key}\n` })).toEqual({
+      apollo: { apiKey: key },
+    });
+    // A blank key on an edit keeps the stored one.
+    expect(toConfig(emptyForm("apollo"))).toEqual({ apollo: { apiKey: "" } });
+    // The key never comes back, and Apollo has no other setting.
+    expect(formFromConfig("apollo", { apollo: { apiKey: "" } })).toEqual(
+      emptyForm("apollo"),
+    );
+    expect(hasCredential(emptyForm("apollo"))).toBe(false);
+    expect(hasCredential({ kind: "apollo", apiKey: key })).toBe(true);
+    expect(suggestedName({ kind: "apollo", apiKey: key })).toBe("Apollo");
+    // No sign-in: Apollo routes integrations that act for others to its partner OAuth.
+    expect(signInConfig({ kind: "apollo", apiKey: key })).toBeUndefined();
+    expect(configKind({ apollo: {} })).toBe("apollo");
+    expect(
+      sourceSummary(
+        connector({
+          kind: "apollo",
+          config: { apollo: {} },
+          secretHint: "…4f2a",
+        }),
+      ),
+    ).toBe("…4f2a");
   });
 
   it("sends an Atlassian site, account and token with the products on and their keys", () => {

@@ -780,6 +780,7 @@ function responseConfig(
         clientSecret: "",
       },
     };
+  if ("apollo" in settings) return { apollo: { apiKey: "" } };
   if ("convex" in settings)
     return { convex: { apiKey: "", tables: [], ...settings.convex } };
   if ("shopify" in settings)

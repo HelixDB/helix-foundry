@@ -4,6 +4,7 @@ import {
   FileUp,
   Globe2,
   ReceiptText,
+  Rocket,
   Workflow,
   type LucideIcon,
   Waypoints,
@@ -99,6 +100,7 @@ const labels: Record<string, string> = {
   amazon_seller: "Amazon Seller Central",
   sevdesk: "sevdesk",
   dealhub: "DealHub",
+  apollo: "Apollo",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
@@ -125,6 +127,8 @@ const generic: Record<string, LucideIcon> = {
   // DealHub publishes no logo or brand terms for its marks
   // (public/connectors/README.md).
   dealhub: ReceiptText,
+  // Apollo licenses no logo file: a generic rocket stands for it.
+  apollo: Rocket,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",

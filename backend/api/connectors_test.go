@@ -1499,6 +1499,30 @@ func TestDealhubConnectorConfig(t *testing.T) {
 	}
 }
 
+// An Apollo connector stores nothing of its key, and the key never comes
+// back.
+func TestApolloConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	key := strings.Repeat("Zq7", 8)
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Apollo{
+		Apollo: &foundryv1.ApolloConnectorConfig{ApiKey: " " + key + "\n"}}})
+	if err != nil || kind.Name() != "apollo" || kind.DisplayName() != "Apollo" || secretless || src.Secret != key {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{}` || kind.Hint(src.Secret) != "…"+key[len(key)-4:] {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("apollo", []byte(`{}`))
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Apollo{Apollo: &foundryv1.ApolloConnectorConfig{}}}
+	if err != nil || !proto.Equal(got, want) || got.GetApollo().GetApiKey() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := kind.Prepare(connector.Source{Secret: "short key", Settings: src.Settings}); err == nil {
+		t.Fatal("Prepare took a key with a space")
+	}
+}
+
 // offlineNotion discovers users, pages and one database's table without
 // dialing Notion.
 type offlineNotion struct{ connector.Kind }

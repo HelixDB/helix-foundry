@@ -201,3 +201,5 @@ Microsoft Teams app icon, the current Fluent icon Microsoft introduced in Octobe
 Source: https://commons.wikimedia.org/wiki/File:Microsoft_Office_Teams_(2025%E2%80%93present).svg
 Brand guidelines: https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks
 Used to name the integration (nominative use); the mark belongs to its owner.
+
+Apollo has no logo file: Apollo publishes no licence for its mark, so its tiles draw Lucide's generic Rocket icon (`generic` in `src/web/kit/SourceLogo.tsx`).

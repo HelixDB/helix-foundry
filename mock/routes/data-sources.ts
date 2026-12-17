@@ -127,6 +127,16 @@ import { layout, type Listed } from "./data-files";
 //   containing "toomany" has more quotes than DealHub's API lists: a test
 //   passes and every sync fails, retried. Submitted and won quotes have a
 //   PDF each, in Quote documents.
+//   An Apollo key (apollo.go) is any 12 to 200 printable ASCII characters
+//   without a space; one containing "bad" is rejected, "deactivated" is
+//   of a workspace Apollo turned off (the test fails), "noplan" a team
+//   whose plan Apollo serves no sequences or emails through its API (both
+//   unavailable),
+//   "noscope" a key that lacks the tasks and outreach emails endpoints
+//   (tasks and emails unavailable, naming each), "big" a team with more
+//   contacts than one search shows (contacts, contact_lists and
+//   sequence_contacts unavailable), and "lowbudget" one with 40 of the
+//   day's 600 requests left (the test warns).
 //   A Salesforce org is its My Domain (https://<name>.my.salesforce.com,
 //   as salesforce.go takes it), read with an External Client App's
 //   consumer key and secret. A secret containing "bad" is rejected, as is
@@ -303,6 +313,7 @@ export const kinds: MockKind[] = [
   },
   { name: "sevdesk", displayName: "sevdesk", requiresPro: false },
   { name: "dealhub", displayName: "DealHub", requiresPro: false },
+  { name: "apollo", displayName: "Apollo", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
     name: "sharepoint_server",
@@ -9802,6 +9813,190 @@ function discoverDealhub(
   );
 }
 
+// ---------------------------------------------------------------- Apollo
+
+// An Apollo team (apollo.go): its tables in apolloTables' order, with the
+// columns its rows carry.
+const apolloObjects: ApiObject[] = [
+  object(
+    "contacts",
+    "id",
+    [
+      "id",
+      "name",
+      "title",
+      "email",
+      "account_id",
+      "owner_id",
+      "contact_stage_id",
+      "updated_at",
+    ],
+    1840,
+  ),
+  object(
+    "accounts",
+    "id",
+    ["id", "name", "domain", "account_stage_id", "owner_id", "created_at"],
+    312,
+  ),
+  object(
+    "deals",
+    "id",
+    [
+      "id",
+      "name",
+      "account_id",
+      "opportunity_stage_id",
+      "amount",
+      "currency",
+      "is_won",
+      "created_at",
+    ],
+    96,
+  ),
+  object(
+    "deal_stages",
+    "id",
+    ["id", "name", "display_order", "is_won", "is_closed", "probability"],
+    7,
+  ),
+  object("contact_stages", "id", ["id", "name", "display_name", "category"], 9),
+  object("account_stages", "id", ["id", "name", "display_name", "category"], 6),
+  object("lists", "id", ["id", "name", "modality", "cached_count"], 14),
+  object(
+    "contact_lists",
+    ["contact_id", "list_id"],
+    ["contact_id", "list_id"],
+    2210,
+  ),
+  object(
+    "account_lists",
+    ["account_id", "list_id"],
+    ["account_id", "list_id"],
+    280,
+  ),
+  object("users", "id", ["id", "name", "email", "title", "deleted"], 8),
+  object(
+    "sequences",
+    "id",
+    ["id", "name", "active", "archived", "num_steps", "unique_replied"],
+    11,
+  ),
+  object(
+    "sequence_contacts",
+    ["contact_id", "sequence_id"],
+    ["contact_id", "sequence_id", "status", "added_at", "finished_at"],
+    930,
+  ),
+  object(
+    "emails",
+    "id",
+    [
+      "id",
+      "contact_id",
+      "emailer_campaign_id",
+      "status",
+      "subject",
+      "completed_at",
+    ],
+    4120,
+  ),
+  object(
+    "tasks",
+    "id",
+    ["id", "type", "status", "priority", "contact_id", "due_at"],
+    205,
+  ),
+  object("custom_fields", "id", ["id", "name", "modality", "type"], 5),
+];
+// apolloForeignKeys: the references whose both ends are tables.
+const apolloForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  contacts: [
+    fk("account_id", "accounts", "id"),
+    fk("owner_id", "users", "id"),
+    fk("contact_stage_id", "contact_stages", "id"),
+  ],
+  accounts: [
+    fk("parent_account_id", "accounts", "id"),
+    fk("owner_id", "users", "id"),
+    fk("account_stage_id", "account_stages", "id"),
+  ],
+  deals: [
+    fk("account_id", "accounts", "id"),
+    fk("owner_id", "users", "id"),
+    fk("opportunity_stage_id", "deal_stages", "id"),
+  ],
+  lists: [fk("user_id", "users", "id")],
+  contact_lists: [
+    fk("contact_id", "contacts", "id"),
+    fk("list_id", "lists", "id"),
+  ],
+  account_lists: [
+    fk("account_id", "accounts", "id"),
+    fk("list_id", "lists", "id"),
+  ],
+  sequences: [fk("user_id", "users", "id")],
+  sequence_contacts: [
+    fk("contact_id", "contacts", "id"),
+    fk("sequence_id", "sequences", "id"),
+  ],
+  emails: [
+    fk("contact_id", "contacts", "id"),
+    fk("account_id", "accounts", "id"),
+    fk("user_id", "users", "id"),
+    fk("emailer_campaign_id", "sequences", "id"),
+  ],
+  tasks: [
+    fk("contact_id", "contacts", "id"),
+    fk("account_id", "accounts", "id"),
+    fk("opportunity_id", "deals", "id"),
+    fk("emailer_campaign_id", "sequences", "id"),
+    fk("user_id", "users", "id"),
+  ],
+};
+// Each table's endpoint, as a scoped key's permission names it.
+const apolloScopes: Record<string, string> = {
+  sequences: "api/v1/emailer_campaigns/search",
+  emails: "api/v1/emailer_messages/search",
+  tasks: "api/v1/tasks/search",
+};
+
+// apollo.go's Discover, in its words. A key containing "deactivated" is of
+// a workspace Apollo turned off (the test fails), "noplan" a team whose
+// plan Apollo serves no sequences or emails through its API, "noscope" a key that
+// lacks the tasks and outreach emails endpoints, "big" a team with more
+// contacts than one search shows, and "lowbudget" one with 40 of the day's
+// 600 requests left.
+function discoverApollo(secret: string): ConnectorDiscovery | SourceError {
+  if (secret.includes("deactivated"))
+    return invalid(
+      "Apollo turned off API access because this Apollo workspace is no longer active; reactivate it in Apollo, then test the connection again",
+    );
+  const why = (name: string) =>
+    secret.includes("noplan") && (name === "sequences" || name === "emails")
+      ? `Apollo serves ${apolloScopes[name]} through its API only to some Apollo plans, and not to this team's`
+      : secret.includes("noscope") && (name === "tasks" || name === "emails")
+        ? `the API key may not call ${apolloScopes[name]}; tick it for the key in Apollo › Settings › Integrations › API Keys`
+        : secret.includes("big") &&
+            ["contacts", "contact_lists", "sequence_contacts"].includes(name)
+          ? "Apollo's API shows at most 50000 contacts in one search and this team has 61234, so Helix can't read them all; bring the team's contacts under 50000 in Apollo to sync them"
+          : "";
+  const d = apiDiscovery(
+    apolloObjects,
+    apolloForeignKeys,
+    (name) => !why(name),
+    why,
+  );
+  return secret.includes("lowbudget")
+    ? {
+        ...d,
+        warnings: [
+          "Apollo allows this team 40 more requests to api/v1/contacts/search today, shared with its other Apollo apps; a full read of its contacts takes about 19",
+        ],
+      }
+    : d;
+}
+
 /** keyHint: the key's type prefix and last four characters, "sk_live…4f2a". */
 export function keyHint(key: string, prefixParts: number) {
   if (key.length < 12) return "…";
@@ -10628,6 +10823,15 @@ export function prepare(
         workspaceId,
       };
     }
+    case "apollo": {
+      // apollo.go's check: printable ASCII, no space, of a sane length.
+      const key = String(raw.apiKey || "").trim();
+      if (key.length < 12 || key.length > 200 || !/^[!-~]+$/.test(key))
+        return invalid(
+          "enter an Apollo API key, from Settings › Integrations › API Keys in Apollo",
+        );
+      return { kind, settings: { apollo: {} }, secret: key, workspaceId };
+    }
     case "atlassian":
       return prepareAtlassian(raw, workspaceId);
     case "microsoft365": {
@@ -10964,6 +11168,8 @@ export function discover(
               "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again",
             sevdesk:
               "sevdesk rejected the API token; copy the current one from Erweiterungen › API",
+            apollo:
+              "Apollo rejected the API key; make a new one in Settings › Integrations › API Keys and enter it",
             salesforce:
               "Salesforce rejected the consumer key or secret (invalid client credentials); copy both from the External Client App again",
             microsoft365:
@@ -11189,6 +11395,10 @@ export function discover(
     const d = discoverSevdesk(src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
   }
+  if ("apollo" in s) {
+    const d = discoverApollo(src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
   if ("salesforce" in s) {
     if (s.salesforce.consumerKey?.includes("norunas"))
       return {
@@ -11312,7 +11522,8 @@ export function hint(src: Source) {
     src.kind === "hubspot" ||
     src.kind === "meta_ads" ||
     src.kind === "sevdesk" ||
-    src.kind === "dealhub"
+    src.kind === "dealhub" ||
+    src.kind === "apollo"
   )
     return keyHint(src.secret, 0);
   // A token's type (dapi, dose) and its last four characters.
@@ -11513,6 +11724,7 @@ export function syncTables(
           hubspot: hubspotTables(),
           sevdesk: sevdeskObjects,
           dealhub: dealhubObjects,
+          apollo: apolloObjects,
           mongodb: mongoShop.map((c) =>
             object(`shop.${c.name}`, "_id", [], c.rows),
           ),

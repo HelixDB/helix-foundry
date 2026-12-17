@@ -543,6 +543,8 @@ type Endpoints struct {
 	// Dealhub is a DealHub instance's root, "{host}" where its host goes;
 	// tests give one without it, which every host's requests reach.
 	Dealhub string
+	// Apollo is Apollo.io's API root; the kind adds /api/v1 paths.
+	Apollo string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -577,6 +579,7 @@ func DefaultEndpoints() Endpoints {
 		AmazonLWA:      "https://api.amazon.com/auth/o2/token",
 		Sevdesk:        "https://my.sevdesk.de/api/v1",
 		Dealhub:        "https://{host}",
+		Apollo:         "https://api.apollo.io",
 	}
 }
 
@@ -654,6 +657,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		// through guard; DealHub may generate a quote's PDF as it is asked.
 		&dealhubKind{base: endpoints.Dealhub,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
+		&apolloKind{base: endpoints.Apollo, http: saas},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
 	}}

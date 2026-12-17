@@ -61,7 +61,7 @@ message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
   // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
-  // meta_ads, google_ads, amazon_seller, sevdesk, dealhub or events.
+  // meta_ads, google_ads, amazon_seller, sevdesk, dealhub, apollo or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -910,6 +910,17 @@ message DealhubConnectorConfig {
   string client_secret = 3;
 }
 
+// ApolloConnectorConfig reads an Apollo.io team's CRM and engagement data:
+// contacts, accounts and deals with their stages, lists and who is on each,
+// users, sequences and who is in each, outreach emails (no bodies), tasks
+// and custom field definitions. It calls only endpoints that spend no
+// credits, never enrichment or Apollo's people database.
+message ApolloConnectorConfig {
+  // Apollo API key, a scoped (non-master) key made in Settings ›
+  // Integrations › API Keys; write-only.
+  string api_key = 1;
+}
+
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
 message ConnectorConfig {
   oneof kind {
@@ -953,6 +964,7 @@ message ConnectorConfig {
     AmazonSellerConnectorConfig amazon_seller = 39;
     SevdeskConnectorConfig sevdesk = 40;
     DealhubConnectorConfig dealhub = 41;
+    ApolloConnectorConfig apollo = 42;
   }
 }
 

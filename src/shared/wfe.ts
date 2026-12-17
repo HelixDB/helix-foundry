@@ -1121,7 +1121,8 @@ export type ConnectorKindName =
   | "google_ads"
   | "amazon_seller"
   | "sevdesk"
-  | "dealhub";
+  | "dealhub"
+  | "apollo";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -1341,6 +1342,17 @@ export type DealhubConnectorConfig = {
   // The token's client secret (or the whole token, without a client ID).
   // Write-only.
   clientSecret?: string;
+};
+/**
+ * v1ApolloConnectorConfig: an Apollo.io team's CRM and engagement data:
+ * contacts, accounts and deals with their stages, lists and who is on
+ * each, users, sequences and who is in each, outreach emails (no bodies),
+ * tasks and custom field definitions. It calls only endpoints that spend
+ * no credits, never enrichment or Apollo's people database.
+ */
+export type ApolloConnectorConfig = {
+  // Write-only: a scoped (non-master) key from Settings › Integrations › API Keys.
+  apiKey?: string;
 };
 /**
  * v1SalesforceConnectorConfig: a Salesforce org, signed in with the client
@@ -1876,6 +1888,7 @@ export type ConnectorConfig =
   | { amazonSeller: AmazonSellerConnectorConfig }
   | { sevdesk: SevdeskConnectorConfig }
   | { dealhub: DealhubConnectorConfig };
+  | { apollo: ApolloConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

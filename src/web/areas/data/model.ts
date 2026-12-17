@@ -100,6 +100,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "amazon_seller",
   "sevdesk",
   "dealhub",
+  "apollo",
   "events",
   "sharepoint_server",
 ];
@@ -1444,6 +1445,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "apollo",
+    "Apollo",
+    "Sales engagement: contacts, accounts, deals, lists, sequences, outreach emails and tasks",
+    "applications",
+  ],
+  [
     "shopify",
     "Shopify",
     "Store orders, customers, products, inventory and payouts",
@@ -2019,7 +2026,8 @@ export type ConnectionForm =
         | "calcom"
         | "attio"
         | "hubspot"
-        | "sevdesk";
+        | "sevdesk"
+        | "apollo";
       apiKey: string;
     }
   | {
@@ -2381,6 +2389,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "attio":
     case "hubspot":
     case "sevdesk":
+    case "apollo":
       return { kind, apiKey: "" };
     case "granola":
       return { kind, apiKey: "", transcripts: false };
@@ -3454,6 +3463,8 @@ export function toConfig(
           clientSecret: form.clientSecret.trim(),
         },
       };
+    case "apollo":
+      return { apollo: { apiKey: form.apiKey.trim() } };
     case "granola":
       return {
         granola: {
@@ -4068,6 +4079,8 @@ export function suggestedName(
         ? `DealHub (${host.replace(/\.dealhub\.io$/, "")})`
         : "DealHub";
     }
+    case "apollo":
+      return "Apollo";
     case "slack":
       return "Slack";
     case "notion":

@@ -879,6 +879,77 @@ test("connects DealHub on its instance's host with a client ID and secret, and s
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
+test("connects Apollo with a scoped API key and says what the key or plan can't read", async ({
+  page,
+}) => {
+  // A key of no vendor's shape, a trigger word in it.
+  const keyOf = (word: string) => `${word}Zq7Zq7Zq7Zq7wxyz`;
+  const key = keyOf("e2e");
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=apollo");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Apollo" }),
+  ).toBeVisible();
+  // No sign-in: the key is the form.
+  await expect(
+    addData(page).getByRole("button", { name: "Connect with Apollo" }),
+  ).toHaveCount(0);
+  const guide = addData(page).locator(".connection-guide");
+  await expect(guide).toContainText("Set as master key off");
+  await expect(guide).toContainText("deals/api/v1/opportunities/search");
+  await expect(guide).toContainText("spends no credits");
+  const keyField = addData(page).getByLabel("API key");
+  await expect(keyField).toHaveAttribute(
+    "placeholder",
+    "A scoped key, not a master key",
+  );
+  await expect(keyField).toHaveAttribute("type", "password");
+  const test = () =>
+    addData(page).getByRole("button", { name: "Test connection" }).click();
+  await keyField.fill("too-short");
+  await test();
+  await expect(addData(page).getByRole("alert")).toHaveText(
+    "enter an Apollo API key, from Settings › Integrations › API Keys in Apollo",
+  );
+  await keyField.fill(keyOf("bad"));
+  await test();
+  await expect(addData(page).getByRole("alert")).toHaveText(
+    "Apollo rejected the API key; make a new one in Settings › Integrations › API Keys and enter it",
+  );
+  // A Free team reads the rest; sequences and outreach emails need a paid plan.
+  await keyField.fill(keyOf("noplan"));
+  await test();
+  const objects = addData(page).getByRole("group", {
+    name: "Apollo objects this key can read",
+  });
+  const listed = objects.locator(".table-selection > [role=listitem]");
+  await expect(listed).toHaveCount(13);
+  await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
+    "sequences: Apollo serves api/v1/emailer_campaigns/search through its API only to some Apollo plans, and not to this team's",
+    "emails: Apollo serves api/v1/emailer_messages/search through its API only to some Apollo plans, and not to this team's",
+  ]);
+  await keyField.fill(key);
+  await test();
+  await expect(listed).toHaveCount(15);
+  for (const name of ["contacts", "sequence_contacts", "custom_fields"])
+    await expect(objects).toContainText(name);
+  await expect(addData(page).locator(".dc-unavailable li")).toHaveCount(0);
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Apollo" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("…wxyz");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
+  ).toHaveCount(15);
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
 test("connects Atlassian's Jira and Confluence with an API token, and says what the account can't read", async ({
   page,
 }) => {

@@ -167,6 +167,7 @@ describe("connector kinds", () => {
       "amazon_seller:true",
       "sevdesk:true",
       "dealhub:true",
+      "apollo:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -208,6 +209,7 @@ describe("connector kinds", () => {
       "amazon_seller:true",
       "sevdesk:true",
       "dealhub:true",
+      "apollo:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -1526,6 +1528,95 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(secret());
+  });
+
+  it("checks an Apollo key, lists its team's tables, and says what a key or plan can't read", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // A key of no vendor's shape, a trigger word in it.
+    const key = (word = "") => `${word}Zq7Zq7Zq7Zq74f2a`;
+    for (const apiKey of ["", "short", key("has space "), "é".repeat(20)])
+      expect(test({ apollo: { apiKey } })).toEqual({
+        status: 400,
+        message:
+          "enter an Apollo API key, from Settings › Integrations › API Keys in Apollo",
+      });
+    expect(test({ apollo: { apiKey: key("bad") } })).toEqual({
+      status: 400,
+      message:
+        "Apollo rejected the API key; make a new one in Settings › Integrations › API Keys and enter it",
+    });
+    expect(test({ apollo: { apiKey: key("deactivated") } })).toEqual({
+      status: 400,
+      message:
+        "Apollo turned off API access because this Apollo workspace is no longer active; reactivate it in Apollo, then test the connection again",
+    });
+
+    const all = tested({ apollo: { apiKey: ` ${key()}\n` } });
+    expect(all.config).toEqual({ apollo: { apiKey: "" } });
+    expect(all.discovery.unavailable).toEqual([]);
+    expect(all.discovery.warnings ?? []).toEqual([]);
+    expect(Object.keys(keys(all))).toEqual([
+      "contacts",
+      "accounts",
+      "deals",
+      "deal_stages",
+      "contact_stages",
+      "account_stages",
+      "lists",
+      "contact_lists",
+      "account_lists",
+      "users",
+      "sequences",
+      "sequence_contacts",
+      "emails",
+      "tasks",
+      "custom_fields",
+    ]);
+    expect(links(all, "sequence_contacts")).toEqual([
+      "contact_id>contacts.id",
+      "sequence_id>sequences.id",
+    ]);
+
+    expect(
+      tested({ apollo: { apiKey: key("noplan") } }).discovery.unavailable,
+    ).toEqual([
+      "sequences: Apollo serves api/v1/emailer_campaigns/search through its API only to some Apollo plans, and not to this team's",
+      "emails: Apollo serves api/v1/emailer_messages/search through its API only to some Apollo plans, and not to this team's",
+    ]);
+    const noscope = tested({ apollo: { apiKey: key("noscope") } });
+    expect(noscope.discovery.unavailable).toEqual([
+      "emails: the API key may not call api/v1/emailer_messages/search; tick it for the key in Apollo › Settings › Integrations › API Keys",
+      "tasks: the API key may not call api/v1/tasks/search; tick it for the key in Apollo › Settings › Integrations › API Keys",
+    ]);
+    expect(
+      tested({ apollo: { apiKey: key("big") } }).discovery.unavailable.map(
+        (u: string) => u.split(":")[0],
+      ),
+    ).toEqual(["contacts", "contact_lists", "sequence_contacts"]);
+    expect(
+      tested({ apollo: { apiKey: key("lowbudget") } }).discovery.warnings,
+    ).toEqual([
+      "Apollo allows this team 40 more requests to api/v1/contacts/search today, shared with its other Apollo apps; a full read of its contacts takes about 19",
+    ]);
+
+    const c = create({ apollo: { apiKey: key() } });
+    expect(c.secretHint).toBe("…4f2a");
+    expect(c.config).toEqual({ apollo: { apiKey: "" } });
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.find((t) => t.name === "contacts")).toMatchObject({
+      rowCount: "1840",
+      primaryKey: ["id"],
+    });
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain(key());
   });
 
   it("offers a PDF of each submitted or won DealHub quote, at its win, else its submission", () => {

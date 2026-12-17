@@ -274,6 +274,7 @@ test("data: each connector's form", async ({ page }) => {
     ],
     ["sevdesk", { "API token": "DocsExample" }],
     ["DealHub", { "Client ID": "DocsExampleId" }],
+    ["Apollo", { "API key": "DocsExample" }],
     [
       "Atlassian",
       {
