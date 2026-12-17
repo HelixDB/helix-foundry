@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -135,6 +136,10 @@ type dealhubInstance struct {
 	// before runs before each answer, under the lock.
 	before func(path string)
 	calls  []string
+	// slow delays each quote's details, outside the lock, and running and
+	// most count the detail requests answered at once.
+	slow          time.Duration
+	running, most atomic.Int32
 }
 
 type dealhubRefusal struct {
@@ -144,6 +149,13 @@ type dealhubRefusal struct {
 
 func (d *dealhubInstance) serve() string {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/v2/quote/") {
+			n := d.running.Add(1)
+			defer d.running.Add(-1)
+			for most := d.most.Load(); n > most && !d.most.CompareAndSwap(most, n); most = d.most.Load() {
+			}
+			time.Sleep(d.slow)
+		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		path, q := r.URL.Path, r.URL.Query()
@@ -755,7 +767,9 @@ func TestDealhubSync(t *testing.T) {
 		d := newDealhubInstance(t)
 		d.topMore = true
 		rows, err := dealhubPass(dealhubTestKind(t, d.serve()), dealhubTestSource(true), noDocuments{}, "quotes")
-		if err != nil || len(rows["quotes"]) != 5 || d.requests("/api/v2/quotes?") != 3 {
+		// Each page starts at the one before's last quote: offsets 0 to 4
+		// of six listed.
+		if err != nil || len(rows["quotes"]) != 5 || d.requests("/api/v2/quotes?") != 5 {
 			t.Fatalf("%d quotes, %v; calls %v", len(rows["quotes"]), err, d.calls)
 		}
 	})
@@ -775,6 +789,93 @@ func TestDealhubSync(t *testing.T) {
 		ids := dealhubColumn(rows["quotes"], "dealhub_quote_id")
 		if err != nil || len(ids) != 5 || slices.Contains(ids, "q_new") || len(slices.Compact(slices.Sorted(slices.Values(ids)))) != 5 {
 			t.Fatalf("quotes %v, %v", ids, err)
+		}
+	})
+	t.Run("lists again when a quote leaves the list ahead of the page read", func(t *testing.T) {
+		dealhubShrink(t, &dealhubQuotePage, 2)
+		d := newDealhubInstance(t)
+		lists := 0
+		d.before = func(path string) {
+			// Once the first page is read, q_won leaves the list: every quote
+			// after it moves back a place, q_word onto the page just read.
+			if path == "/api/v2/quotes" {
+				if lists++; lists == 2 {
+					d.quotes = d.quotes[1:]
+				}
+			}
+		}
+		rows, err := dealhubPass(dealhubTestKind(t, d.serve()), dealhubTestSource(true), noDocuments{}, "quotes")
+		ids := dealhubColumn(rows["quotes"], "dealhub_quote_id")
+		if err != nil || !slices.Equal(ids, []string{"q_sent", "q_word", "q_archived", "q_draft"}) {
+			t.Fatalf("quotes %v, %v", ids, err)
+		}
+		// The first list stopped at its second page; the second read it all.
+		if n := d.requests("/api/v2/quotes?"); n != 2+4 {
+			t.Fatalf("%d list requests; calls %v", n, d.calls)
+		}
+	})
+	t.Run("a list that keeps moving fails before any quote is read", func(t *testing.T) {
+		dealhubShrink(t, &dealhubQuotePage, 2)
+		d := newDealhubInstance(t)
+		for i := range 10 {
+			d.quotes = append(d.quotes, dealhubSubmitted(fmt.Sprintf("q_%d", i), "Submitted", "2024-01-01 08:00:00"))
+		}
+		d.before = func(path string) {
+			// Every second page of a list finds the first quote gone.
+			if path == "/api/v2/quotes" && strings.HasSuffix(d.calls[len(d.calls)-1], "offset=1") {
+				d.quotes = d.quotes[1:]
+			}
+		}
+		rows, err := dealhubPass(dealhubTestKind(t, d.serve()), dealhubTestSource(true), noDocuments{}, "quotes")
+		var ref *RefusedError
+		if !errors.As(err, &ref) || len(rows["quotes"]) != 0 || d.requests("/api/v2/quote/") != 0 ||
+			ref.Message != "DealHub's list of quotes kept changing while Helix read it; Helix will read it again" {
+			t.Fatalf("%v, %d rows", err, len(rows["quotes"]))
+		}
+		if n := d.requests("/api/v2/quotes?"); n != 2*dealhubListTries {
+			t.Fatalf("%d list requests, want two a try", n)
+		}
+	})
+	t.Run("waits on a few quotes at once and writes them in the list's order", func(t *testing.T) {
+		d := newDealhubInstance(t)
+		d.ghosts = nil
+		for i := range 12 {
+			d.quotes = append(d.quotes, dealhubSubmitted(fmt.Sprintf("q_%02d", i), "Submitted", "2024-01-01 08:00:00"))
+		}
+		d.slow = 30 * time.Millisecond
+		rows, err := dealhubPass(dealhubTestKind(t, d.serve()), dealhubTestSource(true), noDocuments{}, "quotes")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"q_won", "q_sent", "q_word", "q_archived", "q_draft"}
+		for i := range 12 {
+			want = append(want, fmt.Sprintf("q_%02d", i))
+		}
+		if ids := dealhubColumn(rows["quotes"], "dealhub_quote_id"); !slices.Equal(ids, want) {
+			t.Fatalf("quotes = %v", ids)
+		}
+		if most := d.most.Load(); most < 2 || most > int32(dealhubInFlight) {
+			t.Fatalf("%d quotes' details asked at once, want 2 to %d", most, dealhubInFlight)
+		}
+	})
+	t.Run("one at a time when the window is one", func(t *testing.T) {
+		dealhubShrink(t, &dealhubInFlight, 1)
+		d := newDealhubInstance(t)
+		d.slow = 10 * time.Millisecond
+		if _, err := dealhubPass(dealhubTestKind(t, d.serve()), dealhubTestSource(true), noDocuments{}, "quotes"); err != nil {
+			t.Fatal(err)
+		}
+		if most := d.most.Load(); most != 1 {
+			t.Fatalf("%d quotes' details asked at once", most)
+		}
+	})
+	t.Run("a quote's details that fail stop the rest and fail the read", func(t *testing.T) {
+		d := newDealhubInstance(t)
+		d.refuse["/api/v2/quote/q_won"] = dealhubRefusal{http.StatusBadRequest, "Invalid feature requested"}
+		rows, err := dealhubPass(dealhubTestKind(t, d.serve()), dealhubTestSource(true), noDocuments{}, "quotes")
+		var ref *RefusedError
+		if !errors.As(err, &ref) || len(rows["quotes"]) != 0 {
+			t.Fatalf("%v, rows %v", err, rows["quotes"])
 		}
 	})
 	t.Run("an instance with more quotes than DealHub lists fails before writing any", func(t *testing.T) {
@@ -1022,7 +1123,7 @@ func TestDealhubDocuments(t *testing.T) {
 			t.Fatalf("puts %v, drops %v", docs.putNames(), docs.drops)
 		}
 	})
-	t.Run("drops the PDF DealHub says a quote has none of, and fails on other words", func(t *testing.T) {
+	t.Run("drops the PDF DealHub says a quote has none of, and keeps the one held on other words", func(t *testing.T) {
 		for words, dropped := range map[string]bool{
 			"Cannot retrieve the document for the quote in 'Draft' status.":               true,
 			"Entity (ID = q_sent) not found":                                              true,
@@ -1035,14 +1136,76 @@ func TestDealhubDocuments(t *testing.T) {
 			d := newDealhubInstance(t)
 			d.refuse["/api/v1/quote/q_sent/document"] = dealhubRefusal{http.StatusBadRequest, words}
 			docs := &granolaDocs{want: map[string]bool{stream: true}}
-			_, err := dealhubTestKind(t, d.serve()).SyncDocuments(ctx, dealhubTestSource(true), Table{Name: "quotes"}, &rowSink{}, docs)
-			var auth *AuthError
+			sink := &rowSink{}
+			_, err := dealhubTestKind(t, d.serve()).SyncDocuments(ctx, dealhubTestSource(true), Table{Name: "quotes"}, sink, docs)
 			switch {
-			case dropped && (err != nil || !slices.Contains(docs.drops, stream+" q_sent")):
-				t.Errorf("%q: %v, drops %v", words, err, docs.drops)
-			case !dropped && (err == nil || errors.As(err, &auth)):
-				t.Errorf("%q: %v", words, err)
+			case err != nil || len(sink.rows) != 5:
+				t.Errorf("%q: %v, %d rows", words, err, len(sink.rows))
+			case dropped && !slices.Contains(docs.drops, stream+" q_sent"):
+				t.Errorf("%q: drops %v", words, docs.drops)
+			case !dropped && (slices.Contains(docs.drops, stream+" q_sent") || slices.Contains(docs.putNames(), stream+" q_sent") ||
+				!slices.Contains(docs.putNames(), stream+" q_won")):
+				// Neither put nor dropped: the stream keeps the version it holds.
+				t.Errorf("%q: puts %v, drops %v", words, docs.putNames(), docs.drops)
 			}
+		}
+	})
+	t.Run("a PDF DealHub fails to give is left as held, and the tables still publish", func(t *testing.T) {
+		d := newDealhubInstance(t)
+		d.refuse["/api/v1/quote/q_sent/document"] = dealhubRefusal{http.StatusInternalServerError, "Internal server error"}
+		docs := &granolaDocs{want: map[string]bool{stream: true}}
+		rows, err := dealhubPass(dealhubTestKind(t, d.serve()), dealhubTestSource(true), docs, "quotes", "quote_line_items")
+		if err != nil || len(rows["quotes"]) != 5 || len(rows["quote_line_items"]) != 2 {
+			t.Fatalf("%v, %d quotes", err, len(rows["quotes"]))
+		}
+		if !slices.Equal(docs.putNames(), []string{stream + " q_won"}) || !slices.Equal(docs.drops, []string{stream + " q_word"}) {
+			t.Fatalf("puts %v, drops %v", docs.putNames(), docs.drops)
+		}
+		// Asked once and retried dealhubServerRetries times.
+		if n := d.requests("/api/v1/quote/q_sent/document"); n != 1+dealhubServerRetries {
+			t.Fatalf("%d requests for q_sent's PDF", n)
+		}
+	})
+	t.Run("asks for no more PDFs once DealHub failed to give several in a row", func(t *testing.T) {
+		dealhubShrink(t, &dealhubDocFailures, 2)
+		dealhubShrink(t, &dealhubInFlight, 1)
+		d := newDealhubInstance(t)
+		for _, id := range []string{"q_sent", "q_won", "q_word"} {
+			d.refuse["/api/v1/quote/"+id+"/document"] = dealhubRefusal{http.StatusBadRequest, "Unexpected error"}
+		}
+		docs := &granolaDocs{want: map[string]bool{stream: true}}
+		rows, err := dealhubPass(dealhubTestKind(t, d.serve()), dealhubTestSource(true), docs, "quotes")
+		if err != nil || len(rows["quotes"]) != 5 || len(docs.puts) != 0 || len(docs.drops) != 0 {
+			t.Fatalf("%v, puts %v, drops %v", err, docs.putNames(), docs.drops)
+		}
+		// q_sent and q_won failed; q_word was never asked for.
+		if d.requests("/api/v1/quote/q_word/document") != 0 || d.requests("/api/v1/quote/") != 2 {
+			t.Fatalf("calls %v", d.calls)
+		}
+	})
+	t.Run("a token rejected on a PDF fails the read as the credential", func(t *testing.T) {
+		d := newDealhubInstance(t)
+		d.refuse["/api/v1/quote/q_sent/document"] = dealhubRefusal{http.StatusForbidden, "Unauthenticated"}
+		docs := &granolaDocs{want: map[string]bool{stream: true}}
+		_, err := dealhubPass(dealhubTestKind(t, d.serve()), dealhubTestSource(true), docs, "quotes")
+		var auth *AuthError
+		if !errors.As(err, &auth) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("a read that ends stops asking for PDFs and fails", func(t *testing.T) {
+		d := newDealhubInstance(t)
+		ctx, cancel := context.WithCancel(ctx)
+		t.Cleanup(cancel)
+		d.before = func(path string) {
+			if strings.HasPrefix(path, "/api/v1/quote/") {
+				cancel()
+			}
+		}
+		docs := &granolaDocs{want: map[string]bool{stream: true}}
+		_, err := dealhubTestKind(t, d.serve()).SyncDocuments(ctx, dealhubTestSource(true), Table{Name: "quotes"}, &rowSink{}, docs)
+		if !errors.Is(err, context.Canceled) || len(docs.puts) != 0 {
+			t.Fatalf("%v, puts %v", err, docs.putNames())
 		}
 	})
 	t.Run("offers only the newest documents a stream keeps", func(t *testing.T) {

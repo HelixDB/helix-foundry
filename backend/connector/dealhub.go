@@ -41,12 +41,24 @@ import (
 // quote and no deletes, so every sync reads everything, at most once a day
 // (MinInterval). Quotes are listed by offset 50 at a time, which DealHub
 // caps at an offset of 10,000: an instance with more quotes than it lists
-// that way fails the read rather than publish part of them. DealHub's own
-// advice for a whole read is to list ids and then read each quote (the
-// list's details time out in bulk), so a sync makes one request per quote,
-// and one per quote document it doesn't hold. DealHub publishes no rate
-// limit, so a token's requests are paced to three a second, a rate limit
-// is waited out as it asks and a server error retried a few times.
+// that way fails the read rather than publish part of them. DealHub gives
+// no count and documents no order, so each page starts at the last quote
+// of the one before: a page that doesn't hold it means quotes moved while
+// the list was read (one left it, and the next ones moved back past the
+// page read), and the list is read again from the start.
+//
+// DealHub's own advice for a whole read is to list ids and then read each
+// quote (the list's details time out in bulk), so a sync makes one request
+// per quote, and one per quote document it doesn't hold. DealHub publishes
+// no rate limit, so a token's requests are paced to three a second, a rate
+// limit is waited out as it asks and a server error retried a few times.
+// A read waits on up to dealhubInFlight requests at once within that pace,
+// so a slow answer doesn't hold back the next: DealHub's most quotes
+// (about 10,050, with 1,000 PDFs) take about an hour at the pace, within
+// an attempt, as long as DealHub answers within about a second. A quote's
+// PDF is optional: one DealHub fails to give (a server error, a timeout,
+// words the read doesn't know) is left as the stream holds it, and after
+// dealhubDocFailures in a row the read asks for no more PDFs this sync.
 //
 // Dates come as "yyyy-mm-dd hh:mm:ss" with no zone. DealHub's schema calls
 // creation and submission dates GMT, and every date of a quote shares the
@@ -80,6 +92,17 @@ const dealhubMinInterval = 24 * time.Hour
 var (
 	dealhubEvery         = time.Second / 3
 	dealhubServerRetries = 3
+)
+
+// dealhubInFlight is how many of a read's requests wait on DealHub at once,
+// still sent at dealhubEvery's pace; dealhubDocFailures is how many quote
+// PDFs in a row DealHub may fail to give before a read asks for no more,
+// and dealhubListTries how often a read lists the quotes before it gives
+// up on a list that keeps moving. Tests replace them.
+var (
+	dealhubInFlight    = 4
+	dealhubDocFailures = 10
+	dealhubListTries   = 3
 )
 
 // DealHub's paging: a quote list page holds at most 50 quotes and a product
@@ -633,14 +656,41 @@ func (c *dealhubClient) quotePage(ctx context.Context, offset, limit int) ([]dea
 
 // listQuotes is every quote, each once, in DealHub's order. An instance
 // whose list goes on past the last offset DealHub takes fails: what isn't
-// listed can't be read, and a quotes table short of them is never published.
+// listed can't be read, and a quotes table short of them is never
+// published. A list that moves while it is read (listOnce) is read again,
+// dealhubListTries times in all.
 func (c *dealhubClient) listQuotes(ctx context.Context) ([]dealhubListed, error) {
+	for try := 1; ; try++ {
+		listed, moved, err := c.listOnce(ctx)
+		switch {
+		case err != nil:
+			return nil, err
+		case !moved:
+			return listed, nil
+		case try >= dealhubListTries:
+			return nil, refused(fmt.Errorf("the list moved %d times", try),
+				"DealHub's list of quotes kept changing while Helix read it; Helix will read it again")
+		}
+	}
+}
+
+// listOnce lists the quotes once. Each page after the first starts at the
+// last quote of the page before, so it holds that quote whatever quotes
+// were added ahead of it; a page that doesn't (moved) means one left the
+// list ahead of the page and the quotes after moved back, one of them
+// past the page read, which nothing else would tell.
+func (c *dealhubClient) listOnce(ctx context.Context) (_ []dealhubListed, moved bool, _ error) {
 	var out []dealhubListed
 	seen := map[string]bool{}
-	for offset := 0; ; offset += dealhubQuotePage {
+	step := max(dealhubQuotePage-1, 1)
+	last := ""
+	for offset := 0; ; {
 		page, more, err := c.quotePage(ctx, offset, dealhubQuotePage)
 		if err != nil {
-			return nil, err
+			return nil, false, err
+		}
+		if last != "" && !slices.ContainsFunc(page, func(q dealhubListed) bool { return q.ID == last }) {
+			return nil, true, nil
 		}
 		for _, q := range page {
 			if !seen[q.ID] {
@@ -648,18 +698,70 @@ func (c *dealhubClient) listQuotes(ctx context.Context) ([]dealhubListed, error)
 				out = append(out, q)
 			}
 		}
+		next := offset + step
 		switch {
 		case !more:
-			return out, nil
+			return out, false, nil
 		case len(page) == 0:
-			return nil, refused(fmt.Errorf("an empty page at offset %d says more follow", offset),
+			return nil, false, refused(fmt.Errorf("an empty page at offset %d says more follow", offset),
 				"DealHub's list of quotes ended early; Helix will read it again")
-		case offset+dealhubQuotePage > dealhubMaxOffset:
-			return nil, refused(fmt.Errorf("more quotes past offset %d", offset),
+		case offset >= dealhubMaxOffset:
+			return nil, false, refused(fmt.Errorf("more quotes past offset %d", offset),
 				"this DealHub instance has more quotes than DealHub's API lists (at most %d), so Helix can't read "+
 					"every quote and reads none rather than part of them", dealhubMaxOffset+dealhubQuotePage)
+		case next > dealhubMaxOffset:
+			next = dealhubMaxOffset
+		}
+		if dealhubQuotePage > 1 {
+			last = page[len(page)-1].ID
+		}
+		offset = next
+	}
+}
+
+// dealhubEach calls fetch on each of items, up to dealhubInFlight at once
+// (each request still waits its turn at the token's pace), and hands each
+// answer to use on the caller's goroutine, in items' order. The first error,
+// of fetch or use, stops the rest and is returned.
+func dealhubEach[T, R any](ctx context.Context, items []T, fetch func(context.Context, T) (R, error), use func(T, R) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type answer struct {
+		r   R
+		err error
+	}
+	// The producer starts an item's fetch once its place is queued: the
+	// queue's places and the one use waits on bound the fetches running.
+	queue := make(chan chan answer, max(dealhubInFlight, 1)-1)
+	go func() {
+		defer close(queue)
+		for _, item := range items {
+			got := make(chan answer, 1)
+			select {
+			case queue <- got:
+			case <-ctx.Done():
+				return
+			}
+			go func() {
+				r, err := fetch(ctx, item)
+				got <- answer{r, err}
+			}()
+		}
+	}()
+	for _, item := range items {
+		got, ok := <-queue
+		if !ok {
+			return ctx.Err()
+		}
+		a := <-got
+		if a.err != nil {
+			return a.err
+		}
+		if err := use(item, a.r); err != nil {
+			return err
 		}
 	}
+	return nil
 }
 
 // dealhubQuote is a quote as its details give it, with its rows.
@@ -847,6 +949,12 @@ func (h *dealhubDocHeap) Pop() any {
 	return d
 }
 
+// dealhubRead is one quote's details, or that it is gone.
+type dealhubRead struct {
+	q       dealhubQuote
+	skipped bool
+}
+
 // readQuotes lists every quote, reads each one's details and writes its
 // rows to the tables asked for, then, when quotes is one, offers the
 // newest config.MaxDocumentsPerStream submitted quotes' documents, newest
@@ -858,63 +966,101 @@ func (c *dealhubClient) readQuotes(ctx context.Context, tables []string, rows ma
 	}
 	offers := slices.Contains(tables, "quotes") && !docs.Paused(dealhubQuoteDocuments.Name)
 	var newest dealhubDocHeap
-	for _, l := range listed {
+	err = dealhubEach(ctx, listed, func(ctx context.Context, l dealhubListed) (dealhubRead, error) {
 		q, skipped, err := c.quote(ctx, l, tables)
-		if err != nil {
-			return err
+		return dealhubRead{q, skipped}, err
+	}, func(_ dealhubListed, read dealhubRead) error {
+		if read.skipped {
+			return nil
 		}
-		if skipped {
-			continue
-		}
-		for name, written := range q.rows() {
+		for name, written := range read.q.rows() {
 			if w := rows[name]; w != nil {
 				if err := writeAll(w, written); err != nil {
 					return err
 				}
 			}
 		}
-		if offers && q.doc != nil {
-			heap.Push(&newest, q.doc)
+		if offers && read.q.doc != nil {
+			heap.Push(&newest, read.q.doc)
 			if len(newest) > config.MaxDocumentsPerStream {
 				heap.Pop(&newest)
 			}
 		}
-	}
-	for _, d := range slices.SortedFunc(slices.Values(newest), dealhubDocOrder) {
-		if err := c.offer(ctx, d, docs); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// offer offers d's document and Puts its PDF when docs wants it. A quote
-// DealHub has no PDF of (a draft after all, gone, or generated as Word or
-// Excel only), or whose answer is no PDF within config.MaxDocumentBytes,
-// has none: the stream drops the one it holds. Any other refusal fails the
-// read.
-func (c *dealhubClient) offer(ctx context.Context, d *dealhubDoc, docs DocumentWriter) error {
-	stream := dealhubQuoteDocuments.Name
-	if !docs.Want(stream, d.id, d.version) {
 		return nil
-	}
-	path := "/api/v1/quote/" + url.PathEscape(d.id) + "/document"
-	status, body, err := c.get(ctx, path, url.Values{"document_type": {"PDF"}}, config.MaxDocumentBytes+1)
+	})
 	if err != nil {
 		return err
 	}
-	if status == http.StatusBadRequest {
-		if msg := dealhubMessage(body); dealhubNotFoundRE.MatchString(msg) || dealhubDraftRE.MatchString(msg) || dealhubNoPDFRE.MatchString(msg) {
-			return docs.Drop(stream, d.id)
+	return c.offer(ctx, slices.SortedFunc(slices.Values(newest), dealhubDocOrder), docs)
+}
+
+// dealhubPDF is DealHub's answer for one quote's document, or why there
+// is none.
+type dealhubPDF struct {
+	status int
+	body   []byte
+	err    error
+}
+
+// errDealhubDocsFailing stops a read's documents once DealHub failed to
+// give dealhubDocFailures in a row.
+var errDealhubDocsFailing = errors.New("dealhub: quote documents keep failing")
+
+// offer offers each document, newest first, and fetches and Puts the PDF
+// of each the stream wants. A quote DealHub has no PDF of (a draft after
+// all, gone, or generated as Word or Excel only), or whose answer is no
+// PDF within config.MaxDocumentBytes, has none: the stream drops the one it
+// holds. A PDF DealHub fails to give for any other reason (a server error
+// past its retries, a timeout while it generates one, a refusal in words
+// the read doesn't know) is optional: it is left out, so the stream keeps
+// the version it holds, and after dealhubDocFailures in a row no more are
+// asked for this sync. Only a rejected token, or the read ending, fails
+// the read.
+func (c *dealhubClient) offer(ctx context.Context, newest []*dealhubDoc, docs DocumentWriter) error {
+	stream := dealhubQuoteDocuments.Name
+	var wanted []*dealhubDoc
+	for _, d := range newest {
+		if docs.Want(stream, d.id, d.version) {
+			wanted = append(wanted, d)
 		}
 	}
-	if status != http.StatusOK {
-		return c.refusal(status, body, "the document of quote "+d.id)
+	failing := 0
+	err := dealhubEach(ctx, wanted, func(ctx context.Context, d *dealhubDoc) (dealhubPDF, error) {
+		path := "/api/v1/quote/" + url.PathEscape(d.id) + "/document"
+		status, body, err := c.get(ctx, path, url.Values{"document_type": {"PDF"}}, config.MaxDocumentBytes+1)
+		return dealhubPDF{status, body, err}, nil
+	}, func(d *dealhubDoc, a dealhubPDF) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if a.err == nil && a.status == http.StatusBadRequest {
+			if msg := dealhubMessage(a.body); dealhubNotFoundRE.MatchString(msg) || dealhubDraftRE.MatchString(msg) || dealhubNoPDFRE.MatchString(msg) {
+				failing = 0
+				return docs.Drop(stream, d.id)
+			}
+		}
+		if a.err == nil && a.status != http.StatusOK {
+			if err := c.rejected(a.status, a.body); err != nil {
+				return err
+			}
+			a.err = c.refusal(a.status, a.body, "the document of quote "+d.id)
+		}
+		if a.err != nil {
+			if failing++; failing >= dealhubDocFailures {
+				return errDealhubDocsFailing
+			}
+			return nil
+		}
+		failing = 0
+		if len(a.body) > config.MaxDocumentBytes || !bytes.HasPrefix(a.body, []byte("%PDF-")) {
+			return docs.Drop(stream, d.id)
+		}
+		return docs.Put(ctx, stream, Document{ExternalID: d.id, Version: d.version, At: d.at, Title: d.title, URL: d.url, Text: a.body})
+	})
+	if errors.Is(err, errDealhubDocsFailing) {
+		return nil
 	}
-	if len(body) > config.MaxDocumentBytes || !bytes.HasPrefix(body, []byte("%PDF-")) {
-		return docs.Drop(stream, d.id)
-	}
-	return docs.Put(ctx, stream, Document{ExternalID: d.id, Version: d.version, At: d.at, Title: d.title, URL: d.url, Text: body})
+	return err
 }
 
 // versions are the instance's versions as their table holds them, or why
