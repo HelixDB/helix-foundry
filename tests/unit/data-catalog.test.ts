@@ -94,9 +94,7 @@ describe("categories", () => {
 
 describe("the catalog", () => {
   it("holds every kind once, enterprise first and API sources last", () => {
-    const kinds = CATALOG.filter(
-      (e) => !e.teams && !e.provider && !e.clay,
-    ).map(
+    const kinds = CATALOG.filter((e) => !e.teams && !e.provider && !e.clay).map(
       (e) => e.kind,
     );
     expect([...kinds].sort()).toEqual([...KINDS].sort());

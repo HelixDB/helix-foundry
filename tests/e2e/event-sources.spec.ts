@@ -452,12 +452,12 @@ test("adds Clay as an API source: its tile, ?add=clay, and its steps on the send
   // Its send step: the tokens, then Clay's steps, no agent prompt or curl.
   const clay = form.getByRole("region", { name: "Send from Clay" });
   await expect(clay).toBeVisible();
-  await expect(
-    form.getByRole("button", { name: "Copy prompt" }),
-  ).toHaveCount(0);
-  await expect(form.getByRole("region", { name: "Send over HTTP" })).toHaveCount(
+  await expect(form.getByRole("button", { name: "Copy prompt" })).toHaveCount(
     0,
   );
+  await expect(
+    form.getByRole("region", { name: "Send over HTTP" }),
+  ).toHaveCount(0);
   const url = eventSourceSendUrl({ eventsUrl: EVENTS_URL, sourceId: source });
   await expect(
     clay.getByRole("figure", { name: "Endpoint" }).locator("pre"),
@@ -496,7 +496,9 @@ test("adds Clay as an API source: its tile, ?add=clay, and its steps on the send
   for (const id of [source, before]) {
     await page.goto(`/data/connections/${id}`);
     const send = page.getByRole("region", { name: "Send pieces" });
-    await expect(send.getByRole("region", { name: "Send over HTTP" })).toBeVisible();
+    await expect(
+      send.getByRole("region", { name: "Send over HTTP" }),
+    ).toBeVisible();
     const folded = send.locator("details", { hasText: "Sending from Clay?" });
     await expect(
       folded.getByRole("region", { name: "Send from Clay" }),

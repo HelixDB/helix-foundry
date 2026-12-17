@@ -187,14 +187,14 @@ export function useKindCounts() {
     entry.clay
       ? 0
       : connectors.filter((c) =>
-      entry.provider
-        ? connectorProvider(c) === entry.provider
-        : c.kind === entry.kind &&
-          (!entry.teams ||
-            (!!c.config &&
-              "microsoft365" in c.config &&
-              !!c.config.microsoft365.teams)),
-    ).length;
+          entry.provider
+            ? connectorProvider(c) === entry.provider
+            : c.kind === entry.kind &&
+              (!entry.teams ||
+                (!!c.config &&
+                  "microsoft365" in c.config &&
+                  !!c.config.microsoft365.teams)),
+        ).length;
 }
 
 /**

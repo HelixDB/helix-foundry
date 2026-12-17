@@ -51,8 +51,8 @@ export function ClayGuide({
           Under <strong>Account</strong>, add a new account with one header,{" "}
           <code>Authorization</code>, whose value is <code>Bearer </code> and
           the token. Clay keeps an account’s headers encrypted. Never put the
-          token in the column’s own headers: anyone who can open the table
-          reads those.
+          token in the column’s own headers: anyone who can open the table reads
+          those.
         </li>
         <li>
           Method <strong>POST</strong>, to this endpoint:
@@ -70,9 +70,9 @@ export function ClayGuide({
           </figure>
         </li>
         <li>
-          The body: one piece a row. Type <code>/</code> to put your own
-          columns where these are. Quote text columns; leave number columns
-          unquoted, and a field stays the type it first arrived as.
+          The body: one piece a row. Type <code>/</code> to put your own columns
+          where these are. Quote text columns; leave number columns unquoted,
+          and a field stays the type it first arrived as.
           <figure className="dc-policy" aria-label="Body">
             <pre>{body}</pre>
             <Button
@@ -87,11 +87,11 @@ export function ClayGuide({
           </figure>
         </li>
         <li>
-          The <code>id</code> is the row’s key, the same every time the row
-          is sent: a domain, an email or a LinkedIn URL. An id is 1 to 128
-          characters with no spaces, so for a key with spaces, such as a
-          company name, add a <strong>Formula</strong> column that writes it in
-          lower case with dashes for spaces, and use that.
+          The <code>id</code> is the row’s key, the same every time the row is
+          sent: a domain, an email or a LinkedIn URL. An id is 1 to 128
+          characters with no spaces, so for a key with spaces, such as a company
+          name, add a <strong>Formula</strong> column that writes it in lower
+          case with dashes for spaces, and use that.
         </li>
         <li>
           Turn on the option to leave empty fields out of the request, so an
@@ -99,8 +99,8 @@ export function ClayGuide({
         </li>
         <li>
           Set the column’s rate limit to at most 5 requests every 1,000 ms: a
-          source takes 5 sends a second. Then run the column. Pieces reach
-          the source’s table about a minute after they arrive.
+          source takes 5 sends a second. Then run the column. Pieces reach the
+          source’s table about a minute after they arrive.
         </li>
       </ol>
       <ul className="dc-unavailable">
@@ -110,19 +110,19 @@ export function ClayGuide({
           minute once.
         </li>
         <li>
-          A cell that already holds a result doesn’t run again while the
-          table’s <strong>Keep existing results</strong> is on, so a row that
-          changes is sent again only when you run its cell again, or turn that
-          off. Each run uses another Clay action.
+          A cell that already holds a result doesn’t run again while the table’s{" "}
+          <strong>Keep existing results</strong> is on, so a row that changes is
+          sent again only when you run its cell again, or turn that off. Each
+          run uses another Clay action.
         </li>
         <li>
           A row you delete in Clay stays in Foundry: Clay doesn’t tell anyone
           it’s gone.
         </li>
         <li>
-          To read a text column as documents, such as a Claygent summary,
-          send it in <code>data</code> and choose it as this source’s text
-          field on its page once a piece has arrived.
+          To read a text column as documents, such as a Claygent summary, send
+          it in <code>data</code> and choose it as this source’s text field on
+          its page once a piece has arrived.
         </li>
         <li>
           If Clay shows 401, the token is wrong or was revoked: create another

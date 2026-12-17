@@ -89,8 +89,7 @@ export function EventSourceForm({
             <>
               <strong>{made.name}</strong> is ready. Make a send token for an
               app or agent that sends on its own, or copy the prompt for the
-              agent you work with. Pieces sync about a minute after they
-              arrive.
+              agent you work with. Pieces sync about a minute after they arrive.
             </>
           )}
         </p>
@@ -117,8 +116,8 @@ export function EventSourceForm({
             {clay && OVER_HTTP
               ? "A Clay table sends it each row as a piece of data, through an HTTP API column: a JSON object keyed by a column such as the domain. Foundry keeps every piece, merges them by id into one table, and learns its fields from what arrives."
               : OVER_HTTP
-              ? "Your apps and agents send it pieces of data over HTTP or the Helix MCP: JSON objects, each with an id. Foundry keeps every piece, merges them by id into one table, and learns its fields from what arrives."
-              : "Your agents send it pieces of data over the Helix MCP: JSON objects, each with an id. Foundry keeps every piece, merges them by id into one table, and learns its fields from what arrives."}
+                ? "Your apps and agents send it pieces of data over HTTP or the Helix MCP: JSON objects, each with an id. Foundry keeps every piece, merges them by id into one table, and learns its fields from what arrives."
+                : "Your agents send it pieces of data over the Helix MCP: JSON objects, each with an id. Foundry keeps every piece, merges them by id into one table, and learns its fields from what arrives."}
           </p>
         )}
         <label className="span2">
