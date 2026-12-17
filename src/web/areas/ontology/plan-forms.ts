@@ -259,25 +259,20 @@ export function planSourceOptions(facts: SourceFacts): SourceOption[] {
     (s) => !isEventSource(s.connector?.connectorKind || ""),
   );
   const files = own.flatMap((s) =>
-    facts.documents
-      .filter(
-        (d) =>
-          d.setId === s.id &&
-          d.status === "uploaded" &&
-          readKindOf(d) === "table" &&
-          fileRead(d).state === "ready",
-      )
-      .map((d) => {
-        const read = fileRead(d);
-        return option(
-          { file: d.id },
-          d.name || d.id,
-          `Files in ${setLabel(s)}`,
-          read.state === "ready" && read.rows !== undefined
-            ? count(read.rows, "row")
-            : undefined,
-        );
-      }),
+    facts.documents.flatMap((d) => {
+      if (d.setId !== s.id || readKindOf(d) !== "table") return [];
+      const read = fileRead(d);
+      return read.state === "ready"
+        ? [
+            option(
+              { file: d.id },
+              d.name || d.id,
+              `Files in ${setLabel(s)}`,
+              read.rows === undefined ? undefined : count(read.rows, "row"),
+            ),
+          ]
+        : [];
+    }),
   );
   const sets = own.map((s) =>
     option(

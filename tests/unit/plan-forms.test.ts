@@ -40,6 +40,8 @@ describe("Generate's modes", () => {
     expect(generateModes(false, [])).toEqual({ kind: "off" });
     expect(generateModes(undefined, [])).toEqual({ kind: "off" });
     expect(generateModes(true, undefined)).toEqual({ kind: "loading" });
+    // No version yet: the ontology's first draft.
+    expect(generateModes(true, [])).toEqual({ kind: "first" });
     expect(modeChoices({ kind: "off" })).toEqual([]);
     expect(modeChoices({ kind: "loading" })).toEqual([]);
   });
@@ -151,6 +153,8 @@ describe("the sources a plan can name", () => {
     sets: [
       { id: "g", name: "General", documents: 3 },
       { id: "e", documents: 1 },
+      // A set the WFE sent without its count holds none.
+      { id: "uncounted", name: "Uncounted" },
       {
         id: "pieces",
         name: "App / Pieces",
@@ -176,6 +180,8 @@ describe("the sources a plan can name", () => {
       csv("one", "g", READY("1")),
       csv("many", "g", READY("40")),
       csv("unknown", "g", READY()),
+      // A file the WFE sent without a name reads as its id.
+      csv("nameless", "g", READY("2"), { name: "" }),
       csv("reading", "g", { state: "FOUNDRY_FILE_READ_STATE_READING" }),
       csv("pending", "g", READY("2"), { status: "pending_upload" }),
       csv("piece", "pieces", READY("2")),
@@ -205,8 +211,10 @@ describe("the sources a plan can name", () => {
       ["one.csv", "Files in General", "1 row"],
       ["many.csv", "Files in General", "40 rows"],
       ["unknown.csv", "Files in General", null],
+      ["nameless", "Files in General", "2 rows"],
       ["General", "Document sets", "3 documents"],
       ["e", "Document sets", "1 document"],
+      ["Uncounted", "Document sets", "0 documents"],
     ]);
   });
 
@@ -241,6 +249,8 @@ describe("the sources a plan can name", () => {
           mode: "FOUNDRY_EVENT_SOURCE_MODE_STRUCTURED",
         },
       },
+      // A table without a name reads as its key.
+      { table: { connectorId: "shop", table: "" } },
       // Holds no source, or two: dropped.
       {} as wfe.PlanSourceRef,
       { file: "a", set: "b" } as unknown as wfe.PlanSourceRef,
@@ -253,6 +263,7 @@ describe("the sources a plan can name", () => {
       ["deleted", "No longer available", true],
       ["old", "No longer available", true],
       ["removed", "No longer available", true],
+      ["table:shop\u0000", "No longer available", true],
     ]);
   });
 });
