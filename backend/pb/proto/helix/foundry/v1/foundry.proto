@@ -394,6 +394,94 @@ service FoundryService {
       body: "*"
     };
   }
+  // Subgraph drafting (behind foundry.ontology.split_subgraphs; off, each
+  // is FAILED_PRECONDITION, reason FOUNDRY_SUBGRAPH_SPLIT_OFF). A plan is an
+  // ordered list of subgraphs, each drafted by one scoped generation (a
+  // step) over the version the step before made. An ontology has at most
+  // one live plan (proposed, running or holding); while one runs or holds,
+  // generating, revising, creating a version and proposing a plan are
+  // FAILED_PRECONDITION, reason FOUNDRY_SUBGRAPH_PLAN_LIVE. Reads are the
+  // workspace's members'; every write is an ontology manager's, signed in
+  // as themselves. A grantee is refused all of them.
+  //
+  // ProposeOntologyPlan has the agent propose a plan for an ontology with
+  // no version yet, from Generate's sources and goal: a generation (counted
+  // as one against foundry.ontology.per_hour) whose success makes the plan,
+  // proposed (OntologyGeneration.propose.proposed_plan_id). An ontology
+  // with a version split into subgraphs adds or redrafts one
+  // (CreateOntologyPlan); one with an unsplit version is split first
+  // (FOUNDRY_SUBGRAPH_BASE_UNSPLIT).
+  rpc ProposeOntologyPlan(ProposeOntologyPlanRequest) returns (OntologyGenerationResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/plans:propose"
+      body: "*"
+    };
+  }
+  // ProposeOntologySubgraphs has the agent propose a split of a finished
+  // agent draft into subgraphs, for the split editor: a generation whose
+  // result is the proposal (OntologyGeneration.proposal, on its GET), with
+  // no version.
+  rpc ProposeOntologySubgraphs(ProposeOntologySubgraphsRequest) returns (OntologyGenerationResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/versions/{version_id}/subgraphs:propose"
+      body: "*"
+    };
+  }
+  // CreateOntologyPlan writes a plan by hand (Add a subgraph, Redraft a
+  // subgraph) over the ontology's newest version, which must be split. It
+  // replaces a proposed plan of the ontology; a running or holding one is
+  // FOUNDRY_SUBGRAPH_PLAN_LIVE. A plan that breaks the plan rules is
+  // INVALID_ARGUMENT, in words that say what to change.
+  rpc CreateOntologyPlan(CreateOntologyPlanRequest) returns (OntologyPlanResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/plans"
+      body: "*"
+    };
+  }
+  rpc GetOntologyPlan(GetOntologyPlanRequest) returns (OntologyPlanResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/plans/{plan_id}"};
+  }
+  // UpdateOntologyPlan replaces a proposed plan's subgraphs, at the
+  // revision the caller read (FAILED_PRECONDITION, reason
+  // FOUNDRY_SUBGRAPH_PLAN_STALE, when it moved on).
+  rpc UpdateOntologyPlan(UpdateOntologyPlanRequest) returns (OntologyPlanResponse) {
+    option (google.api.http) = {
+      patch: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/plans/{plan_id}"
+      body: "*"
+    };
+  }
+  // RunOntologyPlan confirms a proposed plan, continues a holding one, asks
+  // a running one to pause after its live step, or cancels one, at the
+  // revision the caller read (FOUNDRY_SUBGRAPH_PLAN_STALE when it moved
+  // on). The caller of a confirm or a continue drives the plan: its steps
+  // are theirs.
+  rpc RunOntologyPlan(RunOntologyPlanRequest) returns (OntologyPlanResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/plans/{plan_id}:run"
+      body: "*"
+    };
+  }
+  // VerifyOntologySubgraph records that the caller verified a version's
+  // subgraph, by the digest of what it holds: the subgraph reads verified
+  // in every version where its digest is the same.
+  rpc VerifyOntologySubgraph(VerifyOntologySubgraphRequest) returns (OntologyVersionSubgraphResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/versions/{version_id}/subgraphs/{name}:verify"
+      body: "*"
+    };
+  }
+  // AdviseOntologyPlan says whether a goal over the chosen data spans
+  // clearly different domains, so planning subgraphs first may help: one
+  // cheap call on the workspace's model, under foundry.ontology.plan_advice's
+  // limits, apart from company research's. It never fails a draft: a
+  // model, provider or limit that refuses it answers ONE_DRAFT with no
+  // reason.
+  rpc AdviseOntologyPlan(AdviseOntologyPlanRequest) returns (AdviseOntologyPlanResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontology-plans:advise"
+      body: "*"
+    };
+  }
   rpc SettleFoundryReview(SettleFoundryReviewRequest) returns (FoundryReviewDecisionResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/reviews/{review_id}:settle"
@@ -1570,6 +1658,10 @@ enum FoundryAuditAction {
   FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET = 121;
   FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED = 122;
   FOUNDRY_AUDIT_ACTION_DOCUMENT_DEEP_READ_STARTED = 123;
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_CREATED = 124;
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED = 125;
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN = 126;
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED = 127;
 }
 
 // FoundryAuditArea is the part of Foundry an action belongs to; each action
@@ -1632,6 +1724,7 @@ enum FoundryAuditResourceType {
   FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_LINK = 33;
   FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY = 34;
   FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK = 35;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_PLAN = 36;
 }
 
 // FoundryAuditWorker is the Foundry worker a system event's change was made
@@ -2117,6 +2210,125 @@ message GenerateOntologyRequest {
 message OntologyGenerationResponse {
   OntologyGeneration generation = 1;
 }
+message ProposeOntologyPlanRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  // As GenerateOntologyRequest's: what the ontology should serve, at most
+  // 2000 characters.
+  string goal = 3;
+  repeated string connector_ids = 4;
+  repeated string document_set_ids = 5;
+  bool no_connectors = 6;
+  repeated FoundryEventSourcePick event_sources = 7;
+  // Once the plan's run is done, make its last version current and load
+  // it; the caller must be able to write the ontology's database.
+  bool load_when_done = 8;
+}
+message ProposeOntologySubgraphsRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string version_id = 3;
+}
+message CreateOntologyPlanRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  OntologyPlanDraft plan = 3;
+}
+message GetOntologyPlanRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string plan_id = 3;
+}
+message UpdateOntologyPlanRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string plan_id = 3;
+  // The plan's revision the caller read.
+  int32 revision = 4;
+  OntologyPlanDraft plan = 5;
+}
+message RunOntologyPlanRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string plan_id = 3;
+  // The plan's revision the caller read.
+  int32 revision = 4;
+  oneof action {
+    OntologyPlanConfirm confirm = 5;
+    OntologyPlanContinue continue = 6;
+    OntologyPlanPause pause = 7;
+    OntologyPlanCancel cancel = 8;
+  }
+}
+// OntologyPlanConfirm starts a proposed plan: its first step is queued (it
+// counts against foundry.ontology.per_hour, RESOURCE_EXHAUSTED on a full
+// hour; no later step does). Refused while a generation of the ontology is
+// live, or once a newer version than the plan's base exists; the plan then
+// stays proposed.
+message OntologyPlanConfirm {
+  // Hold for review once the first subgraph is drafted; unset is true.
+  optional bool review_after_first = 1;
+  // The ceiling on the run's spend, checked before each step (a step may
+  // pass it); unset is the estimate's ceiling.
+  optional int64 max_usd_micros = 2;
+  bool load_when_done = 3;
+}
+// OntologyPlanContinue clears a holding plan's hold and runs on: review
+// and exports_wanted with SKIP go on to the next subgraph; exports_wanted
+// with APPLY adds what the step wanted to the version and redrafts its
+// subgraph over it (once a subgraph); failed tries the step again; capped
+// carries the stopped step on; ceiling needs max_usd_micros above what the
+// run spent; paused, driver_gone, refused and too_large run on as they now
+// can, which may hold again.
+message OntologyPlanContinue {
+  OntologyPlanExports exports = 1;
+  optional int64 max_usd_micros = 2;
+}
+enum OntologyPlanExports {
+  ONTOLOGY_PLAN_EXPORTS_UNSPECIFIED = 0;
+  ONTOLOGY_PLAN_EXPORTS_APPLY = 1;
+  ONTOLOGY_PLAN_EXPORTS_SKIP = 2;
+}
+// OntologyPlanPause holds a running plan once its live step ends.
+message OntologyPlanPause {}
+// OntologyPlanCancel ends a plan and cancels its live step; the versions
+// its steps made stay.
+message OntologyPlanCancel {}
+message OntologyPlanResponse {
+  OntologyPlan plan = 1;
+}
+message VerifyOntologySubgraphRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string version_id = 3;
+  string name = 4;
+  // The subgraph's digest the caller read: FAILED_PRECONDITION when the
+  // version's is another, or it has none.
+  string digest = 5;
+}
+message OntologyVersionSubgraphResponse {
+  OntologyVersionSubgraph subgraph = 1;
+}
+message AdviseOntologyPlanRequest {
+  string workspace_id = 1;
+  // Required, at most 2000 characters.
+  string goal = 2;
+  repeated string connector_ids = 3;
+  repeated string document_set_ids = 4;
+  repeated FoundryEventSourcePick event_sources = 5;
+}
+message AdviseOntologyPlanResponse {
+  OntologyPlanSuggestion suggest = 1;
+  // Why, in a few words, with PLAN: the domains the goal spans. Empty with
+  // ONE_DRAFT.
+  string reason = 2;
+}
+enum OntologyPlanSuggestion {
+  ONTOLOGY_PLAN_SUGGESTION_UNSPECIFIED = 0;
+  ONTOLOGY_PLAN_SUGGESTION_PLAN = 1;
+  ONTOLOGY_PLAN_SUGGESTION_ONE_DRAFT = 2;
+}
+
 message GetOntologyGenerationRequest {
   string workspace_id = 1;
   string id = 2;
@@ -2216,6 +2428,9 @@ message ListFoundryOntologiesRequest {
 message ListFoundryOntologiesResponse {
   repeated FoundryOntology ontologies = 1;
   string next_page_token = 2;
+  // Whether the deployment drafts subgraphs (plans, proposals, advice):
+  // foundry.ontology.split_subgraphs, for pages shown before any version.
+  bool subgraph_plans = 3;
 }
 message GetFoundryOntologyRequest {
   string workspace_id = 1;
