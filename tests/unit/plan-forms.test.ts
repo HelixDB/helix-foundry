@@ -472,10 +472,10 @@ describe("the advice on planning", () => {
     expect(
       adviceText({
         suggest: "ONTOLOGY_PLAN_SUGGESTION_PLAN",
-        reason: " sales, support and staffing.! ",
+        reason: " The goal spans sales, support and staffing.! ",
       }),
     ).toBe(
-      "Your goal spans sales, support and staffing. Planning subgraphs first drafts each part on its own.",
+      "The goal spans sales, support and staffing. Planning subgraphs first drafts each part on its own.",
     );
     expect(
       adviceText({ suggest: "ONTOLOGY_PLAN_SUGGESTION_PLAN", reason: " " }),

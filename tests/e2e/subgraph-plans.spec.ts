@@ -23,7 +23,7 @@ import {
 
 const AREAS = "/ontology/ont_acme_areas";
 const ADVICE =
-  "Your goal spans sales, support and staffing. Planning subgraphs first drafts each part on its own.";
+  "The goal spans sales, support and staffing. Planning subgraphs first drafts each part on its own.";
 
 const modes = (page: Page, name = "How to draft") =>
   page.getByRole("radiogroup", { name, exact: true });
@@ -107,7 +107,7 @@ test("a proposal that fails says why, and offers to try again or draft it whole"
   await expect(
     modes(page, "How to draft it").getByRole("radio", { name: "One draft" }),
   ).toBeChecked();
-  await expect(page.getByText(/^Your goal spans/)).toHaveCount(0);
+  await expect(page.getByText(/^The goal spans/)).toHaveCount(0);
   await modes(page, "How to draft it")
     .getByRole("radio", { name: "Plan subgraphs first" })
     .click();

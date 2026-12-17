@@ -509,20 +509,21 @@ export function adviceRequest(
 }
 
 /**
- * The advice's callout, only when it suggests planning: the domains the
- * goal spans (its reason, without a closing stop), then what planning
- * does. Null for one draft, or a plan with no reason.
+ * The advice's callout, only when it suggests planning: its reason, the
+ * one sentence the WFE's model writes naming the domains the goal spans
+ * (shown as written, ending in one stop), then what planning does. Null
+ * for one draft, or a plan with no reason.
  *
  * @example
- * adviceText({ suggest: "ONTOLOGY_PLAN_SUGGESTION_PLAN", reason: "sales, support and staffing." });
- * // "Your goal spans sales, support and staffing. Planning subgraphs first drafts each part on its own."
+ * adviceText({ suggest: "ONTOLOGY_PLAN_SUGGESTION_PLAN", reason: "The goal spans sales, support and staffing." });
+ * // "The goal spans sales, support and staffing. Planning subgraphs first drafts each part on its own."
  * adviceText({ suggest: "ONTOLOGY_PLAN_SUGGESTION_ONE_DRAFT" }); // null
  */
 export function adviceText(advice: wfe.PlanAdvice | undefined): string | null {
   if (advice?.suggest !== "ONTOLOGY_PLAN_SUGGESTION_PLAN") return null;
   const reason = advice.reason.trim().replace(/[.!]+$/, "");
   return reason
-    ? `Your goal spans ${reason}. Planning subgraphs first drafts each part on its own.`
+    ? `${reason}. Planning subgraphs first drafts each part on its own.`
     : null;
 }
 

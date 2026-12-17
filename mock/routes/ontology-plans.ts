@@ -1121,7 +1121,7 @@ export const ontologyPlanRoutes: MockRoute[] = [
         (knobs.planAdvice === "plan"
           ? {
               suggest: "ONTOLOGY_PLAN_SUGGESTION_PLAN",
-              reason: "sales, support and staffing",
+              reason: "The goal spans sales, support and staffing.",
             }
           : {
               suggest: "ONTOLOGY_PLAN_SUGGESTION_ONE_DRAFT",

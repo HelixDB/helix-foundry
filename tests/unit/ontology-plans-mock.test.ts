@@ -551,7 +551,7 @@ describe("the plan advice", () => {
     Object.assign(config, { planAdvice: "plan" });
     expect((await advise("Sales, support and staffing.")).body).toEqual({
       suggest: "ONTOLOGY_PLAN_SUGGESTION_PLAN",
-      reason: "sales, support and staffing",
+      reason: "The goal spans sales, support and staffing.",
     });
   });
 
