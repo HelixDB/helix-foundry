@@ -498,7 +498,7 @@ test("offers no Clay: no tile, ?add=clay opens the kinds, and its page is no con
     page.getByText("Foundry has no connector of that name"),
   ).toBeVisible();
   await expect(page.getByLabel("Name")).toHaveCount(0);
-  await page.getByRole("link", { name: "All connectors" }).click();
+  await page.getByRole("link", { name: "All connectors", exact: true }).click();
   await expect(page).toHaveURL(/\/data\/new$/);
 });
 
