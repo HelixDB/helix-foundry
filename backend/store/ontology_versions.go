@@ -4,15 +4,20 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/helixdb/helix-foundry/backend/store/model"
 	"slices"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 const ontologyVersionColumns = `id, workspace_id, ontology_id, version, format, definition, source, generation_id, document_set_ids,
        subgraphs, created_by_user_id, created_at`
 
-// CreateOntologyVersion stores v as its ontology's next version and sets v.Version.
+// CreateOntologyVersion stores v as its ontology's next version and sets
+// v.Version. ErrPlanLive means a plan of the ontology is running or holding,
+// whose steps alone write its versions meanwhile; ErrNotFound that the
+// ontology is gone.
 func (s *mysqlDB) CreateOntologyVersion(ctx context.Context, v *model.OntologyVersion) (err error) {
 	if s.root == nil {
 		return fmt.Errorf("ontology version insert requires a root database connection")
@@ -26,6 +31,24 @@ func (s *mysqlDB) CreateOntologyVersion(ctx context.Context, v *model.OntologyVe
 			_ = tx.Rollback()
 		}
 	}()
+	// Under the ontology's lock, as every writer of its versions, a running
+	// or holding plan keeps a person's version out (ErrPlanLive).
+	var live string
+	if err = tx.QueryRowContext(ctx, `SELECT id FROM foundry_ontologies WHERE id=? AND workspace_id=? AND deleted_at IS NULL FOR UPDATE`,
+		v.OntologyID, v.WorkspaceID).Scan(&live); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			err = ErrNotFound
+		}
+		return err
+	}
+	running, err := (&mysqlDB{db: tx}).ontologyPlanRunning(ctx, v.OntologyID)
+	if err != nil {
+		return err
+	}
+	if running {
+		err = ErrPlanLive
+		return err
+	}
 	if err = insertOntologyVersion(ctx, tx, v); err != nil {
 		return err
 	}
@@ -46,7 +69,9 @@ func (s *mysqlDB) CreateOntologyVersion(ctx context.Context, v *model.OntologyVe
 // It is the only writer of a version's row, so it also stores the subgraphs
 // an agent draft's ontology.toml declares (model.OntologySubgraphs; NULL
 // for none, for a file that does not read and for a Definition v1), however
-// the version was made, and sets v.Subgraphs to them.
+// the version was made, with the digest and sources its draft view reports
+// for each (model.MergeDraftSubgraphs; none for a hand-written version),
+// and sets v.Subgraphs to them.
 func insertOntologyVersion(ctx context.Context, tx *sql.Tx, v *model.OntologyVersion) error {
 	if v.Format != model.OntologyFormatFoundryV1 && v.Format != model.OntologyFormatAgentBundle {
 		return invalidOutcome("ontology version %s has format %q", v.ID, v.Format)
@@ -96,12 +121,14 @@ WHERE s.workspace_id=? AND s.live_key=1 AND s.id IN (`+idPlaceholders(len(picked
 	var declared sql.NullString
 	if v.Format == model.OntologyFormatAgentBundle {
 		var def struct {
-			OntologyTOML string `json:"ontology_toml"`
+			OntologyTOML string          `json:"ontology_toml"`
+			Draft        json.RawMessage `json:"draft"`
 		}
 		// A definition that is not JSON fails the insert below; a file that
 		// does not read is the ontology agent's to refuse, and declares none here.
 		if json.Unmarshal(v.Definition, &def) == nil {
 			subgraphs, _ = model.OntologySubgraphs(def.OntologyTOML)
+			subgraphs = model.MergeDraftSubgraphs(subgraphs, def.Draft)
 		}
 	}
 	if subgraphs != nil {
