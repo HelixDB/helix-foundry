@@ -29,11 +29,32 @@ type RunStore interface {
 type Run struct {
 	Steps []*model.OntologyGeneration
 	Views []StepView
-	// Head is the version the newest step that stored one made, else the
-	// plan's base; nil for a plan over an ontology with no version.
-	Head *model.OntologyVersion
+	// HeadID is the version the newest step that stored a finished one
+	// made (a stopped-early version is skipped, as the store's finish
+	// check and a scoped step's base skip it), else the plan's base; ""
+	// for a plan over an ontology with no version.
+	HeadID string
 	// Wanted is each step's wanted, by generation id (absent for nothing).
 	Wanted map[string]*Wanted
+
+	db         RunStore
+	ontologyID string
+	head       *model.OntologyVersion
+}
+
+// Head is the version HeadID names, read once on first use, since only a
+// move that builds a step needs its definition (a poll needs its id
+// alone); nil with no head.
+func (r *Run) Head(ctx context.Context) (*model.OntologyVersion, error) {
+	if r.HeadID == "" || r.head != nil {
+		return r.head, nil
+	}
+	head, err := r.db.GetOntologyVersion(ctx, r.ontologyID, r.HeadID)
+	if err != nil {
+		return nil, fmt.Errorf("get the plan's head %s: %w", r.HeadID, err)
+	}
+	r.head = head
+	return head, nil
 }
 
 // Spent is what the run's steps have spent.
@@ -73,8 +94,9 @@ func ParseWanted(raw json.RawMessage) (*Wanted, error) {
 }
 
 // ReadRun reads plan's run: its steps, what each step's version made
-// (finished, wanted) and the head. A step's wanted that doesn't read is an
-// error: the engine wrote it, so only a broken store gives one.
+// (finished, wanted) and the head's id (Run.Head reads the version). A
+// step's wanted that doesn't read is an error: the engine wrote it, so only
+// a broken store gives one.
 func ReadRun(ctx context.Context, db RunStore, plan *model.OntologyPlan) (*Run, error) {
 	steps, err := db.ListPlanSteps(ctx, plan.ID)
 	if err != nil {
@@ -84,12 +106,13 @@ func ReadRun(ctx context.Context, db RunStore, plan *model.OntologyPlan) (*Run, 
 	if err != nil {
 		return nil, fmt.Errorf("list plan step results: %w", err)
 	}
-	run := &Run{Steps: steps, Wanted: map[string]*Wanted{}}
+	run := &Run{Steps: steps, Wanted: map[string]*Wanted{}, db: db, ontologyID: plan.OntologyID}
 	byGen := map[string]model.PlanStepResult{}
-	headID := ""
 	for _, r := range results {
 		byGen[r.GenerationID] = r
-		headID = r.VersionID // oldest first: the last is the newest
+		if r.Finished {
+			run.HeadID = r.VersionID // oldest first: the last is the newest
+		}
 		if run.Wanted[r.GenerationID], err = ParseWanted(r.Wanted); err != nil {
 			return nil, err
 		}
@@ -102,13 +125,8 @@ func ReadRun(ctx context.Context, db RunStore, plan *model.OntologyPlan) (*Run, 
 		}
 		run.Views = append(run.Views, view)
 	}
-	if headID == "" && plan.BaseVersionID != nil {
-		headID = *plan.BaseVersionID
-	}
-	if headID != "" {
-		if run.Head, err = db.GetOntologyVersion(ctx, plan.OntologyID, headID); err != nil {
-			return nil, fmt.Errorf("get the plan's head %s: %w", headID, err)
-		}
+	if run.HeadID == "" && plan.BaseVersionID != nil {
+		run.HeadID = *plan.BaseVersionID
 	}
 	return run, nil
 }
@@ -191,7 +209,11 @@ func Decide(ctx context.Context, deps Deps, check DriverCheck, plan *model.Ontol
 				return Decision{Update: model.PlanUpdate{State: model.PlanHolding, Hold: &hold}}, nil
 			}
 		}
-		gen, refusal, err := StepInput(ctx, deps, plan, a, run.Head)
+		head, err := run.Head(ctx)
+		if err != nil {
+			return Decision{}, err
+		}
+		gen, refusal, err := StepInput(ctx, deps, plan, a, head)
 		switch {
 		case err != nil:
 			return Decision{}, err

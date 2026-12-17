@@ -20,6 +20,8 @@ type runStore struct {
 	steps    []*model.OntologyGeneration
 	results  []model.PlanStepResult
 	versions map[string]*model.OntologyVersion
+	// versionReads counts GetOntologyVersion's calls.
+	versionReads int
 }
 
 func (r *runStore) ListPlanSteps(context.Context, string) ([]*model.OntologyGeneration, error) {
@@ -31,6 +33,7 @@ func (r *runStore) ListPlanStepResults(context.Context, string) ([]model.PlanSte
 }
 
 func (r *runStore) GetOntologyVersion(_ context.Context, _, versionID string) (*model.OntologyVersion, error) {
+	r.versionReads++
 	v, ok := r.versions[versionID]
 	if !ok {
 		return nil, store.ErrNotFound
@@ -75,17 +78,25 @@ func TestReadRun(t *testing.T) {
 	t.Run("the base before any step", func(t *testing.T) {
 		fx, rs := newRun()
 		run, err := ReadRun(ctx, rs, fx.plan)
-		if err != nil || run.Head != fx.head || len(run.Steps) != 0 || run.Last() != nil || run.Spent() != 0 {
+		if err != nil || run.HeadID != "ver_2" || len(run.Steps) != 0 || run.Last() != nil || run.Spent() != 0 {
 			t.Fatalf("ReadRun = (%+v, %v)", run, err)
 		}
+		if head, err := run.Head(ctx); err != nil || head != fx.head {
+			t.Fatalf("Head = (%+v, %v)", head, err)
+		}
 		fx.plan.BaseVersionID = nil
-		if run, err = ReadRun(ctx, rs, fx.plan); err != nil || run.Head != nil {
+		if run, err = ReadRun(ctx, rs, fx.plan); err != nil || run.HeadID != "" {
 			t.Fatalf("no base: (%+v, %v)", run, err)
+		}
+		if head, err := run.Head(ctx); err != nil || head != nil {
+			t.Fatalf("no base: Head = (%+v, %v)", head, err)
 		}
 	})
 
 	// Steps are viewed with what their versions made, the acknowledged
-	// ones marked; the head is the newest step's version, finished or not.
+	// ones marked; the head is the newest step's finished version: a
+	// stopped-early one is skipped, as the store's finish check and a
+	// scoped step's base skip it.
 	t.Run("steps, their results and the head", func(t *testing.T) {
 		fx, rs := newRun()
 		fx.plan.Acknowledged = []string{"gen_0"}
@@ -98,12 +109,13 @@ func TestReadRun(t *testing.T) {
 			{GenerationID: "gen_0", VersionID: "ver_3", Finished: true, Wanted: json.RawMessage(`{"uses": ["core"]}`)},
 			{GenerationID: "gen_1", VersionID: "ver_4"},
 		}
+		rs.versions["ver_3"] = &model.OntologyVersion{ID: "ver_3"}
 		rs.versions["ver_4"] = &model.OntologyVersion{ID: "ver_4"}
 		run, err := ReadRun(ctx, rs, fx.plan)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if run.Head.ID != "ver_4" || run.Spent() != 1050 || run.Last().ID != "gen_2" {
+		if run.HeadID != "ver_3" || run.Spent() != 1050 || run.Last().ID != "gen_2" {
 			t.Fatalf("run = %+v", run)
 		}
 		want := []StepView{
@@ -115,6 +127,29 @@ func TestReadRun(t *testing.T) {
 		if !reflect.DeepEqual(run.Views, want) {
 			t.Fatalf("views = %+v", run.Views)
 		}
+		// Reading the run reads no version; the head is read once, when used.
+		if rs.versionReads != 0 {
+			t.Fatalf("ReadRun read %d versions", rs.versionReads)
+		}
+		for range 2 {
+			if head, err := run.Head(ctx); err != nil || head.ID != "ver_3" {
+				t.Fatalf("Head = (%+v, %v)", head, err)
+			}
+		}
+		if rs.versionReads != 1 {
+			t.Fatalf("Head read %d versions, want 1", rs.versionReads)
+		}
+	})
+
+	// Only stopped-early versions: the head stays the plan's base.
+	t.Run("a stopped-early version is never the head", func(t *testing.T) {
+		fx, rs := newRun()
+		rs.steps = []*model.OntologyGeneration{planStep("gen_0", 0, model.PlanStepRedraft, model.OntologyGenerationSucceeded, 400)}
+		rs.results = []model.PlanStepResult{{GenerationID: "gen_0", VersionID: "ver_3"}}
+		run, err := ReadRun(ctx, rs, fx.plan)
+		if err != nil || run.HeadID != "ver_2" {
+			t.Fatalf("ReadRun = (%+v, %v)", run, err)
+		}
 	})
 
 	t.Run("errors", func(t *testing.T) {
@@ -124,13 +159,27 @@ func TestReadRun(t *testing.T) {
 			"wanted": func(rs *runStore) {
 				rs.results = []model.PlanStepResult{{GenerationID: "g", VersionID: "ver_2", Wanted: json.RawMessage(`[`)}}
 			},
-			"no plan":     func(rs *runStore) { rs.steps = []*model.OntologyGeneration{{ID: "loose"}} },
-			"head gone":   func(rs *runStore) { delete(rs.versions, "ver_2") },
-			"result gone": func(rs *runStore) { rs.results = []model.PlanStepResult{{GenerationID: "g", VersionID: "ver_gone"}} },
+			"no plan": func(rs *runStore) { rs.steps = []*model.OntologyGeneration{{ID: "loose"}} },
 		} {
 			fx, rs := newRun()
 			set(rs)
 			if _, err := ReadRun(ctx, rs, fx.plan); err == nil {
+				t.Errorf("%s: no error", name)
+			}
+		}
+		for name, set := range map[string]func(*runStore){
+			"head gone": func(rs *runStore) { delete(rs.versions, "ver_2") },
+			"result gone": func(rs *runStore) {
+				rs.results = []model.PlanStepResult{{GenerationID: "g", VersionID: "ver_gone", Finished: true}}
+			},
+		} {
+			fx, rs := newRun()
+			set(rs)
+			run, err := ReadRun(ctx, rs, fx.plan)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if _, err := run.Head(ctx); err == nil {
 				t.Errorf("%s: no error", name)
 			}
 		}

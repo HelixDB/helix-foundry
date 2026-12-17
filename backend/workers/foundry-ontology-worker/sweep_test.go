@@ -744,8 +744,12 @@ func TestRunSweep(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		head, err := run.Head(h.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
 		var def ontologyagent.Definition
-		if err := json.Unmarshal(run.Head.Definition, &def); err != nil {
+		if err := json.Unmarshal(head.Definition, &def); err != nil {
 			t.Fatal(err)
 		}
 		partition, err := ontologyplan.PartitionOf(def.OntologyTOML)
@@ -755,13 +759,13 @@ func TestRunSweep(t *testing.T) {
 		if partition, err = ontologyplan.WithWanted(partition, "sales", run.Wanted[run.Last().ID]); err != nil {
 			t.Fatal(err)
 		}
-		scope, err := h.db.GetOntologyVersionScope(h.ctx, h.o.ID, run.Head.ID)
+		scope, err := h.db.GetOntologyVersionScope(h.ctx, h.o.ID, head.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		driver := ada
 		exports := &model.OntologyGeneration{ID: id.New(), WorkspaceID: h.ws, OntologyID: h.o.ID, RequestedByUserID: &driver,
-			Input: model.OntologyGenerationInput{DocumentSetIDs: scope, Revise: &model.OntologyRevision{ParentVersionID: run.Head.ID, Change: partition},
+			Input: model.OntologyGenerationInput{DocumentSetIDs: scope, Revise: &model.OntologyRevision{ParentVersionID: head.ID, Change: partition},
 				Plan: &model.OntologyPlanStep{PlanID: p.ID, Entry: 1, Mode: model.PlanStepExports}}}
 		h.advance(p.ID, model.PlanUpdate{State: model.PlanRunning, DriverUserID: &driver}, exports)
 		h.settle()

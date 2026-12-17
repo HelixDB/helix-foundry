@@ -104,8 +104,13 @@ func (t *Task) advancePlan(ctx context.Context, plan *model.OntologyPlan) {
 		PerHour: t.cfg.PerHour}
 	if d.Done {
 		args.Update = model.PlanUpdate{State: model.PlanDone}
-		if plan.LoadWhenDone && run.Head != nil {
-			args.Load = t.planLoad(ctx, plan, run.Head)
+		head, err := run.Head(ctx)
+		if err != nil {
+			logger.Warn("read a subgraph plan's head failed; the next sweep tries again", "err", err)
+			return
+		}
+		if plan.LoadWhenDone && head != nil {
+			args.Load = t.planLoad(ctx, plan, head)
 		}
 	}
 	moved, err := t.plans.AdvanceOntologyPlan(ctx, args)
