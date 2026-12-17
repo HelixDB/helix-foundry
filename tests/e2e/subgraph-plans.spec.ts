@@ -398,6 +398,51 @@ test("a running plan holds for review after its first subgraph, then drafts the 
   await expect(page.getByText(/^Versions made:/)).toBeVisible();
 });
 
+test("while a plan holds, the overview and the job dock point to it, and nothing else writes a version", async ({
+  page,
+}) => {
+  await mock.configure({ subgraphFixture: true, ontologyStepMs: 300 });
+  await signIn(page);
+  const at = await planRedraft(page);
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByText("Waiting for your review")).toBeVisible();
+  // On its own page, the dock leaves it out.
+  const dock = page.getByRole("status", { name: "A subgraph plan is waiting" });
+  await expect(dock).toHaveCount(0);
+
+  await page.goto(AREAS);
+  const callout = page
+    .locator("#main")
+    .getByText("The subgraph plan is waiting", { exact: true });
+  await expect(callout).toBeVisible();
+  await expect(
+    page.locator("#main").getByRole("link", { name: "Open the plan" }),
+  ).toHaveAttribute("href", at);
+  await expect(dock).toBeVisible();
+  await expect(
+    dock.getByRole("link", { name: "Open the plan" }),
+  ).toHaveAttribute("href", at);
+  await dock.getByRole("button", { name: /^Dismiss/ }).click();
+  await expect(dock).toHaveCount(0);
+
+  // Generate and the Edit tab say why they're off, with the plan's link.
+  const note = page.getByRole("status").filter({
+    hasText: "A subgraph plan is running: open it.",
+  });
+  await page.goto(`${AREAS}/generate`);
+  await expect(note).toBeVisible();
+  await expect(note.getByRole("link", { name: "open it" })).toHaveAttribute(
+    "href",
+    at,
+  );
+  await expect(page.getByRole("button", { name: "Generate" })).toBeDisabled();
+  await page.goto(`${AREAS}/versions/ver_areas_2?tab=edit`);
+  await expect(note).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Create version" }),
+  ).toBeDisabled();
+});
+
 async function memberSees(browser: Browser, at: string) {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
