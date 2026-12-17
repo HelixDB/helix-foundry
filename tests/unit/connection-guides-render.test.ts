@@ -419,7 +419,9 @@ describe("SaaS guides", () => {
       "api/v1/typed_custom_fields/index",
     ])
       expect(text(markup)).toContain(scope);
-    expect(text(markup)).not.toMatch(/people\/match|email_accounts|conversations/);
+    expect(text(markup)).not.toMatch(
+      /people\/match|email_accounts|conversations/,
+    );
     expect(text(markup)).toContain("spends no credits");
     expect(text(markup)).toContain("at most 50,000 records in one search");
   });

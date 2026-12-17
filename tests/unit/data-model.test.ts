@@ -3289,7 +3289,11 @@ describe("credential forms", () => {
     expect(configKind({ apollo: {} })).toBe("apollo");
     expect(
       sourceSummary(
-        connector({ kind: "apollo", config: { apollo: {} }, secretHint: "…4f2a" }),
+        connector({
+          kind: "apollo",
+          config: { apollo: {} },
+          secretHint: "…4f2a",
+        }),
       ),
     ).toBe("…4f2a");
   });

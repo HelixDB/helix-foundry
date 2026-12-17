@@ -9633,32 +9633,128 @@ function discoverSevdesk(secret: string): ConnectorDiscovery | SourceError {
 // An Apollo team (apollo.go): its tables in apolloTables' order, with the
 // columns its rows carry.
 const apolloObjects: ApiObject[] = [
-  object("contacts", "id", ["id", "name", "title", "email", "account_id", "owner_id", "contact_stage_id", "updated_at"], 1840),
-  object("accounts", "id", ["id", "name", "domain", "account_stage_id", "owner_id", "created_at"], 312),
-  object("deals", "id", ["id", "name", "account_id", "opportunity_stage_id", "amount", "currency", "is_won", "created_at"], 96),
-  object("deal_stages", "id", ["id", "name", "display_order", "is_won", "is_closed", "probability"], 7),
+  object(
+    "contacts",
+    "id",
+    [
+      "id",
+      "name",
+      "title",
+      "email",
+      "account_id",
+      "owner_id",
+      "contact_stage_id",
+      "updated_at",
+    ],
+    1840,
+  ),
+  object(
+    "accounts",
+    "id",
+    ["id", "name", "domain", "account_stage_id", "owner_id", "created_at"],
+    312,
+  ),
+  object(
+    "deals",
+    "id",
+    [
+      "id",
+      "name",
+      "account_id",
+      "opportunity_stage_id",
+      "amount",
+      "currency",
+      "is_won",
+      "created_at",
+    ],
+    96,
+  ),
+  object(
+    "deal_stages",
+    "id",
+    ["id", "name", "display_order", "is_won", "is_closed", "probability"],
+    7,
+  ),
   object("contact_stages", "id", ["id", "name", "display_name", "category"], 9),
   object("account_stages", "id", ["id", "name", "display_name", "category"], 6),
   object("lists", "id", ["id", "name", "modality", "cached_count"], 14),
-  object("contact_lists", ["contact_id", "list_id"], ["contact_id", "list_id"], 2210),
-  object("account_lists", ["account_id", "list_id"], ["account_id", "list_id"], 280),
+  object(
+    "contact_lists",
+    ["contact_id", "list_id"],
+    ["contact_id", "list_id"],
+    2210,
+  ),
+  object(
+    "account_lists",
+    ["account_id", "list_id"],
+    ["account_id", "list_id"],
+    280,
+  ),
   object("users", "id", ["id", "name", "email", "title", "deleted"], 8),
-  object("sequences", "id", ["id", "name", "active", "archived", "num_steps", "unique_replied"], 11),
-  object("sequence_contacts", ["contact_id", "sequence_id"], ["contact_id", "sequence_id", "status", "added_at", "finished_at"], 930),
-  object("emails", "id", ["id", "contact_id", "emailer_campaign_id", "status", "subject", "completed_at"], 4120),
-  object("tasks", "id", ["id", "type", "status", "priority", "contact_id", "due_at"], 205),
+  object(
+    "sequences",
+    "id",
+    ["id", "name", "active", "archived", "num_steps", "unique_replied"],
+    11,
+  ),
+  object(
+    "sequence_contacts",
+    ["contact_id", "sequence_id"],
+    ["contact_id", "sequence_id", "status", "added_at", "finished_at"],
+    930,
+  ),
+  object(
+    "emails",
+    "id",
+    [
+      "id",
+      "contact_id",
+      "emailer_campaign_id",
+      "status",
+      "subject",
+      "completed_at",
+    ],
+    4120,
+  ),
+  object(
+    "tasks",
+    "id",
+    ["id", "type", "status", "priority", "contact_id", "due_at"],
+    205,
+  ),
   object("custom_fields", "id", ["id", "name", "modality", "type"], 5),
 ];
 // apolloForeignKeys: the references whose both ends are tables.
 const apolloForeignKeys: Record<string, ConnectorForeignKey[]> = {
-  contacts: [fk("account_id", "accounts", "id"), fk("owner_id", "users", "id"), fk("contact_stage_id", "contact_stages", "id")],
-  accounts: [fk("parent_account_id", "accounts", "id"), fk("owner_id", "users", "id"), fk("account_stage_id", "account_stages", "id")],
-  deals: [fk("account_id", "accounts", "id"), fk("owner_id", "users", "id"), fk("opportunity_stage_id", "deal_stages", "id")],
+  contacts: [
+    fk("account_id", "accounts", "id"),
+    fk("owner_id", "users", "id"),
+    fk("contact_stage_id", "contact_stages", "id"),
+  ],
+  accounts: [
+    fk("parent_account_id", "accounts", "id"),
+    fk("owner_id", "users", "id"),
+    fk("account_stage_id", "account_stages", "id"),
+  ],
+  deals: [
+    fk("account_id", "accounts", "id"),
+    fk("owner_id", "users", "id"),
+    fk("opportunity_stage_id", "deal_stages", "id"),
+  ],
   lists: [fk("user_id", "users", "id")],
-  contact_lists: [fk("contact_id", "contacts", "id"), fk("list_id", "lists", "id")],
-  account_lists: [fk("account_id", "accounts", "id"), fk("list_id", "lists", "id")],
+  contact_lists: [
+    fk("contact_id", "contacts", "id"),
+    fk("list_id", "lists", "id"),
+  ],
+  account_lists: [
+    fk("account_id", "accounts", "id"),
+    fk("list_id", "lists", "id"),
+  ],
   sequences: [fk("user_id", "users", "id")],
-  sequence_contacts: [fk("contact_id", "contacts", "id"), fk("sequence_id", "sequences", "id")],
+  sequence_contacts: [
+    fk("contact_id", "contacts", "id"),
+    fk("sequence_id", "sequences", "id"),
+  ],
   emails: [
     fk("contact_id", "contacts", "id"),
     fk("account_id", "accounts", "id"),
@@ -9700,7 +9796,12 @@ function discoverApollo(secret: string): ConnectorDiscovery | SourceError {
             ["contacts", "contact_lists", "sequence_contacts"].includes(name)
           ? "Apollo's API shows at most 50000 contacts in one search and this team has 61234, so Helix can't read them all; bring the team's contacts under 50000 in Apollo to sync them"
           : "";
-  const d = apiDiscovery(apolloObjects, apolloForeignKeys, (name) => !why(name), why);
+  const d = apiDiscovery(
+    apolloObjects,
+    apolloForeignKeys,
+    (name) => !why(name),
+    why,
+  );
   return secret.includes("lowbudget")
     ? {
         ...d,

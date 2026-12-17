@@ -1427,7 +1427,9 @@ describe("testing and creating", () => {
       "sequence_id>sequences.id",
     ]);
 
-    expect(tested({ apollo: { apiKey: key("free") } }).discovery.unavailable).toEqual([
+    expect(
+      tested({ apollo: { apiKey: key("free") } }).discovery.unavailable,
+    ).toEqual([
       "sequences: Apollo serves api/v1/emailer_campaigns/search through its API only to teams on a paid Apollo plan (Basic or higher)",
       "emails: Apollo serves api/v1/emailer_messages/search through its API only to teams on a paid Apollo plan (Basic or higher)",
     ]);
@@ -1441,7 +1443,9 @@ describe("testing and creating", () => {
         (u: string) => u.split(":")[0],
       ),
     ).toEqual(["contacts", "contact_lists", "sequence_contacts"]);
-    expect(tested({ apollo: { apiKey: key("lowbudget") } }).discovery.warnings).toEqual([
+    expect(
+      tested({ apollo: { apiKey: key("lowbudget") } }).discovery.warnings,
+    ).toEqual([
       "Apollo allows this team 40 more requests to api/v1/contacts/search today, shared with its other Apollo apps; a full read of its contacts takes about 19",
     ]);
 
