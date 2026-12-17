@@ -2857,3 +2857,13 @@ func (u Unimplemented) VerifySubgraph(context.Context, *model.OntologySubgraphRe
 	u.unimplemented("VerifySubgraph")
 	return nil
 }
+
+func (u Unimplemented) ListPlanStepResults(context.Context, string) ([]model.PlanStepResult, error) {
+	u.unimplemented("ListPlanStepResults")
+	return nil, nil
+}
+
+func (u Unimplemented) ListOntologyRateSamples(context.Context, string, int) ([]model.OntologyRateSample, error) {
+	u.unimplemented("ListOntologyRateSamples")
+	return nil, nil
+}

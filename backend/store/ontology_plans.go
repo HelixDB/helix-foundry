@@ -150,6 +150,66 @@ FROM foundry_ontology_generations WHERE plan_id=? ORDER BY created_at, id`, plan
 	return scanAll(rows, scanOntologyGeneration)
 }
 
+// ListPlanStepResults returns what each of a plan's steps that stored a
+// version made (model.PlanStepResult), oldest first, reading two fields of
+// each version's definition rather than the definition.
+func (s *mysqlDB) ListPlanStepResults(ctx context.Context, planID string) ([]model.PlanStepResult, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT g.id, v.id,
+  COALESCE(JSON_UNQUOTE(JSON_EXTRACT(v.definition, '$.status')) = 'done', FALSE), JSON_EXTRACT(v.definition, '$.scoped.wanted')
+FROM foundry_ontology_generations g JOIN foundry_ontology_versions v ON v.id = g.result_version_id
+WHERE g.plan_id=? ORDER BY g.created_at, g.id`, planID)
+	if err != nil {
+		return nil, err
+	}
+	return scanAll(rows, func(row rowScanner) (r model.PlanStepResult, err error) {
+		var wanted sql.NullString
+		if err = row.Scan(&r.GenerationID, &r.VersionID, &r.Finished, &wanted); err != nil {
+			return r, err
+		}
+		if wanted.Valid && wanted.String != "null" {
+			r.Wanted = json.RawMessage(wanted.String)
+		}
+		return r, nil
+	})
+}
+
+// ListOntologyRateSamples returns at most limit of the workspace's newest
+// succeeded drafts that a plan's rates measure, newest first: drafts from
+// the brief by the model, so neither a revision, a plan step, a proposal, a
+// sample (which calls no model) nor a continue of another's turn.
+func (s *mysqlDB) ListOntologyRateSamples(ctx context.Context, workspaceID string, limit int) ([]model.OntologyRateSample, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT spent_usd_micros, JSON_EXTRACT(progress, '$.usd'), JSON_EXTRACT(progress, '$.elapsed_secs'),
+  COALESCE(TIMESTAMPDIFF(SECOND, started_at, finished_at), 0),
+  COALESCE(JSON_LENGTH(input, '$.tables'), 0) + COALESCE(JSON_LENGTH(input, '$.documents'), 0) + COALESCE(JSON_LENGTH(input, '$.document_set_ids'), 0)
+FROM foundry_ontology_generations
+WHERE workspace_id=? AND status='succeeded' AND JSON_EXTRACT(input, '$.revise') IS NULL AND JSON_EXTRACT(input, '$.plan') IS NULL
+  AND JSON_EXTRACT(input, '$.propose') IS NULL AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(input, '$.sample')), '') = ''
+  AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(input, '$.continue_from')), '') = ''
+ORDER BY created_at DESC, id DESC LIMIT ?`, workspaceID, limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanAll(rows, func(row rowScanner) (r model.OntologyRateSample, err error) {
+		var usd, elapsed sql.NullString
+		var wall int64
+		if err = row.Scan(&r.SpentUSDMicros, &usd, &elapsed, &wall, &r.Units); err != nil {
+			return r, err
+		}
+		// Progress is the worker's JSON: a number, or absent.
+		if usd.Valid {
+			_ = json.Unmarshal([]byte(usd.String), &r.ProgressUSD)
+		}
+		r.Secs = wall
+		if elapsed.Valid {
+			var secs int64
+			if json.Unmarshal([]byte(elapsed.String), &secs) == nil && secs > 0 {
+				r.Secs = secs
+			}
+		}
+		return r, nil
+	})
+}
+
 // ListRunningPlans returns at most limit running plans, the one written
 // longest ago first: what the run sweep moves along.
 func (s *mysqlDB) ListRunningPlans(ctx context.Context, limit int) ([]*model.OntologyPlan, error) {

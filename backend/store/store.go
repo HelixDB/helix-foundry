@@ -161,6 +161,8 @@ type ReadStore interface {
 	GetOntologyPlan(ctx context.Context, ontologyID, id string) (*model.OntologyPlan, error)
 	LiveOntologyPlan(ctx context.Context, ontologyID string) (*model.OntologyPlan, error)
 	ListPlanSteps(ctx context.Context, planID string) ([]*model.OntologyGeneration, error)
+	ListPlanStepResults(ctx context.Context, planID string) ([]model.PlanStepResult, error)
+	ListOntologyRateSamples(ctx context.Context, workspaceID string, limit int) ([]model.OntologyRateSample, error)
 	ListRunningPlans(ctx context.Context, limit int) ([]*model.OntologyPlan, error)
 	ListSubgraphReviews(ctx context.Context, ontologyID string) ([]model.OntologySubgraphReview, error)
 

@@ -553,6 +553,29 @@ type OntologyPropose struct {
 	LoadWhenDone bool `json:"load_when_done,omitempty"`
 }
 
+// PlanStepResult is what a plan step that stored a version made, as the run
+// reads it without the version's definition: whether its draft finished
+// (definition status done; a step stopped at its caps didn't), and what it
+// wanted of other subgraphs (the stored definition's scoped.wanted, the
+// engine's turn_result scoped.wanted), nil for nothing.
+type PlanStepResult struct {
+	GenerationID string
+	VersionID    string
+	Finished     bool
+	Wanted       json.RawMessage
+}
+
+// OntologyRateSample is one succeeded draft of a workspace as plan rates
+// measure it: what it spent (SpentUSDMicros, 0 for one from before spend
+// was kept, which ProgressUSD then stands for), how long its turns ran, and
+// its units, its input's tables, files and sets.
+type OntologyRateSample struct {
+	SpentUSDMicros int64
+	ProgressUSD    float64
+	Secs           int64
+	Units          int
+}
+
 // OntologySubgraphReview is a person's verification of a subgraph, by the
 // digest of what it holds (foundry_ontology_subgraph_reviews): one per
 // ontology and digest, the newest kept.

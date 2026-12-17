@@ -68,7 +68,8 @@ func (f *planFixture) step(tag, planID string, entry int, mode model.PlanStepMod
 	}
 }
 
-// draft is a generation of the ontology o with no plan.
+// draft is a generation of the ontology o with no plan, in the fixture's
+// workspace.
 func (f *planFixture) draft(tag string, o *model.FoundryOntology) *model.OntologyGeneration {
 	return &model.OntologyGeneration{
 		ID: id26("PGEN-" + tag), WorkspaceID: f.ws, OntologyID: o.ID, RequestedByUserID: ptr(planUser),
@@ -841,4 +842,130 @@ func TestOntologySubgraphReviews(t *testing.T) {
 	none, err := f.db.ListSubgraphReviews(ctx, f.other.ID)
 	require.NoError(t, err)
 	assert.Empty(t, none)
+}
+
+// The run's reads: what each step's version made, read from two fields of
+// its definition, and the workspace's drafts that measure a plan's rates.
+func TestOntologyPlanRunReads(t *testing.T) {
+	ctx := context.Background()
+
+	// Only steps that stored a version are listed, oldest first: finished is
+	// a done draft's, and wanted the definition's scoped.wanted as stored
+	// (null and absent read as none).
+	t.Run("lists what each step's version made", func(t *testing.T) {
+		f := newPlanFixture(t, "RESULTS")
+		p := f.newPlan("A")
+		require.NoError(t, f.db.CreateOntologyPlan(ctx, p))
+		run := func(gen *model.OntologyGeneration, outcome model.OntologyGenerationOutcome) {
+			t.Helper()
+			current, err := f.db.GetOntologyPlan(ctx, f.o.ID, p.ID)
+			require.NoError(t, err)
+			_, err = f.db.AdvanceOntologyPlan(ctx, model.AdvanceArgs{PlanID: p.ID, From: []model.PlanState{model.PlanProposed, model.PlanRunning},
+				Revision: current.Revision, Gen: gen, PerHour: 10, Update: model.PlanUpdate{State: model.PlanRunning}})
+			require.NoError(t, err)
+			f.claim(t, gen.ID)
+			require.NoError(t, f.db.FinishOntologyGeneration(ctx, gen.ID, "worker-1", outcome))
+		}
+		none, err := f.db.ListPlanStepResults(ctx, p.ID)
+		require.NoError(t, err)
+		assert.Empty(t, none, "a plan with no step has no results")
+
+		step0 := f.step("R0", p.ID, 0, model.PlanStepDraft, true, "")
+		v0 := f.version(step0.ID, "R0", "done")
+		v0.Definition = json.RawMessage(`{"format":"agent_bundle","status":"done","scoped":{"wanted":{"exports":[{"subgraph":"core","type":"Customer"}]}}}`)
+		run(step0, model.OntologyGenerationOutcome{Status: model.OntologyGenerationSucceeded, Result: v0})
+
+		step1 := f.step("R1", p.ID, 1, model.PlanStepDraft, false, v0.ID)
+		run(step1, model.OntologyGenerationOutcome{Status: model.OntologyGenerationFailed, Error: "the agent stopped"})
+
+		step2 := f.step("R2", p.ID, 1, model.PlanStepDraft, false, v0.ID)
+		v2 := f.version(step2.ID, "R2", "budget_exhausted")
+		v2.Definition = json.RawMessage(`{"format":"agent_bundle","status":"budget_exhausted","scoped":{"wanted":null}}`)
+		run(step2, model.OntologyGenerationOutcome{Status: model.OntologyGenerationSucceeded, Result: v2})
+
+		results, err := f.db.ListPlanStepResults(ctx, p.ID)
+		require.NoError(t, err)
+		require.Len(t, results, 2, "a failed step stored no version")
+		assert.Equal(t, step0.ID, results[0].GenerationID)
+		assert.Equal(t, v0.ID, results[0].VersionID)
+		assert.True(t, results[0].Finished)
+		assert.JSONEq(t, `{"exports":[{"subgraph":"core","type":"Customer"}]}`, string(results[0].Wanted))
+		assert.Equal(t, step2.ID, results[1].GenerationID)
+		assert.False(t, results[1].Finished, "a draft stopped at its caps isn't finished")
+		assert.Nil(t, results[1].Wanted, "a null wanted wants nothing")
+	})
+
+	// Rates read the workspace's succeeded drafts from the brief, newest
+	// first: no revision, step, proposal, sample or continue, nothing that
+	// failed and nothing of another workspace. Time is the progress's
+	// elapsed seconds, else the wall clock; units its tables, files and sets.
+	t.Run("lists the drafts that measure rates", func(t *testing.T) {
+		f := newPlanFixture(t, "RATES")
+		other := id26("PL-WS-RATES-OTHER")
+		otherOntology := sampleOntology(t, f.db, other, "PL-RATES-OTHER")
+		finish := func(gen *model.OntologyGeneration, status model.OntologyGenerationStatus, spent int64, progress string) {
+			t.Helper()
+			if gen.Input.Plan != nil {
+				t.Fatal("finish queues drafts only")
+			}
+			require.NoError(t, f.db.EnqueueOntologyGeneration(ctx, gen, 100))
+			f.claim(t, gen.ID)
+			outcome := model.OntologyGenerationOutcome{Status: status, SpentUSDMicros: spent}
+			switch {
+			case status == model.OntologyGenerationFailed:
+				outcome.Error = "failed"
+			case gen.Input.Propose == nil && (gen.Input.Revise == nil || !gen.Input.Revise.DryRun):
+				// A draft succeeds with its version; a preview or a split's
+				// proposal without one.
+				outcome.Result = &model.OntologyVersion{ID: id26("PVER-" + gen.ID), WorkspaceID: gen.WorkspaceID, OntologyID: gen.OntologyID,
+					Format: model.OntologyFormatAgentBundle, Source: model.OntologySourceGenerated, GenerationID: &gen.ID,
+					Definition: json.RawMessage(`{"format":"agent_bundle","status":"done"}`), DocumentSetIDs: &[]string{}}
+			}
+			require.NoError(t, f.db.FinishOntologyGeneration(ctx, gen.ID, "worker-1", outcome))
+			_, err := testDB.Exec(`UPDATE foundry_ontology_generations SET progress=CAST(? AS JSON),
+  started_at=finished_at - INTERVAL 90 SECOND WHERE id=?`, nullable(progress), gen.ID)
+			require.NoError(t, err)
+		}
+		old := f.draft("OLD", f.o)
+		old.Input.Documents = []model.OntologyGenerationDocument{{ID: id26("PL-DOC"), SetID: generalSetID(f.o.ID)}}
+		old.Input.DocumentSetIDs = []string{generalSetID(f.o.ID)}
+		finish(old, model.OntologyGenerationSucceeded, 0, `{"usd": 0.42}`)
+		newer := f.draft("NEW", f.o)
+		finish(newer, model.OntologyGenerationSucceeded, 300_000, `{"usd": 0.3, "elapsed_secs": 120}`)
+		finish(f.draft("FAILED", f.o), model.OntologyGenerationFailed, 50, "")
+		sample := f.draft("SAMPLE", f.o)
+		sample.Input.Sample = "acme"
+		finish(sample, model.OntologyGenerationSucceeded, 0, "")
+		continued := f.draft("CONT", f.o)
+		continued.Input.ContinueFrom = old.ID
+		require.Error(t, f.db.EnqueueOntologyGeneration(ctx, continued, 100), "the old draft holds no state to continue")
+		revision := f.draft("REVISE", f.o)
+		revision.Input.Revise = &model.OntologyRevision{ParentVersionID: id26("PVER-NONE"), DryRun: true, Change: model.OntologyEdits{model.OntologyRemove{ItemID: "x"}}}
+		finish(revision, model.OntologyGenerationSucceeded, 9, "")
+		proposal := f.draft("PROPOSE", f.o)
+		proposal.Input.Propose = &model.OntologyPropose{Kind: model.ProposeSplit, VersionID: id26("PVER-NONE")}
+		finish(proposal, model.OntologyGenerationSucceeded, 9, "")
+		elsewhere := f.draft("ELSEWHERE", otherOntology)
+		elsewhere.WorkspaceID = other
+		finish(elsewhere, model.OntologyGenerationSucceeded, 7, "")
+		_, err := testDB.Exec(`UPDATE foundry_ontology_generations SET created_at = created_at - INTERVAL 1 HOUR WHERE id=?`, old.ID)
+		require.NoError(t, err)
+
+		samples, err := f.db.ListOntologyRateSamples(ctx, f.ws, 10)
+		require.NoError(t, err)
+		require.Len(t, samples, 2)
+		assert.Equal(t, model.OntologyRateSample{SpentUSDMicros: 300_000, ProgressUSD: 0.3, Secs: 120, Units: 1}, samples[0], "newest first, timed by its progress")
+		assert.Equal(t, model.OntologyRateSample{ProgressUSD: 0.42, Secs: 90, Units: 3}, samples[1], "an old draft by its progress's USD and its wall clock")
+		limited, err := f.db.ListOntologyRateSamples(ctx, f.ws, 1)
+		require.NoError(t, err)
+		assert.Len(t, limited, 1)
+	})
+}
+
+// nullable is s, or SQL NULL for "".
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
