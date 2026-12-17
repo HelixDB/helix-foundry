@@ -761,6 +761,43 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  dealhub: () => (
+    <ol>
+      <li>
+        As a DealHub CPQ administrator, open{" "}
+        <strong>Control Panel → System Settings → API Settings</strong> and add
+        a token. Copy its client ID and client secret as it is made: DealHub
+        shows the secret only once. Make it as an administrator, or a user who
+        sees every quote: DealHub may answer a token only with the quotes its
+        user can see. Test with your{" "}
+        <External href="https://developers.dealhub.io/docs/version-api-overview">
+          sandbox
+        </External>{" "}
+        first if you have one.
+      </li>
+      <li>
+        Choose where your instance runs: US (service-us2.dealhub.io), EU
+        (service-eu2.dealhub.io), api.dealhub.io, or Other for a sandbox’s or
+        another <code>.dealhub.io</code> host. Ask your DealHub admin if you
+        aren’t sure: the token works on its own instance’s host only.
+      </li>
+      <li>
+        Paste the client ID and secret below (a token that is one secret goes
+        in Client secret, with Client ID blank). Foundry only reads: every
+        quote with its line items, playbook answers and approvals, the users,
+        the versions and the active version’s products, and each submitted
+        quote’s PDF (the newest 1,000). Users’ phone numbers and addresses are
+        left out.
+      </li>
+      <li>
+        DealHub lists no changes, so every sync reads everything, one request
+        per quote, at most once a day; Foundry paces its requests to three a
+        second. DealHub’s API lists at most 10,050 quotes: an instance with more
+        can’t be read. Delete the token in API Settings to revoke Foundry’s
+        access.
+      </li>
+    </ol>
+  ),
   granola: () => (
     <ol>
       <li>
