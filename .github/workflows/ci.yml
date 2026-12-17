@@ -222,7 +222,12 @@ jobs:
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?key=next-e2e-&ref=$GITHUB_REF&sort=created_at&direction=desc&per_page=100" \
             --jq '.actions_caches[] | "\(.id) \(.key)"' | tail -n +2 | while read -r id key; do
             echo "Deleting $key"
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" >/dev/null
+            # A cache already gone (another run's prune, or eviction) is not
+            # an error.
+            if ! out=$(gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" 2>&1); then
+              [[ "$out" == *"HTTP 404"* ]] || { echo "$out" >&2; exit 1; }
+              echo "::warning::$key was already deleted"
+            fi
           done
   # The required `e2e` check: green when every shard is, or when `changes`
   # succeeded and found nothing the e2e reads (the shards skipped). A failed
