@@ -3,9 +3,9 @@ import {
   lazy,
   useEffect,
   useLayoutEffect,
-  useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
   type FocusEvent,
   type PointerEvent,
   type ReactNode,
@@ -70,8 +70,8 @@ const JobDock = lazy(() =>
 const ReviewNudge = lazy(() =>
   import("../areas/reviews/nudge").then((m) => ({ default: m.ReviewNudge })),
 );
-// A section's page preview (page-preview.tsx), loaded once a pointer or the
-// focus rests on a section's link.
+// The sections' page previews (page-preview.tsx), loaded once the pointer
+// first comes to the sidebar, or the focus to a section's link.
 const loadPreview = () => import("./page-preview"),
   PagePreview = lazy(loadPreview);
 
@@ -85,6 +85,78 @@ type PreviewBindings = {
   onBlur: (e: FocusEvent<HTMLElement>) => void;
 };
 
+/** Which preview shows, and whether the sections' pages are being kept. */
+type PreviewState = { intent: PreviewIntent<SectionId>; warm: boolean };
+
+/**
+ * The previews' state, outside React's: a hover cue re-renders the card
+ * (PreviewHost) alone, never the sidebar, its links or its threads. Each
+ * link's handlers are made once, so the links never change with it.
+ */
+function createPreviews() {
+  let state: PreviewState = { intent: { at: "idle" }, warm: false };
+  const listeners = new Set<() => void>(),
+    anchors = new Map<SectionId, HTMLElement>(),
+    bindings = new Map<SectionId, PreviewBindings>();
+  const set = (next: PreviewState) => {
+    if (next === state) return;
+    state = next;
+    listeners.forEach((l) => l());
+  };
+  const cue = (c: PreviewCue<SectionId>) => {
+    const intent = previewIntent(state.intent, c);
+    if (intent !== state.intent) set({ ...state, intent });
+  };
+  const warm = () => {
+    if (!state.warm) set({ ...state, warm: true });
+  };
+  const enter = (id: SectionId, el: HTMLElement) => {
+    anchors.set(id, el);
+    warm();
+    cue({ type: "enter", key: id });
+  };
+  const bind = (id: SectionId): PreviewBindings => {
+    const known = bindings.get(id);
+    if (known) return known;
+    const made: PreviewBindings = {
+      onPointerEnter: (e) => {
+        if (e.pointerType !== "touch") enter(id, e.currentTarget);
+      },
+      onPointerLeave: () => cue({ type: "leave" }),
+      onPointerDown: () => cue({ type: "close" }),
+      // Enter on the page already open moves no address.
+      onClick: () => cue({ type: "close" }),
+      onFocus: (e) => {
+        if (e.currentTarget.matches(":focus-visible")) enter(id, e.currentTarget);
+      },
+      // A press on the card takes the focus: the pointer holds it there.
+      onBlur: (e) => {
+        if (
+          !(
+            e.relatedTarget instanceof Element &&
+            e.relatedTarget.closest(".hf-preview")
+          )
+        )
+          cue({ type: "leave" });
+      },
+    };
+    bindings.set(id, made);
+    return made;
+  };
+  return {
+    subscribe: (l: () => void) => {
+      listeners.add(l);
+      return () => void listeners.delete(l);
+    },
+    get: () => state,
+    anchor: (id: SectionId) => anchors.get(id) ?? null,
+    cue,
+    warm,
+    bind,
+  };
+}
+type Previews = ReturnType<typeof createPreviews>;
+
 /**
  * The sidebar's page previews: resting on a section's link, the pointer
  * (a mouse's or a pen's) or the keyboard's focus opens its preview after a
@@ -92,89 +164,79 @@ type PreviewBindings = {
  * shorter one, so the rows the pointer crosses on its way to the card don't.
  * Leaving the link and the card closes it, after a moment for the pointer
  * to reach the card; so do Escape, a press or click on a link and a
- * navigation. Only
- * where a pointer hovers finely (`enabled`: not on a touch screen, in the
- * phone's drawer or while onboarding), unless this browser turned them off
- * in Settings › Appearance (usePreviewsSetting); without them the rail's
- * links have their titles back. Every section previews, the one open
- * too: its link may open another page of it (a new chat, the overview).
+ * navigation. Only where a pointer hovers finely (`enabled`: not on a touch
+ * screen, in the phone's drawer or while onboarding), unless this browser
+ * turned them off in Settings › Appearance (usePreviewsSetting); without
+ * them the rail's links have their titles back. Every section previews, the
+ * one open too: its link may open another page of it (a new chat, the
+ * overview). The pointer coming to the sidebar starts rendering the
+ * sections' pages, hidden, so a card shows its page drawn already.
  */
-function usePagePreviews(enabled: boolean) {
-  const [intent, cue] = useReducer(
-      (s: PreviewIntent<NavItem>, c: PreviewCue<NavItem>) =>
-        previewIntent(s, c),
-      { at: "idle" },
-    ),
-    [anchor, setAnchor] = useState<HTMLElement | null>(null),
+function usePagePreviews(enabled: boolean, items: NavItem[]) {
+  const [previews] = useState(createPreviews);
+  useEffect(() => {
+    if (!enabled) previews.cue({ type: "close" });
+  }, [enabled, previews]);
+  return {
+    bind: (n: NavItem) => (enabled ? previews.bind(n.id) : undefined),
+    warm: enabled ? previews.warm : undefined,
+    card: enabled && <PreviewHost previews={previews} items={items} />,
+  };
+}
+
+/**
+ * The card: the only part of the sidebar a hover cue re-renders. Its code
+ * and the sections' pages load once warm (the pointer came to the sidebar);
+ * until then it renders nothing.
+ */
+function PreviewHost({
+  previews,
+  items,
+}: {
+  previews: Previews;
+  items: NavItem[];
+}) {
+  const { intent, warm } = useSyncExternalStore(previews.subscribe, previews.get),
     { pathname } = useLocation(),
-    shown = enabled ? shownPreview(intent) : null,
-    live = enabled && intent.at !== "idle";
+    { id: workspace } = useWorkspace(),
+    key = shownPreview(intent),
+    shown = (key && items.find((n) => n.id === key)) || null,
+    live = intent.at !== "idle";
   useEffect(() => {
     const ms = intentDelay(intent);
     if (ms === null) return;
-    const timer = setTimeout(() => cue({ type: "elapsed" }), ms);
+    const timer = setTimeout(() => previews.cue({ type: "elapsed" }), ms);
     return () => clearTimeout(timer);
-  }, [intent]);
-  // Its code loads while the pointer rests, so it opens drawn.
-  useEffect(() => {
-    if (intent.at === "waiting") void loadPreview();
-  }, [intent.at]);
-  useEffect(() => cue({ type: "close" }), [pathname, enabled]);
+  }, [intent, previews]);
+  useEffect(() => previews.cue({ type: "close" }), [pathname, previews]);
   // Escape closes it, or stops it opening, and is the page's no more.
   useEffect(() => {
     if (!live) return;
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
-      cue({ type: "close" });
+      previews.cue({ type: "close" });
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
-  }, [live]);
-  const enter = (n: NavItem, el: HTMLElement) => {
-    setAnchor(el);
-    cue({ type: "enter", key: n });
-  };
-  const bind = (n: NavItem): PreviewBindings | undefined =>
-    enabled
-      ? {
-          onPointerEnter: (e) => {
-            if (e.pointerType !== "touch") enter(n, e.currentTarget);
-          },
-          onPointerLeave: () => cue({ type: "leave" }),
-          onPointerDown: () => cue({ type: "close" }),
-          // Enter on the page already open moves no address.
-          onClick: () => cue({ type: "close" }),
-          onFocus: (e) => {
-            if (e.currentTarget.matches(":focus-visible"))
-              enter(n, e.currentTarget);
-          },
-          // A press on the card takes the focus: the pointer holds it there.
-          onBlur: (e) => {
-            if (
-              !(
-                e.relatedTarget instanceof Element &&
-                e.relatedTarget.closest(".hf-preview")
-              )
-            )
-              cue({ type: "leave" });
-          },
-        }
-      : undefined;
-  const card = shown && anchor && (
+  }, [live, previews]);
+  if (!warm) return null;
+  return (
     <ChromeBoundary name="Page preview" fallback={null}>
       <Suspense fallback={null}>
+        {/* Keyed by workspace: another workspace's pages start afresh. */}
         <PagePreview
-          item={shown}
-          anchor={anchor}
-          onHold={() => cue({ type: "hold" })}
-          onLeave={() => cue({ type: "leave" })}
-          onOpen={() => cue({ type: "close" })}
+          key={workspace}
+          items={items}
+          shown={shown}
+          anchor={key && previews.anchor(key)}
+          onHold={() => previews.cue({ type: "hold" })}
+          onLeave={() => previews.cue({ type: "leave" })}
+          onOpen={() => previews.cue({ type: "close" })}
         />
       </Suspense>
     </ChromeBoundary>
   );
-  return { bind, card };
 }
 
 /**
@@ -457,7 +519,14 @@ export function Sidebar({
           ),
     hovers = useMedia("(hover: hover) and (pointer: fine)"),
     [previewsOn] = usePreviewsSetting(),
-    previews = usePagePreviews(previewsOn && hovers && !onClose && !onboarding);
+    sections = onboarding
+      ? onboardingNav
+      : (grantee ? granteeNav : primaryNav).filter((n) => shows(n.id)),
+    settings = secondaryNav.map((n) => ({ ...n, to: settingsTo })),
+    previews = usePagePreviews(
+      previewsOn && hovers && !onClose && !onboarding,
+      grantee ? sections : [...sections, ...settings],
+    );
   const close = onClose && (
     <button
       type="button"
@@ -472,7 +541,10 @@ export function Sidebar({
   );
   const label = FOUNDER ? "New chat" : "New thread";
   return (
-    <div className={cx("hf-sidebar-inner", rail && "is-rail")}>
+    <div
+      className={cx("hf-sidebar-inner", rail && "is-rail")}
+      onPointerEnter={previews.warm}
+    >
       <div className="hf-brand-row">
         <Link
           to="/"
@@ -505,11 +577,7 @@ export function Sidebar({
         className={cx("hf-nav", blocks.length > 0 && "has-section")}
       >
         <NavLinks
-          items={
-            onboarding
-              ? onboardingNav
-              : (grantee ? granteeNav : primaryNav).filter((n) => shows(n.id))
-          }
+          items={sections}
           label="Workspace"
           rail={rail}
           onNavigate={onClose}
@@ -558,10 +626,10 @@ export function Sidebar({
         <FeedbackButton rail={rail} />
         {!onboarding &&
           !grantee &&
-          secondaryNav.map((n) => (
+          settings.map((n) => (
             <NavLink
               key={n.id}
-              n={{ ...n, to: settingsTo }}
+              n={n}
               active={shown === n.id}
               current={shown === n.id}
               rail={rail}
