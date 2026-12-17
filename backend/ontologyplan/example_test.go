@@ -64,6 +64,14 @@ func ExampleValidate() {
 	// <nil>
 }
 
+func ExampleSampleOf() {
+	fmt.Printf("%+v\n", ontologyplan.SampleOf(model.OntologyRateSample{ProgressUSD: 1.5, Secs: 300, Units: 3}))
+	fmt.Printf("%+v\n", ontologyplan.SampleOf(model.OntologyRateSample{SpentUSDMicros: 900_000, ProgressUSD: 1.5, Secs: 300, Units: 3}))
+	// Output:
+	// {USDMicros:1500000 Secs:300 Units:3}
+	// {USDMicros:900000 Secs:300 Units:3}
+}
+
 func ExampleMeasureRates() {
 	fmt.Printf("%+v\n", ontologyplan.MeasureRates([]ontologyplan.RateSample{
 		{USDMicros: 900_000, Secs: 300, Units: 3}, {USDMicros: 400_000, Secs: 100, Units: 2}, {USDMicros: 1_000_000, Secs: 400, Units: 4},

@@ -39,6 +39,19 @@ type RateSample struct {
 	Units     int
 }
 
+// SampleOf is a stored draft (store.ListOntologyRateSamples) as
+// MeasureRates reads it: a draft from before spend was kept (no
+// SpentUSDMicros) by its progress's USD.
+//
+//	SampleOf(model.OntologyRateSample{ProgressUSD: 1.5, Secs: 300, Units: 3}) // {USDMicros: 1500000, Secs: 300, Units: 3}
+func SampleOf(r model.OntologyRateSample) RateSample {
+	usd := r.SpentUSDMicros
+	if usd == 0 {
+		usd = int64(math.Round(r.ProgressUSD * 1e6))
+	}
+	return RateSample{USDMicros: usd, Secs: r.Secs, Units: r.Units}
+}
+
 // MeasureRates is a unit's rates from the workspace's newest drafts, the
 // first MaxRateSamples of samples: the medians of each one's spend and time
 // a unit. A sample without units, or with a negative spend or time, is

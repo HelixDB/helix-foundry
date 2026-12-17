@@ -10,6 +10,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -124,6 +125,24 @@ func RunStateOf(plan *model.OntologyPlan) RunState {
 // DriverCheck reports whether userID may still drive workspaceID's plans:
 // an owner or admin. A host that reads no roles answers true.
 type DriverCheck func(ctx context.Context, workspaceID, userID string) (bool, error)
+
+// Managers is the DriverCheck over people: an owner or admin of the
+// workspace, so one who left it or lost the role is not. Nil people, a host
+// that reads no roles, answers true for anyone.
+//
+//	ok, _ := Managers(people)(ctx, "ws", "user-ada") // true for an owner or admin
+func Managers(people ports.People) DriverCheck {
+	return func(ctx context.Context, workspaceID, userID string) (bool, error) {
+		if people == nil {
+			return true, nil
+		}
+		m, err := people.Member(ctx, workspaceID, userID)
+		if err != nil {
+			return false, err
+		}
+		return m.Role == ports.RoleOwner || m.Role == ports.RoleAdmin, nil
+	}
+}
 
 // Decision is what a running plan's next move writes, from Decide: Wait
 // writes nothing; Done is every entry drafted (the run sweep finishes the

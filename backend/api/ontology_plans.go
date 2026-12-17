@@ -23,7 +23,6 @@ import (
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
-	"github.com/helixdb/helix-foundry/backend/ports"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -82,19 +81,6 @@ func (s *Service) planWriterOf(ctx context.Context, workspaceID string, manager 
 		return "", status.Error(codes.PermissionDenied, "only the workspace's owners and admins run subgraph plans")
 	}
 	return c.userID, nil
-}
-
-// planDriver is ontologyplan.DriverCheck over the host's people: an owner
-// or admin; true where the host reads no roles.
-func (s *Service) planDriver(ctx context.Context, workspaceID, userID string) (bool, error) {
-	if s.deps.People == nil {
-		return true, nil
-	}
-	m, err := s.deps.People.Member(ctx, workspaceID, userID)
-	if err != nil {
-		return false, err
-	}
-	return m.Role == ports.RoleOwner || m.Role == ports.RoleAdmin, nil
 }
 
 // planDeps are what building a plan's step reads.
@@ -342,11 +328,7 @@ func (s *Service) planRates(ctx context.Context, ws string) (foundrymodel.PlanRa
 	}
 	samples := make([]ontologyplan.RateSample, 0, len(stored))
 	for _, r := range stored {
-		usd := r.SpentUSDMicros
-		if usd == 0 {
-			usd = int64(math.Round(r.ProgressUSD * 1e6))
-		}
-		samples = append(samples, ontologyplan.RateSample{USDMicros: usd, Secs: r.Secs, Units: r.Units})
+		samples = append(samples, ontologyplan.SampleOf(r))
 	}
 	return ontologyplan.MeasureRates(samples), nil
 }
@@ -603,7 +585,7 @@ func (s *Service) decidePlan(ctx context.Context, plan *foundrymodel.OntologyPla
 	if err != nil {
 		return ontologyplan.Decision{}, status.Errorf(codes.Internal, "read the plan's run: %v", err)
 	}
-	d, err := ontologyplan.Decide(ctx, s.planDeps(), s.planDriver, plan, run)
+	d, err := ontologyplan.Decide(ctx, s.planDeps(), ontologyplan.Managers(s.deps.People), plan, run)
 	if err != nil {
 		return ontologyplan.Decision{}, status.Errorf(codes.Unavailable, "build the plan's next step: %v", err)
 	}

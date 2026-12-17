@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -236,6 +237,37 @@ func TestDecide(t *testing.T) {
 			t.Fatal("a step's read failing is an error")
 		}
 	})
+}
+
+// people are a workspace's members by user id; a user missing is no
+// member, and err fails every read.
+type people struct {
+	roles map[string]ports.Role
+	err   error
+}
+
+func (p people) MayManageAI(context.Context, string, string) bool    { return false }
+func (p people) DisplayName(context.Context, string) (string, error) { return "", store.ErrNotFound }
+func (p people) Member(_ context.Context, _, userID string) (ports.Member, error) {
+	return ports.Member{Role: p.roles[userID]}, p.err
+}
+
+// Owners and admins drive plans; members and people who left don't; a host
+// that reads no roles lets anyone; a failed read is an error.
+func TestManagers(t *testing.T) {
+	ctx := context.Background()
+	team := people{roles: map[string]ports.Role{"olga": ports.RoleOwner, "ada": ports.RoleAdmin, "alan": ports.RoleMember}}
+	for user, want := range map[string]bool{"olga": true, "ada": true, "alan": false, "gone": false} {
+		if ok, err := Managers(team)(ctx, "ws", user); err != nil || ok != want {
+			t.Errorf("%s: %v, %v, want %v", user, ok, err, want)
+		}
+	}
+	if ok, err := Managers(nil)(ctx, "ws", "anyone"); err != nil || !ok {
+		t.Errorf("no roles: %v, %v", ok, err)
+	}
+	if _, err := Managers(people{err: errors.New("directory down")})(ctx, "ws", "olga"); err == nil {
+		t.Error("a failed read is no answer")
+	}
 }
 
 func TestPartitionOf(t *testing.T) {
