@@ -742,6 +742,90 @@ JSON_EXTRACT(input, '$.revise') IS NULL AND (JSON_EXTRACT(input, '$.plan') IS NU
 		assert.Equal(t, running.ID, list[0].ID)
 	})
 
+	// The sweep lists a running plan only once its steps have all ended. A
+	// run done with load_when_done makes its head current and queues its
+	// load in that transaction, over any version current; a live load
+	// leaves the head current with none; a load comes only with done and
+	// under the plan's own token.
+	t.Run("lists plans that can move and ends one done, loading its head", func(t *testing.T) {
+		f := newPlanFixture(t, "DONE")
+		p := f.newPlan("A")
+		require.NoError(t, f.db.CreateOntologyPlan(ctx, p))
+		step := f.step("D0", p.ID, 0, model.PlanStepDraft, true, "")
+		f.confirm(t, p, step)
+		listed := func() []string {
+			t.Helper()
+			plans, err := f.db.ListRunningPlans(ctx, 10)
+			require.NoError(t, err)
+			var ids []string
+			for _, plan := range plans {
+				ids = append(ids, plan.ID)
+			}
+			return ids
+		}
+		assert.Empty(t, listed(), "a plan whose step is queued waits")
+		f.claim(t, step.ID)
+		assert.Empty(t, listed(), "and while it runs")
+		v := f.version(step.ID, "D0", "done")
+		require.NoError(t, f.db.FinishOntologyGeneration(ctx, step.ID, "worker-1",
+			model.OntologyGenerationOutcome{Status: model.OntologyGenerationSucceeded, Result: v}))
+		assert.Equal(t, []string{p.ID}, listed(), "its step ended: the sweep moves it")
+
+		older := f.draft("OLD", f.o)
+		require.NoError(t, testDB.QueryRow(`SELECT revision FROM foundry_ontology_plans WHERE id=?`, p.ID).Scan(&p.Revision))
+		token := func(planID string) *string { return ptr(model.PlanDoneLoadTokenPrefix + planID) }
+		load := func(tag, planID, versionID string) *model.FoundryGraphJob {
+			return &model.FoundryGraphJob{ID: id26("PLOAD-" + tag), LoadID: id26("PLOAD-" + tag), WorkspaceID: f.ws, OntologyID: f.o.ID,
+				VersionID: versionID, Kind: model.FoundryGraphJobLoad, Phase: model.FoundryGraphJobProvisioning,
+				ClientToken: token(planID), RequestedByUserID: ptr(planUser)}
+		}
+		from := []model.PlanState{model.PlanRunning}
+		done := model.PlanUpdate{State: model.PlanDone}
+		for name, args := range map[string]model.AdvanceArgs{
+			"a load without done":      {PlanID: p.ID, From: from, Revision: p.Revision, Update: model.PlanUpdate{State: model.PlanRunning}, Load: load("X", p.ID, v.ID)},
+			"another plan's token":     {PlanID: p.ID, From: from, Revision: p.Revision, Update: done, Load: load("X", id26("PLAN-OTHER"), v.ID)},
+			"a load beside a step":     {PlanID: p.ID, From: from, Revision: p.Revision, Update: done, Load: load("X", p.ID, v.ID), Gen: older},
+			"a load naming no version": {PlanID: p.ID, From: from, Revision: p.Revision, Update: done, Load: load("X", p.ID, "")},
+		} {
+			_, err := f.db.AdvanceOntologyPlan(ctx, args)
+			assert.Error(t, err, name)
+			assert.NotErrorIs(t, err, store.ErrConflict, name)
+		}
+		_, err := f.db.AdvanceOntologyPlan(ctx, model.AdvanceArgs{PlanID: p.ID, From: from, Revision: p.Revision, Update: done,
+			Load: load("X", p.ID, id26("PVER-NONE"))})
+		assert.Error(t, err, "a version the ontology doesn't have")
+		still, err := f.db.GetOntologyPlan(ctx, f.o.ID, p.ID)
+		require.NoError(t, err)
+		assert.Equal(t, model.PlanRunning, still.State, "a refused end writes nothing")
+
+		ended, err := f.db.AdvanceOntologyPlan(ctx, model.AdvanceArgs{PlanID: p.ID, From: from, Revision: p.Revision, Update: done, Load: load("A", p.ID, v.ID)})
+		require.NoError(t, err)
+		assert.Equal(t, model.PlanDone, ended.State)
+		assert.Nil(t, ended.ExpiresAt)
+		_, err = f.db.LiveOntologyPlan(ctx, f.o.ID)
+		assert.ErrorIs(t, err, store.ErrNotFound, "a done plan frees its ontology")
+		o, err := f.db.GetFoundryOntology(ctx, f.ws, f.o.ID)
+		require.NoError(t, err)
+		require.NotNil(t, o.CurrentVersionID)
+		assert.Equal(t, v.ID, *o.CurrentVersionID)
+		job, err := f.db.GetFoundryGraphJobByClientToken(ctx, f.o.ID, *token(p.ID))
+		require.NoError(t, err)
+		assert.Equal(t, v.ID, job.VersionID)
+		assert.Equal(t, planUser, *job.RequestedByUserID)
+		assert.Empty(t, listed())
+
+		// A second plan done while the first's load is live: its head is
+		// made current again, and no load is queued.
+		second := f.newPlan("B")
+		require.NoError(t, f.db.CreateOntologyPlan(ctx, second))
+		running := f.confirm(t, second, nil)
+		_, err = f.db.AdvanceOntologyPlan(ctx, model.AdvanceArgs{PlanID: second.ID, From: from, Revision: running.Revision, Update: done,
+			Load: load("B", second.ID, v.ID)})
+		require.NoError(t, err)
+		_, err = f.db.GetFoundryGraphJobByClientToken(ctx, f.o.ID, *token(second.ID))
+		assert.ErrorIs(t, err, store.ErrNotFound, "a live load leaves the head current, unloaded")
+	})
+
 	// A plan's hold, detail and states read back strictly.
 	t.Run("refuses a stored plan that doesn't hold together", func(t *testing.T) {
 		f := newPlanFixture(t, "READ")

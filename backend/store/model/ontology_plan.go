@@ -445,7 +445,18 @@ type AdvanceArgs struct {
 	// PerHour is the workspace's cap on generations started in an hour,
 	// which a counted step (Input.Plan.Counted) is checked against.
 	PerHour int
+	// Load, only with Update.State done, is the load of the plan's head that
+	// a run done with load_when_done queues: its version is made the
+	// ontology's current one in the same transaction, then the load is
+	// queued under its client token (PlanDoneLoadTokenPrefix and the plan's
+	// id), as CreateFoundryLoad would. A live load or extract leaves the head
+	// current with no load queued, for a person to load.
+	Load *FoundryGraphJob
 }
+
+// PlanDoneLoadTokenPrefix, then the plan's id, is the client token of the
+// load a plan done with load_when_done queues (AdvanceArgs.Load).
+const PlanDoneLoadTokenPrefix = "plan-done:"
 
 // PlanStepMode is what a plan step does.
 type PlanStepMode string

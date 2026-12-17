@@ -210,11 +210,15 @@ ORDER BY created_at DESC, id DESC LIMIT ?`, workspaceID, limit)
 	})
 }
 
-// ListRunningPlans returns at most limit running plans, the one written
-// longest ago first: what the run sweep moves along.
+// ListRunningPlans returns at most limit running plans none of whose steps
+// is live (queued, running or waiting for answers), the one written longest
+// ago first: what the run sweep moves along. A plan waiting for its step is
+// left out, so plans that wait never crowd out those that can move.
 func (s *mysqlDB) ListRunningPlans(ctx context.Context, limit int) ([]*model.OntologyPlan, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+ontologyPlanColumns+`
-FROM foundry_ontology_plans WHERE state='running' ORDER BY updated_at, id LIMIT ?`, limit)
+FROM foundry_ontology_plans p WHERE state='running' AND NOT EXISTS (SELECT 1 FROM foundry_ontology_generations g
+  WHERE g.plan_id = p.id AND g.status IN ('queued', 'running', 'needs_input'))
+ORDER BY updated_at, id LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -245,14 +249,26 @@ WHERE state IN ('proposed', 'holding') AND expires_at < ?`, now.UTC())
 // moves the revision on, and returns the plan as stored. ErrNotFound means
 // no such plan, or its ontology is gone. Nothing is written on an error.
 //
-// The caller builds Gen before, holding no lock: a confirm, a continue or
-// the run sweep.
+// With args.Load (a run done with load_when_done) it then makes the load's
+// version the ontology's current one and queues the load (loadPlanHead).
+//
+// The caller builds Gen and Load before, holding no lock: a confirm, a
+// continue or the run sweep.
 func (s *mysqlDB) AdvanceOntologyPlan(ctx context.Context, args model.AdvanceArgs) (*model.OntologyPlan, error) {
 	if err := args.Update.Check(); err != nil {
 		return nil, err
 	}
 	if len(args.From) == 0 {
 		return nil, fmt.Errorf("a plan advances from a state")
+	}
+	if load := args.Load; load != nil {
+		switch {
+		case args.Update.State != model.PlanDone || args.Gen != nil:
+			return nil, fmt.Errorf("a plan's load comes only with its end as done")
+		case load.Kind != model.FoundryGraphJobLoad || load.Phase != model.FoundryGraphJobProvisioning || load.LoadID != load.ID ||
+			load.ClientToken == nil || *load.ClientToken != model.PlanDoneLoadTokenPrefix+args.PlanID || load.VersionID == "":
+			return nil, fmt.Errorf("a plan's load is a load job of a version at provisioning that creates its load with its own id, under the plan's token")
+		}
 	}
 	if gen := args.Gen; gen != nil {
 		step := gen.Input.Plan
@@ -309,6 +325,14 @@ FROM foundry_ontology_plans WHERE id=? FOR UPDATE`, args.PlanID))
 		}
 		if err := tx.writePlanUpdate(ctx, p, args.Update); err != nil {
 			return err
+		}
+		if load := args.Load; load != nil {
+			if load.WorkspaceID != workspaceID || load.OntologyID != ontologyID {
+				return fmt.Errorf("a plan's load is of its ontology")
+			}
+			if err := tx.loadPlanHead(ctx, load); err != nil {
+				return err
+			}
 		}
 		out, err = scanOntologyPlan(tx.db.QueryRowContext(ctx, "SELECT "+ontologyPlanColumns+`
 FROM foundry_ontology_plans WHERE id=?`, args.PlanID))
@@ -386,6 +410,40 @@ func (s *mysqlDB) writePlanUpdate(ctx context.Context, p *model.OntologyPlan, u 
 		return ErrConflict
 	}
 	return err
+}
+
+// loadPlanHead makes load's version, the head of a plan just done, its
+// ontology's current version, dropping the review decisions it doesn't take
+// (pruneFoundryReviewDecisions), and queues load (createFoundryLoad), in the
+// caller's transaction, which holds the ontology's lock. The person who
+// confirmed the plan chose this, so the head is made current over any
+// version current now. A live load or extract leaves the head current with
+// no load queued, for a person to load; so does the plan's token already
+// taken, which createFoundryLoad would refuse after writing the load.
+func (s *mysqlDB) loadPlanHead(ctx context.Context, load *model.FoundryGraphJob) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE foundry_ontologies o JOIN foundry_ontology_versions v ON v.id=? AND v.ontology_id=o.id
+SET o.current_version_id=v.id WHERE o.id=? AND o.deleted_at IS NULL`, load.VersionID, load.OntologyID)
+	if err != nil {
+		return fmt.Errorf("make the plan's head current: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		if err == nil {
+			err = fmt.Errorf("the plan's head %s is no version of its ontology", load.VersionID)
+		}
+		return err
+	}
+	if err := s.pruneFoundryReviewDecisions(ctx, load.OntologyID, load.VersionID); err != nil {
+		return fmt.Errorf("prune review decisions: %w", err)
+	}
+	var taken bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM foundry_load_jobs WHERE ontology_id=? AND client_token=?)`,
+		load.OntologyID, *load.ClientToken).Scan(&taken); err != nil || taken {
+		return err
+	}
+	if err := s.createFoundryLoad(ctx, load); err != nil && !errors.Is(err, ErrConflict) {
+		return fmt.Errorf("queue the plan's load: %w", err)
+	}
+	return nil
 }
 
 // ontologyPlanRunning reports whether the ontology, which the caller holds
