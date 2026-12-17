@@ -85,6 +85,10 @@ const configure = (config: {
     codexVersion?: string;
   }[];
   automationStepMs?: number;
+  // Its owner set up SMTP (local.mail): it sends the emails people asked
+  // for, as the backend's Host.SendsMail.
+  localMail?: boolean;
+  automationsDisabled?: boolean;
 }) =>
   fetch(`${MOCK}/__mock/config`, {
     method: "POST",
@@ -544,8 +548,19 @@ test("creates a database in this computer's Helix, without a plan or keys to rev
   await expect(uploadCard(page, "renewals.md")).toContainText("Uploaded");
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Skip" }).click();
+  // This install has no SMTP, so nothing promises an email.
+  await expect(
+    page.getByText(
+      "Foundry creates it, its agent drafts it, then Foundry loads it.",
+      {
+        exact: true,
+      },
+    ),
+  ).toBeVisible();
+  await expect(page.getByText(/emails you/)).toHaveCount(0);
   await page.getByRole("button", { name: "Create and generate" }).click();
   await createdOntology(page);
+  await expect(page.getByText(/emails you/)).toHaveCount(0);
   // The page the wizard lands on, where the hosted site notes the key.
   await expect(page.getByText("Ontology generation")).toBeVisible();
   await expect(page.getByText(/first API key/)).toHaveCount(0);
@@ -2240,6 +2255,86 @@ test("runs an agent, which notes what it found where it can't email", async ({
   await expect(steps.getByRole("listitem").nth(2)).toContainText(
     "Not emailed: this install sends no email.",
   );
+});
+
+test("says a first draft is emailed once the install has SMTP", async ({
+  page,
+}) => {
+  // Whoami (the install's directory) says it emails, read before the shell
+  // opens, so the wizard never says otherwise first, and whether or not
+  // agents are on.
+  await configure({ localMail: true, automationsDisabled: true });
+  await createGlobex(page);
+  await page.getByRole("button", { name: "Set up here" }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Upload documents" }).click();
+  await (
+    await chooser
+  ).setFiles([file("renewals.md", "# Renewals\n\nGlobex renews every March.")]);
+  await expect(uploadCard(page, "renewals.md")).toContainText("Uploaded");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
+  await expect(
+    page.getByText(
+      "Foundry creates it, its agent drafts it, then Foundry loads it and emails you.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+});
+
+test("emails what an agent found once the install has SMTP", async ({
+  page,
+}) => {
+  await configure({
+    agentEnabled: false,
+    agentStepMs: 60,
+    automationStepMs: 100,
+    localMail: true,
+  });
+  // The reviews digest is offered again: the list says this install sends
+  // email.
+  await page.goto("/agents");
+  await expect(page).toHaveURL(/\/agents\/new$/);
+  await expect(
+    page
+      .getByRole("list", { name: "Templates" })
+      .getByRole("link", { name: /^Email me when reviews wait/ }),
+  ).toBeVisible();
+  await configure({ agentEnabled: true });
+  await page.goto("/agents/new?template=blank");
+  await page
+    .getByRole("textbox", { name: "Name" })
+    .fill("Count the ontologies");
+  await page.getByRole("button", { name: "Add step" }).click();
+  await page.getByRole("menuitem", { name: "Ask Founder" }).click();
+  await page
+    .getByLabel("What should it do?")
+    .fill("How many ontologies are there?");
+  await page.getByRole("button", { name: "Add step" }).click();
+  await page.getByRole("menuitem", { name: "Email me" }).click();
+  await page.getByRole("button", { name: "Review and save" }).click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Review what runs unattended" })
+      .locator(".au-sentence"),
+  ).toHaveText(
+    "When you run it, ask Founder: “How many ontologies are there?”, then email you what it found.",
+  );
+  await page.getByRole("button", { name: "Save and turn on" }).click();
+  await page.getByRole("button", { name: "Run now" }).click();
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  await expect(
+    inspector
+      .locator(".au-summary-head")
+      .getByText("Succeeded", { exact: true }),
+  ).toBeVisible({ timeout: 20_000 });
+  await expect(
+    page
+      .getByRole("list", { name: "What each step did" })
+      .getByRole("listitem")
+      .nth(2),
+  ).toContainText("Emailed its owner.");
 });
 
 test("records how much an ontology helped an agent, as a hosted Foundry does", async ({

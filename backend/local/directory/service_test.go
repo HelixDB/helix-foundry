@@ -111,8 +111,13 @@ func TestWhoami(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.GetUser().GetEmail() != directory.OwnerEmail || got.GetUser().GetDisplayName() != "Owner" || len(got.GetWorkspaces()) != 0 {
+	if got.GetUser().GetEmail() != directory.OwnerEmail || got.GetUser().GetDisplayName() != "Owner" || len(got.GetWorkspaces()) != 0 || got.GetSendsEmail() {
 		t.Fatalf("whoami = %v", got)
+	}
+	// It says the install emails once its owner set up SMTP.
+	svc.EnableMail()
+	if got, err := svc.Whoami(ctx, &directoryv1.WhoamiRequest{}); err != nil || !got.GetSendsEmail() {
+		t.Fatalf("with mail, whoami = %v, %v", got, err)
 	}
 
 	// Every live workspace is one of the owner's, as its owner.

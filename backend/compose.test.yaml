@@ -1,7 +1,9 @@
 # The databases the tests use, where they look for them:
 #   docker compose -f compose.test.yaml up -d --wait
 #   HELIX_TEST_ROOT_DSN='root:helix@tcp(127.0.0.1:3307)/' HELIX_TEST_SQLSERVER=127.0.0.1:1434 HELIX_TEST_VITESS=127.0.0.1 \
-#     HELIX_TEST_CLICKHOUSE=127.0.0.1:8124 HELIX_TEST_MONGODB=mongodb://helix:helix@127.0.0.1:27018/ go test ./...
+#     HELIX_TEST_CLICKHOUSE=127.0.0.1:8124 HELIX_TEST_MONGODB=mongodb://helix:helix@127.0.0.1:27018/ \
+#     FOUNDRY_TEST_SMTP=127.0.0.1:1025 FOUNDRY_TEST_MAILPIT=http://127.0.0.1:8025 \
+#     FOUNDRY_TEST_SMTP_STARTTLS=localhost:1026 FOUNDRY_TEST_MAILPIT_STARTTLS=http://127.0.0.1:8026 go test ./...
 #   The Oracle connector's: --profile oracle, HELIX_TEST_ORACLE=127.0.0.1:1523/FREEPDB1
 #   docker compose -f compose.test.yaml down -v
 services:
@@ -143,3 +145,31 @@ services:
           try { db.getSiblingDB('admin').createUser({user: 'helix', pwd: 'helix', roles: ['root']}) } catch (e) {}
       interval: 2s
       retries: 60
+
+  # A standalone or team install's email (local.mail) through a real SMTP
+  # server: in plaintext (FOUNDRY_TEST_SMTP=127.0.0.1:1025, its API
+  # FOUNDRY_TEST_MAILPIT=http://127.0.0.1:8025), as local.mail.tls none, for
+  # the notify worker's test; its tests skip without them.
+  mailpit:
+    image: axllent/mailpit:v1.27.11
+    ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      retries: 30
+
+  # The same, with STARTTLS required on a certificate it makes for localhost
+  # and AUTH as foundry:secret (FOUNDRY_TEST_SMTP_STARTTLS=localhost:1026,
+  # FOUNDRY_TEST_MAILPIT_STARTTLS=http://127.0.0.1:8026), for local/mail's.
+  mailpit-tls:
+    image: axllent/mailpit:v1.27.11
+    ports: ["127.0.0.1:1026:1025", "127.0.0.1:8026:8025"]
+    environment:
+      MP_SMTP_TLS_CERT: sans:localhost
+      MP_SMTP_TLS_KEY: sans:localhost
+      MP_SMTP_REQUIRE_STARTTLS: "true"
+      MP_SMTP_AUTH: foundry:secret
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      retries: 30

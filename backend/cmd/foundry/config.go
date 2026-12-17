@@ -19,6 +19,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/ai"
 	foundryconfig "github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/local"
+	localmail "github.com/helixdb/helix-foundry/backend/local/mail"
 )
 
 // Config is a standalone install's configuration: Foundry's own, under the
@@ -106,6 +107,15 @@ type LocalConfig struct {
 	Team TeamConfig `koanf:"team"`
 	// AWSSecrets are secrets kept in AWS Secrets Manager, in aws.region.
 	AWSSecrets AWSSecretsConfig `koanf:"aws_secrets"`
+	// Mail is the SMTP server the install emails through: off unless its
+	// host is set. Its password is local.secrets_dir's smtp-password or
+	// local.aws_secrets.smtp_password, never foundry.yaml's or the
+	// environment's: local.mail has no field for it.
+	Mail localmail.Config `koanf:"mail"`
+	// mailPasswordFile is local.secrets_dir's smtp-password, when local.mail
+	// signs in with it (fillSecrets found it there, not empty): read again at
+	// every send, so a password init-secrets replaced is used at once.
+	mailPasswordFile string
 }
 
 // TeamConfig is a team install (local.team): its one workspace, who owns
@@ -137,17 +147,19 @@ type OIDCConfig struct {
 // AWSSecretsConfig names secrets in AWS Secrets Manager (local.aws_secrets):
 // the connector key (made and stored once while the secret has no value),
 // the identity provider's client secret (read when someone signs in, until
-// it is there), and the database's credentials as RDS keeps a managed
-// master user's ({"username", "password"}; db.dsn then has no password).
+// it is there), the database's credentials as RDS keeps a managed master
+// user's ({"username", "password"}; db.dsn then has no password), and the
+// SMTP server's password (a plain string, read at every send that signs in).
 type AWSSecretsConfig struct {
 	ConnectorKey     string `koanf:"connector_key"`
 	OIDCClientSecret string `koanf:"oidc_client_secret"`
 	DB               string `koanf:"db"`
+	SMTPPassword     string `koanf:"smtp_password"`
 }
 
 // Any reports whether a names any secret.
 func (a AWSSecretsConfig) Any() bool {
-	return a.ConnectorKey != "" || a.OIDCClientSecret != "" || a.DB != ""
+	return a.ConnectorKey != "" || a.OIDCClientSecret != "" || a.DB != "" || a.SMTPPassword != ""
 }
 
 // RelayConfig is Helix's Slack relay (local.relay): its door, whose
@@ -200,13 +212,19 @@ func defaults() Config {
 }
 
 // foundry is Foundry's configuration, as a host that runs on one machine:
-// the links its Slack bot posts open on this machine's site.
+// the links its Slack bot posts open on this machine's site, and so do its
+// emails' (foundry.notify.site_url, unless set), where it sends mail
+// (local.mail).
 func (c *Config) foundry() *foundryconfig.Config {
 	f := c.Foundry
 	f.Slack.SiteURL = c.Local.SiteOrigin
+	mails := c.Local.Mail.Enabled()
+	if mails && f.Notify.SiteURL == "" {
+		f.Notify.SiteURL = strings.TrimRight(c.Local.SiteOrigin, "/")
+	}
 	return &foundryconfig.Config{
 		Foundry: f, Billing: c.Billing.Autumn.Foundry, Read: c.Backend.FoundryRead,
-		Host: foundryconfig.Host{Local: true, DetectedAI: c.detectedAI, DefaultTest: c.defaultTest},
+		Host: foundryconfig.Host{Local: true, LocalMail: mails, DetectedAI: c.detectedAI, DefaultTest: c.defaultTest},
 	}
 }
 
@@ -247,6 +265,11 @@ func load(path string) (*Config, error) {
 		if err := k.Load(p, nil); err != nil {
 			return nil, fmt.Errorf("load env: %w", err)
 		}
+	}
+	// local.mail has no password field, so one set here would be dropped
+	// unread: refused, naming where it goes.
+	if k.Exists("local.mail.password") {
+		return nil, errors.New("local.mail.password is never read from foundry.yaml or the environment: put the SMTP password in local.secrets_dir's smtp-password (local/.env's FOUNDRY_SMTP_PASSWORD) or local.aws_secrets.smtp_password")
 	}
 	var cfg Config
 	if err := k.UnmarshalWithConf("", &cfg, koanf.UnmarshalConf{
@@ -373,6 +396,9 @@ func (c *Config) validate() error {
 	if err := c.Local.Team.validate(c.Local.AWSSecrets); err != nil {
 		return err
 	}
+	if err := c.Local.Mail.Validate(c.Local.Team.Enabled, c.Local.mailPasswordFile != "" || c.Local.AWSSecrets.SMTPPassword != ""); err != nil {
+		return err
+	}
 	if strings.TrimSpace(c.AWS.Region) == "" {
 		return errors.New("aws.region is required")
 	}
@@ -386,15 +412,15 @@ func (c *Config) validate() error {
 		}
 	}
 	// The install runs the API, foundry-read and every worker but people
-	// enrichment's and the emails', self-healing's with foundry.heal.enabled,
-	// the Assistant's with foundry.agent.enabled, automations' with
-	// foundry.automations.enabled and the Slack bot's with
-	// foundry.slack.enabled.
+	// enrichment's, self-healing's with foundry.heal.enabled, the
+	// Assistant's with foundry.agent.enabled, automations' with
+	// foundry.automations.enabled, the Slack bot's with
+	// foundry.slack.enabled and the emails' with local.mail.
 	f := c.foundry()
 	if err := f.Validate(foundryconfig.Roles{
 		API: true, Read: true, SyncWorker: true, DocumentWorker: true, OntologyWorker: true, GraphWorker: true, AskWorker: true,
 		HealWorker: f.Foundry.Heal.Enabled, AgentWorker: f.Foundry.Agent.Enabled, AutomationWorker: f.Foundry.Automations.Enabled,
-		SlackWorker: f.Foundry.Slack.Enabled,
+		SlackWorker: f.Foundry.Slack.Enabled, NotifyWorker: f.Host.SendsMail(),
 	}); err != nil {
 		return err
 	}

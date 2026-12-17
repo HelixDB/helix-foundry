@@ -16,6 +16,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/integration"
 	"github.com/helixdb/helix-foundry/backend/local"
+	localmail "github.com/helixdb/helix-foundry/backend/local/mail"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/slackbot"
 	"github.com/helixdb/helix-foundry/backend/store"
@@ -169,7 +170,7 @@ func TestBuildWorkers(t *testing.T) {
 		return slackbot.RelayAccess{}, store.ErrNotFound
 	}}
 	parts, err := buildWorkers(cfg.foundry(), logger, newProbes(nil, logger), store.Unimplemented{}, aws.Config{Region: "us-east-1"},
-		local.Databases{HelixURL: cfg.Local.HelixURL}, local.People{}, noSessions{}, relayed)
+		local.Databases{HelixURL: cfg.Local.HelixURL}, local.People{}, noSessions{}, relayed, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +195,7 @@ func TestBuildWorkers(t *testing.T) {
 	heal.Foundry.Read.GRPC.Listen, heal.Foundry.Read.HTTP.Listen = freeAddr(t), freeAddr(t)
 	heal.Foundry.Agent.Enabled, heal.Foundry.Automations.Enabled, heal.Foundry.Slack.Enabled = false, false, false
 	parts, err = buildWorkers(heal, logger, newProbes(nil, logger), store.Unimplemented{}, aws.Config{Region: "us-east-1"},
-		local.Databases{HelixURL: cfg.Local.HelixURL}, local.People{}, noSessions{}, nil)
+		local.Databases{HelixURL: cfg.Local.HelixURL}, local.People{}, noSessions{}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,6 +215,39 @@ func TestBuildWorkers(t *testing.T) {
 	}
 	if n := len(workers); n != 6 {
 		t.Fatalf("the heal worker joined the install's own list: %d workers", n)
+	}
+
+	// With local.mail, the emails' worker runs too, on the install's site;
+	// the mail and Host.SendsMail never disagree.
+	cfg.Local.Mail = localmail.Config{Host: "smtp.example.com", From: "foundry@example.com", To: "ada@example.com"}
+	mailed := cfg.foundry()
+	mailed.Foundry.Read.GRPC.Listen, mailed.Foundry.Read.HTTP.Listen = freeAddr(t), freeAddr(t)
+	mailed.Foundry.Agent.Enabled, mailed.Foundry.Automations.Enabled, mailed.Foundry.Slack.Enabled = false, false, false
+	if !mailed.Host.SendsMail() || mailed.Foundry.Notify.SiteURL != "http://localhost:3000" {
+		t.Fatalf("host %+v, site_url %q", mailed.Host, mailed.Foundry.Notify.SiteURL)
+	}
+	if _, err := buildWorkers(mailed, logger, newProbes(nil, logger), store.Unimplemented{}, aws.Config{Region: "us-east-1"},
+		local.Databases{HelixURL: cfg.Local.HelixURL}, local.People{}, noSessions{}, nil, nil); err == nil {
+		t.Fatal("built the workers of an install that says it emails, without its mail")
+	}
+	parts, err = buildWorkers(mailed, logger, newProbes(nil, logger), store.Unimplemented{}, aws.Config{Region: "us-east-1"},
+		local.Databases{HelixURL: cfg.Local.HelixURL}, local.People{}, noSessions{}, nil, local.Mail{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names = nil
+	for _, p := range parts {
+		names = append(names, p.Name())
+		if p.Name() == "foundry-read" {
+			t.Cleanup(func() { _ = p.Stop(context.Background()) })
+		}
+	}
+	if !slices.Contains(names, "foundry-notify-worker") {
+		t.Fatalf("parts with mail = %v", names)
+	}
+	if _, err := buildWorkers(heal, logger, newProbes(nil, logger), store.Unimplemented{}, aws.Config{Region: "us-east-1"},
+		local.Databases{HelixURL: cfg.Local.HelixURL}, local.People{}, noSessions{}, nil, local.Mail{}); err == nil {
+		t.Fatal("built the emails' worker for an install that says it sends none")
 	}
 }
 

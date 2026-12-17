@@ -220,6 +220,26 @@ The bundled HelixDB tells Helix how its queries run: each query's shape with eve
 
 To turn both off, set `FOUNDRY_TELEMETRY=off` (or `DO_NOT_TRACK=1`) in `local/.env` and run `docker compose up -d`. A browser with Do Not Track or Global Privacy Control on sends nothing from the site either way.
 
+## Email
+
+Foundry sends no email until you give it an SMTP server. Then it emails you only what you asked for: that an ontology's first draft is loaded and ready to ask (or waits on its agent's questions), and what an agent's email step found, or that the agent paused. It never sends Helix's own follow-ups or reminders, and its emails are signed Foundry. Nothing goes to Helix.
+
+Set these in `local/.env` and run `docker compose up -d`:
+
+```sh
+FOUNDRY_SMTP_HOST=smtp.example.com
+FOUNDRY_SMTP_USERNAME=foundry@example.com
+FOUNDRY_SMTP_PASSWORD=your-app-password
+FOUNDRY_SMTP_FROM="Foundry <foundry@example.com>"
+FOUNDRY_SMTP_TO=you@example.com
+```
+
+- **`FOUNDRY_SMTP_TO`** is required: this install's owner has no email address of its own (Foundry calls it `owner@localhost`). Every email goes there.
+- **`FOUNDRY_SMTP_TLS`** is `starttls` (the default, port 587), `tls` (TLS from the first byte, port 465) or `none`. Foundry refuses a server that doesn't offer STARTTLS rather than send in the clear, and checks its certificate. `none` is for a relay you trust on your own network (port 25), and takes no username or password. `FOUNDRY_SMTP_PORT` sets another port.
+- **The password** never reaches Foundry's environment: the first service writes it into the `secrets` volume (`smtp-password`), replaces it when you change it (`docker compose up -d` runs it again; Foundry reads the file at every send, so it uses the new one without a restart), and keeps it when you remove the line. Use an app password where your provider has them (Gmail, Microsoft 365, Fastmail).
+
+Foundry won't start with a setting it can't use (a sender or address that isn't one, a username without a password, a password over `none`), and says why in `docker compose logs foundry`. As it starts it checks it can sign in to the server and logs whether it could; it starts either way. Links in the emails open this install's site, `http://localhost:3000`, so they work on this computer. To turn email off, unset `FOUNDRY_SMTP_HOST`.
+
 ## Slack (through Helix)
 
 Founder answers in Slack through Helix's own Slack app, Helix Foundry. Slack can't reach a computer behind your router, so Helix holds the app's install and relays between Slack and this install. It needs a Helix account that owns or administers a Helix workspace, and `foundry` 0.1.5 and `foundry-site` 0.1.6 or newer. It is off until you link: unlinked, Foundry only checks its own database for a link, and nothing reaches Helix. `FOUNDRY_TELEMETRY` doesn't control it.
