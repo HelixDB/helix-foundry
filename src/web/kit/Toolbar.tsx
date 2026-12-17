@@ -104,7 +104,14 @@ export function Segmented({
   label: string;
   value: string;
   onChange: (value: string) => void;
-  options: { value: string; label: ReactNode; count?: number }[];
+  // A disabled option shows, and says why in its `title`.
+  options: {
+    value: string;
+    label: ReactNode;
+    count?: number;
+    disabled?: boolean;
+    title?: string;
+  }[];
 }) {
   return (
     <div className="hf-segmented" role="radiogroup" aria-label={label}>
@@ -115,6 +122,8 @@ export function Segmented({
           role="radio"
           aria-checked={o.value === value}
           className={o.value === value ? "is-active" : undefined}
+          disabled={o.disabled}
+          title={o.title}
           onClick={() => onChange(o.value)}
         >
           {o.label}
