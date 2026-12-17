@@ -248,7 +248,7 @@ func readHead(head *model.OntologyVersion) (headFiles, *Refusal) {
 	if err := json.Unmarshal(head.Definition, &def); err != nil {
 		return headFiles{}, unreadable(err)
 	}
-	bundle, err := ontologyagent.BaseOf(def)
+	bundle, err := ontologyagent.BaseOf(def, true)
 	if err != nil {
 		return headFiles{}, unreadable(err)
 	}

@@ -16,12 +16,13 @@ import (
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // ContractVersion is the contract the vendored schemas describe, the first
 // field of pb/proto/ontology_agent/v1/schema/VERSION. A generation fails
 // rather than call an agent whose GetInfo reports another.
-const ContractVersion = "4.48.0"
+const ContractVersion = "4.49.0"
 
 // TurnRequest is one turn's request (schema/turn_request.json).
 type TurnRequest struct {
@@ -267,6 +268,33 @@ type Start struct {
 	// Base is the stored draft the turn builds on (BaseOf); nil for a first
 	// build, which then marshals as it did before bases.
 	Base *Base `json:"base,omitempty"`
+	// Scope is the one subgraph a plan step's turn drafts (contract 4.49.0);
+	// nil for a whole draft, which then marshals as it did before scopes.
+	Scope *Scope `json:"scope,omitempty"`
+}
+
+// Scope is a scoped start's subgraph (turn_request.json $defs/Scope): a plan
+// step's Input.Scope as the engine takes it. The turn writes only the
+// subgraph's items; every other item stays the base's, its rule gates
+// carried from the base's verdicts.
+type Scope model.OntologyScope
+
+// MarshalJSON writes the scope with every list an array, never null, as the
+// schema takes them.
+func (s Scope) MarshalJSON() ([]byte, error) {
+	type scope Scope
+	out := scope(s)
+	out.Uses, out.Sources, out.Interface = nonNil(out.Uses), nonNil(out.Sources), nonNil(out.Interface)
+	out.Bridges, out.Dependents = nonNil(out.Bridges), nonNil(out.Dependents)
+	return json.Marshal(out)
+}
+
+// nonNil is s, or an empty slice for nil.
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
 }
 
 // Feedback answers the questions a turn asked of the draft at DraftRev,
@@ -448,7 +476,26 @@ type TurnResult struct {
 	Summary *string
 	// Rules are the draft's rule counts; nil when the agent sent none.
 	Rules *RuleCounts
-	Usage Usage
+	// Scoped is what a scoped turn says of its subgraph; nil for a whole
+	// draft's turn.
+	Scoped *Scoped
+	Usage  Usage
+}
+
+// Scoped is what a scoped turn's result says of its subgraph
+// (turn_result.json scoped, contract 4.49.0): the subgraph, the base's hash
+// (nil for a step without a base), the subgraph's items at the turn's end
+// (Owned) and those of the base it removed, and what it wanted of the
+// subgraphs it uses, as the agent wrote it (nil for nothing). Every other
+// item is the base's, which AssertScoped checks again. A stored scoped
+// draft keeps it (Definition.Scoped), where a plan reads what its step
+// wanted.
+type Scoped struct {
+	Subgraph   string          `json:"subgraph"`
+	BaseSHA256 *string         `json:"base_sha256"`
+	Owned      []string        `json:"owned"`
+	Removed    []string        `json:"removed"`
+	Wanted     json.RawMessage `json:"wanted,omitempty"`
 }
 
 // DecodeTurnResult reads a result. Fields it doesn't know are ignored; a
@@ -461,6 +508,7 @@ func DecodeTurnResult(data []byte) (TurnResult, error) {
 		Bundle  json.RawMessage `json:"bundle"`
 		Summary *string         `json:"summary"`
 		Rules   *RuleCounts     `json:"rules"`
+		Scoped  *Scoped         `json:"scoped"`
 		Usage   Usage           `json:"usage"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -494,7 +542,7 @@ func DecodeTurnResult(data []byte) (TurnResult, error) {
 	}
 	result := TurnResult{
 		Status: *raw.Status, State: raw.State, Draft: raw.Draft, OntologyTOML: *view.OntologyTOML, MappingsTOML: *view.MappingsTOML,
-		DraftRev: view.Draft.Rev, Questions: view.Draft.Questions, Summary: raw.Summary, Rules: raw.Rules, Usage: raw.Usage,
+		DraftRev: view.Draft.Rev, Questions: view.Draft.Questions, Summary: raw.Summary, Rules: raw.Rules, Scoped: raw.Scoped, Usage: raw.Usage,
 	}
 	if len(result.Questions) == 0 {
 		result.Questions = json.RawMessage(`[]`)

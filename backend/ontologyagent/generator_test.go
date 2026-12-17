@@ -50,6 +50,25 @@ type fakeAgent struct {
 	keys    [][]string
 	info    *agentv1.GetInfoResponse
 	infoErr error
+	// plan answers each Plan call, given its request; plans are the
+	// requests, and planKeys each call's model key metadata.
+	plan     func(request string) (string, error)
+	plans    []string
+	planKeys [][]string
+}
+
+func (f *fakeAgent) Plan(ctx context.Context, req *agentv1.PlanRequest) (*agentv1.PlanResponse, error) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	f.mu.Lock()
+	f.plans = append(f.plans, req.GetRequestJson())
+	f.planKeys = append(f.planKeys, md.Get(ModelKeyHeader))
+	answer := f.plan
+	f.mu.Unlock()
+	result, err := answer(req.GetRequestJson())
+	if err != nil {
+		return nil, err
+	}
+	return &agentv1.PlanResponse{ResultJson: result}, nil
 }
 
 func (f *fakeAgent) Turn(req *agentv1.TurnRequest, stream agentv1.Agent_TurnServer) error {
@@ -787,7 +806,7 @@ func TestGenerator(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		base, err := BaseOf(acmeDefinition(t))
+		base, err := BaseOf(acmeDefinition(t), false)
 		if err != nil {
 			t.Fatal(err)
 		}

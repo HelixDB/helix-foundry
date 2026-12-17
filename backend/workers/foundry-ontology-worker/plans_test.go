@@ -34,9 +34,21 @@ func (noPlans) GetOntologyVersion(context.Context, string, string) (*model.Ontol
 
 type plannerFunc func(ctx context.Context, gen *model.OntologyGeneration) (ontologygen.Result, error)
 
-func (f plannerFunc) Propose(ctx context.Context, gen *model.OntologyGeneration, report ontologyagent.Report) (ontologygen.Result, error) {
+func (f plannerFunc) Propose(ctx context.Context, gen *model.OntologyGeneration, _ int, report ontologyagent.Report) (ontologygen.Result, error) {
 	report(ctx, model.OntologyGenerationProgress{Phase: model.GenerationPreparing})
 	return f(ctx, gen)
+}
+
+// capPlanner is a plannerFunc that records the unit cap it was asked to
+// plan within.
+type capPlanner struct {
+	plannerFunc
+	unitCap int
+}
+
+func (p *capPlanner) Propose(ctx context.Context, gen *model.OntologyGeneration, unitCap int, report ontologyagent.Report) (ontologygen.Result, error) {
+	p.unitCap = unitCap
+	return p.plannerFunc.Propose(ctx, gen, unitCap, report)
 }
 
 // proposed is the agent's Plan result for a draft proposal: core, then
@@ -70,18 +82,20 @@ func TestProposals(t *testing.T) {
 		proposal  bool
 		perUnit   int64
 		estimated int64
+		// unitCap is what the planner was asked to plan within.
+		unitCap int
 	}{
 		{name: "a draft proposal makes its plan", kind: model.ProposeDraft,
 			answer: func() (ontologygen.Result, error) {
 				return ontologygen.Result{Proposal: raw, Plan: proposed(), SpentUSDMicros: 30_000}, nil
 			},
-			status: model.OntologyGenerationSucceeded, plan: true, proposal: true, perUnit: 250_000, estimated: 500_000},
+			status: model.OntologyGenerationSucceeded, plan: true, proposal: true, perUnit: 250_000, estimated: 500_000, unitCap: 16},
 		{name: "estimated at the workspace's rates", kind: model.ProposeDraft,
 			samples: []model.OntologyRateSample{{SpentUSDMicros: 400_000, Secs: 60, Units: 1}, {ProgressUSD: 0.4, Secs: 60, Units: 1}, {SpentUSDMicros: 800_000, Secs: 120, Units: 2}},
 			answer: func() (ontologygen.Result, error) {
 				return ontologygen.Result{Proposal: raw, Plan: proposed(), SpentUSDMicros: 30_000}, nil
 			},
-			status: model.OntologyGenerationSucceeded, plan: true, proposal: true, perUnit: 400_000, estimated: 800_000},
+			status: model.OntologyGenerationSucceeded, plan: true, proposal: true, perUnit: 400_000, estimated: 800_000, unitCap: 10},
 		{name: "a split's proposal makes none", kind: model.ProposeSplit,
 			answer: func() (ontologygen.Result, error) {
 				return ontologygen.Result{Proposal: raw, SpentUSDMicros: 30_000}, nil
@@ -126,10 +140,11 @@ func TestProposals(t *testing.T) {
 			task.cfg.MaxTables, task.cfg.Agent.Limits = 50, config.AgentLimits{MaxUSD: 5, MaxSteps: 200, MaxWallSecs: 1200}
 			task.plans = noPlans{samples: tc.samples}
 			var asked *model.OntologyGeneration
-			task.planner = plannerFunc(func(_ context.Context, g *model.OntologyGeneration) (ontologygen.Result, error) {
+			planner := &capPlanner{plannerFunc: func(_ context.Context, g *model.OntologyGeneration) (ontologygen.Result, error) {
 				asked = g
 				return tc.answer()
-			})
+			}}
+			task.planner = planner
 			task.settle(context.Background())
 			got := q.outcomes["g1"]
 			if asked != gen {
@@ -143,6 +158,9 @@ func TestProposals(t *testing.T) {
 			}
 			if (len(got.Proposal) > 0) != tc.proposal || tc.proposal && string(got.Proposal) != string(raw) {
 				t.Fatalf("proposal %s", got.Proposal)
+			}
+			if tc.unitCap != 0 && planner.unitCap != tc.unitCap {
+				t.Fatalf("planned within %d sources a step, want %d", planner.unitCap, tc.unitCap)
 			}
 			if (got.ProposedPlan != nil) != tc.plan {
 				t.Fatalf("proposed plan %+v", got.ProposedPlan)

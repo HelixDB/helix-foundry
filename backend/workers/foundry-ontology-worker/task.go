@@ -358,9 +358,15 @@ func (t *Task) process(ctx context.Context, gen *model.OntologyGeneration) {
 			}
 		}
 		if gen.Input.Propose != nil {
-			result, err = t.planner.Propose(runCtx, gen, report)
+			// A draft proposal plans within the unit cap the workspace's
+			// rates give, which its plan is then validated and estimated at.
+			var rates model.PlanRates
+			var unitCap int
+			if rates, unitCap, err = t.planRates(runCtx, gen.WorkspaceID); err == nil {
+				result, err = t.planner.Propose(runCtx, gen, unitCap, report)
+			}
 			if err == nil && gen.Input.Propose.Kind == model.ProposeDraft {
-				proposed, err = t.proposedPlan(runCtx, gen, result)
+				proposed, err = t.proposedPlan(runCtx, gen, result, rates, unitCap)
 			}
 		} else {
 			// A plan step drafts as any draft does, its Input.Scope telling

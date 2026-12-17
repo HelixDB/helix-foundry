@@ -62,7 +62,7 @@ func TestBaseOf(t *testing.T) {
 	// of all its items as the engine's ItemView, its files unchanged.
 	t.Run("builds the stored draft's items and files", func(t *testing.T) {
 		def := acmeDefinition(t)
-		base, err := BaseOf(def)
+		base, err := BaseOf(def, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -148,7 +148,7 @@ func TestBaseOf(t *testing.T) {
 		}
 
 		// Every attempt sends the same bytes.
-		again, err := BaseOf(def)
+		again, err := BaseOf(def, false)
 		if err != nil || !reflect.DeepEqual(again, base) {
 			t.Fatalf("a second build differs: %v", err)
 		}
@@ -168,7 +168,7 @@ func TestBaseOf(t *testing.T) {
 	t.Run("reads the version from ontology.toml", func(t *testing.T) {
 		def := withDraft(t, Definition{OntologyTOML: "version = \"2026-10-18.1\"\n\n[types.Customer]\n", MappingsTOML: "ontology = \"2026-10-18.1\"\n"},
 			`{"items":{"type.Customer":{"toml":"[types.Customer]\n","status":"approved","rationale":"r","serves":null}}}`)
-		base, err := BaseOf(def)
+		base, err := BaseOf(def, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -183,6 +183,48 @@ func TestBaseOf(t *testing.T) {
 		}
 	})
 
+	// A whole draft's base is the same bytes as before scopes, whatever
+	// verdicts are stored; a scoped one's carries each stored verdict, and
+	// never a card.
+	t.Run("carries verdicts only when scoped", func(t *testing.T) {
+		def := withDraft(t, Definition{OntologyTOML: "version = \"2026-10-18.1\"\n\n[types.Customer]\n", MappingsTOML: "ontology = \"2026-10-18.1\"\n"},
+			`{"items":{"type.Customer":{"toml":"[types.Customer]\n","status":"approved","rationale":"r","serves":null,"verdict":"helpful",`+
+				`"card":{"examples":["Acme"]}},"type.Order":{"toml":"[types.Order]\n","status":"approved","rationale":"r","verdict":null}}}`)
+		whole, err := BaseOf(def, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item := func(id, toml, verdict string) string {
+			return `{"id":"` + id + `","toml":"` + toml + `","status":"approved","rationale":"r","serves":[],"evidence_ids":[],"basis":null,"pending":null,` +
+				verdict + `"lint":[]}`
+		}
+		review := func(verdict string) string {
+			return `{"version":"2026-10-18.1","items":[` + item("type.Customer", `[types.Customer]\n`, verdict) + `,` +
+				item("type.Order", `[types.Order]\n`, "") + `],"left_out":[],"questions":[]}`
+		}
+		if want := review(""); whole.ReviewJSON != want {
+			t.Fatalf("whole review_json = %s\nwant                %s", whole.ReviewJSON, want)
+		}
+		scoped, err := BaseOf(def, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := review(`"verdict":"helpful",`); scoped.ReviewJSON != want {
+			t.Fatalf("scoped review_json = %s\nwant                 %s", scoped.ReviewJSON, want)
+		}
+		if scoped.SHA256 == whole.SHA256 || scoped.OntologyTOML != whole.OntologyTOML {
+			t.Fatalf("scoped %+v, whole %+v", scoped, whole)
+		}
+		// The sample's stored verdicts reach a scoped base, its cards never.
+		acme, err := BaseOf(acmeDefinition(t), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(acme.ReviewJSON, `"verdict":`) || strings.Contains(acme.ReviewJSON, `"card"`) {
+			t.Fatalf("the sample's scoped base: %.400s", acme.ReviewJSON)
+		}
+	})
+
 	t.Run("errs on a draft it can't read", func(t *testing.T) {
 		acme := acmeDefinition(t)
 		for name, def := range map[string]Definition{
@@ -193,7 +235,7 @@ func TestBaseOf(t *testing.T) {
 			"files of no version":    withDraft(t, Definition{OntologyTOML: "[types.Customer]\n"}, `{"items":{}}`),
 			"files that don't read":  withDraft(t, Definition{OntologyTOML: "version = \n"}, `{"items":{}}`),
 		} {
-			if base, err := BaseOf(def); err == nil {
+			if base, err := BaseOf(def, false); err == nil {
 				t.Errorf("%s: built %+v", name, base)
 			}
 		}

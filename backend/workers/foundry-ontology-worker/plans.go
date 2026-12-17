@@ -38,7 +38,9 @@ type planStore interface {
 
 // planner runs planning generations (Input.Propose): the agent's Plan call.
 type planner interface {
-	Propose(ctx context.Context, gen *model.OntologyGeneration, report ontologyagent.Report) (ontologygen.Result, error)
+	// Propose runs gen's Plan call; unitCap is the most own sources a
+	// draft plan's step drafts.
+	Propose(ctx context.Context, gen *model.OntologyGeneration, unitCap int, report ontologyagent.Report) (ontologygen.Result, error)
 }
 
 // planBatch is how many running plans one tick moves along; the next tick
@@ -144,14 +146,32 @@ func (t *Task) planLoad(ctx context.Context, plan *model.OntologyPlan, head *mod
 	return t.versionLoad(ctx, head, &driver, model.PlanDoneLoadTokenPrefix+plan.ID)
 }
 
+// planRates are the workspace's measured draft rates and the unit cap they
+// give under a turn's caps: the most own sources one plan step drafts. A
+// read that fails is an error a retry may clear.
+func (t *Task) planRates(ctx context.Context, workspaceID string) (model.PlanRates, int, error) {
+	stored, err := t.plans.ListOntologyRateSamples(ctx, workspaceID, ontologyplan.MaxRateSamples)
+	if err != nil {
+		return model.PlanRates{}, 0, fmt.Errorf("read the workspace's drafts: %w", err)
+	}
+	samples := make([]ontologyplan.RateSample, 0, len(stored))
+	for _, r := range stored {
+		samples = append(samples, ontologyplan.SampleOf(r))
+	}
+	rates := ontologyplan.MeasureRates(samples)
+	limits := t.cfg.Agent.Limits
+	return rates, ontologyplan.UnitCap(ontologyplan.Limits{MaxUSDMicros: int64(math.Round(limits.MaxUSD * 1e6)), MaxWallSecs: int64(limits.MaxWallSecs)}, rates), nil
+}
+
 // proposedPlan is the plan a draft proposal that succeeded makes, from the
 // plan the agent proposed (result.Plan): expanded and validated over the
 // proposal's base (none for an ontology with no version, the only kind a
 // draft proposal is asked for) under the caps a person's plan is held to,
-// and estimated at the workspace's rates. A plan that fails them is a
-// failure for good in their words: Confirm would run it as it is. Reads that
-// fail are an error a retry may clear.
-func (t *Task) proposedPlan(ctx context.Context, gen *model.OntologyGeneration, result ontologygen.Result) (*model.ProposedPlan, error) {
+// and estimated at the workspace's rates (planRates). A plan that fails
+// them is a failure for good in their words: Confirm would run it as it is.
+// Reads that fail are an error a retry may clear.
+func (t *Task) proposedPlan(ctx context.Context, gen *model.OntologyGeneration, result ontologygen.Result, rates model.PlanRates,
+	unitCap int) (*model.ProposedPlan, error) {
 	if result.Plan == nil {
 		return nil, &ontologygen.Failure{Message: "the ontology agent proposed no plan", Permanent: true}
 	}
@@ -173,17 +193,6 @@ func (t *Task) proposedPlan(ctx context.Context, gen *model.OntologyGeneration, 
 		}
 		base = b
 	}
-	stored, err := t.plans.ListOntologyRateSamples(ctx, gen.WorkspaceID, ontologyplan.MaxRateSamples)
-	if err != nil {
-		return nil, fmt.Errorf("read the workspace's drafts: %w", err)
-	}
-	samples := make([]ontologyplan.RateSample, 0, len(stored))
-	for _, r := range stored {
-		samples = append(samples, ontologyplan.SampleOf(r))
-	}
-	rates := ontologyplan.MeasureRates(samples)
-	limits := t.cfg.Agent.Limits
-	unitCap := ontologyplan.UnitCap(ontologyplan.Limits{MaxUSDMicros: int64(math.Round(limits.MaxUSD * 1e6)), MaxWallSecs: int64(limits.MaxWallSecs)}, rates)
 	plan := ontologyplan.Expand(*result.Plan, base)
 	if err := ontologyplan.Validate(plan, base, ontologyplan.Caps{UnitCap: unitCap, MaxTables: t.cfg.MaxTables}); err != nil {
 		return nil, &ontologygen.Failure{Message: "the ontology agent proposed a plan Helix can't run: " + err.Error(), Permanent: true, Err: err}
