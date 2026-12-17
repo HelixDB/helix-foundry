@@ -1471,6 +1471,34 @@ func TestSevdeskConnectorConfig(t *testing.T) {
 	}
 }
 
+// A DealHub connector stores its host and client ID; the client secret is
+// the credential, which never comes back, and a host off dealhub.io is refused.
+func TestDealhubConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	id, secret := "cid"+strings.Repeat("7", 9), strings.Repeat("s9", 16)
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Dealhub{
+		Dealhub: &foundryv1.DealhubConnectorConfig{Host: "https://Service-EU2.dealhub.io/", ClientId: " " + id + " ", ClientSecret: " " + secret + "\n"}}})
+	if err != nil || kind.Name() != "dealhub" || kind.DisplayName() != "DealHub" || secretless || src.Secret != secret {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"host":"service-eu2.dealhub.io","client_id":"`+id+`"}` {
+		t.Fatalf("prepare = (%s, %v)", settings, err)
+	}
+	if host, err := kind.(connector.Targeted).Target(settings); err != nil || host != "service-eu2.dealhub.io" {
+		t.Fatalf("target = (%q, %v)", host, err)
+	}
+	got, err := configToProto("dealhub", settings)
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Dealhub{Dealhub: &foundryv1.DealhubConnectorConfig{
+		Host: "service-eu2.dealhub.io", ClientId: id}}}
+	if err != nil || !proto.Equal(got, want) || got.GetDealhub().GetClientSecret() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := kind.Prepare(connector.Source{Secret: secret, Settings: json.RawMessage(`{"host":"dealhub.example.com"}`)}); err == nil {
+		t.Fatal("Prepare took a host off dealhub.io")
+	}
+}
+
 // offlineNotion discovers users, pages and one database's table without
 // dialing Notion.
 type offlineNotion struct{ connector.Kind }

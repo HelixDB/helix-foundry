@@ -890,6 +890,10 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 			HistoryStart: a.GetHistoryStart()}
 	case *foundryv1.ConnectorConfig_Sevdesk:
 		name, settings, secret = "sevdesk", struct{}{}, strings.TrimSpace(k.Sevdesk.GetApiKey())
+	case *foundryv1.ConnectorConfig_Dealhub:
+		d := k.Dealhub
+		name, secret = "dealhub", strings.TrimSpace(d.GetClientSecret())
+		settings = connector.DealhubSettings{Host: d.GetHost(), ClientID: d.GetClientId()}
 	case *foundryv1.ConnectorConfig_SharepointServer:
 		name, settings, secretless = foundrymodel.ConnectorKindSharePointServer,
 			connector.SharePointServerSettings{Description: k.SharepointServer.GetDescription()}, true
@@ -1213,6 +1217,13 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}}}, nil
 	case "sevdesk":
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{}}}, nil
+	case "dealhub":
+		var d connector.DealhubSettings
+		if err := json.Unmarshal(settings, &d); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Dealhub{Dealhub: &foundryv1.DealhubConnectorConfig{
+			Host: d.Host, ClientId: d.ClientID}}}, nil
 	case foundrymodel.ConnectorKindSharePointServer:
 		var sp connector.SharePointServerSettings
 		if err := json.Unmarshal(settings, &sp); err != nil {
