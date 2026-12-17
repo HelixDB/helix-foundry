@@ -1,6 +1,14 @@
 import { useSyncExternalStore } from "react";
-import { FONT_KEY, parseFont, type FontPreference } from "../../shared/font";
-import { writeStorage } from "../kit/util";
+import {
+  FONT_KEY,
+  parseFont,
+  parseTextSetting,
+  TEXT_SETTINGS,
+  textSettingCss,
+  type FontPreference,
+  type TextSetting,
+} from "../../shared/font";
+import { readStorage, writeStorage } from "../kit/util";
 
 // Changing the font, and following it in what draws its own text. The
 // layouts apply the stored choice before first paint (FONT_BOOT in
@@ -47,6 +55,9 @@ function watch() {
   // watcher on every page); storage cleared there is Helix Mono.
   window.addEventListener("storage", (e) => {
     if (e.key === FONT_KEY || e.key === null) applyFont(parseFont(e.newValue));
+    for (const setting of TEXT_SETTINGS)
+      if (e.key === setting.key || e.key === null)
+        applyTextSetting(setting, parseTextSetting(setting, e.newValue));
   });
 }
 
@@ -80,6 +91,49 @@ export function useFont() {
     (next: FontPreference) => {
       writeFont(next);
       applyFont(next);
+    },
+  ] as const;
+}
+
+// Helix Mono's sliders (TEXT_SETTINGS in src/shared/font.ts): each value
+// kept in localStorage and set on <html> as its CSS variable, which
+// workspace.css reads.
+
+const textListeners = new Set<() => void>();
+
+/** Puts a value on <html>: its variable, or none at the default. */
+export function applyTextSetting(setting: TextSetting, value: number) {
+  const style = document.documentElement.style;
+  if (value === setting.initial) style.removeProperty(setting.variable);
+  else style.setProperty(setting.variable, textSettingCss(setting, value));
+  textListeners.forEach((listener) => listener());
+}
+
+/** Stores a value; the default clears the key. */
+export const writeTextSetting = (setting: TextSetting, value: number) =>
+  writeStorage(setting.key, value === setting.initial ? null : String(value));
+
+function subscribeText(listener: () => void) {
+  watch();
+  textListeners.add(listener);
+  return () => void textListeners.delete(listener);
+}
+
+/**
+ * A slider's value and a setter that stores and applies it; a change made
+ * in another tab shows too.
+ */
+export function useTextSetting(setting: TextSetting) {
+  const value = useSyncExternalStore(
+    subscribeText,
+    () => parseTextSetting(setting, readStorage(setting.key, "")),
+    () => setting.initial,
+  );
+  return [
+    value,
+    (next: number) => {
+      writeTextSetting(setting, next);
+      applyTextSetting(setting, next);
     },
   ] as const;
 }

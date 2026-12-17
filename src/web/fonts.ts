@@ -2,7 +2,14 @@ import localFont from "next/font/local";
 
 /**
  * Helix Mono (github.com/HelixDB/helix-mono, OFL 1.1: fonts/helix-mono/OFL.txt),
- * self-hosted by next/font: every piece of the app's text. Its variable,
+ * self-hosted by next/font: every piece of the app's text. Foundry's copies
+ * carry a width axis the release lacks (`wdth`, 80 to 110, 100 being the
+ * release): each is three masters of the release scaled horizontally
+ * (outlines and advances: 0.8, 0.96, 1.1), its default 96, so text set with
+ * no variation, as the explorer's canvas draws it, is 4% narrower than the
+ * release. workspace.css sets the axis and the letter spacing from Settings ›
+ * Appearance's sliders (`--hf-width`, `--hf-tracking`; src/shared/font.ts),
+ * and the wordmark at 100. Its variable,
  * `--font-helix-mono`, feeds the font tokens (`--hf-font-*`, workspace.css);
  * a root layout puts it on <html>.
  *
@@ -15,7 +22,7 @@ import localFont from "next/font/local";
  * Latin script and the punctuation, arrows and symbols the app writes
  * (U+0000-024F, U+0300-036F, U+1E00-1EFF, U+2000-206F, the block elements
  * U+2580-259F, such as the streaming caret's ▍, and a few signs), about
- * 15 KB a face; any other character falls back to the system
+ * 28 KB a face with its axis; any other character falls back to the system
  * monospace. Without the metric-adjusted
  * Arial next/font adds by default, workspace.css's `ui-monospace, Menlo, …`
  * is the fallback, so a late face swaps one monospace for another and text

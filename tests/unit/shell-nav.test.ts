@@ -20,11 +20,11 @@ import {
 // rail.
 
 describe("the sections", () => {
-  it("lists Dashboards, Agents, Ontologies and Connectors, then Settings at the foot", () => {
+  it("lists Ontologies, Agents, Dashboards and Connectors, then Settings at the foot", () => {
     expect(primaryNav.map((n) => [n.label, n.to])).toEqual([
-      ["Dashboards", "/dashboards"],
-      ["Agents", "/agents"],
       ["Ontologies", "/ontology"],
+      ["Agents", "/agents"],
+      ["Dashboards", "/dashboards"],
       ["Connectors", "/data"],
     ]);
     expect(secondaryNav.map((n) => n.label)).toEqual(["Settings"]);
@@ -32,16 +32,16 @@ describe("the sections", () => {
     // (New chat) first.
     expect(linkedSections.map((n) => [n.id, n.label])).toEqual([
       ["ask", "Analyst"],
-      ["dashboards", "Dashboards"],
-      ["automations", "Agents"],
       ["ontology", "Ontologies"],
+      ["automations", "Agents"],
+      ["dashboards", "Dashboards"],
       ["data", "Connectors"],
       ["settings", "Settings"],
     ]);
   });
 
-  it("gives a grantee Dashboards and Ontologies, no Agents or Connectors", () => {
-    expect(granteeNav.map((n) => n.id)).toEqual(["dashboards", "ontology"]);
+  it("gives a grantee Ontologies and Dashboards, no Agents or Connectors", () => {
+    expect(granteeNav.map((n) => n.id)).toEqual(["ontology", "dashboards"]);
   });
 
   it("keeps the Explorer a section without a link, shown as Ontologies", () => {
@@ -103,7 +103,7 @@ describe("on a build with Founder", () => {
       match: ["/ask"],
     });
     expect(nav.primaryNav.map((n) => n.id)).not.toContain("ask");
-    expect(nav.granteeNav.map((n) => n.id)).toEqual(["dashboards", "ontology"]);
+    expect(nav.granteeNav.map((n) => n.id)).toEqual(["ontology", "dashboards"]);
   });
 
   it("opens a new chat about the open ontology, keeping its load and side pane", async () => {

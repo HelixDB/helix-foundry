@@ -66,9 +66,12 @@ describe("color literals", () => {
 
   it("are not used through a token nothing defines", () => {
     // Tokens come from the sheet; a few layout variables are set by the
-    // components (style={{ "--hf-grid-template": ... }}) or other CSS.
+    // components (style={{ "--hf-grid-template": ... }}), other CSS, or the
+    // settings src/shared puts on <html> (Helix Mono's sliders).
     const defined = new Set<string>();
-    for (const file of files(WEB).filter((f) => /\.(css|tsx?)$/.test(f)))
+    for (const file of [...files(WEB), ...files(join(WEB, "../shared"))].filter(
+      (f) => /\.(css|tsx?)$/.test(f),
+    ))
       for (const m of readFileSync(file, "utf8").matchAll(
         file.endsWith(".css") ? /(--hf-[\w-]+)\s*:/g : /["'](--hf-[\w-]+)["']/g,
       ))
