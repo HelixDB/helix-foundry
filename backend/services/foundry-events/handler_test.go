@@ -714,11 +714,51 @@ func TestSharedAddress(t *testing.T) {
 	assert.Equal(t, int32(1), d.backend.sends.Load())
 	assert.Equal(t, 7, func() int {
 		n := 0
-		for d.h.admission.Unauthenticated(address, t0).Verdict == sendtoken.Refused {
+		for d.h.admission.Unauthenticated(sendtoken.Key(address, "source-1"), t0).Verdict == sendtoken.Refused {
 			n++
 		}
 		return n
 	}(), "the three dead tokens spent one failure each")
+}
+
+// New tokens guessed at one source never close a shared address to another source's: the door
+// counts failures, buckets and places by address and source, so 11 distinct unknown tokens sent
+// to source-1 spend source-1's failures, and a token of source-2 never found live on this pod,
+// sent from the same address, is still looked up and sends.
+func TestSharedAddressNewGuesses(t *testing.T) {
+	d := newDoor(t, nil)
+	other := token(2)
+	d.backend.live[sendtoken.Hash(other)] = sendtoken.Sender{TokenID: "token-2", WorkspaceID: "workspace-2", ConnectorID: "source-2"}
+	guess := func(i int) *http.Request {
+		r := post(validBody)
+		r.Header.Set("Authorization", "Bearer "+token(1000+i))
+		return r
+	}
+	for i := range sendtoken.FailuresPerMinute {
+		requireRefused(t, d.do(guess(i)), http.StatusUnauthorized, codeInvalidToken)
+	}
+	requireRefused(t, d.do(guess(sendtoken.FailuresPerMinute)), http.StatusTooManyRequests, codeRateLimited)
+
+	r := post(validBody)
+	r.URL.Path = "/v1/sources/source-2/pieces"
+	r.Header.Set("Authorization", "Bearer "+other)
+	rec := d.do(r)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "source-2", d.backend.last().GetConnectorId())
+
+	// Asking for many sources buys a guesser no more than its address's failures.
+	refused := 0
+	for i := 0; ; i++ {
+		r := post(validBody)
+		r.URL.Path = fmt.Sprintf("/v1/sources/guessed-%d/pieces", i/sendtoken.FailuresPerMinute)
+		r.Header.Set("Authorization", "Bearer "+token(5000+i))
+		if rec := d.do(r); rec.Code != http.StatusUnauthorized {
+			requireRefused(t, rec, http.StatusTooManyRequests, codeRateLimited)
+			break
+		}
+		refused++
+	}
+	assert.Equal(t, sendtoken.AddressFailuresPerMinute-sendtoken.FailuresPerMinute, refused, "the address's failures, less source-1's")
 }
 
 // One address, whatever tokens it holds, has at most address_max_in_flight of a pod's places,
@@ -824,7 +864,7 @@ func TestFreeRefusals(t *testing.T) {
 			})
 			if c.spent {
 				for range sendtoken.FailuresPerMinute {
-					d.h.admission.Unauthenticated(elsewhere, t0)
+					d.h.admission.Unauthenticated(sendtoken.Key(elsewhere, "source-1"), t0)
 				}
 			}
 			for range 3 * sendtoken.FailuresPerMinute {
@@ -972,49 +1012,42 @@ func TestBody(t *testing.T) {
 	})
 }
 
-// A send without a client_token (a Clay HTTP API column's, which can make no value per send) gets
-// one derived from its source, its minute and its exact body: the same body again within the
-// minute is the same send, and anything else a new one.
-func TestDerivedClientToken(t *testing.T) {
-	const bare = `{"pieces":[{"id":"acme.com","data":{"name":"Acme","employees":120}}]}`
+// A send without a client_token (a Clay HTTP API column's, which can make no value per send) gets a
+// random one: every such call is a send of its own, so a row sent as A, then B, then A again within
+// the minute keeps A, its last.
+func TestDoorClientToken(t *testing.T) {
+	const a = `{"pieces":[{"id":"acme.com","data":{"name":"Acme","employees":120}}]}`
+	const b = `{"pieces":[{"id":"acme.com","data":{"name":"Acme","employees":121}}]}`
 	d := newDoor(t, nil)
-	other := token(2)
-	d.backend.live[sendtoken.Hash(other)] = sendtoken.Sender{TokenID: "token-2", WorkspaceID: "workspace-2", ConnectorID: "source-2"}
-	send := func(body string) string {
+	send := func(body string) *foundryv1.SendFoundryEventsRequest {
 		t.Helper()
 		rec := d.do(post(body))
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		return d.backend.last().GetClientToken()
+		return d.backend.last()
 	}
 
-	first := send(bare)
-	assert.True(t, strings.HasPrefix(first, derivedTokenPrefix), first)
-	assert.Len(t, first, len(derivedTokenPrefix)+43, "a SHA-256 in unpadded base64url")
+	first := send(a).GetClientToken()
+	assert.True(t, strings.HasPrefix(first, doorTokenPrefix), first)
+	assert.Len(t, first, len(doorTokenPrefix)+43, "32 random bytes in unpadded base64url")
 	assert.True(t, validClientToken(first), "the backend's rules take it")
-	assert.Equal(t, first, send(bare), "the same body within the minute is the same send")
+	second := send(b).GetClientToken()
+	third := send(a)
+	assert.NotEqual(t, first, second)
+	assert.NotEqual(t, first, third.GetClientToken(), "A again is no replay of the first send")
+	assert.NotEqual(t, second, third.GetClientToken())
+	assert.Equal(t, `{"name":"Acme","employees":120}`, third.GetPieces()[0].GetDataJson(), "the last send is A, forwarded to be stored")
+	d.backend.mu.Lock()
+	assert.Len(t, d.backend.received, 3, "three sends reach the backend")
+	d.backend.mu.Unlock()
 
-	assert.NotEqual(t, first, send(`{"pieces":[{"id":"acme.com","data":{"name":"Acme","employees":121}}]}`), "a changed row is a new send")
-	assert.NotEqual(t, first, send(`{"pieces": [{"id":"acme.com","data":{"name":"Acme","employees":120}}]}`),
-		"another body is another send, though its pieces are the same: storing them again changes nothing")
-	explicit := send(`{"client_token":"","pieces":[{"id":"acme.com","data":{"name":"Acme","employees":120}}]}`)
-	assert.True(t, strings.HasPrefix(explicit, derivedTokenPrefix), "an empty client_token is none")
-	assert.Equal(t, clientToken, send(validBody), "a client_token given is the sender's")
-
-	toOther := post(bare)
-	toOther.URL.Path = "/v1/sources/source-2/pieces"
-	toOther.Header.Set("Authorization", "Bearer "+other)
-	require.Equal(t, http.StatusOK, d.do(toOther).Code)
-	assert.NotEqual(t, first, d.backend.last().GetClientToken(), "another source's send is its own")
-
-	d.clock.advance(time.Minute)
-	later := send(bare)
-	assert.NotEqual(t, first, later, "a row sent as A, then B, then A again a minute on keeps A: its last send is no retry of its first")
-	assert.Equal(t, later, send(bare))
+	explicit := send(`{"client_token":"","pieces":[{"id":"acme.com","data":{"name":"Acme","employees":120}}]}`).GetClientToken()
+	assert.True(t, strings.HasPrefix(explicit, doorTokenPrefix), "an empty client_token is none")
+	assert.Equal(t, clientToken, send(validBody).GetClientToken(), "a client_token given is the sender's")
 }
 
 // A Clay HTTP API column's sends, as Clay's docs describe them (testdata/clay_requests.json):
 // each is taken with no client_token, its row forwarded compacted under its key, and the same row
-// sent again within the minute (a re-run, or Clay's own retry) is the same send.
+// sent again (a re-run, or Clay's own retry) is a send of its own, which stores it again.
 func TestClayRequests(t *testing.T) {
 	raw, err := os.ReadFile("testdata/clay_requests.json")
 	require.NoError(t, err)
@@ -1050,8 +1083,8 @@ func TestClayRequests(t *testing.T) {
 				return req.GetClientToken()
 			}
 			first := send()
-			assert.True(t, strings.HasPrefix(first, derivedTokenPrefix), first)
-			assert.Equal(t, first, send(), "a re-run within the minute is the same send")
+			assert.True(t, strings.HasPrefix(first, doorTokenPrefix), first)
+			assert.NotEqual(t, first, send(), "a re-run is a send of its own")
 		})
 	}
 }

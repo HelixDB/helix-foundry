@@ -1807,16 +1807,20 @@ type EventsEndpointConfig struct {
 	// pretty-printed, so it is above max_send_bytes, which the door checks on
 	// the data compacted.
 	MaxBodyBytes int64 `koanf:"max_body_bytes"`
-	// AddressRequestsPerSecond and AddressBurstRequests bound each client
-	// address's requests on a pod. They sit above one workspace's send rate,
-	// so they never bind a single workspace.
+	// AddressRequestsPerSecond and AddressBurstRequests bound each client's
+	// requests on a pod: for the sends, an address and the API source it
+	// sends to, so the senders sharing an address (Clay's customers) never
+	// spend each other's; an address has ten times them across its sources.
+	// They sit above one workspace's send rate, so they never bind a single
+	// source.
 	AddressRequestsPerSecond int `koanf:"address_requests_per_second"`
 	AddressBurstRequests     int `koanf:"address_burst_requests"`
-	// AddressMaxInFlight is how many requests one client address may have
-	// in flight on a pod, its bodies' bytes included, held until each is
-	// answered. It stays below MaxInFlight, and its bodies at most
-	// MaxBodyBytes each below MaxBytesInFlight, so one address, slow bodies
-	// and all, never holds all of a pod's room.
+	// AddressMaxInFlight is how many requests one client (for the sends, an
+	// address and its source) may have in flight on a pod, its bodies' bytes
+	// included, held until each is answered; an address has twice it across
+	// its sources, within the bounds below. It stays below MaxInFlight, and
+	// its bodies at most MaxBodyBytes each below MaxBytesInFlight, so one
+	// address, slow bodies and all, never holds all of a pod's room.
 	AddressMaxInFlight int `koanf:"address_max_in_flight"`
 	// RequestsPerSecond and BurstRequests bound a pod's requests.
 	RequestsPerSecond int `koanf:"requests_per_second"`

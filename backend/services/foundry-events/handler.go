@@ -2,7 +2,6 @@ package foundryevents
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"mime"
 	"net"
@@ -63,28 +62,30 @@ type backendAPI interface {
 //     revoked): 401, with no lookup, unlogged, and charged to no bucket or failure, so a sender
 //     repeating a dead token never spends the address it shares with others (Clay's customers
 //     all send from Clay's few egress addresses).
-//  1. The client address's bucket (gate.address): 429 rate_limited.
+//  1. The client's bucket (gate.address), the client being its address and the path's source
+//     (sendClient), within its address's: 429 rate_limited.
 //  2. The headers: a Content-Length past max_body_bytes is 413 payload_too_large; a type other
 //     than application/json (with no charset, or utf-8), or any Content-Encoding but identity,
 //     is 415 unsupported_media_type.
 //  3. What needs no lookup (sendtoken.Admission.Prescreen): a request without exactly one
 //     Authorization: Bearer header is 401 unauthorized, and one whose token is malformed 401
-//     invalid_token, each spending one of the address's failed tokens; either is 429
-//     rate_limited when the address has none left, as is a token not found live lately from
-//     such an address. None of these takes the pod's room: a flood of them costs it nothing.
-//  4. The room, held until the request is answered: one of the address's places in flight
-//     (gate.addressPlace, address_max_in_flight), so one address, however many tokens it holds
-//     and however slowly its bodies arrive, never holds all of the pod's room; then the pod's
-//     places and bytes in flight and its bucket (gate.enter), the bucket last, so a full pod
-//     spends none of its rate. Either is 429 rate_limited, Retry-After 1.
+//     invalid_token, each spending one of the client's failed tokens; either is 429
+//     rate_limited when the client or its address has none left, as is a token not found live
+//     lately from such a client. None of these takes the pod's room: a flood of them costs it
+//     nothing.
+//  4. The room, held until the request is answered: one of the client's places in flight
+//     (gate.addressPlace, address_max_in_flight, within its address's), so one address,
+//     however many tokens it holds and however slowly its bodies arrive, never holds all of the
+//     pod's room; then the pod's places and bytes in flight and its bucket (gate.enter), the
+//     bucket last, so a full pod spends none of its rate. Either is 429 rate_limited, Retry-After 1.
 //  5. The send token (sendtoken.Admission, which caches one found live for validated_for): 401
 //     invalid_token, 429 rate_limited, or 503 backend_unavailable when the lookup can't answer.
 //  6. The path's source is the token's: else 404 not_found.
 //  7. The body, within max_body_bytes and readFor of the request's start: 413, 408
 //     request_timeout, or 400 invalid_arguments for one that isn't a send (an unknown field,
 //     data after it). The connection is closed after any of them.
-//  8. client_token, when given (else derivedClientToken: the same body to the same source within a
-//     minute is the same send), then the backend's stateless rules (events.Validate): 400
+//  8. client_token, when given (else doorClientToken: a random one, so each such call is a send
+//     of its own), then the backend's stateless rules (events.Validate): 400
 //     invalid_arguments, with the refused piece's 1-based place in piece.
 //  9. SendFoundryEvents within sendFor, as the token, with each piece's data compacted: its
 //     answer mapped by backendFailure. PERMISSION_DENIED tells the admission the token is revoked.
@@ -223,12 +224,10 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request, request *seen) (
 	if fail != nil {
 		return Sent{}, fail
 	}
-	address := clientAddress(r)
+	client := sendClient(r)
 	token, _ := bearer(r.Header)
 
-	// The digest reads the body as the decoder does, to its end, for a send without a client_token.
-	digest := bodyDigest(sender.ConnectorID, h.now())
-	b, fail := readBody(io.TeeReader(http.MaxBytesReader(w, r.Body, h.maxBody), digest))
+	b, fail := readBody(http.MaxBytesReader(w, r.Body, h.maxBody))
 	if fail != nil {
 		// What is left of the body is no request to read next.
 		w.Header().Set("Connection", "close")
@@ -237,7 +236,7 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request, request *seen) (
 	_ = deadline.SetReadDeadline(time.Time{})
 	request.pieces = len(b.Pieces)
 	if b.ClientToken == "" {
-		b.ClientToken = derivedClientToken(digest)
+		b.ClientToken = doorClientToken()
 	}
 	req, fail := sendRequest(b, sender.WorkspaceID, sender.ConnectorID, h.limits)
 	if fail != nil {
@@ -249,7 +248,7 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request, request *seen) (
 	defer cancel()
 	resp, err := h.backend.SendFoundryEvents(ctx, req)
 	if status.Code(err) == codes.PermissionDenied {
-		h.admission.Revoked(address, token, h.now())
+		h.admission.Revoked(client, token, h.now())
 	}
 	if err != nil {
 		return Sent{}, backendFailure(err)
@@ -258,21 +257,21 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request, request *seen) (
 }
 
 // admit runs a request bearing a send token through the door's checks before its body, cheapest
-// first (handler's steps 1 to 6): the address's bucket, the declared body's size and type, the
+// first (handler's steps 1 to 6): the client's bucket, the declared body's size and type, the
 // prescreen, the room, the token, then that the path's source is the token's (else 404 with
 // other). done gives back the room it holds; call it once the request is answered, also when it
 // fails.
 func (h *handler) admit(r *http.Request, request *seen, other string) (_ sendtoken.Sender, done func(), _ *failure) {
 	done = func() {}
 	now := h.now()
-	address := clientAddress(r)
+	client := sendClient(r)
 	token, given := bearer(r.Header)
 	if h.admission.Dead(token, now) {
 		f := unauthorized(given)
 		f.quiet = true
 		return sendtoken.Sender{}, done, f
 	}
-	if wait := h.gate.address(address, now); wait > 0 {
+	if wait := h.gate.address(client, now); wait > 0 {
 		return sendtoken.Sender{}, done, limited(wait, "this address sends too many requests; send again after Retry-After")
 	}
 	if r.ContentLength > h.maxBody {
@@ -284,9 +283,9 @@ func (h *handler) admit(r *http.Request, request *seen, other string) (_ sendtok
 	}
 	// A refusal that needs no lookup takes none of the pod's room; the rest are looked up or
 	// admitted in it.
-	admitted, decided := h.admission.Prescreen(address, token, now)
+	admitted, decided := h.admission.Prescreen(client, token, now)
 	if !decided {
-		leave, ok := h.gate.addressPlace(address)
+		leave, ok := h.gate.addressPlace(client)
 		if !ok {
 			return sendtoken.Sender{}, done, limited(time.Second, "this address has too many sends in flight; send again after Retry-After")
 		}
@@ -296,7 +295,7 @@ func (h *handler) admit(r *http.Request, request *seen, other string) (_ sendtok
 			return sendtoken.Sender{}, done, limited(time.Second, "Foundry is taking too many sends at once; send again after Retry-After")
 		}
 		done = func() { release(); leave() }
-		admitted = h.admission.Admit(r.Context(), address, token, now)
+		admitted = h.admission.Admit(r.Context(), client, token, now)
 	}
 	switch admitted.Verdict {
 	case sendtoken.Admitted:
@@ -313,6 +312,15 @@ func (h *handler) admit(r *http.Request, request *seen, other string) (_ sendtok
 		return sendtoken.Sender{}, done, &failure{status: http.StatusNotFound, code: codeNotFound, message: other}
 	}
 	return sender, done, nil
+}
+
+// sendClient is whom a request bearing a send token is counted as: its address and the source in
+// its path (sendtoken.Key), so senders sharing an address, such as Clay's customers sending from
+// its few egress addresses, never spend each other's buckets, failures or places. Its address
+// still bounds them all (sendtoken.AddressFailuresPerMinute, gate's spread), so asking for many
+// sources buys a guesser little.
+func sendClient(r *http.Request) string {
+	return sendtoken.Key(clientAddress(r), r.PathValue("source"))
 }
 
 // unauthorized is a 401 for a request with no live send token: given says it bore one.

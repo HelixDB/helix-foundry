@@ -12,9 +12,9 @@
 // It checks a send as the backend would and forwards it to FoundryEventsService.SendFoundryEvents,
 // which keeps the limits, the caps and the writer. With a client_token a sender can always retry
 // a 429, 502, 503 or 504 with the same body: a stored send is answered again, never stored twice.
-// A sender that can't make one (a Clay HTTP API column) leaves it out, and the door derives it from
-// the source, the minute and the body's bytes (wire.go), so a retry within the minute is the same
-// send, and one after it stores the same pieces again, which changes nothing. A 200 is the MCP's send answer (Sent); every other answer the handler gives is
+// A sender that can't make one (a Clay HTTP API column) leaves it out, and the door gives each such
+// call a random one (wire.go), so a retry stores the same pieces again, which changes nothing, as
+// pieces are merged by id. A 200 is the MCP's send answer (Sent); every other answer the handler gives is
 // {"error": {"code", "message", "piece"?, "reason"?}} (handler.go lists them).
 //
 // Beside it, a customer's Helix Gateway pushes to a SharePoint Server connection with the same send

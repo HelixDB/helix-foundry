@@ -37,8 +37,13 @@
 //     address with no failure left looks no new token up, so the others' tokens, not yet found
 //     live on the pod, were refused until it stopped. Each new guess still spends a failure. A
 //     door may ask Dead before anything else, its own address buckets included.
+//   - A door that knows what a request asks for (the API source in its path) counts its failures
+//     under Key(address, source), so a sender sharing an address with others (Clay's customers)
+//     spends only its own key's failures on new tokens it gets wrong: the others' new tokens are
+//     still looked up. Each address also has AddressFailuresPerMinute across all its keys, so
+//     asking for many sources buys a guesser no more than that.
 //
-// It holds at most 10,000 live tokens, as many dead ones and as many addresses' buckets. It stores nothing: a
+// It holds at most 10,000 live tokens, as many dead ones and as many keys' and addresses' buckets. It stores nothing: a
 // restarted pod knows no token live.
 package sendtoken
 
@@ -48,6 +53,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"strings"
 	"sync"
 	"time"
 
@@ -57,9 +63,12 @@ import (
 )
 
 const (
-	// FailuresPerMinute is how many tokens one address may fail with a minute on one pod, its
-	// burst too.
+	// FailuresPerMinute is how many tokens one key (an address, or Key of one) may fail with a
+	// minute on one pod, its burst too.
 	FailuresPerMinute = 10
+	// AddressFailuresPerMinute is how many tokens one address may fail with a minute on one pod
+	// across all its keys, its burst too.
+	AddressFailuresPerMinute = 10 * FailuresPerMinute
 	// capacity bounds the addresses tracked, as the sandbox's limiters do, and the live tokens.
 	capacity = 10_000
 	// liveFor is how long a token skips the failed-auth bucket after a lookup last found it live.
@@ -69,6 +78,17 @@ const (
 	// stays revoked), so this bounds only the memory each one holds.
 	deadFor = 10 * time.Minute
 )
+
+// Key is what a door counts a request's failures under when it knows the scope the request asks
+// for, such as the API source in its path: its address and that scope. A door that doesn't counts
+// them under the address alone, which is a key too.
+func Key(address, scope string) string { return address + "\x00" + scope }
+
+// AddressOf is the address of a key: itself for an address alone.
+func AddressOf(key string) string {
+	address, _, _ := strings.Cut(key, "\x00")
+	return address
+}
 
 // Bearer is what a live token acts as. Complete reports that it names everything its door acts
 // on: a Lookup's answer that isn't complete is taken for no token.
@@ -119,7 +139,9 @@ type Admission[B Bearer] struct {
 	lookup   Lookup[B]
 	cacheFor time.Duration
 	failures *iplimit.Limiters
-	flights  singleflight.Group
+	// addresses are the failures of each address across its keys.
+	addresses *iplimit.Limiters
+	flights   singleflight.Group
 
 	mu sync.Mutex
 	// live are the tokens, by hash, a lookup found live in the last liveFor.
@@ -135,7 +157,7 @@ type found[B Bearer] struct {
 }
 
 // flight is a cold lookup's outcome for every request that waited on it. address is the
-// leader's, for a Limited outcome, and gone says the leader went away before the lookup
+// leader's key, for a Limited outcome, and gone says the leader went away before the lookup
 // answered: either outcome is the leader's alone.
 type flight[B Bearer] struct {
 	Outcome[B]
@@ -155,14 +177,15 @@ func New[B Bearer](format func(token string) error, lookup Lookup[B], cacheFor t
 	}
 	return &Admission[B]{
 		format: format, lookup: lookup, cacheFor: cacheFor,
-		failures: iplimit.New(rate.Every(time.Minute/FailuresPerMinute), FailuresPerMinute, capacity),
-		live:     map[string]found[B]{},
-		dead:     map[string]time.Time{},
+		failures:  iplimit.New(rate.Every(time.Minute/FailuresPerMinute), FailuresPerMinute, capacity),
+		addresses: iplimit.New(rate.Every(time.Minute/AddressFailuresPerMinute), AddressFailuresPerMinute, capacity),
+		live:      map[string]found[B]{},
+		dead:      map[string]time.Time{},
 	}
 }
 
 // Admit decides a request bearing token from address at now, address being the client's as the
-// load balancer saw it. A malformed token is Unauthenticated. A token found live within cacheFor
+// load balancer saw it, or a Key of it: every failure it counts is the key's and its address's. A malformed token is Unauthenticated. A token found live within cacheFor
 // is admitted as it was; one found live lately is looked up again, skipping the bucket. Any other
 // is looked up once for every request bearing it at the time, by the first of them, which takes
 // one of its address's failures first: Limited without a lookup when none is left, given back
@@ -219,23 +242,42 @@ func (a *Admission[B]) Admit(ctx context.Context, address, token string, now tim
 // one of the leading request's address's failures first and keeping it only when the token isn't
 // live.
 func (a *Admission[B]) lead(ctx context.Context, address, hash string, now time.Time) flight[B] {
-	reservation := a.failures.Reserve(address, now)
-	if wait := reservation.DelayFrom(now); wait > 0 {
-		reservation.CancelAt(now)
+	giveBack, wait := a.fail(address, now)
+	if wait > 0 {
 		return flight[B]{Outcome: Outcome[B]{Verdict: Limited, RetryAfter: wait}, address: address}
 	}
 	bearer, live, err := a.find(ctx, hash)
 	switch {
 	case err != nil:
-		reservation.CancelAt(now)
+		giveBack()
 		return flight[B]{Outcome: Outcome[B]{Verdict: Unavailable}, gone: ctx.Err() != nil}
 	case !live:
 		a.bury(hash, now)
 		return flight[B]{Outcome: Outcome[B]{Verdict: Refused}}
 	}
-	reservation.CancelAt(now)
+	giveBack()
 	a.hold(hash, bearer, now)
 	return flight[B]{Outcome: Outcome[B]{Verdict: Admitted, Bearer: bearer}}
+}
+
+// fail takes one failure of key and one of its address at now, returning how to give both back,
+// or how long until both have one, having taken neither.
+func (a *Admission[B]) fail(key string, now time.Time) (giveBack func(), wait time.Duration) {
+	own := a.failures.Reserve(key, now)
+	if wait := own.DelayFrom(now); wait > 0 {
+		own.CancelAt(now)
+		return nil, wait
+	}
+	all := a.addresses.Reserve(AddressOf(key), now)
+	if wait := all.DelayFrom(now); wait > 0 {
+		all.CancelAt(now)
+		own.CancelAt(now)
+		return nil, wait
+	}
+	return func() {
+		all.CancelAt(now)
+		own.CancelAt(now)
+	}, 0
 }
 
 // find is the lookup, taking a bearer that isn't complete for no token.
@@ -260,7 +302,7 @@ func (a *Admission[B]) hold(hash string, bearer B, now time.Time) {
 	a.live[hash] = found[B]{bearer: bearer, at: now}
 }
 
-// Prescreen decides, with no lookup, a request bearing token from address at now that Admit
+// Prescreen decides, with no lookup, a request bearing token from address (or a Key) at now that Admit
 // would refuse before any: something that isn't a token of its format (an empty one for a request
 // with none) spends one of address's failures, Refused or Limited as Unauthenticated; a token not
 // found live lately, from an address with no failure left, is Limited, spending nothing. It
@@ -282,7 +324,7 @@ func (a *Admission[B]) Prescreen(address, token string, now time.Time) (Outcome[
 	if held && now.Sub(known.at) < liveFor {
 		return Outcome[B]{}, false
 	}
-	if wait := a.failures.Delay(address, now); wait > 0 {
+	if wait := max(a.failures.Delay(address, now), a.addresses.Delay(AddressOf(address), now)); wait > 0 {
 		return Outcome[B]{Verdict: Limited, RetryAfter: wait}, true
 	}
 	return Outcome[B]{}, false
@@ -329,9 +371,7 @@ func (a *Admission[B]) malformed(address, token string, now time.Time) Outcome[B
 // Unauthenticated spends one of address's failures on a request that bears no token, or
 // something that isn't one: Refused, or Limited once the address has none left.
 func (a *Admission[B]) Unauthenticated(address string, now time.Time) Outcome[B] {
-	reservation := a.failures.Reserve(address, now)
-	if wait := reservation.DelayFrom(now); wait > 0 {
-		reservation.CancelAt(now)
+	if _, wait := a.fail(address, now); wait > 0 {
 		return Outcome[B]{Verdict: Limited, RetryAfter: wait}
 	}
 	return Outcome[B]{Verdict: Refused}

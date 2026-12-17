@@ -1,12 +1,11 @@
 package foundryevents
 
 import (
-	"crypto/sha256"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"math"
 	"net/http"
@@ -87,41 +86,28 @@ func validClientToken(token string) bool {
 	return len(token) >= 16 && len(token) <= 64 && strings.IndexFunc(token, func(r rune) bool { return r < 0x21 || r > 0x7E }) < 0
 }
 
-// derivedTokenWindow is how long a send without a client_token is the same send when its body
-// is sent again (derivedClientToken).
-const derivedTokenWindow = time.Minute
+// doorTokenPrefix starts every client token the door makes, so one never meets a sender's own.
+const doorTokenPrefix = "door-"
 
-// derivedTokenPrefix starts every client token the door derives, so one never meets a UUID.
-const derivedTokenPrefix = "body-"
-
-// bodyDigest is the hash a send without a client_token takes its token from: its source, the
-// derivedTokenWindow it arrived in, and then (as the caller writes them) the exact bytes of its
-// body. A sender that can make no value per send (a Clay HTTP API column, a webhook) sends none.
-func bodyDigest(connectorID string, at time.Time) hash.Hash {
-	digest := sha256.New()
-	_, _ = fmt.Fprintf(digest, "foundry-events client_token\x00%s\x00%d\x00", connectorID, at.UTC().Unix()/int64(derivedTokenWindow/time.Second))
-	return digest
-}
-
-// derivedClientToken is the client token of a send without one, from its bodyDigest: the same
-// body sent again to the same source within the same derivedTokenWindow is the same send, stored
-// once and answered replayed, and any other body, or the same one later, is a new send. The window
-// is short because the backend keeps a source's client tokens for good: a row sent as A, then B,
-// then A again would otherwise have its last send taken for a retry of its first, and keep B. A
-// retry that crosses a window's end stores the same pieces again, which changes nothing, since
-// pieces are merged by id.
-func derivedClientToken(digest hash.Hash) string {
-	return derivedTokenPrefix + base64.RawURLEncoding.EncodeToString(digest.Sum(nil))
+// doorClientToken is the client token of a send without one: random, so every such send is a
+// send of its own. A sender that can make no value per send (a Clay HTTP API column, a webhook)
+// sends none, and its retry stores the same pieces again, which changes nothing, as pieces are
+// merged by id. A token taken from the body would answer a row sent as A, then B, then A again as
+// a replay of its first send, and the source would keep B.
+func doorClientToken() string {
+	var b [32]byte
+	_, _ = rand.Read(b[:])
+	return doorTokenPrefix + base64.RawURLEncoding.EncodeToString(b[:])
 }
 
 // sendRequest checks b as the backend's stateless rules do, under limits, and makes the request
 // forwarding it to the backend as sender's source: each piece's data compacted, so the request
 // holds no more than max_send_bytes of data, and its time parsed. A refusal of one piece names it.
-// b's client_token is given (and checked) or already derived (derivedClientToken).
+// b's client_token is given (and checked) or already the door's (doorClientToken).
 func sendRequest(b body, workspaceID, connectorID string, limits events.Limits) (*foundryv1.SendFoundryEventsRequest, *failure) {
 	if !validClientToken(b.ClientToken) {
 		return nil, invalid("client_token must be 16 to 64 printable ASCII characters with no spaces: a new random value " +
-			"(such as a UUID) for each send, and the same one to retry it; leave it out and Foundry derives one from the body")
+			"(such as a UUID) for each send, and the same one to retry it; leave it out and every call is a send of its own")
 	}
 	pieces := make([]events.Piece, len(b.Pieces))
 	for i, p := range b.Pieces {

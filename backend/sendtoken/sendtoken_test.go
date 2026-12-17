@@ -711,3 +711,51 @@ func TestHash(t *testing.T) {
 	assert.Equal(t, hex.EncodeToString(sum[:]), Hash(token(1)))
 	assert.Equal(t, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", Hash(""))
 }
+
+// A door that knows a request's source counts its failures under Key(address, source): senders
+// sharing an address (Clay's customers) spend only their own key's failures on tokens they get
+// wrong, while the address bounds every key of it.
+func TestKeys(t *testing.T) {
+	ctx := context.Background()
+	assert.Equal(t, address, AddressOf(Key(address, "source-1")))
+	assert.Equal(t, address, AddressOf(address), "an address alone is its own")
+
+	t.Run("one source's new guesses leave another source's new token looked up", func(t *testing.T) {
+		b := newBackend(token(100))
+		a := New(keytoken.ValidateEventSource, b.lookup, 0)
+		guesser := Key(address, "source-2")
+		for i := range FailuresPerMinute {
+			require.Equal(t, Refused, a.Admit(ctx, guesser, token(i), t0).Verdict, "guess %d", i)
+		}
+		limited, decided := a.Prescreen(guesser, token(FailuresPerMinute), t0)
+		require.True(t, decided)
+		assert.Equal(t, Limited, limited.Verdict, "the 11th new guess")
+		assert.Equal(t, Limited, a.Admit(ctx, guesser, token(FailuresPerMinute), t0).Verdict)
+
+		sender := Key(address, "source-1")
+		_, decided = a.Prescreen(sender, token(100), t0)
+		assert.False(t, decided, "the other source's new token is looked up")
+		assert.Equal(t, Outcome[Sender]{Verdict: Admitted, Bearer: sender1}, a.Admit(ctx, sender, token(100), t0))
+		assert.Equal(t, FailuresPerMinute, failuresLeft(a, sender, t0), "the live token gave its failure back")
+	})
+
+	t.Run("an address has AddressFailuresPerMinute across its keys", func(t *testing.T) {
+		a := New(keytoken.ValidateEventSource, newBackend().lookup, 0)
+		spent := 0
+		for i := 0; spent < AddressFailuresPerMinute; i++ {
+			key := Key(address, fmt.Sprintf("source-%d", i))
+			for range FailuresPerMinute {
+				require.Equal(t, Refused, a.Unauthenticated(key, t0).Verdict, "failure %d", spent)
+				spent++
+			}
+		}
+		fresh := Key(address, "never-asked")
+		assert.Equal(t, Limited, a.Unauthenticated(fresh, t0).Verdict, "a key never charged, of a spent address")
+		screened, decided := a.Prescreen(fresh, token(1), t0)
+		assert.True(t, decided)
+		assert.Equal(t, Limited, screened.Verdict)
+		assert.Positive(t, screened.RetryAfter)
+		assert.Equal(t, Refused, a.Unauthenticated(Key(elsewhere, "source-0"), t0).Verdict, "another address keeps its own")
+		assert.Equal(t, FailuresPerMinute, failuresLeft(a, Key(elsewhere, "never-asked"), t0), "and each of its keys its own")
+	})
+}
