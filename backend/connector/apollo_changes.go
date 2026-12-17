@@ -125,7 +125,7 @@ func (k *apolloKind) Changes(ctx context.Context, src Source, tables []Table, cu
 		s, _ := apolloSourceOf("deals")
 		extra := url.Values{"opportunity_updated_at[min]": {at.UTC().AddDate(0, 0, -1).Format(time.DateOnly)}}
 		n := 0
-		err := c.read(ctx, s, extra, func(raw map[string]any) error {
+		err := c.read(ctx, s, extra, nil, func(raw map[string]any) error {
 			if n++; n > apolloChangedCap {
 				return errApolloTooMany
 			}

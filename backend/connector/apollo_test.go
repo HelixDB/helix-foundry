@@ -587,6 +587,7 @@ func TestApolloDiscoverUnavailable(t *testing.T) {
 	for _, u := range d.Unavailable {
 		reasons[u.Name] = u.Reason
 	}
+	// Deals take their probe, then a sync's 201 pages.
 	want := map[string]string{
 		"tasks":             "the API key may not call api/v1/tasks/search; tick it",
 		"sequences":         "only to some Apollo plans, and not to this team's",
@@ -596,7 +597,7 @@ func TestApolloDiscoverUnavailable(t *testing.T) {
 		"sequence_contacts": "at most 50000 contacts",
 		"accounts":          "at most 10000 accounts",
 		"account_lists":     "at most 10000 accounts",
-		"deals":             "takes 201 requests to deals/api/v1/opportunities/search, more than the 200 an hour",
+		"deals":             "takes 202 requests to deals/api/v1/opportunities/search, more than the 200 an hour",
 	}
 	if len(reasons) != len(want) {
 		t.Fatalf("unavailable = %v", reasons)
@@ -862,6 +863,25 @@ func TestApolloSyncRefusesPartialReads(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+	t.Run("a record deleted mid-read beside one created", func(t *testing.T) {
+		f, k := apolloTeamFake(t)
+		for i := range 150 {
+			at := time.Date(2026, 3, 1, 0, 0, i, 0, time.UTC).Format("2006-01-02T15:04:05.000Z")
+			f.put("/api/v1/contacts/search", apolloContact(fmt.Sprintf("p-%03d", i), at, at, nil, nil, nil))
+		}
+		f.before = func(path string, page int) {
+			// The count stays 152, but c-1's place goes to p-098, which
+			// moves back onto the first page, already read.
+			if path == "/api/v1/contacts/search" && page == 2 {
+				f.remove(path, "c-1")
+				f.records[path] = append(f.records[path], apolloContact("new-1", "2099-01-01T00:00:00.000Z", "2099-01-01T00:00:00.000Z", nil, nil, nil))
+			}
+		}
+		var r *RefusedError
+		if _, err := apolloSyncAll(t, k); !errors.As(err, &r) || !strings.Contains(r.Message, "contacts changed while Helix read them") {
+			t.Fatalf("err = %v", err)
+		}
+	})
 	t.Run("a table no source fills", func(t *testing.T) {
 		_, k := apolloTeamFake(t)
 		_, err := k.SyncPass(context.Background(), apolloTestSource(), []Table{{Name: "notes"}}, map[string]RowWriter{}, noDocuments{})
@@ -922,5 +942,161 @@ func TestApolloDecode(t *testing.T) {
 	}
 	if a, err := lists.decode([]byte(`[{"_id":"l-1"}]`)); err != nil || len(a.rows) != 1 || a.total != -1 {
 		t.Fatalf("a bare list: %+v, %v", a, err)
+	}
+}
+
+// A record created mid-read comes last in an oldest-first read, and is read.
+func TestApolloSyncTakesRecordsCreatedMidRead(t *testing.T) {
+	f, k := apolloTeamFake(t)
+	for i := range 150 {
+		at := time.Date(2026, 3, 1, 0, 0, i, 0, time.UTC).Format("2006-01-02T15:04:05.000Z")
+		f.put("/api/v1/contacts/search", apolloContact(fmt.Sprintf("p-%03d", i), at, at, nil, nil, nil))
+	}
+	f.before = func(path string, page int) {
+		if path == "/api/v1/contacts/search" && page == 2 {
+			f.records[path] = append(f.records[path], apolloContact("new-1", "2099-01-01T00:00:00.000Z", "2099-01-01T00:00:00.000Z", nil, nil, nil))
+		}
+	}
+	rows, err := apolloSyncAll(t, k)
+	if err != nil || len(rows["contacts"]) != 153 || rows["contacts"][152]["id"] != "new-1" {
+		t.Fatalf("%d contacts, %v", len(rows["contacts"]), err)
+	}
+}
+
+// Tasks are paged in the search's own order: one created ahead of the read
+// repeats a task already read, and the read still takes every task it
+// counted at its start; one deleted fails it.
+func TestApolloSyncUnsortedSources(t *testing.T) {
+	task := func(id string) map[string]any {
+		return map[string]any{"id": id, "type": "call", "status": "scheduled", "user_id": "user-1",
+			"due_at": "2026-12-20T10:00:00.000+00:00", "created_at": "2026-12-01T00:00:00.000Z"}
+	}
+	setup := func(t *testing.T) (*apolloFake, *apolloKind) {
+		f, k := apolloTeamFake(t)
+		f.records["/api/v1/tasks/search"] = nil
+		for i := range 150 {
+			f.put("/api/v1/tasks/search", task(fmt.Sprintf("t-%03d", i)))
+		}
+		return f, k
+	}
+	t.Run("one created ahead of the read", func(t *testing.T) {
+		f, k := setup(t)
+		f.before = func(path string, page int) {
+			if path == "/api/v1/tasks/search" && page == 2 {
+				f.records[path] = append([]map[string]any{task("t-new")}, f.records[path]...)
+			}
+		}
+		rows, err := apolloSyncAll(t, k)
+		if err != nil || len(rows["tasks"]) != 150 {
+			t.Fatalf("%d tasks, %v", len(rows["tasks"]), err)
+		}
+		if call := f.callsTo("/api/v1/tasks/search")[0]; call.body["sort_by_field"] != nil {
+			t.Fatalf("tasks sorted by %v", call.body["sort_by_field"])
+		}
+	})
+	t.Run("one deleted", func(t *testing.T) {
+		f, k := setup(t)
+		f.before = func(path string, page int) {
+			if path == "/api/v1/tasks/search" && page == 2 {
+				f.remove(path, "t-000")
+			}
+		}
+		var r *RefusedError
+		if _, err := apolloSyncAll(t, k); !errors.As(err, &r) || !strings.Contains(r.Message, "tasks changed while Helix read them") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+// A sync reads no source past its first page while one's requests left
+// this hour or today, shared with the team's other apps, won't cover it.
+func TestApolloSyncWaitsForWindows(t *testing.T) {
+	for _, c := range []struct {
+		header, word string
+		wait         time.Duration
+	}{{"X-Hourly-Requests-Left", "this hour", time.Hour}, {"X-24-Hour-Requests-Left", "today", 24 * time.Hour}} {
+		t.Run(c.word, func(t *testing.T) {
+			f, k := apolloTeamFake(t)
+			for i := range 230 {
+				at := time.Date(2026, 3, 1, 0, 0, i, 0, time.UTC).Format("2006-01-02T15:04:05.000Z")
+				f.put("/api/v1/contacts/search", apolloContact(fmt.Sprintf("p-%03d", i), at, at, nil, nil, nil))
+			}
+			// Three pages of contacts: two more than the first.
+			f.header[c.header] = "1"
+			rows, err := apolloSyncAll(t, k)
+			var limit *RateLimitError
+			var r *RefusedError
+			if !errors.As(err, &limit) || !errors.As(err, &r) || time.Until(limit.Until) < c.wait-time.Minute ||
+				!strings.Contains(r.Message, "1 more requests to api/v1/contacts/search "+c.word) || len(rows["contacts"]) != 0 {
+				t.Fatalf("err = %v, %d contacts", err, len(rows["contacts"]))
+			}
+			if n := len(f.callsTo("/api/v1/contacts/search")); n != 1 {
+				t.Fatalf("%d contact pages asked", n)
+			}
+			// Two left covers it.
+			f.calls = nil
+			f.header[c.header] = "2"
+			if rows, err := apolloSyncAll(t, k); err != nil || len(rows["contacts"]) != 232 {
+				t.Fatalf("%v, %d contacts", err, len(rows["contacts"]))
+			}
+		})
+	}
+}
+
+// Outreach emails' search counts nothing: count finds its last page.
+func TestApolloCountsWhatASearchDoesntCount(t *testing.T) {
+	search := apolloSearchCap
+	apolloSearchCap = 1000
+	t.Cleanup(func() { apolloSearchCap = search })
+	emails, _ := apolloSourceOf("emails")
+	for _, c := range []struct {
+		n    int
+		over bool
+	}{{0, false}, {1, false}, {99, false}, {100, false}, {101, false}, {250, false}, {500, false}, {999, false}, {1000, true}, {1050, true}} {
+		f, k := newApolloFake(t)
+		for i := range c.n {
+			f.put("/api/v1/emailer_messages/search", apolloEmail(fmt.Sprintf("em-%04d", i)))
+		}
+		n, over, _, asked, err := k.client(apolloTestSource()).count(context.Background(), emails, -1)
+		switch {
+		case err != nil:
+			t.Fatalf("%d: %v", c.n, err)
+		case over != c.over || !over && n != c.n:
+			t.Errorf("%d emails: counted %d, over %v", c.n, n, over)
+		case asked != len(f.calls) || asked > 2+4:
+			// The first page, the last, then at most log2(10) halvings.
+			t.Errorf("%d emails: %d requests, %d said", c.n, len(f.calls), asked)
+		}
+	}
+	// A sync reads every page of what it counted.
+	f, k := apolloTeamFake(t)
+	f.records["/api/v1/emailer_messages/search"] = nil
+	for i := range 250 {
+		f.put("/api/v1/emailer_messages/search", apolloEmail(fmt.Sprintf("em-%04d", i)))
+	}
+	rows, err := apolloSyncAll(t, k)
+	if err != nil || len(rows["emails"]) != 250 {
+		t.Fatalf("%d emails, %v", len(rows["emails"]), err)
+	}
+	// One deleted mid-read moves one past the page read: the read fails.
+	f.before = func(path string, page int) {
+		if path == "/api/v1/emailer_messages/search" && page == 2 {
+			f.remove(path, "em-0000")
+		}
+	}
+	var r *RefusedError
+	if _, err := apolloSyncAll(t, k); !errors.As(err, &r) || !strings.Contains(r.Message, "outreach emails changed while Helix read them") {
+		t.Fatalf("err = %v", err)
+	}
+	f.before = nil
+	// A discovery counts them too: their read must fit the hour.
+	f.header["X-Rate-Limit-Hourly"] = "6"
+	d, err := k.Discover(context.Background(), Source{Secret: apolloTestKey, ForSync: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(d.Unavailable, func(u Unavailable) bool { return u.Name == "emails" }); i < 0 ||
+		!strings.Contains(d.Unavailable[i].Reason, "a full read of this team's outreach emails takes") {
+		t.Fatalf("unavailable = %v", d.Unavailable)
 	}
 }

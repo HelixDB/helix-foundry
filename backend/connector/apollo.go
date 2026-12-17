@@ -37,12 +37,30 @@ import (
 // minute's limit is waited out; an hour's or a day's is refused at once,
 // with when it lifts, so a sync never spends a window the team's other
 // Apollo apps need waiting on it, and the worker tries again later. So
-// every plan syncs at most once a day (MinInterval).
+// every plan syncs at most once a day (MinInterval). Before a sync reads
+// past each source's first page it checks every source's requests left
+// this hour and today (Apollo's X-Hourly-Requests-Left and
+// X-24-Hour-Requests-Left, which count the team's other apps' requests
+// too) cover its full read, and waits for the window to reset when one
+// doesn't, having spent one page of each.
 //
 // Apollo's searches show at most apolloSearchCap records (500 pages of
 // 100), and contacts and accounts can't be filtered by date to read past
 // that: a table over it is unavailable, saying so, and is never published
-// partly read.
+// partly read. Outreach emails' search counts nothing, so its records are
+// counted by finding its last page, halving the pages it may have (count).
+//
+// A full read of contacts, accounts or deals pages them oldest first, so a
+// record created mid-read comes last and is read; one deleted moves the
+// next ones back a place, one of them past the page read, which the read
+// tells by the count falling, or, beside records created as it read, by
+// the count growing less than the records it read that were created after
+// it began: either fails the read. Users, sequences, emails and tasks are
+// paged in the search's own order, which Apollo doesn't document, so a
+// record created ahead of the read repeats one already read: their read
+// fails only when the count fell, or it read fewer than its first page
+// counted. A record moved ahead of the read by an edit, at the same time
+// as one is created after it, can still be missed until the next read.
 //
 // Plans that follow changes read contacts updated since the last sync
 // (newest first, down to the cursor) with their list and sequence links,
@@ -281,6 +299,23 @@ type apolloProbe struct {
 	reason            string
 	dayLeft, dayLimit int
 	hourLimit         int
+	// asked is the requests the probe spent, its count's included.
+	asked int
+}
+
+// apolloWindow is what an answer's headers say of its endpoint's limits:
+// the requests left this hour and today, and their limits; -1 unsaid.
+type apolloWindow struct{ hourLeft, hourLimit, dayLeft, dayLimit int }
+
+func apolloWindowOf(header http.Header) apolloWindow {
+	read := func(name string) int {
+		if n, err := strconv.Atoi(header.Get(name)); err == nil {
+			return n
+		}
+		return -1
+	}
+	return apolloWindow{hourLeft: read("X-Hourly-Requests-Left"), hourLimit: read("X-Rate-Limit-Hourly"),
+		dayLeft: read("X-24-Hour-Requests-Left"), dayLimit: read("X-Rate-Limit-24-Hour")}
 }
 
 // Discover proves the key on the team's profile, then asks each source for
@@ -309,13 +344,12 @@ func (k *apolloKind) Discover(ctx context.Context, src Source) (Discovery, error
 		if err != nil {
 			return Discovery{}, err
 		}
-		pages := 1
-		if s.paged && p.total > 0 {
-			pages = (p.total + apolloPage - 1) / apolloPage
-		}
-		if p.reason == "" && p.hourLimit > 0 && pages > p.hourLimit {
+		pages := apolloPages(s, p.total)
+		// A sync spends this probe, then its own first page and count, then
+		// the rest of the pages, within one hour.
+		if need := pages + p.asked*2 - 1; p.reason == "" && p.hourLimit > 0 && need > p.hourLimit {
 			p.reason = fmt.Sprintf("a full read of this team's %s takes %d requests to %s, more than the %d an hour Apollo allows this team, so it could never finish",
-				s.what, pages, apolloEndpoints[s.path].scope, p.hourLimit)
+				s.what, need, apolloEndpoints[s.path].scope, p.hourLimit)
 		}
 		for _, table := range s.tables {
 			if p.reason != "" {
@@ -380,17 +414,40 @@ func (k *apolloKind) Streams(Source) []Stream { return nil }
 
 // SyncPass reads each source the tables need once, writing every table it
 // fills: one read of contacts writes contacts and their list and sequence
-// links. A search's records are read oldest first where the search can
-// order them so; one over Apollo's display limit fails the read rather
-// than publish part of it.
+// links. It first asks each source for its first page (and counts a search
+// that counts nothing), and reads no further when any source's requests
+// left this hour or today won't cover its full read: then it waits for that
+// window to reset (RateLimitError), having spent one page of each. A
+// search's records are read oldest first where the search can order them
+// so; one over Apollo's display limit fails the read rather than publish
+// part of it.
 func (k *apolloKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
 	written := slices.Clone(tables)
+	for _, t := range tables {
+		if _, ok := apolloTableOf(t.Name); !ok {
+			return written, invalid("Apollo has no table %q", t.Name)
+		}
+	}
 	c := k.client(src)
+	var sources []apolloSource
+	firsts := map[string]apolloFirst{}
 	for _, s := range apolloSources {
 		if !slices.ContainsFunc(tables, func(t Table) bool { return slices.Contains(s.tables, t.Name) }) {
 			continue
 		}
-		err := c.read(ctx, s, nil, func(raw map[string]any) error {
+		first, err := c.first(ctx, s)
+		if err != nil {
+			return written, err
+		}
+		if err := first.covered(s); err != nil {
+			return written, err
+		}
+		sources = append(sources, s)
+		firsts[s.path] = first
+	}
+	for _, s := range sources {
+		first := firsts[s.path]
+		err := c.read(ctx, s, nil, &first, func(raw map[string]any) error {
 			for _, table := range s.tables {
 				w := rows[table]
 				if w == nil {
@@ -408,12 +465,140 @@ func (k *apolloKind) SyncPass(ctx context.Context, src Source, tables []Table, r
 			return written, err
 		}
 	}
-	for _, t := range tables {
-		if _, ok := apolloTableOf(t.Name); !ok {
-			return written, invalid("Apollo has no table %q", t.Name)
+	return written, nil
+}
+
+// apolloFirst is a full read's first page of a source: its answer, when
+// Apollo answered it, the pages the whole read takes, and what the last
+// request to its endpoint said of its windows.
+type apolloFirst struct {
+	answer apolloAnswer
+	at     time.Time
+	pages  int
+	window apolloWindow
+	// counted is the records count found of a search whose answers count
+	// none, -1 for any other.
+	counted int
+}
+
+// first asks source s for the first page of its full read, counting the
+// records of a search whose answer counts none.
+func (c *apolloClient) first(ctx context.Context, s apolloSource) (apolloFirst, error) {
+	status, header, a, err := c.page(ctx, s, 1, apolloPage, nil)
+	if err != nil {
+		return apolloFirst{}, err
+	}
+	if status != http.StatusOK {
+		return apolloFirst{}, apolloStatus(s, status, nil)
+	}
+	if why := s.cap(a); why != "" {
+		return apolloFirst{}, refused(fmt.Errorf("%d %s, partial %v", a.total, s.what, a.partial), "%s", why)
+	}
+	first := apolloFirst{answer: a, window: apolloWindowOf(header), pages: apolloPages(s, a.total), counted: -1}
+	if at, err := http.ParseTime(header.Get("Date")); err == nil {
+		first.at = at
+	}
+	if s.paged && a.total < 0 && len(a.rows) >= apolloPage {
+		n, over, last, _, err := c.count(ctx, s, len(a.rows))
+		switch {
+		case err != nil:
+			return apolloFirst{}, err
+		case over:
+			return apolloFirst{}, refused(fmt.Errorf("a full last page of %s", s.what), "%s", s.cap(apolloAnswer{total: -1, partial: true}))
+		}
+		// Uncounted, a read ends at a page short of apolloPage, so a
+		// last page that is full takes one more, empty.
+		first.pages, first.counted = n/apolloPage+1, n
+		if last != nil {
+			first.window = apolloWindowOf(last)
 		}
 	}
-	return written, nil
+	return first, nil
+}
+
+// covered is why the requests left of s's endpoint this hour or today,
+// shared with the team's other Apollo apps, can't cover the rest of its
+// full read: a RateLimitError until the window resets. Nil when they can,
+// or when Apollo didn't say.
+func (f apolloFirst) covered(s apolloSource) error {
+	rest := f.pages - 1
+	scope := apolloEndpoints[s.path].scope
+	switch {
+	case f.window.hourLeft >= 0 && rest > f.window.hourLeft:
+		return refused(&RateLimitError{Until: time.Now().Add(time.Hour)},
+			"Apollo allows this team %d more requests to %s this hour, shared with its other Apollo apps, and a full read of its %s "+
+				"takes %d more; Helix will try again when the hour's limit resets", f.window.hourLeft, scope, s.what, rest)
+	case f.window.dayLeft >= 0 && rest > f.window.dayLeft:
+		return refused(&RateLimitError{Until: time.Now().Add(24 * time.Hour)},
+			"Apollo allows this team %d more requests to %s today, shared with its other Apollo apps, and a full read of its %s "+
+				"takes %d more; Helix will try again when the day's limit resets", f.window.dayLeft, scope, s.what, rest)
+	}
+	return nil
+}
+
+// apolloPages is how many pages a full read of s takes when it holds total
+// records (-1 unknown: one).
+func apolloPages(s apolloSource, total int) int {
+	if !s.paged || total <= 0 {
+		return 1
+	}
+	return (total + apolloPage - 1) / apolloPage
+}
+
+// count is how many records a search holds whose answer counts none
+// (outreach emails'), by finding its last page among the apolloSearchCap
+// it may show: Apollo's last page first, then halving. firstLen is how
+// many records its first page of apolloPage holds, -1 when unasked. over
+// says Apollo's last page is full, so the search holds more than it shows.
+// last is the headers of the last answer, and asked the requests spent.
+func (c *apolloClient) count(ctx context.Context, s apolloSource, firstLen int) (n int, over bool, last http.Header, asked int, err error) {
+	at := func(page int) (int, error) {
+		asked++
+		status, header, a, err := c.page(ctx, s, page, apolloPage, nil)
+		if err != nil {
+			return 0, err
+		}
+		if status != http.StatusOK {
+			return 0, apolloStatus(s, status, nil)
+		}
+		last = header
+		return len(a.rows), nil
+	}
+	maxPage := max(apolloSearchCap/apolloPage, 1)
+	if firstLen < 0 {
+		if firstLen, err = at(1); err != nil {
+			return 0, false, nil, asked, err
+		}
+	}
+	if firstLen < apolloPage || maxPage == 1 {
+		return firstLen, firstLen >= apolloPage, last, asked, nil
+	}
+	got, err := at(maxPage)
+	switch {
+	case err != nil:
+		return 0, false, nil, asked, err
+	case got >= apolloPage:
+		return 0, true, last, asked, nil
+	case got > 0:
+		return (maxPage-1)*apolloPage + got, false, last, asked, nil
+	}
+	// Page lo is full, page hi empty.
+	lo, hi := 1, maxPage
+	for hi-lo > 1 {
+		mid := (lo + hi) / 2
+		got, err := at(mid)
+		switch {
+		case err != nil:
+			return 0, false, nil, asked, err
+		case got == 0:
+			hi = mid
+		case got < apolloPage:
+			return (mid-1)*apolloPage + got, false, last, asked, nil
+		default:
+			lo = mid
+		}
+	}
+	return lo * apolloPage, false, last, asked, nil
 }
 
 // apolloRows are the rows table holds of one record of its source: the
@@ -886,19 +1071,28 @@ func (c *apolloClient) probe(ctx context.Context, s apolloSource, limit int) (ap
 	if err != nil {
 		return p, err
 	}
-	p.rows, p.total, p.reason = a.rows, a.total, s.cap(a)
+	p.rows, p.total, p.reason, p.asked = a.rows, a.total, s.cap(a), 1
 	if len(p.rows) > limit {
 		p.rows = p.rows[:limit]
 	}
-	if n, err := strconv.Atoi(header.Get("X-24-Hour-Requests-Left")); err == nil {
-		p.dayLeft = n
+	// A search that counts nothing is counted: a full read of it must fit
+	// the hour, as any other's.
+	if s.paged && p.total < 0 && p.reason == "" && len(a.rows) >= limit {
+		n, over, last, asked, err := c.count(ctx, s, -1)
+		if err != nil {
+			return p, err
+		}
+		p.asked += asked
+		if over {
+			p.reason = s.cap(apolloAnswer{total: -1, partial: true})
+		}
+		p.total = n
+		if last != nil {
+			header = last
+		}
 	}
-	if n, err := strconv.Atoi(header.Get("X-Rate-Limit-24-Hour")); err == nil {
-		p.dayLimit = n
-	}
-	if n, err := strconv.Atoi(header.Get("X-Rate-Limit-Hourly")); err == nil {
-		p.hourLimit = n
-	}
+	w := apolloWindowOf(header)
+	p.dayLeft, p.dayLimit, p.hourLimit = w.dayLeft, max(w.dayLimit, 0), max(w.hourLimit, 0)
 	return p, nil
 }
 
@@ -919,33 +1113,55 @@ func apolloStatus(s apolloSource, status int, body []byte) error {
 }
 
 // read writes every record of source s, through emit, once each: a list in
-// one answer, a search page by page. A search cut short or over Apollo's
-// display limit on any page fails the read, and so does a full read whose
-// count fell while it read (a deletion moved a record past a page) or that
-// showed fewer records than it counted. A change read (extra) takes what
-// it finds: its next read starts from a day before, and reads it again.
-func (c *apolloClient) read(ctx context.Context, s apolloSource, extra url.Values, emit func(map[string]any) error) error {
+// one answer, a search page by page, from first (its first page, already
+// asked) when given. A search cut short or over Apollo's display limit on
+// any page fails the read. So does a full read that may have missed a
+// record: its count fell while it read (a deletion moved a record past a
+// page); for a search read oldest first, it showed fewer records than it
+// counted at its end, or its count grew less than the records it read that
+// were created after it began (a deletion beside them); for any other, it
+// showed fewer than its first page counted (or count, for a search whose
+// answers count none). A change read (extra) takes
+// what it finds: its next read starts from a day before, and reads it
+// again.
+func (c *apolloClient) read(ctx context.Context, s apolloSource, extra url.Values, first *apolloFirst, emit func(map[string]any) error) error {
 	seen := map[string]struct{}{}
-	first := -1
+	counted := -1
+	began := time.Time{}
+	fresh := 0
+	// uncounted is what count found of a search whose answers count none.
+	uncounted := -1
+	if first != nil {
+		uncounted = first.counted
+	}
 	for page := 1; ; page++ {
-		status, _, a, err := c.page(ctx, s, page, apolloPage, extra)
-		if err != nil {
-			return err
-		}
-		if status != http.StatusOK {
-			return apolloStatus(s, status, nil)
+		var a apolloAnswer
+		if page == 1 && first != nil {
+			a, began = first.answer, first.at
+		} else {
+			status, header, got, err := c.page(ctx, s, page, apolloPage, extra)
+			if err != nil {
+				return err
+			}
+			if status != http.StatusOK {
+				return apolloStatus(s, status, nil)
+			}
+			a = got
+			if page == 1 {
+				if at, err := http.ParseTime(header.Get("Date")); err == nil {
+					began = at
+				}
+			}
 		}
 		if why := s.cap(a); why != "" {
 			return refused(fmt.Errorf("%d %s, partial %v", a.total, s.what, a.partial), "%s", why)
 		}
-		if first < 0 {
-			first = a.total
+		if counted < 0 {
+			counted = a.total
 		}
-		// A full read pages in the order records were created, so one
-		// added mid-read comes last and is read, but one deleted moves the
-		// next ones back a place, and one of them past the page read.
-		if extra == nil && a.total >= 0 && a.total < first {
-			return refused(fmt.Errorf("%d %s, then %d", first, s.what, a.total),
+		full := extra == nil && a.total >= 0
+		if full && a.total < counted {
+			return refused(fmt.Errorf("%d %s, then %d", counted, s.what, a.total),
 				"Apollo's %s changed while Helix read them; Helix will read them again", s.what)
 		}
 		for _, row := range a.rows {
@@ -957,6 +1173,9 @@ func (c *apolloClient) read(ctx context.Context, s apolloSource, extra url.Value
 				continue
 			}
 			seen[id] = struct{}{}
+			if apolloCreatedAfter(row, began) {
+				fresh++
+			}
 			if err := emit(row); err != nil {
 				return err
 			}
@@ -965,8 +1184,19 @@ func (c *apolloClient) read(ctx context.Context, s apolloSource, extra url.Value
 			return nil
 		}
 		if len(a.rows) < apolloPage || a.total >= 0 && page*apolloPage >= a.total {
-			if extra == nil && a.total >= 0 && len(seen) < a.total {
-				return refused(fmt.Errorf("%d of %d %s", len(seen), a.total, s.what),
+			if !full {
+				if extra == nil && len(seen) < uncounted {
+					return refused(fmt.Errorf("%d read of %d %s", len(seen), uncounted, s.what),
+						"Apollo's %s changed while Helix read them; Helix will read them again", s.what)
+				}
+				return nil
+			}
+			short := len(seen) < counted
+			if s.sort != "" {
+				short = len(seen) < a.total || a.total-counted < fresh
+			}
+			if short {
+				return refused(fmt.Errorf("%d read of %d %s, then %d, %d created since", len(seen), counted, s.what, a.total, fresh),
 					"Apollo's %s changed while Helix read them; Helix will read them again", s.what)
 			}
 			return nil
@@ -976,4 +1206,24 @@ func (c *apolloClient) read(ctx context.Context, s apolloSource, extra url.Value
 				apolloSearchCap, s.what)
 		}
 	}
+}
+
+// apolloCreatedSkew is how much later than a read's first answer a record
+// must be created to count as created after the read began, so a clock
+// of Apollo's a little ahead of another never makes a record counted at
+// the start look new.
+const apolloCreatedSkew = time.Minute
+
+// apolloCreatedAfter says row was created after began (with
+// apolloCreatedSkew to spare); false when either time is unknown.
+func apolloCreatedAfter(row map[string]any, began time.Time) bool {
+	if began.IsZero() {
+		return false
+	}
+	created, ok := row["created_at"].(string)
+	if !ok {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339Nano, created)
+	return err == nil && at.After(began.Add(apolloCreatedSkew))
 }
