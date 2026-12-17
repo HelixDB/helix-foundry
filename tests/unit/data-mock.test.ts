@@ -1428,10 +1428,10 @@ describe("testing and creating", () => {
     ]);
 
     expect(
-      tested({ apollo: { apiKey: key("free") } }).discovery.unavailable,
+      tested({ apollo: { apiKey: key("noplan") } }).discovery.unavailable,
     ).toEqual([
-      "sequences: Apollo serves api/v1/emailer_campaigns/search through its API only to teams on a paid Apollo plan (Basic or higher)",
-      "emails: Apollo serves api/v1/emailer_messages/search through its API only to teams on a paid Apollo plan (Basic or higher)",
+      "sequences: Apollo serves api/v1/emailer_campaigns/search through its API only to some Apollo plans, and not to this team's",
+      "emails: Apollo serves api/v1/emailer_messages/search through its API only to some Apollo plans, and not to this team's",
     ]);
     const noscope = tested({ apollo: { apiKey: key("noscope") } });
     expect(noscope.discovery.unavailable).toEqual([

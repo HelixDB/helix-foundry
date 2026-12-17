@@ -119,8 +119,9 @@ import { layout, type Listed } from "./data-files";
 //   and accounting_types unavailable).
 //   An Apollo key (apollo.go) is any 12 to 200 printable ASCII characters
 //   without a space; one containing "bad" is rejected, "deactivated" is
-//   of a workspace Apollo turned off (the test fails), "free" a team on
-//   Apollo's Free plan (sequences and emails unavailable: a paid plan),
+//   of a workspace Apollo turned off (the test fails), "noplan" a team
+//   whose plan Apollo serves no sequences or emails through its API (both
+//   unavailable),
 //   "noscope" a key that lacks the tasks and outreach emails endpoints
 //   (tasks and emails unavailable, naming each), "big" a team with more
 //   contacts than one search shows (contacts, contact_lists and
@@ -9777,8 +9778,8 @@ const apolloScopes: Record<string, string> = {
 };
 
 // apollo.go's Discover, in its words. A key containing "deactivated" is of
-// a workspace Apollo turned off (the test fails), "free" a team on the
-// Free plan (sequences and emails need a paid one), "noscope" a key that
+// a workspace Apollo turned off (the test fails), "noplan" a team whose
+// plan Apollo serves no sequences or emails through its API, "noscope" a key that
 // lacks the tasks and outreach emails endpoints, "big" a team with more
 // contacts than one search shows, and "lowbudget" one with 40 of the day's
 // 600 requests left.
@@ -9788,8 +9789,8 @@ function discoverApollo(secret: string): ConnectorDiscovery | SourceError {
       "Apollo turned off API access because this Apollo workspace is no longer active; reactivate it in Apollo, then test the connection again",
     );
   const why = (name: string) =>
-    secret.includes("free") && (name === "sequences" || name === "emails")
-      ? `Apollo serves ${apolloScopes[name]} through its API only to teams on a paid Apollo plan (Basic or higher)`
+    secret.includes("noplan") && (name === "sequences" || name === "emails")
+      ? `Apollo serves ${apolloScopes[name]} through its API only to some Apollo plans, and not to this team's`
       : secret.includes("noscope") && (name === "tasks" || name === "emails")
         ? `the API key may not call ${apolloScopes[name]}; tick it for the key in Apollo › Settings › Integrations › API Keys`
         : secret.includes("big") &&

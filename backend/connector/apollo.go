@@ -272,21 +272,26 @@ func (k *apolloKind) Prepare(src Source) (json.RawMessage, error) {
 }
 
 // apolloProbe is what one source's first page said: its rows, its count
-// (-1 for a list that gives none), why the key can't read it, and the
-// day's requests left of its endpoint (-1 unsaid) against its limit.
+// (-1 for a list that gives none), why the key can't read it, the day's
+// requests left of its endpoint (-1 unsaid) against its limit, and the
+// endpoint's hourly limit (0 unsaid). Apollo counts each endpoint apart.
 type apolloProbe struct {
 	rows              []map[string]any
 	total             int
 	reason            string
 	dayLeft, dayLimit int
+	hourLimit         int
 }
 
 // Discover proves the key on the team's profile, then asks each source for
 // its first page (a test's five records, its preview; a sync's one): a
 // source the key may not call, or that the team's plan doesn't serve, and
 // a search over Apollo's display limit, is unavailable with why, so a sync
-// never publishes it partly read. A key that may read nothing is refused.
-// A test warns when a source's daily requests left won't cover a full read.
+// never publishes it partly read. So is a search whose full read takes more
+// requests than its endpoint's hourly limit: an hour's limit fails the sync,
+// and its retry would start the read over, never finishing. A key that may
+// read nothing is refused. A test warns when a source's daily requests left
+// won't cover a full read.
 func (k *apolloKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	c := k.client(src)
 	if _, err := c.team(ctx); err != nil {
@@ -304,6 +309,14 @@ func (k *apolloKind) Discover(ctx context.Context, src Source) (Discovery, error
 		if err != nil {
 			return Discovery{}, err
 		}
+		pages := 1
+		if s.paged && p.total > 0 {
+			pages = (p.total + apolloPage - 1) / apolloPage
+		}
+		if p.reason == "" && p.hourLimit > 0 && pages > p.hourLimit {
+			p.reason = fmt.Sprintf("a full read of this team's %s takes %d requests to %s, more than the %d an hour Apollo allows this team, so it could never finish",
+				s.what, pages, apolloEndpoints[s.path].scope, p.hourLimit)
+		}
 		for _, table := range s.tables {
 			if p.reason != "" {
 				reasons[table] = p.reason
@@ -318,10 +331,6 @@ func (k *apolloKind) Discover(ctx context.Context, src Source) (Discovery, error
 			}
 		}
 		if p.reason == "" && p.dayLeft >= 0 {
-			pages := 1
-			if s.paged && p.total > 0 {
-				pages = (p.total + apolloPage - 1) / apolloPage
-			}
 			if p.dayLeft < pages || p.dayLimit > 0 && p.dayLeft*10 < p.dayLimit {
 				warnings = append(warnings, fmt.Sprintf("Apollo allows this team %d more requests to %s today, shared with its other Apollo apps; a full read of its %s takes about %d",
 					p.dayLeft, apolloEndpoints[s.path].scope, s.what, pages))
@@ -699,9 +708,9 @@ func (c *apolloClient) team(ctx context.Context) (string, error) {
 	return profile.TeamID, nil
 }
 
-// apolloPaidPlan is why a table is unavailable on a team whose plan has no
+// apolloPlanRefused is why a table is unavailable on a team whose plan has no
 // API access to its endpoint.
-const apolloPaidPlan = "Apollo serves %s through its API only to teams on a paid Apollo plan (Basic or higher)"
+const apolloPlanRefused = "Apollo serves %s through its API only to some Apollo plans, and not to this team's"
 
 // apolloUnreadable is why path's answer of status means the key can't read
 // it; empty when it says nothing of the kind.
@@ -713,7 +722,7 @@ func apolloUnreadable(path string, status int, body []byte) string {
 	e := apolloErrorOf(body)
 	switch {
 	case e.Details.Code == "AUTH.AUTHORIZATION.API_ACCESS_NOT_ENABLED" || strings.Contains(e.text(), "paid plans"):
-		return fmt.Sprintf(apolloPaidPlan, scope)
+		return fmt.Sprintf(apolloPlanRefused, scope)
 	case e.Details.Code == "AUTH.AUTHORIZATION.ENDPOINT_ACCESS_DENIED":
 		return fmt.Sprintf("the API key may not call %s; tick it for the key in Apollo › Settings › Integrations › API Keys", scope)
 	}
@@ -886,6 +895,9 @@ func (c *apolloClient) probe(ctx context.Context, s apolloSource, limit int) (ap
 	}
 	if n, err := strconv.Atoi(header.Get("X-Rate-Limit-24-Hour")); err == nil {
 		p.dayLimit = n
+	}
+	if n, err := strconv.Atoi(header.Get("X-Rate-Limit-Hourly")); err == nil {
+		p.hourLimit = n
 	}
 	return p, nil
 }

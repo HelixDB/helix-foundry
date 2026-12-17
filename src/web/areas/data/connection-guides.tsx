@@ -766,11 +766,11 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
       <li>
         Apollo limits each endpoint’s requests per team by the minute, hour and
-        day (600 a day on the Free plan), shared with your other Apollo apps, so
-        Foundry syncs once a day. Its API shows at most 50,000 records in one
-        search: a team with more contacts, accounts, deals, emails or tasks than
-        that can’t sync that table. Sequences and outreach emails need a paid
-        Apollo plan. Apollo lists no deletes: a deleted record leaves Foundry at
+        day (on the Free plan 50, 200 and 600), shared with your other Apollo
+        apps, so Foundry syncs once a day. Its API shows at most 50,000 records
+        in one search, and Foundry reads 100 a request: a team with more
+        contacts, accounts, deals, emails or tasks than that, or than an hour’s
+        requests can read, can’t sync that table. Apollo lists no deletes: a deleted record leaves Foundry at
         the daily full read. Delete the key in Apollo to revoke Foundry’s
         access.
       </li>

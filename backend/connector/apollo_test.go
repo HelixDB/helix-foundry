@@ -511,6 +511,7 @@ func TestApolloDiscover(t *testing.T) {
 	f, k := apolloTeamFake(t)
 	f.header["X-24-Hour-Requests-Left"] = "590"
 	f.header["X-Rate-Limit-24-Hour"] = "600"
+	f.header["X-Rate-Limit-Hourly"] = "200"
 	d, err := k.Discover(context.Background(), apolloTestSource())
 	if err != nil {
 		t.Fatal(err)
@@ -571,6 +572,11 @@ func TestApolloDiscoverUnavailable(t *testing.T) {
 		body: `{"error":"This endpoint is only available to Apollo users on paid plans."}`}
 	f.total["/api/v1/contacts/search"] = 50_001
 	f.partial["/api/v1/accounts/search"] = true
+	// Apollo's Free plan allows 200 requests an hour to each endpoint: a
+	// read of 20,001 deals takes 201, which an hour's limit would cut short
+	// at every retry.
+	f.total["/api/v1/opportunities/search"] = 20_001
+	f.header["X-Rate-Limit-Hourly"] = "200"
 	f.header["X-24-Hour-Requests-Left"] = "40"
 	f.header["X-Rate-Limit-24-Hour"] = "600"
 	d, err := k.Discover(context.Background(), apolloTestSource())
@@ -583,13 +589,14 @@ func TestApolloDiscoverUnavailable(t *testing.T) {
 	}
 	want := map[string]string{
 		"tasks":             "the API key may not call api/v1/tasks/search; tick it",
-		"sequences":         "only to teams on a paid Apollo plan (Basic or higher)",
-		"emails":            "Apollo serves api/v1/emailer_messages/search through its API only to teams on a paid Apollo plan",
+		"sequences":         "only to some Apollo plans, and not to this team's",
+		"emails":            "Apollo serves api/v1/emailer_messages/search through its API only to some Apollo plans",
 		"contacts":          "at most 50000 contacts in one search and this team has 50001",
 		"contact_lists":     "at most 50000 contacts",
 		"sequence_contacts": "at most 50000 contacts",
 		"accounts":          "at most 10000 accounts",
 		"account_lists":     "at most 10000 accounts",
+		"deals":             "takes 201 requests to deals/api/v1/opportunities/search, more than the 200 an hour",
 	}
 	if len(reasons) != len(want) {
 		t.Fatalf("unavailable = %v", reasons)
@@ -599,7 +606,7 @@ func TestApolloDiscoverUnavailable(t *testing.T) {
 			t.Errorf("%s: %q, want it to say %q", name, reasons[name], part)
 		}
 	}
-	// Deals take one page with 40 requests left of 600, under a tenth.
+	// The stages take one page each with 40 requests left of 600, under a tenth.
 	if len(d.Warnings) == 0 || !strings.Contains(d.Warnings[0], "40 more requests") {
 		t.Fatalf("warnings = %v", d.Warnings)
 	}

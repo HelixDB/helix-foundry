@@ -843,7 +843,7 @@ test("connects Apollo with a scoped API key and says what the key or plan can't 
     "Apollo rejected the API key; make a new one in Settings › Integrations › API Keys and enter it",
   );
   // A Free team reads the rest; sequences and outreach emails need a paid plan.
-  await keyField.fill(keyOf("free"));
+  await keyField.fill(keyOf("noplan"));
   await test();
   const objects = addData(page).getByRole("group", {
     name: "Apollo objects this key can read",
@@ -851,8 +851,8 @@ test("connects Apollo with a scoped API key and says what the key or plan can't 
   const listed = objects.locator(".table-selection > [role=listitem]");
   await expect(listed).toHaveCount(13);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
-    "sequences: Apollo serves api/v1/emailer_campaigns/search through its API only to teams on a paid Apollo plan (Basic or higher)",
-    "emails: Apollo serves api/v1/emailer_messages/search through its API only to teams on a paid Apollo plan (Basic or higher)",
+    "sequences: Apollo serves api/v1/emailer_campaigns/search through its API only to some Apollo plans, and not to this team's",
+    "emails: Apollo serves api/v1/emailer_messages/search through its API only to some Apollo plans, and not to this team's",
   ]);
   await keyField.fill(key);
   await test();
