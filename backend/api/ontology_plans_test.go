@@ -252,7 +252,8 @@ func (h *planHarness) stepVersion(p *foundryv1.OntologyPlan, def json.RawMessage
 
 func codeOf(err error) codes.Code { return status.Code(err) }
 
-// With the flag off, every plan RPC is refused with its reason.
+// With the flag off, every plan RPC but reading a plan, pausing and
+// cancelling one is refused with its reason.
 func TestPlanRPCsFlagOff(t *testing.T) {
 	h := newPlanHarness(t)
 	h.s.deps.Cfg.Foundry.Ontology.SplitSubgraphs = false
@@ -268,16 +269,16 @@ func TestPlanRPCsFlagOff(t *testing.T) {
 			return err
 		},
 		"create": func() error { _, err := h.create(ctx, h.addSales(false)); return err },
-		"get": func() error {
-			_, err := h.s.GetOntologyPlan(ctx, &foundryv1.GetOntologyPlanRequest{WorkspaceId: ws, OntologyId: o, PlanId: "p"})
-			return err
-		},
 		"update": func() error {
 			_, err := h.s.UpdateOntologyPlan(ctx, &foundryv1.UpdateOntologyPlanRequest{WorkspaceId: ws, OntologyId: o, PlanId: "p"})
 			return err
 		},
-		"run": func() error {
-			_, err := h.run(ctx, &foundryv1.OntologyPlan{Id: "p"}, &foundryv1.OntologyPlanPause{})
+		"confirm": func() error {
+			_, err := h.run(ctx, &foundryv1.OntologyPlan{Id: "p"}, &foundryv1.OntologyPlanConfirm{})
+			return err
+		},
+		"continue": func() error {
+			_, err := h.run(ctx, &foundryv1.OntologyPlan{Id: "p"}, &foundryv1.OntologyPlanContinue{})
 			return err
 		},
 		"verify": func() error {
@@ -294,10 +295,48 @@ func TestPlanRPCsFlagOff(t *testing.T) {
 		assert.Equal(t, codes.FailedPrecondition, codeOf(err), name)
 		assert.Equal(t, reasonSplitOff, reason(err), name)
 	}
-	// The ontology says so too, and names no plan.
+	// The ontology says so too.
 	list, err := h.s.ListFoundryOntologies(ctx, &foundryv1.ListFoundryOntologiesRequest{WorkspaceId: ws})
 	require.NoError(t, err)
 	assert.False(t, list.GetSubgraphPlans())
+}
+
+// A plan made while the flag was on keeps other writers out until it ends,
+// so with the flag off it is still shown, read, paused and cancelled: never
+// stranded.
+func TestPlanFlagOffEndsLivePlans(t *testing.T) {
+	h := newPlanHarness(t)
+	h.core()
+	p, err := h.create(h.as("user-ada"), h.addSales(true))
+	require.NoError(t, err)
+	p, err = h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanConfirm{})
+	require.NoError(t, err)
+	h.s.deps.Cfg.Foundry.Ontology.SplitSubgraphs = false
+
+	// Running: shown, read and paused.
+	one, err := h.s.GetFoundryOntology(h.as("user-alan"), &foundryv1.GetFoundryOntologyRequest{WorkspaceId: h.ws, OntologyId: h.o.ID})
+	require.NoError(t, err)
+	assert.Equal(t, p.GetId(), one.GetOntology().GetLivePlan().GetId())
+	p = h.get(p.GetId())
+	p, err = h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanPause{})
+	require.NoError(t, err)
+	assert.True(t, p.GetPauseRequested())
+
+	// Holding: shown, keeps Generate out, cancelled.
+	h.stepVersion(p, splitDefinition(t, map[string][]string{"core": {}, "sales": {"core"}}, map[string][]string{"core": {"Tcore"}}, nil, ""), 10)
+	p = h.hold(p.GetId(), foundrymodel.PlanHold{Reason: foundrymodel.HoldPaused, Entry: 1})
+	list, err := h.s.ListFoundryOntologies(h.as("user-alan"), &foundryv1.ListFoundryOntologiesRequest{WorkspaceId: h.ws})
+	require.NoError(t, err)
+	require.Len(t, list.GetOntologies(), 1)
+	assert.Equal(t, "paused", list.GetOntologies()[0].GetLivePlan().GetHoldReason())
+	_, err = h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanContinue{})
+	assert.Equal(t, reasonSplitOff, reason(err), "driving it on needs the flag")
+	cancelled, err := h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanCancel{})
+	require.NoError(t, err)
+	assert.Equal(t, "cancelled", cancelled.GetState())
+	one, err = h.s.GetFoundryOntology(h.as("user-alan"), &foundryv1.GetFoundryOntologyRequest{WorkspaceId: h.ws, OntologyId: h.o.ID})
+	require.NoError(t, err)
+	assert.Nil(t, one.GetOntology().GetLivePlan(), "the ontology is free again")
 }
 
 func TestProposeOntologyPlan(t *testing.T) {
@@ -614,18 +653,21 @@ func TestRunOntologyPlanContinue(t *testing.T) {
 		low := int64(400_000)
 		_, err = h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanContinue{MaxUsdMicros: &low})
 		assert.Equal(t, codes.InvalidArgument, codeOf(err), "above what it spent")
-		// The ceiling raised, the review after the first entry still holds it:
-		// nothing is written.
+		// The ceiling raised, the review after the first entry still holds
+		// it: the plan holds for that review, the new ceiling kept.
 		high := int64(5_000_000)
-		_, err = h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanContinue{MaxUsdMicros: &high})
-		assert.Equal(t, codes.FailedPrecondition, codeOf(err))
-		assert.Equal(t, "holding", h.get(p.GetId()).GetState())
-
-		// Paused after the review was acknowledged: continue clears the pause.
-		p = h.hold(p.GetId(), foundrymodel.PlanHold{Reason: foundrymodel.HoldReview, Entry: 0})
-		p, err = h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanContinue{})
+		reviewing, err := h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanContinue{MaxUsdMicros: &high})
 		require.NoError(t, err)
+		assert.Equal(t, "holding", reviewing.GetState())
+		assert.Equal(t, "review", reviewing.GetHoldReason())
+		assert.EqualValues(t, 0, reviewing.GetHoldEntry())
+		assert.EqualValues(t, high, reviewing.GetMaxUsdMicros())
+		assert.Len(t, reviewing.GetSteps(), 1, "nothing queued")
+		_, err = h.run(h.as("user-ada"), reviewing, &foundryv1.OntologyPlanContinue{MaxUsdMicros: &high})
+		require.NoError(t, err, "the review continues")
+		p = h.get(p.GetId())
 		require.NoError(t, h.store.CancelOntologyGeneration(context.Background(), h.o.ID, p.GetSteps()[1].GetGenerationId()))
+
 		p = h.hold(p.GetId(), foundrymodel.PlanHold{Reason: foundrymodel.HoldFailed, Entry: 1, Detail: "this step was cancelled"})
 		failedAgain, err := h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanContinue{})
 		require.NoError(t, err, "a failed entry is drafted again")
@@ -650,9 +692,102 @@ func TestRunOntologyPlanContinue(t *testing.T) {
 		require.NoError(t, err)
 		p = h.get(p.GetId())
 		assert.True(t, p.GetPauseRequested())
-		_, err = h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanContinue{})
-		assert.Equal(t, codes.FailedPrecondition, codeOf(err), "the last step was cancelled: the plan holds failed")
-		assert.True(t, h.get(p.GetId()).GetPauseRequested(), "nothing written")
+		failed, err := h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanContinue{})
+		require.NoError(t, err)
+		assert.Equal(t, "failed", failed.GetHoldReason(), "the last step was cancelled: the plan holds failed")
+		assert.False(t, failed.GetPauseRequested(), "continuing resumes")
+	})
+
+	// A pause asked for while a step ran, which the plan then held for a
+	// review: continuing the review resumes it rather than holding paused
+	// (which every continue would refuse).
+	t.Run("a pause asked for during a step is cleared by the next continue", func(t *testing.T) {
+		h, p := confirmed(t, "")
+		p, err := h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanPause{})
+		require.NoError(t, err)
+		assert.True(t, p.GetPauseRequested())
+		p = h.hold(p.GetId(), foundrymodel.PlanHold{Reason: foundrymodel.HoldReview, Entry: 0})
+		got, err := h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanContinue{})
+		require.NoError(t, err)
+		assert.Equal(t, "running", got.GetState())
+		assert.False(t, got.GetPauseRequested())
+		require.Len(t, got.GetSteps(), 2, "the next entry is queued")
+	})
+
+	// A review past the ceiling: continuing the review holds the plan at
+	// the ceiling, whose Raise then goes on.
+	t.Run("a review past the ceiling continues to the ceiling's hold", func(t *testing.T) {
+		h := newPlanHarness(t)
+		h.core()
+		p, err := h.create(h.as("user-ada"), h.addSales(true))
+		require.NoError(t, err)
+		low := int64(100_000)
+		p, err = h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanConfirm{MaxUsdMicros: &low})
+		require.NoError(t, err)
+		h.stepVersion(p, coreSales(t, ""), 400_000)
+		p = h.hold(p.GetId(), foundrymodel.PlanHold{Reason: foundrymodel.HoldReview, Entry: 0})
+		ceiling, err := h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanContinue{})
+		require.NoError(t, err)
+		assert.Equal(t, "holding", ceiling.GetState())
+		assert.Equal(t, "ceiling", ceiling.GetHoldReason())
+		assert.EqualValues(t, 1, ceiling.GetHoldEntry())
+		stored, err := h.store.GetOntologyPlan(context.Background(), h.o.ID, p.GetId())
+		require.NoError(t, err)
+		assert.Equal(t, []string{p.GetSteps()[0].GetGenerationId()}, stored.Acknowledged, "the review was acknowledged")
+		high := int64(5_000_000)
+		raised, err := h.run(h.as("user-ada"), ceiling, &foundryv1.OntologyPlanContinue{MaxUsdMicros: &high})
+		require.NoError(t, err)
+		assert.Equal(t, "running", raised.GetState())
+		require.Len(t, raised.GetSteps(), 2)
+	})
+
+	// Skipping what the last entry's step wanted leaves nothing to draft:
+	// the plan runs, for the run sweep to end it.
+	t.Run("skipping on the last entry leaves the plan to end", func(t *testing.T) {
+		h := newPlanHarness(t)
+		h.core()
+		p, err := h.create(h.as("user-ada"), h.addSales(false))
+		require.NoError(t, err)
+		p, err = h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanConfirm{})
+		require.NoError(t, err)
+		h.stepVersion(p, coreSales(t, `{"exports": [{"subgraph": "core", "type": "Contact"}]}`), 400_000)
+		p = h.hold(p.GetId(), foundrymodel.PlanHold{Reason: foundrymodel.HoldExportsWanted, Entry: 0})
+		got, err := h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanContinue{Exports: foundryv1.OntologyPlanExports_ONTOLOGY_PLAN_EXPORTS_SKIP})
+		require.NoError(t, err)
+		assert.Equal(t, "running", got.GetState())
+		assert.Len(t, got.GetSteps(), 1)
+	})
+
+	// A capped step's continue that then failed is tried again over the
+	// newest finished version: the stopped-early one is never the head.
+	t.Run("a retry after a capped step builds on the finished head", func(t *testing.T) {
+		h, p := confirmed(t, "")
+		head := h.get(p.GetId()).GetHeadVersionId()
+		p = h.hold(p.GetId(), foundrymodel.PlanHold{Reason: foundrymodel.HoldReview, Entry: 0})
+		p, err := h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanContinue{})
+		require.NoError(t, err)
+		stopped := map[string]any{}
+		require.NoError(t, json.Unmarshal(splitDefinition(t, map[string][]string{"core": {}, "sales": {"core"}, "billing": {"core"}}, nil, nil, ""), &stopped))
+		stopped["status"] = "budget_exhausted"
+		def, err := json.Marshal(stopped)
+		require.NoError(t, err)
+		h.stepVersion(p, def, 100_000)
+		p = h.get(p.GetId())
+		assert.Equal(t, head, p.GetHeadVersionId(), "a stopped-early version is not the head")
+		assert.False(t, p.GetSteps()[1].GetFinished())
+		p = h.hold(p.GetId(), foundrymodel.PlanHold{Reason: foundrymodel.HoldCapped, Entry: 1})
+		for range 2 {
+			p, err = h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanContinue{})
+			require.NoError(t, err)
+			last := p.GetSteps()[len(p.GetSteps())-1]
+			assert.Equal(t, "draft", last.GetMode(), "billing is not in the finished head")
+			next, err := h.store.GetOntologyGeneration(context.Background(), h.o.ID, last.GetGenerationId())
+			require.NoError(t, err)
+			assert.Equal(t, head, next.Input.BaseVersionID)
+			// The step fails: Try again builds on the same head.
+			h.finish(last.GetGenerationId(), foundrymodel.OntologyGenerationOutcome{Status: foundrymodel.OntologyGenerationFailed, Error: "the provider failed"})
+			p = h.hold(p.GetId(), foundrymodel.PlanHold{Reason: foundrymodel.HoldFailed, Entry: 1, Detail: "the provider failed"})
+		}
 	})
 }
 

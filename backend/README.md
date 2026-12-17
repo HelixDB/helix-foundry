@@ -98,6 +98,8 @@ UPDATE foundry_ontology_generations SET status='failed', active_key=NULL, error=
    AND (plan_id IS NOT NULL OR JSON_EXTRACT(input,'$.propose') IS NOT NULL);
 ```
 
+A version a plan step made stays readable by the site and loads, but not by a 4.48.0 engine: its draft's `left_out` entries name their `subgraph`, which 4.48.0 refuses. After rollback such a version can't be revised (the Edit tab's `:revise` fails with an invalid draft), and a Generate over it as the current version drafts from the sources alone, dropping its subgraphs. Before rolling back, make a version no plan step made current (or draft one whole on 4.49.0), so later drafts build on it.
+
 **Not yet in the MCP.** No MCP tool reads or writes plans (deferred until the site's flow is proven, with the onboarding prompts' plan step and the `helix-foundry-onboarding` skill's). Meanwhile `helix_foundry_get_generation` shows a proposal as a succeeded generation with no `result_version_id`, and a plan step as any generation (neither carries `plan_step` or `proposal`); `generate_ontology` and the operations that revise a version, refused while a plan runs, return the API's sentence.
 
 ## Founder

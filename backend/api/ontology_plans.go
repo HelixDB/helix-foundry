@@ -362,9 +362,9 @@ func (s *Service) GetOntologyPlan(ctx context.Context, req *foundryv1.GetOntolog
 	if err != nil {
 		return nil, err
 	}
-	if err := s.splitOff(o.WorkspaceID); err != nil {
-		return nil, err
-	}
+	// Read whatever foundry.ontology.split_subgraphs says: a plan made while
+	// it was on keeps other writers out until it ends, so it can always be
+	// seen, paused and cancelled.
 	return s.planResponse(ctx, o.ID, req.GetPlanId())
 }
 
@@ -440,24 +440,35 @@ func (s *Service) UpdateOntologyPlan(ctx context.Context, req *foundryv1.UpdateO
 //     exports APPLY queues a partition revision of the head adding what the
 //     step wanted, and the entry's uses with it; failed queues the entry
 //     again; capped continues the stopped step's draft; ceiling needs
-//     max_usd_micros above what the run spent; paused clears the pause; the
-//     rest build the next step again. A step that still can't be built is
-//     FAILED_PRECONDITION and nothing is written;
+//     max_usd_micros above what the run spent; the rest build the next
+//     step again. Continue is the resume: it clears a pause asked for. A
+//     move that leads to another hold (a review past the ceiling, say)
+//     writes that hold with what the continue settled; the same hold again,
+//     or a step that still can't be built, is FAILED_PRECONDITION and
+//     nothing is written; nothing left to draft leaves the plan running for
+//     the run sweep to end;
 //   - pause (running): the run holds once its live step ends;
 //   - cancel (proposed, running or holding): the plan ends cancelled, and
 //     its live step is cancelled after.
+//
+// Confirm and continue need foundry.ontology.split_subgraphs; pause and
+// cancel don't, so a plan made while it was on can always be ended.
 func (s *Service) RunOntologyPlan(ctx context.Context, req *foundryv1.RunOntologyPlanRequest) (*foundryv1.OntologyPlanResponse, error) {
 	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
 	if err != nil {
 		return nil, err
 	}
 	ws := o.WorkspaceID
-	if err := s.splitOff(ws); err != nil {
-		return nil, err
-	}
 	_, drives := req.GetAction().(*foundryv1.RunOntologyPlanRequest_Confirm)
 	if _, continues := req.GetAction().(*foundryv1.RunOntologyPlanRequest_Continue); continues {
 		drives = true
+	}
+	if drives {
+		// Pause and cancel end what a plan made while the flag was on
+		// holds, whatever it says now; only driving one on needs it.
+		if err := s.splitOff(ws); err != nil {
+			return nil, err
+		}
 	}
 	userID, err := s.planWriterOf(ctx, ws, drives)
 	if err != nil {
@@ -506,6 +517,8 @@ func (s *Service) advancePlan(ctx context.Context, o *foundrymodel.FoundryOntolo
 	case errors.Is(err, foundrystore.ErrNotContinuable):
 		// continuePlan drafts the entry again.
 		return err
+	case errors.Is(err, foundrystore.ErrPlanBaseMoved):
+		return status.Error(codes.FailedPrecondition, planBaseMovedMessage)
 	case errors.Is(err, foundrystore.ErrConflict):
 		// The plan moved on, or a generation of the ontology is live.
 		if now, readErr := s.ontologyPlan(ctx, o.ID, plan.ID); readErr == nil && now.Revision == plan.Revision {
@@ -519,6 +532,10 @@ func (s *Service) advancePlan(ctx context.Context, o *foundrymodel.FoundryOntolo
 	}
 	return status.Errorf(codes.Internal, "advance plan: %v", err)
 }
+
+// planBaseMovedMessage refuses a confirm over a base that is no longer
+// the ontology's newest version.
+const planBaseMovedMessage = "a newer version exists; reopen the plan on it"
 
 // confirmPlan is RunOntologyPlan's confirm.
 func (s *Service) confirmPlan(ctx context.Context, o *foundrymodel.FoundryOntology, plan *foundrymodel.OntologyPlan, userID string,
@@ -551,7 +568,7 @@ func (s *Service) confirmPlan(ctx context.Context, o *foundrymodel.FoundryOntolo
 		newestID = newest[0].ID
 	}
 	if base := plan.BaseVersionID; (base == nil) != (newestID == "") || base != nil && *base != newestID {
-		return status.Error(codes.FailedPrecondition, "a newer version exists; reopen the plan on it")
+		return status.Error(codes.FailedPrecondition, planBaseMovedMessage)
 	}
 	review := true
 	if confirm.ReviewAfterFirst != nil {
@@ -620,9 +637,12 @@ func (s *Service) continuePlan(ctx context.Context, o *foundrymodel.FoundryOntol
 	if err != nil {
 		return status.Errorf(codes.Internal, "read the plan's run: %v", err)
 	}
-	update := foundrymodel.PlanUpdate{State: foundrymodel.PlanRunning, DriverUserID: &userID}
+	// Continue is the resume: a pause asked for while a step ran, which the
+	// plan then held for something else, is cleared with it.
+	resume := false
+	update := foundrymodel.PlanUpdate{State: foundrymodel.PlanRunning, DriverUserID: &userID, PauseRequested: &resume}
 	working := *plan
-	working.DriverUserID = &userID
+	working.DriverUserID, working.PauseRequested = &userID, false
 	if cont.MaxUsdMicros != nil {
 		if spent := run.Spent(); cont.GetMaxUsdMicros() <= spent {
 			return status.Errorf(codes.InvalidArgument, "max_usd_micros must exceed what the plan has spent (%d micro-USD)", spent)
@@ -658,9 +678,6 @@ func (s *Service) continuePlan(ctx context.Context, o *foundrymodel.FoundryOntol
 		if cont.MaxUsdMicros == nil {
 			return status.Error(codes.InvalidArgument, "raise max_usd_micros above what the plan has spent to continue")
 		}
-	case foundrymodel.HoldPaused:
-		resume := false
-		update.PauseRequested, working.PauseRequested = &resume, false
 	case foundrymodel.HoldFailed:
 		if gen, err = s.retryStep(ctx, &working, run, hold.Entry, last); err != nil {
 			return err
@@ -675,9 +692,17 @@ func (s *Service) continuePlan(ctx context.Context, o *foundrymodel.FoundryOntol
 		switch {
 		case err != nil:
 			return err
-		case d.Update.Hold != nil:
+		case d.Update.Hold != nil && *d.Update.Hold == hold:
+			// The same hold again: nothing this continue chose moves it.
 			return refusedStep(d)
+		case d.Update.Hold != nil:
+			// What this continue settled lets the plan go on to another
+			// hold (a review past its ceiling, say): written with the
+			// acknowledgement and the rest, so the plan shows that hold and
+			// its action rather than refusing every continue.
+			update.State, update.Hold = foundrymodel.PlanHolding, d.Update.Hold
 		}
+		// Done queues nothing: the plan runs, and the run sweep ends it.
 		gen = d.Gen
 	}
 	err = s.advancePlan(ctx, o, plan, foundrymodel.AdvanceArgs{From: []foundrymodel.PlanState{foundrymodel.PlanHolding}, Gen: gen, Update: update})
@@ -712,13 +737,17 @@ func (s *Service) retryStep(ctx context.Context, plan *foundrymodel.OntologyPlan
 	if entry < 0 || entry >= len(plan.Plan.Entries) {
 		return nil, status.Error(codes.FailedPrecondition, ontologyplan.ErrStepEntry.Error())
 	}
+	head, err := run.Head(ctx)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read the plan's head: %v", err)
+	}
 	mode := foundrymodel.PlanStepDraft
-	if run.Head != nil && slices.ContainsFunc(run.Head.Subgraphs, func(sg foundrymodel.OntologyVersionSubgraph) bool {
+	if head != nil && slices.ContainsFunc(head.Subgraphs, func(sg foundrymodel.OntologyVersionSubgraph) bool {
 		return sg.Name == plan.Plan.Entries[entry].Name
 	}) {
 		mode = foundrymodel.PlanStepRedraft
 	}
-	gen, refusal, err := ontologyplan.StepInput(ctx, s.planDeps(), plan, ontologyplan.Enqueue{Entry: entry, Mode: mode}, run.Head)
+	gen, refusal, err := ontologyplan.StepInput(ctx, s.planDeps(), plan, ontologyplan.Enqueue{Entry: entry, Mode: mode}, head)
 	switch {
 	case err != nil:
 		return nil, status.Errorf(codes.Unavailable, "build the plan's next step: %v", err)
@@ -749,7 +778,11 @@ func (s *Service) continueStep(ctx context.Context, plan *foundrymodel.OntologyP
 // uses added, which the same transaction stores.
 func (s *Service) exportsStep(ctx context.Context, plan *foundrymodel.OntologyPlan, run *ontologyplan.Run, entry int,
 	userID string) (*foundrymodel.OntologyGeneration, *foundrymodel.DraftPlan, error) {
-	last, head := run.Last(), run.Head
+	head, err := run.Head(ctx)
+	if err != nil {
+		return nil, nil, status.Errorf(codes.Internal, "read the plan's head: %v", err)
+	}
+	last := run.Last()
 	if last == nil || head == nil || head.GenerationID == nil || entry < 0 || entry >= len(plan.Plan.Entries) {
 		return nil, nil, status.Error(codes.FailedPrecondition, "this plan has no step whose version can take the exports it wanted")
 	}
@@ -1025,9 +1058,7 @@ func (s *Service) planResponse(ctx context.Context, ontologyID, planID string) (
 	if plan.ExpiresAt != nil {
 		out.ExpiresAt = timestamppb.New(*plan.ExpiresAt)
 	}
-	if run.Head != nil {
-		out.HeadVersionId = run.Head.ID
-	}
+	out.HeadVersionId = run.HeadID
 	rates := foundrymodel.PlanRates{}
 	if e := plan.Estimate; e != nil {
 		rates = e.Rates
@@ -1218,12 +1249,10 @@ func (s *Service) withSubgraphReviews(ctx context.Context, ontologyID string, ve
 
 // livePlanOf is the ontology's live plan as its answer shows it: its
 // state, its hold's reason and the entry it is about (a running plan's,
-// its newest step's); nil without one, or while the deployment doesn't
-// split.
+// its newest step's); nil without one. It shows whatever
+// foundry.ontology.split_subgraphs says, since a live plan keeps other
+// writers out until someone ends it.
 func (s *Service) livePlanOf(ctx context.Context, ontologyID string) (*foundryv1.FoundryOntologyLivePlan, error) {
-	if !s.deps.Cfg.Foundry.Ontology.SplitSubgraphs {
-		return nil, nil
-	}
 	p, err := s.deps.DB.LiveOntologyPlan(ctx, ontologyID)
 	switch {
 	case errors.Is(err, foundrystore.ErrNotFound):

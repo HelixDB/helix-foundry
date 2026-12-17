@@ -325,6 +325,10 @@ func (s *Service) checkDraftSize(ctx context.Context, ws string, input foundrymo
 // stopped-early draft: the same sources, goal and title, the agent's turn
 // carried on from its state with a fresh budget. The store takes that state
 // from from as it queues the new one, so only one continue of it is ever
+// planStepNotContinuable refuses continuing a plan step's stopped draft
+// outside its plan.
+const planStepNotContinuable = "this draft was a step of a subgraph plan, which only its plan continues: start a new plan or generate again"
+
 // queued.
 func (s *Service) continueGeneration(ctx context.Context, o *foundrymodel.FoundryOntology, from string, req *foundryv1.GenerateOntologyRequest) (*foundryv1.OntologyGenerationResponse, error) {
 	if req.GetGoal() != "" || len(req.GetConnectorIds()) > 0 || len(req.GetDocumentSetIds()) > 0 || req.GetNoConnectors() ||
@@ -339,6 +343,10 @@ func (s *Service) continueGeneration(ctx context.Context, o *foundrymodel.Foundr
 		return nil, status.Errorf(codes.Internal, "get ontology generation: %v", err)
 	case !stopped.Continuable:
 		return nil, status.Error(codes.FailedPrecondition, notContinuable)
+	case stopped.Input.Plan != nil:
+		// A plan step drafts one subgraph over the plan's head: only its
+		// plan goes on from it (RunOntologyPlan's continue).
+		return nil, status.Error(codes.FailedPrecondition, planStepNotContinuable)
 	}
 	gen := &foundrymodel.OntologyGeneration{ID: id.New(), WorkspaceID: o.WorkspaceID, OntologyID: o.ID, Goal: stopped.Goal, Input: stopped.Input}
 	gen.Input.ContinueFrom, gen.Input.LoadWhenReady = stopped.ID, req.GetLoadWhenReady()
