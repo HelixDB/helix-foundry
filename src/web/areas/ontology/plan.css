@@ -1,0 +1,57 @@
+/* Subgraph plans: how Generate and the new-ontology wizard ask how to
+   draft, Add and Redraft's fields, and the source grid (plan-sources.tsx),
+   a column of checkboxes per subgraph. */
+.on-generate-modes {
+  display: grid;
+  justify-items: start;
+  gap: var(--hf-space-2);
+}
+.on-generate-modes > .on-card {
+  justify-self: stretch;
+}
+.on-generate-modes p {
+  margin: 0;
+}
+.on-plan-fields {
+  display: grid;
+  grid-template-columns: minmax(160px, 260px) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--hf-space-1) var(--hf-space-2);
+}
+.on-plan-fields .hf-field {
+  margin-top: 0;
+}
+.on-plan-fields > .checkbox {
+  align-self: center;
+  margin-top: 24px;
+}
+.on-plan-fields input[aria-invalid="true"] {
+  border-color: var(--hf-danger);
+}
+@media (max-width: 640px) {
+  .on-plan-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .on-plan-fields > .checkbox {
+    margin-top: 0;
+  }
+}
+.on-plan-sources .hf-grid-wrap {
+  border: 0;
+  border-radius: 0 0 var(--hf-radius-lg) var(--hf-radius-lg);
+}
+.on-plan-sources + .on-error-text {
+  display: block;
+  padding: var(--hf-space-1) var(--hf-space-2);
+}
+.on-plan-column {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.on-plan-hue {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+}

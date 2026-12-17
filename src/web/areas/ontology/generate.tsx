@@ -6,7 +6,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Sparkles } from "lucide-react";
+import { Sparkles, Split } from "lucide-react";
 import { ApiError, sentence } from "../../api";
 import {
   Button,
@@ -15,6 +15,9 @@ import {
   Page,
   PageHeader,
   Section,
+  Segmented,
+  SkeletonText,
+  formatDate,
 } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
@@ -26,6 +29,7 @@ import {
   documentSetQueries,
 } from "../documents/documents-api";
 import {
+  AiGate,
   AiRefusal,
   SettingsLinked,
   useAiConfigured,
@@ -39,14 +43,26 @@ import {
   startingGoal,
   startingSets,
 } from "./model";
+import { PlanAdvice } from "./plan-advice";
+import {
+  MODE_WORDS,
+  adviceRequest,
+  generateModes,
+  modeChoices,
+  modeOf,
+  type GenerateMode,
+} from "./plan-forms";
 import {
   generateOntology,
   isUnderWay,
   isWaiting,
   ontologyQueries,
+  planQueries,
+  proposeOntologyPlan,
 } from "./queries";
 import { isSampleConnector, isSampleSet } from "./sample";
 import { ontologyName, useOntology } from "./scope";
+import { SubgraphPlanForm } from "./subgraph-plan";
 import { useSampleOntology } from "./use-sample-ontology";
 
 // /ontology/:ontologyId/generate: a new version of an ontology, drafted from
@@ -77,13 +93,26 @@ import { useSampleOntology } from "./use-sample-ontology";
 // drafted the current version (startingGoal), so a new draft carries on
 // from it; until that generation is read (or can't be), the goal waits and
 // nothing is generated.
+//
+// Where the deployment drafts subgraphs (the ontologies list's
+// subgraphPlans), a control above says how (plan-forms.ts generateModes,
+// by the ontology's newest version, `?mode=`): with no version, One draft
+// or Plan subgraphs, where the agent proposes a plan from the same goal and
+// sources (plans:propose) and its proposal's page opens, with the advice
+// on planning shown for the goal (./plan-advice.tsx); with a split newest
+// version, One draft, Add a subgraph or Redraft a subgraph
+// (./subgraph-plan.tsx, `?subgraph=` the one a redraft starts on), which
+// make a plan and open it; with an unsplit one, Plan subgraphs is disabled
+// until the version is split, linking to its split editor. While a plan of
+// the ontology runs or holds, nothing here starts: it links to the plan; a
+// proposed plan, which planning anew replaces, is said so first.
 
 export function GeneratePage() {
   const { id, role } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     navigate = useNavigate(),
     qc = useQueryClient(),
-    [params] = useSearchParams(),
+    [params, setParams] = useSearchParams(),
     sample = useSampleOntology(),
     keepSample = sample?.id === o,
     // What was chosen before a sign-in's round trip, when it is back.
@@ -176,6 +205,52 @@ export function GeneratePage() {
   });
   const [error, setError] = useState<unknown>(null),
     [pending, setPending] = useState(false);
+  // How it drafts: the deployment's flag, then the newest version.
+  const list = useQuery(ontologyQueries.list(id)),
+    versions = useQuery(ontologyQueries.versions(id, o)),
+    modes = generateModes(
+      list.data?.subgraphPlans,
+      versions.data ? versions.data.versions || [] : undefined,
+    ),
+    mode = modeOf(params.get("mode"), modes),
+    setMode = (next: GenerateMode) => {
+      setError(null);
+      setParams(
+        (p) => {
+          const q = new URLSearchParams(p);
+          if (next === "draft") q.delete("mode");
+          else q.set("mode", next);
+          return q;
+        },
+        { replace: true },
+      );
+    };
+  // The newest version, read alone (its subgraphs' sources), and the goal
+  // of the generation that drafted it, for Add and Redraft.
+  const newestId =
+      modes.kind === "split" || modes.kind === "unsplit" ? modes.versionId : "",
+    subgraphMode = mode === "add" || mode === "redraft",
+    newest = useQuery({
+      ...ontologyQueries.version(id, o, newestId),
+      enabled: subgraphMode && !!newestId,
+    }),
+    newestBy = newest.data?.version?.generationId || "",
+    newestGeneration = useQuery({
+      ...ontologyQueries.generation(id, o, newestBy),
+      enabled: subgraphMode && !!newestBy,
+    });
+  // A plan of the ontology: running or holding, nothing starts here; one
+  // proposed is replaced by a new plan.
+  const livePlan = ontology.livePlan,
+    planRuns = livePlan?.state === "running" || livePlan?.state === "holding",
+    proposed = useQuery({
+      ...planQueries.plan(id, o, livePlan?.id || ""),
+      enabled: livePlan?.state === "proposed" && mode !== "draft",
+    }),
+    replacing =
+      livePlan?.state === "proposed" && proposed.data?.plan?.createdAt
+        ? formatDate(proposed.data.plan.createdAt)
+        : null;
   // Locally, drafting waits for an AI provider: the WFE refuses it until an
   // owner chooses one.
   const aiReady = useAiConfigured();
@@ -218,10 +293,11 @@ export function GeneratePage() {
     setPending(true);
     setError(null);
     try {
-      const res = await generateOntology(id, o, {
-        goal: goal.trim() || undefined,
-        ...sources.request,
-      });
+      const body = { goal: goal.trim() || undefined, ...sources.request };
+      const res =
+        mode === "plan"
+          ? await proposeOntologyPlan(id, o, body, "generate")
+          : await generateOntology(id, o, body);
       await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
       navigate(paths.generation(o, res.generation!.id));
     } catch (e) {
@@ -236,12 +312,95 @@ export function GeneratePage() {
   };
 
   const state = sources.state;
+  // What keeps anything from starting here: a plan running or holding.
+  const planBlock = planRuns && livePlan && (
+    <p className="on-muted" role="status">
+      A subgraph plan is running:{" "}
+      <Link to={paths.plan(o, livePlan.id)}>open it</Link>.
+    </p>
+  );
+  const choices = modeChoices(modes);
+  const modeControl = choices.length > 0 && (
+    <div className="on-generate-modes">
+      <Segmented
+        label="How to draft"
+        value={mode}
+        onChange={(v) => setMode(v as GenerateMode)}
+        options={choices.map((c) => ({
+          value: c.mode,
+          label: MODE_WORDS[c.mode],
+          disabled: c.disabled,
+          title: c.disabled
+            ? "Split this version into subgraphs first"
+            : undefined,
+        }))}
+      />
+      {modes.kind === "unsplit" && (
+        <p className="on-muted">
+          To plan subgraphs, split this version into subgraphs first.{" "}
+          <Link to={paths.splitEditor(o, modes.versionId)}>
+            Split it with the agent
+          </Link>
+        </p>
+      )}
+      {modes.kind === "first" && (
+        <PlanAdvice
+          request={
+            goalText !== null && state.kind === "ready"
+              ? adviceRequest(goal, sources.request)
+              : null
+          }
+        />
+      )}
+    </div>
+  );
+  // Add and Redraft: their form, once the newest version and the goal of
+  // the generation that drafted it are read.
+  const subgraphBody = () => {
+    if (newest.error)
+      return (
+        <p className="hf-form-error" role="alert">
+          {sentence(
+            `Couldn’t read the newest version: ${newest.error.message || "try again"}`,
+          )}
+        </p>
+      );
+    const version = newest.data?.version;
+    if (!version || (newestBy && newestGeneration.isPending))
+      return <SkeletonText lines={6} />;
+    return (
+      <SubgraphPlanForm
+        key={`${mode}:${version.id}`}
+        kind={mode as "add" | "redraft"}
+        version={version}
+        startingGoal={newestGeneration.data?.generation?.goal?.trim() || ""}
+        subgraph={params.get("subgraph") || undefined}
+        keepSample={keepSample}
+        replacing={replacing}
+        blocked={
+          planBlock ||
+          (aiReady === false && <AiGate action="Drafting subgraphs" />) ||
+          undefined
+        }
+        onCancel={() => navigate(paths.ontology(o))}
+      />
+    );
+  };
+  const subtitle = {
+    draft:
+      "Foundry’s agent reads your synced tables and documents and drafts the types, links and mappings between them. The draft becomes a new version; your current one stays until you choose otherwise.",
+    plan: "Foundry’s agent reads your synced tables and documents and proposes subgraphs to draft one at a time, each building on the last. You review the plan before anything is drafted.",
+    add: `Draft one new subgraph over version ${newest.data?.version?.version ?? ""}. Every other subgraph stays exactly as it is.`,
+    redraft: `Redraft one subgraph of version ${newest.data?.version?.version ?? ""}; every other subgraph stays exactly as it is. A redraft can only add to what other subgraphs read of it.`,
+  }[mode];
+  // A ?mode= link waits for the modes before it shows anything.
+  const waiting = modes.kind === "loading" && params.has("mode");
   // No <form>: the pickers open the Data area's connection form, a form of
   // its own, whose submit would bubble to this one.
   return (
     <SignInReturn.Provider
       value={{
-        path: paths.generate(o),
+        path: paths.generate(o, mode === "plan" ? { mode } : undefined),
         picks: {
           // Unknown yet, it is read again on the way back.
           goal: goalText,
@@ -251,102 +410,123 @@ export function GeneratePage() {
         },
       }}
     >
-      <Page width="narrow">
+      <Page width={subgraphMode ? "default" : "narrow"}>
         <PageHeader
           breadcrumbs={crumbs}
-          title="Generate an ontology"
-          subtitle="Foundry’s agent reads your synced tables and documents and drafts the types, links and mappings between them. The draft becomes a new version; your current one stays until you choose otherwise."
+          title={mode === "draft" ? "Generate an ontology" : MODE_WORDS[mode]}
+          subtitle={subtitle}
         />
-        <div className="on-stack">
-          <GoalPanel
-            goal={goalText}
-            setGoal={setGoal}
-            ontology={ontology.name || ""}
-            chosen={chosen}
-            chosenEvents={chosenEvents}
-            chosenSets={chosenSets}
-            keepSample={keepSample}
-          />
-          <Section
-            id="on-sources"
-            title={STEP_COPY.sources.title}
-            description={STEP_COPY.sources.text}
-          >
-            <SourcesPicker
+        {waiting ? (
+          <SkeletonText lines={6} />
+        ) : subgraphMode ? (
+          <div className="on-stack">
+            {modeControl}
+            {subgraphBody()}
+          </div>
+        ) : (
+          <div className="on-stack">
+            {modeControl}
+            <GoalPanel
+              goal={goalText}
+              setGoal={setGoal}
+              ontology={ontology.name || ""}
               chosen={chosen}
-              setChosen={setChosen}
               chosenEvents={chosenEvents}
-              setChosenEvents={setChosenEvents}
               chosenSets={chosenSets}
-              setChosenSets={setChosenSets}
-              failed={
-                fromCurrent && !current.data && current.error
-                  ? {
-                      error: current.error,
-                      retry: () => void current.refetch(),
-                    }
-                  : null
-              }
               keepSample={keepSample}
             />
-          </Section>
-          <div className="on-generate-foot">
-            <p className="on-muted" role="status">
-              {state.kind === "ready"
-                ? `${state.summary}.`
-                : state.kind === "blocked"
-                  ? state.reason
-                  : "…"}
-            </p>
-            {state.kind === "ready" && state.note && (
-              <p className="on-muted">{state.note}</p>
-            )}
-            {live && (
-              <p className="on-muted">
-                {isWaiting(live)
-                  ? "A generation is waiting for answers to the agent’s questions."
-                  : `A generation is already ${
-                      live.status === "ONTOLOGY_GENERATION_STATUS_RUNNING"
-                        ? "running"
-                        : "queued"
-                    }.`}{" "}
-                <Link to={paths.generation(o, live.id)}>
-                  {isWaiting(live) ? "Answer them" : "See its progress"}
-                </Link>
-              </p>
-            )}
-            <AiRefusal
-              action="Generating an ontology"
-              error={error}
-              ready={aiReady}
+            <Section
+              id="on-sources"
+              title={STEP_COPY.sources.title}
+              description={STEP_COPY.sources.text}
             >
-              {!!error && (
-                <p className="hf-form-error" role="alert">
-                  <SettingsLinked text={sentence((error as Error).message)} />
+              <SourcesPicker
+                chosen={chosen}
+                setChosen={setChosen}
+                chosenEvents={chosenEvents}
+                setChosenEvents={setChosenEvents}
+                chosenSets={chosenSets}
+                setChosenSets={setChosenSets}
+                failed={
+                  fromCurrent && !current.data && current.error
+                    ? {
+                        error: current.error,
+                        retry: () => void current.refetch(),
+                      }
+                    : null
+                }
+                keepSample={keepSample}
+              />
+            </Section>
+            <div className="on-generate-foot">
+              <p className="on-muted" role="status">
+                {state.kind === "ready"
+                  ? `${state.summary}.`
+                  : state.kind === "blocked"
+                    ? state.reason
+                    : "…"}
+              </p>
+              {state.kind === "ready" && state.note && (
+                <p className="on-muted">{state.note}</p>
+              )}
+              {live && (
+                <p className="on-muted">
+                  {isWaiting(live)
+                    ? "A generation is waiting for answers to the agent’s questions."
+                    : `A generation is already ${
+                        live.status === "ONTOLOGY_GENERATION_STATUS_RUNNING"
+                          ? "running"
+                          : "queued"
+                      }.`}{" "}
+                  <Link to={paths.generation(o, live.id)}>
+                    {isWaiting(live) ? "Answer them" : "See its progress"}
+                  </Link>
                 </p>
               )}
-            </AiRefusal>
-            <div className="hf-form-actions">
-              <ButtonLink to={paths.ontology(o)}>Cancel</ButtonLink>
-              <Button
-                variant="primary"
-                icon={Sparkles}
-                pending={pending}
-                disabled={
-                  state.kind !== "ready" ||
-                  goalChars > MAX_GOAL ||
-                  goalText === null ||
-                  chosenSets === null ||
-                  chosenEvents === null ||
-                  aiReady === false
+              {mode === "plan" && replacing && (
+                <p className="on-muted">
+                  This replaces the proposed plan from {replacing}.
+                </p>
+              )}
+              {planBlock}
+              <AiRefusal
+                action={
+                  mode === "plan"
+                    ? "Proposing subgraphs"
+                    : "Generating an ontology"
                 }
-                onClick={() => void submit()}
+                error={error}
+                ready={aiReady}
               >
-                Generate
-              </Button>
+                {!!error && (
+                  <p className="hf-form-error" role="alert">
+                    <SettingsLinked text={sentence((error as Error).message)} />
+                  </p>
+                )}
+              </AiRefusal>
+              <div className="hf-form-actions">
+                <ButtonLink to={paths.ontology(o)}>Cancel</ButtonLink>
+                <Button
+                  variant="primary"
+                  icon={mode === "plan" ? Split : Sparkles}
+                  pending={pending}
+                  disabled={
+                    state.kind !== "ready" ||
+                    goalChars > MAX_GOAL ||
+                    goalText === null ||
+                    chosenSets === null ||
+                    chosenEvents === null ||
+                    aiReady === false ||
+                    !!planBlock
+                  }
+                  onClick={() => void submit()}
+                >
+                  {mode === "plan" ? "Propose subgraphs" : "Generate"}
+                </Button>
+              </div>
             </div>
           </div>
-        </div>
+        )}
       </Page>
     </SignInReturn.Provider>
   );
