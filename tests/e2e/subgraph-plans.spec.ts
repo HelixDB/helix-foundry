@@ -969,3 +969,122 @@ test("a Generate opened before a plan ran is refused once it runs, saying why", 
   );
   await expect(generate).toBeDisabled();
 });
+
+/** Answers GETs of urls matching `path` with a 500 saying `message`. */
+async function failReads(page: Page, path: RegExp, message: string) {
+  await page.route(path, (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ code: 13, message, details: [] }),
+        })
+      : route.fallback(),
+  );
+}
+
+/** The danger callout titled `title`. */
+const alertOf = (page: Page, title: string) =>
+  page.getByRole("alert").filter({ hasText: title });
+
+test("an ontology whose wizard chose Plan subgraphs first proposes its plan from its setup when the wizard's proposal didn't start", async ({
+  page,
+}) => {
+  await mock.configure({ planAdvice: "plan", ontologyStepMs: 400 });
+  await signIn(page);
+  await reviewWithGoal(page, "Sales, support and staffing.");
+  await modes(page, "How to draft it")
+    .getByRole("radio", { name: "Plan subgraphs first" })
+    .click();
+  const propose = /\/plans:propose$/;
+  await page.route(propose, (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({
+        code: 14,
+        message: "planning is unavailable",
+        details: [],
+      }),
+    }),
+  );
+  await openAdvanced(page);
+  await page.getByRole("button", { name: "Create and plan" }).click();
+  // The ontology is made; its proposal didn't start, which it says.
+  await expect(page).toHaveURL(/\/ontology\/ont_\w+(\?.*)?$/);
+  await expect(
+    page.getByText(/planning is unavailable/i).first(),
+  ).toBeVisible();
+  await page.unroute(propose);
+
+  // Its setup carries the wizard's choice on: it plans, never one draft.
+  const plan = page.getByRole("button", {
+    name: "Plan subgraphs",
+    exact: true,
+  });
+  await expect(plan).toBeVisible();
+  const proposed = page.waitForRequest(
+    (r) => r.method() === "POST" && propose.test(new URL(r.url()).pathname),
+  );
+  await plan.click();
+  await proposed;
+});
+
+test("a plan's sources that can't be read say so, with Retry, rather than loading for ever", async ({
+  page,
+}) => {
+  await mock.configure({ subgraphFixture: true });
+  await signIn(page);
+  const documents = /\/foundry\/documents(\?[^/]*)?$/;
+  await failReads(page, documents, "documents are unavailable");
+  await page.goto(`${AREAS}/generate?mode=add`);
+  await page.getByLabel("Name").fill("refunds");
+  const failed = alertOf(page, "Couldn’t read the workspace’s sources");
+  await expect(failed).toContainText("Documents are unavailable.");
+  await page.unroute(documents);
+  await failed.getByRole("button", { name: "Retry" }).click();
+  await expect(
+    page.getByRole("checkbox", { name: "invoices (Stripe) in refunds" }),
+  ).toBeVisible();
+  await expect(failed).toHaveCount(0);
+});
+
+test("a proposed plan whose version can't be read says why Confirm waits, with Retry", async ({
+  page,
+}) => {
+  await mock.configure({ subgraphFixture: true });
+  await signIn(page);
+  const at = await planAdd(page);
+  const version = /\/ontologies\/ont_acme_areas\/versions\/[^/?:]+$/;
+  await failReads(page, version, "versions are unavailable");
+  await page.goto(at);
+  const failed = alertOf(page, "Couldn’t read the version this plan builds on");
+  await expect(failed).toContainText("Versions are unavailable.");
+  await expect(page.getByRole("button", { name: "Confirm" })).toBeDisabled();
+  await page.unroute(version);
+  await failed.getByRole("button", { name: "Retry" }).click();
+  await expect(failed).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Confirm" })).toBeEnabled();
+});
+
+test("Generate's ?mode= link says when it can't read how the ontology drafts, and shows no One draft form meanwhile", async ({
+  page,
+}) => {
+  await mock.configure({ subgraphFixture: true });
+  await signIn(page);
+  const versions = /\/ontologies\/ont_acme_areas\/versions(\?[^/]*)?$/;
+  await failReads(page, versions, "versions are unavailable");
+  await page.goto(`${AREAS}/generate?mode=add`);
+  await expect(
+    page.getByText("Couldn’t read how this ontology drafts"),
+  ).toBeVisible();
+  await expect(page.getByText("Versions are unavailable.")).toBeVisible();
+  await expect(page.getByLabel("Goal")).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: "One draft" })).toHaveCount(0);
+  await page.unroute(versions);
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Add a subgraph" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Name")).toBeVisible();
+});
