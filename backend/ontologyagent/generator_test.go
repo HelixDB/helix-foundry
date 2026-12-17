@@ -421,7 +421,7 @@ func TestGenerator(t *testing.T) {
 			t.Fatal(err)
 		}
 		if result.Format != model.OntologyFormatAgentBundle || result.Model != "claude-opus-5-5" || result.ModelProvider != "anthropic" ||
-			result.InputTokens != 1500 || result.OutputTokens != 400 {
+			result.InputTokens != 1500 || result.OutputTokens != 400 || result.SpentUSDMicros != 1_250_000 {
 			t.Fatalf("result = %+v", result)
 		}
 		var def Definition
@@ -1163,7 +1163,7 @@ func TestGenerator(t *testing.T) {
 		}
 	})
 
-	// A failed attempt is still billed: its tokens come from the agent's last usage event.
+	// A failed attempt is still billed: its tokens and spend come from the agent's last usage event.
 	t.Run("counts a failed attempt's tokens", func(t *testing.T) {
 		h := newHarness(t, func(stream agentv1.Agent_TurnServer) error {
 			if err := send(stream, testEvents[:4], ""); err != nil {
@@ -1172,7 +1172,7 @@ func TestGenerator(t *testing.T) {
 			return status.Error(codes.Unavailable, "shutting down")
 		})
 		result, err := h.generator.Run(ctx, generation(), h.report)
-		if err == nil || result.InputTokens != 10 || result.OutputTokens != 5 {
+		if err == nil || result.InputTokens != 10 || result.OutputTokens != 5 || result.SpentUSDMicros != 500_000 {
 			t.Fatalf("result %+v, err %v", result, err)
 		}
 	})

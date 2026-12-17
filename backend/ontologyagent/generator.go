@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -779,9 +780,11 @@ func (g *Generator) enrichmentSource(ctx context.Context, gen *model.OntologyGen
 	return []Source{EnrichmentSource(path, model.FoundryEnrichmentNone.SHA256)}, nil
 }
 
-// tokens records what the turn spent: every kind of input token as input.
+// tokens records what the turn spent: every kind of input token as input,
+// and its price in micro-USD.
 func tokens(result *ontologygen.Result, u Usage) {
 	result.InputTokens, result.OutputTokens = int(u.Input+u.CacheRead+u.CacheWrite), int(u.Output)
+	result.SpentUSDMicros = int64(math.Round(max(u.USD, 0) * 1e6))
 }
 
 // InternalAttempts is the most attempts a generation, graph job or question
