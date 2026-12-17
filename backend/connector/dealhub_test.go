@@ -927,7 +927,7 @@ func TestDealhubSync(t *testing.T) {
 		d := newDealhubInstance(t)
 		k := dealhubTestKind(t, d.serve())
 		dealhubEvery = 40 * time.Millisecond
-		if k.pace("a") != k.pace("a") || k.pace("a") == k.pace("b") {
+		if a, again, b := k.pace("a"), k.pace("a"), k.pace("b"); a != again || a == b {
 			t.Fatal("a token's limiter isn't its own")
 		}
 		start := time.Now()
