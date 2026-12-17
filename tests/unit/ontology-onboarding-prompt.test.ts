@@ -1280,6 +1280,60 @@ describe("local onboarding through MCP", () => {
       'Write dates in full in the question: "today" is the day it is asked.',
     );
   });
+  // L4 defers a planning step to the MCP's plan tools: a live plan is
+  // Foundry's to run, and the local prompt says so as the hosted one does.
+  it("leaves a live subgraph plan to Foundry's page, generating nothing over it", () => {
+    const local = (setup: OpenSetup) =>
+      onboardingPrompt(
+        input({
+          local: true,
+          origin: "http://localhost:3000",
+          mcpUrl: "http://localhost:8081/mcp",
+          ontology: ontology(setup),
+        }),
+      );
+    for (const plan of [
+      { id: "plan_1", state: "proposed" as const },
+      { id: "plan_1", state: "running" as const },
+      {
+        id: "plan_1",
+        state: "holding" as const,
+        holdReason: "review" as const,
+      },
+    ]) {
+      const text = local({ step: "draft", state: "planning", plan });
+      expect(text).toContain(
+        `A subgraph plan drafts it in Foundry, one subgraph at a time (plan plan_1, ${plan.state}), and refuses another draft while it is live. Don't generate: tell me to review, confirm or continue it at http://localhost:3000/ontology/o1/plans/plan_1, and stop.`,
+      );
+    }
+    // Not planning: no word of a plan, and no planning step either way.
+    const todo = local({ step: "draft", state: "todo" });
+    expect(todo).not.toContain("subgraph plan");
+    expect(todo).not.toContain("/plans/");
+    expect(text).not.toMatch(/plan subgraphs|plans:propose|propose_plan/i);
+  });
+});
+
+describe("the prompts' planning step, deferred", () => {
+  // No prompt offers planning subgraphs until the Helix MCP has plan tools:
+  // with no ontology, or one still to draft, they only generate.
+  it("never offers a subgraph plan", () => {
+    for (const text of [
+      onboardingPrompt(input()),
+      onboardingPrompt(
+        input({ ontology: ontology({ step: "draft", state: "todo" }) }),
+      ),
+      onboardingPrompt({ ...input(), local: true }),
+      onboardingPrompt({
+        origin: "https://foundry.example.com",
+        mcpUrl: "https://mcp.example.com/mcp",
+        workspace: null,
+      }),
+    ]) {
+      expect(text).not.toMatch(/subgraph|plans:propose|propose_plan/i);
+      expect(text).toContain("generate_ontology");
+    }
+  });
 });
 
 describe("the landing prompt's Run it on my computer", () => {
