@@ -315,7 +315,7 @@ function PlanView({
             {plan.expiresAt &&
               (plan.state === "proposed" || plan.state === "holding") && (
                 <span title={formatDate(plan.expiresAt)}>
-                  Expires {formatRelative(plan.expiresAt, now)}
+                  Expires {formatDate(plan.expiresAt, false)}
                 </span>
               )}
           </>
@@ -1101,8 +1101,7 @@ function Lanes({
   hueNames: string[];
 }) {
   const { id } = useWorkspace(),
-    { id: o } = useOntology(),
-    now = useNow(60_000);
+    { id: o } = useOntology();
   const lanes = planLanes(plan);
   // Versions by number, for the links of drafted subgraphs.
   const versions = useQuery(ontologyQueries.versions(id, o)),
@@ -1165,7 +1164,7 @@ function Lanes({
                   {laneLine(lane)}
                   {lane.state === "needs_input" &&
                     lane.answersDueAt &&
-                    `. Helix answers them itself ${formatRelative(lane.answersDueAt, now)}`}
+                    `. If no one answers by ${formatDate(lane.answersDueAt)}, Helix answers them itself`}
                 </p>
               </div>
               <StatusBadge
