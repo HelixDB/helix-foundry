@@ -377,6 +377,8 @@ export type AnalyticsEvents = {
     reason: Refusal | "plan_live" | "base_unsplit" | "base_split" | "off";
   };
   plan_advice_shown: { suggest: "plan" | "one_draft" };
+  // A subgraph of a version verified (its Subgraphs tab's Mark verified).
+  subgraph_verified: undefined;
   // A split ontology read by one subgraph (`?subgraph=`), from the
   // Ontologies panel, the filter above a version, a card of its graph or a
   // row of the Subgraphs tab.

@@ -71,6 +71,7 @@ import {
   setCurrentVersion,
 } from "./queries";
 import { isSampleSet } from "./sample";
+import { useMakeCurrentConfirm } from "./make-current";
 import { useOntology } from "./scope";
 import type * as subgraphs from "./subgraphs";
 import { useSampleOntology } from "./use-sample-ontology";
@@ -647,6 +648,12 @@ function SavedVersion({ versionId }: { versionId: string }) {
   // Who would stop reading through source grants, asked before it changes.
   const access = useAccessCheck();
   const n = version.data?.version?.version;
+  // Its subgraphs nobody verified are said first; nothing else asks.
+  const confirm = useMakeCurrentConfirm(
+    versionId,
+    `Make version ${n ?? "?"} current and load it?`,
+    "Make current and load",
+  );
   const makeCurrent = async () => {
     setPending(true);
     if (!(await access.check({ loadVersion: { ontologyId: o, versionId } })))
@@ -673,8 +680,8 @@ function SavedVersion({ versionId }: { versionId: string }) {
         <Button
           variant="primary"
           icon={DatabaseZap}
-          pending={pending}
-          onClick={() => void makeCurrent()}
+          pending={pending || confirm.checking}
+          onClick={() => confirm.ask(makeCurrent)}
         >
           Make current and load
         </Button>
@@ -682,6 +689,7 @@ function SavedVersion({ versionId }: { versionId: string }) {
           View version {n ?? ""}
         </ButtonLink>
       </div>
+      {confirm.dialog}
       {access.dialog}
     </div>
   );

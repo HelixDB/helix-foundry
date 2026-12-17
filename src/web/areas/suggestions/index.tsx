@@ -25,6 +25,7 @@ import {
 import { paths } from "../../paths";
 import { RefreshFailed, canManage, useWorkspace } from "../../ui";
 import { documentSetQueries } from "../documents/documents-api";
+import { useMakeCurrentConfirm } from "../ontology/make-current";
 import { setCurrentVersion } from "../ontology/queries";
 import { useOntology } from "../ontology/scope";
 import { stateText } from "./add-link";
@@ -244,6 +245,11 @@ function SuggestionCard({
   const state = s.state,
     open = !state || state.kind === "open",
     line = state && stateText(state);
+  // The covering version's subgraphs nobody verified are said first.
+  const confirm = useMakeCurrentConfirm(
+    state?.kind === "covered" ? state.versionId : "",
+    "Make the version that adds this link current?",
+  );
   // Covered: make the version that adds the link current, moving the load.
   const makeCurrent = async (versionId: string) => {
     setPending(true);
@@ -301,13 +307,14 @@ function SuggestionCard({
             {state?.kind === "covered" && state.versionId && (
               <Button
                 size="sm"
-                pending={pending}
-                onClick={() => void makeCurrent(state.versionId)}
+                pending={pending || confirm.checking}
+                onClick={() => confirm.ask(() => makeCurrent(state.versionId))}
                 aria-describedby={titleId}
               >
                 Make it current
               </Button>
             )}
+            {confirm.dialog}
             {state?.kind === "needs_load" && state.versionId && (
               <Button
                 size="sm"

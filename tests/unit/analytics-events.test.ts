@@ -21,10 +21,12 @@ import {
   generateOntology,
   planQueries,
   proposeOntologyPlan,
+  proposeOntologySubgraphs,
   researchCompany,
   reviseOntologyVersion,
   setCurrentLoad,
   setCurrentVersion,
+  verifyOntologySubgraph,
 } from "@/web/areas/ontology/queries";
 import { deleteReviewDecision, settleReview } from "@/web/areas/reviews/api";
 import { EMPTY_STREAM } from "@/web/areas/agent/model";
@@ -482,6 +484,27 @@ describe("subgraph plans' events", () => {
       { reason: "rate_limit" },
     ]);
     expect(vi.mocked(trackEvent).mock.calls).toHaveLength(7);
+  });
+
+  it("reports a split proposal and its refusal, and leaves a live generation to its caller", async () => {
+    await proposeOntologySubgraphs("ws", "o", "v");
+    call.mockRejectedValueOnce(reason("FOUNDRY_SUBGRAPH_PLAN_LIVE"));
+    await expect(proposeOntologySubgraphs("ws", "o", "v")).rejects.toThrow();
+    call.mockRejectedValueOnce(new ApiError("already live", 409));
+    await expect(proposeOntologySubgraphs("ws", "o", "v")).rejects.toThrow();
+    expect(vi.mocked(trackEvent).mock.calls).toEqual([
+      ["plan_proposed", { source: "split" }],
+      ["plan_refused", { reason: "plan_live" }],
+    ]);
+  });
+
+  it("reports a subgraph verified, and nothing when the WFE refuses it", async () => {
+    call.mockRejectedValueOnce(new ApiError("changed", 400, 9));
+    await expect(
+      verifyOntologySubgraph("ws", "o", "v", "core", "sha256:00"),
+    ).rejects.toThrow();
+    await verifyOntologySubgraph("ws", "o", "v", "core", "sha256:00");
+    expect(vi.mocked(trackEvent).mock.calls).toEqual([["subgraph_verified"]]);
   });
 
   it("reports a person's plan by its mode and whether it redrafts dependents, and its refusal", async () => {

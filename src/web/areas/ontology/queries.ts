@@ -24,6 +24,7 @@ import type {
   OntologyPlanResponse,
   OntologyResponse,
   OntologyVersionResponse,
+  OntologyVersionSubgraphResponse,
   PlanAdvice,
   ProposeOntologyPlanRequest,
   QuestionResponse,
@@ -687,6 +688,53 @@ export const proposeOntologyPlan = async (
   trackEvent("plan_proposed", { source });
   if (r.generation?.id)
     watchJob(ws, { kind: "generation", ontologyId: o, id: r.generation.id });
+  return r;
+};
+
+/**
+ * Asks the agent to propose a split of a version into subgraphs (the split
+ * editor's Propose with the agent): answers the planning generation, whose
+ * `proposal`, once it succeeds, holds the partition the editor starts from.
+ * A 409 is a live generation, which callers follow.
+ */
+export const proposeOntologySubgraphs = async (
+  ws: string,
+  o: string,
+  versionId: string,
+) => {
+  const r = await api<OntologyGenerationResponse>(
+    `${at(ws, o)}/versions/${enc(versionId)}/subgraphs:propose`,
+    {},
+  ).catch((e: unknown) => {
+    if (!(e instanceof ApiError && e.status === 409))
+      trackEvent("plan_refused", { reason: planRefusal(e) });
+    throw e;
+  });
+  trackEvent("plan_proposed", { source: "split" });
+  if (r.generation?.id)
+    watchJob(ws, { kind: "generation", ontologyId: o, id: r.generation.id });
+  return r;
+};
+
+/**
+ * Verifies a version's subgraph at the digest the page read (a subgraph
+ * that changed since is FAILED_PRECONDITION): answers the subgraph as
+ * verified. Every version of the ontology with that digest reads as
+ * verified from then on, and those of the same name with another digest
+ * as changed.
+ */
+export const verifyOntologySubgraph = async (
+  ws: string,
+  o: string,
+  versionId: string,
+  name: string,
+  digest: string,
+) => {
+  const r = await api<OntologyVersionSubgraphResponse>(
+    `${at(ws, o)}/versions/${enc(versionId)}/subgraphs/${enc(name)}:verify`,
+    { digest },
+  );
+  trackEvent("subgraph_verified");
   return r;
 };
 

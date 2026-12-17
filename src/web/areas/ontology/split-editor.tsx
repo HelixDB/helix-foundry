@@ -1,7 +1,15 @@
 import "./split.css";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CircleCheck, Plus, Trash2 } from "lucide-react";
+import {
+  CircleAlert,
+  CircleCheck,
+  LoaderCircle,
+  Plus,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import type * as wfe from "../../../shared/wfe";
 import { sizeBucket, trackEvent } from "../../analytics";
 import { capitalised, sentence } from "../../api";
@@ -18,16 +26,27 @@ import {
 } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
+import {
+  AiRefusal,
+  SettingsLinked,
+  useAiConfigured,
+} from "../workspace/ai-gate";
 import { readRevisionResult } from "./edit-model";
 import type { AgentBundle } from "./model";
 import { Callout, MakeCurrent } from "./parts";
-import { isLive, ontologyQueries, reviseOntologyVersion } from "./queries";
+import {
+  isLive,
+  ontologyQueries,
+  proposeOntologySubgraphs,
+  reviseOntologyVersion,
+} from "./queries";
 import { useOntology } from "./scope";
 import type { Sources } from "./sources";
 import {
   CANNOT_DIVIDE,
   canCreateSplit,
   cannotDivide,
+  draftFromPartition,
   editorProblems,
   fixAll,
   isSplitOff,
@@ -36,6 +55,7 @@ import {
   named,
   planProblems,
   reduce,
+  splitProposal,
   startDraft,
   toPartition,
   typeSources,
@@ -54,7 +74,11 @@ import * as subgraphs from "./subgraphs";
 // each exports, then Check the cut with Foundry and create the version. It
 // changes nothing the version defines: the new version differs in its
 // subgraphs only. The draft and the run are the version page's, so they
-// outlive a look at another tab.
+// outlive a look at another tab. Propose with the agent asks the agent for
+// a cut (subgraphs:propose, a planning generation named by `?proposal=`, so
+// a reload or the proposal's own page lands back here): once it succeeds,
+// the draft starts from its partition (draftFromPartition) in place of
+// whatever was there, and the parameter goes; a failure says why.
 
 const PLACED = [
   ["rules", "Rule"],
@@ -123,6 +147,78 @@ export function SplitEditor({
   // The version page ends the draft once a Create made a version.
   const created = !!g?.resultVersionId && !g.revision?.dryRun;
 
+  // The agent's proposal, while one is named: polled until it ends, then
+  // read into the draft once and dropped from the URL.
+  const [params, setParams] = useSearchParams();
+  const proposalId = params.get("proposal") || "";
+  const proposalQuery = useQuery({
+    ...ontologyQueries.generation(ws, o, proposalId),
+    enabled: !!proposalId,
+  });
+  const pg = proposalId ? proposalQuery.data?.generation : undefined;
+  const proposal = pg ? splitProposal(pg, version.id) : null;
+  const [proposing, setProposing] = useState(false),
+    [proposeError, setProposeError] = useState<unknown>(null),
+    [proposalFailure, setProposalFailure] = useState(""),
+    [fromAgent, setFromAgent] = useState(false);
+  const aiReady = useAiConfigured();
+  const dropProposal = () =>
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        next.delete("proposal");
+        return next;
+      },
+      { replace: true },
+    );
+  useEffect(() => {
+    if (proposalQuery.error) {
+      setProposalFailure(sentence(proposalQuery.error.message));
+      dropProposal();
+      return;
+    }
+    if (!proposal || proposal.kind === "live") return;
+    if (proposal.kind === "ready") {
+      setDraft(draftFromPartition(bundle, proposal.partition));
+      setRun(null);
+      setError("");
+      setFromAgent(true);
+    } else if (proposal.kind === "failed") setProposalFailure(proposal.error);
+    dropProposal();
+  }, [proposal?.kind, pg?.id, proposalQuery.error]);
+  const proposalLive =
+    !!proposalId && (proposal?.kind === "live" || proposalQuery.isPending);
+  async function propose() {
+    setProposing(true);
+    setProposeError(null);
+    setProposalFailure("");
+    setFromAgent(false);
+    try {
+      const response = await proposeOntologySubgraphs(ws, o, version.id);
+      if (!response.generation)
+        throw new Error("No proposal generation was returned. Try again.");
+      qc.setQueryData(
+        ontologyQueries.generation(ws, o, response.generation.id).queryKey,
+        response,
+      );
+      setParams(
+        (p) => {
+          const next = new URLSearchParams(p);
+          next.set("proposal", response.generation!.id);
+          return next;
+        },
+        { replace: true },
+      );
+      void qc.invalidateQueries({
+        queryKey: ontologyQueries.generations(ws, o).queryKey,
+      });
+    } catch (e) {
+      setProposeError(e);
+    } finally {
+      setProposing(false);
+    }
+  }
+
   const own = useMemo(() => editorProblems(current), [current]),
     instant = useMemo(() => planProblems(bundle, current), [bundle, current]),
     landing = useMemo(() => landings(bundle, current), [bundle, current]),
@@ -146,7 +242,7 @@ export function SplitEditor({
   // What Check sends: only a draft with every name and description in place.
   const partition = valid && !own.length ? toPartition(valid) : null;
   const snapshot = partition && subgraphs.canonicalPartition(partition);
-  const busy = pending || isLive(g);
+  const busy = pending || isLive(g) || proposalLive || proposing;
   // The run checked this very draft, and has ended.
   const checked = !!run && !!g && !busy && run.snapshot === snapshot;
   const result = checked
@@ -265,7 +361,60 @@ export function SplitEditor({
             {version.version} in its subgraphs only.
           </p>
         </div>
+        <Button
+          icon={Sparkles}
+          disabled={busy || editsStaged || aiReady === false}
+          pending={proposing}
+          title={
+            aiReady === false
+              ? "Proposing needs an AI provider: choose one in Settings › AI models."
+              : "The agent’s cut replaces what this editor holds."
+          }
+          onClick={() => void propose()}
+        >
+          Propose with the agent
+        </Button>
       </header>
+      {proposalLive && (
+        <Callout
+          icon={LoaderCircle}
+          live
+          title="The agent is proposing subgraphs"
+          text="It reads this version’s types and the sources they come from, then groups them. The editor starts from its cut; nothing is created until you create the version."
+        />
+      )}
+      <AiRefusal
+        action="Proposing subgraphs"
+        error={proposeError}
+        ready={proposeError ? aiReady : true}
+      >
+        {!!proposeError && (
+          <p role="alert" className="hf-form-error">
+            <SettingsLinked
+              text={sentence(capitalised((proposeError as Error).message))}
+            />
+          </p>
+        )}
+      </AiRefusal>
+      {proposalFailure && (
+        <Callout
+          icon={CircleAlert}
+          tone="danger"
+          title="The agent proposed no split"
+          text={<SettingsLinked text={proposalFailure} />}
+          action={
+            <Button size="sm" onClick={() => void propose()} disabled={busy}>
+              Propose again
+            </Button>
+          }
+        />
+      )}
+      {fromAgent && !proposalFailure && (
+        <p role="status" className="on-muted">
+          Started from the agent’s proposal. Change what you like, check it,
+          then create the version.
+        </p>
+      )}
       <fieldset disabled={busy} className="plain-fieldset on-stack">
         <Panel
           title="Subgraphs"

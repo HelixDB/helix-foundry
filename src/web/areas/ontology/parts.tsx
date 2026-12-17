@@ -57,6 +57,7 @@ import { ontologyName, useOntology } from "./scope";
 import { madeCurrentText, readLoadMove } from "./split-model";
 import { useAccessCheck } from "../workspace/access-guard";
 import { RemovedDialog, useComparison } from "./version-changes";
+import { UnverifiedWarning, useUnverifiedSubgraphs } from "./make-current";
 
 // Pieces several Ontology pages share.
 
@@ -392,8 +393,10 @@ export function MakeCurrent({
   // Who would stop reading through source grants, asked before it changes.
   const access = useAccessCheck();
   // What it lacks of the current version, which the confirmation lists:
-  // read once it is asked for.
-  const comparison = useComparison(version, currentId, confirming);
+  // read once it is asked for; and its subgraphs nobody verified, which it
+  // warns of.
+  const comparison = useComparison(version, currentId, confirming),
+    unverified = useUnverifiedSubgraphs(version.id, confirming);
   if (!canManage(role) || version.id === currentId) return null;
   // Lists omit definitions. Open the immutable version to check its rules,
   // instead of fetching a potentially large definition for every list row.
@@ -457,7 +460,9 @@ export function MakeCurrent({
             pending={pending}
             onConfirm={() => void run()}
             onCancel={() => setConfirming(false)}
-          />
+          >
+            <UnverifiedWarning unverified={unverified} />
+          </RemovedDialog>
         ) : (
           <ConfirmDialog
             title={`Make version ${version.version} current?`}
@@ -497,6 +502,7 @@ export function MakeCurrent({
                 </button>
               </p>
             )}
+            <UnverifiedWarning unverified={unverified} />
           </ConfirmDialog>
         ))}
       {access.dialog}

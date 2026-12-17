@@ -3,6 +3,17 @@
 .on-split-open {
   margin-top: 0;
 }
+.on-split-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+.on-split-head > div {
+  flex: 1 1 320px;
+  min-width: 0;
+}
 .on-split-head h2 {
   margin: 0 0 4px;
 }

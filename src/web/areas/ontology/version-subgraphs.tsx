@@ -1,15 +1,24 @@
+import "./plan.css";
+import "./subgraphs.css";
 import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { Link, useSearchParams } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
   Boxes,
   CornerDownRight,
   DatabaseZap,
+  PenLine,
+  ShieldCheck,
   Split,
   TriangleAlert,
 } from "lucide-react";
-import type { OntologyGeneration, OntologyVersion } from "../../../shared/wfe";
+import type {
+  FoundryOntologyLivePlan,
+  OntologyGeneration,
+  OntologyVersion,
+  OntologyVersionSubgraph,
+} from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
 import { capitalised, sentence } from "../../api";
 import {
@@ -19,12 +28,27 @@ import {
   EmptyState,
   Section,
   Tag,
+  formatDate,
+  formatRelative,
 } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
+import { AiGate, useAiConfigured } from "../workspace/ai-gate";
 import { loadVersion, type AgentBundle } from "./model";
 import { Callout } from "./parts";
-import { setCurrentVersion } from "./queries";
+import { newestVersion } from "./plan-forms";
+import {
+  SUBGRAPH_STATUS_WORDS,
+  subgraphHue,
+  subgraphStatus,
+  type SubgraphStatus,
+} from "./plan-model";
+import {
+  ontologyQueries,
+  planQueries,
+  setCurrentVersion,
+  verifyOntologySubgraph,
+} from "./queries";
 import { useOntology } from "./scope";
 import type { Sources } from "./sources";
 import { SplitEditor } from "./split-editor";
@@ -34,11 +58,20 @@ import {
   type PlanDraft,
   type SplitRun,
 } from "./split-model";
+import { SubgraphPlanDialog } from "./subgraph-plan";
+import { useSampleOntology } from "./use-sample-ontology";
 
 // A version's Subgraphs tab: the subgraphs it declares, with what each
 // holds, uses and exports, and its bridges (the links whose ends sit in two
 // subgraphs). A row opens the version's types read through that subgraph,
 // and its Ask about it asks about that subgraph (paths.ask's `subgraph`).
+// Where the deployment drafts subgraphs (`subgraphPlans`), each says its
+// status (plan-model's subgraphStatus: drafted, verified or changed since,
+// with who and when, by its digest); an owner or admin marks one verified
+// at the digest read, and, on the ontology's newest version, redrafts one
+// (Add and Redraft's form, ./subgraph-plan.tsx, in a dialog). A subgraph
+// without a digest (a version from before digests) can't be verified until
+// a new version is made. `?subgraph=` (a plan's Review it) marks its row.
 // A whole version that can be split says so. Where the version can be split
 // now, by this viewer, it opens the split editor (`?split=edit`). A current
 // split version whose load is still read at another version says so, and
@@ -79,8 +112,41 @@ export function VersionSubgraphs({
   split?: SplitState;
 }) {
   const [params, setParams] = useSearchParams();
-  const { id: o } = useOntology();
+  const { id: ws, notify } = useWorkspace(),
+    { id: o, ontology } = useOntology(),
+    qc = useQueryClient();
   const { layout } = bundle;
+  // Statuses and their actions show while the deployment drafts subgraphs.
+  const plans = !!useQuery(ontologyQueries.list(ws)).data?.subgraphPlans;
+  const versions = useQuery({
+    ...ontologyQueries.versions(ws, o),
+    enabled: plans && canSplit,
+  });
+  // Redraft makes a plan over the newest version only.
+  const newest =
+    versions.data && newestVersion(versions.data.versions || [])?.id;
+  const [verifying, setVerifying] = useState(""),
+    [redrafting, setRedrafting] = useState<string | null>(null);
+  const declared = new Map(
+    (version.subgraphs || []).map((s): [string, OntologyVersionSubgraph] => [
+      s.name,
+      s,
+    ]),
+  );
+  const verify = async (s: OntologyVersionSubgraph) => {
+    setVerifying(s.name);
+    try {
+      await verifyOntologySubgraph(ws, o, version.id, s.name, s.digest || "");
+      notify(`${s.name} is verified.`);
+    } catch (e) {
+      notify(capitalised((e as Error).message), true);
+    } finally {
+      setVerifying("");
+      // Every version with its digest reads verified now, and those of its
+      // name with another changed.
+      await qc.invalidateQueries({ queryKey: [ws, "ontology", o] });
+    }
+  };
   const edit = (open: boolean) => {
     if (open)
       trackEvent("split_opened", {
@@ -152,6 +218,12 @@ export function VersionSubgraphs({
           .map((c) => c.name),
       ]
     : [];
+  const names = layout.subgraphs.map((s) => s.name);
+  const statusOf = (name: string): SubgraphStatus =>
+    subgraphStatus(declared.get(name) ?? { name });
+  const undigested =
+    plans && layout.subgraphs.some((s) => !declared.get(s.name)?.digest);
+  const redraftable = plans && canSplit && newest === version.id;
   return (
     <div className="on-stack">
       <LoadBehind
@@ -181,6 +253,11 @@ export function VersionSubgraphs({
           </div>
         </div>
       )}
+      {undigested && (
+        <p className="on-muted" role="note">
+          Create a new version to verify its subgraphs.
+        </p>
+      )}
       <DataGrid
         label="Subgraphs"
         rows={layout.subgraphs.map((s) => ({
@@ -188,8 +265,10 @@ export function VersionSubgraphs({
           types: homed(homes.types, s.name).length,
           links: homed(homes.links, s.name).length,
           bridges: bridgesOf(s.name).length,
+          status: statusOf(s.name),
         }))}
         getRowKey={(r) => r.name}
+        selectedKey={params.get("subgraph") ?? undefined}
         rowHeight={44}
         maxHeight={640}
         emptyText="This version declares no subgraphs."
@@ -206,9 +285,33 @@ export function VersionSubgraphs({
           {
             key: "name",
             label: "Name",
-            width: 130,
-            render: (r) => <span className="hf-mono">{r.name}</span>,
+            width: 150,
+            render: (r) => (
+              <span className="on-subgraph-name">
+                <span
+                  className="on-plan-hue"
+                  aria-hidden
+                  style={{ background: subgraphHue(names, r.name) }}
+                />
+                <span className="hf-mono">{r.name}</span>
+              </span>
+            ),
           },
+          ...(plans
+            ? [
+                {
+                  key: "status",
+                  label: "Status",
+                  type: "string",
+                  width: 200,
+                  sortValue: (r: { status: SubgraphStatus }) =>
+                    SUBGRAPH_STATUS_WORDS[r.status.state],
+                  render: (r: { status: SubgraphStatus }) => (
+                    <SubgraphStatusCell status={r.status} />
+                  ),
+                },
+              ]
+            : []),
           {
             key: "description",
             label: "Description",
@@ -251,29 +354,73 @@ export function VersionSubgraphs({
             label: <span className="hf-sr-only">Ask</span>,
             // No type icon: the column holds buttons, not values.
             className: "on-actions",
-            width: 130,
             sortable: false,
             // Asks about the subgraph: the Analyst's page asks only it
             // (`subgraph`) in a new thread (`new`, so a phone opens its
             // composer, not the thread list), Founder's starts a chat about
             // it (`about`). The name keeps the visible text.
-            render: (r) => (
-              <ButtonLink
-                size="sm"
-                variant="ghost"
-                icon={CornerDownRight}
-                aria-label={`Ask about it: ${r.name}`}
-                to={paths.ask(o, {
-                  subgraph: r.name,
-                  about: `the ${r.name} subgraph`,
-                  new: true,
-                })}
-                onClick={(e) => e.stopPropagation()}
-                onKeyDown={(e) => e.stopPropagation()}
-              >
-                Ask about it
-              </ButtonLink>
-            ),
+            width: 130 + (plans && canSplit ? 230 : 0),
+            render: (r) => {
+              const s = declared.get(r.name);
+              const verifiable =
+                plans &&
+                canSplit &&
+                !!s?.digest &&
+                r.status.state !== "verified";
+              // Its buttons don't open the row.
+              const stop = {
+                onClick: (e: { stopPropagation: () => void }) =>
+                  e.stopPropagation(),
+                onKeyDown: (e: { stopPropagation: () => void }) =>
+                  e.stopPropagation(),
+              };
+              return (
+                <span className="on-subgraph-actions">
+                  <ButtonLink
+                    size="sm"
+                    variant="ghost"
+                    icon={CornerDownRight}
+                    aria-label={`Ask about it: ${r.name}`}
+                    to={paths.ask(o, {
+                      subgraph: r.name,
+                      about: `the ${r.name} subgraph`,
+                      new: true,
+                    })}
+                    {...stop}
+                  >
+                    Ask about it
+                  </ButtonLink>
+                  {verifiable && (
+                    <span {...stop}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        icon={ShieldCheck}
+                        aria-label={`Mark verified: ${r.name}`}
+                        pending={verifying === r.name}
+                        disabled={!!verifying && verifying !== r.name}
+                        onClick={() => void verify(s)}
+                      >
+                        Mark verified
+                      </Button>
+                    </span>
+                  )}
+                  {redraftable && (
+                    <span {...stop}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        icon={PenLine}
+                        aria-label={`Redraft: ${r.name}`}
+                        onClick={() => setRedrafting(r.name)}
+                      >
+                        Redraft
+                      </Button>
+                    </span>
+                  )}
+                </span>
+              );
+            },
           },
         ]}
       />
@@ -341,7 +488,88 @@ export function VersionSubgraphs({
           <p className="on-muted hf-mono">{unhomed.join(", ")}</p>
         </Section>
       )}
+      {redrafting !== null && (
+        <RedraftDialog
+          version={version}
+          subgraph={redrafting}
+          startingGoal={generation?.goal?.trim() || ""}
+          livePlan={ontology.livePlan}
+          onClose={() => setRedrafting(null)}
+        />
+      )}
     </div>
+  );
+}
+
+/** A subgraph's status, with who verified it and when. */
+function SubgraphStatusCell({ status }: { status: SubgraphStatus }) {
+  const words = SUBGRAPH_STATUS_WORDS[status.state];
+  if (!("byName" in status)) return <span className="on-muted">{words}</span>;
+  const who = [status.byName, status.at && formatRelative(status.at)]
+    .filter(Boolean)
+    .join(", ");
+  return (
+    <span className="on-subgraph-status">
+      <Tag tone={status.state === "verified" ? "success" : "warning"}>
+        {words}
+      </Tag>
+      {who && <small title={who}>{who}</small>}
+    </span>
+  );
+}
+
+/**
+ * Redraft a subgraph of the newest version: Add and Redraft's form in a
+ * dialog, which leaves for the plan page once the plan is made. While a
+ * plan runs or holds, or (locally) no AI provider is chosen, it says why
+ * nothing can be planned; a proposed plan it replaces is said first.
+ */
+function RedraftDialog({
+  version,
+  subgraph,
+  startingGoal,
+  livePlan,
+  onClose,
+}: {
+  version: OntologyVersion;
+  subgraph: string;
+  startingGoal: string;
+  livePlan: FoundryOntologyLivePlan | null | undefined;
+  onClose: () => void;
+}) {
+  const { id: ws } = useWorkspace(),
+    { id: o } = useOntology(),
+    sample = useSampleOntology(),
+    aiReady = useAiConfigured();
+  const proposed = useQuery({
+    ...planQueries.plan(ws, o, livePlan?.id || ""),
+    enabled: livePlan?.state === "proposed",
+  }).data?.plan;
+  const runs = livePlan?.state === "running" || livePlan?.state === "holding";
+  return (
+    <SubgraphPlanDialog
+      kind="redraft"
+      version={version}
+      subgraph={subgraph}
+      startingGoal={startingGoal}
+      keepSample={sample?.id === o}
+      replacing={
+        livePlan?.state === "proposed" && proposed?.createdAt
+          ? formatDate(proposed.createdAt)
+          : null
+      }
+      blocked={
+        (runs && livePlan && (
+          <p className="on-muted" role="status">
+            A subgraph plan is running:{" "}
+            <Link to={paths.plan(o, livePlan.id)}>open it</Link>.
+          </p>
+        )) ||
+        (aiReady === false && <AiGate action="Drafting subgraphs" />) ||
+        undefined
+      }
+      onClose={onClose}
+    />
   );
 }
 
