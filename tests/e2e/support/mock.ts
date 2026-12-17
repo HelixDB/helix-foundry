@@ -299,6 +299,20 @@ export const mock = {
     // The advice on planning suggests planning ("plan", its reason "sales,
     // support and staffing") or one draft (the default) for every goal.
     planAdvice?: "plan" | "one_draft";
+    // Subgraph plans (mock/routes/ontology-plans.ts): how long a plan's
+    // generations take (else ontologyStepMs); what the next step it builds
+    // does, once; its sweep's next driver check fails, once; and every
+    // proposed or holding plan expires as it is read.
+    planStepMs?: number;
+    planOutcome?:
+      | "fail"
+      | "capped"
+      | "exports"
+      | "needs_input"
+      | "refused"
+      | "too_large";
+    planDriverGone?: boolean;
+    planExpire?: boolean;
     reviseLint?: boolean;
     // Workflow runs' assessments: off (finishing queues none), how long one
     // runs, and one the model refuses or the month's budget skips.

@@ -3,7 +3,9 @@ import {
   choose,
   expect,
   mock,
+  csrfToken,
   openAdvanced,
+  postToWfe,
   signIn,
   startOntology,
   test,
@@ -499,4 +501,456 @@ test("a plan the ontology lacks says so", async ({ page }) => {
   await expect(
     page.getByText("This plan doesn’t exist in this ontology"),
   ).toBeVisible();
+});
+
+// ---------------------------------------------------------------- A run to its end, and each hold
+
+const GOAL = "Sales, support and staffing.";
+const main = (page: Page) => page.locator("#main");
+
+/**
+ * A new ontology planned from the wizard's review, as the advice suggests:
+ * the agent's proposal (stripe, then shop_database), on its plan's page.
+ */
+async function wizardPlan(page: Page): Promise<string> {
+  await reviewWithGoal(page, GOAL);
+  await expect(page.getByText(ADVICE)).toBeVisible();
+  await modes(page, "How to draft it")
+    .getByRole("radio", { name: "Plan subgraphs first" })
+    .click();
+  await openAdvanced(page);
+  await page.getByRole("button", { name: "Create and plan" }).click();
+  await expect(page).toHaveURL(/\/ontology\/ont_\w+\/plans\/plan_\w+$/, {
+    timeout: 20_000,
+  });
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Review the subgraph plan" }),
+  ).toBeVisible();
+  return new URL(page.url()).pathname;
+}
+
+/** A plan page's address as the WFE's route. */
+const planRoute = (at: string) => {
+  const [, , o, , planId] = at.split("/");
+  return `/v1/workspaces/ws_acme/foundry/ontologies/${o}/plans/${planId}`;
+};
+
+test("from the wizard's advice to a current version: proposed, confirmed, reviewed after its first subgraph, drafted to its end and made current with the warning", async ({
+  page,
+}) => {
+  await mock.configure({ planAdvice: "plan", ontologyStepMs: 300 });
+  await signIn(page);
+  const at = await wizardPlan(page);
+  await expect(page.getByRole("region", { name: "1. stripe" })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "2. shop_database" }),
+  ).toBeVisible();
+  // A proposed plan waits a week for its review, and says until when.
+  await expect(page.getByText(/^Expires \w{3} \d+, \d{4}$/)).toBeVisible();
+  // The wizard asked for a load once it is drafted; this run leaves it to
+  // be made current by hand.
+  const load = page.getByLabel(
+    "When done, make the last version current and load it",
+  );
+  await expect(load).toBeChecked();
+  await load.uncheck();
+  await expect(page.getByLabel("Stop for review after stripe")).toBeChecked();
+  await page.getByRole("button", { name: "Confirm" }).click();
+
+  await expect(page.getByText("Waiting for your review")).toBeVisible();
+  await expect(
+    main(page).getByText("stripe is drafted. Review it, then continue."),
+  ).toBeVisible();
+  await expect(lanes(page).getByRole("listitem")).toHaveText([
+    /1\. stripe.*Drafted/,
+    /2\. shop_database.*Planned/,
+  ]);
+
+  // Review it opens the step's version on stripe, which is verified there.
+  await main(page).getByRole("link", { name: "Review it" }).click();
+  await expect(page).toHaveURL(
+    /\/versions\/ver_\w+\?tab=subgraphs&subgraph=stripe$/,
+  );
+  await page.getByRole("button", { name: "Mark verified: stripe" }).click();
+  await expect(page.locator(".hf-toast")).toHaveText("stripe is verified.");
+  await page.goto(at);
+
+  await main(page).getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByText("Every subgraph is drafted")).toBeVisible();
+  await expect(lanes(page).getByRole("listitem")).toHaveText([
+    /1\. stripe.*Drafted/,
+    /2\. shop_database.*Drafted/,
+  ]);
+  await expect(
+    page.getByText("Review its last version, then make it current to load it."),
+  ).toBeVisible();
+  await expect(page.getByText(/^Versions made:/)).toContainText(
+    "version 1 (stripe), version 2 (shop_database)",
+  );
+
+  // Making it current warns of the subgraph nobody verified, and goes on.
+  await main(page).getByRole("button", { name: "Make current" }).click();
+  const dialog = page.getByRole("dialog", { name: "Make version 2 current?" });
+  const note = dialog.getByRole("note", { name: "Unverified subgraphs" });
+  await expect(note).toContainText("shop_database isn’t verified");
+  await expect(note.getByRole("listitem")).toHaveText([
+    /shop_database\s*Drafted/,
+  ]);
+  await dialog.getByRole("button", { name: "Make current" }).click();
+  await expect(page.locator(".hf-toast").last()).toContainText(
+    "Version 2 is now current",
+  );
+  await expect(
+    page.getByText("Its last version is the current version."),
+  ).toBeVisible();
+  await expect(
+    main(page).getByRole("button", { name: "Make current" }),
+  ).toHaveCount(0);
+});
+
+/**
+ * The wizard's plan made two subgraphs over Stripe, core (customers) and
+ * billing (invoices, which name their customer), as someone could tick it
+ * on the plan's page; confirmed, held for review after core, then
+ * continued with `planOutcome: "exports"`: billing's step reaches into
+ * core's Customer, and the plan holds for what it wanted.
+ */
+async function exportsWanted(page: Page): Promise<string> {
+  await mock.configure({ planAdvice: "plan", ontologyStepMs: 300 });
+  await signIn(page);
+  const at = await wizardPlan(page);
+  const route = planRoute(at);
+  const { plan } = await (await page.request.get(`/papi${route}`)).json();
+  const stripe = (table: string) => ({
+    table: { connectorId: "conn_acme_stripe", table },
+  });
+  const res = await page.request.fetch(`/papi${route}`, {
+    method: "PATCH",
+    data: {
+      revision: plan.revision,
+      plan: {
+        goal: GOAL,
+        entries: [
+          {
+            name: "core",
+            description: "Customers.",
+            sources: [stripe("customers")],
+            mode: "draft",
+          },
+          {
+            name: "billing",
+            description: "Invoices.",
+            uses: ["core"],
+            sources: [stripe("invoices")],
+            mode: "draft",
+          },
+        ],
+      },
+    },
+    headers: {
+      origin: new URL(page.url()).origin,
+      "x-helix-csrf": await csrfToken(page),
+    },
+  });
+  expect(res.status(), await res.text()).toBe(200);
+  await page.reload();
+  await expect(page.getByRole("region", { name: "2. billing" })).toBeVisible();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByText("Waiting for your review")).toBeVisible();
+  await mock.configure({ planOutcome: "exports" });
+  await main(page).getByRole("button", { name: "Continue" }).click();
+  await expect(
+    main(page).getByText(/^billing wants Customer from core/),
+  ).toBeVisible();
+  await expect(
+    main(page)
+      .locator(".on-card")
+      .getByText("Waiting for you", { exact: true }),
+  ).toBeVisible();
+  return at;
+}
+
+test("a step that wants what an earlier subgraph has holds; Add and redraft adds it, then redrafts the subgraph", async ({
+  page,
+}) => {
+  const at = await exportsWanted(page);
+  await mock.configure({ planStepMs: 1_500 });
+  await main(page).getByRole("button", { name: "Add and redraft" }).click();
+  await expect(page.getByText("Drafting subgraphs")).toBeVisible();
+  await expect(page.getByText("Every subgraph is drafted")).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByText(/^Versions made:/)).toContainText(
+    "(exports for billing)",
+  );
+  const plan = (await (await page.request.get(`/papi${planRoute(at)}`)).json())
+    .plan;
+  expect(plan.steps.map((s: { mode: string }) => s.mode)).toEqual([
+    "draft",
+    "draft",
+    "exports",
+    "redraft",
+  ]);
+});
+
+test("a step that wants what an earlier subgraph has goes on without it on Skip", async ({
+  page,
+}) => {
+  const at = await exportsWanted(page);
+  await main(page).getByRole("button", { name: "Skip" }).click();
+  await expect(page.getByText("Every subgraph is drafted")).toBeVisible();
+  await expect(page.getByText(/^Versions made:/)).not.toContainText(
+    "exports for",
+  );
+  const plan = (await (await page.request.get(`/papi${planRoute(at)}`)).json())
+    .plan;
+  expect(plan.steps.map((s: { mode: string }) => s.mode)).toEqual([
+    "draft",
+    "draft",
+  ]);
+});
+
+/**
+ * The split fixture's redraft of core then billing, confirmed with no
+ * review, each step taking 3 s; `knobs` are set once core's step runs, so
+ * the plan's own sweep meets them when it queues billing's.
+ */
+async function runningCore(
+  page: Page,
+  knobs: Parameters<typeof mock.configure>[0],
+): Promise<string> {
+  await mock.configure({ subgraphFixture: true, planStepMs: 1_500 });
+  await signIn(page);
+  const at = await planRedraft(page);
+  await page.getByLabel("Stop for review after core").uncheck();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByText("Drafting subgraphs")).toBeVisible();
+  await mock.configure(knobs);
+  return at;
+}
+
+/** The split fixture's redraft held for review after core, then `knobs` set. */
+async function reviewedCore(
+  page: Page,
+  knobs: Parameters<typeof mock.configure>[0],
+): Promise<string> {
+  await mock.configure({ subgraphFixture: true, ontologyStepMs: 300 });
+  await signIn(page);
+  const at = await planRedraft(page);
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByText("Waiting for your review")).toBeVisible();
+  await mock.configure(knobs);
+  return at;
+}
+
+test("a step stopped at its step limit holds, and Continue carries it on", async ({
+  page,
+}) => {
+  await reviewedCore(page, { planOutcome: "capped" });
+  await main(page).getByRole("button", { name: "Continue" }).click();
+  await expect(
+    main(page).getByText("billing stopped at its step limit."),
+  ).toBeVisible();
+  await expect(lanes(page).getByRole("listitem").last()).toContainText(
+    "Stopped at its step limit",
+  );
+  await mock.configure({ planStepMs: 1_500 });
+  await main(page).getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByText("Drafting subgraphs")).toBeVisible();
+  await expect(page.getByText("Every subgraph is drafted")).toBeVisible({
+    timeout: 30_000,
+  });
+});
+
+test("a step's questions wait on its generation's page, and the plan goes on once they are answered", async ({
+  page,
+}) => {
+  const at = await reviewedCore(page, { planOutcome: "needs_input" });
+  await main(page).getByRole("button", { name: "Continue" }).click();
+  const billing = lanes(page).getByRole("listitem").last();
+  await expect(billing).toContainText("Waiting for answers");
+  await expect(billing).toContainText(
+    /If no one answers by .+, Helix answers them itself/,
+  );
+  // Still running: nothing to continue, the step asks.
+  await expect(page.getByText("Drafting subgraphs")).toBeVisible();
+  await billing.getByRole("link", { name: "Answer its questions" }).click();
+  await expect(page).toHaveURL(/\/generations\/gen_\w+$/);
+  await expect(
+    page.getByRole("heading", {
+      level: 3,
+      name: /The agent has 4 questions before it drafts/,
+    }),
+  ).toBeVisible();
+  const generation = new URL(page.url()).pathname.split("/").at(-1);
+  await postToWfe(
+    page,
+    `/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_areas/generations/${generation}:answer`,
+    { round: 1, useDefaults: true },
+  );
+  await page.goto(at);
+  await expect(page.getByText("Every subgraph is drafted")).toBeVisible({
+    timeout: 15_000,
+  });
+});
+
+test("a step the plan can't build holds in the backend's words, and Try again builds it; a Continue it can't build is refused", async ({
+  page,
+}) => {
+  const at = await runningCore(page, { planOutcome: "refused" });
+  await expect(page.getByText("The plan stopped")).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(
+    main(page).getByText(/^No AI provider is set up\. An owner can choose one/),
+  ).toBeVisible();
+  await expect(
+    main(page).getByRole("link", { name: "Settings › AI models" }),
+  ).toBeVisible();
+  await main(page).getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("Every subgraph is drafted")).toBeVisible({
+    timeout: 15_000,
+  });
+  expect(new URL(page.url()).pathname).toBe(at);
+
+  // A Continue whose step can't be built is refused, and the plan waits as
+  // it was.
+  const again = await planRedraft(page);
+  await mock.configure({ ontologyStepMs: 300, planStepMs: 300 });
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByText("Waiting for your review")).toBeVisible();
+  await mock.configure({ planOutcome: "refused" });
+  await main(page).getByRole("button", { name: "Continue" }).click();
+  const refused = main(page)
+    .locator(".on-card")
+    .filter({ hasText: "Couldn’t continue the plan" });
+  await expect(refused).toContainText("No AI provider is set up.");
+  await expect(page.getByText("Waiting for your review")).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(again);
+});
+
+test("a head too large for one more step holds with nothing to do but cancel", async ({
+  page,
+}) => {
+  await runningCore(page, { planOutcome: "too_large" });
+  await expect(
+    main(page).getByText(
+      "This ontology is too large to draft one more subgraph in a step.",
+    ),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(
+    main(page).getByRole("button", { name: /^(Continue|Try again)$/ }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Cancel plan" }).click();
+  await page
+    .getByRole("dialog", { name: "Cancel this plan?" })
+    .getByRole("button", { name: "Cancel plan" })
+    .click();
+  await expect(page.getByText("This plan was cancelled")).toBeVisible();
+});
+
+test("a driver who can no longer manage the plan holds it, and another admin's Continue takes it over", async ({
+  page,
+  browser,
+}) => {
+  const at = await runningCore(page, { planDriverGone: true });
+  await expect(
+    main(page).getByText(
+      "The person running this plan can no longer manage it. Continue to take it over.",
+    ),
+  ).toBeVisible({ timeout: 15_000 });
+
+  // Alan, an admin, takes it over.
+  await mock.configure({ alanRole: "WORKSPACE_ROLE_ADMIN" });
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+  });
+  const alan = await context.newPage();
+  await signIn(alan, "alan@example.com");
+  await alan.goto(at);
+  await main(alan).getByRole("button", { name: "Continue" }).click();
+  await expect(alan.getByText("Every subgraph is drafted")).toBeVisible({
+    timeout: 15_000,
+  });
+  const plan = (await (await alan.request.get(`/papi${planRoute(at)}`)).json())
+    .plan;
+  expect(plan.driverUserId).toBe("usr_alan");
+  await context.close();
+});
+
+test("a plan paused while a step drafts says so, waits once it ends, and goes on on Continue", async ({
+  page,
+}) => {
+  await runningCore(page, {});
+  await page.getByRole("button", { name: "Pause" }).click();
+  await expect(page.getByText("Pausing", { exact: true })).toBeVisible();
+  await expect(
+    main(page).getByText("Paused: core finishes first."),
+  ).toBeVisible();
+  await expect(main(page).getByText("Paused.", { exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(
+    main(page)
+      .locator(".on-card")
+      .getByText("Waiting for you", { exact: true }),
+  ).toBeVisible();
+  await expect(lanes(page).getByRole("listitem")).toHaveText([
+    /1\. core.*Drafted/,
+    /2\. billing.*Planned/,
+  ]);
+  await main(page).getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByText("Every subgraph is drafted")).toBeVisible({
+    timeout: 15_000,
+  });
+});
+
+test("a plan left waiting expires, read only, and Generate writes again", async ({
+  page,
+}) => {
+  await reviewedCore(page, { planExpire: true });
+  await page.reload();
+  await expect(page.getByText("This plan expired")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Start a new plan" }),
+  ).toHaveAttribute("href", new RegExp(`${AREAS}/generate\\?mode=`));
+  await expect(
+    main(page).getByRole("button", { name: "Continue" }),
+  ).toHaveCount(0);
+  await page.goto(`${AREAS}/generate`);
+  await expect(
+    page.getByText("A subgraph plan is running: open it."),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Generate", exact: true }),
+  ).toBeEnabled();
+});
+
+test("a Generate opened before a plan ran is refused once it runs, saying why", async ({
+  page,
+}) => {
+  await mock.configure({ subgraphFixture: true, ontologyStepMs: 60_000 });
+  await signIn(page);
+  const at = await planAdd(page);
+  // Proposed, the plan keeps nothing from writing.
+  await page.goto(`${AREAS}/generate`);
+  const generate = page.getByRole("button", { name: "Generate", exact: true });
+  await expect(generate).toBeEnabled();
+  // Someone confirms it meanwhile.
+  const route = planRoute(at);
+  const { plan } = await (await page.request.get(`/papi${route}`)).json();
+  await postToWfe(page, `${route}:run`, {
+    revision: plan.revision,
+    confirm: {},
+  });
+  await generate.click();
+  const note = page.getByRole("status").filter({
+    hasText: "A subgraph plan is running: open it.",
+  });
+  await expect(note).toBeVisible();
+  await expect(note.getByRole("link", { name: "open it" })).toHaveAttribute(
+    "href",
+    at,
+  );
+  await expect(generate).toBeDisabled();
 });
