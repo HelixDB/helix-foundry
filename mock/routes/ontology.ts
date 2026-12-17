@@ -14,6 +14,9 @@ import type {
   OntologyVersionResponse,
   OntologyVersionSubgraph,
   PlanSourceRef,
+  PlanEntry,
+  PlanStep,
+  PlanStepMode,
   ProposeOntologyPlanRequest,
   SetCurrentOntologyVersionRequest,
 } from "../../src/shared/wfe";
@@ -42,7 +45,7 @@ import foundryDefinition from "../fixtures/foundry-definition.json";
 import { PEOPLE, salesGraphBundle } from "../fixtures/sales-graph";
 import { viewOf } from "../graph/view";
 import { fail, id, now, ok, type MockReply, type MockRoute } from "../http";
-import { pruneDecisions } from "../review-decisions";
+import { decisionsFor, pruneDecisions } from "../review-decisions";
 import { config, onReset } from "../state";
 import { routedSets } from "../graph/scope";
 import { pieceSettings, takesPieces } from "../event-pieces";
@@ -78,6 +81,7 @@ import {
   type PlanSource,
 } from "./ontology-agent";
 import { PLAN_UNIT_CAP, storeProposedPlan } from "./ontology-plans";
+import { stepDefinition } from "./plan-steps";
 
 // An ontology's versions and generations, as the backend serves them
 // (api/ontolog*.go): immutable versions numbered
@@ -239,6 +243,9 @@ const AGENT_CAPS = {
   maxContinues: 2,
 };
 const STEP_MS = 1500,
+  // What a plan step spends a unit (one of its own sources): the backend's
+  // default rate, so a step spends what its plan's estimate says.
+  STEP_UNIT_USD = 0.25,
   MAX_TABLES = 200,
   MAX_SETS = 20,
   MAX_GOAL = 2000,
@@ -284,6 +291,22 @@ type Plan = {
   stopsEarly?: boolean;
   // A planning generation: its plan, once proposed, loads when done.
   propose?: { loadWhenDone: boolean };
+  // A subgraph plan's step: what its version is made of.
+  step?: PlanStepSpec;
+};
+
+/**
+ * A subgraph plan's step, as ./ontology-plans.ts queues it: the plan's
+ * entries, the one it drafts and how, whether the plan was made over no
+ * version, and the units (its own sources) its spend is counted by.
+ */
+export type PlanStepSpec = {
+  planId: string;
+  entries: PlanEntry[];
+  entry: number;
+  mode: PlanStepMode;
+  fromScratch: boolean;
+  units: number;
 };
 
 const state = {
@@ -847,8 +870,9 @@ function advance(g: StoredGeneration) {
   ) {
     const second = provider && elapsed >= 3 * step,
       from = second ? 3 * step : step,
-      share =
-        provider && !second
+      share = !step
+        ? 1
+        : provider && !second
           ? 0
           : Math.min(1, Math.max(0, (elapsed - from) / step)),
       waiting = share < 0.1,
@@ -867,7 +891,10 @@ function advance(g: StoredGeneration) {
                 ? "ONTOLOGY_GENERATION_PHASE_DRY_RUN"
                 : "ONTOLOGY_GENERATION_PHASE_FINISHING",
       steps: Math.round(share * 60),
-      usd: Math.round(share * 300) / 100,
+      // A plan step spends its estimate: its units at the default rate.
+      usd: plan.step
+        ? Math.round(share * plan.step.units * STEP_UNIT_USD * 100) / 100
+        : Math.round(share * 300) / 100,
       elapsedSecs: Math.round((elapsed - step) / 1000),
       tablesRead: Math.min(tables, Math.ceil(share * 3 * tables)),
       tables,
@@ -932,6 +959,10 @@ function advance(g: StoredGeneration) {
   }
   if (plan.propose) {
     finishProposal(g, plan.propose.loadWhenDone, finishedAt);
+    return;
+  }
+  if (plan.step) {
+    finishPlanStep(g, plan.step, finishedAt);
     return;
   }
   if (plan.revision && g.revision) {
@@ -1008,23 +1039,8 @@ function advance(g: StoredGeneration) {
     }
     return;
   }
-  const connectors = workspaceConnectors(g.workspaceId!);
   const scope = liveScope(g.workspaceId!, g.documentSetIds || []);
-  // The table files it recorded that are still read and in its sets.
-  const files = readTableFiles(g.workspaceId!, scope).filter((f) =>
-    (g.documents || []).some((d) => d.id === f.id),
-  );
-  const picked = [
-    ...(g.tables || []).flatMap((t): DraftTable[] => {
-      const connector = connectors.find((c) => c.id === t.connectorId),
-        table = connector?.tables?.find((x) => x.name === t.table);
-      return connector && table ? [{ connector, table }] : [];
-    }),
-    ...files.map((f) => fileTable({ id: f.setId, name: setName(f.setId) }, f)),
-  ];
-  const texts = scope
-    .filter((id) => textDocumentCount(g.workspaceId!, [id]) > 0)
-    .map((id) => ({ id, name: setName(id) }));
+  const { picked, texts } = draftInputs(g.workspaceId!, g, scope);
   // As the WFE's worker: a sample missing a table fails for good.
   if (
     g.sample &&
@@ -1165,6 +1181,322 @@ function sourceRefs(g: StoredGeneration): Map<string, PlanSourceRef> {
     );
   }
   return refs;
+}
+
+/**
+ * The tables and texts a draft reads: each table it records that is still
+ * synced, each table file it records that is still read in `fileSets`, and
+ * each set of `scope` holding text.
+ */
+function draftInputs(
+  workspaceId: string,
+  g: Pick<OntologyGeneration, "tables" | "documents">,
+  scope: readonly string[],
+  fileSets: readonly string[] = scope,
+): { picked: DraftTable[]; texts: { id: string; name: string }[] } {
+  const connectors = workspaceConnectors(workspaceId);
+  const files = readTableFiles(workspaceId, [...fileSets]).filter((f) =>
+    (g.documents || []).some((d) => d.id === f.id),
+  );
+  return {
+    picked: [
+      ...(g.tables || []).flatMap((t): DraftTable[] => {
+        const connector = connectors.find((c) => c.id === t.connectorId),
+          table = connector?.tables?.find((x) => x.name === t.table);
+        return connector && table ? [{ connector, table }] : [];
+      }),
+      ...files.map((f) =>
+        fileTable({ id: f.setId, name: setName(f.setId) }, f),
+      ),
+    ],
+    texts: scope
+      .filter((id) => textDocumentCount(workspaceId, [id]) > 0)
+      .map((id) => ({ id, name: setName(id) })),
+  };
+}
+
+// An API source's own set of pieces, which its extraction reads.
+const piecesSetOf = (workspaceId: string, connectorId: string) =>
+  documentSets(workspaceId).find(
+    (x) =>
+      x.connector?.connectorId === connectorId &&
+      x.connector.stream === "pieces",
+  )?.id;
+
+/**
+ * What a plan step's sources are, as its generation records them: tables
+ * (an API source read structured is its events table), the table files
+ * still read, and the sets (an API source read by extraction is its own).
+ */
+function stepInputs(workspaceId: string, refs: readonly PlanSourceRef[]) {
+  const files = readTableFiles(
+    workspaceId,
+    documentSets(workspaceId).map((x) => x.id),
+  );
+  const tables: { connectorId: string; table: string }[] = [],
+    documents: { id: string; setId: string }[] = [],
+    documentSetIds: string[] = [];
+  for (const r of refs) {
+    if (r.table) tables.push({ ...r.table });
+    else if (r.file) {
+      const f = files.find((x) => x.id === r.file);
+      if (f) documents.push({ id: f.id, setId: f.setId });
+    } else if (r.set) documentSetIds.push(r.set);
+    else if (r.eventSource?.mode === "FOUNDRY_EVENT_SOURCE_MODE_STRUCTURED")
+      tables.push({ connectorId: r.eventSource.connectorId, table: "events" });
+    else if (r.eventSource) {
+      const own = piecesSetOf(workspaceId, r.eventSource.connectorId);
+      if (own) documentSetIds.push(own);
+    }
+  }
+  return {
+    tables: tables.filter(
+      (t, i) =>
+        tables.findIndex(
+          (x) => x.connectorId === t.connectorId && x.table === t.table,
+        ) === i,
+    ),
+    documents: documents.filter(
+      (d, i) => documents.findIndex((x) => x.id === d.id) === i,
+    ),
+    documentSetIds: [...new Set(documentSetIds)],
+  };
+}
+
+const STEP_TITLES: Record<PlanStepMode, (name: string) => string> = {
+  draft: (name) => `Draft ${name}`,
+  redraft: (name) => `Redraft ${name}`,
+  continue: (name) => `Draft ${name}`,
+  exports: (name) => `Add exports to ${name}`,
+};
+
+/**
+ * Queues a subgraph plan's step over `baseVersionId` (its head; "" for
+ * none), as the backend's AdvanceOntologyPlan does: a generation of its
+ * entry's own sources under the plan's goal, titled by what it does, with
+ * `planStep`. The ontology's one live generation: null when another is
+ * live (the plan waits).
+ */
+export function queuePlanStep(
+  userId: string,
+  workspaceId: string,
+  ontologyId: string,
+  baseVersionId: string,
+  goal: string,
+  spec: Omit<PlanStepSpec, "units">,
+): StoredGeneration | null {
+  const mine = state.generations.filter((g) => g.ontologyId === ontologyId);
+  mine.forEach(advance);
+  if (mine.some(holds)) return null;
+  const entry = spec.entries[spec.entry]!,
+    createdAt = now();
+  const g: StoredGeneration = {
+    id: id("gen"),
+    workspaceId,
+    ontologyId,
+    status: "ONTOLOGY_GENERATION_STATUS_QUEUED",
+    title: STEP_TITLES[spec.mode](entry.name),
+    ...(goal.trim() ? { goal: goal.trim() } : {}),
+    ...stepInputs(workspaceId, entry.sources),
+    baseVersionId,
+    attempts: 0,
+    requestedByUserId: userId,
+    createdAt,
+    nextAttemptAt: createdAt,
+    planStep: {
+      planId: spec.planId,
+      entry: spec.entry,
+      mode: spec.mode,
+      subgraph: entry.name,
+    },
+  };
+  letStoppedGo(ontologyId);
+  state.generations.unshift(g);
+  state.plans.set(g.id, {
+    stepMs: knobs.ontologyStepMs ?? STEP_MS,
+    outcome: knobs.ontologyOutcome ?? "succeed",
+    step: { ...spec, units: entry.sources.length },
+  });
+  return g;
+}
+
+/**
+ * A plan's steps, oldest first, each brought up to now, as the plan reads
+ * them (OntologyPlan.steps): `finished` once its version's draft is done,
+ * `spentUsdMicros` once it ended.
+ */
+export function planStepsOf(planId: string): PlanStep[] {
+  return state.generations
+    .filter((g) => g.planStep?.planId === planId)
+    .map((g) => (advance(g), g))
+    .sort(
+      (a, b) =>
+        Date.parse(a.createdAt!) - Date.parse(b.createdAt!) ||
+        state.generations.indexOf(b) - state.generations.indexOf(a),
+    )
+    .map((g): PlanStep => {
+      const version = g.resultVersionId
+        ? state.versions.find((v) => v.id === g.resultVersionId)
+        : undefined;
+      const ended = !holds(g);
+      return {
+        generationId: g.id,
+        entry: g.planStep!.entry ?? 0,
+        mode: g.planStep!.mode ?? "draft",
+        status: g.status,
+        progress: g.progress ? { ...g.progress } : null,
+        spentUsdMicros:
+          ended && g.progress?.usd
+            ? String(Math.round(g.progress.usd * 1e6))
+            : "0",
+        resultVersionId: g.resultVersionId || "",
+        error: g.error || "",
+        createdAt: g.createdAt || null,
+        finishedAt: g.finishedAt || null,
+        answersDueAt:
+          g.status === "ONTOLOGY_GENERATION_STATUS_NEEDS_INPUT"
+            ? answersDue(g)
+            : null,
+        finished:
+          g.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" &&
+          !!version &&
+          version.definition.status !== "budget_exhausted",
+      };
+    });
+}
+
+/**
+ * Whether a generation of the ontology is live (queued, running or waiting
+ * for answers), which a plan's confirm and continue wait for.
+ */
+export const generationLive = (ontologyId: string) =>
+  state.generations
+    .filter((g) => g.ontologyId === ontologyId)
+    .some((g) => (advance(g), holds(g)));
+
+/** Cancels a plan's live step, as cancelling the plan does. */
+export function cancelPlanSteps(planId: string) {
+  for (const g of state.generations)
+    if (g.planStep?.planId === planId && (advance(g), holds(g))) {
+      Object.assign(g, {
+        status: "ONTOLOGY_GENERATION_STATUS_CANCELLED",
+        error: "",
+        finishedAt: now(),
+      });
+      state.plans.delete(g.id);
+    }
+}
+
+/**
+ * A plan step's end: the version its mode makes (./plan-steps.ts) over its
+ * base, or its failure for good.
+ */
+function finishPlanStep(
+  g: StoredGeneration,
+  step: PlanStepSpec,
+  finishedAt: string,
+) {
+  const head = g.baseVersionId
+    ? ontologyVersion(g.ontologyId, g.baseVersionId)
+    : undefined;
+  const ws = g.workspaceId!;
+  const made = stepDefinition({
+    head: head && { id: head.id, definition: head.definition },
+    entries: step.entries,
+    entry: step.entry,
+    mode: step.mode,
+    fromScratch: step.fromScratch,
+    draft: (entries) => {
+      const refs = entries.flatMap((e) => e.sources),
+        inputs = stepInputs(ws, refs),
+        { picked, texts } = draftInputs(
+          ws,
+          inputs,
+          liveScope(ws, inputs.documentSetIds),
+          documentSets(ws).map((x) => x.id),
+        );
+      return draftFromTables(picked, g.goal || "", texts);
+    },
+    agentId: (r) =>
+      r.table
+        ? sourceId(r.table.connectorId, r.table.table)
+        : r.file ||
+          r.set ||
+          (r.eventSource?.mode === "FOUNDRY_EVENT_SOURCE_MODE_STRUCTURED"
+            ? sourceId(r.eventSource.connectorId, "events")
+            : r.eventSource && piecesSetOf(ws, r.eventSource.connectorId)),
+  });
+  if ("error" in made) {
+    Object.assign(g, {
+      status: "ONTOLOGY_GENERATION_STATUS_FAILED",
+      error: made.error,
+      finishedAt,
+    });
+    return;
+  }
+  const version = stored({
+    id: id("ver"),
+    workspaceId: ws,
+    ontologyId: g.ontologyId,
+    version:
+      Math.max(
+        0,
+        ...state.versions
+          .filter((v) => v.ontologyId === g.ontologyId)
+          .map((v) => v.version),
+      ) + 1,
+    format: "ONTOLOGY_FORMAT_AGENT_BUNDLE",
+    definition: made.definition,
+    source: "ONTOLOGY_SOURCE_GENERATED",
+    generationId: g.id,
+    createdByUserId: g.requestedByUserId,
+    createdAt: finishedAt,
+    // Its base's scope and the sets its own entry reads.
+    documentSetIds: liveScope(ws, [
+      ...(head?.documentSetIds || []),
+      ...(g.documentSetIds || []),
+    ]),
+  });
+  state.versions.push(version);
+  if (g.progress)
+    g.progress = {
+      ...g.progress,
+      phase: "ONTOLOGY_GENERATION_PHASE_FINISHING",
+      wrappingUp: false,
+      updatedAt: finishedAt,
+    };
+  Object.assign(g, {
+    status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
+    error: "",
+    resultVersionId: version.id,
+    model: aiModel(ws, "draft") || MODEL,
+    finishedAt,
+  });
+}
+
+/**
+ * A done plan's last version made current and loaded, as the backend's
+ * sweep does with `load_when_done` (loadPlanHead): a live load or extract
+ * leaves it current with no load; a version the load refuses (a draft that
+ * didn't finish, a spent month) stays as it is, for review, and nothing is
+ * made current.
+ */
+export function makeCurrentAndLoad(
+  ontologyId: string,
+  versionId: string,
+  token: string,
+) {
+  const o = ontologyById(ontologyId),
+    version = ontologyVersion(ontologyId, versionId);
+  if (!o || !version) return;
+  const load = queueLoad(o, version.id, token);
+  const queued = "clientToken" in load;
+  if (!queued && !liveJob(o.id)) return;
+  state.current.set(o.id, version.id);
+  pruneDecisions(o.id, version);
+  // The load reads the decisions the head takes, as it does in the
+  // backend's transaction.
+  if (queued) load.decisions = decisionsFor(o.id);
 }
 
 /**
@@ -1480,7 +1812,14 @@ const generationOut = (
   progress: g.progress ? { ...g.progress } : null,
   continuable: !!g.continuable,
   continuedFromGenerationId: g.continuedFromGenerationId || "",
-  planStep: null,
+  planStep: g.planStep
+    ? {
+        planId: g.planStep.planId || "",
+        entry: g.planStep.entry || 0,
+        mode: g.planStep.mode || "draft",
+        subgraph: g.planStep.subgraph || "",
+      }
+    : null,
   propose: g.propose
     ? {
         kind: g.propose.kind || "draft",

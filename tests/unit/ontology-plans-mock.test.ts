@@ -555,3 +555,512 @@ describe("the ontologies list", () => {
     expect(await plans()).toBe(false);
   });
 });
+
+describe("running a plan", () => {
+  beforeEach(() => {
+    seedFresh();
+    Object.assign(config, { ontologyStepMs: 0 });
+  });
+  const stripe = (t: string): wfe.PlanSourceRef => ({
+    table: { connectorId: "conn_acme_stripe", table: t },
+  });
+  const TWO: wfe.DraftPlan = {
+    goal: "Customers and their invoices.",
+    entries: [
+      {
+        name: "core",
+        description: "Customers.",
+        sources: [stripe("customers")],
+        mode: "draft",
+      },
+      {
+        name: "billing",
+        description: "Invoices.",
+        uses: ["core"],
+        sources: [stripe("invoices")],
+        mode: "draft",
+      },
+    ],
+  };
+  const get = async (planId: string, at = F) =>
+    (await call("GET", `${at}/plans/${planId}`)).body.plan as wfe.OntologyPlan;
+  const run = (
+    planId: string,
+    body: Omit<wfe.RunOntologyPlanRequest, "revision">,
+    revision: number,
+    user?: string,
+    at = F,
+  ) => call("POST", `${at}/plans/${planId}:run`, { ...body, revision }, user);
+  /** A proposed plan over no version, as the agent's proposal leaves it, then TWO. */
+  async function proposed(
+    knobs: Record<string, unknown> = {},
+    plan: wfe.DraftPlan = TWO,
+  ): Promise<wfe.OntologyPlan> {
+    Object.assign(config, { ontologyStepMs: 0, ontologyOutcome: "succeed" });
+    const g = (await call("POST", `${F}/plans:propose`, { goal: TWO.goal }))
+      .body.generation as wfe.OntologyGeneration;
+    const planId = (await generation(F, g.id)).propose!.proposedPlanId!;
+    const read = await get(planId);
+    const patched = await call("PATCH", `${F}/plans/${planId}`, {
+      revision: read.revision!,
+      plan,
+    } satisfies wfe.UpdateOntologyPlanRequest);
+    expect(patched.status).toBe(200);
+    Object.assign(config, knobs);
+    return patched.body.plan;
+  }
+  const newest = async (at = F) =>
+    (
+      (await call("GET", `${at}/versions`)).body
+        .versions as wfe.OntologyVersion[]
+    )[0]!;
+
+  it("edits a proposed plan at its revision, checked as a new plan is", async () => {
+    const plan = await proposed();
+    expect(plan.plan!.entries.map((e) => e.name)).toEqual(["core", "billing"]);
+    expect(plan.estimate).toMatchObject({
+      usdMicros: "500000",
+      ceilingUsdMicros: "750000",
+    });
+    const stale = await call("PATCH", `${F}/plans/${plan.id}`, {
+      revision: plan.revision! - 1,
+      plan: TWO,
+    });
+    expect([stale.status, stale.body.code]).toEqual([400, 9]);
+    expect(stale.body.details[0].reason).toBe(
+      "FOUNDRY_SUBGRAPH_PLAN_STALE" satisfies wfe.OntologyPlanReason,
+    );
+    expect(stale.body.message).toBe(
+      "this plan changed since you read it: reload it and try again",
+    );
+    const bad = await call("PATCH", `${F}/plans/${plan.id}`, {
+      revision: plan.revision,
+      plan: { entries: [...TWO.entries].reverse() },
+    });
+    expect([bad.status, bad.body.code, bad.body.message]).toEqual([
+      400,
+      3,
+      "billing uses core, which comes later in the plan: move core first",
+    ]);
+    expect(
+      (await call("PATCH", `${F}/plans/${plan.id}`, { revision: 1 })).body
+        .message,
+    ).toBe("plan is required");
+    expect(
+      (
+        await call("PATCH", `${F}/plans/plan_none`, {
+          revision: 1,
+          plan: TWO,
+        })
+      ).status,
+    ).toBe(404);
+  });
+
+  it("drafts each entry in turn, holds for review after the first, and leaves a last version no load takes for review", async () => {
+    const plan = await proposed();
+    const confirmed = await run(
+      plan.id,
+      { confirm: { loadWhenDone: true } },
+      plan.revision!,
+    );
+    expect(confirmed.status).toBe(200);
+    expect(confirmed.body.plan).toMatchObject({
+      state: "running",
+      driverUserId: "usr_ada",
+      reviewAfterFirst: true,
+      maxUsdMicros: "750000",
+      loadWhenDone: true,
+      expiresAt: null,
+    });
+    const queued = confirmed.body.plan.steps as wfe.PlanStep[];
+    expect(queued).toHaveLength(1);
+    const step0 = await generation(F, queued[0]!.generationId);
+    expect(step0).toMatchObject({
+      title: "Draft core",
+      goal: TWO.goal,
+      tables: [{ connectorId: "conn_acme_stripe", table: "customers" }],
+      baseVersionId: "",
+      planStep: { planId: plan.id, entry: 0, mode: "draft", subgraph: "core" },
+    });
+
+    const held = await get(plan.id);
+    expect(held).toMatchObject({
+      state: "holding",
+      holdReason: "review",
+      holdEntry: 0,
+      spentUsdMicros: "250000",
+    });
+    expect(held.steps![0]).toMatchObject({
+      status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
+      finished: true,
+      spentUsdMicros: "250000",
+    });
+    expect(held.headVersionId).toBe(held.steps![0]!.resultVersionId);
+    const first = await newest();
+    expect(first.id).toBe(held.headVersionId);
+    expect(first.subgraphs!.map((s) => s.name)).toEqual(["core"]);
+    expect((await ontology(FRESH)).livePlan).toEqual({
+      id: plan.id,
+      state: "holding",
+      holdReason: "review",
+      entryName: "core",
+    });
+    // Its hold expires after 14 days.
+    expect(Date.parse(held.expiresAt!) - Date.now()).toBeGreaterThan(
+      13 * 24 * 60 * 60 * 1000,
+    );
+
+    const resumed = await run(plan.id, { continue: {} }, held.revision!);
+    expect(resumed.status).toBe(200);
+    const step1 = await generation(
+      F,
+      (resumed.body.plan.steps as wfe.PlanStep[])[1]!.generationId,
+    );
+    expect(step1).toMatchObject({
+      title: "Draft billing",
+      baseVersionId: first.id,
+      planStep: { entry: 1, subgraph: "billing" },
+    });
+    const done = await get(plan.id);
+    expect(done).toMatchObject({ state: "done", spentUsdMicros: "500000" });
+    const last = await newest();
+    expect(last.id).toBe(done.headVersionId);
+    expect(last.subgraphs!.map((s) => s.name).sort()).toEqual([
+      "billing",
+      "core",
+    ]);
+    // Asked to load when done, but billing's invoices refer to tables no
+    // entry read, so its draft asks questions: no load takes it, and
+    // nothing is made current.
+    const stored = (await call("GET", `${F}/versions/${last.id}`)).body
+      .version as wfe.OntologyVersion;
+    expect((stored.definition as { status?: string }).status).toBe(
+      "needs_input",
+    );
+    const o = await ontology(FRESH);
+    expect(o.currentVersionId).toBeFalsy();
+    expect(o.livePlan).toBeUndefined();
+    expect((await call("GET", `${F}/loads`)).body.loads ?? []).toEqual([]);
+  });
+
+  it("makes its last version current and loads it when done, as asked", async () => {
+    const plan = await proposed(
+      {},
+      {
+        goal: "Customers and the promotions they use.",
+        entries: [
+          {
+            name: "core",
+            description: "Customers and coupons.",
+            sources: [stripe("customers"), stripe("coupons")],
+            mode: "draft",
+          },
+          {
+            name: "promos",
+            description: "Promotion codes.",
+            uses: ["core"],
+            sources: [stripe("promotion_codes")],
+            mode: "draft",
+          },
+        ],
+      },
+    );
+    await run(
+      plan.id,
+      { confirm: { reviewAfterFirst: false, loadWhenDone: true } },
+      plan.revision!,
+    );
+    const done = await get(plan.id);
+    expect(done.state).toBe("done");
+    const o = await ontology(FRESH);
+    expect(o.currentVersionId).toBe(done.headVersionId);
+    const loads = (await call("GET", `${F}/loads`)).body
+      .loads as wfe.FoundryLoad[];
+    expect(loads.map((l) => l.versionId)).toEqual([done.headVersionId]);
+  });
+
+  it("refuses confirms, continues, pauses and cancels the backend refuses", async () => {
+    const plan = await proposed();
+    const r = plan.revision!;
+    const stale = await run(plan.id, { confirm: {} }, r - 1);
+    expect(stale.body.details[0].reason).toBe("FOUNDRY_SUBGRAPH_PLAN_STALE");
+    expect(
+      (await run(plan.id, { confirm: { maxUsdMicros: "0" } }, r)).body,
+    ).toMatchObject({ code: 3, message: "max_usd_micros must be positive" });
+    expect((await run(plan.id, { continue: {} }, r)).body.message).toBe(
+      "only a plan that holds can be continued",
+    );
+    expect((await run(plan.id, { pause: {} }, r)).body.message).toBe(
+      "only a running plan can be paused",
+    );
+    expect((await run(plan.id, {}, r)).body.message).toBe(
+      "choose confirm, continue, pause or cancel",
+    );
+    expect((await run("plan_none", { pause: {} }, r)).body.message).toBe(
+      "plan not found",
+    );
+    // A draft running on the ontology keeps it proposed.
+    Object.assign(config, { ontologyStepMs: 60_000 });
+    expect(
+      (
+        await call("POST", `${F}:generate`, {
+          connectorIds: ["conn_acme_stripe"],
+        })
+      ).status,
+    ).toBe(200);
+    expect((await run(plan.id, { confirm: {} }, r)).body).toMatchObject({
+      code: 9,
+      message:
+        "a draft is running on this ontology: wait for it to end or cancel it",
+    });
+    expect((await get(plan.id)).state).toBe("proposed");
+  });
+
+  it("refuses a confirm once a version newer than its base exists", async () => {
+    const plan = await proposed();
+    const g = (
+      await call("POST", `${F}:generate`, {
+        connectorIds: ["conn_acme_stripe"],
+      })
+    ).body.generation as wfe.OntologyGeneration;
+    await generation(F, g.id);
+    expect(
+      (await run(plan.id, { confirm: {} }, plan.revision!)).body.message,
+    ).toBe("a newer version exists; reopen the plan on it");
+  });
+
+  it("pauses after its live step, and continues", async () => {
+    const plan = await proposed({ ontologyStepMs: 60_000 });
+    const running = (
+      await run(
+        plan.id,
+        { confirm: { reviewAfterFirst: false } },
+        plan.revision!,
+      )
+    ).body.plan as wfe.OntologyPlan;
+    const pausing = (await run(plan.id, { pause: {} }, running.revision!)).body
+      .plan as wfe.OntologyPlan;
+    expect(pausing).toMatchObject({ state: "running", pauseRequested: true });
+    expect(pausing.steps![0]!.status).toBe("ONTOLOGY_GENERATION_STATUS_QUEUED");
+    const spy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 130_000);
+    try {
+      const paused = await get(plan.id);
+      expect(paused).toMatchObject({
+        state: "holding",
+        holdReason: "paused",
+        holdEntry: 1,
+      });
+      Object.assign(config, { ontologyStepMs: 0 });
+      const resumed = (await run(plan.id, { continue: {} }, paused.revision!))
+        .body.plan as wfe.OntologyPlan;
+      expect(resumed.pauseRequested).toBe(false);
+      expect((await get(plan.id)).state).toBe("done");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("holds at its ceiling until it is raised above what it spent", async () => {
+    const plan = await proposed();
+    await run(
+      plan.id,
+      { confirm: { reviewAfterFirst: false, maxUsdMicros: "100000" } },
+      plan.revision!,
+    );
+    const held = await get(plan.id);
+    expect(held).toMatchObject({
+      state: "holding",
+      holdReason: "ceiling",
+      holdEntry: 1,
+      spentUsdMicros: "250000",
+    });
+    expect(
+      (await run(plan.id, { continue: {} }, held.revision!)).body.message,
+    ).toBe("raise max_usd_micros above what the plan has spent to continue");
+    expect(
+      (
+        await run(
+          plan.id,
+          { continue: { maxUsdMicros: "250000" } },
+          held.revision!,
+        )
+      ).body.message,
+    ).toBe(
+      "max_usd_micros must exceed what the plan has spent (250000 micro-USD)",
+    );
+    expect(
+      (
+        await run(
+          plan.id,
+          { continue: { exports: "ONTOLOGY_PLAN_EXPORTS_SKIP" } },
+          held.revision!,
+        )
+      ).body.message,
+    ).toBe("exports is for a plan that holds for what its step wanted");
+    const raised = await run(
+      plan.id,
+      { continue: { maxUsdMicros: "900000" } },
+      held.revision!,
+    );
+    expect(raised.body.plan.maxUsdMicros).toBe("900000");
+    expect((await get(plan.id)).state).toBe("done");
+  });
+
+  it("holds on a failed step with its error, and drafts the entry again on continue", async () => {
+    const plan = await proposed({ ontologyOutcome: "fail" });
+    await run(plan.id, { confirm: {} }, plan.revision!);
+    const held = await get(plan.id);
+    expect(held).toMatchObject({
+      state: "holding",
+      holdReason: "failed",
+      holdEntry: 0,
+    });
+    expect(held.holdDetail).toBe(held.steps![0]!.error);
+    Object.assign(config, { ontologyOutcome: "succeed" });
+    const retried = (await run(plan.id, { continue: {} }, held.revision!)).body
+      .plan as wfe.OntologyPlan;
+    expect(retried.steps!.map((s) => s.entry)).toEqual([0, 0]);
+    expect((await get(plan.id)).holdReason).toBe("review");
+  });
+
+  it("holds when its driver can no longer manage it, and an owner or admin's continue takes it over", async () => {
+    const plan = await proposed({ alanRole: "WORKSPACE_ROLE_ADMIN" });
+    await run(plan.id, { confirm: {} }, plan.revision!, "usr_alan");
+    const review = await get(plan.id);
+    expect(review.driverUserId).toBe("usr_alan");
+    Object.assign(config, { alanRole: "WORKSPACE_ROLE_MEMBER" });
+    // Alan's own continue is a member's: refused.
+    expect(
+      (await run(plan.id, { continue: {} }, review.revision!, "usr_alan"))
+        .status,
+    ).toBe(403);
+    // Ada's continue takes it over before the next step is queued.
+    const taken = (await run(plan.id, { continue: {} }, review.revision!)).body
+      .plan as wfe.OntologyPlan;
+    expect(taken.driverUserId).toBe("usr_ada");
+    expect((await get(plan.id)).state).toBe("done");
+  });
+
+  it("holds for its driver gone at the next step it queues", async () => {
+    const plan = await proposed({
+      alanRole: "WORKSPACE_ROLE_ADMIN",
+      ontologyStepMs: 60_000,
+    });
+    await run(
+      plan.id,
+      { confirm: { reviewAfterFirst: false } },
+      plan.revision!,
+      "usr_alan",
+    );
+    Object.assign(config, { alanRole: "WORKSPACE_ROLE_MEMBER" });
+    const spy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 130_000);
+    try {
+      const gone = await get(plan.id);
+      expect(gone).toMatchObject({
+        state: "holding",
+        holdReason: "driver_gone",
+        holdEntry: 1,
+      });
+      expect(
+        (await run(plan.id, { continue: {} }, gone.revision!)).body.plan
+          .driverUserId,
+      ).toBe("usr_ada");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("cancels its live step with it, and keeps the versions its steps made", async () => {
+    const plan = await proposed({ ontologyStepMs: 60_000 });
+    const running = (await run(plan.id, { confirm: {} }, plan.revision!)).body
+      .plan as wfe.OntologyPlan;
+    const cancelled = (await run(plan.id, { cancel: {} }, running.revision!))
+      .body.plan as wfe.OntologyPlan;
+    expect(cancelled.state).toBe("cancelled");
+    expect(cancelled.steps![0]!.status).toBe(
+      "ONTOLOGY_GENERATION_STATUS_CANCELLED",
+    );
+    expect((await ontology(FRESH)).livePlan).toBeUndefined();
+    expect(
+      (await run(plan.id, { cancel: {} }, cancelled.revision!)).body.message,
+    ).toBe("this plan already ended");
+  });
+
+  it("expires a holding plan after 14 days", async () => {
+    const plan = await proposed();
+    await run(plan.id, { confirm: {} }, plan.revision!);
+    const held = await get(plan.id);
+    const spy = vi
+      .spyOn(Date, "now")
+      .mockReturnValue(Date.parse(held.expiresAt!) + 1);
+    try {
+      expect((await get(plan.id)).state).toBe("expired");
+      expect((await ontology(FRESH)).livePlan).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("adds a subgraph to a split version, and redrafts one over it", async () => {
+    seedSubgraphFixture();
+    const created = (
+      await call("POST", `${A}/plans`, {
+        plan: {
+          goal: "Refunds.",
+          entries: [
+            {
+              name: "refunds",
+              description: "Refunds of invoices.",
+              uses: ["core"],
+              sources: [stripe("refunds")],
+              mode: "draft",
+            },
+          ],
+        },
+      })
+    ).body.plan as wfe.OntologyPlan;
+    await run(created.id, { confirm: {} }, created.revision!, undefined, A);
+    const added = await get(created.id, A);
+    expect(added.state).toBe("done");
+    const version = await newest(A);
+    expect(version.id).toBe(added.headVersionId);
+    expect(version.subgraphs!.map((s) => s.name).sort()).toEqual([
+      "billing",
+      "core",
+      "refunds",
+    ]);
+    // Done without loading: nothing was made current.
+    expect((await ontology(AREAS_ONTOLOGY)).currentVersionId).not.toBe(
+      version.id,
+    );
+
+    const redraft = (
+      await call("POST", `${A}/plans`, {
+        plan: {
+          entries: [
+            {
+              name: "billing",
+              description: "The invoices customers are billed.",
+              uses: ["core"],
+              sources: [stripe("invoices")],
+              mode: "redraft",
+            },
+          ],
+        },
+      })
+    ).body.plan as wfe.OntologyPlan;
+    expect(redraft.baseVersionId).toBe(version.id);
+    await run(redraft.id, { confirm: {} }, redraft.revision!, undefined, A);
+    const redrafted = await get(redraft.id, A);
+    expect(redrafted.state).toBe("done");
+    const g = await generation(A, redrafted.steps![0]!.generationId);
+    expect(g.title).toBe("Redraft billing");
+    const after = await newest(A);
+    expect(after.subgraphs!.map((s) => s.name).sort()).toEqual([
+      "billing",
+      "core",
+      "refunds",
+    ]);
+    expect(after.id).not.toBe(version.id);
+  });
+});
