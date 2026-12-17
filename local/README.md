@@ -127,7 +127,7 @@ A question makes at most 12 reads of the graph (searching and reading documents 
 
 ## Images
 
-`docker compose up` pulls Foundry's release images: `foundry-site` 0.1.10, `foundry` 0.1.9 and `ontology-agent` 0.1.6, with HelixDB v0.0.22. `foundry` and `ontology-agent` are released as a pair, on one agent contract: the Foundry image workflow (`.github/workflows/foundry-image.yml`) releases a `foundry` only beside an agent that speaks the contract it was built with, and CI's required check (`.github/workflows/ci.yml`) checks the pair this file pins on every change to it. Each, and HelixDB, is pinned by its tag and digest, so a tag pushed again never changes what runs. To run the site and the backend built from this checkout instead, set `FOUNDRY_SITE_IMAGE=helix-foundry/site:local` and `FOUNDRY_IMAGE=helix-foundry/foundry:local` in `local/.env` and run `docker compose build` first: without both set, the build fails with `build tag cannot contain a digest`. A `FOUNDRY_*IMAGE` override runs as given, a plain tag too.
+`docker compose up` pulls Foundry's release images: `foundry-site` 0.1.12, `foundry` 0.1.11 and `ontology-agent` 0.1.7, with HelixDB v0.0.22. `foundry` and `ontology-agent` are released as a pair, on one agent contract: the Foundry image workflow (`.github/workflows/foundry-image.yml`) releases a `foundry` only beside an agent that speaks the contract it was built with, and CI's required check (`.github/workflows/ci.yml`) checks the pair this file pins on every change to it. Each, and HelixDB, is pinned by its tag and digest, so a tag pushed again never changes what runs. To run the site and the backend built from this checkout instead, set `FOUNDRY_SITE_IMAGE=helix-foundry/site:local` and `FOUNDRY_IMAGE=helix-foundry/foundry:local` in `local/.env` and run `docker compose build` first: without both set, the build fails with `build tag cannot contain a digest`. A `FOUNDRY_*IMAGE` override runs as given, a plain tag too.
 
 Upgrading from HelixDB v0.0.16 (`foundry` 0.1.4 and earlier) changes the stored data, once, on the first start: HelixDB rewrites its label index and turns stored RFC 3339 strings into typed datetimes in the background (a property under a text or vector index keeps its strings), and Foundry then loads every ontology's current load again, so its datetimes are written as the new agent writes them. Date filters may miss until that reload finishes. An install can't go back to v0.0.16 or older images afterwards: back up the volumes first if you might need to.
 
@@ -207,6 +207,26 @@ The site tells Helix, anonymously, how Foundry is used, so we know what to fix: 
 The bundled HelixDB tells Helix how its queries run: each query's shape with every value taken out, how long it took and whether it failed, marked as Foundry's. It sends no data, parameters or results.
 
 To turn both off, set `FOUNDRY_TELEMETRY=off` (or `DO_NOT_TRACK=1`) in `local/.env` and run `docker compose up -d`. A browser with Do Not Track or Global Privacy Control on sends nothing from the site either way.
+
+## Email
+
+Foundry sends no email until you give it an SMTP server. Then it emails you only what you asked for: that an ontology's first draft is loaded and ready to ask (or waits on its agent's questions), and what an agent's email step found, or that the agent paused. It never sends Helix's own follow-ups or reminders, and its emails are signed Foundry. Nothing goes to Helix.
+
+Set these in `local/.env` and run `docker compose up -d`:
+
+```sh
+FOUNDRY_SMTP_HOST=smtp.example.com
+FOUNDRY_SMTP_USERNAME=foundry@example.com
+FOUNDRY_SMTP_PASSWORD=your-app-password
+FOUNDRY_SMTP_FROM="Foundry <foundry@example.com>"
+FOUNDRY_SMTP_TO=you@example.com
+```
+
+- **`FOUNDRY_SMTP_TO`** is required: this install's owner has no email address of its own (Foundry calls it `owner@localhost`). Every email goes there.
+- **`FOUNDRY_SMTP_TLS`** is `starttls` (the default, port 587), `tls` (TLS from the first byte, port 465) or `none`. Foundry refuses a server that doesn't offer STARTTLS rather than send in the clear, and checks its certificate. `none` is for a relay you trust on your own network (port 25), and takes no username or password. `FOUNDRY_SMTP_PORT` sets another port.
+- **The password** never reaches Foundry's environment: the first service writes it into the `secrets` volume (`smtp-password`), replaces it when you change it (`docker compose up -d` runs it again; Foundry reads the file at every send, so it uses the new one without a restart), and keeps it when you remove the line. Use an app password where your provider has them (Gmail, Microsoft 365, Fastmail).
+
+Foundry won't start with a setting it can't use (a sender or address that isn't one, a username without a password, a password over `none`), and says why in `docker compose logs foundry`. As it starts it checks it can sign in to the server and logs whether it could; it starts either way. Links in the emails open this install's site, `http://localhost:3000`, so they work on this computer. To turn email off, unset `FOUNDRY_SMTP_HOST`.
 
 ## Slack (through Helix)
 

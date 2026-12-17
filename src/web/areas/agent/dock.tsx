@@ -61,6 +61,7 @@ import {
 import type { DockSeed } from "../../shell/context";
 import { activeSection } from "../../shell/nav";
 import { recordQuestionAsked } from "../../shell/star-prompt";
+import { useAreaAccess, ViewOnly } from "../workspace/roles-access";
 import { useWorkspace } from "../../ui";
 import { loadVersion } from "../ontology/model";
 import { answeredIn, workedFor } from "../ontology/ask-model";
@@ -1669,7 +1670,17 @@ function SlackFound({ output }: { output: unknown }) {
  * Founder only reads and asks about what its grants cover, so its default
  * says so, and the workspace's AI setting (which it can't read) isn't read.
  */
-export function Composer({
+// The composer where the user's role may chat: at View in Founder
+// (Settings › Roles) its threads read, and it says why it sends nothing.
+export function Composer(props: Parameters<typeof FounderComposer>[0]) {
+  return useAreaAccess("founder") === "edit" ? (
+    <FounderComposer {...props} />
+  ) : (
+    <ViewOnly area="founder" />
+  );
+}
+
+function FounderComposer({
   threadId,
   thread,
   runtime,

@@ -119,7 +119,7 @@ var methods = map[string]check{
 	// The ontology pages read the setting: on an install it is unavailable
 	// (no lookup provider, no plan sold), and turning it on stays refused.
 	foundry("GetFoundryEnrichment"): checkWorkspace,
-	// How the workspace's answers read: Settings › Answers, the ask worker
+	// How the workspace's answers read: Settings › Threads' Answers, the ask worker
 	// and the MCP's instructions and answer cards.
 	foundry("GetFoundryAnswerSettings"):    checkWorkspace,
 	foundry("UpdateFoundryAnswerSettings"): checkWorkspace,
@@ -163,16 +163,21 @@ var methods = map[string]check{
 	foundry("DismissFoundryHealFinding"): checkWorkspace,
 
 	// The Assistant: each handler reads the owner's own thread, turn or action.
-	foundry("SendFoundryAgentMessage"):    checkWorkspace,
-	foundry("ListFoundryAgentThreads"):    checkWorkspace,
-	foundry("GetFoundryAgentThread"):      checkWorkspace,
-	foundry("DeleteFoundryAgentThread"):   checkWorkspace,
-	foundry("ListFoundryAgentTurnEvents"): checkWorkspace,
-	foundry("CancelFoundryAgentTurn"):     checkWorkspace,
-	foundry("EditFoundryAgentTurn"):       checkWorkspace,
-	foundry("ExecuteFoundryAgentAction"):  checkWorkspace,
-	foundry("RefreshFoundryAgentAction"):  checkWorkspace,
-	foundry("DismissFoundryAgentAction"):  checkWorkspace,
+	foundry("SendFoundryAgentMessage"):       checkWorkspace,
+	foundry("ListFoundryAgentThreads"):       checkWorkspace,
+	foundry("GetFoundryAgentThread"):         checkWorkspace,
+	foundry("DeleteFoundryAgentThread"):      checkWorkspace,
+	foundry("UpdateFoundryAgentThread"):      checkWorkspace,
+	foundry("CreateFoundryAgentThreadGroup"): checkWorkspace,
+	foundry("UpdateFoundryAgentThreadGroup"): checkWorkspace,
+	foundry("DeleteFoundryAgentThreadGroup"): checkWorkspace,
+	foundry("SetFoundryAgentThreadSettings"): checkWorkspace,
+	foundry("ListFoundryAgentTurnEvents"):    checkWorkspace,
+	foundry("CancelFoundryAgentTurn"):        checkWorkspace,
+	foundry("EditFoundryAgentTurn"):          checkWorkspace,
+	foundry("ExecuteFoundryAgentAction"):     checkWorkspace,
+	foundry("RefreshFoundryAgentAction"):     checkWorkspace,
+	foundry("DismissFoundryAgentAction"):     checkWorkspace,
 	// Where the Assistant runs, and the helpers that run it on the owner's
 	// subscription (agent_host.go).
 	foundry("GetFoundryAgentRuntime"):        checkWorkspace,
@@ -188,6 +193,11 @@ var methods = map[string]check{
 	foundry("SetFoundryAccessGrants"):     checkWorkspace,
 	foundry("PreviewFoundryAccessChange"): checkWorkspace,
 	foundry("ListFoundrySourceAudiences"): checkWorkspace,
+	// What a team install's admins and members may do in each area: every
+	// member reads it, its owners set it (a standalone install's one owner
+	// has no one to set it for).
+	foundry("GetFoundryRolePermissions"): checkWorkspace,
+	foundry("SetFoundryRolePermissions"): checkWorkspace,
 
 	// Dashboards: each handler reads the workspace's own. An install
 	// publishes no public link (no door serves one).

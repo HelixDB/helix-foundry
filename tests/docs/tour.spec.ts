@@ -7,7 +7,15 @@ import {
   test,
   uploadCard,
 } from "../e2e/support/mock";
-import { caption, click, poster, saveVideo, type, videoPage } from "./support";
+import {
+  answered,
+  caption,
+  click,
+  poster,
+  saveVideo,
+  type,
+  videoPage,
+} from "./support";
 
 // docs: foundry/start-here/quickstart, the whole path in one video: synced
 // data, a generated draft, made current, loaded, explored, then asked.
@@ -23,22 +31,27 @@ test("tour: video", async ({ browser }) => {
     ontologyStepMs: 900,
     loadStepMs: 500,
     askStepMs: 300,
+    agentStepMs: 200,
+    agentDeltaMs: 20,
   });
   const page = await videoPage(browser, "Helix Foundry in two minutes");
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { level: 1, name: "Analyst" }),
+    page.getByRole("heading", {
+      level: 1,
+      name: "What do you want to know about Customer contracts?",
+    }),
   ).toBeVisible();
   await caption(
     page,
-    "Foundry opens on the Analyst: questions about your data",
+    "Foundry opens on Founder: ask about your data, or ask it to do something",
     2500,
   );
 
   await caption(page, "1. Connect and sync your data, and upload documents");
   await click(
     page
-      .getByRole("navigation", { name: "Data" })
+      .getByRole("navigation", { name: "Main navigation" })
       .getByRole("link", { name: "Connectors" }),
   );
   await page.waitForTimeout(2000);
@@ -100,27 +113,15 @@ test("tour: video", async ({ browser }) => {
   await page.waitForTimeout(2500);
 
   await caption(page, "6. Ask it questions in plain language");
-  await click(
-    page
-      .getByRole("navigation", { name: "Main navigation" })
-      .getByRole("link", { name: "Analyst" }),
-  );
+  await click(page.getByRole("link", { name: "New chat" }));
   const suggestion = page
     .getByRole("group", { name: "Suggested questions" })
     .getByRole("button")
     .first();
   const question = (await suggestion.textContent())!;
+  // One click asks it: Founder asks the Analyst, whose answer shows inline.
   await click(suggestion);
-  await click(
-    page
-      .getByRole("form", { name: "Ask a question" })
-      .getByRole("button", { name: "Ask", exact: true }),
-  );
-  await expect(
-    page
-      .getByRole("article", { name: `Question: ${question}` })
-      .getByRole("region", { name: "Answer" }),
-  ).toBeVisible({ timeout: 20_000 });
+  await answered(page, question);
   await page.waitForTimeout(3000);
   await saveVideo(page, "start-here", "tour");
 });

@@ -957,6 +957,14 @@ func TestNewNeedsItsPartsWhileOn(t *testing.T) {
 	task, err = New(Deps{Cfg: &cfg, DB: struct{ foundrystore.Unimplemented }{}, Sessions: &sessions{}})
 	require.NoError(t, err)
 	assert.False(t, task.email, "an install sends no email")
+	cfg.Host.LocalMail = true
+	task, err = New(Deps{Cfg: &cfg, DB: struct{ foundrystore.Unimplemented }{}, Sessions: &sessions{}})
+	require.NoError(t, err)
+	assert.True(t, task.email, "an install with local.mail emails")
+	cfg.Host = config.Host{}
+	task, err = New(Deps{Cfg: &cfg, DB: struct{ foundrystore.Unimplemented }{}, Sessions: &sessions{}})
+	require.NoError(t, err)
+	assert.True(t, task.email, "hosted, the host sends mail")
 }
 
 func TestSentence(t *testing.T) {

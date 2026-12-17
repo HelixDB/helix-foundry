@@ -864,6 +864,10 @@ func (u Unimplemented) SumFoundryGranteeQuestionSpend(context.Context, string, a
 	return model.FoundryQuestionSpend{}, nil
 }
 
+func (u Unimplemented) ListFoundryUsageDays(context.Context, string, time.Time) ([]model.FoundryUsageDay, error) {
+	u.unimplemented("ListFoundryUsageDays")
+	return nil, nil
+}
 func (u Unimplemented) SumFoundryQuestionSpend(context.Context, string, time.Time) (model.FoundryQuestionSpend, error) {
 	u.unimplemented("SumFoundryQuestionSpend")
 	return model.FoundryQuestionSpend{}, nil
@@ -1645,6 +1649,16 @@ func (u Unimplemented) SetFoundryAnswerSettings(context.Context, model.FoundryAn
 	return nil
 }
 
+func (u Unimplemented) GetFoundryRolePermissions(context.Context, string) (model.FoundryRolePermissions, error) {
+	u.unimplemented("GetFoundryRolePermissions")
+	return model.FoundryRolePermissions{}, nil
+}
+
+func (u Unimplemented) SetFoundryRolePermissions(context.Context, string, access.RolePermissions, string) error {
+	u.unimplemented("SetFoundryRolePermissions")
+	return nil
+}
+
 func (u Unimplemented) SetFoundryDashboardSettings(context.Context, string, string, bool) error {
 	u.unimplemented("SetFoundryDashboardSettings")
 	return nil
@@ -2054,6 +2068,36 @@ func (u Unimplemented) DeleteFoundrySlackUserTokens(context.Context, string, []s
 
 func (u Unimplemented) MarkFoundryAgentThreadSlackSearched(context.Context, string, string) error {
 	u.unimplemented("MarkFoundryAgentThreadSlackSearched")
+	return nil
+}
+
+func (u Unimplemented) GetFoundryAgentThreadKeeping(context.Context, string, string) (model.FoundryAgentThreadKeeping, error) {
+	u.unimplemented("GetFoundryAgentThreadKeeping")
+	return model.FoundryAgentThreadKeeping{}, nil
+}
+
+func (u Unimplemented) UpdateFoundryAgentThread(context.Context, string, string, string, model.FoundryAgentThreadChange) (*model.FoundryAgentThread, error) {
+	u.unimplemented("UpdateFoundryAgentThread")
+	return nil, nil
+}
+
+func (u Unimplemented) CreateFoundryAgentThreadGroup(context.Context, *model.FoundryAgentThreadGroup, int) (*model.FoundryAgentThreadGroup, error) {
+	u.unimplemented("CreateFoundryAgentThreadGroup")
+	return nil, nil
+}
+
+func (u Unimplemented) RenameFoundryAgentThreadGroup(context.Context, string, string, string, string) (*model.FoundryAgentThreadGroup, error) {
+	u.unimplemented("RenameFoundryAgentThreadGroup")
+	return nil, nil
+}
+
+func (u Unimplemented) DeleteFoundryAgentThreadGroup(context.Context, string, string, string) error {
+	u.unimplemented("DeleteFoundryAgentThreadGroup")
+	return nil
+}
+
+func (u Unimplemented) SetFoundryAgentThreadAutoSettle(context.Context, string, string, model.FoundryThreadAutoSettle) error {
+	u.unimplemented("SetFoundryAgentThreadAutoSettle")
 	return nil
 }
 

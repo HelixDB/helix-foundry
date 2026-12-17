@@ -250,12 +250,14 @@ const ofWorkspace = (workspaceId: string) =>
 
 /**
  * The month's spend and the claims held back, in millionths of a dollar: the
- * workspace's, or one grantee's.
+ * workspace's, or one grantee's. A question counts against the month its
+ * latest claim fell in (`startedAt`, the backend's charged_at), so one
+ * still queued counts nowhere.
  */
 export function spend(workspaceId: string, grantee?: string) {
   const mine = ofWorkspace(workspaceId).filter(
     (q) =>
-      q.createdAt.startsWith(month()) && (!grantee || q.grantee === grantee),
+      q.startedAt?.startsWith(month()) && (!grantee || q.grantee === grantee),
   );
   return {
     spent:
@@ -265,6 +267,23 @@ export function spend(workspaceId: string, grantee?: string) {
       mine.reduce((n, q) => n + q.usdMicros, 0),
     reserved: mine.reduce((n, q) => n + q.reservedMicros, 0),
   };
+}
+
+/**
+ * The workspace's spend() by the UTC day (YYYY-MM-DD) of each question's
+ * latest claim, as the backend's ListFoundryUsageDays groups charged_at;
+ * what the month spent before (`askSpentUsdMicros`) falls on its first day.
+ */
+export function spendDays(workspaceId: string) {
+  const days = new Map<string, number>(),
+    first = `${month()}-01`;
+  if (knobs.askSpentUsdMicros) days.set(first, knobs.askSpentUsdMicros);
+  for (const q of ofWorkspace(workspaceId)) {
+    const day = q.startedAt?.slice(0, 10);
+    if (day?.startsWith(month()))
+      days.set(day, (days.get(day) || 0) + q.usdMicros);
+  }
+  return days;
 }
 
 /** What the list says of the budget: a grantee's own, or the workspace's. */

@@ -1,34 +1,25 @@
 import { describe, expect, it } from "vitest";
 import {
   cardStartsMinimised,
-  hasOwnOntology,
-  parseProductionState,
-  productionKey,
-  productionProgress,
-  type ProductionState,
+  gettingStarted,
+  gettingStartedKey,
+  ownOntologies,
+  parseGettingStartedState,
 } from "@/web/areas/ontology/production-model";
 
-const EMPTY: ProductionState = {
-  copied: false,
-  minimised: false,
-};
-
-describe("productionKey", () => {
+describe("gettingStartedKey", () => {
   it("is per workspace", () => {
-    expect(productionKey("ws1")).toBe("foundry.production.v1:ws1");
+    expect(gettingStartedKey("ws1")).toBe("foundry.getting-started.v1:ws1");
   });
 });
 
-describe("parseProductionState", () => {
+describe("parseGettingStartedState", () => {
   it("reads what it wrote", () => {
-    const state = { copied: true, minimised: true };
-    expect(parseProductionState(JSON.stringify(state))).toEqual(state);
-  });
-
-  it("reads a field left out as not set", () => {
-    expect(parseProductionState('{"copied":true}')).toEqual({
-      ...EMPTY,
-      copied: true,
+    expect(parseGettingStartedState('{"minimised":true}')).toEqual({
+      minimised: true,
+    });
+    expect(parseGettingStartedState('{"minimised":false}')).toEqual({
+      minimised: false,
     });
   });
 
@@ -38,70 +29,116 @@ describe("parseProductionState", () => {
       "{not json",
       "null",
       "1",
-      '"copied"',
+      '"minimised"',
       "[true]",
-      '{"copied":"yes","minimised":null}',
+      '{"minimised":"yes"}',
+      '{"copied":true}',
     ])
-      expect(parseProductionState(raw), raw).toEqual(EMPTY);
+      expect(parseGettingStartedState(raw), raw).toEqual({ minimised: false });
   });
 });
 
-describe("hasOwnOntology", () => {
+describe("ownOntologies", () => {
   const sample = { id: "s" };
 
   it("can't tell before the list and the sample are read", () => {
-    expect(hasOwnOntology(undefined, null)).toBeUndefined();
-    expect(hasOwnOntology(undefined, sample)).toBeUndefined();
-    expect(hasOwnOntology([{ id: "o" }], undefined)).toBeUndefined();
+    expect(ownOntologies(undefined, null)).toBeUndefined();
+    expect(ownOntologies(undefined, sample)).toBeUndefined();
+    expect(ownOntologies([{ id: "o" }], undefined)).toBeUndefined();
   });
 
-  it("doesn't count the sample", () => {
-    expect(hasOwnOntology([sample], sample)).toBe(false);
-    expect(hasOwnOntology([sample, { id: "o" }], sample)).toBe(true);
+  it("leaves the sample out", () => {
+    expect(ownOntologies([sample], sample)).toEqual([]);
+    expect(ownOntologies([sample, { id: "o" }], sample)).toEqual([{ id: "o" }]);
   });
 
-  it("counts any ontology without a sample, and none is none", () => {
-    expect(hasOwnOntology([{ id: "o" }], null)).toBe(true);
-    expect(hasOwnOntology([], null)).toBe(false);
+  it("keeps every ontology without a sample, and none is none", () => {
+    expect(ownOntologies([{ id: "o" }], null)).toEqual([{ id: "o" }]);
+    expect(ownOntologies([], null)).toEqual([]);
   });
 });
 
-describe("productionProgress", () => {
-  const states = (p: ReturnType<typeof productionProgress>) =>
+describe("gettingStarted", () => {
+  const states = (p: ReturnType<typeof gettingStarted>) =>
     p.steps.map((s) => s.state);
+  const loaded = (id: string) => ({ id, currentLoad: { id: `l_${id}` } });
 
-  it("starts on the ontology, with the query to come", () => {
-    const p = productionProgress(false, false);
+  it("starts on loading, through the wizard without an own ontology", () => {
+    const p = gettingStarted([], "sample", false);
     expect(p.done).toBe(0);
-    expect(p.current).toBe("ontology");
+    expect(p.current).toBe("load");
     expect(states(p)).toEqual(["current", "upcoming"]);
+    expect(p.load).toEqual({ kind: "create" });
+    expect(p.ask).toBeNull();
   });
 
-  it("moves on to the query once there's an ontology", () => {
-    const p = productionProgress(true, false);
-    expect(p.done).toBe(1);
-    expect(p.current).toBe("query");
-    expect(states(p)).toEqual(["done", "current"]);
+  it("loads the open ontology when it is own and nothing is loaded", () => {
+    const own = [{ id: "a" }, { id: "b", currentLoad: null }];
+    expect(gettingStarted(own, "b", false).load).toEqual({
+      kind: "load",
+      ontologyId: "b",
+    });
+    // On the sample, the first own one.
+    expect(gettingStarted(own, "sample", false).load).toEqual({
+      kind: "load",
+      ontologyId: "a",
+    });
   });
 
-  it("keeps the query to come until there's an ontology, even once copied", () => {
-    const p = productionProgress(false, true);
+  it("follows the first load while it runs, and offers another once it ended", () => {
+    for (const status of ["queued", "running"])
+      expect(
+        gettingStarted([{ id: "a", lastLoad: { status } }], "a", false).load,
+      ).toEqual({ kind: "loading", ontologyId: "a" });
+    for (const status of ["failed", "cancelled", "budget_exhausted"])
+      expect(
+        gettingStarted([{ id: "a", lastLoad: { status } }], "a", false).load,
+      ).toEqual({ kind: "load", ontologyId: "a" });
+  });
+
+  it("doesn't count an ontology without a current load, nor an empty one's id", () => {
+    const p = gettingStarted([{ id: "a", currentLoad: { id: "" } }], "a", true);
     expect(p.done).toBe(0);
-    expect(p.current).toBe("ontology");
+    expect(p.current).toBe("load");
+    expect(p.ask).toBeNull();
+  });
+
+  it("moves on to asking once an own ontology is loaded", () => {
+    const p = gettingStarted([{ id: "a" }, loaded("b")], "a", false);
+    expect(p.done).toBe(1);
+    expect(p.current).toBe("ask");
+    expect(states(p)).toEqual(["done", "current"]);
+    expect(p.load).toBeNull();
+    // Asked of the loaded one, since the open one holds nothing.
+    expect(p.ask).toBe("b");
+  });
+
+  it("asks the open ontology when it is own and loaded", () => {
+    expect(gettingStarted([loaded("a"), loaded("b")], "b", false).ask).toBe(
+      "b",
+    );
+    expect(
+      gettingStarted([loaded("a"), loaded("b")], "sample", false).ask,
+    ).toBe("a");
+  });
+
+  it("keeps asking to come until something is loaded, even once asked", () => {
+    const p = gettingStarted([{ id: "a" }], "a", true);
+    expect(p.done).toBe(0);
     expect(states(p)).toEqual(["current", "upcoming"]);
   });
 
   it("has no current step once both are done", () => {
-    const p = productionProgress(true, true);
+    const p = gettingStarted([loaded("a")], "a", true);
     expect(p.done).toBe(2);
     expect(p.current).toBeNull();
     expect(states(p)).toEqual(["done", "done"]);
   });
 
   it("names the steps", () => {
-    expect(productionProgress(false, false).steps.map((s) => s.title)).toEqual([
-      "Create an ontology",
-      "Query it through the Helix MCP",
+    expect(gettingStarted([], "s", false).steps.map((s) => s.title)).toEqual([
+      "Load your own data",
+      "Ask it a question",
     ]);
   });
 });

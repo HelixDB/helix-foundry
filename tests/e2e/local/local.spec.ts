@@ -73,9 +73,9 @@ const configure = (config: {
   askStepMs?: number;
   askOutcome?: "budget_exhausted";
   askBudgetLimit?: null;
-  agentStepMs?: number;
-  // false: Founder is off (foundry.agent.enabled).
+  // false: Founder is off (mock/routes/agent.ts whileOn).
   agentEnabled?: boolean;
+  agentStepMs?: number;
   // Founder's helpers (mock/routes/agent-hosts.ts).
   agentHosts?: {
     name: string;
@@ -86,6 +86,10 @@ const configure = (config: {
     codexVersion?: string;
   }[];
   automationStepMs?: number;
+  // Its owner set up SMTP (local.mail): it sends the emails people asked
+  // for, as the backend's Host.SendsMail.
+  localMail?: boolean;
+  automationsDisabled?: boolean;
 }) =>
   fetch(`${MOCK}/__mock/config`, {
     method: "POST",
@@ -104,11 +108,13 @@ const test = base.extend<{ fresh: void }>({
   ],
 });
 
-// Creates Globex from the switcher: a new workspace, which opens on its
+// Creates Globex from the account menu: a new workspace, which opens on its
 // onboarding, the first ontology's wizard, until it has an ontology.
 async function createGlobex(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "Workspace: Acme" }).click();
+  await page
+    .getByRole("button", { name: "Account and workspace: Acme" })
+    .click();
   await page.getByRole("menuitem", { name: "Create workspace" }).click();
   const create = page.getByRole("dialog", { name: "Create a workspace" });
   await expect(create).toContainText(
@@ -118,7 +124,7 @@ async function createGlobex(page: Page) {
   await create.getByRole("button", { name: "Create workspace" }).click();
   await expect(page).toHaveURL(/\/ontology\/new$/);
   await expect(
-    page.getByRole("button", { name: "Workspace: Globex" }),
+    page.getByRole("button", { name: "Account and workspace: Globex" }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { level: 1, name: "Get started" }),
@@ -140,10 +146,8 @@ test("opens straight into the workspace's main page, Ask", async ({ page }) => {
     }),
   ).toBeVisible();
 
-  // The hosted Getting into production card is not offered locally.
-  const production = page.getByRole("region", {
-    name: "Getting into production",
-  });
+  // The hosted Getting started card is not offered locally.
+  const production = page.getByRole("region", { name: "Getting started" });
   await expect(production).toHaveCount(0);
 
   // The picker names no dashboard and no team.
@@ -188,7 +192,7 @@ test("opens a new install in its workspace's onboarding, never the workspace pic
     page.getByRole("heading", { level: 1, name: "Get started" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Workspace: My workspace" }),
+    page.getByRole("button", { name: "Account and workspace: My workspace" }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Create your first workspace" }),
@@ -212,16 +216,18 @@ test("opens a new install in its workspace's onboarding, never the workspace pic
   expect(prompt).not.toContain("mcp.helix-db.com");
   expect(prompt).not.toContain("helix_signup");
 
-  // Another workspace is still made from the switcher, and opens on its own
+  // Another workspace is still made from the account menu, and opens on its own
   // onboarding.
-  await page.getByRole("button", { name: "Workspace: My workspace" }).click();
+  await page
+    .getByRole("button", { name: "Account and workspace: My workspace" })
+    .click();
   await page.getByRole("menuitem", { name: "Create workspace" }).click();
   const create = page.getByRole("dialog", { name: "Create a workspace" });
   await create.getByLabel("Workspace name").fill("Globex");
   await create.getByRole("button", { name: "Create workspace" }).click();
   await expect(page).toHaveURL(/\/ontology\/new$/);
   await expect(
-    page.getByRole("button", { name: "Workspace: Globex" }),
+    page.getByRole("button", { name: "Account and workspace: Globex" }),
   ).toBeVisible();
 });
 
@@ -358,39 +364,46 @@ test("asks for an AI provider before adding the sample company, then goes back t
   });
 });
 
-test("keeps only settings and the theme in the account menu", async ({
+test("keeps the workspaces and settings in the account menu", async ({
   page,
 }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Account" }).click();
   const menu = page.getByRole("menu");
   await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeVisible();
-  await expect(menu.getByRole("menuitemradio", { name: "Dark" })).toBeVisible();
-  for (const name of ["Members", "Plan & billing", "Sign out"])
-    await expect(menu.getByRole("menuitem", { name })).toHaveCount(0);
+  // No sign-out: a local build has no sign-in.
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "All workspaces",
+    "Create workspace",
+    "Settings",
+  ]);
   // No usage: a local install bills nothing, and its API serves none.
   await expect(menu).not.toContainText("Usage");
 
   await menu.getByRole("menuitem", { name: "Settings" }).click();
-  await expect(page.getByRole("tab", { name: "General" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Appearance" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "AI models" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Answers" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Audit log" })).toBeVisible();
-  // A local build's agents connect through its own MCP, not Helix's.
-  await page.getByRole("tab", { name: "Answers" }).click();
+  // Slack is Connectors' (tests/e2e/local/slack.spec.ts), and a local
+  // install has no members, access, plan, usage or connected apps (no Helix
+  // to register them with).
+  const panel = page.getByRole("navigation", { name: "Settings pages" });
+  await expect(panel.getByRole("link")).toHaveText([
+    "Appearance",
+    "Threads",
+    "General",
+    "Security",
+    "AI models",
+    "Observability",
+  ]);
+  // A local build's agents connect through its own MCP, not Helix's: Threads
+  // holds the workspace's Answers.
+  await panel.getByRole("link", { name: "Threads" }).click();
   await expect(page.getByText(/agents’ through the MCP\./)).toBeVisible();
   await expect(page.getByText(/Helix MCP/)).toHaveCount(0);
-  // Slack is Connectors' (tests/e2e/local/slack.spec.ts).
-  await expect(page.getByRole("tab")).toHaveCount(5);
   await expect(page.getByText("Helix dashboard")).toHaveCount(0);
-  // No connected apps: a local install has no Helix to register them with.
-  await expect(page.getByRole("tab", { name: "Connected apps" })).toHaveCount(
-    0,
-  );
   for (const path of [
     "/settings/members",
     "/settings/billing",
+    "/settings/usage",
+    "/settings/limits",
     "/settings/apps",
     "/oauth/authorize",
   ]) {
@@ -536,8 +549,19 @@ test("creates a database in this computer's Helix, without a plan or keys to rev
   await expect(uploadCard(page, "renewals.md")).toContainText("Uploaded");
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Skip" }).click();
+  // This install has no SMTP, so nothing promises an email.
+  await expect(
+    page.getByText(
+      "Foundry creates it, its agent drafts it, then Foundry loads it.",
+      {
+        exact: true,
+      },
+    ),
+  ).toBeVisible();
+  await expect(page.getByText(/emails you/)).toHaveCount(0);
   await page.getByRole("button", { name: "Create and generate" }).click();
   await createdOntology(page);
+  await expect(page.getByText(/emails you/)).toHaveCount(0);
   // The page the wizard lands on, where the hosted site notes the key.
   await expect(page.getByText("Ontology generation")).toBeVisible();
   await expect(page.getByText(/first API key/)).toHaveCount(0);
@@ -2169,6 +2193,8 @@ test("runs an agent, which notes what it found where it can't email", async ({
   await configure({ agentStepMs: 60, automationStepMs: 100 });
   // The reviews digest is an email and nothing else: this install sends
   // none, so it isn't offered, not even while the list saying so is read.
+  // The templates show on the new agent's page where Founder is off.
+  await configure({ agentEnabled: false });
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
   await page.route(
@@ -2179,6 +2205,7 @@ test("runs an agent, which notes what it found where it can't email", async ({
     },
   );
   await page.goto("/agents");
+  await expect(page).toHaveURL(/\/agents\/new$/);
   const templates = page.getByRole("list", { name: "Templates" });
   const digest = templates.getByRole("link", {
     name: /^Email me when reviews wait/,
@@ -2193,8 +2220,10 @@ test("runs an agent, which notes what it found where it can't email", async ({
   release();
   await listed;
   await expect(digest).toHaveCount(0);
-  // A new one starts with Founder here too, or from scratch.
-  await page.getByRole("link", { name: "New agent" }).first().click();
+  // With Founder on, a new one starts with Founder here too, or from
+  // scratch.
+  await configure({ agentEnabled: true });
+  await page.reload();
   await expect(
     page.getByRole("heading", { name: "What should happen?" }),
   ).toBeVisible();
@@ -2230,6 +2259,86 @@ test("runs an agent, which notes what it found where it can't email", async ({
   await expect(steps.getByRole("listitem").nth(2)).toContainText(
     "Not emailed: this install sends no email.",
   );
+});
+
+test("says a first draft is emailed once the install has SMTP", async ({
+  page,
+}) => {
+  // Whoami (the install's directory) says it emails, read before the shell
+  // opens, so the wizard never says otherwise first, and whether or not
+  // agents are on.
+  await configure({ localMail: true, automationsDisabled: true });
+  await createGlobex(page);
+  await page.getByRole("button", { name: "Set up here" }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Upload documents" }).click();
+  await (
+    await chooser
+  ).setFiles([file("renewals.md", "# Renewals\n\nGlobex renews every March.")]);
+  await expect(uploadCard(page, "renewals.md")).toContainText("Uploaded");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
+  await expect(
+    page.getByText(
+      "Foundry creates it, its agent drafts it, then Foundry loads it and emails you.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+});
+
+test("emails what an agent found once the install has SMTP", async ({
+  page,
+}) => {
+  await configure({
+    agentEnabled: false,
+    agentStepMs: 60,
+    automationStepMs: 100,
+    localMail: true,
+  });
+  // The reviews digest is offered again: the list says this install sends
+  // email.
+  await page.goto("/agents");
+  await expect(page).toHaveURL(/\/agents\/new$/);
+  await expect(
+    page
+      .getByRole("list", { name: "Templates" })
+      .getByRole("link", { name: /^Email me when reviews wait/ }),
+  ).toBeVisible();
+  await configure({ agentEnabled: true });
+  await page.goto("/agents/new?template=blank");
+  await page
+    .getByRole("textbox", { name: "Name" })
+    .fill("Count the ontologies");
+  await page.getByRole("button", { name: "Add step" }).click();
+  await page.getByRole("menuitem", { name: "Ask Founder" }).click();
+  await page
+    .getByLabel("What should it do?")
+    .fill("How many ontologies are there?");
+  await page.getByRole("button", { name: "Add step" }).click();
+  await page.getByRole("menuitem", { name: "Email me" }).click();
+  await page.getByRole("button", { name: "Review and save" }).click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Review what runs unattended" })
+      .locator(".au-sentence"),
+  ).toHaveText(
+    "When you run it, ask Founder: “How many ontologies are there?”, then email you what it found.",
+  );
+  await page.getByRole("button", { name: "Save and turn on" }).click();
+  await page.getByRole("button", { name: "Run now" }).click();
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  await expect(
+    inspector
+      .locator(".au-summary-head")
+      .getByText("Succeeded", { exact: true }),
+  ).toBeVisible({ timeout: 20_000 });
+  await expect(
+    page
+      .getByRole("list", { name: "What each step did" })
+      .getByRole("listitem")
+      .nth(2),
+  ).toContainText("Emailed its owner.");
 });
 
 test("records how much an ontology helped an agent, as a hosted Foundry does", async ({

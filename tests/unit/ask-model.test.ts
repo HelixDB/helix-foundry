@@ -42,13 +42,11 @@ import {
   resultText,
   stepHeading,
   stepInput,
-  threadGroups,
   threadsOf,
   todayUtc,
   toolLabel,
   type AskStep,
   type CitationContext,
-  type Thread,
   workedFor,
 } from "@/web/areas/ontology/ask-model";
 import { parseEntityId } from "@/web/areas/explore/model";
@@ -2671,95 +2669,7 @@ describe("questions and threads", () => {
   });
 });
 
-describe("the threads panel", () => {
-  const at = (id: string, last: Date | string): Thread => ({
-    id,
-    questions: [],
-    last: typeof last === "string" ? last : last.toISOString(),
-    live: false,
-  });
-  const groups = (threads: Thread[], now: Date) =>
-    threadGroups(threads, now).map((g) => [
-      g.label,
-      g.threads.map((t) => t.id),
-    ]);
-  const now = new Date(2026, 9, 22, 15);
-
-  it("groups threads by when they were last asked in, as its example says", () => {
-    expect(
-      groups(
-        [
-          at("a", new Date(2026, 9, 22, 9)),
-          at("b", new Date(2026, 9, 15, 0)),
-          at("c", new Date(2026, 9, 14, 23)),
-        ],
-        now,
-      ),
-    ).toEqual([
-      ["Today", ["a"]],
-      ["Previous 7 days", ["b"]],
-      ["Older", ["c"]],
-    ]);
-  });
-
-  it("draws each line at local midnight", () => {
-    expect(
-      groups(
-        [
-          at("midnight", new Date(2026, 9, 22, 0)),
-          at("just before", new Date(2026, 9, 21, 23, 59, 59, 999)),
-          at("week start", new Date(2026, 9, 15, 0)),
-          at("just older", new Date(2026, 9, 14, 23, 59, 59, 999)),
-        ],
-        now,
-      ),
-    ).toEqual([
-      ["Today", ["midnight"]],
-      ["Previous 7 days", ["just before", "week start"]],
-      ["Older", ["just older"]],
-    ]);
-    // Just after midnight, yesterday evening is no longer today.
-    expect(
-      groups(
-        [at("evening", new Date(2026, 9, 21, 22))],
-        new Date(2026, 9, 22, 0, 5),
-      ),
-    ).toEqual([["Previous 7 days", ["evening"]]]);
-  });
-
-  it("keeps the threads' order and leaves empty groups out", () => {
-    expect(
-      groups(
-        [
-          at("new", new Date(2026, 9, 20)),
-          at("old", new Date(2026, 9, 18)),
-          at("older", new Date(2025, 0, 1)),
-        ],
-        now,
-      ),
-    ).toEqual([
-      ["Previous 7 days", ["new", "old"]],
-      ["Older", ["older"]],
-    ]);
-    expect(threadGroups([], now)).toEqual([]);
-  });
-
-  it("puts a thread from a clock ahead today, and an undated one with the older", () => {
-    expect(
-      groups(
-        [
-          at("ahead", new Date(2026, 9, 23, 1)),
-          at("undated", ""),
-          at("garbled", "yesterday"),
-        ],
-        now,
-      ),
-    ).toEqual([
-      ["Today", ["ahead"]],
-      ["Older", ["undated", "garbled"]],
-    ]);
-  });
-
+describe("the new thread's suggestions", () => {
   it("suggests up to four of an agent draft's competency questions", () => {
     // The shop draft holds seven: the first four, in order.
     expect(

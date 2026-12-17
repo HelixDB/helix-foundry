@@ -65,6 +65,9 @@ type Service struct {
 	// team is set on a team install (EnableTeam): its members and their
 	// roles, and its one workspace's name; nil on a standalone install.
 	team *teamService
+	// sendsEmail is whether the install emails (EnableMail), which Whoami
+	// says.
+	sendsEmail bool
 }
 
 // teamService is what a team install's directory serves by.
@@ -80,6 +83,10 @@ type teamService struct {
 func (s *Service) EnableTeam(policy TeamPolicy, workspaceName string) {
 	s.team = &teamService{policy: policy, workspaceName: strings.TrimSpace(workspaceName)}
 }
+
+// EnableMail has Whoami say the install emails: its owner set up SMTP
+// (local.mail, config.Host.SendsMail).
+func (s *Service) EnableMail() { s.sendsEmail = true }
 
 var _ directoryv1.DirectoryServiceServer = (*Service)(nil)
 
@@ -122,7 +129,7 @@ func (s *Service) Whoami(ctx context.Context, _ *directoryv1.WhoamiRequest) (*di
 		role = roleProto(u.Role)
 	}
 	user := userProto(u)
-	out := &directoryv1.WhoamiResponse{User: user}
+	out := &directoryv1.WhoamiResponse{User: user, SendsEmail: s.sendsEmail}
 	for after := ""; ; {
 		page, err := s.store.ListWorkspaces(ctx, after, maxPage)
 		if err != nil {

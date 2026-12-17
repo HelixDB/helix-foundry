@@ -824,6 +824,161 @@
         ]
       }
     },
+    "/v1/workspaces/{workspaceId}/foundry/agent/thread-groups": {
+      "post": {
+        "operationId": "FoundryService_CreateFoundryAgentThreadGroup",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryAgentThreadGroupResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceCreateFoundryAgentThreadGroupBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/agent/thread-groups/{id}": {
+      "delete": {
+        "operationId": "FoundryService_DeleteFoundryAgentThreadGroup",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "type": "object",
+              "properties": {}
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      },
+      "patch": {
+        "operationId": "FoundryService_UpdateFoundryAgentThreadGroup",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryAgentThreadGroupResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceUpdateFoundryAgentThreadGroupBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/agent/thread-settings": {
+      "put": {
+        "operationId": "FoundryService_SetFoundryAgentThreadSettings",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryAgentThreadSettingsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceSetFoundryAgentThreadSettingsBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
     "/v1/workspaces/{workspaceId}/foundry/agent/threads": {
       "get": {
         "operationId": "FoundryService_ListFoundryAgentThreads",
@@ -924,6 +1079,49 @@
             "in": "path",
             "required": true,
             "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      },
+      "patch": {
+        "summary": "How a person keeps their threads: pinned, in groups of their own and\nsettled, per person and workspace, wherever they may list their\nthreads. None of it is a thread's activity. Whether a thread reads\nsettled is the site's to work out from its mark, its updated_at and the\nperson's auto-settle setting: the server only stores marks.",
+        "operationId": "FoundryService_UpdateFoundryAgentThread",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryAgentThreadResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceUpdateFoundryAgentThreadBody"
+            }
           }
         ],
         "tags": [
@@ -1543,7 +1741,9 @@
               "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_TRIGGERED",
               "FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT",
               "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED",
-              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED"
+              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED",
+              "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -1867,7 +2067,9 @@
               "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_TRIGGERED",
               "FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT",
               "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED",
-              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED"
+              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED",
+              "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -7544,6 +7746,73 @@
         ]
       }
     },
+    "/v1/workspaces/{workspaceId}/foundry/roles": {
+      "get": {
+        "summary": "What the workspace's admins and members may do in each area\n(FoundryRolePermissions, Settings › Roles): any member reads it, so the\nsite hides what is hidden to them; only an owner sets it.",
+        "operationId": "FoundryService_GetFoundryRolePermissions",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryRolePermissionsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      },
+      "put": {
+        "operationId": "FoundryService_SetFoundryRolePermissions",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryRolePermissionsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceSetFoundryRolePermissionsBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
     "/v1/workspaces/{workspaceId}/foundry/sign-ins": {
       "post": {
         "summary": "Connecting a connector by signing in at its provider: started by a user\nor their agent, authorized and finished in that user's browser. Only\nkinds whose ConnectorKind.sign_in is true.",
@@ -8186,7 +8455,7 @@
     "/v1/workspaces/{workspaceId}/foundry/usage": {
       "get": {
         "summary": "Helix Foundry usage: the workspace's AI spend this month, by task",
-        "description": "The UTC calendar month's spend of loads, of API sources' extraction no\nperson started, and of questions, each with its cap: the sums the caps\ncheck. Spend on the workspace's own model key counts, as Helix's monthly\ncaps count it. Any member may read it.",
+        "description": "The UTC calendar month's spend of loads, of API sources' extraction no\nperson started, and of questions, each with its cap: the sums the caps\ncheck, with loads' and questions' by day. Spend on the workspace's own\nmodel key counts, as Helix's monthly caps count it. With it, the fixed\nlimits every workspace has. Any member may read it.",
         "operationId": "FoundryService_GetFoundryUsage",
         "responses": {
           "200": {
@@ -8482,6 +8751,19 @@
     "FoundryServiceCreateFoundryAgentHostPairingBody": {
       "type": "object",
       "description": "CreateFoundryAgentHostPairingRequest makes a one-time code, valid for 10\nminutes, that pairs a helper with the install: `npx\n@helixdb/foundry-agent-host pair \u003ccode\u003e` on the owner's machine."
+    },
+    "FoundryServiceCreateFoundryAgentThreadGroupBody": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "clientToken": {
+          "type": "string",
+          "description": "1 to 64 characters."
+        }
+      },
+      "description": "CreateFoundryAgentThreadGroupRequest makes one of the caller's groups of\ntheir threads in the workspace. The same client_token returns the same\ngroup, whatever its name now. A name is trimmed, 1 to 80 characters with\nno control character (INVALID_ARGUMENT otherwise), and unique among the\ncaller's groups whatever its case (ALREADY_EXISTS); a caller has at most\n50 groups (FAILED_PRECONDITION)."
     },
     "FoundryServiceCreateFoundryAutomationBody": {
       "type": "object",
@@ -9104,6 +9386,15 @@
       },
       "description": "SetFoundryAccessGrantsRequest replaces a principal's grants with targets,\nnone to take them all away. Every connector or set a target names must be\nlive in the workspace (NOT_FOUND otherwise)."
     },
+    "FoundryServiceSetFoundryAgentThreadSettingsBody": {
+      "type": "object",
+      "properties": {
+        "autoSettle": {
+          "$ref": "#/definitions/v1FoundryThreadAutoSettle"
+        }
+      },
+      "description": "SetFoundryAgentThreadSettingsRequest stores the caller's auto-settle\nsetting in the workspace; UNSPECIFIED is INVALID_ARGUMENT."
+    },
     "FoundryServiceSetFoundryMemberRestrictedBody": {
       "type": "object",
       "properties": {
@@ -9112,6 +9403,19 @@
         }
       },
       "description": "SetFoundryMemberRestrictedRequest restricts user_id, or lifts it."
+    },
+    "FoundryServiceSetFoundryRolePermissionsBody": {
+      "type": "object",
+      "properties": {
+        "permissions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryRolePermission"
+          }
+        }
+      },
+      "description": "SetFoundryRolePermissionsRequest replaces what the workspace's admins and\nmembers may do: owners only (PERMISSION_DENIED for anyone else). Each\npermission sets its role's level in its area; one left out is at its\ndefault, so none resets them all. A level above its default (a member's\nedit of connectors, say), an unknown role, area or level, or a cell named\ntwice is INVALID_ARGUMENT."
     },
     "FoundryServiceSetFoundrySlackAccessBody": {
       "type": "object",
@@ -9294,6 +9598,33 @@
         }
       },
       "description": "UpdateFoundryAgentRuntimeRequest sets the runtime the workspace's new\nthreads take (a thread keeps its own): api, claude_code or codex. codex\nruns with the owner's own Codex setup, so it needs their confirmation,\nonce (confirm_codex, kept as FoundryAgentRuntime.codex_confirmed_at):\nwithout it, codex is FAILED_PRECONDITION (reason\nFOUNDRY_AGENT_CODEX_UNCONFIRMED). A helper need not be online to choose\none; sending in its thread then is FAILED_PRECONDITION (reason\nFOUNDRY_AGENT_HOST_OFFLINE) until it is."
+    },
+    "FoundryServiceUpdateFoundryAgentThreadBody": {
+      "type": "object",
+      "properties": {
+        "pinned": {
+          "type": "boolean",
+          "description": "Pins it (a pinned thread keeps its first pin's time) or unpins it.\nPinning takes off a SETTLED mark: a pinned thread never reads settled."
+        },
+        "groupId": {
+          "type": "string",
+          "description": "One of the caller's groups in the workspace (INVALID_ARGUMENT\notherwise), or \"\" for none."
+        },
+        "settle": {
+          "$ref": "#/definitions/v1FoundryThreadSettle",
+          "description": "The mark to set, stamping settle_marked_at now; UNSPECIFIED takes the\nmark off."
+        }
+      },
+      "description": "UpdateFoundryAgentThreadRequest changes how the caller keeps their chat:\nwhat is left out stays, and none of it is activity (updated_at stays).\nThe settle mark is set first, then the pin. Another's thread, an\nautomation's, or one a restricted member no longer reads is NOT_FOUND, as\nGetFoundryAgentThread answers it; a Slack install's bot keeps no threads\n(PERMISSION_DENIED)."
+    },
+    "FoundryServiceUpdateFoundryAgentThreadGroupBody": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "description": "UpdateFoundryAgentThreadGroupRequest renames one of the caller's groups,\nchecking the name as a create does."
     },
     "FoundryServiceUpdateFoundryAnswerSettingsBody": {
       "type": "object",
@@ -11720,9 +12051,52 @@
         "live": {
           "type": "boolean",
           "description": "A turn of it is queued or running; held turns don't count."
+        },
+        "pinnedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When its person pinned it; unset: not pinned. Pinned threads never\nread settled."
+        },
+        "groupId": {
+          "type": "string",
+          "description": "The person's group it is in (FoundryAgentThreadGroup.id); empty: none."
+        },
+        "settleMark": {
+          "$ref": "#/definitions/v1FoundryThreadSettle",
+          "description": "How its person last marked it: SETTLED, or KEPT once taken back out of\nSettled; UNSPECIFIED: never marked, or the mark taken off."
+        },
+        "settleMarkedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When settle_mark was set; unset without one."
         }
       },
       "description": "FoundryAgentThread is a conversation with the Assistant, private to its user."
+    },
+    "v1FoundryAgentThreadGroup": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "description": "Trimmed, 1 to 80 characters, unique among the person's groups whatever\nits case."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "FoundryAgentThreadGroup is a person's named group of their threads in a\nworkspace."
+    },
+    "v1FoundryAgentThreadGroupResponse": {
+      "type": "object",
+      "properties": {
+        "group": {
+          "$ref": "#/definitions/v1FoundryAgentThreadGroup"
+        }
+      }
     },
     "v1FoundryAgentThreadResponse": {
       "type": "object",
@@ -11746,6 +12120,14 @@
         }
       },
       "description": "FoundryAgentThreadResponse is a thread with its newest 100 turns, oldest\nfirst, and every action the agent prepared in it."
+    },
+    "v1FoundryAgentThreadSettingsResponse": {
+      "type": "object",
+      "properties": {
+        "autoSettle": {
+          "$ref": "#/definitions/v1FoundryThreadAutoSettle"
+        }
+      }
     },
     "v1FoundryAgentTurn": {
       "type": "object",
@@ -11894,6 +12276,33 @@
         }
       }
     },
+    "v1FoundryArea": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_AREA_UNSPECIFIED",
+        "FOUNDRY_AREA_ANALYST",
+        "FOUNDRY_AREA_FOUNDER",
+        "FOUNDRY_AREA_DASHBOARDS",
+        "FOUNDRY_AREA_AGENTS",
+        "FOUNDRY_AREA_ONTOLOGIES",
+        "FOUNDRY_AREA_CONNECTORS",
+        "FOUNDRY_AREA_USAGE",
+        "FOUNDRY_AREA_SETTINGS"
+      ],
+      "default": "FOUNDRY_AREA_UNSPECIFIED",
+      "description": "FoundryArea is a part of Foundry whose reads and writes a role's level\ngoverns, each the methods of its pages.\n\n - FOUNDRY_AREA_ANALYST: Analyst questions.\n - FOUNDRY_AREA_FOUNDER: Founder threads.\n - FOUNDRY_AREA_AGENTS: Agents: automations.\n - FOUNDRY_AREA_ONTOLOGIES: Ontologies, with their versions, generations, loads, reviews and the\nExplorer.\n - FOUNDRY_AREA_CONNECTORS: Connectors, with documents and Slack.\n - FOUNDRY_AREA_USAGE: Usage and observability: use cases, spend and activity.\n - FOUNDRY_AREA_SETTINGS: The workspace's Settings pages."
+    },
+    "v1FoundryAreaLevel": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_AREA_LEVEL_UNSPECIFIED",
+        "FOUNDRY_AREA_LEVEL_HIDDEN",
+        "FOUNDRY_AREA_LEVEL_VIEW",
+        "FOUNDRY_AREA_LEVEL_EDIT"
+      ],
+      "default": "FOUNDRY_AREA_LEVEL_UNSPECIFIED",
+      "description": "FoundryAreaLevel is what a role may do in an area.\n\n - FOUNDRY_AREA_LEVEL_HIDDEN: Gone for the role: its pages are hidden, and the API refuses its reads\nand writes.\n - FOUNDRY_AREA_LEVEL_VIEW: Read only: the API refuses the area's writes.\n - FOUNDRY_AREA_LEVEL_EDIT: What the role does there without Roles."
+    },
     "v1FoundryAuditAction": {
       "type": "string",
       "enum": [
@@ -12016,7 +12425,9 @@
         "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_TRIGGERED",
         "FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT",
         "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED",
-        "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED"
+        "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED",
+        "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED",
+        "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET"
       ],
       "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED",
       "description": "FoundryAuditAction is what an audit event records: one value per kind of\nchange, named by its stored key (FOUNDRY_AUDIT_ACTION_ and the key in\ncapitals). Values are only ever added, never renumbered or renamed: a\nstored key outlives the release that wrote it. A key this release doesn't\nknow reads as UNSPECIFIED."
@@ -14044,6 +14455,111 @@
       },
       "description": "An accepted fact's quote in the current load: its document, its section\nand byte range there, and its fact's key."
     },
+    "v1FoundryLimits": {
+      "type": "object",
+      "properties": {
+        "loadMaxUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "Spending. One load's or extract's model spend\n(foundry.graph.max_job_usd)."
+        },
+        "questionMaxUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "One question's (foundry.ask.max_usd)."
+        },
+        "granteeQuestionsMonthlyUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "What one grantee's questions may spend in a month, within the\nworkspace's (foundry.ask.grantee_monthly_usd)."
+        },
+        "textDocumentMaxBytes": {
+          "type": "string",
+          "format": "int64",
+          "description": "Documents. One text document (Markdown, MDX, plain text), one table\nfile and one PDF (foundry.documents.max_bytes, max_table_bytes,\nmax_pdf_bytes)."
+        },
+        "tableDocumentMaxBytes": {
+          "type": "string",
+          "format": "int64"
+        },
+        "pdfDocumentMaxBytes": {
+          "type": "string",
+          "format": "int64"
+        },
+        "pdfMaxPages": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The most pages a PDF that is read may have\n(foundry.documents.worker.max_pages)."
+        },
+        "uploadedDocuments": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Uploaded documents a workspace holds (foundry.documents.max_per_workspace);\na connector's documents take no place in it."
+        },
+        "documentSets": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Document sets a workspace creates, and a generation reads at most."
+        },
+        "connectorSetDocuments": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Documents a connector keeps of one stream: the newest at the source\n(foundry.documents.max_per_stream)."
+        },
+        "syncedTableMaxRows": {
+          "type": "string",
+          "format": "int64",
+          "description": "Data. One synced table's rows and bytes (foundry.sync.max_rows_per_table,\nmax_table_bytes)."
+        },
+        "syncedTableMaxBytes": {
+          "type": "string",
+          "format": "int64"
+        },
+        "syncsRunning": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Syncs of the workspace that run at once, in each of two classes: API\nsources', and the rest (foundry.sync.max_running_per_workspace)."
+        },
+        "apiSources": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Live API sources a workspace has, and live send tokens a source has\n(foundry.events.max_sources_per_workspace, max_tokens_per_source)."
+        },
+        "apiSourceTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "generationTables": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Ontologies. Tables, synced and table files, one generation reads\n(foundry.ontology.max_tables); 0 when there is no limit."
+        },
+        "generationsPerHour": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Generations a workspace starts in an hour (foundry.ontology.per_hour)."
+        },
+        "loadsKept": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Loads an ontology keeps, the current one included\n(foundry.graph.retain_loads)."
+        },
+        "questionsPerHour": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Questions. Asked in an hour and running at once in a workspace\n(foundry.ask.per_hour, max_running), and asked in an hour by one grantee\n(foundry.ask.grantee_per_hour)."
+        },
+        "questionsRunning": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "granteeQuestionsPerHour": {
+          "type": "integer",
+          "format": "int32"
+        }
+      },
+      "description": "FoundryLimits are the fixed limits this deployment holds every workspace\nto, read from its configuration and the backend's own constants: what\nrefuses or stops work past them. The monthly caps are FoundryUsageEntry's\ncap_usd_micros. Amounts are millionths of a US dollar; sizes are bytes."
+    },
     "v1FoundryLoad": {
       "type": "object",
       "properties": {
@@ -15792,6 +16308,69 @@
       },
       "description": "A value documents state differently."
     },
+    "v1FoundryRole": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_ROLE_UNSPECIFIED",
+        "FOUNDRY_ROLE_ADMIN",
+        "FOUNDRY_ROLE_MEMBER"
+      ],
+      "default": "FOUNDRY_ROLE_UNSPECIFIED",
+      "description": "FoundryRole is a workspace role whose levels its owners set in Settings ›\nRoles. Owners are none: they may do everything, always."
+    },
+    "v1FoundryRolePermission": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "$ref": "#/definitions/v1FoundryRole"
+        },
+        "area": {
+          "$ref": "#/definitions/v1FoundryArea"
+        },
+        "level": {
+          "$ref": "#/definitions/v1FoundryAreaLevel"
+        },
+        "defaultLevel": {
+          "$ref": "#/definitions/v1FoundryAreaLevel",
+          "description": "What the role does in the area without Roles, and the most it may be\ngiven: an admin edits every area; a member edits the Analyst, Founder,\ndashboards and agents, and views the rest. Answered only; a set ignores\nit."
+        }
+      },
+      "description": "FoundryRolePermission is one role's level in one area."
+    },
+    "v1FoundryRolePermissions": {
+      "type": "object",
+      "properties": {
+        "permissions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryRolePermission"
+          },
+          "description": "Every role and area, in the Roles page's order: admins' areas, then\nmembers'."
+        },
+        "canChange": {
+          "type": "boolean",
+          "description": "Whether the caller may change them: owners."
+        },
+        "updatedByUserId": {
+          "type": "string",
+          "description": "Who last set a level away from its default, and when; unset while every\nlevel is at its default."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "FoundryRolePermissions are what a workspace's admins and members may do\nin each area, as its owners set it."
+    },
+    "v1FoundryRolePermissionsResponse": {
+      "type": "object",
+      "properties": {
+        "permissions": {
+          "$ref": "#/definitions/v1FoundryRolePermissions"
+        }
+      }
+    },
     "v1FoundrySlack": {
       "type": "object",
       "properties": {
@@ -16247,6 +16826,29 @@
         }
       }
     },
+    "v1FoundryThreadAutoSettle": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_THREAD_AUTO_SETTLE_UNSPECIFIED",
+        "FOUNDRY_THREAD_AUTO_SETTLE_OFF",
+        "FOUNDRY_THREAD_AUTO_SETTLE_HOUR",
+        "FOUNDRY_THREAD_AUTO_SETTLE_DAY",
+        "FOUNDRY_THREAD_AUTO_SETTLE_THREE_DAYS",
+        "FOUNDRY_THREAD_AUTO_SETTLE_WEEK"
+      ],
+      "default": "FOUNDRY_THREAD_AUTO_SETTLE_UNSPECIFIED",
+      "description": "FoundryThreadAutoSettle is how long a person's thread that isn't working\nstays unchanged before it reads settled, per person and workspace.\n\n - FOUNDRY_THREAD_AUTO_SETTLE_UNSPECIFIED: Never chosen: a day. Never stored.\n - FOUNDRY_THREAD_AUTO_SETTLE_OFF: Threads settle only by hand."
+    },
+    "v1FoundryThreadSettle": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_THREAD_SETTLE_UNSPECIFIED",
+        "FOUNDRY_THREAD_SETTLE_SETTLED",
+        "FOUNDRY_THREAD_SETTLE_KEPT"
+      ],
+      "default": "FOUNDRY_THREAD_SETTLE_UNSPECIFIED",
+      "description": "FoundryThreadSettle is a settle mark a person sets on their thread.\n\n - FOUNDRY_THREAD_SETTLE_UNSPECIFIED: No mark: as a value to set, it takes the mark off.\n - FOUNDRY_THREAD_SETTLE_SETTLED: Settled by hand, until the thread changes after it.\n - FOUNDRY_THREAD_SETTLE_KEPT: Taken back out of Settled by hand: its idle clock starts again."
+    },
     "v1FoundryTier": {
       "type": "string",
       "enum": [
@@ -16283,9 +16885,36 @@
             "$ref": "#/definitions/v1FoundryUsageEntry"
           },
           "description": "One entry per task, in FoundryUsageTask's order."
+        },
+        "days": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryUsageDay"
+          },
+          "description": "What each UTC day of the month spent, by task, for the tasks whose\nspend is kept with its time: LOADS, by the day its job was created (as\nthe cap counts it), and QUESTIONS, by the day it was charged. Only days\na task spent on, oldest first, LOADS before QUESTIONS on a day.\nAPI_SOURCES, WORKFLOW_ASSESSMENTS and REVIEW_ADVICE keep a month's sum\nalone, so they have no days."
         }
       },
       "description": "FoundryUsage is a workspace's AI spend this calendar month (UTC), by task,\nwith each task's cap: the same sums the caps check. Spend on the\nworkspace's own model key counts as Helix's does, priced as its AI setting\nprices it (nothing for a model on its own hardware): Helix's monthly caps\ncount it too, as no ledger of own-key spend exists apart from them."
+    },
+    "v1FoundryUsageDay": {
+      "type": "object",
+      "properties": {
+        "day": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The day's first instant, 00:00 UTC."
+        },
+        "task": {
+          "$ref": "#/definitions/v1FoundryUsageTask"
+        },
+        "spentUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "In millionths of a US dollar, a running job's spend so far included."
+        }
+      },
+      "description": "FoundryUsageDay is what one task spent on one UTC day."
     },
     "v1FoundryUsageEntry": {
       "type": "object",
@@ -16316,6 +16945,10 @@
       "properties": {
         "usage": {
           "$ref": "#/definitions/v1FoundryUsage"
+        },
+        "limits": {
+          "$ref": "#/definitions/v1FoundryLimits",
+          "description": "The fixed limits every workspace here has."
         }
       }
     },
@@ -17263,6 +17896,18 @@
         },
         "nextPageToken": {
           "type": "string"
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryAgentThreadGroup"
+          },
+          "description": "The caller's groups of their threads in the workspace, in the order\nmade, on every page. A Slack install's bot has none."
+        },
+        "autoSettle": {
+          "$ref": "#/definitions/v1FoundryThreadAutoSettle",
+          "description": "The caller's auto-settle setting: UNSPECIFIED while they never chose\none, which reads as a day."
         }
       }
     },
@@ -17367,7 +18012,7 @@
         },
         "email": {
           "type": "boolean",
-          "description": "Whether a notify step emails here: false on a standalone install, which\nsends no email and records the step as skipped."
+          "description": "Whether a notify step emails here: false on a standalone or team install\nwithout SMTP (local.mail), which sends no email and records the step as\nskipped. The site reads it too for whether a first draft's requester is\nemailed."
         },
         "summary": {
           "$ref": "#/definitions/v1FoundryAutomationRunSummary",

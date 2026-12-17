@@ -12,9 +12,8 @@ import type {
   FoundryAutomation,
   FoundryAutomationRun,
   FoundryAutomationRunNode,
-  ListAutomationRunsResponse,
 } from "../../../shared/wfe";
-import { api, sentence as asSentence } from "../../api";
+import { sentence as asSentence } from "../../api";
 import {
   Button,
   EmptyState,
@@ -68,14 +67,7 @@ export function useRuns(a?: FoundryAutomation) {
   const { id: ws } = useWorkspace();
   const id = a?.id || "";
   const runs = useInfiniteQuery({
-    queryKey: automationQueries.runs(ws, id).queryKey,
-    queryFn: ({ pageParam }) =>
-      api<ListAutomationRunsResponse>(
-        `/v1/workspaces/${encodeURIComponent(ws)}/foundry/automations/${encodeURIComponent(id)}/runs` +
-          (pageParam ? `?pageToken=${encodeURIComponent(pageParam)}` : ""),
-      ),
-    initialPageParam: "",
-    getNextPageParam: (last) => last.nextPageToken || undefined,
+    ...automationQueries.runs(ws, id),
     enabled: !!a,
     // A live run in the list is read again as often as its own page, so
     // the list says it ended when the page does, not up to a poll later.

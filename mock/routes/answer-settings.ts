@@ -11,6 +11,7 @@ import type {
 } from "../../src/shared/wfe";
 import { fail, now, ok, type MockRequest, type MockRoute } from "../http";
 import { isReply, membership, onReset } from "../state";
+import { roleLevel } from "./roles";
 import { manages } from "./workspaces";
 
 // A workspace's answer settings (GET and PATCH .../foundry/answer-settings),
@@ -55,7 +56,10 @@ export const answerSettingsRoutes: MockRoute[] = [
     handle: (req) => {
       const m = membership(req.params.workspaceId!, req.principal.user.id);
       if (isReply(m)) return m;
-      return reply(req, !req.grantee && manages(m));
+      return reply(
+        req,
+        !req.grantee && manages(m) && roleLevel(m, "settings") === "edit",
+      );
     },
   },
   {

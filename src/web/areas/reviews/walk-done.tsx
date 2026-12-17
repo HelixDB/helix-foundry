@@ -5,14 +5,15 @@
 // on the ontology's Ask, primary once nothing waits), then the spot checks
 // (./spot-checks.tsx), which may be skipped. While the index lists cards
 // the walk hasn't read yet, it says it is reading them instead. Owners and
-// admins of a hosted workspace get a link to an agent that emails them
-// when cards pile up again (the reviews_waiting trigger).
+// admins get a link to an agent that emails them when cards pile up again
+// (the reviews_waiting trigger), where this Foundry sends email
+// (useSendsEmail).
 import { useState, type ReactNode, type Ref } from "react";
 import { Link } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
-import { SELF_HOSTED } from "../../../shared/deployment";
 import { Button, ButtonLink, formatNumber, plural } from "../../kit";
 import { paths } from "../../paths";
+import { useSendsEmail } from "../../workspaces";
 import { useOntology } from "../ontology/scope";
 import type { Decidable, Effect } from "./advice";
 import type { Walk } from "./walk";
@@ -57,7 +58,8 @@ export function WalkDone({
   onJump: (key: string) => void;
   spot: ReactNode;
 }) {
-  const { id: o } = useOntology();
+  const { id: o } = useOntology(),
+    mailed = useSendsEmail();
   const [spotShown, setSpotShown] = useState(true);
   const of = (kinds: readonly string[]) =>
     walk.order.filter((k) => kinds.includes(walk.outcomes.get(k)?.kind ?? ""));
@@ -158,7 +160,7 @@ export function WalkDone({
           Ask about it
         </ButtonLink>
       </div>
-      {!member && !SELF_HOSTED && (
+      {!member && mailed && (
         <p className="on-muted">
           <Link
             className="on-link"

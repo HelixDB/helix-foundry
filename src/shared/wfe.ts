@@ -207,7 +207,12 @@ export type ProjectAccess = {
   queryWrite?: ResourceScope;
 };
 
-/** v1WorkspaceMember */
+/**
+ * v1WorkspaceMember. `directoryProvider` names the directory managing the
+ * member ("Okta", or "your directory"), empty when none does: such a member
+ * is removed there. `directoryRole`: their role comes from its groups, so it
+ * can't be changed here.
+ */
 export type WorkspaceMember = {
   id?: string;
   workspaceId: string;
@@ -215,12 +220,21 @@ export type WorkspaceMember = {
   role?: WorkspaceRole;
   timestamps?: Timestamps;
   projectAccess?: ProjectAccess;
+  directoryProvider?: string;
+  directoryRole?: boolean;
 };
 
-/** v1WhoamiResponse: GET /v1/whoami. `workspaces` are the user's memberships. */
+/**
+ * v1WhoamiResponse: GET /v1/whoami. `workspaces` are the user's memberships.
+ * `sendsEmail` is a standalone or team install's directory's alone
+ * (contract/directory.swagger.json): whether it emails (local.mail, the
+ * backend's `Host.SendsMail`). Hosted's WFE sends none, as hosted always
+ * emails.
+ */
 export type WhoamiResponse = {
   user: User;
   workspaces?: WorkspaceMember[];
+  sendsEmail?: boolean;
 };
 
 // ---------------------------------------------------------------- Workspaces
@@ -289,18 +303,21 @@ export type InviteWorkspaceMemberRequest = {
   role: WorkspaceRole;
 };
 
-// ---------------------------------------------------------------- Team members
+// ---------------------------------------------------------------- Members
 
-// A team install's own people routes (src/shared/deployment.ts; its
-// directory, contract/directory.swagger.json, in the WFE's shapes): hosted,
-// role changes, removal and invitations stay in the Helix dashboard. A team
-// install sends no email: an invitation is a role given to an email, which
+// Role changes, removal and pending invitations (Settings › Members). Each
+// needs workspace.members.manage (owners and admins); an owner's role, an
+// owner's removal and an invitation that gives owner also need
+// workspace.ownership.manage (owners). Hosted, these are the WFE's: its
+// invitations are WorkOS's, sent by email. In a team build they are the
+// install's directory's (contract/directory.swagger.json), in the same
+// shapes: an invitation is a role given to an email, sent nowhere, which
 // that person gets the first time they sign in with the company's SSO, and
 // inviting someone already in changes their role.
 
 /**
- * v1WorkspaceInvitation: a role waiting for an email's first sign-in.
- * `expiresAt` is empty: a team install's never expire.
+ * v1WorkspaceInvitation: a pending invitation. Hosted, it lapses at
+ * `expiresAt`; a team install's never expire (`expiresAt` empty).
  */
 export type WorkspaceInvitation = {
   id: string;
@@ -311,22 +328,50 @@ export type WorkspaceInvitation = {
   timestamps?: Timestamps;
 };
 
-/** GET /v1/workspaces/{workspaceId}/invitations: the pending ones. */
+/**
+ * v1ListWorkspaceInvitationsResponse: GET
+ * /v1/workspaces/{workspaceId}/invitations?page.size=&page.token=, the
+ * pending ones only. Hosted, a page is 50 by default and at most 100.
+ */
 export type ListWorkspaceInvitationsResponse = {
   invitations?: WorkspaceInvitation[];
   nextPageToken?: string;
 };
 
 /**
- * PATCH /v1/workspaces/{workspaceId}/members/{userId}. Owners set any role;
- * admins only admin or member, never on an owner. An owner the install names
- * (FAILED_PRECONDITION) and the last owner can't be moved down.
+ * WfeServiceUpdateMemberRoleBody: PATCH
+ * /v1/workspaces/{workspaceId}/members/{userId}. Owners set any role;
+ * admins only admin or member, never on an owner. The last owner can't be
+ * moved down (FAILED_PRECONDITION), nor, hosted, a member whose role comes
+ * from their directory's groups, nor, in a team install, oneself or an
+ * owner the install names. Hosted, `projectAccess` is a member's whole
+ * policy: left out, a role change gives the role's default.
  */
-export type UpdateMemberRoleRequest = { role: WorkspaceRole };
+export type UpdateMemberRoleRequest = {
+  role: WorkspaceRole;
+  projectAccess?: ProjectAccess;
+};
+/** v1UpdateMemberRoleResponse */
 export type UpdateMemberRoleResponse = { member?: WorkspaceMember };
-// DELETE /v1/workspaces/{workspaceId}/members/{userId} answers {}: the person
-// is signed out at once and can't sign in again until invited again. Owners'
-// rules as for a role change; no one removes themselves.
+// DELETE /v1/workspaces/{workspaceId}/members/{userId} answers {}, with the
+// owners' rules of a role change. Hosted, a member a directory manages is
+// removed there (FAILED_PRECONDITION), and people may remove themselves; a
+// team install's removed person is signed out at once and can't sign in
+// again until invited again, and no one removes themselves.
+
+// DELETE /v1/workspaces/{workspaceId}/invitations/{invitationId} answers {}:
+// revoking one already revoked too; hosted, an accepted or expired one is
+// FAILED_PRECONDITION ("invitation is accepted").
+
+/**
+ * v1ResendWorkspaceInvitationResponse: POST
+ * /v1/workspaces/{workspaceId}/invitations/{invitationId}:resend with `{}`
+ * (hosted only): the same invitation, emailed again. One no longer pending
+ * is FAILED_PRECONDITION.
+ */
+export type ResendWorkspaceInvitationResponse = {
+  invitation?: WorkspaceInvitation;
+};
 
 // ---------------------------------------------------------------- Directory sync
 
@@ -511,7 +556,9 @@ export const FOUNDRY_PRO_REQUIRED = "FOUNDRY_PRO_REQUIRED";
 // ---------------------------------------------------------------- Usage
 // GET /v1/workspaces/{workspaceId}/foundry/usage: the workspace's AI spend
 // this UTC calendar month by task, with each task's cap, as the caps count
-// it (spend on the workspace's own model key included). Any member reads it.
+// it (spend on the workspace's own model key included), loads' and
+// questions' by day, and the fixed limits every workspace has. Any member
+// reads it.
 // Amounts are millionths of a US dollar.
 
 /**
@@ -547,14 +594,59 @@ export type FoundryUsage = {
   totalUsdMicros?: string;
   // In FoundryUsageTask's order.
   tasks?: FoundryUsageEntry[];
+  // Each UTC day a task spent on, oldest first: LOADS (by its job's
+  // creation) and QUESTIONS (by its charge) only; the other tasks keep a
+  // month's sum alone.
+  days?: FoundryUsageDay[];
+};
+
+/** v1FoundryUsageDay: what one task spent on one UTC day. */
+export type FoundryUsageDay = {
+  // The day's first instant, 00:00 UTC.
+  day?: string;
+  task?: FoundryUsageTask;
+  spentUsdMicros?: string;
+};
+
+/**
+ * v1FoundryLimits: the fixed limits the deployment holds every workspace
+ * to (the monthly caps are FoundryUsageEntry's). Micros and bytes and rows
+ * are int64 strings; counts are numbers. A zero `generationTables` is no
+ * limit.
+ */
+export type FoundryLimits = {
+  loadMaxUsdMicros?: string;
+  questionMaxUsdMicros?: string;
+  granteeQuestionsMonthlyUsdMicros?: string;
+  textDocumentMaxBytes?: string;
+  tableDocumentMaxBytes?: string;
+  pdfDocumentMaxBytes?: string;
+  pdfMaxPages?: number;
+  uploadedDocuments?: number;
+  documentSets?: number;
+  connectorSetDocuments?: number;
+  syncedTableMaxRows?: string;
+  syncedTableMaxBytes?: string;
+  syncsRunning?: number;
+  apiSources?: number;
+  apiSourceTokens?: number;
+  generationTables?: number;
+  generationsPerHour?: number;
+  loadsKept?: number;
+  questionsPerHour?: number;
+  questionsRunning?: number;
+  granteeQuestionsPerHour?: number;
 };
 
 /** helixwfev1FoundryUsageResponse */
-export type FoundryUsageResponse = { usage?: FoundryUsage };
+export type FoundryUsageResponse = {
+  usage?: FoundryUsage;
+  limits?: FoundryLimits;
+};
 
 // ---------------------------------------------------------------- Workspace: audit log
-// GET /v1/workspaces/{workspaceId}/foundry/audit-events (Settings › Audit
-// log) and .../audit-events:export, owners and admins only: who changed what
+// GET /v1/workspaces/{workspaceId}/foundry/audit-events (Settings ›
+// Security) and .../audit-events:export, owners and admins only: who changed what
 // in the workspace, newest first. One event per change made through
 // Foundry's API (or a local install's directory), and per change a worker
 // made on its own. Both take ListFoundryAuditEventsQuery and answer
@@ -667,8 +759,8 @@ export type FoundryAuditResourceType =
  * v1FoundryAuditAction: what a change did, one value per action in
  * contract/audit-actions.json, in its order; never renumbered or renamed.
  * UNSPECIFIED is an action this release doesn't know (a newer backend's):
- * its event is still listed. The last ten are system actions, a worker's
- * (actor kind SYSTEM); the rest are made through the API.
+ * its event is still listed. The ten before ROLE_PERMISSIONS_SET are system
+ * actions, a worker's (actor kind SYSTEM); the rest are made through the API.
  */
 export type FoundryAuditAction =
   | "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
@@ -790,7 +882,9 @@ export type FoundryAuditAction =
   | "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_TRIGGERED"
   | "FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT"
   | "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED"
-  | "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED";
+  | "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED"
+  | "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED"
+  | "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET";
 
 /**
  * A system actor's id: its worker's key (foundry.proto's FoundryAuditWorker,
@@ -897,6 +991,57 @@ export type ListFoundryAuditEventsResponse = {
   nextPageToken?: string;
   scannedTo?: string;
   historyStartsAt?: string;
+};
+
+// ---------------------------------------------------------------- Workspace: roles
+
+// What a workspace's admins and members may do in each area (Settings ›
+// Roles; GET and PUT /v1/workspaces/{workspaceId}/foundry/roles). Owners
+// may do everything, and are no row. A level is never above its role's
+// default, which is what the role could do before Roles.
+export type FoundryRole =
+  | "FOUNDRY_ROLE_UNSPECIFIED"
+  | "FOUNDRY_ROLE_ADMIN"
+  | "FOUNDRY_ROLE_MEMBER";
+export type FoundryArea =
+  | "FOUNDRY_AREA_UNSPECIFIED"
+  | "FOUNDRY_AREA_ANALYST"
+  | "FOUNDRY_AREA_FOUNDER"
+  | "FOUNDRY_AREA_DASHBOARDS"
+  | "FOUNDRY_AREA_AGENTS"
+  | "FOUNDRY_AREA_ONTOLOGIES"
+  | "FOUNDRY_AREA_CONNECTORS"
+  | "FOUNDRY_AREA_USAGE"
+  | "FOUNDRY_AREA_SETTINGS";
+export type FoundryAreaLevel =
+  | "FOUNDRY_AREA_LEVEL_UNSPECIFIED"
+  | "FOUNDRY_AREA_LEVEL_HIDDEN"
+  | "FOUNDRY_AREA_LEVEL_VIEW"
+  | "FOUNDRY_AREA_LEVEL_EDIT";
+/** One cell: a role's level in an area, and its default (its ceiling). */
+export type FoundryRolePermission = {
+  role?: FoundryRole;
+  area?: FoundryArea;
+  level?: FoundryAreaLevel;
+  defaultLevel?: FoundryAreaLevel;
+};
+/** Every cell (admins' first), and whether the caller (an owner) may change them. */
+export type FoundryRolePermissions = {
+  permissions?: FoundryRolePermission[];
+  canChange?: boolean;
+  updatedByUserId?: string;
+  updatedAt?: string | null;
+};
+export type FoundryRolePermissionsResponse = {
+  permissions?: FoundryRolePermissions;
+};
+/** PUT's body: the cells to set; any left out are their defaults. */
+export type SetFoundryRolePermissionsRequest = {
+  permissions: {
+    role: FoundryRole;
+    area: FoundryArea;
+    level: FoundryAreaLevel;
+  }[];
 };
 
 // ---------------------------------------------------------------- Feedback
@@ -4192,6 +4337,46 @@ export type FoundryAgentThread = {
   live?: boolean;
   // Where it was started: its first turn's surface.
   surface?: FoundryAgentSurface;
+  // Its person pinned it (when): pinned threads list first, newest pin
+  // first, and never settle.
+  pinnedAt?: string | null;
+  // The person's group it is in (FoundryAgentThreadGroup.id); unset: none.
+  groupId?: string;
+  // How its person last marked it: SETTLED, or KEPT once taken back out of
+  // Settled (unset: never marked). Whether it reads settled is the site's
+  // to work out from this, updatedAt and the auto-settle setting.
+  settleMark?: "FOUNDRY_THREAD_SETTLE_SETTLED" | "FOUNDRY_THREAD_SETTLE_KEPT";
+  settleMarkedAt?: string | null;
+};
+
+/**
+ * v1FoundryThreadSettle: a settle mark to set. SETTLED: settled until the
+ * thread changes after it; KEPT: out of Settled, its idle clock starting
+ * again; UNSPECIFIED clears the mark.
+ */
+export type FoundryThreadSettle =
+  | "FOUNDRY_THREAD_SETTLE_UNSPECIFIED"
+  | "FOUNDRY_THREAD_SETTLE_SETTLED"
+  | "FOUNDRY_THREAD_SETTLE_KEPT";
+
+/**
+ * v1FoundryThreadAutoSettle: how long a thread that isn't working stays
+ * unchanged before it reads settled, per user and workspace. UNSPECIFIED
+ * (never set) is a day.
+ */
+export type FoundryThreadAutoSettle =
+  | "FOUNDRY_THREAD_AUTO_SETTLE_UNSPECIFIED"
+  | "FOUNDRY_THREAD_AUTO_SETTLE_OFF"
+  | "FOUNDRY_THREAD_AUTO_SETTLE_HOUR"
+  | "FOUNDRY_THREAD_AUTO_SETTLE_DAY"
+  | "FOUNDRY_THREAD_AUTO_SETTLE_THREE_DAYS"
+  | "FOUNDRY_THREAD_AUTO_SETTLE_WEEK";
+
+/** v1FoundryAgentThreadGroup: a person's named group of their threads. */
+export type FoundryAgentThreadGroup = {
+  id: string;
+  name: string;
+  createdAt?: string | null;
 };
 
 /** v1FoundryAgentTurn */
@@ -4719,11 +4904,44 @@ export type AgentTurnResponse = {
   turn: FoundryAgentTurn;
   thread: FoundryAgentThread;
 };
-/** GET .../agent/threads: the caller's, newest first, 50 a page. */
+/**
+ * GET .../agent/threads: the caller's, newest first, 50 a page, with their
+ * groups (in the order made) and auto-settle setting.
+ */
 export type ListAgentThreadsResponse = {
   threads?: FoundryAgentThread[];
   nextPageToken?: string;
+  groups?: FoundryAgentThreadGroup[];
+  autoSettle?: FoundryThreadAutoSettle;
 };
+/**
+ * PATCH .../agent/threads/{id}: what a field names changes, what is left out
+ * stays. Pinning clears a SETTLED mark; groupId "" takes it out of its
+ * group, and any other must be one of the caller's (else
+ * INVALID_ARGUMENT). It isn't activity: updatedAt stays.
+ */
+export type UpdateAgentThreadRequest = {
+  pinned?: boolean;
+  groupId?: string;
+  settle?: FoundryThreadSettle;
+};
+/** PATCH .../agent/threads/{id} */
+export type AgentThreadUpdateResponse = { thread: FoundryAgentThread };
+/**
+ * POST .../agent/thread-groups (the same clientToken, the same group) and
+ * PATCH .../agent/thread-groups/{id} ({name}): a name is trimmed, 1 to 80
+ * characters and unique among the caller's groups whatever its case
+ * (ALREADY_EXISTS); at most 50 groups (FAILED_PRECONDITION). DELETE
+ * .../agent/thread-groups/{id} leaves its threads in no group.
+ */
+export type CreateAgentThreadGroupRequest = {
+  name: string;
+  clientToken: string;
+};
+export type UpdateAgentThreadGroupRequest = { name: string };
+export type AgentThreadGroupResponse = { group: FoundryAgentThreadGroup };
+/** PUT .../agent/thread-settings, and its answer. */
+export type AgentThreadSettings = { autoSettle: FoundryThreadAutoSettle };
 /** GET .../agent/threads/{id}: its newest 100 turns, oldest first, and every action prepared in it. */
 export type AgentThreadResponse = {
   thread: FoundryAgentThread;
@@ -5545,7 +5763,8 @@ export type AutomationRunSummary = {
 export type ListAutomationsResponse = {
   automations?: FoundryAutomation[];
   canCreate?: boolean;
-  // Whether a notify step emails here (false on a local build).
+  // Whether a notify step emails here: false on a standalone or team install
+  // without SMTP (the backend's Host.SendsMail, whoami's sendsEmail too).
   email?: boolean;
   summary?: AutomationRunSummary | null;
 };

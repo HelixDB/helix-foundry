@@ -1,4 +1,5 @@
 import {
+  infiniteQueryOptions,
   useQuery,
   useQueryClient,
   type QueryClient,
@@ -63,10 +64,10 @@ export const automationQueries = {
         ? RUN_POLL_MS
         : false,
   }),
-  // The overview's: every automation with its runs of the last `days` days
-  // (by the days of `zone`) and their sum by day. Read again while one is
-  // live (a trigger may fire) or a run is, never as often as a run's page:
-  // each read also counts the runs.
+  // Settings › Observability's (runs-overview.tsx): every automation with
+  // its runs of the last `days` days (by the days of `zone`) and their sum
+  // by day. Read again while one is live (a trigger may fire) or a run is,
+  // never as often as a run's page: each read also counts the runs.
   overview: (ws: string, days: number, zone: string) => ({
     queryKey: [ws, "automations", { days, zone }],
     queryFn: () =>
@@ -96,11 +97,19 @@ export const automationQueries = {
           : false;
     },
   }),
-  // Its runs, newest first: the first page (50).
-  runs: (ws: string, id: string) => ({
-    queryKey: [ws, "automations", id, "runs"],
-    queryFn: () => api<ListAutomationRunsResponse>(`${at(ws)}/${enc(id)}/runs`),
-  }),
+  // Its runs, newest first, 50 a page: its page's runs list and the
+  // sidebar's share them; each says how often it reads them again.
+  runs: (ws: string, id: string) =>
+    infiniteQueryOptions({
+      queryKey: [ws, "automations", id, "runs"],
+      queryFn: ({ pageParam }) =>
+        api<ListAutomationRunsResponse>(
+          `${at(ws)}/${enc(id)}/runs` +
+            (pageParam ? `?pageToken=${enc(pageParam)}` : ""),
+        ),
+      initialPageParam: "",
+      getNextPageParam: (last) => last.nextPageToken || undefined,
+    }),
   // One run with its steps; read again until it ends.
   run: (ws: string, id: string, runId: string) => ({
     queryKey: [ws, "automations", id, "runs", runId],

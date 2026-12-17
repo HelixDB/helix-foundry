@@ -217,10 +217,18 @@ describe("mock source grants", () => {
       `DELETE ${F}/agent/threads/{id}`,
       `GET ${F}/agent/turns/{id}/events`,
       `POST ${F}/agent/turns/{id}:cancel`,
+      // And keeps them its own way: pins, groups, settling.
+      `PATCH ${F}/agent/threads/{id}`,
+      `POST ${F}/agent/thread-groups`,
+      `PATCH ${F}/agent/thread-groups/{id}`,
+      `DELETE ${F}/agent/thread-groups/{id}`,
+      `PUT ${F}/agent/thread-settings`,
       // Review cards: the summary, which answers it with none.
       `GET ${F}/review-summary`,
       // How the workspace's answers read, which its answers follow.
       `GET ${F}/answer-settings`,
+      // What its role may do, which the shell reads to show it.
+      `GET ${F}/roles`,
       // Slack: the install, and its own link.
       `GET ${F}/slack`,
       `POST ${F}/slack/links:preview`,

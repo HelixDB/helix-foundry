@@ -71,6 +71,37 @@ rather than in a pod. Included once, from foundry.yaml.
 */}}
 {{- define "foundry.validate" -}}
 {{- $origin := urlParse .Values.site.origin -}}
+{{- with .Values.mail -}}
+{{- if .host -}}
+{{- if not (has .tls (list "starttls" "tls" "none")) -}}
+{{- fail (printf "mail.tls must be starttls, tls or none, got %q" .tls) -}}
+{{- end -}}
+{{- if not .from -}}
+{{- fail "mail.host needs mail.from: the address emails come from" -}}
+{{- end -}}
+{{- if and .username (eq .tls "none") -}}
+{{- fail "mail.tls none sends the password in the clear: use starttls or tls with mail.username" -}}
+{{- end -}}
+{{- if include "foundry.team" $ -}}
+{{- if .to -}}
+{{- fail "team mode emails each member at the address their identity provider verified: leave mail.to empty" -}}
+{{- end -}}
+{{- if and .username (not $.Values.aws.secrets.smtpPassword) -}}
+{{- fail "mail.username needs aws.secrets.smtpPassword in team mode" -}}
+{{- end -}}
+{{- else -}}
+{{- if not .to -}}
+{{- fail "local mode needs mail.to: the owner has no email address of its own" -}}
+{{- end -}}
+{{- if and .username (not .passwordSecret.name) -}}
+{{- fail "mail.username needs mail.passwordSecret.name in local mode" -}}
+{{- end -}}
+{{- if ne $origin.hostname "localhost" -}}
+{{- fail (printf "emails link the site, which needs https or localhost: site.origin %q won't do with mail.host" $.Values.site.origin) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if include "foundry.team" . -}}
 {{- if not .Values.images.siteTeam.tag -}}
 {{- fail "team mode needs images.siteTeam.tag: the team site's release (ghcr.io/helixdb/foundry-site-team)" -}}

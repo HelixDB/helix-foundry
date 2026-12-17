@@ -858,37 +858,6 @@ export function triggerText(t: AutomationTrigger, names: Names) {
   }
 }
 
-/**
- * What starts an automation, from what a list holds of it (its trigger's
- * kind and target, not its spec), as a phrase.
- *
- * @example
- * listTriggerText("sync_finished", "c1", { ...NO_NAMES, connector: () => "Stripe" }); // "After syncs of “Stripe”"
- */
-export function listTriggerText(
-  kind: AutomationTrigger["kind"] | undefined,
-  target: string | undefined,
-  names: Names,
-) {
-  const t = target || "";
-  switch (kind) {
-    case "schedule":
-      return "On a schedule";
-    case "sync_finished":
-      return `After syncs of ${quoted(names.connector(t), "a connection")}`;
-    case "load_ready":
-      return `When a load of ${quoted(names.ontology(t), "an ontology")} is ready`;
-    case "document_arrived":
-      return `When documents arrive in ${quoted(names.set(t), "a document set")}`;
-    case "generation_finished":
-      return `After drafts of ${quoted(names.ontology(t), "an ontology")}`;
-    case "reviews_waiting":
-      return `When reviews wait in ${quoted(names.ontology(t), "an ontology")}`;
-    default:
-      return "Run by hand";
-  }
-}
-
 /** An action in words, as a step reads it: "sync “Stripe”". */
 export function actionText(a: AutomationAction, names: Names) {
   switch (a.operation) {

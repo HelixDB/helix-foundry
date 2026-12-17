@@ -10,8 +10,13 @@
 // to try Foundry on a computer (foundry_reminders), on their own topic
 // (ports.TopicFoundryReminder), scheduling each address's next one
 // (package reminder) until its schedule ends. It runs as a task of the
-// foundry-sync-worker role where the host sends mail, never in a standalone
-// install, and serves no HTTP of its own.
+// foundry-sync-worker role where the host sends mail, and in a standalone or
+// team install with SMTP (local.mail), and serves no HTTP of its own.
+//
+// A self-hosted install (Host.Local) sends only the emails a person asked
+// for (asked): a first draft's, and an agent's runs and pauses. Never the
+// sample's follow-up nor a reminder, which an install has no list to leave,
+// and it signs as Foundry, not as a person at Helix.
 package foundrynotifyworker
 
 import (
@@ -101,6 +106,9 @@ type Task struct {
 	answerWait time.Duration
 	box        outbox
 	mail       ports.Mail
+	// selfHosted is Host.Local: only the emails a person asked for go, and
+	// they are signed by Foundry.
+	selfHosted bool
 	site       site
 	now        func() time.Time
 	worker     tasks.Worker
@@ -121,7 +129,7 @@ func New(d Deps) (*Task, error) {
 		return nil, fmt.Errorf("foundry-notify-worker: %w", err)
 	}
 	return &Task{deps: d, cfg: cfg, reminders: d.Cfg.Foundry.Reminders, answerWait: d.Cfg.Foundry.Ontology.AnswerWait(), box: d.DB, mail: d.Mail,
-		site: site(cfg.SiteURL), now: time.Now}, nil
+		selfHosted: d.Cfg.Host.Local, site: site(cfg.SiteURL), now: time.Now}, nil
 }
 
 func (t *Task) Name() string { return Name }
@@ -141,10 +149,25 @@ func (t *Task) Stop(ctx context.Context) error { return t.worker.Stop(ctx) }
 // then every reminder due. A first draft's email is found while it ended
 // within follow_up_window, and its questions' while they were asked within
 // it; a sample run's follow-up once it ended
-// follow_up_after ago, and no longer past the window.
+// follow_up_after ago, and no longer past the window. A self-hosted install
+// finds no follow-up and sends no reminder.
 func (t *Task) tick(ctx context.Context) {
 	t.sendNotifications(ctx)
-	t.sendReminders(ctx)
+	if !t.selfHosted {
+		t.sendReminders(ctx)
+	}
+}
+
+// asked reports whether kind is an email a person asked for: a first
+// draft's, which its requester asked to be told of; an agent's notify
+// step's, which its owner put there; and an agent's pause, which its owner
+// is told as its runs stop. A self-hosted install sends only these.
+func asked(kind model.FoundryNotificationKind) bool {
+	switch kind {
+	case model.FoundryNotifyOntologyReady, model.FoundryNotifyOntologyQuestions, model.FoundryNotifyAutomationRun, model.FoundryNotifyAutomationPaused:
+		return true
+	}
+	return false
 }
 
 // sendNotifications finds the emails due, then sends them one at a time
@@ -166,6 +189,9 @@ func (t *Task) sendNotifications(ctx context.Context) {
 			return t.box.DiscoverFoundrySampleFollowUps(ctx, window, now.Add(-t.cfg.FollowUpAfter), discoverBatch, id.New)
 		}},
 	} {
+		if t.selfHosted && !asked(d.kind) {
+			continue
+		}
 		found, err := d.discover()
 		notifications.WithLabelValues(string(d.kind), "found").Add(float64(found))
 		if err != nil {
@@ -235,7 +261,7 @@ func (t *Task) sendReminder(ctx context.Context, r *model.FoundryReminder) (mode
 	}
 	n, gaps := r.Sent+1, t.reminders.GapDays
 	last := n > len(gaps)
-	email, err := render("", reminderEmail(n, last, t.site.home()))
+	email, err := render("", reminderEmail(n, last, t.site.home()), t.signature())
 	if err != nil {
 		return retry(fmt.Errorf("render the reminder: %w", err))
 	}
@@ -338,7 +364,7 @@ func (t *Task) send(ctx context.Context, n *model.FoundryNotification) (model.Fo
 	case err != nil:
 		return retry(fmt.Errorf("find the person's address: %w", err))
 	}
-	email, err := render(to.FirstName, m)
+	email, err := render(to.FirstName, m, t.signature())
 	if err != nil {
 		return retry(fmt.Errorf("render the email: %w", err))
 	}
@@ -351,6 +377,9 @@ func (t *Task) send(ctx context.Context, n *model.FoundryNotification) (model.Fo
 // compose is n's message, or why n is skipped; an error is one of the
 // reads, which a retry may get past.
 func (t *Task) compose(ctx context.Context, n *model.FoundryNotification) (_ message, skip string, _ error) {
+	if t.selfHosted && !asked(n.Kind) {
+		return message{}, "this install sends only the emails a person asked for", nil
+	}
 	switch deleting, err := t.box.WorkspaceDeleting(ctx, n.WorkspaceID); {
 	case errors.Is(err, store.ErrNotFound) || err == nil && deleting:
 		return message{}, "the workspace is gone", nil

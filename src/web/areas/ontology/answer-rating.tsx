@@ -4,6 +4,7 @@ import { Star } from "lucide-react";
 import type { FoundryQuestion, QuestionRating } from "../../../shared/wfe";
 import { Button, IconButton, cx } from "../../kit";
 import { useWorkspace } from "../../ui";
+import { useAreaLevels } from "../workspace/roles-access";
 import { rateQuestion } from "./queries";
 
 /** What each grade means, for its button's label. */
@@ -16,7 +17,8 @@ const MAX_NOTE = 2000;
  * optional note. A grade saves at once (with the note saved before); the
  * note opens below once there is a grade. Anyone who sees the answer rates
  * it, members too; each person has one rating per answer, replaced by the
- * next.
+ * next. Rating needs the Analyst or Founder at Edit (Settings › Roles), as
+ * the API's RateFoundryQuestion does.
  */
 export function AnswerRating({
   ontologyId,
@@ -25,7 +27,8 @@ export function AnswerRating({
   ontologyId: string;
   q: FoundryQuestion;
 }) {
-  const { id: ws } = useWorkspace();
+  const { id: ws } = useWorkspace(),
+    levels = useAreaLevels();
   const qc = useQueryClient();
   // What the last save returned, until the list read again has it.
   const [saved, setSaved] = useState<QuestionRating | null>(null);
@@ -54,6 +57,7 @@ export function AnswerRating({
       setPending(false);
     }
   };
+  if (levels("analyst") !== "edit" && levels("founder") !== "edit") return null;
   const lit = hover || mine?.rating || 0;
   const submit = (e: FormEvent) => {
     e.preventDefault();

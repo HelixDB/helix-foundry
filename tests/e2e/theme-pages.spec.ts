@@ -255,11 +255,10 @@ test("every main page in both themes", async ({ page }, info) => {
   await shoot("assistant");
   await page.keyboard.press("ControlOrMeta+j");
 
-  // Automations: the overview and its templates, a new one's conversation,
-  // a template's draft on the canvas, one with a run (on the canvas, the
-  // Timeline and a Founder step's Workbench), its settings, the Board.
+  // Agents: a new one's conversation, a template's draft on the canvas, one
+  // with a run (on the canvas, the Timeline and a Founder step's
+  // Workbench), its settings, the Board.
   await mock.configure({ automationStepMs: 100, agentStepMs: 60 });
-  await visit("automations-empty", "/agents");
   await visit("automation-new-chat", "/agents/new");
   await visit("automation-new", "/agents/new?template=check-documents");
   const A = "/v1/workspaces/ws_acme/foundry/automations";
@@ -323,12 +322,18 @@ test("every main page in both themes", async ({ page }, info) => {
   await shoot("automation-run-workbench");
   await visit("automation", `/agents/${made.id}`);
   await visit("automation-settings", `/agents/${made.id}?tab=settings`);
+  // /agents opens a new one's page, the agents listed in the sidebar; their
+  // runs of the last days are Settings › Observability's.
   await visit("automations", "/agents");
+  await visit("observability", "/settings/observability");
 
   await visit("settings", "/settings");
   await visit("appearance", "/settings/appearance");
+  await visit("threads-settings", "/settings/threads");
+  await visit("usage", "/settings/usage");
+  await visit("limits", "/settings/limits");
   await visit("members", "/settings/members");
-  await visit("audit", "/settings/audit");
+  await visit("security", "/settings/security");
   await page
     .getByRole("grid", { name: "Audit log" })
     .locator('[role=row][aria-rowindex="2"]')

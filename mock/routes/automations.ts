@@ -36,12 +36,12 @@ import {
   type MockRoute,
 } from "../http";
 import {
-  LOCAL_TOKEN,
   config,
   db,
   isReply,
   membership,
   onReset,
+  sendsMail,
   type Membership,
 } from "../state";
 import { foundryPrecondition as refused } from "./ai";
@@ -71,7 +71,8 @@ import {
   WORKFLOW_CAPS,
   type AutomationRef,
 } from "./workflows";
-import { manages } from "./workspaces";
+import { manages, onMemberLeft } from "./workspaces";
+import { roleLevel } from "./roles";
 
 // Automations, as the backend's API, store and foundry-automation-worker
 // run them (backend/api/automations.go, store/foundry_automations.go,
@@ -102,8 +103,11 @@ import { manages } from "./workspaces";
 //   queues an Assistant turn of kind automation in the run's thread, run by
 //   the mock's scripted agent (./agent.ts queueAutomationTurn), and waits
 //   for it; a condition checks the step before it; a notify step "emails"
-//   (a local build's records that it sent none). A failure stops the steps
-//   after it.
+//   (a local or team install's records that it sent none, unless
+//   `localMail` stands for its owner having set up SMTP: `sendsMail` in
+//   ../state.ts, the backend's `Host.SendsMail`, which the list's `email`
+//   and whoami's `sendsEmail` say too). A failure stops
+//   the steps after it.
 // A failed run holds the next back 5 minutes, doubling; 3 in a row pause
 // an active automation. A workspace keeps 50 automations and starts 200
 // runs a day (`automationRunsPerDay`). `automationClockMs` moves the
@@ -240,7 +244,14 @@ const sentence = (text: string) => {
 
 // ---------------------------------------------------------------- the API's checks
 
-type Caller = { m: Membership; userId: string; manager: boolean };
+// view: the role's level in Agents is View (Settings › Roles): it changes,
+// runs and makes none, as the backend's automationCaller.
+type Caller = {
+  m: Membership;
+  userId: string;
+  manager: boolean;
+  view: boolean;
+};
 
 /** The caller as automations answer them: a member, while automations are on. */
 export function caller(req: MockRequest): Caller | MockReply {
@@ -254,7 +265,12 @@ export function caller(req: MockRequest): Caller | MockReply {
   const m = membership(ws, req.principal.user.id);
   if (isReply(m)) return m;
   work(ws);
-  return { m, userId: m.userId, manager: manages(m) };
+  return {
+    m,
+    userId: m.userId,
+    manager: manages(m),
+    view: roleLevel(m, "agents") !== "edit",
+  };
 }
 export const isCaller = (x: Caller | MockReply): x is Caller => "m" in x;
 
@@ -390,12 +406,16 @@ function automationOut(
     lastRun: last ? runOut(last, a, c, "row") : null,
     createdAt: a.createdAt,
     updatedAt: a.updatedAt,
-    canEdit: owner,
-    canApprove: owner && a.status === "needs_approval",
-    canPause: (owner || c.manager) && a.status === "active",
-    canResume: owner && a.status === "paused",
-    canRun: owner && a.status !== "needs_approval" && !(last && live(last)),
-    canDelete: owner || c.manager,
+    canEdit: !c.view && owner,
+    canApprove: !c.view && owner && a.status === "needs_approval",
+    canPause: !c.view && (owner || c.manager) && a.status === "active",
+    canResume: !c.view && owner && a.status === "paused",
+    canRun:
+      !c.view &&
+      owner &&
+      a.status !== "needs_approval" &&
+      !(last && live(last)),
+    canDelete: !c.view && (owner || c.manager),
     ontologies: automationOntologies(a.id, withSpec),
   };
 }
@@ -1208,9 +1228,9 @@ function advance(r: StoredRun) {
       }
       case "notify":
         endNode(r, node.id, "succeeded", {
-          summary: LOCAL_TOKEN
-            ? "Not emailed: this install sends no email."
-            : "Emailed its owner.",
+          summary: sendsMail()
+            ? "Emailed its owner."
+            : "Not emailed: this install sends no email.",
         });
         break;
       case "trigger":
@@ -1263,6 +1283,19 @@ function pause(a: StoredAutomation, why: AutomationPausedReason, by: string) {
     updatedAt: now(),
   });
 }
+
+// A member who leaves pauses the active automations they own, which run as
+// them (PauseFoundryAutomationsOf).
+onMemberLeft((ws, userId) =>
+  state.automations
+    .filter(
+      (a) =>
+        a.workspaceId === ws &&
+        a.ownerUserId === userId &&
+        a.status === "active",
+    )
+    .forEach((a) => pause(a, "owner_lost_access", "")),
+);
 
 /** Makes it active as it is (the backend's activate): no pause, no failures, its schedule's first time, its cursor now. */
 function activate(a: StoredAutomation, approved: boolean) {
@@ -1538,8 +1571,8 @@ export const automationRoutes: MockRoute[] = [
         });
       return ok({
         automations,
-        canCreate: true,
-        email: !LOCAL_TOKEN,
+        canCreate: !c.view,
+        email: sendsMail(),
         ...(stats && {
           summary: summary(
             within,

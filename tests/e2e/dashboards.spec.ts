@@ -117,12 +117,13 @@ test("makes the dashboard its person asks Founder for at once, with Undo", async
   await expect(chart.locator(".recharts-bar-rectangle")).toHaveCount(5);
   // The page it is on goes with the next message.
   await expect(dock.getByText("Looking at: Invoices by status")).toBeVisible();
-  // The Dashboards section lists it.
+  // The Dashboards library lists it.
+  await page.goto("/dashboards");
   await expect(
     page
-      .getByRole("navigation", { name: "Dashboards" })
-      .getByRole("link", { name: /Invoices by status/ }),
-  ).toHaveAttribute("aria-current", "page");
+      .getByRole("list", { name: "Dashboards" })
+      .getByRole("link", { name: "Invoices by status" }),
+  ).toBeVisible();
 });
 
 test("adds an Analyst answer's charts to a dashboard, then edits it", async ({
@@ -366,11 +367,13 @@ test("a member reads every dashboard and changes only their own", async ({
   const alan = await context.newPage();
   await signIn(alan, "alan@example.com");
   await alan.getByRole("link", { name: "Dashboards", exact: true }).click();
-  const list = alan.getByRole("navigation", { name: "Dashboards" });
-  await expect(list.getByRole("list", { name: "Pinned" })).toContainText(
-    "Team revenue",
-  );
-  await list.getByRole("link", { name: /Team revenue/ }).click();
+  // The library shows the pinned one to everyone, said so.
+  const card = alan
+    .getByRole("list", { name: "Dashboards" })
+    .getByRole("listitem")
+    .filter({ hasText: "Team revenue" });
+  await expect(card).toContainText("Pinned");
+  await card.getByRole("link", { name: "Team revenue" }).click();
   await expect(
     alan
       .getByRole("main")
@@ -517,10 +520,15 @@ test("New dashboard opens Founder with its request started, the caret at its end
   await page.keyboard.type("invoices by status");
   await expect(box).toHaveValue("Build me a dashboard for: invoices by status");
 
-  // The sidebar's New dashboard starts it again, on a new thread.
+  // New dashboard starts it again, on a new thread: the library's only (the
+  // sidebar has no list of dashboards).
+  await expect(
+    page
+      .getByRole("navigation", { name: "Main navigation" })
+      .getByRole("button", { name: "New dashboard" }),
+  ).toHaveCount(0);
   await page
-    .getByRole("complementary")
-    .filter({ has: page.getByRole("navigation", { name: "Dashboards" }) })
+    .getByRole("main")
     .getByRole("button", { name: "New dashboard" })
     .click();
   await expect(box).toHaveValue("Build me a dashboard for: ");
@@ -653,11 +661,6 @@ test("on a dashboard's page, Founder's renames, pins and deletes show at once", 
   );
   await expect(
     page.getByRole("heading", { level: 1, name: "Quarterly revenue" }),
-  ).toBeVisible();
-  await expect(
-    page
-      .getByRole("navigation", { name: "Dashboards" })
-      .getByRole("link", { name: /Quarterly revenue/ }),
   ).toBeVisible();
   await run(
     "Pin this dashboard",
@@ -995,7 +998,7 @@ test("an owner turns public links off for the workspace: every link shows nothin
     await postToWfe(page, `${D}/${id}:publish`, { expectedRevision: "1" })
   ).dashboard.share.token as string;
 
-  await page.goto("/settings/sharing");
+  await page.goto("/settings");
   const allow = page.getByRole("switch", {
     name: "Allow public dashboard links",
   });
@@ -1032,7 +1035,7 @@ test("an owner turns public links off for the workspace: every link shows nothin
   await page.keyboard.press("Escape");
 
   // On again, the link not ended meanwhile shows again.
-  await page.goto("/settings/sharing");
+  await page.goto("/settings");
   await page
     .getByRole("switch", { name: "Allow public dashboard links" })
     .click();

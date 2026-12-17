@@ -1,4 +1,4 @@
-// Settings › Audit log's rules, pure (in test:coverage): the filters and
+// Settings › Security's audit log's rules, pure (in test:coverage): the filters and
 // their URL, the request they make, every action's, area's, source's and
 // resource type's words, who an event names, where its resource opens, and
 // the CSV and JSONL an export writes. The page is ./audit.tsx; its calls
@@ -647,6 +647,14 @@ export const ACTION_LABELS: Record<
   FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED: {
     label: "Paired a Founder helper",
     area: "FOUNDRY_AUDIT_AREA_FOUNDER",
+  },
+  FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED: {
+    label: "Updated an agent key",
+    area: "FOUNDRY_AUDIT_AREA_ACCESS",
+  },
+  FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET: {
+    label: "Changed what roles can do",
+    area: "FOUNDRY_AUDIT_AREA_ACCESS",
   },
 };
 

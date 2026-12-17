@@ -17,10 +17,7 @@ import {
 const REPOSITORY = "https://github.com/helixdb/helix-foundry";
 
 async function ask(page: Page, question: string) {
-  await page
-    .getByRole("navigation", { name: "Main navigation" })
-    .getByRole("link", { name: "Founder", exact: true })
-    .click();
+  await page.getByRole("link", { name: "New chat" }).click();
   const form = page.getByRole("form", { name: "Ask a question" });
   await form.getByRole("textbox", { name: /^Question/ }).fill(question);
   await form.getByRole("button", { name: "Ask", exact: true }).click();

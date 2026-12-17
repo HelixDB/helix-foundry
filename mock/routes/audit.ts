@@ -15,7 +15,8 @@ import { LOCAL_TOKEN, config, isReply, membership, onReset } from "../state";
 import { isFoundryPro, proRequired } from "./billing";
 import { connectionName } from "./data";
 import { storedDashboard } from "./dashboards";
-import { manages } from "./workspaces";
+import { liveKey } from "./access";
+import { invitations, manages } from "./workspaces";
 
 // The workspace audit log, as the backend's ListFoundryAuditEvents and
 // ExportFoundryAuditEvents serve it (backend/api/audit_list.go over
@@ -35,9 +36,10 @@ import { manages } from "./workspaces";
 // recorded itself.
 //
 // Acme starts with 96 events over the last 60 days in a local or team
-// install's mock, 88 hosted, where the directory's 8 (projects, databases,
-// agent keys, members: DIRECTORY_ONLY) aren't Foundry's to record
-// (seedAcme): every area (hosted, all but Workspace), actor kind and
+// install's mock and 95 hosted (seedAcme): hosted, the project and database
+// a local directory made are Helix's (LOCAL_ONLY), and an agent key's
+// update is the WFE's alone (HOSTED_ONLY), which records it, as it records
+// its members, invitations and other agent key changes: every area (hosted, all but Workspace), actor kind and
 // source, Ada, Alan, Grace (a former member), the
 // Support agent key, an automation's run, the scheduler's coalesced syncs and
 // the graph worker's ended loads, and one action a newer backend wrote,
@@ -331,26 +333,27 @@ const ws = { resourceType: "workspace", resourceId: "ws_acme" } as const;
 
 /**
  * The actions only a local or team install's directory records (the
- * backend's DirectoryService entries). Hosted, workspaces, projects,
- * databases, agent keys and members are the Helix WFE's and dashboard's,
- * which Foundry's audit hook never sees, so hosted Acme holds none.
+ * backend's DirectoryService entries). Hosted, workspaces, projects and
+ * databases are Helix's, which the log doesn't hold; its members,
+ * invitations and agent keys the WFE records (api.RecordHostChange).
  */
-const DIRECTORY_ONLY = new Set<string>([
+const LOCAL_ONLY = new Set<string>([
   "workspace_created",
   "project_created",
   "database_created",
-  "agent_key_created",
-  "agent_key_revoked",
-  "member_invited",
-  "invitation_revoked",
-  "member_removed",
-  "member_role_changed",
 ]);
 
 /**
+ * The actions only hosted's WFE records: a local directory has no route for
+ * them (audit.Action.Host).
+ */
+const HOSTED_ONLY = new Set<string>(["agent_key_updated"]);
+
+/**
  * Acme's history: the hand-written changes below, newest last by days ago,
- * and the scheduler's syncs every other day; the directory's only in a
- * local or team install's mock (DIRECTORY_ONLY).
+ * and the scheduler's syncs every other day; a local directory's own only
+ * in a local or team install's mock (LOCAL_ONLY), and the WFE's own only
+ * hosted (HOSTED_ONLY).
  */
 function seedAcme() {
   const at = Date.now();
@@ -528,6 +531,17 @@ function seedAcme() {
         resourceId: KEY,
         resourceName: "Support agent",
         count: 1,
+      },
+    ],
+    [
+      51.5,
+      {
+        action: "agent_key_updated",
+        actor: user(ADA),
+        resourceType: "agent_key",
+        resourceId: KEY,
+        resourceName: "Support agent",
+        changed: ["grants"],
       },
     ],
     [
@@ -1233,7 +1247,7 @@ function seedAcme() {
     ],
   ];
   for (const [days, c] of changes)
-    if (LOCAL_TOKEN || !DIRECTORY_ONLY.has(c.action))
+    if (LOCAL_TOKEN ? !HOSTED_ONLY.has(c.action) : !LOCAL_ONLY.has(c.action))
       append("ws_acme", c, at - days * DAY);
   // An action a newer backend wrote, which this release reads as UNSPECIFIED.
   insert("ws_acme", {
@@ -1691,6 +1705,62 @@ const RECORDED: Record<
       resourceName: name,
     });
   },
+  [`POST /v1/workspaces/{workspaceId}/members:invite`]: (req) => () => {
+    const email = String(req.body?.email ?? "")
+      .trim()
+      .toLowerCase();
+    return {
+      action: "member_invited",
+      resourceType: "invitation",
+      resourceId:
+        invitations.find(
+          (i) => i.workspaceId === req.params.workspaceId && i.email === email,
+        )?.id ?? email,
+      resourceName: email,
+      fields: kept({ role: req.body?.role }),
+    };
+  },
+  [`DELETE /v1/workspaces/{workspaceId}/invitations/{invitationId}`]: (req) => {
+    const email = invitations.find(
+      (i) =>
+        i.workspaceId === req.params.workspaceId &&
+        i.id === req.params.invitationId,
+    )?.email;
+    return () => ({
+      action: "invitation_revoked",
+      resourceType: "invitation",
+      resourceId: req.params.invitationId!,
+      resourceName: email,
+    });
+  },
+  [`PATCH /v1/workspaces/{workspaceId}/members/{userId}`]: (req) => () => ({
+    action: "member_role_changed",
+    resourceType: "member",
+    resourceId: req.params.userId!,
+    fields: kept({ role: req.body?.role }),
+  }),
+  [`DELETE /v1/workspaces/{workspaceId}/members/{userId}`]: (req) => () => ({
+    action: "member_removed",
+    resourceType: "member",
+    resourceId: req.params.userId!,
+  }),
+  [`POST /v1/workspaces/{workspaceId}/service-credentials`]:
+    (req) => (body) => ({
+      action: "agent_key_created",
+      resourceType: "agent_key",
+      resourceId: body.credential.id,
+      resourceName: body.credential.name,
+      count: (req.body?.grants ?? []).length,
+    }),
+  [`DELETE /v1/workspaces/{workspaceId}/service-credentials/{id}`]: (req) => {
+    const name = liveKey(req.params.workspaceId!, req.params.id!)?.name;
+    return () => ({
+      action: "agent_key_revoked",
+      resourceType: "agent_key",
+      resourceId: req.params.id!,
+      resourceName: name,
+    });
+  },
   [`POST ${W}/document-sets`]: () => (body) => ({
     action: "document_set_created",
     resourceType: "document_set",
@@ -1709,6 +1779,14 @@ const RECORDED: Record<
       ...(req.body?.apiKey ? ["api_key"] : []),
       ...(req.body?.models ? ["models"] : []),
     ],
+  }),
+  [`PUT ${W}/roles`]: (req) => () => ({
+    action: "role_permissions_set",
+    resourceType: "workspace",
+    resourceId: req.params.workspaceId!,
+    count: Array.isArray(req.body?.permissions)
+      ? req.body.permissions.length
+      : 0,
   }),
 };
 

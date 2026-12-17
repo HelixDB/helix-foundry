@@ -31,7 +31,6 @@ import type {
   FoundryAutomation,
   FoundryAutomationRun,
 } from "../../../shared/wfe";
-import { SELF_HOSTED } from "../../../shared/deployment";
 import { ApiError, sentence as asSentence } from "../../api";
 import {
   Button,
@@ -48,6 +47,7 @@ import {
   useTitle,
 } from "../../kit";
 import { useWorkspace } from "../../ui";
+import { useSendsEmail } from "../../workspaces";
 import { Inspector, RemoveStep } from "./inspector";
 import {
   KIND_HEADS,
@@ -163,7 +163,7 @@ export function AutomationPage() {
               }
               text={query.error?.message}
               action={
-                <ButtonLink to={paths.automations()}>All agents</ButtonLink>
+                <ButtonLink to={paths.newAutomation()}>New agent</ButtonLink>
               }
             />
           )}
@@ -240,7 +240,7 @@ export function Frame({
   );
 }
 
-/** The way back to the overview, and the name (a heading, or what renames it). */
+/** The way to the agents' page (a new one's), and the name (a heading, or what renames it). */
 export function Crumbs({
   name,
   children,
@@ -343,10 +343,8 @@ function Editor({
     navigate = useNavigate(),
     qc = useQueryClient(),
     lists = useNames(ws);
-  // Whether notify steps email: the list's, else (unread, or a false the
-  // JSON left out) the build's.
-  const email =
-    useQuery(automationQueries.list(ws)).data?.email ?? !SELF_HOSTED;
+  // Whether notify steps email (useSendsEmail).
+  const email = useSendsEmail();
   const phone = useMedia("(max-width: 760px)");
   const [params, setParams] = useSearchParams();
   const asked = params.get("tab") as Tab | null;

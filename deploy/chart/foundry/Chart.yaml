@@ -6,7 +6,7 @@ type: application
 # oci://ghcr.io/helixdb/charts/foundry by .github/workflows/chart.yml.
 version: 0.1.0
 # The foundry image values.yaml pins.
-appVersion: "0.1.9"
+appVersion: "0.1.11"
 kubeVersion: ">=1.29.0-0"
 home: https://github.com/HelixDB/helix-foundry
 sources:

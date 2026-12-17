@@ -6,6 +6,7 @@ import type { FoundryDashboard } from "../../../shared/wfe";
 import { Button, ButtonLink, Dialog, Select, SkeletonText } from "../../kit";
 import { sentence } from "../../api";
 import { useWorkspace } from "../../ui";
+import { useAreaAccess } from "../workspace/roles-access";
 import { MAX_NAME, dashboardName, dashboardRefusal } from "./model";
 import { dashboardPaths as paths } from "./paths";
 import {
@@ -29,11 +30,16 @@ const NEW = "__new__";
 /** The answer's question and the result its visual shows. */
 type Visual = { ontologyId: string; questionId: string; evidenceId: string };
 
-/** "Add to dashboard", in a visual's head; nothing for someone who can't make or change one. */
+/**
+ * "Add to dashboard", in a visual's head; nothing for someone who can't make
+ * or change one: a grantee, or a role without Dashboards at Edit (Settings ›
+ * Roles).
+ */
 export function PinVisual(visual: Visual & { title: string }) {
-  const { id: ws, grantee } = useWorkspace();
+  const { id: ws, grantee } = useWorkspace(),
+    edit = useAreaAccess("dashboards") === "edit";
   const [open, setOpen] = useState(false);
-  if (grantee) return null;
+  if (grantee || !edit) return null;
   return (
     <>
       <Button

@@ -519,7 +519,7 @@ export async function signInToNewWorkspace(
   await create.getByRole("button", { name: "Create workspace" }).click();
   await expect(page).toHaveURL(/\/ontology\/new$/);
   await expect(
-    page.getByRole("button", { name: `Workspace: ${name}` }),
+    page.getByRole("button", { name: `Account and workspace: ${name}` }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { level: 1, name: "Get started" }),
@@ -527,11 +527,13 @@ export async function signInToNewWorkspace(
 }
 
 /**
- * Creates `name` from Acme's workspace switcher: the Create a workspace
+ * Creates `name` from Acme's account menu: the Create a workspace
  * dialog, which says why when the WFE refuses it.
  */
 export async function createWorkspace(page: Page, name: string) {
-  await page.getByRole("button", { name: "Workspace: Acme" }).click();
+  await page
+    .getByRole("button", { name: "Account and workspace: Acme" })
+    .click();
   await page.getByRole("menuitem", { name: "Create workspace" }).click();
   const dialog = page.getByRole("dialog", { name: "Create a workspace" });
   await dialog.getByLabel("Workspace name").fill(name);

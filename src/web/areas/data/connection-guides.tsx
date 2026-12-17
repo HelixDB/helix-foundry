@@ -5,9 +5,8 @@ import { Button } from "../../kit";
 import { useWorkspace } from "../../ui";
 import {
   DATABASE_DEFAULTS,
-  DATABASE_PROVIDERS,
   atlassianSite,
-  cdcMethod,
+  providerPlaceholders,
   githubRepos,
   keyProject,
   noTlsLabel,
@@ -1070,32 +1069,27 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       <DatabaseReach />
     </>
   ),
-  mysql: (form) =>
-    form.kind === "mysql" && cdcMethod(form) === "vstream" ? (
-      <PlanetScaleSteps />
-    ) : (
-      <>
+  mysql: (form) => (
+    <>
+      <p>Run this as an administrator, replacing the database and password:</p>
+      <pre>{readOnlyUser(sqlForm(form))}</pre>
+      {form.kind === "mysql" && form.cdc && (
         <p>
-          Run this as an administrator, replacing the database and password:
+          Change data capture also needs the binary log on, with{" "}
+          <code>binlog_format = ROW</code>, <code>binlog_row_image = FULL</code>{" "}
+          and at least a day of retention (
+          <code>binlog_expire_logs_seconds</code> of 86400 or more).
         </p>
-        <pre>{readOnlyUser(sqlForm(form))}</pre>
-        {form.kind === "mysql" && form.cdc && (
-          <p>
-            Change data capture also needs the binary log on, with{" "}
-            <code>binlog_format = ROW</code>,{" "}
-            <code>binlog_row_image = FULL</code> and at least a day of retention
-            (<code>binlog_expire_logs_seconds</code> of 86400 or more).
-          </p>
-        )}
-        <p>
-          A sync reads each table in its own transaction, so tables can reflect
-          slightly different moments. On PlanetScale, make a password in its
-          dashboard instead: the guide shows how once the host is a{" "}
-          <code>….psdb.cloud</code> one.
-        </p>
-        <DatabaseReach />
-      </>
-    ),
+      )}
+      <p>
+        A sync reads each table in its own transaction, so tables can reflect
+        slightly different moments. On PlanetScale, make a password in its
+        dashboard instead: the guide shows how once the host is a{" "}
+        <code>….psdb.cloud</code> one.
+      </p>
+      <DatabaseReach />
+    </>
+  ),
   sqlserver: (form) => {
     const host = form.kind === "sqlserver" ? form.host : "",
       azure = azureSqlDatabase(host),
@@ -2682,6 +2676,7 @@ function PostgresLog({
 }: {
   form: SqlForm;
   wal?: ReactNode;
+  // Empty where the service grants it with the role (PlanetScale).
   replication?: string;
 }) {
   return (
@@ -2690,8 +2685,14 @@ function PostgresLog({
         Change data capture reads the write-ahead log. {wal} Then let the user
         replicate and, as the tables’ owner, publish the tables to sync:
       </p>
-      <pre>{`${replication}
-CREATE PUBLICATION ${form.publication} FOR TABLE ${form.schema}.orders, ${form.schema}.customers;`}</pre>
+      <pre>
+        {[
+          replication,
+          `CREATE PUBLICATION ${form.publication} FOR TABLE ${form.schema}.orders, ${form.schema}.customers;`,
+        ]
+          .filter(Boolean)
+          .join("\n")}
+      </pre>
       <p>
         Cap the log a stopped connection keeps with{" "}
         <code>max_slot_wal_keep_size</code> (such as <code>50GB</code>): if
@@ -2702,40 +2703,153 @@ CREATE PUBLICATION ${form.publication} FOR TABLE ${form.schema}.orders, ${form.s
 }
 
 /**
- * PlanetScale's MySQL steps (a host on psdb.cloud): its passwords are made in
- * its dashboard with a role, not with CREATE USER, and its change stream
- * needs nothing set up.
+ * PlanetScale's steps (a host on psdb.cloud), from its docs, by the engine
+ * the card chose (a connection's host alone can't tell Neki from Postgres).
+ * Its roles and passwords are made in its dashboard, and its certificates
+ * come from a public CA.
  */
-const PlanetScaleSteps = () => (
-  <ol>
+function PlanetScaleSteps({
+  form,
+  engine,
+}: {
+  form: SqlForm;
+  engine?: string;
+}) {
+  const dashboard = (
+    <External href="https://app.planetscale.com">PlanetScale</External>
+  );
+  const tls = (
     <li>
-      PlanetScale makes no users in SQL. On the database’s page at{" "}
-      <External href="https://app.planetscale.com">PlanetScale</External>, click{" "}
-      <strong>Connect</strong>, choose the branch, the{" "}
-      <strong>Read-only</strong> password role and a name such as “Helix
-      Foundry”, and click <strong>Create password</strong> (
-      <External href="https://planetscale.com/docs/vitess/connecting/connection-strings">
-        PlanetScale’s guide
-      </External>
-      ).
-    </li>
-    <li>
-      Copy the host, username and password it shows (the password only once).
       PlanetScale requires TLS with a certificate from a public CA: leave the CA
       certificate empty.
     </li>
+  );
+  const reach = (
     <li>
-      Change data capture follows PlanetScale’s change stream, which needs
-      nothing set up.
+      If the database only accepts known addresses, allow{" "}
+      <HelixAddresses cidr />
     </li>
-  </ol>
-);
+  );
+  if (form.kind === "mysql")
+    return (
+      <ol>
+        <li>
+          PlanetScale makes no users in SQL. On the database’s page at{" "}
+          {dashboard}, open <strong>Settings</strong> ›{" "}
+          <strong>Passwords</strong> and click <strong>New password</strong>:
+          name it “Helix Foundry”, choose the branch and the{" "}
+          <strong>Read-only</strong> role, and click{" "}
+          <strong>Generate password</strong> (
+          <External href="https://planetscale.com/docs/vitess/security/password-roles">
+            PlanetScale’s guide
+          </External>
+          ). The <strong>Connect</strong> button makes administrator passwords:
+          don’t use it.
+        </li>
+        <li>
+          Copy the host, username and password it shows (the password only once)
+          and the database’s name.
+        </li>
+        {tls}
+        {form.cdc && (
+          <li>
+            Change data capture follows PlanetScale’s change stream (VStream),
+            which needs nothing set up.
+          </li>
+        )}
+        {reach}
+      </ol>
+    );
+  if (engine === "neki")
+    return (
+      <ol>
+        <li>
+          Neki is in PlanetScale’s Platform Preview. On the database’s page at{" "}
+          {dashboard}, open <strong>Settings</strong> › <strong>Roles</strong>{" "}
+          and click <strong>New role</strong>: name it “Helix Foundry”, choose
+          the branch and give it <code>pg_read_all_data</code> (
+          <External href="https://planetscale.com/docs/neki/connecting/roles">
+            PlanetScale’s guide
+          </External>
+          ).
+        </li>
+        <li>
+          Copy the host and password from its <strong>Connect</strong> page, and
+          the username exactly as it shows it (with any router group suffix);
+          the port is <code>5432</code> and the database <code>postgres</code>.
+        </li>
+        {tls}
+        {form.cdc && (
+          <li>
+            PlanetScale doesn’t document logical replication for Neki yet: leave
+            change data capture off, and each sync reads the tables in full.
+          </li>
+        )}
+        {reach}
+      </ol>
+    );
+  return (
+    <ol>
+      <li>
+        On the database’s page at {dashboard}, open <strong>Settings</strong> ›{" "}
+        <strong>Roles</strong> and click <strong>New role</strong>: name it
+        “Helix Foundry”, choose the branch and give it{" "}
+        <code>pg_read_all_data</code>
+        {form.cdc && (
+          <>
+            , with <strong>Replication</strong> on
+          </>
+        )}{" "}
+        (
+        <External href="https://planetscale.com/docs/postgres/connecting/roles">
+          PlanetScale’s guide
+        </External>
+        ).
+      </li>
+      <li>
+        Copy the host (<code>….horizon.psdb.cloud</code>), the username (the
+        role, a dot and the branch’s id, such as{" "}
+        <code>foundry.abcdefghijkl</code>) and the password, shown once. Use
+        port <code>5432</code>: <code>6432</code> is PgBouncer, in transaction
+        mode, which doesn’t keep the prepared statements a sync reads with.
+      </li>
+      {tls}
+      {form.cdc && (
+        <li>
+          <PostgresLog
+            form={form}
+            wal={
+              <>
+                In the cluster’s <strong>Parameters</strong>, set{" "}
+                <code>wal_level</code> to <code>logical</code>, and{" "}
+                <code>max_replication_slots</code> and{" "}
+                <code>max_wal_senders</code> to twice its replicas (
+                <External href="https://planetscale.com/docs/postgres/integrations/logical-cdc">
+                  PlanetScale’s guide
+                </External>
+                ).
+              </>
+            }
+            replication=""
+          />
+        </li>
+      )}
+      {reach}
+    </ol>
+  );
+}
 
 // Each hosted service's steps, from its own docs (console labels as they
 // read): the read-only user, where the host and port are, letting Helix's
 // addresses in, what its TLS needs of the form and, with change data
 // capture on, how the service turns on its log.
-const providerGuides: Record<DatabaseProvider, (form: SqlForm) => ReactNode> = {
+const providerGuides: Record<
+  DatabaseProvider,
+  (form: SqlForm, engine?: string) => ReactNode
+> = {
+  planetscale: (form, engine) => (
+    <PlanetScaleSteps form={form} engine={engine} />
+  ),
   supabase: (form) => (
     <ol>
       <li>
@@ -3098,15 +3212,19 @@ const providerGuides: Record<DatabaseProvider, (form: SqlForm) => ReactNode> = {
 export function ConnectionGuide({
   form,
   provider,
+  engine,
 }: {
   form: ConnectionForm;
   provider?: DatabaseProvider;
+  // The card's engine, where one kind has two (PlanetScale's Neki).
+  engine?: string;
 }) {
   return (
     <div className="span2 muted small connection-guide">
       {provider && (form.kind === "postgres" || form.kind === "mysql")
         ? providerGuides[provider](
-            sqlForm(form, DATABASE_PROVIDERS[provider].placeholders.database),
+            sqlForm(form, providerPlaceholders(provider, engine).database),
+            engine,
           )
         : guides[form.kind](form)}
     </div>

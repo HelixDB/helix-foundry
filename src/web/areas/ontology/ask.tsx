@@ -150,6 +150,7 @@ import { PinVisual } from "../dashboards/pin-visual";
 import { OntologyPicker, ontologyName, useOntology } from "./scope";
 import { useSources } from "./sources";
 import { recordQuestionAsked } from "../../shell/star-prompt";
+import { useAreaAccess, ViewOnly } from "../workspace/roles-access";
 
 // /ask/:ontologyId: questions about a load, answered by the
 // ontology agent's read-only query agent, laid out as a
@@ -382,7 +383,7 @@ function AsOfPicker({
  * The conversation's slim bar: on a narrow screen, where the threads are a
  * page of their own, the way back; the thread's title, and a tag after it
  * (Founder's page marks an Analyst thread so); and the Ontology and Load
- * pickers. Getting into production's card hangs under it (a local install
+ * pickers. Getting started's card hangs under it (a local install
  * has no Helix MCP, so no card). Founder's page has it too.
  */
 export function ChatBar({
@@ -1333,6 +1334,8 @@ function Outcome({
 }) {
   const { id: o } = useOntology(),
     { grantee, role } = useWorkspace(),
+    // Drafting a version is Ontologies' to change (Settings › Roles).
+    drafts = useAreaAccess("ontologies") === "edit",
     readsPart = useReadsPart();
   switch (view.kind) {
     case "waiting":
@@ -1398,7 +1401,7 @@ function Outcome({
                 )}{" "}
                 {view.result.reason || "What it holds doesn’t say."}
                 {view.result.gap && <> It lacks: {view.result.gap}</>}
-                {!grantee && canManage(role) && (
+                {!grantee && canManage(role) && drafts && (
                   <span className="ak-draft">
                     {missing ? (
                       <GapDraft draft={missing} />
@@ -1651,7 +1654,17 @@ function GapDraft({
  * under a thread, a follow-up in `thread`. Only a ready or partial load can
  * be asked about.
  */
-function Composer({
+// The composer where the user's role may ask: at View in the Analyst
+// (Settings › Roles) the page reads, and says why it asks nothing.
+function Composer(props: Parameters<typeof AskComposer>[0]) {
+  return useAreaAccess("analyst") === "edit" ? (
+    <AskComposer {...props} />
+  ) : (
+    <ViewOnly area="analyst" />
+  );
+}
+
+function AskComposer({
   load,
   thread,
   focus,

@@ -1,18 +1,13 @@
-import { lazy } from "react";
 import { LayoutDashboard } from "lucide-react";
 import type { AreaShell } from "../../shell/types";
 import { dashboardPaths as paths } from "./paths";
 import { dashboardQueries } from "./queries";
 
-// The Dashboards section's list in the sidebar, under the sections (pinned
-// ones first, then the rest by recency), and the command palette's group.
-
-const DashboardList = lazy(() =>
-  import("./sidebar").then((m) => ({ default: m.DashboardList })),
-);
+// The command palette's group of dashboards (pinned ones said so). The
+// section has no list in the sidebar: its library page lists them, and the
+// sidebar shows Ask's threads there.
 
 export const dashboardsShell: AreaShell = {
-  sidebar: { dashboards: { label: "Dashboards", component: DashboardList } },
   palette: [
     {
       id: "dashboards",

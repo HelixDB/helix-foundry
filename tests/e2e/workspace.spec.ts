@@ -11,8 +11,9 @@ import {
   test,
 } from "./support/mock";
 
-// The workspace area: settings (general, members and invitations, plan and
-// billing) and the account menu. Ada owns Acme, which is on Foundry
+// The workspace area: settings (the Settings panel, general, members and
+// invitations, plan and billing, usage, observability) and the account
+// menu. Ada owns Acme, which is on Foundry
 // Pro; Alan and Eve are members of it. Upgrades start from a new, Free workspace;
 // switches between Pro and Max start from Acme.
 
@@ -30,18 +31,18 @@ function checkoutTiers(page: Page) {
   return tiers;
 }
 
-test("the account menu's usage fits once its numbers replace the dashes", async ({
+test("Settings › Usage draws its charts once the month replaces the dashes, and fits", async ({
   page,
 }) => {
-  // WebKit kept a grid track at the dash's width when only the text changed;
-  // Chromium, which CI runs this in, never did.
   let answer = () => {};
   const answered = new Promise<void>((resolve) => (answer = resolve));
   await page.route("**/papi/v1/workspaces/*/foundry/usage", async (route) => {
     await answered;
+    const month = new Date().toISOString().slice(0, 7);
     await route.fulfill({
       json: {
         usage: {
+          monthStart: `${month}-01T00:00:00Z`,
           totalUsdMicros: "170000",
           tasks: [
             {
@@ -49,8 +50,20 @@ test("the account menu's usage fits once its numbers replace the dashes", async 
               spentUsdMicros: "130000",
               capUsdMicros: "100000000",
             },
-            // No cap: its amount is one text node, as the total's is.
+            // No cap: no bar, and no row of the caps' table.
             {
+              task: "FOUNDRY_USAGE_TASK_QUESTIONS",
+              spentUsdMicros: "40000",
+            },
+          ],
+          days: [
+            {
+              day: `${month}-01T00:00:00Z`,
+              task: "FOUNDRY_USAGE_TASK_LOADS",
+              spentUsdMicros: "130000",
+            },
+            {
+              day: `${month}-01T00:00:00Z`,
               task: "FOUNDRY_USAGE_TASK_QUESTIONS",
               spentUsdMicros: "40000",
             },
@@ -60,71 +73,299 @@ test("the account menu's usage fits once its numbers replace the dashes", async 
     });
   });
   await signIn(page);
-  await page.getByRole("button", { name: "Account" }).click();
-  const menu = page.getByRole("menu"),
-    usage = menu.locator(".wk-usage");
-  await expect(usage.locator(".wk-usage-total")).toContainText("—");
+  await page.goto("/settings/usage");
+  const usage = page.locator(".wk-settings");
+  await expect(usage.locator(".wk-usage-total")).toHaveText("—");
   answer();
-  await expect(usage.locator(".wk-usage-total")).toContainText("$0.17");
-  await expect(usage.locator(".wk-usage-row")).toHaveText([
-    "Loads$0.13 of $100.00",
-    "Questions$0.04",
+  await expect(usage.locator(".wk-usage-total")).toHaveText("$0.17");
+  // The first day's bar stacks both tasks; a table says it for screen
+  // readers.
+  const days = page.getByRole("table", {
+    name: "AI spend by UTC day this month",
+  });
+  await expect(days.getByRole("row").nth(1)).toHaveText(
+    /\$0\.13\$0\.04\$0\.17$/,
+  );
+  await expect(
+    usage.locator(".wk-usage-bar-series .recharts-rectangle"),
+  ).toHaveCount(2);
+  // Loads' cap, labelled with its value and what is used.
+  await expect(usage.locator(".wk-usage-cap-value")).toHaveText([
+    "$0.13 of $100.00 · 0% used",
   ]);
-  expect(await menu.evaluate((m) => m.scrollWidth - m.clientWidth)).toBe(0);
+  await expect(
+    page
+      .getByRole("table", { name: "Spend against each monthly cap" })
+      .getByRole("row"),
+  ).toHaveCount(2);
+  expect(await usage.evaluate((m) => m.scrollWidth - m.clientWidth)).toBe(0);
+  // A bar's tooltip has its exact values.
+  await usage
+    .locator(".wk-usage-bar-series .recharts-rectangle")
+    .first()
+    .hover();
+  await expect(usage.locator(".wk-usage-tip")).toContainText("Total$0.17");
+  // Each chart is named and in the accessibility tree, so the keyboard's
+  // focus never lands on something hidden from screen readers.
+  for (const name of [
+    "AI spend by UTC day: arrow keys move between days",
+    "Spend against each monthly cap: arrow keys move between caps",
+  ]) {
+    const chart = page.getByRole("application", { name });
+    await chart.focus();
+    await expect(chart).toBeFocused();
+  }
+  await expect(usage.locator("[aria-hidden] .recharts-surface")).toHaveCount(0);
 });
 
-test("shows the workspace and opens settings from the account menu", async ({
+test("Settings › Usage says when the month came without its days", async ({
+  page,
+}) => {
+  await page.route("**/papi/v1/workspaces/*/foundry/usage", (route) =>
+    route.fulfill({
+      json: {
+        usage: {
+          monthStart: `${new Date().toISOString().slice(0, 7)}-01T00:00:00Z`,
+          totalUsdMicros: "17200000",
+          tasks: [
+            {
+              task: "FOUNDRY_USAGE_TASK_LOADS",
+              spentUsdMicros: "12400000",
+              capUsdMicros: "100000000",
+            },
+            {
+              task: "FOUNDRY_USAGE_TASK_QUESTIONS",
+              spentUsdMicros: "4800000",
+              capUsdMicros: "30000000",
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await signIn(page);
+  await page.goto("/settings/usage");
+  const usage = page.locator(".wk-settings");
+  await expect(usage.locator(".wk-usage-total")).toHaveText("$17.20");
+  await expect(usage.getByRole("status")).toHaveText(
+    "Helix doesn’t report spend by day here yet: the total above and the caps below are this month’s.",
+  );
+  // No chart or table of zero days; the caps still show.
+  await expect(usage.locator(".wk-usage-legend")).toHaveCount(0);
+  await expect(
+    page.getByRole("table", { name: "AI spend by UTC day this month" }),
+  ).toHaveCount(0);
+  await expect(usage.locator(".wk-usage-cap-value")).toHaveText([
+    "$12.40 of $100.00 · 12% used",
+    "$4.80 of $30.00 · 16% used",
+  ]);
+});
+
+test("opens Settings from the account menu, its pages from the Settings panel", async ({
   page,
 }) => {
   await signIn(page);
-  await page.getByRole("button", { name: "Account" }).click();
-  // The menu names the plan beside Plan & billing.
+  await page
+    .getByRole("button", { name: "Account and workspace: Acme" })
+    .click();
+  // The menu is who you are, the workspaces, Settings and Sign out: the
+  // plan, members, usage and the theme are Settings' pages.
+  const menu = page.getByRole("menu");
+  await expect(menu).toContainText("Owner · ada@example.com");
   await expect(
-    page.getByRole("menuitem", { name: "Plan & billing" }),
-  ).toContainText("Pro");
-  // It shows this month's AI spend by task, each against its cap.
-  const usage = page.getByRole("menu").locator(".wk-usage");
-  await expect(usage).toContainText("This month");
-  await expect(usage.locator(".wk-usage-row")).toHaveText([
-    /^Loads<?\$[\d.]+ of \$100\.00$/,
-    /^API sources<?\$[\d.]+ of \$20\.00$/,
-    /^Questions<?\$[\d.]+ of \$30\.00$/,
-    /^Run assessments<?\$[\d.]+ of \$20\.00$/,
-    /^Review suggestions<?\$[\d.]+ of \$10\.00$/,
+    menu.getByRole("menuitemradio", { name: "Acme" }),
+  ).toHaveAttribute("aria-checked", "true");
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "All workspaces",
+    "Create workspace",
+    "Settings",
+    "Sign out",
   ]);
   await page.getByRole("menuitem", { name: "Settings" }).click();
   await expect(page).toHaveURL(/\/settings$/);
   await expect(
-    page.getByRole("heading", { level: 1, name: "Settings" }),
+    page.getByRole("heading", { level: 1, name: "General" }),
   ).toBeVisible();
-  await expect(page.getByRole("tab", { name: "General" })).toHaveAttribute(
-    "aria-selected",
-    "true",
+  const panel = page.getByRole("navigation", { name: "Settings pages" });
+  await expect(panel.getByRole("heading")).toHaveText([
+    "Personal",
+    "Workspace",
+    "Billing & usage",
+  ]);
+  await expect(panel.getByRole("link")).toHaveText([
+    "Appearance",
+    "Threads",
+    "General",
+    "Members",
+    "Roles",
+    "Access",
+    "Security",
+    "Connected apps",
+    "AI models",
+    "Observability",
+    "Plan",
+    "Usage",
+    "Limits",
+  ]);
+  await expect(panel.getByRole("link", { name: "General" })).toHaveAttribute(
+    "aria-current",
+    "page",
   );
-  const facts = page.getByRole("tabpanel");
+  const facts = page.locator(".wk-settings");
   await expect(facts).toContainText("Acme");
   await expect(facts).toContainText("acme");
   // Created in the stamp's default region, one the WFE accepts.
   await expect(facts).toContainText("us-east-2");
   await expect(facts).toContainText("Owner");
 
-  // Tabs are pages: the URL follows, and reloading keeps the tab.
-  await page.getByRole("tab", { name: "Plan & billing" }).click();
+  // General holds People enrichment's setting.
+  await expect(
+    facts.getByRole("heading", { name: "People enrichment" }),
+  ).toBeVisible();
+
+  // Each is a page: the URL follows, and reloading keeps it. Plan is
+  // /settings/billing, where Stripe Checkout returns.
+  await panel.getByRole("link", { name: "Plan", exact: true }).click();
   await expect(page).toHaveURL(/\/settings\/billing$/);
   await page.reload();
   await expect(
-    page.getByRole("tab", { name: "Plan & billing" }),
-  ).toHaveAttribute("aria-selected", "true");
+    page.getByRole("heading", { level: 1, name: "Plan" }),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("link", { name: "Plan", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+
+  // Usage: this month's AI spend by day, then each task against its cap.
+  await panel.getByRole("link", { name: "Usage" }).click();
+  await expect(page).toHaveURL(/\/settings\/usage$/);
+  await expect(page.locator(".wk-usage-legend li")).toHaveText([
+    "Loads",
+    "Questions",
+  ]);
+  await expect(page.locator(".wk-usage-cap-name")).toHaveText([
+    "Loads",
+    "API sources",
+    "Questions",
+    "Run assessments",
+    "Review suggestions",
+  ]);
+  await expect(page.locator(".wk-usage-cap-value")).toHaveText([
+    /^<?\$[\d.]+ of \$100\.00 · \d+% used$/,
+    /^<?\$[\d.]+ of \$20\.00 · \d+% used$/,
+    /^<?\$[\d.]+ of \$30\.00 · \d+% used$/,
+    /^<?\$[\d.]+ of \$20\.00 · \d+% used$/,
+    /^<?\$[\d.]+ of \$10\.00 · \d+% used$/,
+  ]);
+  // One row a day from the month's first through today.
+  await expect(
+    page
+      .getByRole("table", { name: "AI spend by UTC day this month" })
+      .getByRole("row"),
+  ).toHaveCount(new Date().getUTCDate() + 1);
+
+  // Limits: the monthly caps and the fixed limits, read-only.
+  await page.getByRole("link", { name: "All limits" }).click();
+  await expect(page).toHaveURL(/\/settings\/limits$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Limits" }),
+  ).toBeVisible();
+  await expect(panel.getByRole("link", { name: "Limits" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  const limits = page.locator(".wk-settings");
+  await expect(
+    limits.locator(".hf-panel-head h3, .wk-limit-section h3"),
+  ).toHaveText([
+    "This month",
+    "Each load and question",
+    "Documents",
+    "Synced data",
+    "Ontologies",
+    "Analyst",
+  ]);
+  // This month is open, a row a cap with its spend said in words.
+  await expect(
+    limits
+      .getByRole("table", { name: "This month" })
+      .getByRole("meter", { name: "Loads" }),
+  ).toHaveAttribute("aria-valuetext", /^<?\$[\d.]+ of \$100\.00, \d+% used$/);
+  // Every other section is closed until opened.
+  const section = (name: string) =>
+    limits.locator(".wk-limit-section", {
+      has: page.getByRole("heading", { name }),
+    });
+  for (const name of ["Documents", "Synced data", "Analyst"])
+    await expect(section(name)).not.toHaveAttribute("open");
+  await expect(
+    limits.getByRole("table", { name: "Documents" }),
+  ).not.toBeVisible();
+  await section("Documents").locator("summary").click();
+  await section("Synced data").locator("summary").click();
+  await expect(section("Documents")).toHaveAttribute("open");
+  // What Acme holds (its General set, empty, and no API source).
+  for (const [table, name, said] of [
+    ["Documents", "Uploaded documents", "0 of 200, 0% used"],
+    ["Documents", "Document sets", "1 of 20, 5% used"],
+    ["Synced data", "API sources", "0 of 20, 0% used"],
+  ])
+    await expect(
+      limits.getByRole("table", { name: table }).getByRole("meter", { name }),
+    ).toHaveAttribute("aria-valuetext", said);
+  for (const [table, label, value] of [
+    ["Documents", "A text document", "1 MB"],
+    ["Synced data", "Send tokens per API source", "10"],
+  ])
+    await expect(
+      limits
+        .getByRole("table", { name: table })
+        .getByRole("row", { name: new RegExp(`^${label}`) }),
+    ).toContainText(value);
+  await section("Analyst").locator("summary").click();
+  await expect(
+    limits
+      .getByRole("table", { name: "Analyst" })
+      .getByRole("row", { name: /^Questions asked an hour/ }),
+  ).toContainText("30");
+  await limits.getByRole("link", { name: "Spend by day" }).click();
+  await expect(page).toHaveURL(/\/settings\/usage$/);
+
+  // Observability: the workspace at a glance.
+  await panel.getByRole("link", { name: "Observability" }).click();
+  await expect(page).toHaveURL(/\/settings\/observability$/);
+  await expect(page.locator(".wk-obs-stat dt")).toContainText([
+    "Ontologies",
+    "Dashboards",
+    "AI spend",
+  ]);
+  await expect(page.locator(".wk-obs-row")).not.toHaveCount(0);
+
   await page.goto("/settings/nowhere");
   await expect(
     page.getByRole("heading", { name: "We couldn’t find that page" }),
   ).toBeVisible();
 });
 
+test("keeps Access and Connected apps from a member's Settings panel", async ({
+  page,
+}) => {
+  await signIn(page, "alan@example.com");
+  await page.goto("/settings");
+  const panel = page.getByRole("navigation", { name: "Settings pages" });
+  await expect(panel.getByRole("link", { name: "Members" })).toBeVisible();
+  await expect(panel.getByRole("link", { name: "Access" })).toHaveCount(0);
+  await expect(panel.getByRole("link", { name: "Connected apps" })).toHaveCount(
+    0,
+  );
+});
+
 test("lists members and invites people by email", async ({ page }) => {
   await signIn(page);
-  await page.getByRole("button", { name: "Account" }).click();
-  await page.getByRole("menuitem", { name: "Members" }).click();
+  await page.goto("/settings");
+  await page
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("link", { name: "Members" })
+    .click();
   await expect(page).toHaveURL(/\/settings\/members$/);
   const members = page.getByRole("list", { name: "Members" });
   await expect(members.getByRole("listitem")).toHaveCount(3);
@@ -159,7 +400,7 @@ test("lists members and invites people by email", async ({ page }) => {
   await dialog.getByLabel("Email").fill("grace@example.com");
   await dialog.getByRole("button", { name: "Send invitation" }).click();
   await expect(dialog.getByRole("alert")).toContainText(
-    "a pending invitation already exists",
+    "A pending invitation already exists for grace@example.com.",
   );
   await dialog.getByLabel("Email").fill("alan@example.com");
   await dialog.getByRole("button", { name: "Send invitation" }).click();
@@ -185,10 +426,21 @@ test("a member sees members and the plan read-only", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Invite people" })).toHaveCount(
     0,
   );
-  await expect(page.getByRole("tabpanel")).toContainText(
-    "Only owners and admins can invite people.",
+  await expect(page.locator(".wk-settings")).toContainText(
+    "Only owners and admins invite people or change roles.",
   );
-  await page.getByRole("tab", { name: "Plan & billing" }).click();
+  // No role, removal or invitation controls, and no pending invitations.
+  await expect(page.getByRole("combobox", { name: /^Role of / })).toHaveCount(
+    0,
+  );
+  await expect(
+    page.getByRole("button", { name: /^(Remove|Leave) / }),
+  ).toHaveCount(0);
+  await expect(page.getByText("Pending invitations")).toHaveCount(0);
+  await page
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("link", { name: "Plan", exact: true })
+    .click();
   await expect(
     page.getByRole("heading", { name: /Foundry Pro/ }),
   ).toContainText("Active");
@@ -199,7 +451,7 @@ test("a member sees members and the plan read-only", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: "Manage billing" }),
   ).toHaveCount(0);
-  await expect(page.getByRole("tabpanel")).toContainText(
+  await expect(page.locator(".wk-settings")).toContainText(
     "Only owners and admins can change the plan.",
   );
   // And the WFE refuses them, through the BFF, all the same.
@@ -212,6 +464,14 @@ test("a member sees members and the plan read-only", async ({ page }) => {
     },
   );
   expect(invite.status()).toBe(403);
+  const role = await page.request.patch(
+    "/papi/v1/workspaces/ws_acme/members/usr_eve",
+    {
+      data: { role: "WORKSPACE_ROLE_ADMIN" },
+      headers: { origin: APP_ORIGIN, "x-helix-csrf": token },
+    },
+  );
+  expect(role.status()).toBe(403);
   for (const tier of ["FOUNDRY_TIER_PRO", "FOUNDRY_TIER_MAX"]) {
     const checkout = await page.request.post("/papi/v1/foundry/plan:checkout", {
       data: { workspaceId: "ws_acme", clientToken: "t", tier },
@@ -272,7 +532,7 @@ test("upgrades to Pro through checkout, cancels and resumes", async ({
     page.getByRole("heading", { name: /Foundry Pro/ }),
   ).toContainText("Active");
   await expect(toast(page, "Globex is on Foundry Pro")).toBeVisible();
-  await expect(page.getByRole("tabpanel")).toContainText("Renews on");
+  await expect(page.locator(".wk-settings")).toContainText("Renews on");
   await expect(page.getByRole("region", { name: "Foundry Pro" })).toContainText(
     "Current plan",
   );
@@ -338,13 +598,9 @@ test("buys Max through checkout and shows it wherever the plan shows", async ({
   ).not.toContainText("Current plan");
   expect(tiers).toEqual(["FOUNDRY_TIER_MAX"]);
 
-  // The account menu names Max too, and the user, whom the mock names from
-  // their email.
+  // The account menu names the user, whom the mock names from their email.
   await page.getByRole("button", { name: "Account" }).click();
   await expect(page.getByRole("menu")).toContainText("Grace");
-  await expect(
-    page.getByRole("menuitem", { name: "Plan & billing" }),
-  ).toContainText("Max");
 });
 
 test("switches Pro to Max and back, and cancels and resumes Max", async ({
@@ -461,7 +717,9 @@ test("dialogs open on their first field, or on Cancel before a deletion", async 
   page,
 }) => {
   await signIn(page);
-  await page.getByRole("button", { name: "Workspace: Acme" }).click();
+  await page
+    .getByRole("button", { name: "Account and workspace: Acme" })
+    .click();
   await page.getByRole("menuitem", { name: "Create workspace" }).click();
   const create = page.getByRole("dialog", { name: "Create a workspace" });
   await page.keyboard.type("Globex");
@@ -510,34 +768,233 @@ test("creates workspaces only in a region the WFE accepts", async ({
   );
 });
 
-test("never forwards role changes, removals or invitation management", async ({
+test("an owner changes roles, removes people, and resends and revokes invitations", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/settings/members");
+  const members = page.getByRole("list", { name: "Members" });
+  await expect(members.getByRole("listitem")).toHaveCount(3);
+
+  await choose(
+    page.getByRole("combobox", { name: "Role of Alan Turing" }),
+    "Admin",
+  );
+  await expect(toast(page, "Alan Turing is now an admin.")).toBeVisible();
+  await expect(members.getByRole("listitem").nth(1)).toContainText("Admin");
+
+  // Removing someone asks first.
+  await page.getByRole("button", { name: "Remove Eve Adler" }).click();
+  let confirm = page.getByRole("dialog", { name: "Remove Eve Adler?" });
+  await expect(confirm).toContainText("Connections they signed in to");
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(members.getByRole("listitem")).toHaveCount(3);
+  await page.getByRole("button", { name: "Remove Eve Adler" }).click();
+  confirm = page.getByRole("dialog", { name: "Remove Eve Adler?" });
+  await confirm.getByRole("button", { name: "Remove" }).click();
+  await expect(toast(page, "Eve Adler was removed.")).toBeVisible();
+  await expect(members.getByRole("listitem")).toHaveCount(2);
+
+  // The only owner neither moves down nor leaves, and the row says why.
+  await expect(members.getByRole("listitem").first()).toContainText(
+    "You’re the only owner: make someone else an owner first.",
+  );
+  await expect(
+    page.getByRole("combobox", { name: "Role of Ada Lovelace" }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Leave Acme" })).toHaveCount(0);
+
+  // Invite, then resend and revoke.
+  await expect(
+    page.getByText("None. An invitation shows here until it’s accepted."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Invite people" }).click();
+  const dialog = page.getByRole("dialog", { name: "Invite to Acme" });
+  await dialog.getByLabel("Email").fill("grace@example.com");
+  await dialog.getByRole("button", { name: "Send invitation" }).click();
+  const pending = page.getByRole("list", { name: "Pending invitations" });
+  await expect(pending.getByRole("listitem")).toHaveCount(1);
+  await expect(pending).toContainText("grace@example.com");
+  await expect(pending).toContainText(/Member · Invited .+ · Expires .+/);
+  await pending
+    .getByRole("button", {
+      name: "Resend the invitation to grace@example.com",
+    })
+    .click();
+  await expect(
+    toast(page, "Invitation sent to grace@example.com again"),
+  ).toBeVisible();
+  await pending
+    .getByRole("button", { name: "Revoke grace@example.com" })
+    .click();
+  await page
+    .getByRole("dialog", {
+      name: "Revoke the invitation to grace@example.com?",
+    })
+    .getByRole("button", { name: "Revoke" })
+    .click();
+  await expect(
+    toast(page, "Invitation to grace@example.com revoked"),
+  ).toBeVisible();
+  await expect(pending).toHaveCount(0);
+
+  const changed = (await mock.stats()).requests.filter((r) =>
+    /^(PATCH|DELETE|POST) .*\/(members\/|invitations)/.test(r),
+  );
+  expect(changed).toEqual([
+    "PATCH /v1/workspaces/ws_acme/members/usr_alan 200",
+    "DELETE /v1/workspaces/ws_acme/members/usr_eve 200",
+    expect.stringMatching(
+      /^POST \/v1\/workspaces\/ws_acme\/invitations\/inv_\w+:resend 200$/,
+    ),
+    expect.stringMatching(
+      /^DELETE \/v1\/workspaces\/ws_acme\/invitations\/inv_\w+ 200$/,
+    ),
+  ]);
+});
+
+test("says in the confirm why a removal was refused, then reads the list again", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/settings/members");
+  const members = page.getByRole("list", { name: "Members" });
+  await expect(members.getByRole("listitem")).toHaveCount(3);
+  // Someone else removes Eve meanwhile.
+  const token = await csrfToken(page);
+  const gone = await page.request.delete(
+    "/papi/v1/workspaces/ws_acme/members/usr_eve",
+    { headers: { origin: APP_ORIGIN, "x-helix-csrf": token } },
+  );
+  expect(gone.status()).toBe(200);
+
+  await page.getByRole("button", { name: "Remove Eve Adler" }).click();
+  const confirm = page.getByRole("dialog", { name: "Remove Eve Adler?" });
+  // It names a person, so session replay leaves it out.
+  await expect(confirm).toHaveAttribute("data-replay-block", "true");
+  await confirm.getByRole("button", { name: "Remove" }).click();
+  await expect(confirm.getByRole("alert")).toHaveText("Membership not found.");
+  await expect(confirm.getByRole("button", { name: "Remove" })).toBeEnabled();
+  await expect(members.getByRole("listitem")).toHaveCount(3);
+  // Closing it reads the list again, without her.
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(members.getByRole("listitem")).toHaveCount(2);
+  await expect(members).not.toContainText("Eve Adler");
+});
+
+test("an admin manages members and admins, never an owner", async ({
+  page,
+}) => {
+  // Ada invites an owner, which only an owner resends or revokes.
+  await signIn(page);
+  await page.goto("/settings/members");
+  await page.getByRole("button", { name: "Invite people" }).click();
+  const dialog = page.getByRole("dialog", { name: "Invite to Acme" });
+  await dialog.getByLabel("Email").fill("kay@example.com");
+  await choose(dialog.getByLabel("Role"), "Owner");
+  await expect(dialog).toContainText("can delete the workspace");
+  await dialog.getByRole("button", { name: "Send invitation" }).click();
+  await expect(toast(page, "Invitation sent to kay@example.com")).toBeVisible();
+
+  await mock.configure({ alanRole: "WORKSPACE_ROLE_ADMIN" });
+  await page.context().clearCookies();
+  await signIn(page, "alan@example.com");
+  await page.goto("/settings/members");
+  const members = page.getByRole("list", { name: "Members" });
+  await expect(members.getByRole("listitem").first()).toContainText(
+    "Only an owner changes or removes an owner.",
+  );
+  await expect(
+    page.getByRole("combobox", { name: "Role of Ada Lovelace" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Remove Ada Lovelace" }),
+  ).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Role of Eve Adler" }).click();
+  await expect(page.getByRole("listbox").getByRole("option")).toHaveText([
+    "Member",
+    "Admin",
+  ]);
+  await page.keyboard.press("Escape");
+  const pending = page.getByRole("list", { name: "Pending invitations" });
+  await expect(pending).toContainText(
+    "Only an owner resends or revokes an owner’s invitation.",
+  );
+  await expect(pending.getByRole("button")).toHaveCount(0);
+
+  // Stepping down asks first, then the page is a member's.
+  await choose(
+    page.getByRole("combobox", { name: "Role of Alan Turing" }),
+    "Member",
+  );
+  await page
+    .getByRole("dialog", { name: "Make yourself a member?" })
+    .getByRole("button", { name: "Change my role" })
+    .click();
+  await expect(toast(page, "You’re now a member.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Invite people" })).toHaveCount(
+    0,
+  );
+  await expect(page.getByRole("combobox", { name: /^Role of / })).toHaveCount(
+    0,
+  );
+});
+
+test("an admin leaves the workspace", async ({ page }) => {
+  await mock.configure({ alanRole: "WORKSPACE_ROLE_ADMIN" });
+  await signIn(page, "alan@example.com");
+  await page.goto("/settings/members");
+  await page.getByRole("button", { name: "Leave Acme" }).click();
+  await page
+    .getByRole("dialog", { name: "Leave Acme?" })
+    .getByRole("button", { name: "Leave" })
+    .click();
+  // Alan is in no workspace now.
+  await expect(
+    page.getByRole("button", { name: "Create workspace" }),
+  ).toBeVisible();
+  expect(
+    (await mock.stats()).requests.filter((r) => r.startsWith("DELETE")),
+  ).toEqual(["DELETE /v1/workspaces/ws_acme/members/usr_alan 200"]);
+});
+
+test("leaves the people a directory manages to it", async ({ page }) => {
+  await mock.configure({ directoryTeams: true });
+  await signIn(page);
+  await page.goto("/settings/members");
+  const members = page.getByRole("list", { name: "Members" });
+  await expect(members.getByRole("listitem").nth(2)).toContainText(
+    "Managed by Okta: they’re removed there.",
+  );
+  await expect(
+    page.getByRole("button", { name: "Remove Eve Adler" }),
+  ).toHaveCount(0);
+  await choose(
+    page.getByRole("combobox", { name: "Role of Eve Adler" }),
+    "Admin",
+  );
+  await expect(toast(page, "Eve Adler is now an admin.")).toBeVisible();
+});
+
+test("forwards only the member routes it lists, with CSRF", async ({
   page,
 }) => {
   await signIn(page);
   const token = await csrfToken(page);
-  const headers = { origin: APP_ORIGIN, "x-helix-csrf": token };
-  const role = await page.request.patch(
+  const noCsrf = await page.request.delete(
     "/papi/v1/workspaces/ws_acme/members/usr_alan",
-    { data: { role: "WORKSPACE_ROLE_ADMIN" }, headers },
+    { headers: { origin: APP_ORIGIN } },
   );
-  expect(role.status()).toBe(404);
-  const remove = await page.request.delete(
-    "/papi/v1/workspaces/ws_acme/members/usr_alan",
-    { headers },
-  );
-  expect(remove.status()).toBe(404);
-  const pending = await page.request.get(
-    "/papi/v1/workspaces/ws_acme/invitations",
-  );
-  expect(pending.status()).toBe(404);
+  expect(noCsrf.status()).toBe(403);
   const members = await page.request.post(
     "/papi/v1/workspaces/ws_acme/members",
-    { data: {}, headers },
+    { data: {}, headers: { origin: APP_ORIGIN, "x-helix-csrf": token } },
   );
   expect(members.status()).toBe(405);
   expect(members.headers()["allow"]).toBe("GET");
   const reached = (await mock.stats()).requests.join("\n");
   expect(reached).not.toMatch(
-    /PATCH|DELETE|invitations|POST \/v1\/workspaces\/ws_acme\/members /,
+    /DELETE|POST \/v1\/workspaces\/ws_acme\/members /,
   );
 });

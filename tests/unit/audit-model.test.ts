@@ -4,7 +4,7 @@ import type * as wfe from "@/shared/wfe";
 import { inAppPath } from "@/web/areas/agent/model";
 import * as M from "@/web/areas/workspace/audit-model";
 
-// Settings › Audit log's rules (src/web/areas/workspace/audit-model.ts): the
+// Settings › Security's audit log's rules (src/web/areas/workspace/audit-model.ts): the
 // labels cover every action the backend records, with its area; the URL
 // round-trips; the request says what the WFE reads; names, links and the
 // export's CSV and JSONL.
@@ -611,8 +611,8 @@ describe("export", () => {
 
 describe("Founder's links", () => {
   it("open the audit log", () => {
-    expect(inAppPath(new URL("https://f.example/settings/audit"))).toBe(
-      "/settings/audit",
+    expect(inAppPath(new URL("https://f.example/settings/security"))).toBe(
+      "/settings/security",
     );
   });
 });

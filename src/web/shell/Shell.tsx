@@ -59,6 +59,12 @@ import {
   storedSidebarWidth,
 } from "./sidebar-width";
 import type { SectionId, SectionPanel } from "./types";
+import { AreaScope, useAreaLevels } from "../areas/workspace/roles-access";
+import {
+  areaOfPath,
+  areaOfSection,
+  type AreaKey,
+} from "../areas/workspace/roles-model";
 import { WidthHandle } from "./width-handle";
 
 // Founder (areas/agent): in this build (next.config.ts), its dock
@@ -139,6 +145,7 @@ function SidebarFallback() {
 // page panel's content left with its page).
 function PanelAside({
   panel,
+  area,
   back,
   motion,
   onNavigate,
@@ -147,6 +154,9 @@ function PanelAside({
   children,
 }: {
   panel: SectionPanel;
+  // The panel's section's area (Settings › Roles), never the open page's:
+  // Settings' panel is Settings' on its Usage page too.
+  area: AreaKey;
   back: { to: string; label: string };
   motion?: "entering" | "leaving";
   onNavigate?: () => void;
@@ -180,7 +190,9 @@ function PanelAside({
         {Actions && (
           <ChromeBoundary name={`${panel.title} actions`} fallback={null}>
             <Suspense fallback={null}>
-              <Actions onNavigate={onNavigate} />
+              <AreaScope area={area} panel>
+                <Actions onNavigate={onNavigate} />
+              </AreaScope>
             </Suspense>
           </ChromeBoundary>
         )}
@@ -203,7 +215,9 @@ function PanelAside({
                 </div>
               }
             >
-              <Own onNavigate={onNavigate} />
+              <AreaScope area={area} panel>
+                <Own onNavigate={onNavigate} />
+              </AreaScope>
             </Suspense>
           </ChromeBoundary>
         )}
@@ -257,9 +271,22 @@ export function Shell({
   // (useShell().togglePanel) hides and shows it for the visit, so another
   // section, or a reload, has it back.
   const section = activeSection(pathname),
-    given = onboarding ? undefined : section && sectionPanels[section],
+    // While onboarding only Settings keeps its panel: the account menu's
+    // Settings is the way in, and its pages (AI models, the plan) are
+    // reached from the panel.
+    given =
+      onboarding && section !== "settings"
+        ? undefined
+        : section && sectionPanels[section],
+    levels = useAreaLevels(),
+    // None where the user's role has the page's area Hidden (Settings ›
+    // Roles): the page says so.
     panel =
-      given && (!given.shows || given.shows(pathname)) ? given : undefined;
+      given &&
+      (!given.shows || given.shows(pathname)) &&
+      levels(areaOfPath(pathname)) !== "hidden"
+        ? given
+        : undefined;
   const [hiddenIn, setHiddenIn] = useState<SectionId | null>(null),
     panelOpen = !section || hiddenIn !== section;
   if (hiddenIn && hiddenIn !== section) setHiddenIn(null);
@@ -321,8 +348,9 @@ export function Shell({
       still || narrow || was.narrow || quiet ? null : sidebarMotion(was, form),
     );
   }
-  // The move ends when the sidebar's width and the section's sidebar have
-  // finished moving (read once the styles that start them apply), or, if
+  // The move ends when the sidebar's width, the section's sidebar and the
+  // names fading in with them have finished (read once the styles that start
+  // them apply; a skeleton's endless shimmer doesn't count), or, if
   // something keeps them from running, a while after it should have.
   const shellRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -339,7 +367,9 @@ export function Shell({
       ...el.querySelectorAll<HTMLElement>(
         ":scope > :is(.hf-sidebar, .hf-section-panel)",
       ),
-    ].flatMap((side) => side.getAnimations?.() ?? []);
+    ]
+      .flatMap((side) => side.getAnimations?.({ subtree: true }) ?? [])
+      .filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
     void Promise.allSettled(moving.map((a) => a.finished)).then(end);
     const timer = setTimeout(end, SIDEBAR_MOTION_MS * 5);
     return () => {
@@ -358,7 +388,8 @@ export function Shell({
         onReset={() => setWidthStored("")}
       />
     );
-  const assistant = FOUNDER && section !== "ask",
+  const assistant =
+      FOUNDER && section !== "ask" && levels("founder") !== "hidden",
     dockDrawer = useMedia(
       `(max-width: ${dockDrawerBelow(rail ? RAIL_WIDTH + (panelOpen ? width : 0) : width)}px)`,
     ),
@@ -531,6 +562,7 @@ export function Shell({
               <PanelAside
                 key={form.beside ?? leaving}
                 panel={besidePanel}
+                area={areaOfSection((form.beside ?? leaving)!)}
                 back={back}
                 motion={
                   !form.beside
@@ -667,6 +699,7 @@ export function Shell({
                       <PanelAside
                         key={section}
                         panel={panel}
+                        area={areaOfSection(section!)}
                         back={back}
                         onNavigate={closeDrawer}
                         slotRef={setDrawerSlot}

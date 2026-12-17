@@ -65,6 +65,28 @@ type accessStore struct {
 	slackBot      string
 	slackBotScope foundrymodel.SlackBotScope
 	slackBotErr   error
+	// roles are each workspace's role levels (Settings › Roles), rolesErr
+	// every read's.
+	roles    map[string]access.RolePermissions
+	rolesErr error
+}
+
+func (s *accessStore) GetFoundryRolePermissions(_ context.Context, workspaceID string) (foundrymodel.FoundryRolePermissions, error) {
+	if s.rolesErr != nil {
+		return foundrymodel.FoundryRolePermissions{}, s.rolesErr
+	}
+	return foundrymodel.FoundryRolePermissions{WorkspaceID: workspaceID, Levels: s.roles[workspaceID].Changed()}, nil
+}
+
+func (s *accessStore) SetFoundryRolePermissions(_ context.Context, workspaceID string, levels access.RolePermissions, _ string) error {
+	if workspaceID != "ws-1" {
+		return foundrystore.ErrNotFound
+	}
+	if s.roles == nil {
+		s.roles = map[string]access.RolePermissions{}
+	}
+	s.roles[workspaceID] = levels.Changed()
+	return nil
 }
 
 func (s *accessStore) SourceSharingFor(_ context.Context, _ string, reader *connector.Email) ([]foundrymodel.FoundrySourceSharing, error) {

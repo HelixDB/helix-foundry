@@ -49,6 +49,9 @@ type automationCaller struct {
 	// site is a person signed in to the site, not an agent through the MCP:
 	// only they approve.
 	site bool
+	// view is a role whose level in agents is View (Settings › Roles): it
+	// changes, runs and makes none.
+	view bool
 }
 
 func (c automationCaller) actor() foundrymodel.FoundryAutomationActor {
@@ -62,7 +65,9 @@ func (s *Service) automationCallerOf(ctx context.Context, workspaceID string) (a
 	if workspaceID != "" && !s.deps.Cfg.Foundry.Automations.Enabled {
 		return automationCaller{}, foundryPrecondition(workspaceID, "FOUNDRY_AUTOMATIONS_DISABLED", "agents aren't available here")
 	}
-	return s.personCallerOf(ctx, workspaceID)
+	c, err := s.personCallerOf(ctx, workspaceID)
+	c.view = !areaEditable(ctx, access.AreaAgents)
+	return c, err
 }
 
 // personCallerOf is the person calling for workspaceID, signed in to the
@@ -233,7 +238,7 @@ func (s *Service) ListFoundryAutomations(ctx context.Context, req *foundryv1.Lis
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list agents: %v", err)
 	}
-	out := &foundryv1.ListFoundryAutomationsResponse{CanCreate: true, Email: !s.deps.Cfg.Host.Local,
+	out := &foundryv1.ListFoundryAutomationsResponse{CanCreate: !c.view, Email: s.deps.Cfg.Host.SendsMail(),
 		Automations: make([]*foundryv1.FoundryAutomation, 0, len(list))}
 	ids := make([]string, len(list))
 	for i, a := range list {
@@ -771,6 +776,9 @@ func automationToProto(a *foundrymodel.FoundryAutomation, c automationCaller, wi
 		CanResume: owner && a.Status == foundrymodel.FoundryAutomationPaused,
 		CanRun:    owner && a.Status != foundrymodel.FoundryAutomationNeedsApproval && (a.LastRun == nil || !a.LastRun.Status.Live()),
 		CanDelete: owner || c.manager,
+	}
+	if c.view {
+		out.CanEdit, out.CanApprove, out.CanPause, out.CanResume, out.CanRun, out.CanDelete = false, false, false, false, false, false
 	}
 	if withSpec {
 		out.SpecJson = string(a.Spec)
