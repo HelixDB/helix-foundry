@@ -234,7 +234,8 @@ func dealhubHost(typed string) (string, error) {
 		typed = "https://" + typed
 	}
 	u, err := url.Parse(typed)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || !dealhubHostRE.MatchString(u.Hostname()) {
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || strings.HasSuffix(u.Host, ":") ||
+		!dealhubHostRE.MatchString(u.Hostname()) {
 		return "", refusal
 	}
 	return u.Hostname(), nil

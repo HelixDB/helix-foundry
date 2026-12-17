@@ -507,6 +507,8 @@ func TestDealhubPrepare(t *testing.T) {
 		"dealhub.io itself":      {`{"host":"dealhub.io"}`, dealhubTestSecret},
 		"http":                   {`{"host":"http://api.dealhub.io"}`, dealhubTestSecret},
 		"a port":                 {`{"host":"api.dealhub.io:8443"}`, dealhubTestSecret},
+		"https's own port":       {`{"host":"https://api.dealhub.io:443/quotes"}`, dealhubTestSecret},
+		"an empty port":          {`{"host":"api.dealhub.io:"}`, dealhubTestSecret},
 		"a user":                 {`{"host":"https://me@api.dealhub.io"}`, dealhubTestSecret},
 		"a dotted client ID":     {`{"host":"api.dealhub.io","client_id":"a.b"}`, dealhubTestSecret},
 		"a spaced client ID":     {`{"host":"api.dealhub.io","client_id":"a b"}`, dealhubTestSecret},
