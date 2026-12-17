@@ -39,6 +39,7 @@ ontology engine; Decisions paths are the `decisions-access` trees (read only).
 | Checking an inherited eval, or before the first paid pass or round 1          | [audit.md](references/audit.md)                                 |
 | Writing a runner or adapter: rows, `summary.json`, errors, resume, exits      | [runner-contract.md](references/runner-contract.md)             |
 | Running anything: box, sync, keys, Helix/Postgres containers, S3, teardown    | [ec2.md](references/ec2.md)                                     |
+| Cases from prod usage: `foundry-evals sample`, bucket, labelling              | [prod-samples.md](references/prod-samples.md)                   |
 | Analyst / engine Ask: E3, `documents_live`, fixture sets, guide loads         | [targets/ask.md](references/targets/ask.md)                     |
 | Extraction + verifier: bench F1, saved loads, recall funnel, E4 calibration   | [targets/extraction.md](references/targets/extraction.md)       |
 | Decisions agents: `findings-eval`, recordings, gates (hold back if unshipped) | [targets/decisions.md](references/targets/decisions.md)         |

@@ -10,6 +10,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/automation/suggest"
 	"github.com/helixdb/helix-foundry/backend/evals/suggestions"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // Suggestions samples the suggestions eval: each live ontology's current
@@ -17,7 +18,8 @@ import (
 // questions, the goal, title and connections of the generation that drafted
 // it, and the sets it reads), through the same store calls. Its grade is by
 // rule, so every case has gold (none absent): no person labels it. Versions
-// whose definitions read the same (every sample company's) count once.
+// whose types, links and questions read the same (every sample company's,
+// whose stored drafts differ only in ids) count once.
 //
 // What the worker adds from the version's setup (heal findings, connections
 // and sets it doesn't read) isn't read: each case is tagged no-setup.
@@ -26,7 +28,7 @@ func Suggestions(ctx context.Context, db *sql.DB, o Options) (Set, error) {
 		return Set{}, err
 	}
 	ext, args := external("o.created_by_user_id", o.ExcludeDomains)
-	q := `SELECT o.id, o.workspace_id, o.current_version_id, v.definition
+	q := `SELECT o.id, o.workspace_id, o.current_version_id, v.format, v.definition
 		FROM foundry_ontologies o JOIN foundry_ontology_versions v ON v.id = o.current_version_id
 		WHERE o.deleted_at IS NULL AND v.created_at >= ? AND ` + ext
 	type row struct{ ontology, ws, version string }
@@ -41,13 +43,14 @@ func Suggestions(ctx context.Context, db *sql.DB, o Options) (Set, error) {
 		seen := map[[32]byte]bool{}
 		for rows.Next() {
 			var r row
+			var format string
 			var def []byte
-			if err := rows.Scan(&r.ontology, &r.ws, &r.version, &def); err != nil {
+			if err := rows.Scan(&r.ontology, &r.ws, &r.version, &format, &def); err != nil {
 				return err
 			}
-			h := sha256.Sum256(def)
+			h := sha256.Sum256(mustJSON(suggest.VersionOf(model.OntologyFormat(format), def)))
 			if seen[h] {
-				skipped["same_definition"]++
+				skipped["same_version"]++
 				continue
 			}
 			seen[h] = true

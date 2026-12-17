@@ -59,6 +59,8 @@ func world(t *testing.T) *sql.DB {
 		return string(raw)
 	}
 	sample := bundle("Customer", "Invoice", "Contract")
+	// Another sample company's draft: the same version, stored with other ids.
+	sampleAgain := strings.Replace(sample, "{", `{"draft_id":"other",`, 1)
 	stmts := []struct {
 		q    string
 		args []any
@@ -79,7 +81,7 @@ func world(t *testing.T) *sql.DB {
 		{`INSERT INTO foundry_ontology_versions (id, workspace_id, ontology_id, version, format, definition, source) VALUES
 			('VA', 'WA', 'OA', 1, 'agent_bundle', ?, 'generated'), ('VSA', 'WA', 'OSA', 1, 'agent_bundle', ?, 'generated'),
 			('VSB', 'WB', 'OSB', 1, 'agent_bundle', ?, 'generated'), ('VS', 'WS', 'OS', 1, 'agent_bundle', ?, 'generated')`,
-			[]any{bundle("Account", "Ticket"), sample, sample, bundle("Lead", "Deal")}},
+			[]any{bundle("Account", "Ticket"), sample, sampleAgain, bundle("Lead", "Deal")}},
 		{`INSERT INTO foundry_agent_threads (id, workspace_id, user_id, kind, title) VALUES
 			('TA1', 'WA', 'UA', 'chat', 'Overdue invoices'), ('TA2', 'WA', 'UA', 'chat', 'Renewals'),
 			('TA3', 'WA', 'UA', 'chat', 'hi'), ('TA4', 'WA', 'UA', 'chat', 'Pipeline'), ('TA5', 'WA', 'UA', 'automation', 'Run'),
@@ -255,7 +257,7 @@ func TestSuggestionsFromADatabase(t *testing.T) {
 	if got := idsOf(set.Cases, set.ToLabel); len(got) != 2 || got[0] != "prod-suggestions-va" {
 		t.Fatalf("ids %v", got)
 	}
-	if set.Skipped["same_definition"] != 1 {
+	if set.Skipped["same_version"] != 1 {
 		t.Errorf("skipped %v", set.Skipped)
 	}
 	raw, _ := json.Marshal(set.Cases)

@@ -56,6 +56,7 @@ Ask where its gold came from: written by a person, checked by a person, or made 
 | 8   | Founder transcripts (read only)                    | `foundry_agent_turns`, `foundry_agent_events`, `foundry_agent_messages`                                                                                                                   | Customer text. Rewrite before use.                                                      |
 | 9   | Synthesized by you                                 | from the prompt, tools and tests                                                                                                                                                          | Lowest fidelity. Anchor on 3 to 5 real-shaped seeds plus "what makes this hard".        |
 
+- **Prod usage (7, 8):** `foundry-evals sample <flow>` draws titles, founder-routing, suggestions and Ask questions from prod into the encrypted bucket, with constructed or person-written gold ([prod-samples.md](prod-samples.md)). Prefer it to hand-read rows.
 - **Prod or dev rows (7, 8):** read with `pscale connect <db> main --role reader` and `SET SESSION TRANSACTION READ ONLY`, from the box; close the tunnel after. Ask about retention and PII first, then keep ids only (fetch at run time), let the user anonymize a sample, or rewrite each case into an invented one of the same shape and show the rewrites.
 - **Synthesized (9):** invented, Acme-style names only; realistic-looking ids (unverified: that Founder reacts to fake-looking ids; its prompt only says "Don't guess ids: read them").
 
