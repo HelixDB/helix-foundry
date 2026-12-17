@@ -17,7 +17,7 @@ Not covered yet: the verifier and review advice. Their gold (people's approvals,
 
 ## Running a sample
 
-Everything runs on a box ([ec2.md](ec2.md)) launched with the `foundry-eval-sampler` instance profile, which may read and write the bucket. Nothing is written on the laptop.
+Everything runs on a box ([ec2.md](ec2.md)) launched with a task instance profile that may read and write the bucket, beside `helix-dev-box-sccache` (the `ec2-dev-box` skill's Extra AWS access). Delete the role and profile after. Nothing is written on the laptop.
 
 1. A read-only replica password, piped straight onto the box so it is never printed:
 
