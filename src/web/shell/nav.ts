@@ -78,6 +78,14 @@ const ask = FOUNDER
   ? item("ask", "/ask", "Founder", Bot, "Opens a new chat", ["/ask"])
   : item("ask", "/ask", "Analyst", Sparkles, "Opens a new thread", ["/ask"]);
 export const primaryNav: NavItem[] = [
+  item("ontology", "/ontology", "Ontologies", Shapes, "Opens your ontologies", [
+    "/ontology",
+  ]),
+  // Agents: steps Foundry runs for a person when a schedule or an event
+  // fires.
+  item("automations", "/agents", "Agents", Zap, "Opens your agents", [
+    "/agents",
+  ]),
   // Tiles of queries over ontologies' loads, pinned ones first.
   item(
     "dashboards",
@@ -87,14 +95,6 @@ export const primaryNav: NavItem[] = [
     "Opens your dashboards",
     ["/dashboards"],
   ),
-  // Agents: steps Foundry runs for a person when a schedule or an event
-  // fires.
-  item("automations", "/agents", "Agents", Zap, "Opens your agents", [
-    "/agents",
-  ]),
-  item("ontology", "/ontology", "Ontologies", Shapes, "Opens your ontologies", [
-    "/ontology",
-  ]),
   // Where the data comes from (a grantee has none).
   item("data", "/data", "Connectors", Cable, "Opens your connectors", [
     "/data",

@@ -281,7 +281,7 @@ test("a restricted member sees only what their sources cover", async ({
   // Founder opens on the one ontology shared with her.
   await expect(as).toHaveURL(/\/ask\/ont_acme_contracts/);
   const nav = as.getByRole("list", { name: "Workspace" });
-  await expect(nav.getByRole("link")).toHaveText(["Dashboards", "Ontologies"]);
+  await expect(nav.getByRole("link")).toHaveText(["Ontologies", "Dashboards"]);
   await expect(as.getByRole("link", { name: "New chat" })).toHaveAttribute(
     "aria-current",
     "page",
@@ -471,7 +471,7 @@ test("a grantee asks Founder about what's shared, and gets no cards", async ({
   await expect(as).toHaveURL(/\/ask\/ont_acme_contracts$/);
   await expect(
     as.getByRole("list", { name: "Workspace" }).getByRole("link"),
-  ).toHaveText(["Dashboards", "Ontologies"]);
+  ).toHaveText(["Ontologies", "Dashboards"]);
   await expect(
     as.getByRole("heading", {
       level: 1,
@@ -579,7 +579,7 @@ test("a member who can't query reads only what their sources cover", async ({
   // ontology he reads, and offers no other.
   await expect(
     as.getByRole("list", { name: "Workspace" }).getByRole("link"),
-  ).toHaveText(["Dashboards", "Ontologies"]);
+  ).toHaveText(["Ontologies", "Dashboards"]);
   await as.goto("/ask");
   await expect(as).toHaveURL(/\/ask\/ont_acme_contracts/);
   await as.getByRole("combobox", { name: "Ontology" }).click();
@@ -1218,7 +1218,7 @@ test("giving a member sources restricts them, and taking them away widens nothin
   await signIn(as, "alan@example.com");
   await expect(
     as.getByRole("list", { name: "Workspace" }).getByRole("link"),
-  ).toHaveText(["Dashboards", "Ontologies"]);
+  ).toHaveText(["Ontologies", "Dashboards"]);
 
   // His last source taken away, he reads nothing, not everything.
   const again = await openSources(page, "people", "Alan Turing");
@@ -1241,7 +1241,7 @@ test("giving a member sources restricts them, and taking them away widens nothin
   await as.goto("/data");
   await expect(
     as.getByRole("list", { name: "Workspace" }).getByRole("link"),
-  ).toHaveText(["Dashboards", "Agents", "Ontologies", "Connectors"]);
+  ).toHaveText(["Ontologies", "Agents", "Dashboards", "Connectors"]);
   await expect(
     as
       .getByRole("list", { name: "Workspace" })
