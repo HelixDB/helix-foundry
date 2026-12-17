@@ -740,6 +740,12 @@ describe("running a plan", () => {
       title: "Draft billing",
       baseVersionId: first.id,
       planStep: { entry: 1, subgraph: "billing" },
+      // What its head's generation read, beside its own, as StepInput
+      // unions them.
+      tables: [
+        { connectorId: "conn_acme_stripe", table: "customers" },
+        { connectorId: "conn_acme_stripe", table: "invoices" },
+      ],
     });
     const done = await get(plan.id);
     expect(done).toMatchObject({ state: "done", spentUsdMicros: "500000" });
@@ -754,6 +760,18 @@ describe("running a plan", () => {
     // nothing is made current.
     const stored = (await call("GET", `${F}/versions/${last.id}`)).body
       .version as wfe.OntologyVersion;
+    // Read alone, the last version names every subgraph's sources, so a
+    // redraft over it starts from them.
+    expect(
+      Object.fromEntries(stored.subgraphs!.map((s) => [s.name, s.sources])),
+    ).toEqual({
+      core: [
+        { table: { connectorId: "conn_acme_stripe", table: "customers" } },
+      ],
+      billing: [
+        { table: { connectorId: "conn_acme_stripe", table: "invoices" } },
+      ],
+    });
     expect((stored.definition as { status?: string }).status).toBe(
       "needs_input",
     );

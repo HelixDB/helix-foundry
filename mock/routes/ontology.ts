@@ -1387,8 +1387,8 @@ const STEP_TITLES: Record<PlanStepMode, (name: string) => string> = {
 /**
  * Queues a subgraph plan's step over `baseVersionId` (its head; "" for
  * none), as the backend's AdvanceOntologyPlan does: a generation of its
- * entry's own sources under the plan's goal, titled by what it does, with
- * `planStep`. The ontology's one live generation: null when another is
+ * entry's own sources and what its head's generation read, under the
+ * plan's goal, titled by what it does, with `planStep`. The ontology's one live generation: null when another is
  * live (the plan waits).
  */
 export function queuePlanStep(
@@ -1413,6 +1413,19 @@ export function queuePlanStep(
   const headInputs = head
     ? state.generations.find((x) => x.id === head.generationId)
     : undefined;
+  // A draft or redraft reads its own sources beside what its head's
+  // generation read, under its head's scope, as the backend's StepInput
+  // unions them: a later step's version still names every subgraph's
+  // sources (subgraphSources).
+  const base = baseVersionId
+      ? ontologyVersion(ontologyId, baseVersionId)
+      : undefined,
+    baseInputs = base
+      ? state.generations.find((x) => x.id === base.generationId)
+      : undefined,
+    own = stepInputs(workspaceId, entry.sources);
+  const tables = [...(baseInputs?.tables || []), ...own.tables],
+    documents = [...(baseInputs?.documents || []), ...own.documents];
   const g: StoredGeneration = {
     id: id("gen"),
     workspaceId,
@@ -1431,7 +1444,26 @@ export function queuePlanStep(
             split: true,
           },
         }
-      : stepInputs(workspaceId, entry.sources)),
+      : {
+          tables: tables
+            .filter(
+              (t, i) =>
+                tables.findIndex(
+                  (x) => x.connectorId === t.connectorId && x.table === t.table,
+                ) === i,
+            )
+            .map((t) => ({ ...t })),
+          documents: documents
+            .filter((d, i) => documents.findIndex((x) => x.id === d.id) === i)
+            .map((d) => ({ ...d })),
+          documentSetIds: [
+            ...new Set([
+              ...(baseInputs?.documentSetIds || []),
+              ...(base?.documentSetIds || []),
+              ...own.documentSetIds,
+            ]),
+          ],
+        }),
     baseVersionId,
     attempts: 0,
     requestedByUserId: userId,
