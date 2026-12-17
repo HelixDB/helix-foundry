@@ -14,8 +14,13 @@
     monospace;
   --hf-font-sans: var(--hf-font-mono);
   --hf-font-display: var(--hf-font-mono);
-  /* Helix Mono's tracking: a touch tighter than the face's own cells. */
-  --hf-tracking: -0.01em;
+  /* Helix Mono's letter spacing and the width of its letters (its faces'
+     wdth axis, 100 the release's): Settings › Appearance's sliders set the
+     --hf-user-* variables on <html> (src/shared/font.ts, whose defaults
+     these are). */
+  --hf-helix-tracking: var(--hf-user-tracking, -0.01em);
+  --hf-tracking: var(--hf-helix-tracking);
+  --hf-width: var(--hf-user-width, 96);
 
   --hf-text-xs: 11px;
   --hf-text-sm: 12px;
@@ -326,6 +331,11 @@ body {
 }
 html {
   letter-spacing: var(--hf-tracking);
+  font-variation-settings: "wdth" var(--hf-width);
+}
+/* The helixfoundry wordmark keeps the release's width, whatever the text's. */
+.hf-brand-name {
+  font-variation-settings: "wdth" 100;
 }
 button,
 input,

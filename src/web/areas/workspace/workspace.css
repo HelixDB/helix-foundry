@@ -113,14 +113,47 @@
 .wk-font-card--helix-mono {
   font-family:
     var(--font-helix-mono), ui-monospace, "SFMono-Regular", Menlo, monospace;
+  letter-spacing: var(--hf-helix-tracking);
 }
 .wk-font-card--geist {
+  letter-spacing: normal;
   font-family:
     var(--font-geist-sans),
     -apple-system,
     BlinkMacSystemFont,
     "Segoe UI",
     sans-serif;
+}
+/* Helix Mono's sliders: a label, the range and its value in a row each. */
+.wk-sliders {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) 7ch;
+  align-items: center;
+  gap: var(--hf-space-1) var(--hf-space-2);
+  max-width: 560px;
+  margin-top: var(--hf-space-1);
+}
+.wk-sliders label {
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+}
+.wk-sliders input[type="range"] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--hf-accent);
+}
+.wk-sliders output {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.wk-sliders-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hf-space-2);
+  max-width: 560px;
 }
 .wk-font-sample {
   font-size: var(--hf-text-2xl);

@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
+import { LETTER_SPACING, TEXT_WIDTH } from "@/shared/font";
 
 // Helix Mono as src/web/fonts.ts ships it: only the faces the CSS asks for,
 // each cut to the characters the app writes. A weight the faces can't reach
@@ -35,8 +36,8 @@ const sources = ["src/web", "src/shared", "src/app"]
       : text;
   });
 
-/** The code points a WOFF2 file's cmap maps to a glyph. */
-function woff2Coverage(file: string): Set<number> {
+/** A WOFF2 file's table, by its index in WOFF2's known tags (cmap 0, fvar 47). */
+function woff2Table(file: string, known: number): Buffer {
   const bytes = readFileSync(file);
   expect(bytes.toString("latin1", 0, 4)).toBe("wOF2");
   const numTables = bytes.readUInt16BE(12),
@@ -61,16 +62,18 @@ function woff2Coverage(file: string): Set<number> {
       // glyf (10) and loca (11) are transformed at version 0, others above it.
       transformed =
         known === 10 || known === 11 ? transform === 0 : transform !== 0;
-    return { cmap: known === 0, length: transformed ? base128() : length };
+    return { known, length: transformed ? base128() : length };
   });
   const data = brotliDecompressSync(bytes.subarray(at, at + compressed));
-  const start = tables
-    .slice(
-      0,
-      tables.findIndex((t) => t.cmap),
-    )
-    .reduce((n, t) => n + t.length, 0);
-  const cmap = data.subarray(start);
+  const index = tables.findIndex((t) => t.known === known);
+  expect(index, `table ${known} in ${file}`).toBeGreaterThanOrEqual(0);
+  const start = tables.slice(0, index).reduce((n, t) => n + t.length, 0);
+  return data.subarray(start, start + tables[index]!.length);
+}
+
+/** The code points a WOFF2 file's cmap maps to a glyph. */
+function woff2Coverage(file: string): Set<number> {
+  const cmap = woff2Table(file, 0);
   const covered = new Set<number>();
   for (let i = 0; i < cmap.readUInt16BE(2); i++) {
     const sub = cmap.subarray(cmap.readUInt32BE(8 + i * 8)),
@@ -108,6 +111,16 @@ function woff2Coverage(file: string): Set<number> {
 }
 
 describe("Helix Mono", () => {
+  it("defaults in workspace.css to the sliders' defaults", () => {
+    const css = readFileSync(join(ROOT, "src/web/workspace.css"), "utf8");
+    expect(css).toContain(
+      `--hf-helix-tracking: var(${LETTER_SPACING.variable}, ${LETTER_SPACING.initial / LETTER_SPACING.divisor}em);`,
+    );
+    expect(css).toContain(
+      `--hf-width: var(${TEXT_WIDTH.variable}, ${TEXT_WIDTH.initial});`,
+    );
+  });
+
   it("ships every face fonts.ts declares, and no other", () => {
     expect(faces.map((f) => f.file).sort()).toEqual(
       readdirSync(FONTS)
@@ -121,6 +134,24 @@ describe("Helix Mono", () => {
       "600 normal",
       "700 normal",
     ]);
+  });
+
+  it("gives every face the width axis the sliders set, 80 to 110 from 96", () => {
+    for (const face of faces) {
+      const fvar = woff2Table(join(FONTS, face.file), 47),
+        axes = fvar.readUInt16BE(4),
+        fixed = (at: number) => fvar.readInt32BE(axes + at) / 65536;
+      expect(fvar.readUInt16BE(8), face.file).toBe(1);
+      expect(
+        [
+          fvar.toString("latin1", axes, axes + 4),
+          fixed(4),
+          fixed(8),
+          fixed(12),
+        ],
+        face.file,
+      ).toEqual(["wdth", TEXT_WIDTH.min, TEXT_WIDTH.initial, TEXT_WIDTH.max]);
+    }
   });
 
   it("has a face within 50 of every weight the CSS asks for", () => {

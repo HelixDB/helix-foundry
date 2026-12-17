@@ -115,6 +115,61 @@ test("switches the font, keeps it across a reload, and fetches Geist only once c
   ).toBeNull();
 });
 
+test("Helix Mono's sliders set its letter spacing and width, kept across a reload", async ({
+  page,
+}) => {
+  await signIn(page);
+  await openAppearance(page);
+  const html = page.locator("html"),
+    spacing = page.getByRole("slider", { name: "Letter spacing" }),
+    width = page.getByRole("slider", { name: "Text width" }),
+    reset = page.getByRole("button", { name: "Reset" }),
+    logo = page
+      .getByRole("link", { name: "Helix Foundry home" })
+      .first()
+      .locator(".hf-brand-name");
+  // Foundry's defaults: a touch tighter and 4% narrower than the release;
+  // the wordmark at the release's width.
+  await expect(spacing).toHaveValue("-1");
+  await expect(width).toHaveValue("96");
+  await expect(reset).toBeDisabled();
+  await expect(html).toHaveCSS("font-variation-settings", '"wdth" 96');
+  await expect(logo).toHaveCSS("font-variation-settings", '"wdth" 100');
+  const fontSize = await html.evaluate((el) =>
+    parseFloat(getComputedStyle(el).fontSize),
+  );
+  await expect(html).toHaveCSS("letter-spacing", `${-0.01 * fontSize}px`);
+
+  await width.fill("104");
+  await spacing.fill("2");
+  await expect(html).toHaveCSS("font-variation-settings", '"wdth" 104');
+  await expect(html).toHaveCSS("letter-spacing", `${0.02 * fontSize}px`);
+  await expect(page.getByText("+0.02em", { exact: true })).toBeVisible();
+  await expect(logo).toHaveCSS("font-variation-settings", '"wdth" 100');
+
+  // On <html> before the app hydrates.
+  await page.reload();
+  await expect(width).toHaveValue("104");
+  await expect(html).toHaveCSS("font-variation-settings", '"wdth" 104');
+
+  // Geist keeps its own spacing, and the sliders go.
+  await page.getByRole("radio", { name: "Geist" }).check();
+  await expect(html).toHaveCSS("letter-spacing", "normal");
+  await expect(width).toHaveCount(0);
+  await page.getByRole("radio", { name: "Helix Mono" }).check();
+
+  await reset.click();
+  await expect(width).toHaveValue("96");
+  await expect(spacing).toHaveValue("-1");
+  expect(
+    await page.evaluate(() => [
+      localStorage.getItem("foundry.text.width"),
+      localStorage.getItem("foundry.text.spacing"),
+      document.documentElement.style.length,
+    ]),
+  ).toEqual([null, null, 0]);
+});
+
 test("applies the stored font before first paint, on sign-in too", async ({
   page,
 }) => {

@@ -1,8 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FONT_BOOT, FONT_KEY, parseFont } from "@/shared/font";
+import {
+  FONT_BOOT,
+  FONT_KEY,
+  LETTER_SPACING,
+  parseFont,
+  parseTextSetting,
+  TEXT_WIDTH,
+  textSettingCss,
+} from "@/shared/font";
 import { PREVIEWS_KEY, parsePreviews } from "@/web/shell/page-preview-model";
 
-// Settings › Appearance's own choices, each kept per browser: the font (what
+// Settings › Appearance's own choices, each kept per browser: the font and
+// Helix Mono's two sliders (what
 // a stored value means, how it is stored, the boot script the layouts run
 // before first paint, and the watcher that tells the explorer's canvas) and
 // whether the sidebar shows page previews. The theme is theme.test.ts's.
@@ -23,8 +32,16 @@ function fakeStorage(blocked = false) {
 
 type StorageChange = { key: string | null; newValue: string | null };
 
-/** <html>'s dataset, a MutationObserver that reports its writes, and tabs. */
+/**
+ * <html>'s dataset and style, a MutationObserver that reports the dataset's
+ * writes, and tabs.
+ */
 function fakePage() {
+  const props = new Map<string, string>();
+  const style = {
+    setProperty: (k: string, v: string) => void props.set(k, v),
+    removeProperty: (k: string) => void props.delete(k),
+  };
   const observers: (() => void)[] = [];
   const storageEvents = new Set<(e: StorageChange) => void>();
   const dataset = new Proxy({} as Record<string, string>, {
@@ -44,7 +61,7 @@ function fakePage() {
       if (type === "storage") storageEvents.add(f);
     },
   });
-  vi.stubGlobal("document", { documentElement: { dataset } });
+  vi.stubGlobal("document", { documentElement: { dataset, style } });
   vi.stubGlobal(
     "MutationObserver",
     class {
@@ -56,6 +73,7 @@ function fakePage() {
   );
   return {
     dataset,
+    props,
     // Another tab writes the choice.
     otherTab(key: string | null, newValue: string | null) {
       storageEvents.forEach((f) => f({ key, newValue }));
@@ -81,14 +99,72 @@ describe("parseFont", () => {
   });
 });
 
+describe("parseTextSetting", () => {
+  it("reads a value in range, on its steps", () => {
+    expect(parseTextSetting(TEXT_WIDTH, "100")).toBe(100);
+    expect(parseTextSetting(TEXT_WIDTH, "97.4")).toBe(97);
+    expect(parseTextSetting(TEXT_WIDTH, "80")).toBe(80);
+    expect(parseTextSetting(TEXT_WIDTH, "110")).toBe(110);
+    expect(parseTextSetting(LETTER_SPACING, "0.3")).toBe(0.5);
+    expect(parseTextSetting(LETTER_SPACING, "-5")).toBe(-5);
+  });
+
+  it("is the default for none, junk and out of range", () => {
+    for (const raw of [null, undefined, "", " ", "wide", "79", "111", "NaN"])
+      expect(parseTextSetting(TEXT_WIDTH, raw)).toBe(96);
+    for (const raw of [null, "-6", "10.5", "1em"])
+      expect(parseTextSetting(LETTER_SPACING, raw)).toBe(-1);
+  });
+
+  it("writes each value as its CSS variable holds it", () => {
+    expect(textSettingCss(TEXT_WIDTH, 100)).toBe("100");
+    expect(textSettingCss(LETTER_SPACING, -1)).toBe("-0.01em");
+    expect(textSettingCss(LETTER_SPACING, 2.5)).toBe("0.025em");
+  });
+});
+
 describe("FONT_BOOT", () => {
-  const boot = (storage: ReturnType<typeof fakeStorage>) => {
-    const root = { dataset: {} as Record<string, string> };
+  const run = (storage: ReturnType<typeof fakeStorage>) => {
+    const props = new Map<string, string>();
+    const root = {
+      dataset: {} as Record<string, string>,
+      style: { setProperty: (k: string, v: string) => void props.set(k, v) },
+    };
     new Function("localStorage", "document", FONT_BOOT)(storage, {
       documentElement: root,
     });
-    return root.dataset.font;
+    return { font: root.dataset.font, props: Object.fromEntries(props) };
   };
+  const boot = (storage: ReturnType<typeof fakeStorage>) => run(storage).font;
+
+  it("puts stored slider values on <html> before first paint", () => {
+    const storage = fakeStorage();
+    storage.values.set(TEXT_WIDTH.key, "100");
+    storage.values.set(LETTER_SPACING.key, "2.5");
+    expect(run(storage).props).toEqual({
+      "--hf-user-width": "100",
+      "--hf-user-tracking": "0.025em",
+    });
+    // Beside Geist too, which ignores them.
+    storage.values.set(FONT_KEY, "geist");
+    expect(run(storage)).toEqual({
+      font: "geist",
+      props: { "--hf-user-width": "100", "--hf-user-tracking": "0.025em" },
+    });
+  });
+
+  it("leaves slider values out of range, blank or not numbers unset", () => {
+    for (const [width, spacing] of [
+      ["200", "11"],
+      ["", " "],
+      ["wide", "</script>"],
+    ]) {
+      const storage = fakeStorage();
+      storage.values.set(TEXT_WIDTH.key, width!);
+      storage.values.set(LETTER_SPACING.key, spacing!);
+      expect(run(storage).props).toEqual({});
+    }
+  });
 
   it("puts a stored Geist on <html> before first paint", () => {
     const storage = fakeStorage();
@@ -133,6 +209,40 @@ describe("writeFont and applyFont", () => {
     expect(page.dataset.font).toBe("geist");
     applyFont("helix-mono");
     expect(page.dataset.font).toBeUndefined();
+  });
+});
+
+describe("Helix Mono's sliders", () => {
+  it("store a value, and clear the key at the default", async () => {
+    const storage = fakeStorage();
+    vi.stubGlobal("localStorage", storage);
+    const { writeTextSetting } = await loadShellFont();
+    writeTextSetting(TEXT_WIDTH, 100);
+    expect(storage.values.get(TEXT_WIDTH.key)).toBe("100");
+    writeTextSetting(TEXT_WIDTH, 96);
+    expect(storage.values.has(TEXT_WIDTH.key)).toBe(false);
+  });
+
+  it("set the variable on <html>, and remove it at the default", async () => {
+    const page = fakePage();
+    const { applyTextSetting } = await loadShellFont();
+    applyTextSetting(LETTER_SPACING, 3);
+    expect(page.props.get("--hf-user-tracking")).toBe("0.03em");
+    applyTextSetting(LETTER_SPACING, -1);
+    expect(page.props.has("--hf-user-tracking")).toBe(false);
+  });
+
+  it("apply a value another tab stores, and its clearing", async () => {
+    const page = fakePage();
+    const { currentFont } = await loadShellFont();
+    currentFont();
+    page.otherTab(TEXT_WIDTH.key, "104");
+    expect(page.props.get("--hf-user-width")).toBe("104");
+    page.otherTab(TEXT_WIDTH.key, null);
+    expect(page.props.has("--hf-user-width")).toBe(false);
+    page.otherTab(LETTER_SPACING.key, "4");
+    page.otherTab(null, null);
+    expect(page.props.size).toBe(0);
   });
 });
 
