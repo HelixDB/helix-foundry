@@ -724,6 +724,7 @@ const secretFields: Partial<Record<string, string>> = {
   atlassian: "apiToken",
   microsoft365: "clientSecret",
   powerbi: "clientSecret",
+  dealhub: "clientSecret",
 };
 
 // configToProto: the settings with every write-only field empty, and an API
@@ -771,6 +772,14 @@ function responseConfig(
   if ("attio" in settings) return { attio: { apiKey: "" } };
   if ("hubspot" in settings) return { hubspot: { apiKey: "" } };
   if ("sevdesk" in settings) return { sevdesk: { apiKey: "" } };
+  if ("dealhub" in settings)
+    return {
+      dealhub: {
+        host: settings.dealhub.host || "",
+        clientId: settings.dealhub.clientId || "",
+        clientSecret: "",
+      },
+    };
   if ("convex" in settings)
     return { convex: { apiKey: "", tables: [], ...settings.convex } };
   if ("shopify" in settings)
@@ -1839,6 +1848,8 @@ export const dataRoutes: MockRoute[] = [
           // a Shopify store and its app's Client ID, an Amazon seller's region and app).
           const target = (settings: ConnectorConfig) => {
             const s: Record<string, any> = Object.values(settings)[0] || {};
+            // DealHub's token goes to its host alone, whatever its client ID.
+            if ("dealhub" in settings) return JSON.stringify([s.host]);
             return JSON.stringify([
               s.workspaceUrl,
               s.deploymentUrl,

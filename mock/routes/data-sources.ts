@@ -27,6 +27,7 @@ import type {
   MetaAdsConnectorConfig,
   GoogleAdsConnectorConfig,
   AmazonSellerConnectorConfig,
+  DealhubConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -117,6 +118,15 @@ import { layout, type Listed } from "./data-files";
 //   their transactions and bookings unavailable), and "dead" an account
 //   sevdesk no longer serves the unpublished lists for (transaction_bookings
 //   and accounting_types unavailable).
+//   A DealHub instance (dealhub.go) answers on its host, a name under
+//   dealhub.io. A client secret containing "bad" is rejected; one
+//   containing "member" is a token DealHub doesn't let read users or
+//   versions (users, versions and products unavailable), "noversion" an
+//   instance with no active version (products unavailable) and "nothing"
+//   one that reads no quote, user or version (the test fails). A host
+//   containing "toomany" has more quotes than DealHub's API lists: a test
+//   passes and every sync fails, retried. Submitted and won quotes have a
+//   PDF each, in Quote documents.
 //   A Salesforce org is its My Domain (https://<name>.my.salesforce.com,
 //   as salesforce.go takes it), read with an External Client App's
 //   consumer key and secret. A secret containing "bad" is rejected, as is
@@ -292,6 +302,7 @@ export const kinds: MockKind[] = [
     requiresPro: false,
   },
   { name: "sevdesk", displayName: "sevdesk", requiresPro: false },
+  { name: "dealhub", displayName: "DealHub", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
     name: "sharepoint_server",
@@ -3934,6 +3945,31 @@ export function documentStreams(
       },
     ];
   }
+  if ("dealhub" in s)
+    return [
+      {
+        stream: dealhubStream,
+        // dealhub.go's dealhubDocOf: a submitted or won quote's PDF, at its
+        // win, else its submission, versioned by "1|" and 32 hex digits of
+        // a hash of its status and both times.
+        documents: dealhubQuotes
+          .filter((q) => q.status === "Submitted" || q.status === "Won")
+          .map((q) => ({
+            externalId: q.id,
+            version: `1|${sha(`${q.status}\0${q.submitted}\0${q.won}`, 32)}`,
+            at: q.won || q.submitted,
+            title: `${q.name} (${q.number})`,
+            url: `https://${s.dealhub.host}/quote/${q.id}`,
+            text: textPdf([
+              [
+                `Quote ${q.number}: ${q.name}`,
+                `Status: ${q.status}`,
+                `Total: USD ${q.total.toLocaleString("en-US")}`,
+              ],
+            ]),
+          })),
+      },
+    ];
   if ("attio" in s) {
     const held = attioScopes(src.secret);
     return [
@@ -9618,6 +9654,154 @@ function discoverSevdesk(secret: string): ConnectorDiscovery | SourceError {
     : d;
 }
 
+// ---------------------------------------------------------------- DealHub
+
+// A DealHub instance's quotes (dealhub.go): every 6th quote from the 1st
+// is a draft and from the 5th archived, the rest submitted, every 3rd won.
+const dealhubQuotes = Array.from({ length: 48 }, (_, i) => {
+  const n = i + 1,
+    status =
+      n % 6 === 1
+        ? "Draft"
+        : n % 6 === 5
+          ? "Archived"
+          : n % 3 === 0
+            ? "Won"
+            : "Submitted",
+    submitted =
+      status === "Draft"
+        ? ""
+        : new Date(Date.UTC(2026, 8, 1) + n * 86_400_000).toISOString(),
+    won =
+      status === "Won"
+        ? new Date(Date.UTC(2026, 8, 4) + n * 86_400_000).toISOString()
+        : "";
+  return {
+    id: `dq_${String(n).padStart(4, "0")}`,
+    number: `Q-${1000 + n}`,
+    name: `${["Acme", "Globex", "Initech", "Umbrella"][n % 4]} renewal ${n}`,
+    status,
+    submitted,
+    won,
+    total: 4_800 + n * 350,
+  };
+});
+const dealhubObjects: ApiObject[] = [
+  object(
+    "quotes",
+    "dealhub_quote_id",
+    [
+      "dealhub_quote_id",
+      "status",
+      "dealhub_quote_number",
+      "dealhub_quote_name",
+      "account_name",
+      "contact_email",
+      "external_opportunity_id",
+      "version_id",
+      "currency",
+      "total_net_price",
+      "creation_date",
+      "submission_date",
+      "won_date",
+      "deal_room_url",
+    ],
+    dealhubQuotes.length,
+  ),
+  object(
+    "quote_line_items",
+    ["dealhub_quote_id", "id"],
+    ["dealhub_quote_id", "id", "sku", "name", "list_price", "net_price"],
+    176,
+  ),
+  object(
+    "quote_answers",
+    ["dealhub_quote_id", "position"],
+    ["dealhub_quote_id", "position", "group_name", "question", "answer"],
+    288,
+  ),
+  object(
+    "quote_approvals",
+    ["dealhub_quote_id", "position"],
+    ["dealhub_quote_id", "position", "reviewer", "step", "status"],
+    23,
+  ),
+  object(
+    "users",
+    "id",
+    ["id", "login", "email", "name", "position", "country", "is_active"],
+    14,
+  ),
+  object("versions", "version_id", ["version_id", "name", "status"], 3),
+  object(
+    "products",
+    ["version_id", "sku"],
+    ["version_id", "sku", "name", "type", "price"],
+    86,
+  ),
+];
+const dealhubForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  quotes: [fk("version_id", "versions")],
+  quote_line_items: [fk("dealhub_quote_id", "quotes")],
+  quote_answers: [fk("dealhub_quote_id", "quotes")],
+  quote_approvals: [fk("dealhub_quote_id", "quotes")],
+  products: [fk("version_id", "versions")],
+};
+const dealhubStream: MockStream = {
+  name: "quote_documents",
+  table: "quotes",
+  title: "Quote documents",
+  description:
+    "The PDF of each quote submitted in DealHub (never a draft), as DealHub generates it from the quote's " +
+    "template, one document each: the newest 1,000 by when they were won, else submitted. Its text is read once, " +
+    "as an uploaded PDF's is. The quotes table names each one's opportunity, account, contact, totals and status; " +
+    "a quote generated as Word or Excel only has none.",
+  mediaType: "application/pdf",
+  keepNewest: 1000,
+};
+
+// dealhub.go's Discover and SyncPass, in their words: see the trigger
+// words at the top. DealHub's 403 says "Access denied".
+function discoverDealhub(
+  d: DealhubConnectorConfig,
+  secret: string,
+  forSync: boolean,
+): ConnectorDiscovery | SourceError {
+  const host = d.host || "";
+  if (secret.includes("bad"))
+    return {
+      ...refused(
+        `DealHub rejected the API token on ${host}; check the host is your instance's and that the client ID and secret are current (Control Panel › System Settings › API Settings)`,
+      ),
+      rejected: true,
+    };
+  if (secret.includes("nothing"))
+    return refused(
+      `this DealHub token reads no quotes, users or versions on ${host}; use a token an administrator made on your instance's host`,
+    );
+  if (forSync && host.includes("toomany"))
+    return refused(
+      "this DealHub instance has more quotes than DealHub's API lists (at most 10050), so Helix can't read every quote and reads none rather than part of them",
+    );
+  const member = secret.includes("member"),
+    denied = (what: string) =>
+      `DealHub doesn't let this token read ${what} (Access denied); use a token an administrator made`,
+    why = (name: string) =>
+      member && (name === "versions" || name === "products")
+        ? denied("versions")
+        : member && name === "users"
+          ? denied("users")
+          : secret.includes("noversion") && name === "products"
+            ? "DealHub has no active version, so it has no product catalog to read; activate a version in DealHub"
+            : "";
+  return apiDiscovery(
+    dealhubObjects,
+    dealhubForeignKeys,
+    (name) => !why(name),
+    why,
+  );
+}
+
 /** keyHint: the key's type prefix and last four characters, "sk_live…4f2a". */
 export function keyHint(key: string, prefixParts: number) {
   if (key.length < 12) return "…";
@@ -10407,6 +10591,45 @@ export function prepare(
         );
       return { kind, settings: { sevdesk: {} }, secret: token, workspaceId };
     }
+    case "dealhub": {
+      // dealhub.go's Prepare: a secret with no space, a client ID with no
+      // space or dot, and a host under dealhub.io, typed as a host or an
+      // https URL on it.
+      const secret = String(raw.clientSecret || "").trim(),
+        clientId = String(raw.clientId || "").trim();
+      if (!secret || secret.length > 1024 || /[\s\p{Cc}]/u.test(secret))
+        return invalid(
+          "enter the client secret of a DealHub API token, made in Control Panel › System Settings › API Settings",
+        );
+      let typed = String(raw.host || "")
+        .trim()
+        .toLowerCase();
+      if (typed && !typed.includes("://")) typed = "https://" + typed;
+      let host = "";
+      try {
+        const u = new URL(typed);
+        if (u.protocol === "https:" && !u.username && !u.port)
+          host = u.hostname;
+      } catch {
+        // Not a URL: refused below.
+      }
+      if (
+        !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.dealhub\.io$/.test(host)
+      )
+        return invalid(
+          "choose your DealHub instance's host: service-us2.dealhub.io (US), service-eu2.dealhub.io (EU), api.dealhub.io, or another <name>.dealhub.io host, such as a sandbox's",
+        );
+      if (clientId.length > 256 || /[\s\p{Cc}.]/u.test(clientId))
+        return invalid(
+          "a DealHub client ID has no spaces or dots; copy it from Control Panel › System Settings › API Settings",
+        );
+      return {
+        kind,
+        settings: { dealhub: { host, ...(clientId && { clientId }) } },
+        secret,
+        workspaceId,
+      };
+    }
     case "atlassian":
       return prepareAtlassian(raw, workspaceId);
     case "microsoft365": {
@@ -10710,6 +10933,10 @@ export function discover(
   }
   if ("atlassian" in s) {
     const d = discoverAtlassian(src, s.atlassian);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("dealhub" in s) {
+    const d = discoverDealhub(s.dealhub, src.secret, forSync);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   if (src.secret.includes("bad"))
@@ -11086,7 +11313,8 @@ export function hint(src: Source) {
     src.kind === "attio" ||
     src.kind === "hubspot" ||
     src.kind === "meta_ads" ||
-    src.kind === "sevdesk"
+    src.kind === "sevdesk" ||
+    src.kind === "dealhub"
   )
     return keyHint(src.secret, 0);
   // A token's type (dapi, dose) and its last four characters.
@@ -11286,6 +11514,7 @@ export function syncTables(
           powerbi: powerbiObjects(),
           hubspot: hubspotTables(),
           sevdesk: sevdeskObjects,
+          dealhub: dealhubObjects,
           mongodb: mongoShop.map((c) =>
             object(`shop.${c.name}`, "_id", [], c.rows),
           ),
