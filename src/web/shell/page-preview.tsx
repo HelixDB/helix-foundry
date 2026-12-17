@@ -5,6 +5,7 @@ import {
   memo,
   startTransition,
   useContext,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -26,9 +27,14 @@ import { FOUNDER } from "../../shared/deployment";
 import { PreviewContext, SkeletonText, cx } from "../kit";
 import { WorkspaceRoutes } from "../routes";
 import { WorkspaceContext, useWorkspace } from "../ui";
+import { paths } from "../paths";
+import { ontologyQueries } from "../areas/ontology/queries";
+import { lastOntology } from "../areas/ontology/scope";
+import type { ListOntologiesResponse } from "../../shared/wfe";
 import { PanelSlotContext, ShellContext } from "./context";
 import { ChromeBoundary } from "./ErrorBoundary";
 import { activeSection, type NavItem } from "./nav";
+import type { SectionId } from "./types";
 import {
   placeBeside,
   previewAt,
@@ -90,6 +96,26 @@ function previewClient(app: QueryClient): QueryClient {
     });
   previewClients.set(app, client);
   return client;
+}
+
+/**
+ * Where a section's link lands, for the pages that redirect as they open:
+ * a page rendered ahead of time is hidden, which runs no effects, so no
+ * redirect, and would make its first showing render the page it lands on.
+ * Agents open a new agent, Ontologies the ontology last opened, else the
+ * newest (OpenOntology's rule, read from the cache as it stands). Any other
+ * link, and Ontologies before its list is read, lands where it points.
+ */
+function landing(to: string, ws: string, queries: QueryClient): string {
+  if (to === "/agents") return paths.newAutomation();
+  if (to !== "/ontology") return to;
+  const list =
+      queries.getQueryData<ListOntologiesResponse>(
+        ontologyQueries.list(ws).queryKey,
+      )?.ontologies || [],
+    last = lastOntology(ws),
+    open = list.find((o) => o.id === last) ?? list[0];
+  return open ? paths.ontology(open.id) : to;
 }
 
 /**
@@ -212,7 +238,30 @@ export default function PagePreview({
   onOpen: () => void;
 }) {
   const card = useRef<HTMLDivElement>(null),
-    open = !!shown && !!anchor;
+    open = !!shown && !!anchor,
+    { id: ws } = useWorkspace(),
+    queries = useQueryClient();
+  // The sections whose pages are kept: the one shown at once, then the
+  // others one at a time while the browser is idle, so building them never
+  // holds up a frame the pointer is in.
+  const [kept, setKept] = useState<ReadonlySet<SectionId>>(
+    () => new Set(shown ? [shown.id] : []),
+  );
+  const shownId = shown?.id;
+  useEffect(() => {
+    if (shownId) setKept((k) => (k.has(shownId) ? k : new Set(k).add(shownId)));
+  }, [shownId]);
+  const next = items.find((n) => !kept.has(n.id))?.id;
+  useEffect(() => {
+    if (!next) return;
+    const keep = () => setKept((k) => new Set(k).add(next));
+    if (!window.requestIdleCallback) {
+      const timer = setTimeout(keep, 200);
+      return () => clearTimeout(timer);
+    }
+    const idle = requestIdleCallback(keep, { timeout: 2000 });
+    return () => cancelIdleCallback(idle);
+  }, [next]);
   // Shown in the top layer while open; hidden (and display: none) when not.
   useLayoutEffect(() => {
     if (!open) return;
@@ -295,14 +344,21 @@ export default function PagePreview({
           </>
         )}
       </div>
-      {items.map((n) => (
-        <Activity
-          key={`${n.id} ${n.to}`}
-          mode={open && shown!.id === n.id ? "visible" : "hidden"}
-        >
-          <Miniature to={n.to} />
-        </Activity>
-      ))}
+      {items
+        .filter((n) => kept.has(n.id) || n.id === shown?.id)
+        .map((n) => {
+          // Where it lands may change (another ontology opened since): its
+          // page then starts afresh.
+          const to = landing(n.to, ws, queries);
+          return (
+            <Activity
+              key={`${n.id} ${to}`}
+              mode={open && shown!.id === n.id ? "visible" : "hidden"}
+            >
+              <Miniature to={to} />
+            </Activity>
+          );
+        })}
       {shown && (
         <Link
           to={shown.to}
