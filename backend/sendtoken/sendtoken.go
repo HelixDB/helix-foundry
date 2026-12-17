@@ -29,8 +29,16 @@
 //   - A door that spends room of its own on a request (the HTTP door's pod gate) asks Prescreen
 //     first, which refuses with no lookup what Admit would, so a flood of such refusals costs it
 //     nothing.
+//   - A token refused once (malformed or missing, not found live, or revoked) is dead for
+//     deadFor: its requests are refused at once, with no lookup, and spend no failure, from any
+//     address. Repeating a refused token guesses nothing, and senders that share an address (a
+//     SaaS such as Clay, whose customers all send from its few egress addresses) would otherwise
+//     lose the address to one of them sending a mistyped or revoked token over and over: an
+//     address with no failure left looks no new token up, so the others' tokens, not yet found
+//     live on the pod, were refused until it stopped. Each new guess still spends a failure. A
+//     door may ask Dead before anything else, its own address buckets included.
 //
-// It holds at most 10,000 live tokens and as many addresses' buckets. It stores nothing: a
+// It holds at most 10,000 live tokens, as many dead ones and as many addresses' buckets. It stores nothing: a
 // restarted pod knows no token live.
 package sendtoken
 
@@ -56,6 +64,10 @@ const (
 	capacity = 10_000
 	// liveFor is how long a token skips the failed-auth bucket after a lookup last found it live.
 	liveFor = 10 * time.Minute
+	// deadFor is how long a refused token is refused with no lookup and no failure spent. A token
+	// the lookup didn't find live never becomes live (a send token is random, and a revoked one
+	// stays revoked), so this bounds only the memory each one holds.
+	deadFor = 10 * time.Minute
 )
 
 // Bearer is what a live token acts as. Complete reports that it names everything its door acts
@@ -112,6 +124,8 @@ type Admission[B Bearer] struct {
 	mu sync.Mutex
 	// live are the tokens, by hash, a lookup found live in the last liveFor.
 	live map[string]found[B]
+	// dead are the tokens, by hash, refused in the last deadFor, and when.
+	dead map[string]time.Time
 }
 
 // found is a token a lookup found live at at, acting as bearer.
@@ -143,6 +157,7 @@ func New[B Bearer](format func(token string) error, lookup Lookup[B], cacheFor t
 		format: format, lookup: lookup, cacheFor: cacheFor,
 		failures: iplimit.New(rate.Every(time.Minute/FailuresPerMinute), FailuresPerMinute, capacity),
 		live:     map[string]found[B]{},
+		dead:     map[string]time.Time{},
 	}
 }
 
@@ -155,8 +170,11 @@ func New[B Bearer](format func(token string) error, lookup Lookup[B], cacheFor t
 // and spends nothing, unless the outcome was the other's alone (its own address limited, or it
 // went away first): then it goes again.
 func (a *Admission[B]) Admit(ctx context.Context, address, token string, now time.Time) Outcome[B] {
+	if a.Dead(token, now) {
+		return Outcome[B]{Verdict: Refused}
+	}
 	if a.format(token) != nil {
-		return a.Unauthenticated(address, now)
+		return a.malformed(address, token, now)
 	}
 	hash := Hash(token)
 	a.mu.Lock()
@@ -212,6 +230,7 @@ func (a *Admission[B]) lead(ctx context.Context, address, hash string, now time.
 		reservation.CancelAt(now)
 		return flight[B]{Outcome: Outcome[B]{Verdict: Unavailable}, gone: ctx.Err() != nil}
 	case !live:
+		a.bury(hash, now)
 		return flight[B]{Outcome: Outcome[B]{Verdict: Refused}}
 	}
 	reservation.CancelAt(now)
@@ -231,6 +250,7 @@ func (a *Admission[B]) find(ctx context.Context, hash string) (B, bool, error) {
 func (a *Admission[B]) hold(hash string, bearer B, now time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	delete(a.dead, hash)
 	if _, ok := a.live[hash]; !ok && len(a.live) >= capacity {
 		maps.DeleteFunc(a.live, func(_ string, f found[B]) bool { return now.Sub(f.at) >= liveFor })
 		if len(a.live) >= capacity {
@@ -250,8 +270,11 @@ func (a *Admission[B]) hold(hash string, bearer B, now time.Time) {
 // address's last failure, or find the token live, in between; and an address with none left
 // looks up no new token, not even by waiting on another address's lookup of it.
 func (a *Admission[B]) Prescreen(address, token string, now time.Time) (Outcome[B], bool) {
+	if a.Dead(token, now) {
+		return Outcome[B]{Verdict: Refused}, true
+	}
 	if a.format(token) != nil {
-		return a.Unauthenticated(address, now), true
+		return a.malformed(address, token, now), true
 	}
 	a.mu.Lock()
 	known, held := a.live[Hash(token)]
@@ -263,6 +286,44 @@ func (a *Admission[B]) Prescreen(address, token string, now time.Time) (Outcome[
 		return Outcome[B]{Verdict: Limited, RetryAfter: wait}, true
 	}
 	return Outcome[B]{}, false
+}
+
+// Dead reports that token (any string, "" for a request with none) was refused in the last
+// deadFor: malformed, not found live, or revoked. Its request is refused with no lookup and spends
+// no failure, whatever its address: it guesses nothing new.
+func (a *Admission[B]) Dead(token string, now time.Time) bool {
+	hash := Hash(token)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	at, ok := a.dead[hash]
+	return ok && now.Sub(at) >= 0 && now.Sub(at) < deadFor
+}
+
+// bury marks a token, by hash, refused at now. Full, it first makes room from the tokens refused
+// longer than deadFor ago, and holds no new one when none is: that token's requests then spend
+// failures as a new guess's do.
+func (a *Admission[B]) bury(hash string, now time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.live, hash)
+	if _, ok := a.dead[hash]; !ok && len(a.dead) >= capacity {
+		maps.DeleteFunc(a.dead, func(_ string, at time.Time) bool { return now.Sub(at) >= deadFor })
+		if len(a.dead) >= capacity {
+			return
+		}
+	}
+	a.dead[hash] = now
+}
+
+// malformed spends one of address's failures on a token that isn't one of the format (as
+// Unauthenticated) and, unless the address had none left, marks it dead: sent again, it spends
+// nothing.
+func (a *Admission[B]) malformed(address, token string, now time.Time) Outcome[B] {
+	outcome := a.Unauthenticated(address, now)
+	if outcome.Verdict == Refused {
+		a.bury(Hash(token), now)
+	}
+	return outcome
 }
 
 // Unauthenticated spends one of address's failures on a request that bears no token, or
@@ -277,15 +338,15 @@ func (a *Admission[B]) Unauthenticated(address string, now time.Time) Outcome[B]
 }
 
 // Revoked tells the admission the backend refused a token it admitted (the token revoked, or its
-// source, link or workspace deleted). It forgets the token, so its next request is looked up as
-// an unknown token's, and the call that forgot it spends one of address's failures, if one is
+// source, link or workspace deleted). It marks the token dead, so its next requests are refused
+// with no lookup, and the call that forgot it live spends one of address's failures, if one is
 // left: one per revoked token per pod, however many requests saw it refused.
 func (a *Admission[B]) Revoked(address, token string, now time.Time) {
 	hash := Hash(token)
 	a.mu.Lock()
 	_, held := a.live[hash]
-	delete(a.live, hash)
 	a.mu.Unlock()
+	a.bury(hash, now)
 	if held {
 		a.Unauthenticated(address, now)
 	}
