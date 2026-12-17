@@ -682,6 +682,8 @@ export function syncBadge(
       return { status: "succeeded", label: "Synced" };
     case "CONNECTOR_SYNC_STATUS_FAILED":
       return { status: "failed", label: "Failed" };
+    case "CONNECTOR_SYNC_STATUS_CANCELLED":
+      return { status: "canceled", label: "Cancelled" };
     default:
       return { status: "draft", label: "Not synced" };
   }

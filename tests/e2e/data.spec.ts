@@ -2812,6 +2812,38 @@ test("gates a database connection's syncs once the workspace leaves Pro", async 
   await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
 });
 
+test("cancels a live sync, and the connection syncs again", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/data/connections/conn_acme_stripe");
+  await header(page).getByRole("button", { name: "Sync now" }).click();
+  await expect(
+    header(page).getByRole("button", { name: "Syncing…" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Cancel sync" }).click();
+  await expect(page.getByText("Sync cancelled")).toBeVisible();
+  await expect(
+    header(page).getByText("Cancelled", { exact: true }),
+  ).toBeVisible();
+  // Past the time it would have taken, it stays cancelled, and nothing live
+  // is left to cancel.
+  await page.waitForTimeout(3000);
+  await expect(
+    header(page).getByText("Cancelled", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await expect(page.getByRole("menuitem", { name: "Cancel sync" })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press("Escape");
+  await header(page).getByRole("button", { name: "Sync now" }).click();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+});
+
 test("shows a failed sync, refuses a second live sync and deletes the connection", async ({
   page,
 }) => {

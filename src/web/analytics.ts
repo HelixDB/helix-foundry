@@ -1120,6 +1120,7 @@ const ENDS: { [J in Job]: Partial<Record<Status[J], End<J> | null>> } = {
       trackEvent("connector_synced", { kind: s.kind }),
     CONNECTOR_SYNC_STATUS_FAILED: (_, s) =>
       trackEvent("connector_sync_failed", { kind: s.kind }),
+    CONNECTOR_SYNC_STATUS_CANCELLED: null,
   },
   read: {
     FOUNDRY_FILE_READ_STATE_READY: null,

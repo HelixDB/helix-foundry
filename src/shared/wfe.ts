@@ -884,7 +884,8 @@ export type FoundryAuditAction =
   | "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED"
   | "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED"
   | "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED"
-  | "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET";
+  | "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET"
+  | "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED";
 
 /**
  * A system actor's id: its worker's key (foundry.proto's FoundryAuditWorker,
@@ -1923,7 +1924,10 @@ export type ConnectorSyncStatus =
   | "CONNECTOR_SYNC_STATUS_QUEUED"
   | "CONNECTOR_SYNC_STATUS_RUNNING"
   | "CONNECTOR_SYNC_STATUS_SUCCEEDED"
-  | "CONNECTOR_SYNC_STATUS_FAILED";
+  | "CONNECTOR_SYNC_STATUS_FAILED"
+  // Stopped by CancelConnectorSync before it ended; the tables it finished
+  // keep what it wrote, as a failed sync's do.
+  | "CONNECTOR_SYNC_STATUS_CANCELLED";
 
 /** v1ConnectorSync: one run copying a connector's tables into snapshots. */
 export type ConnectorSync = {

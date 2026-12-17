@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 
@@ -133,6 +134,70 @@ func (s *Service) GetConnectorSync(ctx context.Context, req *foundryv1.GetConnec
 	return &foundryv1.ConnectorSyncResponse{Sync: out}, nil
 }
 
+// CancelConnectorSync stops a queued or running sync (store's
+// CancelConnectorSync): it ends cancelled at once, and a running one's worker
+// stops at its next lease renewal, writing nothing more. The tables it
+// finished before then keep what it wrote, as a failed sync's do. A
+// follow-up waiting behind it runs next; else a scheduled connector's next
+// sync is one interval from now, as after a sync that ended. A second cancel
+// returns the sync; one that ended otherwise is FailedPrecondition, and so
+// is an API source's, whose syncs merge the pieces sent.
+func (s *Service) CancelConnectorSync(ctx context.Context, req *foundryv1.CancelConnectorSyncRequest) (*foundryv1.ConnectorSyncResponse, error) {
+	if req.GetWorkspaceId() == "" || req.GetId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "workspace_id and id are required")
+	}
+	sync, err := s.deps.DB.GetConnectorSync(ctx, req.GetWorkspaceId(), req.GetId())
+	if errors.Is(err, foundrystore.ErrNotFound) {
+		return nil, status.Error(codes.NotFound, "sync not found")
+	}
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get connector sync: %v", err)
+	}
+	var next *time.Time
+	c, err := s.deps.DB.GetConnector(ctx, sync.WorkspaceID, sync.ConnectorID)
+	switch {
+	case errors.Is(err, foundrystore.ErrNotFound):
+		// A deleted connector's sync ends with nothing to schedule.
+	case err != nil:
+		return nil, status.Errorf(codes.Internal, "get connector: %v", err)
+	case c.Kind == foundrymodel.ConnectorKindEvents:
+		return nil, status.Error(codes.FailedPrecondition, "an API source's syncs merge the pieces sent; they can't be cancelled")
+	case !c.Pushed:
+		next = s.nextScheduledSync(ctx, c)
+	}
+	cancelled, err := s.deps.DB.CancelConnectorSync(ctx, sync.WorkspaceID, sync.ID, next)
+	switch {
+	case errors.Is(err, foundrystore.ErrNotFound):
+		return nil, status.Error(codes.NotFound, "sync not found")
+	case errors.Is(err, foundrystore.ErrConflict):
+		return nil, status.Error(codes.FailedPrecondition, "the sync has already ended")
+	case err != nil:
+		return nil, status.Errorf(codes.Internal, "cancel connector sync: %v", err)
+	}
+	out, err := s.syncWithChanges(ctx, cancelled)
+	if err != nil {
+		return nil, err
+	}
+	return &foundryv1.ConnectorSyncResponse{Sync: out}, nil
+}
+
+// nextScheduledSync is when a connector's schedule syncs it next, counted
+// from now: the owner's interval, never below the plan's shortest, else the
+// plan's; nil for a connector that syncs only when asked. A plan that can't
+// be read counts as Free, whose interval is the longest.
+func (s *Service) nextScheduledSync(ctx context.Context, c *foundrymodel.Connector) *time.Time {
+	plan := s.planOrFree(ctx, c.WorkspaceID)
+	every := plan.Sync.Every
+	if choice := c.SyncEverySeconds; choice != nil {
+		if *choice == 0 {
+			return nil
+		}
+		every = max(time.Duration(*choice)*time.Second, plan.Sync.Shortest)
+	}
+	next := time.Now().Add(every)
+	return &next
+}
+
 func (s *Service) ListConnectorSyncs(ctx context.Context, req *foundryv1.ListConnectorSyncsRequest) (*foundryv1.ListConnectorSyncsResponse, error) {
 	if _, err := s.loadConnector(ctx, req.GetWorkspaceId(), req.GetConnectorId()); err != nil {
 		return nil, err
@@ -185,6 +250,7 @@ var syncStatusToProto = map[foundrymodel.ConnectorSyncStatus]foundryv1.Connector
 	foundrymodel.ConnectorSyncRunning:   foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_RUNNING,
 	foundrymodel.ConnectorSyncSucceeded: foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_SUCCEEDED,
 	foundrymodel.ConnectorSyncFailed:    foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_FAILED,
+	foundrymodel.ConnectorSyncCancelled: foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_CANCELLED,
 }
 
 func syncToProto(sync *foundrymodel.ConnectorSync) *foundryv1.ConnectorSync {

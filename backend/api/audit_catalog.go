@@ -152,6 +152,8 @@ var auditRecorded = map[string]auditEntry{
 		resource: audit.ResourceTypeConnector, id: rq("id"), name: readBefore},
 	foundryv1.FoundryService_SyncConnector_FullMethodName: {action: audit.ActionConnectorSyncStarted, durability: afterSuccess,
 		resource: audit.ResourceTypeConnector, id: rq("id"), name: readBefore, keep: []auditPath{rq("full"), rs("sync.id")}},
+	foundryv1.FoundryService_CancelConnectorSync_FullMethodName: {action: audit.ActionConnectorSyncCancelled, durability: afterSuccess,
+		resource: audit.ResourceTypeConnector, id: rs("sync.connector_id"), keep: []auditPath{rq("id")}},
 	foundryv1.FoundryService_StartConnectorSignIn_FullMethodName: {action: audit.ActionConnectorSignInStarted, durability: afterSuccess,
 		resource: audit.ResourceTypeConnectorSignIn, id: rs("sign_in.id"), name: rq("name"), keep: []auditPath{rq("kind"), rq("connector_id")}},
 	foundryv1.FoundryService_AuthorizeConnectorSignIn_FullMethodName: {action: audit.ActionConnectorSignInAuthorized, durability: afterSuccess,

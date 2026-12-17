@@ -143,6 +143,7 @@ const (
 
 	// FoundryService again: actions added since, appended.
 	ActionRolePermissionsSet
+	ActionConnectorSyncCancelled
 
 	actionCount
 )
@@ -291,6 +292,7 @@ var actionSpecs = [...]actionSpec{
 	ActionAgentHostPaired:             {"agent_host_paired", AreaFounder, byWorker, "Paired a Founder helper"},
 	ActionAgentKeyUpdated:             {"agent_key_updated", AreaAccess, byHost, "Updated an agent key"},
 	ActionRolePermissionsSet:          {"role_permissions_set", AreaAccess, byAPI, "Changed what roles can do"},
+	ActionConnectorSyncCancelled:      {"connector_sync_cancelled", AreaConnectors, byAPI, "Cancelled a sync"},
 }
 
 // Every action has a spec: the table is as long as the set.

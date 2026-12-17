@@ -417,6 +417,91 @@ WHERE connector_id=? AND active_key=2`, connectorID); err != nil {
 	})
 }
 
+// CancelConnectorSync stops a queued or running sync of the workspace: it
+// ends cancelled, no longer live, with its lease dropped, so its worker's
+// next write, renewal or finish is ErrNotFound and the worker stops (its
+// lease's renewal cancels the attempt). What the sync wrote before then
+// stays, as a failed sync's does: each table's snapshot and the change
+// cursor move only in a write that held the lease. A sync already
+// cancelled is returned as it is; one that succeeded or failed is
+// ErrConflict, and ErrNotFound is no sync of that id in the workspace.
+//
+// Cancelling the live sync makes the connector's follow-up, if it has one,
+// the live sync, due at once, as FinishConnectorSync does; with none, next,
+// when set, is the connector's next scheduled sync, written only while the
+// connector has none (the scheduler cleared it when it queued this sync),
+// isn't paused or broken and is live. Cancelling a follow-up leaves the live
+// sync as it is.
+//
+// The sync's row is locked before the connector, the order FinishConnectorSync
+// takes them in; a deadlock with another writer runs it again.
+func (s *mysqlDB) CancelConnectorSync(ctx context.Context, workspaceID, id string, next *time.Time) (*model.ConnectorSync, error) {
+	var out *model.ConnectorSync
+	attempt := func(txDB Store) error {
+		tx := txDB.(*mysqlDB)
+		sync, err := scanConnectorSync(tx.db.QueryRowContext(ctx, "SELECT "+connectorSyncColumns+`
+FROM connector_syncs WHERE id=? AND workspace_id=? FOR UPDATE`, id, workspaceID))
+		if err != nil {
+			return err
+		}
+		switch sync.Status {
+		case model.ConnectorSyncCancelled:
+			out = sync
+			return nil
+		case model.ConnectorSyncQueued, model.ConnectorSyncRunning:
+		default:
+			return ErrConflict
+		}
+		var activeKey sql.NullInt64
+		if err := tx.db.QueryRowContext(ctx, `SELECT active_key FROM connector_syncs WHERE id=?`, id).Scan(&activeKey); err != nil {
+			return fmt.Errorf("read connector sync %s: %w", id, err)
+		}
+		var locked string
+		if err := tx.db.QueryRowContext(ctx, `SELECT id FROM connectors WHERE id=? FOR UPDATE`, sync.ConnectorID).Scan(&locked); err != nil &&
+			!errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("lock connector %s: %w", sync.ConnectorID, err)
+		}
+		if _, err := tx.db.ExecContext(ctx, `UPDATE connector_syncs
+SET status='cancelled', active_key=NULL, lease_owner=NULL, lease_until=NULL, finished_at=NOW(6)
+WHERE id=?`, id); err != nil {
+			return fmt.Errorf("cancel connector sync %s: %w", id, err)
+		}
+		if activeKey.Valid && activeKey.Int64 == 1 {
+			res, err := tx.db.ExecContext(ctx, `UPDATE connector_syncs SET active_key=1, next_attempt_at=NOW(6)
+WHERE connector_id=? AND active_key=2`, sync.ConnectorID)
+			if err != nil {
+				return fmt.Errorf("queue the follow-up of connector sync %s: %w", id, err)
+			}
+			promoted, err := res.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("queue the follow-up of connector sync %s: %w", id, err)
+			}
+			if promoted == 0 && next != nil {
+				if _, err := tx.db.ExecContext(ctx, `UPDATE connectors SET next_sync_at=?
+WHERE id=? AND next_sync_at IS NULL AND schedule_paused IS NULL AND account_broken IS NULL AND deleted_at IS NULL`,
+					next.UTC(), sync.ConnectorID); err != nil {
+					return fmt.Errorf("schedule connector after cancelled sync %s: %w", id, err)
+				}
+			}
+		}
+		out, err = tx.GetConnectorSync(ctx, workspaceID, id)
+		return err
+	}
+	var err error
+	for range 3 {
+		if err = s.WithTx(ctx, attempt); !isDeadlock(err) {
+			break
+		}
+	}
+	switch {
+	case errors.Is(err, ErrNotFound), errors.Is(err, ErrConflict):
+		return nil, err
+	case err != nil:
+		return nil, fmt.Errorf("cancel connector sync %s: %w", id, err)
+	}
+	return out, nil
+}
+
 // UpsertConnectorTable points the table at its newest snapshot, only while
 // workerID still holds t.SyncID's lease and the connector is live;
 // ErrNotFound means it lost the lease or the connector is deleted. It holds

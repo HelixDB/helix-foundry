@@ -1142,6 +1142,10 @@ enum ConnectorSyncStatus {
   CONNECTOR_SYNC_STATUS_RUNNING = 2;
   CONNECTOR_SYNC_STATUS_SUCCEEDED = 3;
   CONNECTOR_SYNC_STATUS_FAILED = 4;
+  // Stopped by CancelConnectorSync before it ended. The tables it finished
+  // writing before then keep what it wrote, as a failed sync's do, and the
+  // change cursor stays where the last write left it.
+  CONNECTOR_SYNC_STATUS_CANCELLED = 5;
 }
 
 // ConnectorSync is one run copying a connector's tables into snapshots.

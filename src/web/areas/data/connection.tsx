@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Cable,
   CirclePause,
+  CircleStop,
   Folder,
   KeyRound,
   MoreHorizontal,
@@ -65,6 +66,7 @@ import {
   rememberInstall,
 } from "./github-install";
 import {
+  cancelConnectorSync,
   connectorKindsQuery,
   connectorQuery,
   connectorSyncQuery,
@@ -1010,6 +1012,22 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                     }
                   >
                     Sync now
+                  </MenuItem>
+                )}
+                {/* A sync someone doesn't want to wait for: it ends at
+                    once, and the tables it finished keep what it wrote. */}
+                {live && current && !pushed && (
+                  <MenuItem
+                    icon={CircleStop}
+                    disabled={action.pending}
+                    onSelect={() =>
+                      action.run(
+                        () => cancelConnectorSync(id, current.id),
+                        "Sync cancelled",
+                      )
+                    }
+                  >
+                    Cancel sync
                   </MenuItem>
                 )}
                 {/* Signed in: anyone who manages it may sign it in again

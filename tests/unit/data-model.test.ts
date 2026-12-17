@@ -295,6 +295,9 @@ describe("syncs", () => {
     expect(syncBadge(sync({ status: "CONNECTOR_SYNC_STATUS_FAILED" }))).toEqual(
       { status: "failed", label: "Failed" },
     );
+    expect(
+      syncBadge(sync({ status: "CONNECTOR_SYNC_STATUS_CANCELLED" })),
+    ).toEqual({ status: "canceled", label: "Cancelled" });
   });
 
   it("calls a queued sync that already ran and waits for later a retry", () => {

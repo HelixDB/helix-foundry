@@ -95,6 +95,12 @@ service FoundryService {
   rpc GetConnectorSync(GetConnectorSyncRequest) returns (ConnectorSyncResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/connector-syncs/{id}"};
   }
+  rpc CancelConnectorSync(CancelConnectorSyncRequest) returns (ConnectorSyncResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/connector-syncs/{id}:cancel"
+      body: "*"
+    };
+  }
   rpc ListConnectorSyncs(ListConnectorSyncsRequest) returns (ListConnectorSyncsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/connectors/{connector_id}/syncs"};
   }
@@ -1546,6 +1552,7 @@ enum FoundryAuditAction {
   FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED = 119;
   FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED = 120;
   FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET = 121;
+  FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED = 122;
 }
 
 // FoundryAuditArea is the part of Foundry an action belongs to; each action
@@ -1853,6 +1860,19 @@ message ConnectorSyncResponse {
   ConnectorSync sync = 1;
 }
 message GetConnectorSyncRequest {
+  string workspace_id = 1;
+  string id = 2;
+}
+// CancelConnectorSyncRequest stops one queued or running sync, which ends
+// cancelled at once. A running one's worker stops within a third of its
+// lease, and writes nothing more once the cancel commits. A connector's
+// follow-up sync (SyncConnectorRequest.follow_up) waiting behind it is
+// queued as a finished sync queues it; with none, a scheduled connector's
+// next sync is one interval away. Cancelling it again returns it; a sync
+// that succeeded or failed is FAILED_PRECONDITION, and an API source's
+// syncs, which merge the pieces sent, are not cancelled
+// (FAILED_PRECONDITION).
+message CancelConnectorSyncRequest {
   string workspace_id = 1;
   string id = 2;
 }

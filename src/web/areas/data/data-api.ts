@@ -235,6 +235,18 @@ export const syncConnector = async (
   return r;
 };
 
+/**
+ * Stops a queued or running sync (owners and admins): it ends cancelled at
+ * once, and the tables it finished keep what it wrote. A second cancel
+ * returns it; the WFE refuses one that ended otherwise
+ * (FAILED_PRECONDITION).
+ */
+export const cancelConnectorSync = (workspaceId: string, syncId: string) =>
+  api<ConnectorSyncResponse>(
+    `${foundry(workspaceId)}/connector-syncs/${enc(syncId)}:cancel`,
+    {},
+  );
+
 // Connecting by signing in at the provider (GitHub, Linear): a sign-in is
 // started with the connector's settings, authorized in this browser (the
 // provider's page, which returns to /connect/callback), then finished by the
