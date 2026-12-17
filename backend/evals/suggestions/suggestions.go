@@ -112,14 +112,16 @@ func (in *In) UnmarshalJSON(raw []byte) error {
 	if err := d.Decode(&p); err != nil {
 		return err
 	}
-	if err := In(p).check(); err != nil {
+	if err := In(p).Check(); err != nil {
 		return err
 	}
 	*in = In(p)
 	return nil
 }
 
-func (in In) check() error {
+// Check refuses an input that can't be a version: no name, no types, a type or
+// link twice, a link to a type the version lacks, or agents neither on nor off.
+func (in In) Check() error {
 	if strings.TrimSpace(in.Ontology) == "" {
 		return errors.New("no ontology name")
 	}

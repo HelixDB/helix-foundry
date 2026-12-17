@@ -45,6 +45,8 @@ const (
 
 const usage = `usage: foundry-evals list
        foundry-evals <eval> --out DIR [flags]
+       foundry-evals sample <flow> ... (foundry-evals sample, for its flags)
+       foundry-evals merge-labels <eval> ...
 
 Runs <eval>'s cases × reps and writes, in DIR: results.jsonl (one row per
 scored case and rep), errors.jsonl (harness errors, never graded),
@@ -194,6 +196,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
 		_, _ = fmt.Fprint(stdout, usage)
 		return exitOK
+	}
+	if len(args) > 0 && args[0] == "sample" {
+		return runSample(ctx, args[1:], stdout, stderr, getenv)
+	}
+	if len(args) > 0 && args[0] == "merge-labels" {
+		return runMergeLabels(args[1:], stdout, stderr)
 	}
 	if len(args) == 1 && args[0] == "list" {
 		names := make([]string, 0, len(registry))
