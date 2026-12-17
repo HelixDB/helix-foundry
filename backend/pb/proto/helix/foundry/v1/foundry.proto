@@ -3690,8 +3690,10 @@ message ListFoundryAutomationsResponse {
   repeated FoundryAutomation automations = 1;
   // Whether the caller may create one.
   bool can_create = 2;
-  // Whether a notify step emails here: false on a standalone install, which
-  // sends no email and records the step as skipped.
+  // Whether a notify step emails here: false on a standalone or team install
+  // without SMTP (local.mail), which sends no email and records the step as
+  // skipped. The site reads it too for whether a first draft's requester is
+  // emailed.
   bool email = 3;
   // The workspace's runs of the days asked for; unset without stats_days.
   FoundryAutomationRunSummary summary = 4;

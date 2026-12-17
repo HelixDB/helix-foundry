@@ -186,6 +186,10 @@ message WhoamiRequest {}
 message WhoamiResponse {
   User user = 1;
   repeated WorkspaceMember workspaces = 2;
+  // Whether this install emails: its owner set up SMTP (local.mail), the
+  // value its notify worker runs on (config.Host.SendsMail). The site says
+  // what is emailed only when it does.
+  bool sends_email = 3;
 }
 
 message ListWorkspacesRequest {

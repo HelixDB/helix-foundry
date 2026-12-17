@@ -981,3 +981,48 @@ func TestUnlinked(t *testing.T) {
 		t.Error("firstLine")
 	}
 }
+
+// A self-hosted install sends only the emails a person asked for: a first
+// draft's, signed by Foundry with no one at Helix to reply to. It finds no
+// sample follow-up, skips one already queued, and sends no reminder.
+func TestFoundryNotifyWorkerSelfHosted(t *testing.T) {
+	box, first := firstDraft("Billing", model.OntologyGenerationSucceeded)
+	box.loaded(model.FoundryLoadReady, "")
+	follow := &model.FoundryNotification{ID: "n-2", Kind: model.FoundryNotifySampleFollowUp, SubjectID: "user-ada", WorkspaceID: "ws-1",
+		UserID: "user-ada", Status: model.FoundryNotificationPending}
+	box.pending = append(box.pending, follow)
+	box.reminders = []*model.FoundryReminder{scheduledReminder("r-1", "grace@example.com", 0)}
+	mail := ada()
+	task := newTask(box, mail)
+	task.selfHosted = true
+	task.tick(context.Background())
+	if len(box.readySince) != 1 || len(box.questionsSince) != 1 || len(box.followFrom) != 0 {
+		t.Fatalf("discovered ready %v, questions %v, follow-ups %v", box.readySince, box.questionsSince, box.followFrom)
+	}
+	if _, ok := box.ended[first.ID].(model.FoundryNotificationDelivered); !ok {
+		t.Fatalf("the first draft's email ended %#v", box.ended[first.ID])
+	}
+	if skip, ok := box.ended[follow.ID].(model.FoundryNotificationSkip); !ok || !strings.Contains(skip.Reason, "asked for") {
+		t.Fatalf("the follow-up ended %#v", box.ended[follow.ID])
+	}
+	if len(box.remindersEnded) != 0 || len(box.reminders) != 1 {
+		t.Fatalf("reminders claimed: %v", box.remindersEnded)
+	}
+	if len(mail.sent) != 1 {
+		t.Fatalf("sent %d", len(mail.sent))
+	}
+	e := mail.sent[0].email
+	if !strings.HasSuffix(e.Text, "\n\nFoundry\n") || strings.Contains(e.Text, "Xav") || strings.Contains(e.HTML, "Xav") ||
+		strings.Contains(strings.ToLower(e.Text), "reply") {
+		t.Fatalf("text = %q", e.Text)
+	}
+	for _, kind := range []model.FoundryNotificationKind{model.FoundryNotifyOntologyReady, model.FoundryNotifyOntologyQuestions,
+		model.FoundryNotifyAutomationRun, model.FoundryNotifyAutomationPaused} {
+		if !asked(kind) {
+			t.Errorf("%s is asked for", kind)
+		}
+	}
+	if asked(model.FoundryNotifySampleFollowUp) || asked("anything_else") {
+		t.Error("a follow-up, or a kind this build doesn't know, is no email a person asked for")
+	}
+}
