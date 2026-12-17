@@ -68,12 +68,21 @@ const noop = () => {};
 const PAGE_WIDTH = 1280,
   CARD_WIDTH = 360;
 
+// How long a kept page may stay hidden and still be shown as it is. A hidden
+// page holds no subscription, so the cache drops its queries no other page
+// reads once they go unused for its gcTime (5 minutes), and its observers
+// would then show a query the cache no longer holds; past this it is built
+// again as it shows.
+const KEPT_MS = 4 * 60_000;
+
 // The app's query client, as a preview's pages read it: the same cache, but
 // a page shown in a card never fetches again what it holds already (the
-// card shows what the click would show at once), retries nothing, and
-// refetches on no focus or reconnect. Given as the context's value alone,
-// never mounted (QueryClientProvider would subscribe it to focus and
-// network events beside the app's own client).
+// card shows what the click would show at once), and refetches on no focus
+// or reconnect. Only options an observer reads differ from the app's: every
+// observer writes its options onto the shared query, whose own fetches
+// (the app's invalidations) read the query-level ones (retry, gcTime). Given
+// as the context's value alone, never mounted (QueryClientProvider would
+// subscribe it to focus and network events beside the app's own client).
 const previewClients = new WeakMap<QueryClient, QueryClient>();
 function previewClient(app: QueryClient): QueryClient {
   const known = previewClients.get(app);
@@ -89,7 +98,6 @@ function previewClient(app: QueryClient): QueryClient {
           refetchOnMount: false,
           refetchOnWindowFocus: false,
           refetchOnReconnect: false,
-          retry: false,
           retryOnMount: false,
         },
       },
@@ -247,14 +255,27 @@ export default function PagePreview({
   const [kept, setKept] = useState<ReadonlySet<SectionId>>(
     () => new Set(shown ? [shown.id] : []),
   );
+  // When each kept page was last hidden (or built hidden), and how many
+  // times each was built again for being hidden too long.
+  const hiddenSince = useRef(new Map<SectionId, number>()),
+    [builds, setBuilds] = useState<Partial<Record<SectionId, number>>>({});
   const shownId = shown?.id;
   useEffect(() => {
-    if (shownId) setKept((k) => (k.has(shownId) ? k : new Set(k).add(shownId)));
+    if (!shownId) return;
+    const since = hiddenSince.current.get(shownId);
+    if (since !== undefined && Date.now() - since > KEPT_MS)
+      setBuilds((b) => ({ ...b, [shownId]: (b[shownId] ?? 0) + 1 }));
+    setKept((k) => (k.has(shownId) ? k : new Set(k).add(shownId)));
+    const hidden = hiddenSince.current;
+    return () => void hidden.set(shownId, Date.now());
   }, [shownId]);
   const next = items.find((n) => !kept.has(n.id))?.id;
   useEffect(() => {
     if (!next) return;
-    const keep = () => setKept((k) => new Set(k).add(next));
+    const keep = () => {
+      hiddenSince.current.set(next, Date.now());
+      setKept((k) => new Set(k).add(next));
+    };
     if (!window.requestIdleCallback) {
       const timer = setTimeout(keep, 200);
       return () => clearTimeout(timer);
@@ -352,7 +373,7 @@ export default function PagePreview({
           const to = landing(n.to, ws, queries);
           return (
             <Activity
-              key={`${n.id} ${to}`}
+              key={`${n.id} ${to} ${builds[n.id] ?? 0}`}
               mode={open && shown!.id === n.id ? "visible" : "hidden"}
             >
               <Miniature to={to} />

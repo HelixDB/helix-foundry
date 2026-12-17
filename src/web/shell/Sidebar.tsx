@@ -180,7 +180,12 @@ function usePagePreviews(enabled: boolean, items: NavItem[]) {
   }, [enabled, previews]);
   return {
     bind: (n: NavItem) => (enabled ? previews.bind(n.id) : undefined),
-    warm: enabled ? previews.warm : undefined,
+    // A finger opens no card, so it builds no page either.
+    warm: enabled
+      ? (e: PointerEvent<HTMLElement>) => {
+          if (e.pointerType !== "touch") previews.warm();
+        }
+      : undefined,
     card: enabled && <PreviewHost previews={previews} items={items} />,
   };
 }
