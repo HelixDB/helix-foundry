@@ -206,3 +206,37 @@ func ExampleReadSets() {
 	fmt.Println(ontologyplan.ReadSets(shopSets, []string{"set_pieces", "set_gone", "set_notes"}))
 	// Output: [set_notes set_pieces] <nil>
 }
+
+func ExampleParseWanted() {
+	w, _ := ontologyplan.ParseWanted(json.RawMessage(`{"exports": [{"subgraph": "core", "type": "Customer"}], "uses": ["core"]}`))
+	fmt.Println(w.Exports[0].Subgraph, w.Exports[0].Type, w.Uses)
+	none, _ := ontologyplan.ParseWanted(json.RawMessage(`null`))
+	fmt.Println(none == nil)
+	// Output:
+	// core Customer [core]
+	// true
+}
+
+func ExamplePartitionOf() {
+	p, _ := ontologyplan.PartitionOf(`
+[subgraphs.core]
+description = "People."
+exports = ["Person"]
+
+[types.Person]
+subgraph = "core"
+`)
+	fmt.Println(p.Subgraphs["core"].Description, p.Subgraphs["core"].Exports, p.Homes.Types["Person"])
+	// Output:
+	// People. [Person] core
+}
+
+func ExampleWithWanted() {
+	p := model.OntologyPartition{Subgraphs: map[string]model.OntologySubgraphPlan{"core": {}, "sales": {}}}
+	p, _ = ontologyplan.WithWanted(p, "sales", &ontologyplan.Wanted{
+		Exports: []ontologyplan.WantedExport{{Subgraph: "core", Type: "Customer"}}, Uses: []string{"core"},
+	})
+	fmt.Println(p.Subgraphs["core"].Exports, p.Subgraphs["sales"].Uses)
+	// Output:
+	// [Customer] [core]
+}
