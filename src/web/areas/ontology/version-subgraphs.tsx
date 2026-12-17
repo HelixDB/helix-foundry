@@ -1,7 +1,7 @@
 import "./plan.css";
 import "./subgraphs.css";
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
@@ -36,6 +36,7 @@ import { useWorkspace } from "../../ui";
 import { AiGate, useAiConfigured } from "../workspace/ai-gate";
 import { loadVersion, type AgentBundle } from "./model";
 import { Callout } from "./parts";
+import { PlanLiveNote } from "./plan-live";
 import { newestVersion } from "./plan-forms";
 import {
   SUBGRAPH_STATUS_WORDS,
@@ -559,12 +560,7 @@ function RedraftDialog({
           : null
       }
       blocked={
-        (runs && livePlan && (
-          <p className="on-muted" role="status">
-            A subgraph plan is running:{" "}
-            <Link to={paths.plan(o, livePlan.id)}>open it</Link>.
-          </p>
-        )) ||
+        (runs && livePlan && <PlanLiveNote plan={livePlan} />) ||
         (aiReady === false && <AiGate action="Drafting subgraphs" />) ||
         undefined
       }

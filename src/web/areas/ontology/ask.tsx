@@ -147,7 +147,12 @@ import {
   NothingLoaded,
   useLoadSelection,
 } from "./load-selection";
-import { generationPicks, loadVersion, withLoad } from "./model";
+import {
+  generationKind,
+  generationPicks,
+  loadVersion,
+  withLoad,
+} from "./model";
 import { Callout } from "./parts";
 import { ProductionCard } from "./production";
 import {
@@ -1999,8 +2004,9 @@ function Answer({
 /**
  * Add <property or link> to the ontology: Generate, its goal saying what the
  * question lacked, reading what the current version reads: the connectors
- * and API sources of the generation that drafted it (a revision's or a
- * version without one leaves Generate's defaults) and its sets. Disabled
+ * and API sources of the generation that drafted it (a draft or a subgraph
+ * plan's step; a revision's or a version without one leaves Generate's
+ * defaults) and its sets. Disabled
  * until those are read; one that can't be read leaves Generate's default.
  */
 function GapDraft({
@@ -2036,11 +2042,17 @@ function GapDraft({
         {draft.label}
       </Button>
     );
+  // What drafted the version read sources: a draft, or a subgraph plan's
+  // step (its tables are every source the plan's steps have read so far).
+  const drafts =
+    g && (generationKind(g) === "draft" || generationKind(g) === "step")
+      ? g
+      : undefined;
   const picks =
     v && connectors.data && sets.data
       ? generationPicks(
           {
-            tables: g && !g.revision ? g.tables : [],
+            tables: drafts?.tables ?? [],
             documentSetIds: v.documentSetIds,
           },
           connectors.data.connectors || [],
@@ -2055,11 +2067,10 @@ function GapDraft({
         goal: draft.goal,
         ...(picks && {
           documentSetIds: picks.documentSetIds,
-          ...(g &&
-            !g.revision && {
-              connectorIds: picks.connectorIds,
-              eventSources: picks.eventSources,
-            }),
+          ...(drafts && {
+            connectorIds: picks.connectorIds,
+            eventSources: picks.eventSources,
+          }),
         }),
       })}
       onClick={() => trackEvent("gap_draft_opened", { kind: draft.kind })}

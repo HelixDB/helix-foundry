@@ -285,3 +285,64 @@ export function laneLine(lane: Lane): string {
     ...(lane.steps > 1 ? [plural(lane.steps, "generation")] : []),
   ].join(" · ");
 }
+
+// ---------------------------------------------------------------- Elsewhere
+
+/**
+ * A running plan's lanes in a sentence or two, for the overview and the
+ * setup flow: how many subgraphs are drafted, then the one under way.
+ *
+ * @example
+ * laneSummary([{ name: "core", state: "drafted", … }, { name: "sales", state: "drafting", queued: false, … }]);
+ * // "1 of 2 subgraphs drafted. Drafting sales."
+ */
+export function laneSummary(lanes: readonly Lane[]): string {
+  const drafted = lanes.filter((l) => l.state === "drafted").length,
+    now = lanes.find(
+      (l) => l.state === "drafting" || l.state === "needs_input",
+    );
+  const head = `${drafted} of ${plural(lanes.length, "subgraph")} drafted.`;
+  if (!now) return head;
+  return `${head} ${
+    now.state === "needs_input"
+      ? `${now.name} waits for answers to the agent’s questions.`
+      : now.queued
+        ? `${now.name} is queued.`
+        : `Drafting ${now.name}.`
+  }`;
+}
+
+/**
+ * What an ontology's live plan says where only its summary
+ * (FoundryOntologyLivePlan) is read: the job dock's card of a plan that
+ * waits for a person, by its hold.
+ *
+ * @example
+ * liveHoldLine({ id: "p", state: "holding", holdReason: "review", entryName: "core" });
+ * // "core is drafted. Review it, then continue."
+ * liveHoldLine({ id: "p", state: "running" }); // null
+ */
+export function liveHoldLine(plan: wfe.FoundryOntologyLivePlan): string | null {
+  if (plan.state !== "holding") return null;
+  const name = plan.entryName || "A subgraph";
+  switch (plan.holdReason) {
+    case "review":
+      return `${name} is drafted. Review it, then continue.`;
+    case "failed":
+      return `${name} failed.`;
+    case "capped":
+      return `${name} stopped at its step limit.`;
+    case "exports_wanted":
+      return `${name} wants more of other subgraphs.`;
+    case "ceiling":
+      return "It reached the ceiling on its spend.";
+    case "driver_gone":
+      return "The person running it can no longer manage it.";
+    case "refused":
+      return `${name} can’t be drafted yet.`;
+    case "too_large":
+      return "This ontology is too large to draft one more subgraph in a step.";
+    case "paused":
+      return "Paused.";
+  }
+}

@@ -55,6 +55,7 @@ import {
   ONTOLOGY_STEPS,
   STEP_COPY,
   draftWizard,
+  generationKind,
   generationPicks,
   generationTitle,
   loadRefusal,
@@ -73,6 +74,7 @@ import {
   MakeCurrent,
   sourceLabel,
 } from "./parts";
+import { PlanCallout } from "./plan-live";
 import { generateOntology, ontologyQueries } from "./queries";
 import { isSampleConnector, isSampleSet } from "./sample";
 import { ontologyName, useOntology } from "./scope";
@@ -189,11 +191,14 @@ export function SetupFlow({
     sets = useQuery(documentSetQueries.list(id)),
     documents = useQuery(documentQueries.workspace(id)),
     generations = useQuery(ontologyQueries.generations(id, o));
-  // The newest generation that drafts (a revision edits a version), and what
-  // it was asked for; until the connectors and sets are read, its API
-  // sources count as connectors and their own sets as sets, which the
+  // The newest generation that drafts (a revision edits a version; a
+  // subgraph plan's proposal drafts nothing, and its steps are the plan's),
+  // and what it was asked for; until the connectors and sets are read, its
+  // API sources count as connectors and their own sets as sets, which the
   // sources step leaves out.
-  const latest = generations.data?.generations?.find((g) => !g.revision),
+  const latest = generations.data?.generations?.find(
+      (g) => generationKind(g) === "draft",
+    ),
     picks = generationPicks(
       latest,
       connectors.data?.connectors || [],
@@ -503,7 +508,8 @@ export function SetupFlow({
             />
             {wizard.steps.map((s, i) => {
               // A draft under way shows in its step: running, or waiting
-              // for answers to the agent's questions.
+              // for answers to the agent's questions; a subgraph plan,
+              // running, or waiting for a person (proposed or holding).
               const underWay =
                   !drafting && s.id === "draft" && setup.step === "draft",
                 copy = STEP_COPY[s.id],
@@ -514,7 +520,9 @@ export function SetupFlow({
                       ? "done"
                       : "upcoming"
                   : underWay
-                    ? setup.state === "waiting"
+                    ? setup.state === "waiting" ||
+                      (setup.state === "planning" &&
+                        setup.plan.state !== "running")
                       ? "current"
                       : "running"
                     : "done";
@@ -530,7 +538,11 @@ export function SetupFlow({
                   onEdit={drafting && manage ? () => go(s.id) : undefined}
                 >
                   {underWay ? (
-                    <LiveGeneration />
+                    setup.state === "planning" ? (
+                      <PlanCallout plan={setup.plan} />
+                    ) : (
+                      <LiveGeneration />
+                    )
                   ) : (
                     state === "current" && (
                       <>
@@ -540,7 +552,11 @@ export function SetupFlow({
                             <Callout
                               icon={TriangleAlert}
                               tone="danger"
-                              title="The draft failed"
+                              title={
+                                setup.generation.propose
+                                  ? "The subgraph proposal failed"
+                                  : "The draft failed"
+                              }
                               text={
                                 setup.generation.error ? (
                                   // The WFE's copy may say where an owner fixes it.

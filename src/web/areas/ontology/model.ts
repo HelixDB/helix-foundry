@@ -11,6 +11,7 @@ import type {
   FoundryDocument,
   FoundryDocumentSet,
   FoundryOntology,
+  FoundryOntologyLivePlan,
   FoundryEnrichmentStop,
   FoundryEventSourceMode,
   FoundryEventSourcePick,
@@ -1823,8 +1824,48 @@ export const revisionKind = (
 ): "edit" | "split" => (g.revision?.split ? "split" : "edit");
 
 /**
+ * What a generation is: a `draft` of a version, a revision's `preview` (a
+ * dry run) or `save`, a `plan` (the agent proposing a subgraph plan for an
+ * ontology with no version), a `proposal` (the agent proposing a split of a
+ * version) or a `step` of a subgraph plan (its draft, redraft or the
+ * revision adding the exports it wanted). Every place that tells
+ * generations apart reads it here.
+ *
+ * @example
+ * generationKind({}); // "draft"
+ * generationKind({ revision: { dryRun: true } }); // "preview"
+ * generationKind({ propose: { kind: "draft" } }); // "plan"
+ * generationKind({ propose: { kind: "split" } }); // "proposal"
+ * generationKind({ planStep: { mode: "exports" }, revision: {} }); // "step"
+ */
+export type GenerationKind =
+  | "draft"
+  | "preview"
+  | "save"
+  | "plan"
+  | "proposal"
+  | "step";
+export const generationKind = (
+  g: Pick<OntologyGeneration, "revision" | "propose" | "planStep">,
+): GenerationKind =>
+  g.planStep
+    ? "step"
+    : g.propose
+      ? g.propose.kind === "split"
+        ? "proposal"
+        : "plan"
+      : g.revision
+        ? g.revision.dryRun
+          ? "preview"
+          : "save"
+        : "draft";
+
+/**
  * What a generation is called wherever it shows. A revision (the backend writes it no
- * title, and its parent's goal) is named by what it does. Any other is named
+ * title, and its parent's goal) is named by what it does. A plan's
+ * proposal and step are named by the WFE's title, else as the backend
+ * names them: "Plan subgraphs", "Propose subgraphs", "Draft <subgraph>",
+ * "Redraft <subgraph>" or "Add exports to <subgraph>". Any other is named
  * by the WFE's title on one line, cut to TITLE_MAX characters should it break
  * that contract, else one from its goal (titleFromGoal), else `untitled`, by
  * default what a generation without a goal does ("" where it is better left
@@ -1837,24 +1878,48 @@ export const revisionKind = (
  * generationTitle({ revision: { dryRun: false } }); // "Edited version"
  * generationTitle({ revision: { dryRun: true, split: true } }); // "Preview split"
  * generationTitle({ revision: { dryRun: false, split: true } }); // "Split into subgraphs"
+ * generationTitle({ propose: { kind: "draft" }, goal: "Trace orders" }); // "Plan subgraphs"
+ * generationTitle({ planStep: { mode: "redraft", subgraph: "sales" } }); // "Redraft sales"
  * generationTitle({}); // "An ontology from your data"
  * generationTitle({}, ""); // ""
  */
 export const generationTitle = (
-  g: Pick<OntologyGeneration, "title" | "goal" | "revision">,
+  g: Pick<
+    OntologyGeneration,
+    "title" | "goal" | "revision" | "propose" | "planStep"
+  >,
   untitled = "An ontology from your data",
-) =>
-  g.revision
-    ? revisionKind(g) === "split"
-      ? g.revision.dryRun
-        ? "Preview split"
-        : "Split into subgraphs"
-      : g.revision.dryRun
-        ? "Preview edits"
-        : "Edited version"
-    : clipTitle(g.title?.replace(/\s+/g, " ").trim() || "") ||
-      titleFromGoal(g.goal || "") ||
-      untitled;
+) => {
+  const own = clipTitle(g.title?.replace(/\s+/g, " ").trim() || "");
+  switch (generationKind(g)) {
+    case "plan":
+      return own || "Plan subgraphs";
+    case "proposal":
+      return own || "Propose subgraphs";
+    case "step": {
+      const sub = g.planStep?.subgraph || "a subgraph";
+      return (
+        own ||
+        (g.planStep?.mode === "redraft"
+          ? `Redraft ${sub}`
+          : g.planStep?.mode === "exports"
+            ? `Add exports to ${sub}`
+            : `Draft ${sub}`)
+      );
+    }
+    case "preview":
+    case "save":
+      return revisionKind(g) === "split"
+        ? g.revision?.dryRun
+          ? "Preview split"
+          : "Split into subgraphs"
+        : g.revision?.dryRun
+          ? "Preview edits"
+          : "Edited version";
+    case "draft":
+      return own || titleFromGoal(g.goal || "") || untitled;
+  }
+};
 
 /**
  * One row of an ontology's schema versions: a stored version, with the
@@ -1874,7 +1939,9 @@ export type VersionRow =
  * first. A version is matched to its generation by `generationId`. A preview
  * (a dry-run revision) stores nothing and a live generation has nothing to
  * list yet, so neither is a row: the page's callout shows the live one until
- * its version is stored. A row without `createdAt` sorts last, and a tie
+ * its version is stored. A plan's proposal drafts no version and a plan's
+ * step shows as the version it made, so neither fails as a row: their
+ * pages, and the plan's, say why. A row without `createdAt` sorts last, and a tie
  * keeps versions first.
  *
  * @example
@@ -1907,7 +1974,7 @@ export function versionRows(
       .filter(
         (g) =>
           g.status === "ONTOLOGY_GENERATION_STATUS_FAILED" &&
-          !g.revision?.dryRun,
+          ["draft", "save"].includes(generationKind(g)),
       )
       .map((g): VersionRow => ({ kind: "failed", generation: g })),
   ].sort((a, b) => at(b) - at(a));
@@ -3797,7 +3864,10 @@ export function generationSources(
   const counted = tables + docs.files;
   const [first, ...rest] = picked.map((c) => c.id),
     [pick, ...picks] = events.map(
-      (e): FoundryEventSourcePick => ({ connectorId: e.c.id, mode: e.mode }),
+      (e): FoundryEventSourcePick => ({
+        connectorId: e.c.id,
+        mode: e.mode,
+      }),
     );
   const request: GenerateSources = {
     ...(first ? { connectorIds: [first, ...rest] } : { noConnectors: true }),
@@ -4331,7 +4401,9 @@ export type SetupFacts = {
  *
  * - draft: nothing drafted. To do; running while a generation is queued or
  *   running; waiting while it waits for answers to the agent's questions;
- *   failed when the newest generation failed (`error` says why).
+ *   failed when the newest generation failed (`error` says why); planning
+ *   while a subgraph plan is proposed, running or holding (`plan`), which
+ *   drafts it in its own steps, its versions included, until it ends.
  * - current: drafted, no version current; `versionId` is the newest draft.
  * - load: a version is current, but no load is current and the last one
  *   didn't succeed; running while a load job runs.
@@ -4344,6 +4416,7 @@ export type OntologySetup =
       state: "running" | "waiting" | "failed";
       generation: OntologyGeneration;
     }
+  | { step: "draft"; state: "planning"; plan: FoundryOntologyLivePlan }
   | { step: "current"; state: "todo"; versionId: string }
   | { step: "load"; state: "todo" | "running" }
   | { step: "explore"; state: "todo" }
@@ -4365,6 +4438,8 @@ export type OntologySetup =
  * // { step: "draft", state: "failed", generation: { id: "g", ... } }
  * ontologySetup({ ontology: o, ...none, versions: [{ id: "v1" }] });
  * // { step: "current", state: "todo", versionId: "v1" }
+ * ontologySetup({ ontology: { id: "o", livePlan: { id: "p", state: "running" } }, ...none, versions: [{ id: "v1" }] });
+ * // { step: "draft", state: "planning", plan: { id: "p", state: "running" } }
  * ontologySetup({ ontology: { id: "o", currentVersionId: "v1" }, ...none }); // { step: "load", state: "todo" }
  * ontologySetup({ ontology: { id: "o", currentVersionId: "v1", lastLoad: { status: "succeeded" } }, ...none });
  * // { step: "explore", state: "todo" }
@@ -4376,6 +4451,8 @@ export function ontologySetup({
   asked,
 }: SetupFacts): OntologySetup {
   if (!o.currentVersionId) {
+    if (o.livePlan)
+      return { step: "draft", state: "planning", plan: o.livePlan };
     const draft =
       versions[0]?.id ||
       generations.find((g) => g.resultVersionId)?.resultVersionId;

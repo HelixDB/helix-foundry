@@ -1066,6 +1066,24 @@ describe("onboardingPrompt for an ontology under way", () => {
     expect(text).not.toContain("`generate_ontology`, target");
   });
 
+  it("leaves a subgraph plan to Foundry, generating nothing over it", () => {
+    const text = onboardingPrompt(
+      input({
+        ontology: ontology({
+          step: "draft",
+          state: "planning",
+          plan: { id: "plan_1", state: "holding", holdReason: "review" },
+        }),
+      }),
+    );
+    expect(text).toContain(
+      "a subgraph plan drafts it step by step (plan `plan_1`, holding)",
+    );
+    expect(steps(text)[0]).toBe("Generate a draft");
+    expect(text).toContain("Don’t generate");
+    expect(text).not.toContain("`generate_ontology`, target");
+  });
+
   it("has the agent ask me the questions a draft waits on, never answering them", () => {
     const text = onboardingPrompt(
       input({

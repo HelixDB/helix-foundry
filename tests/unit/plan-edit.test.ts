@@ -3,6 +3,8 @@ import {
   PLAN_STATE_WORDS,
   describeEntry,
   laneLine,
+  laneSummary,
+  liveHoldLine,
   madeVersions,
   moveEntry,
   nextPlanMode,
@@ -368,5 +370,82 @@ describe("a lane's line", () => {
         }),
       ),
     ).toBe("The model refused");
+  });
+});
+
+describe("a plan where it isn't the page", () => {
+  const lane = (name: string, over: Partial<Lane> & Pick<Lane, "state">) =>
+    ({
+      entry: 0,
+      name,
+      mode: "draft",
+      usdMicros: 0,
+      elapsedSecs: 0,
+      steps: 0,
+      ...over,
+    }) as Lane;
+  const drafting = (name: string, queued: boolean) =>
+    lane(name, {
+      state: "drafting",
+      generationId: "g",
+      queued,
+      progress: null,
+    });
+
+  it("sums its lanes up: how many are drafted, then the one under way", () => {
+    expect(
+      laneSummary([
+        lane("core", { state: "drafted", generationId: "g", versionId: "v" }),
+        drafting("sales", false),
+      ]),
+    ).toBe("1 of 2 subgraphs drafted. Drafting sales.");
+    expect(laneSummary([drafting("core", true)])).toBe(
+      "0 of 1 subgraph drafted. core is queued.",
+    );
+    expect(
+      laneSummary([
+        lane("core", {
+          state: "needs_input",
+          generationId: "g",
+          answersDueAt: null,
+        }),
+        lane("sales", { state: "planned" }),
+      ]),
+    ).toBe(
+      "0 of 2 subgraphs drafted. core waits for answers to the agent’s questions.",
+    );
+    // Between steps nothing is under way.
+    expect(
+      laneSummary([
+        lane("core", { state: "drafted", generationId: "g", versionId: "v" }),
+        lane("sales", { state: "planned" }),
+      ]),
+    ).toBe("1 of 2 subgraphs drafted.");
+  });
+
+  it("says why a live plan waits, from the ontology's summary of it", () => {
+    const hold = (holdReason: wfe.HoldReason, entryName?: string) =>
+      liveHoldLine({ id: "p", state: "holding", holdReason, entryName });
+    expect(hold("review", "core")).toBe(
+      "core is drafted. Review it, then continue.",
+    );
+    expect(hold("failed", "sales")).toBe("sales failed.");
+    expect(hold("failed")).toBe("A subgraph failed.");
+    expect(hold("capped", "sales")).toBe("sales stopped at its step limit.");
+    expect(hold("exports_wanted", "sales")).toBe(
+      "sales wants more of other subgraphs.",
+    );
+    expect(hold("ceiling")).toBe("It reached the ceiling on its spend.");
+    expect(hold("driver_gone")).toBe(
+      "The person running it can no longer manage it.",
+    );
+    expect(hold("refused", "sales")).toBe("sales can’t be drafted yet.");
+    expect(hold("too_large")).toBe(
+      "This ontology is too large to draft one more subgraph in a step.",
+    );
+    expect(hold("paused")).toBe("Paused.");
+    // Nothing waits while it is proposed or running.
+    expect(liveHoldLine({ id: "p", state: "running" })).toBeNull();
+    expect(liveHoldLine({ id: "p", state: "proposed" })).toBeNull();
   });
 });

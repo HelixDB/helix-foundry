@@ -276,14 +276,17 @@ export function FlowStep({
 
 /**
  * The ontology's queued or running generation, if any, as a callout, or
- * the questions one waits on.
+ * the questions one waits on. A subgraph plan's steps are its plan's to
+ * show (./plan-live.tsx PlanCallout), and their questions its lanes'.
  */
 export function LiveGeneration() {
   const { id } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     qc = useQueryClient();
   const list = useQuery(ontologyQueries.generations(id, o));
-  const live = list.data?.generations?.find(isUnderWay);
+  const live = list.data?.generations?.find(
+    (g) => isUnderWay(g) && !g.planStep,
+  );
   const now = useNow();
   // When it ends, its version (or its failure) shows up on this page.
   const seen = useRef("");
@@ -303,6 +306,32 @@ export function LiveGeneration() {
       label={`Progress of ${ontologyName(ontology)}`}
     />
   );
+  if (live.propose)
+    return (
+      <Callout
+        icon={LoaderCircle}
+        live
+        title={
+          live.propose.kind === "split"
+            ? "The agent is proposing subgraphs"
+            : "The agent is planning subgraphs"
+        }
+        text={
+          isRetrying(live)
+            ? retryText(live, now)
+            : live.propose.kind === "split"
+              ? "It groups a version’s types into subgraphs. Nothing changes until you create the split."
+              : `From ${sourcesText(live)}. You review the plan before anything is drafted.`
+        }
+        action={
+          <ButtonLink size="sm" to={paths.generation(o, live.id)}>
+            View progress
+          </ButtonLink>
+        }
+      >
+        {bar}
+      </Callout>
+    );
   if (live.revision)
     return (
       <Callout

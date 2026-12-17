@@ -44,6 +44,7 @@ import {
   startingSets,
 } from "./model";
 import { PlanAdvice } from "./plan-advice";
+import { PlanLiveNote, isPlanLive, usePlanLive } from "./plan-live";
 import {
   MODE_WORDS,
   adviceRequest,
@@ -242,7 +243,7 @@ export function GeneratePage() {
   // A plan of the ontology: running or holding, nothing starts here; one
   // proposed is replaced by a new plan.
   const livePlan = ontology.livePlan,
-    planRuns = livePlan?.state === "running" || livePlan?.state === "holding",
+    planRuns = usePlanLive(),
     proposed = useQuery({
       ...planQueries.plan(id, o, livePlan?.id || ""),
       enabled: livePlan?.state === "proposed" && mode !== "draft",
@@ -302,6 +303,9 @@ export function GeneratePage() {
       navigate(paths.generation(o, res.generation!.id));
     } catch (e) {
       setError(e);
+      // A plan someone started meanwhile: the ontology says which.
+      if (isPlanLive(e))
+        void qc.invalidateQueries({ queryKey: [id, "ontology", o] });
       if (e instanceof ApiError && e.status === 409)
         void qc.invalidateQueries({
           queryKey: [id, "ontology", o, "generations"],
@@ -313,12 +317,7 @@ export function GeneratePage() {
 
   const state = sources.state;
   // What keeps anything from starting here: a plan running or holding.
-  const planBlock = planRuns && livePlan && (
-    <p className="on-muted" role="status">
-      A subgraph plan is running:{" "}
-      <Link to={paths.plan(o, livePlan.id)}>open it</Link>.
-    </p>
-  );
+  const planBlock = planRuns && <PlanLiveNote plan={planRuns} />;
   const choices = modeChoices(modes);
   const modeControl = choices.length > 0 && (
     <div className="on-generate-modes">
@@ -498,11 +497,17 @@ export function GeneratePage() {
                 error={error}
                 ready={aiReady}
               >
-                {!!error && (
-                  <p className="hf-form-error" role="alert">
-                    <SettingsLinked text={sentence((error as Error).message)} />
-                  </p>
-                )}
+                {!!error &&
+                  !planBlock &&
+                  (isPlanLive(error) ? (
+                    <PlanLiveNote plan={planRuns} />
+                  ) : (
+                    <p className="hf-form-error" role="alert">
+                      <SettingsLinked
+                        text={sentence((error as Error).message)}
+                      />
+                    </p>
+                  ))}
               </AiRefusal>
               <div className="hf-form-actions">
                 <ButtonLink to={paths.ontology(o)}>Cancel</ButtonLink>

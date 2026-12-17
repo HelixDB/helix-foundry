@@ -34,6 +34,7 @@ import {
 import { readRevisionResult } from "./edit-model";
 import type { AgentBundle } from "./model";
 import { Callout, MakeCurrent } from "./parts";
+import { PlanLiveNote, isPlanLive, usePlanLive } from "./plan-live";
 import {
   isLive,
   ontologyQueries,
@@ -132,6 +133,21 @@ export function SplitEditor({
   const current = draft ?? start;
   const [pending, setPending] = useState(false),
     [error, setError] = useState("");
+  // A subgraph plan runs or holds (or the WFE said so): nothing is checked,
+  // created or proposed over it.
+  const planLive = usePlanLive(),
+    [planRefused, setPlanRefused] = useState(false),
+    planHeld = !!planLive || planRefused;
+  // Its refusal holds until the plan the ontology then names has ended.
+  useEffect(() => {
+    if (!planLive) setPlanRefused(false);
+  }, [planLive?.id]);
+  const planRefusal = (e: unknown) => {
+    if (!isPlanLive(e)) return false;
+    setPlanRefused(true);
+    void qc.invalidateQueries({ queryKey: [ws, "ontology", o] });
+    return true;
+  };
   const [search, setSearch] = useState(""),
     [inSubgraph, setInSubgraph] = useState(""),
     [fromSource, setFromSource] = useState("");
@@ -213,7 +229,7 @@ export function SplitEditor({
         queryKey: ontologyQueries.generations(ws, o).queryKey,
       });
     } catch (e) {
-      setProposeError(e);
+      if (!planRefusal(e)) setProposeError(e);
     } finally {
       setProposing(false);
     }
@@ -268,7 +284,7 @@ export function SplitEditor({
     [...current.home.values()].filter((h) => h === id).length;
 
   async function send(dryRun: boolean) {
-    if (busy || !partition || !snapshot || editsStaged) return;
+    if (busy || !partition || !snapshot || editsStaged || planHeld) return;
     setPending(true);
     setError("");
     setRun(null);
@@ -296,7 +312,7 @@ export function SplitEditor({
         void qc.invalidateQueries({
           queryKey: ontologyQueries.version(ws, o, version.id).queryKey,
         });
-      } else setError(sentence((e as Error).message));
+      } else if (!planRefusal(e)) setError(sentence((e as Error).message));
     } finally {
       setPending(false);
     }
@@ -363,18 +379,21 @@ export function SplitEditor({
         </div>
         <Button
           icon={Sparkles}
-          disabled={busy || editsStaged || aiReady === false}
+          disabled={busy || editsStaged || planHeld || aiReady === false}
           pending={proposing}
           title={
-            aiReady === false
-              ? "Proposing needs an AI provider: choose one in Settings › AI models."
-              : "The agent’s cut replaces what this editor holds."
+            planHeld
+              ? "A subgraph plan is running: open it."
+              : aiReady === false
+                ? "Proposing needs an AI provider: choose one in Settings › AI models."
+                : "The agent’s cut replaces what this editor holds."
           }
           onClick={() => void propose()}
         >
           Propose with the agent
         </Button>
       </header>
+      {planHeld && <PlanLiveNote plan={planLive} />}
       {proposalLive && (
         <Callout
           icon={LoaderCircle}
@@ -403,7 +422,11 @@ export function SplitEditor({
           title="The agent proposed no split"
           text={<SettingsLinked text={proposalFailure} />}
           action={
-            <Button size="sm" onClick={() => void propose()} disabled={busy}>
+            <Button
+              size="sm"
+              onClick={() => void propose()}
+              disabled={busy || planHeld}
+            >
               Propose again
             </Button>
           }
@@ -859,7 +882,7 @@ export function SplitEditor({
       <div className="hf-form-actions">
         <Button
           variant={ready ? "secondary" : "primary"}
-          disabled={!partition || busy || editsStaged}
+          disabled={!partition || busy || editsStaged || planHeld}
           pending={busy && (!g || !!g.revision?.dryRun)}
           onClick={() => void send(true)}
         >
@@ -867,7 +890,7 @@ export function SplitEditor({
         </Button>
         <Button
           variant={ready ? "primary" : "secondary"}
-          disabled={!ready || editsStaged}
+          disabled={!ready || editsStaged || planHeld}
           pending={busy && !!g && !g.revision?.dryRun}
           onClick={() => void send(false)}
         >

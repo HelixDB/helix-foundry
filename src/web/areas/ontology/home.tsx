@@ -50,6 +50,7 @@ import {
 } from "./parts";
 import { LiveLoad, LoadButton, LoadsSection, NotLoaded } from "./loads";
 import { DeleteOntology } from "./ontologies";
+import { PlanCallout } from "./plan-live";
 import { ontologyQueries } from "./queries";
 import { ontologyName, useOntology, useOntologySetup } from "./scope";
 import { ReadyToReview, SetupFlow } from "./setup";
@@ -369,6 +370,9 @@ function OntologyOverview() {
       <div className="on-stack">
         <ArrivalNotes />
         {/* What the setup's open step shows, it shows there instead. */}
+        {ontology.livePlan && setup && setup.step !== "draft" && (
+          <PlanCallout plan={ontology.livePlan} />
+        )}
         {setup?.step !== "draft" && <LiveGeneration />}
         {setup?.step !== "load" && <LiveLoad />}
         {v && setup?.step !== "load" && <NotLoaded version={v} />}

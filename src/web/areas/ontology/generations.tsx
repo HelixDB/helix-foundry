@@ -6,6 +6,7 @@ import {
   CircleCheck,
   CircleX,
   History,
+  ListChecks,
   LoaderCircle,
   Mail,
   Play,
@@ -246,6 +247,11 @@ export function GenerationPage({ generationId }: { generationId: string }) {
             Parent version
           </ButtonLink>
         )}
+        {g.planStep?.planId && (
+          <ButtonLink icon={ListChecks} to={paths.plan(o, g.planStep.planId)}>
+            Open the plan
+          </ButtonLink>
+        )}
         <RevisionEvidence generation={g} />
         {g.resultVersionId && (
           <ButtonLink to={paths.version(o, g.resultVersionId)}>
@@ -258,7 +264,9 @@ export function GenerationPage({ generationId }: { generationId: string }) {
     cancelled = g.status === "ONTOLOGY_GENERATION_STATUS_CANCELLED",
     succeeded = g.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
     needsInput = isWaiting(g),
-    title = generationTitle(g);
+    title = generationTitle(g),
+    // A subgraph plan's step, which its plan drives.
+    planStep = g.planStep?.planId ? g.planStep : null;
   // The agent asked questions, and they were answered: it carries on from
   // where it asked.
   const asked = (g.questions || []).length > 0,
@@ -408,10 +416,20 @@ export function GenerationPage({ generationId }: { generationId: string }) {
                 Continues an earlier draft
               </Link>
             )}
+            {planStep && (
+              <Link to={paths.plan(o, planStep.planId!)}>
+                A step of a subgraph plan
+              </Link>
+            )}
           </>
         }
         actions={
-          loading ? (
+          // A plan's step is tried again or continued from its plan.
+          planStep && !(succeeded && g.resultVersionId) ? (
+            <ButtonLink icon={ListChecks} to={paths.plan(o, planStep.planId!)}>
+              Open the plan
+            </ButtonLink>
+          ) : loading ? (
             <ButtonLink
               variant="primary"
               iconRight={ArrowRight}
@@ -494,14 +512,15 @@ export function GenerationPage({ generationId }: { generationId: string }) {
               unchecked.length
                 ? `It hadn’t checked ${andList(unchecked.length > 3 ? [...unchecked.slice(0, 3), `${unchecked.length - 3} more`] : unchecked)} yet.`
                 : "",
-              g.continuable && canManage(role)
+              g.continuable && !planStep && canManage(role)
                 ? "Continue picks up from that draft with a fresh budget; generating again starts over."
                 : "",
             ]
               .filter(Boolean)
               .join(" ")}
             action={
-              canManage(role) && (
+              canManage(role) &&
+              !planStep && (
                 <>
                   {g.continuable && (
                     <Button
