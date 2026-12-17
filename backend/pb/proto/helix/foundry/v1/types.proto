@@ -268,6 +268,24 @@ message SlackAppCredential {
 message NotionConnectorConfig {
   // Internal integration secret (ntn_… or secret_…); write-only.
   string token = 1;
+  // Tables to sync, as a test names them (users, pages and a table per
+  // shared data source); empty means every table.
+  repeated string tables = 2;
+  // Which pages the pages table and its Pages documents hold. An update
+  // that leaves it unset keeps the stored choice; a create or a test that
+  // does reads every shared page. A response always sets it.
+  optional NotionPages pages = 3;
+}
+
+// NotionPages is which pages a Notion connection's pages table holds.
+enum NotionPages {
+  // Every page shared with the integration: every shared data source's
+  // rows, chosen or not, and every other page Notion's search lists.
+  NOTION_PAGES_UNSPECIFIED = 0;
+  // Only the rows of the chosen data sources (of every shared one when no
+  // table is chosen); no other page is read. With tables chosen, they must
+  // include pages and a data source's table.
+  NOTION_PAGES_DATABASE_ROWS = 1;
 }
 
 // GoogleWorkspaceConnectorConfig reads Drive, Calendar and the Directory

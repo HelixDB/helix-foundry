@@ -50,6 +50,7 @@ import {
   hasTableChoice,
   isDatabase,
   noTlsLabel,
+  notionRowsProblem,
   isHanaCloudHost,
   SAP_HANA_PORT,
   providerHints,
@@ -388,11 +389,34 @@ export function ConnectionForm({
       </ul>
     </div>
   );
-  const selection = choice
-    ? discovered
-      ? tableSelection(names, chosen)
-      : storedTables
-    : [];
+  // A signed-in Notion connection is never tested here (its token never
+  // reaches the browser): its tables are chosen from those its syncs read,
+  // which narrows it; every table (none chosen) and a table newly shared
+  // take its member clearing the choice.
+  const syncedNames =
+      account && form.kind === "notion" && !discovered
+        ? (connector?.tables || []).map((t) => t.name)
+        : [],
+    pickSynced = syncedNames.length > 0;
+  const [syncedChosen, setSyncedChosen] = useState<Set<string>>(
+    () => new Set(storedTables.length ? storedTables : syncedNames),
+  );
+  const selection: string[] | "none" = pickSynced
+    ? !syncedChosen.size
+      ? "none"
+      : !storedTables.length && syncedChosen.size === syncedNames.length
+        ? []
+        : syncedNames.filter((t) => syncedChosen.has(t))
+    : choice
+      ? discovered
+        ? tableSelection(names, chosen)
+        : storedTables
+      : [];
+  // Database rows only needs pages and a database's table among the chosen.
+  const rowsProblem =
+    form.kind === "notion" && selection !== "none"
+      ? notionRowsProblem(form.rowsOnly, selection)
+      : "";
   // File sources cap the stored bytes a connection syncs.
   const maxBytes = Number(discovered?.maxBytes || 0),
     chosenBytes = tables
@@ -446,7 +470,7 @@ export function ConnectionForm({
       if (selection === "none") return;
       // A signed-in connector's settings go without a credential.
       const config =
-        (account && signInConfig(form)) || toConfig(form, selection);
+        (account && signInConfig(form, selection)) || toConfig(form, selection);
       if (connector) {
         const renamed = name.trim() !== connector.name,
           reconfigured = dirty || !!discovered;
@@ -487,7 +511,7 @@ export function ConnectionForm({
   // WFE's widensReach decides: a GitHub repository it didn't name or
   // clearing the list, PostHog's project, a Drive folder it didn't name or
   // turning Only these Drive folders off.
-  const settings = signInConfig(form),
+  const settings = signInConfig(form, selection === "none" ? [] : selection),
     widened =
       !!account &&
       !!settings &&
@@ -506,6 +530,7 @@ export function ConnectionForm({
     editing && !dirty && !discovered && name.trim() !== connector!.name;
   const canSubmit =
     selection !== "none" &&
+    !rowsProblem &&
     !overLimit &&
     !widened &&
     (slackApp
@@ -852,6 +877,28 @@ export function ConnectionForm({
               value={form.token}
               onChange={(e) => update("token", e.target.value)}
             />
+          </label>
+        )}
+        {form.kind === "notion" && (
+          <label className="span2 checkbox">
+            <input
+              type="checkbox"
+              checked={form.rowsOnly}
+              // Which pages it reads changes no test: the tables listed stay.
+              onChange={(e) => {
+                setForm((f) => ({ ...f, rowsOnly: e.target.checked }) as Form);
+                setDirty(true);
+                renew();
+              }}
+            />
+            <span>
+              Database rows only
+              <small>
+                The pages table and its documents hold only the rows of the
+                databases that sync (every shared database’s while every table
+                syncs). Pages outside a database aren’t read.
+              </small>
+            </span>
           </label>
         )}
         {form.kind === "google" && (
@@ -2768,23 +2815,65 @@ export function ConnectionForm({
             </div>
           </details>
         )}
-        {editing && choice && !discovered && (
+        {pickSynced && (
+          <fieldset className="span2 plain-fieldset">
+            <legend>Choose tables to sync</legend>
+            <div className="table-selection">
+              {syncedNames.map((t) => (
+                <div className="selection-row" key={t}>
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={syncedChosen.has(t)}
+                      onChange={(e) => {
+                        setSyncedChosen((s) => {
+                          const next = new Set(s);
+                          if (e.target.checked) next.add(t);
+                          else next.delete(t);
+                          return next;
+                        });
+                        setDirty(true);
+                      }}
+                    />
+                    <span>{t}</span>
+                  </label>
+                </div>
+              ))}
+            </div>
+            <p className="muted small">
+              {storedTables.length
+                ? "The tables it syncs now. Only the person who connected it can add tables."
+                : "The tables its last sync read. Choosing some stops the rest syncing; only the person who connected it can sync every table again."}
+            </p>
+          </fieldset>
+        )}
+        {rowsProblem && (
+          <p className="span2 small error-text" role="alert">
+            {rowsProblem}
+          </p>
+        )}
+        {editing && choice && !discovered && !pickSynced && (
           <p className="span2 muted small">
             {storedTables.length
               ? `Syncs ${storedTables.join(", ")}.`
-              : "Syncs every table."}{" "}
-            To change which tables sync,{" "}
-            {form.kind === "s3" && form.access === "role"
-              ? untestable
-                ? "use an access key and test the connection."
-                : "test the connection."
-              : form.kind === "redshift" && form.access === "role"
+              : "Syncs every table."}
+            {/* Signed in, its tables are chosen once a sync has read them. */}
+            {account
+              ? " Its tables can be chosen once a sync has read them."
+              : " To change which tables sync, "}
+            {account
+              ? null
+              : form.kind === "s3" && form.access === "role"
                 ? untestable
-                  ? "use a database user and test the connection."
+                  ? "use an access key and test the connection."
                   : "test the connection."
-                : form.kind === "mongodb"
-                  ? "enter the password, or leave it blank for a server without sign-in, and test the connection."
-                  : `enter ${credentialName(form)} and test the connection.`}
+                : form.kind === "redshift" && form.access === "role"
+                  ? untestable
+                    ? "use a database user and test the connection."
+                    : "test the connection."
+                  : form.kind === "mongodb"
+                    ? "enter the password, or leave it blank for a server without sign-in, and test the connection."
+                    : `enter ${credentialName(form)} and test the connection.`}
           </p>
         )}
         {signingIn && (

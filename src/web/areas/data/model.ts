@@ -24,6 +24,7 @@ import type {
   Microsoft365ConnectorConfig,
   MetaAdsConnectorConfig,
   MongoDBConnectorConfig,
+  NotionConnectorConfig,
   GranolaConnectorConfig,
   KlaviyoConnectorConfig,
   ListFoundryEventBatchesResponse,
@@ -556,6 +557,7 @@ export function providerHints(
 
 const TABLE_CHOICE_KINDS = [
   "s3",
+  "notion",
   "snowflake",
   "oracle",
   "redshift",
@@ -569,13 +571,53 @@ const TABLE_CHOICE_KINDS = [
 ] as const;
 /**
  * Kinds whose test lists tables to choose from: the databases, S3, the
- * warehouses, MongoDB's collections, Convex's tables and Power BI's
- * semantic models.
+ * warehouses, MongoDB's collections, Convex's tables, Power BI's semantic
+ * models and Notion's databases.
  */
 export const hasTableChoice = (
   kind: string,
 ): kind is DatabaseKind | (typeof TABLE_CHOICE_KINDS)[number] =>
   isDatabase(kind) || (TABLE_CHOICE_KINDS as readonly string[]).includes(kind);
+/**
+ * A Notion form's tables and pages, as its config sends them: the pages
+ * always, so an edit says what it chose rather than keeping the stored
+ * choice.
+ */
+function notionChoice(
+  form: Extract<ConnectionForm, { kind: "notion" }>,
+  tables: string[],
+): NotionConnectorConfig {
+  return {
+    ...(tables.length ? { tables } : {}),
+    pages: form.rowsOnly
+      ? "NOTION_PAGES_DATABASE_ROWS"
+      : "NOTION_PAGES_UNSPECIFIED",
+  };
+}
+
+/**
+ * Why a Notion choice can't be saved under Database rows only, as the
+ * WFE refuses it: the chosen tables (empty is every table) must hold the
+ * pages table and a database's; "" when it can.
+ *
+ * @example
+ * notionRowsProblem(true, ["accounts"]); // "Database rows only keeps the pages table: choose it too."
+ * notionRowsProblem(true, ["users", "pages"]); // "Database rows only keeps the rows of the chosen databases: choose a database’s table too."
+ * notionRowsProblem(true, []); // ""
+ * notionRowsProblem(false, ["accounts"]); // ""
+ */
+export function notionRowsProblem(
+  rowsOnly: boolean,
+  tables: readonly string[],
+): string {
+  if (!rowsOnly || !tables.length) return "";
+  if (!tables.includes("pages"))
+    return "Database rows only keeps the pages table: choose it too.";
+  if (!tables.some((t) => t !== "users" && t !== "pages"))
+    return "Database rows only keeps the rows of the chosen databases: choose a database’s table too.";
+  return "";
+}
+
 /** Oracle's listener port unless the form names another. */
 export const ORACLE_PORT = "1521";
 /** SAP HANA Cloud's SQL port, the SAP HANA form's default. */
@@ -1994,6 +2036,9 @@ export type ConnectionForm =
   | {
       kind: "notion";
       token: string;
+      // The pages table holds the chosen databases' rows alone, and no
+      // other page is read (NOTION_PAGES_DATABASE_ROWS).
+      rowsOnly: boolean;
     }
   | {
       kind: "google";
@@ -2330,7 +2375,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         noticeVersion: 0,
       };
     case "notion":
-      return { kind, token: "" };
+      return { kind, token: "", rowsOnly: false };
     case "google":
       return {
         kind,
@@ -2645,6 +2690,13 @@ export function formFromConfig(
         eventDays: String(p.eventDays || 30),
       };
     }
+    case "notion":
+      return {
+        ...form,
+        rowsOnly:
+          (config as { notion: NotionConnectorConfig }).notion.pages ===
+          "NOTION_PAGES_DATABASE_ROWS",
+      };
     case "github": {
       const g = (config as { github: GitHubConnectorConfig }).github;
       return {
@@ -3330,7 +3382,9 @@ export function toConfig(
           : { slack: { historyDays } };
     }
     case "notion":
-      return { notion: { token: form.token.trim() } };
+      return {
+        notion: { token: form.token.trim(), ...notionChoice(form, tables) },
+      };
     case "google":
       return {
         google: {
@@ -3694,15 +3748,16 @@ export function toConfig(
  * Slack's history, PostHog's project and event history (US Cloud only: EU
  * Cloud and self-hosted keep their key), Google's event history and Drive
  * folders (it reads as the person who signs in, with no service account or
- * subject); nothing for
- * Linear, Notion, Cal.com, Stripe, Attio and HubSpot. Undefined for a kind
- * that can't.
+ * subject); Notion's tables (`tables`, empty for every one) and pages;
+ * nothing for Linear, Cal.com, Stripe, Attio and HubSpot. Undefined for a
+ * kind that can't.
  *
  * @example
  * signInConfig({ kind: "slack", credential: "token", botToken: "", historyDays: "30", noticeVersion: 0 }); // { slack: { historyDays: 30 } }
  */
 export function signInConfig(
   form: ConnectionForm,
+  tables: string[] = [],
 ): ConnectorConfig | undefined {
   switch (form.kind) {
     case "github":
@@ -3737,7 +3792,7 @@ export function signInConfig(
     case "linear":
       return { linear: {} };
     case "notion":
-      return { notion: {} };
+      return { notion: notionChoice(form, tables) };
     case "calcom":
       return { calcom: {} };
     case "stripe":
@@ -3775,6 +3830,8 @@ export function credentialName(form: ConnectionForm): string {
       return "the secret access key";
     case "convex":
       return "the deploy key";
+    case "notion":
+      return "the integration secret";
     case "shopify":
       return form.clientId.trim() ? "the client secret" : "the access token";
     case "google_ads":

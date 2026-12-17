@@ -219,7 +219,9 @@ const SIGN_IN_KINDS: readonly ConnectorKindName[] = PROD_STAMP
  * (none named where some were, or one not named before, case aside; from
  * every repository any list narrows it), PostHog's project changed (its
  * region is US Cloud, fixed), Google's Drive folders as GitHub's
- * repositories (by id). No other kind's settings reach further.
+ * repositories (by id), Notion's tables as GitHub's repositories (by name)
+ * and its pages from database rows only to every shared page. No other
+ * kind's settings reach further.
  */
 export function widensReach(
   was: ConnectorConfig,
@@ -237,6 +239,19 @@ export function widensReach(
   if ("posthog" in now) {
     const before = "posthog" in was ? was.posthog : {};
     return (before.projectId || "") !== (now.posthog.projectId || "");
+  }
+  if ("notion" in now) {
+    const before = "notion" in was ? was.notion : {},
+      after = now.notion;
+    if (
+      before.pages === "NOTION_PAGES_DATABASE_ROWS" &&
+      after.pages !== "NOTION_PAGES_DATABASE_ROWS"
+    )
+      return true;
+    const had = before.tables || [],
+      has = after.tables || [];
+    if (!has.length) return had.length > 0;
+    return had.length > 0 && has.some((t) => !had.includes(t));
   }
   if ("google" in now) {
     const before = "google" in was ? was.google.driveFolders : undefined,
@@ -827,7 +842,16 @@ function responseConfig(
       : {
           slack: { botToken: "", historyDays: settings.slack.historyDays || 0 },
         };
-  if ("notion" in settings) return { notion: { token: "" } };
+  if ("notion" in settings)
+    return {
+      notion: {
+        token: "",
+        ...(settings.notion.tables?.length
+          ? { tables: settings.notion.tables }
+          : {}),
+        pages: settings.notion.pages || "NOTION_PAGES_UNSPECIFIED",
+      },
+    };
   if ("databuddy" in settings)
     return {
       databuddy: {
@@ -1676,6 +1700,16 @@ export const dataRoutes: MockRoute[] = [
             "INVALID_ARGUMENT",
             "a connector's kind cannot change; create a new connector",
           );
+        // Notion's pages mode left out keeps the stored one, as the WFE's
+        // keepNotionPages does: an older client never widens it unasked.
+        if (
+          c.kind === "notion" &&
+          config.notion &&
+          config.notion.pages === undefined &&
+          "notion" in c.source.settings
+        )
+          config.notion.pages =
+            c.source.settings.notion.pages || "NOTION_PAGES_UNSPECIFIED";
         if (c.kind === "events") {
           // UpdateEventSource, under the lock sends take: the description
           // and the text field, each only when sent, and an update that
@@ -1744,7 +1778,9 @@ export const dataRoutes: MockRoute[] = [
               "ACCOUNT_OWNER_ONLY",
               c.kind === "posthog"
                 ? `Only ${connectedBy(c, c.account)} can change its project: ${c.name} reads with their ${kindName(c.kind)} access`
-                : `Only ${connectedBy(c, c.account)} can ${c.kind === "google" ? "add Drive folders" : "add repositories"}, or read every one: ${c.name} reads with their ${kindName(c.kind)} access. You can narrow them`,
+                : c.kind === "notion"
+                  ? `Only ${connectedBy(c, c.account)} can add tables, sync every table or read every shared page: ${c.name} reads with their ${kindName(c.kind)} access. You can narrow them`
+                  : `Only ${connectedBy(c, c.account)} can ${c.kind === "google" ? "add Drive folders" : "add repositories"}, or read every one: ${c.name} reads with their ${kindName(c.kind)} access. You can narrow them`,
             );
           const tested = testSource(c.workspaceId, config, true);
           if ("status" in tested) return tested;

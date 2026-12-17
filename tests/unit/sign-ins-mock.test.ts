@@ -550,6 +550,69 @@ describe("a signed-in connector", () => {
     ok(patch(["ACME/API"]));
   });
 
+  it("lets only its account's member add Notion tables, clear its choice or turn database rows only off", async () => {
+    const rows = "NOTION_PAGES_DATABASE_ROWS";
+    const s = started({
+      kind: "notion",
+      name: "Notion",
+      config: {
+        notion: {
+          tables: ["users", "pages", "customer_accounts"],
+          pages: rows,
+        },
+      },
+    });
+    ok(authorize(s.id));
+    const back = await consent(s.id, "ada");
+    const done = ok<{ signIn: ConnectorSignIn }>(
+      finish(s.id, { connectCode: back.searchParams.get("connect_code") }),
+    ).signIn;
+    expect(done.status).toBe("CONNECTOR_SIGN_IN_STATUS_CONNECTED");
+    const connectorId = done.connectorId!;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 5000);
+    expect(connector(connectorId).config).toEqual({
+      notion: {
+        token: "",
+        tables: ["users", "pages", "customer_accounts"],
+        pages: rows,
+      },
+    });
+    const patch = (notion: object, userId = "usr_alan") =>
+      call(
+        "PATCH",
+        `${base}/connectors/${connectorId}`,
+        { config: { notion } },
+        userId,
+      );
+    Object.assign(config, { alanRole: "WORKSPACE_ROLE_ADMIN" });
+    // Another admin narrows it, but neither adds a table, clears the
+    // choice nor reads every shared page.
+    for (const notion of [
+      { tables: ["pages", "customer_accounts", "projects"], pages: rows },
+      { tables: [], pages: rows },
+      {
+        tables: ["pages", "customer_accounts"],
+        pages: "NOTION_PAGES_UNSPECIFIED",
+      },
+    ])
+      expect(refusal(patch(notion))).toMatchObject({
+        reason: "ACCOUNT_OWNER_ONLY",
+        message:
+          "Only Ada Lovelace can add tables, sync every table or read every shared page: Notion reads with their Notion access. You can narrow them",
+      });
+    // Leaving the mode out keeps it: a narrower choice is anyone's.
+    ok(patch({ tables: ["pages", "customer_accounts"] }));
+    expect(connector(connectorId).config).toMatchObject({
+      notion: { tables: ["pages", "customer_accounts"], pages: rows },
+    });
+    vi.setSystemTime(Date.now() + 5000);
+    ok(patch({ tables: [], pages: "NOTION_PAGES_UNSPECIFIED" }, "usr_ada"));
+    expect(connector(connectorId).config).toEqual({
+      notion: { token: "", pages: "NOTION_PAGES_UNSPECIFIED" },
+    });
+  });
+
   it("breaks once the member who signed it in is removed", async () => {
     Object.assign(config, { alanRole: "WORKSPACE_ROLE_ADMIN" });
     const { connectorId } = await connectGitHub([], "alan", "usr_alan");
