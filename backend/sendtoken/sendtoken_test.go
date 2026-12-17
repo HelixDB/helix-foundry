@@ -421,7 +421,7 @@ func TestRevoked(t *testing.T) {
 		assert.Equal(t, 1, failuresLeft(a, address, t0), "the 10 calls spent one failure")
 	})
 
-	t.Run("looks the token up again on its next request", func(t *testing.T) {
+	t.Run("refuses the token on its next request, with no lookup", func(t *testing.T) {
 		b := newBackend(token(1))
 		a := New(keytoken.ValidateEventSource, b.lookup, 30*time.Second)
 		require.Equal(t, Admitted, a.Admit(ctx, address, token(1), t0).Verdict)
@@ -429,13 +429,115 @@ func TestRevoked(t *testing.T) {
 		assert.Equal(t, Admitted, a.Admit(ctx, address, token(1), t0.Add(time.Second)).Verdict, "the cache doesn't know")
 		a.Revoked(address, token(1), t0.Add(time.Second))
 		assert.Equal(t, Outcome[Sender]{Verdict: Refused}, a.Admit(ctx, address, token(1), t0.Add(2*time.Second)))
-		assert.EqualValues(t, 2, b.calls.Load())
+		assert.EqualValues(t, 1, b.calls.Load(), "a revoked token is dead")
+		assert.Equal(t, FailuresPerMinute-1, failuresLeft(a, address, t0.Add(2*time.Second)), "only Revoked spent one")
 	})
 
 	t.Run("spends nothing for a token it doesn't hold", func(t *testing.T) {
 		a := New(keytoken.ValidateEventSource, newBackend().lookup, 30*time.Second)
 		a.Revoked(address, token(1), t0)
 		assert.Equal(t, FailuresPerMinute, failuresLeft(a, address, t0))
+	})
+}
+
+// A refused token is dead for deadFor: sent again, from any address, it is refused with no lookup
+// and spends no failure, so one sender repeating a mistyped or revoked token never spends the
+// failures of an address it shares with others (a SaaS's egress, such as Clay's). Each new guess
+// still spends one.
+func TestDead(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("refuses a token not found live again with no lookup and no failure", func(t *testing.T) {
+		b := newBackend()
+		a := New(keytoken.ValidateEventSource, b.lookup, 0)
+		require.Equal(t, Outcome[Sender]{Verdict: Refused}, a.Admit(ctx, address, token(1), t0))
+		for i := range 100 {
+			at := t0.Add(time.Duration(i) * time.Second)
+			require.True(t, a.Dead(token(1), at))
+			require.Equal(t, Outcome[Sender]{Verdict: Refused}, a.Admit(ctx, address, token(1), at))
+			outcome, decided := a.Prescreen(elsewhere, token(1), at)
+			require.True(t, decided)
+			require.Equal(t, Outcome[Sender]{Verdict: Refused}, outcome)
+		}
+		assert.EqualValues(t, 1, b.calls.Load())
+		assert.Equal(t, FailuresPerMinute-1, failuresLeft(a, address, t0), "the first refusal spent the only failure")
+		assert.Equal(t, FailuresPerMinute, failuresLeft(a, elsewhere, t0))
+	})
+
+	t.Run("refuses a malformed or missing token again with no failure", func(t *testing.T) {
+		b := newBackend()
+		a := New(keytoken.ValidateEventSource, b.lookup, 0)
+		for range 50 {
+			require.Equal(t, Refused, a.Admit(ctx, address, "", t0).Verdict)
+			require.Equal(t, Refused, a.Admit(ctx, address, "hx_ev_mistyped", t0).Verdict)
+		}
+		assert.Zero(t, b.calls.Load())
+		assert.Equal(t, FailuresPerMinute-2, failuresLeft(a, address, t0))
+	})
+
+	// The shared address: one of its senders repeats a dead token as fast as it likes, and
+	// another's token, never found live on this pod, is still looked up and admitted.
+	t.Run("keeps a shared address open to the other senders' tokens", func(t *testing.T) {
+		b := newBackend(token(1))
+		a := New(keytoken.ValidateEventSource, b.lookup, 0)
+		for i := range 1000 {
+			at := t0.Add(time.Duration(i) * time.Millisecond)
+			require.Equal(t, Refused, a.Admit(ctx, address, token(666), at).Verdict)
+			outcome, decided := a.Prescreen(address, token(666), at)
+			require.True(t, decided)
+			require.Equal(t, Refused, outcome.Verdict)
+		}
+		outcome, decided := a.Prescreen(address, token(1), t0.Add(time.Second))
+		assert.False(t, decided, "the live token goes on to its lookup")
+		assert.Zero(t, outcome)
+		assert.Equal(t, Outcome[Sender]{Verdict: Admitted, Bearer: sender1}, a.Admit(ctx, address, token(1), t0.Add(time.Second)))
+	})
+
+	t.Run("still limits an address that guesses many tokens", func(t *testing.T) {
+		b := newBackend(token(1))
+		a := New(keytoken.ValidateEventSource, b.lookup, 0)
+		for i := range FailuresPerMinute {
+			require.Equal(t, Refused, a.Admit(ctx, address, token(100+i), t0).Verdict)
+		}
+		assert.Equal(t, Limited, a.Admit(ctx, address, token(200), t0).Verdict)
+		assert.Equal(t, Limited, a.Admit(ctx, address, token(1), t0).Verdict, "a new token, unfound on the pod, waits as before")
+		assert.EqualValues(t, FailuresPerMinute, b.calls.Load())
+	})
+
+	t.Run("looks a token up again once deadFor has passed", func(t *testing.T) {
+		b := newBackend()
+		a := New(keytoken.ValidateEventSource, b.lookup, 0)
+		require.Equal(t, Refused, a.Admit(ctx, address, token(1), t0).Verdict)
+		later := t0.Add(deadFor)
+		assert.False(t, a.Dead(token(1), later))
+		b.mu.Lock()
+		b.tokens[Hash(token(1))] = sender1
+		b.mu.Unlock()
+		assert.Equal(t, Outcome[Sender]{Verdict: Admitted, Bearer: sender1}, a.Admit(ctx, address, token(1), later))
+		assert.False(t, a.Dead(token(1), later), "found live, it is no longer dead")
+		assert.EqualValues(t, 2, b.calls.Load())
+	})
+
+	t.Run("buries no token for an address with no failure left", func(t *testing.T) {
+		a := New(keytoken.ValidateEventSource, newBackend().lookup, 0)
+		failuresLeft(a, address, t0)
+		assert.Equal(t, Limited, a.Admit(ctx, address, "hx_ev_mistyped", t0).Verdict)
+		assert.False(t, a.Dead("hx_ev_mistyped", t0), "a flood answered 429 marks nothing")
+	})
+
+	// Full of tokens refused lately, a new one isn't held: its requests spend failures, as
+	// before, and the bound holds.
+	t.Run("holds at most capacity dead tokens", func(t *testing.T) {
+		a := New(keytoken.ValidateEventSource, newBackend().lookup, 0)
+		for i := range capacity {
+			a.bury(Hash(token(i)), t0)
+		}
+		require.Equal(t, Refused, a.Admit(ctx, elsewhere, token(capacity), t0.Add(time.Minute)).Verdict)
+		assert.Len(t, a.dead, capacity)
+		assert.False(t, a.Dead(token(capacity), t0.Add(time.Minute)))
+		assert.Equal(t, Refused, a.Admit(ctx, elsewhere, token(capacity), t0.Add(deadFor)).Verdict)
+		assert.Len(t, a.dead, 1, "the tokens refused deadFor ago made room")
+		assert.True(t, a.Dead(token(capacity), t0.Add(deadFor)))
 	})
 }
 

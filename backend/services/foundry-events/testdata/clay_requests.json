@@ -1,0 +1,35 @@
+{
+  "about": "Requests as a Clay HTTP API column sends them, written from Clay's documentation (university.clay.com, the HTTP API integration): method POST, the Content-Type Clay sets for a JSON body (application/json; the docs don't say whether a charset follows, so both are here), the Authorization header from a saved account (the token here is a placeholder the test fills in), no client_token, and the body template of the site's Clay guide (clayBodyExample) with one row's values in place. With the option to remove empty values on, an empty cell drops its field. Not captured from Clay: no Clay account could be made (its sign-up asks for a CAPTCHA).",
+  "requests": [
+    {
+      "name": "a row with every column",
+      "headers": {
+        "Authorization": "Bearer <token>",
+        "Content-Type": "application/json"
+      },
+      "body": "{\n  \"pieces\": [\n    {\n      \"id\": \"acme.example\",\n      \"data\": {\n        \"domain\": \"acme.example\",\n        \"company\": \"Acme Inc.\",\n        \"employees\": 120,\n        \"summary\": \"Acme makes anvils and sells them to coyotes.\"\n      }\n    }\n  ]\n}",
+      "id": "acme.example",
+      "data": "{\"domain\":\"acme.example\",\"company\":\"Acme Inc.\",\"employees\":120,\"summary\":\"Acme makes anvils and sells them to coyotes.\"}"
+    },
+    {
+      "name": "a row whose Claygent column is empty, left out",
+      "headers": {
+        "Authorization": "Bearer <token>",
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "body": "{\n  \"pieces\": [\n    {\n      \"id\": \"globex.example\",\n      \"data\": {\n        \"domain\": \"globex.example\",\n        \"company\": \"Globex\",\n        \"employees\": 4000\n      }\n    }\n  ]\n}",
+      "id": "globex.example",
+      "data": "{\"domain\":\"globex.example\",\"company\":\"Globex\",\"employees\":4000}"
+    },
+    {
+      "name": "a row keyed by a formula column's slug of a name with spaces",
+      "headers": {
+        "Authorization": "Bearer <token>",
+        "Content-Type": "application/json"
+      },
+      "body": "{\n  \"pieces\": [\n    {\n      \"id\": \"initech-holdings\",\n      \"data\": {\n        \"company\": \"Initech Holdings\",\n        \"employees\": 75\n      }\n    }\n  ]\n}",
+      "id": "initech-holdings",
+      "data": "{\"company\":\"Initech Holdings\",\"employees\":75}"
+    }
+  ]
+}

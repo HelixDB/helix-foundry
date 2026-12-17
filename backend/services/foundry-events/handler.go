@@ -2,6 +2,7 @@ package foundryevents
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"mime"
 	"net"
@@ -58,6 +59,10 @@ type backendAPI interface {
 
 // handler serves POST /v1/sources/{source}/pieces. It checks a request in this order, cheapest
 // first, and answers the first check it fails:
+//  0. A token refused lately (sendtoken.Admission.Dead: malformed or missing, not live, or
+//     revoked): 401, with no lookup, unlogged, and charged to no bucket or failure, so a sender
+//     repeating a dead token never spends the address it shares with others (Clay's customers
+//     all send from Clay's few egress addresses).
 //  1. The client address's bucket (gate.address): 429 rate_limited.
 //  2. The headers: a Content-Length past max_body_bytes is 413 payload_too_large; a type other
 //     than application/json (with no charset, or utf-8), or any Content-Encoding but identity,
@@ -78,7 +83,8 @@ type backendAPI interface {
 //  7. The body, within max_body_bytes and readFor of the request's start: 413, 408
 //     request_timeout, or 400 invalid_arguments for one that isn't a send (an unknown field,
 //     data after it). The connection is closed after any of them.
-//  8. client_token, required, then the backend's stateless rules (events.Validate): 400
+//  8. client_token, when given (else derivedClientToken: the same body to the same source within a
+//     minute is the same send), then the backend's stateless rules (events.Validate): 400
 //     invalid_arguments, with the refused piece's 1-based place in piece.
 //  9. SendFoundryEvents within sendFor, as the token, with each piece's data compacted: its
 //     answer mapped by backendFailure. PERMISSION_DENIED tells the admission the token is revoked.
@@ -220,7 +226,9 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request, request *seen) (
 	address := clientAddress(r)
 	token, _ := bearer(r.Header)
 
-	b, fail := readBody(http.MaxBytesReader(w, r.Body, h.maxBody))
+	// The digest reads the body as the decoder does, to its end, for a send without a client_token.
+	digest := bodyDigest(sender.ConnectorID, h.now())
+	b, fail := readBody(io.TeeReader(http.MaxBytesReader(w, r.Body, h.maxBody), digest))
 	if fail != nil {
 		// What is left of the body is no request to read next.
 		w.Header().Set("Connection", "close")
@@ -228,6 +236,9 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request, request *seen) (
 	}
 	_ = deadline.SetReadDeadline(time.Time{})
 	request.pieces = len(b.Pieces)
+	if b.ClientToken == "" {
+		b.ClientToken = derivedClientToken(digest)
+	}
 	req, fail := sendRequest(b, sender.WorkspaceID, sender.ConnectorID, h.limits)
 	if fail != nil {
 		return Sent{}, fail
@@ -255,6 +266,12 @@ func (h *handler) admit(r *http.Request, request *seen, other string) (_ sendtok
 	done = func() {}
 	now := h.now()
 	address := clientAddress(r)
+	token, given := bearer(r.Header)
+	if h.admission.Dead(token, now) {
+		f := unauthorized(given)
+		f.quiet = true
+		return sendtoken.Sender{}, done, f
+	}
 	if wait := h.gate.address(address, now); wait > 0 {
 		return sendtoken.Sender{}, done, limited(wait, "this address sends too many requests; send again after Retry-After")
 	}
@@ -267,7 +284,6 @@ func (h *handler) admit(r *http.Request, request *seen, other string) (_ sendtok
 	}
 	// A refusal that needs no lookup takes none of the pod's room; the rest are looked up or
 	// admitted in it.
-	token, given := bearer(r.Header)
 	admitted, decided := h.admission.Prescreen(address, token, now)
 	if !decided {
 		leave, ok := h.gate.addressPlace(address)
@@ -289,12 +305,7 @@ func (h *handler) admit(r *http.Request, request *seen, other string) (_ sendtok
 	case sendtoken.Unavailable:
 		return sendtoken.Sender{}, done, unavailable(nil)
 	default:
-		if !given {
-			return sendtoken.Sender{}, done, &failure{status: http.StatusUnauthorized, code: codeUnauthorized, challenge: "Bearer",
-				message: "send one Authorization: Bearer header with a send token (hx_ev_) of this source"}
-		}
-		return sendtoken.Sender{}, done, &failure{status: http.StatusUnauthorized, code: codeInvalidToken, challenge: `Bearer error="invalid_token"`,
-			message: "the send token is malformed, unknown or revoked"}
+		return sendtoken.Sender{}, done, unauthorized(given)
 	}
 	sender := admitted.Bearer
 	request.sender = sender
@@ -302,6 +313,16 @@ func (h *handler) admit(r *http.Request, request *seen, other string) (_ sendtok
 		return sendtoken.Sender{}, done, &failure{status: http.StatusNotFound, code: codeNotFound, message: other}
 	}
 	return sender, done, nil
+}
+
+// unauthorized is a 401 for a request with no live send token: given says it bore one.
+func unauthorized(given bool) *failure {
+	if !given {
+		return &failure{status: http.StatusUnauthorized, code: codeUnauthorized, challenge: "Bearer",
+			message: "send one Authorization: Bearer header with a send token (hx_ev_) of this source"}
+	}
+	return &failure{status: http.StatusUnauthorized, code: codeInvalidToken, challenge: `Bearer error="invalid_token"`,
+		message: "the send token is malformed, unknown or revoked"}
 }
 
 // backendFailure answers the backend's refusal of a send by its status:

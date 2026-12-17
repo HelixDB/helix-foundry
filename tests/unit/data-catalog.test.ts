@@ -96,7 +96,7 @@ describe("categories", () => {
 
 describe("the catalog", () => {
   it("holds every kind once, enterprise first and API sources last", () => {
-    const kinds = CATALOG.filter((e) => !e.teams && !e.provider).map(
+    const kinds = CATALOG.filter((e) => !e.teams && !e.provider && !e.clay).map(
       (e) => e.kind,
     );
     expect([...kinds].sort()).toEqual([...KINDS].sort());
@@ -148,6 +148,7 @@ describe("the catalog", () => {
       "sevdesk",
       "dealhub",
       "events",
+      "clay",
     ]);
   });
 
@@ -195,6 +196,23 @@ describe("the catalog", () => {
     );
     const stripe = CATALOG.find((e) => e.kind === "stripe")!;
     expect(catalogDescription(stripe, true)).toBe(stripe.description);
+  });
+
+  it("offers Clay as an API source, under a slug of its own", () => {
+    expect(catalogEntry("clay")).toMatchObject({
+      kind: "events",
+      title: "Clay",
+      group: "agent",
+      clay: true,
+    });
+    expect(catalogTitle("clay")).toBe("Clay");
+    expect(catalogEntry("events")?.clay).toBeUndefined();
+    const clay = catalogEntry("clay")!;
+    expect(catalogDescription(clay, true)).toBe(clay.description);
+    expect(clay.description).toBe(
+      "Rows of your Clay tables, sent by an HTTP API column as they’re enriched",
+    );
+    expect(connectorCategory(catalogEntry("clay")!.kind)).toBe("applications");
   });
 
   it("offers each hosted database as its first engine's form, under its provider's slug", () => {
@@ -330,7 +348,27 @@ describe("the kinds a workspace may add", () => {
       ]),
     ).toEqual([["microsoft365", "Microsoft Teams"]]);
     expect(found("http")).toEqual([]);
-    expect(found("http", true)).toEqual(["events"]);
+    expect(
+      addableKinds(every, { gateway: true, term: "http", overHttp: true }).map(
+        catalogSlug,
+      ),
+    ).toEqual(["events", "clay"]);
+    // Clay's tile shows only where the stamp takes pieces over HTTP.
+    expect(found("clay")).toEqual([]);
+    expect(
+      addableKinds(every, { gateway: true, term: "clay", overHttp: true }).map(
+        (k) => [catalogSlug(k), k.kind, k.title],
+      ),
+    ).toEqual([["clay", "events", "Clay"]]);
+    expect(
+      addableKinds(every, {
+        gateway: true,
+        category: "applications",
+        overHttp: true,
+      })
+        .slice(-2)
+        .map(catalogSlug),
+    ).toEqual(["events", "clay"]);
     expect(found("nothing like it")).toEqual([]);
   });
 

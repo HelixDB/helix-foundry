@@ -20,7 +20,8 @@ const OVER_HTTP = !!process.env.NEXT_PUBLIC_HELIX_EVENTS_URL;
 // kinds to choose from (./connect-data.tsx ConnectorPicker), and
 // /data/new/:kind, that kind's form under its logo and name (KindForm),
 // bound to an agent's sign-in by ?sign_in=<id>; /data/new/teams is
-// Microsoft 365's with Teams on, and /data/new/<provider> (rds, supabase…)
+// Microsoft 365's with Teams on, /data/new/clay an API source's with Clay's
+// guide, and /data/new/<provider> (rds, supabase…)
 // a hosted database's engine's with its guide. Once connected the
 // connection's page takes the form's place in the history, so Back goes to
 // the kinds. Members are told an owner or admin adds data; they may still
@@ -50,7 +51,9 @@ export function NewConnectionPage() {
     qc = useQueryClient(),
     [params, setParams] = useSearchParams(),
     signIn = params.get("sign_in");
-  const entry = catalogEntry(kind);
+  // Clay can only POST: without the stamp's HTTP door it is no connector.
+  const found = catalogEntry(kind),
+    entry = found?.clay && !OVER_HTTP ? undefined : found;
   const done = async (connector: Connector, message: string) => {
     void qc.invalidateQueries({ queryKey: [id, "connectors"] });
     notify(message);
@@ -89,6 +92,7 @@ export function NewConnectionPage() {
             key={`${kind} ${signIn}`}
             kind={entry.kind}
             teams={!!entry.teams}
+            clay={!!entry.clay}
             provider={entry.provider}
             signIn={signIn}
             onKind={(k) =>

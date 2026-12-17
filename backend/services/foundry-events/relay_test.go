@@ -300,7 +300,7 @@ func TestRelaySlackCalls(t *testing.T) {
 		}
 	}
 
-	// A token the backend finds revoked is forgotten: its next call is looked up again.
+	// A token the backend finds revoked is dead: its next call is refused with no lookup.
 	f.backend.mu.Lock()
 	f.backend.answer = func(string) error { return status.Error(codes.Unauthenticated, "revoked") }
 	f.backend.mu.Unlock()
@@ -314,7 +314,7 @@ func TestRelaySlackCalls(t *testing.T) {
 		http.StatusUnauthorized, codeInvalidToken)
 	f.backend.mu.Lock()
 	defer f.backend.mu.Unlock()
-	assert.Equal(t, lookups+1, f.backend.lookups)
+	assert.Equal(t, lookups, f.backend.lookups)
 }
 
 func TestRelayInstallAndRevoke(t *testing.T) {

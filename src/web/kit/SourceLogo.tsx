@@ -5,6 +5,7 @@ import {
   Globe2,
   ReceiptText,
   Rocket,
+  Sheet,
   Workflow,
   type LucideIcon,
   Waypoints,
@@ -115,10 +116,16 @@ const labels: Record<string, string> = {
   // No kind: a Microsoft 365 connection with Teams on (the Data area's
   // catalog has an entry of its own for it).
   teams: "Microsoft Teams",
+  // No kind either: an API source that a Clay table's HTTP API column sends
+  // to (the catalog's Clay entry).
+  clay: "Clay",
 };
-// Kinds without a logo file draw these.
+// Kinds without a logo file draw these. Clay grants no licence to its logo
+// for others' products, so its tile draws a sheet, as SAP HANA's draws a
+// generic mark.
 const generic: Record<string, LucideIcon> = {
   events: Braces,
+  clay: Sheet,
   neo4j: Waypoints,
   upload: FileUp,
   rest: Globe2,

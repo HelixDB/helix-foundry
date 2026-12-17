@@ -2,7 +2,9 @@ import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { noPosixSh, posixSh, posixShellEnv } from "./posix-sh";
 import {
+  clayBodyExample,
   eventSourceCurl,
+  eventSourceSendUrl,
   eventSourcePiecesExample,
   eventSourcePrompt,
   type EventSourcePromptInput,
@@ -580,8 +582,8 @@ describe("eventSourcePrompt over HTTP", () => {
       "The rules under Send hold, with `data` for `data_json`: the piece itself as a JSON object, not as text.",
     ],
     [
-      "client_token required",
-      "`client_token` is required: a send without one is refused.",
+      "client_token optional, and what leaving it out does",
+      "`client_token` is optional, and worth sending: without one, Foundry takes the body for the send, so the same body sent again within the same minute is stored once, and a retry after that stores the pieces again (which changes nothing, as pieces are merged by id). With one, a retry is the same send whenever it comes.",
     ],
     [
       "the size",
@@ -662,5 +664,81 @@ describe("eventSourcePrompt over HTTP", () => {
     const link =
       "https://foundry.example.com/data/connections/c1?workspace=ws1&token=new";
     expect(text.split(link).length - 1).toBe(3);
+  });
+});
+
+describe("eventSourceSendUrl", () => {
+  it("matches the example", () => {
+    expect(
+      eventSourceSendUrl({
+        eventsUrl: "https://ingest.helix-db.com",
+        sourceId: "c1",
+      }),
+    ).toBe("https://ingest.helix-db.com/v1/sources/c1/pieces");
+  });
+
+  it("escapes the source id as one path segment, as the curl does", () => {
+    const eventsUrl = "https://ingest.example.com";
+    expect(eventSourceSendUrl({ eventsUrl, sourceId: "c/1 x" })).toBe(
+      "https://ingest.example.com/v1/sources/c%2F1%20x/pieces",
+    );
+    expect(eventSourceCurl({ eventsUrl, sourceId: "c/1" })).toContain(
+      `"${eventSourceSendUrl({ eventsUrl, sourceId: "c/1" })}"`,
+    );
+  });
+});
+
+describe("clayBodyExample", () => {
+  // What Clay sends once it puts a row's values where the body names its
+  // columns (`/Column`): text inside the quotes, a number bare.
+  const filled = (row: Record<string, string>) =>
+    Object.entries(row).reduce(
+      (body, [column, value]) => body.split(`/${column}`).join(value),
+      clayBodyExample(),
+    );
+
+  it("matches the example", () => {
+    expect(
+      JSON.parse(clayBodyExample().replace("/Employee Count", "120")).pieces[0]
+        .id,
+    ).toBe("/Domain");
+  });
+
+  it("is one piece a row, keyed by its domain, with no client_token", () => {
+    const body = JSON.parse(
+      filled({
+        Domain: "acme.example",
+        "Company Name": "Acme",
+        "Employee Count": "120",
+        "Claygent Summary": "Makes anvils.",
+      }),
+    );
+    expect(body).toEqual({
+      pieces: [
+        {
+          id: "acme.example",
+          data: {
+            domain: "acme.example",
+            company: "Acme",
+            employees: 120,
+            summary: "Makes anvils.",
+          },
+        },
+      ],
+    });
+    expect(body).not.toHaveProperty("client_token");
+  });
+
+  it("names its columns only as Clay's body editor inserts them", () => {
+    expect(
+      [...clayBodyExample().matchAll(/\/[A-Z][\w ]*/g)].map((m) => m[0]),
+    ).toEqual([
+      "/Domain",
+      "/Domain",
+      "/Company Name",
+      "/Employee Count",
+      "/Claygent Summary",
+    ]);
+    expect(clayBodyExample()).toBe(clayBodyExample());
   });
 });

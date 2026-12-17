@@ -100,7 +100,7 @@ type FoundryEventSourceOutput struct {
 	PendingPieces  int64                        `json:"pending_pieces" jsonschema:"Pieces no sync has read yet."`
 	Capacity       EventSourceCapacityOutput    `json:"capacity"`
 	TokenURL       string                       `json:"token_url,omitempty" jsonschema:"The source's page in Foundry, where a person makes a send token (hx_ev_) for a sender that isn't them; no tool returns one."`
-	SendURL        string                       `json:"send_url,omitempty" jsonschema:"An app without an MCP client can POST the same pieces here, data as a JSON object, with a send token as its bearer and a client_token on every send; absent on a stamp without the HTTP endpoint."`
+	SendURL        string                       `json:"send_url,omitempty" jsonschema:"An app without an MCP client can POST the same pieces here, data as a JSON object, with a send token as its bearer and, to make a retry safe, a client_token (left out, Foundry takes the body for the send within a minute); absent on a stamp without the HTTP endpoint."`
 	PiecesSetID    string                       `json:"pieces_set_id,omitempty" jsonschema:"The source's own document set: its newest pieces as Markdown documents, which generate_ontology reads with event_sources mode extraction (document_set_ids never names it). Absent without a text field, and until a sync has made a document of a piece."`
 	Extraction     *EventSourceExtractionOutput `json:"extraction,omitempty" jsonschema:"The source's set as entity extraction reads it; present exactly when pieces_set_id is."`
 }
@@ -493,7 +493,7 @@ type CreateEventSourceResult struct {
 	// TokenURL is where a person makes the source a send token; empty on a stamp that doesn't name
 	// the website.
 	TokenURL string `json:"token_url"`
-	SendURL  string `json:"send_url,omitempty" jsonschema:"An app without an MCP client can POST the same pieces here, data as a JSON object, with a send token as its bearer and a client_token on every send; absent on a stamp without the HTTP endpoint."`
+	SendURL  string `json:"send_url,omitempty" jsonschema:"An app without an MCP client can POST the same pieces here, data as a JSON object, with a send token as its bearer and, to make a retry safe, a client_token (left out, Foundry takes the body for the send within a minute); absent on a stamp without the HTTP endpoint."`
 	SendTool string `json:"send_tool"`
 }
 
