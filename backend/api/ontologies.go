@@ -358,7 +358,8 @@ func (s *Service) foundryOntologyToProto(ctx context.Context, o *foundrymodel.Fo
 		}
 		out.Subgraphs = ontologySubgraphsToProto(subgraphs)
 	}
-	// No live plan: every plan route refuses a grantee, and its entry's
-	// name may be of what is withheld.
+	if out.LivePlan, err = s.livePlanOf(ctx, o.ID); err != nil {
+		return nil, err
+	}
 	return out, nil
 }

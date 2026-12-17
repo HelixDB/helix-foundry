@@ -53,8 +53,8 @@ func ExampleExpand() {
 
 func ExampleValidate() {
 	plan := model.DraftPlan{Entries: []model.PlanEntry{
-		{Name: "support", Mode: model.PlanEntryDraft, Uses: []string{"billing"}, Sources: []model.PlanSourceRef{table("public.tickets")}},
-		{Name: "billing", Mode: model.PlanEntryDraft, Sources: []model.PlanSourceRef{table("public.invoices")}},
+		{Name: "support", Description: "Tickets.", Mode: model.PlanEntryDraft, Uses: []string{"billing"}, Sources: []model.PlanSourceRef{table("public.tickets")}},
+		{Name: "billing", Description: "Invoices.", Mode: model.PlanEntryDraft, Sources: []model.PlanSourceRef{table("public.invoices")}},
 	}}
 	fmt.Println(ontologyplan.Validate(plan, nil, ontologyplan.Caps{UnitCap: 16, MaxTables: 200}))
 	plan.Entries[0], plan.Entries[1] = plan.Entries[1], plan.Entries[0]
