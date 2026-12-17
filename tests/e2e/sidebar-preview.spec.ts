@@ -172,6 +172,9 @@ test("opens after a moment, switches after a shorter one, and closes on Escape, 
   await page.getByRole("link", { name: "New chat" }).focus();
   await page.waitForTimeout(500);
   await expect(card(page)).toHaveCount(0);
+  // Ontologies, Agents, then Dashboards.
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(link(sidebar(page), "Dashboards")).toBeFocused();
   await expect(miniature(page).locator("h1")).toHaveText("Dashboards");
@@ -188,13 +191,13 @@ test("opens after a moment, switches after a shorter one, and closes on Escape, 
   // Enter on the link is the way in from the keyboard; on the page already
   // open it closes the card.
   await page.keyboard.press("Shift+Tab");
-  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
   await expect(link(sidebar(page), "Agents")).toBeFocused();
   await expect(card(page)).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(card(page)).toHaveCount(0);
   await expect(page).toHaveURL(/\/agents\/new$/);
-  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
   await expect(card(page)).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/dashboards$/);
