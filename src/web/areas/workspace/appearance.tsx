@@ -1,5 +1,16 @@
-import { Panel, Segmented, useMedia } from "../../kit";
-import { fontOptions, useFont, type FontPreference } from "../../shell/font";
+import { useId } from "react";
+import {
+  LETTER_SPACING,
+  TEXT_WIDTH,
+  type TextSetting,
+} from "../../../shared/font";
+import { Button, Panel, Segmented, useMedia } from "../../kit";
+import {
+  fontOptions,
+  useFont,
+  useTextSetting,
+  type FontPreference,
+} from "../../shell/font";
 import { usePreviewsSetting } from "../../shell/page-preview-setting";
 import {
   themeOptions,
@@ -18,6 +29,76 @@ const FONT_COPY: Record<FontPreference, string> = {
   "helix-mono": "Helix’s monospace, for all of Foundry’s text.",
   geist: "A sans-serif for text, with Geist Mono for code and figures.",
 };
+
+const MINUS = "\u2212";
+// What each slider's value reads as, beside it and to a screen reader.
+const widthText = (v: number) => `${v}%`;
+const spacingText = (v: number) =>
+  v === 0 ? "0em" : `${v < 0 ? MINUS : "+"}${Math.abs(v) / 100}em`;
+
+function TextSlider({
+  setting,
+  label,
+  text,
+}: {
+  setting: TextSetting;
+  label: string;
+  text: (value: number) => string;
+}) {
+  const [value, setValue] = useTextSetting(setting),
+    id = useId();
+  return (
+    <>
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        type="range"
+        min={setting.min}
+        max={setting.max}
+        step={setting.step}
+        value={value}
+        aria-valuetext={text(value)}
+        onChange={(e) => setValue(Number(e.target.value))}
+      />
+      <output htmlFor={id}>{text(value)}</output>
+    </>
+  );
+}
+
+// Helix Mono's letter spacing and letter width, as the whole app shows
+// them at once. A reset puts both back to Foundry's defaults.
+function HelixMonoSliders() {
+  const [width, setWidth] = useTextSetting(TEXT_WIDTH),
+    [spacing, setSpacing] = useTextSetting(LETTER_SPACING),
+    changed =
+      width !== TEXT_WIDTH.initial || spacing !== LETTER_SPACING.initial;
+  return (
+    <>
+      <div className="wk-sliders">
+        <TextSlider
+          setting={LETTER_SPACING}
+          label="Letter spacing"
+          text={spacingText}
+        />
+        <TextSlider setting={TEXT_WIDTH} label="Text width" text={widthText} />
+      </div>
+      <div className="wk-sliders-foot">
+        <p className="wk-note">Text width 100% is Helix Mono as released.</p>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={!changed}
+          onClick={() => {
+            setWidth(TEXT_WIDTH.initial);
+            setSpacing(LETTER_SPACING.initial);
+          }}
+        >
+          Reset
+        </Button>
+      </div>
+    </>
+  );
+}
 
 export function AppearanceTab() {
   const [font, setFont] = useFont(),
@@ -51,6 +132,7 @@ export function AppearanceTab() {
               ))}
             </div>
           </fieldset>
+          {font === "helix-mono" && <HelixMonoSliders />}
         </div>
       </Panel>
       <Panel
