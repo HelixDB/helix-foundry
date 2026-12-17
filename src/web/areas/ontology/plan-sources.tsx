@@ -1,7 +1,16 @@
 import "./plan.css";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { DataGrid, FilterBar, plural, type GridColumn } from "../../kit";
+import { TriangleAlert } from "lucide-react";
+import {
+  Button,
+  DataGrid,
+  FilterBar,
+  SkeletonText,
+  plural,
+  type GridColumn,
+} from "../../kit";
+import { sentence } from "../../api";
 import { useWorkspace } from "../../ui";
 import { connectorsQuery } from "../data/data-api";
 import {
@@ -11,6 +20,7 @@ import {
 import type { PlanSourceRef } from "../../../shared/wfe";
 import { planSourceOptions, withNamed, type SourceOption } from "./plan-forms";
 import { sourceKey } from "./plan-model";
+import { Callout } from "./parts";
 import { isSampleConnector, isSampleSet } from "./sample";
 
 // A subgraph plan's sources as a table-level grid: a row per source (a
@@ -21,16 +31,20 @@ import { isSampleConnector, isSampleSet } from "./sample";
 /**
  * The sources a plan of this workspace can name (planSourceOptions), the
  * sample company's left out unless `keepSample` (the sample's own
- * ontology); undefined while what they come from is read.
+ * ontology): loading while what they come from is read, or the first read
+ * that failed, with a retry of the failed ones.
  */
-export function usePlanSourceOptions(
-  keepSample: boolean,
-): SourceOption[] | undefined {
+export type PlanSourceOptions =
+  | { state: "loading" }
+  | { state: "error"; error: Error; retrying: boolean; retry: () => void }
+  | { state: "ready"; options: SourceOption[] };
+
+export function usePlanSourceOptions(keepSample: boolean): PlanSourceOptions {
   const { id } = useWorkspace();
   const connectors = useQuery(connectorsQuery(id)),
     sets = useQuery(documentSetQueries.list(id)),
     documents = useQuery(documentQueries.workspace(id));
-  return useMemo(
+  const options = useMemo(
     () =>
       connectors.data && sets.data && documents.data
         ? planSourceOptions({
@@ -42,6 +56,37 @@ export function usePlanSourceOptions(
           })
         : undefined,
     [connectors.data, sets.data, documents.data, keepSample],
+  );
+  if (options) return { state: "ready", options };
+  const failed = [connectors, sets, documents].filter((q) => q.isError);
+  if (failed.length === 0) return { state: "loading" };
+  return {
+    state: "error",
+    error: failed[0].error as Error,
+    retrying: failed.some((q) => q.isFetching),
+    retry: () => failed.forEach((q) => void q.refetch()),
+  };
+}
+
+/** What shows in the grid's place until its options are ready. */
+export function PlanSourcesPending({
+  sources,
+}: {
+  sources: Exclude<PlanSourceOptions, { state: "ready" }>;
+}) {
+  if (sources.state === "loading") return <SkeletonText lines={4} />;
+  return (
+    <Callout
+      icon={TriangleAlert}
+      tone="danger"
+      title="Couldn’t read the workspace’s sources"
+      text={sentence(sources.error.message)}
+      action={
+        <Button size="sm" pending={sources.retrying} onClick={sources.retry}>
+          Retry
+        </Button>
+      }
+    />
   );
 }
 

@@ -75,7 +75,11 @@ import {
   sourceLabel,
 } from "./parts";
 import { PlanCallout } from "./plan-live";
-import { generateOntology, ontologyQueries } from "./queries";
+import {
+  generateOntology,
+  ontologyQueries,
+  proposeOntologyPlan,
+} from "./queries";
 import { isSampleConnector, isSampleSet } from "./sample";
 import { ontologyName, useOntology } from "./scope";
 import { useSampleOntology } from "./use-sample-ontology";
@@ -216,6 +220,11 @@ export function SetupFlow({
     const s = readNewOntology(id);
     return s?.ontologyId === o ? s : null;
   });
+  // The wizard's Plan subgraphs first, kept for this ontology: its setup
+  // proposes the plan, as the wizard would have, where the deployment
+  // drafts subgraphs.
+  const subgraphPlans = useQuery(ontologyQueries.list(id)).data?.subgraphPlans,
+    planning = saved?.planMode === "plan" && !!subgraphPlans;
   const before = saved || asked;
   const [chosen, setChosen] = useState<Set<string> | null>(() =>
       back
@@ -357,7 +366,14 @@ export function SetupFlow({
     setPending(true);
     setError(null);
     try {
-      await generateOntology(id, o, wizard.request);
+      await (planning
+        ? proposeOntologyPlan(
+            id,
+            o,
+            { ...wizard.request, loadWhenDone: true },
+            "wizard",
+          )
+        : generateOntology(id, o, wizard.request));
       if (saved) forgetNewOntology(id);
       setParams({}, { replace: true });
     } catch (e) {
@@ -635,7 +651,11 @@ export function SetupFlow({
                                   }
                                   onClick={() => void generate()}
                                 >
-                                  {failed ? "Try again" : "Generate"}
+                                  {failed
+                                    ? "Try again"
+                                    : planning
+                                      ? "Plan subgraphs"
+                                      : "Generate"}
                                 </Button>
                               )}
                             </div>

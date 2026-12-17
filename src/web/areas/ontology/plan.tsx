@@ -81,7 +81,11 @@ import {
   type PlanField,
   type PlanProblem,
 } from "./plan-model";
-import { PlanSourceGrid, usePlanSourceOptions } from "./plan-sources";
+import {
+  PlanSourceGrid,
+  PlanSourcesPending,
+  usePlanSourceOptions,
+} from "./plan-sources";
 import {
   ontologyQueries,
   planQueries,
@@ -358,6 +362,15 @@ function PlanView({
           <ProposedPlan
             plan={plan}
             base={base}
+            baseError={
+              baseVersion.isError
+                ? {
+                    error: baseVersion.error,
+                    retrying: baseVersion.isFetching,
+                    retry: () => void baseVersion.refetch(),
+                  }
+                : null
+            }
             hueNames={hueNames}
             manages={manages}
             confirming={acting === "confirm"}
@@ -452,14 +465,17 @@ function ActionError({
 function ProposedPlan({
   plan,
   base,
+  baseError,
   hueNames,
   manages,
   confirming,
   onConfirm,
 }: {
   plan: wfe.OntologyPlan;
-  // Undefined while the version it was made over is read.
+  // Undefined while the version it was made over is read, or when that
+  // read failed (baseError).
   base: PlanBase | undefined;
+  baseError: { error: Error; retrying: boolean; retry: () => void } | null;
   hueNames: string[];
   manages: boolean;
   confirming: boolean;
@@ -538,15 +554,22 @@ function ProposedPlan({
     edit(next);
     void flush();
   };
-  const options = usePlanSourceOptions(useSampleOntology()?.id === o);
+  const sources = usePlanSourceOptions(useSampleOntology()?.id === o),
+    options = sources.state === "ready" ? sources.options : undefined;
   // The run's settings, until Confirm.
+  // The ceiling follows the newest estimate until the person types one
+  // (null until then): Confirm then sends none, and the WFE takes the
+  // estimate's.
   const suggested = Number(plan.estimate?.ceilingUsdMicros || 0);
-  const [ceilingText, setCeilingText] = useState(
-      suggested > 0 ? usdField(suggested) : "",
-    ),
+  const [typedCeiling, setCeilingText] = useState<string | null>(null),
     [review, setReview] = useState(plan.reviewAfterFirst ?? true),
     [load, setLoad] = useState(!!plan.loadWhenDone);
-  const ceiling = ceilingText.trim() ? usdMicros(ceilingText) : undefined;
+  const ceilingText =
+    typedCeiling ?? (suggested > 0 ? usdField(suggested) : "");
+  const ceiling =
+    typedCeiling !== null && typedCeiling.trim()
+      ? usdMicros(typedCeiling)
+      : undefined;
   const about = (entry: number, field: PlanField) =>
     problems
       .filter((p) => p.entry === entry && p.field === field)
@@ -699,10 +722,10 @@ function ProposedPlan({
         subtitle="Tick what each subgraph drafts from. A source may sit in several subgraphs."
         padded={false}
       >
-        {options ? (
+        {sources.state === "ready" ? (
           <PlanSourceGrid
             label="Sources of the plan’s subgraphs"
-            options={options}
+            options={sources.options}
             maxHeight={420}
             columns={shown.entries.map((e, i) => ({
               name: String(i),
@@ -718,7 +741,7 @@ function ProposedPlan({
             }
           />
         ) : (
-          <SkeletonText lines={4} />
+          <PlanSourcesPending sources={sources} />
         )}
       </Panel>
       {(shown.leftOut ?? []).length > 0 && (
@@ -817,6 +840,23 @@ function ProposedPlan({
                 action={
                   <Button size="sm" onClick={() => void flush()}>
                     Try again
+                  </Button>
+                }
+              />
+            )}
+            {baseError && (
+              <Callout
+                icon={TriangleAlert}
+                tone="danger"
+                title="Couldn’t read the version this plan builds on"
+                text={`Confirm waits until it can be checked against it. ${sentence(baseError.error.message)}`}
+                action={
+                  <Button
+                    size="sm"
+                    pending={baseError.retrying}
+                    onClick={baseError.retry}
+                  >
+                    Retry
                   </Button>
                 }
               />
@@ -1221,12 +1261,13 @@ function SourceGrid({
   hueNames: string[];
 }) {
   const { id: o } = useOntology();
-  const options = usePlanSourceOptions(useSampleOntology()?.id === o);
-  if (!options) return <SkeletonText lines={4} />;
+  const sources = usePlanSourceOptions(useSampleOntology()?.id === o);
+  if (sources.state !== "ready")
+    return <PlanSourcesPending sources={sources} />;
   return (
     <PlanSourceGrid
       label="Sources of the plan’s subgraphs"
-      options={options.filter((op) =>
+      options={sources.options.filter((op) =>
         (plan.plan?.entries ?? []).some((e) =>
           e.sources.some((s) => sourceKey(s) === op.key),
         ),

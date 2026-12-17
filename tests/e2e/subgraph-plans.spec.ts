@@ -331,6 +331,21 @@ test("a plan's page edits it in place, checked as it is typed, and saves it on l
     page.getByRole("region", { name: "1. refunds" }).getByLabel("Description"),
   ).toHaveValue("Refunds and the invoices they return.");
 
+  // The ceiling follows the estimate until one is typed, then stays.
+  const ceiling = page.getByLabel("Ceiling");
+  await expect(ceiling).toHaveValue("0.38");
+  await page
+    .getByRole("checkbox", { name: "customers (Stripe) in refunds" })
+    .check();
+  await expect(page.getByText(/^About \$0\.50 and /)).toBeVisible();
+  await expect(ceiling).toHaveValue("0.75");
+  await ceiling.fill("2");
+  await page
+    .getByRole("checkbox", { name: "customers (Stripe) in refunds" })
+    .uncheck();
+  await expect(page.getByText(/^About \$0\.25 and /)).toBeVisible();
+  await expect(ceiling).toHaveValue("2");
+
   // A ceiling that isn't an amount keeps it from starting.
   await page.getByLabel("Ceiling").fill("lots");
   await expect(

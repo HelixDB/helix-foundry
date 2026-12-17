@@ -4,14 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ListPlus, TriangleAlert } from "lucide-react";
 import type { OntologyVersion, PlanSourceRef } from "../../../shared/wfe";
 import { ApiError, sentence } from "../../api";
-import {
-  Button,
-  Dialog,
-  Panel,
-  Select,
-  SkeletonText,
-  formatNumber,
-} from "../../kit";
+import { Button, Dialog, Panel, Select, formatNumber } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { SettingsLinked } from "../workspace/ai-gate";
@@ -33,7 +26,11 @@ import {
   subgraphHue,
   type PlanField,
 } from "./plan-model";
-import { PlanSourceGrid, usePlanSourceOptions } from "./plan-sources";
+import {
+  PlanSourceGrid,
+  PlanSourcesPending,
+  usePlanSourceOptions,
+} from "./plan-sources";
 import { createOntologyPlan } from "./queries";
 import * as subgraphs from "./subgraphs";
 
@@ -299,10 +296,10 @@ export function SubgraphPlanForm({
         subtitle={`What ${title} drafts from. A source may sit in several subgraphs.`}
         padded={false}
       >
-        {options ? (
+        {options.state === "ready" ? (
           <PlanSourceGrid
             label={`Sources of ${title}`}
-            options={options}
+            options={options.options}
             columns={[
               {
                 name: title,
@@ -323,7 +320,7 @@ export function SubgraphPlanForm({
             }
           />
         ) : (
-          <SkeletonText lines={4} />
+          <PlanSourcesPending sources={options} />
         )}
         {fieldError(about("sources"))}
       </Panel>

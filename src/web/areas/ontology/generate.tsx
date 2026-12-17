@@ -392,8 +392,13 @@ export function GeneratePage() {
     add: `Draft one new subgraph over version ${newest.data?.version?.version ?? ""}. Every other subgraph stays exactly as it is.`,
     redraft: `Redraft one subgraph of version ${newest.data?.version?.version ?? ""}; every other subgraph stays exactly as it is. A redraft can only add to what other subgraphs read of it.`,
   }[mode];
-  // A ?mode= link waits for the modes before it shows anything.
-  const waiting = modes.kind === "loading" && params.has("mode");
+  // A ?mode= link waits for the modes (the flag, then the versions) before
+  // it shows anything, so no One draft form shows in the meantime; a read
+  // that failed says so with a retry rather than waiting for ever.
+  const linked = params.has("mode"),
+    modesFailed = linked && (list.isError || versions.isError),
+    waiting =
+      linked && !modesFailed && (list.isPending || modes.kind === "loading");
   // No <form>: the pickers open the Data area's connection form, a form of
   // its own, whose submit would bubble to this one.
   return (
@@ -415,7 +420,26 @@ export function GeneratePage() {
           title={mode === "draft" ? "Generate an ontology" : MODE_WORDS[mode]}
           subtitle={subtitle}
         />
-        {waiting ? (
+        {modesFailed ? (
+          <EmptyState
+            icon={Sparkles}
+            title="Couldn’t read how this ontology drafts"
+            text={sentence(
+              (list.error ?? versions.error)?.message || "Try again.",
+            )}
+            action={
+              <Button
+                pending={list.isFetching || versions.isFetching}
+                onClick={() => {
+                  if (list.isError) void list.refetch();
+                  if (versions.isError) void versions.refetch();
+                }}
+              >
+                Retry
+              </Button>
+            }
+          />
+        ) : waiting ? (
           <SkeletonText lines={6} />
         ) : subgraphMode ? (
           <div className="on-stack">
