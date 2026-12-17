@@ -141,13 +141,6 @@ func (k *apolloKind) Changes(ctx context.Context, src Source, tables []Table, cu
 	return encodeJSON(out), nil
 }
 
-func minTime(a, b time.Time) time.Time {
-	if b.Before(a) {
-		return b
-	}
-	return a
-}
-
 // changedContacts writes, through emit, every contact updated at or after
 // since, reading the team's contacts newest first by their last update and
 // stopping at the first one updated before it. More than apolloChangedCap

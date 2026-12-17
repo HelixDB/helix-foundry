@@ -249,8 +249,9 @@ func (f *apolloFake) answer(r *http.Request, body map[string]any) any {
 				return c
 			})
 		}
-		if _, ok := f.total[path]; !ok {
-			total = len(rows)
+		total = len(rows)
+		if n, ok := f.total[path]; ok {
+			total = n
 		}
 	}
 	// Apollo pages every search by page and per_page, whether or not its
@@ -875,5 +876,45 @@ func TestApolloSyncOneTable(t *testing.T) {
 		if c.path != "/api/v1/opportunity_stages" {
 			t.Fatalf("reading deal stages called %s", c.path)
 		}
+	}
+}
+
+// The fake's schema check catches an answer Apollo wouldn't send.
+func TestApolloFakeChecksSchemas(t *testing.T) {
+	published := apolloSchemasOf(t)["/api/v1/contacts/search"]
+	for _, answer := range []string{
+		`{"contacts":[{"id":"c-1","title":5}]}`,
+		`{"contacts":[{"id":"c-1","contact_campaign_statuses":[{"id":"x"}]}]}`,
+		`{"contacts":[],"pagination":{"total_entries":"many"}}`,
+	} {
+		var v any
+		_ = json.Unmarshal([]byte(answer), &v)
+		if err := published.resolved.Validate(v); err == nil {
+			t.Errorf("%s passed Apollo's schema", answer)
+		}
+	}
+}
+
+func TestApolloDecode(t *testing.T) {
+	contacts, _ := apolloSourceOf("contacts")
+	lists, _ := apolloSourceOf("lists")
+	for body, want := range map[string]string{
+		`{"contacts":null,"pagination":{"total_entries":0}}`:          "",
+		`{"contacts":[{"id":"c"}],"pagination":{"total_entries":"7"}}`: "",
+		`{"pagination":{"total_entries":0}}`:                          "has no contacts list",
+		`{"contacts":[{"name":"x"}]}`:                                 "a record with no id",
+		`{"contacts":["c"]}`:                                          "not an object",
+		`not json`:                                                    "decode Apollo",
+	} {
+		_, err := contacts.decode([]byte(body))
+		if (want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", body, err, want)
+		}
+	}
+	if a, err := contacts.decode([]byte(`{"contacts":[{"id":"c"}],"pagination":{"total_entries":"7"}}`)); err != nil || a.total != 7 {
+		t.Fatalf("a count as a string: %+v, %v", a, err)
+	}
+	if a, err := lists.decode([]byte(`[{"_id":"l-1"}]`)); err != nil || len(a.rows) != 1 || a.total != -1 {
+		t.Fatalf("a bare list: %+v, %v", a, err)
 	}
 }

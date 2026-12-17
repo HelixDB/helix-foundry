@@ -88,7 +88,7 @@ func (a *apolloTeam) serve(t *testing.T) string {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		rows := slices.Clone(a.records[r.URL.Path])
+		rows := append([]map[string]any{}, a.records[r.URL.Path]...)
 		if day := r.URL.Query().Get("opportunity_updated_at[min]"); day != "" {
 			rows = slices.DeleteFunc(rows, func(row map[string]any) bool { return fmt.Sprint(row["updated"]) < day })
 		}

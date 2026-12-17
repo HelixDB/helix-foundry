@@ -746,8 +746,9 @@ func (s apolloSource) decode(body []byte) (apolloAnswer, error) {
 		if err := dec.Decode(&answer); err != nil {
 			return a, fmt.Errorf("decode Apollo %s: %w", s.path, err)
 		}
-		list, ok := answer[s.field].([]any)
-		if !ok {
+		raw, present := answer[s.field]
+		list, ok := raw.([]any)
+		if !ok && (!present || raw != nil) {
 			return a, fmt.Errorf("apollo %s: the answer has no %s list", s.path, s.field)
 		}
 		items = list
