@@ -503,8 +503,9 @@ type OntologyScope struct {
 	Dependents []OntologyScopeDependent `json:"dependents"`
 }
 
-// OntologyScopeBridge is a foreign key from an own source to an interface
-// one: its column pairs, and the constraint's name when the source has one.
+// OntologyScopeBridge is a foreign key between an own source and an
+// interface one, either way: From's columns, each paired with the To column
+// it references, and the constraint's name when the source has one.
 type OntologyScopeBridge struct {
 	From       string      `json:"from"`
 	To         string      `json:"to"`

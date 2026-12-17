@@ -1,9 +1,13 @@
 package ontologyplan_test
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 
+	"github.com/helixdb/helix-foundry/backend/connector"
 	"github.com/helixdb/helix-foundry/backend/ontologyplan"
+	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -101,4 +105,104 @@ func ExampleNext() {
 	// {Entry:0 Mode:draft Counted:true}
 	// {Reason:review Entry:0 Detail:}
 	// {Entry:1 Mode:draft Counted:false}
+}
+
+// shop is a workspace with one PostgreSQL connection syncing accounts, an
+// API source whose table has rows and whose pieces fill a set, and a set of
+// notes: what the examples resolve.
+type shop struct{}
+
+func (shop) ListConnectors(context.Context, string) ([]*model.Connector, error) {
+	return []*model.Connector{
+		{ID: "conn_shop", WorkspaceID: "ws_1", Kind: "postgres", Name: "Shop", Config: json.RawMessage(`{"host":"db","database":"shop"}`)},
+		{ID: "conn_events", WorkspaceID: "ws_1", Kind: model.ConnectorKindEvents, Name: "Signals", Config: json.RawMessage(`{"text_field":"body"}`)},
+	}, nil
+}
+
+func (shop) ListConnectorTables(_ context.Context, _, connectorID string) ([]*model.ConnectorTable, error) {
+	if connectorID == "conn_events" {
+		return []*model.ConnectorTable{{TableName: "events", SyncID: "sync_e", RowCount: 12}}, nil
+	}
+	return []*model.ConnectorTable{{TableName: "accounts", SyncID: "sync_1"}}, nil
+}
+
+func (shop) ListFoundryDocumentSets(context.Context, string) ([]*model.FoundryDocumentSet, error) {
+	return shopSets, nil
+}
+
+func (shop) ListFoundryDocumentsByID(context.Context, string, []string) (map[string]*model.FoundryDocument, error) {
+	return map[string]*model.FoundryDocument{}, nil
+}
+
+func (shop) CountReadableFoundryTextDocuments(context.Context, string, []string) (int, error) {
+	return 3, nil
+}
+
+func (shop) GetOntologyGeneration(context.Context, string, string) (*model.OntologyGeneration, error) {
+	return nil, store.ErrNotFound
+}
+
+var shopSets = []*model.FoundryDocumentSet{
+	{ID: "set_notes", Name: "Notes", Documents: 3},
+	{ID: "set_pieces", Name: "Pieces", Documents: 12,
+		Owner: &model.FoundryDocumentSetOwner{ConnectorID: "conn_events", ConnectorKind: model.ConnectorKindEvents, Stream: connector.EventsStream}},
+}
+
+// usable is an AI setting that allows model work.
+type usable struct{}
+
+func (usable) Usable(context.Context, string) error { return nil }
+
+func ExampleStepInput() {
+	plan := &model.OntologyPlan{ID: "plan_1", WorkspaceID: "ws_1", OntologyID: "ont_1", CreatedByUserID: "user_1",
+		Plan: model.DraftPlan{Entries: []model.PlanEntry{{Name: "core", Description: "Accounts.", Mode: model.PlanEntryDraft,
+			Sources: []model.PlanSourceRef{{Source: model.PlanTable{ConnectorID: "conn_shop", Table: "accounts"}}, {Source: model.PlanSet{SetID: "set_notes"}}}}}}}
+	deps := ontologyplan.Deps{Store: shop{}, AI: usable{}, MaxTables: 200}
+	gen, refusal, err := ontologyplan.StepInput(context.Background(), deps, plan, ontologyplan.Enqueue{Entry: 0, Mode: model.PlanStepDraft, Counted: true}, nil)
+	fmt.Println(*gen.Title, gen.Input.Tables, gen.Input.DocumentSetIDs, len(gen.Input.Scope.Sources), *gen.Input.Plan, refusal, err)
+	// A redraft needs a version to build on.
+	_, refusal, _ = ontologyplan.StepInput(context.Background(), deps, plan, ontologyplan.Enqueue{Entry: 0, Mode: model.PlanStepRedraft}, nil)
+	fmt.Println(refusal.Reason, refusal.Message)
+	// Output:
+	// Draft core [{conn_shop accounts sync_1}] [set_notes] 2 {plan_1 0 draft true} <nil> <nil>
+	// refused core needs the version the plan builds on, and this ontology has none: draft it whole first
+}
+
+func ExampleRefusal_Hold() {
+	refusal := &ontologyplan.Refusal{Reason: model.HoldRefused, Message: "sales read accounts from a connection that was deleted"}
+	fmt.Printf("%+v\n", refusal.Hold(1))
+	// Output: {Reason:refused Entry:1 Detail:sales read accounts from a connection that was deleted}
+}
+
+func ExampleEventSourceTable() {
+	connectors, _ := shop{}.ListConnectors(context.Background(), "ws_1")
+	table, err := ontologyplan.EventSourceTable(context.Background(), shop{}, connectors[1])
+	fmt.Println(table, err)
+	// Output: {conn_events events sync_e} <nil>
+}
+
+func ExampleEventSourceSet() {
+	connectors, _ := shop{}.ListConnectors(context.Background(), "ws_1")
+	for _, sets := range [][]*model.FoundryDocumentSet{shopSets, nil} {
+		set, err := ontologyplan.EventSourceSet(connectors[1], sets)
+		fmt.Printf("%q %v\n", set, err)
+	}
+	// Output:
+	// "set_pieces" <nil>
+	// "" the API source "Signals" has no pieces as documents yet: send some, and wait for its next sync (about a minute)
+}
+
+func ExampleDraftSet() {
+	set, err := ontologyplan.DraftSet(shopSets, "set_notes")
+	fmt.Println(set.Name, err)
+	_, err = ontologyplan.DraftSet(shopSets, "set_pieces")
+	fmt.Println(err)
+	// Output:
+	// Notes <nil>
+	// document set set_pieces holds the API source conn_events's pieces: choose that source in event_sources with mode extraction
+}
+
+func ExampleReadSets() {
+	fmt.Println(ontologyplan.ReadSets(shopSets, []string{"set_pieces", "set_gone", "set_notes"}))
+	// Output: [set_notes set_pieces] <nil>
 }
