@@ -349,6 +349,50 @@
       "description": "An Azure OpenAI resource's endpoint: https on a host of `openai.azure.com`,\n`cognitiveservices.azure.com` or `services.ai.azure.com`, with no port, user, query or\nfragment, and no path but `/openai` or `/openai/v1`. It is kept as `{origin}/openai/v1`,\nthe form Foundry sends whatever URL of the resource its user pasted.",
       "type": "string"
     },
+    "BridgeRepr": {
+      "description": "A bridge as JSON writes it.",
+      "type": "object",
+      "properties": {
+        "columns": {
+          "description": "Each pair: a column of `from`, and the column of `to` it references.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "constraint": {
+          "description": "The foreign key's name in its database, when it has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "description": "The source whose columns reference `to`.",
+          "type": "string"
+        },
+        "to": {
+          "description": "The source they reference.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "columns"
+      ]
+    },
     "CompatApi": {
       "description": "The OpenAI API an OpenAI-compatible server speaks.",
       "oneOf": [
@@ -467,6 +511,25 @@
       "required": [
         "columns",
         "references"
+      ]
+    },
+    "DependentRepr": {
+      "description": "A dependent as JSON writes it.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "What it holds, as the plan says it.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name.",
+          "$ref": "#/$defs/SubgraphName"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "description"
       ]
     },
     "DocumentFile": {
@@ -652,6 +715,17 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "scope": {
+                  "description": "The one subgraph the session drafts, when it drafts one (since 4.49.0): a new\nsubgraph with no base, or one of a split base, every other item as the base has it.\nLeft out, the session drafts the whole draft, as before. Over a base, the Start\nreads the `verdict` of each gated item of the base's review: one of another\nsubgraph is carried, so the session owes no evidence for it, and none may be\nmissing or `refused`. `feedback` and `continue` keep the scope from the state.",
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Scope"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "workflow": {
                   "description": "What the user does, in their words.",
@@ -1233,6 +1307,65 @@
         }
       ]
     },
+    "Scope": {
+      "description": "The subgraph a scoped turn drafts, and what it reads; see the [module docs](self).\n\nRead from JSON, it holds:\n- `subgraph`, a subgraph's name ([`SubgraphName`]);\n- `description`, what it holds: not blank, at most [`MAX_SUBGRAPH_DESCRIPTION`] bytes\n  trimmed, and kept trimmed;\n- `uses`, the subgraphs it uses, each once and never itself;\n- `sources`, the sources it drafts: at least one, each once;\n- `interface`, sources of the subgraphs it uses that it may read, each once and none of\n  its own;\n- `bridges`, foreign keys from or to its own sources: each end a source of `sources` or\n  `interface` and at least one its own, at least one pair of columns, none blank, and a\n  constraint's name, when given, not blank;\n- `dependents`, the subgraphs drafted after it that use it: each a subgraph's name with a\n  description as `description`'s, each once, neither the subgraph itself nor one it uses.\n\nEvery refusal names the field it is about, `scope.` first.",
+      "type": "object",
+      "properties": {
+        "bridges": {
+          "description": "Foreign keys between `sources` and `interface`, at least one end the scope's own.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/BridgeRepr"
+          }
+        },
+        "dependents": {
+          "description": "The subgraphs drafted after this one that use it.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/DependentRepr"
+          }
+        },
+        "description": {
+          "description": "What it holds, as the plan says it: at most 240 bytes, trimmed. Over a base that\ndeclares the subgraph, the same as the base's.",
+          "type": "string"
+        },
+        "interface": {
+          "description": "The sources of the subgraphs it uses that the turn may read, each a source the request\nsends and none of `sources`.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "sources": {
+          "description": "The sources the turn drafts: at least one, each a source the request sends.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "subgraph": {
+          "description": "The subgraph the turn drafts: an existing subgraph of the base, or a new one.",
+          "$ref": "#/$defs/SubgraphName"
+        },
+        "uses": {
+          "description": "The subgraphs it uses, as the plan says them: each a subgraph the base declares (none\nwithout a base), and, over a base that declares the subgraph, the same as the base's.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SubgraphName"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "subgraph",
+        "description",
+        "sources"
+      ]
+    },
     "SourceAccess": {
       "description": "How to read a source. A presigned URL for a file is not taken yet: the readers read local\npaths.",
       "oneOf": [
@@ -1415,6 +1548,30 @@
         "access",
         "fingerprint"
       ]
+    },
+    "SubgraphName": {
+      "description": "A subgraph's name: a lower-case letter, then lower-case letters, digits or `_`, at most 64 bytes, and not `all`, `auto`, `bridges`, `default`, `foundry`, `none` or `foundry_…`.",
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "not": {
+        "anyOf": [
+          {
+            "enum": [
+              "all",
+              "auto",
+              "bridges",
+              "default",
+              "foundry",
+              "none"
+            ]
+          },
+          {
+            "pattern": "^foundry_"
+          }
+        ]
+      },
+      "pattern": "^[a-z][a-z0-9_]*$"
     },
     "TurnModels": {
       "description": "The models a turn runs on: one drafts, and scoped extraction previews extract and verify.",
