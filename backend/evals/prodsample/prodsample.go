@@ -150,14 +150,32 @@ func collect(flow string, cs []candidate, o Options, skipped map[string]int) (Se
 }
 
 // external is the SQL condition that user column col's person is outside the
-// excluded domains, with its arguments: a user who is gone counts as
-// excluded (no email to tell by).
+// excluded domains and their subdomains, with its arguments: a user who is
+// gone or deleted counts as excluded (no email to tell by, and nothing of
+// theirs is kept).
 func external(col string, domains []string) (string, []any) {
-	cond := []string{"EXISTS (SELECT 1 FROM users ux WHERE ux.id = " + col}
+	return outside("ux", "ux.id = "+col, domains)
+}
+
+// externalOrKey is external, or, for a row col leaves empty (an agent key's:
+// no person), that its workspace wsCol has a live member outside the domains,
+// so a key of Helix's own workspace is left out with its people.
+func externalOrKey(col, wsCol string, domains []string) (string, []any) {
+	ext, args := external(col, domains)
+	member, margs := outside("uy", "uy.id IN (SELECT mx.user_id FROM workspace_members mx WHERE mx.workspace_id = "+wsCol+
+		" AND mx.deleted_at IS NULL)", domains)
+	return "((" + col + " IS NULL AND " + member + ") OR " + ext + ")", append(margs, args...)
+}
+
+// outside is that a live user alias, matched by where, has an email outside
+// every domain and its subdomains.
+func outside(alias, where string, domains []string) (string, []any) {
+	cond := []string{"EXISTS (SELECT 1 FROM users " + alias + " WHERE " + where, alias + ".deleted_at IS NULL"}
 	args := []any{}
 	for _, d := range domains {
-		cond = append(cond, "LOWER(ux.email) NOT LIKE ?")
-		args = append(args, "%@"+strings.ToLower(d))
+		d = strings.ToLower(d)
+		cond = append(cond, "LOWER("+alias+".email) NOT LIKE ?", "LOWER("+alias+".email) NOT LIKE ?")
+		args = append(args, "%@"+d, "%."+d)
 	}
 	return strings.Join(cond, " AND ") + ")", args
 }

@@ -68,16 +68,22 @@ func world(t *testing.T) *sql.DB {
 		// The hosted host's members table, which a local install lacks.
 		{`CREATE TABLE IF NOT EXISTS workspace_members (id CHAR(26) PRIMARY KEY, workspace_id CHAR(26) NOT NULL,
 			user_id CHAR(26) NOT NULL, role VARCHAR(16) NOT NULL, deleted_at DATETIME(6) NULL)`, nil},
-		{`INSERT INTO users (id, email, display_name) VALUES ('UA', 'ada@acme.test', 'A'), ('UB', 'bo@globex.test', 'B'),
-			('UG', 'gil@globex.test', 'G'), ('US', 'sam@Helix-DB.com', 'S')`, nil},
+		// Hosted's users are soft-deleted; a local install's aren't.
+		{`ALTER TABLE users ADD COLUMN deleted_at DATETIME(6) NULL`, nil},
+		{`INSERT INTO users (id, email, display_name, deleted_at) VALUES ('UA', 'ada@acme.test', 'A', NULL), ('UB', 'bo@globex.test', 'B', NULL),
+			('UG', 'gil@globex.test', 'G', NULL), ('US', 'sam@Helix-DB.com', 'S', NULL), ('UT', 'qa@testmail.helix-db.com', 'T', NULL),
+			('UD', 'gone@acme.test', 'D', '2026-12-02')`, nil},
 		{`INSERT INTO workspace_members (id, workspace_id, user_id, role) VALUES ('M1', 'WA', 'UA', 'owner'),
-			('M2', 'WB', 'UB', 'admin'), ('M3', 'WB', 'UG', 'member'), ('M4', 'WS', 'US', 'owner')`, nil},
+			('M2', 'WB', 'UB', 'admin'), ('M3', 'WB', 'UG', 'member'), ('M4', 'WS', 'US', 'owner'), ('M5', 'WS', 'UT', 'owner'),
+			('M6', 'WA', 'UD', 'member')`, nil},
 		{`INSERT INTO foundry_restricted_members (workspace_id, user_id) VALUES ('WB', 'UG')`, nil},
 		{`INSERT INTO foundry_ontologies (id, workspace_id, name, project_id, tenant_id, current_version_id, client_token, created_by_user_id, live_key)
 			VALUES ('OA', 'WA', 'Customer contracts', 'P1', 'T1', 'VA', 'ca', 'UA', 1),
 			       ('OSA', 'WA', ?, 'P1', 'T2', 'VSA', 'csa', 'UA', 1),
 			       ('OSB', 'WB', ?, 'P2', 'T3', 'VSB', 'csb', 'UB', 1),
 			       ('OS', 'WS', 'Staff graph', 'P3', 'T4', 'VS', 'cs', 'US', 1)`, []any{SampleOntologyName, SampleOntologyName}},
+		{`INSERT INTO foundry_ontologies (id, workspace_id, name, project_id, tenant_id, current_version_id, client_token, created_by_user_id, live_key, deleted_at)
+			VALUES ('OX', 'WA', 'Deleted graph', 'P1', 'T5', NULL, 'cx', 'UA', NULL, '2026-12-02')`, nil},
 		{`INSERT INTO foundry_ontology_versions (id, workspace_id, ontology_id, version, format, definition, source) VALUES
 			('VA', 'WA', 'OA', 1, 'agent_bundle', ?, 'generated'), ('VSA', 'WA', 'OSA', 1, 'agent_bundle', ?, 'generated'),
 			('VSB', 'WB', 'OSB', 1, 'agent_bundle', ?, 'generated'), ('VS', 'WS', 'OS', 1, 'agent_bundle', ?, 'generated')`,
@@ -85,7 +91,10 @@ func world(t *testing.T) *sql.DB {
 		{`INSERT INTO foundry_agent_threads (id, workspace_id, user_id, kind, title) VALUES
 			('TA1', 'WA', 'UA', 'chat', 'Overdue invoices'), ('TA2', 'WA', 'UA', 'chat', 'Renewals'),
 			('TA3', 'WA', 'UA', 'chat', 'hi'), ('TA4', 'WA', 'UA', 'chat', 'Pipeline'), ('TA5', 'WA', 'UA', 'automation', 'Run'),
-			('TB1', 'WB', 'UB', 'chat', 'Churn'), ('TG1', 'WB', 'UG', 'chat', 'Tickets'), ('TS1', 'WS', 'US', 'chat', 'Staff')`, nil},
+			('TB1', 'WB', 'UB', 'chat', 'Churn'), ('TG1', 'WB', 'UG', 'chat', 'Tickets'), ('TS1', 'WS', 'US', 'chat', 'Staff'),
+			('TT1', 'WS', 'UT', 'chat', 'QA'), ('TD1', 'WA', 'UD', 'chat', 'Gone user'), ('TSL', 'WA', 'UA', 'chat', 'Slack')`, nil},
+		{`INSERT INTO foundry_agent_threads (id, workspace_id, user_id, kind, title, deleted_at) VALUES
+			('TDEL', 'WA', 'UA', 'chat', 'Deleted', '2026-12-02')`, nil},
 	}
 	turn := func(id, ws, thread, user, kind, input, page string, at time.Time) struct {
 		q    string
@@ -98,8 +107,8 @@ func world(t *testing.T) *sql.DB {
 		return struct {
 			q    string
 			args []any
-		}{`INSERT INTO foundry_agent_turns (id, workspace_id, thread_id, user_id, runtime, kind, input, status, max_usd_micros, page_context, created_at, finished_at)
-			VALUES (?, ?, ?, ?, 'api', ?, ?, 'done', 1, ?, ?, ?)`, []any{id, ws, thread, user, kind, input, pc, at, at}}
+		}{`INSERT INTO foundry_agent_turns (id, workspace_id, thread_id, user_id, runtime, kind, input, status, max_usd_micros, page_context, created_at, finished_at, surface)
+			VALUES (?, ?, ?, ?, 'api', ?, ?, 'done', 1, ?, ?, ?, IF(? = 'TSL', 'slack', 'site'))`, []any{id, ws, thread, user, kind, input, pc, at, at, thread}}
 	}
 	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	stmts = append(stmts,
@@ -113,6 +122,10 @@ func world(t *testing.T) *sql.DB {
 		turn("X8", "WB", "TG1", "UG", "message", "How many open tickets do accounts have?", "", t0),
 		turn("X9", "WS", "TS1", "US", "message", "Staff testing message about invoices", "", t0),
 		turn("XOLD", "WA", "TA1", "UA", "message", "older", `{"ontology_id":"OA","time_zone":"Europe/London"}`, t0.Add(-time.Minute)),
+		turn("XT", "WS", "TT1", "UT", "message", "Subdomain staff testing invoices", "", t0),
+		turn("XD", "WA", "TD1", "UD", "message", "Deleted user asking about invoices", "", t0),
+		turn("XSL", "WA", "TSL", "UA", "message", "Asked in Slack about overdue invoices", "", t0),
+		turn("XDEL", "WA", "TDEL", "UA", "message", "Deleted chat about invoices", "", t0),
 	)
 	q := func(id, ws, ont, user, text, origin string) struct {
 		q    string
@@ -122,13 +135,16 @@ func world(t *testing.T) *sql.DB {
 			q    string
 			args []any
 		}{`INSERT INTO foundry_questions (id, workspace_id, ontology_id, load_id, version_id, thread_id, question, status, max_usd_micros, asked_by_user_id, origin, created_at, finished_at)
-			VALUES (?, ?, ?, 'L', 'V', ?, ?, 'answered', 1, ?, ?, ?, ?)`, []any{id, ws, ont, id, text, user, origin, t0, t0}}
+			VALUES (?, ?, ?, 'L', 'V', ?, ?, 'answered', 1, NULLIF(?, ''), ?, ?, ?)`, []any{id, ws, ont, id, text, user, origin, t0, t0}}
 	}
 	stmts = append(stmts,
 		q("QA1", "WA", "OA", "UA", "How many contracts renew in March?", "web"),
 		q("QA2", "WA", "OSA", "UA", "Which customers are overdue?", "founder"),
 		q("QB1", "WB", "OSB", "UB", "Top accounts by revenue", "mcp"),
 		q("QS1", "WS", "OS", "US", "Staff question", "web"),
+		q("QK1", "WB", "OSB", "", "A key's question", "mcp"),
+		q("QK2", "WS", "OS", "", "A key's question in Helix's workspace", "mcp"),
+		q("QX1", "WA", "OX", "UA", "Asked of a deleted ontology", "web"),
 	)
 	for _, s := range stmts {
 		if _, err := db.ExecContext(ctx, s.q, s.args...); err != nil {
@@ -242,8 +258,11 @@ func TestFounderRoutingFromADatabase(t *testing.T) {
 	if tags := by["prod-founder-routing-ta2"].Tags; !slices.Contains(tags, "no-page") {
 		t.Errorf("ta2 tags %v", tags)
 	}
-	if _, ok := by["prod-founder-routing-ts1"]; ok {
-		t.Error("staff sampled")
+	// Staff (and a subdomain's), a deleted user, a Slack chat and a deleted chat.
+	for _, id := range []string{"ts1", "tt1", "td1", "tsl", "tdel"} {
+		if _, ok := by["prod-founder-routing-"+id]; ok {
+			t.Errorf("%s sampled", id)
+		}
 	}
 }
 
@@ -281,11 +300,12 @@ func TestAskQuestionsFromADatabase(t *testing.T) {
 	for _, r := range set.ToLabel {
 		by[r.ID] = r.Tags
 	}
-	if len(by) != 3 || by["prod-ask-qs1"] != nil {
+	// Staff, a key of Helix's workspace and a deleted ontology are left out.
+	if len(by) != 4 || by["prod-ask-qs1"] != nil || by["prod-ask-qk2"] != nil || by["prod-ask-qx1"] != nil {
 		t.Fatalf("rows %v", by)
 	}
 	if !slices.Contains(by["prod-ask-qa2"], "sample") || !slices.Contains(by["prod-ask-qa1"], "own-data") ||
-		!slices.Contains(by["prod-ask-qb1"], "origin:mcp") {
+		!slices.Contains(by["prod-ask-qb1"], "origin:mcp") || !slices.Contains(by["prod-ask-qk1"], "asker:key") {
 		t.Errorf("tags %v", by)
 	}
 }

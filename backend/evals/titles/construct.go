@@ -17,7 +17,8 @@ const maxConstructedKeywords = 12
 //
 // ok is false when the message doesn't tell its language plainly, is written
 // in a script without spaces (whose topic words can't be told apart here),
-// or names no topic word (a greeting): a person labels those.
+// names no topic word (a greeting), or more than a gold holds (a long message
+// whose ask can't be told from its background): a person labels those.
 //
 // A title that names the topic in other words ("Revenue trend" for "how much
 // money did we make") misses every keyword: constructed gold is scored apart
@@ -40,11 +41,11 @@ func GoldFromMessage(msg string) (Gold, bool) {
 		if utf8.RuneCountInString(w) < 4 || genericWords[w] || stopWords[w] || seen[w] || isNumber(w) {
 			continue
 		}
+		if len(keys) == maxConstructedKeywords {
+			return Gold{}, false
+		}
 		seen[w] = true
 		keys = append(keys, w)
-		if len(keys) == maxConstructedKeywords {
-			break
-		}
 	}
 	if len(keys) == 0 {
 		return Gold{}, false
@@ -123,6 +124,11 @@ could does doing done down during each every from further have having here into 
 need only other over right same should some such than that their theirs them then there these they this those
 through today under until very want were what when where which while whom whose will with would your yours
 please thanks thank tell give show list find many much know now
+understand understanding looking working trying make making check checking think going using used
+currently really last next month week year time first latest recent recently whole able also anything everything
+zeig zeigen letzte letzten nächste monat woche jahr
+dernier dernière mois semaine année
+último última semana
 aber alle als auch bitte dass dein diese dieser dieses durch eine einem einen einer haben heute hier können mehr
 nach nicht noch oder sein sind über unser unsere viele vom wann warum welche welcher welches wenn werden wie wieviel zeige
 avec avoir bien ceux cette dans donne elle être faire leurs mais même montre nous pour plus quand quel quelle
@@ -135,15 +141,27 @@ alla anche come dove della delle dello mostra nostro però perché quale quali q
 
 // englishStem cuts an English plural to what its singular and plural both
 // start with, since a keyword matches from a word's start: "invoices" →
-// "invoice", "companies" → "compan". It leaves "business" and short words.
+// "invoice", "companies" → "compan", "businesses" → "business", "taxes" →
+// "tax". It leaves "business", "status" and short words.
 func englishStem(w string) string {
 	switch {
 	case len(w) > 5 && strings.HasSuffix(w, "ies"):
 		return w[:len(w)-3]
-	case len(w) > 4 && strings.HasSuffix(w, "s") && !strings.HasSuffix(w, "ss") && !strings.HasSuffix(w, "us"):
+	case len(w) > 4 && hasAnySuffix(w, "sses", "shes", "ches", "xes", "zes", "uses"):
+		return w[:len(w)-2]
+	case len(w) > 4 && strings.HasSuffix(w, "s") && !hasAnySuffix(w, "ss", "us", "is"):
 		return w[:len(w)-1]
 	}
 	return w
+}
+
+func hasAnySuffix(w string, sufs ...string) bool {
+	for _, s := range sufs {
+		if strings.HasSuffix(w, s) {
+			return true
+		}
+	}
+	return false
 }
 
 func isNumber(w string) bool {

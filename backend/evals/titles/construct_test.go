@@ -22,6 +22,10 @@ func TestGoldFromMessage(t *testing.T) {
 		{"Stripe Q3", false, "", nil},
 		{"", false, "", nil},
 		{"2024 2025 1234", false, "", nil},
+		// Words of asking name no topic.
+		{"Can you help me understand our customer churn this quarter?", true, English, []string{"customer", "churn", "quarter"}},
+		// More topic words than a gold holds: a person tells the ask apart.
+		{"We are a SaaS company selling analytics software to retail chains and logistics firms across Europe; which accounts expanded their seats, renewed contracts early, or opened support tickets about billing integrations?", false, "", nil},
 	} {
 		g, ok := GoldFromMessage(tc.msg)
 		if ok != tc.ok || g.Language != tc.lang {
@@ -70,7 +74,8 @@ func TestGuessLanguageTie(t *testing.T) {
 func TestEnglishStem(t *testing.T) {
 	for in, want := range map[string]string{
 		"invoices": "invoice", "companies": "compan", "business": "business", "status": "status",
-		"bus": "bus", "ties": "ties", "orders": "order",
+		"bus": "bus", "ties": "ties", "orders": "order", "businesses": "business", "taxes": "tax",
+		"addresses": "address", "statuses": "status", "branches": "branch", "analysis": "analysis",
 	} {
 		if got := englishStem(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)

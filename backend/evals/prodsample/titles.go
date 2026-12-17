@@ -8,8 +8,10 @@ import (
 	"github.com/helixdb/helix-foundry/backend/evals/titles"
 )
 
-// Titles samples the titles eval: the first message of each person's Founder
-// chat (never an agent's run), which is what agent.Titler titles. A message
+// Titles samples the titles eval: the first message of each person's live
+// Founder chat on the site (never an agent's run, a deleted chat, or one
+// started in Slack, whose text Helix deletes on a schedule people are told
+// of), which is what agent.Titler titles. A message
 // whose language and topic words are plain gets constructed gold
 // (titles.GoldFromMessage, tagged gold:constructed); any other is labelled
 // by a person, with the title production wrote beside it as context.
@@ -20,10 +22,11 @@ func Titles(ctx context.Context, db *sql.DB, o Options) (Set, error) {
 	ext, args := external("th.user_id", o.ExcludeDomains)
 	q := `SELECT th.id, th.workspace_id, t.input, COALESCE(th.title, '')
 		FROM foundry_agent_threads th
-		JOIN foundry_agent_turns t ON t.thread_id = th.id AND t.kind = 'message'
-		WHERE th.kind = 'chat' AND th.created_at >= ? AND ` + ext + `
+		JOIN foundry_agent_turns t ON t.thread_id = th.id AND t.kind = 'message' AND t.surface = 'site' AND NOT t.read_only
+		WHERE th.kind = 'chat' AND th.deleted_at IS NULL AND th.created_at >= ? AND ` + ext + `
 		AND t.created_at = (SELECT MIN(t2.created_at) FROM foundry_agent_turns t2
-			WHERE t2.thread_id = th.id AND t2.kind = 'message')`
+			WHERE t2.thread_id = th.id AND t2.kind = 'message')
+		ORDER BY th.id, t.id`
 	var cs []candidate
 	skipped := map[string]int{}
 	err := readOnly(ctx, db, func(tx *sql.Tx) error {

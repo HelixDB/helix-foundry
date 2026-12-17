@@ -11,7 +11,9 @@ import (
 )
 
 // FounderRouting samples the founder-routing eval: the first message of each
-// person's Founder chat, as the turn saw it (who sent it, by their role, and
+// person's live Founder chat on the site (the eval's request is the site's;
+// a Slack turn's prompt differs, and its text is deleted on a schedule), as
+// the turn saw it (who sent it, by their role, and
 // the page they were on, named as the turn named it). Its first request has
 // no history, as the eval's has none, so only first messages are faithful.
 // Every case is labelled by a person: which first moves are right is a
@@ -24,12 +26,13 @@ func FounderRouting(ctx context.Context, db *sql.DB, o Options) (Set, error) {
 	q := `SELECT th.id, th.workspace_id, th.user_id, t.input, t.page_context,
 			COALESCE(m.role, ''), r.user_id IS NOT NULL
 		FROM foundry_agent_threads th
-		JOIN foundry_agent_turns t ON t.thread_id = th.id AND t.kind = 'message'
+		JOIN foundry_agent_turns t ON t.thread_id = th.id AND t.kind = 'message' AND t.surface = 'site' AND NOT t.read_only
 		LEFT JOIN workspace_members m ON m.workspace_id = th.workspace_id AND m.user_id = th.user_id AND m.deleted_at IS NULL
 		LEFT JOIN foundry_restricted_members r ON r.workspace_id = th.workspace_id AND r.user_id = th.user_id
-		WHERE th.kind = 'chat' AND th.created_at >= ? AND ` + ext + `
+		WHERE th.kind = 'chat' AND th.deleted_at IS NULL AND th.created_at >= ? AND ` + ext + `
 		AND t.created_at = (SELECT MIN(t2.created_at) FROM foundry_agent_turns t2
-			WHERE t2.thread_id = th.id AND t2.kind = 'message')`
+			WHERE t2.thread_id = th.id AND t2.kind = 'message')
+		ORDER BY th.id, t.id`
 	type row struct {
 		id, ws, msg, role string
 		page              []byte
@@ -89,15 +92,19 @@ func FounderRouting(ctx context.Context, db *sql.DB, o Options) (Set, error) {
 	return collect("founder-routing", cs, o, skipped)
 }
 
-// askerOf is who a member is to the eval: a restricted member is a grantee,
-// else their role; false for a person no longer a member.
+// askerOf is who a member is to the eval: their role, a restricted member
+// being a grantee only while their role is member (an owner or admin reads
+// the whole view, as access's callerOf has it); false for a person no
+// longer a member.
 func askerOf(role string, restricted bool) (founderrouting.Asker, bool) {
-	if restricted {
-		return founderrouting.Grantee, true
-	}
 	switch founderrouting.Asker(role) {
-	case founderrouting.Owner, founderrouting.Admin, founderrouting.Member:
+	case founderrouting.Owner, founderrouting.Admin:
 		return founderrouting.Asker(role), true
+	case founderrouting.Member:
+		if restricted {
+			return founderrouting.Grantee, true
+		}
+		return founderrouting.Member, true
 	}
 	return "", false
 }
@@ -127,7 +134,7 @@ func pageOf(ctx context.Context, db *sql.DB, raw []byte) (*founderrouting.Page, 
 	err := readOnly(ctx, db, func(tx *sql.Tx) error {
 		if p.OntologyID != "" {
 			var name string
-			switch err := tx.QueryRowContext(ctx, `SELECT name FROM foundry_ontologies WHERE id = ?`, p.OntologyID).Scan(&name); {
+			switch err := tx.QueryRowContext(ctx, `SELECT name FROM foundry_ontologies WHERE id = ? AND deleted_at IS NULL`, p.OntologyID).Scan(&name); {
 			case errors.Is(err, sql.ErrNoRows):
 				tags = append(tags, "ontology-gone")
 			case err != nil:

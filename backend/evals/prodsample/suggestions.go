@@ -27,10 +27,11 @@ func Suggestions(ctx context.Context, db *sql.DB, o Options) (Set, error) {
 	if err := o.Check(); err != nil {
 		return Set{}, err
 	}
-	ext, args := external("o.created_by_user_id", o.ExcludeDomains)
+	ext, args := externalOrKey("o.created_by_user_id", "o.workspace_id", o.ExcludeDomains)
 	q := `SELECT o.id, o.workspace_id, o.current_version_id, v.format, v.definition
 		FROM foundry_ontologies o JOIN foundry_ontology_versions v ON v.id = o.current_version_id
-		WHERE o.deleted_at IS NULL AND v.created_at >= ? AND ` + ext
+		WHERE o.deleted_at IS NULL AND v.created_at >= ? AND ` + ext + `
+		ORDER BY o.current_version_id`
 	type row struct{ ontology, ws, version string }
 	var read []row
 	skipped := map[string]int{}
@@ -48,7 +49,20 @@ func Suggestions(ctx context.Context, db *sql.DB, o Options) (Set, error) {
 			if err := rows.Scan(&r.ontology, &r.ws, &r.version, &format, &def); err != nil {
 				return err
 			}
-			h := sha256.Sum256(mustJSON(suggest.VersionOf(model.OntologyFormat(format), def)))
+			v := suggest.VersionOf(model.OntologyFormat(format), def)
+			// A version that can't be a case is left out before the pick, so
+			// it takes no workspace's or the limit's place.
+			switch {
+			case len(v.Types) == 0:
+				skipped["no_types"]++
+				continue
+			case caseInput(suggest.Input{Ontology: "-", Version: v}).Check() != nil:
+				// A Definition v1 may name two links alike, which the eval's
+				// agent-bundle input can't hold.
+				skipped["unreadable"]++
+				continue
+			}
+			h := sha256.Sum256(mustJSON(v))
 			if seen[h] {
 				skipped["same_version"]++
 				continue
@@ -77,21 +91,8 @@ func Suggestions(ctx context.Context, db *sql.DB, o Options) (Set, error) {
 				return nil
 			case err != nil:
 				return err
-			case len(in.Version.Types) == 0:
-				s.skip("no_types")
-				return nil
 			}
-			c := suggestions.In{Ontology: in.Ontology, Title: in.Title, Goal: in.Goal,
-				Questions: in.Version.Questions, Sets: in.Sets, Agents: suggestions.AgentsOn}
-			for _, t := range in.Version.Types {
-				c.Types = append(c.Types, suggestions.Type{Name: t.Name, Description: t.Description})
-			}
-			for _, l := range in.Version.Links {
-				c.Links = append(c.Links, suggestions.Link{Name: l.Name, From: l.From, To: l.To, Description: l.Description})
-			}
-			for _, cn := range in.Connectors {
-				c.Connectors = append(c.Connectors, suggestions.Connector{Name: cn.Name, Kind: cn.Kind})
-			}
+			c := caseInput(in)
 			tags := []string{"prod", "gold:none-needed", "no-setup"}
 			if sample {
 				tags = append(tags, "sample")
@@ -106,6 +107,22 @@ func Suggestions(ctx context.Context, db *sql.DB, o Options) (Set, error) {
 		}})
 	}
 	return collect("suggestions", cs, o, skipped)
+}
+
+// caseInput is a suggester input as the suggestions eval's input.
+func caseInput(in suggest.Input) suggestions.In {
+	c := suggestions.In{Ontology: in.Ontology, Title: in.Title, Goal: in.Goal,
+		Questions: in.Version.Questions, Sets: in.Sets, Agents: suggestions.AgentsOn}
+	for _, t := range in.Version.Types {
+		c.Types = append(c.Types, suggestions.Type{Name: t.Name, Description: t.Description})
+	}
+	for _, l := range in.Version.Links {
+		c.Links = append(c.Links, suggestions.Link{Name: l.Name, From: l.From, To: l.To, Description: l.Description})
+	}
+	for _, cn := range in.Connectors {
+		c.Connectors = append(c.Connectors, suggestions.Connector{Name: cn.Name, Kind: cn.Kind})
+	}
+	return c
 }
 
 // suggestInput is the worker's suggester input for a version, read through

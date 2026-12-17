@@ -80,18 +80,26 @@ func TestOptionsCheck(t *testing.T) {
 	}
 }
 
-// external asks for an existing user outside every domain, lowercased.
+// external asks for a live user outside every domain and its subdomains,
+// lowercased.
 func TestExternal(t *testing.T) {
-	sql, args := external("q.user_id", []string{"Helix-DB.com", "example.org"})
-	want := "EXISTS (SELECT 1 FROM users ux WHERE ux.id = q.user_id AND LOWER(ux.email) NOT LIKE ? AND LOWER(ux.email) NOT LIKE ?)"
+	sql, args := external("q.user_id", []string{"Helix-DB.com"})
+	want := "EXISTS (SELECT 1 FROM users ux WHERE ux.id = q.user_id AND ux.deleted_at IS NULL AND " +
+		"LOWER(ux.email) NOT LIKE ? AND LOWER(ux.email) NOT LIKE ?)"
 	if sql != want {
 		t.Errorf("sql %q", sql)
 	}
-	if !slices.Equal(args, []any{"%@helix-db.com", "%@example.org"}) {
+	if !slices.Equal(args, []any{"%@helix-db.com", "%.helix-db.com"}) {
 		t.Errorf("args %v", args)
 	}
-	if sql, args := external("x", nil); sql != "EXISTS (SELECT 1 FROM users ux WHERE ux.id = x)" || len(args) != 0 {
+	if sql, args := external("x", nil); sql != "EXISTS (SELECT 1 FROM users ux WHERE ux.id = x AND ux.deleted_at IS NULL)" || len(args) != 0 {
 		t.Errorf("no domains: %q %v", sql, args)
+	}
+	// A key's row asks its workspace's members; its arguments come first.
+	sql, args = externalOrKey("q.user_id", "q.workspace_id", []string{"a.com"})
+	if !strings.HasPrefix(sql, "((q.user_id IS NULL AND EXISTS (SELECT 1 FROM users uy WHERE uy.id IN (SELECT mx.user_id FROM workspace_members mx WHERE mx.workspace_id = q.workspace_id") ||
+		strings.Count(sql, "?") != len(args) || len(args) != 4 {
+		t.Errorf("or key: %q %v", sql, args)
 	}
 }
 
@@ -106,7 +114,10 @@ func TestAskerOf(t *testing.T) {
 		{"admin", false, founderrouting.Admin, true},
 		{"member", false, founderrouting.Member, true},
 		{"member", true, founderrouting.Grantee, true},
-		{"", true, founderrouting.Grantee, true},
+		// An owner or admin reads the whole view however restricted.
+		{"admin", true, founderrouting.Admin, true},
+		{"owner", true, founderrouting.Owner, true},
+		{"", true, "", false},
 		{"", false, "", false},
 		{"viewer", false, "", false},
 	} {

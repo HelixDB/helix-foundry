@@ -30,3 +30,6 @@ coverage
 
 # A local install's own Compose additions (local/README.md)
 /compose.override.yaml
+
+# Hillclimb runs: rows and traces may hold customer text.
+/.claude/hillclimb/

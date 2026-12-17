@@ -34,9 +34,17 @@ Everything runs on a box ([ec2.md](ec2.md)) launched with the `foundry-eval-samp
      --out s3://helix-foundry-eval-samples/$(date +%F) --since 2026-01-01 --seed $(date +%F) --limit 200 --per-workspace 3
    ```
 
-   Defaults: `--exclude-domain helix-db.com` (Helix's staff), 200 cases, 3 a workspace (so a heavy user doesn't make the sample theirs). The same seed over the same rows picks the same rows.
+   Defaults: `--exclude-domain helix-db.com` (Helix's staff, its subdomains too), 200 cases, 3 a workspace (so a heavy user doesn't make the sample theirs). The same seed over the same rows picks the same rows.
 
-3. Afterwards: `pscale password delete prod-backend main <id> --org helixdb`, `rm ~/.sample_dsn`, and terminate the box.
+3. Afterwards, by the password's name (its id never left the box):
+
+   ```bash
+   id=$(pscale password list prod-backend main --org helixdb --format json \
+     | jq -r --arg n "eval-sampler-$(date +%Y%m%d)" '.[] | select(.name==$n) | .id')
+   pscale password delete prod-backend main "$id" --org helixdb --force
+   ```
+
+   Then `shred -u ~/.sample_dsn` and terminate the box.
 
 The bucket `helix-foundry-eval-samples` (us-east-2) is private, KMS-encrypted, versioned and TLS-only. Each run writes `<date>/<flow>/{cases.json,to-label.jsonl,summary.json}`. `summary.json` holds counts only.
 
@@ -48,14 +56,15 @@ A person writes `labels.jsonl`, one `{"id": "...", "gold": {...}}` a line, in th
 /tmp/fe merge-labels founder-routing --to-label to-label.jsonl --labels labels.jsonl --out cases.json
 ```
 
-It refuses a label for no row, a row labelled twice, and a file the eval doesn't load. Rows without a label are left out and counted. A model may draft labels for a person to check, but never one under test: tag such gold with the model (`audit.md`).
+It refuses a label for no row, a row labelled twice, and a file the eval doesn't load. Rows without a label are left out and counted. Labels are a person's: a model drafting them would put customer text in a prompt (Rules).
 
 ## Running the eval on them
 
-Copy `cases.json` down on the box and pass `--cases`. Report `prod` and hand-written cases apart, and `gold:constructed` apart from `gold:human`: constructed titles gold misses a right title that names the topic in other words.
+On the box, copy `cases.json` down and run with `--cases cases.json --out ~/hc/<flow>/prod-<date>`. Its rows and traces hold customer text: never rsync that directory to the laptop (ec2.md's copy-back doesn't apply), push it to `s3://helix-foundry-eval-samples/<date>/<flow>/results/` and bring back only `summary.json`'s counts and scores. Report `prod` and hand-written cases apart, and `gold:constructed` apart from `gold:human`: constructed titles gold misses a right title that names the topic in other words.
 
 ## Rules
 
 - What a sample writes is customer data: the bucket or the box only, never git, a prompt to another tool or an outside judge.
 - Read through the reader role. The sampler reads in a read-only transaction whatever role it is given.
+- Never sampled: deleted chats, users and ontologies, chats started in Slack (Helix deletes their text on a schedule people are told of), and Helix's staff. An agent key's question counts only in a workspace with a member outside Helix.
 - `ask-questions` is for keys on the sample company's fixed load first. Own-data questions need that customer's load as it was when the question was asked.

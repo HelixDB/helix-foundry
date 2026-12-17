@@ -16,8 +16,9 @@ type AskQuestion struct {
 	ValidAt  string    `json:"valid_at,omitempty"`
 }
 
-// AskQuestions samples questions asked of the Analyst, its own or through
-// Founder, an agent or the MCP (tagged by origin), for keys a person writes:
+// AskQuestions samples questions asked of the Analyst's live ontologies, its
+// own or through Founder, an agent or the MCP (tagged by origin; an agent
+// key's, with no person, tagged asker:key), for keys a person writes:
 // what a right answer holds depends on the load it read. Those asked of the
 // sample company's ontology are tagged sample, as its load never changes, so
 // a key written once stays right. Context says how production ended it.
@@ -25,11 +26,12 @@ func AskQuestions(ctx context.Context, db *sql.DB, o Options) (Set, error) {
 	if err := o.Check(); err != nil {
 		return Set{}, err
 	}
-	ext, args := external("q.asked_by_user_id", o.ExcludeDomains)
+	ext, args := externalOrKey("q.asked_by_user_id", "q.workspace_id", o.ExcludeDomains)
 	q := `SELECT q.id, q.workspace_id, q.question, q.created_at, COALESCE(DATE_FORMAT(q.as_of, '%Y-%m-%d'), ''),
-			q.status, q.origin, o.name = ?
+			q.status, q.origin, o.name = ?, q.asked_by_user_id IS NULL
 		FROM foundry_questions q JOIN foundry_ontologies o ON o.id = q.ontology_id
-		WHERE q.created_at >= ? AND ` + ext
+		WHERE o.deleted_at IS NULL AND q.created_at >= ? AND ` + ext + `
+		ORDER BY q.id`
 	var cs []candidate
 	skipped := map[string]int{}
 	err := readOnly(ctx, db, func(tx *sql.Tx) error {
@@ -41,8 +43,8 @@ func AskQuestions(ctx context.Context, db *sql.DB, o Options) (Set, error) {
 		for rows.Next() {
 			var id, ws, question, validAt, status, origin string
 			var at time.Time
-			var sample bool
-			if err := rows.Scan(&id, &ws, &question, &at, &validAt, &status, &origin, &sample); err != nil {
+			var sample, key bool
+			if err := rows.Scan(&id, &ws, &question, &at, &validAt, &status, &origin, &sample, &key); err != nil {
 				return err
 			}
 			if strings.TrimSpace(question) == "" {
@@ -50,6 +52,9 @@ func AskQuestions(ctx context.Context, db *sql.DB, o Options) (Set, error) {
 				continue
 			}
 			tags := []string{"prod", "origin:" + origin}
+			if key {
+				tags = append(tags, "asker:key")
+			}
 			if sample {
 				tags = append(tags, "sample")
 			} else {
