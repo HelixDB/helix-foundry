@@ -2,7 +2,10 @@ import localFont from "next/font/local";
 
 /**
  * Helix Mono (github.com/HelixDB/helix-mono, OFL 1.1: fonts/helix-mono/OFL.txt),
- * self-hosted by next/font: every piece of the app's text. Its variable,
+ * self-hosted by next/font: every piece of the app's text. Foundry's copies
+ * are 4% narrower than the release (each glyph's outline and advance scaled
+ * by 0.96 horizontally; the faces have no width axis to do it in CSS), and
+ * workspace.css tracks them a little tighter still (`--hf-tracking`). Its variable,
  * `--font-helix-mono`, feeds the font tokens (`--hf-font-*`, workspace.css);
  * a root layout puts it on <html>.
  *

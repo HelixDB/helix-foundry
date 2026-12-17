@@ -14,6 +14,8 @@
     monospace;
   --hf-font-sans: var(--hf-font-mono);
   --hf-font-display: var(--hf-font-mono);
+  /* Helix Mono's tracking: a touch tighter than the face's own cells. */
+  --hf-tracking: -0.01em;
 
   --hf-text-xs: 11px;
   --hf-text-sm: 12px;
@@ -162,6 +164,7 @@
   --hf-font-mono:
     var(--font-geist-mono), ui-monospace, "SFMono-Regular", Menlo, Consolas,
     monospace;
+  --hf-tracking: normal;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -320,6 +323,15 @@ html,
 body {
   background: var(--hf-bg);
   color: var(--hf-text);
+}
+html {
+  letter-spacing: var(--hf-tracking);
+}
+button,
+input,
+select,
+textarea {
+  letter-spacing: inherit;
 }
 
 /* App root: everything inside the workspace shell. */
