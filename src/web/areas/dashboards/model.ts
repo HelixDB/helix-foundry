@@ -8,10 +8,12 @@ import type {
   FoundryDashboard,
   FoundryDashboardShare,
   OntologyQuery,
+  QueryBucket,
   QueryOutput,
   VisualKind,
 } from "../../../shared/wfe";
 import { DASHBOARD_REFUSALS } from "../../../shared/wfe";
+import { cycleOf } from "../../../shared/query-buckets";
 import {
   parseUnfilled,
   type Outcome,
@@ -645,6 +647,17 @@ export function tileGlyph(
   const one = isRecord(r) && ("count" in r || (!!agg && !agg.group_by));
   const groups = isRecord(r) && ("group_count" in r || !!agg?.group_by);
   if (one) return want === "table" ? "table" : "figure";
+  // A cyclic bucket's groups (hours of the day, days of the week) are bars
+  // in their cycle's order, a line hint's too (visualPlan).
+  const by = isRecord(r)
+    ? isRecord(r.group_count)
+      ? r.group_count
+      : isRecord(agg?.group_by)
+        ? agg.group_by
+        : undefined
+    : undefined;
+  if (want === "line" && cycleOf(by?.bucket as QueryBucket) !== undefined)
+    return "bar";
   if (want === "bar" || want === "line" || want === "table") return want;
   return groups ? "bar" : "table";
 }

@@ -315,7 +315,7 @@
           ]
         },
         {
-          "description": "Counts by value, most first, then by value with absent last; by a `bucket`, in time\norder with absent last.",
+          "description": "Counts by value, most first, then by value with absent last; by a `bucket`, in time\norder (an hour or a day of week in its cycle's) with absent last.",
           "type": "object",
           "properties": {
             "groups": {
@@ -381,7 +381,7 @@
           ]
         },
         {
-          "description": "An aggregate by groups, greatest first, then by value with absent last; by a `bucket`,\nin time order with absent last.",
+          "description": "An aggregate by groups, greatest first, then by value with absent last; by a `bucket`,\nin time order (an hour or a day of week in its cycle's) with absent last.",
           "type": "object",
           "properties": {
             "groups": {
@@ -445,14 +445,16 @@
       ]
     },
     "Bucket": {
-      "description": "A calendar period, in UTC.",
+      "description": "A calendar period, an hour of day or a day of week.",
       "type": "string",
       "enum": [
         "day",
         "week",
         "month",
         "quarter",
-        "year"
+        "year",
+        "hour_of_day",
+        "day_of_week"
       ]
     },
     "Cell": {
@@ -972,6 +974,12 @@
         "prop": {
           "description": "The property, or `name`.",
           "type": "string"
+        },
+        "time_zone": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -1010,6 +1018,12 @@
         "prop": {
           "description": "The property, or `name`.",
           "type": "string"
+        },
+        "time_zone": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,

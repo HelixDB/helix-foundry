@@ -1740,6 +1740,13 @@ const readGuideNotes = "Each read is an object with exactly one key, its kind: r
 	"type may be left out, and a value several entities share is refused, naming them. A query starts from ids, keys or text: " +
 	"text finds exact names, keys and identifiers first, then names that begin with it, then shared words, and rows keep that " +
 	"order unless order_by sets one. " +
+	// read_request.json says none of this: every Ask prompt carries it, and Ollama's floor
+	// leaves no room (the engine's docs/grpc.md, 4.46.0).
+	"A group_count or a group_by's bucket of a date or datetime is day, week (ISO), month, quarter or year, in time " +
+	"order, or hour_of_day (a datetime's, labelled \"00:00\" to \"23:00\") or day_of_week (\"Mon\" to \"Sun\"), " +
+	"in the cycle's order with a limit of at least 24 or 7, so every hour or day is kept. time_zone, an IANA zone " +
+	"written in its own case (\"Europe/Berlin\"), reads a bucket's datetimes in local time, else UTC: an hour a " +
+	"clock falls back repeats sums into one label, an hour it skips has no group, and where and today stay UTC. " +
 	"An entity, pattern, explain, violations or query answer may carry unfilled: each rule it depends on whose `not` " +
 	"reads a property few or none of its type's entities have in the load (filled of of, and a note), so that rule " +
 	"holds there because the property is empty and checked nothing; say so rather than trusting the rule. " +

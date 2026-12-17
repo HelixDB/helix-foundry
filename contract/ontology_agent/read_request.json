@@ -160,14 +160,16 @@
       "unevaluatedProperties": false
     },
     "Bucket": {
-      "description": "A calendar period, in UTC.",
+      "description": "A calendar period, an hour of day or a day of week.",
       "type": "string",
       "enum": [
         "day",
         "week",
         "month",
         "quarter",
-        "year"
+        "year",
+        "hour_of_day",
+        "day_of_week"
       ]
     },
     "Column": {
@@ -632,6 +634,12 @@
         "prop": {
           "description": "The property, or `name`.",
           "type": "string"
+        },
+        "time_zone": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -670,6 +678,12 @@
         "prop": {
           "description": "The property, or `name`.",
           "type": "string"
+        },
+        "time_zone": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,

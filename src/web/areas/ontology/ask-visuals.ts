@@ -3,13 +3,14 @@ import type {
   AskResult,
   AskVisual,
   OntologyQuery,
-  QueryBucket,
   QueryExpr,
+  QueryPeriods,
   QueryOutput,
   VisualKind,
 } from "../../../shared/wfe";
 import { formatNumber, plural } from "../../kit/util";
-import { AGGREGATE_FN, exprText, queryNames } from "./ask-model";
+import { AGGREGATE_FN, bucketWords, exprText, queryNames } from "./ask-model";
+import { cycleOf } from "../../../shared/query-buckets";
 import { isRecord } from "../../../shared/json";
 import { NO_NAMING, type Naming } from "../explore/naming";
 
@@ -394,7 +395,7 @@ export function visualTitle(
   const prop = (p: string) => p.replace(/_/g, " ");
   // A prop of the entity at `at`, said from the entity at `of`.
   const propAt = (
-    g: { at: number; prop: string; bucket?: QueryBucket },
+    g: { at: number; prop: string } & QueryPeriods,
     of: number,
   ) => {
     const t = types[g.at];
@@ -409,7 +410,7 @@ export function visualTitle(
         : names
           ? noun(g.at)
           : `${noun(g.at)} ${prop(g.prop)}`;
-    return g.bucket ? `${g.bucket} of ${what}` : what;
+    return g.bucket ? `${bucketWords(g)} of ${what}` : what;
   };
   const r = q.return;
   const last = types.length - 1;
@@ -440,8 +441,11 @@ export function visualTitle(
  * - groups (group_count, grouped_aggregate): bars, most first as the
  *   output orders them, or a line when every value is a date, or a
  *   calendar period of a `bucket` (in time order as the engine orders
- *   them), and the output holds every group; groups of a least or
- *   greatest time are a table, their measure no number;
+ *   them), and the output holds every group; a cyclic bucket's (contract
+ *   4.46.0: hours of the day, days of the week) are bars in its cycle's
+ *   order as the engine gives them, never a time axis, a `line` hint
+ *   included; groups of a least or greatest time are a table, their
+ *   measure no number;
  * - rows: a table; bars of the first entity (else text) column against the
  *   first number column when the hint is `bar`, a line of a date column
  *   against it when `line` and the output holds every row or orders them
@@ -531,10 +535,12 @@ export function visualPlan(
           : "aggregate" in r && r.aggregate.group_by
             ? r.aggregate.group_by
             : undefined;
-      // A bucket's groups are its periods.
+      // A bucket's groups are its periods; a cyclic one's are categories
+      // in its cycle's order, never dates.
       const label = by
-          ? col(by) + (by.bucket ? ` by ${by.bucket}` : "")
+          ? col(by) + (by.bucket ? ` by ${bucketWords(by)}` : "")
           : "Value",
+        cyclic = cycleOf(by?.bucket) !== undefined,
         none = by ? `No ${by.prop.replace(/_/g, " ")}` : "None";
       const measure =
         output.kind === "group_count"
@@ -604,14 +610,14 @@ export function visualPlan(
       // (or greatest) first, or a bucket's latest periods, at most 100 of
       // them.
       const time = by?.bucket ? periodTime : timeOf,
-        dated = !times && dates(values, time),
+        dated = !cyclic && !times && dates(values, time),
         partial = dated && output.groups.length < output.total_groups,
         line = dated && !partial;
       const chart =
         (line &&
           fits("line") &&
           chartOf("line", pointsOf(true), label, measure, time)) ||
-        ((want === "bar" || (!want && !line)) &&
+        ((want === "bar" || (!want && !line) || (cyclic && want === "line")) &&
           chartOf("bar", pointsOf(false), label, measure)) ||
         undefined;
       const note = [
