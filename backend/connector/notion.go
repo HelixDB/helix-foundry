@@ -391,6 +391,16 @@ func (k *notionKind) Discover(ctx context.Context, src Source) (Discovery, error
 		}
 		d.Tables = append(d.Tables, t)
 	}
+	// A table the choice names that Notion no longer lists (its database
+	// renamed or unshared) is unavailable, whichever pages the connector
+	// holds: the syncer then fails it and keeps what it holds, rather than
+	// read on without it and drop it.
+	for _, t := range notionSettingsOf(src.Settings).Tables {
+		if !notionFixedTable(t) && !slices.ContainsFunc(d.Tables, func(listed Table) bool { return listed.Name == t }) {
+			d.Unavailable = append(d.Unavailable, Unavailable{Name: t, Reason: "Notion no longer shares a database of this name with this integration, " +
+				"or it was renamed: choose the connection's tables again"})
+		}
+	}
 	if src.ForSync && src.ConnectorID != "" {
 		k.remember(src.ConnectorID, c.secret, listed)
 	}

@@ -163,6 +163,27 @@ func TestNotionDatabaseRows(t *testing.T) {
 			t.Fatalf("pages = %q, drops = %q", got, docs.drops)
 		}
 	})
+	// Discover lists a chosen database's table it no longer finds as
+	// unavailable in either mode, so the syncer fails that table and keeps
+	// what it holds rather than read on without it and drop it.
+	for name, settings := range map[string]string{
+		"database rows only": `{"tables":["users","pages","accounts"],"pages":"database_rows"}`,
+		"every page":         `{"tables":["users","pages","accounts"]}`,
+	} {
+		t.Run("discovers a renamed chosen database as unavailable under "+name, func(t *testing.T) {
+			d, err := renamed(t).kind(nil).Discover(ctx, Source{Secret: notionTestSecret, ForSync: true, Settings: json.RawMessage(settings)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(d.Unavailable, func(u Unavailable) bool { return u.Name == "accounts" })
+			if i < 0 || !strings.Contains(d.Unavailable[i].Reason, "choose the connection's tables again") {
+				t.Fatalf("unavailable = %+v", d.Unavailable)
+			}
+			if slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool { return u.Name == "deals" || u.Name == "pages" }) {
+				t.Fatalf("unavailable = %+v", d.Unavailable)
+			}
+		})
+	}
 	// Every page needs no database by name: a rename there loses nothing.
 	t.Run("reads every shared page once a chosen database is renamed", func(t *testing.T) {
 		e := renamed(t)
