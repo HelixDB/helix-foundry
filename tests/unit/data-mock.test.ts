@@ -2854,7 +2854,9 @@ describe("testing and creating", () => {
         }),
       );
     const all = tested("ntn_team1234");
-    expect(all.config).toEqual({ notion: { token: "" } });
+    expect(all.config).toEqual({
+      notion: { token: "", pages: "NOTION_PAGES_UNSPECIFIED" },
+    });
     expect(keys(all)).toEqual({
       users: "user_id",
       pages: "page_id",
@@ -3072,6 +3074,88 @@ describe("testing and creating", () => {
     const listed = JSON.stringify(call("GET", `${base()}/connectors`).body);
     for (const credential of [slackToken, notionToken, key, "PRIVATE KEY"])
       expect(listed).not.toContain(credential);
+  });
+
+  it("syncs a Notion choice of tables, and only the chosen databases' rows under database rows only", () => {
+    const token = "ntn_" + "r".repeat(12) + "ROWS";
+    const prepared = (notion: object) =>
+      call("POST", `${base()}/connectors:test`, {
+        config: { notion: { token, ...notion } },
+      });
+    const rowsOnly = "NOTION_PAGES_DATABASE_ROWS";
+    // notion.go's rules: a known mode, and under database rows only the
+    // pages table and a database's beside any choice.
+    expect(refusal(prepared({ pages: "NOTION_PAGES_ALL" }))).toEqual({
+      status: 400,
+      message:
+        "read every shared page, or only the rows of the chosen databases",
+    });
+    expect(
+      refusal(prepared({ tables: ["customer_accounts"], pages: rowsOnly }))
+        .message,
+    ).toBe(
+      "database rows only keeps the pages table to the chosen databases' rows: choose the pages table too",
+    );
+    expect(
+      refusal(prepared({ tables: ["users", "pages"], pages: rowsOnly }))
+        .message,
+    ).toBe(
+      "database rows only keeps the pages table to the chosen databases' rows: choose a database's table too",
+    );
+    const rows = (id: string) =>
+      Object.fromEntries(
+        ok<{ connector: Connector }>(
+          call("GET", `${base()}/connectors/${id}`),
+        ).connector.tables!.map((t) => [t.name, Number(t.rowCount)]),
+      );
+    const chosen = create({
+      notion: {
+        token,
+        tables: [" pages", "customer_accounts", "pages"],
+        pages: rowsOnly,
+      },
+    });
+    expect(chosen.config).toEqual({
+      notion: {
+        token: "",
+        tables: ["pages", "customer_accounts"],
+        pages: rowsOnly,
+      },
+    });
+    // Every shared database's rows while every table syncs.
+    const every = create({ notion: { token, pages: rowsOnly } });
+    syncOf(chosen.id);
+    syncOf(every.id);
+    vi.advanceTimersByTime(3000);
+    expect(rows(chosen.id)).toEqual({ customer_accounts: 38, pages: 38 });
+    expect(rows(every.id)).toEqual({
+      customer_accounts: 38,
+      pages: 38 + 21,
+      projects: 21,
+      users: 12,
+    });
+    // An update that leaves the mode out keeps it, as the WFE does.
+    const kept = ok<{ connector: Connector }>(
+      call("PATCH", `${base()}/connectors/${chosen.id}`, {
+        config: { notion: { token: "", tables: ["pages", "projects"] } },
+      }),
+    ).connector;
+    expect(kept.config).toEqual({
+      notion: { token: "", tables: ["pages", "projects"], pages: rowsOnly },
+    });
+    // Its full sync ends before the next change.
+    vi.advanceTimersByTime(3000);
+    expect(rows(chosen.id)).toEqual({ pages: 21, projects: 21 });
+    const back = ok<{ connector: Connector }>(
+      call("PATCH", `${base()}/connectors/${chosen.id}`, {
+        config: {
+          notion: { token: "", tables: [], pages: "NOTION_PAGES_UNSPECIFIED" },
+        },
+      }),
+    ).connector;
+    expect(back.config).toEqual({
+      notion: { token: "", pages: "NOTION_PAGES_UNSPECIFIED" },
+    });
   });
 
   it("keeps a key's type and last four characters, never more of it", () => {

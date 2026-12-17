@@ -26,11 +26,15 @@ import (
 // secret, and foundry all four (local.secrets_dir). A file is written once
 // and never again: the connector key seals every stored credential, so a
 // new one would make them unreadable, and MySQL keeps the password it was
-// first started with.
+// first started with. The SMTP password is the one secret the owner gives
+// rather than the install makes (FOUNDRY_SMTP_PASSWORD): it is written only
+// when given, and written again when it changes, as a password is rotated.
 
 // secret is one of the install's secrets: its file in the directory, and
 // the variable an install's .env named it by before the directory, whose
-// value is adopted rather than a new one made.
+// value is adopted rather than a new one made. One without make is the
+// owner's to give: none is written until its variable is set, and a
+// variable that differs from the file replaces it.
 type secret struct {
 	file string
 	env  string
@@ -63,6 +67,7 @@ const (
 	secretS3            = "s3-secret"
 	secretMySQLPassword = "mysql-password"
 	secretConnectorKey  = "connector-key"
+	secretSMTPPassword  = "smtp-password"
 )
 
 var installSecrets = []secret{
@@ -70,6 +75,7 @@ var installSecrets = []secret{
 	{file: secretS3, env: "FOUNDRY_S3_SECRET", make: randomHex},
 	{file: secretMySQLPassword, env: "FOUNDRY_MYSQL_PASSWORD", make: randomHex},
 	{file: secretConnectorKey, env: "FOUNDRY_CONNECTOR_KEY", make: randomKey},
+	{file: secretSMTPPassword, env: "FOUNDRY_SMTP_PASSWORD"},
 }
 
 // ids are a file's owner and group.
@@ -95,8 +101,9 @@ func (l secretsLayout) of(file string) (fs.FileMode, ids) {
 // initSecrets writes into dir each secret it lacks: the value of its
 // variable (getenv) when set, else a new random one. A file already there is
 // kept as it is, and only given its owner and mode; a variable that differs
-// from it is reported and ignored. It refuses an empty file. Nothing it
-// logs or returns holds a secret.
+// from it is reported and ignored. The owner's own secrets (no make) are
+// written only from their variable, and replaced when it differs. It
+// refuses an empty file. Nothing it logs or returns holds a secret.
 //
 //	initSecrets("/secrets", layout, os.Getenv, logger)
 func initSecrets(dir string, layout secretsLayout, getenv func(string) string, logger *slog.Logger) error {
@@ -119,6 +126,13 @@ func initSecrets(dir string, layout secretsLayout, getenv func(string) string, l
 				return fmt.Errorf("%s is empty; it is never rewritten, so remove it to make a new one (for %s, only with the data it sealed)",
 					path, secretConnectorKey)
 			}
+			if given != "" && given != kept && s.make == nil {
+				if err := replace(path, given, mode, owner); err != nil {
+					return err
+				}
+				logger.Info("replaced from its variable", "secret", s.file, "variable", s.env)
+				continue
+			}
 			if given != "" && given != kept {
 				logger.Warn("kept the stored secret; the variable that differs from it is ignored", "secret", s.file, "variable", s.env)
 			} else {
@@ -126,6 +140,9 @@ func initSecrets(dir string, layout secretsLayout, getenv func(string) string, l
 			}
 		case errors.Is(err, fs.ErrNotExist):
 			value, from := given, "variable "+s.env
+			if value == "" && s.make == nil {
+				continue
+			}
 			if value == "" {
 				if value, err = s.make(); err != nil {
 					return fmt.Errorf("make %s: %w", s.file, err)
@@ -173,30 +190,38 @@ func writeOnce(path, value string, mode fs.FileMode, owner ids) error {
 	return errors.Join(d.Sync(), d.Close())
 }
 
+// replace writes value over path, all or nothing: into a file of its own,
+// synced, then renamed into place.
+func replace(path, value string, mode fs.FileMode, owner ids) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	_, err = io.WriteString(tmp, value)
+	err = errors.Join(err, tmp.Chmod(mode), tmp.Chown(owner.uid, owner.gid), tmp.Sync(), tmp.Close())
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
+}
+
 // fillSecrets fills each secret c lacks from local.secrets_dir, if it is
 // set: the site token, the store's secret, the database's password (into
-// db.dsn, when it has none) and the connector key. A value already
+// db.dsn, when it has none), the connector key and, for local.mail with a
+// username, where the SMTP password is when the directory holds one. A value already
 // configured wins over the file. A secret it must fill that the directory
-// lacks is an error naming it.
+// lacks is an error naming it. The SMTP password alone isn't copied into c:
+// it is read from its file at every send, so a rotated one is used at once.
 func (c *Config) fillSecrets() error {
 	dir := c.Local.SecretsDir
 	if dir == "" {
 		return nil
 	}
-	read := func(file string) (string, error) {
-		b, err := os.ReadFile(filepath.Join(dir, file))
-		if errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("local.secrets_dir %s has no %s: run foundry init-secrets", dir, file)
-		}
-		if err != nil {
-			return "", fmt.Errorf("local.secrets_dir: %w", err)
-		}
-		v := string(bytes.TrimSpace(b))
-		if v == "" {
-			return "", fmt.Errorf("local.secrets_dir %s: %s is empty", dir, file)
-		}
-		return v, nil
-	}
+	read := func(file string) (string, error) { return readSecretFile(filepath.Join(dir, file)) }
 	for _, field := range []struct {
 		file string
 		to   *string
@@ -217,6 +242,18 @@ func (c *Config) fillSecrets() error {
 		}
 		*field.to = v
 	}
+	// The owner's to give: missing, local.mail's validation says where.
+	// Only its file is kept, read now to check it holds a password and again
+	// at every send (newMail).
+	if c.Local.Mail.Username != "" && c.Local.AWSSecrets.SMTPPassword == "" {
+		path := filepath.Join(dir, secretSMTPPassword)
+		if _, err := os.Stat(path); err == nil {
+			if _, err := read(secretSMTPPassword); err != nil {
+				return err
+			}
+			c.Local.mailPasswordFile = path
+		}
+	}
 	if strings.TrimSpace(c.DB.DSN) == "" || c.Local.AWSSecrets.DB != "" {
 		return nil
 	}
@@ -232,6 +269,26 @@ func (c *Config) fillSecrets() error {
 	}
 	c.DB.DSN = dsn.FormatDSN()
 	return nil
+}
+
+// readSecretFile is the secret in the file at path, its spaces trimmed: an
+// error naming the file when it is missing or empty, never holding the
+// secret.
+func readSecretFile(path string) (string, error) {
+	dir, file := filepath.Split(path)
+	dir = filepath.Clean(dir)
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("local.secrets_dir %s has no %s: run foundry init-secrets", dir, file)
+	}
+	if err != nil {
+		return "", fmt.Errorf("local.secrets_dir: %w", err)
+	}
+	v := string(bytes.TrimSpace(b))
+	if v == "" {
+		return "", fmt.Errorf("local.secrets_dir %s: %s is empty", dir, file)
+	}
+	return v, nil
 }
 
 // runInitSecrets is `foundry init-secrets`:

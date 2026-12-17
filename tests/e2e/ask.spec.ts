@@ -605,6 +605,43 @@ test("asks a ready load's suggested questions in one click, on its page and in t
   await expect(question).toBeVisible();
 });
 
+test("says which cap stopped a question, and every cap when its result names none", async ({
+  page,
+}) => {
+  await mock.configure({
+    loadStepMs: 200,
+    askStepMs: 100,
+    askOutcome: "budget_exhausted",
+    askBudgetLimit: "wall_time",
+  });
+  await signIn(page);
+  await uploadAndLoadContract(page);
+  const question = await ask(page, "Which contracts renew this quarter?");
+  await expect(
+    question.getByText(
+      "It ran past the 4 minutes a question may take before it could answer. The model or the database may have been slow: ask again, or ask something narrower.",
+    ),
+  ).toBeVisible({ timeout: 10_000 });
+  await expect(
+    question.locator("strong", { hasText: "Stopped at its time limit" }),
+  ).toBeVisible();
+  await expect(
+    question.getByRole("status").filter({ hasText: /^Worked for/ }),
+  ).toHaveText(/^Worked for \d+s · Stopped at its time limit$/);
+
+  // A result stored before contract 4.41.0 names no cap.
+  await mock.configure({ askBudgetLimit: null });
+  const old = await ask(page, "Which contracts renew next quarter?");
+  await expect(
+    old.getByText(
+      "It used what a question may ($0.50, 20 steps or 4 minutes) before it could answer. Ask something narrower.",
+    ),
+  ).toBeVisible({ timeout: 10_000 });
+  await expect(
+    old.locator("strong", { hasText: "Stopped at its limit" }),
+  ).toBeVisible();
+});
+
 test("adds the link or property a declined question lacked, for owners and admins only", async ({
   page,
   context,

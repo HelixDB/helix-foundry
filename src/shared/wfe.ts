@@ -224,10 +224,17 @@ export type WorkspaceMember = {
   directoryRole?: boolean;
 };
 
-/** v1WhoamiResponse: GET /v1/whoami. `workspaces` are the user's memberships. */
+/**
+ * v1WhoamiResponse: GET /v1/whoami. `workspaces` are the user's memberships.
+ * `sendsEmail` is a standalone or team install's directory's alone
+ * (contract/directory.swagger.json): whether it emails (local.mail, the
+ * backend's `Host.SendsMail`). Hosted's WFE sends none, as hosted always
+ * emails.
+ */
 export type WhoamiResponse = {
   user: User;
   workspaces?: WorkspaceMember[];
+  sendsEmail?: boolean;
 };
 
 // ---------------------------------------------------------------- Workspaces
@@ -1241,11 +1248,28 @@ export type SlackConnectorConfig = {
     }
   | { helixApp: SlackAppCredential; botToken?: never }
 );
-/** v1NotionConnectorConfig: an internal integration's secret (ntn_… or secret_…). */
+/**
+ * v1NotionConnectorConfig: an internal integration's secret (ntn_… or
+ * secret_…), the tables it syncs and which pages it reads.
+ */
 export type NotionConnectorConfig = {
   // Write-only.
   token?: string;
+  // As a test names them (users, pages and a table per shared data
+  // source); empty means every table.
+  tables?: string[];
+  // Which pages the pages table and its documents hold. An update that
+  // leaves it out keeps the stored choice; a response always sets it.
+  pages?: NotionPages;
 };
+/**
+ * v1NotionPages: every page shared with the integration, or the chosen
+ * databases' rows alone (every database's when no table is chosen), with
+ * pages and a database's table among the chosen tables.
+ */
+export type NotionPages =
+  | "NOTION_PAGES_UNSPECIFIED"
+  | "NOTION_PAGES_DATABASE_ROWS";
 /**
  * v1GoogleWorkspaceConnectorConfig: Drive, Calendar and the Directory, read
  * as one Workspace user through a service account with domain-wide
@@ -4211,6 +4235,14 @@ export type AskUsage = {
   usd: number;
 };
 
+/**
+ * The cap that ended a budget_exhausted question (contract 4.41.0): its
+ * spend (`max_usd`), its steps (`max_steps`), its wall time
+ * (`max_wall_secs`) or the model's context window. Of caps reached at once
+ * the engine names the wall time, then the spend, then the steps.
+ */
+export type AskLimit = "spend" | "steps" | "wall_time" | "context";
+
 /** Contract 4.7.0's classification of why a question cannot be answered. */
 export type CannotAnswerKind =
   | "uncovered"
@@ -4238,7 +4270,11 @@ export type AskResult = (
       gap: string;
       kind?: CannotAnswerKind;
     }
-  | { status: "budget_exhausted" }
+  | {
+      status: "budget_exhausted";
+      // Absent in a result stored before contract 4.41.0.
+      limit?: AskLimit;
+    }
   | { status: "failed"; reason: AskFailure }
 ) & {
   // Every query it ran, by the evidence id of its result, with its output
@@ -5765,7 +5801,8 @@ export type AutomationRunSummary = {
 export type ListAutomationsResponse = {
   automations?: FoundryAutomation[];
   canCreate?: boolean;
-  // Whether a notify step emails here (false on a local build).
+  // Whether a notify step emails here: false on a standalone or team install
+  // without SMTP (the backend's Host.SendsMail, whoami's sendsEmail too).
   email?: boolean;
   summary?: AutomationRunSummary | null;
 };

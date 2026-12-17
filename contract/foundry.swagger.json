@@ -18012,7 +18012,7 @@
         },
         "email": {
           "type": "boolean",
-          "description": "Whether a notify step emails here: false on a standalone install, which\nsends no email and records the step as skipped."
+          "description": "Whether a notify step emails here: false on a standalone or team install\nwithout SMTP (local.mail), which sends no email and records the step as\nskipped. The site reads it too for whether a first draft's requester is\nemailed."
         },
         "summary": {
           "$ref": "#/definitions/v1FoundryAutomationRunSummary",
@@ -18535,9 +18535,29 @@
         "token": {
           "type": "string",
           "description": "Internal integration secret (ntn_… or secret_…); write-only."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync, as a test names them (users, pages and a table per\nshared data source); empty means every table."
+        },
+        "pages": {
+          "$ref": "#/definitions/v1NotionPages",
+          "description": "Which pages the pages table and its Pages documents hold. An update\nthat leaves it unset keeps the stored choice; a create or a test that\ndoes reads every shared page. A response always sets it."
         }
       },
       "description": "NotionConnectorConfig reads the pages and databases shared with a Notion\nintegration."
+    },
+    "v1NotionPages": {
+      "type": "string",
+      "enum": [
+        "NOTION_PAGES_UNSPECIFIED",
+        "NOTION_PAGES_DATABASE_ROWS"
+      ],
+      "default": "NOTION_PAGES_UNSPECIFIED",
+      "description": "NotionPages is which pages a Notion connection's pages table holds.\n\n - NOTION_PAGES_UNSPECIFIED: Every page shared with the integration: every shared data source's\nrows, chosen or not, and every other page Notion's search lists.\n - NOTION_PAGES_DATABASE_ROWS: Only the rows of the chosen data sources (of every shared one when no\ntable is chosen); no other page is read. With tables chosen, they must\ninclude pages and a data source's table."
     },
     "v1OntologyEdit": {
       "type": "object",

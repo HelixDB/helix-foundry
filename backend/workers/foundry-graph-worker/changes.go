@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 
@@ -148,12 +149,13 @@ func changeFiles(ctx context.Context, db changeLog, files snapshot.Store, workDi
 		for j, b := range batches {
 			keys[j] = *b.S3Key
 		}
-		rel := filepath.Join(jobsDir, job.ID, "changes", s.ID+".jsonl")
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(workDir, rel)), 0o755); err != nil {
+		rel := path.Join(jobsDir, job.ID, "changes", s.ID+".jsonl")
+		diskPath := filepath.Join(workDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(diskPath), 0o755); err != nil {
 			logger.Warn("graph job: stage the change file failed", "table", c.pin.Table, "err", err)
 			continue
 		}
-		lines, err := snapshot.MergeBatches(ctx, files, keys, filepath.Join(workDir, rel))
+		lines, err := snapshot.MergeBatches(ctx, files, keys, diskPath)
 		if err != nil {
 			logger.Warn("graph job: merge the table's change batches failed; its snapshot goes instead", "table", c.pin.Table, "err", err)
 			continue

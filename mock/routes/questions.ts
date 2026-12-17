@@ -1,6 +1,7 @@
 import type {
   AskCitation,
   AskEvent,
+  AskLimit,
   AskQuestionRequest,
   AskResult,
   AskUsage,
@@ -105,8 +106,10 @@ import { isScope, ontologyOf, type StoredOntology } from "./ontologies";
 // asking about another time, is uncovered; with `askGap`
 // "undeclared_property" it lacks a property instead: Contract's
 // notice_period_days),
-// "budget_exhausted" (stops at this question's cap) or "failed" (the model
-// failed); `askMarkup` puts links, an image and HTML in the answer, as a
+// "budget_exhausted" (stops at this question's cap, the one
+// `askBudgetLimit` names: "steps" unless set, as contract 4.41.0 names it,
+// or null for a result stored before then, which names none) or "failed"
+// (the model failed); `askMarkup` puts links, an image and HTML in the answer, as a
 // misbehaving model might; `askVisuals: false` answers as a 3.10.0 engine
 // did, without outputs or visuals; `askSpentUsdMicros` is what the month
 // spent before.
@@ -124,6 +127,7 @@ type Knobs = {
   askStepMs?: number;
   askOutcome?: Outcome;
   askGap?: "undeclared_property";
+  askBudgetLimit?: AskLimit | null;
   askMarkup?: boolean;
   askVisuals?: boolean;
   askSpentUsdMicros?: number;
@@ -146,6 +150,28 @@ export const ASK_LIMITS = {
 const STEP_MS = 700,
   MODEL = "claude-sonnet-5-5",
   PAGE = 50;
+
+/**
+ * How the ask worker words the cap that ended a question (budgetMessage in
+ * backend/workers/foundry-ask-worker/run.go), at the mock's caps.
+ */
+function budgetMessage(limit: AskLimit | undefined): string {
+  const { questionUsdMicros, maxSteps, maxWallSecs } = ASK_LIMITS,
+    usd = "$" + (questionUsdMicros / 1e6).toFixed(2),
+    narrower = " before an answer; ask something narrower";
+  switch (limit) {
+    case "spend":
+      return `the question reached its spending limit of ${usd}${narrower}`;
+    case "steps":
+      return `the question used its ${maxSteps} steps${narrower}`;
+    case "wall_time":
+      return `the question ran past its ${maxWallSecs}-second limit before an answer; the model or the database may have been slow, so ask again or ask something narrower`;
+    case "context":
+      return `the question grew too long for the model's context window${narrower}`;
+    case undefined:
+      return `the question reached its limit of ${usd}, ${maxSteps} steps or ${maxWallSecs} seconds${narrower}`;
+  }
+}
 
 /** What the agent will do: its events, then how it ends. */
 type Script = {
@@ -209,6 +235,7 @@ onReset(() => {
   delete knobs.askStepMs;
   delete knobs.askOutcome;
   delete knobs.askGap;
+  delete knobs.askBudgetLimit;
   delete knobs.askMarkup;
   delete knobs.askVisuals;
   delete knobs.askSpentUsdMicros;
@@ -1019,17 +1046,22 @@ function answer(
       `query: ${signedOutput.rows.length} of ${signedOutput.total} rows`,
     ),
   ];
+  // null leaves it out, as a result stored before contract 4.41.0 did.
+  const limit =
+    knobs.askBudgetLimit === undefined
+      ? "steps"
+      : (knobs.askBudgetLimit ?? undefined);
   if (outcome === "budget_exhausted")
     return {
       events: [...reads, { event: "finished" }],
       status: "failed",
       result: {
         status: "budget_exhausted",
+        ...(limit ? { limit } : {}),
         queries: [recordOf(3, query, signedOutput)],
         usage: usage({ input: 61_000, output: 9_800, usd: 0.5 }),
       },
-      error:
-        "the question reached its limit of $0.50, 20 steps or 240 seconds before an answer; ask something narrower",
+      error: budgetMessage(limit),
       usdMicros: ASK_LIMITS.questionUsdMicros,
     };
   const quote: CitationTarget = {

@@ -55,6 +55,7 @@ import (
 	foundrydocumentworker "github.com/helixdb/helix-foundry/backend/workers/foundry-document-worker"
 	foundrygraphworker "github.com/helixdb/helix-foundry/backend/workers/foundry-graph-worker"
 	foundryhealworker "github.com/helixdb/helix-foundry/backend/workers/foundry-heal-worker"
+	foundrynotifyworker "github.com/helixdb/helix-foundry/backend/workers/foundry-notify-worker"
 	foundryontologyworker "github.com/helixdb/helix-foundry/backend/workers/foundry-ontology-worker"
 	foundryslackworker "github.com/helixdb/helix-foundry/backend/workers/foundry-slack-worker"
 	foundrysyncworker "github.com/helixdb/helix-foundry/backend/workers/foundry-sync-worker"
@@ -100,6 +101,10 @@ var automationWorker = foundryautomationworker.New
 // foundry.slack.enabled (on in the image's foundry.yaml).
 var slackWorker = foundryslackworker.New
 
+// notifyWorker sends the emails people asked for through the install's SMTP
+// server, with local.mail (off by default).
+var notifyWorker = foundrynotifyworker.New
+
 // run starts the install and blocks until ctx is cancelled, SIGINT or
 // SIGTERM arrives, or a part exits, returning the first error.
 //
@@ -111,12 +116,13 @@ var slackWorker = foundryslackworker.New
 //  2. Without a configured AI provider, look for one on this machine
 //     (package ai/detect), so model work starts on it.
 //  3. Build the link to Helix's Slack relay (with foundry.slack.enabled),
-//     the front end (the directory and FoundryService, behind the site
-//     token), foundry-read and the workers.
+//     the mail (with local.mail), the front end (the directory and
+//     FoundryService, behind the site token), foundry-read and the workers.
 //  4. Start them, then report ready on the health listener. Beside them,
 //     check once that the ontology agent speaks this build's contract
-//     (checkAgentContract), and test a configured AI default once
-//     (testAIDefault), logging what each finds.
+//     (checkAgentContract), test a configured AI default once
+//     (testAIDefault), and reach the SMTP server once (checkMail), logging
+//     what each finds.
 //  5. On shutdown, stop the workers, then the front end, within shutdownGrace.
 func run(parent context.Context, cfg *Config) error {
 	ctx, stop := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM)
@@ -148,6 +154,9 @@ func run(parent context.Context, cfg *Config) error {
 	directorySvc := directory.NewService(dir, cfg.Local.HelixURL, helixgateway.NewHTTPClient(directory.QueryTimeout))
 	if team {
 		directorySvc.EnableTeam(cfg.teamPolicy(), cfg.Local.Team.WorkspaceName)
+	}
+	if fcfg.Host.SendsMail() {
+		directorySvc.EnableMail()
 	}
 	switch seeded, err := directorySvc.SeedWorkspace(ctx); {
 	case err != nil:
@@ -183,6 +192,10 @@ func run(parent context.Context, cfg *Config) error {
 	if err != nil {
 		return err
 	}
+	mailer, sender, err := newMail(ctx, cfg, dir)
+	if err != nil {
+		return err
+	}
 	f, err := newFront(ctx, cfg, logger, probes, directorySvc, dir, st, awsCfg, detector, link)
 	if err != nil {
 		return err
@@ -192,7 +205,7 @@ func run(parent context.Context, cfg *Config) error {
 	if link != nil {
 		relayed = link.Transport()
 	}
-	parts, err := buildWorkers(fcfg, logger, probes, st, awsCfg, dbs, local.People{Directory: dir, Team: team}, f.sessions, relayed)
+	parts, err := buildWorkers(fcfg, logger, probes, st, awsCfg, dbs, local.People{Directory: dir, Team: team}, f.sessions, relayed, mailer)
 	if err != nil {
 		_ = f.Stop(ctx)
 		return err
@@ -215,6 +228,9 @@ func run(parent context.Context, cfg *Config) error {
 	}
 	go checkAgentContract(ctx, fcfg.Foundry.Ontology.Agent.Addr, logger)
 	go testAIDefault(ctx, fcfg, logger)
+	if sender != nil {
+		go checkMail(ctx, sender, cfg.Local.Mail.Addr(), logger)
+	}
 	return serve(ctx, logger, probes, healthLn, append([]component{f}, parts...))
 }
 
@@ -543,11 +559,12 @@ func (f *front) Stop(ctx context.Context) error {
 // the object store, the databases, who the install's people are (people:
 // the ask worker matches a grantee to its sources by email), and, with Slack
 // on, the way to Slack through Helix's relay (relayed), for the Slack bot
-// and the Slack data connector's syncs. Nothing else is provided, so the optional ports an
-// install lacks are nil: no plan is sold (PlanReader) and nothing is
-// boosted (Boosts).
+// and the Slack data connector's syncs, and with local.mail, the mail, for
+// the foundry-notify-worker, which runs only then. Nothing else is
+// provided, so the optional ports an install lacks are nil: no plan is sold
+// (PlanReader) and nothing is boosted (Boosts).
 func buildWorkers(cfg *foundryconfig.Config, logger *slog.Logger, probes *probes, st store.Store, awsCfg aws.Config,
-	dbs ports.Databases, people ports.People, sessions integration.SessionHost, relayed *slackbot.Relayed) ([]component, error) {
+	dbs ports.Databases, people ports.People, sessions integration.SessionHost, relayed *slackbot.Relayed, mail ports.Mail) ([]component, error) {
 	c := dig.New()
 	for _, provide := range []any{
 		func() *foundryconfig.Config { return cfg },
@@ -573,6 +590,11 @@ func buildWorkers(cfg *foundryconfig.Config, logger *slog.Logger, probes *probes
 			}
 		}
 	}
+	if mail != nil {
+		if err := c.Provide(func() ports.Mail { return mail }); err != nil {
+			return nil, err
+		}
+	}
 	constructors := slices.Clip(workers)
 	if cfg.Foundry.Heal.Enabled {
 		constructors = append(constructors, healWorker)
@@ -585,6 +607,14 @@ func buildWorkers(cfg *foundryconfig.Config, logger *slog.Logger, probes *probes
 	}
 	if cfg.Foundry.Slack.Enabled {
 		constructors = append(constructors, slackWorker)
+	}
+	// Host.SendsMail is what the API says of email: the worker runs exactly
+	// when it says so.
+	if (mail != nil) != cfg.Host.SendsMail() {
+		return nil, fmt.Errorf("build workers: the mail (%t) and Host.SendsMail (%t) disagree", mail != nil, cfg.Host.SendsMail())
+	}
+	if mail != nil {
+		constructors = append(constructors, notifyWorker)
 	}
 	for _, constructor := range constructors {
 		if err := c.Provide(constructor, dig.Group("components"), dig.As(new(component))); err != nil {

@@ -137,10 +137,85 @@ var notionTypes = map[string]string{
 	"unique_id": "",
 }
 
-// notionPagesStream is every shared page's Markdown, kept on the pages table.
-var notionPagesStream = Stream{Name: "pages", Table: "pages", Title: "Pages", Format: Markdown,
-	Description: "Each Notion page shared with the integration, database rows included, as Markdown: its title and " +
-		"page id, then the page's content as Notion exports it."}
+// notionPagesStream is every shared page's Markdown, kept on the pages
+// table; under NotionDatabaseRows, the chosen databases' rows' alone
+// (notionRowsStream).
+var (
+	notionPagesStream = Stream{Name: "pages", Table: "pages", Title: "Pages", Format: Markdown,
+		Description: "Each Notion page shared with the integration, database rows included, as Markdown: its title and " +
+			"page id, then the page's content as Notion exports it."}
+	notionRowsStream = Stream{Name: notionPagesStream.Name, Table: notionPagesStream.Table, Title: notionPagesStream.Title, Format: Markdown,
+		Description: "Each row of the Notion databases the connection syncs, as Markdown: its title and page id, then the " +
+			"row's page content as Notion exports it. Pages outside those databases are not read."}
+)
+
+// NotionSettings are a Notion connector's settings: the tables it syncs,
+// as Discover names them (users, pages and a table per shared data
+// source), none meaning every table; and which pages the pages table, and
+// its stream with it, holds. Every page and every table is stored as {}.
+type NotionSettings struct {
+	Tables []string    `json:"tables,omitempty"`
+	Pages  NotionPages `json:"pages,omitempty"`
+}
+
+// NotionPages is which pages the pages table holds.
+type NotionPages string
+
+const (
+	// NotionEveryPage is every page shared with the integration: every
+	// shared data source's rows, chosen or not, and every other page a
+	// search lists.
+	NotionEveryPage NotionPages = ""
+	// NotionDatabaseRows is the rows of the chosen data sources alone (of
+	// every shared one when no table is chosen); no other page is listed.
+	NotionDatabaseRows NotionPages = "database_rows"
+)
+
+// notionSettingsOf reads settings Prepare wrote; settings it can't read
+// are every table and every page, as a connection's from before the
+// choice.
+func notionSettingsOf(raw json.RawMessage) NotionSettings {
+	var s NotionSettings
+	_ = json.Unmarshal(orEmpty(raw), &s) // stored by Prepare
+	return s
+}
+
+// rowsOf says whether the pages table holds the rows of the data source
+// whose table is named table. It reads the connector's stored choice,
+// never the tables one read passes: a change read passes only those it
+// reads in full, and a pages table read alone must still hold every
+// chosen data source's rows.
+func (s NotionSettings) rowsOf(table string) bool {
+	return s.Pages != NotionDatabaseRows || len(s.Tables) == 0 || slices.Contains(s.Tables, table)
+}
+
+// unlisted is the first data source's table the settings choose under
+// NotionDatabaseRows that sources names none of, "" when each is named. A
+// table is named by its data source's title, so one renamed or unshared in
+// Notion leaves its name in the choice: a pages table read without it
+// would lose that data source's rows and their documents, unasked.
+func (s NotionSettings) unlisted(sources []notionSource) string {
+	if s.Pages != NotionDatabaseRows {
+		return ""
+	}
+	for _, t := range s.Tables {
+		if !notionFixedTable(t) && !slices.ContainsFunc(sources, func(src notionSource) bool { return src.table.Name == t }) {
+			return t
+		}
+	}
+	return ""
+}
+
+// notionUnlisted refuses a read of the pages table whose chosen database
+// Notion no longer names so: it keeps what the table and its stream hold
+// until the choice is made again.
+func notionUnlisted(table string) error {
+	return refused(nil, "the chosen Notion database of table %s is no longer shared with this integration, or was renamed: "+
+		"choose the connection's tables again", table)
+}
+
+// notionFixedTable says a table is users or pages, not a data source's.
+func notionFixedTable(name string) bool { return name == "users" || name == "pages" }
 
 type notionKind struct {
 	base string
@@ -160,14 +235,43 @@ func (k *notionKind) Prepare(src Source) (json.RawMessage, error) {
 	if !src.SignIn && !notionSecretRE.MatchString(strings.TrimSpace(src.Secret)) {
 		return nil, invalid("enter a Notion integration secret (ntn_…)")
 	}
-	if err := emptySettings(src.Settings); err != nil {
-		return nil, err
+	var s NotionSettings
+	decoder := json.NewDecoder(bytes.NewReader(orEmpty(src.Settings)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&s); err != nil {
+		return nil, invalid("this connector takes only its secret, its tables and which pages it reads")
 	}
-	return json.RawMessage(`{}`), nil
+	if s.Pages != NotionEveryPage && s.Pages != NotionDatabaseRows {
+		return nil, invalid("read every shared page, or only the rows of the chosen databases")
+	}
+	var tables []string
+	for _, t := range s.Tables {
+		if t = strings.TrimSpace(t); t != "" && !slices.Contains(tables, t) {
+			tables = append(tables, t)
+		}
+	}
+	// Database rows only narrows the pages table to the chosen databases'
+	// rows: a choice without pages, or without a database, would leave it
+	// unread or empty.
+	if s.Pages == NotionDatabaseRows && len(tables) > 0 {
+		switch {
+		case !slices.Contains(tables, "pages"):
+			return nil, invalid("database rows only keeps the pages table to the chosen databases' rows: choose the pages table too")
+		case !slices.ContainsFunc(tables, func(t string) bool { return !notionFixedTable(t) }):
+			return nil, invalid("database rows only keeps the pages table to the chosen databases' rows: choose a database's table too")
+		}
+	}
+	return json.Marshal(NotionSettings{Tables: tables, Pages: s.Pages})
 }
 
-// Streams are the pages, always.
-func (k *notionKind) Streams(Source) []Stream { return []Stream{notionPagesStream} }
+// Streams are the pages: every shared page's, or the chosen databases'
+// rows' under NotionDatabaseRows.
+func (k *notionKind) Streams(src Source) []Stream {
+	if notionSettingsOf(src.Settings).Pages == NotionDatabaseRows {
+		return []Stream{notionRowsStream}
+	}
+	return []Stream{notionPagesStream}
+}
 
 func (k *notionKind) Hint(secret string) string { return keyHint(strings.TrimSpace(secret), 1) }
 
@@ -287,6 +391,16 @@ func (k *notionKind) Discover(ctx context.Context, src Source) (Discovery, error
 		}
 		d.Tables = append(d.Tables, t)
 	}
+	// A table the choice names that Notion no longer lists (its database
+	// renamed or unshared) is unavailable, whichever pages the connector
+	// holds: the syncer then fails it and keeps what it holds, rather than
+	// read on without it and drop it.
+	for _, t := range notionSettingsOf(src.Settings).Tables {
+		if !notionFixedTable(t) && !slices.ContainsFunc(d.Tables, func(listed Table) bool { return listed.Name == t }) {
+			d.Unavailable = append(d.Unavailable, Unavailable{Name: t, Reason: "Notion no longer shares a database of this name with this integration, " +
+				"or it was renamed: choose the connection's tables again"})
+		}
+	}
 	if src.ForSync && src.ConnectorID != "" {
 		k.remember(src.ConnectorID, c.secret, listed)
 	}
@@ -314,7 +428,13 @@ func (k *notionKind) SyncDocuments(ctx context.Context, src Source, table Table,
 // notionListingFresh, searches them again; a data source renamed in
 // Notion is a new table, and its old one goes. Each data source's table is
 // returned with the columns of the schema that listing read.
+//
+// Under NotionDatabaseRows the pages table is the rows of the data sources
+// the settings choose (rowsOf), whichever of their tables this pass reads,
+// and no search lists the other pages; a pass of it is refused while a
+// chosen data source's table names none Notion lists (unlisted).
 func (k *notionKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, docs DocumentWriter) ([]Table, error) {
+	settings := notionSettingsOf(src.Settings)
 	c := k.client(src.Secret)
 	written := slices.Clone(tables)
 	var pages *notionPages
@@ -344,10 +464,14 @@ func (k *notionKind) SyncPass(ctx context.Context, src Source, tables []Table, r
 			return written, refused(nil, "Notion no longer shares the database of table %s with this integration; try again", table.Name)
 		}
 	}
+	if t := settings.unlisted(sources); pages != nil && t != "" {
+		return written, notionUnlisted(t)
+	}
 	queried := map[string]bool{}
 	for _, s := range sources {
 		i, ok := read[s.table.Name]
-		if !ok && pages == nil {
+		toPages := pages != nil && settings.rowsOf(s.table.Name)
+		if !ok && !toPages {
 			continue
 		}
 		queried[s.id] = true
@@ -357,7 +481,7 @@ func (k *notionKind) SyncPass(ctx context.Context, src Source, tables []Table, r
 			written[i], w, query = s.table, rows[s.table.Name], nil
 		}
 		err := c.rows(ctx, s, query, time.Time{}, func(p notionPage, item map[string]any) error {
-			if pages != nil {
+			if toPages {
 				if err := pages.add(p); err != nil {
 					return err
 				}
@@ -375,8 +499,11 @@ func (k *notionKind) SyncPass(ctx context.Context, src Source, tables []Table, r
 			return written, err
 		}
 	}
-	if pages == nil {
+	switch {
+	case pages == nil:
 		return written, nil
+	case settings.Pages == NotionDatabaseRows:
+		return written, c.offer(ctx, pages, docs)
 	}
 	return written, c.pages(ctx, pages, queried, docs)
 }

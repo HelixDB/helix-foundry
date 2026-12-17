@@ -5,6 +5,8 @@ import type {
   Workspace,
   WorkspaceRole as WfeRole,
 } from "../shared/wfe";
+import { useQuery } from "@tanstack/react-query";
+import { SELF_HOSTED } from "../shared/deployment";
 import { ApiError, api } from "./api";
 import { storedSignupAttribution } from "./first-touch";
 import { readStorage, writeStorage } from "./kit";
@@ -24,6 +26,19 @@ export const whoamiQuery = {
     }),
   retry: false,
 } as const;
+/**
+ * Whether this Foundry sends email: hosted always does; a standalone or team
+ * install only once its owner set up SMTP (`local.mail`), which its
+ * directory's whoami says (`sendsEmail`, the backend's `Host.SendsMail`, the
+ * value its notify worker and the automations list's `email` read too).
+ * Every member reads whoami, and the shell doesn't open until it is read, so
+ * this reads it from the cache only: no page asks for it again.
+ */
+export function useSendsEmail(): boolean {
+  const me = useQuery({ ...whoamiQuery, enabled: false });
+  return !SELF_HOSTED || !!me.data?.sendsEmail;
+}
+
 // Every page of them: the WFE answers at most 200 a page, newest first.
 export const workspacesQuery = {
   queryKey: ["workspaces"],

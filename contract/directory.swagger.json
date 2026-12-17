@@ -1104,6 +1104,10 @@
             "type": "object",
             "$ref": "#/definitions/v1WorkspaceMember"
           }
+        },
+        "sendsEmail": {
+          "type": "boolean",
+          "description": "Whether this install emails: its owner set up SMTP (local.mail), the\nvalue its notify worker runs on (config.Host.SendsMail). The site says\nwhat is emailed only when it does."
         }
       }
     },

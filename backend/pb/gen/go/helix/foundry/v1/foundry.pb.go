@@ -17157,8 +17157,10 @@ type ListFoundryAutomationsResponse struct {
 	Automations []*FoundryAutomation `protobuf:"bytes,1,rep,name=automations,proto3" json:"automations,omitempty"`
 	// Whether the caller may create one.
 	CanCreate bool `protobuf:"varint,2,opt,name=can_create,json=canCreate,proto3" json:"can_create,omitempty"`
-	// Whether a notify step emails here: false on a standalone install, which
-	// sends no email and records the step as skipped.
+	// Whether a notify step emails here: false on a standalone or team install
+	// without SMTP (local.mail), which sends no email and records the step as
+	// skipped. The site reads it too for whether a first draft's requester is
+	// emailed.
 	Email bool `protobuf:"varint,3,opt,name=email,proto3" json:"email,omitempty"`
 	// The workspace's runs of the days asked for; unset without stats_days.
 	Summary *FoundryAutomationRunSummary `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`

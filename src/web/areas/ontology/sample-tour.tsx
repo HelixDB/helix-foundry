@@ -33,6 +33,7 @@ import {
   uploadDocument,
 } from "../documents/documents-api";
 import { sentence } from "../../api";
+import { useSendsEmail } from "../../workspaces";
 import { fileRead } from "../documents/model";
 import { AiGate, useAiConfigured } from "../workspace/ai-gate";
 import { AgentSetup } from "./agent-setup";
@@ -267,6 +268,7 @@ let walking = Promise.resolve();
 
 export function SampleTour() {
   const { id, role, name: workspace } = useWorkspace(),
+    mailed = useSendsEmail(),
     qc = useQueryClient(),
     aiReady = useAiConfigured(),
     sample = useSampleOntology();
@@ -998,8 +1000,10 @@ export function SampleTour() {
         >
           <p className="on-muted">
             Choose your sources and describe the questions you want to answer.
-            Foundry’s agent drafts the ontology, loads it, and emails you when
-            it’s ready to ask, in a few minutes.
+            Foundry’s agent drafts the ontology and loads it
+            {mailed
+              ? ", and emails you when it’s ready to ask, in a few minutes."
+              : ", ready to ask in a few minutes."}
           </p>
           <span className="on-card-actions">
             <ButtonLink

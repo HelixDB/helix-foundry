@@ -179,7 +179,7 @@ func TestNotionConnector(t *testing.T) {
 			notionInvalid(t, err, "enter a Notion integration secret (ntn_…)")
 		})
 	}
-	t.Run("takes an ntn_ or a secret_ secret and no settings", func(t *testing.T) {
+	t.Run("takes an ntn_ or a secret_ secret, and no settings as every table and page", func(t *testing.T) {
 		kind := notionKindAt(t, "http://unused")
 		for _, secret := range []string{" " + notionTestSecret + "\n", "secret_0123456789abcdefABCDEF"} {
 			for _, raw := range []string{"", "null", "{}"} {
@@ -189,9 +189,40 @@ func TestNotionConnector(t *testing.T) {
 				}
 			}
 		}
-		for _, raw := range []string{`{"token":"ntn_abc"}`, `[]`} {
+		for _, raw := range []string{`{"token":"ntn_abc"}`, `[]`, `{"tables":"pages"}`} {
 			_, err := kind.Prepare(Source{Secret: notionTestSecret, Settings: json.RawMessage(raw)})
-			notionInvalid(t, err, "this connector takes no settings besides its key")
+			notionInvalid(t, err, "this connector takes only its secret, its tables and which pages it reads")
+		}
+	})
+	t.Run("takes a choice of tables and database rows only", func(t *testing.T) {
+		kind := notionKindAt(t, "http://unused")
+		for raw, want := range map[string]string{
+			`{"tables":[" pages","accounts","pages",""]}`:                     `{"tables":["pages","accounts"]}`,
+			`{"pages":"database_rows"}`:                                       `{"pages":"database_rows"}`,
+			`{"tables":["users","pages","accounts"],"pages":"database_rows"}`: `{"tables":["users","pages","accounts"],"pages":"database_rows"}`,
+			`{"tables":[],"pages":""}`:                                        `{}`,
+			`{"tables":["accounts"]}`:                                         `{"tables":["accounts"]}`,
+			`{"tables":["pages","data_source"],"pages":"database_rows"}`:      `{"tables":["pages","data_source"],"pages":"database_rows"}`,
+		} {
+			settings, err := kind.Prepare(Source{Secret: notionTestSecret, Settings: json.RawMessage(raw)})
+			if err != nil || string(settings) != want {
+				t.Errorf("Prepare(%s) = (%s, %v), want %s", raw, settings, err, want)
+			}
+		}
+		// Signed in, the vended token is no secret of ours to check.
+		if settings, err := kind.Prepare(Source{SignIn: true, Settings: json.RawMessage(`{"pages":"database_rows"}`)}); err != nil ||
+			string(settings) != `{"pages":"database_rows"}` {
+			t.Errorf("signed-in Prepare = (%s, %v)", settings, err)
+		}
+		for raw, message := range map[string]string{
+			`{"pages":"everything"}`: "read every shared page, or only the rows of the chosen databases",
+			`{"tables":["accounts"],"pages":"database_rows"}`: "database rows only keeps the pages table to the chosen databases' rows: " +
+				"choose the pages table too",
+			`{"tables":["users","pages"],"pages":"database_rows"}`: "database rows only keeps the pages table to the chosen databases' rows: " +
+				"choose a database's table too",
+		} {
+			_, err := kind.Prepare(Source{Secret: notionTestSecret, Settings: json.RawMessage(raw)})
+			notionInvalid(t, err, message)
 		}
 	})
 	t.Run("hints at a secret by its prefix and last four characters", func(t *testing.T) {
@@ -208,6 +239,12 @@ func TestNotionConnector(t *testing.T) {
 		if len(streams) != 1 || streams[0].Name != "pages" || streams[0].Table != "pages" || streams[0].Title != "Pages" ||
 			streams[0].Format != Markdown || streams[0].Keep.Newest() != 0 || streams[0].Problem() != "" {
 			t.Fatalf("streams = %+v", streams)
+		}
+		// Database rows only says so in its set's description.
+		rows := notionKindAt(t, "http://unused").Streams(Source{Settings: json.RawMessage(`{"pages":"database_rows"}`)})
+		if len(rows) != 1 || rows[0].Name != "pages" || rows[0].Table != "pages" || rows[0].Title != "Pages" ||
+			rows[0].Description == streams[0].Description || !strings.Contains(rows[0].Description, "Pages outside those databases are not read") {
+			t.Fatalf("rows-only streams = %+v", rows)
 		}
 	})
 

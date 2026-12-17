@@ -168,6 +168,24 @@ function details(
       { label: "Event history", value: plural(p.eventDays || 30, "day") },
     );
   }
+  if (config && "notion" in config) {
+    const n = config.notion;
+    items.push(
+      {
+        label: "Tables",
+        value: n.tables?.length ? n.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Pages",
+        value:
+          n.pages === "NOTION_PAGES_DATABASE_ROWS"
+            ? n.tables?.length
+              ? "Rows of the chosen databases only"
+              : "Database rows only"
+            : "Every shared page",
+      },
+    );
+  }
   if (config && "granola" in config)
     items.push({
       label: "Documents",

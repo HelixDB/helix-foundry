@@ -35,6 +35,7 @@ import {
 import { paths } from "../../paths";
 import { trackEvent } from "../../analytics";
 import { canManage, useWorkspace } from "../../ui";
+import { useSendsEmail } from "../../workspaces";
 import { ConnectData } from "../data/connect-data";
 import { SignInReturn } from "../data/sign-in";
 import { connectorsQuery } from "../data/data-api";
@@ -344,6 +345,7 @@ export const forgetNewOntology = (ws: string) => {
 
 export function NewOntologyPage() {
   const { id, role, onboarding, name: workspace, user } = useWorkspace(),
+    mailed = useSendsEmail(),
     navigate = useNavigate(),
     qc = useQueryClient(),
     [params, setParams] = useSearchParams();
@@ -905,8 +907,8 @@ export function NewOntologyPage() {
                   ? "a database that takes queries"
                   : "a new Helix database"}
               , then its agent drafts it from what you chose. Once the draft is
-              ready, Foundry makes it current and loads it, and emails you when
-              you can ask it questions.
+              ready, Foundry makes it current and loads it
+              {mailed ? ", and emails you when you can ask it questions." : "."}
             </p>
             <details
               className="on-advanced"
@@ -1081,7 +1083,10 @@ export function NewOntologyPage() {
                 {STEP_COPY[step.id].title}
                 {step.optional && <small>Optional</small>}
               </h2>
-              <p>{STEP_COPY[step.id].text}</p>
+              <p>
+                {(mailed && STEP_COPY[step.id].mailed) ||
+                  STEP_COPY[step.id].text}
+              </p>
             </header>
             {body()}
             <div className="on-generate-foot">

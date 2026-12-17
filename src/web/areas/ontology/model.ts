@@ -3480,7 +3480,8 @@ export type DraftWizard = Walk<DraftStepId> & {
  */
 export const STEP_COPY: Record<
   WizardStepId | DraftStepId | OntologyStepId,
-  { title: string; text: string }
+  // `mailed`: the text where this Foundry sends email (useSendsEmail).
+  { title: string; text: string; mailed?: string }
 > = {
   company: {
     title: "Your company",
@@ -3496,7 +3497,9 @@ export const STEP_COPY: Record<
   goal: { title: "Goal", text: "Describe the questions you want to answer." },
   review: {
     title: "Review and create",
-    text: "Foundry creates it, its agent drafts it, then Foundry loads it and emails you.",
+    text: "Foundry creates it, its agent drafts it, then Foundry loads it.",
+    mailed:
+      "Foundry creates it, its agent drafts it, then Foundry loads it and emails you.",
   },
   draft: {
     title: "Generate a draft",

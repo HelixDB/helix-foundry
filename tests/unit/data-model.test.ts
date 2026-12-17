@@ -75,6 +75,7 @@ import {
   splitRedshiftEndpoint,
   suggestedName,
   signInConfig,
+  notionRowsProblem,
   syncBadge,
   tableRows,
   tableSelection,
@@ -195,6 +196,7 @@ describe("kinds and roles", () => {
     expect(isDatabase("clickhouse")).toBe(false);
     expect(isDatabase("mongodb")).toBe(false);
     expect(KINDS.filter(hasTableChoice)).toEqual([
+      "notion",
       "postgres",
       "mysql",
       "s3",
@@ -1340,7 +1342,11 @@ describe("credential forms", () => {
       historyDays: "90",
       noticeVersion: 0,
     });
-    expect(emptyForm("notion")).toEqual({ kind: "notion", token: "" });
+    expect(emptyForm("notion")).toEqual({
+      kind: "notion",
+      token: "",
+      rowsOnly: false,
+    });
     expect(emptyForm("google")).toEqual({
       kind: "google",
       serviceAccountKey: "",
@@ -1369,8 +1375,10 @@ describe("credential forms", () => {
         historyDays: "",
       } as ConnectionForm),
     ).toEqual({ slack: { botToken: "xoxb-1", historyDays: 0 } });
-    expect(toConfig({ kind: "notion", token: "\tntn_1 " })).toEqual({
-      notion: { token: "ntn_1" },
+    expect(
+      toConfig({ kind: "notion", token: "\tntn_1 ", rowsOnly: false }),
+    ).toEqual({
+      notion: { token: "ntn_1", pages: "NOTION_PAGES_UNSPECIFIED" },
     });
     const key = '{"type": "service_account", "client_email": "sa@p.iam"}';
     expect(
@@ -1425,7 +1433,7 @@ describe("credential forms", () => {
     ).toEqual({ slack: { botToken: "", historyDays: 60 } });
     expect(
       toConfig(formFromConfig("notion", { notion: { token: "" } })),
-    ).toEqual({ notion: { token: "" } });
+    ).toEqual({ notion: { token: "", pages: "NOTION_PAGES_UNSPECIFIED" } });
     expect(
       toConfig({
         ...formFromConfig("google", {
@@ -3551,8 +3559,12 @@ describe("credential forms", () => {
         botToken: "xoxb-1",
       } as ConnectionForm),
     ).toBe(true);
-    expect(hasCredential({ kind: "notion", token: " " })).toBe(false);
-    expect(hasCredential({ kind: "notion", token: "ntn_1" })).toBe(true);
+    expect(hasCredential({ kind: "notion", token: " ", rowsOnly: false })).toBe(
+      false,
+    );
+    expect(
+      hasCredential({ kind: "notion", token: "ntn_1", rowsOnly: false }),
+    ).toBe(true);
     // An edit's Google form holds the subject, never the key.
     expect(
       hasCredential({
@@ -4565,6 +4577,40 @@ describe("S3", () => {
   });
 });
 
+describe("Notion's table choice", () => {
+  it("sends its tables and which pages it reads, and reads them back", () => {
+    const rowsOnly = {
+      notion: {
+        token: "",
+        tables: ["pages", "customer_accounts"],
+        pages: "NOTION_PAGES_DATABASE_ROWS" as const,
+      },
+    };
+    const form = formFromConfig("notion", rowsOnly);
+    expect(form).toEqual({ kind: "notion", token: "", rowsOnly: true });
+    expect(toConfig(form, ["pages", "customer_accounts"])).toEqual(rowsOnly);
+    // No choice is every table; every page is said outright, so an edit
+    // never keeps a stored mode it didn't show.
+    expect(
+      toConfig({ kind: "notion", token: "ntn_1", rowsOnly: false }, []),
+    ).toEqual({
+      notion: { token: "ntn_1", pages: "NOTION_PAGES_UNSPECIFIED" },
+    });
+  });
+
+  it("says why database rows only can't be saved, as the WFE refuses it", () => {
+    expect(notionRowsProblem(true, ["customer_accounts"])).toBe(
+      "Database rows only keeps the pages table: choose it too.",
+    );
+    expect(notionRowsProblem(true, ["users", "pages"])).toBe(
+      "Database rows only keeps the rows of the chosen databases: choose a database’s table too.",
+    );
+    expect(notionRowsProblem(true, ["pages", "projects"])).toBe("");
+    expect(notionRowsProblem(true, [])).toBe("");
+    expect(notionRowsProblem(false, ["customer_accounts"])).toBe("");
+  });
+});
+
 describe("signInConfig", () => {
   it("sends each kind's settings without its credential", () => {
     expect(
@@ -4619,8 +4665,20 @@ describe("signInConfig", () => {
       "hubspot",
     ] as const)
       expect(signInConfig({ kind, apiKey: "secret" })).toEqual({ [kind]: {} });
-    expect(signInConfig({ kind: "notion", token: "ntn_1" })).toEqual({
-      notion: {},
+    expect(
+      signInConfig({ kind: "notion", token: "ntn_1", rowsOnly: false }),
+    ).toEqual({ notion: { pages: "NOTION_PAGES_UNSPECIFIED" } });
+    // Its tables and pages go with it.
+    expect(
+      signInConfig({ kind: "notion", token: "", rowsOnly: true }, [
+        "pages",
+        "projects",
+      ]),
+    ).toEqual({
+      notion: {
+        tables: ["pages", "projects"],
+        pages: "NOTION_PAGES_DATABASE_ROWS",
+      },
     });
   });
 

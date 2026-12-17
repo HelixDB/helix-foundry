@@ -37,7 +37,8 @@ var visualWhat = map[ontologyagent.VisualKind]string{
 // opening the thread in Foundry, then the answer, or why there is none: a
 // question still live (the bot stopped waiting for it), one that can't be
 // answered (the agent's reason and what the ontology lacks), one stopped at
-// its spending cap, one that failed or was cancelled. A result that can't
+// one of its caps (the one its result names), one that failed or was
+// cancelled. A result that can't
 // be read says to open Foundry. More than MaxBlocks blocks are more
 // messages.
 func (s Site) Answer(q Question) []Message {
@@ -78,12 +79,22 @@ func (s Site) Answer(q Question) []Message {
 				say(s.Text("What it would need: " + gap))
 			}
 		case ontologyagent.AskBudgetExhausted:
-			say(s.Text("The Analyst stopped at its spending cap before it could answer."))
+			say(s.Text(budgetStops[r.Limit]))
 		default:
 			say(s.Text(failedText(q.Error, r.Failure)))
 		}
 	}
 	return messages(blocks)
+}
+
+// budgetStops say which cap ended a budget_exhausted question; a result
+// stored before contract 4.41.0 names none (AskLimitUnnamed).
+var budgetStops = map[ontologyagent.AskLimit]string{
+	ontologyagent.AskLimitUnnamed:  "The Analyst stopped at one of its limits before it could answer. Ask something narrower.",
+	ontologyagent.AskLimitSpend:    "The Analyst stopped at its spending limit before it could answer. Ask something narrower.",
+	ontologyagent.AskLimitSteps:    "The Analyst used all its steps before it could answer. Ask something narrower.",
+	ontologyagent.AskLimitWallTime: "The Analyst ran out of time before it could answer. The model or the database may have been slow: ask again, or ask something narrower.",
+	ontologyagent.AskLimitContext:  "The Analyst’s work grew too long for the model’s context window before it could answer. Ask something narrower.",
 }
 
 // failedText says why a question failed: its recorded error, else the

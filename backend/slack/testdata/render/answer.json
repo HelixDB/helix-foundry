@@ -152,7 +152,7 @@
   ],
   "budget exhausted": [
     {
-      "text": "The Analyst stopped at its spending cap before it could answer.",
+      "text": "The Analyst stopped at one of its limits before it could answer. Ask something narrower.",
       "blocks": [
         {
           "type": "context",
@@ -168,7 +168,107 @@
           "type": "section",
           "text": {
             "type": "mrkdwn",
-            "text": "The Analyst stopped at its spending cap before it could answer.",
+            "text": "The Analyst stopped at one of its limits before it could answer. Ask something narrower.",
+            "verbatim": true
+          }
+        }
+      ]
+    }
+  ],
+  "budget exhausted by context": [
+    {
+      "text": "The Analyst’s work grew too long for the model’s context window before it could answer. Ask something narrower.",
+      "blocks": [
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Answer from *Sales* · \u003chttps://foundry.helix-db.com/ask/ont_1?workspace=ws_1\u0026amp;thread=q_1|Open in Foundry\u003e",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "The Analyst’s work grew too long for the model’s context window before it could answer. Ask something narrower.",
+            "verbatim": true
+          }
+        }
+      ]
+    }
+  ],
+  "budget exhausted by spend": [
+    {
+      "text": "The Analyst stopped at its spending limit before it could answer. Ask something narrower.",
+      "blocks": [
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Answer from *Sales* · \u003chttps://foundry.helix-db.com/ask/ont_1?workspace=ws_1\u0026amp;thread=q_1|Open in Foundry\u003e",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "The Analyst stopped at its spending limit before it could answer. Ask something narrower.",
+            "verbatim": true
+          }
+        }
+      ]
+    }
+  ],
+  "budget exhausted by steps": [
+    {
+      "text": "The Analyst used all its steps before it could answer. Ask something narrower.",
+      "blocks": [
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Answer from *Sales* · \u003chttps://foundry.helix-db.com/ask/ont_1?workspace=ws_1\u0026amp;thread=q_1|Open in Foundry\u003e",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "The Analyst used all its steps before it could answer. Ask something narrower.",
+            "verbatim": true
+          }
+        }
+      ]
+    }
+  ],
+  "budget exhausted by wall time": [
+    {
+      "text": "The Analyst ran out of time before it could answer. The model or the database may have been slow: ask again, or ask something narrower.",
+      "blocks": [
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Answer from *Sales* · \u003chttps://foundry.helix-db.com/ask/ont_1?workspace=ws_1\u0026amp;thread=q_1|Open in Foundry\u003e",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "The Analyst ran out of time before it could answer. The model or the database may have been slow: ask again, or ask something narrower.",
             "verbatim": true
           }
         }
