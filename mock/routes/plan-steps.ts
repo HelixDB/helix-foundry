@@ -4,6 +4,7 @@ import type {
   PlanEntry,
   PlanSourceRef,
   PlanStepMode,
+  PlanWanted,
 } from "../../src/shared/wfe";
 import {
   mappingSource,
@@ -17,8 +18,11 @@ import { splitDefinition } from "./ontology-revise";
 // the step as a generation; ./ontology-plans.ts runs the plan). The mock's
 // agent drafts no turn: a step's version is made of what the mock can draw.
 //
-// - A redraft (or a step carrying a stopped one on) keeps its base as it
-//   is: the mock's agent finds nothing to change in a subgraph.
+// - A redraft keeps its base as it is: the mock's agent finds nothing to
+//   change in a subgraph. A step carrying a stopped one on does the same
+//   when its base declares its subgraph, and drafts it as below when not.
+// - An exports step (a revision adding what a step wanted) cuts its base
+//   by the partition it was queued with (exportsPartition).
 // - In a plan made over no version, a step drafts the sources of every new
 //   subgraph up to its own (./ontology-agent.ts draftFromTables), and cuts
 //   the draft into those subgraphs: a type stays where the base has it,
@@ -46,6 +50,8 @@ export type StepVersionInput = {
   // The agent's id for what a source names (a table's src_, a file's or a
   // set's id), as mappings and routes name it.
   agentId: (ref: PlanSourceRef) => string | undefined;
+  // An exports step's partition of its head (exportsPartition).
+  partition?: OntologyPartition;
 };
 
 const FIX_ROUNDS = 24;
@@ -57,7 +63,18 @@ export function stepDefinition(
   const { head, entries, entry, mode } = input,
     own = entries[entry];
   if (!own) return { error: "internal: this step names no entry of its plan" };
-  if (mode === "redraft" || mode === "continue" || mode === "exports") {
+  if (mode === "exports") {
+    if (!head) return { error: "the base version of this step can't be read" };
+    if (!input.partition)
+      return { error: "internal: an exports step carries no partition" };
+    return cut(head.definition, structuredClone(input.partition), own.name);
+  }
+  const declared =
+    !!head &&
+    subgraphs
+      .subgraphsOf(readAgentBundle(head.definition).layout)
+      .some((s) => s.name === own.name);
+  if (mode === "redraft" || (mode === "continue" && declared)) {
     if (!head) return { error: "the base version of this step can't be read" };
     return {
       definition: {
@@ -190,4 +207,87 @@ function cut(
       }`,
     };
   return { definition: result.definition };
+}
+
+/** The partition a split definition declares, or null for one not split. */
+function partitionOf(definition: Record<string, unknown>) {
+  const layout = readAgentBundle(definition).layout;
+  return layout.kind === "split" ? subgraphs.planOf(layout) : null;
+}
+
+/**
+ * What a step of `name` wanted of other subgraphs, as a scoped turn
+ * reports it (`scoped.wanted`), read from what its cut added over its
+ * base: the types other subgraphs export now and didn't, and the
+ * subgraphs its own uses now that neither its base nor its plan entry
+ * (`uses`) gave it. The mock's agent adds them itself (addCrossings), so
+ * its version already holds them. Null when it wanted nothing.
+ *
+ * @example
+ * wantedOf(core, coreAndBilling, "billing", ["core"]);
+ * // { exports: [{ subgraph: "core", type: "Customer" }] }
+ */
+export function wantedOf(
+  base: Record<string, unknown> | undefined,
+  made: Record<string, unknown>,
+  name: string,
+  uses: readonly string[],
+): PlanWanted | null {
+  const before = (base && partitionOf(base))?.subgraphs ?? {},
+    after = partitionOf(made)?.subgraphs ?? {};
+  const exports = Object.entries(after).flatMap(([other, sg]) =>
+    other === name
+      ? []
+      : (sg.exports ?? [])
+          .filter((t) => !(before[other]?.exports ?? []).includes(t))
+          .map((type) => ({ subgraph: other, type })),
+  );
+  const own = (after[name]?.uses ?? []).filter(
+    (u) => !uses.includes(u) && !(before[name]?.uses ?? []).includes(u),
+  );
+  return exports.length || own.length
+    ? {
+        ...(exports.length ? { exports } : {}),
+        ...(own.length ? { uses: own } : {}),
+      }
+    : null;
+}
+
+/**
+ * The partition an exports step cuts its head by: the head's, with each
+ * export `wanted` names added to its subgraph's and each wanted use to
+ * `name`'s, neither twice (the backend's ontologyplan.WithWanted, in its
+ * words); or why it can't be.
+ *
+ * @example
+ * exportsPartition(head, "billing", { exports: [{ subgraph: "core", type: "Customer" }] });
+ * // core exports Customer
+ */
+export function exportsPartition(
+  head: Record<string, unknown>,
+  name: string,
+  wanted: PlanWanted | null,
+): { partition: OntologyPartition } | { error: string } {
+  const partition = partitionOf(head);
+  if (!partition?.subgraphs[name])
+    return { error: `this version doesn't declare ${name}` };
+  for (const e of wanted?.exports ?? []) {
+    const sg = partition.subgraphs[e.subgraph];
+    if (!sg)
+      return {
+        error: `${name} wanted ${e.type} exported by ${e.subgraph}, which this version doesn't declare`,
+      };
+    if (!(sg.exports ?? []).includes(e.type))
+      sg.exports = [...(sg.exports ?? []), e.type];
+  }
+  const own = partition.subgraphs[name]!;
+  for (const u of wanted?.uses ?? []) {
+    if (!partition.subgraphs[u])
+      return {
+        error: `${name} wanted to use ${u}, which this version doesn't declare`,
+      };
+    if (u !== name && !(own.uses ?? []).includes(u))
+      own.uses = [...(own.uses ?? []), u];
+  }
+  return { partition };
 }

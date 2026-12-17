@@ -3,6 +3,7 @@ import type {
   DraftPlan,
   FoundryOntologyLivePlan,
   HoldReason,
+  OntologyPartition,
   OntologyPlan,
   OntologyPlanReason,
   OntologyPlanResponse,
@@ -11,6 +12,7 @@ import type {
   PlanSourceRef,
   PlanStep,
   PlanStepMode,
+  PlanWanted,
   ProposeOntologyPlanRequest,
   RunOntologyPlanRequest,
   UpdateOntologyPlanRequest,
@@ -30,7 +32,11 @@ import {
   generationLive,
   makeCurrentAndLoad,
   newestVersionOf,
+  ontologyVersion,
+  planStepPartition,
+  planStepRefusal,
   planStepsOf,
+  planStepWanted,
   queuePlanStep,
   queueProposal,
   queueSplitProposal,
@@ -38,7 +44,9 @@ import {
   splitSubgraphsOn,
   verifySubgraph,
   versionPlanBase,
+  type PlanStepOutcome,
 } from "./ontology";
+import { exportsPartition } from "./plan-steps";
 import { manages } from "./workspaces";
 
 // Subgraph plans' routes (contract 4.49.0; wfe.ts "Ontology: subgraphs"),
@@ -66,13 +74,31 @@ import { manages } from "./workspaces";
 // refuses them. A running plan moves on whenever it is read, as the
 // backend's sweep moves it (nextOf, the backend's ontologyplan.Next): each
 // entry's step is a generation of its own sources (./ontology.ts
-// queuePlanStep) whose version (./plan-steps.ts) is the next one's base;
-// it holds for review after its first entry (reviewAfterFirst), for a
-// failed or cancelled step, a pause, the ceiling, and a driver who no
-// longer manages the workspace (driver_gone; any owner or admin's Continue
-// takes it over). A step spends its units at the default rate, as the
-// estimate says. Done, with loadWhenDone, its last version is made current
-// and loaded. A holding plan expires after 14 days.
+// queuePlanStep) whose version (./plan-steps.ts) is the next one's base
+// (its head: the newest that finished); it holds for review after its
+// first entry (reviewAfterFirst), for a failed or cancelled step, one
+// stopped at its cap (capped: Continue carries it on), what a step wanted
+// of other subgraphs (exports_wanted: Continue applies it, a revision of
+// the head adding the exports and uses, then redrafts the entry, or skips
+// it), a pause, the ceiling, a driver who no longer manages the workspace
+// (driver_gone; any owner or admin's Continue takes it over), and a step
+// that can't be built (refused: the workspace's AI, or an own source gone
+// or with nothing to read, in the backend's StepInput words; too_large).
+// Confirm and Continue refuse such a step FAILED_PRECONDITION in its words
+// instead, leaving the plan as it was. A step spends its units at the
+// default rate, as the estimate says. Done, with loadWhenDone, its last
+// version is made current and loaded. A holding plan expires after 14
+// days.
+//
+// Test knobs (POST /__mock/config, cleared on reset): `planStepMs` paces a
+// plan's generations (else `ontologyStepMs`); `planOutcome` is what the
+// next step it builds does, once: "fail", "capped" (stops at its cap),
+// "exports" (wants what its cut added of the subgraphs before it: a step
+// whose cut crosses none wants nothing), "needs_input" (asks its
+// questions first, waiting for :answer), or a refusal to build it,
+// "refused" (no AI provider) or "too_large"; `planDriverGone: true` finds
+// the driver gone at the next step the sweep queues, once;
+// `planExpire: true` expires every proposed or holding plan as it is read.
 //
 // subgraphs:propose queues a planning generation of kind split
 // (./ontology.ts queueSplitProposal) after the version checks the backend
@@ -82,7 +108,21 @@ import { manages } from "./workspaces";
 // subgraphs read from then on (`review`: verified at that digest, changed
 // for the same name at another).
 
-type Knobs = { planAdvice?: "plan" | "one_draft" };
+/**
+ * What the next step a plan builds does (`planOutcome`), once: a step's
+ * own outcome (PlanStepOutcome), or a refusal to build it, as the
+ * backend's StepInput refuses (`refused`: the workspace's AI isn't set up;
+ * `too_large`: the head is too large for one more scoped step).
+ */
+type PlanOutcome = PlanStepOutcome | "refused" | "too_large";
+type Knobs = {
+  planAdvice?: "plan" | "one_draft";
+  planOutcome?: PlanOutcome;
+  // The next driver check of a running plan finds its driver gone, once.
+  planDriverGone?: boolean;
+  // Every proposed or holding plan is past its expiry.
+  planExpire?: boolean;
+};
 const knobs = config as typeof config & Knobs;
 
 const ONTOLOGY = "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}";
@@ -101,7 +141,16 @@ const PLAN_STALE_MESSAGE =
     "this plan changed since you read it: reload it and try again",
   DRAFT_LIVE_MESSAGE =
     "a draft is running on this ontology: wait for it to end or cancel it",
-  NOT_PROPOSED = "only a proposed plan can be edited or confirmed";
+  NOT_PROPOSED = "only a proposed plan can be edited or confirmed",
+  // The backend's driverGone, the hold's detail.
+  DRIVER_GONE =
+    "the person driving this plan is no longer an owner or admin of the workspace: continue it to take it over",
+  NO_EXPORTS_STEP =
+    "this plan has no step whose version can take the exports it wanted",
+  // The size the mock pretends a head is under `planOutcome: "too_large"`,
+  // and the backend's cap on a scoped step's base (maxScopedBaseBytes).
+  TOO_LARGE_KIB = 700,
+  MAX_SCOPED_BASE_KIB = 640;
 
 // A plan as the mock keeps it: its workspace, and the steps whose hold a
 // Continue cleared (the backend's `acknowledged`).
@@ -113,6 +162,9 @@ const state = { ontologyPlans: new Map<string, StoredPlan>() };
 onReset(() => {
   state.ontologyPlans.clear();
   delete knobs.planAdvice;
+  delete knobs.planOutcome;
+  delete knobs.planDriverGone;
+  delete knobs.planExpire;
 });
 
 const LIVE_STATES = new Set(["proposed", "running", "holding"]);
@@ -125,8 +177,7 @@ const expire = (p: StoredPlan) => {
   advance(p);
   if (
     (p.state === "proposed" || p.state === "holding") &&
-    p.expiresAt &&
-    Date.parse(p.expiresAt) <= Date.now()
+    (knobs.planExpire || (p.expiresAt && Date.parse(p.expiresAt) <= Date.now()))
   )
     write(p, { state: "expired", expiresAt: null, ...NO_HOLD });
   return p;
@@ -152,8 +203,20 @@ function write(p: StoredPlan, change: Partial<OntologyPlan>) {
 /** What a running plan does next (the backend's ontologyplan.Next). */
 type Next =
   | { kind: "wait" }
-  | { kind: "hold"; reason: HoldReason; entry: number; detail?: string }
-  | { kind: "enqueue"; entry: number; mode: PlanStepMode }
+  | {
+      kind: "hold";
+      reason: HoldReason;
+      entry: number;
+      detail?: string;
+      wanted?: PlanWanted;
+    }
+  | {
+      kind: "enqueue";
+      entry: number;
+      mode: PlanStepMode;
+      // An exports step's partition of the head.
+      partition?: OntologyPartition;
+    }
   | { kind: "done" };
 
 const LIVE_STEP = new Set([
@@ -165,9 +228,10 @@ const LIVE_STEP = new Set([
 /**
  * The backend's Next, rule for rule: a live step waits; the last step's
  * failure, cancel or early stop holds; a succeeded exports revision
- * redrafts its entry; the first entry, drafted, holds for review once;
- * every entry finished is done; then a pause, the ceiling, and else the
- * first entry not finished.
+ * redrafts its entry; what the last step wanted holds once (unless a
+ * Continue skipped it, or its entry had its exports step); the first
+ * entry, drafted, holds for review once; every entry finished is done;
+ * then a pause, the ceiling, and else the first entry not finished.
  */
 function nextOf(
   p: Pick<
@@ -208,6 +272,13 @@ function nextOf(
     if (last.mode === "exports")
       return { kind: "enqueue", entry, mode: "redraft" };
     if (!last.finished) return { kind: "hold", reason: "capped", entry };
+    const wanted = planStepWanted(last.generationId);
+    if (
+      wanted &&
+      !acknowledged &&
+      !steps.some((s) => (s.entry ?? 0) === entry && s.mode === "exports")
+    )
+      return { kind: "hold", reason: "exports_wanted", entry, wanted };
     if (
       entry === 0 &&
       p.reviewAfterFirst &&
@@ -228,13 +299,18 @@ function nextOf(
   };
 }
 
-/** A plan's steps and what follows from them: its spend and its head. */
-function withSteps(p: StoredPlan) {
+/**
+ * A plan's steps and what follows from them: its spend and its head, the
+ * newest version a step made that finished (one stopped at its cap is
+ * skipped, as the backend's head check skips it), else its base.
+ */
+function withSteps(p: Pick<StoredPlan, "id" | "baseVersionId">) {
   const steps = planStepsOf(p.id);
   const head =
     steps.findLast(
       (s) =>
         s.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" &&
+        s.finished &&
         !!s.resultVersionId,
     )?.resultVersionId ||
     p.baseVersionId ||
@@ -254,16 +330,67 @@ const drives = (p: StoredPlan) => {
   return !!m && manages(m);
 };
 
+/** What queuing a step came to. */
+type Queued =
+  | { kind: "queued" }
+  // Another generation of the ontology is live: the plan waits.
+  | { kind: "busy" }
+  // The step can't be built (the backend's StepInput Refusal).
+  | { kind: "refused"; reason: "refused" | "too_large"; message: string };
+
+/**
+ * Why a draft or redraft step of `p`'s `entry` over `head` can't be built:
+ * `planOutcome` "refused" or "too_large" first (spent here), then the
+ * workspace's AI and the entry's sources (./ontology.ts planStepRefusal).
+ */
+function stepRefusal(
+  p: StoredPlan,
+  entry: number,
+  head: string,
+): Extract<Queued, { kind: "refused" }> | null {
+  const knob = knobs.planOutcome;
+  if (knob === "refused" || knob === "too_large") delete knobs.planOutcome;
+  if (knob === "too_large") {
+    const version = head && ontologyVersion(p.ontologyId!, head)?.version;
+    return {
+      kind: "refused",
+      reason: "too_large",
+      message: version
+        ? `version ${version}'s items and files are ${TOO_LARGE_KIB} KiB, and a step drafts over at most ${MAX_SCOPED_BASE_KIB} KiB: this ontology is too large to draft one more subgraph in a step`
+        : "this ontology is too large to draft one more subgraph in a step",
+    };
+  }
+  const message =
+    knob === "refused"
+      ? "No AI provider is set up. An owner can choose one in Settings › AI models."
+      : planStepRefusal(p.workspaceId, p.plan!.entries[entry]!);
+  return message ? { kind: "refused", reason: "refused", message } : null;
+}
+
 /**
  * Queues `entry`'s step of `p` in `mode` over its head, driven by its
- * driver: false when another generation of the ontology is live.
+ * driver, as the backend builds and queues it: a draft or redraft is
+ * checked first (stepRefusal). The step ends as `planOutcome` says, which
+ * it spends.
  */
-function enqueue(p: StoredPlan, entry: number, mode: PlanStepMode) {
+function enqueue(
+  p: StoredPlan,
+  entry: number,
+  mode: PlanStepMode,
+  partition?: OntologyPartition,
+): Queued {
+  const { head } = withSteps(p);
+  if (mode === "draft" || mode === "redraft") {
+    const refused = stepRefusal(p, entry, head);
+    if (refused) return refused;
+  }
+  const knob = knobs.planOutcome,
+    outcome = knob === "refused" || knob === "too_large" ? undefined : knob;
   const g = queuePlanStep(
     p.driverUserId || p.createdByUserId || "",
     p.workspaceId,
     p.ontologyId!,
-    withSteps(p).head,
+    head,
     p.plan?.goal || "",
     {
       planId: p.id,
@@ -271,19 +398,29 @@ function enqueue(p: StoredPlan, entry: number, mode: PlanStepMode) {
       entry,
       mode,
       fromScratch: !p.baseVersionId,
+      ...(outcome ? { outcome } : {}),
+      ...(partition ? { partition } : {}),
     },
   );
-  return !!g;
+  if (!g) return { kind: "busy" };
+  if (outcome) delete knobs.planOutcome;
+  return { kind: "queued" };
 }
 
 /** The plan holding, as the backend's Hold sets it. */
-const hold = (p: StoredPlan, reason: HoldReason, entry: number, detail = "") =>
+const hold = (
+  p: StoredPlan,
+  reason: HoldReason,
+  entry: number,
+  detail = "",
+  wanted: PlanWanted | null = null,
+) =>
   write(p, {
     state: "holding",
     holdReason: reason,
     holdEntry: entry,
     holdDetail: detail,
-    wanted: null,
+    wanted,
     expiresAt: new Date(Date.now() + HOLDING_DAYS * DAY_MS).toISOString(),
   } as Partial<OntologyPlan>);
 
@@ -300,7 +437,7 @@ function advance(p: StoredPlan) {
     case "wait":
       return;
     case "hold":
-      hold(p, next.reason, next.entry, next.detail);
+      hold(p, next.reason, next.entry, next.detail, next.wanted);
       return;
     case "done": {
       write(p, { state: "done", expiresAt: null, ...NO_HOLD });
@@ -309,17 +446,24 @@ function advance(p: StoredPlan) {
         makeCurrentAndLoad(p.ontologyId!, head, "plan-done:" + p.id);
       return;
     }
-    case "enqueue":
-      if (!drives(p)) {
-        hold(p, "driver_gone", next.entry);
+    case "enqueue": {
+      if (knobs.planDriverGone || !drives(p)) {
+        delete knobs.planDriverGone;
+        hold(p, "driver_gone", next.entry, DRIVER_GONE);
+        return;
+      }
+      const queued = enqueue(p, next.entry, next.mode, next.partition);
+      if (queued.kind === "refused") {
+        hold(p, queued.reason, next.entry, queued.message);
         return;
       }
       // A step that has already ended (a pace of 0) moves the plan on in
       // the same read, as the next sweep would.
-      if (enqueue(p, next.entry, next.mode)) {
+      if (queued.kind === "queued") {
         write(p, {});
         advance(p);
       }
+    }
   }
 }
 /** An ontology's live plan (proposed, running or holding), if it has one. */
@@ -560,14 +704,18 @@ function confirm(
   const next = nextOf(working, []);
   if (next.kind !== "enqueue")
     return fail("FAILED_PRECONDITION", "this plan has nothing left to draft");
+  const queued = enqueue(working, next.entry, next.mode);
+  if (queued.kind !== "queued")
+    return fail(
+      "FAILED_PRECONDITION",
+      queued.kind === "refused" ? queued.message : DRAFT_LIVE_MESSAGE,
+    );
   Object.assign(p, {
     driverUserId: working.driverUserId,
     reviewAfterFirst: working.reviewAfterFirst,
     loadWhenDone: working.loadWhenDone,
     maxUsdMicros: working.maxUsdMicros,
   });
-  if (!enqueue(p, next.entry, next.mode))
-    return fail("FAILED_PRECONDITION", DRAFT_LIVE_MESSAGE);
   write(p, {
     state: "running",
     confirmedAt: now(),
@@ -577,8 +725,68 @@ function confirm(
 }
 
 /**
+ * What a Continue of `p`, holding, queues, by its hold (the backend's
+ * continuePlan): an exports Apply, the exports step the last step's
+ * wanted makes of the head; a failed step's entry again (an exports
+ * step with its partition, else a draft or redraft by whether the head
+ * declares it); a stopped step carried on; anything else where Next says
+ * from `working` (which must not hold again). A string is a refusal.
+ */
+function continued(
+  p: StoredPlan,
+  working: StoredPlan,
+  steps: PlanStep[],
+  c: NonNullable<RunOntologyPlanRequest["continue"]>,
+): Next | MockReply {
+  const reason = p.holdReason,
+    entry = p.holdEntry ?? 0,
+    last = steps.at(-1),
+    name = p.plan?.entries[entry]?.name ?? "";
+  const { head } = withSteps(p);
+  if (
+    reason === "exports_wanted" &&
+    c.exports === "ONTOLOGY_PLAN_EXPORTS_APPLY"
+  ) {
+    const version = head && ontologyVersion(p.ontologyId!, head);
+    if (!last || !version) return fail("FAILED_PRECONDITION", NO_EXPORTS_STEP);
+    const wanted = planStepWanted(last.generationId);
+    const made = exportsPartition(version.definition, name, wanted);
+    if ("error" in made) return fail("FAILED_PRECONDITION", made.error);
+    // The entry uses what its step wanted to, from now on.
+    const own = working.plan!.entries[entry]!;
+    own.uses = [
+      ...(own.uses ?? []),
+      ...(wanted?.uses ?? []).filter(
+        (u) => u !== own.name && !(own.uses ?? []).includes(u),
+      ),
+    ];
+    return {
+      kind: "enqueue",
+      entry,
+      mode: "exports",
+      partition: made.partition,
+    };
+  }
+  if (reason === "failed") {
+    const partition =
+      last?.mode === "exports" && planStepPartition(last.generationId);
+    if (partition)
+      return { kind: "enqueue", entry, mode: "exports", partition };
+    const declared =
+      !!head &&
+      !!ontologyVersion(p.ontologyId!, head)?.subgraphs.some(
+        (s) => s.name === name,
+      );
+    return { kind: "enqueue", entry, mode: declared ? "redraft" : "draft" };
+  }
+  if (reason === "capped") return { kind: "enqueue", entry, mode: "continue" };
+  return nextOf(working, steps);
+}
+
+/**
  * RunOntologyPlan's continue, by the plan's hold: the caller drives it
- * from then on.
+ * from then on. A step that can't be queued leaves the plan holding as it
+ * was.
  */
 function resume(
   p: StoredPlan,
@@ -590,8 +798,7 @@ function resume(
       "FAILED_PRECONDITION",
       "only a plan that holds can be continued",
     );
-  const reason = p.holdReason,
-    entry = p.holdEntry ?? 0;
+  const reason = p.holdReason;
   if (c.exports && reason !== "exports_wanted")
     return fail(
       "INVALID_ARGUMENT",
@@ -608,19 +815,25 @@ function resume(
       "INVALID_ARGUMENT",
       "raise max_usd_micros above what the plan has spent to continue",
     );
-  if (reason === "exports_wanted")
-    if (c.exports !== "ONTOLOGY_PLAN_EXPORTS_SKIP")
-      // The mock's steps want nothing: only a skip goes on.
-      return fail(
-        "INVALID_ARGUMENT",
-        "choose whether to add what this step wanted: exports APPLY or SKIP",
-      );
+  if (
+    reason === "exports_wanted" &&
+    c.exports !== "ONTOLOGY_PLAN_EXPORTS_SKIP" &&
+    c.exports !== "ONTOLOGY_PLAN_EXPORTS_APPLY"
+  )
+    return fail(
+      "INVALID_ARGUMENT",
+      "choose whether to add what this step wanted: exports APPLY or SKIP",
+    );
   const last = steps.at(-1);
   const working: StoredPlan = {
     ...p,
+    plan: structuredClone(p.plan),
     driverUserId: userId,
     acknowledged:
-      last && (reason === "review" || reason === "exports_wanted")
+      last &&
+      (reason === "review" ||
+        (reason === "exports_wanted" &&
+          c.exports === "ONTOLOGY_PLAN_EXPORTS_SKIP"))
         ? [...p.acknowledged, last.generationId]
         : p.acknowledged,
     pauseRequested: reason === "paused" ? false : p.pauseRequested,
@@ -628,33 +841,29 @@ function resume(
   };
   if (generationLive(p.ontologyId!))
     return fail("FAILED_PRECONDITION", DRAFT_LIVE_MESSAGE);
-  // A failed step's entry is drafted again, a stopped one's carried on;
-  // anything else goes where Next says, which must not hold again.
-  const next: Next =
-    reason === "failed"
-      ? {
-          kind: "enqueue",
-          entry,
-          mode:
-            p.plan?.entries[entry]?.mode === "redraft" ? "redraft" : "draft",
-        }
-      : reason === "capped"
-        ? { kind: "enqueue", entry, mode: "continue" }
-        : nextOf(working, steps);
+  const next = continued(p, working, steps, c);
+  if ("status" in next) return next;
   if (next.kind === "hold")
     return fail(
       "FAILED_PRECONDITION",
       next.detail ||
         `the plan would hold (${next.reason}) on entry ${next.entry + 1}`,
     );
+  if (next.kind === "enqueue") {
+    const queued = enqueue(working, next.entry, next.mode, next.partition);
+    if (queued.kind !== "queued")
+      return fail(
+        "FAILED_PRECONDITION",
+        queued.kind === "refused" ? queued.message : DRAFT_LIVE_MESSAGE,
+      );
+  }
   Object.assign(p, {
+    plan: working.plan,
     driverUserId: working.driverUserId,
     acknowledged: working.acknowledged,
     pauseRequested: working.pauseRequested,
     maxUsdMicros: working.maxUsdMicros,
   });
-  if (next.kind === "enqueue" && !enqueue(p, next.entry, next.mode))
-    return fail("FAILED_PRECONDITION", DRAFT_LIVE_MESSAGE);
   write(p, { state: "running", expiresAt: null, ...NO_HOLD });
   // Nothing left to draft (a review of the last entry): done at once.
   advance(p);

@@ -18,6 +18,7 @@ import type {
   PlanEntry,
   PlanStep,
   PlanStepMode,
+  PlanWanted,
   ProposeOntologyPlanRequest,
   SetCurrentOntologyVersionRequest,
 } from "../../src/shared/wfe";
@@ -58,6 +59,7 @@ import {
   readTableFiles,
   setName,
   textDocumentCount,
+  uploadedFile,
 } from "./documents";
 import {
   enrichmentAllowed,
@@ -89,7 +91,7 @@ import {
   planRuns,
   storeProposedPlan,
 } from "./ontology-plans";
-import { stepDefinition } from "./plan-steps";
+import { stepDefinition, wantedOf } from "./plan-steps";
 
 // An ontology's versions and generations, as the backend serves them
 // (api/ontolog*.go): immutable versions numbered
@@ -194,10 +196,12 @@ import { stepDefinition } from "./plan-steps";
 import {
   aiModel,
   aiRefusal,
+  aiSource,
   draftCallFailure,
   draftFailure,
   foundryPrecondition,
 } from "./ai";
+import { isFoundryPro } from "./billing";
 import {
   currentLoadVersionId,
   liveJob,
@@ -240,6 +244,9 @@ type Knobs = {
   subgraphFixture?: boolean;
   // Every revised result carries one Lint finding.
   reviseLint?: boolean;
+  // How long a plan's generations (its proposal, its steps) are queued and
+  // run; unset, ontologyStepMs.
+  planStepMs?: number;
 };
 const knobs = config as typeof config & Knobs;
 // The local install's caps on one draft (foundry.yaml), and the backend's
@@ -302,6 +309,9 @@ type Plan = {
   propose?: { kind: "draft"; loadWhenDone: boolean } | { kind: "split" };
   // A subgraph plan's step: what its version is made of.
   step?: PlanStepSpec;
+  // What a plan step wanted of other subgraphs, once it succeeded
+  // (`scoped.wanted`); unset for nothing.
+  wanted?: PlanWanted;
 };
 
 /**
@@ -316,7 +326,21 @@ export type PlanStepSpec = {
   mode: PlanStepMode;
   fromScratch: boolean;
   units: number;
+  // How the step ends, as `planOutcome` asked (./ontology-plans.ts):
+  // failed, stopped early at its cap, wanting what its cut added of other
+  // subgraphs, or asking its questions first; unset, as `ontologyOutcome`
+  // says.
+  outcome?: PlanStepOutcome;
+  // An exports step's partition of its head (./plan-steps.ts
+  // exportsPartition).
+  partition?: OntologyPartition;
 };
+
+/** How a plan step ends, when a test asks for one (PlanStepSpec.outcome). */
+export type PlanStepOutcome = "fail" | "capped" | "exports" | "needs_input";
+
+/** How long a plan's generations are queued and run (`planStepMs`). */
+const planPace = () => knobs.planStepMs ?? knobs.ontologyStepMs ?? STEP_MS;
 
 /**
  * A person's verification of a subgraph's digest, as the backend's
@@ -660,6 +684,7 @@ function seed() {
   delete knobs.subgraphSplit;
   delete knobs.subgraphFixture;
   delete knobs.reviseLint;
+  delete knobs.planStepMs;
 }
 onReset(seed);
 
@@ -1299,6 +1324,59 @@ function stepInputs(workspaceId: string, refs: readonly PlanSourceRef[]) {
   };
 }
 
+/**
+ * Why a draft or redraft step of `entry` can't be built now, in the
+ * backend's StepInput words, or null: model work the workspace can't run
+ * (ai.ResolveFailure's words), then each own source gone or with nothing to
+ * read (a table's connection deleted or no longer syncing it, an API
+ * source deleted, a set deleted, a file deleted or not read as a table),
+ * then sources with no table, file or text to read.
+ */
+export function planStepRefusal(
+  workspaceId: string,
+  entry: PlanEntry,
+): string | null {
+  const settings = "Settings › AI models";
+  const source = aiSource(workspaceId);
+  if (source === "none")
+    return `No AI provider is set up. An owner can choose one in ${settings}.`;
+  if (source === "workspace" && !isFoundryPro(workspaceId))
+    return `Bringing your own model key needs Foundry Pro. An owner can upgrade, or go back to Helix's Claude in ${settings}.`;
+  const { name } = entry,
+    other = `give ${name} other sources`;
+  const connectors = workspaceConnectors(workspaceId),
+    sets = documentSets(workspaceId);
+  for (const ref of entry.sources) {
+    const { table, eventSource, set } = ref;
+    if (table) {
+      const c = connectors.find((x) => x.id === table.connectorId);
+      if (!c)
+        return `${name} read ${table.table} from a connection that was deleted: ${other}`;
+      if (!c.tables?.some((t) => t.name === table.table))
+        return `"${c.name}" no longer syncs ${table.table}: sync it again, or ${other}`;
+    } else if (eventSource) {
+      if (!connectors.some((x) => x.id === eventSource.connectorId))
+        return `${name} read an API source that was deleted: ${other}`;
+    } else if (set) {
+      if (!sets.some((x) => x.id === set))
+        return `document set ${set} not found`;
+    } else if (ref.file) {
+      const f = uploadedFile(workspaceId, ref.file);
+      if (!f) return `${name} read a file, which was deleted: ${other}`;
+      if (!f.readAsTable)
+        return `the file "${f.name}" of ${name} hasn't been read as a table: wait for its read, or ${other}`;
+    }
+  }
+  const inputs = stepInputs(workspaceId, entry.sources);
+  if (
+    !inputs.tables.length &&
+    !inputs.documents.length &&
+    textDocumentCount(workspaceId, inputs.documentSetIds) === 0
+  )
+    return `${name} has nothing to read yet: its document sets hold no Markdown, MDX, text, transcript or read PDF`;
+  return null;
+}
+
 const STEP_TITLES: Record<PlanStepMode, (name: string) => string> = {
   draft: (name) => `Draft ${name}`,
   redraft: (name) => `Redraft ${name}`,
@@ -1326,6 +1404,15 @@ export function queuePlanStep(
   if (mine.some(holds)) return null;
   const entry = spec.entries[spec.entry]!,
     createdAt = now();
+  // An exports step is a revision of its head: it reads what the head's
+  // generation read, under the head's scope, as the backend's exportsStep.
+  const head =
+    spec.mode === "exports"
+      ? ontologyVersion(ontologyId, baseVersionId)
+      : undefined;
+  const headInputs = head
+    ? state.generations.find((x) => x.id === head.generationId)
+    : undefined;
   const g: StoredGeneration = {
     id: id("gen"),
     workspaceId,
@@ -1333,7 +1420,18 @@ export function queuePlanStep(
     status: "ONTOLOGY_GENERATION_STATUS_QUEUED",
     title: STEP_TITLES[spec.mode](entry.name),
     ...(goal.trim() ? { goal: goal.trim() } : {}),
-    ...stepInputs(workspaceId, entry.sources),
+    ...(head
+      ? {
+          tables: (headInputs?.tables || []).map((t) => ({ ...t })),
+          documents: (headInputs?.documents || []).map((d) => ({ ...d })),
+          documentSetIds: [...head.documentSetIds],
+          revision: {
+            parentVersionId: head.id,
+            dryRun: false,
+            split: true,
+          },
+        }
+      : stepInputs(workspaceId, entry.sources)),
     baseVersionId,
     attempts: 0,
     requestedByUserId: userId,
@@ -1349,12 +1447,24 @@ export function queuePlanStep(
   letStoppedGo(ontologyId);
   state.generations.unshift(g);
   state.plans.set(g.id, {
-    stepMs: knobs.ontologyStepMs ?? STEP_MS,
-    outcome: knobs.ontologyOutcome ?? "succeed",
-    step: { ...spec, units: entry.sources.length },
+    stepMs: planPace(),
+    outcome:
+      spec.outcome === "fail" ? "fail" : (knobs.ontologyOutcome ?? "succeed"),
+    stopsEarly: spec.outcome === "capped",
+    asks: spec.outcome === "needs_input" && ENGINE_QUESTIONS,
+    // An exports step revises its head: it spends no units.
+    step: { ...spec, units: head ? 0 : entry.sources.length },
   });
   return g;
 }
+
+/** What a plan's step wanted of other subgraphs, or null for nothing. */
+export const planStepWanted = (generationId: string): PlanWanted | null =>
+  state.plans.get(generationId)?.wanted ?? null;
+
+/** The partition an exports step of a plan was queued with, if it was one. */
+export const planStepPartition = (generationId: string) =>
+  state.plans.get(generationId)?.step?.partition;
 
 /**
  * A plan's steps, oldest first, each brought up to now, as the plan reads
@@ -1442,6 +1552,7 @@ function finishPlanStep(
     entry: step.entry,
     mode: step.mode,
     fromScratch: step.fromScratch,
+    partition: step.partition,
     draft: (entries) => {
       const refs = entries.flatMap((e) => e.sources),
         inputs = stepInputs(ws, refs),
@@ -1493,6 +1604,23 @@ function finishPlanStep(
       ...(g.documentSetIds || []),
     ]),
   });
+  // Stopped at its step limit (`planOutcome: "capped"`): a draft that
+  // didn't finish, kept to carry on.
+  const plan = state.plans.get(g.id);
+  if (plan?.stopsEarly) {
+    version.definition.status = "budget_exhausted";
+    g.continuable = true;
+  }
+  // `planOutcome: "exports"`: it wanted what its cut added of others.
+  const wanted =
+    step.outcome === "exports" &&
+    wantedOf(
+      head?.definition,
+      version.definition,
+      step.entries[step.entry]!.name,
+      step.entries[step.entry]!.uses ?? [],
+    );
+  if (plan && wanted) plan.wanted = wanted;
   state.versions.push(version);
   if (g.progress)
     g.progress = {
@@ -1500,6 +1628,12 @@ function finishPlanStep(
       phase: "ONTOLOGY_GENERATION_PHASE_FINISHING",
       wrappingUp: false,
       updatedAt: finishedAt,
+      ...(plan?.stopsEarly
+        ? {
+            steps: AGENT_CAPS.maxSteps,
+            stopped: "ONTOLOGY_GENERATION_STOP_STEPS" as const,
+          }
+        : {}),
     };
   Object.assign(g, {
     status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
@@ -1847,7 +1981,7 @@ export function queueProposal(
   letStoppedGo(ontologyId);
   state.generations.unshift(g);
   state.plans.set(g.id, {
-    stepMs: knobs.ontologyStepMs ?? STEP_MS,
+    stepMs: planPace(),
     outcome: knobs.ontologyOutcome ?? "succeed",
     propose: { kind: "draft", loadWhenDone: body.loadWhenDone },
   });
@@ -1925,7 +2059,7 @@ export function queueSplitProposal(
   };
   state.generations.unshift(g);
   state.plans.set(g.id, {
-    stepMs: knobs.ontologyStepMs ?? STEP_MS,
+    stepMs: planPace(),
     outcome: knobs.ontologyOutcome ?? "succeed",
     propose: { kind: "split" },
   });

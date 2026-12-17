@@ -16,7 +16,11 @@ import {
   ACME_SPLIT,
   CONTRACTS_SPLIT,
 } from "../../mock/fixtures/subgraphs";
-import { draftFromTables } from "../../mock/routes/ontology-agent";
+import {
+  draftFromTables,
+  proposePlan,
+  proposeSplit,
+} from "../../mock/routes/ontology-agent";
 import {
   reviseDefinition,
   splitDefinition,
@@ -467,7 +471,7 @@ describe("the synced WFE contract", () => {
 describe("the Plan results a planning generation's proposal holds", () => {
   // What wfe.ts types as AgentPlanResult, held to plan_result.json: each
   // literal type-checks as the site reads it and fits what the engine
-  // writes. The mock's proposals join these once it drafts plans.
+  // writes, and so does every answer of the mock's agent.
   const usage = {
     input: 1200,
     cache_read: 0,
@@ -578,6 +582,56 @@ describe("the Plan results a planning generation's proposal holds", () => {
   it("fit plan_result.json: a draft plan, a split and each failure", () => {
     for (const result of [draft, split, ...failed])
       expect(contractErrors("plan_result", result)).toEqual([]);
+  });
+
+  it("fit plan_result.json as the mock's agent answers them", () => {
+    const table = (id: string, group: string, references: string[] = []) => ({
+      id,
+      kind: "table" as const,
+      name: id,
+      group,
+      references,
+    });
+    const answers: wfe.AgentPlanResult[] = [
+      // A plan with a core, one draft, a group split over the cap, and
+      // past 16 subgraphs.
+      proposePlan(
+        [
+          table("src_customers", "billing"),
+          table("src_invoices", "billing", ["src_customers"]),
+          table("src_tickets", "support", ["src_customers"]),
+        ],
+        30,
+      ),
+      proposePlan([table("src_a", "shop")], 30),
+      proposePlan(
+        Array.from({ length: 5 }, (_, i) => table(`src_${i}`, "shop")),
+        2,
+      ),
+      proposePlan(
+        Array.from({ length: 20 }, (_, i) => table(`src_${i}`, `group${i}`)),
+        30,
+      ),
+      // The contracts draft cut by where its types come from, and a
+      // version with no types, which fails.
+      proposeSplit(readAgentBundle(contracts), (id) =>
+        id.startsWith("src_") ? "billing" : undefined,
+      ),
+      proposeSplit(
+        readAgentBundle({ ontology_toml: "", mappings_toml: "" }),
+        () => undefined,
+      ),
+    ];
+    expect(answers.map((a) => a.status)).toEqual([
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "failed",
+    ]);
+    for (const answer of answers)
+      expect(contractErrors("plan_result", answer)).toEqual([]);
   });
 
   it("are refused by plan_result.json when they aren't the engine's", () => {
