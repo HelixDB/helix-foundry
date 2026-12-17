@@ -15,6 +15,7 @@ import {
   sourceKey,
   subgraphHue,
   subgraphStatus,
+  unverifiedSubgraphs,
   validatePlanDraft,
   type BaseSubgraph,
   type HoldAction,
@@ -531,6 +532,52 @@ describe("estimateLine", () => {
     expect(estimateLine({})).toBe(
       "About $0 and under a minute for 0 subgraphs of 0 sources, at default rates until this workspace has 3 drafts to measure.",
     );
+  });
+});
+
+describe("unverifiedSubgraphs", () => {
+  it("lists every subgraph not verified at its digest, in the version's order", () => {
+    expect(
+      unverifiedSubgraphs([
+        { name: "sales", digest: "sha256:1" },
+        {
+          name: "core",
+          digest: "sha256:2",
+          review: {
+            state: "ONTOLOGY_SUBGRAPH_REVIEW_STATE_VERIFIED",
+            byName: "Ada Lovelace",
+            at: "2026-12-01T00:00:00Z",
+          },
+        },
+        {
+          name: "billing",
+          digest: "sha256:3",
+          review: {
+            state: "ONTOLOGY_SUBGRAPH_REVIEW_STATE_CHANGED",
+            byName: "Ada Lovelace",
+            at: "2026-12-01T00:00:00Z",
+          },
+        },
+        { name: "old" },
+      ]),
+    ).toEqual([
+      { name: "sales", status: { state: "drafted" } },
+      {
+        name: "billing",
+        status: {
+          state: "changed",
+          byName: "Ada Lovelace",
+          at: "2026-12-01T00:00:00Z",
+        },
+      },
+      { name: "old", status: { state: "unverifiable" } },
+    ]);
+  });
+
+  it("lists none for a whole version", () => {
+    expect(unverifiedSubgraphs(undefined)).toEqual([]);
+    expect(unverifiedSubgraphs(null)).toEqual([]);
+    expect(unverifiedSubgraphs([])).toEqual([]);
   });
 });
 

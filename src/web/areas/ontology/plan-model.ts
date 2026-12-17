@@ -479,6 +479,30 @@ export function subgraphStatus(s: wfe.OntologyVersionSubgraph): SubgraphStatus {
     : { state: "drafted" };
 }
 
+/** A subgraph a version declares that nobody verified at its digest. */
+export type UnverifiedSubgraph = {
+  name: string;
+  status: Exclude<SubgraphStatus, { state: "verified" }>;
+};
+
+/**
+ * What Make current warns about: each subgraph of a version that isn't
+ * verified at its digest (drafted, changed since verified, or without a
+ * digest to verify), in the version's order. None for a whole version.
+ *
+ * @example
+ * unverifiedSubgraphs([{ name: "core", digest: "sha256:ab" }]);
+ * // [{ name: "core", status: { state: "drafted" } }]
+ */
+export function unverifiedSubgraphs(
+  list: readonly wfe.OntologyVersionSubgraph[] | null | undefined,
+): UnverifiedSubgraph[] {
+  return (list ?? []).flatMap((s) => {
+    const status = subgraphStatus(s);
+    return status.state === "verified" ? [] : [{ name: s.name, status }];
+  });
+}
+
 /**
  * A subgraph's hue: `--hf-type-1` to `--hf-type-8` by its place in name
  * order among `names` (the plan's and its base's subgraphs, repeats

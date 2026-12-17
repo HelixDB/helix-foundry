@@ -10,6 +10,7 @@ import {
   canCreateSplit,
   canStage,
   cannotDivide,
+  draftFromPartition,
   draftStorageKey,
   editorProblems,
   fixAll,
@@ -23,6 +24,7 @@ import {
   planProblems,
   readLoadMove,
   reduce,
+  splitProposal,
   startDraft,
   storeDraft,
   toPartition,
@@ -151,6 +153,215 @@ describe("where the editor starts", () => {
       startDraft(readAgentBundle({ ...contracts, ontology_toml: "[" })).home
         .size,
     ).toBe(0));
+});
+
+describe("where the editor starts from the agent's proposal", () => {
+  it("is the proposed cut, in its order, with its uses, exports and placements", () => {
+    const d = draftFromPartition(whole, {
+      subgraphs: {
+        core: {
+          description: "Customers and their contracts.",
+          exports: ["Customer", "Contract", "Invoice"],
+        },
+        billing: { description: "Invoices.", uses: ["core"] },
+      },
+      homes: {
+        types: { Contract: "core", Customer: "core", Invoice: "billing" },
+        rules: { invoiced: "billing" },
+        relations: { co_signed: "core" },
+      },
+    });
+    expect(d.subgraphs.map((s) => [s.id, s.name, s.description])).toEqual([
+      ["s1", "core", "Customers and their contracts."],
+      ["s2", "billing", "Invoices."],
+    ]);
+    // Invoice is exported by a subgraph that doesn't hold it: not ticked.
+    expect(shape(d)).toEqual({
+      core: {
+        types: ["Contract", "Customer"],
+        uses: [],
+        exports: ["Contract", "Customer"],
+      },
+      billing: { types: ["Invoice"], uses: ["core"], exports: [] },
+    });
+    expect(placedOf(d)).toEqual({
+      "relations.co_signed": "core",
+      "rules.invoiced": "billing",
+    });
+    expect(isStaged(d, whole)).toBe(true);
+    expect(planProblems(whole, d)).toEqual([]);
+  });
+
+  it("drops what it can't take: unknown homes, uses, items and a loop", () => {
+    const d = draftFromPartition(whole, {
+      subgraphs: {
+        a: { description: "A.", uses: ["b", "a", "nowhere"] },
+        b: { description: "B.", uses: ["a"], exports: ["Ghost"] },
+      },
+      homes: {
+        // Contract's home is undeclared, Customer's missing: both go to
+        // the first.
+        types: { Contract: "nowhere", Invoice: "b" },
+        rules: { ghost: "a", invoiced: "nowhere" },
+        constraints: { invoice_under_contract: "b" },
+      },
+    });
+    expect(shape(d)).toEqual({
+      a: { types: ["Contract", "Customer"], uses: ["b"], exports: [] },
+      b: { types: ["Invoice"], uses: [], exports: [] },
+    });
+    expect(placedOf(d)).toEqual({
+      "constraints.invoice_under_contract": "b",
+    });
+  });
+
+  it("keeps the first 16 subgraphs, homing the rest's types in the first", () => {
+    const names = Array.from({ length: 18 }, (_, i) => `s_${i}`);
+    const d = draftFromPartition(whole, {
+      subgraphs: Object.fromEntries(names.map((n) => [n, { description: n }])),
+      homes: { types: { Contract: "s_17", Customer: "s_3" } },
+    });
+    expect(d.subgraphs).toHaveLength(subgraphs.MAX_SUBGRAPHS);
+    expect(d.home.get("Contract")).toBe("s1");
+    expect(d.home.get("Customer")).toBe("s4");
+    expect(d.home.get("Invoice")).toBe("s1");
+  });
+
+  it("starts as a version's own start when it proposes no subgraph", () => {
+    expect(
+      draftFromPartition(split, { subgraphs: {}, homes: { types: {} } }),
+    ).toEqual(startDraft(split));
+    // A draft that doesn't parse has no type to home.
+    expect(
+      draftFromPartition(
+        readAgentBundle({ ...contracts, ontology_toml: "[" }),
+        {
+          subgraphs: { core: { description: "All." } },
+          homes: { types: { Contract: "core" }, rules: { invoiced: "core" } },
+        },
+      ).home.size,
+    ).toBe(0);
+  });
+});
+
+describe("the agent's split proposal", () => {
+  const usage = {
+    input: 1,
+    cache_read: 0,
+    cache_write: 0,
+    output: 1,
+    usd: 0.04,
+  };
+  const proposal = (
+    status: wfe.OntologyGenerationStatus,
+    over: Partial<wfe.OntologyGeneration> = {},
+  ) => ({
+    status,
+    propose: { kind: "split" as const, versionId: "v" },
+    ...over,
+  });
+
+  it("is under way until its generation ends", () => {
+    for (const status of [
+      "ONTOLOGY_GENERATION_STATUS_QUEUED",
+      "ONTOLOGY_GENERATION_STATUS_RUNNING",
+      "ONTOLOGY_GENERATION_STATUS_NEEDS_INPUT",
+    ] as const)
+      expect(splitProposal(proposal(status), "v")).toEqual({ kind: "live" });
+  });
+
+  it("is its partition once it succeeds", () => {
+    const read = splitProposal(
+      proposal("ONTOLOGY_GENERATION_STATUS_SUCCEEDED", {
+        proposal: JSON.stringify({
+          status: "done",
+          findings: [],
+          partition: CONTRACTS_SPLIT,
+          usage,
+        }),
+      }),
+      "v",
+    );
+    if (read.kind !== "ready") throw new Error(`read ${read.kind}`);
+    expect(subgraphs.canonicalPartition(read.partition)).toBe(
+      subgraphs.canonicalPartition(CONTRACTS_SPLIT),
+    );
+  });
+
+  it("says why it gave none: a result it can't read, a failure, a cancel", () => {
+    // A draft plan where a partition belongs, or nothing at all.
+    for (const result of [
+      JSON.stringify({
+        status: "done",
+        findings: [],
+        draft: {
+          suggest: "plan",
+          reason: "r",
+          subgraphs: [{ name: "a", description: "A.", uses: [], sources: [] }],
+        },
+        usage,
+      }),
+      undefined,
+    ])
+      expect(
+        splitProposal(
+          proposal("ONTOLOGY_GENERATION_STATUS_SUCCEEDED", {
+            proposal: result,
+          }),
+          "v",
+        ),
+      ).toEqual({
+        kind: "failed",
+        error: "The agent’s proposal couldn’t be read. Propose again.",
+      });
+    const failed = JSON.stringify({
+      status: "failed",
+      error: "no types",
+      usage,
+    });
+    expect(
+      splitProposal(
+        proposal("ONTOLOGY_GENERATION_STATUS_FAILED", {
+          error: "claude refused the key",
+          proposal: failed,
+        }),
+        "v",
+      ),
+    ).toEqual({ kind: "failed", error: "Claude refused the key." });
+    expect(
+      splitProposal(
+        proposal("ONTOLOGY_GENERATION_STATUS_FAILED", { proposal: failed }),
+        "v",
+      ),
+    ).toEqual({ kind: "failed", error: "No types." });
+    expect(
+      splitProposal(proposal("ONTOLOGY_GENERATION_STATUS_FAILED"), "v"),
+    ).toEqual({
+      kind: "failed",
+      error: "The agent stopped without saying why.",
+    });
+    expect(
+      splitProposal(proposal("ONTOLOGY_GENERATION_STATUS_CANCELLED"), "v"),
+    ).toEqual({ kind: "failed", error: "The proposal was cancelled." });
+  });
+
+  it("is none of this version's: a plan proposal, another version's, or no proposal", () => {
+    const succeeded = "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" as const;
+    expect(splitProposal(proposal(succeeded), "w")).toEqual({
+      kind: "elsewhere",
+    });
+    expect(
+      splitProposal(
+        proposal(succeeded, {
+          propose: { kind: "draft", proposedPlanId: "p" },
+        }),
+        "v",
+      ),
+    ).toEqual({ kind: "elsewhere" });
+    expect(splitProposal({ status: succeeded }, "v")).toEqual({
+      kind: "elsewhere",
+    });
+  });
 });
 
 describe("an action on a draft", () => {
