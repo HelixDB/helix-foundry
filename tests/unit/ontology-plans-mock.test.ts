@@ -1382,6 +1382,39 @@ describe("proposing a split of a version", () => {
     expect(live.body.details?.[0]?.reason).toBe(
       "FOUNDRY_SUBGRAPH_PLAN_LIVE" satisfies wfe.OntologyPlanReason,
     );
+    // Every other writer of the ontology waits for the plan too: Generate
+    // (a continue as well) and Revise, before the live step's 409.
+    const others = await Promise.all([
+      call("POST", `${A}:generate`, { goal: "More.", noConnectors: true }),
+      call("POST", `${A}:generate`, { continueGenerationId: "gen_any" }),
+      call("POST", `${A}/versions/${AREAS_SPLIT}:revise`, {
+        edits: [{ remove: { itemId: "types.Refund" } }],
+        dryRun: true,
+      }),
+    ]);
+    for (const r of others)
+      expect([r.status, r.body.details?.[0]?.reason]).toEqual([
+        400,
+        "FOUNDRY_SUBGRAPH_PLAN_LIVE",
+      ]);
+    // Once it is cancelled, they are the WFE's usual answers again.
+    const read = (await call("GET", `${A}/plans/${plan.id}`)).body
+      .plan as wfe.OntologyPlan;
+    expect(
+      (
+        await call("POST", `${A}/plans/${plan.id}:run`, {
+          revision: read.revision!,
+          cancel: {},
+        } satisfies wfe.RunOntologyPlanRequest)
+      ).status,
+    ).toBe(200);
+    const after = await call("POST", `${A}/versions/${AREAS_SPLIT}:revise`, {
+      edits: [{ remove: { itemId: "types.Refund" } }],
+      dryRun: true,
+    });
+    expect(after.body.details?.[0]?.reason).not.toBe(
+      "FOUNDRY_SUBGRAPH_PLAN_LIVE",
+    );
   });
 });
 

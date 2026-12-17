@@ -83,7 +83,12 @@ import {
   type DraftTable,
   type PlanSource,
 } from "./ontology-agent";
-import { PLAN_UNIT_CAP, storeProposedPlan } from "./ontology-plans";
+import {
+  PLAN_UNIT_CAP,
+  planLive,
+  planRuns,
+  storeProposedPlan,
+} from "./ontology-plans";
 import { stepDefinition } from "./plan-steps";
 
 // An ontology's versions and generations, as the backend serves them
@@ -2112,6 +2117,7 @@ function continueDraft(
     );
   const mine = state.generations.filter((g) => g.ontologyId === ontologyId);
   mine.forEach(advance);
+  if (planRuns(ontologyId)) return planLive(workspaceId);
   if (mine.some(holds)) return fail("ALREADY_EXISTS", LIVE_GENERATION);
   const from = mine.find((g) => g.id === body.continueGenerationId);
   if (!from) return fail("NOT_FOUND", "ontology generation not found");
@@ -2403,6 +2409,7 @@ export const ontologyRoutes: MockRoute[] = [
           (g) => g.ontologyId === scope.o.id,
         );
         mine.forEach(advance);
+        if (planRuns(scope.o.id)) return planLive(scope.m.workspaceId);
         if (mine.some(holds)) return fail("ALREADY_EXISTS", LIVE_GENERATION);
         const createdAt = now();
         const g: StoredGeneration = {
@@ -2657,10 +2664,11 @@ export const ontologyRoutes: MockRoute[] = [
           "INVALID_ARGUMENT",
           "a sample is drafted from its database and its documents: name its one connector and its one document set, and no event source",
         );
-      // As the WFE checks: a live generation, the connectors and their
-      // tables, then the sets.
+      // As the WFE checks: a running or holding plan, a live generation,
+      // the connectors and their tables, then the sets.
       const mine = state.generations.filter((g) => g.ontologyId === o.id);
       mine.forEach(advance);
+      if (planRuns(o.id)) return planLive(m.workspaceId);
       if (mine.some(holds)) return fail("ALREADY_EXISTS", LIVE_GENERATION);
       const resolved = draftSources(m.workspaceId, body, sample);
       if ("status" in resolved) return resolved;
