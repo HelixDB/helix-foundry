@@ -21,6 +21,7 @@ import type {
   LoadResponse,
   OntologyGeneration,
   OntologyGenerationResponse,
+  OntologyPlan,
   OntologyPlanResponse,
   OntologyResponse,
   OntologyVersionResponse,
@@ -157,6 +158,21 @@ export const ontologyQueries = {
         subgraphPlans ??= p.subgraphPlans;
         return p.ontologies;
       });
+      // A plan this browser runs that holds says so once (planSeen).
+      jobSeen(
+        "plan",
+        ontologies.flatMap((o) =>
+          o.livePlan
+            ? [
+                {
+                  id: o.livePlan.id,
+                  status: o.livePlan.state,
+                  holdReason: o.livePlan.holdReason,
+                },
+              ]
+            : [],
+        ),
+      );
       return {
         ontologies,
         ...(subgraphPlans !== undefined ? { subgraphPlans } : {}),
@@ -192,6 +208,8 @@ export const ontologyQueries = {
       jobSeen("generation", r.generations || []);
       jobSeen("revision", r.generations || []);
       jobSeen("split", r.generations || []);
+      jobSeen("proposal", r.generations || []);
+      jobSeen("step", r.generations || []);
       return r;
     },
     refetchInterval: (q: {
@@ -212,6 +230,8 @@ export const ontologyQueries = {
       jobSeen("generation", [r.generation]);
       jobSeen("revision", [r.generation]);
       jobSeen("split", [r.generation]);
+      jobSeen("proposal", [r.generation]);
+      jobSeen("step", [r.generation]);
       return r;
     },
     // Only while it is live, slowly while it waits for answers: a refused
@@ -621,6 +641,21 @@ export const rateQuestion = async (
 // ---------------------------------------------------------------- Subgraph plans
 
 /**
+ * A read of a plan: how a run this browser confirmed or continued holds or
+ * ends, and how the steps it queued ended, once each.
+ */
+function planSeen(plan: OntologyPlan | null | undefined) {
+  if (!plan) return;
+  jobSeen("plan", [
+    { id: plan.id, status: plan.state, holdReason: plan.holdReason },
+  ]);
+  jobSeen(
+    "step",
+    (plan.steps ?? []).map((s) => ({ id: s.generationId, status: s.status })),
+  );
+}
+
+/**
  * How a plan route's refusal is reported: by its plan reason
  * (planReason), else as any refusal.
  */
@@ -641,7 +676,13 @@ export const planQueries = {
   // One plan of an ontology, with its steps, estimate and hold.
   plan: (ws: string, o: string, id: string) => ({
     queryKey: [ws, "ontology", o, "plan", id],
-    queryFn: () => api<OntologyPlanResponse>(`${at(ws, o)}/plans/${enc(id)}`),
+    queryFn: async () => {
+      const r = await api<OntologyPlanResponse>(
+        `${at(ws, o)}/plans/${enc(id)}`,
+      );
+      planSeen(r.plan);
+      return r;
+    },
   }),
   // Whether a goal over these sources is worth planning in subgraphs:
   // asked once per goal and sources (the key holds both), never again in
@@ -686,6 +727,7 @@ export const proposeOntologyPlan = async (
     throw e;
   });
   trackEvent("plan_proposed", { source });
+  jobStarted({ job: "proposal", kind: "plan" }, r.generation?.id, false);
   if (r.generation?.id)
     watchJob(ws, { kind: "generation", ontologyId: o, id: r.generation.id });
   return r;
@@ -711,6 +753,7 @@ export const proposeOntologySubgraphs = async (
     throw e;
   });
   trackEvent("plan_proposed", { source: "split" });
+  jobStarted({ job: "proposal", kind: "split" }, r.generation?.id, false);
   if (r.generation?.id)
     watchJob(ws, { kind: "generation", ontologyId: o, id: r.generation.id });
   return r;
@@ -778,24 +821,54 @@ export const updateOntologyPlan = (
 /**
  * Confirms, continues, pauses or cancels a plan at the revision the page
  * read: answers the plan after it. A confirm or a continue may queue a
- * step, which the job dock follows.
+ * step, which the job dock follows. Each reports itself once the WFE took
+ * it (a confirm with how many subgraphs, a continue with the hold it
+ * clears) and follows the run until a read sees it hold or end, and the
+ * step it queued until that step ends.
  */
 export const runOntologyPlan = async (
   ws: string,
   o: string,
-  planId: string,
+  plan: OntologyPlan,
   body: RunOntologyPlanRequest,
 ) => {
   const r = await api<OntologyPlanResponse>(
-    `${at(ws, o)}/plans/${enc(planId)}:run`,
+    `${at(ws, o)}/plans/${enc(plan.id)}:run`,
     body,
   );
+  if (body.confirm) {
+    trackEvent("plan_confirmed", {
+      subgraphs: sizeBucket(plan.plan?.entries.length ?? 0),
+      review_after_first: body.confirm.reviewAfterFirst !== false,
+    });
+    jobStarted({ job: "plan" }, plan.id, false);
+  } else if (body.continue) {
+    if (plan.state === "holding")
+      trackEvent("plan_continued", { reason: plan.holdReason });
+    jobStarted({ job: "plan" }, plan.id, false);
+  } else if (body.pause) trackEvent("plan_paused");
+  else if (body.cancel)
+    trackEvent("subgraph_plan_cancelled", {
+      state:
+        plan.state === "proposed" || plan.state === "holding"
+          ? plan.state
+          : "running",
+    });
+  const before = new Set((plan.steps ?? []).map((s) => s.generationId));
   const live = r.plan?.steps?.findLast(
     (s) =>
       s.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" ||
       s.status === "ONTOLOGY_GENERATION_STATUS_RUNNING",
   );
-  if (live)
+  if (live) {
     watchJob(ws, { kind: "generation", ontologyId: o, id: live.generationId });
+    if (!before.has(live.generationId))
+      jobStarted(
+        { job: "step", mode: live.mode ?? "draft" },
+        live.generationId,
+        false,
+      );
+  }
+  planSeen(r.plan);
   return r;
 };

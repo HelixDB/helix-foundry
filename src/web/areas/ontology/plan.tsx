@@ -261,7 +261,7 @@ function PlanView({
     setActing(what);
     setActionError(null);
     try {
-      const r = await runOntologyPlan(id, o, plan.id, {
+      const r = await runOntologyPlan(id, o, plan, {
         ...action,
         revision: plan.revision ?? 0,
       } as wfe.RunOntologyPlanRequest);
