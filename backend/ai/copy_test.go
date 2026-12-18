@@ -85,6 +85,47 @@ func TestDraftFailure(t *testing.T) {
 	})
 }
 
+func TestDraftCallFailure(t *testing.T) {
+	ollama := Resolved{Source: SourceInstall, Settings: Settings{Provider: Ollama{BaseURL: "http://ollama:11434", ContextTokens: 65536},
+		Models: every(Model{Name: "qwen3.5:4b", Price: PriceFree{}})}}
+	own := Resolved{Source: SourceWorkspace, Settings: claude}
+	call := func(f ontologyagent.ModelFailure, status int) ontologyagent.FailedCall {
+		return ontologyagent.FailedCall{Failure: f, HTTPStatus: status}
+	}
+
+	// A provider's passing trouble says what went wrong and the status it
+	// answered with, and that Helix retries.
+	for c, want := range map[ontologyagent.FailedCall]string{
+		call(ontologyagent.ModelUnavailable, 500):  "Ollama was unavailable for the last model call (HTTP 500); Helix will retry",
+		call(ontologyagent.ModelUnavailable, 0):    "Ollama was unavailable for the last model call; Helix will retry",
+		call(ontologyagent.ModelRateLimited, 429):  "Ollama rate limited the last model call (HTTP 429); Helix will retry",
+		call(ontologyagent.ModelTimeout, 0):        "Ollama stopped responding to the last model call; Helix will retry",
+		call(ontologyagent.ModelMalformed, 0):      "Ollama’s answer to the last model call couldn’t be read; Helix will retry",
+		call(ontologyagent.ModelContextTooLong, 0): "",
+	} {
+		if got := DraftCallFailure(ollama, c); got != want {
+			t.Errorf("DraftCallFailure(ollama, %+v) = %q, want %q", c, got, want)
+		}
+	}
+	// Any other failure ends the attempt: the note says what its failure
+	// will, the provider's status aside.
+	for _, f := range ontologyagent.ModelFailures {
+		switch f {
+		case ontologyagent.ModelUnavailable, ontologyagent.ModelRateLimited, ontologyagent.ModelTimeout,
+			ontologyagent.ModelMalformed, ontologyagent.ModelContextTooLong:
+			continue
+		}
+		for _, r := range []Resolved{own, ollama, {Source: SourceHelix, Settings: claude}} {
+			if got, want := DraftCallFailure(r, call(f, 401)), DraftFailure(r, f).Message; got != want {
+				t.Errorf("DraftCallFailure(%s, %s) = %q, want DraftFailure's %q", r.Label(), f, got, want)
+			}
+		}
+	}
+	if got := DraftCallFailure(Resolved{Source: SourceHelix, Settings: claude}, call(ontologyagent.ModelUnavailable, 529)); got != "Claude was unavailable for the last model call (HTTP 529); Helix will retry" {
+		t.Errorf("Helix's Claude: %q", got)
+	}
+}
+
 func TestAskFailure(t *testing.T) {
 	house := Resolved{Source: SourceHelix, Settings: claude}
 	const (

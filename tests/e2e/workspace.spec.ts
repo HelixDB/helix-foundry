@@ -211,7 +211,8 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
     "aria-current",
     "page",
   );
-  const facts = page.locator(".wk-settings");
+  // The sidebar's page previews keep pages rendered, hidden: read the page's own.
+  const facts = page.getByRole("main").locator(".wk-settings");
   await expect(facts).toContainText("Acme");
   await expect(facts).toContainText("acme");
   // Created in the stamp's default region, one the WFE accepts.
@@ -238,18 +239,21 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
   // Usage: this month's AI spend by day, then each task against its cap.
   await panel.getByRole("link", { name: "Usage" }).click();
   await expect(page).toHaveURL(/\/settings\/usage$/);
-  await expect(page.locator(".wk-usage-legend li")).toHaveText([
-    "Loads",
-    "Questions",
-  ]);
-  await expect(page.locator(".wk-usage-cap-name")).toHaveText([
-    "Loads",
-    "API sources",
-    "Questions",
-    "Run assessments",
-    "Review suggestions",
-  ]);
-  await expect(page.locator(".wk-usage-cap-value")).toHaveText([
+  await expect(
+    page.getByRole("main").locator(".wk-usage-legend li"),
+  ).toHaveText(["Loads", "Questions"]);
+  await expect(page.getByRole("main").locator(".wk-usage-cap-name")).toHaveText(
+    [
+      "Loads",
+      "API sources",
+      "Questions",
+      "Run assessments",
+      "Review suggestions",
+    ],
+  );
+  await expect(
+    page.getByRole("main").locator(".wk-usage-cap-value"),
+  ).toHaveText([
     /^<?\$[\d.]+ of \$100\.00 · \d+% used$/,
     /^<?\$[\d.]+ of \$20\.00 · \d+% used$/,
     /^<?\$[\d.]+ of \$30\.00 · \d+% used$/,
@@ -273,7 +277,7 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
     "aria-current",
     "page",
   );
-  const limits = page.locator(".wk-settings");
+  const limits = page.getByRole("main").locator(".wk-settings");
   await expect(
     limits.locator(".hf-panel-head h3, .wk-limit-section h3"),
   ).toHaveText([
@@ -333,12 +337,12 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
   // Observability: the workspace at a glance.
   await panel.getByRole("link", { name: "Observability" }).click();
   await expect(page).toHaveURL(/\/settings\/observability$/);
-  await expect(page.locator(".wk-obs-stat dt")).toContainText([
-    "Ontologies",
-    "Dashboards",
-    "AI spend",
-  ]);
-  await expect(page.locator(".wk-obs-row")).not.toHaveCount(0);
+  await expect(page.getByRole("main").locator(".wk-obs-stat dt")).toContainText(
+    ["Ontologies", "Dashboards", "AI spend"],
+  );
+  await expect(page.getByRole("main").locator(".wk-obs-row")).not.toHaveCount(
+    0,
+  );
 
   await page.goto("/settings/nowhere");
   await expect(

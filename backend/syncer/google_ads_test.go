@@ -23,12 +23,16 @@ import (
 
 // googleAdsAccount is a Google Ads account a test edits between syncs: one
 // campaign, its name and its clicks by day. It counts the reads of
-// campaign_daily from the first day of history (full reads).
+// campaign_daily from the first day of history (full reads). With
+// keywords, one keyword has a day of its own every day of the last year;
+// keywordFirst is the earliest day a read of them asked for.
 type googleAdsAccount struct {
-	mu     sync.Mutex
-	name   string
-	clicks map[string]int
-	full   int
+	mu           sync.Mutex
+	name         string
+	clicks       map[string]int
+	full         int
+	keywords     bool
+	keywordFirst string
 }
 
 // googleAdsStart is the first day of history the syncer tests keep.
@@ -77,6 +81,16 @@ func (a *googleAdsAccount) serve(t *testing.T) string {
 			}
 		case from == "campaign":
 			rows = []string{fmt.Sprintf(`{"campaign":{"id":"9001","name":%q,"status":"ENABLED"}}`, a.name)}
+		case strings.HasPrefix(from, "keyword_view") && a.keywords:
+			if a.keywordFirst == "" || days[1] < a.keywordFirst {
+				a.keywordFirst = days[1]
+			}
+			for n := 365; n >= 0; n-- {
+				if day := googleAdsDay(n); day >= days[1] && day <= days[2] {
+					rows = append(rows, fmt.Sprintf(`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88"},`+
+						`"segments":{"date":%q},"metrics":{"impressions":"10"}}`, day))
+				}
+			}
 		}
 		_, _ = io.WriteString(w, `[{"results":[`+strings.Join(rows, ",")+`]}]`)
 	}))
@@ -101,8 +115,9 @@ func googleAdsFixture(t *testing.T, code string, account *googleAdsAccount) fixt
 	return f
 }
 
-var googleAdsTableNames = []string{"ad_group_daily", "ad_groups", "ads", "campaign_daily", "campaigns", "conversion_actions",
-	"conversions_daily", "customers", "keywords", "pmax_search_terms_daily", "search_terms_daily"}
+var googleAdsTableNames = []string{"ad_daily", "ad_group_daily", "ad_group_labels", "ad_groups", "ad_labels", "ads", "asset_groups",
+	"campaign_daily", "campaign_labels", "campaigns", "conversion_actions", "conversions_daily", "customers", "keyword_daily",
+	"keyword_labels", "keywords", "labels", "pmax_search_terms_daily", "search_terms_daily", "shopping_product_daily"}
 
 // googleAdsDay is the UTC day n days before today.
 func googleAdsDay(n int) string { return time.Now().UTC().AddDate(0, 0, -n).Format(time.DateOnly) }
@@ -174,6 +189,30 @@ func TestGoogleAdsSyncs(t *testing.T) {
 		}
 		if !slices.Contains(res.Changed, "campaign_daily") || !slices.Contains(res.Changed, "campaigns") {
 			t.Fatalf("changed = %v", res.Changed)
+		}
+	})
+
+	// A followed table with no snapshot that goes over the row limit fails
+	// the sync for good, pausing the connector: so the per-entity days, which
+	// every existing connection reads in full once they appear, hold their
+	// last 90 days only. A year of a keyword's days is over this limit; its
+	// window isn't.
+	t.Run("pro reads a keyword's days from their window, under a limit their history is over", func(t *testing.T) {
+		account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}, keywords: true}
+		f := googleAdsFixture(t, "pro", account)
+		f.syncer.MaxRows = 120
+		if res := f.run(t, "sync-1"); res.Mode != model.ConnectorSyncFull {
+			t.Fatalf("mode = %s", res.Mode)
+		}
+		if account.keywordFirst != googleAdsDay(90) {
+			t.Fatalf("keyword days read from %s; want %s", account.keywordFirst, googleAdsDay(90))
+		}
+		rows := f.snapshotRows(t, "keyword_daily")
+		if len(rows) != 91 || slices.ContainsFunc(rows, func(r string) bool { return strings.Contains(r, googleAdsDay(91)) }) {
+			t.Fatalf("keyword days = %d rows", len(rows))
+		}
+		if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges || len(f.snapshotRows(t, "keyword_daily")) != 91 {
+			t.Fatalf("mode = %s, keyword days = %d", res.Mode, len(f.snapshotRows(t, "keyword_daily")))
 		}
 	})
 }

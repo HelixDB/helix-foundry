@@ -49,6 +49,9 @@ for mode in local team; do
   has "$work/$mode.yaml" 'HELIX_FOUNDRY__GRAPH__HELIX_TIMEOUT_SECS, value: "60"' "$mode sets each Helix request's time of a load"
   has "$work/$mode.yaml" 'HELIX_FOUNDRY__GRAPH__LEASE, value: "2m"' "$mode sets a load's lease"
   has "$work/$mode.yaml" 'HELIX_FOUNDRY__GRAPH__RETRY_BACKOFF, value: "2m"' "$mode sets a load's retry wait"
+  # foundry claims no load before HelixDB has opened its store.
+  has "$work/$mode.yaml" 'httpGet: \{ path: /readyz, port: 8080 \}' "$mode reads HelixDB ready from its /readyz"
+  has "$work/$mode.yaml" 'until curl -fs -o /dev/null --max-time 5 http://t-foundry-helix:8080/readyz; do sleep 2; done' "$mode starts foundry once HelixDB is ready"
 done
 
 # A longer Helix timeout of a load renders with its lease and retry wait.

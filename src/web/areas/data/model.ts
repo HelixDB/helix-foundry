@@ -4,6 +4,7 @@ import type {
   ClickHouseConnectorConfig,
   Connector,
   ConnectorConfig,
+  CreateConnectorRequest,
   ConnectorForeignKey,
   ConnectorKindName,
   ConnectorSync,
@@ -744,6 +745,18 @@ export function syncBadge(
  */
 export const pausedReason = (c: Pick<Connector, "schedule" | "lastSync">) =>
   isLiveSync(c.lastSync) ? "" : c.schedule?.pausedReason || "";
+
+/**
+ * Whether a connector is manual only (its schedule's `everySeconds` "-1"):
+ * nothing reads its source until someone presses Sync now, so nothing
+ * Foundry does on its own (GitHub's install return included) syncs it.
+ *
+ * @example
+ * manualOnly({ schedule: { everySeconds: "-1" } }); // true
+ * manualOnly({ schedule: { everySeconds: "0" } }); // false
+ */
+export const manualOnly = (c: Pick<Connector, "schedule">) =>
+  c.schedule?.everySeconds === "-1";
 
 /**
  * A connector as a status badge: its newest sync's (syncBadge), unless its
@@ -3360,6 +3373,25 @@ export function atlassianSite(text: string): string {
     /^([a-z0-9][a-z0-9-]{0,62})(?:\.atlassian\.net)?$/.exec(host)?.[1] || ""
   );
 }
+
+/**
+ * A new connection's create request. Off `automatic`, it is manual only from
+ * the start (sync_every_seconds -1): no scheduled sync comes before someone
+ * presses Sync now, and the form starts none.
+ *
+ * @example
+ * newConnection("Billing", { stripe: { apiKey: "sk_test_1" } }, false);
+ * // { name: "Billing", config: { stripe: … }, syncEverySeconds: "-1" }
+ */
+export const newConnection = (
+  name: string,
+  config: ConnectorConfig,
+  automatic: boolean,
+): CreateConnectorRequest => ({
+  name,
+  config,
+  ...(automatic ? {} : { syncEverySeconds: "-1" }),
+});
 
 /**
  * The config a form sends to test, create or update a connector. `tables`

@@ -132,6 +132,22 @@ export type SignUpWithPasswordRequest = {
   application: AuthApplication;
 };
 /**
+ * v1CompleteInvitationSignUpRequest: POST
+ * /v1/auth/password:complete-invitation. Sets the first password of an
+ * invited account that has never signed in, with the `password_setup`
+ * session the WFE's /invited landing handed the site, then signs in as
+ * SignInWithPassword does. A session that ran out or was used is
+ * FAILED_PRECONDITION or UNAUTHENTICATED, a password WorkOS refuses
+ * INVALID_ARGUMENT with its reasons.
+ */
+export type CompleteInvitationSignUpRequest = {
+  session: string;
+  password: string;
+  firstName?: string;
+  lastName?: string;
+  application: AuthApplication;
+};
+/**
  * v1PasswordAuthResponse, both password calls' answer: tokens, or none and
  * one of an exchange's two detours. emailVerificationRequired comes with the
  * `sessionId` VerifyEmail takes the emailed code under.
@@ -2119,8 +2135,18 @@ export type TestConnectorResponse = {
   discovery?: ConnectorDiscovery | null;
   config?: ConnectorConfig | null;
 };
-/** v1WfeServiceCreateConnectorBody: POST .../foundry/connectors (tests first). */
-export type CreateConnectorRequest = { name: string; config: ConnectorConfig };
+/**
+ * v1WfeServiceCreateConnectorBody: POST .../foundry/connectors (tests
+ * first). `syncEverySeconds` (int64) is set with the connector: "-1"
+ * manual only, so nothing syncs until someone asks; unset, "0" (the plan's
+ * interval) or a positive interval first syncs at the scheduler's next
+ * tick. A connector its source pushes to refuses it.
+ */
+export type CreateConnectorRequest = {
+  name: string;
+  config: ConnectorConfig;
+  syncEverySeconds?: string;
+};
 /**
  * v1WfeServiceUpdateConnectorBody: PATCH .../foundry/connectors/{id}. A
  * config replaces settings and credential together, tested first; a blank
@@ -2298,11 +2324,15 @@ export type AuthorizeConnectorSignInResponse = { url: string };
  * FoundryServiceFinishConnectorSignInBody: POST .../sign-ins/{id}:finish,
  * from the callback: its `connectCode`, or its `error` when it came back
  * without one (access_denied: declined). A repeat returns the sign-in as it
- * stands.
+ * stands. `syncEverySeconds` (int64) is the new connector's schedule, as
+ * CreateConnectorRequest's ("-1" manual only, so nothing syncs until
+ * someone asks), checked before the code is spent; a sign-in that signs a
+ * connector in again refuses it.
  */
-export type FinishConnectorSignInRequest =
+export type FinishConnectorSignInRequest = (
   | { connectCode: string }
-  | { error: string };
+  | { error: string }
+) & { syncEverySeconds?: string };
 
 // ---------------------------------------------------------------- Ontology: versions and generations
 
@@ -2537,7 +2567,9 @@ export type OntologyGenerationPhase =
   | "ONTOLOGY_GENERATION_PHASE_PREVIEWING"
   | "ONTOLOGY_GENERATION_PHASE_EVALUATING"
   | "ONTOLOGY_GENERATION_PHASE_CHECKING"
-  | "ONTOLOGY_GENERATION_PHASE_FINISHING";
+  | "ONTOLOGY_GENERATION_PHASE_FINISHING"
+  // The agent's turn has started and waits for the model's first answer.
+  | "ONTOLOGY_GENERATION_PHASE_WAITING";
 
 /** v1OntologyGenerationStop: why a draft stopped early. */
 export type OntologyGenerationStop =
@@ -2589,6 +2621,11 @@ export type OntologyGenerationProgress = {
   // finished. A stopped draft lists what it left out in its definition.
   stopped?: OntologyGenerationStop;
   updatedAt?: string | null;
+  // The turn's last model call that failed, in Helix's words (the provider,
+  // what went wrong and its HTTP status, never what it wrote; whether Helix
+  // retries); "" while none has and once the model has answered since. A
+  // new attempt keeps the one before's until its model answers.
+  failedCall?: string;
 };
 
 /**

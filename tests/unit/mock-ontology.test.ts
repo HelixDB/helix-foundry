@@ -322,6 +322,65 @@ describe("mock ontology generations", () => {
     expect(done.resultVersionId).toBeTruthy();
   });
 
+  it("waits for the model, then notes a provider's failed call until the model answers", async () => {
+    Object.assign(config, { ontologyStepMs: 100, ontologyOutcome: "provider" });
+    const g = (await call("POST", `${ws}:generate`, {})).body.generation;
+    const t0 = Date.parse(g.createdAt);
+    const get = async () =>
+      (await call("GET", `${ws}/generations/${g.id}`)).body.generation;
+    const note =
+      "Claude was unavailable for the last model call (HTTP 500); Helix will retry";
+    // Its first turn never hears from the model.
+    vi.setSystemTime(t0 + 190);
+    expect(await get()).toMatchObject({
+      status: "ONTOLOGY_GENERATION_STATUS_RUNNING",
+      attempts: 1,
+      progress: {
+        phase: "ONTOLOGY_GENERATION_PHASE_WAITING",
+        steps: 0,
+        failedCall: "",
+      },
+    });
+    // The turn stops on the model failure and waits to continue: no retry.
+    vi.setSystemTime(t0 + 250);
+    expect(await get()).toMatchObject({
+      status: "ONTOLOGY_GENERATION_STATUS_QUEUED",
+      attempts: 0,
+      error: "",
+      nextAttemptAt: new Date(t0 + 300).toISOString(),
+      progress: {
+        stopped: "ONTOLOGY_GENERATION_STOP_MODEL",
+        continues: 1,
+        failedCall: note,
+      },
+    });
+    // The next turn keeps the note while it waits for the model, and drops
+    // it once the model answers.
+    vi.setSystemTime(t0 + 305);
+    expect(await get()).toMatchObject({
+      status: "ONTOLOGY_GENERATION_STATUS_RUNNING",
+      attempts: 1,
+      progress: {
+        phase: "ONTOLOGY_GENERATION_PHASE_WAITING",
+        stopped: "ONTOLOGY_GENERATION_STOP_UNSPECIFIED",
+        continues: 1,
+        failedCall: note,
+      },
+    });
+    vi.setSystemTime(t0 + 350);
+    expect((await get()).progress).toMatchObject({
+      phase: "ONTOLOGY_GENERATION_PHASE_WRITING",
+      failedCall: "",
+    });
+    vi.setSystemTime(t0 + 450);
+    const done = await get();
+    expect(done).toMatchObject({
+      status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
+      finishedAt: new Date(t0 + 400).toISOString(),
+    });
+    expect(done.resultVersionId).toBeTruthy();
+  });
+
   it("counts the generations ahead of a queued one", async () => {
     Object.assign(config, { ontologyStepMs: 100 });
     const renewals =

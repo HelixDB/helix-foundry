@@ -314,6 +314,67 @@ describe("authorizing and finishing", () => {
     expect(s.discoveryProblem).toBe("");
   });
 
+  // The person's choice before leaving for the provider, carried to the
+  // finish: manual only queues nothing, and a bad interval spends no code.
+  it("makes the connector on the schedule the finish names", async () => {
+    const connectLinear = async (syncEverySeconds: string) => {
+      const s = started({ kind: "linear" });
+      ok(authorize(s.id));
+      const code = (await consent(s.id)).searchParams.get("connect_code");
+      return {
+        s,
+        code,
+        reply: finish(s.id, { connectCode: code, syncEverySeconds }),
+      };
+    };
+    const manual = await connectLinear("-1");
+    const made = connector(
+      ok<{ signIn: ConnectorSignIn }>(manual.reply).signIn.connectorId!,
+    );
+    expect(made.schedule?.everySeconds).toBe("-1");
+    expect(made.lastSync).toBeNull();
+
+    const hourly = await connectLinear("7200");
+    const every = connector(
+      ok<{ signIn: ConnectorSignIn }>(hourly.reply).signIn.connectorId!,
+    );
+    expect(every.schedule?.everySeconds).toBe("7200");
+    expect(every.lastSync?.status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
+
+    // Pro syncs at most hourly: refused before the claim, so the same code
+    // still finishes it.
+    const fast = await connectLinear("900");
+    expect(refusal(fast.reply)).toMatchObject({
+      status: 400,
+      message: "Foundry Pro syncs at most every 1h0m0s",
+    });
+    expect(signInOf(fast.s.id).status).toBe(
+      "CONNECTOR_SIGN_IN_STATUS_AUTHORIZING",
+    );
+    expect(
+      ok<{ signIn: ConnectorSignIn }>(
+        finish(fast.s.id, { connectCode: fast.code }),
+      ).signIn.status,
+    ).toBe("CONNECTOR_SIGN_IN_STATUS_CONNECTED");
+  });
+
+  it("keeps a connector's schedule when it is signed in again", async () => {
+    const { connectorId } = await connectGitHub();
+    const again = started({ kind: "github", connectorId });
+    ok(authorize(again.id));
+    const code = (await consent(again.id)).searchParams.get("connect_code");
+    expect(
+      refusal(finish(again.id, { connectCode: code, syncEverySeconds: "-1" })),
+    ).toMatchObject({
+      status: 400,
+      message:
+        "signing a connector in again keeps its schedule; change it on its page",
+    });
+    expect(signInOf(again.id).status).toBe(
+      "CONNECTOR_SIGN_IN_STATUS_AUTHORIZING",
+    );
+  });
+
   it("finishes once: a repeat returns it as it stands and spends no code", async () => {
     const s = started({ kind: "linear" });
     ok(authorize(s.id));

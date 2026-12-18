@@ -2058,11 +2058,38 @@ describe("testing and creating", () => {
     expect(keys(direct)).toMatchObject({
       customers: "customer_id",
       ads: "ad_group_id+ad_id",
+      asset_groups: "asset_group_id",
+      labels: "label_id",
+      campaign_labels: "campaign_id+label_id",
+      ad_labels: "ad_group_id+ad_id+label_id",
       campaign_daily: "campaign_id+date",
+      ad_daily: "ad_group_id+ad_id+date",
+      keyword_daily: "ad_group_id+criterion_id+date",
       search_terms_daily:
         "ad_group_id+keyword_criterion_id+search_term+match_type+date",
       pmax_search_terms_daily: "campaign_id+search_term+date",
+      shopping_product_daily: "campaign_id+ad_group_id+product_item_id+date",
     });
+    expect(links(direct, "ad_daily")).toEqual([
+      "customer_id>customers.customer_id",
+      "ad_group_id>ads.ad_group_id",
+      "ad_id>ads.ad_id",
+    ]);
+    expect(links(direct, "keyword_daily")).toEqual([
+      "customer_id>customers.customer_id",
+      "ad_group_id>keywords.ad_group_id",
+      "criterion_id>keywords.criterion_id",
+    ]);
+    expect(links(direct, "asset_groups")).toEqual([
+      "customer_id>customers.customer_id",
+      "campaign_id>campaigns.campaign_id",
+    ]);
+    expect(links(direct, "keyword_labels")).toEqual([
+      "customer_id>customers.customer_id",
+      "ad_group_id>keywords.ad_group_id",
+      "criterion_id>keywords.criterion_id",
+      "label_id>labels.label_id",
+    ]);
     expect(links(direct, "conversions_daily")).toEqual([
       "customer_id>customers.customer_id",
       "campaign_id>campaigns.campaign_id",
@@ -2089,17 +2116,26 @@ describe("testing and creating", () => {
       call("GET", `${base(GLOBEX)}/connectors/${c.id}`),
     ).connector;
     expect(read.tables!.map((t) => t.name).sort()).toEqual([
+      "ad_daily",
       "ad_group_daily",
+      "ad_group_labels",
       "ad_groups",
+      "ad_labels",
       "ads",
+      "asset_groups",
       "campaign_daily",
+      "campaign_labels",
       "campaigns",
       "conversion_actions",
       "conversions_daily",
       "customers",
+      "keyword_daily",
+      "keyword_labels",
       "keywords",
+      "labels",
       "pmax_search_terms_daily",
       "search_terms_daily",
+      "shopping_product_daily",
     ]);
     expect(
       JSON.stringify(call("GET", `${base(GLOBEX)}/connectors`).body),
@@ -4788,6 +4824,69 @@ describe("testing and creating", () => {
     ]);
     expect(everything).not.toContain(stripeKey);
     expect(everything).not.toContain("s3cret-pw");
+  });
+});
+
+describe("a create's schedule", () => {
+  const stripe = { stripe: { apiKey: stripeKey } };
+  const createWith = (syncEverySeconds: string, config: unknown = stripe) =>
+    call("POST", `${base()}/connectors`, {
+      name: "Billing",
+      config,
+      syncEverySeconds,
+    });
+  it("creates a connection manual only, with no sync until one is asked for", () => {
+    const { connector } = ok<{ connector: Connector }>(createWith("-1"));
+    expect(connector.schedule).toMatchObject({
+      everySeconds: "-1",
+      effectiveEverySeconds: "0",
+      nextSyncAt: null,
+    });
+    expect(connector.lastSync).toBeNull();
+    vi.advanceTimersByTime(60_000);
+    expect(
+      ok<{ connector: Connector }>(
+        call("GET", `${base()}/connectors/${connector.id}`),
+      ).connector.lastSync,
+    ).toBeNull();
+    expect(syncOf(connector.id).status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
+  });
+  it("reads a create without one as the plan's interval", () => {
+    const { connector } = ok<{ connector: Connector }>(
+      call("POST", `${base()}/connectors`, { name: "Billing", config: stripe }),
+    );
+    expect(connector.schedule?.everySeconds).toBe("0");
+  });
+  it("keeps the plan's interval or a longer one", () => {
+    expect(
+      ok<{ connector: Connector }>(createWith("0")).connector.schedule
+        ?.everySeconds,
+    ).toBe("0");
+    expect(
+      ok<{ connector: Connector }>(createWith("7200")).connector.schedule
+        ?.everySeconds,
+    ).toBe("7200");
+  });
+  it("refuses an interval the backend refuses, storing nothing", () => {
+    expect(refusal(createWith("900"))).toEqual({
+      status: 400,
+      message: "Foundry Pro syncs at most every 1h0m0s",
+    });
+    expect(refusal(createWith("-2")).status).toBe(400);
+    expect(refusal(createWith("soon")).status).toBe(400);
+    expect(refusal(createWith(String(31 * 86400))).status).toBe(400);
+    expect(
+      refusal(createWith("-1", { events: { description: "Notes" } })),
+    ).toEqual({
+      status: 400,
+      message:
+        "this connection syncs as its source sends data: it has no sync interval to set",
+    });
+    expect(
+      ok<{ connectors: Connector[] }>(
+        call("GET", `${base()}/connectors`),
+      ).connectors.filter((c) => c.name === "Billing"),
+    ).toEqual([]);
   });
 });
 

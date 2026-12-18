@@ -471,6 +471,24 @@ describe("onboardingPrompt's connectors that sign in", () => {
     expect(text.split("If a sync fails, tell me its `error`")).toHaveLength(2);
   });
 
+  // A connector the user chose to sync only when asked starts no sync, its
+  // first included: the agent never syncs it unasked, not even after GitHub's
+  // install, and says it waits for Sync now.
+  it("never syncs a connector that says manual_only unasked", () => {
+    expect(text).toContain(
+      "Only if it still has none, it isn’t an API source and its `manual_only` isn’t true, start one",
+    );
+    expect(text).toContain(
+      "If the connector says `manual_only` true, I chose to sync it only when I ask: nothing syncs it until then, its first sync included. Never sync it unless I ask you to",
+    );
+    expect(text).toContain(
+      "until I press Sync now on its page (its `url`), or ask you to",
+    );
+    expect(text).toContain(
+      "Once I say I’ve installed it, sync it again: `sync_connector`, target `connector:ws1/<connector id>`, payload `{}`, unless its `manual_only` is true (below).",
+    );
+  });
+
   // Signing a connector in again keeps its name and settings: the MCP
   // refuses name and repos with connector_id.
   it("offers to sign a broken connector in again, with its connector_id alone", () => {
@@ -876,7 +894,7 @@ describe("onboardingPrompt's API source steps and rules", () => {
       "4. It counts once `helix_foundry_list_connectors` shows its `events` table with rows, about a minute after the first send; for entity extraction, once its `event_source.extraction.documents` is above 0, which takes a text field and a sync after it. Never `sync_connector` an API source: it syncs when pieces arrive.",
     );
     expect(text).toContain(
-      "If it has no `last_sync` yet, wait a minute and list again. Only if it still has none, and it isn’t an API source, start one: `sync_connector`",
+      "If it has no `last_sync` yet, wait a minute and list again. Only if it still has none, it isn’t an API source and its `manual_only` isn’t true, start one: `sync_connector`",
     );
   });
 
@@ -1205,6 +1223,11 @@ describe("local onboarding through MCP", () => {
     expect(text).not.toContain("helix_get_started");
     expect(text).not.toContain("sign in as me");
     expect(text.endsWith(STAR_ASK)).toBe(true);
+  });
+  it("never syncs a connector that says manual_only unasked", () => {
+    expect(text).toContain(
+      "A connector whose manual_only is true is one I chose to sync only when I ask: never sync it unless I ask you to",
+    );
   });
   it("says what the local tools answer and where a moved MCP is", () => {
     expect(text).toContain("FOUNDRY_MCP_PORT");

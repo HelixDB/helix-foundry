@@ -8745,6 +8745,11 @@
         },
         "config": {
           "$ref": "#/definitions/v1ConnectorConfig"
+        },
+        "syncEverySeconds": {
+          "type": "string",
+          "format": "int64",
+          "description": "As UpdateConnectorRequest's, set with the connector so no scheduler tick\ncomes between: -1 is manual only (nothing syncs until a sync is asked\nfor), 0 or unset the plan's interval and a positive value that often,\neither first syncing at the scheduler's next tick. A connector its\nsource pushes to (an API source, a SharePoint Server connection, Slack\nthrough Helix's app) has no interval: INVALID_ARGUMENT."
         }
       }
     },
@@ -9042,6 +9047,11 @@
         "error": {
           "type": "string",
           "description": "The callback's error when it was given no code, such as access_denied."
+        },
+        "syncEverySeconds": {
+          "type": "string",
+          "format": "int64",
+          "description": "As CreateConnectorRequest's, for the connector the finish makes, which\nthe person chose before leaving for the provider: -1 is manual only\n(nothing syncs until a sync is asked for), 0 or unset the plan's\ninterval and a positive value that often, either first syncing at the\nscheduler's next tick. Checked before the code is spent; a sign-in that\nsigns a connector in again keeps its schedule: INVALID_ARGUMENT."
         }
       }
     },
@@ -18745,10 +18755,11 @@
         "ONTOLOGY_GENERATION_PHASE_PREVIEWING",
         "ONTOLOGY_GENERATION_PHASE_EVALUATING",
         "ONTOLOGY_GENERATION_PHASE_CHECKING",
-        "ONTOLOGY_GENERATION_PHASE_FINISHING"
+        "ONTOLOGY_GENERATION_PHASE_FINISHING",
+        "ONTOLOGY_GENERATION_PHASE_WAITING"
       ],
       "default": "ONTOLOGY_GENERATION_PHASE_UNSPECIFIED",
-      "description": "OntologyGenerationPhase is what the agent is doing, from its last tool.\n\n - ONTOLOGY_GENERATION_PHASE_PREPARING: Reading the sources before the agent's turn starts.\n - ONTOLOGY_GENERATION_PHASE_READING: Reading tables and documents.\n - ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS: Checking keys and joins.\n - ONTOLOGY_GENERATION_PHASE_WRITING: Writing the draft's items.\n - ONTOLOGY_GENERATION_PHASE_DRY_RUN: Trying the draft's mappings on the data.\n - ONTOLOGY_GENERATION_PHASE_PREVIEWING: Trying the draft's extraction on documents.\n - ONTOLOGY_GENERATION_PHASE_EVALUATING: Evaluating the draft's rules on the data.\n - ONTOLOGY_GENERATION_PHASE_CHECKING: Checking the whole draft."
+      "description": "OntologyGenerationPhase is what the agent is doing, from its last tool.\n\n - ONTOLOGY_GENERATION_PHASE_PREPARING: Reading the sources before the agent's turn starts.\n - ONTOLOGY_GENERATION_PHASE_READING: Reading tables and documents.\n - ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS: Checking keys and joins.\n - ONTOLOGY_GENERATION_PHASE_WRITING: Writing the draft's items.\n - ONTOLOGY_GENERATION_PHASE_DRY_RUN: Trying the draft's mappings on the data.\n - ONTOLOGY_GENERATION_PHASE_PREVIEWING: Trying the draft's extraction on documents.\n - ONTOLOGY_GENERATION_PHASE_EVALUATING: Evaluating the draft's rules on the data.\n - ONTOLOGY_GENERATION_PHASE_CHECKING: Checking the whole draft.\n - ONTOLOGY_GENERATION_PHASE_WAITING: The agent's turn has started and waits for the model's first answer,\nbefore any tool says more."
     },
     "v1OntologyGenerationProgress": {
       "type": "object",
@@ -18811,6 +18822,10 @@
         "updatedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "failedCall": {
+          "type": "string",
+          "description": "The turn's last model call that failed, as Helix words the agent's\nwarning of it: the provider, what went wrong and its HTTP status, never\nwhat the provider wrote, and whether Helix retries. Empty while none has\nfailed and once the model has answered since; a new attempt keeps the\none before's until its model answers."
         }
       },
       "description": "OntologyGenerationProgress is what a draft's agent turn has done against\nits caps, which the generation's turns share. A turn that stops for the\nmodel's context, evidence still being gathered, an unfinished draft or a\nmodel failure another try may clear goes on by itself, up to\nmax_continues times, while a tenth of the generation's spend, steps and\ntime is left: continues counts them. A turn stopped by its spend, steps\nor time has used what the generation had left, so it doesn't."
