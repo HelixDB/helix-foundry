@@ -391,6 +391,7 @@ describe("SaaS guides", () => {
     expect(text(markup)).toContain("Einstellungen → Benutzer");
     expect(text(markup)).toContain("an administrator’s");
     expect(text(markup)).toContain("Buchhaltung Pro tariff or higher");
+    expect(text(markup)).toContain("syncs ask sevdesk for nothing else");
     expect(text(markup)).toContain("no BWA, SuSa or EÜR");
     expect(text(markup)).toContain("never runs its DATEV export");
   });

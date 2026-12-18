@@ -907,7 +907,8 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		settings = connector.AmazonSellerSettings{Region: a.GetRegion(), MarketplaceIDs: a.GetMarketplaceIds(), ClientID: a.GetClientId(),
 			HistoryStart: a.GetHistoryStart()}
 	case *foundryv1.ConnectorConfig_Sevdesk:
-		name, settings, secret = "sevdesk", struct{}{}, strings.TrimSpace(k.Sevdesk.GetApiKey())
+		name, secret = "sevdesk", strings.TrimSpace(k.Sevdesk.GetApiKey())
+		settings = connector.SevdeskSettings{Tables: k.Sevdesk.GetTables()}
 	case *foundryv1.ConnectorConfig_SharepointServer:
 		name, settings, secretless = foundrymodel.ConnectorKindSharePointServer,
 			connector.SharePointServerSettings{Description: k.SharepointServer.GetDescription()}, true
@@ -1230,7 +1231,13 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			Region: a.Region, MarketplaceIds: a.MarketplaceIDs, ClientId: a.ClientID, HistoryStart: a.HistoryStart,
 		}}}, nil
 	case "sevdesk":
-		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{}}}, nil
+		var sv connector.SevdeskSettings
+		if err := json.Unmarshal(settings, &sv); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{
+			Tables: sv.Tables,
+		}}}, nil
 	case foundrymodel.ConnectorKindSharePointServer:
 		var sp connector.SharePointServerSettings
 		if err := json.Unmarshal(settings, &sp); err != nil {

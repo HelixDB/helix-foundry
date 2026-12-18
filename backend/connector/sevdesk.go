@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,7 +31,8 @@ import (
 // outside sevdesk's published API (CheckAccountTransactionLog,
 // AccountingType) and the lists a token may not read only when a person
 // tests the connection, recording what it found in the settings, which
-// syncs then follow without asking again (SevdeskSettings).
+// syncs then follow without asking again (SevdeskSettings). A connector
+// that chooses its tables asks sevdesk for those lists alone.
 //
 // Lists page by offset over a sort sevdesk doesn't keep stable (ties on a
 // document date come back in another order on each request, and sorting by
@@ -188,12 +190,26 @@ func sevdeskTableNamed(name string) (sevdeskTable, bool) {
 	return sevdeskTable{}, false
 }
 
-// SevdeskSettings are what the last test of a connector found the token
-// can't read, so a sync never asks sevdesk for those lists. Unreadable is
-// each such table with why; nil (settings never tested) has a sync ask
-// sevdesk itself, as a test does.
+// SevdeskSettings are the tables a connector syncs and what its last test
+// found the token can't read of them, so a sync never asks sevdesk for
+// those lists. Tables, in sevdeskTables' order, are the only lists a test
+// or a sync asks (besides the bookkeeping system version); none is every
+// table. Unreadable is each such table with why; nil (settings never
+// tested) has a sync ask sevdesk itself, as a test does.
+//
+// Settings are read strictly: a field this binary doesn't know makes them
+// unreadable, a permanent failure. A binary from before Tables so refuses a
+// connector that chose tables, and pauses it; a rollback past Tables first
+// removes the field (JSON_REMOVE(config, '$.tables')), which reads every
+// table, as before.
 type SevdeskSettings struct {
+	Tables     []string          `json:"tables,omitempty"`
 	Unreadable map[string]string `json:"unreadable"`
+}
+
+// chosen says the settings sync the table named.
+func (s SevdeskSettings) chosen(name string) bool {
+	return len(s.Tables) == 0 || slices.Contains(s.Tables, name)
 }
 
 func sevdeskSettingsOf(raw json.RawMessage) (SevdeskSettings, error) {
@@ -212,15 +228,35 @@ func sevdeskSettingsOf(raw json.RawMessage) (SevdeskSettings, error) {
 func (k *sevdeskKind) Name() string        { return "sevdesk" }
 func (k *sevdeskKind) DisplayName() string { return "sevdesk" }
 
-// Prepare takes the token alone: what it can read is the next test's to find.
+// Prepare takes the token and the tables to sync, kept in sevdeskTables'
+// order (none: every table): what the token can read of them is the next
+// test's to find.
 func (k *sevdeskKind) Prepare(src Source) (json.RawMessage, error) {
 	if !sevdeskTokenRE.MatchString(strings.TrimSpace(src.Secret)) {
 		return nil, invalid("a sevdesk API token is 32 hexadecimal characters; copy it from Erweiterungen › API")
 	}
-	if err := emptySettings(src.Settings); err != nil {
+	s, err := sevdeskSettingsOf(src.Settings)
+	if err != nil {
 		return nil, err
 	}
-	return json.RawMessage(`{}`), nil
+	if s.Unreadable != nil {
+		return nil, invalid("this connector takes no settings besides its key and the tables to sync")
+	}
+	chosen := trimmedSet(s.Tables, func(name string) string { return name })
+	for _, name := range chosen {
+		if _, ok := sevdeskTableNamed(name); !ok {
+			return nil, invalid("sevdesk has no table %q; test the connection and choose among its tables", name)
+		}
+	}
+	var tables []string
+	for _, t := range sevdeskTables {
+		if slices.Contains(chosen, t.name) {
+			tables = append(tables, t.name)
+		}
+	}
+	return encodeJSON(struct {
+		Tables []string `json:"tables,omitempty"`
+	}{tables}), nil
 }
 
 func (k *sevdeskKind) Hint(secret string) string { return keyHint(strings.TrimSpace(secret), 0) }
@@ -233,11 +269,12 @@ const sevdeskLegacyAccounts = "sevdesk serves booking accounts this way only on 
 
 // Discover proves the token on the account's bookkeeping system version,
 // which a wrong token can't read. A test (or a sync of settings no test
-// recorded) then asks each list for a few rows: a list the token may not
-// read, or an unpublished one sevdesk no longer serves, is unavailable, and
-// the settings returned record them. A sync of recorded settings asks
-// nothing more. Accounts are unavailable on bookkeeping system 1.0, which
-// a test warns of.
+// recorded) then asks each chosen list for a few rows (never a list the
+// settings don't sync): a list the token may not read, or an unpublished
+// one sevdesk no longer serves, is unavailable, and the settings returned
+// record them beside the choice. A sync of recorded settings asks nothing
+// more. Accounts are unavailable on bookkeeping system 1.0, which a test
+// warns of.
 func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	settings, err := sevdeskSettingsOf(src.Settings)
 	if err != nil {
@@ -257,7 +294,7 @@ func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			limit = 1
 		}
 		for _, t := range sevdeskTables {
-			if t.name == "accounts" && legacy {
+			if !settings.chosen(t.name) || t.name == "accounts" && legacy {
 				continue
 			}
 			rows, reason, err := c.probe(ctx, t, limit)
@@ -294,7 +331,7 @@ func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		d.Warnings = append(d.Warnings, "this account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types")
 	}
 	if probe {
-		d.Settings = encodeJSON(SevdeskSettings{Unreadable: unreadable})
+		d.Settings = encodeJSON(SevdeskSettings{Tables: settings.Tables, Unreadable: unreadable})
 	}
 	return d, nil
 }
@@ -541,12 +578,24 @@ func (c *sevdeskClient) count(ctx context.Context, t sevdeskTable, query url.Val
 	return total, err
 }
 
+// sevdeskAccountLists are the lists account reads while every table syncs.
+var sevdeskAccountLists = []string{"contacts", "invoices", "vouchers", "check_accounts", "parts", "tags"}
+
 // account is the sevdesk client (account) the token reads, from the first
-// row of the first of a few lists that holds one; empty for an account
-// that holds none.
-func (c *sevdeskClient) account(ctx context.Context) (string, error) {
-	for _, name := range []string{"contacts", "invoices", "vouchers", "check_accounts", "parts", "tags"} {
-		t, _ := sevdeskTableNamed(name)
+// row of the first list that holds one: a few lists while every table
+// syncs, else the chosen ones sevdesk pages (so no list the settings leave
+// out is asked), leaving out lists the last test found unreadable; empty
+// for an account that holds none.
+func (c *sevdeskClient) account(ctx context.Context, s SevdeskSettings) (string, error) {
+	names := sevdeskAccountLists
+	if len(s.Tables) > 0 {
+		names = s.Tables
+	}
+	for _, name := range names {
+		t, ok := sevdeskTableNamed(name)
+		if _, out := s.Unreadable[name]; !ok || out || t.unpublished || t.read == sevdeskOneAnswer {
+			continue
+		}
 		rows, _, err := c.list(ctx, t, sevdeskPageQuery(t.query, 1, 0))
 		if err != nil {
 			return "", err

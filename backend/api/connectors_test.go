@@ -1524,7 +1524,8 @@ func TestHubSpotConnectorConfig(t *testing.T) {
 }
 
 // A sevdesk connector stores nothing of its token; its settings hold only
-// what a test found unreadable, and the token never comes back.
+// the tables it chose and what a test found unreadable, and the token
+// never comes back.
 func TestSevdeskConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	token := strings.Repeat("0a1b", 8)
@@ -1546,6 +1547,25 @@ func TestSevdeskConnectorConfig(t *testing.T) {
 	}
 	if _, err := kind.Prepare(connector.Source{Secret: "not-a-token", Settings: src.Settings}); err == nil {
 		t.Fatal("Prepare took a token that is no sevdesk API token")
+	}
+	// A choice of tables goes to Prepare, which keeps it in its tables' order,
+	// and comes back from what a test stored beside what it found.
+	_, src, _, err = sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{
+		Sevdesk: &foundryv1.SevdeskConnectorConfig{ApiKey: token, Tables: []string{"voucher_positions", "vouchers"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings, err := kind.Prepare(src); err != nil || string(settings) != `{"tables":["vouchers","voucher_positions"]}` {
+		t.Fatalf("prepare = (%s, %v)", settings, err)
+	}
+	got, err := configToProto("sevdesk", []byte(`{"tables":["vouchers","voucher_positions"],"unreadable":{}}`))
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{
+		Tables: []string{"vouchers", "voucher_positions"}}}}
+	if err != nil || !proto.Equal(got, want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := configToProto("sevdesk", []byte(`not json`)); err == nil {
+		t.Fatal("configToProto read settings that aren't JSON")
 	}
 }
 

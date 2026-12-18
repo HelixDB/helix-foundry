@@ -1335,11 +1335,13 @@ export type HubSpotConnectorConfig = {
 /**
  * v1SevdeskConnectorConfig: a sevdesk account's bookkeeping, read with an
  * API token (32 hexadecimal characters, from Erweiterungen › API); the
- * connector reads everything the token's user may read.
+ * connector reads the chosen tables (empty is every table) the token's
+ * user may read, and asks sevdesk for no other list.
  */
 export type SevdeskConnectorConfig = {
   // Write-only.
   apiKey?: string;
+  tables?: string[];
 };
 /**
  * v1SalesforceConnectorConfig: a Salesforce org, signed in with the client

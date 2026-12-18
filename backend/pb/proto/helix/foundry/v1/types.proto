@@ -892,6 +892,9 @@ message SevdeskConnectorConfig {
   // sevdesk API token (32 hexadecimal characters) of an administrator,
   // shown under Erweiterungen › API; write-only.
   string api_key = 1;
+  // Tables to sync, such as vouchers and voucher_positions; empty means
+  // every table. A test and every sync ask sevdesk for these lists alone.
+  repeated string tables = 2;
 }
 
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
