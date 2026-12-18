@@ -80,8 +80,12 @@ export async function GET(request: NextRequest) {
     returnPath,
     ...(invitation?.session && { invitationSession: invitation.session.id }),
   });
-  if (started === "refused" && invitation)
-    return fail(request, "invitation", returnPath);
+  if (started === "refused" && invitation) {
+    // The WFE refused the session (spent or out of time): drop it here too.
+    const refused = fail(request, "invitation", returnPath);
+    endInvitation(refused, config);
+    return refused;
+  }
   if (!started || started === "refused") return unavailable();
   const response = NextResponse.redirect(started.authorize, {
     status: 307,

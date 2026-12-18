@@ -395,6 +395,8 @@ describe("a callback that fails", () => {
     const res = await callback();
     expect(res.headers.get("location")).toBe(`${SITE}/data`);
     expect(saveSession).toHaveBeenCalledOnce();
+    // Signed in, an invitation this browser held is spent.
+    expect(setCookie(res, "foundry-invite")).toBe("");
   });
 });
 
@@ -933,9 +935,11 @@ describe("an emailed invitation", () => {
     });
   });
 
-  it("opens the workspace of an invitation already accepted", async () => {
+  it("opens the workspace of an invitation already accepted, through sign-in", async () => {
     const res = await landing("workspace=acme");
-    expect(res.headers.get("location")).toBe(`${SITE}/?workspace=acme`);
+    expect(res.headers.get("location")).toBe(
+      `${SITE}/login?return_to=%2F%3Fworkspace%3Dacme`,
+    );
     expect(setCookie(res, INVITE)).toBeUndefined();
   });
 
@@ -1002,6 +1006,7 @@ describe("an emailed invitation", () => {
     expect(refused.headers.get("location")).toBe(
       `${SITE}/login?error=invitation`,
     );
+    expect(setCookie(refused, INVITE)).toBe("");
     // Without an invitation, a refusal is sign-in being away, as before.
     const plain = await login("provider=google");
     expect(plain.headers.get("location")).toBe(

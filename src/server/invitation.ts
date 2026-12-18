@@ -8,6 +8,7 @@ import {
 import { type AuthConfig, authConfig } from "./config";
 import { cookieOptions, expireCookie, inviteCookieName } from "./cookies";
 import { LOGIN_TRANSACTION_TTL_SECONDS } from "./login-transaction";
+import { signInPath } from "@/shared/return-path";
 
 // An emailed invitation sent from Foundry lands on GET /invited/complete
 // (src/shared/invitation.ts), where the WFE's /invited sends it once it has
@@ -62,8 +63,10 @@ export function invitationLanding(request: NextRequest): Response {
     });
   if (!config) return to("/login?error=unavailable");
   if (!invitation) return to("/login?error=invitation");
+  // Accepted already: open the workspace, through sign-in when signed out
+  // (the sign-in page sends someone signed in straight on).
   if (!invitation.session)
-    return to(invitationReturnPath(invitation.workspace));
+    return to(signInPath(invitationReturnPath(invitation.workspace)));
   const response = to("/login/invited");
   response.cookies.set({
     name: inviteCookieName(config),
