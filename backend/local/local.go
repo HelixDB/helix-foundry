@@ -37,6 +37,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/local/directory"
 	directorymigrations "github.com/helixdb/helix-foundry/backend/local/directory/migrations"
+	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store"
 	foundrymigrations "github.com/helixdb/helix-foundry/backend/store/migrations"
 )
@@ -99,13 +100,10 @@ type FoundryWorkspaces struct{ Store store.Store }
 
 var _ directory.WorkspaceData = FoundryWorkspaces{}
 
-// Stop refuses deleting a workspace that holds an ontology, or a deleted
+// Holds refuses deleting a workspace that holds an ontology, or a deleted
 // one still deleting what its loads wrote: every ontology loads into the
-// install's one HelixDB, so its data goes only with its own delete. It
-// refuses one with a sync of a connector queued or running too, as deleting
-// a connector does. Otherwise it stops the workspace's Foundry work
-// (store.CancelWorkspaceFoundryWork), in tx.
-func (f FoundryWorkspaces) Stop(ctx context.Context, tx *sql.Tx, workspaceID string, tenants []string) error {
+// install's one HelixDB, so its data goes only with its own delete.
+func (f FoundryWorkspaces) Holds(ctx context.Context, tx *sql.Tx, workspaceID string, tenants []string) error {
 	st := store.InTx(tx, Workspaces{})
 	live, _, err := st.ListFoundryOntologies(ctx, workspaceID, "", 1)
 	if err != nil {
@@ -120,11 +118,21 @@ func (f FoundryWorkspaces) Stop(ctx context.Context, tx *sql.Tx, workspaceID str
 		switch {
 		case err == nil:
 			return status.Error(codes.FailedPrecondition,
-				"the workspace's deleted ontologies are still deleting what their loads wrote to the database: delete it once they're done")
+				"the workspace's deleted ontologies are still deleting what their loads wrote to the database (any delete that failed is tried again now): delete it once they're done")
 		case !errors.Is(err, store.ErrNotFound):
 			return fmt.Errorf("read database %s's ontology: %w", tenant, err)
 		}
 	}
+	return nil
+}
+
+// Stop refuses deleting a workspace with a sync of a connector queued or
+// running, as deleting a connector does. Otherwise it stops the
+// workspace's Foundry work (store.CancelWorkspaceFoundryWork) and ends its
+// Slack (store.PurgeFoundrySlack: its installs, relayed ones too, and its
+// relay links are revoked), in tx.
+func (f FoundryWorkspaces) Stop(ctx context.Context, tx *sql.Tx, workspaceID string) error {
+	st := store.InTx(tx, Workspaces{})
 	connectors, err := st.ListConnectors(ctx, workspaceID)
 	if err != nil {
 		return fmt.Errorf("list connectors: %w", err)
@@ -139,7 +147,10 @@ func (f FoundryWorkspaces) Stop(ctx context.Context, tx *sql.Tx, workspaceID str
 			return fmt.Errorf("read connector %s's sync: %w", c.ID, err)
 		}
 	}
-	return st.CancelWorkspaceFoundryWork(ctx, workspaceID)
+	if err := st.CancelWorkspaceFoundryWork(ctx, workspaceID); err != nil {
+		return err
+	}
+	return st.PurgeFoundrySlack(ctx, workspaceID)
 }
 
 // Empty deletes the workspace's connectors with the tables and documents
@@ -151,4 +162,27 @@ func (f FoundryWorkspaces) Empty(ctx context.Context, workspaceID string) error 
 		return directory.ErrSyncLive
 	}
 	return err
+}
+
+// Release retries the deletes that failed for good of the deleted
+// ontologies still holding tenants (store.ResumeFoundryOntologyDrain), as
+// binding such a database to a new ontology does: nothing else retries
+// them, so a load whose data couldn't be deleted would hold the workspace
+// for ever.
+func (f FoundryWorkspaces) Release(ctx context.Context, tenants []string) error {
+	for _, tenant := range tenants {
+		holder, err := f.Store.GetFoundryOntologyByTenant(ctx, tenant)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			continue
+		case err != nil:
+			return fmt.Errorf("read database %s's ontology: %w", tenant, err)
+		case holder.DeletedAt == nil:
+			continue
+		}
+		if err := f.Store.ResumeFoundryOntologyDrain(ctx, holder.WorkspaceID, holder.ID, id.New()); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("retry deleting ontology %s: %w", holder.ID, err)
+		}
+	}
+	return nil
 }

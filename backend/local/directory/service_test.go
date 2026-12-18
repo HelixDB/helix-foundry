@@ -205,28 +205,53 @@ func TestGetWorkspace(t *testing.T) {
 }
 
 // fakeData is Foundry's side of a delete: it records what it is asked,
-// refuses while refuse is set, and finds a sync live the first busy times
-// it is asked to empty a workspace.
+// refuses while refuse (Holds) or stopErr (Stop) is set, refuses Holds at
+// the holdsAt'th time it is asked if set, and finds a sync live the first
+// busy times it is asked to empty a workspace.
 type fakeData struct {
 	refuse  error
+	stopErr error
+	holdsAt int
 	busy    int
-	stopped map[string][]string
+	held    int
+	stopped map[string]bool
+	tenants map[string][]string
 	emptied []string
+	// released is each Release's tenants.
+	released [][]string
 	// emptying, if set, runs as Empty is asked.
 	emptying func()
 }
 
-func (f *fakeData) Stop(_ context.Context, tx *sql.Tx, workspaceID string, tenants []string) error {
+func (f *fakeData) Holds(_ context.Context, tx *sql.Tx, workspaceID string, tenants []string) error {
 	if tx == nil {
 		return errors.New("no transaction")
 	}
+	f.held++
 	if f.refuse != nil {
 		return f.refuse
 	}
-	if f.stopped == nil {
-		f.stopped = map[string][]string{}
+	if f.held == f.holdsAt {
+		return status.Error(codes.FailedPrecondition, "an ontology was made meanwhile")
 	}
-	f.stopped[workspaceID] = tenants
+	if f.tenants == nil {
+		f.tenants = map[string][]string{}
+	}
+	f.tenants[workspaceID] = tenants
+	return nil
+}
+
+func (f *fakeData) Stop(_ context.Context, tx *sql.Tx, workspaceID string) error {
+	if tx == nil {
+		return errors.New("no transaction")
+	}
+	if f.stopErr != nil {
+		return f.stopErr
+	}
+	if f.stopped == nil {
+		f.stopped = map[string]bool{}
+	}
+	f.stopped[workspaceID] = true
 	return nil
 }
 
@@ -239,6 +264,11 @@ func (f *fakeData) Empty(_ context.Context, workspaceID string) error {
 		f.busy--
 		return directory.ErrSyncLive
 	}
+	return nil
+}
+
+func (f *fakeData) Release(_ context.Context, tenants []string) error {
+	f.released = append(f.released, tenants)
 	return nil
 }
 
@@ -286,16 +316,31 @@ func TestDeleteWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Foundry's refusal is the caller's, and changes nothing.
+	// Foundry's refusal is the caller's, once what holds the workspace's
+	// databases is released, and changes nothing.
 	data.refuse = status.Error(codes.FailedPrecondition, "the workspace has ontologies")
 	_, err = svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{Id: test.GetId()})
 	wantCode(t, err, codes.FailedPrecondition, "the workspace has ontologies")
-	if status, _, deleted := rowOf(t, test.GetId()); status != directory.StatusActive || deleted || len(data.emptied) != 0 {
-		t.Fatalf("refused: %s, deleted %v, emptied %v", status, deleted, data.emptied)
+	if status, _, deleted := rowOf(t, test.GetId()); status != directory.StatusActive || deleted || len(data.emptied) != 0 || len(data.stopped) != 0 {
+		t.Fatalf("refused: %s, deleted %v, emptied %v, stopped %v", status, deleted, data.emptied, data.stopped)
 	}
+	if len(data.released) != 1 || len(data.released[0]) != 1 || data.released[0][0] != tenant.ID {
+		t.Fatalf("released %v", data.released)
+	}
+	data.refuse = nil
+	data.stopErr = status.Error(codes.FailedPrecondition, "a sync is queued or running")
+	_, err = svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{Id: test.GetId()})
+	wantCode(t, err, codes.FailedPrecondition, "a sync is queued or running")
+	if status, _, _ := rowOf(t, test.GetId()); status != directory.StatusActive || len(data.emptied) != 0 {
+		t.Fatalf("stop refused: %s, emptied %v", status, data.emptied)
+	}
+	data.stopErr = nil
 	data.refuse = errors.New("the database went away")
 	_, err = svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{Id: test.GetId()})
 	wantCode(t, err, codes.Internal, "the database went away")
+	if len(data.released) != 2 {
+		t.Fatalf("an error that is no refusal released %v", data.released)
+	}
 	data.refuse = nil
 
 	// A sync that started as it was marked deleting is waited for.
@@ -308,8 +353,16 @@ func TestDeleteWorkspace(t *testing.T) {
 		got.GetTimestamps().GetDeletedAt() == nil {
 		t.Fatalf("deleted = %v", got)
 	}
-	if tenants := data.stopped[test.GetId()]; len(tenants) != 1 || tenants[0] != tenant.ID {
-		t.Fatalf("stopped with databases %v", data.stopped)
+	if tenants := data.tenants[test.GetId()]; !data.stopped[test.GetId()] || len(tenants) != 1 || tenants[0] != tenant.ID {
+		t.Fatalf("stopped %v, with databases %v", data.stopped, data.tenants)
+	}
+	// Its project and database are deleted with it, and give their slugs
+	// back.
+	if got, err := st.Tenant(ctx, tenant.ID); err != nil || !got.Deleted() || got.Slug != "~"+tenant.ID {
+		t.Fatalf("tenant = %+v, %v", got, err)
+	}
+	if got, err := st.Project(ctx, project.ID); err != nil || got.DeletedAt == nil || got.Slug != "~"+project.ID {
+		t.Fatalf("project = %+v, %v", got, err)
 	}
 	if len(data.emptied) != 3 {
 		t.Fatalf("emptied %v", data.emptied)
@@ -377,8 +430,20 @@ func TestDeleteWorkspaceGoesOn(t *testing.T) {
 		t.Fatalf("a workspace being deleted is still read: %v", err)
 	}
 
+	// What holds it back is checked again on the next delete: a refusal
+	// makes it live again, so what holds it can be deleted first.
+	data.refuse = status.Error(codes.FailedPrecondition, "the workspace has ontologies")
+	_, err = svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{Id: w.GetId()})
+	wantCode(t, err, codes.FailedPrecondition, "the workspace has ontologies")
+	if status, _, deleted := rowOf(t, w.GetId()); status != directory.StatusActive || deleted || len(data.emptied) != 5 {
+		t.Fatalf("refused again: %s, deleted %v, emptied %d times", status, deleted, len(data.emptied))
+	}
+	data.refuse, data.busy = nil, 5
+	_, err = svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{Id: w.GetId()})
+	wantCode(t, err, codes.Aborted, "delete it again once the sync ends")
+
 	data.stopped = nil
-	data.refuse = errors.New("stop isn't asked twice")
+	data.stopErr = errors.New("stop isn't asked twice")
 	got, err := svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{Id: w.GetId()})
 	if err != nil || got.GetStatus() != directoryv1.ResourceStatus_RESOURCE_STATUS_DELETED {
 		t.Fatalf("deleted = %v, %v", got, err)
@@ -392,13 +457,49 @@ func TestDeleteWorkspaceGoesOn(t *testing.T) {
 	other := createWorkspace(t, ctx, svc, "globex")
 	cancelled, cancel := context.WithCancel(ctx)
 	defer cancel()
-	data.refuse, data.busy, data.emptied, data.emptying = nil, 5, nil, cancel
+	data.stopErr, data.busy, data.emptied, data.emptying = nil, 5, nil, cancel
 	_, err = svc.DeleteWorkspace(cancelled, &directoryv1.DeleteWorkspaceRequest{Id: other.GetId()})
 	if status.Code(err) != codes.Canceled || len(data.emptied) != 1 {
 		t.Fatalf("cancelled = %v, emptied %d times", err, len(data.emptied))
 	}
 	if status, _, deleted := rowOf(t, other.GetId()); status != directory.StatusDeleting || deleted {
 		t.Fatalf("row = %s, deleted %v", status, deleted)
+	}
+}
+
+// What was made in the workspace while its delete went on (a call that
+// passed its check just before the workspace was marked deleting) is found
+// as the delete ends: the workspace is live again, not deleted with it.
+func TestDeleteWorkspaceChecksAgainAtTheEnd(t *testing.T) {
+	st := needDB(t)
+	svc := newService(st, "")
+	ctx := asOwner(t, st)
+	w := createWorkspace(t, ctx, svc, "acme")
+	project, err := st.CreateProject(ctx, w.GetId(), "default", "Default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenant, err := st.CreateTenant(ctx, project, "sales", "sales")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := &fakeData{holdsAt: 2}
+	svc.EnableDeletes(data)
+	_, err = svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{Id: w.GetId()})
+	wantCode(t, err, codes.FailedPrecondition, "an ontology was made meanwhile")
+	if status, slug, deleted := rowOf(t, w.GetId()); status != directory.StatusActive || deleted || slug != "acme" || len(data.emptied) != 1 {
+		t.Fatalf("row = %s, %s, deleted %v, emptied %v", status, slug, deleted, data.emptied)
+	}
+	if len(data.released) != 1 || len(data.released[0]) != 1 || data.released[0][0] != tenant.ID {
+		t.Fatalf("released %v", data.released)
+	}
+	if got, err := st.Tenant(ctx, tenant.ID); err != nil || got.Deleted() || got.Slug != "sales" {
+		t.Fatalf("tenant = %+v, %v", got, err)
+	}
+	// Once it is gone, the delete is done.
+	if got, err := svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{Id: w.GetId()}); err != nil ||
+		got.GetStatus() != directoryv1.ResourceStatus_RESOURCE_STATUS_DELETED {
+		t.Fatalf("deleted = %v, %v", got, err)
 	}
 }
 
