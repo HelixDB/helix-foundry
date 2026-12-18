@@ -720,6 +720,47 @@ func TestGoogleAdsSync(t *testing.T) {
 		}
 	})
 
+	t.Run("an ad's, a keyword's and a product's days hold their last 90 days only, keeping none before", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.results["2222222222"]["keyword_view"] = append(f.results["2222222222"]["keyword_view"],
+			`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88"},"segments":{"date":"2026-09-14"},"metrics":{"impressions":"5"}}`,
+			`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88"},"segments":{"date":"2026-09-15"},"metrics":{"impressions":"6"}}`)
+		sink, err := sync(t, f, "keyword_daily")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rowsOf(sink); len(got) != 2 || !strings.Contains(got[0], `"date":"2026-09-15"`) || !strings.Contains(got[1], `"date":"2026-12-01"`) ||
+			len(sink.kept) != 0 {
+			t.Fatalf("keyword days = %v, kept %v", got, sink.kept)
+		}
+		var spans []string
+		for _, a := range f.took() {
+			if m := googleAdsBetweenRE.FindStringSubmatch(a); m != nil && strings.HasPrefix(a, "2222222222") {
+				spans = append(spans, m[1]+".."+m[2])
+			}
+		}
+		if want := []string{"2026-09-15..2026-09-30", "2026-10-01..2026-12-15"}; !slices.Equal(spans, want) {
+			t.Fatalf("spans = %v", spans)
+		}
+		for _, table := range googleAdsTables {
+			recent := slices.Contains([]string{"ad_daily", "keyword_daily", "shopping_product_daily"}, table.name)
+			if table.recent != recent || table.schema().Windowed != recent || WindowedTable("google_ads", table.name) != recent {
+				t.Fatalf("%s: recent %t, windowed %t", table.name, table.recent, table.schema().Windowed)
+			}
+		}
+		if WindowedTable("google_ads", "foxpro") {
+			t.Fatal("an unknown table is windowed")
+		}
+		// A history start inside the window is the first day, as for any table.
+		keyword, _ := googleAdsTableOf("keyword_daily")
+		campaign, _ := googleAdsTableOf("campaign_daily")
+		today, late, early := googleAdsDay(googleAdsToday), time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+		if keyword.since(late, today) != late || keyword.since(early, today) != today.AddDate(0, 0, -googleAdsRecentDays) ||
+			campaign.since(early, today) != early {
+			t.Fatal("since doesn't take the later of the history start and the window")
+		}
+	})
+
 	t.Run("a first day Google no longer serves moves a day later, kept instead", func(t *testing.T) {
 		f := googleAdsAgency(t)
 		f.hook = func(customer, query string) (int, string, bool) {

@@ -324,6 +324,9 @@ func WindowedTable(kind, table string) bool {
 	case "amazon_seller":
 		t, ok := amazonTableOf(table)
 		return ok && t.windowed
+	case "google_ads":
+		t, ok := googleAdsTableOf(table)
+		return ok && t.recent
 	case "databuddy":
 		return table == "daily_metrics" || table == "custom_events_daily" || table == "custom_event_occurrences" || table == "sessions" || table == "profiles"
 	}

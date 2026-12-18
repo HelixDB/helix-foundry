@@ -134,6 +134,23 @@ func TestGoogleAdsChanges(t *testing.T) {
 		}
 	})
 
+	t.Run("reads no day of a recent table before its window", func(t *testing.T) {
+		kind := googleAdsAgency(t).serve()
+		src := googleAdsSourceOf(t, kind, googleAdsUserSecret(), settings)
+		cursor := json.RawMessage(`{"customers":["2222222222","3333333333"],"login":"1111111111","history_start":"2025-01-01",` +
+			`"read":{"campaign_daily":"2026-09-20","keyword_daily":"2026-09-20"}}`)
+		w := &googleAdsChanges{}
+		if _, err := kind.Changes(context.Background(), src, tables("campaign_daily", "keyword_daily"), cursor, w); err != nil {
+			t.Fatal(err)
+		}
+		// campaign_daily from 30 days before the cursor's day; keyword_daily
+		// from 90 days before today, the later.
+		if !slices.Contains(w.ops, "delete campaign_daily where date = 2026-08-21") || slices.Contains(w.ops, "delete keyword_daily where date = 2026-09-14") ||
+			!slices.Contains(w.ops, "delete keyword_daily where date = 2026-09-15") {
+			t.Fatalf("ops = %v", w.ops)
+		}
+	})
+
 	t.Run("resets a table without a day or off too long", func(t *testing.T) {
 		kind := googleAdsAgency(t).serve()
 		src := googleAdsSourceOf(t, kind, googleAdsUserSecret(), settings)

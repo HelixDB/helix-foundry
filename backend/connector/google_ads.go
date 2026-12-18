@@ -54,6 +54,14 @@ import (
 // exist only for days an earlier sync read while Google still served them.
 // Days before history_start are never kept: moving it later drops them.
 //
+// An ad's, a keyword's and a Shopping product's days are rows per entity
+// per day, far more than a campaign's: they hold only the last
+// googleAdsRecentDays days (whatever the history start), so a table of an
+// account with thousands of keywords stays under the row limit a sync
+// stores, which a followed table read in full for the first time can't go
+// over without pausing the whole connector. Days leaving that window
+// leave the table at the next full read, as no delete (Table.Windowed).
+//
 // Plans that follow changes read each report table's last
 // googleAdsRestatedDays again at every sync (ChangeReader, a cursor of the
 // day each was last read), deleting those days first so a row whose
@@ -82,6 +90,9 @@ const (
 	// googleAdsFloorMargin are days the floor keeps clear of Google's, for
 	// accounts whose time zones are ahead of UTC.
 	googleAdsFloorMargin = 2
+	// googleAdsRecentDays are the days a recent table holds
+	// (googleAdsTable.recent).
+	googleAdsRecentDays = 90
 	// googleAdsFollowedDays is how old a change cursor may grow before the
 	// change read gives way to a full read.
 	googleAdsFollowedDays = 90
@@ -342,12 +353,14 @@ func (c googleAdsColumn) column() Column {
 
 // googleAdsTable is one table: the GAQL resource it reads, a condition
 // every query of it adds, its key and its columns after customer_id (and,
-// for a daily table, date and month, which every daily table has).
+// for a daily table, date and month, which every daily table has). A
+// recent table is a daily one holding only its last googleAdsRecentDays
+// days.
 type googleAdsTable struct {
 	name, from, where string
 	key               []string
 	columns           []googleAdsColumn
-	daily             bool
+	daily, recent     bool
 }
 
 // googleAdsMetrics are the metrics of the campaign, ad group, ad and
@@ -460,11 +473,11 @@ var googleAdsTables = []googleAdsTable{
 			googleAdsMetrics...)},
 	// An ad's days, by the ad group it serves in (an ad shared by two ad
 	// groups is two ads): an ad group's ads add up to its day.
-	{name: "ad_daily", from: "ad_group_ad", key: []string{"ad_group_id", "ad_id", "date"}, daily: true,
+	{name: "ad_daily", from: "ad_group_ad", key: []string{"ad_group_id", "ad_id", "date"}, daily: true, recent: true,
 		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey}, {"ad_id", "ad_group_ad.ad.id", googleAdsKey},
 			{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics...)},
 	// A keyword's days; negative keywords serve nothing, so have none.
-	{name: "keyword_daily", from: "keyword_view", key: []string{"ad_group_id", "criterion_id", "date"}, daily: true,
+	{name: "keyword_daily", from: "keyword_view", key: []string{"ad_group_id", "criterion_id", "date"}, daily: true, recent: true,
 		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey},
 			{"criterion_id", "ad_group_criterion.criterion_id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey}},
 			googleAdsMetrics...)},
@@ -491,7 +504,7 @@ var googleAdsTables = []googleAdsTable{
 	// campaign has no ad group: ad_group_id is "" there, read from the ad
 	// group's resource name so its absence keys the row rather than fails it.
 	{name: "shopping_product_daily", from: "shopping_performance_view",
-		key: []string{"campaign_id", "ad_group_id", "product_item_id", "date"}, daily: true,
+		key: []string{"campaign_id", "ad_group_id", "product_item_id", "date"}, daily: true, recent: true,
 		columns: append([]googleAdsColumn{
 			{"campaign_id", "campaign.id", googleAdsKey}, {"ad_group_id", "ad_group.resource_name", googleAdsResourceID},
 			{"product_item_id", "segments.product_item_id", googleAdsKey},
@@ -578,7 +591,16 @@ func (t googleAdsTable) schema() Table {
 		columns = append(columns, c.column())
 	}
 	return Table{Name: t.name, Columns: columns, PrimaryKey: slices.Clone(t.key), ForeignKeys: slices.Clone(googleAdsForeignKeys[t.name]),
-		Dense: true}
+		Dense: true, Windowed: WindowedTable("google_ads", t.name)}
+}
+
+// since is the first day of t's history: the history start, or for a
+// recent table the later of it and googleAdsRecentDays before today.
+func (t googleAdsTable) since(start, today time.Time) time.Time {
+	if !t.recent {
+		return start
+	}
+	return slices.MaxFunc([]time.Time{start, today.AddDate(0, 0, -googleAdsRecentDays)}, time.Time.Compare)
 }
 
 // query is the table's GAQL, over the days from from to to when it is
@@ -1373,13 +1395,15 @@ func (k *googleAdsKind) Sync(ctx context.Context, src Source, table Table, w Row
 }
 
 // read reads a daily table in full: every account's days from the later
-// of the history start and Google's floor to tomorrow, a quarter a query.
+// of its history's first day (since) and Google's floor to tomorrow, a
+// quarter a query.
 // The days from the history start to the floor are kept as the last
 // snapshot holds them (keepWhere): whole months by month, the rest by day.
 // Google refusing the first day as older than it serves, before any row
 // is written, moves it a day later (that day kept instead), a few times.
 func (c *googleAdsClient) read(ctx context.Context, t googleAdsTable, s GoogleAdsSettings, start time.Time, w RowWriter) error {
 	today := googleAdsDay(googleAdsNow())
+	start = t.since(start, today)
 	from := slices.MaxFunc([]time.Time{start, googleAdsFloor(today)}, time.Time.Compare)
 	if err := googleAdsKeep(w, start, from); err != nil {
 		return err
