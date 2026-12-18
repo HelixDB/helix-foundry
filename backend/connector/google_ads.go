@@ -360,7 +360,8 @@ var googleAdsMetrics = []googleAdsColumn{
 	{"view_through_conversions", "metrics.view_through_conversions", googleAdsCount},
 }
 
-// googleAdsTermMetrics are the metrics of the search term days.
+// googleAdsTermMetrics are the metrics of the search term and Shopping
+// product days.
 var googleAdsTermMetrics = []googleAdsColumn{
 	{"impressions", "metrics.impressions", googleAdsCount}, {"clicks", "metrics.clicks", googleAdsCount},
 	{"cost_micros", "metrics.cost_micros", googleAdsCount},
@@ -484,6 +485,17 @@ var googleAdsTables = []googleAdsTable{
 		columns: append([]googleAdsColumn{
 			{"campaign_id", "campaign.id", googleAdsKey}, {"search_term", "campaign_search_term_view.search_term", googleAdsKey},
 		}, googleAdsTermMetrics...)},
+	// Shopping and Performance Max results by product (Merchant Center's
+	// item id, which Google lowercases), counting the products an ad showed,
+	// so its sums may differ from the campaign's days. A Performance Max
+	// campaign has no ad group: ad_group_id is "" there, read from the ad
+	// group's resource name so its absence keys the row rather than fails it.
+	{name: "shopping_product_daily", from: "shopping_performance_view",
+		key: []string{"campaign_id", "ad_group_id", "product_item_id", "date"}, daily: true,
+		columns: append([]googleAdsColumn{
+			{"campaign_id", "campaign.id", googleAdsKey}, {"ad_group_id", "ad_group.resource_name", googleAdsResourceID},
+			{"product_item_id", "segments.product_item_id", googleAdsKey},
+		}, googleAdsTermMetrics...)},
 	// Conversions by action, dated by the click; conversions_by_conversion_date
 	// dates them by the conversion.
 	{name: "conversions_daily", from: "campaign", key: []string{"campaign_id", "conversion_action_id", "date"}, daily: true,
@@ -525,6 +537,8 @@ var googleAdsForeignKeys = map[string][]ForeignKey{
 	"search_terms_daily": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("ad_group_id", "ad_groups", "ad_group_id")},
 	"pmax_search_terms_daily": {foreignKey("customer_id", "customers", "customer_id"),
 		foreignKey("campaign_id", "campaigns", "campaign_id")},
+	"shopping_product_daily": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id"),
+		foreignKey("ad_group_id", "ad_groups", "ad_group_id")},
 	"conversions_daily": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id"),
 		foreignKey("conversion_action_id", "conversion_actions", "conversion_action_id")},
 }

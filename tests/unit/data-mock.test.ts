@@ -2007,6 +2007,7 @@ describe("testing and creating", () => {
       search_terms_daily:
         "ad_group_id+keyword_criterion_id+search_term+match_type+date",
       pmax_search_terms_daily: "campaign_id+search_term+date",
+      shopping_product_daily: "campaign_id+ad_group_id+product_item_id+date",
     });
     expect(links(direct, "ad_daily")).toEqual([
       "customer_id>customers.customer_id",
@@ -2073,6 +2074,7 @@ describe("testing and creating", () => {
       "labels",
       "pmax_search_terms_daily",
       "search_terms_daily",
+      "shopping_product_daily",
     ]);
     expect(
       JSON.stringify(call("GET", `${base(GLOBEX)}/connectors`).body),

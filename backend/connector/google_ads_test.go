@@ -216,6 +216,11 @@ func googleAdsAgency(t *testing.T) *googleAdsFake {
 			"conversion_action":  {`{"conversionAction":{"id":"321","name":"Purchase","primaryForGoal":true,"valueSettings":{"defaultValue":12.5}}}`},
 			"asset_group": {`{"campaign":{"id":"9002"},"assetGroup":{"id":"6001","name":"Shoes, all","status":"ENABLED","primaryStatus":"ELIGIBLE","adStrength":"GOOD","finalUrls":["https://acme.example/shoes"]}}`,
 				`{"campaign":{"id":"9002"},"assetGroup":{"id":"6002","name":"Boots","status":"PAUSED"}}`},
+			"shopping_performance_view": {
+				`{"campaign":{"id":"9003"},"adGroup":{"resourceName":"customers/2222222222/adGroups/502"},"segments":{"date":"2026-12-01","productItemId":"sku-red-9"},"metrics":{"impressions":"80","clicks":"4","costMicros":"920000","conversions":1,"conversionsValue":59.9}}`,
+				`{"campaign":{"id":"9003"},"adGroup":{"resourceName":"customers/2222222222/adGroups/502"},"segments":{"date":"2026-12-01","productItemId":"sku-red-10"},"metrics":{"impressions":"20"}}`,
+				`{"campaign":{"id":"9004"},"segments":{"date":"2026-12-01","productItemId":"sku-red-9"},"metrics":{"impressions":"300","clicks":"9","costMicros":"2100000"}}`,
+			},
 			"label": {`{"label":{"id":"41","name":"brand","status":"ENABLED","textLabel":{"backgroundColor":"#3367d6","description":"Brand terms"}}}`,
 				`{"label":{"id":"42","name":"sale","status":"ENABLED"}}`},
 			"campaign_label":           {`{"campaign":{"id":"9001"},"campaignLabel":{"label":"customers/2222222222/labels/41"}}`},
@@ -317,7 +322,8 @@ func TestGoogleAdsDiscover(t *testing.T) {
 		}
 		want := []string{"customers", "campaigns", "ad_groups", "asset_groups", "ads", "keywords", "conversion_actions",
 			"labels", "campaign_labels", "ad_group_labels", "ad_labels", "keyword_labels", "campaign_daily", "ad_group_daily",
-			"ad_daily", "keyword_daily", "search_terms_daily", "pmax_search_terms_daily", "conversions_daily"}
+			"ad_daily", "keyword_daily", "search_terms_daily", "pmax_search_terms_daily", "shopping_product_daily",
+			"conversions_daily"}
 		if !slices.Equal(tableNames(d), want) || len(d.Unavailable) != 0 || len(d.Warnings) != 0 {
 			t.Fatalf("tables = %v, unavailable = %v, warnings = %v", tableNames(d), d.Unavailable, d.Warnings)
 		}
@@ -640,6 +646,29 @@ func TestGoogleAdsSync(t *testing.T) {
 		if q := "SELECT ad_group.id, ad_group_criterion.criterion_id, ad_group_criterion_label.label FROM ad_group_criterion_label " +
 			"WHERE ad_group_criterion.type = 'KEYWORD'"; !slices.Contains(queries, q) {
 			t.Fatalf("queries = %q", queries)
+		}
+	})
+
+	t.Run("Shopping product days by campaign, ad group and item, a Performance Max campaign's with no ad group", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		sink, err := sync(t, f, "shopping_product_daily")
+		want := []string{
+			`{"ad_group_id":"502","campaign_id":"9003","clicks":4,"conversions":1,"conversions_value":59.9,"cost_micros":920000,"customer_id":"2222222222","date":"2026-12-01","impressions":80,"month":"2026-12","product_item_id":"sku-red-9"}`,
+			`{"ad_group_id":"502","campaign_id":"9003","clicks":0,"conversions":0,"conversions_value":0,"cost_micros":0,"customer_id":"2222222222","date":"2026-12-01","impressions":20,"month":"2026-12","product_item_id":"sku-red-10"}`,
+			`{"ad_group_id":"","campaign_id":"9004","clicks":9,"conversions":0,"conversions_value":0,"cost_micros":2100000,"customer_id":"2222222222","date":"2026-12-01","impressions":300,"month":"2026-12","product_item_id":"sku-red-9"}`,
+		}
+		if err != nil || !slices.Equal(rowsOf(sink), want) {
+			t.Fatalf("product days = %v, %v", rowsOf(sink), err)
+		}
+		q := "SELECT segments.date, campaign.id, ad_group.resource_name, segments.product_item_id, metrics.impressions, metrics.clicks, " +
+			"metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM shopping_performance_view " +
+			"WHERE segments.date BETWEEN '2026-10-01' AND '2026-12-15'"
+		if !slices.Contains(f.took(), "2222222222 1111111111: "+q) {
+			t.Fatal("no query of the last quarter's product days")
+		}
+		f.results["2222222222"]["shopping_performance_view"] = []string{`{"campaign":{"id":"9003"},"segments":{"date":"2026-12-01"}}`}
+		if _, err := sync(t, f, "shopping_product_daily"); err == nil || !strings.Contains(err.Error(), "a row has no segments.product_item_id") {
+			t.Fatalf("a row without its item: %v", err)
 		}
 	})
 

@@ -45,7 +45,8 @@ func TestGoogleAdsCapture(t *testing.T) {
 	kind := kindOf(t, NewCatalog(DefaultEndpoints(), Guard{}, S3Options{}, EventsOptions{}), "google_ads").(ChangeReader)
 	pro, free := Source{Captures: everyCapture}, Source{Captures: []Capture{CaptureFull}}
 	for table, want := range map[string]Capture{"campaign_daily": CaptureCursor, "pmax_search_terms_daily": CaptureCursor, "ad_daily": CaptureCursor,
-		"keyword_daily": CaptureCursor, "campaigns": CaptureFull,
+		"keyword_daily": CaptureCursor, "shopping_product_daily": CaptureCursor, "asset_groups": CaptureFull, "labels": CaptureFull,
+		"campaigns": CaptureFull,
 		"customers": CaptureFull, "foxpro": CaptureFull} {
 		if got := kind.Capture(pro, table); got != want {
 			t.Errorf("Capture(pro, %s) = %s; want %s", table, got, want)

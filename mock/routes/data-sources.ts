@@ -8714,6 +8714,14 @@ const googleAdsTables: {
       9022,
     ],
     [
+      "shopping_product_daily",
+      ["campaign_id", "ad_group_id", "product_item_id", "date"],
+      "campaign_id ad_group_id product_item_id impressions clicks cost_micros conversions conversions_value",
+      { campaign_id: "campaigns", ad_group_id: "ad_groups" },
+      true,
+      26530,
+    ],
+    [
       "conversions_daily",
       ["campaign_id", "conversion_action_id", "date"],
       "campaign_id conversion_action_id conversions conversions_value all_conversions all_conversions_value conversions_by_conversion_date",
