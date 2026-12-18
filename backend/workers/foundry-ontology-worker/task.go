@@ -175,7 +175,7 @@ func New(d Deps) (*Task, error) {
 	// again for a third of it.
 	helixTimeout := time.Duration(d.Cfg.Foundry.Graph.HelixTimeoutSecs) * time.Second
 	proxy, err := graphproxy.ServeReadOnly(&helixgateway.Client{
-		HTTP:             helixgateway.NewHTTPClient(helixTimeout + 10*time.Second),
+		HTTP:             helixgateway.NewHTTPClient(helixTimeout+10*time.Second, 0),
 		ProvisionerKey:   d.Cfg.Host.GatewayKey,
 		Keyless:          d.Cfg.Host.Local,
 		MaxResponseBytes: graphproxy.MaxResponseBytes,

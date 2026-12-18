@@ -651,12 +651,15 @@ func TestPassWriterKeepUnwritten(t *testing.T) {
 	if err := orphan.KeepUnwrittenOf(nil, "order_id"); err != nil || orphan.parent != nil || orphan.written == nil {
 		t.Fatalf("err = %v", err)
 	}
-	// unseen: a window keeps rows before it, a child those its parent kept.
+	// unseen: a window keeps rows before it, by a time or a date, a child
+	// those its parent kept.
 	window := open(t, []string{"id"})
 	_ = window.KeepUnwrittenBefore(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "created_at", "processed_at")
 	for row, want := range map[string]bool{`{"created_at":"2025-12-31T00:00:00Z"}`: true,
 		`{"created_at":"2026-02-01T00:00:00Z","processed_at":"2025-06-01T00:00:00Z"}`: true,
-		`{"created_at":"2026-02-01T00:00:00Z"}`:                                       false, `{"created_at":null}`: false, `{}`: false} {
+		`{"created_at":"2026-02-01T00:00:00Z"}`:                                       false, `{"created_at":null}`: false, `{}`: false,
+		// A date is its midnight UTC (Amazon's sales and traffic days).
+		`{"created_at":"2025-12-31"}`: true, `{"created_at":"2026-01-01"}`: false, `{"created_at":"31.12.2025"}`: false} {
 		var fields map[string]json.RawMessage
 		_ = json.Unmarshal([]byte(row), &fields)
 		if got, err := window.unseen(fields); err != nil || got != want {

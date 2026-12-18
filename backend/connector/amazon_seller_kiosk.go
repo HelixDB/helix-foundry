@@ -182,10 +182,12 @@ func amazonJSONLines(r io.Reader, each func(map[string]any) error) error {
 
 // amazonKioskRows are the rows of one line of a sales and traffic result,
 // one day's view: a row per group, keyed by the marketplace, the day (the
-// view's startDate) and, by ASIN, the ASIN. Amazon spells two traffic
-// metrics conversationRatePct and featureOfferPct; the columns say
-// conversion_rate_pct and featured_offer_pct. A metric Amazon hasn't
-// computed yet (a recent day's returns) is null.
+// view's startDate) and, by ASIN, the ASIN: a group Amazon gives none is
+// left out, as the table keys on it, and the rest of the result is kept.
+// Amazon spells two traffic metrics conversationRatePct and
+// featureOfferPct; the columns say conversion_rate_pct and
+// featured_offer_pct. A metric Amazon hasn't computed yet (a recent day's
+// returns) is null.
 func amazonKioskRows(marketplace string, line map[string]any, byASIN bool) ([]map[string]any, error) {
 	day, _ := line["startDate"].(string)
 	if _, err := time.Parse(time.DateOnly, day); err != nil {
@@ -207,7 +209,7 @@ func amazonKioskRows(marketplace string, line map[string]any, byASIN bool) ([]ma
 		if byASIN {
 			asin := amazonString(key["asin"])
 			if asin == "" {
-				return nil, fmt.Errorf("amazon sales and traffic: a result by ASIN has a group without one")
+				continue
 			}
 			row["asin"], row["parent_asin"], row["brand"] = asin, key["parentAsin"], key["brand"]
 		}
