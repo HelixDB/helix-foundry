@@ -361,8 +361,9 @@ type KeyPart struct {
 // is several pairs under one Constraint, in key order.
 type ForeignKey struct {
 	// Constraint names the key the pair belongs to. A connector's own keys
-	// (the SaaS kinds') are one column each and have none, as have database
-	// rows stored before discovery named constraints.
+	// (the SaaS kinds') are mostly one column each and have none, as have
+	// database rows stored before discovery named constraints; one over
+	// several columns (Google Ads' to ads and keywords) names its table.
 	Constraint       string `json:"constraint,omitempty"`
 	Column           string `json:"column"`
 	ReferencedTable  string `json:"referenced_table"`

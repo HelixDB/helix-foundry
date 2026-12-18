@@ -8551,7 +8551,9 @@ const GOOGLE_ADS_METRICS =
   "impressions clicks interactions cost_micros conversions conversions_value all_conversions all_conversions_value view_through_conversions";
 
 // google_ads.go's tables: each keyed as the backend keys it, with
-// customer_id first and a daily table's date and month after it.
+// customer_id first and a daily table's date and month after it. A link
+// of two columns to one table (an ad's or a keyword's days) is its key to
+// that table's two-column key.
 const googleAdsTables: {
   name: string;
   key: string[];
@@ -8624,6 +8626,22 @@ const googleAdsTables: {
       { ad_group_id: "ad_groups" },
       true,
       14965,
+    ],
+    [
+      "ad_daily",
+      ["ad_group_id", "ad_id", "date"],
+      `ad_group_id ad_id campaign_id ${GOOGLE_ADS_METRICS}`,
+      { ad_group_id: "ads", ad_id: "ads" },
+      true,
+      31208,
+    ],
+    [
+      "keyword_daily",
+      ["ad_group_id", "criterion_id", "date"],
+      `ad_group_id criterion_id campaign_id ${GOOGLE_ADS_METRICS}`,
+      { ad_group_id: "keywords", criterion_id: "keywords" },
+      true,
+      87344,
     ],
     [
       "search_terms_daily",

@@ -40,7 +40,7 @@ import (
 // login-customer-id on every call.
 //
 // Entity tables (customers, campaigns, ad groups, ads, keywords, conversion
-// actions) select no segments, so entities without impressions come back,
+// actions and the rest without a day) select no segments, so entities without impressions come back,
 // and are read in full at every sync: removed ones stay with status
 // REMOVED. Report tables are daily (segments.date in each account's time
 // zone) and keyed by their entity and day; Google leaves out a row whose
@@ -350,7 +350,8 @@ type googleAdsTable struct {
 	daily             bool
 }
 
-// googleAdsMetrics are the metrics of the campaign and ad group days.
+// googleAdsMetrics are the metrics of the campaign, ad group, ad and
+// keyword days.
 var googleAdsMetrics = []googleAdsColumn{
 	{"impressions", "metrics.impressions", googleAdsCount}, {"clicks", "metrics.clicks", googleAdsCount},
 	{"interactions", "metrics.interactions", googleAdsCount}, {"cost_micros", "metrics.cost_micros", googleAdsCount},
@@ -425,6 +426,16 @@ var googleAdsTables = []googleAdsTable{
 	{name: "ad_group_daily", from: "ad_group", key: []string{"ad_group_id", "date"}, daily: true,
 		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey}},
 			googleAdsMetrics...)},
+	// An ad's days, by the ad group it serves in (an ad shared by two ad
+	// groups is two ads): an ad group's ads add up to its day.
+	{name: "ad_daily", from: "ad_group_ad", key: []string{"ad_group_id", "ad_id", "date"}, daily: true,
+		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey}, {"ad_id", "ad_group_ad.ad.id", googleAdsKey},
+			{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics...)},
+	// A keyword's days; negative keywords serve nothing, so have none.
+	{name: "keyword_daily", from: "keyword_view", key: []string{"ad_group_id", "criterion_id", "date"}, daily: true,
+		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey},
+			{"criterion_id", "ad_group_criterion.criterion_id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey}},
+			googleAdsMetrics...)},
 	// Search, Shopping and other keyword campaigns' search terms, by the
 	// keyword that matched (none for a dynamic ad's).
 	{name: "search_terms_daily", from: "search_term_view",
@@ -455,8 +466,10 @@ var googleAdsTables = []googleAdsTable{
 }
 
 // googleAdsForeignKeys tie every table to its account and its campaign,
-// ad group or conversion action. A keyword (ad group and criterion) has no
-// single-column key, so search terms have no foreign key to keywords.
+// ad group, ad, keyword or conversion action. An ad and a keyword are keyed
+// by their ad group and their own id, so a key to one is two pairs named
+// by the table (googleAdsKeyTo). Search terms name their keyword by its
+// criterion alone, with no key to keywords.
 var googleAdsForeignKeys = map[string][]ForeignKey{
 	"campaigns":          {foreignKey("customer_id", "customers", "customer_id")},
 	"ad_groups":          {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id")},
@@ -465,11 +478,24 @@ var googleAdsForeignKeys = map[string][]ForeignKey{
 	"conversion_actions": {foreignKey("customer_id", "customers", "customer_id")},
 	"campaign_daily":     {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id")},
 	"ad_group_daily":     {foreignKey("customer_id", "customers", "customer_id"), foreignKey("ad_group_id", "ad_groups", "ad_group_id")},
+	"ad_daily":           append([]ForeignKey{foreignKey("customer_id", "customers", "customer_id")}, googleAdsKeyTo("ads", "ad_group_id", "ad_id")...),
+	"keyword_daily": append([]ForeignKey{foreignKey("customer_id", "customers", "customer_id")},
+		googleAdsKeyTo("keywords", "ad_group_id", "criterion_id")...),
 	"search_terms_daily": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("ad_group_id", "ad_groups", "ad_group_id")},
 	"pmax_search_terms_daily": {foreignKey("customer_id", "customers", "customer_id"),
 		foreignKey("campaign_id", "campaigns", "campaign_id")},
 	"conversions_daily": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id"),
 		foreignKey("conversion_action_id", "conversion_actions", "conversion_action_id")},
+}
+
+// googleAdsKeyTo is a foreign key over columns to table's columns of the
+// same names, one pair a column under the table's name.
+func googleAdsKeyTo(table string, columns ...string) []ForeignKey {
+	out := make([]ForeignKey, len(columns))
+	for i, c := range columns {
+		out[i] = ForeignKey{Constraint: table, Column: c, ReferencedTable: table, ReferencedColumn: c}
+	}
+	return out
 }
 
 func googleAdsTableOf(name string) (googleAdsTable, bool) {
