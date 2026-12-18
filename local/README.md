@@ -318,14 +318,14 @@ curl --fail-with-body -X DELETE http://localhost:8081/v1/workspaces/WORKSPACE_ID
   -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN"
 ```
 
-It answers the workspace with `"status":"RESOURCE_STATUS_DELETED"`. From then on the workspace is gone from every list and page, every call that names it is refused with 403 (its connectors' syncs too), and its agents' keys sign in no more. Its connectors are deleted with their tables and the documents their syncs wrote, whose files the sync worker removes from the store; its agents are paused and its own AI keys and public dashboard links dropped. Its slug is free for a new workspace. Nothing else is deleted: documents uploaded to it stay in the store, out of reach.
+It answers the workspace with `"status":"RESOURCE_STATUS_DELETED"`. From then on the workspace is gone from every list and page, every call that names it is refused with 403 (its connectors' syncs too), and its agents' keys sign in no more. Its connectors are deleted with their tables and the documents their syncs wrote, whose files the sync worker removes from the store; its agents are paused, its own AI keys and public dashboard links dropped, and its Slack ended (the Helix Foundry app added through Helix answers for it no more, and its link to Helix is revoked: unlink it in Connectors › Slack first to tell Helix too). Its projects and databases are deleted with it. Its slug, and its databases' slugs, are free for new ones. Nothing else is deleted: documents uploaded to it stay in the store, out of reach.
 
 The delete is refused (400, `FAILED_PRECONDITION`, saying why) and changes nothing while:
 
-- the workspace has ontologies: delete each first (its page's Delete, or `DELETE /v1/workspaces/WORKSPACE_ID/foundry/ontologies/ONTOLOGY_ID`), which deletes what its loads wrote to the database, then delete the workspace once that is done (it is refused until then);
+- the workspace has ontologies: delete each first (its page's Delete, or `DELETE /v1/workspaces/WORKSPACE_ID/foundry/ontologies/ONTOLOGY_ID`), which deletes what its loads wrote to the database, then delete the workspace once that is done (it is refused until then, and each refusal tries again what failed of those deletes);
 - a sync of one of its connectors is queued or running: delete it again once the sync ends.
 
-A sync that started just as the delete began is waited for a few seconds; if it is still running the call answers 409 (`ABORTED`), the workspace stays out of the lists and none of its connectors syncs again, and the same request finishes the delete once the sync ends. A team install has one workspace and refuses the call.
+A sync that started just as the delete began is waited for a few seconds; if it is still running the call answers 409 (`ABORTED`), the workspace stays out of the lists, every call that names it is refused and none of its connectors syncs again, and the same request finishes the delete once the sync ends. A delete refused once it had begun (an ontology made just as it began) leaves the workspace as it was, so the ontology can be deleted first. A team install has one workspace and refuses the call.
 
 ## Ports
 
