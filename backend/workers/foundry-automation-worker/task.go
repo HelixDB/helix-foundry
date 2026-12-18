@@ -904,6 +904,8 @@ func (t *Task) waitJob(ctx context.Context, st *runState, nodeID, jobID string) 
 				why = "The sync failed: " + sentence(*sync.Error)
 			}
 			return 0, t.fail(ctx, st, nodeID, why)
+		case model.ConnectorSyncCancelled:
+			return 0, t.fail(ctx, st, nodeID, "Its sync was cancelled.")
 		}
 		return pending("sync", sync.CreatedAt, syncWait, "an hour")
 	case automation.CreateLoad:

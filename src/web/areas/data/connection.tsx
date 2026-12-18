@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Cable,
   CirclePause,
+  CircleStop,
   Folder,
   KeyRound,
   MoreHorizontal,
@@ -65,6 +66,7 @@ import {
   rememberInstall,
 } from "./github-install";
 import {
+  cancelSyncs,
   connectorKindsQuery,
   connectorQuery,
   connectorSyncQuery,
@@ -75,6 +77,7 @@ import {
 import {
   DATABASE_DEFAULTS,
   amazonSummary,
+  CANCEL_SYNC_TEXT,
   cdcLine,
   connectorBadge,
   googleAdsCustomer,
@@ -85,12 +88,14 @@ import {
   isLiveSync,
   keyLabel,
   lastSyncedAt,
+  liveSyncs,
+  manualOnly,
   noTlsLabel,
   pausedReason,
   readsThroughApp,
   sourceSummary,
   syncBadge,
-  syncDuration,
+  syncSummary,
 } from "./model";
 import { SlackNotices, SlackStatusLine } from "./slack-status";
 import { SyncDetailDialog } from "./sync-detail";
@@ -131,6 +136,8 @@ function details(
             }
           : { label: "Credential", value: c.secretHint, mono: true },
     ];
+  if (manualOnly(c))
+    items.push({ label: "Syncs", value: "Only when you press Sync now" });
   if (c.account && c.kind === "github")
     items.push({
       label: "GitHub App",
@@ -813,9 +820,22 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       null,
     ),
     [deleting, setDeleting] = useState<"confirm" | "pending" | null>(null),
+    // Cancel sync's confirm is open on the syncs live when it opened.
+    [cancelling, setCancelling] = useState<string[] | null>(null),
     // The sync whose details are open (a Recent syncs row, or the failure's
     // Details), read live from the history or the polled sync.
     [shownSync, setShownSync] = useState<string | null>(null);
+  // Of the syncs the confirm opened on, those still live: it cancels only
+  // these, and closes once none is (a sync that ended meanwhile has nothing
+  // left to cancel), unless its own cancel is under way.
+  const toCancel = cancelling
+    ? liveSyncs(current, syncs.data?.syncs || [])
+        .map((s) => s.id)
+        .filter((s) => cancelling.includes(s))
+    : [];
+  useEffect(() => {
+    if (cancelling && !toCancel.length && !action.pending) setCancelling(null);
+  }, [cancelling, toCancel.length, action.pending]);
   // Who would stop reading through source grants, asked before it goes.
   const access = useAccessCheck();
   useEffect(() => {
@@ -1012,6 +1032,26 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                     Sync now
                   </MenuItem>
                 )}
+                {/* A sync someone doesn't want to wait for: it ends at
+                    once, with a follow-up waiting behind it, after a
+                    confirm that says what it keeps. A gateway's syncs,
+                    like Slack's through the app, merge what it pushed:
+                    the WFE refuses to cancel them. */}
+                {live && !pushed && !isGatewaySource(c.kind) && (
+                  <MenuItem
+                    icon={CircleStop}
+                    disabled={action.pending}
+                    onSelect={() =>
+                      setCancelling(
+                        liveSyncs(current, syncs.data?.syncs || []).map(
+                          (s) => s.id,
+                        ),
+                      )
+                    }
+                  >
+                    Cancel sync
+                  </MenuItem>
+                )}
                 {/* Signed in: anyone who manages it may sign it in again
                     as themselves. */}
                 {c.account && (
@@ -1175,15 +1215,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                 width: COL,
                 sortable: false,
                 render: (r) => {
-                  const text =
-                    r.error ||
-                    [
-                      r.finishedAt && `Took ${syncDuration(r)}`,
-                      (r.attempts || 0) > 1 && `${r.attempts} attempts`,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ") ||
-                    "—";
+                  const text = syncSummary(r.id === current?.id ? current : r);
                   return (
                     <span className="dc-clip" title={text}>
                       {text}
@@ -1354,6 +1386,23 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
         )}
       {shown && (
         <SyncDetailDialog sync={shown} onClose={() => setShownSync(null)} />
+      )}
+      {cancelling && (toCancel.length > 0 || action.pending) && (
+        <ConfirmDialog
+          title="Cancel this sync?"
+          description={CANCEL_SYNC_TEXT}
+          confirmLabel="Cancel sync"
+          cancelLabel="Keep syncing"
+          pending={action.pending}
+          onCancel={() => setCancelling(null)}
+          onConfirm={async () => {
+            await action.run(
+              () => cancelSyncs(id, c.kind || "", toCancel),
+              "Sync cancelled",
+            );
+            setCancelling(null);
+          }}
+        />
       )}
       {deleting && (
         <ConfirmDialog

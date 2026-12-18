@@ -131,6 +131,7 @@ var permissions = map[string][]permission{
 	foundry("SyncConnector"):                         {permConnectors},
 	foundry("ListConnectorSyncs"):                    {permRead},
 	foundry("GetConnectorSync"):                      {permRead},
+	foundry("CancelConnectorSync"):                   {permConnectors},
 	foundry("StartConnectorSignIn"):                  {permConnectors},
 	foundry("GetConnectorSignIn"):                    {permConnectors},
 	foundry("AuthorizeConnectorSignIn"):              {permConnectors},

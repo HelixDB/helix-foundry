@@ -42,6 +42,8 @@ type memoryStore struct {
 	replaced []string
 	// failPrune fails the next prune, as an attempt that dies after writing its tables does.
 	failPrune bool
+	// owedForDropped are the excluded tables a drop owed refreshes for.
+	owedForDropped []string
 	// reconciles are the tables owed a reconcile, and stopped those whose
 	// full read stopped at a limit, in order.
 	reconciles, stopped []string
@@ -232,6 +234,22 @@ func (m *memoryStore) PruneConnectorTables(_ context.Context, _, _ string, keep 
 			delete(m.tables, name)
 		}
 	}
+	return removed, nil
+}
+
+func (m *memoryStore) DropExcludedConnectorTables(_ context.Context, _, _ string, excluded []string, _, workerID string) ([]string, error) {
+	if workerID != m.leaseOwner {
+		return nil, foundrystore.ErrNotFound
+	}
+	var removed []string
+	for name, t := range m.tables {
+		if slices.Contains(excluded, name) {
+			removed = append(removed, name)
+			m.replaced = append(m.replaced, t.S3Key)
+			delete(m.tables, name)
+		}
+	}
+	m.owedForDropped = append(m.owedForDropped, removed...)
 	return removed, nil
 }
 
@@ -641,6 +659,102 @@ func newFakeFixture(t *testing.T, kind *fakeKind, settings string) fixture {
 
 func storedTable(name, key, syncID string) *model.ConnectorTable {
 	return &model.ConnectorTable{TableName: name, S3Key: key, SyncID: syncID, RowCount: 4}
+}
+
+// A table the connector leaves out is never read nor stored, and what one
+// held goes at the next sync, before anything else it does.
+func TestSyncerExcludedTables(t *testing.T) {
+	discovery := connector.Discovery{
+		Tables:      []connector.Table{{Name: "orders"}, {Name: "customers"}},
+		Unavailable: []connector.Unavailable{{Name: "profiles", Reason: "the key lacks profiles:read"}},
+	}
+	rows := map[string][]string{"orders": {`{"id":1}`}, "customers": {`{"id":2,"email":"a@example.com"}`}}
+	excluding := func(t *testing.T, kind *fakeKind, tables ...string) fixture {
+		f := newFakeFixture(t, kind, `{}`)
+		f.store.connectors["conn-1"].ExcludedTables = tables
+		return f
+	}
+	t.Run("never reads or stores an excluded table", func(t *testing.T) {
+		kind := &fakeKind{discovery: discovery, rows: rows}
+		f := excluding(t, kind, "customers")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(kind.synced, []string{"orders"}) || f.store.tables["customers"] != nil || f.store.tables["orders"] == nil {
+			t.Fatalf("synced %v, tables %v", kind.synced, f.store.tables)
+		}
+	})
+	t.Run("drops what an excluded table held", func(t *testing.T) {
+		f := excluding(t, &fakeKind{discovery: discovery, rows: rows}, "customers")
+		f.store.tables["customers"] = storedTable("customers", "customers-key", "sync-0")
+		f.snapshots.objects["customers-key"] = []byte("x")
+		res, err := f.syncer.Run(context.Background(), f.sync)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.store.tables["customers"] != nil || !slices.Equal(f.store.replaced, []string{"customers-key"}) || res.StoredRows != 0 {
+			t.Fatalf("tables %v, replaced %v, stored rows %d", f.store.tables, f.store.replaced, res.StoredRows)
+		}
+		// The drop owes the refreshes that take its rows out of the graphs.
+		if !slices.Equal(f.store.owedForDropped, []string{"customers"}) {
+			t.Fatalf("owed refreshes for %v", f.store.owedForDropped)
+		}
+	})
+	t.Run("drops nothing, and owes nothing, once the table is gone", func(t *testing.T) {
+		f := excluding(t, &fakeKind{discovery: discovery, rows: rows}, "customers")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		if f.store.owedForDropped != nil || f.store.replaced != nil {
+			t.Fatalf("owed refreshes for %v, replaced %v", f.store.owedForDropped, f.store.replaced)
+		}
+	})
+	// The rows go even when nothing else of the sync works out.
+	t.Run("drops them before a read that fails", func(t *testing.T) {
+		f := excluding(t, &fakeKind{discovery: discovery, rows: rows, syncErr: errors.New("connection reset")}, "customers")
+		f.store.tables["customers"] = storedTable("customers", "customers-key", "sync-0")
+		f.store.tables["orders"] = storedTable("orders", "orders-key", "sync-0")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err == nil {
+			t.Fatal("the read succeeded")
+		}
+		if f.store.tables["customers"] != nil || f.store.tables["orders"] == nil || !slices.Equal(f.store.replaced, []string{"customers-key"}) {
+			t.Fatalf("tables %v, replaced %v", f.store.tables, f.store.replaced)
+		}
+		if !slices.Equal(f.store.owedForDropped, []string{"customers"}) {
+			t.Fatalf("a failed sync owed refreshes for %v", f.store.owedForDropped)
+		}
+	})
+	// One the source can't read is no failure once it is left out.
+	t.Run("ignores an excluded table the source can't read", func(t *testing.T) {
+		f := excluding(t, &fakeKind{discovery: discovery, rows: rows}, "profiles")
+		f.store.tables["profiles"] = storedTable("profiles", "profiles-key", "sync-0")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		if f.store.tables["profiles"] != nil || f.store.tables["customers"] == nil {
+			t.Fatalf("tables %v", f.store.tables)
+		}
+	})
+	t.Run("loses no lease to drop them", func(t *testing.T) {
+		f := excluding(t, &fakeKind{discovery: discovery, rows: rows}, "customers")
+		f.store.tables["customers"] = storedTable("customers", "customers-key", "sync-0")
+		f.store.leaseOwner = "worker-2"
+		_, err := f.syncer.Run(context.Background(), f.sync)
+		if fl := failure(t, err); fl.Permanent || !strings.Contains(fl.Error(), "lease lost") || f.store.tables["customers"] == nil {
+			t.Fatalf("failure %+v, tables %v", fl, f.store.tables)
+		}
+	})
+	// Discovery is the kind's, whatever the connector leaves out.
+	t.Run("leaves the discovery as the kind found it", func(t *testing.T) {
+		kind := &fakeKind{discovery: discovery, rows: rows}
+		f := excluding(t, kind, "orders")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		if len(kind.discovery.Tables) != 2 || kind.discovery.Tables[0].Name != "orders" || !slices.Equal(kind.synced, []string{"customers"}) {
+			t.Fatalf("discovery %v, synced %v", kind.discovery.Tables, kind.synced)
+		}
+	})
 }
 
 func TestSyncerUnavailableTables(t *testing.T) {

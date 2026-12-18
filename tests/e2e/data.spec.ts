@@ -169,6 +169,57 @@ test("connects Stripe, syncs it and opens its tables and keys", async ({
   expect(await page.content()).not.toContain(key);
 });
 
+test("connects Stripe manual only when asked, starting no sync", async ({
+  page,
+}) => {
+  await signIn(page);
+  await openPicker(page);
+  await pickKind(page, "Stripe");
+  await chooseKeyForm(addData(page));
+  await addData(page)
+    .getByLabel("Restricted API key")
+    .fill("rk_test_51E2eManualOnlyKeyQ4p");
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
+  // Automatic is the default; manual only is the person's to pick.
+  const syncs = addData(page).getByRole("radiogroup", { name: "How it syncs" });
+  await expect(
+    syncs.getByRole("radio", { name: "Sync automatically" }),
+  ).toHaveAttribute("aria-checked", "true");
+  await expect(
+    addData(page).getByRole("button", { name: "Connect and sync" }),
+  ).toBeVisible();
+  await syncs
+    .getByRole("radio", { name: "Only when I press Sync now" })
+    .click();
+  await expect(addData(page)).toContainText(
+    "Nothing syncs until you press Sync now on the connection’s page.",
+  );
+  await addData(page)
+    .getByRole("button", { name: "Connect", exact: true })
+    .click();
+
+  await expect(page).toHaveURL(/\/data\/connections\/conn_/);
+  await expect(
+    page.getByText("Connected. Nothing syncs until you press Sync now"),
+  ).toBeVisible();
+  await expect(page.locator(".hf-kv")).toContainText(
+    "Only when you press Sync now",
+  );
+  const id = new URL(page.url()).pathname.split("/").pop()!;
+  const calls = (await mock.stats()).requests;
+  expect(
+    calls.filter((r) => /POST \S+\/foundry\/connectors 200/.test(r)),
+  ).toHaveLength(1);
+  expect(calls.filter((r) => r.includes(`${id}:sync`))).toHaveLength(0);
+  const { connector } = await (
+    await page.request.get(
+      `/papi/v1/workspaces/ws_acme/foundry/connectors/${id}`,
+    )
+  ).json();
+  expect(connector.lastSync).toBeFalsy();
+  expect(connector.schedule.everySeconds).toBe("-1");
+});
+
 // A publisher's last step (issue #518), through the BFF: a follow-up request
 // is never refused while a sync runs; it is answered with the one sync that
 // reads the source after it, which waits for the live sync to end.
@@ -851,9 +902,10 @@ test("connects DealHub on its instance's host with a client ID and secret, and s
   // A user's token reads the quotes alone.
   await secretField.fill(secret("member"));
   await test();
+  // Each table the token reads may be left out.
   const tables = form
-    .getByRole("group", { name: "DealHub objects this key can read" })
-    .locator(".table-selection > [role=listitem]");
+    .getByRole("group", { name: "DealHub tables to sync" })
+    .locator(".table-selection > .selection-row");
   await expect(tables).toHaveCount(4);
   await expect(form.locator(".dc-unavailable li")).toHaveText([
     "users: DealHub doesn't let this token read users (Access denied); use a token an administrator made",
@@ -920,10 +972,11 @@ test("connects Apollo with a scoped API key and says what the key or plan can't 
   // A Free team reads the rest; sequences and outreach emails need a paid plan.
   await keyField.fill(keyOf("noplan"));
   await test();
+  // Each table the key reads may be left out.
   const objects = addData(page).getByRole("group", {
-    name: "Apollo objects this key can read",
+    name: "Apollo tables to sync",
   });
-  const listed = objects.locator(".table-selection > [role=listitem]");
+  const listed = objects.locator(".table-selection > .selection-row");
   await expect(listed).toHaveCount(13);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
     "sequences: Apollo serves api/v1/emailer_campaigns/search through its API only to some Apollo plans, and not to this team's",
@@ -935,6 +988,8 @@ test("connects Apollo with a scoped API key and says what the key or plan can't 
   for (const name of ["contacts", "sequence_contacts", "custom_fields"])
     await expect(objects).toContainText(name);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveCount(0);
+  // Outreach emails left out: never read nor stored.
+  await objects.getByRole("checkbox", { name: /^emails\b/ }).uncheck();
   await addData(page).getByRole("button", { name: "Connect and sync" }).click();
 
   await expect(
@@ -944,9 +999,11 @@ test("connects Apollo with a scoped API key and says what the key or plan can't 
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
   );
-  await expect(
-    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
-  ).toHaveCount(15);
+  const synced = page
+    .getByRole("list", { name: "Synced tables" })
+    .getByRole("listitem");
+  await expect(synced).toHaveCount(14);
+  await expect(synced.filter({ hasText: /^emails\b/ })).toHaveCount(0);
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
@@ -2956,6 +3013,88 @@ test("gates a database connection's syncs once the workspace leaves Pro", async 
   ).toBeVisible();
   await expect(page.getByRole("note")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
+});
+
+test("cancels a live sync, and the connection syncs again", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/data/connections/conn_acme_stripe");
+  await header(page).getByRole("button", { name: "Sync now" }).click();
+  await expect(
+    header(page).getByRole("button", { name: "Syncing…" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Cancel sync" }).click();
+  // The confirm says what stops and what it keeps.
+  const confirm = page.getByRole("dialog", { name: "Cancel this sync?" });
+  await expect(
+    confirm.getByText("Tables it has already read keep their new data"),
+  ).toBeVisible();
+  await confirm.getByRole("button", { name: "Keep syncing" }).click();
+  await expect(confirm).toHaveCount(0);
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Cancel sync" }).click();
+  await confirm.getByRole("button", { name: "Cancel sync" }).click();
+  await expect(page.getByText("Sync cancelled")).toBeVisible();
+  await expect(
+    header(page).getByText("Cancelled", { exact: true }),
+  ).toBeVisible();
+  // Past the time it would have taken, it stays cancelled, and nothing live
+  // is left to cancel.
+  await page.waitForTimeout(3000);
+  await expect(
+    header(page).getByText("Cancelled", { exact: true }),
+  ).toBeVisible();
+  // Its row, and its details, say the tables it finished keep their data.
+  const row = page
+    .getByRole("grid", { name: "Recent syncs" })
+    .getByRole("row")
+    .filter({ hasText: "Tables it finished keep their new data" });
+  await expect(row).toHaveCount(1);
+  await row.click();
+  const details = page.getByRole("dialog", { name: "Sync details" });
+  await expect(
+    details.getByText("Tables it finished keep their new data."),
+  ).toBeVisible();
+  await details
+    .getByRole("button", { name: "Close" })
+    .filter({ hasText: "Close" })
+    .click();
+  await expect(details).toHaveCount(0);
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await expect(page.getByRole("menuitem", { name: "Cancel sync" })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press("Escape");
+  await header(page).getByRole("button", { name: "Sync now" }).click();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+});
+
+test("closes Cancel sync's confirm once its sync ends, cancelling nothing", async ({
+  page,
+}) => {
+  const cancels: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith(":cancel")) cancels.push(r.url());
+  });
+  await signIn(page);
+  await page.goto("/data/connections/conn_acme_stripe");
+  await header(page).getByRole("button", { name: "Sync now" }).click();
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Cancel sync" }).click();
+  const confirm = page.getByRole("dialog", { name: "Cancel this sync?" });
+  await expect(confirm).toBeVisible();
+  // The mock's sync ends while the owner reads: there is nothing left to
+  // cancel, so the confirm goes, sends nothing and says nothing was.
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(confirm).toHaveCount(0);
+  await expect(page.getByText("Sync cancelled")).toHaveCount(0);
+  expect(cancels).toEqual([]);
 });
 
 test("shows a failed sync, refuses a second live sync and deletes the connection", async ({

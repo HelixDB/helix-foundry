@@ -847,9 +847,11 @@
   gap: 12px;
 }
 /* Slack's choice of Helix's Slack app or a token, and the app's step
-   (add it, add it again, the connection that reads it). */
+   (add it, add it again, the connection that reads it); a new connection's
+   choice of automatic syncs or manual only. */
 .dc-slack-choice,
-.dc-slack-step {
+.dc-slack-step,
+.dc-sync-choice {
   display: grid;
   justify-items: start;
   gap: 8px;
@@ -1062,6 +1064,11 @@
   align-items: center;
   gap: 6px;
   margin-top: var(--hf-space-2);
+}
+.dc-sync-detail-note {
+  margin: 0 0 var(--hf-space-3);
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
 }
 .dc-sync-detail-error {
   display: grid;

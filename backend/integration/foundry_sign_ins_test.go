@@ -480,6 +480,48 @@ func TestGetSignIn(t *testing.T) {
 		assert.Equal(t, "Helix Foundry isn't installed on acme: install it, then Sync now", got["sign_in"].(map[string]any)["discovery_problem"])
 		assert.Contains(t, got["next"], "install_url")
 	})
+	// A connector the user chose to sync only when asked starts no sync: the agent is told so,
+	// and never to start one, nor after GitHub's install, which the user syncs themselves.
+	t.Run("never syncs a manual-only connector unasked", func(t *testing.T) {
+		manualOnly := &foundryv1.ConnectorSchedule{EverySeconds: -1}
+		b := newSignInBackend()
+		b.signIns = []*foundryv1.ConnectorSignIn{signInAt(foundryv1.ConnectorSignInStatus_CONNECTOR_SIGN_IN_STATUS_CONNECTED, func(s *foundryv1.ConnectorSignIn) {
+			s.Kind, s.ConnectorId = "linear", "connector-9"
+		})}
+		b.connector = &foundryv1.Connector{Id: "connector-9", Kind: "linear", Name: "Acme Linear", Schedule: manualOnly}
+		got := get(t, b, true)
+		connector := got["connector"].(map[string]any)
+		assert.Equal(t, true, connector["manual_only"])
+		assert.NotContains(t, connector, "last_sync")
+		assert.Contains(t, got["next"], "Linear is connected, and the user chose to sync it only when they ask")
+		assert.Contains(t, got["next"], "Never start a sync of it they didn't ask for")
+		assert.NotContains(t, got["next"], "syncs now")
+		assert.NotContains(t, got["next"], "sync_connector")
+
+		b = newSignInBackend()
+		b.signIns = []*foundryv1.ConnectorSignIn{signInAt(foundryv1.ConnectorSignInStatus_CONNECTOR_SIGN_IN_STATUS_CONNECTED, func(s *foundryv1.ConnectorSignIn) {
+			s.ConnectorId, s.DiscoveryProblem = "connector-9", "Helix Foundry isn't installed on acme: install it, then Sync now"
+		})}
+		b.connector = &foundryv1.Connector{Id: "connector-9", Kind: "github", Name: "Acme GitHub", Schedule: manualOnly}
+		got = get(t, b, false)
+		assert.Contains(t, got["next"], "install_url")
+		assert.Contains(t, got["next"], "Once it is installed, it syncs when the user presses Sync now")
+		assert.NotContains(t, got["next"], "sync_connector")
+	})
+	// The plan's interval, or one the user chose, syncs on its own: nothing says manual.
+	t.Run("a scheduled connector syncs on its own", func(t *testing.T) {
+		for _, every := range []int64{0, 3600} {
+			b := newSignInBackend()
+			b.signIns = []*foundryv1.ConnectorSignIn{signInAt(foundryv1.ConnectorSignInStatus_CONNECTOR_SIGN_IN_STATUS_CONNECTED, func(s *foundryv1.ConnectorSignIn) {
+				s.ConnectorId, s.DiscoveryProblem = "connector-9", "Helix Foundry isn't installed on acme: install it, then Sync now"
+			})}
+			b.connector = &foundryv1.Connector{Id: "connector-9", Kind: "github", Name: "Acme GitHub", Schedule: &foundryv1.ConnectorSchedule{EverySeconds: every}}
+			got := get(t, b, false)
+			assert.NotContains(t, got["connector"], "manual_only")
+			assert.Contains(t, got["next"], "GitHub is connected and syncs now")
+			assert.Contains(t, got["next"], "then sync_connector once it is installed")
+		}
+	})
 	// A decline or a failure ends the wait; the same link works again, so the agent asks.
 	t.Run("asks whether to try again after a decline", func(t *testing.T) {
 		b := newSignInBackend()

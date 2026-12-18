@@ -8602,7 +8602,9 @@ const GOOGLE_ADS_METRICS =
   "impressions clicks interactions cost_micros conversions conversions_value all_conversions all_conversions_value view_through_conversions";
 
 // google_ads.go's tables: each keyed as the backend keys it, with
-// customer_id first and a daily table's date and month after it.
+// customer_id first and a daily table's date and month after it. A link
+// of two columns to one table (an ad's or a keyword's days) is its key to
+// that table's two-column key.
 const googleAdsTables: {
   name: string;
   key: string[];
@@ -8637,6 +8639,14 @@ const googleAdsTables: {
       41,
     ],
     [
+      "asset_groups",
+      ["asset_group_id"],
+      "asset_group_id campaign_id name status primary_status ad_strength final_urls",
+      { campaign_id: "campaigns" },
+      false,
+      7,
+    ],
+    [
       "ads",
       ["ad_group_id", "ad_id"],
       "ad_group_id ad_id campaign_id type name status ad_strength approval_status final_urls headlines descriptions",
@@ -8661,6 +8671,46 @@ const googleAdsTables: {
       6,
     ],
     [
+      "labels",
+      ["label_id"],
+      "label_id name status description background_color",
+      {},
+      false,
+      5,
+    ],
+    [
+      "campaign_labels",
+      ["campaign_id", "label_id"],
+      "campaign_id label_id",
+      { campaign_id: "campaigns", label_id: "labels" },
+      false,
+      9,
+    ],
+    [
+      "ad_group_labels",
+      ["ad_group_id", "label_id"],
+      "ad_group_id label_id",
+      { ad_group_id: "ad_groups", label_id: "labels" },
+      false,
+      17,
+    ],
+    [
+      "ad_labels",
+      ["ad_group_id", "ad_id", "label_id"],
+      "ad_group_id ad_id label_id",
+      { ad_group_id: "ads", ad_id: "ads", label_id: "labels" },
+      false,
+      22,
+    ],
+    [
+      "keyword_labels",
+      ["ad_group_id", "criterion_id", "label_id"],
+      "ad_group_id criterion_id label_id",
+      { ad_group_id: "keywords", criterion_id: "keywords", label_id: "labels" },
+      false,
+      40,
+    ],
+    [
       "campaign_daily",
       ["campaign_id", "date"],
       `campaign_id ${GOOGLE_ADS_METRICS}`,
@@ -8675,6 +8725,22 @@ const googleAdsTables: {
       { ad_group_id: "ad_groups" },
       true,
       14965,
+    ],
+    [
+      "ad_daily",
+      ["ad_group_id", "ad_id", "date"],
+      `ad_group_id ad_id campaign_id ${GOOGLE_ADS_METRICS}`,
+      { ad_group_id: "ads", ad_id: "ads" },
+      true,
+      31208,
+    ],
+    [
+      "keyword_daily",
+      ["ad_group_id", "criterion_id", "date"],
+      `ad_group_id criterion_id campaign_id ${GOOGLE_ADS_METRICS}`,
+      { ad_group_id: "keywords", criterion_id: "keywords" },
+      true,
+      87344,
     ],
     [
       "search_terms_daily",
@@ -8697,6 +8763,14 @@ const googleAdsTables: {
       { campaign_id: "campaigns" },
       true,
       9022,
+    ],
+    [
+      "shopping_product_daily",
+      ["campaign_id", "ad_group_id", "product_item_id", "date"],
+      "campaign_id ad_group_id product_item_id impressions clicks cost_micros conversions conversions_value",
+      { campaign_id: "campaigns", ad_group_id: "ad_groups" },
+      true,
+      26530,
     ],
     [
       "conversions_daily",
@@ -9633,26 +9707,33 @@ const sevdeskUnpublished: Record<string, string> = {
 // and may not read the bank accounts (check_accounts,
 // check_account_transactions and transaction_bookings unavailable), and
 // "dead" one whose account sevdesk no longer serves the unpublished lists
-// for (transaction_bookings and accounting_types unavailable).
-function discoverSevdesk(secret: string): ConnectorDiscovery | SourceError {
+// for (transaction_bookings and accounting_types unavailable). With tables
+// chosen, only their lists are asked, so only they can be unreadable.
+function discoverSevdesk(
+  secret: string,
+  chosen: string[] = [],
+): ConnectorDiscovery | SourceError {
   if (secret.includes("fee"))
     return refused(
       "sevdesk refused API access; the API needs the Buchhaltung Pro tariff or higher",
     );
   const legacy = secret.includes("decade"),
+    asked = (name: string) => !chosen.length || chosen.includes(name),
     why = (name: string) =>
       legacy && name === "accounts"
         ? "sevdesk serves booking accounts this way only on bookkeeping system 2.0"
-        : secret.includes("face") &&
-            [
-              "check_accounts",
-              "check_account_transactions",
-              "transaction_bookings",
-            ].includes(name)
-          ? `the sevdesk user this token belongs to may not read ${name.replaceAll("_", " ")}; use an administrator's API token`
-          : secret.includes("dead") && sevdeskUnpublished[name]
-            ? `sevdesk no longer serves ${sevdeskUnpublished[name]}, which is not part of its published API`
-            : "";
+        : !asked(name)
+          ? ""
+          : secret.includes("face") &&
+              [
+                "check_accounts",
+                "check_account_transactions",
+                "transaction_bookings",
+              ].includes(name)
+            ? `the sevdesk user this token belongs to may not read ${name.replaceAll("_", " ")}; use an administrator's API token`
+            : secret.includes("dead") && sevdeskUnpublished[name]
+              ? `sevdesk no longer serves ${sevdeskUnpublished[name]}, which is not part of its published API`
+              : "";
   const d = apiDiscovery(
     sevdeskObjects,
     sevdeskForeignKeys,
@@ -10782,13 +10863,32 @@ export function prepare(
     case "amazon_seller":
       return prepareAmazonSeller(raw, workspaceId);
     case "sevdesk": {
-      // sevdesk.go's check: 32 hexadecimal characters.
+      // sevdesk.go's checks: 32 hexadecimal characters, and tables it has,
+      // kept in its tables' order.
       const token = String(raw.apiKey || "").trim();
       if (!/^[0-9a-fA-F]{32}$/.test(token))
         return invalid(
           "a sevdesk API token is 32 hexadecimal characters; copy it from Erweiterungen › API",
         );
-      return { kind, settings: { sevdesk: {} }, secret: token, workspaceId };
+      const chosen = (raw.tables || [])
+        .map((t: string) => t.trim())
+        .filter(Boolean);
+      const unknown = chosen.find(
+        (t: string) => !sevdeskObjects.some((o) => o.name === t),
+      );
+      if (unknown)
+        return invalid(
+          `sevdesk has no table "${unknown}"; test the connection and choose among its tables`,
+        );
+      const tables = sevdeskObjects
+        .map((o) => o.name)
+        .filter((n) => chosen.includes(n));
+      return {
+        kind,
+        settings: { sevdesk: tables.length ? { tables } : {} },
+        secret: token,
+        workspaceId,
+      };
     }
     case "dealhub": {
       // dealhub.go's Prepare: a secret with no space, a client ID with no
@@ -11431,7 +11531,7 @@ export function discover(
   if ("hubspot" in s)
     return { discovery: discoverHubSpot(src.secret), settings: s };
   if ("sevdesk" in s) {
-    const d = discoverSevdesk(src.secret);
+    const d = discoverSevdesk(src.secret, s.sevdesk.tables);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   if ("apollo" in s) {
@@ -11698,6 +11798,7 @@ export function syncTables(
           "convex",
           "powerbi",
           "notion",
+          "sevdesk",
         ] as const
       )
         .map((k) => (s as Partial<Record<typeof k, { tables?: string[] }>>)[k])

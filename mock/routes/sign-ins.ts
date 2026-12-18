@@ -29,6 +29,7 @@ import {
   signConnectorInAgain,
   signInOffered,
   storedConnector,
+  syncEveryValue,
 } from "./data";
 import { discover, kinds, prepare } from "./data-sources";
 
@@ -256,7 +257,11 @@ export const signInRoutes: MockRoute[] = [
         body = (req.body || {}) as {
           kind?: string;
           name?: string;
-          config?: Record<string, Record<string, unknown>> | null;
+          config?:
+            | (Record<string, Record<string, unknown>> & {
+                excludedTables?: { tables?: unknown[] };
+              })
+            | null;
           connectorId?: string;
           clientToken?: string;
         };
@@ -269,6 +274,13 @@ export const signInRoutes: MockRoute[] = [
       const k = kinds.find((x) => x.name === kind)!;
       if (k.requiresPro && !isFoundryPro(ws))
         return proRequired(ws, `${k.displayName} connectors need Foundry Pro`);
+      // Tables are left out of a connector, once connected, never a
+      // sign-in: refused rather than dropped.
+      if (body.config?.excludedTables?.tables?.length)
+        return fail(
+          "INVALID_ARGUMENT",
+          "a sign-in connects every table: leave tables out on the connector's page once it is connected",
+        );
       // What it is for is checked first, then a client token seen before
       // returns what it started.
       let settings: ConnectorConfig, name: string;
@@ -430,6 +442,15 @@ export const signInRoutes: MockRoute[] = [
       // Claimed once: anything but AUTHORIZING is returned as it stands.
       if (s.status !== "CONNECTOR_SIGN_IN_STATUS_AUTHORIZING")
         return reply(s, user);
+      // The new connector's schedule, checked before the code is spent.
+      const asked = req.body?.syncEverySeconds;
+      if (asked !== undefined && asked !== null && s.again)
+        return fail(
+          "INVALID_ARGUMENT",
+          "signing a connector in again keeps its schedule; change it on its page",
+        );
+      const every = syncEveryValue(s.workspaceId, asked);
+      if (typeof every !== "string" && every) return every;
       s.status = "CONNECTOR_SIGN_IN_STATUS_FINISHING";
       const failed = (failure: ConnectorSignInFailure) => {
         s.status = "CONNECTOR_SIGN_IN_STATUS_FAILED";
@@ -475,10 +496,13 @@ export const signInRoutes: MockRoute[] = [
       };
       if (again) s.identityChanged = signConnectorInAgain(again, account);
       else
-        s.connectorId = addSignedInConnector(s.workspaceId, s.name, prepared, {
-          ...account,
-          generation: 1,
-        }).id;
+        s.connectorId = addSignedInConnector(
+          s.workspaceId,
+          s.name,
+          prepared,
+          { ...account, generation: 1 },
+          every,
+        ).id;
       s.status = "CONNECTOR_SIGN_IN_STATUS_CONNECTED";
       return reply(s, user);
     },

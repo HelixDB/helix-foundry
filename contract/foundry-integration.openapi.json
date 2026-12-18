@@ -1367,7 +1367,6 @@
           "id",
           "workspace_id",
           "name",
-          "documents",
           "created_at"
         ],
         "properties": {
@@ -1413,7 +1412,8 @@
             "$ref": "#/components/schemas/LastLoad"
           },
           "documents": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Documents stored in the document sets the ontology's reading version was given (the current load's version, else the current version; 0 with neither), whether or not a load read them. Absent when it isn't counted for the caller: one that reads the ontology through source grants (a scoped key, a restricted member or a partner app), whether they cover all of its current load or part of it, so absence means unknown, never none, and partial_access doesn't tell the two apart. Such a caller lists the documents it may read with GET /v1/ontologies/{ontologyId}/documents."
           },
           "created_at": {
             "type": "string"

@@ -90,7 +90,11 @@ import {
 // a later nextAttemptAt (one step), then a second attempt that succeeds.
 // "fail" is the model declining, and "auth" the provider refusing the key,
 // worded as the WFE words them for the provider in force (./ai.ts; use
-// "auth" with a workspace's own key: the house's reads as unavailable). A
+// "auth" with a workspace's own key: the house's reads as unavailable).
+// "provider" has an AI draft's first model call fail, its provider
+// unavailable: the turn waits for the model, then stops on the failure and
+// continues a step later, its progress noting the call (`failedCall`, worded
+// as the WFE's DraftCallFailure) until the model answers. A
 // draft records the drafting model in force. Both
 // are test knobs, set with POST /__mock/config and reset with the mock, as is
 // `reviseOutcome` "budget": a revision measuring rules on a comparable load
@@ -116,7 +120,7 @@ import {
 // its goal and title, and runs to the end. Any new draft lets earlier
 // stopped ones go, as the backend drops their turns.
 
-import { aiModel, aiRefusal, draftFailure } from "./ai";
+import { aiModel, aiRefusal, draftCallFailure, draftFailure } from "./ai";
 import { currentLoadVersionId, liveJob, queueLoad } from "./loads";
 import { comparableSchema, reviseDefinition } from "./ontology-revise";
 import { fillFinding } from "./heal-fills";
@@ -127,7 +131,7 @@ import {
   wfeQuestion,
 } from "../fixtures/generation-questions";
 
-type Outcome = "succeed" | "fail" | "retry" | "auth";
+type Outcome = "succeed" | "fail" | "retry" | "auth" | "provider";
 type Knobs = {
   ontologyDatabaseHidden?: boolean;
   // A new generation asks ENGINE_QUESTIONS before it drafts; "time_zone"
@@ -660,19 +664,52 @@ function advance(g: StoredGeneration) {
       });
   };
   run(1, step);
+  // "provider": the first turn's model call fails, its provider unavailable
+  // (HTTP 500), as the agent warns of it: the turn waits for the model, then
+  // stops on the model failure and continues a step later (its attempts
+  // starting again: `run` takes it up), the note kept until the model
+  // answers in the next.
+  const provider = plan.outcome === "provider" && !plan.revision && !g.sample,
+    note = provider ? draftCallFailure(g.workspaceId!) : "";
+  if (provider && elapsed >= 2 * step && elapsed < 3 * step) {
+    Object.assign(g, {
+      status: "ONTOLOGY_GENERATION_STATUS_QUEUED",
+      attempts: 0,
+      error: "",
+      nextAttemptAt: stamp(3 * step),
+      progress: {
+        ...AGENT_CAPS,
+        ...g.progress,
+        continues: 1,
+        stopped: "ONTOLOGY_GENERATION_STOP_MODEL",
+        failedCall: note,
+        updatedAt: now(),
+      },
+    });
+    return;
+  }
   // The agent's progress over its run, as the worker writes it every few
-  // seconds: a share of the run through reading, writing and checking.
+  // seconds: waiting for the model a moment, then a share of the run
+  // through reading, writing and checking. A provider's first turn never
+  // hears from the model.
   if (
     !plan.revision &&
     !g.sample &&
     g.status === "ONTOLOGY_GENERATION_STATUS_RUNNING"
   ) {
-    const share = Math.min(1, Math.max(0, (elapsed - step) / step)),
+    const second = provider && elapsed >= 3 * step,
+      from = second ? 3 * step : step,
+      share =
+        provider && !second
+          ? 0
+          : Math.min(1, Math.max(0, (elapsed - from) / step)),
+      waiting = share < 0.1,
       tables = (g.tables || []).length + (g.documents || []).length;
     g.progress = {
       ...AGENT_CAPS,
-      phase:
-        share < 0.3
+      phase: waiting
+        ? "ONTOLOGY_GENERATION_PHASE_WAITING"
+        : share < 0.3
           ? "ONTOLOGY_GENERATION_PHASE_READING"
           : share < 0.45
             ? "ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS"
@@ -689,11 +726,16 @@ function advance(g: StoredGeneration) {
       continues: g.progress?.continues || 0,
       wrappingUp: share >= 0.9,
       stopped: "ONTOLOGY_GENERATION_STOP_UNSPECIFIED",
+      failedCall: second && waiting ? note : "",
       updatedAt: now(),
     };
   }
   if (elapsed < 2 * step) return;
   let end = 2 * step;
+  if (provider) {
+    if (elapsed < 4 * step) return;
+    end = 4 * step;
+  }
   if (plan.outcome === "retry") {
     // A revision's engine call that a retry may clear (UNAVAILABLE) leaves
     // no result: the generation stays queued for its next attempt.

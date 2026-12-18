@@ -96,6 +96,9 @@ type Draft struct {
 	// Failure is the attempt's *ontologygen.Failure for a turn whose model
 	// calls failed with f.
 	Failure func(ctx context.Context, f ModelFailure) error
+	// CallFailure words a model call the agent warned failed, for the
+	// progress a person reads while the attempt goes on ("" says nothing).
+	CallFailure func(FailedCall) string
 }
 
 // drafter resolves what each attempt drafts on; *ai.Resolver is one.
@@ -242,9 +245,11 @@ func LoadRefusal(v *model.OntologyVersion) (string, error) {
 // Progress. Once the agent answers GetInfo, report gets the attempt's
 // progress (Progress), then, while the turn runs, every g.ReportEvery,
 // events or not (one model call may run for minutes): the phase from the
-// tool the agent last called, the steps and spend against the generation's
-// caps, the turn's time against its own, the tables read. The result
-// carries the attempt's last progress.
+// tool the agent last called (waiting for the model from the turn's start
+// until one does), the steps and spend against the generation's caps, the
+// turn's time against its own, the tables read, and the last model call that
+// failed (Draft.CallFailure's words, the attempt before's until the model
+// answers). The result carries the attempt's last progress.
 //
 // Continues. A generation whose last turn stopped short holds that turn's
 // state with where to resume it (gen.Progress.Resume): its turn sends a
@@ -304,9 +309,9 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	// continues share its caps, asking or not). A first turn's answers get
 	// caps of their own, as before continues.
 	var resume, before *model.OntologyGenerationResume
-	continues := 0
+	continues, lastFailed := 0, ""
 	if p := gen.Progress; p != nil {
-		continues = p.Continues
+		continues, lastFailed = p.Continues, p.FailedCall
 		if len(gen.TurnState) > 0 {
 			resume = p.Resume
 		}
@@ -323,6 +328,7 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		tables = append(tables, d.ID)
 	}
 	progress := NewProgress(g.Limits, tables, before, continues)
+	progress.Words(draft.CallFailure, lastFailed)
 	current := func() *model.OntologyGenerationProgress {
 		v := progress.View(g.Now())
 		return &v

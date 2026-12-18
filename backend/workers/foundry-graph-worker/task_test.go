@@ -16,12 +16,14 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1049,6 +1051,9 @@ type gateway struct {
 	asks    []string
 	// askStatus, when set, is the status every such read answers.
 	askStatus int
+	// unconnected is how many of the next writes find no connection, as a
+	// HelixDB opening its store refuses them.
+	unconnected int
 }
 
 func (g *gateway) Query(_ context.Context, _, tenantID string, body []byte, extra http.Header) (helixgateway.Response, error) {
@@ -1064,6 +1069,11 @@ func (g *gateway) Query(_ context.Context, _, tenantID string, body []byte, extr
 	defer g.mu.Unlock()
 	g.tenants = append(g.tenants, tenantID)
 	g.writer = append(g.writer, extra.Get("X-Helix-Require-Writer"))
+	if g.unconnected > 0 {
+		g.unconnected--
+		return helixgateway.Response{}, &url.Error{Op: "Post", URL: "http://helix:8080/v2/query",
+			Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}}
+	}
 	if len(g.answers) > 0 {
 		answer := g.answers[0]
 		g.answers = g.answers[1:]
@@ -2557,6 +2567,62 @@ func TestLoadOutcomes(t *testing.T) {
 				t.Fatalf("%s: outcome = %+v, want a retry at %v, uncounted %v", name, outcome, want, uncounted)
 			}
 		}
+	})
+
+	// A HelixDB opening its store, or restarting, refuses connections. An
+	// attempt that found no connection to it, with none of its queries
+	// reaching it, left no write to settle: it is tried again in seconds, and
+	// given back, even its last, until the database has refused this worker
+	// for unreachableWait. An attempt that reached it ends the streak.
+	t.Run("retries soon a database it can't connect to that nothing reached", func(t *testing.T) {
+		h := newHarness(t)
+		// attempt runs, at at, an attempt of a job on its last attempt whose
+		// one write finds no connection when unconnected, else the gateway's
+		// next answer.
+		attempt := func(at time.Time, unconnected bool) (model.FoundryGraphJobOutcome, *model.FoundryGraphJob) {
+			t.Helper()
+			h.task.now = func() time.Time { return at }
+			if unconnected {
+				h.gateway.unconnected = 1
+			}
+			h.agent.ingest = func(req string, stream agentv1.Agent_IngestServer) error {
+				if err := writeThroughProxy(req); err != nil {
+					return ingestEvents(stream, nil, `{"status":"store_failed","error":"`+err.Error()+`"}`)
+				}
+				return ingestDone(req, stream)
+			}
+			job := loadJob()
+			job.Attempts = h.task.cfg.MaxAttempts - 1
+			return h.run(t, job), job
+		}
+		retried := func(name string, at time.Time, unconnected, soon bool) {
+			t.Helper()
+			outcome, job := attempt(at, unconnected)
+			want := at.Add(h.task.cfg.RetryBackoff << (job.Attempts - 1))
+			if soon {
+				want = at.Add(unreachableRetry)
+			}
+			if outcome.RetryAt == nil || !outcome.RetryAt.Equal(want) || outcome.Uncounted != soon ||
+				outcome.Error != "the database refused a write; Helix will retry" {
+				t.Fatalf("%s: outcome = %+v, want a retry at %v, uncounted %v", name, outcome, want, soon)
+			}
+		}
+		start := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+		retried("refused", start, true, true)
+		retried("refused within the wait", start.Add(unreachableWait-time.Second), true, true)
+		past := start.Add(unreachableWait)
+		retried("refused past the wait", past, true, false)
+
+		// An attempt that reached it ends the streak, so the next refusal starts another.
+		if outcome, _ := attempt(past, false); outcome.Status != model.FoundryGraphJobSucceeded {
+			t.Fatalf("an attempt that reached it: outcome = %+v", outcome)
+		}
+		retried("refused after an attempt reached it", past, true, true)
+		// So does one it refused after its write may have run.
+		h.gateway.answers = []helixgateway.Response{{StatusCode: 503, ContentType: "application/json",
+			Body: []byte(`{"error":"backend_unavailable","msg":"Backend unavailable"}`)}}
+		retried("a write it refused", past.Add(time.Minute), false, false)
+		retried("refused after a write it refused", past.Add(unreachableWait), true, true)
 	})
 
 	// A retry after the tables are in skips them; the job records them as loaded.

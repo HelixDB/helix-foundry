@@ -41,6 +41,33 @@ type connectorStore struct {
 	syncs   []*foundrymodel.ConnectorSync
 	tables  []*foundrymodel.ConnectorTable
 	batches []*foundrymodel.ConnectorChangeBatch
+	// cancelNext and cancelRefreshEvery are the next scheduled sync and the
+	// refresh spacing the last CancelConnectorSync was given.
+	cancelNext         *time.Time
+	cancelRefreshEvery time.Duration
+}
+
+// CancelConnectorSync answers as the store does, without its locks or the
+// follow-up it queues: a live sync ends cancelled, a cancelled one is
+// returned, and one that ended otherwise is ErrConflict.
+func (s *connectorStore) CancelConnectorSync(_ context.Context, workspaceID, id string, next *time.Time, refreshEvery time.Duration) (
+	*foundrymodel.ConnectorSync, error) {
+	s.cancelNext, s.cancelRefreshEvery = next, refreshEvery
+	for _, sync := range s.syncs {
+		if sync.ID != id || sync.WorkspaceID != workspaceID {
+			continue
+		}
+		switch sync.Status {
+		case foundrymodel.ConnectorSyncQueued, foundrymodel.ConnectorSyncRunning:
+			now := time.Now()
+			sync.Status, sync.FinishedAt = foundrymodel.ConnectorSyncCancelled, &now
+		case foundrymodel.ConnectorSyncCancelled:
+		default:
+			return nil, foundrystore.ErrConflict
+		}
+		return sync, nil
+	}
+	return nil, foundrystore.ErrNotFound
 }
 
 func (s *connectorStore) ListConnectorChangeBatches(_ context.Context, workspaceID, syncID string) ([]*foundrymodel.ConnectorChangeBatch, error) {
@@ -168,6 +195,12 @@ func (s *connectorStore) UpdateConnector(_ context.Context, workspaceID, id stri
 	}
 	if u.Schedule != nil {
 		c.SyncEverySeconds, c.NextSyncAt, c.SchedulePaused = u.Schedule.SyncEverySeconds, u.Schedule.NextSyncAt, nil
+	}
+	if u.ExcludedTables != nil {
+		c.ExcludedTables = *u.ExcludedTables
+		if len(c.ExcludedTables) == 0 {
+			c.ExcludedTables = nil
+		}
 	}
 	return nil
 }
@@ -566,6 +599,114 @@ func TestFoundryConnectorSyncRPCs(t *testing.T) {
 		s.deps.DB = &followUpFails{connectorStore: store, err: errors.New("the database is down")}
 		if _, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id, FollowUp: true}); status.Code(err) != codes.Internal {
 			t.Fatalf("a store failure = %v", err)
+		}
+	})
+	// A cancelled sync ends at once and frees the connector for the next
+	// one, which is scheduled an interval away; one that ended can't be.
+	t.Run("cancels a live sync", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		id := createStripe(t, s)
+		queued, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cancel := func(workspaceID, syncID string) (*foundryv1.ConnectorSync, error) {
+			resp, err := s.CancelConnectorSync(ctx, &foundryv1.CancelConnectorSyncRequest{WorkspaceId: workspaceID, Id: syncID})
+			return resp.GetSync(), err
+		}
+		before := time.Now()
+		got, err := cancel("ws-1", queued.GetSync().GetId())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.GetStatus() != foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_CANCELLED || got.GetFinishedAt() == nil {
+			t.Fatalf("cancelled = %+v", got)
+		}
+		if next := store.cancelNext; next == nil || next.Before(before.Add(freeSyncEvery(t, s))) {
+			t.Fatalf("next scheduled sync = %v, want a Free interval from now", next)
+		}
+		if again, err := cancel("ws-1", queued.GetSync().GetId()); err != nil || again.GetStatus() != foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_CANCELLED {
+			t.Fatalf("a second cancel = %+v, %v", again, err)
+		}
+		if _, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id}); err != nil {
+			t.Fatalf("a sync after the cancel = %v", err)
+		}
+		store.syncs[1].Status = foundrymodel.ConnectorSyncSucceeded
+		if _, err := cancel("ws-1", store.syncs[1].ID); status.Code(err) != codes.FailedPrecondition {
+			t.Fatalf("cancelling a finished sync = %v, want FailedPrecondition", err)
+		}
+		if _, err := cancel("ws-2", store.syncs[1].ID); status.Code(err) != codes.NotFound {
+			t.Fatalf("another workspace's sync = %v, want NotFound", err)
+		}
+		if _, err := cancel("ws-1", ""); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("no id = %v, want InvalidArgument", err)
+		}
+	})
+	// Manual only: a cancel schedules nothing.
+	t.Run("a cancelled sync of a manual-only connector schedules none", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		id := createStripe(t, s)
+		manual := 0
+		store.rows[id].SyncEverySeconds = &manual
+		queued, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CancelConnectorSync(ctx, &foundryv1.CancelConnectorSyncRequest{WorkspaceId: "ws-1", Id: queued.GetSync().GetId()}); err != nil {
+			t.Fatal(err)
+		}
+		if store.cancelNext != nil {
+			t.Fatalf("next scheduled sync = %v, want none", store.cancelNext)
+		}
+	})
+	// The next sync keeps the kind's own floor (sevdesk's hour, say), as the
+	// worker's schedule does, and the refreshes it owes keep the plan's spacing.
+	t.Run("a cancelled sync's next keeps the kind's floor", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		floor := 2 * freeSyncEvery(t, s)
+		var kinds []connector.Kind
+		for _, k := range s.deps.ConnectorCatalog.Kinds() {
+			if k.Name() == "stripe" {
+				k = flooredKind{Kind: k, floor: floor}
+			}
+			kinds = append(kinds, k)
+		}
+		s.deps.ConnectorCatalog = connector.NewCatalogOf(kinds...)
+		id := createStripe(t, s)
+		queued, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := time.Now()
+		if _, err := s.CancelConnectorSync(ctx, &foundryv1.CancelConnectorSyncRequest{WorkspaceId: "ws-1", Id: queued.GetSync().GetId()}); err != nil {
+			t.Fatal(err)
+		}
+		if next := store.cancelNext; next == nil || next.Before(before.Add(floor)) || next.After(time.Now().Add(floor)) {
+			t.Fatalf("next scheduled sync = %v, want the floor (%s) from now", next, floor)
+		}
+		if want := s.foundryCatalog().Free().Sync.RefreshEvery; store.cancelRefreshEvery != want {
+			t.Fatalf("refresh spacing = %s, want the plan's %s", store.cancelRefreshEvery, want)
+		}
+	})
+	// A connector that syncs as its data arrives keeps its syncs.
+	t.Run("refuses to cancel a pushed connector's sync", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		id := createStripe(t, s)
+		queued, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		store.rows[id].Pushed = true
+		_, err = s.CancelConnectorSync(ctx, &foundryv1.CancelConnectorSyncRequest{WorkspaceId: "ws-1", Id: queued.GetSync().GetId()})
+		if status.Code(err) != codes.FailedPrecondition {
+			t.Fatalf("cancelling a pushed connector's sync = %v, want FailedPrecondition", err)
+		}
+		if got := store.syncs[0].Status; got != foundrymodel.ConnectorSyncQueued {
+			t.Fatalf("the sync is %s, want still queued", got)
 		}
 	})
 	// A workspace that dropped to Free cannot queue database syncs.
@@ -1132,6 +1273,84 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 			t.Fatalf("schedule = %+v", sched)
 		}
 	})
+	// Manual only at create is never due, so no scheduler tick reads the
+	// source before someone asks; a sync asked for leaves it unscheduled.
+	t.Run("creates a connector manual only, with nothing due", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, proPlan)
+		resp, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Billing",
+			Config: stripeConfig("sk_test_abcdef123456"), SyncEverySeconds: every(-1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := resp.GetConnector().GetId()
+		if row := store.rows[id]; row.SyncEverySeconds == nil || *row.SyncEverySeconds != 0 || row.NextSyncAt != nil {
+			t.Fatalf("row = %+v", row)
+		}
+		if sched := resp.GetConnector().GetSchedule(); sched.GetEverySeconds() != -1 || sched.GetEffectiveEverySeconds() != 0 || sched.NextSyncAt != nil {
+			t.Fatalf("schedule = %+v", sched)
+		}
+		if _, err := store.GetActiveConnectorSync(ctx, "ws-1", id); !errors.Is(err, foundrystore.ErrNotFound) {
+			t.Fatalf("a manual-only create queued a sync: %v", err)
+		}
+		synced, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id})
+		if err != nil || synced.GetSync().GetOrigin() != "manual" {
+			t.Fatalf("SyncConnector = (%+v, %v)", synced, err)
+		}
+		if row := store.rows[id]; row.NextSyncAt != nil {
+			t.Fatalf("next sync = %v", row.NextSyncAt)
+		}
+	})
+	t.Run("creates a connector on its own interval, first syncing at once", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, proPlan)
+		// 0 stores no choice of its own: the plan's interval.
+		for _, n := range []int64{0, 7200} {
+			resp, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Billing",
+				Config: stripeConfig("sk_test_abcdef123456"), SyncEverySeconds: every(n)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			row, stored := store.rows[resp.GetConnector().GetId()], int64(0)
+			if row.SyncEverySeconds != nil {
+				stored = int64(*row.SyncEverySeconds)
+			}
+			if stored != n || row.NextSyncAt == nil || time.Since(*row.NextSyncAt) > time.Minute {
+				t.Fatalf("every %d: row = %+v", n, row)
+			}
+		}
+	})
+	// A refused interval stores nothing and tests no credential.
+	t.Run("refuses a bad interval at create", func(t *testing.T) {
+		s, store, _ := connectorService(t, "http://unused", proPlan)
+		for _, n := range []int64{900, -2, int64(maxSyncEvery/time.Second) + 1} {
+			_, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Billing",
+				Config: stripeConfig("sk_test_abcdef123456"), SyncEverySeconds: every(n)})
+			if status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("every %d: CreateConnector error = %v", n, err)
+			}
+		}
+		if len(store.rows) != 0 {
+			t.Fatalf("stored %d connectors", len(store.rows))
+		}
+	})
+	// A source that pushes its data has no interval to choose.
+	t.Run("refuses an interval for a pushed connector", func(t *testing.T) {
+		s, store, _ := connectorService(t, "http://unused", proPlan)
+		for name, config := range map[string]*foundryv1.ConnectorConfig{
+			"events": {Kind: &foundryv1.ConnectorConfig_Events{Events: &foundryv1.EventsConnectorConfig{}}},
+			"slack app": {Kind: &foundryv1.ConnectorConfig_Slack{Slack: &foundryv1.SlackConnectorConfig{
+				Credential: &foundryv1.SlackConnectorConfig_HelixApp{HelixApp: &foundryv1.SlackAppCredential{NoticeVersion: 1}}}}},
+		} {
+			_, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Pushed", Config: config, SyncEverySeconds: every(-1)})
+			if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "no sync interval") {
+				t.Fatalf("%s: CreateConnector error = %v", name, err)
+			}
+		}
+		if len(store.rows) != 0 {
+			t.Fatalf("stored %d connectors", len(store.rows))
+		}
+	})
 	// Rotating a key changes no settings, so no sync is queued to reschedule the connector.
 	t.Run("keeps the schedule when only the credential changes", func(t *testing.T) {
 		s, store, id := created(t, proPlan)
@@ -1446,7 +1665,8 @@ func TestHubSpotConnectorConfig(t *testing.T) {
 }
 
 // A sevdesk connector stores nothing of its token; its settings hold only
-// what a test found unreadable, and the token never comes back.
+// the tables it chose and what a test found unreadable, and the token
+// never comes back.
 func TestSevdeskConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	token := strings.Repeat("0a1b", 8)
@@ -1468,6 +1688,25 @@ func TestSevdeskConnectorConfig(t *testing.T) {
 	}
 	if _, err := kind.Prepare(connector.Source{Secret: "not-a-token", Settings: src.Settings}); err == nil {
 		t.Fatal("Prepare took a token that is no sevdesk API token")
+	}
+	// A choice of tables goes to Prepare, which keeps it in its tables' order,
+	// and comes back from what a test stored beside what it found.
+	_, src, _, err = sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{
+		Sevdesk: &foundryv1.SevdeskConnectorConfig{ApiKey: token, Tables: []string{"voucher_positions", "vouchers"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings, err := kind.Prepare(src); err != nil || string(settings) != `{"tables":["vouchers","voucher_positions"]}` {
+		t.Fatalf("prepare = (%s, %v)", settings, err)
+	}
+	got, err := configToProto("sevdesk", []byte(`{"tables":["vouchers","voucher_positions"],"unreadable":{}}`))
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{
+		Tables: []string{"vouchers", "voucher_positions"}}}}
+	if err != nil || !proto.Equal(got, want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := configToProto("sevdesk", []byte(`not json`)); err == nil {
+		t.Fatal("configToProto read settings that aren't JSON")
 	}
 }
 
@@ -2358,4 +2597,184 @@ type followUpFails struct {
 
 func (s *followUpFails) EnqueueConnectorFollowUp(context.Context, *foundrymodel.ConnectorSync) (*foundrymodel.ConnectorSync, error) {
 	return nil, s.err
+}
+
+// freeSyncEvery is the Free plan's sync interval under s's catalog.
+// flooredKind is a kind that syncs no more often than floor (connector.IntervalFloor).
+type flooredKind struct {
+	connector.Kind
+	floor time.Duration
+}
+
+func (k flooredKind) MinInterval(connector.Source) time.Duration { return k.floor }
+
+func freeSyncEvery(t *testing.T, s *Service) time.Duration {
+	t.Helper()
+	return s.foundryCatalog().Free().Sync.Every
+}
+
+// A connector of a kind that doesn't choose its tables may leave some out:
+// names its test lists, kept sorted and distinct, which a test and every
+// answer mark, and a save that changes them queues a full sync.
+func TestConnectorExcludedTables(t *testing.T) {
+	ctx := ports.WithActor(context.Background(), person)
+	excluding := func(cfg *foundryv1.ConnectorConfig, tables ...string) *foundryv1.ConnectorConfig {
+		cfg = proto.Clone(cfg).(*foundryv1.ConnectorConfig)
+		cfg.ExcludedTables = &foundryv1.ConnectorExcludedTables{Tables: tables}
+		return cfg
+	}
+	marked := func(d *foundryv1.ConnectorDiscovery) []string {
+		var out []string
+		for _, t := range d.GetTables() {
+			if t.GetExcluded() {
+				out = append(out, t.GetName())
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	create := func(t *testing.T, s *Service, cfg *foundryv1.ConnectorConfig) (*foundryv1.ConnectorResponse, error) {
+		t.Helper()
+		return s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Billing", Config: cfg})
+	}
+
+	t.Run("stores, answers and marks the tables left out", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		resp, err := create(t, s, excluding(stripeConfig("sk_test_abcdef123456"), "customers", "charges", "customers"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"charges", "customers"}
+		if got := store.rows[resp.GetConnector().GetId()].ExcludedTables; !slices.Equal(got, want) {
+			t.Fatalf("stored %v, want %v", got, want)
+		}
+		if got := resp.GetConnector().GetConfig().GetExcludedTables().GetTables(); !slices.Equal(got, want) {
+			t.Fatalf("answered %v", got)
+		}
+		if got := marked(resp.GetDiscovery()); !slices.Equal(got, want) {
+			t.Fatalf("marked %v", got)
+		}
+		test, err := s.TestConnector(ctx, &foundryv1.TestConnectorRequest{WorkspaceId: "ws-1",
+			Config: excluding(stripeConfig("sk_test_abcdef123456"), "customers")})
+		if err != nil || !slices.Equal(marked(test.GetDiscovery()), []string{"customers"}) ||
+			!slices.Equal(test.GetConfig().GetExcludedTables().GetTables(), []string{"customers"}) {
+			t.Fatalf("TestConnector = (%v, %v)", test, err)
+		}
+		plain, err := create(t, s, stripeConfig("sk_test_abcdef123456"))
+		if err != nil || store.rows[plain.GetConnector().GetId()].ExcludedTables != nil ||
+			plain.GetConnector().GetConfig().GetExcludedTables() != nil || len(marked(plain.GetDiscovery())) != 0 {
+			t.Fatalf("a connector leaving none out = (%v, %v)", plain, err)
+		}
+	})
+
+	t.Run("refuses a table its test doesn't list", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		for _, name := range []string{"profiles", "", "Customers"} {
+			_, err := create(t, s, excluding(stripeConfig("sk_test_abcdef123456"), "customers", name))
+			if status.Code(err) != codes.InvalidArgument || !strings.Contains(status.Convert(err).Message(), "has no table") {
+				t.Fatalf("leaving out %q = %v", name, err)
+			}
+		}
+		if len(store.rows) != 0 {
+			t.Fatalf("stored %d connectors", len(store.rows))
+		}
+	})
+
+	t.Run("refuses leaving every table out", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, _, _ := connectorService(t, stripeURL, freePlan)
+		test, err := s.TestConnector(ctx, &foundryv1.TestConnectorRequest{WorkspaceId: "ws-1", Config: stripeConfig("sk_test_abcdef123456")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var all []string
+		for _, table := range test.GetDiscovery().GetTables() {
+			all = append(all, table.GetName())
+		}
+		if _, err := create(t, s, excluding(stripeConfig("sk_test_abcdef123456"), all...)); status.Code(err) != codes.InvalidArgument ||
+			status.Convert(err).Message() != "leave at least one table to sync" {
+			t.Fatalf("leaving every table out = %v", err)
+		}
+	})
+
+	t.Run("refuses a kind that chooses its tables or has none to leave out", func(t *testing.T) {
+		s, store, _ := connectorService(t, "http://unused", proPlan)
+		for name, cfg := range map[string]*foundryv1.ConnectorConfig{
+			"a database":    mysqlConfig("helix"),
+			"an API source": {Kind: &foundryv1.ConnectorConfig_Events{Events: &foundryv1.EventsConnectorConfig{}}},
+			"Slack through Helix's app": {Kind: &foundryv1.ConnectorConfig_Slack{Slack: &foundryv1.SlackConnectorConfig{
+				Credential: &foundryv1.SlackConnectorConfig_HelixApp{HelixApp: &foundryv1.SlackAppCredential{}}}}},
+		} {
+			cfg = excluding(cfg, "orders")
+			if _, err := create(t, s, cfg); status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("%s: create = %v", name, err)
+			}
+			if _, err := s.TestConnector(ctx, &foundryv1.TestConnectorRequest{WorkspaceId: "ws-1", Config: cfg}); status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("%s: test = %v", name, err)
+			}
+		}
+		created, err := create(t, s, mysqlConfig("helix"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: created.GetConnector().GetId(),
+			Config: excluding(mysqlConfig(""), "orders")})
+		if status.Code(err) != codes.InvalidArgument || store.rows[created.GetConnector().GetId()].ExcludedTables != nil {
+			t.Fatalf("update = %v", err)
+		}
+		// Empty is none, which every kind takes.
+		if _, err := create(t, s, excluding(mysqlConfig("helix"))); err != nil {
+			t.Fatalf("an empty exclusion = %v", err)
+		}
+	})
+
+	t.Run("an update keeps, replaces and clears them, and queues a sync when they change", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		created, err := create(t, s, excluding(stripeConfig("sk_test_abcdef123456"), "customers"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := created.GetConnector().GetId()
+		update := func(cfg *foundryv1.ConnectorConfig) []string {
+			t.Helper()
+			if _, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			return store.rows[id].ExcludedTables
+		}
+		if got := update(stripeConfig("")); !slices.Equal(got, []string{"customers"}) || len(store.syncs) != 0 {
+			t.Fatalf("unset kept %v, syncs %d", got, len(store.syncs))
+		}
+		if got := update(excluding(stripeConfig(""), "charges", "customers")); !slices.Equal(got, []string{"charges", "customers"}) ||
+			len(store.syncs) != 1 || store.syncs[0].Mode != foundrymodel.ConnectorSyncFull {
+			t.Fatalf("replaced with %v, syncs %v", got, store.syncs)
+		}
+		store.syncs = nil
+		if got := update(excluding(stripeConfig(""))); got != nil || len(store.syncs) != 1 {
+			t.Fatalf("cleared to %v, syncs %d", got, len(store.syncs))
+		}
+	})
+
+	// A name the connection leaves out already stays, though its source no
+	// longer lists the table.
+	t.Run("keeps a stored name the source no longer lists", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		created, err := create(t, s, stripeConfig("sk_test_abcdef123456"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := created.GetConnector().GetId()
+		store.rows[id].ExcludedTables = []string{"retired"}
+		if _, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id,
+			Config: excluding(stripeConfig(""), "retired", "customers")}); err != nil {
+			t.Fatal(err)
+		}
+		if got := store.rows[id].ExcludedTables; !slices.Equal(got, []string{"customers", "retired"}) {
+			t.Fatalf("stored %v", got)
+		}
+	})
 }

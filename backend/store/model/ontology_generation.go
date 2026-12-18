@@ -93,7 +93,10 @@ type OntologyGenerationPhase string
 const (
 	// GenerationPreparing is the attempt before its turn: the snapshots and
 	// documents being staged for the agent.
-	GenerationPreparing    OntologyGenerationPhase = "preparing"
+	GenerationPreparing OntologyGenerationPhase = "preparing"
+	// GenerationWaiting is the agent's turn begun and waiting for the
+	// model's first answer, before any tool call says more.
+	GenerationWaiting      OntologyGenerationPhase = "waiting"
 	GenerationReading      OntologyGenerationPhase = "reading"
 	GenerationCheckingKeys OntologyGenerationPhase = "checking_keys"
 	// GenerationWriting is writing the draft's types, links and mappings.
@@ -157,8 +160,14 @@ type OntologyGenerationProgress struct {
 	WrappingUp bool `json:"wrapping_up"`
 	// Stopped is why the last turn stopped short; "" while it runs and once
 	// a turn finished.
-	Stopped   OntologyGenerationStop `json:"stopped,omitempty"`
-	UpdatedAt time.Time              `json:"updated_at"`
+	Stopped OntologyGenerationStop `json:"stopped,omitempty"`
+	// FailedCall is what a person reads of the turn's last model call that
+	// failed, as the agent warned of it, worded from the failure's class and
+	// HTTP status alone (never what the provider wrote); "" while none has,
+	// and once the model has answered since. An attempt carries the one
+	// before's until its model answers.
+	FailedCall string    `json:"failed_call,omitempty"`
+	UpdatedAt  time.Time `json:"updated_at"`
 	// Resume is set exactly while TurnState holds a turn that stopped short.
 	Resume *OntologyGenerationResume `json:"resume,omitempty"`
 }

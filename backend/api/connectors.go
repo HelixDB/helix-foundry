@@ -89,6 +89,9 @@ func (s *Service) TestConnector(ctx context.Context, req *foundryv1.TestConnecto
 	if err != nil {
 		return nil, err
 	}
+	if err := exclusionAllowed(kind, req.GetConfig()); err != nil {
+		return nil, err
+	}
 	// Through Helix's Slack app, the workspace's install is tested.
 	if req.GetConfig().GetSlack().GetHelixApp() != nil {
 		install, app, err := s.slackAppInstall(ctx, req.GetWorkspaceId())
@@ -108,14 +111,21 @@ func (s *Service) TestConnector(ctx context.Context, req *foundryv1.TestConnecto
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read connector settings: %v", err)
 	}
-	return &foundryv1.TestConnectorResponse{Discovery: discoveryToProto(discovery, s.maxRowsPerTable()), Config: cfg}, nil
+	// A test only shows what is left out: a save checks the names.
+	excluded := sortedNames(req.GetConfig().GetExcludedTables().GetTables())
+	withExcluded(cfg, excluded)
+	out := discoveryToProto(discovery, s.maxRowsPerTable())
+	markExcluded(out, excluded)
+	return &foundryv1.TestConnectorResponse{Discovery: out, Config: cfg}, nil
 }
 
 // CreateConnector tests the credential, seals it under the connector's id and
 // stores it. An event source has no credential, and an empty one is sealed
 // in its place; its workspace's lock keeps its name unique among the
 // workspace's live event sources, and their count within the cap
-// (createEventSource).
+// (createEventSource). sync_every_seconds is stored with the connector, so
+// one created manual only is never due: nothing reads its source until
+// someone syncs it.
 func (s *Service) CreateConnector(ctx context.Context, req *foundryv1.CreateConnectorRequest) (*foundryv1.ConnectorResponse, error) {
 	catalog, keyring, err := s.connectors(req.GetWorkspaceId())
 	if err != nil {
@@ -129,7 +139,21 @@ func (s *Service) CreateConnector(ctx context.Context, req *foundryv1.CreateConn
 	if err != nil {
 		return nil, err
 	}
-	if app := req.GetConfig().GetSlack().GetHelixApp(); app != nil {
+	if err := exclusionAllowed(kind, req.GetConfig()); err != nil {
+		return nil, err
+	}
+	app := req.GetConfig().GetSlack().GetHelixApp()
+	_, pushed := kind.(connector.Pushed)
+	var schedule *foundrymodel.ConnectorScheduleUpdate
+	if req.SyncEverySeconds != nil {
+		if pushed || app != nil {
+			return nil, status.Error(codes.InvalidArgument, "this connection syncs as its source sends data: it has no sync interval to set")
+		}
+		if schedule, err = s.scheduleUpdate(ctx, req.GetWorkspaceId(), req.GetSyncEverySeconds()); err != nil {
+			return nil, err
+		}
+	}
+	if app != nil {
 		return s.createSlackAppConnector(ctx, catalog, req.GetWorkspaceId(), name, int(req.GetConfig().GetSlack().GetHistoryDays()),
 			int(app.GetNoticeVersion()))
 	}
@@ -137,16 +161,25 @@ func (s *Service) CreateConnector(ctx context.Context, req *foundryv1.CreateConn
 	if err != nil {
 		return nil, err
 	}
+	excluded, err := excludedTables(kind, req.GetConfig(), discovery, nil)
+	if err != nil {
+		return nil, err
+	}
 	c := &foundrymodel.Connector{
 		ID: id.New(), WorkspaceID: req.GetWorkspaceId(), Kind: kind.Name(), Name: name,
-		Config: settings, SecretHint: kind.Hint(src.Secret),
+		Config: settings, SecretHint: kind.Hint(src.Secret), ExcludedTables: excluded,
 	}
-	// A new connector syncs at the scheduler's next tick, then on its plan's
-	// interval; a pushed one (an event source, a SharePoint Server
-	// connection) once its first pieces or documents arrive.
-	if _, pushed := kind.(connector.Pushed); pushed {
+	if schedule != nil {
+		c.SyncEverySeconds = schedule.SyncEverySeconds
+	}
+	// A new connector syncs at the scheduler's next tick, then on its
+	// interval, unless it is manual only; a pushed one (an event source, a
+	// SharePoint Server connection) once its first pieces or documents
+	// arrive.
+	switch manual := c.SyncEverySeconds != nil && *c.SyncEverySeconds == 0; {
+	case pushed:
 		c.Pushed = true
-	} else {
+	case !manual:
 		now := time.Now()
 		c.NextSyncAt = &now
 	}
@@ -222,7 +255,9 @@ func (s *Service) GetConnector(ctx context.Context, req *foundryv1.GetConnectorR
 
 // UpdateConnector renames a connector or replaces its settings. New settings
 // are tested before saving; a blank credential keeps the stored one. Settings
-// that point elsewhere queue a sync, which replaces the old source's tables.
+// that point elsewhere queue a sync, which replaces the old source's tables,
+// and so do tables left out or synced again (excludedTables): the sync drops
+// a left-out table's rows first.
 // An event source takes a path of its own (updateEventSource).
 //
 // A signed-in connector takes no credential: it is signed in again instead.
@@ -238,6 +273,17 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 	current, err := s.loadConnector(ctx, req.GetWorkspaceId(), req.GetId())
 	if err != nil {
 		return nil, err
+	}
+	// An API source and Slack through Helix's app update apart: refuse a
+	// left-out table they would drop silently.
+	if len(req.GetConfig().GetExcludedTables().GetTables()) > 0 {
+		kind, _, _, err := sourceFromProto(catalog, req.GetConfig())
+		if err != nil {
+			return nil, err
+		}
+		if err := exclusionAllowed(kind, req.GetConfig()); err != nil {
+			return nil, err
+		}
 	}
 	if foundrymodel.TakesPieces(current.Kind) {
 		return s.updateEventSource(ctx, catalog, current, req)
@@ -316,7 +362,15 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 			return nil, err
 		}
 		discovery = &d
-		if settingsChanged = !sameJSON(current.Config, settings); settingsChanged {
+		excluded, err := excludedTables(kind, config, d, current.ExcludedTables)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.syncsAgain(ctx, kind, current, excluded); err != nil {
+			return nil, err
+		}
+		update.ExcludedTables = &excluded
+		if settingsChanged = !sameJSON(current.Config, settings) || !slices.Equal(current.ExcludedTables, excluded); settingsChanged {
 			if _, err := s.deps.DB.GetActiveConnectorSync(ctx, req.GetWorkspaceId(), current.ID); err == nil {
 				return nil, status.Error(codes.FailedPrecondition, "a sync of this connector is queued or running; change its settings once the sync ends")
 			} else if !errors.Is(err, foundrystore.ErrNotFound) {
@@ -895,7 +949,8 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		settings = connector.AmazonSellerSettings{Region: a.GetRegion(), MarketplaceIDs: a.GetMarketplaceIds(), ClientID: a.GetClientId(),
 			HistoryStart: a.GetHistoryStart()}
 	case *foundryv1.ConnectorConfig_Sevdesk:
-		name, settings, secret = "sevdesk", struct{}{}, strings.TrimSpace(k.Sevdesk.GetApiKey())
+		name, secret = "sevdesk", strings.TrimSpace(k.Sevdesk.GetApiKey())
+		settings = connector.SevdeskSettings{Tables: k.Sevdesk.GetTables()}
 	case *foundryv1.ConnectorConfig_Dealhub:
 		d := k.Dealhub
 		name, secret = "dealhub", strings.TrimSpace(d.GetClientSecret())
@@ -1224,7 +1279,13 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			Region: a.Region, MarketplaceIds: a.MarketplaceIDs, ClientId: a.ClientID, HistoryStart: a.HistoryStart,
 		}}}, nil
 	case "sevdesk":
-		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{}}}, nil
+		var sv connector.SevdeskSettings
+		if err := json.Unmarshal(settings, &sv); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{
+			Tables: sv.Tables,
+		}}}, nil
 	case "dealhub":
 		var d connector.DealhubSettings
 		if err := json.Unmarshal(settings, &d); err != nil {
@@ -1253,6 +1314,7 @@ func (s *Service) connectorBase(ctx context.Context, c *foundrymodel.Connector) 
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read connector %s settings: %v", c.ID, err)
 	}
+	withExcluded(cfg, c.ExcludedTables)
 	return &foundryv1.Connector{
 		Id: c.ID, WorkspaceId: c.WorkspaceID, Kind: c.Kind, Name: c.Name, Config: cfg, SecretHint: c.SecretHint,
 		CreatedAt: timestamppb.New(c.CreatedAt), UpdatedAt: timestamppb.New(c.UpdatedAt), Account: s.accountToProto(ctx, c),
@@ -1419,8 +1481,103 @@ func (s *Service) connectorResponse(ctx context.Context, c *foundrymodel.Connect
 	resp := &foundryv1.ConnectorResponse{Connector: pc}
 	if d != nil {
 		resp.Discovery = discoveryToProto(*d, s.maxRowsPerTable())
+		markExcluded(resp.Discovery, c.ExcludedTables)
 	}
 	return resp, nil
+}
+
+// slackAppReadsEveryTable refuses tables left out of a Slack connection
+// through Helix's Slack app.
+const slackAppReadsEveryTable = "a Slack connection through Helix's Slack app reads every table; to leave tables out, connect with your own app's token"
+
+// exclusionAllowed refuses a config that leaves tables out
+// (ConnectorConfig.excluded_tables) for a kind that can't: one whose
+// settings choose its tables (its config has `tables`), one Helix is sent
+// rather than reads (connector.Pushed: an API source, a SharePoint Server
+// connection), and Slack through Helix's Slack app.
+func exclusionAllowed(kind connector.Kind, cfg *foundryv1.ConnectorConfig) error {
+	if len(cfg.GetExcludedTables().GetTables()) == 0 {
+		return nil
+	}
+	if cfg.GetSlack().GetHelixApp() != nil {
+		return status.Error(codes.InvalidArgument, slackAppReadsEveryTable)
+	}
+	if _, pushed := kind.(connector.Pushed); pushed {
+		return status.Errorf(codes.InvalidArgument, "%s connections have no tables to leave out", kind.DisplayName())
+	}
+	m := cfg.ProtoReflect()
+	if field := m.WhichOneof(m.Descriptor().Oneofs().ByName("kind")); field != nil && field.Message() != nil &&
+		field.Message().Fields().ByName("tables") != nil {
+		return status.Errorf(codes.InvalidArgument, "%s chooses the tables it syncs: choose fewer instead of leaving some out",
+			kind.DisplayName())
+	}
+	return nil
+}
+
+// excludedTables is the tables a connector leaves out under cfg, sorted and
+// distinct, checked against d, what its test discovered: unset keeps stored
+// (none for a new connector), set replaces it. Each name is a table d lists,
+// readable or not, or one stored leaves out already (the source may no
+// longer list it); at least one of d's readable tables stays. Call
+// exclusionAllowed first.
+func excludedTables(kind connector.Kind, cfg *foundryv1.ConnectorConfig, d connector.Discovery, stored []string) ([]string, error) {
+	if cfg.GetExcludedTables() == nil {
+		return stored, nil
+	}
+	names := sortedNames(cfg.GetExcludedTables().GetTables())
+	if len(names) == 0 {
+		return nil, nil
+	}
+	for _, name := range names {
+		if !slices.ContainsFunc(d.Tables, func(t connector.Table) bool { return t.Name == name }) &&
+			!slices.ContainsFunc(d.Unavailable, func(u connector.Unavailable) bool { return u.Name == name }) &&
+			!slices.Contains(stored, name) {
+			return nil, status.Errorf(codes.InvalidArgument, "%s has no table %q to leave out: test the connection to see its tables",
+				kind.DisplayName(), name)
+		}
+	}
+	if len(d.Tables) > 0 && !slices.ContainsFunc(d.Tables, func(t connector.Table) bool { return !slices.Contains(names, t.Name) }) {
+		return nil, status.Error(codes.InvalidArgument, "leave at least one table to sync")
+	}
+	return names, nil
+}
+
+// syncsAgain refuses leaving out only excluded where current leaves out
+// more, unless the caller is the member a signed-in current reads with:
+// reading a table left out again reads more with their access.
+func (s *Service) syncsAgain(ctx context.Context, kind connector.Kind, current *foundrymodel.Connector, excluded []string) error {
+	if current.Account == nil || actor(ctx).UserID == current.Account.UserID ||
+		!slices.ContainsFunc(current.ExcludedTables, func(t string) bool { return !slices.Contains(excluded, t) }) {
+		return nil
+	}
+	return foundryPrecondition(current.WorkspaceID, "ACCOUNT_OWNER_ONLY",
+		fmt.Sprintf("Only %s can sync a table %s leaves out: it reads with their %s access. You can leave more out",
+			s.connectedBy(ctx, current.Account), current.Name, kind.DisplayName()))
+}
+
+// sortedNames is names sorted and distinct; nil for none.
+func sortedNames(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	out := slices.Clone(names)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// withExcluded puts the tables a connector leaves out into its config, when
+// there are any.
+func withExcluded(cfg *foundryv1.ConnectorConfig, excluded []string) {
+	if len(excluded) > 0 {
+		cfg.ExcludedTables = &foundryv1.ConnectorExcludedTables{Tables: excluded}
+	}
+}
+
+// markExcluded marks the discovered tables the connector leaves out.
+func markExcluded(d *foundryv1.ConnectorDiscovery, excluded []string) {
+	for _, t := range d.GetTables() {
+		t.Excluded = slices.Contains(excluded, t.GetName())
+	}
 }
 
 // discoveryToProto is d as the API answers it, with maxRows, the most rows

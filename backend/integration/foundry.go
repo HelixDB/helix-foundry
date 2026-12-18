@@ -372,8 +372,10 @@ type FoundryOntologyOutput struct {
 	CurrentLoad   *FoundryLoadRefOutput   `json:"current_load,omitempty"`
 	LastLoad      *FoundryLastLoadOutput  `json:"last_load,omitempty"`
 	ActiveJob     *FoundryActiveJobOutput `json:"active_job,omitempty"`
-	Documents     int32                   `json:"documents"`
-	CreatedAt     string                  `json:"created_at"`
+	// Documents is nil when the count is withheld: a grantee is never told it, so nil is
+	// unknown, never 0.
+	Documents *int32 `json:"documents,omitempty" jsonschema:"Documents stored in the document sets the ontology's reading version was given (the current load's version, else the current version; 0 with neither), whether or not a load read them. Absent when it isn't counted for the caller: one that reads the ontology through source grants (a scoped key, a restricted member or a partner app), whether they cover all of its current load or part of it, so absence means unknown, never none, and partial_access doesn't tell the two apart. Such a caller lists the documents it may read with helix_foundry_list_documents."`
+	CreatedAt string `json:"created_at"`
 }
 
 type ListFoundryOntologiesOutput struct {
@@ -944,7 +946,7 @@ type GetFoundryVersionOutput struct {
 
 type FoundrySyncOutput struct {
 	ID     string `json:"id"`
-	Status string `json:"status"`
+	Status string `json:"status" jsonschema:"queued, running, succeeded, failed or cancelled: someone stopped it before it ended. Like a failed sync, a cancelled one is not rolled back: the tables it finished keep the new data it read, and a change cursor it stored before the cancel stays."`
 	// Error is why its last attempt failed; the claim that takes a sync from
 	// the queue clears it (claimLease).
 	Error         string `json:"error,omitempty" jsonschema:"Why the sync's last attempt failed, in words for the user. On a queued sync, why Helix waits to try again; absent while an attempt claimed from the queue runs. On a failed sync it is why it ended."`
@@ -971,6 +973,9 @@ type FoundryConnectorOutput struct {
 	Name     string               `json:"name"`
 	Tables   []FoundryTableOutput `json:"tables"`
 	LastSync *FoundrySyncOutput   `json:"last_sync,omitempty"`
+	// ManualOnly says the user chose to sync it only when asked: nothing syncs it on a schedule,
+	// and an agent starts no sync of it the user didn't ask for.
+	ManualOnly bool `json:"manual_only,omitempty" jsonschema:"True when the user chose to sync this connector only when asked: nothing syncs it on a schedule, its first sync included. Never start a sync of it the user didn't ask for."`
 	// Account is set for a connector connected by signing in at its provider: whose access it
 	// reads with, and whether it needs signing in again.
 	Account *FoundryConnectorAccountOutput `json:"account,omitempty"`
@@ -1692,11 +1697,13 @@ func (s *Service) ListFoundryConnectors(
 	return out, len(out.Connectors), nil
 }
 
-// FoundryConnector is a connector's kind, name, tables, last sync and account, with its page.
+// FoundryConnector is a connector's kind, name, tables, last sync, account and whether it syncs
+// only when asked, with its page.
 func (s *Service) FoundryConnector(workspaceID string, c *foundryv1.Connector) FoundryConnectorOutput {
 	connector := FoundryConnectorOutput{
 		ID: c.GetId(), URL: s.FoundryLink(workspaceID, "data", "connections", c.GetId()), Kind: c.GetKind(), Name: c.GetName(),
 		Tables: make([]FoundryTableOutput, 0, len(c.GetTables())), Account: FoundryConnectorAccount(c.GetAccount()),
+		ManualOnly: c.GetSchedule().GetEverySeconds() < 0,
 	}
 	for _, table := range c.GetTables() {
 		columns := make([]string, 0, len(table.GetColumns()))
@@ -2482,7 +2489,11 @@ func (s *Service) FoundryOntology(identity *Identity, workspaceID string, o *fou
 		ID: o.GetId(), WorkspaceID: workspaceID, Name: o.GetName(), CurrentVersionID: o.GetCurrentVersionId(),
 		URL: s.FoundryLink(workspaceID, "ontology", o.GetId()), ExploreURL: s.FoundryLink(workspaceID, "explore", o.GetId()),
 		AskURL:    s.FoundryLink(workspaceID, "ask", o.GetId()),
-		Documents: o.GetCounts().GetDocuments(), CreatedAt: protoTimestamp(o.GetCreatedAt()), PartialAccess: o.GetPartialAccess(),
+		CreatedAt: protoTimestamp(o.GetCreatedAt()), PartialAccess: o.GetPartialAccess(),
+	}
+	if counts := o.GetCounts(); counts != nil {
+		documents := counts.GetDocuments()
+		out.Documents = &documents
 	}
 	visible := identity.Allows(workspaceID, o.GetProjectId(), ProjectRead)
 	if visible && o.GetTenantId() != "" {

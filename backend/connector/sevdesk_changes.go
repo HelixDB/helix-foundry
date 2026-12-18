@@ -52,11 +52,14 @@ func sevdeskCursorAt(start time.Time) time.Time {
 }
 
 // Capture follows the lists sevdesk filters by last update, and their
-// positions through them; transactions and every other list sevdesk keeps
-// no such filter for are read in full.
-func (k *sevdeskKind) Capture(_ Source, table string) Capture {
+// positions through them while their documents' list is chosen too (a
+// change read asks it); transactions, every other list sevdesk keeps no
+// such filter for, and positions chosen without their documents are read
+// in full.
+func (k *sevdeskKind) Capture(src Source, table string) Capture {
+	settings, _ := sevdeskSettingsOf(src.Settings) // settings it can't read are every table's, as Discover refuses them
 	for _, f := range sevdeskFollowed {
-		if table == f.parent || table == f.child && f.child != "" {
+		if table == f.parent || table == f.child && f.child != "" && settings.chosen(f.parent) {
 			return CaptureCursor
 		}
 	}
@@ -65,7 +68,11 @@ func (k *sevdeskKind) Capture(_ Source, table string) Capture {
 
 // Start takes the cursor before the full read lists anything.
 func (k *sevdeskKind) Start(ctx context.Context, src Source, tables []Table) (Start, error) {
-	client, err := k.client(src).account(ctx)
+	settings, err := sevdeskSettingsOf(src.Settings)
+	if err != nil {
+		return Start{}, err
+	}
+	client, err := k.client(src).account(ctx, settings)
 	if err != nil {
 		return Start{}, err
 	}
@@ -92,9 +99,13 @@ func sevdeskCursorFor(client string, tables []Table, at time.Time) sevdeskCursor
 // sevdeskPositionsCap; a cursor of another account, or of an account that
 // held no row when it was taken, is expired.
 func (k *sevdeskKind) Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error) {
+	settings, err := sevdeskSettingsOf(src.Settings)
+	if err != nil {
+		return nil, err
+	}
 	next := sevdeskCursorAt(time.Now())
 	c := k.client(src)
-	client, err := c.account(ctx)
+	client, err := c.account(ctx, settings)
 	if err != nil {
 		return nil, err
 	}

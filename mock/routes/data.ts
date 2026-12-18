@@ -178,6 +178,9 @@ export type StoredConnector = {
   source: Source;
   createdAt: string;
   updatedAt: string;
+  // Its sync_every_seconds from create ("-1" manual only), else the
+  // plan's interval. The mock never syncs by itself, so it is only shown.
+  every?: string;
   // Set when it was connected by signing in.
   account?: StoredAccount;
   // Why its automatic syncs are paused (the schedule's pausedReason): a
@@ -194,6 +197,8 @@ export type StoredConnector = {
     boundAt: number;
     staged?: ConnectorConfig;
   };
+  // The tables it leaves out (ConnectorConfig.excludedTables), sorted.
+  excluded?: string[];
 };
 
 /** The kinds that connect by signing in, where the stamp offers it. */
@@ -358,6 +363,112 @@ const BROKEN_WHY: Record<ConnectorAccountBroken, string> = {
 };
 const kindName = (kind: string) =>
   kinds.find((k) => k.name === kind)?.displayName || kind;
+
+// The kinds whose settings choose their tables (their config has `tables`),
+// which the WFE's exclusionAllowed tells to choose fewer instead.
+const CHOOSES_TABLES: ReadonlySet<ConnectorKindName> = new Set([
+  "postgres",
+  "mysql",
+  "sqlserver",
+  "s3",
+  "notion",
+  "snowflake",
+  "oracle",
+  "redshift",
+  "databricks",
+  "sap_hana",
+  "bigquery",
+  "clickhouse",
+  "mongodb",
+  "convex",
+  "powerbi",
+  "sevdesk",
+]);
+
+/**
+ * The tables a request's config leaves out, sorted and each once, taken out
+ * of config (whose one other field is its kind's); undefined when it sets
+ * none, which keeps what is stored.
+ */
+function takeLeftOut(config: Record<string, any>): string[] | undefined {
+  const asked = config.excludedTables as { tables?: unknown } | undefined;
+  delete config.excludedTables;
+  if (!asked) return undefined;
+  const tables = Array.isArray(asked.tables) ? asked.tables.map(String) : [];
+  return [...new Set(tables)].sort();
+}
+
+/** Whether two sorted lists of tables differ. */
+const changedTables = (a: readonly string[], b: readonly string[] = []) =>
+  a.length !== b.length || a.some((t, i) => t !== b[i]);
+
+/** The kind a config names (protojson's field: sap_hana's is sapHana). */
+const kindOf = (config: Record<string, any>) =>
+  kinds.find(
+    (k) =>
+      config[k.name.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] !==
+      undefined,
+  )?.name;
+
+// The WFE's refusal of tables left out of Slack through Helix's app.
+const SLACK_APP_READS_EVERY_TABLE =
+  "a Slack connection through Helix's Slack app reads every table; to leave tables out, connect with your own app's token";
+
+/**
+ * The WFE's exclusionAllowed: who may leave tables out at all. A config of
+ * no kind is the test's to refuse.
+ */
+function exclusionRefusal(
+  kind: ConnectorKindName | undefined,
+  config: Record<string, any>,
+  leftOut: readonly string[] | undefined,
+): MockReply | undefined {
+  if (!kind || !leftOut?.length) return undefined;
+  if (config.slack?.helixApp)
+    return fail("INVALID_ARGUMENT", SLACK_APP_READS_EVERY_TABLE);
+  if (takesPieces(kind) || kind === "sharepoint_server")
+    return fail(
+      "INVALID_ARGUMENT",
+      `${kindName(kind)} connections have no tables to leave out`,
+    );
+  if (CHOOSES_TABLES.has(kind))
+    return fail(
+      "INVALID_ARGUMENT",
+      `${kindName(kind)} chooses the tables it syncs: choose fewer instead of leaving some out`,
+    );
+  return undefined;
+}
+
+/**
+ * The WFE's excludedTables: what a connector leaves out once saved, checked
+ * against its test's discovery. Unset keeps `stored`; each name is a table
+ * the test lists, readable or not, or one stored already; one readable
+ * table stays.
+ */
+function checkLeftOut(
+  kind: ConnectorKindName,
+  leftOut: string[] | undefined,
+  d: ConnectorDiscovery,
+  stored: readonly string[] = [],
+): string[] | MockReply {
+  if (!leftOut) return [...stored];
+  const readable = (d.tables || []).map((t) => t.name),
+    listed = new Set([
+      ...readable,
+      ...(d.unavailable || []).map((u) => u.split(":")[0]!.trim()),
+      ...stored,
+    ]);
+  const unknown = leftOut.find((t) => !listed.has(t));
+  if (unknown !== undefined)
+    return fail(
+      "INVALID_ARGUMENT",
+      `${kindName(kind)} has no table ${JSON.stringify(unknown)} to leave out: test the connection to see its tables`,
+    );
+  if (readable.length && readable.every((t) => leftOut.includes(t)))
+    return fail("INVALID_ARGUMENT", "leave at least one table to sync");
+  return leftOut;
+}
+
 /** The syncer's refusal of a connector whose account is broken. */
 export const brokenMessage = (c: StoredConnector) =>
   `${kindName(c.kind)} needs signing in again: ${BROKEN_WHY[c.account!.broken!]}. Its data is frozen as of its last sync. An owner or admin signs it in again from its page.`;
@@ -443,13 +554,15 @@ const toAccount = (c: StoredConnector, a: StoredAccount): ConnectorAccount => ({
 /**
  * Makes the connector a finished sign-in names, reading with `account`, and
  * schedules its first sync at once (the mock has no scheduler: it queues
- * it), as FinishConnectorSignIn does.
+ * it), as FinishConnectorSignIn does, unless `every` (its
+ * sync_every_seconds) is "-1": manual only, nothing queued.
  */
 export function addSignedInConnector(
   workspaceId: string,
   name: string,
   source: Source,
   account: StoredAccount,
+  every?: string,
 ): StoredConnector {
   const at = now();
   const c: StoredConnector = {
@@ -461,9 +574,11 @@ export function addSignedInConnector(
     createdAt: at,
     updatedAt: at,
     account,
+    ...(every ? { every } : {}),
   };
   connectors.set(c.id, c);
-  queueSync(c, false);
+  // Due now, as the scheduler's next tick, unless it is manual only.
+  if (every !== "-1") queueSync(c, false);
   return c;
 }
 
@@ -521,8 +636,12 @@ function advance(s: StoredSync) {
     s.error = "the connector was deleted during the sync";
     return;
   }
-  const gone = c.slackApp && !c.slackApp.staged ? slackAppFailure(c) : "",
+  // The tables it leaves out are never read, and what they held goes first,
+  // whatever comes of the rest (the syncer's dropExcluded).
+  const excluded = new Set(c.excluded),
     held = tables.get(s.connectorId);
+  for (const name of excluded) held?.delete(name);
+  const gone = c.slackApp && !c.slackApp.staged ? slackAppFailure(c) : "";
   const written = gone
     ? { error: gone, permanent: true }
     : takesPieces(c.kind)
@@ -555,8 +674,13 @@ function advance(s: StoredSync) {
   }
   // Tables over a limit fail alone: the sync fails naming them, keeps
   // their tables as they were, and neither retries nor pauses.
-  const partial = "written" in written ? written : undefined,
-    synced = "written" in written ? written.written : written;
+  const partial =
+      "written" in written && written.failed.some((t) => !excluded.has(t))
+        ? written
+        : undefined,
+    synced = ("written" in written ? written.written : written).filter(
+      (t) => !excluded.has(t.name),
+    );
   delete c.paused;
   s.status = partial
     ? "CONNECTOR_SYNC_STATUS_FAILED"
@@ -599,7 +723,10 @@ function advance(s: StoredSync) {
       ? pieceStreams(c.id, pieceSettings(c.source.settings)!)
       : "sharepointServer" in c.source.settings
         ? gatewayStreams(c.id, c.source.settings.sharepointServer)
-        : documentStreams(c.source, s.finishedAt),
+        : // A table left out writes no documents: its sets empty.
+          documentStreams(c.source, s.finishedAt).map((d) =>
+            excluded.has(d.stream.table) ? { ...d, documents: null } : d,
+          ),
     s.byPerson,
   );
   // A Slack sync then reads who each channel is shared with, in full, and
@@ -621,11 +748,17 @@ function advance(s: StoredSync) {
 /**
  * A connector's syncs that ended, oldest first, with how and the rows they
  * wrote: what an automation's sync_finished trigger looks for
- * (./automations.ts, the backend's FindFoundryAutomationEnded).
+ * (./automations.ts, the backend's FindFoundryAutomationEnded). A cancelled
+ * sync is none: it neither succeeded nor failed.
  */
 export const syncsEnded = (connectorId: string) =>
   syncsOf(connectorId)
-    .filter((s) => !live(s) && s.finishedAt)
+    .filter(
+      (s) =>
+        !live(s) &&
+        s.finishedAt &&
+        s.status !== "CONNECTOR_SYNC_STATUS_CANCELLED",
+    )
     .reverse()
     .map((s) => ({
       id: s.id,
@@ -781,7 +914,8 @@ function responseConfig(
   if ("calcom" in settings) return { calcom: { apiKey: "" } };
   if ("attio" in settings) return { attio: { apiKey: "" } };
   if ("hubspot" in settings) return { hubspot: { apiKey: "" } };
-  if ("sevdesk" in settings) return { sevdesk: { apiKey: "" } };
+  if ("sevdesk" in settings)
+    return { sevdesk: { apiKey: "", ...settings.sevdesk } };
   if ("dealhub" in settings)
     return {
       dealhub: {
@@ -1067,7 +1201,11 @@ function responseConfig(
     ...(d.cursorColumns ? { cursorColumns: d.cursorColumns } : {}),
     ...(d.cdc?.enabled ? { cdc: d.cdc } : {}),
   };
-  return { [kind]: db } as ConnectorConfig;
+  return kind === "postgres"
+    ? { postgres: db }
+    : kind === "mysql"
+      ? { mysql: db }
+      : { sqlserver: db };
 }
 
 function toConnector(c: StoredConnector): Connector {
@@ -1078,7 +1216,10 @@ function toConnector(c: StoredConnector): Connector {
     kind: c.kind,
     name: c.name,
     // Switching to Helix's Slack app, it says the app's settings.
-    config: responseConfig(c.slackApp?.staged || c.source.settings, c.id),
+    config: {
+      ...responseConfig(c.slackApp?.staged || c.source.settings, c.id),
+      ...(c.excluded?.length ? { excludedTables: { tables: c.excluded } } : {}),
+    },
     // A signed-in connector stores no key, nor one through Slack's app.
     secretHint:
       c.account || (c.slackApp && !c.slackApp.staged) ? "" : hint(c.source),
@@ -1088,19 +1229,20 @@ function toConnector(c: StoredConnector): Connector {
       a.name.localeCompare(b.name),
     ),
     lastSync: newest ? toSync(newest) : null,
-    // The mock never syncs by itself: every connection is manual only, and
-    // an API source, which syncs as its pieces arrive, has no schedule, nor
-    // has Slack through Helix's app.
+    // The mock never syncs by itself, but reads each connection's schedule
+    // as the backend does: "0" the plan's interval, "-1" one made manual
+    // only. An API source, which syncs as its pieces arrive, has none.
     // Through Helix's Slack app, Slack's messages queue its syncs: no
     // interval, but a failure for good pauses it as any other.
     schedule: takesPieces(c.kind)
       ? null
       : {
-          // A SharePoint Server connection syncs as its gateway pushes.
+          // A SharePoint Server connection syncs as its gateway pushes, and
+          // Slack through Helix's app as Slack sends messages: no interval.
           everySeconds:
             (c.slackApp && !c.slackApp.staged) || c.kind === "sharepoint_server"
               ? "0"
-              : "-1",
+              : c.every || "0",
           effectiveEverySeconds: "0",
           nextSyncAt: null,
           pausedReason: c.paused || "",
@@ -1297,6 +1439,62 @@ function slackSetup(m: Membership): SlackConnectorSetup | undefined {
   };
 }
 
+// A create's sync_every_seconds, checked as the backend's scheduleUpdate
+// checks it before testing anything: "-1" manual only, "0" the plan's
+// interval, else between the plan's shortest and 30 days. A connector its
+// source pushes to has none. Answers the choice, undefined for none, or the
+// refusal.
+function syncEvery(
+  workspaceId: string,
+  body:
+    | { config?: Record<string, any>; syncEverySeconds?: unknown }
+    | undefined,
+): string | undefined | MockReply {
+  const every = body?.syncEverySeconds;
+  if (every === undefined || every === null) return undefined;
+  const config = body?.config || {};
+  if (
+    "events" in config ||
+    "clay" in config ||
+    "sharepointServer" in config ||
+    config.slack?.helixApp
+  )
+    return fail(
+      "INVALID_ARGUMENT",
+      "this connection syncs as its source sends data: it has no sync interval to set",
+    );
+  return syncEveryValue(workspaceId, every);
+}
+
+/**
+ * A sync_every_seconds as scheduleUpdate checks it (CreateConnector's, a
+ * sign-in's finish): the choice, undefined for none, or the refusal.
+ */
+export function syncEveryValue(
+  workspaceId: string,
+  every: unknown,
+): string | undefined | MockReply {
+  if (every === undefined || every === null) return undefined;
+  const seconds = Number(every);
+  // Each plan's shortest, and as Go writes it.
+  const [plan, shortest, written] = isFoundryMax(workspaceId)
+    ? (["Max", 900, "15m0s"] as const)
+    : isFoundryPro(workspaceId)
+      ? (["Pro", 3600, "1h0m0s"] as const)
+      : (["Free", 86400, "24h0m0s"] as const);
+  if (!Number.isInteger(seconds) || seconds < -1 || seconds > 30 * 86400)
+    return fail(
+      "INVALID_ARGUMENT",
+      `sync_every_seconds must be -1, 0 or between ${shortest} and ${30 * 86400}`,
+    );
+  if (seconds > 0 && seconds < shortest)
+    return fail(
+      "INVALID_ARGUMENT",
+      `Foundry ${plan} syncs at most every ${written}`,
+    );
+  return String(seconds);
+}
+
 /** CreateConnector with helixApp: bound to the install, its first sync queued. */
 function createSlackApp(workspaceId: string, name: string, config: any) {
   if (Number(config.slack.helixApp.noticeVersion) !== SLACK_NOTICE_VERSION)
@@ -1438,7 +1636,12 @@ export function slackFeedPost(body: {
   return ok({ channel });
 }
 
-const discoveryJson = (d: ConnectorDiscovery): ConnectorDiscovery => ({
+// A test's or a save's discovery, its tables the connector leaves out
+// marked (the WFE's markExcluded).
+const discoveryJson = (
+  d: ConnectorDiscovery,
+  excluded: readonly string[] = [],
+): ConnectorDiscovery => ({
   tables: (d.tables || []).map((t) => ({
     name: t.name,
     columns: (t.columns || []).map((col) => ({
@@ -1456,6 +1659,7 @@ const discoveryJson = (d: ConnectorDiscovery): ConnectorDiscovery => ({
     ...(t.estimatedRows === undefined
       ? {}
       : { estimatedRows: t.estimatedRows }),
+    ...(excluded.includes(t.name) ? { excluded: true } : {}),
   })),
   unavailable: d.unavailable || [],
   maxBytes: d.maxBytes || "0",
@@ -1602,16 +1806,25 @@ export const dataRoutes: MockRoute[] = [
     handle: (req) => {
       const denied = access(req, true);
       if (denied) return denied;
+      const config = structuredClone(req.body?.config ?? {}),
+        leftOut = takeLeftOut(config),
+        refused = exclusionRefusal(kindOf(config), config, leftOut);
+      if (refused) return refused;
       // Through Helix's Slack app, the workspace's install is tested.
-      if (req.body?.config?.slack?.helixApp) {
+      if (config.slack?.helixApp) {
         const install = slackAppInstall(req.params.workspaceId!);
         if ("status" in install) return install;
       }
-      const tested = testSource(req.params.workspaceId!, req.body?.config);
+      const tested = testSource(req.params.workspaceId!, config);
       if ("status" in tested) return tested;
+      // A test only marks what it would leave out: names are checked once
+      // saved, against the connector's own.
       return ok({
-        discovery: discoveryJson(tested.discovery),
-        config: responseConfig(tested.source.settings),
+        discovery: discoveryJson(tested.discovery, leftOut),
+        config: {
+          ...responseConfig(tested.source.settings),
+          ...(leftOut?.length ? { excludedTables: { tables: leftOut } } : {}),
+        },
       } satisfies TestConnectorResponse);
     },
   },
@@ -1643,14 +1856,26 @@ export const dataRoutes: MockRoute[] = [
       if (denied) return denied;
       const name = connectorName(req.body?.name);
       if (typeof name !== "string") return name;
-      if (req.body?.config?.slack?.helixApp)
-        return createSlackApp(req.params.workspaceId!, name, req.body.config);
-      const tested = testSource(req.params.workspaceId!, req.body?.config);
+      const config = structuredClone(req.body?.config ?? {}),
+        leftOut = takeLeftOut(config),
+        cannot = exclusionRefusal(kindOf(config), config, leftOut);
+      if (cannot) return cannot;
+      const every = syncEvery(req.params.workspaceId!, req.body);
+      if (typeof every !== "string" && every) return every;
+      if (config.slack?.helixApp)
+        return createSlackApp(req.params.workspaceId!, name, config);
+      const tested = testSource(req.params.workspaceId!, config);
       if ("status" in tested) return tested;
       const refused =
         takesPieces(tested.source.kind) &&
         eventSourceRefusal(req.params.workspaceId!, name);
       if (refused) return refused;
+      const excluded = checkLeftOut(
+        tested.source.kind,
+        leftOut,
+        tested.discovery,
+      );
+      if (!Array.isArray(excluded)) return excluded;
       // An API source's text field is locked as a string from the start.
       const connectorId = id("conn"),
         textField = pieceSettings(tested.source.settings)?.textField,
@@ -1665,12 +1890,14 @@ export const dataRoutes: MockRoute[] = [
         source: tested.source,
         createdAt: at,
         updatedAt: at,
+        ...(excluded.length ? { excluded } : {}),
+        ...(every ? { every } : {}),
       };
       connectors.set(c.id, c);
       lock?.();
       return ok({
         connector: toConnector(c),
-        discovery: discoveryJson(tested.discovery),
+        discovery: discoveryJson(tested.discovery, excluded),
       } satisfies ConnectorResponse);
     },
   },
@@ -1702,10 +1929,17 @@ export const dataRoutes: MockRoute[] = [
         textChanged = false,
         lock: (() => void) | undefined,
         // Slack through Helix's app: its binding to store (null: none).
-        slackApp: StoredConnector["slackApp"] | null | undefined;
+        slackApp: StoredConnector["slackApp"] | null | undefined,
+        // The tables it leaves out: as asked (undefined keeps them), then
+        // as stored once checked against its test.
+        leftOut: string[] | undefined,
+        excluded = [...(c.excluded ?? [])];
       if (body.config !== undefined && body.config !== null) {
         // A blank credential keeps the stored one.
         const config = structuredClone(body.config) as Record<string, any>;
+        leftOut = takeLeftOut(config);
+        const cannot = exclusionRefusal(c.kind, config, leftOut);
+        if (cannot) return cannot;
         // protojson's field: sap_hana's is sapHana.
         const key = c.kind.replace(/_([a-z])/g, (_, l: string) =>
           l.toUpperCase(),
@@ -1771,8 +2005,26 @@ export const dataRoutes: MockRoute[] = [
           c.kind === "slack" &&
           (c.slackApp || config.slack?.helixApp)
         ) {
+          // Back to a token it leaves out what the save says, checked
+          // against the token's test; through the app, or switching to
+          // it, it reads every table (updateSlackConnector).
+          const toToken =
+            !config.slack?.helixApp &&
+            !!String(config.slack?.botToken || "").trim();
+          if (!toToken && leftOut?.length)
+            return fail("INVALID_ARGUMENT", SLACK_APP_READS_EVERY_TABLE);
           const updated = updateSlackApp(c, config);
           if ("status" in updated) return updated;
+          if (toToken) {
+            const checked = checkLeftOut(
+              "slack",
+              leftOut,
+              updated.discovery!,
+              c.excluded,
+            );
+            if (!Array.isArray(checked)) return checked;
+            excluded = checked;
+          } else excluded = [];
           source = updated.source;
           slackApp = updated.slackApp;
           discovery = updated.discovery;
@@ -1808,9 +2060,28 @@ export const dataRoutes: MockRoute[] = [
             );
           const tested = testSource(c.workspaceId, config, true);
           if ("status" in tested) return tested;
+          const checked = checkLeftOut(
+            c.kind,
+            leftOut,
+            tested.discovery,
+            c.excluded,
+          );
+          if (!Array.isArray(checked)) return checked;
+          // Syncing a table left out again reads more with the member's
+          // access, which only they may do.
           if (
-            JSON.stringify(tested.source.settings) !==
-              JSON.stringify(c.source.settings) &&
+            req.principal.user.id !== c.account.userId &&
+            (c.excluded ?? []).some((t) => !checked.includes(t))
+          )
+            return refusedFor(
+              "ACCOUNT_OWNER_ONLY",
+              `Only ${connectedBy(c, c.account)} can sync a table ${c.name} leaves out: it reads with their ${kindName(c.kind)} access. You can leave more out`,
+            );
+          excluded = checked;
+          if (
+            (JSON.stringify(tested.source.settings) !==
+              JSON.stringify(c.source.settings) ||
+              changedTables(excluded, c.excluded)) &&
             syncsOf(c.id).some(live)
           )
             return fail(
@@ -1896,9 +2167,18 @@ export const dataRoutes: MockRoute[] = [
               "INVALID_ARGUMENT",
               "these settings connect to a different server; enter the credential again",
             );
+          const checked = checkLeftOut(
+            c.kind,
+            leftOut,
+            tested.discovery,
+            c.excluded,
+          );
+          if (!Array.isArray(checked)) return checked;
+          excluded = checked;
           if (
-            JSON.stringify(tested.source.settings) !==
-              JSON.stringify(c.source.settings) &&
+            (JSON.stringify(tested.source.settings) !==
+              JSON.stringify(c.source.settings) ||
+              changedTables(excluded, c.excluded)) &&
             syncsOf(c.id).some(live)
           )
             return fail(
@@ -1923,10 +2203,14 @@ export const dataRoutes: MockRoute[] = [
         name !== undefined &&
         eventSourceRefusal(c.workspaceId, name, c);
       if (refused) return refused;
+      // A staged switch to Slack's app syncs by its token on its schedule,
+      // whatever it stops leaving out.
       const moved =
         !takesPieces(c.kind) &&
         !!source &&
-        JSON.stringify(source.settings) !== JSON.stringify(c.source.settings);
+        (JSON.stringify(source.settings) !==
+          JSON.stringify(c.source.settings) ||
+          (changedTables(excluded, c.excluded) && !slackApp?.staged));
       if (name !== undefined) c.name = name;
       // Saving settings or a credential clears a pause, and resumes the
       // connector at once (its next sync due now), as the WFE does.
@@ -1935,6 +2219,8 @@ export const dataRoutes: MockRoute[] = [
         c.source = source;
         delete c.paused;
       }
+      if (excluded.length) c.excluded = excluded;
+      else delete c.excluded;
       if (slackApp !== undefined) c.slackApp = slackApp || undefined;
       lock?.();
       c.updatedAt = now();
@@ -1945,7 +2231,7 @@ export const dataRoutes: MockRoute[] = [
         queueSync(c, true);
       return ok({
         connector: toConnector(c),
-        discovery: discovery ? discoveryJson(discovery) : null,
+        discovery: discovery ? discoveryJson(discovery, excluded) : null,
       } satisfies ConnectorResponse);
     },
   },
@@ -2043,6 +2329,43 @@ export const dataRoutes: MockRoute[] = [
       );
       if (!s) return fail("NOT_FOUND", "sync not found");
       advance(s);
+      return ok({ sync: toSync(s) } satisfies ConnectorSyncResponse);
+    },
+  },
+  {
+    // The backend's CancelConnectorSync: a live sync ends cancelled at once,
+    // writing nothing (the mock writes a sync's tables when it ends), and a
+    // follow-up waiting on it starts its clock, as after any end. A second
+    // cancel returns it; one that ended otherwise, or a pushed connection's
+    // (an API source, a SharePoint Server connection, Slack read through
+    // Helix's app), is refused.
+    method: "POST",
+    path: `${BASE}/connector-syncs/{id}:cancel`,
+    handle: (req) => {
+      const denied = access(req, true);
+      if (denied) return denied;
+      const s = syncs.find(
+        (x) =>
+          x.id === req.params.id && x.workspaceId === req.params.workspaceId,
+      );
+      if (!s) return fail("NOT_FOUND", "sync not found");
+      advance(s);
+      const c = connectors.get(s.connectorId);
+      if (
+        takesPieces(c?.kind || "") ||
+        c?.kind === "sharepoint_server" ||
+        (c?.slackApp && !c.slackApp.staged)
+      )
+        return fail(
+          "FAILED_PRECONDITION",
+          "this connection syncs as its data arrives; its syncs can't be cancelled",
+        );
+      if (s.status === "CONNECTOR_SYNC_STATUS_CANCELLED")
+        return ok({ sync: toSync(s) } satisfies ConnectorSyncResponse);
+      if (!live(s))
+        return fail("FAILED_PRECONDITION", "the sync has already ended");
+      s.status = "CONNECTOR_SYNC_STATUS_CANCELLED";
+      s.finishedAt = now();
       return ok({ sync: toSync(s) } satisfies ConnectorSyncResponse);
     },
   },

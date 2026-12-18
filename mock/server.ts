@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage } from "node:http";
 import { compileTemplate, matchTemplate } from "../src/shared/route-template";
 import { fail, type MockReply, type Principal } from "./http";
+import { handleInvited, invitationLinks } from "./invited";
 import { handleReminders, mockReminders } from "./reminders";
 import { handleSharedDashboard } from "./routes/dashboards";
 import { mockFeedback } from "./routes/feedback";
@@ -352,6 +353,11 @@ const server = createServer(async (req, res) => {
         res.end(JSON.stringify({ feedback: mockFeedback() }));
         return;
       }
+      if (url.pathname === "/__mock/invitations" && req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ invitations: invitationLinks() }));
+        return;
+      }
       if (url.pathname === "/__mock/password-resets" && req.method === "GET") {
         const resets = [...db.passwordResets].map(([token, userId]) => ({
           email: db.users.get(userId)?.email,
@@ -387,6 +393,7 @@ const server = createServer(async (req, res) => {
     }
     if (handleTeam(req, res, url, raw)) return;
     if (await handleWorkos(req, res, url, raw)) return;
+    if (handleInvited(req, res, url)) return;
     if (handleBillingPage(req, res, url, raw)) return;
     if (handleConnectPage(req, res, url, raw)) return;
     if (handleDirectoryPage(req, res, url)) return;

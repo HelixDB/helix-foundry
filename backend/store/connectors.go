@@ -24,7 +24,7 @@ func utcPtr(t *time.Time) any {
 const connectorColumns = `id, workspace_id, kind, name, config, secret_ciphertext, secret_key_id,
        secret_hint, created_by_user_id, created_at, updated_at, sync_every_seconds, next_sync_at, schedule_paused, change_cursor,
        account_id, account_user_id, account_label, account_generation, account_broken, account_broken_at, account_checked_at,
-       account_connected_at, account_identity, pushed`
+       account_connected_at, account_identity, pushed, excluded_tables`
 
 // CreateConnector stores a new connector. One with an Account is a signed-in
 // connector's first sign-in: generation 1, connected and vended for now. An
@@ -42,11 +42,11 @@ func (s *mysqlDB) CreateConnector(ctx context.Context, c *model.Connector) error
 INSERT INTO connectors
   (id, workspace_id, kind, name, config, secret_ciphertext, secret_key_id, secret_hint, created_by_user_id,
    sync_every_seconds, next_sync_at, account_id, account_user_id, account_label, account_identity, account_generation,
-   account_checked_at, account_connected_at, pushed)
-VALUES (?, ?, ?, ?, CAST(? AS JSON), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, `+connected+`, `+connected+`, ?)`,
+   account_checked_at, account_connected_at, pushed, excluded_tables)
+VALUES (?, ?, ?, ?, CAST(? AS JSON), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, `+connected+`, `+connected+`, ?, CAST(? AS JSON))`,
 			c.ID, c.WorkspaceID, c.Kind, c.Name, string(c.Config), c.SecretCiphertext, c.SecretKeyID,
 			c.SecretHint, c.CreatedByUserID, c.SyncEverySeconds, utcPtr(c.NextSyncAt), accountID, accountUser, accountLabel, accountIdentity,
-			generation, c.Pushed || model.TakesPieces(c.Kind),
+			generation, c.Pushed || model.TakesPieces(c.Kind), excludedTablesJSON(c.ExcludedTables),
 		); err != nil {
 			return err
 		}
@@ -91,6 +91,10 @@ func (s *mysqlDB) updateConnector(ctx context.Context, workspaceID, id string, u
 			// New settings may point elsewhere, so the change cursor no longer applies.
 			assignments = append(assignments, "change_cursor=NULL")
 		}
+	}
+	if update.ExcludedTables != nil {
+		assignments = append(assignments, "excluded_tables=CAST(? AS JSON)")
+		args = append(args, excludedTablesJSON(*update.ExcludedTables))
 	}
 	if pushed != nil {
 		assignments = append(assignments, "pushed=?")
@@ -500,6 +504,45 @@ ORDER BY c.id LIMIT ?`, append(args, limit)...)
 	return out, rows.Err()
 }
 
+// ListCancelledFirstReads lists connectors of kinds with no change cursor
+// that had a sync cancelled in the last within after one of its attempts
+// began (attempts > 0), and have no live sync. Such a sync was a first read
+// that may have taken something on the source, such as a replication slot,
+// and stored no cursor to say so, so ListStrandedConnectorCursors never
+// finds it: one cancelled while it waited for a retry has no worker left to
+// give it back. A connector with a live sync is left to that sync, whose
+// own first read takes the slot up again. Driven by the cancelled syncs
+// (connector_syncs_claim_idx's status), which are few.
+func (s *mysqlDB) ListCancelledFirstReads(ctx context.Context, kinds []string, within time.Duration, limit int) ([]*model.Connector, error) {
+	if len(kinds) == 0 {
+		return nil, nil
+	}
+	args := make([]any, 0, len(kinds)+2)
+	for _, k := range kinds {
+		args = append(args, k)
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT "+connectorColumns+`
+FROM connectors c
+WHERE c.change_cursor IS NULL AND c.kind IN (`+idPlaceholders(len(kinds))+`)
+  AND c.id IN (SELECT s.connector_id FROM connector_syncs s
+    WHERE s.status = 'cancelled' AND s.attempts > 0 AND s.finished_at > NOW(6) - INTERVAL ? MICROSECOND)
+  AND NOT EXISTS (SELECT 1 FROM connector_syncs s WHERE s.connector_id = c.id AND s.active_key = 1)
+ORDER BY c.id LIMIT ?`, append(args, within.Microseconds(), limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("list cancelled first reads: %w", err)
+	}
+	defer rows.Close()
+	var out []*model.Connector
+	for rows.Next() {
+		c, err := scanConnector(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan cancelled first read: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 // ClearConnectorCursor forgets cursor once what it held on the source is
 // released. A cursor a sync has since replaced, or one a live sync is
 // reading, stays.
@@ -517,7 +560,7 @@ WHERE id=? AND change_cursor = CAST(? AS JSON)
 func scanConnector(scanner rowScanner) (*model.Connector, error) {
 	var c model.Connector
 	var config string
-	var createdBy, paused, cursor sql.NullString
+	var createdBy, paused, cursor, excluded sql.NullString
 	var every sql.NullInt64
 	var next sql.NullTime
 	var accountID, accountUser, accountLabel, accountIdentity, broken sql.NullString
@@ -527,7 +570,7 @@ func scanConnector(scanner rowScanner) (*model.Connector, error) {
 		&c.ID, &c.WorkspaceID, &c.Kind, &c.Name, &config, &c.SecretCiphertext, &c.SecretKeyID,
 		&c.SecretHint, &createdBy, &c.CreatedAt, &c.UpdatedAt, &every, &next, &paused, &cursor,
 		&accountID, &accountUser, &accountLabel, &generation, &broken, &brokenAt, &checkedAt, &connectedAt, &accountIdentity,
-		&c.Pushed,
+		&c.Pushed, &excluded,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, ErrNotFound
@@ -535,6 +578,11 @@ func scanConnector(scanner rowScanner) (*model.Connector, error) {
 		return nil, err
 	}
 	c.Config = []byte(config)
+	if excluded.Valid {
+		if err := json.Unmarshal([]byte(excluded.String), &c.ExcludedTables); err != nil {
+			return nil, fmt.Errorf("read connector %s excluded tables: %w", c.ID, err)
+		}
+	}
 	if createdBy.Valid {
 		c.CreatedByUserID = &createdBy.String
 	}
@@ -558,4 +606,13 @@ func scanConnector(scanner rowScanner) (*model.Connector, error) {
 			ConnectedAt: timePtr(connectedAt)}
 	}
 	return &c, nil
+}
+
+// excludedTablesJSON is tables as stored: a JSON array, NULL for none.
+func excludedTablesJSON(tables []string) any {
+	if len(tables) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(tables) // strings always encode
+	return string(b)
 }

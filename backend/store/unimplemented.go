@@ -349,6 +349,10 @@ func (u Unimplemented) FinishConnectorSync(context.Context, string, string, mode
 	u.unimplemented("FinishConnectorSync")
 	return nil
 }
+func (u Unimplemented) CancelConnectorSync(context.Context, string, string, *time.Time, time.Duration) (*model.ConnectorSync, error) {
+	u.unimplemented("CancelConnectorSync")
+	return nil, nil
+}
 func (u Unimplemented) RequeueConnectorSync(context.Context, string, string) error {
 	u.unimplemented("RequeueConnectorSync")
 	return nil
@@ -375,6 +379,10 @@ func (u Unimplemented) UpdateConnectorCursor(context.Context, string, int, json.
 }
 func (u Unimplemented) ListStrandedConnectorCursors(context.Context, []string, int) ([]*model.Connector, error) {
 	u.unimplemented("ListStrandedConnectorCursors")
+	return nil, nil
+}
+func (u Unimplemented) ListCancelledFirstReads(context.Context, []string, time.Duration, int) ([]*model.Connector, error) {
+	u.unimplemented("ListCancelledFirstReads")
 	return nil, nil
 }
 func (u Unimplemented) ClearConnectorCursor(context.Context, string, json.RawMessage) error {
@@ -491,6 +499,10 @@ func (u Unimplemented) DeleteExpiredEventSyncs(context.Context, time.Time, int) 
 }
 func (u Unimplemented) PruneConnectorTables(context.Context, string, string, []string, string, string) ([]string, error) {
 	u.unimplemented("PruneConnectorTables")
+	return nil, nil
+}
+func (u Unimplemented) DropExcludedConnectorTables(context.Context, string, string, []string, string, string) ([]string, error) {
+	u.unimplemented("DropExcludedConnectorTables")
 	return nil, nil
 }
 func (u Unimplemented) ListConnectorDocuments(context.Context, string, string, string, int) ([]model.ConnectorDocument, error) {

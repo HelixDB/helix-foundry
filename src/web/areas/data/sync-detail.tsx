@@ -10,12 +10,14 @@ import {
   formatNumber,
   formatRelative,
 } from "../../kit";
-import { isLiveSync, syncBadge, syncDuration } from "./model";
+import { cancelledNote, isLiveSync, syncBadge, syncDuration } from "./model";
 
 // One sync of a connection, opened from its Recent syncs row: its status,
 // when it was queued, started and finished, how long it ran, its attempts,
 // when a queued one runs next, the rows its tables held after it and, for
-// one that failed, why, in full, to select or copy.
+// one that failed, why, in full, to select or copy. A cancelled one says
+// what it kept: nothing is rolled back, as after a failure, and one that
+// never ran changed nothing.
 
 export function SyncDetailDialog({
   sync: s,
@@ -48,6 +50,9 @@ export function SyncDetailDialog({
       onClose={onClose}
       footer={<Button onClick={onClose}>Close</Button>}
     >
+      {cancelledNote(s) && (
+        <p className="dc-sync-detail-note">{cancelledNote(s)}.</p>
+      )}
       <KeyValue
         items={[
           { label: "Queued", value: at(s.createdAt) },

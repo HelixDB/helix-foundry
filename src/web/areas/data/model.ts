@@ -4,6 +4,7 @@ import type {
   ClickHouseConnectorConfig,
   Connector,
   ConnectorConfig,
+  CreateConnectorRequest,
   ConnectorForeignKey,
   ConnectorKindName,
   ConnectorSync,
@@ -582,16 +583,140 @@ const TABLE_CHOICE_KINDS = [
   "mongodb",
   "convex",
   "powerbi",
+  "sevdesk",
 ] as const;
 /**
  * Kinds whose test lists tables to choose from: the databases, S3, the
  * warehouses, MongoDB's collections, Convex's tables, Power BI's semantic
- * models and Notion's databases.
+ * models, Notion's databases and sevdesk's lists.
  */
 export const hasTableChoice = (
   kind: string,
 ): kind is DatabaseKind | (typeof TABLE_CHOICE_KINDS)[number] =>
   isDatabase(kind) || (TABLE_CHOICE_KINDS as readonly string[]).includes(kind);
+/**
+ * Kinds whose connections may leave tables out (ConnectorConfig.excludedTables):
+ * every kind Helix reads whose settings don't choose tables. An API or Clay
+ * source and a SharePoint Server connection are sent their rows; Slack through
+ * Helix's app reads every table (the form leaves it out).
+ *
+ * @example
+ * canLeaveTablesOut("klaviyo"); // true
+ * canLeaveTablesOut("postgres"); // false: it chooses its tables
+ * canLeaveTablesOut("events"); // false
+ * canLeaveTablesOut("clay"); // false
+ * canLeaveTablesOut("apollo"); // true
+ */
+export const canLeaveTablesOut = (kind: string) =>
+  isKnownKind(kind) &&
+  !hasTableChoice(kind) &&
+  !isEventSource(kind) &&
+  kind !== "sharepoint_server";
+
+/**
+ * The tables a connection leaves out, sorted.
+ *
+ * @example
+ * leftOutTables({ klaviyo: {}, excludedTables: { tables: ["profiles", "list_members"] } }); // ["list_members", "profiles"]
+ * leftOutTables(undefined); // []
+ */
+export const leftOutTables = (config: ConnectorConfig | null | undefined) =>
+  [...(config?.excludedTables?.tables || [])].sort();
+
+/**
+ * The tables to tick or leave out, sorted and each once: a test's (`tested`),
+ * else, before one, those the connection's syncs hold; with those it leaves
+ * out already either way, which a test may no longer list.
+ *
+ * @example
+ * exclusionChoices(["orders", "customers"], ["orders"], ["profiles"]); // ["customers", "orders", "profiles"]
+ * exclusionChoices(null, ["orders"], ["profiles"]); // ["orders", "profiles"]
+ */
+export function exclusionChoices(
+  tested: readonly string[] | null,
+  synced: readonly string[],
+  leftOut: readonly string[],
+): string[] {
+  return [...new Set([...(tested ?? synced), ...leftOut])].sort();
+}
+
+/**
+ * Why tables left out can't be saved, as the WFE refuses them: every table
+ * the test lists left out; "" when they can.
+ *
+ * @example
+ * exclusionProblem(["orders", "profiles"], new Set(["orders", "profiles"])); // "Keep at least one table syncing."
+ * exclusionProblem(["orders", "profiles"], new Set(["profiles"])); // ""
+ * exclusionProblem([], new Set()); // ""
+ */
+export function exclusionProblem(
+  tested: readonly string[],
+  leftOut: ReadonlySet<string>,
+): string {
+  return tested.length && tested.every((t) => leftOut.has(t))
+    ? "Keep at least one table syncing."
+    : "";
+}
+
+/**
+ * config with the tables it leaves out, sorted: set even when empty, so an
+ * edit that ticks every table again syncs them all.
+ *
+ * @example
+ * withLeftOut({ klaviyo: {} }, new Set(["profiles"])); // { klaviyo: {}, excludedTables: { tables: ["profiles"] } }
+ */
+export function withLeftOut<C extends ConnectorConfig>(
+  config: C,
+  leftOut: ReadonlySet<string>,
+): C {
+  return { ...config, excludedTables: { tables: [...leftOut].sort() } };
+}
+
+/**
+ * sevdesk's tables, in sevdesk.go's sevdeskTables order. They never change,
+ * so the form offers them before a test, which then asks sevdesk for the
+ * chosen lists alone.
+ */
+export const SEVDESK_TABLES = [
+  "contacts",
+  "contact_addresses",
+  "communication_ways",
+  "accounting_contacts",
+  "invoices",
+  "invoice_positions",
+  "credit_notes",
+  "credit_note_positions",
+  "orders",
+  "order_positions",
+  "vouchers",
+  "voucher_positions",
+  "check_accounts",
+  "check_account_transactions",
+  "transaction_bookings",
+  "accounts",
+  "accounting_types",
+  "parts",
+  "tags",
+  "tag_relations",
+] as const;
+/**
+ * The tables a kind's form offers before a test: sevdesk's, which are
+ * fixed; none for a kind whose test finds its tables.
+ */
+export const fixedTables = (kind: string): readonly string[] | undefined =>
+  kind === "sevdesk" ? SEVDESK_TABLES : undefined;
+/**
+ * The tables a test sends: a kind with fixed tables tests the chosen ones
+ * alone (every one: [], none: "none", which isn't tested); any other kind
+ * tests every table, to list them.
+ */
+export function testTables(
+  kind: string,
+  chosen: ReadonlySet<string>,
+): string[] | "none" {
+  const fixed = fixedTables(kind);
+  return fixed ? tableSelection([...fixed], chosen) : [];
+}
 /**
  * A Notion form's tables and pages, as its config sends them: the pages
  * always, so an edit says what it chose rather than keeping the stored
@@ -653,6 +778,24 @@ export const isLiveSync = (s?: ConnectorSync | null) =>
   s?.status === "CONNECTOR_SYNC_STATUS_RUNNING";
 
 /**
+ * A connection's live syncs, newest first, each once: its last sync (the
+ * polled copy, which is newer) and those of its history. Cancel sync stops
+ * them in this order, so a follow-up waiting behind the running sync goes
+ * first and stopping the running one queues nothing next.
+ *
+ * @example
+ * liveSyncs(running, [followUp, running, done]); // [followUp, running]
+ */
+export const liveSyncs = (
+  current: ConnectorSync | null | undefined,
+  history: ConnectorSync[],
+): ConnectorSync[] =>
+  [...(current ? [current] : []), ...history]
+    .filter((s, i, all) => all.findIndex((x) => x.id === s.id) === i)
+    .filter(isLiveSync)
+    .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+
+/**
  * How long a finished sync ran, from when it started (else was queued) to
  * when it finished; "—" while either is unknown.
  *
@@ -672,6 +815,62 @@ export function syncDuration(
     : secs < 3600
       ? `${Math.floor(secs / 60)}m ${secs % 60}s`
       : `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m`;
+}
+
+/**
+ * What Cancel sync does, said in its confirm: a cancelled sync ends as a
+ * failed one does, nothing rolled back (the backend's CancelConnectorSync).
+ */
+export const CANCEL_SYNC_TEXT =
+  "It stops now. Tables it has already read keep their new data, as after a failed sync; the rest keep what they had.";
+
+/** What a cancelled sync that ran kept, in its details and its row. */
+export const CANCELLED_SYNC_NOTE = "Tables it finished keep their new data";
+
+/** What a sync cancelled while queued, before any attempt ran, kept. */
+export const CANCELLED_UNRUN_NOTE = "Cancelled before it ran; no table changed";
+
+/**
+ * What a sync kept, said once it was cancelled: tables an attempt of it
+ * finished keep their new data, unless none started (`startedAt` is its
+ * first attempt's, kept across retries); undefined for any other sync.
+ *
+ * @example
+ * cancelledNote({ id: "s", status: "CONNECTOR_SYNC_STATUS_CANCELLED" }); // "Cancelled before it ran; no table changed"
+ * cancelledNote({ id: "s", status: "CONNECTOR_SYNC_STATUS_FAILED" }); // undefined
+ */
+export const cancelledNote = (
+  s: Pick<ConnectorSync, "status" | "startedAt">,
+) =>
+  s.status !== "CONNECTOR_SYNC_STATUS_CANCELLED"
+    ? undefined
+    : s.startedAt
+      ? CANCELLED_SYNC_NOTE
+      : CANCELLED_UNRUN_NOTE;
+
+/**
+ * A sync's Recent syncs details: a cancelled one says what it kept (an
+ * earlier attempt's error is in its details; one that never ran only
+ * that), any other why its last attempt failed, else how long it took and
+ * its attempts; "—" for none.
+ *
+ * @example
+ * syncSummary({ id: "s", status: "CONNECTOR_SYNC_STATUS_CANCELLED", startedAt: "2026-12-01T10:00:00Z" }); // "Tables it finished keep their new data"
+ * syncSummary({ id: "s", error: "bad key" }); // "bad key"
+ */
+export function syncSummary(s: ConnectorSync) {
+  const cancelled = cancelledNote(s);
+  if (s.error && !cancelled) return s.error;
+  if (cancelled === CANCELLED_UNRUN_NOTE) return cancelled;
+  return (
+    [
+      cancelled,
+      s.finishedAt && `Took ${syncDuration(s)}`,
+      (s.attempts || 0) > 1 && `${s.attempts} attempts`,
+    ]
+      .filter(Boolean)
+      .join(" · ") || "—"
+  );
 }
 
 /**
@@ -696,6 +895,8 @@ export function syncBadge(
       return { status: "succeeded", label: "Synced" };
     case "CONNECTOR_SYNC_STATUS_FAILED":
       return { status: "failed", label: "Failed" };
+    case "CONNECTOR_SYNC_STATUS_CANCELLED":
+      return { status: "canceled", label: "Cancelled" };
     default:
       return { status: "draft", label: "Not synced" };
   }
@@ -712,6 +913,18 @@ export function syncBadge(
  */
 export const pausedReason = (c: Pick<Connector, "schedule" | "lastSync">) =>
   isLiveSync(c.lastSync) ? "" : c.schedule?.pausedReason || "";
+
+/**
+ * Whether a connector is manual only (its schedule's `everySeconds` "-1"):
+ * nothing reads its source until someone presses Sync now, so nothing
+ * Foundry does on its own (GitHub's install return included) syncs it.
+ *
+ * @example
+ * manualOnly({ schedule: { everySeconds: "-1" } }); // true
+ * manualOnly({ schedule: { everySeconds: "0" } }); // false
+ */
+export const manualOnly = (c: Pick<Connector, "schedule">) =>
+  c.schedule?.everySeconds === "-1";
 
 /**
  * A connector as a status badge: its newest sync's (syncBadge), unless its
@@ -3443,6 +3656,25 @@ export function atlassianSite(text: string): string {
 }
 
 /**
+ * A new connection's create request. Off `automatic`, it is manual only from
+ * the start (sync_every_seconds -1): no scheduled sync comes before someone
+ * presses Sync now, and the form starts none.
+ *
+ * @example
+ * newConnection("Billing", { stripe: { apiKey: "sk_test_1" } }, false);
+ * // { name: "Billing", config: { stripe: … }, syncEverySeconds: "-1" }
+ */
+export const newConnection = (
+  name: string,
+  config: ConnectorConfig,
+  automatic: boolean,
+): CreateConnectorRequest => ({
+  name,
+  config,
+  ...(automatic ? {} : { syncEverySeconds: "-1" }),
+});
+
+/**
  * The config a form sends to test, create or update a connector. `tables`
  * is the database or S3 sync selection; empty means every table. Blank
  * optional fields are left for the WFE's defaults.
@@ -3487,7 +3719,12 @@ export function toConfig(
         },
       };
     case "sevdesk":
-      return { sevdesk: { apiKey: form.apiKey.trim() } };
+      return {
+        sevdesk: {
+          apiKey: form.apiKey.trim(),
+          ...(tables.length ? { tables } : {}),
+        },
+      };
     case "dealhub":
       return {
         dealhub: {
