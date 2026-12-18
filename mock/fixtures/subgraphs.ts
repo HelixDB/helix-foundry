@@ -4,7 +4,7 @@ import { seedTenant } from "../routes/databases";
 import { ACME_GENERAL } from "../routes/documents";
 import { ontologyById, seedOntology } from "../routes/ontologies";
 import { loadNow } from "../routes/loads";
-import { moveLoadTo, seedVersions } from "../routes/ontology";
+import { moveLoadTo, ontologyVersion, seedVersions } from "../routes/ontology";
 import { splitDefinition } from "../routes/ontology-revise";
 import { db } from "../state";
 import contractsBundle from "./agent-bundle-contracts.json";
@@ -115,7 +115,47 @@ export const ACME_REFUSED: OntologyPartition = {
 /** "Contracts by area": its ontology, and the versions it starts with. */
 export const AREAS_ONTOLOGY = "ont_acme_areas",
   AREAS_WHOLE = "ver_areas_1",
-  AREAS_SPLIT = "ver_areas_2";
+  AREAS_SPLIT = "ver_areas_2",
+  // seedReloadFixture's version: the split with a table both subgraphs read.
+  AREAS_SHARED = "ver_areas_3";
+
+/**
+ * A mapping of `core` that reads Stripe's invoices table, which billing's
+ * `invoices` mapping reads too: it creates the customer an invoice names.
+ */
+export const INVOICE_CUSTOMERS = `
+[mappings.invoice_customers]
+source = "src_07e1ecea14a36bd9"
+
+[mappings.invoice_customers.bind.customer]
+type = "Customer"
+key = { customer_id = "customer_id" }
+missing = "create"
+`;
+
+// Its file as the engine stores a draft's, with its four rules and
+// constraint all evaluated; `mappings` added to its mappings.toml.
+function contractsWhole(mappings = "") {
+  const ontology_toml = canonicalOntology(contractsBundle.ontology_toml);
+  const mappings_toml = contractsBundle.mappings_toml + mappings;
+  return {
+    ...structuredClone(contractsBundle),
+    ontology_toml,
+    mappings_toml,
+    draft: {
+      ...structuredClone(contractsBundle.draft),
+      ontology_toml,
+      mappings_toml,
+    },
+    rules: { count: 5, evaluated: 5 },
+  };
+}
+const AREAS_TABLES = ["customers", "invoices"].map((table) => ({
+  connectorId: "conn_acme_stripe",
+  table,
+}));
+const AREAS_GOAL =
+  "Contracts with our customers: who we signed with and what they are billed.";
 
 /**
  * Seeds Acme's "Contracts by area", once: on its own database (`areas`),
@@ -143,25 +183,11 @@ export function seedSubgraphFixture() {
     createdAt: "2026-09-21T09:30:00.000Z",
     deletedAt: null,
   });
-  // Its file as the engine stores a draft's, with its four rules and
-  // constraint all evaluated.
-  const ontology_toml = canonicalOntology(contractsBundle.ontology_toml);
-  const whole = {
-    ...structuredClone(contractsBundle),
-    ontology_toml,
-    draft: { ...structuredClone(contractsBundle.draft), ontology_toml },
-    rules: { count: 5, evaluated: 5 },
-  };
+  const whole = contractsWhole();
   // As the mock's Revise stores a split of it.
   const revised = splitDefinition(whole, CONTRACTS_SPLIT);
   if (revised.status !== "revised" || !revised.definition)
     throw new Error("the contracts draft no longer takes CONTRACTS_SPLIT");
-  const tables = ["customers", "invoices"].map((table) => ({
-    connectorId: "conn_acme_stripe",
-    table,
-  }));
-  const goal =
-    "Contracts with our customers: who we signed with and what they are billed.";
   seedVersions(
     [
       {
@@ -182,8 +208,8 @@ export function seedSubgraphFixture() {
             rules: whole.rules,
           }),
         },
-        goal,
-        tables,
+        goal: AREAS_GOAL,
+        tables: AREAS_TABLES,
         documentSetIds: [ACME_GENERAL],
         attempts: 1,
         resultVersionId: AREAS_SPLIT,
@@ -198,9 +224,9 @@ export function seedSubgraphFixture() {
         workspaceId: ws,
         ontologyId: AREAS_ONTOLOGY,
         status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
-        goal,
+        goal: AREAS_GOAL,
         title: "Customer contracts and billing",
-        tables,
+        tables: AREAS_TABLES,
         documentSetIds: [ACME_GENERAL],
         attempts: 1,
         resultVersionId: AREAS_WHOLE,
@@ -245,4 +271,75 @@ export function seedSubgraphFixture() {
   loadNow(ontologyById(AREAS_ONTOLOGY)!, AREAS_WHOLE);
   if (!moveLoadTo(AREAS_ONTOLOGY, AREAS_SPLIT)?.moved)
     throw new Error("the fixture's load did not move to its split");
+}
+
+/**
+ * Seeds "Contracts by area" (seedSubgraphFixture) with a third version,
+ * current and loaded in full, for subgraph reloads: version 2 with
+ * INVOICE_CUSTOMERS added, so Stripe's invoices table is read by both
+ * `core` and `billing`. Its load is written at version 3 (no move), so it
+ * records the snapshot of every table it maps. Once, like the fixture.
+ */
+export function seedReloadFixture() {
+  seedSubgraphFixture();
+  if (ontologyVersion(AREAS_ONTOLOGY, AREAS_SHARED)) return;
+  const ws = "ws_acme",
+    user = "usr_ada",
+    at = "2026-09-24T10:00:00.000Z";
+  const revised = splitDefinition(
+    contractsWhole(INVOICE_CUSTOMERS),
+    CONTRACTS_SPLIT,
+  );
+  if (revised.status !== "revised" || !revised.definition)
+    throw new Error(
+      "the shared contracts draft no longer takes CONTRACTS_SPLIT",
+    );
+  seedVersions(
+    [
+      {
+        id: "gen_areas_3",
+        workspaceId: ws,
+        ontologyId: AREAS_ONTOLOGY,
+        status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
+        // An edit of version 2 (no split): it reads what version 2 reads.
+        revision: {
+          parentVersionId: AREAS_SPLIT,
+          dryRun: false,
+          resultJson: JSON.stringify({
+            status: "revised",
+            findings: [],
+            cards: [],
+            rules: { count: 5, evaluated: 5 },
+          }),
+        },
+        goal: AREAS_GOAL,
+        tables: AREAS_TABLES,
+        documentSetIds: [ACME_GENERAL],
+        attempts: 1,
+        resultVersionId: AREAS_SHARED,
+        requestedByUserId: user,
+        createdAt: at,
+        startedAt: at,
+        finishedAt: at,
+        nextAttemptAt: at,
+      },
+    ],
+    [
+      {
+        id: AREAS_SHARED,
+        workspaceId: ws,
+        ontologyId: AREAS_ONTOLOGY,
+        version: 3,
+        format: "ONTOLOGY_FORMAT_AGENT_BUNDLE",
+        definition: { ...revised.definition, parent_version_id: AREAS_SPLIT },
+        source: "ONTOLOGY_SOURCE_MANUAL",
+        generationId: "gen_areas_3",
+        createdByUserId: user,
+        createdAt: at,
+        documentSetIds: [ACME_GENERAL],
+      },
+    ],
+    { ontologyId: AREAS_ONTOLOGY, versionId: AREAS_SHARED },
+  );
+  loadNow(ontologyById(AREAS_ONTOLOGY)!, AREAS_SHARED);
 }

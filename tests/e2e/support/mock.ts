@@ -296,6 +296,24 @@ export const mock = {
     // result carries the draft's one open Lint finding.
     subgraphSplit?: boolean;
     subgraphFixture?: boolean;
+    // Subgraph reloads (mock/routes/loads.ts): seeds the fixture's third
+    // version, current and loaded in full (splitAndLoad); how the next
+    // reloads end; false, moving a load to another version in place is off;
+    // per subgraph, the tables synced since its last write, why it can't
+    // be reloaded, the open reviews its next reload leaves, and the
+    // documents it waits for.
+    reloadFixture?: boolean;
+    reloadOutcome?:
+      | "fail"
+      | "interrupted"
+      | "not_confined"
+      | "outside_selection"
+      | "budget_exhausted";
+    remapInPlace?: boolean;
+    tablesBehind?: Record<string, number>;
+    reloadBlocked?: Record<string, string>;
+    reloadUnsettled?: Record<string, number>;
+    documentsWaiting?: Record<string, number>;
     // The advice on planning suggests planning ("plan", its reason "sales,
     // support and staffing") or one draft (the default) for every goal.
     planAdvice?: "plan" | "one_draft";
@@ -679,6 +697,17 @@ export async function createFirstOntology(page: Page): Promise<string> {
 export const CONTRACT = readFileSync(
   new URL("../../../mock/fixtures/contract.md", import.meta.url),
 );
+
+/**
+ * Seeds Acme's "Contracts by area" split into `core` and `billing`, its
+ * third version current and loaded in full, Stripe's invoices table read
+ * by both subgraphs (mock/fixtures/subgraphs.ts seedReloadFixture): the
+ * ontology and version a subgraph reload starts from.
+ */
+export async function splitAndLoad() {
+  await mock.configure({ reloadFixture: true });
+  return { ontologyId: "ont_acme_areas", versionId: "ver_areas_3" };
+}
 
 /**
  * Makes Customer contracts' version 3, the contracts draft, current from

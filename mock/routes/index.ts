@@ -35,7 +35,7 @@ import { usageRoutes } from "./usage";
 import { workflowRoutes } from "./workflows";
 import { workspaceRoutes } from "./workspaces";
 // Last: it seeds through the areas above, once they are all read.
-import { seedSubgraphFixture } from "../fixtures/subgraphs";
+import { seedReloadFixture, seedSubgraphFixture } from "../fixtures/subgraphs";
 
 // A seed that spans areas runs after every area's own reset, which the
 // imports above registered: "Contracts by area" is an ontology, its
@@ -44,8 +44,12 @@ onReset(() => {
   if (process.env.MOCK_SUBGRAPH_FIXTURES) seedSubgraphFixture();
 });
 onConfig(() => {
-  if ((config as { subgraphFixture?: boolean }).subgraphFixture)
-    seedSubgraphFixture();
+  const seeds = config as {
+    subgraphFixture?: boolean;
+    reloadFixture?: boolean;
+  };
+  if (seeds.reloadFixture) seedReloadFixture();
+  else if (seeds.subgraphFixture) seedSubgraphFixture();
 });
 
 // Every WFE route the mock serves. An area adds a module next to these

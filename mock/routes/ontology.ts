@@ -211,6 +211,7 @@ import {
   liveJob,
   moveCurrentLoad,
   queueLoad,
+  reloadRunning,
 } from "./loads";
 import {
   comparableSchema,
@@ -246,6 +247,9 @@ type Knobs = {
   subgraphSplit?: boolean;
   // Seeds "Contracts by area" (../fixtures/subgraphs.ts).
   subgraphFixture?: boolean;
+  // Seeds "Contracts by area" with a third version, current and loaded in
+  // full, whose invoices table two subgraphs read (seedReloadFixture).
+  reloadFixture?: boolean;
   // Every revised result carries one Lint finding.
   reviseLint?: boolean;
   // How long a plan's generations (its proposal, its steps) are queued and
@@ -687,6 +691,7 @@ function seed() {
   delete knobs.oneValuedLinks;
   delete knobs.subgraphSplit;
   delete knobs.subgraphFixture;
+  delete knobs.reloadFixture;
   delete knobs.reviseLint;
   delete knobs.planStepMs;
 }
@@ -2779,6 +2784,13 @@ export const ontologyRoutes: MockRoute[] = [
         return fail(
           "FAILED_PRECONDITION",
           "the current ontology changed since you loaded it; reload and try again",
+        );
+      // A finding's Add this link moves the current load, which a running
+      // subgraph reload of it is writing (L5).
+      if (body.fillFinding && reloadRunning(scope.o.id))
+        return fail(
+          "FAILED_PRECONDITION",
+          "a subgraph reload of this load is running; try once it ends",
         );
       state.current.set(scope.o.id, v.id);
       pruneDecisions(scope.o.id, v);

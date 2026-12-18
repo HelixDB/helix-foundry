@@ -27,6 +27,7 @@ import type {
   FoundryLoadConnector,
   FoundryLoadMove,
   FoundryLoadSource,
+  FoundryLoadSubgraph,
   FoundryOntology,
   GraphJob,
   JobKind,
@@ -38,7 +39,11 @@ import type {
   LoadStatus,
   ReadFoundryGraphRequest,
   ReadFoundryGraphResponse,
+  ReloadFoundryLoadRequest,
 } from "../../src/shared/wfe";
+import { andList } from "../../src/web/areas/documents/model";
+import { subgraphName } from "../../src/web/areas/ontology/subgraphs";
+import { reloadReads, type ReloadReads } from "../subgraph-reads";
 import { HelixDateTime, type Value } from "../graph/store";
 import stripeRows from "../fixtures/stripe-rows.json";
 import { PEOPLE, type PersonRow } from "../fixtures/sales-graph";
@@ -83,7 +88,7 @@ import { PROD_STAMP, config, onReset } from "../state";
 import { tracked } from "./workflows";
 import { aiModel } from "./ai";
 import { isFoundryPro } from "./billing";
-import { storedConnector, workspaceConnectors } from "./data";
+import { connectionName, storedConnector, workspaceConnectors } from "./data";
 import { slackTableRows } from "./data-sources";
 import {
   beforeRead,
@@ -127,8 +132,10 @@ import {
   type StoredOntology,
 } from "./ontologies";
 import {
+  currentVersionOf,
   generationsEnded,
   ontologyVersion,
+  splitSubgraphsOn,
   versionInputs,
   versionScope,
 } from "./ontology";
@@ -218,6 +225,19 @@ import { sourceId } from "./ontology-agent";
 // (a load's `version` and `versionId`) is the version it is read at.
 
 type Outcome = "succeed" | "fail" | "sources_changed" | "budget_exhausted";
+/**
+ * How the next reloads end (`reloadOutcome`): `fail`, refused before
+ * writing (untouched: nothing follows); `interrupted`, stopped after it may
+ * have written, so a full refresh load of its version is queued; a remap's
+ * `not_confined` or `outside_selection`, the engine's refusals (untouched);
+ * `budget_exhausted`, its documents stopped by the job's cap.
+ */
+type ReloadOutcome =
+  | "fail"
+  | "interrupted"
+  | "not_confined"
+  | "outside_selection"
+  | "budget_exhausted";
 type Knobs = {
   loadStepMs?: number;
   loadOutcome?: Outcome;
@@ -270,6 +290,20 @@ type Knobs = {
   // with it set bills them, and its version's invoices mapping creates them
   // (`missing = "create"`), so Customer has two sources.
   invoiceOnlyCustomers?: number;
+  // Subgraph reloads (the Subgraph reloads section below). How reloads
+  // queued from now on end; false: foundry.graph.remap_in_place off (no
+  // `remapVersionId`, and a reload with a `versionId` is refused); by
+  // subgraph, tables synced since the load's snapshots and documents its
+  // routes wait for (a reload of it that writes clears the first, one that
+  // succeeds the second), why it can't be reloaded (refused too), and rows
+  // the next reload of it leaves waiting for entities another subgraph
+  // removed.
+  reloadOutcome?: ReloadOutcome;
+  remapInPlace?: boolean;
+  tablesBehind?: Record<string, number>;
+  documentsWaiting?: Record<string, number>;
+  reloadBlocked?: Record<string, string>;
+  reloadUnsettled?: Record<string, number>;
 };
 const knobs = config as typeof config & Knobs;
 /**
@@ -301,8 +335,9 @@ type StoredLoad = {
   markerVersionId?: string;
   clientToken: string;
   // user, or staged: written beside the current load and never made current
-  // by its end; :set-current makes it user. The mock queues no refreshes.
-  origin: Exclude<LoadOrigin, "refresh">;
+  // by its end; :set-current makes it user. The mock's only refresh is the
+  // full load a reload that may have written queues in its place.
+  origin: LoadOrigin;
   status: LoadStatus | "deleted";
   createdAt: string;
   finishedAt: string | null;
@@ -311,6 +346,10 @@ type StoredLoad = {
   decisions: FoundryReviewDecision[];
   // Its People enrichment step, once its job planned one.
   enrichment?: StoredEnrichment;
+  // The snapshot (a table's syncedAt) it holds of each connector table it
+  // read, by pinKey: what its load job read, then what reloads brought up
+  // to date. Empty for a load that recorded none (foundry_load_sources).
+  pins: Map<string, string>;
 };
 
 /** How a step ends: done, partial for a reason, or cancelled (publishing nothing). */
@@ -399,6 +438,24 @@ type StoredJob = {
     documentOutcome: "succeed" | "fail" | "store_fail";
     deleteOutcome: "succeed" | "fail";
   };
+  // A reload's: what it asked and pinned (StoredReload); unset on every
+  // other kind.
+  reload?: StoredReload;
+};
+
+/**
+ * A reload job's request and plan: its selection (sorted), the version a
+ * remap moves the load from, its client token, the snapshots it pins of
+ * the tables its selection reads (by pinKey), how it ends, and the rows it
+ * left waiting for entities another subgraph removed, by subgraph.
+ */
+type StoredReload = {
+  subgraphs: string[];
+  from?: string;
+  clientToken: string;
+  fresh: Map<string, string>;
+  outcome?: ReloadOutcome;
+  unsettled: Record<string, number>;
 };
 
 const state = {
@@ -427,6 +484,11 @@ const state = {
   was: new Map<string, { value?: Value }>(),
   withdrawn: new Map<string, Decided[]>(),
   kept: new Map<string, string>(),
+  // The documents of each load a remap owes a read again (its `remap`
+  // resends), by load id: they count as waiting until a job reads them.
+  rereads: new Map<string, Set<string>>(),
+  // The full refresh load a reload's failure queued, by the reload's job id.
+  refreshes: new Map<string, string>(),
 };
 onReset(() => {
   state.loads = [];
@@ -441,6 +503,14 @@ onReset(() => {
   state.current.clear();
   state.owed.clear();
   state.purgesOwed.clear();
+  state.rereads.clear();
+  state.refreshes.clear();
+  delete knobs.reloadOutcome;
+  delete knobs.remapInPlace;
+  delete knobs.tablesBehind;
+  delete knobs.documentsWaiting;
+  delete knobs.reloadBlocked;
+  delete knobs.reloadUnsettled;
   delete knobs.loadStepMs;
   delete knobs.loadOutcome;
   delete knobs.documentOutcome;
@@ -1052,6 +1122,13 @@ export function moveCurrentLoad(
     fromVersionId: from,
     kept: { reason: `FOUNDRY_LOAD_KEPT_REASON_${reason}`, message },
   });
+  // A reload writes the load at the version its job names, which a move
+  // would change under it.
+  if (reloadRunning(ontologyId))
+    return kept(
+      "BUSY",
+      `a subgraph reload of the current load is running: make version ${m} current again once it ends`,
+    );
   if (l.status !== "ready" && l.status !== "partial")
     return kept(
       "NEEDS_LOAD",
@@ -1884,6 +1961,7 @@ function purge(ontologyId: string, at: number) {
     enrichment: undefined,
     // A new load, written at the version this one is read at.
     markerVersionId: undefined,
+    pins: new Map(),
   };
   state.loads.unshift(l);
   joinScope(l);
@@ -2012,14 +2090,18 @@ function read(j: StoredJob, documentId: string, at: string) {
  * Documents a load hasn't read: never read into it, or failed in a way a
  * load retries (the WFE's waiting(L)).
  */
-const waiting = (loadId: string) =>
-  loadDocuments(loadId)
+const waiting = (loadId: string) => [
+  ...loadDocuments(loadId)
     .filter(
       (d) =>
         !d.extraction ||
         (d.extraction.status === "failed" && d.extraction.error?.retryable),
     )
-    .map((d) => d.id);
+    .map((d) => d.id),
+  // A remap's re-reads wait as documents never read do (the backend's
+  // queueFoundryExtract counts its owed `remap` rows).
+  ...(state.rereads.get(loadId) ?? []),
+];
 /**
  * The documents of a load that a job no person started holds back unsent,
  * by id, each with the API source whose spent allowance holds it
@@ -2219,6 +2301,7 @@ function finish(j: StoredJob, status: JobStatus, at: number, error = "") {
       if (modelUnread || !wasCurrent) state.current.set(j.ontologyId, l.id);
     } else l.status = "failed";
   }
+  if (l && j.kind === "reload") endReload(j, l, status);
   const nowCurrent = currentLoadId(j.ontologyId);
   const replaced =
     wasCurrent && wasCurrent !== nowCurrent ? wasCurrent : undefined;
@@ -2310,31 +2393,36 @@ function advance(j: StoredJob) {
           });
           break;
         }
-        if (j.plan.outcome === "fail")
-          return finish(
-            j,
-            "failed",
-            due,
-            "the version's mappings don't fit its tables: customers has no column id",
+        if (j.kind === "reload") {
+          if (reloadIngest(j, due)) return;
+        } else {
+          if (j.plan.outcome === "fail")
+            return finish(
+              j,
+              "failed",
+              due,
+              "the version's mappings don't fit its tables: customers has no column id",
+            );
+          if (j.plan.outcome === "sources_changed")
+            return finish(
+              j,
+              "failed",
+              due,
+              "the tables were synced again while this load was written; start a new load",
+            );
+          markLoad(
+            tenantGraph(j.tenantId).view(j.loadId),
+            engineLabel(loadOf(j)),
           );
-        if (j.plan.outcome === "sources_changed")
-          return finish(
-            j,
-            "failed",
-            due,
-            "the tables were synced again while this load was written; start a new load",
-          );
-        markLoad(
-          tenantGraph(j.tenantId).view(j.loadId),
-          engineLabel(loadOf(j)),
-        );
-        ingest(j);
+          ingest(j);
+          recordPins(j);
+        }
         j.queue = sendable(j);
         j.documentsTotal = j.queue.length;
         j.phase = "documents";
         break;
       case "documents": {
-        read(j, j.queue.shift()!, iso(due));
+        readOrReread(j, j.queue.shift()!, iso(due));
         markLoad(
           tenantGraph(j.tenantId).view(j.loadId),
           engineLabel(loadOf(j)),
@@ -2375,6 +2463,14 @@ function advance(j: StoredJob) {
           j.phase = "documents";
           break;
         }
+        // A reload stopped by its cap (`reloadOutcome`), whatever it read.
+        if (j.reload?.outcome === "budget_exhausted")
+          return finish(
+            j,
+            "budget_exhausted",
+            due,
+            `the load spent its $${(LOAD_CAP_MICROS / 1e6).toFixed(2)} cap`,
+          );
         // What it held back waits for next month or a person's load.
         const stop = waiting(j.loadId)
           .map((d) => held.get(d))
@@ -2556,6 +2652,538 @@ export function ontologyDeleted(ontologyId: string) {
   }
 }
 
+// ---------------------------------------------------------------- Subgraph reloads
+// POST .../loads/{id}:reload, as the WFE's ReloadFoundryLoad and the graph
+// worker's reload job (the L5 contract): on a version with subgraphs, the
+// current load's tables that the selected subgraphs' mappings read are
+// brought up to their newest snapshots in place, every other table as the
+// load holds it, then the documents the load waits for are read; no new
+// load is written. With `versionId`, the ontology's current version (the
+// load's `remapVersionId`), the load also moves to it in place (a remap):
+// its version becomes that one, documents of sets only that version reads
+// join it, and the documents the selection's routes read are owed a read
+// again (state.rereads). A reload that may have written and then failed
+// (`reloadOutcome: "interrupted"`) queues a full refresh load of its
+// version, its client token `reload-refresh:<job id>`. A reload moving the
+// load keeps a set-current from moving it (moveCurrentLoad) and refuses a
+// finding's Add this link (reloadRunning). The mock writes no rows for a
+// reload (its Stripe rows never change), only what it pins.
+//
+// The current load's `subgraphs` say where each stands (loadSubgraphs), by
+// the newest job that covers it: RELOADING while a live load or reload of
+// the load does; else FAILED when that job failed, PARTIAL while documents
+// of its routes wait, READY once none does. Never for a grantee, nor while
+// the deployment doesn't split ontologies (`subgraphSplit: false`, which
+// refuses :reload too).
+
+/** A connector table's key among a load's snapshots. */
+const pinKey = (t: { connectorId: string; table: string }) =>
+  `${t.connectorId}\u0000${t.table}`;
+
+/** A connector table as people read it: "<connector> / <table>". */
+const tableName = (t: { connectorId: string; table: string }) =>
+  `${connectionName(t.connectorId) ?? t.connectorId} / ${t.table}`;
+
+/** Each connector table's newest snapshot (its syncedAt), by pinKey. */
+function newestSnapshots(workspaceId: string) {
+  return new Map(
+    workspaceConnectors(workspaceId).flatMap((c) =>
+      (c.tables || []).flatMap((t) =>
+        t.syncedAt
+          ? [
+              [pinKey({ connectorId: c.id, table: t.name }), t.syncedAt] as [
+                string,
+                string,
+              ],
+            ]
+          : [],
+      ),
+    ),
+  );
+}
+
+/**
+ * What a version of the ontology reads by subgraph (../subgraph-reads.ts),
+ * from its files, its generation's tables and its scope.
+ */
+function subgraphReadsOf(ontologyId: string, versionId: string): ReloadReads {
+  const v = ontologyVersion(ontologyId, versionId);
+  const inputs = versionInputs(ontologyId, versionId);
+  return reloadReads(
+    v?.version ?? 0,
+    v?.definition,
+    (inputs?.tables || []).map((t) => ({
+      connectorId: t.connectorId || "",
+      table: t.table || "",
+      source: sourceId(t.connectorId || "", t.table || ""),
+    })),
+    inputs?.documents || [],
+    versionScope(ontologyId, versionId),
+  );
+}
+
+/**
+ * What a load job read: the snapshot of each table its version's
+ * generation names that is synced (foundry_load_sources), else of each
+ * synced table its mappings name.
+ */
+function recordPins(j: StoredJob) {
+  const l = loadById(j.loadId);
+  if (!l) return;
+  const mappings = String(
+    (ontologyVersion(j.ontologyId, j.versionId)?.definition as Definition)
+      ?.mappings_toml || "",
+  );
+  const named = new Set(
+    (versionInputs(j.ontologyId, j.versionId)?.tables || []).map((t) =>
+      pinKey({ connectorId: t.connectorId || "", table: t.table || "" }),
+    ),
+  );
+  for (const c of workspaceConnectors(j.workspaceId))
+    for (const t of c.tables || []) {
+      const key = pinKey({ connectorId: c.id, table: t.name });
+      if (
+        t.syncedAt &&
+        (named.has(key) || mappings.includes(sourceId(c.id, t.name)))
+      )
+        l.pins.set(key, t.syncedAt);
+    }
+}
+
+/** Whether a reload of the ontology's current load is queued or running. */
+export function reloadRunning(ontologyId: string) {
+  advanceLoads(ontologyId);
+  const current = currentLoadId(ontologyId);
+  return jobsOf(ontologyId).some(
+    (j) => live(j) && j.kind === "reload" && j.loadId === current,
+  );
+}
+
+/**
+ * Reads one document of a job's queue: a remap's re-read costs a read and
+ * leaves what the load made of it as it is (the mock's documents say the
+ * same whatever version reads them); any other is read as a load reads it.
+ */
+function readOrReread(j: StoredJob, documentId: string, at: string) {
+  const owed = state.rereads.get(j.loadId);
+  if (!owed?.delete(documentId)) return read(j, documentId, at);
+  if (!owed.size) state.rereads.delete(j.loadId);
+  j.usdMicros += DOCUMENT_USD_MICROS;
+}
+
+/** Joins names as the backend's refusals quote them: "`a` and `b`". */
+const quoted = (names: readonly string[]) =>
+  andList(names.map((n) => `\`${n}\``));
+
+/**
+ * A reload's Ingest step: true once it ended the job. A marker a set-current
+ * left behind is folded to the load's version first. Then it ends as
+ * `reloadOutcome` says, or writes: the selection's tables at their newest
+ * snapshots and, for a remap, the load at its new version, the documents
+ * of sets only that version reads joined, and the selection's routes'
+ * documents owed a read again.
+ */
+function reloadIngest(j: StoredJob, due: number): boolean {
+  const l = loadById(j.loadId),
+    r = j.reload;
+  if (!l || !r) {
+    finish(j, "failed", due, "load not found");
+    return true;
+  }
+  const view = tenantGraph(j.tenantId).view(j.loadId);
+  if (l.markerVersionId) {
+    delete l.markerVersionId;
+    markLoad(view, engineLabel(l));
+  }
+  const to = ontologyVersion(j.ontologyId, j.versionId)?.version ?? 0;
+  const remap = r.from !== undefined;
+  if (r.outcome === "fail") {
+    finish(
+      j,
+      "failed",
+      due,
+      "this load can't be reloaded in place: its tables' positions don't match what it holds; load it again in full",
+    );
+    return true;
+  }
+  if (remap && r.outcome === "not_confined") {
+    finish(
+      j,
+      "failed",
+      due,
+      `v${to} changes the ontology in a way the load can't take in place: \`Invoice.amount_due\` changed type; load v${to} in full`,
+    );
+    return true;
+  }
+  if (remap && r.outcome === "outside_selection") {
+    const others = subgraphReadsOf(j.ontologyId, j.versionId)
+      .subgraphs.map((s) => s.name)
+      .filter((n) => !r.subgraphs.includes(n));
+    const outside = others.slice(0, 1);
+    finish(
+      j,
+      "failed",
+      due,
+      `v${to} also changes ${quoted(outside.length ? outside : ["core"])}; reload ${quoted([...r.subgraphs, ...(outside.length ? outside : ["core"])].sort())} together, or load v${to} in full`,
+    );
+    return true;
+  }
+  if (r.outcome === "interrupted") {
+    // It may have written: a full load of its version replaces it, whether
+    // or not the ontology refreshes on its own.
+    const refresh: StoredLoad = {
+      ...l,
+      id: id("load"),
+      versionId: j.versionId,
+      markerVersionId: undefined,
+      clientToken: `reload-refresh:${j.id}`,
+      origin: "refresh",
+      status: "writing",
+      createdAt: iso(due),
+      finishedAt: null,
+      decisions: decisionsFor(j.ontologyId),
+      enrichment: undefined,
+      pins: new Map(),
+    };
+    state.loads.unshift(refresh);
+    joinScope(refresh);
+    create(j.ontologyId, refresh, "load", "system", due);
+    state.refreshes.set(j.id, refresh.id);
+    finish(
+      j,
+      "failed",
+      due,
+      `the reload stopped part way; Helix is loading v${to} again in full`,
+    );
+    return true;
+  }
+  for (const [key, snapshot] of r.fresh) l.pins.set(key, snapshot);
+  j.chunksDone += r.fresh.size;
+  if (remap) {
+    const reread = (versionId: string) =>
+      subgraphReadsOf(j.ontologyId, versionId).subgraphs.filter((s) =>
+        r.subgraphs.includes(s.name),
+      );
+    const routes = [...reread(r.from!), ...reread(j.versionId)];
+    l.versionId = j.versionId;
+    for (const other of state.jobs)
+      if (other.loadId === l.id && live(other)) other.versionId = j.versionId;
+    joinScope(l);
+    const all = routes.some((s) => s.allSets),
+      sets = new Set(routes.flatMap((s) => s.sets));
+    const owed = loadDocuments(l.id)
+      .filter((d) => d.extraction && (all || sets.has(d.setId)))
+      .map((d) => d.id);
+    if (owed.length)
+      state.rereads.set(
+        l.id,
+        new Set([...(state.rereads.get(l.id) ?? []), ...owed]),
+      );
+  }
+  for (const name of r.subgraphs) {
+    const n = knobs.reloadUnsettled?.[name];
+    if (n) r.unsettled[name] = n;
+  }
+  markLoad(view, engineLabel(loadOf(j)));
+  return false;
+}
+
+/**
+ * What a reload's end does besides any job's: once it wrote, the tables
+ * synced since (`tablesBehind`) are no longer behind for its selection and,
+ * when it succeeded, their documents no longer wait (`documentsWaiting`),
+ * and a partial load with nothing waiting is ready; a cap that stopped it
+ * with documents waiting owes the extract that reads them.
+ */
+function endReload(j: StoredJob, l: StoredLoad, status: JobStatus) {
+  if (status === "failed" || status === "cancelled" || !j.reload) return;
+  for (const name of j.reload.subgraphs) {
+    if (knobs.tablesBehind) delete knobs.tablesBehind[name];
+    if (status === "succeeded" && knobs.documentsWaiting)
+      delete knobs.documentsWaiting[name];
+  }
+  if (waiting(l.id).length) {
+    if (status === "budget_exhausted") state.owed.add(j.ontologyId);
+  } else if (status === "succeeded" && l.status === "partial")
+    l.status = "ready";
+}
+
+/**
+ * Where each subgraph of a load stands (`subgraphs`), and the version a
+ * remap would move it to (`remapVersionId`): only on the current load whose
+ * version declares subgraphs, while the deployment splits ontologies.
+ */
+function loadSubgraphs(
+  l: StoredLoad,
+): Pick<FoundryLoad, "subgraphs" | "remapVersionId"> {
+  if (!splitSubgraphsOn() || currentLoadId(l.ontologyId) !== l.id) return {};
+  const reads = subgraphReadsOf(l.ontologyId, l.versionId);
+  if (!reads.subgraphs.length) return {};
+  const blocked =
+    reads.enriches ??
+    reads.unnamed ??
+    (l.pins.size
+      ? undefined
+      : "this load was written before Helix recorded its tables' snapshots; load it again in full once, then reload its subgraphs");
+  const newest = newestSnapshots(l.workspaceId);
+  const jobs = state.jobs.filter((j) => j.loadId === l.id);
+  const waitingIds = new Set(waiting(l.id)),
+    docs = loadDocuments(l.id).filter((d) => waitingIds.has(d.id));
+  const covers = (j: StoredJob, name: string) =>
+    j.kind === "load" ||
+    (j.kind === "reload" && !!j.reload?.subgraphs.includes(name));
+  const subgraphs = reads.subgraphs.map((s): FoundryLoadSubgraph => {
+    const behind =
+      knobs.tablesBehind?.[s.name] ??
+      s.tables.filter((t) => {
+        const at = newest.get(pinKey(t));
+        return at !== undefined && at !== l.pins.get(pinKey(t));
+      }).length;
+    const waitingHere =
+      docs.filter((d) => s.allSets || s.sets.includes(d.setId)).length +
+      (knobs.documentsWaiting?.[s.name] ?? 0);
+    const running = jobs.find((j) => live(j) && covers(j, s.name));
+    // The newest ended job that covers it: jobs are newest first, and a
+    // cancelled one covers nothing.
+    const covering = jobs.find(
+      (j) => !live(j) && j.status !== "cancelled" && covers(j, s.name),
+    );
+    const row: FoundryLoadSubgraph = {
+      name: s.name,
+      tables: s.tables.length,
+      tablesBehind: behind,
+      documentsWaiting: waitingHere,
+      sharedWith: s.sharedWith,
+      unsettled: String(covering?.reload?.unsettled[s.name] ?? 0),
+    };
+    const why = knobs.reloadBlocked?.[s.name] ?? blocked;
+    if (why) row.blocked = why;
+    if (running)
+      return {
+        ...row,
+        status: "FOUNDRY_LOAD_SUBGRAPH_STATUS_RELOADING",
+        jobId: running.id,
+        jobKind: running.kind as "load" | "reload",
+      };
+    const by = covering
+      ? {
+          jobId: covering.id,
+          jobKind: covering.kind as "load" | "reload",
+          at: covering.finishedAt,
+        }
+      : // A load whose load job is gone reads as its row says.
+        { jobId: l.id, jobKind: "load" as const, at: l.finishedAt };
+    if (covering?.status === "failed") {
+      const refresh = state.refreshes.get(covering.id);
+      return {
+        ...row,
+        status: "FOUNDRY_LOAD_SUBGRAPH_STATUS_FAILED",
+        jobId: by.jobId,
+        jobKind: by.jobKind,
+        error: covering.error,
+        ...(refresh ? { refreshLoadId: refresh } : {}),
+      };
+    }
+    return {
+      ...row,
+      status: waitingHere
+        ? "FOUNDRY_LOAD_SUBGRAPH_STATUS_PARTIAL"
+        : "FOUNDRY_LOAD_SUBGRAPH_STATUS_READY",
+      jobId: by.jobId,
+      jobKind: by.jobKind,
+      loadedAt: by.at,
+    };
+  });
+  const current = currentVersionOf(l.ontologyId);
+  const remap =
+    knobs.remapInPlace !== false &&
+    current &&
+    current !== l.versionId &&
+    subgraphReadsOf(l.ontologyId, current).subgraphs.length > 0
+      ? current
+      : undefined;
+  return remap ? { subgraphs, remapVersionId: remap } : { subgraphs };
+}
+
+const MAX_RELOAD_TOKEN = 64;
+const SELECTION = "subgraphs: name 1 to 16 different subgraphs";
+
+/** A request's selection, sorted, or undefined when it isn't 1 to 16 distinct valid names. */
+function selectionOf(given: unknown): string[] | undefined {
+  if (!Array.isArray(given)) return undefined;
+  const names = given.filter((n): n is string => typeof n === "string");
+  const sorted = [...names].sort();
+  return names.length === given.length &&
+    sorted.length >= 1 &&
+    sorted.length <= 16 &&
+    new Set(sorted).size === sorted.length &&
+    sorted.every((n) => subgraphName(n))
+    ? sorted
+    : undefined;
+}
+
+/**
+ * The :reload route's answer for `o`'s load `loadId`, once its token and
+ * selection read, the deployment splits ontologies and the caller manages
+ * the workspace: as the WFE's store checks a request, in its order, the
+ * load and a replayed token, the load's state, a remap's version, the
+ * month, a live job, a finding's move, the version's subgraphs, the load's
+ * snapshots, and each table it pins.
+ */
+function queueReload(
+  o: StoredOntology,
+  loadId: string,
+  clientToken: string,
+  subgraphs: string[],
+  versionId: string | undefined,
+): MockReply {
+  advanceLoads(o.id);
+  const l = loadById(loadId);
+  if (!l || l.ontologyId !== o.id) return fail("NOT_FOUND", "load not found");
+  const remapTo =
+    versionId && versionId !== l.versionId ? versionId : undefined;
+  // A client token is one job's, whatever its kind: the same reload of
+  // this load returns the load; anything else is refused.
+  const reused = fail(
+    "INVALID_ARGUMENT",
+    "client_token was already used for another job",
+  );
+  if (loadsOf(o.id).some((x) => x.clientToken === clientToken)) return reused;
+  const held = jobsOf(o.id).find((j) => j.reload?.clientToken === clientToken);
+  if (held)
+    return held.loadId === l.id &&
+      held.reload!.subgraphs.join() === subgraphs.join() &&
+      (held.reload!.from !== undefined) === (remapTo !== undefined) &&
+      (remapTo === undefined || held.versionId === remapTo)
+      ? ok({ load: toLoad(l) } satisfies LoadResponse)
+      : reused;
+  if (currentLoadId(o.id) !== l.id)
+    return fail(
+      "FAILED_PRECONDITION",
+      "only the current load can be reloaded; make this load current first",
+    );
+  if (l.status !== "ready" && l.status !== "partial")
+    return fail(
+      "FAILED_PRECONDITION",
+      `this load is ${l.status === "writing" ? "being written" : l.status === "deleting" ? "being deleted" : l.status === "delete_failed" ? "failing to be deleted" : l.status}; a subgraph can be reloaded only into a ready or partial load`,
+    );
+  const from = ontologyVersion(o.id, l.versionId);
+  let target = from;
+  if (remapTo !== undefined) {
+    target = ontologyVersion(o.id, remapTo);
+    if (!target) return fail("NOT_FOUND", "ontology version not found");
+    if (knobs.remapInPlace === false)
+      return fail(
+        "FAILED_PRECONDITION",
+        `moving the load to another version in place is off on this deployment; load v${target.version} in full`,
+      );
+    const current = ontologyVersion(o.id, currentVersionOf(o.id) || "");
+    if (!current)
+      return fail(
+        "FAILED_PRECONDITION",
+        "the ontology has no current version to reload into its current load",
+      );
+    if (current.id !== target.id)
+      return fail(
+        "FAILED_PRECONDITION",
+        `only the ontology's current version, v${current.version}, can be reloaded into its current load`,
+      );
+    const def = target.definition as { format?: string; status?: string };
+    if (def.format !== "agent_bundle")
+      return fail(
+        "FAILED_PRECONDITION",
+        "only an ontology agent draft can be loaded; generate one",
+      );
+    if (def.status !== "done")
+      return fail(
+        "FAILED_PRECONDITION",
+        `this draft ended as ${def.status}; only a finished draft can be loaded`,
+      );
+  }
+  if (!target || !from) return fail("NOT_FOUND", "ontology version not found");
+  if (monthSpend(o.workspaceId) >= MONTH_CAP_MICROS)
+    return fail(
+      "FAILED_PRECONDITION",
+      `the workspace has spent this month's $${(MONTH_CAP_MICROS / 1e6).toFixed(2)} of loads`,
+    );
+  if (jobsOf(o.id).some(live))
+    return fail(
+      "FAILED_PRECONDITION",
+      "a load or job of this ontology is queued or running; reload once it ends",
+    );
+  if (fillMoving(o.id) || fillGivenUp(o.id))
+    return fail(
+      "FAILED_PRECONDITION",
+      "a suggested link is being added to this load; reload once it ends, or load it again in full",
+    );
+  const reads = subgraphReadsOf(o.id, target.id);
+  const n = target.version;
+  if (!reads.subgraphs.length)
+    return fail(
+      "FAILED_PRECONDITION",
+      `v${n} declares no subgraphs; load it again in full`,
+    );
+  if (remapTo !== undefined && !subgraphReadsOf(o.id, from.id).subgraphs.length)
+    return fail(
+      "FAILED_PRECONDITION",
+      `the current load's v${from.version} declares no subgraphs; load v${n} in full`,
+    );
+  const unknown = subgraphs.find(
+    (name) => !reads.subgraphs.some((s) => s.name === name),
+  );
+  if (unknown)
+    return fail(
+      "INVALID_ARGUMENT",
+      `v${n} declares no subgraph \`${unknown}\``,
+    );
+  if (reads.enriches) return fail("FAILED_PRECONDITION", reads.enriches);
+  const blocked = subgraphs.find((name) => knobs.reloadBlocked?.[name]);
+  if (blocked)
+    return fail("FAILED_PRECONDITION", knobs.reloadBlocked![blocked]!);
+  if (!l.pins.size)
+    return fail(
+      "FAILED_PRECONDITION",
+      "this load was written before Helix recorded its tables' snapshots; load it again in full once, then reload its subgraphs",
+    );
+  if (reads.unnamed) return fail("FAILED_PRECONDITION", reads.unnamed);
+  // Each table the version maps: the selection's at its newest snapshot,
+  // every other where the load holds it, which it must.
+  const newest = newestSnapshots(o.workspaceId);
+  const fresh = new Map<string, string>();
+  for (const t of reads.mapped) {
+    const key = pinKey(t);
+    const mine = t.by.find((by) => subgraphs.includes(by));
+    if (mine) {
+      const at = newest.get(key);
+      if (!at)
+        return fail(
+          "FAILED_PRECONDITION",
+          `${tableName(t)} has no synced data yet; sync it, then reload \`${mine}\``,
+        );
+      fresh.set(key, at);
+    } else if (!l.pins.has(key) || connectionName(t.connectorId) === undefined)
+      return fail(
+        "FAILED_PRECONDITION",
+        t.by[0]
+          ? `the load holds no snapshot of ${tableName(t)}, which \`${t.by[0]}\` reads; load it again in full`
+          : `the load holds no snapshot of ${tableName(t)}; load it again in full`,
+      );
+  }
+  const j = create(o.id, l, "reload", "person");
+  j.versionId = target.id;
+  j.reload = {
+    subgraphs,
+    ...(remapTo !== undefined ? { from: from.id } : {}),
+    clientToken,
+    fresh,
+    ...(knobs.reloadOutcome ? { outcome: knobs.reloadOutcome } : {}),
+    unsettled: {},
+  };
+  if (knobs.reloadOutcome === "budget_exhausted")
+    j.plan.outcome = "budget_exhausted";
+  return ok({ load: toLoad(l) } satisfies LoadResponse);
+}
+
 const progressOf = (j: StoredJob) => ({
   chunksDone: j.chunksDone,
   documentsDone: j.documentsDone,
@@ -2575,6 +3203,7 @@ const toJob = (j: StoredJob): GraphJob => ({
   createdAt: j.createdAt,
   startedAt: j.startedAt,
   finishedAt: j.finishedAt,
+  ...(j.reload ? { subgraphs: [...j.reload.subgraphs] } : {}),
 });
 
 // As the WFE: the newest 20 jobs, with the count and spend of every job.
@@ -2687,6 +3316,7 @@ const toLoad = (l: StoredLoad): FoundryLoad => {
           publishedAt: l.enrichment.publishedAt,
         }
       : null,
+    ...loadSubgraphs(l),
   };
 };
 
@@ -2718,15 +3348,21 @@ const toLoadAlone = (l: StoredLoad): FoundryLoad => {
 const granteeLoad = (
   l: StoredLoad,
   tables: readonly LoadTable[],
-): FoundryLoad => ({
-  ...toLoad(l),
-  current: true,
-  jobs: [],
-  jobCount: 0,
-  usdMicros: "0",
-  enrichment: null,
-  sources: loadSources(l, tables),
-});
+): FoundryLoad => {
+  const out: FoundryLoad = {
+    ...toLoad(l),
+    current: true,
+    jobs: [],
+    jobCount: 0,
+    usdMicros: "0",
+    enrichment: null,
+    sources: loadSources(l, tables),
+  };
+  // Never a grantee's: where each subgraph stands, or a remap.
+  delete out.subgraphs;
+  delete out.remapVersionId;
+  return out;
+};
 
 type LoadTable = { connectorId: string; table: string };
 
@@ -2939,6 +3575,7 @@ export function queueLoad(
     createdAt: now(),
     finishedAt: null,
     decisions: decisionsFor(o.id),
+    pins: new Map(),
   };
   state.loads.unshift(l);
   joinScope(l);
@@ -3142,6 +3779,40 @@ export const loadRoutes: MockRoute[] = [
           create(s.o.id, l, "extract", "person");
       }
       return ok({ load: toLoad(l) } satisfies LoadResponse);
+    },
+  },
+  {
+    // As the WFE's ReloadFoundryLoad: the selected subgraphs of the current
+    // load reloaded in place by a job of kind reload (queueReload).
+    method: "POST",
+    path: `${BASE}/{id}:reload`,
+    handle: (req) => {
+      const body = (req.body || {}) as Partial<ReloadFoundryLoadRequest>;
+      const clientToken =
+        typeof body.clientToken === "string" ? body.clientToken : "";
+      if (!clientToken || clientToken.length > MAX_RELOAD_TOKEN)
+        return fail(
+          "INVALID_ARGUMENT",
+          `client_token is required, at most ${MAX_RELOAD_TOKEN} characters`,
+        );
+      const subgraphs = selectionOf(body.subgraphs);
+      if (!subgraphs) return fail("INVALID_ARGUMENT", SELECTION);
+      const seen = ontologyOf(req);
+      if (!isScope(seen)) return seen;
+      if (!splitSubgraphsOn())
+        return fail(
+          "FAILED_PRECONDITION",
+          "reloading a subgraph is off on this deployment",
+        );
+      const s = ontologyOf(req, true);
+      if (!isScope(s)) return s;
+      return queueReload(
+        s.o,
+        req.params.id!,
+        clientToken,
+        subgraphs,
+        typeof body.versionId === "string" ? body.versionId : undefined,
+      );
     },
   },
   {
