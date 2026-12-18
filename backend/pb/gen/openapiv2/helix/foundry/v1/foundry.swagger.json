@@ -9104,7 +9104,7 @@
             "type": "object",
             "$ref": "#/definitions/v1FoundryEventSourcePick"
           },
-          "description": "Event sources to draft from, each with how this ontology reads it.\nconnector_ids names no event source, and its empty default never\nincludes one. Extraction reads the source's own document set, which\ncounts as one of the 20 sets, and needs the source to have a\ntext_field and a synced piece (FAILED_PRECONDITION without either)."
+          "description": "Event sources to draft from, API sources and Clay sources alike, each\nwith how this ontology reads it. connector_ids names no event source,\nand its empty default never includes one. Extraction reads the source's own document set, which\ncounts as one of the 20 sets, and needs the source to have a\ntext_field and a synced piece (FAILED_PRECONDITION without either)."
         },
         "sample": {
           "type": "string",
@@ -10063,6 +10063,32 @@
         }
       }
     },
+    "v1ClayConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "What each row is, for people and Foundry's agent; at most 1000\ncharacters. Absent on update leaves it unchanged."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1EventSourceField"
+          },
+          "description": "Output only: the top-level fields its pieces have carried, by name, each\nwith the JSON type it holds. Ignored on create and update."
+        },
+        "textField": {
+          "type": "string",
+          "description": "The top-level field holding each piece's text, as\nEventsConnectorConfig.text_field. Absent on update leaves it unchanged;\n\"\" clears it."
+        },
+        "keyColumn": {
+          "type": "string",
+          "description": "The Clay column whose value is each row's piece id (such as Domain), as\nthe source's send steps write it into the body Clay sends: at most 100\ncharacters, one line. Foundry reads the id from the piece, never this\nname. Absent on update leaves it unchanged; \"\" clears it."
+        }
+      },
+      "description": "ClayConnectorConfig is a Clay source: the rows of a Clay table, which an\nHTTP API column POSTs to Foundry one at a time, each as a piece keyed by\none of the row's columns. It is pushed as an API source\n(EventsConnectorConfig) is, with the same send tokens, pieces, text field\nand limits, and fields 1 to 3 mean what they mean there. It has no\ncredential."
+    },
     "v1ClickHouseConnectorConfig": {
       "type": "object",
       "properties": {
@@ -10402,6 +10428,9 @@
         },
         "apollo": {
           "$ref": "#/definitions/v1ApolloConnectorConfig"
+        },
+        "clay": {
+          "$ref": "#/definitions/v1ClayConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -10462,7 +10491,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, sevdesk, dealhub, apollo or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, sevdesk, dealhub, apollo, clay or\nevents."
         },
         "displayName": {
           "type": "string"
@@ -13768,7 +13797,7 @@
         },
         "connectorKind": {
           "type": "string",
-          "description": "The connector's kind (granola, events); it never changes."
+          "description": "The connector's kind (granola, events, clay); it never changes."
         },
         "monthSystemUsdMicros": {
           "type": "string",
@@ -14557,7 +14586,7 @@
         "apiSources": {
           "type": "integer",
           "format": "int32",
-          "description": "Live API sources a workspace has, and live send tokens a source has\n(foundry.events.max_sources_per_workspace, max_tokens_per_source)."
+          "description": "Live API sources a workspace has, its Clay sources counted among them,\nand live send tokens a source has\n(foundry.events.max_sources_per_workspace, max_tokens_per_source)."
         },
         "apiSourceTokens": {
           "type": "integer",
@@ -16997,7 +17026,7 @@
         "FOUNDRY_USAGE_TASK_REVIEW_ADVICE"
       ],
       "default": "FOUNDRY_USAGE_TASK_UNSPECIFIED",
-      "description": "FoundryUsageTask is a kind of model work a workspace's month of AI spend\nis broken down by (FoundryUsage). Ontology drafts (generations and\nrevisions) are not among them: they record tokens, not dollars; nor are\ngeneration titles, which record no spend at all.\n\n - FOUNDRY_USAGE_TASK_LOADS: Loads and extracts of the workspace's ontologies, created this month:\nreading documents into their graphs, which is all of a load's model\nspend (tables load at no model cost). Capped by foundry.graph.monthly_usd\n(config.FoundryGraphConfig.MonthBudget), the budget the graph worker\nchecks.\n - FOUNDRY_USAGE_TASK_API_SOURCES: What work no person started (refreshes, and extracts no one asked for)\nspent extracting the workspace's API sources' pieces this month, its\ndeleted sources' included. Capped by\nfoundry.events.max_system_usd_per_workspace_month. Part of LOADS' spend,\nso FoundryUsage.total_usd_micros counts it once, there.\n - FOUNDRY_USAGE_TASK_QUESTIONS: Questions charged this month (claimed in it, whenever asked), as the\nquestions budget counts them (FoundryQuestionBudget). Capped by\nfoundry.ask.monthly_usd.\n - FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS: Workflow runs' assessments charged this month (the ontology agent's\nAssess, on the questions model), capped by\nfoundry.workflows.assess.monthly_usd, apart from questions'.\n - FOUNDRY_USAGE_TASK_REVIEW_ADVICE: Review advice charged this month: Founder's model's suggestions on the\nreview cards the rules leave undecided, on the verify model, capped by\nfoundry.reviews.advise.monthly_usd, apart from every other task's."
+      "description": "FoundryUsageTask is a kind of model work a workspace's month of AI spend\nis broken down by (FoundryUsage). Ontology drafts (generations and\nrevisions) are not among them: they record tokens, not dollars; nor are\ngeneration titles, which record no spend at all.\n\n - FOUNDRY_USAGE_TASK_LOADS: Loads and extracts of the workspace's ontologies, created this month:\nreading documents into their graphs, which is all of a load's model\nspend (tables load at no model cost). Capped by foundry.graph.monthly_usd\n(config.FoundryGraphConfig.MonthBudget), the budget the graph worker\nchecks.\n - FOUNDRY_USAGE_TASK_API_SOURCES: What work no person started (refreshes, and extracts no one asked for)\nspent extracting the workspace's API sources' and Clay sources' pieces\nthis month, its deleted sources' included. Capped by\nfoundry.events.max_system_usd_per_workspace_month. Part of LOADS' spend,\nso FoundryUsage.total_usd_micros counts it once, there.\n - FOUNDRY_USAGE_TASK_QUESTIONS: Questions charged this month (claimed in it, whenever asked), as the\nquestions budget counts them (FoundryQuestionBudget). Capped by\nfoundry.ask.monthly_usd.\n - FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS: Workflow runs' assessments charged this month (the ontology agent's\nAssess, on the questions model), capped by\nfoundry.workflows.assess.monthly_usd, apart from questions'.\n - FOUNDRY_USAGE_TASK_REVIEW_ADVICE: Review advice charged this month: Founder's model's suggestions on the\nreview cards the rules leave undecided, on the verify model, capped by\nfoundry.reviews.advise.monthly_usd, apart from every other task's."
     },
     "v1FoundryWorkflow": {
       "type": "object",

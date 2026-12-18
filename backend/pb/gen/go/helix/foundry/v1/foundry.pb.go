@@ -4894,9 +4894,9 @@ type GenerateOntologyRequest struct {
 	// workspace has some; connector_ids must then be empty (INVALID_ARGUMENT
 	// otherwise).
 	NoConnectors bool `protobuf:"varint,6,opt,name=no_connectors,json=noConnectors,proto3" json:"no_connectors,omitempty"`
-	// Event sources to draft from, each with how this ontology reads it.
-	// connector_ids names no event source, and its empty default never
-	// includes one. Extraction reads the source's own document set, which
+	// Event sources to draft from, API sources and Clay sources alike, each
+	// with how this ontology reads it. connector_ids names no event source,
+	// and its empty default never includes one. Extraction reads the source's own document set, which
 	// counts as one of the 20 sets, and needs the source to have a
 	// text_field and a synced piece (FAILED_PRECONDITION without either).
 	EventSources []*FoundryEventSourcePick `protobuf:"bytes,7,rep,name=event_sources,json=eventSources,proto3" json:"event_sources,omitempty"`
