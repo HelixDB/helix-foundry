@@ -129,9 +129,9 @@ func New(d Deps) (*Task, error) {
 	helixTimeout := time.Duration(cfg.HelixTimeoutSecs) * time.Second
 	// One read waits up to the agent's Helix timeout; the margin covers the
 	// gateway's own. A read the gateway turned away is sent again for a third
-	// of it.
+	// of it. A question's reads run at once, at most its max_reads.
 	proxy, err := graphproxy.ServeReadOnly(&helixgateway.Client{
-		HTTP:             helixgateway.NewHTTPClient(helixTimeout + 10*time.Second),
+		HTTP:             helixgateway.NewHTTPClient(helixTimeout+10*time.Second, cfg.Concurrency*cfg.MaxReads),
 		ProvisionerKey:   d.Cfg.Host.GatewayKey,
 		Keyless:          d.Cfg.Host.Local,
 		MaxResponseBytes: graphproxy.MaxResponseBytes,

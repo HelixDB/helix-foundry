@@ -189,7 +189,7 @@ func TestNewHTTPClient(t *testing.T) {
 	t.Run("reuses its connections under parallel queries", func(t *testing.T) {
 		// A dial a released connection overtakes is kept idle too, so a few
 		// more than one per goroutine may open; never one per query.
-		opened := connections(t, NewHTTPClient(10*time.Second), parallel, each)
+		opened := connections(t, NewHTTPClient(10*time.Second, parallel), parallel, each)
 		t.Logf("%d queries from %d goroutines opened %d connections", parallel*each, parallel, opened)
 		if opened > 2*parallel {
 			t.Fatalf("%d queries from %d goroutines opened %d connections, want at most %d", parallel*each, parallel, opened, 2*parallel)
@@ -200,7 +200,7 @@ func TestNewHTTPClient(t *testing.T) {
 	// so the count grows with the queries: what ran an install out of local
 	// ports. The test above would see it.
 	t.Run("with Go's 2 idle a host, opens one for most queries", func(t *testing.T) {
-		client := NewHTTPClient(10 * time.Second)
+		client := NewHTTPClient(10*time.Second, parallel)
 		client.Transport.(*http.Transport).MaxIdleConnsPerHost = 2
 		opened := connections(t, client, parallel, each)
 		t.Logf("%d queries from %d goroutines opened %d connections with 2 idle a host", parallel*each, parallel, opened)
@@ -210,17 +210,24 @@ func TestNewHTTPClient(t *testing.T) {
 	})
 
 	t.Run("calls the gateway directly and returns redirects", func(t *testing.T) {
-		client := NewHTTPClient(time.Minute)
+		client := NewHTTPClient(time.Minute, 0)
 		transport := client.Transport.(*http.Transport)
-		if transport.Proxy != nil || client.Timeout != time.Minute {
-			t.Fatalf("proxy set %v, timeout %v", transport.Proxy != nil, client.Timeout)
-		}
-		if transport.MaxIdleConnsPerHost != maxIdleConnsPerHost || transport.MaxIdleConns < transport.MaxIdleConnsPerHost ||
-			transport.IdleConnTimeout != idleConnTimeout {
-			t.Fatalf("idle %d a host, %d in all, for %v", transport.MaxIdleConnsPerHost, transport.MaxIdleConns, transport.IdleConnTimeout)
+		if transport.Proxy != nil || client.Timeout != time.Minute || transport.IdleConnTimeout != idleConnTimeout {
+			t.Fatalf("proxy set %v, timeout %v, idle for %v", transport.Proxy != nil, client.Timeout, transport.IdleConnTimeout)
 		}
 		if err := client.CheckRedirect(nil, nil); !errors.Is(err, http.ErrUseLastResponse) {
 			t.Fatalf("redirect = %v", err)
+		}
+	})
+
+	// It keeps half again as many idle as its caller sends at once, and
+	// never fewer than the floor.
+	t.Run("keeps idle what its caller sends at once", func(t *testing.T) {
+		for inFlight, want := range map[int]int{0: minIdleConnsPerHost, 36: minIdleConnsPerHost, 42: minIdleConnsPerHost, 43: 64, 48: 72, 100: 150} {
+			transport := NewHTTPClient(time.Minute, inFlight).Transport.(*http.Transport)
+			if transport.MaxIdleConnsPerHost != want || transport.MaxIdleConns != 2*want {
+				t.Fatalf("%d in flight: idle %d a host, %d in all; want %d, %d", inFlight, transport.MaxIdleConnsPerHost, transport.MaxIdleConns, want, 2*want)
+			}
 		}
 	})
 }

@@ -19,29 +19,29 @@ import (
 // the second is closed once its query ends and the next query dials a new
 // one, and each closed connection holds its local port for a minute
 // (TIME_WAIT), until the client has none left ("connect: cannot assign
-// requested address"). So it keeps as many as its workers send at once: the
-// graph worker's jobs at once (foundry.graph.concurrency, 3 on an install)
-// times the documents each Extract works on at once (documents_in_flight,
-// 12), or the ask worker's questions (4) times the reads each runs at once
-// (the engine's 8), with room to spare. A connection idle for
-// idleConnTimeout is closed: sooner than the minute a load balancer commonly
-// closes one after, so a query rarely takes a connection the server is
-// closing.
+// requested address"). So it keeps idle half again as many as its caller
+// sends at once, and at least minIdleConnsPerHost, which covers what a
+// caller doesn't count (a graph worker's review reads, an Ingest's chunks).
+// A connection idle for idleConnTimeout is closed: sooner than the minute a
+// load balancer commonly closes one after, so a query rarely takes a
+// connection the server is closing.
 const (
-	maxIdleConnsPerHost = 64
-	maxIdleConns        = 2 * maxIdleConnsPerHost
+	minIdleConnsPerHost = 64
 	idleConnTimeout     = 30 * time.Second
 )
 
 // NewHTTPClient calls gateways directly: no proxy from the environment, and
-// redirects are returned rather than followed. It keeps maxIdleConnsPerHost
-// connections idle a host, so queries in parallel reuse them; Client.Query
-// reads every answer whole, which a connection must be to be reused.
-func NewHTTPClient(timeout time.Duration) *http.Client {
+// redirects are returned rather than followed. inFlight is the most queries
+// its caller sends at once (0 when it doesn't know: minIdleConnsPerHost
+// covers it); it keeps enough connections idle a host that queries in
+// parallel reuse them. Client.Query reads every answer whole, which a
+// connection must be to be reused.
+func NewHTTPClient(timeout time.Duration, inFlight int) *http.Client {
+	perHost := max(minIdleConnsPerHost, inFlight+inFlight/2)
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	transport.MaxIdleConns = maxIdleConns
-	transport.MaxIdleConnsPerHost = maxIdleConnsPerHost
+	transport.MaxIdleConns = 2 * perHost
+	transport.MaxIdleConnsPerHost = perHost
 	transport.IdleConnTimeout = idleConnTimeout
 	return &http.Client{
 		Timeout:   timeout,
