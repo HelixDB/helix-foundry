@@ -1052,8 +1052,10 @@ type gateway struct {
 	// askStatus, when set, is the status every such read answers.
 	askStatus int
 	// unconnected is how many of the next writes find no connection, as a
-	// HelixDB opening its store refuses them.
+	// HelixDB opening its store refuses them, with dialErr, else
+	// ECONNREFUSED.
 	unconnected int
+	dialErr     error
 }
 
 func (g *gateway) Query(_ context.Context, _, tenantID string, body []byte, extra http.Header) (helixgateway.Response, error) {
@@ -1072,7 +1074,7 @@ func (g *gateway) Query(_ context.Context, _, tenantID string, body []byte, extr
 	if g.unconnected > 0 {
 		g.unconnected--
 		return helixgateway.Response{}, &url.Error{Op: "Post", URL: "http://helix:8080/v2/query",
-			Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}}
+			Err: &net.OpError{Op: "dial", Net: "tcp", Err: cmp.Or[error](g.dialErr, syscall.ECONNREFUSED)}}
 	}
 	if len(g.answers) > 0 {
 		answer := g.answers[0]
@@ -2623,6 +2625,62 @@ func TestLoadOutcomes(t *testing.T) {
 			Body: []byte(`{"error":"backend_unavailable","msg":"Backend unavailable"}`)}}
 		retried("a write it refused", past.Add(time.Minute), false, false)
 		retried("refused after a write it refused", past.Add(unreachableWait), true, true)
+	})
+
+	// This host out of local ports (closed connections hold them for a
+	// minute) fails the dial itself: the job says so, not that the database
+	// refused a write. An attempt that reached nothing is tried again soon
+	// and given back, as for a database it can't connect to; one that
+	// reached the database first is counted.
+	t.Run("says this host had no port to connect with", func(t *testing.T) {
+		h := newHarness(t)
+		h.gateway.dialErr = os.NewSyscallError("connect", syscall.EADDRNOTAVAIL)
+		const local = "Foundry's host ran out of connections to the database (no local port or file free); Helix will retry"
+		for name, tc := range map[string]struct {
+			writes int
+			soon   bool
+		}{
+			"before any write reached it": {1, true},
+			"after a write reached it":    {2, false},
+		} {
+			at := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+			h.task.now = func() time.Time { return at }
+			h.agent.ingest = func(req string, stream agentv1.Agent_IngestServer) error {
+				for i := range tc.writes {
+					if i == tc.writes-1 {
+						h.gateway.mu.Lock()
+						h.gateway.unconnected = 1
+						h.gateway.mu.Unlock()
+					}
+					if err := writeThroughProxy(req); err != nil {
+						return ingestEvents(stream, nil, `{"status":"store_failed","error":"`+err.Error()+`"}`)
+					}
+				}
+				return ingestDone(req, stream)
+			}
+			job := loadJob()
+			job.Attempts = h.task.cfg.MaxAttempts - 1
+			outcome := h.run(t, job)
+			want := at.Add(h.task.cfg.RetryBackoff << (job.Attempts - 1))
+			if tc.soon {
+				want = at.Add(unreachableRetry)
+			}
+			if outcome.RetryAt == nil || !outcome.RetryAt.Equal(want) || outcome.Uncounted != tc.soon || outcome.Error != local {
+				t.Fatalf("%s: outcome = %+v, want a retry at %v, uncounted %v", name, outcome, want, tc.soon)
+			}
+		}
+
+		// A failure no retry helps keeps its own words.
+		h.agent.ingest = func(req string, stream agentv1.Agent_IngestServer) error {
+			h.gateway.mu.Lock()
+			h.gateway.unconnected = 1
+			h.gateway.mu.Unlock()
+			_ = writeThroughProxy(req)
+			return ingestEvents(stream, nil, `{"status":"invalid_mappings","errors":["no such table"]}`)
+		}
+		if outcome := h.run(t, loadJob()); outcome.Status != model.FoundryGraphJobFailed || strings.Contains(outcome.Error, "Foundry's host") {
+			t.Fatalf("a permanent failure: outcome = %+v", outcome)
+		}
 	})
 
 	// A retry after the tables are in skips them; the job records them as loaded.

@@ -478,7 +478,9 @@ func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, jobID 
 // to settle, and the database is taken on within minutes. So is one that
 // found no connection to its database and reached nothing (refusals), after
 // unreachableRetry, until the database has refused this worker for
-// unreachableWait: a HelixDB opening its store or restarting. So is one the
+// unreachableWait: a HelixDB opening its store or restarting, or this host
+// out of local ports, which closed connections free within a minute
+// (graphproxy.Proxy.LocalFailure, whose failure says so). So is one the
 // agent turned away for being busy (failure.Busy), after busyRetry: its
 // call did nothing, and every call before it in the attempt ended. The agent's
 // internal error is Helix's bug: it is logged as an error, for on-call, and
@@ -512,6 +514,14 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 		}
 		f = &failure{Message: fmt.Sprintf("the attempt reached its %s limit (foundry.graph.timeout); Helix will retry", limit), Err: cause}
 		err = f
+	}
+	if a.proxy != nil && a.proxy.LocalFailure() && !f.Permanent && !f.Budget && !f.Internal && !f.Busy && !f.Uncounted {
+		// A query this host had no local port or file to connect for failed
+		// the write the agent reports: say so, not that the database refused
+		// it. The log keeps what the agent said.
+		local := *f
+		local.Message, local.Err = "Foundry's host ran out of connections to the database (no local port or file free); Helix will retry", f
+		f, err = &local, &local
 	}
 	logger := log.From(ctx).With("job", job.ID, "ontology", job.OntologyID, "attempt", job.Attempts,
 		"permanent", f.Permanent, "budget", f.Budget, "stopping", stopping, "err", err)

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"syscall"
@@ -441,18 +442,30 @@ func TestProxy(t *testing.T) {
 			Err: &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "helix", IsNotFound: true}}}
 		reset := &url.Error{Op: "Post", URL: "http://helix:8080/v2/query",
 			Err: &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}}
+		// This host out of local ports, or of files, fails the dial itself.
+		noPort := &url.Error{Op: "Post", URL: "http://helix:8080/v2/query",
+			Err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.EADDRNOTAVAIL)}}
+		noFile := &url.Error{Op: "Post", URL: "http://helix:8080/v2/query",
+			Err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("socket", syscall.EMFILE)}}
+		portAfter := &url.Error{Op: "Post", URL: "http://helix:8080/v2/query",
+			Err: &net.OpError{Op: "write", Net: "tcp", Err: syscall.EADDRNOTAVAIL}}
 		for name, tc := range map[string]struct {
-			answers                        []answered
-			unreachable, reached, starting bool
+			answers                               []answered
+			unreachable, reached, starting, local bool
 		}{
-			"no query":                          {nil, false, false, false},
-			"refused":                           {[]answered{{err: refused}, {err: refused}}, true, false, false},
-			"a name that doesn't resolve":       {[]answered{{err: noHost}}, true, false, false},
-			"refused, then a query that ran":    {[]answered{{err: refused}, {resp: ok}}, false, true, false},
-			"a query that ran, then refused":    {[]answered{{resp: ok}, {err: refused}}, false, true, false},
-			"a connection that failed after":    {[]answered{{err: reset}}, false, true, false},
-			"refused, then turned away":         {[]answered{{err: refused}, {resp: noLimit}}, true, false, true},
-			"a failure that names no operation": {[]answered{{err: errors.New("dial")}}, false, true, false},
+			"no query":                          {nil, false, false, false, false},
+			"refused":                           {[]answered{{err: refused}, {err: refused}}, true, false, false, false},
+			"a name that doesn't resolve":       {[]answered{{err: noHost}}, true, false, false, false},
+			"refused, then a query that ran":    {[]answered{{err: refused}, {resp: ok}}, false, true, false, false},
+			"a query that ran, then refused":    {[]answered{{resp: ok}, {err: refused}}, false, true, false, false},
+			"a connection that failed after":    {[]answered{{err: reset}}, false, true, false, false},
+			"refused, then turned away":         {[]answered{{err: refused}, {resp: noLimit}}, true, false, true, false},
+			"a failure that names no operation": {[]answered{{err: errors.New("dial")}}, false, true, false, false},
+			"no local port":                     {[]answered{{err: noPort}}, true, false, false, true},
+			"no file":                           {[]answered{{err: noFile}}, true, false, false, true},
+			"no local port, then refused":       {[]answered{{err: noPort}, {err: refused}}, true, false, false, true},
+			"a query that ran, then no port":    {[]answered{{resp: ok}, {err: noPort}}, false, true, false, true},
+			"no port named past the dial":       {[]answered{{err: portAfter}}, false, true, false, false},
 		} {
 			g := &scripted{answers: tc.answers}
 			p, err := Serve(context.Background(), Binding{OntologyID: "ont-1", TenantID: "tenant-1", Endpoint: "http://helix:8080/v2/query"}, g, nil, 0)
@@ -462,13 +475,19 @@ func TestProxy(t *testing.T) {
 			t.Cleanup(func() { _ = p.Close() })
 			for _, a := range tc.answers {
 				resp := post(t, p, QueryPath, p.Token(), []byte(`{"request_type":"write"}`), nil)
+				body, _ := io.ReadAll(resp.Body)
 				if a.err != nil && resp.StatusCode != http.StatusBadGateway {
 					t.Fatalf("%s: status %d, want 502", name, resp.StatusCode)
 				}
+				// The agent is told whose failure it was.
+				if local := a.err == noPort || a.err == noFile; a.err != nil &&
+					strings.Contains(string(body), "Foundry's host could not open a connection") != local {
+					t.Fatalf("%s: relayed %q", name, body)
+				}
 			}
-			if p.Unreachable() != tc.unreachable || p.Reached() != tc.reached || p.Starting() != tc.starting {
-				t.Fatalf("%s: unreachable %v, reached %v, starting %v; want %v, %v, %v",
-					name, p.Unreachable(), p.Reached(), p.Starting(), tc.unreachable, tc.reached, tc.starting)
+			if p.Unreachable() != tc.unreachable || p.Reached() != tc.reached || p.Starting() != tc.starting || p.LocalFailure() != tc.local {
+				t.Fatalf("%s: unreachable %v, reached %v, starting %v, local %v; want %v, %v, %v, %v",
+					name, p.Unreachable(), p.Reached(), p.Starting(), p.LocalFailure(), tc.unreachable, tc.reached, tc.starting, tc.local)
 			}
 		}
 	})
