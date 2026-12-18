@@ -41,7 +41,7 @@ func TestMigrationVersionsAreUnique(t *testing.T) {
 // migrations in one sequence with its own, and goose refuses a version
 // below one already applied, so a later layer's migration sorts after every
 // earlier layer's.
-var subgraphLayers = []int64{foundrySubgraphs, foundryQuestionScope, foundrySubgraphDrafting}
+var subgraphLayers = []int64{foundrySubgraphs, foundryQuestionScope, foundrySubgraphDrafting, foundrySubgraphReloads}
 
 // Each layer's migration is in FS, and they ascend in build order.
 func TestSubgraphLayerMigrationsSortInBuildOrder(t *testing.T) {
