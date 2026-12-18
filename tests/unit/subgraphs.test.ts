@@ -2432,6 +2432,7 @@ type CaseLayout = {
     uses: string[];
     exports: string[];
     types: number;
+    sources: string[];
   }[];
   homes: Record<
     | "types"
@@ -2479,14 +2480,50 @@ const asFinding = (p: subgraphs.BoundaryProblem): CaseFinding => ({
   message: p.message,
 });
 
+/**
+ * The source each mapping reads, as the engine's `source_of` reads it: its
+ * own, or a nested mapping's root parent's; none when the parents don't end
+ * at a source.
+ */
+const sourcesOf = (mappingsToml: string): Map<string, string> => {
+  type Rows = { source?: unknown; parent?: unknown };
+  const all = (parse(mappingsToml).mappings ?? {}) as Record<string, Rows>;
+  const root = (name: string, seen: ReadonlySet<string>): string | null => {
+    const rows = all[name];
+    if (!rows || seen.has(name)) return null;
+    if (typeof rows.source === "string") return rows.source;
+    return typeof rows.parent === "string"
+      ? root(rows.parent, new Set([...seen, name]))
+      : null;
+  };
+  return new Map(
+    Object.keys(all).flatMap((name) => {
+      const source = root(name, new Set());
+      return source === null ? [] : [[name, source] as const];
+    }),
+  );
+};
+
 /** A split layout as the case table writes one. */
-const asCaseLayout = (layout: subgraphs.Layout): CaseLayout | null => {
+const asCaseLayout = (
+  layout: subgraphs.Layout,
+  mappingsToml: string,
+): CaseLayout | null => {
   if (layout.kind === "whole") return null;
   const { homes } = layout;
+  const sources = sourcesOf(mappingsToml);
   return {
     subgraphs: layout.subgraphs.map((s) => ({
       ...s,
       types: [...homes.types.values()].filter((h) => h === s.name).length,
+      // The sources its mappings read, which a reload of it reads anew.
+      sources: [
+        ...new Set(
+          [...homes.mappings]
+            .filter(([, home]) => home === s.name)
+            .flatMap(([name]) => sources.get(name) ?? []),
+        ),
+      ].sort(),
     })),
     homes: {
       types: map(homes.types),
@@ -2521,7 +2558,7 @@ describe("the engine's case table", () => {
           expect(layout.problems.map(asFinding)).toEqual(c.findings);
         return;
       }
-      expect(asCaseLayout(layout)).toEqual(c.layout);
+      expect(asCaseLayout(layout, c.mappings_toml)).toEqual(c.layout);
     },
   );
 

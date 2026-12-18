@@ -21,7 +21,11 @@
               "core"
             ],
             "exports": [],
-            "types": 3
+            "types": 3,
+            "sources": [
+              "{{table:invoices}}",
+              "{{table:subscriptions}}"
+            ]
           },
           {
             "name": "core",
@@ -30,7 +34,12 @@
             "exports": [
               "Account"
             ],
-            "types": 5
+            "types": 5,
+            "sources": [
+              "{{table:accounts}}",
+              "{{table:contacts}}",
+              "{{table:support_tickets}}"
+            ]
           },
           {
             "name": "usage",
@@ -39,7 +48,10 @@
               "core"
             ],
             "exports": [],
-            "types": 1
+            "types": 1,
+            "sources": [
+              "{{table:product_usage}}"
+            ]
           }
         ],
         "homes": {
@@ -1140,6 +1152,608 @@
           "message": "rule `open_invoice` of subgraph `core` reads `Invoice`: `core` does not use `billing`: move the rule"
         }
       ]
+    },
+    {
+      "name": "layout_nested_mapping",
+      "ontology_toml": "version = \"draft\"\n\n[subgraphs.billing]\ndescription = \"Plans, subscriptions and invoices.\"\nuses = [\"core\"]\n\n[subgraphs.core]\ndescription = \"Accounts, their contacts and tickets, and what was said and promised to them.\"\nexports = [\"Account\"]\n\n[subgraphs.usage]\ndescription = \"Each account's monthly product usage.\"\nuses = [\"core\"]\n\n[types.Account]\nsubgraph = \"core\"\ndescription = \"A customer organisation that buys Acme Corp's software, identified by its account id.\"\nprops = { account_id = \"string\", account_name = \"string\", country = \"string\", customer_since = \"date\", industry = \"string\", notice_days = \"integer\", segment = \"string\", service_credit_terms = \"string\" }\nkey = [\"account_id\"]\nnames = [\"account_name\"]\n\n[types.Commitment]\nsubgraph = \"core\"\ndescription = \"Something Acme Corp has promised or owes a customer account, such as a feature, a deliverable, a price term or a credit, identified by what it promises.\"\nprops = { amount_usd = \"float\", due_on = \"date\" }\n\n[types.Contact]\nsubgraph = \"core\"\ndescription = \"A person at a customer account whom Acme Corp deals with, identified by their contact id.\"\nprops = { contact_id = \"string\", email = \"string\", full_name = \"string\", role = \"string\", title = \"string\" }\nkey = [\"contact_id\"]\nnames = [\"full_name\"]\nidentifiers = { email = \"email\" }\n\n[types.Conversation]\nsubgraph = \"core\"\ndescription = \"A call, meeting or email exchange between Acme Corp and a customer account, identified by its title.\"\nprops = { held_on = \"date\", risks = \"string\", summary = \"string\" }\n\n[types.Invoice]\nsubgraph = \"billing\"\ndescription = \"A bill issued for a subscription, identified by its invoice id.\"\nprops = { amount_usd = \"float\", due_on = \"date\", invoice_id = \"string\", issued_on = \"date\", paid_on = \"date\", status = \"string\" }\nkey = [\"invoice_id\"]\nidentifiers = { invoice_id = \"code\" }\n\n[types.MonthlyUsage]\nsubgraph = \"usage\"\ndescription = \"One account's product usage in one calendar month, identified by the account and the month.\"\nprops = { account_ref = \"string\", active_users = \"integer\", jobs_scheduled = \"integer\", month = \"date\" }\nkey = [\"account_ref\", \"month\"]\n\n[types.Plan]\nsubgraph = \"billing\"\ndescription = \"A product tier Acme Corp sells, identified by its name.\"\n\n[types.Subscription]\nsubgraph = \"billing\"\ndescription = \"An account's paid subscription to a plan for a number of seats over a term, identified by its subscription id.\"\nprops = { cancel_reason = \"string\", current_term_end = \"date\", discount_pct = \"integer\", ended_on = \"date\", monthly_amount_usd = \"float\", price_per_seat_usd = \"float\", seats = \"integer\", started_on = \"date\", status = \"string\", subscription_id = \"string\", term_months = \"integer\" }\nkey = [\"subscription_id\"]\nidentifiers = { subscription_id = \"code\" }\n\n[types.Ticket]\nsubgraph = \"core\"\ndescription = \"A support request raised by a customer contact, identified by its ticket id.\"\nprops = { category = \"string\", closed_at = \"datetime\", opened_at = \"datetime\", priority = \"string\", status = \"string\", subject = \"string\", ticket_id = \"string\" }\nkey = [\"ticket_id\"]\nidentifiers = { ticket_id = \"code\" }\n\n[links.attended_by]\nfrom = \"Conversation\"\nto = \"Contact\"\ndescription = \"The contact took part in the conversation.\"\n\n[links.contact_at]\nfrom = \"Contact\"\nto = \"Account\"\ndescription = \"The contact works at the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.conversation_with]\nfrom = \"Conversation\"\nto = \"Account\"\ndescription = \"The conversation was held with the account.\"\n\n[links.discussed]\nfrom = \"Conversation\"\nto = \"Ticket\"\ndescription = \"The ticket came up in the conversation.\"\n\n[links.invoice_for]\nfrom = \"Invoice\"\nto = \"Subscription\"\ndescription = \"The invoice bills the subscription.\"\ncardinality = \"one\"\nrequired = true\n\n[links.on_plan]\nfrom = \"Subscription\"\nto = \"Plan\"\ndescription = \"The subscription is on the plan.\"\ncardinality = \"one\"\nrequired = true\n\n[links.promised_to]\nfrom = \"Commitment\"\nto = \"Account\"\ndescription = \"The commitment is owed to the account.\"\n\n[links.requested_by]\nfrom = \"Ticket\"\nto = \"Contact\"\ndescription = \"The ticket was raised by the contact.\"\ncardinality = \"one\"\nrequired = true\n\n[links.subscription_of]\nfrom = \"Subscription\"\nto = \"Account\"\ndescription = \"The subscription is held by the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.ticket_for]\nfrom = \"Ticket\"\nto = \"Account\"\ndescription = \"The ticket was raised for the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.usage_of]\nfrom = \"MonthlyUsage\"\nto = \"Account\"\ndescription = \"The usage figures are the account's.\"\ncardinality = \"one\"\nrequired = true\n\n[rules.renewal_due]\nsubgraph = \"billing\"\ndescription = \"A subscription is due for renewal when it is not canceled and its current term ends within ninety days.\"\ndatalog = 'renewal_due(s) :- Subscription(s), s.status != \"canceled\", s.current_term_end != null, s.current_term_end <= today + 90d.'\n\n[constraints.ended_after_started]\nsubgraph = \"billing\"\ndescription = \"A subscription ends no earlier than it starts.\"\nseverity = \"block\"\ndatalog = \"violation(s) :- Subscription(s), s.ended_on < s.started_on.\"\n\n[constraints.ticket_closed_after_opened]\nsubgraph = \"core\"\ndescription = \"A ticket closes no earlier than it opens.\"\nseverity = \"block\"\ndatalog = \"violation(t) :- Ticket(t), t.closed_at < t.opened_at.\"\n",
+      "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.accounts]\nsource = \"{{table:accounts}}\"\nrow_key = [\"account_id\"]\n\n[mappings.accounts.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nprops = { account_name = { field = \"name\", transform = [\"collapse_ws\"] }, country = \"country\", customer_since = \"customer_since\", industry = \"industry\", segment = \"segment\" }\nmissing = \"create\"\n\n[mappings.contacts]\nsource = \"{{table:contacts}}\"\nrow_key = [\"contact_id\"]\nlinks = [\n  { link = \"contact_at\", from = \"contact\", to = \"account\" },\n]\n\n[mappings.contacts.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.contacts.bind.contact]\ntype = \"Contact\"\nkey = { contact_id = { field = \"contact_id\", transform = [\"upper\"] } }\nprops = { email = { field = \"email\", transform = [\"lower\"] }, full_name = { field = \"full_name\", transform = [\"collapse_ws\"] }, role = \"role\", title = \"title\" }\nmissing = \"create\"\n\n[mappings.invoices]\nsource = \"{{table:invoices}}\"\nrow_key = [\"invoice_id\"]\nlinks = [\n  { link = \"invoice_for\", from = \"invoice\", to = \"subscription\" },\n]\n\n[mappings.invoices.bind.invoice]\ntype = \"Invoice\"\nkey = { invoice_id = { field = \"invoice_id\", transform = [\"upper\"] } }\nprops = { amount_usd = \"amount_usd\", due_on = \"due_on\", issued_on = \"issued_on\", paid_on = \"paid_on\", status = \"status\" }\nmissing = \"create\"\n\n[mappings.invoices.bind.subscription]\ntype = \"Subscription\"\nkey = { subscription_id = { field = \"subscription_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.subscriptions]\nsource = \"{{table:subscriptions}}\"\nrow_key = [\"subscription_id\"]\nlinks = [\n  { link = \"subscription_of\", from = \"subscription\", to = \"account\" },\n  { link = \"on_plan\", from = \"subscription\", to = \"plan\" },\n]\n\n[mappings.subscriptions.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.subscriptions.bind.plan]\ntype = \"Plan\"\nname = { field = \"plan\", transform = [\"collapse_ws\"] }\nmissing = \"create\"\n\n[mappings.subscriptions.bind.subscription]\ntype = \"Subscription\"\nkey = { subscription_id = { field = \"subscription_id\", transform = [\"upper\"] } }\nprops = { cancel_reason = \"cancel_reason\", current_term_end = \"current_term_end\", discount_pct = \"discount_pct\", ended_on = \"ended_on\", monthly_amount_usd = \"monthly_amount_usd\", price_per_seat_usd = \"price_per_seat_usd\", seats = \"seats\", started_on = \"started_on\", status = \"status\", term_months = \"term_months\" }\nmissing = \"create\"\n\n[mappings.tickets]\nsource = \"{{table:support_tickets}}\"\nrow_key = [\"ticket_id\"]\nlinks = [\n  { link = \"ticket_for\", from = \"ticket\", to = \"account\" },\n  { link = \"requested_by\", from = \"ticket\", to = \"requester\" },\n]\n\n[mappings.tickets.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.tickets.bind.requester]\ntype = \"Contact\"\nkey = { contact_id = { field = \"requester_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.tickets.bind.ticket]\ntype = \"Ticket\"\nkey = { ticket_id = { field = \"ticket_id\", transform = [\"upper\"] } }\nprops = { category = \"category\", closed_at = \"closed_at\", opened_at = \"opened_at\", priority = \"priority\", status = \"status\", subject = \"subject\" }\nmissing = \"create\"\n\n[mappings.usage]\nsource = \"{{table:product_usage}}\"\nrow_key = [\"account_id\", \"month\"]\nlinks = [\n  { link = \"usage_of\", from = \"usage\", to = \"account\" },\n]\n\n[mappings.usage.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.usage.bind.usage]\ntype = \"MonthlyUsage\"\nkey = { account_ref = { field = \"account_id\", transform = [\"upper\"] }, month = \"month\" }\nprops = { active_users = \"active_users\", jobs_scheduled = \"jobs_scheduled\" }\nmissing = \"create\"\n\n[extractions.customer_documents]\ndocuments = \"all\"\nlinks = [\"conversation_with\", \"attended_by\", \"discussed\", \"promised_to\"]\n\n[extractions.customer_documents.types.Account]\nprops = [\"notice_days\", \"service_credit_terms\"]\n\n[extractions.customer_documents.types.Commitment]\ncreate = true\nprops = [\"due_on\", \"amount_usd\"]\n\n[extractions.customer_documents.types.Contact]\n\n[extractions.customer_documents.types.Conversation]\ncreate = true\nprops = [\"held_on\", \"summary\", \"risks\"]\n\n[extractions.customer_documents.types.Ticket]\n\n[mappings.account_months]\nparent = \"accounts\"\nrecords = \"/months\"\nrow_key = [\"/month\"]\nlinks = [{ link = \"usage_of\", from = \"usage\", to = \"parent.account\" }]\n\n[mappings.account_months.bind.usage]\ntype = \"MonthlyUsage\"\nkey = { account_ref = { field = \"/account_id\", transform = [\"upper\"] }, month = \"/month\" }\nprops = { active_users = \"/active_users\" }\nmissing = \"create\"\n",
+      "layout": {
+        "subgraphs": [
+          {
+            "name": "billing",
+            "description": "Plans, subscriptions and invoices.",
+            "uses": [
+              "core"
+            ],
+            "exports": [],
+            "types": 3,
+            "sources": [
+              "{{table:invoices}}",
+              "{{table:subscriptions}}"
+            ]
+          },
+          {
+            "name": "core",
+            "description": "Accounts, their contacts and tickets, and what was said and promised to them.",
+            "uses": [],
+            "exports": [
+              "Account"
+            ],
+            "types": 5,
+            "sources": [
+              "{{table:accounts}}",
+              "{{table:contacts}}",
+              "{{table:support_tickets}}"
+            ]
+          },
+          {
+            "name": "usage",
+            "description": "Each account's monthly product usage.",
+            "uses": [
+              "core"
+            ],
+            "exports": [],
+            "types": 1,
+            "sources": [
+              "{{table:accounts}}",
+              "{{table:product_usage}}"
+            ]
+          }
+        ],
+        "homes": {
+          "types": {
+            "Account": "core",
+            "Commitment": "core",
+            "Contact": "core",
+            "Conversation": "core",
+            "Invoice": "billing",
+            "MonthlyUsage": "usage",
+            "Plan": "billing",
+            "Subscription": "billing",
+            "Ticket": "core"
+          },
+          "links": {
+            "attended_by": "core",
+            "contact_at": "core",
+            "conversation_with": "core",
+            "discussed": "core",
+            "invoice_for": "billing",
+            "on_plan": "billing",
+            "promised_to": "core",
+            "requested_by": "core",
+            "subscription_of": "billing",
+            "ticket_for": "core",
+            "usage_of": "usage"
+          },
+          "relations": {},
+          "rules": {
+            "renewal_due": "billing"
+          },
+          "constraints": {
+            "ended_after_started": "billing",
+            "ticket_closed_after_opened": "core"
+          },
+          "mappings": {
+            "account_months": "usage",
+            "accounts": "core",
+            "contacts": "core",
+            "invoices": "billing",
+            "subscriptions": "billing",
+            "tickets": "core",
+            "usage": "usage"
+          },
+          "extractions": {
+            "customer_documents": "core"
+          },
+          "enrichments": {}
+        },
+        "bridges": [
+          "subscription_of",
+          "usage_of"
+        ]
+      },
+      "findings": []
+    },
+    {
+      "name": "layout_lookup_only_mapping",
+      "ontology_toml": "version = \"draft\"\n\n[subgraphs.billing]\ndescription = \"Plans, subscriptions and invoices.\"\nuses = [\"core\"]\n\n[subgraphs.core]\ndescription = \"Accounts, their contacts and tickets, and what was said and promised to them.\"\nexports = [\"Account\"]\n\n[subgraphs.usage]\ndescription = \"Each account's monthly product usage.\"\nuses = [\"core\"]\n\n[types.Account]\nsubgraph = \"core\"\ndescription = \"A customer organisation that buys Acme Corp's software, identified by its account id.\"\nprops = { account_id = \"string\", account_name = \"string\", country = \"string\", customer_since = \"date\", industry = \"string\", notice_days = \"integer\", segment = \"string\", service_credit_terms = \"string\" }\nkey = [\"account_id\"]\nnames = [\"account_name\"]\n\n[types.Commitment]\nsubgraph = \"core\"\ndescription = \"Something Acme Corp has promised or owes a customer account, such as a feature, a deliverable, a price term or a credit, identified by what it promises.\"\nprops = { amount_usd = \"float\", due_on = \"date\" }\n\n[types.Contact]\nsubgraph = \"core\"\ndescription = \"A person at a customer account whom Acme Corp deals with, identified by their contact id.\"\nprops = { contact_id = \"string\", email = \"string\", full_name = \"string\", role = \"string\", title = \"string\" }\nkey = [\"contact_id\"]\nnames = [\"full_name\"]\nidentifiers = { email = \"email\" }\n\n[types.Conversation]\nsubgraph = \"core\"\ndescription = \"A call, meeting or email exchange between Acme Corp and a customer account, identified by its title.\"\nprops = { held_on = \"date\", risks = \"string\", summary = \"string\" }\n\n[types.Invoice]\nsubgraph = \"billing\"\ndescription = \"A bill issued for a subscription, identified by its invoice id.\"\nprops = { amount_usd = \"float\", due_on = \"date\", invoice_id = \"string\", issued_on = \"date\", paid_on = \"date\", status = \"string\" }\nkey = [\"invoice_id\"]\nidentifiers = { invoice_id = \"code\" }\n\n[types.MonthlyUsage]\nsubgraph = \"usage\"\ndescription = \"One account's product usage in one calendar month, identified by the account and the month.\"\nprops = { account_ref = \"string\", active_users = \"integer\", jobs_scheduled = \"integer\", month = \"date\" }\nkey = [\"account_ref\", \"month\"]\n\n[types.Plan]\nsubgraph = \"billing\"\ndescription = \"A product tier Acme Corp sells, identified by its name.\"\n\n[types.Subscription]\nsubgraph = \"billing\"\ndescription = \"An account's paid subscription to a plan for a number of seats over a term, identified by its subscription id.\"\nprops = { cancel_reason = \"string\", current_term_end = \"date\", discount_pct = \"integer\", ended_on = \"date\", monthly_amount_usd = \"float\", price_per_seat_usd = \"float\", seats = \"integer\", started_on = \"date\", status = \"string\", subscription_id = \"string\", term_months = \"integer\" }\nkey = [\"subscription_id\"]\nidentifiers = { subscription_id = \"code\" }\n\n[types.Ticket]\nsubgraph = \"core\"\ndescription = \"A support request raised by a customer contact, identified by its ticket id.\"\nprops = { category = \"string\", closed_at = \"datetime\", opened_at = \"datetime\", priority = \"string\", status = \"string\", subject = \"string\", ticket_id = \"string\" }\nkey = [\"ticket_id\"]\nidentifiers = { ticket_id = \"code\" }\n\n[links.attended_by]\nfrom = \"Conversation\"\nto = \"Contact\"\ndescription = \"The contact took part in the conversation.\"\n\n[links.contact_at]\nfrom = \"Contact\"\nto = \"Account\"\ndescription = \"The contact works at the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.conversation_with]\nfrom = \"Conversation\"\nto = \"Account\"\ndescription = \"The conversation was held with the account.\"\n\n[links.discussed]\nfrom = \"Conversation\"\nto = \"Ticket\"\ndescription = \"The ticket came up in the conversation.\"\n\n[links.invoice_for]\nfrom = \"Invoice\"\nto = \"Subscription\"\ndescription = \"The invoice bills the subscription.\"\ncardinality = \"one\"\nrequired = true\n\n[links.on_plan]\nfrom = \"Subscription\"\nto = \"Plan\"\ndescription = \"The subscription is on the plan.\"\ncardinality = \"one\"\nrequired = true\n\n[links.promised_to]\nfrom = \"Commitment\"\nto = \"Account\"\ndescription = \"The commitment is owed to the account.\"\n\n[links.requested_by]\nfrom = \"Ticket\"\nto = \"Contact\"\ndescription = \"The ticket was raised by the contact.\"\ncardinality = \"one\"\nrequired = true\n\n[links.subscription_of]\nfrom = \"Subscription\"\nto = \"Account\"\ndescription = \"The subscription is held by the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.ticket_for]\nfrom = \"Ticket\"\nto = \"Account\"\ndescription = \"The ticket was raised for the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.usage_of]\nfrom = \"MonthlyUsage\"\nto = \"Account\"\ndescription = \"The usage figures are the account's.\"\ncardinality = \"one\"\nrequired = true\n\n[rules.renewal_due]\nsubgraph = \"billing\"\ndescription = \"A subscription is due for renewal when it is not canceled and its current term ends within ninety days.\"\ndatalog = 'renewal_due(s) :- Subscription(s), s.status != \"canceled\", s.current_term_end != null, s.current_term_end <= today + 90d.'\n\n[constraints.ended_after_started]\nsubgraph = \"billing\"\ndescription = \"A subscription ends no earlier than it starts.\"\nseverity = \"block\"\ndatalog = \"violation(s) :- Subscription(s), s.ended_on < s.started_on.\"\n\n[constraints.ticket_closed_after_opened]\nsubgraph = \"core\"\ndescription = \"A ticket closes no earlier than it opens.\"\nseverity = \"block\"\ndatalog = \"violation(t) :- Ticket(t), t.closed_at < t.opened_at.\"\n",
+      "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.accounts]\nsource = \"{{table:accounts}}\"\nrow_key = [\"account_id\"]\n\n[mappings.accounts.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nprops = { account_name = { field = \"name\", transform = [\"collapse_ws\"] }, country = \"country\", customer_since = \"customer_since\", industry = \"industry\", segment = \"segment\" }\nmissing = \"create\"\n\n[mappings.contacts]\nsource = \"{{table:contacts}}\"\nrow_key = [\"contact_id\"]\nlinks = [\n  { link = \"contact_at\", from = \"contact\", to = \"account\" },\n]\n\n[mappings.contacts.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.contacts.bind.contact]\ntype = \"Contact\"\nkey = { contact_id = { field = \"contact_id\", transform = [\"upper\"] } }\nprops = { email = { field = \"email\", transform = [\"lower\"] }, full_name = { field = \"full_name\", transform = [\"collapse_ws\"] }, role = \"role\", title = \"title\" }\nmissing = \"create\"\n\n[mappings.invoices]\nsource = \"{{table:invoices}}\"\nrow_key = [\"invoice_id\"]\nlinks = [\n  { link = \"invoice_for\", from = \"invoice\", to = \"subscription\" },\n]\n\n[mappings.invoices.bind.invoice]\ntype = \"Invoice\"\nkey = { invoice_id = { field = \"invoice_id\", transform = [\"upper\"] } }\nprops = { amount_usd = \"amount_usd\", due_on = \"due_on\", issued_on = \"issued_on\", paid_on = \"paid_on\", status = \"status\" }\nmissing = \"create\"\n\n[mappings.invoices.bind.subscription]\ntype = \"Subscription\"\nkey = { subscription_id = { field = \"subscription_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.subscriptions]\nsource = \"{{table:subscriptions}}\"\nrow_key = [\"subscription_id\"]\nlinks = [\n  { link = \"subscription_of\", from = \"subscription\", to = \"account\" },\n  { link = \"on_plan\", from = \"subscription\", to = \"plan\" },\n]\n\n[mappings.subscriptions.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.subscriptions.bind.plan]\ntype = \"Plan\"\nname = { field = \"plan\", transform = [\"collapse_ws\"] }\nmissing = \"create\"\n\n[mappings.subscriptions.bind.subscription]\ntype = \"Subscription\"\nkey = { subscription_id = { field = \"subscription_id\", transform = [\"upper\"] } }\nprops = { cancel_reason = \"cancel_reason\", current_term_end = \"current_term_end\", discount_pct = \"discount_pct\", ended_on = \"ended_on\", monthly_amount_usd = \"monthly_amount_usd\", price_per_seat_usd = \"price_per_seat_usd\", seats = \"seats\", started_on = \"started_on\", status = \"status\", term_months = \"term_months\" }\nmissing = \"create\"\n\n[mappings.tickets]\nsource = \"{{table:support_tickets}}\"\nrow_key = [\"ticket_id\"]\nlinks = [\n  { link = \"ticket_for\", from = \"ticket\", to = \"account\" },\n  { link = \"requested_by\", from = \"ticket\", to = \"requester\" },\n]\n\n[mappings.tickets.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.tickets.bind.requester]\ntype = \"Contact\"\nkey = { contact_id = { field = \"requester_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.tickets.bind.ticket]\ntype = \"Ticket\"\nkey = { ticket_id = { field = \"ticket_id\", transform = [\"upper\"] } }\nprops = { category = \"category\", closed_at = \"closed_at\", opened_at = \"opened_at\", priority = \"priority\", status = \"status\", subject = \"subject\" }\nmissing = \"create\"\n\n[mappings.usage]\nsource = \"{{table:product_usage}}\"\nrow_key = [\"account_id\", \"month\"]\nlinks = [\n  { link = \"usage_of\", from = \"usage\", to = \"account\" },\n]\n\n[mappings.usage.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.usage.bind.usage]\ntype = \"MonthlyUsage\"\nkey = { account_ref = { field = \"account_id\", transform = [\"upper\"] }, month = \"month\" }\nprops = { active_users = \"active_users\", jobs_scheduled = \"jobs_scheduled\" }\nmissing = \"create\"\n\n[extractions.customer_documents]\ndocuments = \"all\"\nlinks = [\"conversation_with\", \"attended_by\", \"discussed\", \"promised_to\"]\n\n[extractions.customer_documents.types.Account]\nprops = [\"notice_days\", \"service_credit_terms\"]\n\n[extractions.customer_documents.types.Commitment]\ncreate = true\nprops = [\"due_on\", \"amount_usd\"]\n\n[extractions.customer_documents.types.Contact]\n\n[extractions.customer_documents.types.Conversation]\ncreate = true\nprops = [\"held_on\", \"summary\", \"risks\"]\n\n[extractions.customer_documents.types.Ticket]\n\n[mappings.account_checks]\nsource = \"{{table:account_flags}}\"\nrow_key = [\"account_id\"]\n\n[mappings.account_checks.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n",
+      "layout": {
+        "subgraphs": [
+          {
+            "name": "billing",
+            "description": "Plans, subscriptions and invoices.",
+            "uses": [
+              "core"
+            ],
+            "exports": [],
+            "types": 3,
+            "sources": [
+              "{{table:invoices}}",
+              "{{table:subscriptions}}"
+            ]
+          },
+          {
+            "name": "core",
+            "description": "Accounts, their contacts and tickets, and what was said and promised to them.",
+            "uses": [],
+            "exports": [
+              "Account"
+            ],
+            "types": 5,
+            "sources": [
+              "{{table:accounts}}",
+              "{{table:contacts}}",
+              "{{table:support_tickets}}"
+            ]
+          },
+          {
+            "name": "usage",
+            "description": "Each account's monthly product usage.",
+            "uses": [
+              "core"
+            ],
+            "exports": [],
+            "types": 1,
+            "sources": [
+              "{{table:product_usage}}"
+            ]
+          }
+        ],
+        "homes": {
+          "types": {
+            "Account": "core",
+            "Commitment": "core",
+            "Contact": "core",
+            "Conversation": "core",
+            "Invoice": "billing",
+            "MonthlyUsage": "usage",
+            "Plan": "billing",
+            "Subscription": "billing",
+            "Ticket": "core"
+          },
+          "links": {
+            "attended_by": "core",
+            "contact_at": "core",
+            "conversation_with": "core",
+            "discussed": "core",
+            "invoice_for": "billing",
+            "on_plan": "billing",
+            "promised_to": "core",
+            "requested_by": "core",
+            "subscription_of": "billing",
+            "ticket_for": "core",
+            "usage_of": "usage"
+          },
+          "relations": {},
+          "rules": {
+            "renewal_due": "billing"
+          },
+          "constraints": {
+            "ended_after_started": "billing",
+            "ticket_closed_after_opened": "core"
+          },
+          "mappings": {
+            "account_checks": null,
+            "accounts": "core",
+            "contacts": "core",
+            "invoices": "billing",
+            "subscriptions": "billing",
+            "tickets": "core",
+            "usage": "usage"
+          },
+          "extractions": {
+            "customer_documents": "core"
+          },
+          "enrichments": {}
+        },
+        "bridges": [
+          "subscription_of",
+          "usage_of"
+        ]
+      },
+      "findings": []
+    },
+    {
+      "name": "layout_route_all_documents",
+      "ontology_toml": "version = \"draft\"\n\n[subgraphs.billing]\ndescription = \"Plans, subscriptions and invoices.\"\nuses = [\"core\"]\n\n[subgraphs.core]\ndescription = \"Accounts, their contacts and tickets, and what was said and promised to them.\"\nexports = [\"Account\"]\n\n[subgraphs.usage]\ndescription = \"Each account's monthly product usage.\"\nuses = [\"core\"]\n\n[types.Account]\nsubgraph = \"core\"\ndescription = \"A customer organisation that buys Acme Corp's software, identified by its account id.\"\nprops = { account_id = \"string\", account_name = \"string\", country = \"string\", customer_since = \"date\", industry = \"string\", notice_days = \"integer\", segment = \"string\", service_credit_terms = \"string\" }\nkey = [\"account_id\"]\nnames = [\"account_name\"]\n\n[types.Commitment]\nsubgraph = \"core\"\ndescription = \"Something Acme Corp has promised or owes a customer account, such as a feature, a deliverable, a price term or a credit, identified by what it promises.\"\nprops = { amount_usd = \"float\", due_on = \"date\" }\n\n[types.Contact]\nsubgraph = \"core\"\ndescription = \"A person at a customer account whom Acme Corp deals with, identified by their contact id.\"\nprops = { contact_id = \"string\", email = \"string\", full_name = \"string\", role = \"string\", title = \"string\" }\nkey = [\"contact_id\"]\nnames = [\"full_name\"]\nidentifiers = { email = \"email\" }\n\n[types.Conversation]\nsubgraph = \"core\"\ndescription = \"A call, meeting or email exchange between Acme Corp and a customer account, identified by its title.\"\nprops = { held_on = \"date\", risks = \"string\", summary = \"string\" }\n\n[types.Invoice]\nsubgraph = \"billing\"\ndescription = \"A bill issued for a subscription, identified by its invoice id.\"\nprops = { amount_usd = \"float\", due_on = \"date\", invoice_id = \"string\", issued_on = \"date\", paid_on = \"date\", status = \"string\" }\nkey = [\"invoice_id\"]\nidentifiers = { invoice_id = \"code\" }\n\n[types.MonthlyUsage]\nsubgraph = \"usage\"\ndescription = \"One account's product usage in one calendar month, identified by the account and the month.\"\nprops = { account_ref = \"string\", active_users = \"integer\", jobs_scheduled = \"integer\", month = \"date\" }\nkey = [\"account_ref\", \"month\"]\n\n[types.Plan]\nsubgraph = \"billing\"\ndescription = \"A product tier Acme Corp sells, identified by its name.\"\n\n[types.Subscription]\nsubgraph = \"billing\"\ndescription = \"An account's paid subscription to a plan for a number of seats over a term, identified by its subscription id.\"\nprops = { cancel_reason = \"string\", current_term_end = \"date\", discount_pct = \"integer\", ended_on = \"date\", monthly_amount_usd = \"float\", price_per_seat_usd = \"float\", seats = \"integer\", started_on = \"date\", status = \"string\", subscription_id = \"string\", term_months = \"integer\" }\nkey = [\"subscription_id\"]\nidentifiers = { subscription_id = \"code\" }\n\n[types.Ticket]\nsubgraph = \"core\"\ndescription = \"A support request raised by a customer contact, identified by its ticket id.\"\nprops = { category = \"string\", closed_at = \"datetime\", opened_at = \"datetime\", priority = \"string\", status = \"string\", subject = \"string\", ticket_id = \"string\" }\nkey = [\"ticket_id\"]\nidentifiers = { ticket_id = \"code\" }\n\n[links.attended_by]\nfrom = \"Conversation\"\nto = \"Contact\"\ndescription = \"The contact took part in the conversation.\"\n\n[links.contact_at]\nfrom = \"Contact\"\nto = \"Account\"\ndescription = \"The contact works at the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.conversation_with]\nfrom = \"Conversation\"\nto = \"Account\"\ndescription = \"The conversation was held with the account.\"\n\n[links.discussed]\nfrom = \"Conversation\"\nto = \"Ticket\"\ndescription = \"The ticket came up in the conversation.\"\n\n[links.invoice_for]\nfrom = \"Invoice\"\nto = \"Subscription\"\ndescription = \"The invoice bills the subscription.\"\ncardinality = \"one\"\nrequired = true\n\n[links.on_plan]\nfrom = \"Subscription\"\nto = \"Plan\"\ndescription = \"The subscription is on the plan.\"\ncardinality = \"one\"\nrequired = true\n\n[links.promised_to]\nfrom = \"Commitment\"\nto = \"Account\"\ndescription = \"The commitment is owed to the account.\"\n\n[links.requested_by]\nfrom = \"Ticket\"\nto = \"Contact\"\ndescription = \"The ticket was raised by the contact.\"\ncardinality = \"one\"\nrequired = true\n\n[links.subscription_of]\nfrom = \"Subscription\"\nto = \"Account\"\ndescription = \"The subscription is held by the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.ticket_for]\nfrom = \"Ticket\"\nto = \"Account\"\ndescription = \"The ticket was raised for the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.usage_of]\nfrom = \"MonthlyUsage\"\nto = \"Account\"\ndescription = \"The usage figures are the account's.\"\ncardinality = \"one\"\nrequired = true\n\n[rules.renewal_due]\nsubgraph = \"billing\"\ndescription = \"A subscription is due for renewal when it is not canceled and its current term ends within ninety days.\"\ndatalog = 'renewal_due(s) :- Subscription(s), s.status != \"canceled\", s.current_term_end != null, s.current_term_end <= today + 90d.'\n\n[constraints.ended_after_started]\nsubgraph = \"billing\"\ndescription = \"A subscription ends no earlier than it starts.\"\nseverity = \"block\"\ndatalog = \"violation(s) :- Subscription(s), s.ended_on < s.started_on.\"\n\n[constraints.ticket_closed_after_opened]\nsubgraph = \"core\"\ndescription = \"A ticket closes no earlier than it opens.\"\nseverity = \"block\"\ndatalog = \"violation(t) :- Ticket(t), t.closed_at < t.opened_at.\"\n",
+      "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.accounts]\nsource = \"{{table:accounts}}\"\nrow_key = [\"account_id\"]\n\n[mappings.accounts.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nprops = { account_name = { field = \"name\", transform = [\"collapse_ws\"] }, country = \"country\", customer_since = \"customer_since\", industry = \"industry\", segment = \"segment\" }\nmissing = \"create\"\n\n[mappings.contacts]\nsource = \"{{table:contacts}}\"\nrow_key = [\"contact_id\"]\nlinks = [\n  { link = \"contact_at\", from = \"contact\", to = \"account\" },\n]\n\n[mappings.contacts.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.contacts.bind.contact]\ntype = \"Contact\"\nkey = { contact_id = { field = \"contact_id\", transform = [\"upper\"] } }\nprops = { email = { field = \"email\", transform = [\"lower\"] }, full_name = { field = \"full_name\", transform = [\"collapse_ws\"] }, role = \"role\", title = \"title\" }\nmissing = \"create\"\n\n[mappings.invoices]\nsource = \"{{table:invoices}}\"\nrow_key = [\"invoice_id\"]\nlinks = [\n  { link = \"invoice_for\", from = \"invoice\", to = \"subscription\" },\n]\n\n[mappings.invoices.bind.invoice]\ntype = \"Invoice\"\nkey = { invoice_id = { field = \"invoice_id\", transform = [\"upper\"] } }\nprops = { amount_usd = \"amount_usd\", due_on = \"due_on\", issued_on = \"issued_on\", paid_on = \"paid_on\", status = \"status\" }\nmissing = \"create\"\n\n[mappings.invoices.bind.subscription]\ntype = \"Subscription\"\nkey = { subscription_id = { field = \"subscription_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.subscriptions]\nsource = \"{{table:subscriptions}}\"\nrow_key = [\"subscription_id\"]\nlinks = [\n  { link = \"subscription_of\", from = \"subscription\", to = \"account\" },\n  { link = \"on_plan\", from = \"subscription\", to = \"plan\" },\n]\n\n[mappings.subscriptions.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.subscriptions.bind.plan]\ntype = \"Plan\"\nname = { field = \"plan\", transform = [\"collapse_ws\"] }\nmissing = \"create\"\n\n[mappings.subscriptions.bind.subscription]\ntype = \"Subscription\"\nkey = { subscription_id = { field = \"subscription_id\", transform = [\"upper\"] } }\nprops = { cancel_reason = \"cancel_reason\", current_term_end = \"current_term_end\", discount_pct = \"discount_pct\", ended_on = \"ended_on\", monthly_amount_usd = \"monthly_amount_usd\", price_per_seat_usd = \"price_per_seat_usd\", seats = \"seats\", started_on = \"started_on\", status = \"status\", term_months = \"term_months\" }\nmissing = \"create\"\n\n[mappings.tickets]\nsource = \"{{table:support_tickets}}\"\nrow_key = [\"ticket_id\"]\nlinks = [\n  { link = \"ticket_for\", from = \"ticket\", to = \"account\" },\n  { link = \"requested_by\", from = \"ticket\", to = \"requester\" },\n]\n\n[mappings.tickets.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.tickets.bind.requester]\ntype = \"Contact\"\nkey = { contact_id = { field = \"requester_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.tickets.bind.ticket]\ntype = \"Ticket\"\nkey = { ticket_id = { field = \"ticket_id\", transform = [\"upper\"] } }\nprops = { category = \"category\", closed_at = \"closed_at\", opened_at = \"opened_at\", priority = \"priority\", status = \"status\", subject = \"subject\" }\nmissing = \"create\"\n\n[mappings.usage]\nsource = \"{{table:product_usage}}\"\nrow_key = [\"account_id\", \"month\"]\nlinks = [\n  { link = \"usage_of\", from = \"usage\", to = \"account\" },\n]\n\n[mappings.usage.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.usage.bind.usage]\ntype = \"MonthlyUsage\"\nkey = { account_ref = { field = \"account_id\", transform = [\"upper\"] }, month = \"month\" }\nprops = { active_users = \"active_users\", jobs_scheduled = \"jobs_scheduled\" }\nmissing = \"create\"\n\n[extractions.customer_documents]\ndocuments = \"all\"\nlinks = [\"conversation_with\", \"attended_by\", \"discussed\", \"promised_to\"]\n\n[extractions.customer_documents.types.Account]\nprops = [\"notice_days\", \"service_credit_terms\"]\n\n[extractions.customer_documents.types.Commitment]\ncreate = true\nprops = [\"due_on\", \"amount_usd\"]\n\n[extractions.customer_documents.types.Contact]\n\n[extractions.customer_documents.types.Conversation]\ncreate = true\nprops = [\"held_on\", \"summary\", \"risks\"]\n\n[extractions.customer_documents.types.Ticket]\n\n[extractions.billing_notes]\ndocuments = \"all\"\n\n[extractions.billing_notes.types.Invoice]\nprops = [\"status\"]\n",
+      "layout": {
+        "subgraphs": [
+          {
+            "name": "billing",
+            "description": "Plans, subscriptions and invoices.",
+            "uses": [
+              "core"
+            ],
+            "exports": [],
+            "types": 3,
+            "sources": [
+              "{{table:invoices}}",
+              "{{table:subscriptions}}"
+            ]
+          },
+          {
+            "name": "core",
+            "description": "Accounts, their contacts and tickets, and what was said and promised to them.",
+            "uses": [],
+            "exports": [
+              "Account"
+            ],
+            "types": 5,
+            "sources": [
+              "{{table:accounts}}",
+              "{{table:contacts}}",
+              "{{table:support_tickets}}"
+            ]
+          },
+          {
+            "name": "usage",
+            "description": "Each account's monthly product usage.",
+            "uses": [
+              "core"
+            ],
+            "exports": [],
+            "types": 1,
+            "sources": [
+              "{{table:product_usage}}"
+            ]
+          }
+        ],
+        "homes": {
+          "types": {
+            "Account": "core",
+            "Commitment": "core",
+            "Contact": "core",
+            "Conversation": "core",
+            "Invoice": "billing",
+            "MonthlyUsage": "usage",
+            "Plan": "billing",
+            "Subscription": "billing",
+            "Ticket": "core"
+          },
+          "links": {
+            "attended_by": "core",
+            "contact_at": "core",
+            "conversation_with": "core",
+            "discussed": "core",
+            "invoice_for": "billing",
+            "on_plan": "billing",
+            "promised_to": "core",
+            "requested_by": "core",
+            "subscription_of": "billing",
+            "ticket_for": "core",
+            "usage_of": "usage"
+          },
+          "relations": {},
+          "rules": {
+            "renewal_due": "billing"
+          },
+          "constraints": {
+            "ended_after_started": "billing",
+            "ticket_closed_after_opened": "core"
+          },
+          "mappings": {
+            "accounts": "core",
+            "contacts": "core",
+            "invoices": "billing",
+            "subscriptions": "billing",
+            "tickets": "core",
+            "usage": "usage"
+          },
+          "extractions": {
+            "billing_notes": "billing",
+            "customer_documents": "core"
+          },
+          "enrichments": {}
+        },
+        "bridges": [
+          "subscription_of",
+          "usage_of"
+        ]
+      },
+      "findings": []
+    },
+    {
+      "name": "layout_route_writes_nothing",
+      "ontology_toml": "version = \"draft\"\n\n[subgraphs.billing]\ndescription = \"Plans, subscriptions and invoices.\"\nuses = [\"core\"]\n\n[subgraphs.core]\ndescription = \"Accounts, their contacts and tickets, and what was said and promised to them.\"\nexports = [\"Account\"]\n\n[subgraphs.usage]\ndescription = \"Each account's monthly product usage.\"\nuses = [\"core\"]\n\n[types.Account]\nsubgraph = \"core\"\ndescription = \"A customer organisation that buys Acme Corp's software, identified by its account id.\"\nprops = { account_id = \"string\", account_name = \"string\", country = \"string\", customer_since = \"date\", industry = \"string\", notice_days = \"integer\", segment = \"string\", service_credit_terms = \"string\" }\nkey = [\"account_id\"]\nnames = [\"account_name\"]\n\n[types.Commitment]\nsubgraph = \"core\"\ndescription = \"Something Acme Corp has promised or owes a customer account, such as a feature, a deliverable, a price term or a credit, identified by what it promises.\"\nprops = { amount_usd = \"float\", due_on = \"date\" }\n\n[types.Contact]\nsubgraph = \"core\"\ndescription = \"A person at a customer account whom Acme Corp deals with, identified by their contact id.\"\nprops = { contact_id = \"string\", email = \"string\", full_name = \"string\", role = \"string\", title = \"string\" }\nkey = [\"contact_id\"]\nnames = [\"full_name\"]\nidentifiers = { email = \"email\" }\n\n[types.Conversation]\nsubgraph = \"core\"\ndescription = \"A call, meeting or email exchange between Acme Corp and a customer account, identified by its title.\"\nprops = { held_on = \"date\", risks = \"string\", summary = \"string\" }\n\n[types.Invoice]\nsubgraph = \"billing\"\ndescription = \"A bill issued for a subscription, identified by its invoice id.\"\nprops = { amount_usd = \"float\", due_on = \"date\", invoice_id = \"string\", issued_on = \"date\", paid_on = \"date\", status = \"string\" }\nkey = [\"invoice_id\"]\nidentifiers = { invoice_id = \"code\" }\n\n[types.MonthlyUsage]\nsubgraph = \"usage\"\ndescription = \"One account's product usage in one calendar month, identified by the account and the month.\"\nprops = { account_ref = \"string\", active_users = \"integer\", jobs_scheduled = \"integer\", month = \"date\" }\nkey = [\"account_ref\", \"month\"]\n\n[types.Plan]\nsubgraph = \"billing\"\ndescription = \"A product tier Acme Corp sells, identified by its name.\"\n\n[types.Subscription]\nsubgraph = \"billing\"\ndescription = \"An account's paid subscription to a plan for a number of seats over a term, identified by its subscription id.\"\nprops = { cancel_reason = \"string\", current_term_end = \"date\", discount_pct = \"integer\", ended_on = \"date\", monthly_amount_usd = \"float\", price_per_seat_usd = \"float\", seats = \"integer\", started_on = \"date\", status = \"string\", subscription_id = \"string\", term_months = \"integer\" }\nkey = [\"subscription_id\"]\nidentifiers = { subscription_id = \"code\" }\n\n[types.Ticket]\nsubgraph = \"core\"\ndescription = \"A support request raised by a customer contact, identified by its ticket id.\"\nprops = { category = \"string\", closed_at = \"datetime\", opened_at = \"datetime\", priority = \"string\", status = \"string\", subject = \"string\", ticket_id = \"string\" }\nkey = [\"ticket_id\"]\nidentifiers = { ticket_id = \"code\" }\n\n[links.attended_by]\nfrom = \"Conversation\"\nto = \"Contact\"\ndescription = \"The contact took part in the conversation.\"\n\n[links.contact_at]\nfrom = \"Contact\"\nto = \"Account\"\ndescription = \"The contact works at the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.conversation_with]\nfrom = \"Conversation\"\nto = \"Account\"\ndescription = \"The conversation was held with the account.\"\n\n[links.discussed]\nfrom = \"Conversation\"\nto = \"Ticket\"\ndescription = \"The ticket came up in the conversation.\"\n\n[links.invoice_for]\nfrom = \"Invoice\"\nto = \"Subscription\"\ndescription = \"The invoice bills the subscription.\"\ncardinality = \"one\"\nrequired = true\n\n[links.on_plan]\nfrom = \"Subscription\"\nto = \"Plan\"\ndescription = \"The subscription is on the plan.\"\ncardinality = \"one\"\nrequired = true\n\n[links.promised_to]\nfrom = \"Commitment\"\nto = \"Account\"\ndescription = \"The commitment is owed to the account.\"\n\n[links.requested_by]\nfrom = \"Ticket\"\nto = \"Contact\"\ndescription = \"The ticket was raised by the contact.\"\ncardinality = \"one\"\nrequired = true\n\n[links.subscription_of]\nfrom = \"Subscription\"\nto = \"Account\"\ndescription = \"The subscription is held by the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.ticket_for]\nfrom = \"Ticket\"\nto = \"Account\"\ndescription = \"The ticket was raised for the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.usage_of]\nfrom = \"MonthlyUsage\"\nto = \"Account\"\ndescription = \"The usage figures are the account's.\"\ncardinality = \"one\"\nrequired = true\n\n[rules.renewal_due]\nsubgraph = \"billing\"\ndescription = \"A subscription is due for renewal when it is not canceled and its current term ends within ninety days.\"\ndatalog = 'renewal_due(s) :- Subscription(s), s.status != \"canceled\", s.current_term_end != null, s.current_term_end <= today + 90d.'\n\n[constraints.ended_after_started]\nsubgraph = \"billing\"\ndescription = \"A subscription ends no earlier than it starts.\"\nseverity = \"block\"\ndatalog = \"violation(s) :- Subscription(s), s.ended_on < s.started_on.\"\n\n[constraints.ticket_closed_after_opened]\nsubgraph = \"core\"\ndescription = \"A ticket closes no earlier than it opens.\"\nseverity = \"block\"\ndatalog = \"violation(t) :- Ticket(t), t.closed_at < t.opened_at.\"\n",
+      "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.accounts]\nsource = \"{{table:accounts}}\"\nrow_key = [\"account_id\"]\n\n[mappings.accounts.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nprops = { account_name = { field = \"name\", transform = [\"collapse_ws\"] }, country = \"country\", customer_since = \"customer_since\", industry = \"industry\", segment = \"segment\" }\nmissing = \"create\"\n\n[mappings.contacts]\nsource = \"{{table:contacts}}\"\nrow_key = [\"contact_id\"]\nlinks = [\n  { link = \"contact_at\", from = \"contact\", to = \"account\" },\n]\n\n[mappings.contacts.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.contacts.bind.contact]\ntype = \"Contact\"\nkey = { contact_id = { field = \"contact_id\", transform = [\"upper\"] } }\nprops = { email = { field = \"email\", transform = [\"lower\"] }, full_name = { field = \"full_name\", transform = [\"collapse_ws\"] }, role = \"role\", title = \"title\" }\nmissing = \"create\"\n\n[mappings.invoices]\nsource = \"{{table:invoices}}\"\nrow_key = [\"invoice_id\"]\nlinks = [\n  { link = \"invoice_for\", from = \"invoice\", to = \"subscription\" },\n]\n\n[mappings.invoices.bind.invoice]\ntype = \"Invoice\"\nkey = { invoice_id = { field = \"invoice_id\", transform = [\"upper\"] } }\nprops = { amount_usd = \"amount_usd\", due_on = \"due_on\", issued_on = \"issued_on\", paid_on = \"paid_on\", status = \"status\" }\nmissing = \"create\"\n\n[mappings.invoices.bind.subscription]\ntype = \"Subscription\"\nkey = { subscription_id = { field = \"subscription_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.subscriptions]\nsource = \"{{table:subscriptions}}\"\nrow_key = [\"subscription_id\"]\nlinks = [\n  { link = \"subscription_of\", from = \"subscription\", to = \"account\" },\n  { link = \"on_plan\", from = \"subscription\", to = \"plan\" },\n]\n\n[mappings.subscriptions.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.subscriptions.bind.plan]\ntype = \"Plan\"\nname = { field = \"plan\", transform = [\"collapse_ws\"] }\nmissing = \"create\"\n\n[mappings.subscriptions.bind.subscription]\ntype = \"Subscription\"\nkey = { subscription_id = { field = \"subscription_id\", transform = [\"upper\"] } }\nprops = { cancel_reason = \"cancel_reason\", current_term_end = \"current_term_end\", discount_pct = \"discount_pct\", ended_on = \"ended_on\", monthly_amount_usd = \"monthly_amount_usd\", price_per_seat_usd = \"price_per_seat_usd\", seats = \"seats\", started_on = \"started_on\", status = \"status\", term_months = \"term_months\" }\nmissing = \"create\"\n\n[mappings.tickets]\nsource = \"{{table:support_tickets}}\"\nrow_key = [\"ticket_id\"]\nlinks = [\n  { link = \"ticket_for\", from = \"ticket\", to = \"account\" },\n  { link = \"requested_by\", from = \"ticket\", to = \"requester\" },\n]\n\n[mappings.tickets.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.tickets.bind.requester]\ntype = \"Contact\"\nkey = { contact_id = { field = \"requester_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.tickets.bind.ticket]\ntype = \"Ticket\"\nkey = { ticket_id = { field = \"ticket_id\", transform = [\"upper\"] } }\nprops = { category = \"category\", closed_at = \"closed_at\", opened_at = \"opened_at\", priority = \"priority\", status = \"status\", subject = \"subject\" }\nmissing = \"create\"\n\n[mappings.usage]\nsource = \"{{table:product_usage}}\"\nrow_key = [\"account_id\", \"month\"]\nlinks = [\n  { link = \"usage_of\", from = \"usage\", to = \"account\" },\n]\n\n[mappings.usage.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.usage.bind.usage]\ntype = \"MonthlyUsage\"\nkey = { account_ref = { field = \"account_id\", transform = [\"upper\"] }, month = \"month\" }\nprops = { active_users = \"active_users\", jobs_scheduled = \"jobs_scheduled\" }\nmissing = \"create\"\n\n[extractions.customer_documents]\ndocuments = \"all\"\nlinks = [\"conversation_with\", \"attended_by\", \"discussed\", \"promised_to\"]\n\n[extractions.customer_documents.types.Account]\nprops = [\"notice_days\", \"service_credit_terms\"]\n\n[extractions.customer_documents.types.Commitment]\ncreate = true\nprops = [\"due_on\", \"amount_usd\"]\n\n[extractions.customer_documents.types.Contact]\n\n[extractions.customer_documents.types.Conversation]\ncreate = true\nprops = [\"held_on\", \"summary\", \"risks\"]\n\n[extractions.customer_documents.types.Ticket]\n\n[extractions.mentions]\ndocuments = [\"set_mentions\"]\n\n[extractions.mentions.types.Account]\n\n[extractions.mentions.types.Invoice]\n",
+      "layout": {
+        "subgraphs": [
+          {
+            "name": "billing",
+            "description": "Plans, subscriptions and invoices.",
+            "uses": [
+              "core"
+            ],
+            "exports": [],
+            "types": 3,
+            "sources": [
+              "{{table:invoices}}",
+              "{{table:subscriptions}}"
+            ]
+          },
+          {
+            "name": "core",
+            "description": "Accounts, their contacts and tickets, and what was said and promised to them.",
+            "uses": [],
+            "exports": [
+              "Account"
+            ],
+            "types": 5,
+            "sources": [
+              "{{table:accounts}}",
+              "{{table:contacts}}",
+              "{{table:support_tickets}}"
+            ]
+          },
+          {
+            "name": "usage",
+            "description": "Each account's monthly product usage.",
+            "uses": [
+              "core"
+            ],
+            "exports": [],
+            "types": 1,
+            "sources": [
+              "{{table:product_usage}}"
+            ]
+          }
+        ],
+        "homes": {
+          "types": {
+            "Account": "core",
+            "Commitment": "core",
+            "Contact": "core",
+            "Conversation": "core",
+            "Invoice": "billing",
+            "MonthlyUsage": "usage",
+            "Plan": "billing",
+            "Subscription": "billing",
+            "Ticket": "core"
+          },
+          "links": {
+            "attended_by": "core",
+            "contact_at": "core",
+            "conversation_with": "core",
+            "discussed": "core",
+            "invoice_for": "billing",
+            "on_plan": "billing",
+            "promised_to": "core",
+            "requested_by": "core",
+            "subscription_of": "billing",
+            "ticket_for": "core",
+            "usage_of": "usage"
+          },
+          "relations": {},
+          "rules": {
+            "renewal_due": "billing"
+          },
+          "constraints": {
+            "ended_after_started": "billing",
+            "ticket_closed_after_opened": "core"
+          },
+          "mappings": {
+            "accounts": "core",
+            "contacts": "core",
+            "invoices": "billing",
+            "subscriptions": "billing",
+            "tickets": "core",
+            "usage": "usage"
+          },
+          "extractions": {
+            "customer_documents": "core",
+            "mentions": null
+          },
+          "enrichments": {}
+        },
+        "bridges": [
+          "subscription_of",
+          "usage_of"
+        ]
+      },
+      "findings": []
+    },
+    {
+      "name": "layout_table_two_subgraphs_read",
+      "ontology_toml": "version = \"draft\"\n\n[subgraphs.billing]\ndescription = \"Plans, subscriptions and invoices.\"\nuses = [\"core\"]\n\n[subgraphs.core]\ndescription = \"Accounts, their contacts and tickets, and what was said and promised to them.\"\nexports = [\"Account\"]\n\n[subgraphs.usage]\ndescription = \"Each account's monthly product usage.\"\nuses = [\"core\"]\n\n[types.Account]\nsubgraph = \"core\"\ndescription = \"A customer organisation that buys Acme Corp's software, identified by its account id.\"\nprops = { account_id = \"string\", account_name = \"string\", country = \"string\", customer_since = \"date\", industry = \"string\", notice_days = \"integer\", segment = \"string\", service_credit_terms = \"string\" }\nkey = [\"account_id\"]\nnames = [\"account_name\"]\n\n[types.Commitment]\nsubgraph = \"core\"\ndescription = \"Something Acme Corp has promised or owes a customer account, such as a feature, a deliverable, a price term or a credit, identified by what it promises.\"\nprops = { amount_usd = \"float\", due_on = \"date\" }\n\n[types.Contact]\nsubgraph = \"core\"\ndescription = \"A person at a customer account whom Acme Corp deals with, identified by their contact id.\"\nprops = { contact_id = \"string\", email = \"string\", full_name = \"string\", role = \"string\", title = \"string\" }\nkey = [\"contact_id\"]\nnames = [\"full_name\"]\nidentifiers = { email = \"email\" }\n\n[types.Conversation]\nsubgraph = \"core\"\ndescription = \"A call, meeting or email exchange between Acme Corp and a customer account, identified by its title.\"\nprops = { held_on = \"date\", risks = \"string\", summary = \"string\" }\n\n[types.Invoice]\nsubgraph = \"billing\"\ndescription = \"A bill issued for a subscription, identified by its invoice id.\"\nprops = { amount_usd = \"float\", due_on = \"date\", invoice_id = \"string\", issued_on = \"date\", paid_on = \"date\", status = \"string\" }\nkey = [\"invoice_id\"]\nidentifiers = { invoice_id = \"code\" }\n\n[types.MonthlyUsage]\nsubgraph = \"usage\"\ndescription = \"One account's product usage in one calendar month, identified by the account and the month.\"\nprops = { account_ref = \"string\", active_users = \"integer\", jobs_scheduled = \"integer\", month = \"date\" }\nkey = [\"account_ref\", \"month\"]\n\n[types.Plan]\nsubgraph = \"billing\"\ndescription = \"A product tier Acme Corp sells, identified by its name.\"\n\n[types.Subscription]\nsubgraph = \"billing\"\ndescription = \"An account's paid subscription to a plan for a number of seats over a term, identified by its subscription id.\"\nprops = { cancel_reason = \"string\", current_term_end = \"date\", discount_pct = \"integer\", ended_on = \"date\", monthly_amount_usd = \"float\", price_per_seat_usd = \"float\", seats = \"integer\", started_on = \"date\", status = \"string\", subscription_id = \"string\", term_months = \"integer\" }\nkey = [\"subscription_id\"]\nidentifiers = { subscription_id = \"code\" }\n\n[types.Ticket]\nsubgraph = \"core\"\ndescription = \"A support request raised by a customer contact, identified by its ticket id.\"\nprops = { category = \"string\", closed_at = \"datetime\", opened_at = \"datetime\", priority = \"string\", status = \"string\", subject = \"string\", ticket_id = \"string\" }\nkey = [\"ticket_id\"]\nidentifiers = { ticket_id = \"code\" }\n\n[links.attended_by]\nfrom = \"Conversation\"\nto = \"Contact\"\ndescription = \"The contact took part in the conversation.\"\n\n[links.contact_at]\nfrom = \"Contact\"\nto = \"Account\"\ndescription = \"The contact works at the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.conversation_with]\nfrom = \"Conversation\"\nto = \"Account\"\ndescription = \"The conversation was held with the account.\"\n\n[links.discussed]\nfrom = \"Conversation\"\nto = \"Ticket\"\ndescription = \"The ticket came up in the conversation.\"\n\n[links.invoice_for]\nfrom = \"Invoice\"\nto = \"Subscription\"\ndescription = \"The invoice bills the subscription.\"\ncardinality = \"one\"\nrequired = true\n\n[links.on_plan]\nfrom = \"Subscription\"\nto = \"Plan\"\ndescription = \"The subscription is on the plan.\"\ncardinality = \"one\"\nrequired = true\n\n[links.promised_to]\nfrom = \"Commitment\"\nto = \"Account\"\ndescription = \"The commitment is owed to the account.\"\n\n[links.requested_by]\nfrom = \"Ticket\"\nto = \"Contact\"\ndescription = \"The ticket was raised by the contact.\"\ncardinality = \"one\"\nrequired = true\n\n[links.subscription_of]\nfrom = \"Subscription\"\nto = \"Account\"\ndescription = \"The subscription is held by the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.ticket_for]\nfrom = \"Ticket\"\nto = \"Account\"\ndescription = \"The ticket was raised for the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.usage_of]\nfrom = \"MonthlyUsage\"\nto = \"Account\"\ndescription = \"The usage figures are the account's.\"\ncardinality = \"one\"\nrequired = true\n\n[rules.renewal_due]\nsubgraph = \"billing\"\ndescription = \"A subscription is due for renewal when it is not canceled and its current term ends within ninety days.\"\ndatalog = 'renewal_due(s) :- Subscription(s), s.status != \"canceled\", s.current_term_end != null, s.current_term_end <= today + 90d.'\n\n[constraints.ended_after_started]\nsubgraph = \"billing\"\ndescription = \"A subscription ends no earlier than it starts.\"\nseverity = \"block\"\ndatalog = \"violation(s) :- Subscription(s), s.ended_on < s.started_on.\"\n\n[constraints.ticket_closed_after_opened]\nsubgraph = \"core\"\ndescription = \"A ticket closes no earlier than it opens.\"\nseverity = \"block\"\ndatalog = \"violation(t) :- Ticket(t), t.closed_at < t.opened_at.\"\n",
+      "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.accounts]\nsource = \"{{table:accounts}}\"\nrow_key = [\"account_id\"]\n\n[mappings.accounts.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nprops = { account_name = { field = \"name\", transform = [\"collapse_ws\"] }, country = \"country\", customer_since = \"customer_since\", industry = \"industry\", segment = \"segment\" }\nmissing = \"create\"\n\n[mappings.contacts]\nsource = \"{{table:contacts}}\"\nrow_key = [\"contact_id\"]\nlinks = [\n  { link = \"contact_at\", from = \"contact\", to = \"account\" },\n]\n\n[mappings.contacts.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.contacts.bind.contact]\ntype = \"Contact\"\nkey = { contact_id = { field = \"contact_id\", transform = [\"upper\"] } }\nprops = { email = { field = \"email\", transform = [\"lower\"] }, full_name = { field = \"full_name\", transform = [\"collapse_ws\"] }, role = \"role\", title = \"title\" }\nmissing = \"create\"\n\n[mappings.invoices]\nsource = \"{{table:invoices}}\"\nrow_key = [\"invoice_id\"]\nlinks = [\n  { link = \"invoice_for\", from = \"invoice\", to = \"subscription\" },\n]\n\n[mappings.invoices.bind.invoice]\ntype = \"Invoice\"\nkey = { invoice_id = { field = \"invoice_id\", transform = [\"upper\"] } }\nprops = { amount_usd = \"amount_usd\", due_on = \"due_on\", issued_on = \"issued_on\", paid_on = \"paid_on\", status = \"status\" }\nmissing = \"create\"\n\n[mappings.invoices.bind.subscription]\ntype = \"Subscription\"\nkey = { subscription_id = { field = \"subscription_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.subscriptions]\nsource = \"{{table:subscriptions}}\"\nrow_key = [\"subscription_id\"]\nlinks = [\n  { link = \"subscription_of\", from = \"subscription\", to = \"account\" },\n  { link = \"on_plan\", from = \"subscription\", to = \"plan\" },\n]\n\n[mappings.subscriptions.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.subscriptions.bind.plan]\ntype = \"Plan\"\nname = { field = \"plan\", transform = [\"collapse_ws\"] }\nmissing = \"create\"\n\n[mappings.subscriptions.bind.subscription]\ntype = \"Subscription\"\nkey = { subscription_id = { field = \"subscription_id\", transform = [\"upper\"] } }\nprops = { cancel_reason = \"cancel_reason\", current_term_end = \"current_term_end\", discount_pct = \"discount_pct\", ended_on = \"ended_on\", monthly_amount_usd = \"monthly_amount_usd\", price_per_seat_usd = \"price_per_seat_usd\", seats = \"seats\", started_on = \"started_on\", status = \"status\", term_months = \"term_months\" }\nmissing = \"create\"\n\n[mappings.tickets]\nsource = \"{{table:support_tickets}}\"\nrow_key = [\"ticket_id\"]\nlinks = [\n  { link = \"ticket_for\", from = \"ticket\", to = \"account\" },\n  { link = \"requested_by\", from = \"ticket\", to = \"requester\" },\n]\n\n[mappings.tickets.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.tickets.bind.requester]\ntype = \"Contact\"\nkey = { contact_id = { field = \"requester_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.tickets.bind.ticket]\ntype = \"Ticket\"\nkey = { ticket_id = { field = \"ticket_id\", transform = [\"upper\"] } }\nprops = { category = \"category\", closed_at = \"closed_at\", opened_at = \"opened_at\", priority = \"priority\", status = \"status\", subject = \"subject\" }\nmissing = \"create\"\n\n[mappings.usage]\nsource = \"{{table:product_usage}}\"\nrow_key = [\"account_id\", \"month\"]\nlinks = [\n  { link = \"usage_of\", from = \"usage\", to = \"account\" },\n]\n\n[mappings.usage.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.usage.bind.usage]\ntype = \"MonthlyUsage\"\nkey = { account_ref = { field = \"account_id\", transform = [\"upper\"] }, month = \"month\" }\nprops = { active_users = \"active_users\", jobs_scheduled = \"jobs_scheduled\" }\nmissing = \"create\"\n\n[extractions.customer_documents]\ndocuments = \"all\"\nlinks = [\"conversation_with\", \"attended_by\", \"discussed\", \"promised_to\"]\n\n[extractions.customer_documents.types.Account]\nprops = [\"notice_days\", \"service_credit_terms\"]\n\n[extractions.customer_documents.types.Commitment]\ncreate = true\nprops = [\"due_on\", \"amount_usd\"]\n\n[extractions.customer_documents.types.Contact]\n\n[extractions.customer_documents.types.Conversation]\ncreate = true\nprops = [\"held_on\", \"summary\", \"risks\"]\n\n[extractions.customer_documents.types.Ticket]\n\n[mappings.account_plans]\nsource = \"{{table:accounts}}\"\nrow_key = [\"account_id\"]\n\n[mappings.account_plans.bind.plan]\ntype = \"Plan\"\nname = { field = \"plan\", transform = [\"collapse_ws\"] }\nmissing = \"create\"\n",
+      "layout": {
+        "subgraphs": [
+          {
+            "name": "billing",
+            "description": "Plans, subscriptions and invoices.",
+            "uses": [
+              "core"
+            ],
+            "exports": [],
+            "types": 3,
+            "sources": [
+              "{{table:accounts}}",
+              "{{table:invoices}}",
+              "{{table:subscriptions}}"
+            ]
+          },
+          {
+            "name": "core",
+            "description": "Accounts, their contacts and tickets, and what was said and promised to them.",
+            "uses": [],
+            "exports": [
+              "Account"
+            ],
+            "types": 5,
+            "sources": [
+              "{{table:accounts}}",
+              "{{table:contacts}}",
+              "{{table:support_tickets}}"
+            ]
+          },
+          {
+            "name": "usage",
+            "description": "Each account's monthly product usage.",
+            "uses": [
+              "core"
+            ],
+            "exports": [],
+            "types": 1,
+            "sources": [
+              "{{table:product_usage}}"
+            ]
+          }
+        ],
+        "homes": {
+          "types": {
+            "Account": "core",
+            "Commitment": "core",
+            "Contact": "core",
+            "Conversation": "core",
+            "Invoice": "billing",
+            "MonthlyUsage": "usage",
+            "Plan": "billing",
+            "Subscription": "billing",
+            "Ticket": "core"
+          },
+          "links": {
+            "attended_by": "core",
+            "contact_at": "core",
+            "conversation_with": "core",
+            "discussed": "core",
+            "invoice_for": "billing",
+            "on_plan": "billing",
+            "promised_to": "core",
+            "requested_by": "core",
+            "subscription_of": "billing",
+            "ticket_for": "core",
+            "usage_of": "usage"
+          },
+          "relations": {},
+          "rules": {
+            "renewal_due": "billing"
+          },
+          "constraints": {
+            "ended_after_started": "billing",
+            "ticket_closed_after_opened": "core"
+          },
+          "mappings": {
+            "account_plans": "billing",
+            "accounts": "core",
+            "contacts": "core",
+            "invoices": "billing",
+            "subscriptions": "billing",
+            "tickets": "core",
+            "usage": "usage"
+          },
+          "extractions": {
+            "customer_documents": "core"
+          },
+          "enrichments": {}
+        },
+        "bridges": [
+          "subscription_of",
+          "usage_of"
+        ]
+      },
+      "findings": []
+    },
+    {
+      "name": "layout_route_into_an_export",
+      "ontology_toml": "version = \"draft\"\n\n[subgraphs.billing]\ndescription = \"Plans, subscriptions and invoices.\"\nuses = [\"core\"]\n\n[subgraphs.core]\ndescription = \"Accounts, their contacts and tickets, and what was said and promised to them.\"\nexports = [\"Account\"]\n\n[subgraphs.usage]\ndescription = \"Each account's monthly product usage.\"\nuses = [\"core\"]\n\n[types.Account]\nsubgraph = \"core\"\ndescription = \"A customer organisation that buys Acme Corp's software, identified by its account id.\"\nprops = { account_id = \"string\", account_name = \"string\", country = \"string\", customer_since = \"date\", industry = \"string\", notice_days = \"integer\", segment = \"string\", service_credit_terms = \"string\" }\nkey = [\"account_id\"]\nnames = [\"account_name\"]\n\n[types.Commitment]\nsubgraph = \"core\"\ndescription = \"Something Acme Corp has promised or owes a customer account, such as a feature, a deliverable, a price term or a credit, identified by what it promises.\"\nprops = { amount_usd = \"float\", due_on = \"date\" }\n\n[types.Contact]\nsubgraph = \"core\"\ndescription = \"A person at a customer account whom Acme Corp deals with, identified by their contact id.\"\nprops = { contact_id = \"string\", email = \"string\", full_name = \"string\", role = \"string\", title = \"string\" }\nkey = [\"contact_id\"]\nnames = [\"full_name\"]\nidentifiers = { email = \"email\" }\n\n[types.Conversation]\nsubgraph = \"core\"\ndescription = \"A call, meeting or email exchange between Acme Corp and a customer account, identified by its title.\"\nprops = { held_on = \"date\", risks = \"string\", summary = \"string\" }\n\n[types.Invoice]\nsubgraph = \"billing\"\ndescription = \"A bill issued for a subscription, identified by its invoice id.\"\nprops = { amount_usd = \"float\", due_on = \"date\", invoice_id = \"string\", issued_on = \"date\", paid_on = \"date\", status = \"string\" }\nkey = [\"invoice_id\"]\nidentifiers = { invoice_id = \"code\" }\n\n[types.MonthlyUsage]\nsubgraph = \"usage\"\ndescription = \"One account's product usage in one calendar month, identified by the account and the month.\"\nprops = { account_ref = \"string\", active_users = \"integer\", jobs_scheduled = \"integer\", month = \"date\" }\nkey = [\"account_ref\", \"month\"]\n\n[types.Plan]\nsubgraph = \"billing\"\ndescription = \"A product tier Acme Corp sells, identified by its name.\"\n\n[types.Subscription]\nsubgraph = \"billing\"\ndescription = \"An account's paid subscription to a plan for a number of seats over a term, identified by its subscription id.\"\nprops = { cancel_reason = \"string\", current_term_end = \"date\", discount_pct = \"integer\", ended_on = \"date\", monthly_amount_usd = \"float\", price_per_seat_usd = \"float\", seats = \"integer\", started_on = \"date\", status = \"string\", subscription_id = \"string\", term_months = \"integer\" }\nkey = [\"subscription_id\"]\nidentifiers = { subscription_id = \"code\" }\n\n[types.Ticket]\nsubgraph = \"core\"\ndescription = \"A support request raised by a customer contact, identified by its ticket id.\"\nprops = { category = \"string\", closed_at = \"datetime\", opened_at = \"datetime\", priority = \"string\", status = \"string\", subject = \"string\", ticket_id = \"string\" }\nkey = [\"ticket_id\"]\nidentifiers = { ticket_id = \"code\" }\n\n[links.attended_by]\nfrom = \"Conversation\"\nto = \"Contact\"\ndescription = \"The contact took part in the conversation.\"\n\n[links.contact_at]\nfrom = \"Contact\"\nto = \"Account\"\ndescription = \"The contact works at the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.conversation_with]\nfrom = \"Conversation\"\nto = \"Account\"\ndescription = \"The conversation was held with the account.\"\n\n[links.discussed]\nfrom = \"Conversation\"\nto = \"Ticket\"\ndescription = \"The ticket came up in the conversation.\"\n\n[links.invoice_for]\nfrom = \"Invoice\"\nto = \"Subscription\"\ndescription = \"The invoice bills the subscription.\"\ncardinality = \"one\"\nrequired = true\n\n[links.on_plan]\nfrom = \"Subscription\"\nto = \"Plan\"\ndescription = \"The subscription is on the plan.\"\ncardinality = \"one\"\nrequired = true\n\n[links.promised_to]\nfrom = \"Commitment\"\nto = \"Account\"\ndescription = \"The commitment is owed to the account.\"\n\n[links.requested_by]\nfrom = \"Ticket\"\nto = \"Contact\"\ndescription = \"The ticket was raised by the contact.\"\ncardinality = \"one\"\nrequired = true\n\n[links.subscription_of]\nfrom = \"Subscription\"\nto = \"Account\"\ndescription = \"The subscription is held by the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.ticket_for]\nfrom = \"Ticket\"\nto = \"Account\"\ndescription = \"The ticket was raised for the account.\"\ncardinality = \"one\"\nrequired = true\n\n[links.usage_of]\nfrom = \"MonthlyUsage\"\nto = \"Account\"\ndescription = \"The usage figures are the account's.\"\ncardinality = \"one\"\nrequired = true\n\n[rules.renewal_due]\nsubgraph = \"billing\"\ndescription = \"A subscription is due for renewal when it is not canceled and its current term ends within ninety days.\"\ndatalog = 'renewal_due(s) :- Subscription(s), s.status != \"canceled\", s.current_term_end != null, s.current_term_end <= today + 90d.'\n\n[constraints.ended_after_started]\nsubgraph = \"billing\"\ndescription = \"A subscription ends no earlier than it starts.\"\nseverity = \"block\"\ndatalog = \"violation(s) :- Subscription(s), s.ended_on < s.started_on.\"\n\n[constraints.ticket_closed_after_opened]\nsubgraph = \"core\"\ndescription = \"A ticket closes no earlier than it opens.\"\nseverity = \"block\"\ndatalog = \"violation(t) :- Ticket(t), t.closed_at < t.opened_at.\"\n",
+      "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.accounts]\nsource = \"{{table:accounts}}\"\nrow_key = [\"account_id\"]\n\n[mappings.accounts.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nprops = { account_name = { field = \"name\", transform = [\"collapse_ws\"] }, country = \"country\", customer_since = \"customer_since\", industry = \"industry\", segment = \"segment\" }\nmissing = \"create\"\n\n[mappings.contacts]\nsource = \"{{table:contacts}}\"\nrow_key = [\"contact_id\"]\nlinks = [\n  { link = \"contact_at\", from = \"contact\", to = \"account\" },\n]\n\n[mappings.contacts.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.contacts.bind.contact]\ntype = \"Contact\"\nkey = { contact_id = { field = \"contact_id\", transform = [\"upper\"] } }\nprops = { email = { field = \"email\", transform = [\"lower\"] }, full_name = { field = \"full_name\", transform = [\"collapse_ws\"] }, role = \"role\", title = \"title\" }\nmissing = \"create\"\n\n[mappings.invoices]\nsource = \"{{table:invoices}}\"\nrow_key = [\"invoice_id\"]\nlinks = [\n  { link = \"invoice_for\", from = \"invoice\", to = \"subscription\" },\n]\n\n[mappings.invoices.bind.invoice]\ntype = \"Invoice\"\nkey = { invoice_id = { field = \"invoice_id\", transform = [\"upper\"] } }\nprops = { amount_usd = \"amount_usd\", due_on = \"due_on\", issued_on = \"issued_on\", paid_on = \"paid_on\", status = \"status\" }\nmissing = \"create\"\n\n[mappings.invoices.bind.subscription]\ntype = \"Subscription\"\nkey = { subscription_id = { field = \"subscription_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.subscriptions]\nsource = \"{{table:subscriptions}}\"\nrow_key = [\"subscription_id\"]\nlinks = [\n  { link = \"subscription_of\", from = \"subscription\", to = \"account\" },\n  { link = \"on_plan\", from = \"subscription\", to = \"plan\" },\n]\n\n[mappings.subscriptions.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.subscriptions.bind.plan]\ntype = \"Plan\"\nname = { field = \"plan\", transform = [\"collapse_ws\"] }\nmissing = \"create\"\n\n[mappings.subscriptions.bind.subscription]\ntype = \"Subscription\"\nkey = { subscription_id = { field = \"subscription_id\", transform = [\"upper\"] } }\nprops = { cancel_reason = \"cancel_reason\", current_term_end = \"current_term_end\", discount_pct = \"discount_pct\", ended_on = \"ended_on\", monthly_amount_usd = \"monthly_amount_usd\", price_per_seat_usd = \"price_per_seat_usd\", seats = \"seats\", started_on = \"started_on\", status = \"status\", term_months = \"term_months\" }\nmissing = \"create\"\n\n[mappings.tickets]\nsource = \"{{table:support_tickets}}\"\nrow_key = [\"ticket_id\"]\nlinks = [\n  { link = \"ticket_for\", from = \"ticket\", to = \"account\" },\n  { link = \"requested_by\", from = \"ticket\", to = \"requester\" },\n]\n\n[mappings.tickets.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.tickets.bind.requester]\ntype = \"Contact\"\nkey = { contact_id = { field = \"requester_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.tickets.bind.ticket]\ntype = \"Ticket\"\nkey = { ticket_id = { field = \"ticket_id\", transform = [\"upper\"] } }\nprops = { category = \"category\", closed_at = \"closed_at\", opened_at = \"opened_at\", priority = \"priority\", status = \"status\", subject = \"subject\" }\nmissing = \"create\"\n\n[mappings.usage]\nsource = \"{{table:product_usage}}\"\nrow_key = [\"account_id\", \"month\"]\nlinks = [\n  { link = \"usage_of\", from = \"usage\", to = \"account\" },\n]\n\n[mappings.usage.bind.account]\ntype = \"Account\"\nkey = { account_id = { field = \"account_id\", transform = [\"upper\"] } }\nmissing = \"report\"\n\n[mappings.usage.bind.usage]\ntype = \"MonthlyUsage\"\nkey = { account_ref = { field = \"account_id\", transform = [\"upper\"] }, month = \"month\" }\nprops = { active_users = \"active_users\", jobs_scheduled = \"jobs_scheduled\" }\nmissing = \"create\"\n\n[extractions.customer_documents]\ndocuments = \"all\"\nlinks = [\"conversation_with\", \"attended_by\", \"discussed\", \"promised_to\"]\n\n[extractions.customer_documents.types.Account]\nprops = [\"notice_days\", \"service_credit_terms\"]\n\n[extractions.customer_documents.types.Commitment]\ncreate = true\nprops = [\"due_on\", \"amount_usd\"]\n\n[extractions.customer_documents.types.Contact]\n\n[extractions.customer_documents.types.Conversation]\ncreate = true\nprops = [\"held_on\", \"summary\", \"risks\"]\n\n[extractions.customer_documents.types.Ticket]\n\n[extractions.renewal_letters]\ndocuments = [\"set_renewals\"]\nlinks = [\"subscription_of\"]\n\n[extractions.renewal_letters.types.Account]\n\n[extractions.renewal_letters.types.Subscription]\nprops = [\"cancel_reason\"]\n",
+      "layout": {
+        "subgraphs": [
+          {
+            "name": "billing",
+            "description": "Plans, subscriptions and invoices.",
+            "uses": [
+              "core"
+            ],
+            "exports": [],
+            "types": 3,
+            "sources": [
+              "{{table:invoices}}",
+              "{{table:subscriptions}}"
+            ]
+          },
+          {
+            "name": "core",
+            "description": "Accounts, their contacts and tickets, and what was said and promised to them.",
+            "uses": [],
+            "exports": [
+              "Account"
+            ],
+            "types": 5,
+            "sources": [
+              "{{table:accounts}}",
+              "{{table:contacts}}",
+              "{{table:support_tickets}}"
+            ]
+          },
+          {
+            "name": "usage",
+            "description": "Each account's monthly product usage.",
+            "uses": [
+              "core"
+            ],
+            "exports": [],
+            "types": 1,
+            "sources": [
+              "{{table:product_usage}}"
+            ]
+          }
+        ],
+        "homes": {
+          "types": {
+            "Account": "core",
+            "Commitment": "core",
+            "Contact": "core",
+            "Conversation": "core",
+            "Invoice": "billing",
+            "MonthlyUsage": "usage",
+            "Plan": "billing",
+            "Subscription": "billing",
+            "Ticket": "core"
+          },
+          "links": {
+            "attended_by": "core",
+            "contact_at": "core",
+            "conversation_with": "core",
+            "discussed": "core",
+            "invoice_for": "billing",
+            "on_plan": "billing",
+            "promised_to": "core",
+            "requested_by": "core",
+            "subscription_of": "billing",
+            "ticket_for": "core",
+            "usage_of": "usage"
+          },
+          "relations": {},
+          "rules": {
+            "renewal_due": "billing"
+          },
+          "constraints": {
+            "ended_after_started": "billing",
+            "ticket_closed_after_opened": "core"
+          },
+          "mappings": {
+            "accounts": "core",
+            "contacts": "core",
+            "invoices": "billing",
+            "subscriptions": "billing",
+            "tickets": "core",
+            "usage": "usage"
+          },
+          "extractions": {
+            "customer_documents": "core",
+            "renewal_letters": "billing"
+          },
+          "enrichments": {}
+        },
+        "bridges": [
+          "subscription_of",
+          "usage_of"
+        ]
+      },
+      "findings": []
     }
   ],
   "plans": [
