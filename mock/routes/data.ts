@@ -177,6 +177,9 @@ export type StoredConnector = {
   source: Source;
   createdAt: string;
   updatedAt: string;
+  // Its sync_every_seconds from create ("-1" manual only), else the
+  // plan's interval. The mock never syncs by itself, so it is only shown.
+  every?: string;
   // Set when it was connected by signing in.
   account?: StoredAccount;
   // Why its automatic syncs are paused (the schedule's pausedReason): a
@@ -1082,7 +1085,7 @@ function toConnector(c: StoredConnector): Connector {
               (c.slackApp && !c.slackApp.staged) ||
               c.kind === "sharepoint_server"
                 ? "0"
-                : "-1",
+                : c.every || "-1",
             effectiveEverySeconds: "0",
             nextSyncAt: null,
             pausedReason: c.paused || "",
@@ -1277,6 +1280,49 @@ function slackSetup(m: Membership): SlackConnectorSetup | undefined {
     installerAdmin: !!install?.installerAdmin,
     noticeVersion: SLACK_NOTICE_VERSION,
   };
+}
+
+// A create's sync_every_seconds, checked as the backend's scheduleUpdate
+// checks it before testing anything: "-1" manual only, "0" the plan's
+// interval, else between the plan's shortest and 30 days. A connector its
+// source pushes to has none. Answers the choice, undefined for none, or the
+// refusal.
+function syncEvery(
+  workspaceId: string,
+  body:
+    | { config?: Record<string, any>; syncEverySeconds?: unknown }
+    | undefined,
+): string | undefined | MockReply {
+  const every = body?.syncEverySeconds;
+  if (every === undefined || every === null) return undefined;
+  const config = body?.config || {};
+  if (
+    "events" in config ||
+    "sharepointServer" in config ||
+    config.slack?.helixApp
+  )
+    return fail(
+      "INVALID_ARGUMENT",
+      "this connection syncs as its source sends data: it has no sync interval to set",
+    );
+  const seconds = Number(every);
+  // Each plan's shortest, and as Go writes it.
+  const [plan, shortest, written] = isFoundryMax(workspaceId)
+    ? (["Max", 900, "15m0s"] as const)
+    : isFoundryPro(workspaceId)
+      ? (["Pro", 3600, "1h0m0s"] as const)
+      : (["Free", 86400, "24h0m0s"] as const);
+  if (!Number.isInteger(seconds) || seconds < -1 || seconds > 30 * 86400)
+    return fail(
+      "INVALID_ARGUMENT",
+      `sync_every_seconds must be -1, 0 or between ${shortest} and ${30 * 86400}`,
+    );
+  if (seconds > 0 && seconds < shortest)
+    return fail(
+      "INVALID_ARGUMENT",
+      `Foundry ${plan} syncs at most every ${written}`,
+    );
+  return String(seconds);
 }
 
 /** CreateConnector with helixApp: bound to the install, its first sync queued. */
@@ -1625,6 +1671,8 @@ export const dataRoutes: MockRoute[] = [
       if (denied) return denied;
       const name = connectorName(req.body?.name);
       if (typeof name !== "string") return name;
+      const every = syncEvery(req.params.workspaceId!, req.body);
+      if (typeof every !== "string" && every) return every;
       if (req.body?.config?.slack?.helixApp)
         return createSlackApp(req.params.workspaceId!, name, req.body.config);
       const tested = testSource(req.params.workspaceId!, req.body?.config);
@@ -1649,6 +1697,7 @@ export const dataRoutes: MockRoute[] = [
         source: tested.source,
         createdAt: at,
         updatedAt: at,
+        ...(every ? { every } : {}),
       };
       connectors.set(c.id, c);
       lock?.();

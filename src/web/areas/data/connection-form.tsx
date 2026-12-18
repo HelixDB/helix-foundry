@@ -57,6 +57,7 @@ import {
   providerPlaceholders,
   tlsHint,
   keySummary,
+  newConnection,
   relatedTables,
   signInConfig,
   slackAppStep,
@@ -264,7 +265,9 @@ export function ConnectionForm({
     // waits for another test, and the form says so.
     [retest, setRetest] = useState(false),
     // A kind that signs in: its credential's form instead.
-    [useKey, setUseKey] = useState(false);
+    [useKey, setUseKey] = useState(false),
+    // A new connection's Sync automatically: off, it is created manual only.
+    [automatic, setAutomatic] = useState(true);
   // One sign-in per form (its client token): a retry after a refusal finds
   // it again, until the name or a setting changes (renew).
   const start = useSignInStart(),
@@ -486,10 +489,14 @@ export function ConnectionForm({
         );
         return;
       }
-      const created = await createConnector(id, {
-        name: name.trim() || suggestedName(form, service),
-        config,
-      });
+      const created = await createConnector(
+        id,
+        newConnection(
+          name.trim() || suggestedName(form, service),
+          config,
+          slackApp || automatic,
+        ),
+      );
       trackEvent("connector_created", { kind: form.kind });
       // Through the app, Slack sends its messages and the app reads the
       // history: there is no first sync to start.
@@ -497,6 +504,14 @@ export function ConnectionForm({
         await onDone(
           created.connector,
           "Connected. Helix Foundry is reading the channels’ history",
+        );
+        return;
+      }
+      // Manual only, nothing syncs until someone presses Sync now.
+      if (!automatic) {
+        await onDone(
+          created.connector,
+          "Connected. Nothing syncs until you press Sync now",
         );
         return;
       }
@@ -3086,13 +3101,30 @@ export function ConnectionForm({
             ))}
           </ul>
         )}
+        {!editing && !slackApp && discovered && (
+          <label className="span2 checkbox">
+            <input
+              type="checkbox"
+              checked={automatic}
+              onChange={(e) => setAutomatic(e.target.checked)}
+            />
+            <span>
+              Sync automatically
+              <small>
+                {automatic
+                  ? "The first sync starts once connected, then it syncs on a schedule."
+                  : "Nothing syncs until you press Sync now on the connection’s page."}
+              </small>
+            </span>
+          </label>
+        )}
         {(editing || discovered || (slackApp && step?.kind === "ready")) && (
           <button className="button primary" disabled={!!pending || !canSubmit}>
             {pending === "save"
               ? "Saving connection…"
               : editing
                 ? "Save changes"
-                : slackApp
+                : slackApp || !automatic
                   ? "Connect"
                   : choice
                     ? `Connect and sync ${

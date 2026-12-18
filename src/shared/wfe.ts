@@ -2117,8 +2117,18 @@ export type TestConnectorResponse = {
   discovery?: ConnectorDiscovery | null;
   config?: ConnectorConfig | null;
 };
-/** v1WfeServiceCreateConnectorBody: POST .../foundry/connectors (tests first). */
-export type CreateConnectorRequest = { name: string; config: ConnectorConfig };
+/**
+ * v1WfeServiceCreateConnectorBody: POST .../foundry/connectors (tests
+ * first). `syncEverySeconds` (int64) is set with the connector: "-1"
+ * manual only, so nothing syncs until someone asks; unset, "0" (the plan's
+ * interval) or a positive interval first syncs at the scheduler's next
+ * tick. A connector its source pushes to refuses it.
+ */
+export type CreateConnectorRequest = {
+  name: string;
+  config: ConnectorConfig;
+  syncEverySeconds?: string;
+};
 /**
  * v1WfeServiceUpdateConnectorBody: PATCH .../foundry/connectors/{id}. A
  * config replaces settings and credential together, tested first; a blank

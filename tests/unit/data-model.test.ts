@@ -22,6 +22,7 @@ import {
   cdcLine,
   cdcMethod,
   emptyForm,
+  newConnection,
   eventCapacity,
   eventSourceLine,
   eventSourceState,
@@ -4884,6 +4885,23 @@ describe("change data capture", () => {
       label: "Change data capture",
       detail:
         "Reading from shop/-@MySQL56/x:1-9\nLast read in full: table orders was read in full: a statement changed it",
+    });
+  });
+});
+
+describe("newConnection", () => {
+  const config = { stripe: { apiKey: "sk_test_1" } };
+  it("leaves the schedule to the WFE's default when syncing automatically", () => {
+    expect(newConnection("Billing", config, true)).toEqual({
+      name: "Billing",
+      config,
+    });
+  });
+  it("creates a manual-only connection in the same call", () => {
+    expect(newConnection("Billing", config, false)).toEqual({
+      name: "Billing",
+      config,
+      syncEverySeconds: "-1",
     });
   });
 });

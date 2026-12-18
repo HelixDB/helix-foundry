@@ -4,6 +4,7 @@ import type {
   ClickHouseConnectorConfig,
   Connector,
   ConnectorConfig,
+  CreateConnectorRequest,
   ConnectorForeignKey,
   ConnectorKindName,
   ConnectorSync,
@@ -3314,6 +3315,25 @@ export function atlassianSite(text: string): string {
     /^([a-z0-9][a-z0-9-]{0,62})(?:\.atlassian\.net)?$/.exec(host)?.[1] || ""
   );
 }
+
+/**
+ * A new connection's create request. Off `automatic`, it is manual only from
+ * the start (sync_every_seconds -1): no scheduled sync comes before someone
+ * presses Sync now, and the form starts none.
+ *
+ * @example
+ * newConnection("Billing", { stripe: { apiKey: "sk_test_1" } }, false);
+ * // { name: "Billing", config: { stripe: … }, syncEverySeconds: "-1" }
+ */
+export const newConnection = (
+  name: string,
+  config: ConnectorConfig,
+  automatic: boolean,
+): CreateConnectorRequest => ({
+  name,
+  config,
+  ...(automatic ? {} : { syncEverySeconds: "-1" }),
+});
 
 /**
  * The config a form sends to test, create or update a connector. `tables`
