@@ -91,6 +91,7 @@ import {
   sourceSummary,
   syncBadge,
   syncDuration,
+  syncProgress,
 } from "./model";
 import { SlackNotices, SlackStatusLine } from "./slack-status";
 import { SyncDetailDialog } from "./sync-detail";
@@ -888,6 +889,8 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     // changes the connection: Sync now would only fail again.
     paused = pausedReason({ ...c, lastSync: current }),
     refreshed = lastSyncedAt(c),
+    // A long sync that reads says so, unlike one that is stuck.
+    progress = current ? syncProgress(current) : "",
     tables = c.tables || [],
     own = (sets.data || []).filter((s) => s.connector?.connectorId === c.id),
     kind = kinds.data?.kinds?.find((k) => k.kind === c.kind),
@@ -938,6 +941,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
             <StatusBadge status={badge.status} label={badge.label} />
             <SlackStatusLine connector={c} />
             {cdc && <span title={cdc.detail || undefined}>{cdc.label}</span>}
+            {progress && <span>{progress}</span>}
             {refreshed && <span>Synced {formatRelative(refreshed)}</span>}
             {current?.status === "CONNECTOR_SYNC_STATUS_FAILED" &&
               current.finishedAt && (
@@ -1176,6 +1180,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                 sortable: false,
                 render: (r) => {
                   const text =
+                    syncProgress(r.id === current?.id ? current : r) ||
                     r.error ||
                     [
                       r.finishedAt && `Took ${syncDuration(r)}`,
