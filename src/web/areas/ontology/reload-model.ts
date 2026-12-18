@@ -281,16 +281,7 @@ function changesOf(base: AgentBundle, next: AgentBundle): Change[] | null {
             props("links", link, `${at}.props`, was, is);
             continue;
           }
-          change(
-            "links",
-            link,
-            `${at}.${field}`,
-            field === "from" || field === "to"
-              ? "link_ends_changed"
-              : field === "identity"
-                ? "key_changed"
-                : undefined,
-          );
+          change("links", link, `${at}.${field}`, linkRefusal(field));
         }
       }
       continue;
@@ -351,6 +342,29 @@ const FIELD_REFUSALS: Partial<Record<string, UnconfinedKind>> = {
   names: "names_changed",
   identifiers: "identifiers_changed",
 };
+
+/**
+ * What a changed field of a link refuses, as the engine's judge does: its ends
+ * and `identity` destroy what the load holds; its description, `required`,
+ * `cardinality` and what it derives are allowed (the engine sweeps for the
+ * last three); any other field is `other`.
+ */
+function linkRefusal(field: string): UnconfinedKind | undefined {
+  if (field === "from" || field === "to") return "link_ends_changed";
+  if (field === "identity") return "key_changed";
+  return LINK_ALLOWED.has(field) ? undefined : "other";
+}
+
+const LINK_ALLOWED = new Set([
+  "description",
+  "required",
+  "cardinality",
+  "implies",
+  "inverse_of",
+  "symmetric",
+  "transitive",
+  "chain",
+]);
 
 /** The subgraph tables: one removed or added refuses, and so do changed `uses` or `exports`. */
 function subgraphs(from: Table, to: Table, changes: Change[]) {
@@ -843,24 +857,33 @@ export type ReloadEnabled = { enabled: true } | { enabled: false; why: string };
 /**
  * Whether one subgraph's Reload is enabled: when it has something to do (a
  * table synced since, documents waiting, a failed or partial status) or the
- * load can be moved to the current version; never while it is blocked, a
- * job of the ontology is live, or the user can't read the database.
+ * load can be moved to the current version; never while it is blocked, the
+ * user can't read the database, the ontology's current version can't be
+ * loaded (`offersLoad` false: Reload opens that version's Load dialog, which
+ * isn't offered), or a job of the ontology is live.
  *
  * @example
  * reloadEnabled({ name: "billing", tablesBehind: 2 }, load, undefined, false); // { enabled: true }
  * reloadEnabled({ name: "billing" }, load, undefined, false); // { enabled: false, why: "`billing` is up to date." }
+ * reloadEnabled({ name: "billing", tablesBehind: 2 }, load, undefined, false, false).enabled; // false
  */
 export function reloadEnabled(
   row: FoundryLoadSubgraph,
   load: FoundryLoad,
   live: LiveJob | undefined,
   databaseHidden: boolean,
+  offersLoad = true,
 ): ReloadEnabled {
   if (row.blocked) return { enabled: false, why: sentence(row.blocked) };
   if (databaseHidden)
     return {
       enabled: false,
       why: "You can’t read this ontology’s database, so you can’t reload it.",
+    };
+  if (!offersLoad)
+    return {
+      enabled: false,
+      why: "The ontology’s current version can’t be loaded, so its subgraphs can’t be reloaded from here; make a version that loads current first.",
     };
   if (live)
     return {

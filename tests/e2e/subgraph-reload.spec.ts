@@ -473,6 +473,62 @@ test("?reload= opens the dialog with that subgraph ticked, once; an unknown name
   await expect(page.getByRole("link", { name: /^Reload: / })).toHaveCount(0);
 });
 
+test("each Reload opens on its own row, and a sent choice can't change", async ({
+  page,
+}) => {
+  await ready(page, { tablesBehind: { billing: 1, core: 1 } });
+  // Ticks changed, then Cancel: the same row's Reload again starts on it.
+  await reloadButton(page, "billing").click();
+  const dialog = reloadDialog(page);
+  await tick(dialog, "billing").uncheck();
+  await tick(dialog, "core").check();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await reloadButton(page, "billing").click();
+  await expect(tick(dialog, "billing")).toBeChecked();
+  await expect(tick(dialog, "core")).not.toBeChecked();
+
+  // A send whose answer is unclear keeps its token, so its choice stays.
+  await page.route("**/papi/**:reload", (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ code: 14, message: "unavailable" }),
+    }),
+  );
+  await dialog.getByRole("button", { name: "Reload 1 subgraph" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(tick(dialog, "billing")).toBeDisabled();
+  await expect(tick(dialog, "core")).toBeDisabled();
+  await expect(tick(dialog, "billing")).toBeChecked();
+});
+
+test("no Reload while the current version can't be loaded", async ({
+  page,
+}) => {
+  // The current version ended out of budget: its Load dialog, where Reload
+  // opens, isn't offered, so no row's Reload looks as if it would.
+  await page.route(`**/papi${API}/versions/${V3}`, async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    body.version.definition = {
+      ...body.version.definition,
+      status: "budget_exhausted",
+    };
+    await route.fulfill({ response: res, json: body });
+  });
+  await ready(page, { tablesBehind: { billing: 1 } });
+  await expect(reloadButton(page, "billing")).toBeDisabled();
+  await expect(whyDisabled(reloadButton(page, "billing"))).toHaveAttribute(
+    "title",
+    /current version can’t be loaded/,
+  );
+  // Nor does the version's Subgraphs tab link there.
+  await page.goto(`${AREAS}/versions/${V3}?tab=subgraphs`);
+  await expect(page.getByRole("tab", { name: /Subgraphs/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Reload: / })).toHaveCount(0);
+});
+
 test("members see where each subgraph stands, without Reload", async ({
   page,
 }) => {

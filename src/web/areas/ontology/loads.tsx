@@ -293,14 +293,16 @@ export function LoadButton({
     // A new load, or some subgraphs of the current one reloaded in place,
     // with the one a row or `?reload=` named ticked.
     [mode, setMode] = useState<"load" | "reload">("load"),
-    [ticked, setTicked] = useState<string | undefined>();
+    [ticked, setTicked] = useState<string | undefined>(),
+    // How often the dialog opened: each opening starts its ticks afresh.
+    [openings, setOpenings] = useState(0);
   const current = loads.data?.loads?.find((l) => l.current),
     waitingStaged = stagedLoad(loads.data?.loads);
   // A version that isn't current is only staged: beside the current load,
   // while no other staged load waits.
   const stageOnly = !version.isCurrent;
   const reloading = offersReload(current, stageOnly) && mode === "reload";
-  const plan = useReloadPlan(current, version, bundle, ticked);
+  const plan = useReloadPlan(current, version, bundle, ticked, openings);
   // A row's Reload, or `?reload=`: the dialog opens on Reload subgraphs.
   useEffect(() => {
     if (!reload) return;
@@ -309,6 +311,7 @@ export function LoadButton({
     setError("");
     setMode("reload");
     setTicked(reload.subgraph);
+    setOpenings((n) => n + 1);
     setOpen(true);
   }, [reload]);
   if (
@@ -445,6 +448,7 @@ export function LoadButton({
             setError("");
             setMode("load");
             setTicked(undefined);
+            setOpenings((n) => n + 1);
             setOpen(true);
           }}
         >
@@ -500,6 +504,7 @@ export function LoadButton({
               plan={plan}
               load={current}
               version={version}
+              sent={sent}
               onLoadInFull={() => switchMode("load")}
             />
             {plan.problem &&
@@ -1678,6 +1683,7 @@ export function LoadsSection() {
           loads={rows}
           layout={layout ?? { kind: "whole" }}
           currentVersion={currentVersion}
+          offersLoad={loadOffered(currentVersion)}
           // A row's Reload opens the header's Load dialog on Reload
           // subgraphs (`?reload=`), where the mode and version are decided.
           {...(manage && {
@@ -2190,6 +2196,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
             loads={loads.data?.loads || [l]}
             layout={bundle?.layout ?? { kind: "whole" }}
             currentVersion={currentVersion}
+            offersLoad={loadOffered(currentVersion)}
             {...(canManage(role) && {
               onReload: (name: string) =>
                 navigate(paths.reloadSubgraph(o, name)),

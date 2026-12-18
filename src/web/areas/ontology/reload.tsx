@@ -71,7 +71,9 @@ const bundleOf = (v: OntologyVersion | null | undefined) =>
  * load of a version with subgraphs carries): where each stands, when it was
  * last written, its tables and how many a sync changed since, the
  * documents it waits for, the subgraphs it shares a table with, and, for
- * owners and admins (`onReload`), its Reload, disabled with why. `layout`,
+ * owners and admins (`onReload`), its Reload, disabled with why (also while
+ * `offersLoad` is false: the ontology's current version can't be loaded, so
+ * its Load dialog, where Reload opens, isn't offered). `layout`,
  * the load's version's, orders the rows and names what each uses;
  * `currentVersion`, the ontology's, says when a reload stays at the load's
  * own version.
@@ -81,12 +83,14 @@ export function SubgraphsSection({
   loads,
   layout,
   currentVersion,
+  offersLoad,
   onReload,
 }: {
   load: FoundryLoad;
   loads: readonly FoundryLoad[];
   layout: Layout;
   currentVersion?: OntologyVersion | null;
+  offersLoad: boolean;
   onReload?: (name: string) => void;
 }) {
   const { ontology } = useOntology();
@@ -220,7 +224,13 @@ export function SubgraphsSection({
                   width: 110,
                   sortable: false,
                   render: (r: FoundryLoadSubgraph) => {
-                    const can = reloadEnabled(r, load, live, hidden);
+                    const can = reloadEnabled(
+                      r,
+                      load,
+                      live,
+                      hidden,
+                      offersLoad,
+                    );
                     return (
                       <span title={can.enabled ? undefined : can.why}>
                         <Button
@@ -250,14 +260,16 @@ export function SubgraphsSection({
  * of `version` (its agent draft, `bundle`): what it offers
  * (reloadChoices: a reload at the load's version, or a remap to `version`
  * once both versions are read), the subgraphs ticked (preselected as it
- * says each time what it offers or `ticked` changes), and why they can't
- * be sent as they are.
+ * says each time the dialog opens, `opened` counting its openings, and each
+ * time what it offers or `ticked` changes), and why they can't be sent as
+ * they are.
  */
 export function useReloadPlan(
   load: FoundryLoad | undefined,
   version: OntologyVersion,
   bundle: AgentBundle | undefined,
   ticked: string | undefined,
+  opened: number,
 ) {
   const { id } = useWorkspace(),
     { id: o } = useOntology();
@@ -279,9 +291,10 @@ export function useReloadPlan(
     ticked,
   );
   const [selected, setSelected] = useState<string[]>([]);
-  // Preselected as offered, once each time the offer's kind or tick changes.
+  // Preselected as offered, once each time the dialog opens or the offer's
+  // kind or tick changes: the same row's Reload again starts on that row.
   const seeded = useRef("");
-  const seed = `${choices.kind}:${"toVersionId" in choices ? choices.toVersionId : ""}:${ticked || ""}`;
+  const seed = `${opened}:${choices.kind}:${"toVersionId" in choices ? choices.toVersionId : ""}:${ticked || ""}`;
   useEffect(() => {
     if (seeded.current === seed) return;
     if (choices.kind !== "same" && choices.kind !== "remap") return;
@@ -318,18 +331,22 @@ export type ReloadPlan = ReturnType<typeof useReloadPlan>;
 /**
  * The checklist of Reload subgraphs: each subgraph with what a reload of
  * it re-reads (or that the remap changes it), a table it shares, and why it
- * can't be ticked; a remap the load can't take in place says why first and
+ * can't be ticked (none can once a request was sent, `sent`); a remap the load can't take in place says why first and
  * offers the full load (`onLoadInFull`); then what it re-reads and spends.
  */
 export function ReloadChecklist({
   plan,
   load,
   version,
+  sent,
   onLoadInFull,
 }: {
   plan: ReloadPlan;
   load: FoundryLoad;
   version: OntologyVersion;
+  // A request was sent with the dialog's token: the choice is that
+  // token's, so it can't change (a retry is the same reload).
+  sent: boolean;
   onLoadInFull: () => void;
 }) {
   const { choices, selected, toggle } = plan;
@@ -370,7 +387,12 @@ export function ReloadChecklist({
             />
           }
           action={
-            <Button size="sm" variant="primary" onClick={onLoadInFull}>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={sent}
+              onClick={onLoadInFull}
+            >
               Load v{n} in full
             </Button>
           }
@@ -391,7 +413,7 @@ export function ReloadChecklist({
             <input
               type="checkbox"
               checked={selected.includes(r.name)}
-              disabled={!!r.blocked}
+              disabled={!!r.blocked || sent}
               onChange={(e) => toggle(r.name, e.target.checked)}
             />
             <span className="on-reload-row-text">

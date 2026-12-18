@@ -35,6 +35,7 @@ import {
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { AiGate, useAiConfigured } from "../workspace/ai-gate";
+import { loadOffered } from "./loads";
 import { loadVersion, type AgentBundle } from "./model";
 import { Callout } from "./parts";
 import { PlanLiveNote } from "./plan-live";
@@ -140,9 +141,17 @@ export function VersionSubgraphs({
     enabled: canManage(role) && layout.kind === "split",
   });
   const currentLoad = loads.data?.loads?.find((l) => l.current);
+  // Reload opens the overview's Load dialog of the ontology's current
+  // version, offered only while that version can be loaded.
+  const currentId = ontology.currentVersionId || "";
+  const current = useQuery({
+    ...ontologyQueries.version(ws, o, currentId),
+    enabled: !!currentLoad?.subgraphs?.length && !!currentId,
+  }).data?.version;
   const reloadable = new Set(
     canManage(role) &&
     currentLoad &&
+    loadOffered(currentId === version.id ? version : current) &&
     (currentLoad.versionId === version.id ||
       currentLoad.remapVersionId === version.id)
       ? (currentLoad.subgraphs || []).map((s) => s.name)

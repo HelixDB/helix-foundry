@@ -179,6 +179,19 @@ describe("confinement can't judge", () => {
     ).toEqual([
       { kind: "other", item: "types.Account.color", subgraph: "core" },
     ]);
+    // A link's checked and derived fields are allowed (the engine sweeps
+    // for them); a field it doesn't know is refused.
+    const link = (field: string) =>
+      refused(
+        c.to_ontology_toml.replace(
+          "[links.invoice_for]",
+          `[links.invoice_for]\n${field}`,
+        ),
+      );
+    expect(link('color = "red"')).toEqual([
+      { kind: "other", item: "links.invoice_for.color", subgraph: "billing" },
+    ]);
+    expect(link("transitive = true")).toEqual([]);
     expect(
       refused(c.to_ontology_toml, `extra = "x"\n${c.to_mappings_toml}`),
     ).toEqual([{ kind: "other", item: "extra", subgraph: null }]);
@@ -804,6 +817,21 @@ describe("reloadEnabled", () => {
       enabled: false,
       why: "You can’t read this ontology’s database, so you can’t reload it.",
     });
+    // Reload opens the current version's Load dialog, which a version that
+    // can't be loaded doesn't offer.
+    expect(reloadEnabled(behind, l, undefined, false, false)).toEqual({
+      enabled: false,
+      why: "The ontology’s current version can’t be loaded, so its subgraphs can’t be reloaded from here; make a version that loads current first.",
+    });
+    expect(
+      reloadEnabled(
+        row("b"),
+        load({ remapVersionId: "ver_8" }),
+        undefined,
+        false,
+        false,
+      ).enabled,
+    ).toBe(false);
     expect(
       reloadEnabled(behind, l, { load: l, job: job("extract") }, false),
     ).toEqual({
