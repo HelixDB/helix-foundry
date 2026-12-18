@@ -169,6 +169,12 @@ func (s *connectorStore) UpdateConnector(_ context.Context, workspaceID, id stri
 	if u.Schedule != nil {
 		c.SyncEverySeconds, c.NextSyncAt, c.SchedulePaused = u.Schedule.SyncEverySeconds, u.Schedule.NextSyncAt, nil
 	}
+	if u.ExcludedTables != nil {
+		c.ExcludedTables = *u.ExcludedTables
+		if len(c.ExcludedTables) == 0 {
+			c.ExcludedTables = nil
+		}
+	}
 	return nil
 }
 
@@ -2404,4 +2410,170 @@ type followUpFails struct {
 
 func (s *followUpFails) EnqueueConnectorFollowUp(context.Context, *foundrymodel.ConnectorSync) (*foundrymodel.ConnectorSync, error) {
 	return nil, s.err
+}
+
+// A connector of a kind that doesn't choose its tables may leave some out:
+// names its test lists, kept sorted and distinct, which a test and every
+// answer mark, and a save that changes them queues a full sync.
+func TestConnectorExcludedTables(t *testing.T) {
+	ctx := ports.WithActor(context.Background(), person)
+	excluding := func(cfg *foundryv1.ConnectorConfig, tables ...string) *foundryv1.ConnectorConfig {
+		cfg = proto.Clone(cfg).(*foundryv1.ConnectorConfig)
+		cfg.ExcludedTables = &foundryv1.ConnectorExcludedTables{Tables: tables}
+		return cfg
+	}
+	marked := func(d *foundryv1.ConnectorDiscovery) []string {
+		var out []string
+		for _, t := range d.GetTables() {
+			if t.GetExcluded() {
+				out = append(out, t.GetName())
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	create := func(t *testing.T, s *Service, cfg *foundryv1.ConnectorConfig) (*foundryv1.ConnectorResponse, error) {
+		t.Helper()
+		return s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Billing", Config: cfg})
+	}
+
+	t.Run("stores, answers and marks the tables left out", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		resp, err := create(t, s, excluding(stripeConfig("sk_test_abcdef123456"), "customers", "charges", "customers"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"charges", "customers"}
+		if got := store.rows[resp.GetConnector().GetId()].ExcludedTables; !slices.Equal(got, want) {
+			t.Fatalf("stored %v, want %v", got, want)
+		}
+		if got := resp.GetConnector().GetConfig().GetExcludedTables().GetTables(); !slices.Equal(got, want) {
+			t.Fatalf("answered %v", got)
+		}
+		if got := marked(resp.GetDiscovery()); !slices.Equal(got, want) {
+			t.Fatalf("marked %v", got)
+		}
+		test, err := s.TestConnector(ctx, &foundryv1.TestConnectorRequest{WorkspaceId: "ws-1",
+			Config: excluding(stripeConfig("sk_test_abcdef123456"), "customers")})
+		if err != nil || !slices.Equal(marked(test.GetDiscovery()), []string{"customers"}) ||
+			!slices.Equal(test.GetConfig().GetExcludedTables().GetTables(), []string{"customers"}) {
+			t.Fatalf("TestConnector = (%v, %v)", test, err)
+		}
+		plain, err := create(t, s, stripeConfig("sk_test_abcdef123456"))
+		if err != nil || store.rows[plain.GetConnector().GetId()].ExcludedTables != nil ||
+			plain.GetConnector().GetConfig().GetExcludedTables() != nil || len(marked(plain.GetDiscovery())) != 0 {
+			t.Fatalf("a connector leaving none out = (%v, %v)", plain, err)
+		}
+	})
+
+	t.Run("refuses a table its test doesn't list", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		for _, name := range []string{"profiles", "", "Customers"} {
+			_, err := create(t, s, excluding(stripeConfig("sk_test_abcdef123456"), "customers", name))
+			if status.Code(err) != codes.InvalidArgument || !strings.Contains(status.Convert(err).Message(), "has no table") {
+				t.Fatalf("leaving out %q = %v", name, err)
+			}
+		}
+		if len(store.rows) != 0 {
+			t.Fatalf("stored %d connectors", len(store.rows))
+		}
+	})
+
+	t.Run("refuses leaving every table out", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, _, _ := connectorService(t, stripeURL, freePlan)
+		test, err := s.TestConnector(ctx, &foundryv1.TestConnectorRequest{WorkspaceId: "ws-1", Config: stripeConfig("sk_test_abcdef123456")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var all []string
+		for _, table := range test.GetDiscovery().GetTables() {
+			all = append(all, table.GetName())
+		}
+		if _, err := create(t, s, excluding(stripeConfig("sk_test_abcdef123456"), all...)); status.Code(err) != codes.InvalidArgument ||
+			status.Convert(err).Message() != "leave at least one table to sync" {
+			t.Fatalf("leaving every table out = %v", err)
+		}
+	})
+
+	t.Run("refuses a kind that chooses its tables or has none to leave out", func(t *testing.T) {
+		s, store, _ := connectorService(t, "http://unused", proPlan)
+		for name, cfg := range map[string]*foundryv1.ConnectorConfig{
+			"a database":    mysqlConfig("helix"),
+			"an API source": {Kind: &foundryv1.ConnectorConfig_Events{Events: &foundryv1.EventsConnectorConfig{}}},
+			"Slack through Helix's app": {Kind: &foundryv1.ConnectorConfig_Slack{Slack: &foundryv1.SlackConnectorConfig{
+				Credential: &foundryv1.SlackConnectorConfig_HelixApp{HelixApp: &foundryv1.SlackAppCredential{}}}}},
+		} {
+			cfg = excluding(cfg, "orders")
+			if _, err := create(t, s, cfg); status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("%s: create = %v", name, err)
+			}
+			if _, err := s.TestConnector(ctx, &foundryv1.TestConnectorRequest{WorkspaceId: "ws-1", Config: cfg}); status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("%s: test = %v", name, err)
+			}
+		}
+		created, err := create(t, s, mysqlConfig("helix"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: created.GetConnector().GetId(),
+			Config: excluding(mysqlConfig(""), "orders")})
+		if status.Code(err) != codes.InvalidArgument || store.rows[created.GetConnector().GetId()].ExcludedTables != nil {
+			t.Fatalf("update = %v", err)
+		}
+		// Empty is none, which every kind takes.
+		if _, err := create(t, s, excluding(mysqlConfig("helix"))); err != nil {
+			t.Fatalf("an empty exclusion = %v", err)
+		}
+	})
+
+	t.Run("an update keeps, replaces and clears them, and queues a sync when they change", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		created, err := create(t, s, excluding(stripeConfig("sk_test_abcdef123456"), "customers"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := created.GetConnector().GetId()
+		update := func(cfg *foundryv1.ConnectorConfig) []string {
+			t.Helper()
+			if _, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			return store.rows[id].ExcludedTables
+		}
+		if got := update(stripeConfig("")); !slices.Equal(got, []string{"customers"}) || len(store.syncs) != 0 {
+			t.Fatalf("unset kept %v, syncs %d", got, len(store.syncs))
+		}
+		if got := update(excluding(stripeConfig(""), "charges", "customers")); !slices.Equal(got, []string{"charges", "customers"}) ||
+			len(store.syncs) != 1 || store.syncs[0].Mode != foundrymodel.ConnectorSyncFull {
+			t.Fatalf("replaced with %v, syncs %v", got, store.syncs)
+		}
+		store.syncs = nil
+		if got := update(excluding(stripeConfig(""))); got != nil || len(store.syncs) != 1 {
+			t.Fatalf("cleared to %v, syncs %d", got, len(store.syncs))
+		}
+	})
+
+	// A name the connection leaves out already stays, though its source no
+	// longer lists the table.
+	t.Run("keeps a stored name the source no longer lists", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		created, err := create(t, s, stripeConfig("sk_test_abcdef123456"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := created.GetConnector().GetId()
+		store.rows[id].ExcludedTables = []string{"retired"}
+		if _, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id,
+			Config: excluding(stripeConfig(""), "retired", "customers")}); err != nil {
+			t.Fatal(err)
+		}
+		if got := store.rows[id].ExcludedTables; !slices.Equal(got, []string{"customers", "retired"}) {
+			t.Fatalf("stored %v", got)
+		}
+	})
 }

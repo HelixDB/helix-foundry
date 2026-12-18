@@ -581,6 +581,82 @@ export const hasTableChoice = (
 ): kind is DatabaseKind | (typeof TABLE_CHOICE_KINDS)[number] =>
   isDatabase(kind) || (TABLE_CHOICE_KINDS as readonly string[]).includes(kind);
 /**
+ * Kinds whose connections may leave tables out (ConnectorConfig.excludedTables):
+ * every kind Helix reads whose settings don't choose tables. An API source
+ * and a SharePoint Server connection are sent their rows; Slack through
+ * Helix's app reads every table (the form leaves it out).
+ *
+ * @example
+ * canLeaveTablesOut("klaviyo"); // true
+ * canLeaveTablesOut("postgres"); // false: it chooses its tables
+ * canLeaveTablesOut("events"); // false
+ */
+export const canLeaveTablesOut = (kind: string) =>
+  isKnownKind(kind) &&
+  !hasTableChoice(kind) &&
+  kind !== "events" &&
+  kind !== "sharepoint_server";
+
+/**
+ * The tables a connection leaves out, sorted.
+ *
+ * @example
+ * leftOutTables({ klaviyo: {}, excludedTables: { tables: ["profiles", "list_members"] } }); // ["list_members", "profiles"]
+ * leftOutTables(undefined); // []
+ */
+export const leftOutTables = (config: ConnectorConfig | null | undefined) =>
+  [...(config?.excludedTables?.tables || [])].sort();
+
+/**
+ * The tables to tick or leave out, sorted and each once: a test's (`tested`),
+ * else, before one, those the connection's syncs hold; with those it leaves
+ * out already either way, which a test may no longer list.
+ *
+ * @example
+ * exclusionChoices(["orders", "customers"], ["orders"], ["profiles"]); // ["customers", "orders", "profiles"]
+ * exclusionChoices(null, ["orders"], ["profiles"]); // ["orders", "profiles"]
+ */
+export function exclusionChoices(
+  tested: readonly string[] | null,
+  synced: readonly string[],
+  leftOut: readonly string[],
+): string[] {
+  return [...new Set([...(tested ?? synced), ...leftOut])].sort();
+}
+
+/**
+ * Why tables left out can't be saved, as the WFE refuses them: every table
+ * the test lists left out; "" when they can.
+ *
+ * @example
+ * exclusionProblem(["orders", "profiles"], new Set(["orders", "profiles"])); // "Keep at least one table syncing."
+ * exclusionProblem(["orders", "profiles"], new Set(["profiles"])); // ""
+ * exclusionProblem([], new Set()); // ""
+ */
+export function exclusionProblem(
+  tested: readonly string[],
+  leftOut: ReadonlySet<string>,
+): string {
+  return tested.length && tested.every((t) => leftOut.has(t))
+    ? "Keep at least one table syncing."
+    : "";
+}
+
+/**
+ * config with the tables it leaves out, sorted: set even when empty, so an
+ * edit that ticks every table again syncs them all.
+ *
+ * @example
+ * withLeftOut({ klaviyo: {} }, new Set(["profiles"])); // { klaviyo: {}, excludedTables: { tables: ["profiles"] } }
+ */
+export function withLeftOut<C extends ConnectorConfig>(
+  config: C,
+  leftOut: ReadonlySet<string>,
+): C {
+  return { ...config, excludedTables: { tables: [...leftOut].sort() } };
+}
+
+/**
  * sevdesk's tables, in sevdesk.go's sevdeskTables order. They never change,
  * so the form offers them before a test, which then asks sevdesk for the
  * chosen lists alone.
