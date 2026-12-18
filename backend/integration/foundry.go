@@ -944,7 +944,7 @@ type GetFoundryVersionOutput struct {
 
 type FoundrySyncOutput struct {
 	ID     string `json:"id"`
-	Status string `json:"status"`
+	Status string `json:"status" jsonschema:"queued, running, succeeded, failed or cancelled: someone stopped it before it ended, and the tables it finished keep what it wrote while the change cursor stays where the last sync left it."`
 	// Error is why its last attempt failed; the claim that takes a sync from
 	// the queue clears it (claimLease).
 	Error         string `json:"error,omitempty" jsonschema:"Why the sync's last attempt failed, in words for the user. On a queued sync, why Helix waits to try again; absent while an attempt claimed from the queue runs. On a failed sync it is why it ended."`

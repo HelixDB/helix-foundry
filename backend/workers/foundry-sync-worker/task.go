@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -394,7 +395,13 @@ func (t *Task) process(ctx context.Context, sync *model.ConnectorSync) {
 		defer cancel()
 		stopRenewing := t.renewLease(runCtx, cancel, sync.ID)
 		result, err = t.runner.Run(runCtx, sync)
-		stopRenewing()
+		if lost := stopRenewing(); lost {
+			// Cancelled (CancelConnectorSync), or another worker holds it
+			// now: its end is recorded already, or is that worker's, and
+			// every write of this attempt past the loss was refused.
+			log.From(ctx).Info("connector sync attempt stopped: its lease is gone", "sync", sync.ID)
+			return
+		}
 		if err != nil && ctx.Err() != nil {
 			// The worker is stopping and cut the attempt short; what it
 			// wrote, a later attempt writes again.
@@ -451,8 +458,12 @@ func (t *Task) persist(ctx context.Context, write func(context.Context) error) e
 	return err
 }
 
-func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, syncID string) (stop func()) {
+// renewLease renews syncID's lease every third of it until stop, and cancels
+// the attempt once a renewal finds the lease gone: the sync was cancelled, or
+// its lease ran out and another worker took it. stop says whether it did.
+func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, syncID string) (stop func() (lost bool)) {
 	done := make(chan struct{})
+	var lost atomic.Bool
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -469,6 +480,7 @@ func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, syncID
 				err := t.queue.RenewConnectorSyncLease(ctx, syncID, t.workerID, t.cfg.Lease)
 				if errors.Is(err, store.ErrNotFound) {
 					log.From(ctx).Warn("connector sync lease lost", "sync", syncID)
+					lost.Store(true)
 					cancel()
 					return
 				}
@@ -478,9 +490,10 @@ func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, syncID
 			}
 		}
 	}()
-	return func() {
+	return func() bool {
 		close(done)
 		wg.Wait()
+		return lost.Load()
 	}
 }
 

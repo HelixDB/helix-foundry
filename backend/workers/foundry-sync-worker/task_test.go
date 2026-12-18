@@ -408,7 +408,9 @@ func TestFoundrySyncWorker(t *testing.T) {
 			t.Fatalf("outcomes = %v", q.outcomes)
 		}
 	})
-	// Another worker owns a sync whose lease was lost, so this attempt must stop writing.
+	// A sync cancelled (CancelConnectorSync), or whose lease another worker
+	// took, is no longer this attempt's: it stops writing, and records no end
+	// over the cancel's or the other worker's.
 	t.Run("cancels the attempt when the lease is lost", func(t *testing.T) {
 		q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 1})
 		q.loseLease = true
@@ -418,6 +420,9 @@ func TestFoundrySyncWorker(t *testing.T) {
 		}).drainWait(context.Background())
 		if q.renewals == 0 {
 			t.Fatal("lease was never renewed")
+		}
+		if len(q.outcomes) != 0 || len(q.requeued) != 0 {
+			t.Fatalf("outcomes %v, requeued %v: want none recorded", q.outcomes, q.requeued)
 		}
 	})
 }
