@@ -473,6 +473,8 @@ func TestFoundryOntologyRPCs(t *testing.T) {
 				"the current load's last move in place failed: load version 5"},
 			{foundrymodel.FoundryLoadKept{Why: foundrymodel.FoundryLoadKeptMoving, LoadStatus: foundrymodel.FoundryLoadPartial}, busy,
 				"the current load is moving to another version: make version 5 current again once it has"},
+			{foundrymodel.FoundryLoadKept{Why: foundrymodel.FoundryLoadKeptReloading, LoadStatus: foundrymodel.FoundryLoadReady}, busy,
+				"Kept the current load as it is: a subgraph reload of it is running"},
 		} {
 			resp, counted := set(at(tc.kept))
 			m := resp.GetLoadMove()

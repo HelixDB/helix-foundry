@@ -332,7 +332,7 @@ func loadKeptMessage(kept foundrymodel.FoundryLoadKept, loaded, made int) string
 	case foundrymodel.FoundryLoadKeptMoving:
 		return fmt.Sprintf("the current load is moving to another version: make version %d current again once it has", made)
 	case foundrymodel.FoundryLoadKeptReloading:
-		return fmt.Sprintf("a subgraph reload of the current load is running: make version %d current again once it ends", made)
+		return "Kept the current load as it is: a subgraph reload of it is running"
 	}
 	return ""
 }

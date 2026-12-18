@@ -68,13 +68,13 @@ func (s *Service) ReloadFoundryLoad(ctx context.Context, req *foundryv1.ReloadFo
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "get load: %v", err)
 	}
-	remap := req.VersionId != nil && req.GetVersionId() != load.VersionID
 	switch held, err := s.deps.DB.GetFoundryGraphJobByClientToken(ctx, o.ID, token); {
 	case err == nil:
-		return s.replayedFoundryReload(ctx, o, load, held, req, remap)
+		return s.replayedFoundryReload(ctx, o, load, held, req)
 	case !errors.Is(err, foundrystore.ErrNotFound):
 		return nil, status.Errorf(codes.Internal, "look up reload: %v", err)
 	}
+	remap := req.VersionId != nil && req.GetVersionId() != load.VersionID
 	switch {
 	case o.CurrentLoadID == nil || *o.CurrentLoadID != load.ID:
 		return nil, status.Error(codes.FailedPrecondition, foundrymodel.FoundryReloadNotCurrent.Message)
@@ -137,13 +137,17 @@ func (s *Service) ReloadFoundryLoad(ctx context.Context, req *foundryv1.ReloadFo
 }
 
 // replayedFoundryReload answers a reload whose client token a job already
-// holds: the load that job writes when it is a reload of the same load,
-// selection and version (a remap's target; a reload at the load's version
-// compares the version the load is at, which a set-current may have moved
-// between versions that differ only in subgraphs), and InvalidArgument for
-// anything else.
+// holds: the load that job writes when it is a reload of the same load and
+// selection that asked the same of the version, and InvalidArgument for
+// anything else. What was asked is read from the held job, never from the
+// load's version now, which the job itself (a remap's move) or a set-current
+// may have moved since:
+//   - a remap matches version_id naming its target, before its move or after;
+//   - a reload at the load's version matches no version_id, or one naming the
+//     version it was made at or the load's version now, while the two differ
+//     only in subgraphs (a set-current moved the load between splits).
 func (s *Service) replayedFoundryReload(ctx context.Context, o *foundrymodel.FoundryOntology, load *foundrymodel.FoundryLoad,
-	held *foundrymodel.FoundryGraphJob, req *foundryv1.ReloadFoundryLoadRequest, remap bool) (*foundryv1.FoundryLoadResponse, error) {
+	held *foundrymodel.FoundryGraphJob, req *foundryv1.ReloadFoundryLoadRequest) (*foundryv1.FoundryLoadResponse, error) {
 	reused := status.Error(codes.InvalidArgument, foundrymodel.FoundryReloadTokenReused.Message)
 	if held.Kind != foundrymodel.FoundryGraphJobReload || held.Reload == nil || held.LoadID != load.ID {
 		return nil, reused
@@ -152,15 +156,21 @@ func (s *Service) replayedFoundryReload(ctx context.Context, o *foundrymodel.Fou
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	_, heldRemap := held.Reload.RemapFrom()
-	if !slices.Equal(asked.Subgraphs(), held.Reload.Subgraphs()) || heldRemap != remap {
+	if !slices.Equal(asked.Subgraphs(), held.Reload.Subgraphs()) {
 		return nil, reused
 	}
-	same := held.VersionID == req.GetVersionId()
-	if !remap {
-		if same, err = s.deps.DB.SameFoundrySplitRoot(ctx, o.ID, held.VersionID, load.VersionID); err != nil {
-			return nil, status.Errorf(codes.Internal, "compare the reload's version: %v", err)
+	if _, remap := held.Reload.RemapFrom(); remap {
+		if req.VersionId == nil || req.GetVersionId() != held.VersionID {
+			return nil, reused
 		}
+		return s.foundryLoadResponse(ctx, o, held.LoadID)
+	}
+	if req.VersionId != nil && req.GetVersionId() != held.VersionID && req.GetVersionId() != load.VersionID {
+		return nil, reused
+	}
+	same, err := s.deps.DB.SameFoundrySplitRoot(ctx, o.ID, held.VersionID, load.VersionID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "compare the reload's version: %v", err)
 	}
 	if !same {
 		return nil, reused

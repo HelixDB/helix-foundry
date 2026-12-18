@@ -230,6 +230,14 @@ func TestReloadFoundryLoad(t *testing.T) {
 	if _, err := s.ReloadFoundryLoad(asReloader, reloadRequest("r-1", "billing")); err != nil || len(store.plans) != 1 {
 		t.Fatalf("replay after the load moved to a split: %v", err)
 	}
+	// Sent naming the version it was made at, or the one the load is at now.
+	for _, v := range []string{"v8", "v9"} {
+		named := reloadRequest("r-1", "billing")
+		named.VersionId = ptr(v)
+		if _, err := s.ReloadFoundryLoad(asReloader, named); err != nil || len(store.plans) != 1 {
+			t.Fatalf("replay naming %s after the load moved to a split: %v", v, err)
+		}
+	}
 	store.load("load-1").VersionID, store.splitOf = "v8", nil
 	// At a version that is no split of the one it was made at: another reload.
 	job.VersionID = "v10"
@@ -292,6 +300,19 @@ func TestReloadFoundryLoadRemaps(t *testing.T) {
 	plain := reloadRequest("m-1", "core")
 	_, err := s.ReloadFoundryLoad(asReloader, plain)
 	wantStatus(t, "the remap's token without its version", err, codes.InvalidArgument, foundrymodel.FoundryReloadTokenReused.Message)
+	// Once the job moved the load to v9 (RecordFoundryReloadRemap), the same
+	// confirmation sent again is still that remap.
+	moved := store.load("load-1")
+	moved.VersionID, moved.Version, moved.MarkerVersion = "v9", 9, 9
+	if resp, err := s.ReloadFoundryLoad(asReloader, req); err != nil || resp.GetLoad().GetId() != "load-1" || len(store.plans) != 1 {
+		t.Fatalf("replay after the move: %v", err)
+	}
+	_, err = s.ReloadFoundryLoad(asReloader, plain)
+	wantStatus(t, "the moved remap's token without its version", err, codes.InvalidArgument, foundrymodel.FoundryReloadTokenReused.Message)
+	other := reloadRequest("m-1", "core")
+	other.VersionId = ptr("v10")
+	_, err = s.ReloadFoundryLoad(asReloader, other)
+	wantStatus(t, "the moved remap's token for another version", err, codes.InvalidArgument, foundrymodel.FoundryReloadTokenReused.Message)
 }
 
 // Every refusal, with its code and its words, in the order the handler

@@ -1127,7 +1127,7 @@ export function moveCurrentLoad(
   if (reloadRunning(ontologyId))
     return kept(
       "BUSY",
-      `a subgraph reload of the current load is running: make version ${m} current again once it ends`,
+      "Kept the current load as it is: a subgraph reload of it is running",
     );
   if (l.status !== "ready" && l.status !== "partial")
     return kept(
@@ -3044,10 +3044,11 @@ function queueReload(
   advanceLoads(o.id);
   const l = loadById(loadId);
   if (!l || l.ontologyId !== o.id) return fail("NOT_FOUND", "load not found");
-  const remapTo =
-    versionId && versionId !== l.versionId ? versionId : undefined;
   // A client token is one job's, whatever its kind: the same reload of
-  // this load returns the load; anything else is refused.
+  // this load returns the load; anything else is refused. What was asked is
+  // the held job's, never the load's version now, which the job's own move
+  // may have changed: a remap is the one naming its target; a reload at the
+  // load's version names none, or its own version or the load's.
   const reused = fail(
     "INVALID_ARGUMENT",
     "client_token was already used for another job",
@@ -3057,10 +3058,15 @@ function queueReload(
   if (held)
     return held.loadId === l.id &&
       held.reload!.subgraphs.join() === subgraphs.join() &&
-      (held.reload!.from !== undefined) === (remapTo !== undefined) &&
-      (remapTo === undefined || held.versionId === remapTo)
+      (held.reload!.from !== undefined
+        ? versionId === held.versionId
+        : versionId === undefined ||
+          versionId === held.versionId ||
+          versionId === l.versionId)
       ? ok({ load: toLoad(l) } satisfies LoadResponse)
       : reused;
+  const remapTo =
+    versionId && versionId !== l.versionId ? versionId : undefined;
   if (currentLoadId(o.id) !== l.id)
     return fail(
       "FAILED_PRECONDITION",

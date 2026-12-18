@@ -469,6 +469,15 @@ describe("a reload job", () => {
   it("keeps the load where it is while it runs", async () => {
     const l = await currentLoad();
     await reload(l.id, { subgraphs: ["billing"] });
+    expect((await makeCurrent(V2, V3)).body.loadMove).toMatchObject({
+      kept: {
+        reason: "FOUNDRY_LOAD_KEPT_REASON_BUSY",
+        message:
+          "Kept the current load as it is: a subgraph reload of it is running",
+      },
+    });
+    expect((await currentLoad()).versionId).toBe(V3);
+    await makeCurrent(V3, V2);
     await refused(
       call("POST", `${O}:set-current`, {
         versionId: V3,
@@ -504,13 +513,25 @@ describe("a reload to the current version", () => {
     const reader = reads.subgraphs.find(
       (s) => s.allSets || s.sets.includes("set_acme_general"),
     )!.name;
-    expect(
-      (await reload(l.id, { subgraphs: [reader], versionId: V2 })).status,
-    ).toBe(200);
+    const asked = {
+      subgraphs: [reader],
+      versionId: V2,
+      clientToken: "tok-remap",
+    };
+    expect((await reload(l.id, asked)).status).toBe(200);
     later();
     const moved = await currentLoad();
     expect(moved).toMatchObject({ id: l.id, versionId: V2, status: "ready" });
     expect(moved.remapVersionId).toBeUndefined();
+    // The same confirmation sent again once the job moved the load is the
+    // remap it queued, never another job's token.
+    const replayed = await reload(l.id, asked);
+    expect(replayed.status, JSON.stringify(replayed.body)).toBe(200);
+    expect(replayed.body.load.jobCount).toBe(moved.jobCount);
+    await refused(
+      reload(l.id, { subgraphs: [reader], clientToken: "tok-remap" }),
+      "client_token was already used for another job",
+    );
     expect(moved.jobs?.[0]).toMatchObject({
       kind: "reload",
       status: "succeeded",
