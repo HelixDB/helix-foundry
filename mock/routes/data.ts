@@ -2029,7 +2029,8 @@ export const dataRoutes: MockRoute[] = [
     // writing nothing (the mock writes a sync's tables when it ends), and a
     // follow-up waiting on it starts its clock, as after any end. A second
     // cancel returns it; one that ended otherwise, or a pushed connection's
-    // (an API source, Slack read through Helix's app), is refused.
+    // (an API source, a SharePoint Server connection, Slack read through
+    // Helix's app), is refused.
     method: "POST",
     path: `${BASE}/connector-syncs/{id}:cancel`,
     handle: (req) => {
@@ -2042,7 +2043,11 @@ export const dataRoutes: MockRoute[] = [
       if (!s) return fail("NOT_FOUND", "sync not found");
       advance(s);
       const c = connectors.get(s.connectorId);
-      if (c?.kind === "events" || (c?.slackApp && !c.slackApp.staged))
+      if (
+        c?.kind === "events" ||
+        c?.kind === "sharepoint_server" ||
+        (c?.slackApp && !c.slackApp.staged)
+      )
         return fail(
           "FAILED_PRECONDITION",
           "this connection syncs as its data arrives; its syncs can't be cancelled",

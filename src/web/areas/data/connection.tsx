@@ -1017,8 +1017,10 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                 )}
                 {/* A sync someone doesn't want to wait for: it ends at
                     once, with a follow-up waiting behind it, and the
-                    tables it finished keep what it wrote. */}
-                {live && !pushed && (
+                    tables it finished keep what it wrote. A gateway's
+                    syncs, like Slack's through the app, merge what it
+                    pushed: the WFE refuses to cancel them. */}
+                {live && !pushed && !isGatewaySource(c.kind) && (
                   <MenuItem
                     icon={CircleStop}
                     disabled={action.pending}
