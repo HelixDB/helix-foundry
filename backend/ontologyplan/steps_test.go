@@ -526,6 +526,114 @@ func TestStepInputBridgeToDroppedCandidate(t *testing.T) {
 	}
 }
 
+func TestStepInputInterfaceLookups(t *testing.T) {
+	// core exports Customer and Employee; employees looks Department up in
+	// departments, which creates a type core doesn't export. The interface
+	// sends departments with employees, else the engine reads employees as a
+	// mapping that no longer fits the sources sent; a lookup target that no
+	// longer resolves takes its referrer out of the interface.
+	ontology := `version = "draft"
+
+[subgraphs.core]
+description = "Shared."
+exports = ["Customer", "Employee"]
+
+[subgraphs.sales]
+description = "Orders."
+uses = ["core"]
+`
+	mappings := fmt.Sprintf(`version = "draft"
+ontology = "draft"
+
+[mappings.customers]
+source = %q
+[mappings.customers.bind.customer]
+type = "Customer"
+missing = "create"
+
+[mappings.employees]
+source = %q
+[mappings.employees.bind.department]
+type = "Department"
+lookup = { mapping = "departments", on = { id = "department_id" } }
+missing = "report"
+[mappings.employees.bind.employee]
+type = "Employee"
+missing = "create"
+
+[mappings.departments]
+source = %q
+[mappings.departments.bind.department]
+type = "Department"
+missing = "create"
+
+[mappings.orders]
+source = %q
+[mappings.orders.bind.customer]
+type = "Customer"
+lookup = { mapping = "customers", on = { id = "customer_id" } }
+missing = "report"
+[mappings.orders.bind.order]
+type = "Order"
+missing = "create"
+`, src("conn_shop", "customers"), src("conn_shop", "employees"), src("conn_shop", "departments"), src("conn_shop", "orders"))
+	setup := func(tables ...string) *fixture {
+		fx := newFixture()
+		var rows []*model.ConnectorTable
+		var base []model.OntologyGenerationTable
+		for _, name := range tables {
+			rows = append(rows, &model.ConnectorTable{TableName: name, Columns: columns("id")})
+			base = append(base, model.OntologyGenerationTable{ConnectorID: "conn_shop", Table: name})
+		}
+		fx.store.tables["conn_shop"] = rows
+		fx.store.gens["gen_head"].Input.Tables = base
+		fx.store.gens["gen_head"].Input.Documents = nil
+		fx.head.Definition = headDefinition(ontology, mappings)
+		fx.plan.Plan.Entries = []model.PlanEntry{{Name: "sales", Description: "Orders.", Uses: []string{"core"}, Mode: model.PlanEntryRedraft,
+			Sources: []model.PlanSourceRef{{Source: model.PlanTable{ConnectorID: "conn_shop", Table: "orders"}}}}}
+		return fx
+	}
+	for name, tc := range map[string]struct {
+		tables []string
+		want   []string
+	}{
+		"its lookup target comes with it": {
+			tables: []string{"customers", "employees", "departments", "orders"},
+			want:   []string{src("conn_shop", "customers"), src("conn_shop", "employees"), src("conn_shop", "departments")},
+		},
+		"without its lookup target it stays out": {
+			tables: []string{"customers", "employees", "orders"},
+			want:   []string{src("conn_shop", "customers")},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gen, refusal, err := setup(tc.tables...).run(0, model.PlanStepRedraft)
+			if err != nil || refusal != nil {
+				t.Fatalf("StepInput = (%v, %v)", refusal, err)
+			}
+			if want := slices.Sorted(slices.Values(tc.want)); !reflect.DeepEqual(gen.Input.Scope.Interface, want) {
+				t.Fatalf("interface = %v, want %v", gen.Input.Scope.Interface, want)
+			}
+		})
+	}
+}
+
+func TestWithLookups(t *testing.T) {
+	// a looks up b, b looks up c, d looks up the own source: dropping c
+	// strands b, then a; d stays.
+	head := headFiles{mappings: []headMapping{
+		{source: "a", lookups: []string{"b"}},
+		{source: "b", lookups: []string{"c", "b"}},
+		{source: "d", lookups: []string{"own"}},
+	}}
+	if got := withLookups(head, []string{"a", "b", "d"}, []string{"own"}); !reflect.DeepEqual(got, []string{"d"}) {
+		t.Fatalf("withLookups = %v, want [d]", got)
+	}
+	if got := withLookups(head, []string{"a", "b", "c", "d"}, []string{"own"}); !reflect.DeepEqual(got, []string{"a", "b", "c", "d"}) {
+		t.Fatalf("withLookups = %v, want all", got)
+	}
+}
+
 func TestStepInputRefusals(t *testing.T) {
 	// Each refusal holds the plan with the reason and words to show, and
 	// queues nothing.

@@ -104,7 +104,10 @@ func refused(format string, args ...any) *Refusal {
 // source ids; the interface, at most 20 sources whose head mappings create
 // a type a subgraph the entry uses exports, ranked those an own source's
 // mapping looks up and bridges to first, then those it looks up, then
-// those it bridges to, then the rest, by id within each; the bridges
+// those it bridges to, then the rest, by id within each, with the sources
+// of the mappings theirs look up (the engine checks each interface
+// mapping against the sources sent, so one whose lookup target isn't sent
+// is left out with what it creates); the bridges
 // between own and interface tables either way (ontologyagent's
 // ForeignKeyEdges); and the later entries that use it. Its title is "Draft
 // <name>" or "Redraft <name>", its goal the plan's, its requester the
@@ -213,11 +216,12 @@ type headFiles struct {
 }
 
 // headMapping is one `[mappings.<name>]` of a head: the source it reads (a
-// nested mapping its parent's; "" when that can't be told) and the types it
-// binds.
+// nested mapping its parent's; "" when that can't be told), the types it
+// binds, and the sources of the mappings its binds look up.
 type headMapping struct {
-	source string
-	binds  []headBind
+	source  string
+	binds   []headBind
+	lookups []string
 }
 
 // headBind is a mapping's binding of a type: creating what it doesn't find
@@ -282,6 +286,9 @@ func readHead(head *model.OntologyVersion) (headFiles, *Refusal) {
 			Bind   map[string]struct {
 				Type    string `toml:"type"`
 				Missing string `toml:"missing"`
+				Lookup  struct {
+					Mapping string `toml:"mapping"`
+				} `toml:"lookup"`
 			} `toml:"bind"`
 		} `toml:"mappings"`
 	}
@@ -305,6 +312,11 @@ func readHead(head *model.OntologyVersion) (headFiles, *Refusal) {
 		for _, alias := range slices.Sorted(maps.Keys(mappings.Mappings[name].Bind)) {
 			bind := mappings.Mappings[name].Bind[alias]
 			m.binds = append(m.binds, headBind{typ: bind.Type, create: bind.Missing == "create"})
+			if target := bind.Lookup.Mapping; target != "" {
+				if source := sourceOf(target); source != "" && !slices.Contains(m.lookups, source) {
+					m.lookups = append(m.lookups, source)
+				}
+			}
 		}
 		files.mappings = append(files.mappings, m)
 	}
@@ -604,7 +616,7 @@ func (b *builder) interfaceOf(head headFiles, entry model.PlanEntry, own resolve
 		}
 	}
 	slices.SortFunc(ranked, func(x, y string) int { return cmp.Or(cmp.Compare(rank(x), rank(y)), strings.Compare(x, y)) })
-	ranked = ranked[:min(len(ranked), maxInterface)]
+	ranked = withLookups(head, ranked[:min(len(ranked), maxInterface)], own.ids)
 	iface := resolved{ids: append([]string{}, ranked...)}
 	slices.Sort(iface.ids)
 	for _, sourceID := range iface.ids {
@@ -662,7 +674,57 @@ func interfaceCandidates(head headFiles, uses, own []string) map[string]bool {
 			}
 		}
 	}
+	// And the sources of what their mappings look up, ranked as the first
+	// candidate that needs them, so each mapping sent can find its targets.
+	for queue := slices.Sorted(maps.Keys(out)); len(queue) > 0; queue = queue[1:] {
+		for _, need := range head.lookupsOf(queue[0]) {
+			if _, ok := out[need]; !ok && !slices.Contains(own, need) {
+				out[need] = out[queue[0]]
+				queue = append(queue, need)
+			}
+		}
+	}
 	return out
+}
+
+// lookupsOf is the sources of the mappings that mappings reading source
+// look up.
+func (h headFiles) lookupsOf(source string) []string {
+	var out []string
+	for _, m := range h.mappings {
+		if m.source == source {
+			for _, need := range m.lookups {
+				if need != source && !slices.Contains(out, need) {
+					out = append(out, need)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// withLookups is kept, in its order, without each source a mapping of
+// which looks up a source neither own nor kept: the engine would read such
+// a mapping as one that no longer fits the sources sent. Dropping one may
+// strand another, so it repeats until none is dropped.
+//
+//	// customers looks up nothing; employees looks up departments, which the
+//	// cap left out: employees goes too.
+//	withLookups(head, []string{"customers", "employees"}, nil) // [customers]
+func withLookups(head headFiles, kept, own []string) []string {
+	for {
+		in := map[string]bool{}
+		for _, source := range append(slices.Clone(own), kept...) {
+			in[source] = true
+		}
+		next := slices.DeleteFunc(slices.Clone(kept), func(source string) bool {
+			return slices.ContainsFunc(head.lookupsOf(source), func(need string) bool { return !in[need] })
+		})
+		if len(next) == len(kept) {
+			return kept
+		}
+		kept = next
+	}
 }
 
 // dependents are the entries after entry that use it, by plan order: the
