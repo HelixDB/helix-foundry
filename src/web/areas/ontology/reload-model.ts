@@ -345,9 +345,10 @@ const FIELD_REFUSALS: Partial<Record<string, UnconfinedKind>> = {
 
 /**
  * What a changed field of a link refuses, as the engine's judge does: its ends
- * and `identity` destroy what the load holds; its description, `required`,
- * `cardinality` and what it derives are allowed (the engine sweeps for the
- * last three); any other field is `other`.
+ * and `identity` destroy what the load holds; its description, `required` and
+ * what it derives are allowed (the engine sweeps for the last two); its
+ * `cardinality` (a one-valued link's commit keeps one statement of each slot,
+ * so the edges held change) and any other field are `other`.
  */
 function linkRefusal(field: string): UnconfinedKind | undefined {
   if (field === "from" || field === "to") return "link_ends_changed";
@@ -358,7 +359,6 @@ function linkRefusal(field: string): UnconfinedKind | undefined {
 const LINK_ALLOWED = new Set([
   "description",
   "required",
-  "cardinality",
   "implies",
   "inverse_of",
   "symmetric",

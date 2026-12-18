@@ -179,8 +179,8 @@ describe("confinement can't judge", () => {
     ).toEqual([
       { kind: "other", item: "types.Account.color", subgraph: "core" },
     ]);
-    // A link's checked and derived fields are allowed (the engine sweeps
-    // for them); a field it doesn't know is refused.
+    // A link's `required` and what it derives are allowed (the engine
+    // sweeps for them); a field it doesn't know is refused.
     const link = (field: string) =>
       refused(
         c.to_ontology_toml.replace(
