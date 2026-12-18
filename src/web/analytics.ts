@@ -173,7 +173,13 @@ export type AnalyticsEvents = {
   // Sign-in (src/web/sign-in.tsx, main.tsx), each with the app whose
   // built-in browser it ran in (./in-app-browser.ts), else "none".
   sign_in_started: {
-    method: "github" | "google" | "microsoft" | "password" | "password_sign_up";
+    method:
+      | "github"
+      | "google"
+      | "microsoft"
+      | "password"
+      | "password_sign_up"
+      | "password_invitation";
     in_app: InApp | "none";
   } & FirstTouchProperties;
   sign_in_failed: { reason: SignInError };
@@ -203,9 +209,13 @@ export type AnalyticsEvents = {
   // Email and password (src/web/password.tsx): a form the WFE refused, and a
   // reset link asked for and used.
   password_refused: {
-    form: "sign-in" | "sign-up" | "forgot" | "reset";
+    form: "sign-in" | "sign-up" | "forgot" | "reset" | "complete-invitation";
     reason: "credentials" | "exists" | "denied" | "unavailable" | "refused";
   };
+  // An emailed invitation's page (src/web/invited.tsx): how its person may
+  // sign in (src/shared/invitation.ts), or that this browser no longer
+  // holds it.
+  invitation_shown: { sign_in: "sign_in" | "password_setup" | "gone" };
   password_reset_requested: undefined;
   password_reset: undefined;
   login_completed: {
