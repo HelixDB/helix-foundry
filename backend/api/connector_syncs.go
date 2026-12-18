@@ -62,7 +62,7 @@ func (s *Service) SyncConnector(ctx context.Context, req *foundryv1.SyncConnecto
 	}
 	origin := foundrymodel.ConnectorSyncManual
 	if req.GetFollowUp() {
-		if c.Kind == foundrymodel.ConnectorKindEvents {
+		if foundrymodel.TakesPieces(c.Kind) {
 			return nil, status.Error(codes.FailedPrecondition, "an API source syncs when pieces arrive; it takes no follow-up sync")
 		}
 		sync := &foundrymodel.ConnectorSync{ID: id.New(), ConnectorID: c.ID, WorkspaceID: c.WorkspaceID, Origin: origin, Mode: mode}
@@ -78,7 +78,7 @@ func (s *Service) SyncConnector(ctx context.Context, req *foundryv1.SyncConnecto
 		}
 		return &foundryv1.ConnectorSyncResponse{Sync: syncToProto(stored)}, nil
 	}
-	if c.Kind == foundrymodel.ConnectorKindEvents {
+	if foundrymodel.TakesPieces(c.Kind) {
 		list, err := s.deps.DB.ListFoundryEventBatches(ctx, c.WorkspaceID, c.ID, 1)
 		if err != nil {
 			return nil, eventSourceError("list the API source's batches", c.ID, err)

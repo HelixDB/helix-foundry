@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/events"
@@ -12,8 +13,42 @@ import (
 // agents send them (foundry_event_batches) and their send-only tokens
 // (foundry_event_source_tokens). The rules of a send are package events'.
 
-// ConnectorKindEvents is the kind of an event source's connectors row.
+// ConnectorKindEvents is the kind of an API source's connectors row: an
+// event source people and their agents send pieces to, over the Helix MCP
+// or the foundry-events door.
 const ConnectorKindEvents = "events"
+
+// ConnectorKindClay is the kind of a Clay source's connectors row: an event
+// source a Clay table's HTTP API column sends its rows to, through the
+// foundry-events door.
+const ConnectorKindClay = "clay"
+
+// pieceKinds are the kinds of event source, the connectors people push
+// pieces to: each has send tokens, batches, the one table events, a text
+// field and its Pieces set, and counts toward a workspace's API sources.
+// PieceKindsSQL lists the same kinds for a query.
+var pieceKinds = []string{ConnectorKindEvents, ConnectorKindClay}
+
+// PieceKindsSQL is pieceKinds as a SQL list, for `kind IN (` + PieceKindsSQL
+// + `)`.
+const PieceKindsSQL = `'events', 'clay'`
+
+// TakesPieces reports whether a connector of kind is an event source, one
+// people push pieces to (an API source or a Clay source), and so has
+// everything of one: send tokens, sends, batches, syncs that merge them
+// into its events table, a text field and its Pieces set, recall, a
+// generation's event_sources, and the workspace's API sources' caps and
+// allowance. It is the one test of an event source's kind: comparing a kind
+// with ConnectorKindEvents elsewhere means a place that is the API source's
+// alone, marked so (pieces_test.go checks).
+//
+//	model.TakesPieces("events") // true
+//	model.TakesPieces("clay")   // true
+//	model.TakesPieces("stripe") // false
+func TakesPieces(kind string) bool { return slices.Contains(pieceKinds, kind) }
+
+// PieceKinds lists the kinds TakesPieces reports, API sources first.
+func PieceKinds() []string { return slices.Clone(pieceKinds) }
 
 // EventSourceTable is an event source's one table, the newest piece of each id, which a source
 // grant names when it gives one table of it.
@@ -67,7 +102,9 @@ type FoundryEventSourceToken struct {
 type EventSourceUpdate struct {
 	Name        *string
 	Description *string
-	Text        *EventSourceText
+	// KeyColumn is a Clay source's key column (config.key_column).
+	KeyColumn *string
+	Text      *EventSourceText
 }
 
 // EventSourceText makes Field an event source's text field

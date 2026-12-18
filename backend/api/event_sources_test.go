@@ -70,7 +70,7 @@ func (s *eventStore) state(workspaceID, connectorID string) (foundrymodel.Foundr
 	switch {
 	case !ok || c.WorkspaceID != workspaceID:
 		return foundrymodel.FoundryEventSourceState{}, foundrystore.ErrNotFound
-	case c.Kind != foundrymodel.ConnectorKindEvents:
+	case !foundrymodel.TakesPieces(c.Kind):
 		return foundrymodel.FoundryEventSourceState{}, foundrystore.ErrNotEventSource
 	}
 	var settings struct {
@@ -235,7 +235,7 @@ func (s *eventStore) SumFoundryEventBatches(_ context.Context, workspaceID strin
 func (s *eventStore) live(t *foundrymodel.FoundryEventSourceToken) bool {
 	c, ok := s.rows[t.ConnectorID]
 	return t.RevokedAt == nil && ok && c.WorkspaceID == t.WorkspaceID &&
-		(c.Kind == foundrymodel.ConnectorKindEvents || c.Kind == foundrymodel.ConnectorKindSharePointServer)
+		(foundrymodel.TakesPieces(c.Kind) || c.Kind == foundrymodel.ConnectorKindSharePointServer)
 }
 
 func (s *eventStore) GetLiveFoundryEventSourceToken(_ context.Context, workspaceID, connectorID, id string) (*foundrymodel.FoundryEventSourceToken, error) {
@@ -318,7 +318,7 @@ func (s *eventStore) RevokeFoundryEventSourceToken(_ context.Context, workspaceI
 func (s *eventStore) nameTaken(workspaceID, name, exceptID string) error {
 	var taken []*foundrymodel.Connector
 	for _, c := range s.rows {
-		if c.WorkspaceID == workspaceID && c.Kind == foundrymodel.ConnectorKindEvents && c.Name == name && c.ID != exceptID {
+		if c.WorkspaceID == workspaceID && foundrymodel.TakesPieces(c.Kind) && c.Name == name && c.ID != exceptID {
 			taken = append(taken, c)
 		}
 	}
@@ -337,7 +337,7 @@ func (s *eventStore) CreateEventSource(ctx context.Context, c *foundrymodel.Conn
 	}
 	n := 0
 	for _, existing := range s.rows {
-		if existing.WorkspaceID == c.WorkspaceID && existing.Kind == foundrymodel.ConnectorKindEvents {
+		if existing.WorkspaceID == c.WorkspaceID && foundrymodel.TakesPieces(existing.Kind) {
 			n++
 		}
 	}
@@ -355,7 +355,7 @@ func (s *eventStore) UpdateEventSource(ctx context.Context, workspaceID, id stri
 	defer s.mu.Unlock()
 	s.updates = append(s.updates, u)
 	c, ok := s.rows[id]
-	if !ok || c.WorkspaceID != workspaceID || c.Kind != foundrymodel.ConnectorKindEvents {
+	if !ok || c.WorkspaceID != workspaceID || !foundrymodel.TakesPieces(c.Kind) {
 		return foundrystore.ErrNotFound
 	}
 	if u.Name != nil {
@@ -376,6 +376,9 @@ func (s *eventStore) UpdateEventSource(ctx context.Context, workspaceID, id stri
 	}
 	if u.Description != nil {
 		config["description"], _ = json.Marshal(*u.Description)
+	}
+	if u.KeyColumn != nil {
+		config["key_column"], _ = json.Marshal(*u.KeyColumn)
 	}
 	if text := u.Text; text != nil && text.Field != stored.TextField {
 		if text.Field != "" {
@@ -401,14 +404,14 @@ func (s *eventStore) UpdateEventSource(ctx context.Context, workspaceID, id stri
 var errGenericEventWrite = errors.New("an event source written through the generic connector path")
 
 func (s *eventStore) CreateConnector(ctx context.Context, c *foundrymodel.Connector) error {
-	if c.Kind == foundrymodel.ConnectorKindEvents {
+	if foundrymodel.TakesPieces(c.Kind) {
 		return errGenericEventWrite
 	}
 	return s.connectorStore.CreateConnector(ctx, c)
 }
 
 func (s *eventStore) UpdateConnector(ctx context.Context, workspaceID, id string, u foundrymodel.ConnectorUpdate) error {
-	if c, ok := s.rows[id]; ok && c.Kind == foundrymodel.ConnectorKindEvents {
+	if c, ok := s.rows[id]; ok && foundrymodel.TakesPieces(c.Kind) {
 		return errGenericEventWrite
 	}
 	return s.connectorStore.UpdateConnector(ctx, workspaceID, id, u)
@@ -2322,6 +2325,97 @@ func TestEventSourceTextField(t *testing.T) {
 		_, err := h.s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: h.source, Config: eventsText(nil, nil)})
 		if status.Code(err) != codes.InvalidArgument || len(h.store.updates) != 0 {
 			t.Fatalf("update = %v, handed %d edits", err, len(h.store.updates))
+		}
+	})
+}
+
+func clayConfig(description, textField, keyColumn *string) *foundryv1.ConnectorConfig {
+	return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Clay{Clay: &foundryv1.ClayConnectorConfig{
+		Description: description, TextField: textField, KeyColumn: keyColumn,
+	}}}
+}
+
+// A Clay source is a source people push pieces to, as an API source is: it
+// shares their tokens, sends, batches, caps and names, and answers as Clay.
+func TestClaySourceConnectorRPCs(t *testing.T) {
+	ctx := context.Background()
+	create := func(h *eventHarness, name string, config *foundryv1.ConnectorConfig) (*foundryv1.ConnectorResponse, error) {
+		return h.s.CreateConnector(ports.WithActor(ctx, person), &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: name, Config: config})
+	}
+	t.Run("creates a Clay source with its key column and text field, nothing scheduled", func(t *testing.T) {
+		h := newEventHarness(t, nil)
+		resp, err := create(h, "Leads", clayConfig(proto.String(" Leads Clay enriched "), proto.String("summary"), proto.String(" Domain ")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := resp.GetConnector()
+		row := h.store.rows[c.GetId()]
+		if c.GetKind() != "clay" || row.Kind != "clay" || row.NextSyncAt != nil || c.GetSecretHint() != "" {
+			t.Fatalf("connector = %+v, row %+v", c, row)
+		}
+		if string(row.Config) != `{"description":"Leads Clay enriched","text_field":"summary","key_column":"Domain","schema":{"summary":"string"}}` {
+			t.Fatalf("stored = %s", row.Config)
+		}
+		got := c.GetConfig().GetClay()
+		if c.GetConfig().GetEvents() != nil || got.GetDescription() != "Leads Clay enriched" || got.GetTextField() != "summary" ||
+			got.GetKeyColumn() != "Domain" || len(got.GetFields()) != 1 {
+			t.Fatalf("config = %v", c.GetConfig())
+		}
+	})
+	t.Run("refuses a key column past 100 characters", func(t *testing.T) {
+		h := newEventHarness(t, nil)
+		if _, err := create(h, "Leads", clayConfig(nil, nil, proto.String(strings.Repeat("k", 101)))); status.Code(err) != codes.InvalidArgument ||
+			len(h.store.rows) != 1 {
+			t.Fatalf("long key column = %v, %d sources", err, len(h.store.rows))
+		}
+	})
+	t.Run("shares names and the workspace's cap with API sources", func(t *testing.T) {
+		h := newEventHarness(t, nil)
+		if _, err := create(h, "Orders", clayConfig(nil, nil, nil)); status.Code(err) != codes.AlreadyExists {
+			t.Fatalf("taken name = %v", err)
+		}
+		h = newEventHarness(t, func(c *config.Config) { c.Foundry.Events.MaxSourcesPerWorkspace = 1 })
+		if _, err := create(h, "Leads", clayConfig(nil, nil, nil)); status.Code(err) != codes.ResourceExhausted {
+			t.Fatalf("over the cap = %v", err)
+		}
+	})
+	t.Run("takes tokens and sends, and lists its batches", func(t *testing.T) {
+		h := newEventHarness(t, nil)
+		resp, err := create(h, "Leads", clayConfig(nil, nil, proto.String("Domain")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := resp.GetConnector().GetId()
+		if _, err := h.s.CreateFoundryEventSourceToken(ports.WithActor(ctx, person), &foundryv1.CreateFoundryEventSourceTokenRequest{WorkspaceId: "ws-1",
+			ConnectorId: id}); err != nil {
+			t.Fatal(err)
+		}
+		sent, err := h.send(id, "", `acme.com={"Domain":"acme.com","Employees":120}`)
+		if err != nil || sent.GetBatch().GetPieces() != 1 {
+			t.Fatalf("send = %+v, %v", sent, err)
+		}
+		list, err := h.s.ListFoundryEventBatches(ctx, &foundryv1.ListFoundryEventBatchesRequest{WorkspaceId: "ws-1", ConnectorId: id})
+		if err != nil || len(list.GetBatches()) != 1 {
+			t.Fatalf("batches = %+v, %v", list, err)
+		}
+	})
+	t.Run("edits its key column and keeps it answering as Clay", func(t *testing.T) {
+		h := newEventHarness(t, nil)
+		resp, err := create(h, "Leads", clayConfig(proto.String("Leads"), nil, proto.String("Domain")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := resp.GetConnector().GetId()
+		updated, err := h.s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: clayConfig(nil, nil, proto.String("Website"))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := updated.GetConnector().GetConfig().GetClay(); got.GetKeyColumn() != "Website" || got.GetDescription() != "Leads" {
+			t.Fatalf("config = %v", updated.GetConnector().GetConfig())
+		}
+		if _, err := h.s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: clayConfig(nil, nil, nil)}); status.Code(err) != codes.InvalidArgument ||
+			!strings.Contains(status.Convert(err).Message(), "key column") {
+			t.Fatalf("empty update = %v", err)
 		}
 	})
 }

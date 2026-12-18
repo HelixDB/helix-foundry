@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"reflect"
 	"runtime"
 	"slices"
@@ -172,7 +173,7 @@ func (s *eventSource) snapshot(t *testing.T, seq int64, rows ...string) {
 // kind reads the source within budget; a source with a text field keeps
 // its newest 3 pieces as documents.
 func (s *eventSource) kind(budget events.ReadBudget) *eventsKind {
-	return &eventsKind{EventsOptions{Batches: s, Objects: s.objects, Budget: budget, Extracted: 3}}
+	return &eventsKind{EventsOptions: EventsOptions{Batches: s, Objects: s.objects, Budget: budget, Extracted: 3}}
 }
 
 // pieceChanges is a change log that takes the columns a read declares, as
@@ -261,6 +262,54 @@ func TestEventsKind(t *testing.T) {
 			}
 		})
 	}
+	// Clay is the same kind of source under its own name, one before it in
+	// the catalog, and its settings add Clay's key column.
+	t.Run("lists Clay just before the API source, as its own kind", func(t *testing.T) {
+		kinds := NewCatalog(DefaultEndpoints(), Guard{}, S3Options{}, EventsOptions{Extracted: 500}).Kinds()
+		at := slices.IndexFunc(kinds, func(k Kind) bool { return k.Name() == "clay" })
+		if at < 0 || at+1 >= len(kinds) || kinds[at+1].Name() != "events" || kinds[at].DisplayName() != "Clay" {
+			t.Fatalf("kinds = %v", KindNames())
+		}
+		if _, ok := kinds[at].(DocumentKind); !ok {
+			t.Fatal("Clay keeps no Pieces set")
+		}
+		streams := kinds[at].(DocumentKind).Streams(Source{Settings: json.RawMessage(`{"text_field":"summary"}`)})
+		if len(streams) != 1 || streams[0].Name != EventsStream || streams[0].Keep != KeepNewest(500) {
+			t.Fatalf("streams = %+v", streams)
+		}
+	})
+	for _, tc := range []struct {
+		name, settings, secret, want, refusal string
+	}{
+		{name: "trims a key column", settings: `{"description":"Leads","key_column":"  Domain "}`, want: `{"description":"Leads","key_column":"Domain"}`},
+		{name: "keeps an empty key column, which clears it", settings: `{"key_column":""}`, want: `{"key_column":""}`},
+		{name: "takes a text field and a key column", settings: `{"text_field":"summary","key_column":"Domain"}`,
+			want: `{"text_field":"summary","key_column":"Domain"}`},
+		{name: "takes 100 characters", settings: `{"key_column":"` + strings.Repeat("é", 100) + `"}`, want: `{"key_column":"` + strings.Repeat("é", 100) + `"}`},
+		{name: "refuses 101 characters", settings: `{"key_column":"` + strings.Repeat("é", 101) + `"}`, refusal: "this one holds 101"},
+		{name: "refuses a control character", settings: `{"key_column":"Dom\nain"}`, refusal: "one line of text"},
+		{name: "refuses another setting", settings: `{"full_read_through":3}`, refusal: "a Clay source takes a description, a text field and a key column"},
+		{name: "refuses a key", secret: "k", refusal: "a Clay source takes no key"},
+	} {
+		t.Run("prepare Clay "+tc.name, func(t *testing.T) {
+			got, err := (&eventsKind{clay: true}).Prepare(Source{Settings: json.RawMessage(tc.settings), Secret: tc.secret})
+			if tc.refusal != "" {
+				if msg := invalidMessage(t, err); !strings.Contains(msg, tc.refusal) {
+					t.Fatalf("refusal = %q, want %q", msg, tc.refusal)
+				}
+				return
+			}
+			if err != nil || string(got) != tc.want {
+				t.Fatalf("Prepare = (%s, %v), want %s", got, err, tc.want)
+			}
+		})
+	}
+	t.Run("prepare refuses a key column on an API source", func(t *testing.T) {
+		_, err := (&eventsKind{}).Prepare(Source{Settings: json.RawMessage(`{"key_column":"Domain"}`)})
+		if msg := invalidMessage(t, err); !strings.Contains(msg, "an API source takes a description and a text field") {
+			t.Fatalf("refusal = %q", msg)
+		}
+	})
 	// A stored text field turns the pieces stream on, keeping the newest
 	// Extracted; with none, or "", the stream is off and its set empties.
 	for _, tc := range []struct {
@@ -274,7 +323,7 @@ func TestEventsKind(t *testing.T) {
 		{"no settings", ``, false},
 	} {
 		t.Run("streams with "+tc.name, func(t *testing.T) {
-			streams := (&eventsKind{EventsOptions{Extracted: 500}}).Streams(Source{Settings: json.RawMessage(tc.settings)})
+			streams := (&eventsKind{EventsOptions: EventsOptions{Extracted: 500}}).Streams(Source{Settings: json.RawMessage(tc.settings)})
 			if !tc.on {
 				if streams != nil {
 					t.Fatalf("streams = %+v", streams)
@@ -1277,4 +1326,58 @@ func TestEventsDocuments(t *testing.T) {
 			t.Fatalf("puts = %+v", docs.puts)
 		}
 	})
+}
+
+// A Clay source reads the rows Clay's HTTP API column sends
+// (services/foundry-events/testdata/clay_requests.json) as an API source
+// reads its pieces: one row a key, the last send of a key standing, and a
+// document of each row, newest first, its text column's words when Clay
+// filled it and its id for a title when not.
+func TestClayRows(t *testing.T) {
+	raw, err := os.ReadFile("../services/foundry-events/testdata/clay_requests.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Requests []struct{ ID, Data string } `json:"requests"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil || len(fixture.Requests) != 3 {
+		t.Fatalf("fixture = %+v, %v", fixture, err)
+	}
+	src := newEventSource()
+	for _, r := range fixture.Requests {
+		src.send(t, r.ID+" "+r.Data)
+	}
+	// A re-run of the first row is a send of its own, and the row it stands for.
+	src.send(t, fixture.Requests[0].ID+" "+fixture.Requests[0].Data)
+	k := &eventsKind{EventsOptions: EventsOptions{Batches: src, Objects: src.objects, Budget: wide, Extracted: 3}, clay: true}
+	clay := Source{ConnectorID: "conn-1", Settings: json.RawMessage(`{"description":"Leads","text_field":"summary","key_column":"domain"}`)}
+	start, err := k.Start(context.Background(), clay, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, docs := &fileRawRows{}, &pieceDocs{}
+	if _, err := k.SyncDocuments(context.Background(), *start.Source, Table{Name: "events", PrimaryKey: []string{"id"}, Dense: true}, rows, docs); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, r := range rows.rows {
+		var row struct{ ID string }
+		if err := json.Unmarshal([]byte(r), &row); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, row.ID)
+	}
+	slices.Sort(ids)
+	if !slices.Equal(ids, []string{"acme.example", "globex.example", "initech-holdings"}) {
+		t.Fatalf("rows = %q", rows.rows)
+	}
+	var titles []string
+	for _, d := range docs.puts {
+		titles = append(titles, d.ExternalID+": "+d.Title)
+	}
+	if want := []string{"acme.example: Acme makes anvils and sells them to coyotes.", "initech-holdings: initech-holdings",
+		"globex.example: globex.example"}; !slices.Equal(titles, want) {
+		t.Fatalf("documents = %q, want %q", titles, want)
+	}
 }

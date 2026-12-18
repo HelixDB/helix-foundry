@@ -78,7 +78,7 @@ func SetupOf(findings []*model.FoundryHealFinding, connectors []*model.Connector
 		out.Links = append(out.Links, MissingLink{Words: words, Claims: f.Support})
 	}
 	for _, c := range connectors {
-		if len(out.Connections) == MaxSetup || slices.Contains(read, c.ID) || c.Kind == model.ConnectorKindEvents || isSample(c) {
+		if len(out.Connections) == MaxSetup || slices.Contains(read, c.ID) || model.TakesPieces(c.Kind) || isSample(c) {
 			continue
 		}
 		out.Connections = append(out.Connections, c.Name)
@@ -86,7 +86,7 @@ func SetupOf(findings []*model.FoundryHealFinding, connectors []*model.Connector
 	for _, set := range sets {
 		switch {
 		case len(out.Sets) == MaxSetup, set.Documents == 0, slices.Contains(scope, set.ID):
-		case set.Owner != nil && set.Owner.ConnectorKind == model.ConnectorKindEvents:
+		case set.Owner != nil && model.TakesPieces(set.Owner.ConnectorKind):
 		case set.Owner == nil && set.Name == sample.SetName:
 		default:
 			out.Sets = append(out.Sets, set.DisplayName())

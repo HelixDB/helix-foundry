@@ -59,7 +59,7 @@ func TestToolsNameAPISourcesOnlyOnAHostWithThem(t *testing.T) {
 		require.NoError(t, err)
 		return string(raw)
 	}
-	words := []string{"API source", "create_event_source", "event_source", "send_pieces", "send token", "kind events", "or events"}
+	words := []string{"API source", "create_event_source", "event_source", "send_pieces", "send token", "kind events", "or events", "clay"}
 	local := listed(&Service{FoundryURL: "http://localhost:3000"})
 	for _, word := range words {
 		assert.NotContains(t, local, word)

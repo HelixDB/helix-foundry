@@ -42,8 +42,10 @@ local:
   # it is AWS S3 itself, as a team install's is.
 
 # No plan is sold, so every workspace is on the first plan: here the only
-# one, with every connector kind and Max's sync rules. Change its sync to sync
-# less often; it must keep every kind and stay unsold.
+# one, with every connector kind but clay (a Clay table sends through the
+# hosted API sources door, which an install hasn't) and Max's sync rules.
+# Change its sync to sync less often; it must keep every other kind and stay
+# unsold.
 billing:
   autumn:
     foundry:

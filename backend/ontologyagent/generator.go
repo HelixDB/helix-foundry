@@ -913,10 +913,10 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 	names, descriptions := map[string]string{}, map[string]string{}
 	for _, conn := range connectors {
 		names[conn.ID] = conn.Name
-		// An event source says what each of its pieces is, which its table's
-		// name alone ("<name> / events") does not.
+		// An event source (an API or a Clay source) says what each of its
+		// pieces is, which its table's name alone ("<name> / events") does not.
 		var settings connector.EventsSettings
-		if conn.Kind == model.ConnectorKindEvents && json.Unmarshal(conn.Config, &settings) == nil && settings.Description != nil {
+		if model.TakesPieces(conn.Kind) && json.Unmarshal(conn.Config, &settings) == nil && settings.Description != nil {
 			descriptions[conn.ID] = *settings.Description
 		}
 	}

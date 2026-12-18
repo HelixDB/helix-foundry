@@ -14,12 +14,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/sync/errgroup"
 
 	"github.com/helixdb/helix-foundry/backend/events"
 	"github.com/helixdb/helix-foundry/backend/snapshot"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 var (
@@ -40,6 +42,9 @@ const reopenBatches = 8
 
 // maxEventsDescription is the most characters an event source's description holds.
 const maxEventsDescription = 1000
+
+// maxClayKeyColumn is the most characters a Clay source's key column holds.
+const maxClayKeyColumn = 100
 
 // eventsThrough is the setting only the Source Start returns carries, never
 // stored: the seq of the newest batch its full read takes.
@@ -96,6 +101,11 @@ type EventsSettings struct {
 	// set (EventsStream), which entity extraction reads. "" clears it; nil
 	// leaves it as it is.
 	TextField *string `json:"text_field,omitempty"`
+	// KeyColumn is a Clay source's alone: the Clay column whose value is
+	// each row's piece id, as its send steps write it into the body Clay
+	// sends. Foundry reads a piece's id from the piece, never by this name.
+	// "" clears it; nil leaves it as it is. An API source takes none.
+	KeyColumn *string `json:"key_column,omitempty"`
 }
 
 // eventsStored is what a sync reads of an event source's stored settings
@@ -122,7 +132,10 @@ func readEventsCursor(cursor json.RawMessage) (int64, error) {
 }
 
 // eventsKind is an event source: pieces of JSON, each with an id, that people
-// and their agents send to Foundry. Each send is a batch, one gzipped NDJSON
+// and their agents send to Foundry (an API source, kind events), or that a
+// Clay table's HTTP API column sends, a row a piece (a Clay source, kind
+// clay, with clay set: the same source under its own name, whose settings
+// also say the Clay column its ids come from). Each send is a batch, one gzipped NDJSON
 // object named by its foundry_event_batches row. Nothing changes at a
 // source, so it is Pushed: a change read merges the batches above the cursor
 // by id into the one table, events, every row padded to the schema the
@@ -130,10 +143,32 @@ func readEventsCursor(cursor json.RawMessage) (int64, error) {
 // its newest pieces, Extracted of them by arrival, as Markdown documents of
 // its own set (EventsStream): each read keeps where its newest pieces' lines
 // are, then reads those lines again to render them (offerPieces).
-type eventsKind struct{ EventsOptions }
+type eventsKind struct {
+	EventsOptions
+	clay bool
+}
 
-func (k *eventsKind) Name() string        { return "events" }
-func (k *eventsKind) DisplayName() string { return "API source" }
+func (k *eventsKind) Name() string {
+	if k.clay {
+		return model.ConnectorKindClay
+	}
+	return model.ConnectorKindEvents
+}
+
+func (k *eventsKind) DisplayName() string {
+	if k.clay {
+		return "Clay"
+	}
+	return "API source"
+}
+
+// noun is how a message names one of the kind's sources.
+func (k *eventsKind) noun() string {
+	if k.clay {
+		return "a Clay source"
+	}
+	return "an API source"
+}
 
 // Hint is empty: an event source has no credential. Its send tokens are
 // shown by their own prefix.
@@ -141,20 +176,34 @@ func (k *eventsKind) Hint(string) string { return "" }
 
 // Prepare takes a description, trimmed and at most 1,000 characters, a text
 // field, a name a piece's field could have (events.ValidFieldName) or "" to
-// clear it, and nothing else; no credential. Each is returned only when the
+// clear it, a Clay source's key column, trimmed, one line of at most 100
+// characters, and nothing else; no credential. Each is returned only when the
 // request carries it. The schema only ever comes from sends, and the text
 // field's lock as a string from the backend, under the row lock a send takes.
 func (k *eventsKind) Prepare(src Source) (json.RawMessage, error) {
 	if src.Secret != "" {
-		return nil, invalid("an API source takes no key")
+		return nil, invalid("%s takes no key", k.noun())
 	}
 	var s EventsSettings
 	if len(bytes.TrimSpace(src.Settings)) > 0 {
 		dec := json.NewDecoder(bytes.NewReader(src.Settings))
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&s); err != nil {
+		if err := dec.Decode(&s); err != nil || s.KeyColumn != nil && !k.clay {
+			if k.clay {
+				return nil, invalid("a Clay source takes a description, a text field and a key column, and no other settings")
+			}
 			return nil, invalid("an API source takes a description and a text field, and no other settings")
 		}
+	}
+	if s.KeyColumn != nil {
+		column := strings.TrimSpace(*s.KeyColumn)
+		switch n := utf8.RuneCountInString(column); {
+		case n > maxClayKeyColumn:
+			return nil, invalid("a key column's name holds at most %d characters; this one holds %d", maxClayKeyColumn, n)
+		case strings.ContainsFunc(column, unicode.IsControl):
+			return nil, invalid("a key column's name is one line of text: Clay's name for the column")
+		}
+		s.KeyColumn = &column
 	}
 	if s.Description != nil {
 		description := strings.TrimSpace(*s.Description)

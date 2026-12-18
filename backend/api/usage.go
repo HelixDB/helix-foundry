@@ -40,6 +40,7 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sum loads spend: %v", err)
 	}
+	// Every event source's sets, Clay sources' too, spend the API sources' allowance.
 	sources, err := s.deps.DB.SumFoundryDocumentSetSpend(ctx, ws, foundrymodel.ConnectorKindEvents, month.Since)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sum API sources spend: %v", err)

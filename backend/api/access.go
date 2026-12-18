@@ -322,7 +322,7 @@ func (s *Service) sendableSources(ctx context.Context, g access.Grantee) (map[st
 	}
 	out := map[string]bool{}
 	for _, c := range list {
-		if c.Kind == foundrymodel.ConnectorKindEvents && grants.CoversTable(access.TableRef{ConnectorID: c.ID, Table: foundrymodel.EventSourceTable}) {
+		if foundrymodel.TakesPieces(c.Kind) && grants.CoversTable(access.TableRef{ConnectorID: c.ID, Table: foundrymodel.EventSourceTable}) {
 			out[c.ID] = true
 		}
 	}

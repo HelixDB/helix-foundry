@@ -22,7 +22,7 @@ import (
 // is a sign-in's, and the schema of a caller who can't sign in leaves them out (connectSchema).
 type FoundryConnectInput struct {
 	WorkspaceID string   `json:"workspace_id,omitempty" jsonschema:"Helix workspace identifier. May be empty when the caller has only one workspace (a service key always does)."`
-	Kind        string   `json:"kind" jsonschema:"The connector's kind: stripe, workos, posthog, github, linear, calcom, granola, slack, notion, google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi, hubspot, postgres, mysql, s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks, sap_hana, convex, shopify, klaviyo, meta_ads, google_ads, amazon_seller (Amazon Seller Central), sevdesk, dealhub, apollo (Apollo.io), sharepoint_server (on-premises SharePoint, which its Helix Gateway pushes) or events (an API source)."`
+	Kind        string   `json:"kind" jsonschema:"The connector's kind: stripe, workos, posthog, github, linear, calcom, granola, slack, notion, google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi, hubspot, postgres, mysql, s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks, sap_hana, convex, shopify, klaviyo, meta_ads, google_ads, amazon_seller (Amazon Seller Central), sevdesk, dealhub, apollo (Apollo.io), sharepoint_server (on-premises SharePoint, which its Helix Gateway pushes), clay (a Clay table's rows, which its HTTP API column sends) or events (an API source)."`
 	WithKey     bool     `json:"with_key,omitempty" jsonschema:"Open the kind's form to enter a key instead of signing in: for PostHog EU Cloud or a self-hosted PostHog, or when the user asks to use a key."`
 	Name        string   `json:"name,omitempty" jsonschema:"A new connector's name when it signs in; the kind's display name when empty. Not with connector_id."`
 	Repos       []string `json:"repos,omitempty" jsonschema:"A new GitHub connector's repositories when it signs in, as owner/name. None reads the repositories of the Helix Foundry GitHub App's installations the user can reach. Not with connector_id."`
@@ -53,10 +53,11 @@ type FoundryConnectOutput struct {
 // door for a SharePoint Server connection's gateway either; its struct tag is the one that has them.
 const connectKindNoEvents = "The connector's kind: stripe, workos, posthog, github, linear, calcom, granola, slack, notion, google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi, hubspot, postgres, mysql, s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks, sap_hana, convex, shopify, klaviyo, meta_ads, google_ads, amazon_seller, sevdesk, dealhub or apollo (Apollo.io)."
 
-// needsDoor reports a kind only a host with the foundry-events door offers: an API source, and a
-// SharePoint Server connection, whose Helix Gateway pushes through it.
+// needsDoor reports a kind only a host with the foundry-events door offers: an event source (an
+// API source, or a Clay source, whose Clay table sends through it), and a SharePoint Server
+// connection, whose Helix Gateway pushes through it.
 func needsDoor(kind string) bool {
-	return kind == foundrymodel.ConnectorKindEvents || kind == foundrymodel.ConnectorKindSharePointServer
+	return foundrymodel.TakesPieces(kind) || kind == foundrymodel.ConnectorKindSharePointServer
 }
 
 // connectSchema is helix_foundry_connect's input schema: without API sources where the host
@@ -149,7 +150,12 @@ func (s *Service) FoundryConnect(
 		Next: "Give the user this link to open in a browser signed in to Foundry: it opens the " + display +
 			" form, where they enter the credentials and save. Then helix_foundry_list_connectors lists the new connector.",
 	}
-	if kind.GetKind() == foundrymodel.ConnectorKindEvents {
+	switch kind.GetKind() {
+	case foundrymodel.ConnectorKindClay:
+		// A Clay source is made only through its form, which gives the steps to take in Clay.
+		out.Next = "Give the user this link to open in a browser signed in to Foundry: it opens the Clay form, where they name the source, " +
+			"make its send token and add an HTTP API column to their Clay table as its steps say. Then helix_foundry_list_connectors lists the new source."
+	case foundrymodel.ConnectorKindEvents:
 		// An agent whose person confirms can't prepare create_event_source: the form is the way.
 		without := "; it takes no credential, and the create_event_source operation makes one without the browser"
 		if _, person := identity.Confirm.(ConfirmByPerson); person {

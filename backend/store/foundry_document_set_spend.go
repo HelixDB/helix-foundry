@@ -15,7 +15,9 @@ import (
 // RecordFoundryDocumentExtraction adds to it), what it spent on all of the
 // workspace's sets of the set's connector kind that month (a deleted
 // connector's included, so deleting a source frees nothing), and whether
-// any month's sync of the set skipped documents. A set of another
+// any month's sync of the set skipped documents. Every event source's sets
+// (model.TakesPieces: an API source's and a Clay source's) are of one kind
+// here, events: they share the API sources' allowance. A set of another
 // workspace, a person's set and an unknown id are left out. One query: the
 // sets and their connectors by primary key, each set's rows by the spend
 // table's primary key, and the workspace's month through its workspace
@@ -32,10 +34,10 @@ func (s *mysqlDB) FoundryDocumentSetSpend(ctx context.Context, workspaceID strin
 FROM foundry_document_sets s
 JOIN connectors c ON c.id=s.connector_id
 LEFT JOIN foundry_document_set_spend p ON p.set_id=s.id AND p.month=?
-LEFT JOIN (SELECT wc.kind, SUM(w.usd_micros) AS usd_micros FROM foundry_document_set_spend w
+LEFT JOIN (SELECT `+allowanceKind("wc.kind")+` AS kind, SUM(w.usd_micros) AS usd_micros FROM foundry_document_set_spend w
            JOIN foundry_document_sets ws ON ws.id=w.set_id
            JOIN connectors wc ON wc.id=ws.connector_id
-           WHERE w.workspace_id=? AND w.month=? GROUP BY wc.kind) k ON k.kind=c.kind
+           WHERE w.workspace_id=? AND w.month=? GROUP BY 1) k ON k.kind=`+allowanceKind("c.kind")+`
 WHERE s.id IN (`+idPlaceholders(len(setIDs))+`) AND s.workspace_id=?`,
 		append(append([]any{m, workspaceID, m}, toAnySlice(setIDs)...), workspaceID)...)
 	if err != nil {
@@ -56,17 +58,23 @@ WHERE s.id IN (`+idPlaceholders(len(setIDs))+`) AND s.workspace_id=?`,
 // SumFoundryDocumentSetSpend is what work no person started spent, in
 // month's UTC month (any time in it), extracting the documents of all the
 // workspace's sets that connectors of connectorKind own, a deleted
-// connector's included: the workspace's side of the kind's allowance
+// connector's included (of every event source's kind, for one's:
+// allowanceKind): the workspace's side of the kind's allowance
 // (model.FoundryDocumentSetSpend.WorkspaceUSDMicros, as
 // FoundryDocumentSetSpend reads it for each set). The spend rows through
 // the spend table's workspace index, each one's set and connector by
 // primary key.
 func (s *mysqlDB) SumFoundryDocumentSetSpend(ctx context.Context, workspaceID, connectorKind string, month time.Time) (int64, error) {
+	kinds := []string{connectorKind}
+	if model.TakesPieces(connectorKind) {
+		kinds = model.PieceKinds()
+	}
 	var micros int64
 	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(w.usd_micros), 0) FROM foundry_document_set_spend w
 JOIN foundry_document_sets s ON s.id=w.set_id
 JOIN connectors c ON c.id=s.connector_id
-WHERE w.workspace_id=? AND w.month=? AND c.kind=?`, workspaceID, utcMonth(month), connectorKind).Scan(&micros)
+WHERE w.workspace_id=? AND w.month=? AND c.kind IN (`+idPlaceholders(len(kinds))+`)`,
+		append([]any{workspaceID, utcMonth(month)}, toAnySlice(kinds)...)...).Scan(&micros)
 	if err != nil {
 		return 0, fmt.Errorf("sum foundry document set spend: %w", err)
 	}
@@ -112,4 +120,12 @@ WHERE s.id=? AND s.workspace_id=? AND y.id=?`, setID, workspaceID, syncID).Scan(
 func utcMonth(t time.Time) string {
 	t = t.UTC()
 	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+}
+
+// allowanceKind is the SQL for the kind whose allowance the sets of a
+// connector of kind column spend: events for every event source
+// (model.TakesPieces), whose sets share the API sources' allowance, and the
+// connector's own kind for any other.
+func allowanceKind(column string) string {
+	return `IF(` + column + ` IN (` + model.PieceKindsSQL + `), '` + model.ConnectorKindEvents + `', ` + column + `)`
 }

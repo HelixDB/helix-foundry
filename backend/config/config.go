@@ -2019,14 +2019,20 @@ type EventsConfig struct {
 // SetAllowances maps a connector kind to what work no person started
 // (refreshes, and extracts no one asked for) may spend in a UTC month
 // extracting the documents of the sets that kind owns: on each set, and on
-// all of a workspace's sets of the kind together. A kind it leaves out has
-// no allowance; its sets draw on the graph's budget alone
-// (GraphConfig.MonthBudget).
+// all of a workspace's sets of the kind together. Every event source's kind
+// (model.TakesPieces) has the API sources' allowance, and the store counts
+// their sets together as one kind's. A kind it leaves out has no allowance;
+// its sets draw on the graph's budget alone (GraphConfig.MonthBudget).
 func (f Foundry) SetAllowances() map[string]model.FoundrySetAllowance {
-	return map[string]model.FoundrySetAllowance{model.ConnectorKindEvents: {
+	sources := model.FoundrySetAllowance{
 		SetMicros:       int64(math.Round(f.Events.MaxSystemUSDPerSourceMonth * 1e6)),
 		WorkspaceMicros: int64(math.Round(f.Events.MaxSystemUSDPerWorkspaceMonth * 1e6)),
-	}}
+	}
+	out := map[string]model.FoundrySetAllowance{}
+	for _, kind := range model.PieceKinds() {
+		out[kind] = sources
+	}
+	return out
 }
 
 // MaxEventSendBytes bounds foundry.events.max_send_bytes: a send is held
@@ -2202,9 +2208,9 @@ var CaptureMethods = []string{"full", "cursor", "events", "log"}
 
 // DefaultPlans is Free, Pro and Max, none of them sold.
 func DefaultPlans() []PlanConfig {
-	// Free has the SaaS kinds and the pushed kinds, event sources and
-	// SharePoint Server, whose rows Helix holds.
-	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "amazon_seller", "sevdesk", "dealhub", "apollo", "sharepoint_server"}
+	// Free has the SaaS kinds and the pushed kinds, event sources (API
+	// sources and Clay sources) and SharePoint Server, whose rows Helix holds.
+	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "amazon_seller", "sevdesk", "dealhub", "apollo", "sharepoint_server"}
 	every := append(slices.Clone(free), "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex")
 	return []PlanConfig{
 		{Code: "free", DisplayName: "Free", Kinds: free, Sync: SyncRulesConfig{
@@ -2423,9 +2429,12 @@ func (c *Config) validateLocal() error {
 	if len(plans) != 1 || plans[0].AutumnPlanID != "" {
 		return fmt.Errorf("local mode sells no plan: billing.autumn.foundry.plans must be one plan with no autumn_plan_id")
 	}
+	// Clay sends only through the foundry-events door, a hosted role an
+	// install hasn't (below), so a local plan needs every kind but Clay
+	// (cmd/foundry/foundry.yaml's leaves it out).
 	defaults := DefaultPlans()
 	for _, kind := range defaults[len(defaults)-1].Kinds {
-		if !slices.Contains(plans[0].Kinds, kind) {
+		if kind != model.ConnectorKindClay && !slices.Contains(plans[0].Kinds, kind) {
 			return fmt.Errorf("local mode's plan must allow every connector kind; it lacks %q", kind)
 		}
 	}
