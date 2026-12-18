@@ -24,11 +24,11 @@ import (
 // The klaviyo kind reads a Klaviyo account with a private API key (pk_…):
 // its account, profiles, lists and their members, segments and the members
 // of chosen ones, campaigns (their audiences, messages and variations),
-// flows (their actions and messages), metrics, the events of chosen
-// metrics (Placed Order by default), and four reports by day or by
-// message from a history start: campaign message statistics, flow message
-// statistics by day, segment membership by day and every metric's count,
-// value and uniques by day.
+// flows, live and archived (their actions and messages), metrics, the
+// events of chosen metrics (Placed Order by default), and four reports by
+// day or by message from a history start: campaign message statistics,
+// flow message statistics by day, segment membership by day and every
+// metric's count, value and uniques by day.
 //
 // Objects are followed by their last change (klaviyo_changes.go). Klaviyo
 // lists no deletes, so a deleted profile, campaign or flow, and a profile
@@ -880,52 +880,98 @@ func (r klaviyoRead) campaignMessages(ctx context.Context, filter string, change
 // have flow messages.
 var klaviyoSendActions = []string{"send-email", "send-sms", "send-mobile-push", "send-webhook", "send-internal-alert", "send-whatsapp"}
 
-// flows writes the flows filter names (empty: all of them), their actions
-// (included with them) and their send actions' messages (one listing an
-// action, only when r writes flow_messages); changed replaces each flow's
-// actions and messages in a change read.
+// flows writes the flows filter names (empty: all of them), live and
+// archived (Klaviyo lists archived flows only when asked for them), their
+// actions and their send actions' messages (one listing an action, only
+// when r writes flow_messages); changed replaces each flow's actions and
+// messages in a change read. A flow's actions come included with it; one
+// whose actions aren't all included has them listed on their own.
 func (r klaviyoRead) flows(ctx context.Context, filter string, changed bool) error {
-	query := url.Values{"include": {"flow-actions"}, "page[size]": {fmt.Sprint(min(50, klaviyoPageCap))}}
-	if filter != "" {
-		// Klaviyo refuses a date filter on flows unless the sort is by the
-		// same field ("sort field must also match or be omitted", though
-		// omitting it is refused too).
-		query.Set("filter", filter)
-		query.Set("sort", "updated")
-	}
 	type send struct{ action, flow string }
 	var sends []send
-	err := r.c.list(ctx, "/api/flows", query, func(p klaviyoPage) error {
-		actions := p.included("flow-action")
-		for _, flow := range p.Data {
-			if err := r.put("flows", klaviyoFlowRow(flow)); err != nil {
+	// writeActions writes a flow's actions and keeps its sends.
+	writeActions := func(flow string, actions []klaviyoResource) error {
+		for _, a := range actions {
+			row := klaviyoActionRow(flow, a)
+			if err := r.put("flow_actions", row); err != nil {
 				return err
 			}
-			if changed {
-				for _, table := range []string{"flow_actions", "flow_messages"} {
-					if err := r.deleteWhere(table, "flow_id", flow.ID); err != nil {
-						return err
-					}
-				}
-			}
-			for _, id := range flow.many("flow-actions") {
-				a, ok := actions[id]
-				if !ok {
-					continue
-				}
-				row := klaviyoActionRow(flow.ID, a)
-				if err := r.put("flow_actions", row); err != nil {
-					return err
-				}
-				if slices.Contains(klaviyoSendActions, klaviyoText(row["action_type"])) {
-					sends = append(sends, send{a.ID, flow.ID})
-				}
+			if slices.Contains(klaviyoSendActions, klaviyoText(row["action_type"])) {
+				sends = append(sends, send{a.ID, flow})
 			}
 		}
 		return nil
-	})
-	if err != nil || r.write["flow_messages"] == nil {
-		return err
+	}
+	for _, archived := range []bool{false, true} {
+		query := url.Values{"include": {"flow-actions"}, "page[size]": {fmt.Sprint(min(50, klaviyoPageCap))}}
+		var terms []string
+		if archived {
+			terms = append(terms, "equals(archived,true)")
+		}
+		if filter != "" {
+			// Klaviyo refuses a date filter on flows unless the sort is by
+			// the same field ("sort field must also match or be omitted",
+			// though omitting it is refused too).
+			terms = append(terms, filter)
+			query.Set("sort", "updated")
+		}
+		if len(terms) > 0 {
+			query.Set("filter", strings.Join(terms, ","))
+		}
+		var partial []string
+		err := r.c.list(ctx, "/api/flows", query, func(p klaviyoPage) error {
+			included := p.included("flow-action")
+			for _, flow := range p.Data {
+				if err := r.put("flows", klaviyoFlowRow(flow)); err != nil {
+					return err
+				}
+				if changed {
+					for _, table := range []string{"flow_actions", "flow_messages"} {
+						if err := r.deleteWhere(table, "flow_id", flow.ID); err != nil {
+							return err
+						}
+					}
+				}
+				ids := flow.many("flow-actions")
+				actions := make([]klaviyoResource, 0, len(ids))
+				for _, id := range ids {
+					if a, ok := included[id]; ok {
+						actions = append(actions, a)
+					}
+				}
+				if len(actions) < len(ids) {
+					partial = append(partial, flow.ID)
+					continue
+				}
+				if err := writeActions(flow.ID, actions); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		for _, flow := range partial {
+			var actions []klaviyoResource
+			err := r.c.list(ctx, "/api/flows/"+url.PathEscape(flow)+"/flow-actions",
+				url.Values{"page[size]": {fmt.Sprint(min(50, klaviyoPageCap))}}, func(p klaviyoPage) error {
+					actions = append(actions, p.Data...)
+					return nil
+				})
+			if errors.Is(err, errKlaviyoNotFound) {
+				continue // the flow was deleted since it was listed
+			}
+			if err != nil {
+				return err
+			}
+			if err := writeActions(flow, actions); err != nil {
+				return err
+			}
+		}
+	}
+	if r.write["flow_messages"] == nil {
+		return nil
 	}
 	for _, s := range sends {
 		err := r.c.list(ctx, "/api/flow-actions/"+url.PathEscape(s.action)+"/flow-messages",

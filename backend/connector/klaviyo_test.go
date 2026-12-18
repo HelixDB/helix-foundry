@@ -169,7 +169,9 @@ func (f *klaviyoFake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	var matched []klaviyoResource
 	for _, res := range listing {
-		if klaviyoFakeMatch(q.Get("filter"), res) {
+		// Klaviyo lists archived flows only when the filter asks for them.
+		hidden := r.URL.Path == "/api/flows" && res.Attributes["archived"] == true && !strings.Contains(q.Get("filter"), "(archived,")
+		if !hidden && klaviyoFakeMatch(q.Get("filter"), res) {
 			matched = append(matched, res)
 		}
 	}
@@ -598,7 +600,8 @@ func TestKlaviyoSync(t *testing.T) {
 			path, _, _ := strings.Cut(get, "?")
 			listed[path]++
 		}
-		if listed["/api/campaigns"] != 1 || listed["/api/flows"] != 1 {
+		// Flows are listed twice: live, then archived.
+		if listed["/api/campaigns"] != 1 || listed["/api/flows"] != 2 {
 			t.Fatalf("listings = %v", listed)
 		}
 		for _, name := range []string{"campaigns", "campaign_audiences", "flows"} {
@@ -887,6 +890,83 @@ func TestKlaviyoSync(t *testing.T) {
 		delete(f.listings, "/api/flow-actions/FA1/flow-messages")
 		if rows, err := klaviyoSync(t, f, settings, "flow_messages"); err != nil || len(rows) != 0 {
 			t.Fatalf("rows = %v, %v", rows, err)
+		}
+	})
+	t.Run("flows live and archived, with the actions their listing left out, and every reported message", func(t *testing.T) {
+		f := newKlaviyoFake(t)
+		f.seed()
+		send := func(id, typ string) klaviyoResource {
+			return klaviyoRes("flow-action", id, map[string]any{"definition": map[string]any{"type": typ}}, nil)
+		}
+		message := func(id string) klaviyoResource {
+			return klaviyoRes("flow-message", id, map[string]any{"channel": "email", "definition": map[string]any{"name": id}}, nil)
+		}
+		// F1 names FA4, which its listing doesn't include; F2 is archived.
+		f.listings["/api/flows"] = []klaviyoResource{
+			klaviyoRes("flow", "F1", map[string]any{"name": "Welcome", "archived": false}, map[string]any{"flow-actions": []string{"FA1", "FA2", "FA4"}}),
+			klaviyoRes("flow", "F2", map[string]any{"name": "Old welcome", "archived": true}, map[string]any{"flow-actions": []string{"FA3"}}),
+		}
+		f.included["/api/flows"] = append(f.included["/api/flows"], send("FA3", "send-email"))
+		f.listings["/api/flows/F1/flow-actions"] = append(slices.Clone(f.included["/api/flows"][:2]), send("FA4", "send-sms"))
+		f.listings["/api/flow-actions/FA3/flow-messages"] = []klaviyoResource{message("FM3")}
+		f.listings["/api/flow-actions/FA4/flow-messages"] = []klaviyoResource{message("FM4")}
+		f.reports["/api/flow-series-reports"] = func(attributes map[string]any) any {
+			start := attributes["timeframe"].(map[string]any)["start"].(string)
+			var results []any
+			for _, m := range [][2]string{{"F1", "FM1"}, {"F2", "FM3"}, {"F1", "FM4"}} {
+				results = append(results, map[string]any{"groupings": map[string]any{"flow_id": m[0], "flow_message_id": m[1], "send_channel": "email"},
+					"statistics": map[string]any{"opens": []any{1.0}}})
+			}
+			return map[string]any{"data": map[string]any{"attributes": map[string]any{"date_times": []string{start[:10] + "T00:00:00+00:00"},
+				"results": results}}}
+		}
+		klaviyoPin(t, time.Date(2025, 1, 20, 12, 0, 0, 0, time.UTC))
+		names := []string{"flows", "flow_actions", "flow_messages", "flow_message_daily"}
+		sinks, rows := map[string]*rowSink{}, map[string]RowWriter{}
+		var tables []Table
+		for _, name := range names {
+			sinks[name] = &rowSink{}
+			rows[name] = sinks[name]
+			tables = append(tables, Table{Name: name})
+		}
+		if _, err := f.kind().SyncPass(context.Background(), klaviyoSource(settings), tables, rows, noDocuments{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := klaviyoIDsOf(sinks["flows"].rows, "id", "archived"); !slices.Equal(got, []string{"F1/false", "F2/true"}) {
+			t.Fatalf("flows = %v", got)
+		}
+		if got := klaviyoIDsOf(sinks["flow_actions"].rows, "flow_id", "id"); !slices.Equal(got, []string{"F1/FA1", "F1/FA2", "F1/FA4", "F2/FA3"}) {
+			t.Fatalf("flow actions = %v", got)
+		}
+		messages := klaviyoIDsOf(sinks["flow_messages"].rows, "id")
+		if got := klaviyoIDsOf(sinks["flow_messages"].rows, "flow_id", "flow_action_id", "id"); !slices.Equal(got,
+			[]string{"F1/FA1/FM1", "F1/FA4/FM4", "F2/FA3/FM3"}) {
+			t.Fatalf("flow messages = %v", got)
+		}
+		for _, row := range sinks["flow_message_daily"].rows {
+			if !slices.Contains(messages, klaviyoText(row["flow_message_id"])) {
+				t.Errorf("flow_message_daily names %v, which flow_messages lacks", row["flow_message_id"])
+			}
+		}
+		if len(sinks["flow_message_daily"].rows) != 3 {
+			t.Fatalf("flow message daily = %v", sinks["flow_message_daily"].rows)
+		}
+		if !slices.ContainsFunc(f.gets, func(get string) bool {
+			return strings.HasPrefix(get, "/api/flows?") && strings.Contains(get, url.QueryEscape("equals(archived,true)"))
+		}) {
+			t.Fatalf("archived flows never asked for: %v", f.gets)
+		}
+	})
+	t.Run("a flow deleted before its actions are listed is skipped", func(t *testing.T) {
+		f := newKlaviyoFake(t)
+		f.seed()
+		f.listings["/api/flows"][0].Relationships = klaviyoRes("flow", "F1", nil, map[string]any{"flow-actions": []string{"FA1", "GONE"}}).Relationships
+		flows, err := klaviyoSync(t, f, settings, "flows")
+		if err != nil || len(flows) != 1 {
+			t.Fatalf("flows = %v, %v", flows, err)
+		}
+		if actions, err := klaviyoSync(t, f, settings, "flow_actions"); err != nil || len(actions) != 0 {
+			t.Fatalf("actions = %v, %v", actions, err)
 		}
 	})
 }
