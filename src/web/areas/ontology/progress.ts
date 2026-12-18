@@ -51,8 +51,8 @@ const MAX_LIVE_FRACTION = 0.95;
 
 /**
  * A load job's phases' shares of its bar. A load writes its tables, then
- * reads its documents with a model (most of the time); an extract or a
- * resend only reads documents.
+ * reads its documents with a model (most of the time), as an apply and a
+ * subgraph reload do in place; an extract or a resend only reads documents.
  */
 export const PHASE_SHARE: Record<
   "load" | "documents",
@@ -101,7 +101,14 @@ export function loadProgress(
       step: job.status === "queued" ? "Waiting to start" : step,
     };
   const shares =
-      PHASE_SHARE[job.kind === "load" || !job.kind ? "load" : "documents"],
+      PHASE_SHARE[
+        !job.kind ||
+        job.kind === "load" ||
+        job.kind === "apply" ||
+        job.kind === "reload"
+          ? "load"
+          : "documents"
+      ],
     phase = job.phase || "provisioning",
     before = ORDER.slice(0, ORDER.indexOf(phase)).reduce(
       (n, p) => n + (shares[p] || 0),

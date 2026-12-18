@@ -135,6 +135,23 @@ describe("a load job's bar", () => {
     ).toMatchObject({ fraction: expect.closeTo(0.9), remainingMs: 0 });
   });
 
+  it("moves an apply and a reload through their tables as a load does", () => {
+    for (const kind of ["apply", "reload"] as const)
+      expect(
+        loadProgress(job({ kind, phase: "documents" }), undefined, T0).fraction,
+      ).toBe(
+        loadProgress(job({ kind: "load", phase: "documents" }), undefined, T0)
+          .fraction,
+      );
+    expect(
+      loadProgress(job({ kind: "reload", phase: "documents" }), undefined, T0)
+        .fraction,
+    ).not.toBe(
+      loadProgress(job({ kind: "extract", phase: "documents" }), undefined, T0)
+        .fraction,
+    );
+  });
+
   it("gives an extract's documents most of its bar", () => {
     expect(PHASE_SHARE.documents.ingest).toBeUndefined();
     expect(

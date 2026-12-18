@@ -477,6 +477,37 @@ describe("loads", () => {
     expect(kindLabel(job({}))).toBe("Tables and documents");
   });
 
+  it("says an apply and a subgraph reload in words of their own", () => {
+    expect(kindLabel(job({ kind: "apply" }))).toBe("Changed tables");
+    expect(kindLabel(job({ kind: "resend" }))).toBe("Decisions");
+    expect(kindLabel(job({ kind: "delete" }))).toBe("Delete");
+    expect(kindLabel(job({ kind: "reload", subgraphs: ["billing"] }))).toBe(
+      "Subgraphs: billing",
+    );
+    expect(
+      kindLabel(job({ kind: "reload", subgraphs: ["billing", "core"] })),
+    ).toBe("2 subgraphs");
+    expect(kindLabel(job({ kind: "reload" }))).toBe("0 subgraphs");
+    expect(jobBadge(job({ kind: "reload", status: "succeeded" }))).toEqual({
+      status: "succeeded",
+      label: "Reloaded",
+    });
+    expect(jobBadge(job({ kind: "apply", status: "succeeded" }))).toEqual({
+      status: "succeeded",
+      label: "Updated",
+    });
+    const tablesStep = (j: Partial<GraphJob>) =>
+      loadSteps(job({ status: "running", phase: "ingest", ...j }), 4)[2]!.label;
+    expect(tablesStep({ kind: "reload", subgraphs: ["billing"] })).toBe(
+      "Reloading billing’s tables",
+    );
+    expect(tablesStep({ kind: "reload", subgraphs: ["billing", "core"] })).toBe(
+      "Reloading 2 subgraphs’ tables",
+    );
+    expect(tablesStep({ kind: "apply" })).toBe("Updating the changed tables");
+    expect(tablesStep({ kind: "load" })).toBe("Loading 4 tables");
+  });
+
   it("says a load Helix's billing gate turned away is paused, waiting or failed", () => {
     const words =
       "queries are paused: the workspace's plan payment is overdue; update the payment method to resume";
