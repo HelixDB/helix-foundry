@@ -12,8 +12,13 @@ import {
   EVENT_SET_DEFAULTS,
   KINDS,
   MAX_NAME_BYTES,
+  canLeaveTablesOut,
   configKind,
   configKey,
+  exclusionChoices,
+  exclusionProblem,
+  leftOutTables,
+  withLeftOut,
   connectorBadge,
   atlassianSite,
   databuddyWebsites,
@@ -4884,6 +4889,82 @@ describe("change data capture", () => {
       label: "Change data capture",
       detail:
         "Reading from shop/-@MySQL56/x:1-9\nLast read in full: table orders was read in full: a statement changed it",
+    });
+  });
+});
+
+describe("tables a connection leaves out", () => {
+  it("is offered to kinds whose settings don't choose tables, and none Helix is sent", () => {
+    for (const kind of ["klaviyo", "hubspot", "github", "slack", "sevdesk"])
+      expect(canLeaveTablesOut(kind), kind).toBe(true);
+    for (const kind of [
+      "postgres",
+      "mysql",
+      "sqlserver",
+      "snowflake",
+      "notion",
+      "s3",
+      "powerbi",
+      "events",
+      "sharepoint_server",
+      "nope",
+    ])
+      expect(canLeaveTablesOut(kind), kind).toBe(false);
+  });
+
+  it("reads them sorted, none when unset", () => {
+    expect(
+      leftOutTables({
+        klaviyo: {},
+        excludedTables: { tables: ["profiles", "list_members"] },
+      }),
+    ).toEqual(["list_members", "profiles"]);
+    expect(leftOutTables({ klaviyo: {} })).toEqual([]);
+    expect(leftOutTables({ klaviyo: {}, excludedTables: {} })).toEqual([]);
+    expect(leftOutTables(null)).toEqual([]);
+    expect(leftOutTables(undefined)).toEqual([]);
+  });
+
+  it("lists a test's tables, else the synced ones, with those left out already", () => {
+    expect(
+      exclusionChoices(["orders", "customers"], ["refunds"], ["profiles"]),
+    ).toEqual(["customers", "orders", "profiles"]);
+    // A tested table that is also left out shows once.
+    expect(exclusionChoices(["orders"], [], ["orders"])).toEqual(["orders"]);
+    expect(exclusionChoices(null, ["orders"], ["profiles"])).toEqual([
+      "orders",
+      "profiles",
+    ]);
+    expect(exclusionChoices(null, [], [])).toEqual([]);
+  });
+
+  it("refuses leaving out every table the test lists, as the WFE does", () => {
+    expect(
+      exclusionProblem(["orders", "profiles"], new Set(["orders", "profiles"])),
+    ).toBe("Keep at least one table syncing.");
+    expect(
+      exclusionProblem(
+        ["orders", "profiles"],
+        new Set(["orders", "profiles", "gone"]),
+      ),
+    ).toBe("Keep at least one table syncing.");
+    expect(
+      exclusionProblem(["orders", "profiles"], new Set(["profiles"])),
+    ).toBe("");
+    // Before a test there is nothing to check against.
+    expect(exclusionProblem([], new Set(["orders"]))).toBe("");
+  });
+
+  it("sends them sorted, and an empty list to sync every table again", () => {
+    expect(
+      withLeftOut({ klaviyo: {} }, new Set(["profiles", "events"])),
+    ).toEqual({
+      klaviyo: {},
+      excludedTables: { tables: ["events", "profiles"] },
+    });
+    expect(withLeftOut({ klaviyo: {} }, new Set())).toEqual({
+      klaviyo: {},
+      excludedTables: { tables: [] },
     });
   });
 });

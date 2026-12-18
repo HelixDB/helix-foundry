@@ -1816,10 +1816,18 @@ export type EventSourceCapacity = {
   maxBytes?: string;
 };
 /**
- * v1ConnectorConfig: a proto oneof, so exactly one kind is set. Responses
- * rebuild it from stored settings, so write-only fields come back empty.
+ * v1ConnectorExcludedTables: the tables a connector leaves out, never read
+ * nor stored, for a kind whose settings don't choose tables (not an API
+ * source, a SharePoint Server connection or Slack through Helix's app). On
+ * an update, left out keeps what is stored; set, even empty, replaces it.
  */
-export type ConnectorConfig =
+export type ConnectorExcludedTables = { tables?: string[] };
+/**
+ * v1ConnectorConfig: a proto oneof, so exactly one kind is set, beside the
+ * tables it leaves out. Responses rebuild it from stored settings, so
+ * write-only fields come back empty.
+ */
+export type ConnectorConfig = (
   | { stripe: StripeConnectorConfig }
   | { workos: WorkOSConnectorConfig }
   | { posthog: PostHogConnectorConfig }
@@ -1857,7 +1865,8 @@ export type ConnectorConfig =
   | { metaAds: MetaAdsConnectorConfig }
   | { googleAds: GoogleAdsConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }
-  | { sevdesk: SevdeskConnectorConfig };
+  | { sevdesk: SevdeskConnectorConfig }
+) & { excludedTables?: ConnectorExcludedTables };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {
@@ -1890,6 +1899,8 @@ export type ConnectorTable = {
   // int64, database tests only: the database's own estimate of the table's
   // rows, a hint that may be well off; missing when it keeps none.
   estimatedRows?: string;
+  // The connector leaves it out (ConnectorConfig.excludedTables).
+  excluded?: boolean;
 };
 /** v1ConnectorDiscovery: what a source exposes to the credential. */
 export type ConnectorDiscovery = {

@@ -562,6 +562,16 @@ export function widenRefusal(c: Pick<Connector, "kind" | "account">) {
     : `Only ${who}, whose ${provider} access it reads with, can add repositories or read every one. You can remove some.`;
 }
 
+/**
+ * Why a member other than the one whose access a signed-in connector reads
+ * with can't sync a table it leaves out again, as the WFE refuses it.
+ */
+export function leftOutRefusal(c: Pick<Connector, "kind" | "account">) {
+  const who =
+    memberName(c.account?.connectedBy) || "the member who connected it";
+  return `Only ${who}, whose ${providerName(c.kind)} access it reads with, can sync a table it leaves out. You can leave more out.`;
+}
+
 /** Why an account needs signing in again, as a sentence. */
 export function brokenWhy(c: Pick<Connector, "kind" | "account">) {
   const a = c.account,

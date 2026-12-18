@@ -550,6 +550,38 @@ describe("a signed-in connector", () => {
     ok(patch(["ACME/API"]));
   });
 
+  it("lets another admin leave tables out, but only its account's member sync them again", async () => {
+    const { connectorId } = await connectGitHub([]);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    Object.assign(config, { alanRole: "WORKSPACE_ROLE_ADMIN" });
+    const patch = (tables: string[], userId: string) => {
+      vi.setSystemTime(Date.now() + 5000);
+      return call(
+        "PATCH",
+        `${base}/connectors/${connectorId}`,
+        {
+          config: {
+            github: { token: "", repos: [], reviewDays: 30 },
+            excludedTables: { tables },
+          },
+        },
+        userId,
+      );
+    };
+    ok(patch(["users"], "usr_alan"));
+    ok(patch(["labels", "users"], "usr_alan"));
+    expect(connector(connectorId!).config?.excludedTables).toEqual({
+      tables: ["labels", "users"],
+    });
+    expect(refusal(patch(["users"], "usr_alan"))).toMatchObject({
+      reason: "ACCOUNT_OWNER_ONLY",
+      message:
+        "Only Ada Lovelace can sync a table GitHub leaves out: it reads with their GitHub access. You can leave more out",
+    });
+    ok(patch([], "usr_ada"));
+    expect(connector(connectorId!).config?.excludedTables).toBeUndefined();
+  });
+
   it("lets only its account's member add Notion tables, clear its choice or turn database rows only off", async () => {
     const rows = "NOTION_PAGES_DATABASE_ROWS";
     const s = started({

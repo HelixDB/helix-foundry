@@ -25,6 +25,7 @@ import {
   startAndAuthorize,
   isSignInKind,
   keyInstead,
+  leftOutRefusal,
   providerName,
   widenRefusal,
   widensReach,
@@ -624,6 +625,25 @@ describe("widening a signed-in connector", () => {
       }),
     ).toBe(
       "Only Ada Lovelace, whose Notion access it reads with, can add tables, sync every table or read every shared page. You can remove some.",
+    );
+  });
+
+  it("says only its member syncs a table it leaves out again", () => {
+    expect(
+      leftOutRefusal({
+        kind: "github",
+        account: { connectedBy: "Ada Lovelace" },
+      }),
+    ).toBe(
+      "Only Ada Lovelace, whose GitHub access it reads with, can sync a table it leaves out. You can leave more out.",
+    );
+    expect(
+      leftOutRefusal({
+        kind: "linear",
+        account: { connectedBy: "a former member" },
+      }),
+    ).toBe(
+      "Only the member who connected it, whose Linear access it reads with, can sync a table it leaves out. You can leave more out.",
     );
   });
 
