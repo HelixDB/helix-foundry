@@ -143,7 +143,8 @@ func (s *Service) replayedFoundryLoad(ctx context.Context, o *foundrymodel.Found
 const foundryLoadJobsShown = 20
 
 // ListFoundryLoads returns the ontology's loads not yet deleted, newest
-// first, each with its newest jobs. Retention keeps the list short.
+// first, each with its newest jobs, and the current one with its subgraphs
+// (foundryLoadSubgraphs). Retention keeps the list short.
 func (s *Service) ListFoundryLoads(ctx context.Context, req *foundryv1.ListFoundryLoadsRequest) (*foundryv1.ListFoundryLoadsResponse, error) {
 	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
 	if err != nil {
@@ -186,7 +187,11 @@ func (s *Service) ListFoundryLoads(ctx context.Context, req *foundryv1.ListFound
 	}
 	resp := &foundryv1.ListFoundryLoadsResponse{}
 	for _, l := range loads {
-		resp.Loads = append(resp.Loads, foundryLoadToProto(l, o, jobs[l.ID], steps[l.ID], sources[l.ID], unread[l.ID], rereads))
+		out := foundryLoadToProto(l, o, jobs[l.ID], steps[l.ID], sources[l.ID], unread[l.ID], rereads)
+		if err := s.foundryLoadSubgraphs(ctx, o, l, out); err != nil {
+			return nil, err
+		}
+		resp.Loads = append(resp.Loads, out)
 	}
 	return resp, nil
 }
@@ -441,7 +446,9 @@ func foundryLoadError(what string, err error) error {
 	return status.Errorf(codes.Internal, "%s: %v", what, err)
 }
 
-// foundryLoadResponse is one of o's loads with its newest jobs; a deleted load is NotFound.
+// foundryLoadResponse is one of o's loads with its newest jobs, and, the
+// current load, its subgraphs (foundryLoadSubgraphs); a deleted load is
+// NotFound.
 func (s *Service) foundryLoadResponse(ctx context.Context, o *foundrymodel.FoundryOntology, loadID string) (*foundryv1.FoundryLoadResponse, error) {
 	load, err := s.deps.DB.GetFoundryLoad(ctx, o.ID, loadID)
 	if errors.Is(err, foundrystore.ErrNotFound) || err == nil && load.Status == foundrymodel.FoundryLoadDeleted {
@@ -470,8 +477,11 @@ func (s *Service) foundryLoadResponse(ctx context.Context, o *foundrymodel.Found
 	if err != nil {
 		return nil, err
 	}
-	return &foundryv1.FoundryLoadResponse{Load: foundryLoadToProto(load, o, jobs[load.ID], steps[load.ID], sources[load.ID], unread[load.ID],
-		rereads)}, nil
+	out := foundryLoadToProto(load, o, jobs[load.ID], steps[load.ID], sources[load.ID], unread[load.ID], rereads)
+	if err := s.foundryLoadSubgraphs(ctx, o, load, out); err != nil {
+		return nil, err
+	}
+	return &foundryv1.FoundryLoadResponse{Load: out}, nil
 }
 
 // foundryRereads reports whether Helix may queue a re-read of o's current
@@ -572,6 +582,9 @@ func foundryJobToProto(job *foundrymodel.FoundryGraphJob) *foundryv1.FoundryGrap
 	}
 	if job.FinishedAt != nil {
 		out.FinishedAt = timestamppb.New(*job.FinishedAt)
+	}
+	if job.Reload != nil {
+		out.Subgraphs = job.Reload.Subgraphs()
 	}
 	return out
 }
