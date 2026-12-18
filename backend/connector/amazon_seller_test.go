@@ -428,6 +428,10 @@ func (f *amazonFake) listReports(w http.ResponseWriter, q url.Values) {
 func (f *amazonFake) transactions(w http.ResponseWriter, q url.Values) {
 	after, _ := time.Parse(time.RFC3339, q.Get("postedAfter"))
 	before, _ := time.Parse(time.RFC3339, q.Get("postedBefore"))
+	if after.Before(time.Now().AddDate(-2, 0, 0)) {
+		f.json(w, http.StatusBadRequest, amazonFakeError("InvalidInput", "Start date cannot be before 2 years from now", ""))
+		return
+	}
 	if before.Sub(after) > 180*24*time.Hour {
 		f.json(w, http.StatusOK, map[string]any{"payload": map[string]any{"transactions": []any{}}}) // as Amazon: empty, no error
 		return
@@ -1024,6 +1028,50 @@ func TestAmazonSellerSync(t *testing.T) {
 			}
 			if row["transaction_id"] == "tx-1" && row["line"] == float64(1) && (row["sku"] != "SKU-1" || row["quantity"] != float64(2)) {
 				t.Fatalf("item = %v", row)
+			}
+		}
+	})
+	t.Run("transactions: a history start past two years reads what Amazon lists and keeps the stored ones older", func(t *testing.T) {
+		for _, extra := range []string{"", `,"history_start":"2020-01-01"`} {
+			f := newAmazonFake(t)
+			k := f.kind()
+			sink := &rowSink{}
+			if _, err := k.Sync(context.Background(), amazonTestSource(k, t, extra), Table{Name: "transactions"}, sink); err != nil {
+				t.Fatalf("%q: %v", extra, err)
+			}
+			if keys := amazonColumnOf(sink.rows, "transaction_id"); len(keys) != 6 {
+				t.Fatalf("%q: rows = %v", extra, keys)
+			}
+			floor := amazonTransactionFloor(time.Now())
+			if want := "before " + floor.Format(time.DateOnly) + " posted_date"; sink.window != want {
+				t.Fatalf("%q: kept %q, want %q", extra, sink.window, want)
+			}
+		}
+		f := newAmazonFake(t)
+		k := f.kind()
+		sink := &rowSink{}
+		extra := `,"history_start":"` + time.Now().UTC().AddDate(-1, 0, 0).Format(time.DateOnly) + `"`
+		if _, err := k.Sync(context.Background(), amazonTestSource(k, t, extra), Table{Name: "transactions"}, sink); err != nil || sink.unwritten {
+			t.Fatalf("a year of history kept stored rows (%v) or failed: %v", sink.unwritten, err)
+		}
+		r, err := k.read(context.Background(), amazonTestSource(k, t, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []map[string]any
+		if err := r.transactions(context.Background(), time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC), time.Now(), func(row map[string]any) error {
+			got = append(got, row)
+			return nil
+		}); err != nil || len(got) != 6 {
+			t.Fatalf("a read from 2015: %d rows, %v", len(got), err)
+		}
+	})
+	t.Run("transaction floor: two years and an hour back, never before Amazon's two years", func(t *testing.T) {
+		for _, now := range []time.Time{time.Date(2026, 12, 18, 23, 59, 59, 0, time.UTC), time.Date(2028, 3, 1, 0, 0, 0, 0, time.UTC),
+			time.Date(2028, 2, 29, 12, 0, 0, 0, time.UTC), time.Date(2026, 3, 1, 0, 30, 0, 0, time.FixedZone("x", 5*3600))} {
+			floor := amazonTransactionFloor(now)
+			if !floor.After(now.AddDate(-2, 0, 0)) || !floor.After(now.AddDate(0, 0, -730)) || floor.After(now.AddDate(0, 0, -729)) || floor.Location() != time.UTC {
+				t.Errorf("floor of %s = %s", now, floor)
 			}
 		}
 	})

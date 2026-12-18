@@ -26,8 +26,12 @@ import (
 // (settings.history_start, stored as a date: two years before the connector
 // was made unless the owner chose one), clamped to what Amazon serves:
 // order reports show orders under two years old, so older windows read the
-// archived-orders report (amazonArchiveAge); sales and traffic reach back
-// two years; settlement reports are kept 90 days.
+// archived-orders report (amazonArchiveAge); transactions and sales and
+// traffic reach back two years; settlement reports are kept 90 days. A full
+// read of transactions keeps the stored ones older than Amazon lists
+// (amazonTransactionFloor), so a history start further back holds what
+// earlier syncs read, and those before a history start moved later stay
+// too, as the syncer keeps rows only by their age.
 //
 // Change reads (Pro and up; Free reads in full once a day) re-read what
 // Amazon restates: orders updated since the cursor (one last-update report),
@@ -463,9 +467,10 @@ func (k *amazonSellerKind) Discover(ctx context.Context, src Source) (Discovery,
 // first full read longer than one sync attempt.
 func amazonWarnings(r *amazonRead, readable map[string]bool, now time.Time) []string {
 	var out []string
-	if r.historyStart.Before(now.UTC().Truncate(24*time.Hour).AddDate(-2, 0, 0)) && (readable["sales_traffic_daily"] || readable["settlement_lines"]) {
-		out = append(out, "Amazon serves sales and traffic for the last 2 years and settlement reports for the last 90 days, "+
-			"whatever the history start; orders older than 2 years come from Amazon's archived-orders report")
+	if r.historyStart.Before(now.UTC().Truncate(24*time.Hour).AddDate(-2, 0, 0)) &&
+		(readable["transactions"] || readable["sales_traffic_daily"] || readable["settlement_lines"]) {
+		out = append(out, "Amazon serves transactions and sales and traffic for the last 2 years and settlement reports for the last 90 days, "+
+			"whatever the history start; transactions read before then are kept, and orders older than 2 years come from Amazon's archived-orders report")
 	}
 	if w := amazonFirstReadWarning(r.historyStart, now, len(r.marketplaces), readable); w != "" {
 		out = append(out, w)
@@ -521,6 +526,13 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 	case amazonFromReport:
 		err = r.fullReport(ctx, t, now, w.Write)
 	case amazonFromTransactions:
+		// Amazon lists the last two years of transactions only: the stored
+		// ones posted before then stay, as no read shows them again.
+		if floor := amazonTransactionFloor(now); r.historyStart.Before(floor) {
+			if err := keepUnwrittenBefore(w, floor, "posted_date"); err != nil {
+				return table, err
+			}
+		}
 		err = r.transactions(ctx, r.historyStart, now, w.Write)
 	case amazonFromEventGroups:
 		err = r.eventGroups(ctx, r.historyStart, now, w.Write)

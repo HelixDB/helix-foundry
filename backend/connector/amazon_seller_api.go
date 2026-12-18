@@ -968,12 +968,23 @@ func amazonTransactionPage(raw []byte) (amazonTransactionsAnswer, error) {
 	return answer.Payload, err
 }
 
+// amazonTransactionFloor is the earliest postedAfter listTransactions takes
+// at now: Amazon refuses one over two years back ("Start date cannot be
+// before 2 years from now"), so two years as either calendar years or 730
+// days, whichever is later (a 29 February between them makes them differ),
+// and an hour more, for the clocks and a read that starts as now passes.
+func amazonTransactionFloor(now time.Time) time.Time {
+	return maxTime(now.AddDate(-2, 0, 0), now.AddDate(0, 0, -730)).Add(time.Hour).UTC().Truncate(time.Second)
+}
+
 // transactions writes every transaction posted from from to to, 179 days a
 // call (a wider range answers nothing), each page until Amazon gives no
-// token: a page may be empty with more after it. The marketplace isn't
-// sent, since that leaves out the US store's seller-fulfilled orders; a
+// token: a page may be empty with more after it. from is no earlier than
+// Amazon lists (amazonTransactionFloor of to). The marketplace isn't sent,
+// since that leaves out the US store's seller-fulfilled orders; a
 // transaction of a marketplace the connector doesn't read is left out here.
 func (r *amazonRead) transactions(ctx context.Context, from, to time.Time, write func(map[string]any) error) error {
+	from = maxTime(from, amazonTransactionFloor(to))
 	to = minTime(to, time.Now().Add(-3*time.Minute))
 	for _, w := range amazonWindows(from, to, 179) {
 		query := url.Values{"postedAfter": {amazonTime(w[0])}, "postedBefore": {amazonTime(w[1])}}
