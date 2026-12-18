@@ -1997,6 +1997,9 @@ describe("testing and creating", () => {
     expect(keys(direct)).toMatchObject({
       customers: "customer_id",
       ads: "ad_group_id+ad_id",
+      labels: "label_id",
+      campaign_labels: "campaign_id+label_id",
+      ad_labels: "ad_group_id+ad_id+label_id",
       campaign_daily: "campaign_id+date",
       ad_daily: "ad_group_id+ad_id+date",
       keyword_daily: "ad_group_id+criterion_id+date",
@@ -2013,6 +2016,12 @@ describe("testing and creating", () => {
       "customer_id>customers.customer_id",
       "ad_group_id>keywords.ad_group_id",
       "criterion_id>keywords.criterion_id",
+    ]);
+    expect(links(direct, "keyword_labels")).toEqual([
+      "customer_id>customers.customer_id",
+      "ad_group_id>keywords.ad_group_id",
+      "criterion_id>keywords.criterion_id",
+      "label_id>labels.label_id",
     ]);
     expect(links(direct, "conversions_daily")).toEqual([
       "customer_id>customers.customer_id",
@@ -2042,15 +2051,20 @@ describe("testing and creating", () => {
     expect(read.tables!.map((t) => t.name).sort()).toEqual([
       "ad_daily",
       "ad_group_daily",
+      "ad_group_labels",
       "ad_groups",
+      "ad_labels",
       "ads",
       "campaign_daily",
+      "campaign_labels",
       "campaigns",
       "conversion_actions",
       "conversions_daily",
       "customers",
       "keyword_daily",
+      "keyword_labels",
       "keywords",
+      "labels",
       "pmax_search_terms_daily",
       "search_terms_daily",
     ]);

@@ -214,6 +214,12 @@ func googleAdsAgency(t *testing.T) *googleAdsFake {
 			"ad_group_criterion": {`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88","keyword":{"text":"red shoes","matchType":"PHRASE"},"qualityInfo":{"qualityScore":7}}}`},
 			"keyword_view":       {`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88"},"segments":{"date":"2026-12-01"},"metrics":{"impressions":"100","clicks":"3","costMicros":"1230000","viewThroughConversions":"2"}}`},
 			"conversion_action":  {`{"conversionAction":{"id":"321","name":"Purchase","primaryForGoal":true,"valueSettings":{"defaultValue":12.5}}}`},
+			"label": {`{"label":{"id":"41","name":"brand","status":"ENABLED","textLabel":{"backgroundColor":"#3367d6","description":"Brand terms"}}}`,
+				`{"label":{"id":"42","name":"sale","status":"ENABLED"}}`},
+			"campaign_label":           {`{"campaign":{"id":"9001"},"campaignLabel":{"label":"customers/2222222222/labels/41"}}`},
+			"ad_group_label":           {`{"adGroup":{"id":"501"},"adGroupLabel":{"label":"customers/2222222222/labels/42"}}`},
+			"ad_group_ad_label":        {`{"adGroup":{"id":"501"},"adGroupAd":{"ad":{"id":"7"}},"adGroupAdLabel":{"label":"customers/2222222222/labels/42"}}`},
+			"ad_group_criterion_label": {`{"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88"},"adGroupCriterionLabel":{"label":"customers/1111111111/labels/43"}}`},
 			"search_term_view": {
 				`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"searchTermView":{"searchTerm":"red shoes sale","status":"NONE"},"segments":{"date":"2026-12-01","searchTermMatchType":"PHRASE","keyword":{"adGroupCriterion":"customers/2222222222/adGroupCriteria/501~88","info":{"text":"red shoes"}}},"metrics":{"clicks":"2"}}`,
 				`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"searchTermView":{"searchTerm":"shoes near me"},"segments":{"date":"2026-12-01","searchTermMatchType":"NEAR_EXACT"},"metrics":{"impressions":"3"}}`,
@@ -307,8 +313,8 @@ func TestGoogleAdsDiscover(t *testing.T) {
 		if string(d.Settings) != `{"login_customer_id":"1111111111","customer_ids":["2222222222","3333333333"],"history_start":"2025-01-01"}` {
 			t.Fatalf("settings = %s", d.Settings)
 		}
-		want := []string{"customers", "campaigns", "ad_groups", "ads", "keywords", "conversion_actions", "campaign_daily",
-			"ad_group_daily", "ad_daily", "keyword_daily", "search_terms_daily", "pmax_search_terms_daily", "conversions_daily"}
+		want := []string{"customers", "campaigns", "ad_groups", "ads", "keywords", "conversion_actions", "labels", "campaign_labels",
+			"ad_group_labels", "ad_labels", "keyword_labels", "campaign_daily", "ad_group_daily", "ad_daily", "keyword_daily", "search_terms_daily", "pmax_search_terms_daily", "conversions_daily"}
 		if !slices.Equal(tableNames(d), want) || len(d.Unavailable) != 0 || len(d.Warnings) != 0 {
 			t.Fatalf("tables = %v, unavailable = %v, warnings = %v", tableNames(d), d.Unavailable, d.Warnings)
 		}
@@ -573,6 +579,43 @@ func TestGoogleAdsSync(t *testing.T) {
 				fks[2].ReferencedTable != to || fks[2].ReferencedColumn != key.key[1] {
 				t.Fatalf("%s foreign keys = %+v", table, fks)
 			}
+		}
+	})
+
+	t.Run("labels and what each tags, a renamed label under its id", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		sink, err := sync(t, f, "labels")
+		want := []string{
+			`{"background_color":"#3367d6","customer_id":"2222222222","description":"Brand terms","label_id":"41","name":"brand","status":"ENABLED"}`,
+			`{"background_color":null,"customer_id":"2222222222","description":null,"label_id":"42","name":"sale","status":"ENABLED"}`,
+		}
+		if err != nil || !slices.Equal(rowsOf(sink), want) {
+			t.Fatalf("labels = %v, %v", rowsOf(sink), err)
+		}
+		f.results["2222222222"]["label"][1] = `{"label":{"id":"42","name":"summer sale","status":"ENABLED"}}`
+		if sink, err = sync(t, f, "labels"); err != nil || !strings.Contains(rowsOf(sink)[1], `"label_id":"42","name":"summer sale"`) {
+			t.Fatalf("renamed labels = %v, %v", rowsOf(sink), err)
+		}
+		for table, row := range map[string]string{
+			"campaign_labels": `{"campaign_id":"9001","customer_id":"2222222222","label_id":"41"}`,
+			"ad_group_labels": `{"ad_group_id":"501","customer_id":"2222222222","label_id":"42"}`,
+			"ad_labels":       `{"ad_group_id":"501","ad_id":"7","customer_id":"2222222222","label_id":"42"}`,
+			// A manager's label, named by the manager's resource.
+			"keyword_labels": `{"ad_group_id":"501","criterion_id":"88","customer_id":"2222222222","label_id":"43"}`,
+		} {
+			if sink, err := sync(t, f, table); err != nil || !slices.Equal(rowsOf(sink), []string{row}) {
+				t.Fatalf("%s = %v, %v", table, rowsOf(sink), err)
+			}
+		}
+		var queries []string
+		for _, a := range f.took() {
+			if strings.HasPrefix(a, "2222222222") {
+				queries = append(queries, a[strings.Index(a, ": ")+2:])
+			}
+		}
+		if q := "SELECT ad_group.id, ad_group_criterion.criterion_id, ad_group_criterion_label.label FROM ad_group_criterion_label " +
+			"WHERE ad_group_criterion.type = 'KEYWORD'"; !slices.Contains(queries, q) {
+			t.Fatalf("queries = %q", queries)
 		}
 	})
 

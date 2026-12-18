@@ -421,6 +421,29 @@ var googleAdsTables = []googleAdsTable{
 		{"click_through_lookback_window_days", "conversion_action.click_through_lookback_window_days", googleAdsInteger},
 		{"default_value", "conversion_action.value_settings.default_value", googleAdsNumber},
 	}},
+	// The account's labels, then the campaigns, ad groups, ads and keywords
+	// each tags, the label named by its resource (a manager's label the
+	// account uses has the manager's, and isn't among the account's own).
+	{name: "labels", from: "label", key: []string{"label_id"}, columns: []googleAdsColumn{
+		{"label_id", "label.id", googleAdsKey}, {"name", "label.name", googleAdsText}, {"status", "label.status", googleAdsText},
+		{"description", "label.text_label.description", googleAdsText},
+		{"background_color", "label.text_label.background_color", googleAdsText},
+	}},
+	{name: "campaign_labels", from: "campaign_label", key: []string{"campaign_id", "label_id"}, columns: []googleAdsColumn{
+		{"campaign_id", "campaign.id", googleAdsKey}, {"label_id", "campaign_label.label", googleAdsResourceID},
+	}},
+	{name: "ad_group_labels", from: "ad_group_label", key: []string{"ad_group_id", "label_id"}, columns: []googleAdsColumn{
+		{"ad_group_id", "ad_group.id", googleAdsKey}, {"label_id", "ad_group_label.label", googleAdsResourceID},
+	}},
+	{name: "ad_labels", from: "ad_group_ad_label", key: []string{"ad_group_id", "ad_id", "label_id"}, columns: []googleAdsColumn{
+		{"ad_group_id", "ad_group.id", googleAdsKey}, {"ad_id", "ad_group_ad.ad.id", googleAdsKey},
+		{"label_id", "ad_group_ad_label.label", googleAdsResourceID},
+	}},
+	{name: "keyword_labels", from: "ad_group_criterion_label", where: "ad_group_criterion.type = 'KEYWORD'",
+		key: []string{"ad_group_id", "criterion_id", "label_id"}, columns: []googleAdsColumn{
+			{"ad_group_id", "ad_group.id", googleAdsKey}, {"criterion_id", "ad_group_criterion.criterion_id", googleAdsKey},
+			{"label_id", "ad_group_criterion_label.label", googleAdsResourceID},
+		}},
 	{name: "campaign_daily", from: "campaign", key: []string{"campaign_id", "date"}, daily: true,
 		columns: append([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics...)},
 	{name: "ad_group_daily", from: "ad_group", key: []string{"ad_group_id", "date"}, daily: true,
@@ -466,19 +489,28 @@ var googleAdsTables = []googleAdsTable{
 }
 
 // googleAdsForeignKeys tie every table to its account and its campaign,
-// ad group, ad, keyword or conversion action. An ad and a keyword are keyed
-// by their ad group and their own id, so a key to one is two pairs named
-// by the table (googleAdsKeyTo). Search terms name their keyword by its
-// criterion alone, with no key to keywords.
+// ad group, ad, keyword, label or conversion action. An ad and a keyword
+// are keyed by their ad group and their own id, so a key to one is two
+// pairs named by the table (googleAdsKeyTo). Search terms name their
+// keyword by its criterion alone, with no key to keywords.
 var googleAdsForeignKeys = map[string][]ForeignKey{
 	"campaigns":          {foreignKey("customer_id", "customers", "customer_id")},
 	"ad_groups":          {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id")},
 	"ads":                {foreignKey("customer_id", "customers", "customer_id"), foreignKey("ad_group_id", "ad_groups", "ad_group_id")},
 	"keywords":           {foreignKey("customer_id", "customers", "customer_id"), foreignKey("ad_group_id", "ad_groups", "ad_group_id")},
 	"conversion_actions": {foreignKey("customer_id", "customers", "customer_id")},
-	"campaign_daily":     {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id")},
-	"ad_group_daily":     {foreignKey("customer_id", "customers", "customer_id"), foreignKey("ad_group_id", "ad_groups", "ad_group_id")},
-	"ad_daily":           append([]ForeignKey{foreignKey("customer_id", "customers", "customer_id")}, googleAdsKeyTo("ads", "ad_group_id", "ad_id")...),
+	"labels":             {foreignKey("customer_id", "customers", "customer_id")},
+	"campaign_labels": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id"),
+		foreignKey("label_id", "labels", "label_id")},
+	"ad_group_labels": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("ad_group_id", "ad_groups", "ad_group_id"),
+		foreignKey("label_id", "labels", "label_id")},
+	"ad_labels": append([]ForeignKey{foreignKey("customer_id", "customers", "customer_id")},
+		append(googleAdsKeyTo("ads", "ad_group_id", "ad_id"), foreignKey("label_id", "labels", "label_id"))...),
+	"keyword_labels": append([]ForeignKey{foreignKey("customer_id", "customers", "customer_id")},
+		append(googleAdsKeyTo("keywords", "ad_group_id", "criterion_id"), foreignKey("label_id", "labels", "label_id"))...),
+	"campaign_daily": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id")},
+	"ad_group_daily": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("ad_group_id", "ad_groups", "ad_group_id")},
+	"ad_daily":       append([]ForeignKey{foreignKey("customer_id", "customers", "customer_id")}, googleAdsKeyTo("ads", "ad_group_id", "ad_id")...),
 	"keyword_daily": append([]ForeignKey{foreignKey("customer_id", "customers", "customer_id")},
 		googleAdsKeyTo("keywords", "ad_group_id", "criterion_id")...),
 	"search_terms_daily": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("ad_group_id", "ad_groups", "ad_group_id")},

@@ -75,8 +75,8 @@ func TestGoogleAdsLive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Discover: %v", err)
 	}
-	want := []string{"customers", "campaigns", "ad_groups", "ads", "keywords", "conversion_actions", "campaign_daily",
-		"ad_group_daily", "ad_daily", "keyword_daily", "search_terms_daily", "pmax_search_terms_daily", "conversions_daily"}
+	want := []string{"customers", "campaigns", "ad_groups", "ads", "keywords", "conversion_actions", "labels", "campaign_labels",
+		"ad_group_labels", "ad_labels", "keyword_labels", "campaign_daily", "ad_group_daily", "ad_daily", "keyword_daily", "search_terms_daily", "pmax_search_terms_daily", "conversions_daily"}
 	if !slices.Equal(tableNames(d), want) || len(d.Unavailable) != 0 {
 		t.Fatalf("tables = %v, unavailable = %v", tableNames(d), d.Unavailable)
 	}
