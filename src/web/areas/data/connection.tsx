@@ -244,6 +244,12 @@ function details(
       ...(config.metaAds.historyStart
         ? [{ label: "History from", value: config.metaAds.historyStart }]
         : []),
+      {
+        label: "Catalog products",
+        value: config.metaAds.productInsights
+          ? "This month and the one before"
+          : "Not read",
+      },
     );
   if (config && "powerbi" in config)
     items.push(

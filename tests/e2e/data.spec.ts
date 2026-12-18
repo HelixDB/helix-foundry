@@ -779,6 +779,64 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
+test("connects Meta Ads with catalog product insights, and Meta's refusal of them says why", async ({
+  page,
+}) => {
+  const token = (word: string) =>
+    "meta" + word + "0".repeat(32 - word.length) + "WXYZ";
+  const key = token("e2eProducts");
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=meta_ads");
+  const form = addData(page);
+  await expect(form.locator(".connection-guide")).toContainText(
+    "Catalog product insights",
+  );
+  const products = form.getByRole("checkbox", {
+    name: /^Catalog product insights/,
+  });
+  await expect(products).not.toBeChecked();
+  await products.check();
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  const keyField = form.getByLabel("System user access token");
+  await keyField.fill(token("noproducts"));
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "Meta refused reading the catalog product insights of ad account act_1234567890: (#100) Param breakdowns[0] must be one of {age, gender, country, publisher_platform, platform_position}",
+  );
+  await keyField.fill(key);
+  await test();
+  const tables = form
+    .getByRole("group", { name: "Meta Ads objects this key can read" })
+    .locator(".table-selection > [role=listitem]");
+  await expect(tables).toHaveCount(11);
+  await expect(
+    tables.filter({ hasText: "ad_insights_product_daily" }),
+  ).toHaveCount(1);
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Meta Ads" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("Every ad account");
+  await expect(header(page)).toContainText("by product");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  const synced = page
+    .getByRole("list", { name: "Synced tables" })
+    .getByRole("listitem");
+  await expect(synced).toHaveCount(11);
+  await expect(
+    synced.filter({ hasText: "ad_insights_product_daily" }),
+  ).toHaveCount(1);
+  await expect(page.locator(".hf-kv")).toContainText(
+    "This month and the one before",
+  );
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
 test("connects sevdesk with an API token and says what a token can't read", async ({
   page,
 }) => {

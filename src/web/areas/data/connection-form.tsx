@@ -1259,6 +1259,27 @@ export function ConnectionForm({
                 Meta stops serving it.
               </small>
             </label>
+            <div className="span2 selection-row">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.productInsights}
+                  onChange={(e) => {
+                    const productInsights = e.target.checked;
+                    setForm((f) => ({ ...f, productInsights }) as Form);
+                    setDirty(true);
+                  }}
+                />
+                <span>
+                  Catalog product insights
+                  <small>
+                    Each catalog ad’s daily results by product, for this month
+                    and the one before; older months are kept as read. Meta
+                    builds one report a day for these, so syncs take longer.
+                  </small>
+                </span>
+              </label>
+            </div>
           </>
         )}
         {form.kind === "salesforce" && (

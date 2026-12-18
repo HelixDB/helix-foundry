@@ -1835,7 +1835,12 @@ describe("testing and creating", () => {
       metaAds: { apiKey: ` ${token()}\n`, adAccountIds: [] },
     });
     expect(fresh.config).toEqual({
-      metaAds: { apiKey: "", adAccountIds: [], historyStart: "2024-10-18" },
+      metaAds: {
+        apiKey: "",
+        adAccountIds: [],
+        historyStart: "2024-10-18",
+        productInsights: false,
+      },
     });
     expect(fresh.discovery.warnings).toEqual([]);
     expect(keys(fresh)).toEqual({
@@ -1877,6 +1882,7 @@ describe("testing and creating", () => {
         apiKey: "",
         adAccountIds: ["1234567890", "2345678901"],
         historyStart: "2022-06-01",
+        productInsights: false,
       },
     });
     expect(old.discovery.warnings).toEqual([
@@ -1903,6 +1909,7 @@ describe("testing and creating", () => {
         apiKey: "",
         adAccountIds: ["1234567890"],
         historyStart: "2023-01-01",
+        productInsights: false,
       },
     });
     syncOf(c.id, GLOBEX);
@@ -1930,6 +1937,73 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base(GLOBEX)}/connectors`).body),
     ).not.toContain(key);
+  });
+
+  it("lists and syncs Meta Ads catalog product insights only when chosen", () => {
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    const token = (word = "") =>
+      "metaTest" + word + "0".repeat(28 - word.length) + "4f2a";
+    const off = tested({ metaAds: { apiKey: token(), adAccountIds: [] } });
+    expect(keys(off)).not.toHaveProperty("ad_insights_product_daily");
+    const on = tested({
+      metaAds: { apiKey: token(), adAccountIds: [], productInsights: true },
+    });
+    expect(on.config.metaAds.productInsights).toBe(true);
+    expect(keys(on).ad_insights_product_daily).toBe("ad_id+date+product_id");
+    // product_id joins nothing: the same links as every insights table.
+    expect(links(on, "ad_insights_product_daily")).toEqual([
+      "ad_id>ads.ad_id",
+      "ad_set_id>ad_sets.ad_set_id",
+      "campaign_id>campaigns.campaign_id",
+      "account_id>ad_accounts.account_id",
+    ]);
+    expect(
+      refusal(
+        call("POST", `${base()}/connectors:test`, {
+          config: {
+            metaAds: {
+              apiKey: token("noproducts"),
+              adAccountIds: [],
+              productInsights: true,
+            },
+          },
+        }),
+      ).message,
+    ).toBe(
+      "Meta refused reading the catalog product insights of ad account act_1234567890: (#100) Param breakdowns[0] must be one of {age, gender, country, publisher_platform, platform_position}",
+    );
+    // Without the choice, the same token tests clean.
+    expect(
+      tested({ metaAds: { apiKey: token("noproducts"), adAccountIds: [] } })
+        .discovery.tables.length,
+    ).toBe(10);
+
+    const c = create(
+      { metaAds: { apiKey: token(), productInsights: true } },
+      "Meta Ads products",
+    );
+    expect(c.config).toMatchObject({ metaAds: { productInsights: true } });
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    const products = read.tables!.find(
+      (t) => t.name === "ad_insights_product_daily",
+    )!;
+    expect(products).toMatchObject({
+      rowCount: "61240",
+      primaryKey: ["ad_id", "date", "product_id"],
+    });
+    expect(products.columns!.map((col) => col.name)).toEqual(
+      expect.arrayContaining([
+        "product_id",
+        "attribution_setting",
+        "purchases_7d_click",
+        "purchase_value_1d_view",
+      ]),
+    );
   });
 
   it("checks a Google Ads credential, settles its accounts as google_ads.go does, and syncs its tables", () => {

@@ -1657,9 +1657,9 @@ export type KlaviyoConnectorConfig = {
  * through the Marketing API with a system user's access token: the
  * accounts, campaigns, ad sets, ads and creatives, and daily ad-level
  * insights from historyStart on (archived and deleted ads included), also
- * by age and gender, country and placement, and the ads' actions by type.
- * Values follow each ad set's attribution setting; every sync reads the
- * last 30 days again.
+ * by age and gender, country and placement, the ads' actions by type, and,
+ * when chosen, by catalog product. Values follow each ad set's attribution
+ * setting; every sync reads the last 30 days again.
  */
 export type MetaAdsConnectorConfig = {
   // Write-only: a system user access token with ads_read.
@@ -1671,6 +1671,9 @@ export type MetaAdsConnectorConfig = {
   // the connector was made. Meta serves only the last 37 months: earlier
   // days are never read, and days that age past them are kept as read.
   historyStart?: string;
+  // Also read catalog product insights (ad_insights_product_daily): each
+  // ad's day by product_id, for this month and the one before.
+  productInsights?: boolean;
 };
 /**
  * v1GoogleAdsConnectorConfig: Google Ads accounts read through the Google
