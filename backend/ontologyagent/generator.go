@@ -893,7 +893,7 @@ func (c *SnapshotCache) Sources(ctx context.Context, workspaceID string, tables 
 // a replaced snapshot only for its grace until something pins it. Each
 // table's source says the sync its snapshot was pinned at (ObservedSync), so
 // every attempt sends the same; each table file's, its upload. mapped are
-// the source ids a load's mappings read (MappedSources): a table among them
+// the source ids a load's mappings read (model.MappedSources): a table among them
 // that is no longer synced, or that pins leave out, fails for good before
 // anything is pinned or downloaded, naming each such table, as a table file
 // the version maps that is gone does: the version maps a table that is no

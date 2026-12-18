@@ -809,7 +809,11 @@ func (r *runner) tables(ctx context.Context, job *model.FoundryGraphJob, version
 	if err != nil {
 		return nil, retry("could not read the synced data; Helix will retry", err)
 	}
-	files, err := r.documentTables(ctx, job, version, def, gen)
+	mapped, err := model.MappedSources(def.MappingsTOML)
+	if err != nil {
+		return nil, permanent("the version's mappings can't be read", err)
+	}
+	files, err := r.documentTables(ctx, job, version, mapped, gen)
 	if err != nil {
 		return nil, err
 	}
@@ -822,10 +826,6 @@ func (r *runner) tables(ctx context.Context, job *model.FoundryGraphJob, version
 			return &ontologygen.Failure{Message: "could not record the synced data the load reads; Helix will retry", Err: err}
 		}
 		return nil
-	}
-	mapped, err := ontologyagent.MappedSources(def.MappingsTOML)
-	if err != nil {
-		return nil, permanent("the version's mappings can't be read", err)
 	}
 	sources, pins, err := r.snapshots.Pinned(ctx, job.WorkspaceID, gen.Input.Tables, files, mapped, job.Sources, pin)
 	var genFailure *ontologygen.Failure
@@ -906,9 +906,10 @@ func (r *runner) update(ctx context.Context, job *model.FoundryGraphJob, phase m
 
 // documentTables are the table files the version's generation recorded that
 // are still uploaded, read and in the version's sets, which the load reads
-// as tables. A file its mappings read that is gone fails the load for good:
-// the version maps a table that is no longer there, until it is revised.
-func (r *runner) documentTables(ctx context.Context, job *model.FoundryGraphJob, version *model.OntologyVersion, def ontologyagent.Definition,
+// as tables. A file its mappings read (mapped, model.MappedSources) that is
+// gone fails the load for good: the version maps a table that is no longer
+// there, until it is revised.
+func (r *runner) documentTables(ctx context.Context, job *model.FoundryGraphJob, version *model.OntologyVersion, mapped []string,
 	gen *model.OntologyGeneration) ([]ontologyagent.DocumentTable, error) {
 	if len(gen.Input.Documents) == 0 {
 		return nil, nil
@@ -920,13 +921,6 @@ func (r *runner) documentTables(ctx context.Context, job *model.FoundryGraphJob,
 	files, gone, err := ontologyagent.ResolveDocumentTables(ctx, r.db, job.WorkspaceID, gen.Input.Documents, scope)
 	if err != nil {
 		return nil, retry("could not read the version's files; Helix will retry", err)
-	}
-	if len(gone) == 0 {
-		return files, nil
-	}
-	mapped, err := ontologyagent.MappedSources(def.MappingsTOML)
-	if err != nil {
-		return nil, permanent("the version's mappings can't be read", err)
 	}
 	for _, g := range gone {
 		if slices.Contains(mapped, g.ID) {
