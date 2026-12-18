@@ -80,6 +80,10 @@ const (
 	metaAdsPreviewRows = 5
 	// metaAdsJobsAtOnce are the reports of one table run together.
 	metaAdsJobsAtOnce = 3
+	// metaAdsCreativePage are the ads a page of creatives asks for: each
+	// brings its creative's specs whole, as the 50 creatives one read by
+	// ids did.
+	metaAdsCreativePage = 50
 )
 
 var (
@@ -573,37 +577,36 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 	return table, nil
 }
 
-// creatives writes the creatives of an account's ads by id: an account's
-// creative listing stops at 50,000. A creative Meta no longer has is left out.
+// creatives writes the creatives of an account's ads, each once, read with
+// the ads that use them (field expansion), a page of metaAdsCreativePage
+// ads a request: an account's creative listing stops at 50,000, Graph reads
+// no objects by ids since v26.0, and a read per creative would spend an
+// hour's calls of a large account at every sync. One that comes back as its
+// id alone is read by itself, and left out when Meta no longer has it
+// (100/33).
 func (c *metaAdsClient) creatives(ctx context.Context, account string, write func(map[string]any) error) error {
-	ads := metaAdsObjectOf("ads")
-	var ids []string
-	err := c.list(ctx, "/act_"+account+"/ads", url.Values{"fields": {"creative{id}"}, "effective_status": ads.query(0)["effective_status"],
-		"limit": {strconv.Itoa(metaAdsPage)}}, func(raw map[string]any) error {
-		if id := metaAdsText(metaAdsField(raw, "creative.id")); id != "" {
-			ids = append(ids, id)
+	fields := metaAdsObjectOf("ad_creatives").fields
+	q := metaAdsObjectOf("ads").query(min(metaAdsPage, metaAdsCreativePage))
+	q.Set("fields", "creative{"+fields+"}")
+	seen := map[string]bool{}
+	return c.list(ctx, "/act_"+account+"/ads", q, func(ad map[string]any) error {
+		creative := metaAdsMap(ad["creative"])
+		id := metaAdsText(creative["id"])
+		if id == "" || seen[id] {
+			return nil
 		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	slices.Sort(ids)
-	q := url.Values{"fields": {metaAdsObjectOf("ad_creatives").fields}}
-	for _, id := range slices.Compact(ids) {
-		var raw map[string]any
-		if err := c.get(ctx, "/"+url.PathEscape(id), q, &raw); err != nil {
-			var e *metaAdsError
-			if errors.As(err, &e) && e.Code == 100 && e.Subcode == 33 {
-				continue
+		seen[id] = true
+		if len(creative) == 1 {
+			if err := c.get(ctx, "/"+url.PathEscape(id), url.Values{"fields": {fields}}, &creative); err != nil {
+				var e *metaAdsError
+				if errors.As(err, &e) && e.Code == 100 && e.Subcode == 33 {
+					return nil
+				}
+				return err
 			}
-			return err
 		}
-		if err := write(raw); err != nil {
-			return err
-		}
-	}
-	return nil
+		return write(creative)
+	})
 }
 
 // metaAdsRow is an object of the ad account whose fields are account as
