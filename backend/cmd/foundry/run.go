@@ -183,7 +183,6 @@ func run(parent context.Context, cfg *Config) error {
 	}
 
 	st := store.NewMySQL(db, local.Workspaces{})
-	directorySvc.EnableDeletes(local.FoundryWorkspaces{Store: st})
 	rebuildsOwed, err := local.RebuildOwedLoads(ctx, db, st, logger)
 	if err != nil {
 		return err
@@ -413,6 +412,8 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 		return nil, err
 	}
 	f := &front{ep: ep, api: foundrySvc, sessions: sessions, hosts: dir, logger: logger.With("component", "agent")}
+	// A workspace's delete stops and removes Foundry's side of it.
+	directorySvc.EnableDeletes(local.FoundryWorkspaces{Store: st})
 	// The directory's changes (members, keys, workspaces) are in the
 	// workspace's audit log, as FoundryService's are.
 	ep.GRPC.RegisterService(foundrySvc.Audited(&directoryv1.DirectoryService_ServiceDesc), directorySvc)
