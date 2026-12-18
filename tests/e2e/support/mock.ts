@@ -54,8 +54,7 @@ export const mock = {
   /** The pending invitations' emailed links (mock/invited.ts). */
   invitationLinks: async (): Promise<
     { email: string; workspaceId: string; link: string }[]
-  > =>
-    (await (await fetch(`${MOCK}/__mock/invitations`)).json()).invitations,
+  > => (await (await fetch(`${MOCK}/__mock/invitations`)).json()).invitations,
   configure: (config: {
     // WorkOS makes an invited account as the invitation is sent, so its
     // link offers a first password (mock/invited.ts).

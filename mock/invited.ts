@@ -2,11 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { id, now } from "./http";
 import { config, db, onReset } from "./state";
 import { randomToken } from "./tokens";
-import {
-  invitations,
-  stateOf,
-  type MockInvitation,
-} from "./routes/workspaces";
+import { invitations, stateOf, type MockInvitation } from "./routes/workspaces";
 
 // An emailed invitation's link, as the WFE serves it (its /invited, which
 // WorkOS's email opens with ?invitation_token=). Every invitation the mock
@@ -120,15 +116,15 @@ export function handleInvited(
     return true;
   }
   const state = stateOf(invitation),
-    workspace = db.workspaces.get(invitation.workspaceId),
+    slug = db.workspaces.get(invitation.workspaceId)?.slug,
     user = userByEmail(invitation.email),
     site = process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI;
-  if (!workspace || !site || (state !== "pending" && state !== "accepted")) {
+  if (!slug || !site || (state !== "pending" && state !== "accepted")) {
     page(res, "Could not finalise invitation.");
     return true;
   }
   const to = new URL("/invited/complete", site);
-  to.searchParams.set("workspace", workspace.slug);
+  to.searchParams.set("workspace", slug);
   if (!user) {
     if (state !== "pending") {
       page(res, "Could not finalise invitation.");

@@ -878,8 +878,7 @@ describe("refusal and sentence", () => {
 describe("an emailed invitation", () => {
   const INVITE = "foundry-invite",
     TOKEN = "i".repeat(43),
-    held = (q: string) =>
-      `${INVITE}=${Buffer.from(q).toString("base64url")}`,
+    held = (q: string) => `${INVITE}=${Buffer.from(q).toString("base64url")}`,
     landing = async (q: string) => {
       const { GET } = await import("@/app/invited/complete/route");
       return GET(request(`/invited/complete?${q}`, {}));
@@ -907,7 +906,10 @@ describe("an emailed invitation", () => {
     ["workspace=../acme", null],
     ["workspace=acme&workspace=globex", null],
     [`workspace=acme&invitation_session=short`, null],
-    [`workspace=acme&invitation_session=${TOKEN}&password_setup=${TOKEN}`, null],
+    [
+      `workspace=acme&invitation_session=${TOKEN}&password_setup=${TOKEN}`,
+      null,
+    ],
     [`workspace=acme&password_setup=${TOKEN}&password_setup=${TOKEN}`, null],
   ])("reads what the WFE's landing names (%s)", (q, invitation) => {
     expect(readInvitation(new URLSearchParams(q))).toEqual(invitation);
@@ -939,9 +941,7 @@ describe("an emailed invitation", () => {
 
   it("says a link that isn't one didn't work", async () => {
     const res = await landing("workspace=../x");
-    expect(res.headers.get("location")).toBe(
-      `${SITE}/login?error=invitation`,
-    );
+    expect(res.headers.get("location")).toBe(`${SITE}/login?error=invitation`);
   });
 
   it("holds nothing for a browser without the invitation, or a tampered one", async () => {

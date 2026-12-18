@@ -37,7 +37,9 @@ test("signs someone new up into the workspace that invited them", async ({
   await expect(
     page.getByRole("heading", { name: "Join your team on Helix Foundry" }),
   ).toBeVisible();
-  await expect(page.getByText("You’re invited to the acme workspace")).toBeVisible();
+  await expect(
+    page.getByText("You’re invited to the acme workspace"),
+  ).toBeVisible();
   // WorkOS takes an invitation only on a provider's sign-in.
   await expect(page.getByRole("form", { name: "Set a password" })).toHaveCount(
     0,
@@ -47,7 +49,8 @@ test("signs someone new up into the workspace that invited them", async ({
   await expect(page.getByLabel("Email")).toHaveValue("grace@example.com");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.waitForURL((url) => !url.pathname.startsWith("/login"));
-  expect(new URL(page.url()).searchParams.has("workspace")).toBe(false);
+  // The workspace it names opens, and the parameter leaves the URL.
+  await expect(page).not.toHaveURL(/workspace=/);
   expect(await workspaces(page)).toEqual(["ws_acme"]);
 
   // The link's session was spent: opened again here it has run out.
