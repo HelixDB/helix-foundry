@@ -1159,6 +1159,7 @@ message ConnectorSync {
   google.protobuf.Timestamp started_at = 8;
   google.protobuf.Timestamp finished_at = 9;
   // When a queued sync runs next; later than now while a retry waits.
+  // Unset while it runs: the time its attempt was due says nothing then.
   google.protobuf.Timestamp next_attempt_at = 10;
   // manual, schedule or settings.
   string origin = 11;
@@ -1166,6 +1167,10 @@ message ConnectorSync {
   string mode = 12;
   // What it changed, per table.
   repeated ConnectorTableChange tables = 13;
+  // When its latest attempt last read rows from the source, written at most
+  // every 30 seconds while it reads: unset until the attempt reads a row,
+  // and while it is queued. A running sync with a recent one is reading.
+  google.protobuf.Timestamp last_progress_at = 14;
 }
 
 // ConnectorTableChange is one sync's change to one table.
