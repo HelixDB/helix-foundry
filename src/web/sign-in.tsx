@@ -44,8 +44,11 @@ import {
 // screen. Under the providers, a phone may leave an email to be reminded to
 // try Foundry on a computer (./remind.tsx).
 
-type Provider = { id: "github" | "google" | "microsoft"; label: string };
-const providers: Provider[] = [
+export type Provider = {
+  id: "github" | "google" | "microsoft";
+  label: string;
+};
+export const providers: Provider[] = [
   { id: "google", label: "Google" },
   { id: "github", label: "GitHub" },
   { id: "microsoft", label: "Microsoft" },
@@ -116,6 +119,10 @@ const errors = {
     title: "Your email isn’t verified yet.",
     text: "The code ran out or was tried too many times. Sign in again to get a new one.",
   },
+  invitation: {
+    title: "That invitation link didn’t work.",
+    text: "It ran out or was already used. Open it again from the email, or ask whoever invited you to send a new one.",
+  },
   sso: {
     title: "Your company signs in with single sign-on.",
     text: "Helix couldn’t start your company’s sign-in. Try again in a moment, or ask whoever manages Helix at your company.",
@@ -127,7 +134,7 @@ export type SignInError = keyof typeof errors;
 const isSignInError = (code: string | null): code is SignInError =>
   !!code && Object.hasOwn(errors, code);
 
-function ProviderLogo({ id }: { id: Provider["id"] }) {
+export function ProviderLogo({ id }: { id: Provider["id"] }) {
   if (id === "github")
     return (
       <svg viewBox="0 0 16 16" className="hf-provider-logo" aria-hidden>
@@ -449,10 +456,18 @@ export function TeamSignInPage() {
  * local or team build, which hides the link.
  */
 
-/** /auth/login for `provider`, back to `returnTo` once signed in. */
-function loginPath(provider: Provider["id"], returnTo: string | null) {
+/**
+ * /auth/login for `provider`, back to `returnTo` once signed in, carrying the
+ * emailed invitation this browser holds when `invitation` (./invited.tsx).
+ */
+export function loginPath(
+  provider: Provider["id"],
+  returnTo: string | null,
+  invitation = false,
+) {
   const q = new URLSearchParams({ provider });
   if (returnTo) q.set("return_to", returnTo);
+  if (invitation) q.set("invitation", "1");
   return `/auth/login?${q}`;
 }
 

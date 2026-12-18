@@ -207,10 +207,26 @@ func googleAdsAgency(t *testing.T) *googleAdsFake {
 			"customer": {customer("2222222222", "Acme Shoes", false)},
 			"campaign": {`{"campaign":{"id":"9001","name":"Brand","status":"ENABLED","advertisingChannelType":"SEARCH","campaignBudget":"customers/2222222222/campaignBudgets/77"},"campaignBudget":{"amountMicros":"5000000"}}`,
 				day("2023-11-16", 3), day("2026-11-20", 7), day("2026-12-14", 2)},
-			"ad_group":           {`{"campaign":{"id":"9001"},"adGroup":{"id":"501","name":"Shoes","status":"ENABLED","cpcBidMicros":"900000"}}`},
-			"ad_group_ad":        {`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupAd":{"status":"ENABLED","ad":{"id":"7","type":"RESPONSIVE_SEARCH_AD","finalUrls":["https://acme.example/shoes"],"responsiveSearchAd":{"headlines":[{"text":"Shoes"},{"text":"Boots","pinnedField":"HEADLINE_1"}]}}}}`},
+			"ad_group": {`{"campaign":{"id":"9001"},"adGroup":{"id":"501","name":"Shoes","status":"ENABLED","cpcBidMicros":"900000"}}`},
+			"ad_group_ad": {`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupAd":{"status":"ENABLED","ad":{"id":"7","type":"RESPONSIVE_SEARCH_AD","finalUrls":["https://acme.example/shoes"],"responsiveSearchAd":{"headlines":[{"text":"Shoes"},{"text":"Boots","pinnedField":"HEADLINE_1"}]}}}}`,
+				`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupAd":{"ad":{"id":"7"}},"segments":{"date":"2026-12-01"},"metrics":{"impressions":"60","clicks":"2","costMicros":"800000","conversions":1}}`,
+				`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupAd":{"ad":{"id":"8"}},"segments":{"date":"2026-12-01"},"metrics":{"impressions":"40","clicks":"1","costMicros":"430000"}}`},
 			"ad_group_criterion": {`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88","keyword":{"text":"red shoes","matchType":"PHRASE"},"qualityInfo":{"qualityScore":7}}}`},
+			"keyword_view":       {`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88"},"segments":{"date":"2026-12-01"},"metrics":{"impressions":"100","clicks":"3","costMicros":"1230000","viewThroughConversions":"2"}}`},
 			"conversion_action":  {`{"conversionAction":{"id":"321","name":"Purchase","primaryForGoal":true,"valueSettings":{"defaultValue":12.5}}}`},
+			"asset_group": {`{"campaign":{"id":"9002"},"assetGroup":{"id":"6001","name":"Shoes, all","status":"ENABLED","primaryStatus":"ELIGIBLE","adStrength":"GOOD","finalUrls":["https://acme.example/shoes"]}}`,
+				`{"campaign":{"id":"9002"},"assetGroup":{"id":"6002","name":"Boots","status":"PAUSED"}}`},
+			"shopping_performance_view": {
+				`{"campaign":{"id":"9003"},"adGroup":{"resourceName":"customers/2222222222/adGroups/502"},"segments":{"date":"2026-12-01","productItemId":"sku-red-9"},"metrics":{"impressions":"80","clicks":"4","costMicros":"920000","conversions":1,"conversionsValue":59.9}}`,
+				`{"campaign":{"id":"9003"},"adGroup":{"resourceName":"customers/2222222222/adGroups/502"},"segments":{"date":"2026-12-01","productItemId":"sku-red-10"},"metrics":{"impressions":"20"}}`,
+				`{"campaign":{"id":"9004"},"segments":{"date":"2026-12-01","productItemId":"sku-red-9"},"metrics":{"impressions":"300","clicks":"9","costMicros":"2100000"}}`,
+			},
+			"label": {`{"label":{"id":"41","name":"brand","status":"ENABLED","textLabel":{"backgroundColor":"#3367d6","description":"Brand terms"}}}`,
+				`{"label":{"id":"42","name":"sale","status":"ENABLED"}}`},
+			"campaign_label":           {`{"campaign":{"id":"9001"},"campaignLabel":{"label":"customers/2222222222/labels/41"}}`},
+			"ad_group_label":           {`{"adGroup":{"id":"501"},"adGroupLabel":{"label":"customers/2222222222/labels/42"}}`},
+			"ad_group_ad_label":        {`{"adGroup":{"id":"501"},"adGroupAd":{"ad":{"id":"7"}},"adGroupAdLabel":{"label":"customers/2222222222/labels/42"}}`},
+			"ad_group_criterion_label": {`{"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88"},"adGroupCriterionLabel":{"label":"customers/1111111111/labels/43"}}`},
 			"search_term_view": {
 				`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"searchTermView":{"searchTerm":"red shoes sale","status":"NONE"},"segments":{"date":"2026-12-01","searchTermMatchType":"PHRASE","keyword":{"adGroupCriterion":"customers/2222222222/adGroupCriteria/501~88","info":{"text":"red shoes"}}},"metrics":{"clicks":"2"}}`,
 				`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"searchTermView":{"searchTerm":"shoes near me"},"segments":{"date":"2026-12-01","searchTermMatchType":"NEAR_EXACT"},"metrics":{"impressions":"3"}}`,
@@ -304,8 +320,10 @@ func TestGoogleAdsDiscover(t *testing.T) {
 		if string(d.Settings) != `{"login_customer_id":"1111111111","customer_ids":["2222222222","3333333333"],"history_start":"2025-01-01"}` {
 			t.Fatalf("settings = %s", d.Settings)
 		}
-		want := []string{"customers", "campaigns", "ad_groups", "ads", "keywords", "conversion_actions", "campaign_daily",
-			"ad_group_daily", "search_terms_daily", "pmax_search_terms_daily", "conversions_daily"}
+		want := []string{"customers", "campaigns", "ad_groups", "asset_groups", "ads", "keywords", "conversion_actions",
+			"labels", "campaign_labels", "ad_group_labels", "ad_labels", "keyword_labels", "campaign_daily", "ad_group_daily",
+			"ad_daily", "keyword_daily", "search_terms_daily", "pmax_search_terms_daily", "shopping_product_daily",
+			"conversions_daily"}
 		if !slices.Equal(tableNames(d), want) || len(d.Unavailable) != 0 || len(d.Warnings) != 0 {
 			t.Fatalf("tables = %v, unavailable = %v, warnings = %v", tableNames(d), d.Unavailable, d.Warnings)
 		}
@@ -345,7 +363,7 @@ func TestGoogleAdsDiscover(t *testing.T) {
 		src := googleAdsSourceOf(t, kind, googleAdsUserSecret(), `{"login_customer_id":"1111111111","customer_ids":["2222222222"]}`)
 		src.ForSync = true
 		d, err := kind.Discover(context.Background(), src)
-		if err != nil || d.Settings != nil || len(d.Tables) != 11 || d.Tables[0].Preview != nil {
+		if err != nil || d.Settings != nil || len(d.Tables) != len(googleAdsTables) || d.Tables[0].Preview != nil {
 			t.Fatalf("discovery = %+v, %v", d, err)
 		}
 		if asked := f.took(); len(asked) != 1 || !strings.Contains(asked[0], "FROM customer_client") {
@@ -528,6 +546,132 @@ func TestGoogleAdsSync(t *testing.T) {
 		}
 	})
 
+	t.Run("ad and keyword days by their ad group, from the views that report them", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		sink, err := sync(t, f, "ad_daily")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{
+			`{"ad_group_id":"501","ad_id":"7","all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":2,"conversions":1,"conversions_value":0,"cost_micros":800000,"customer_id":"2222222222","date":"2026-12-01","impressions":60,"interactions":0,"month":"2026-12","view_through_conversions":0}`,
+			`{"ad_group_id":"501","ad_id":"8","all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":1,"conversions":0,"conversions_value":0,"cost_micros":430000,"customer_id":"2222222222","date":"2026-12-01","impressions":40,"interactions":0,"month":"2026-12","view_through_conversions":0}`,
+		}
+		if got := rowsOf(sink); !slices.Equal(got, want) {
+			t.Fatalf("ad days = %v", got)
+		}
+		sink, err = sync(t, f, "keyword_daily")
+		if err != nil || !slices.Equal(rowsOf(sink), []string{`{"ad_group_id":"501","all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":3,"conversions":0,"conversions_value":0,"cost_micros":1230000,"criterion_id":"88","customer_id":"2222222222","date":"2026-12-01","impressions":100,"interactions":0,"month":"2026-12","view_through_conversions":2}`}) {
+			t.Fatalf("keyword days = %v, %v", rowsOf(sink), err)
+		}
+		var queries []string
+		for _, a := range f.took() {
+			if strings.Contains(a, "2026-10-01") && strings.HasPrefix(a, "2222222222") {
+				queries = append(queries, a[strings.Index(a, ": ")+2:])
+			}
+		}
+		want = []string{
+			"SELECT segments.date, ad_group.id, ad_group_ad.ad.id, campaign.id, metrics.impressions, metrics.clicks, metrics.interactions, " +
+				"metrics.cost_micros, metrics.conversions, metrics.conversions_value, metrics.all_conversions, metrics.all_conversions_value, " +
+				"metrics.view_through_conversions FROM ad_group_ad WHERE segments.date BETWEEN '2026-10-01' AND '2026-12-15'",
+			"SELECT segments.date, ad_group.id, ad_group_criterion.criterion_id, campaign.id, metrics.impressions, metrics.clicks, " +
+				"metrics.interactions, metrics.cost_micros, metrics.conversions, metrics.conversions_value, metrics.all_conversions, " +
+				"metrics.all_conversions_value, metrics.view_through_conversions FROM keyword_view WHERE segments.date BETWEEN '2026-10-01' AND '2026-12-15'",
+		}
+		if !slices.Equal(queries, want) {
+			t.Fatalf("queries = %q", queries)
+		}
+		for table, to := range map[string]string{"ad_daily": "ads", "keyword_daily": "keywords"} {
+			d, _ := googleAdsTableOf(table)
+			key, _ := googleAdsTableOf(to)
+			fks := d.schema().ForeignKeys
+			if len(fks) != 3 || fks[1].Constraint != to || fks[2].Constraint != to || fks[1].Column != key.key[0] || fks[2].Column != key.key[1] ||
+				fks[2].ReferencedTable != to || fks[2].ReferencedColumn != key.key[1] {
+				t.Fatalf("%s foreign keys = %+v", table, fks)
+			}
+		}
+	})
+
+	t.Run("Performance Max asset groups under their campaign, a status read again in place", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		sink, err := sync(t, f, "asset_groups")
+		want := []string{
+			`{"ad_strength":"GOOD","asset_group_id":"6001","campaign_id":"9002","customer_id":"2222222222","final_urls":["https://acme.example/shoes"],"name":"Shoes, all","primary_status":"ELIGIBLE","status":"ENABLED"}`,
+			`{"ad_strength":null,"asset_group_id":"6002","campaign_id":"9002","customer_id":"2222222222","final_urls":[],"name":"Boots","primary_status":null,"status":"PAUSED"}`,
+		}
+		if err != nil || !slices.Equal(rowsOf(sink), want) {
+			t.Fatalf("asset groups = %v, %v", rowsOf(sink), err)
+		}
+		f.results["2222222222"]["asset_group"][1] = `{"campaign":{"id":"9002"},"assetGroup":{"id":"6002","name":"Boots","status":"ENABLED"}}`
+		if sink, err = sync(t, f, "asset_groups"); err != nil || len(sink.rows) != 2 || !strings.Contains(rowsOf(sink)[1], `"asset_group_id":"6002"`) ||
+			!strings.Contains(rowsOf(sink)[1], `"status":"ENABLED"`) {
+			t.Fatalf("asset groups read again = %v, %v", rowsOf(sink), err)
+		}
+		if q := f.took()[0]; !strings.HasSuffix(q, ": SELECT asset_group.id, campaign.id, asset_group.name, asset_group.status, "+
+			"asset_group.primary_status, asset_group.ad_strength, asset_group.final_urls FROM asset_group") {
+			t.Fatalf("query = %s", q)
+		}
+	})
+
+	t.Run("labels and what each tags, a renamed label under its id", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		sink, err := sync(t, f, "labels")
+		want := []string{
+			`{"background_color":"#3367d6","customer_id":"2222222222","description":"Brand terms","label_id":"41","name":"brand","status":"ENABLED"}`,
+			`{"background_color":null,"customer_id":"2222222222","description":null,"label_id":"42","name":"sale","status":"ENABLED"}`,
+		}
+		if err != nil || !slices.Equal(rowsOf(sink), want) {
+			t.Fatalf("labels = %v, %v", rowsOf(sink), err)
+		}
+		f.results["2222222222"]["label"][1] = `{"label":{"id":"42","name":"summer sale","status":"ENABLED"}}`
+		if sink, err = sync(t, f, "labels"); err != nil || !strings.Contains(rowsOf(sink)[1], `"label_id":"42","name":"summer sale"`) {
+			t.Fatalf("renamed labels = %v, %v", rowsOf(sink), err)
+		}
+		for table, row := range map[string]string{
+			"campaign_labels": `{"campaign_id":"9001","customer_id":"2222222222","label_id":"41"}`,
+			"ad_group_labels": `{"ad_group_id":"501","customer_id":"2222222222","label_id":"42"}`,
+			"ad_labels":       `{"ad_group_id":"501","ad_id":"7","customer_id":"2222222222","label_id":"42"}`,
+			// A manager's label, named by the manager's resource.
+			"keyword_labels": `{"ad_group_id":"501","criterion_id":"88","customer_id":"2222222222","label_id":"43"}`,
+		} {
+			if sink, err := sync(t, f, table); err != nil || !slices.Equal(rowsOf(sink), []string{row}) {
+				t.Fatalf("%s = %v, %v", table, rowsOf(sink), err)
+			}
+		}
+		var queries []string
+		for _, a := range f.took() {
+			if strings.HasPrefix(a, "2222222222") {
+				queries = append(queries, a[strings.Index(a, ": ")+2:])
+			}
+		}
+		if q := "SELECT ad_group.id, ad_group_criterion.criterion_id, ad_group_criterion_label.label FROM ad_group_criterion_label " +
+			"WHERE ad_group_criterion.type = 'KEYWORD'"; !slices.Contains(queries, q) {
+			t.Fatalf("queries = %q", queries)
+		}
+	})
+
+	t.Run("Shopping product days by campaign, ad group and item, a Performance Max campaign's with no ad group", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		sink, err := sync(t, f, "shopping_product_daily")
+		want := []string{
+			`{"ad_group_id":"502","campaign_id":"9003","clicks":4,"conversions":1,"conversions_value":59.9,"cost_micros":920000,"customer_id":"2222222222","date":"2026-12-01","impressions":80,"month":"2026-12","product_item_id":"sku-red-9"}`,
+			`{"ad_group_id":"502","campaign_id":"9003","clicks":0,"conversions":0,"conversions_value":0,"cost_micros":0,"customer_id":"2222222222","date":"2026-12-01","impressions":20,"month":"2026-12","product_item_id":"sku-red-10"}`,
+			`{"ad_group_id":"","campaign_id":"9004","clicks":9,"conversions":0,"conversions_value":0,"cost_micros":2100000,"customer_id":"2222222222","date":"2026-12-01","impressions":300,"month":"2026-12","product_item_id":"sku-red-9"}`,
+		}
+		if err != nil || !slices.Equal(rowsOf(sink), want) {
+			t.Fatalf("product days = %v, %v", rowsOf(sink), err)
+		}
+		q := "SELECT segments.date, campaign.id, ad_group.resource_name, segments.product_item_id, metrics.impressions, metrics.clicks, " +
+			"metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM shopping_performance_view " +
+			"WHERE segments.date BETWEEN '2026-10-01' AND '2026-12-15'"
+		if !slices.Contains(f.took(), "2222222222 1111111111: "+q) {
+			t.Fatal("no query of the last quarter's product days")
+		}
+		f.results["2222222222"]["shopping_performance_view"] = []string{`{"campaign":{"id":"9003"},"segments":{"date":"2026-12-01"}}`}
+		if _, err := sync(t, f, "shopping_product_daily"); err == nil || !strings.Contains(err.Error(), "a row has no segments.product_item_id") {
+			t.Fatalf("a row without its item: %v", err)
+		}
+	})
+
 	t.Run("search terms by the keyword that matched, none for a dynamic ad's", func(t *testing.T) {
 		sink, err := sync(t, googleAdsAgency(t), "search_terms_daily")
 		if err != nil {
@@ -573,6 +717,47 @@ func TestGoogleAdsSync(t *testing.T) {
 		if !slices.Equal(keptMonths, []string{"2023-07", "2023-08", "2023-09", "2023-10"}) || len(keptDays) != 21+15 ||
 			keptDays[0] != "2023-06-10" || keptDays[20] != "2023-06-30" || keptDays[21] != "2023-11-01" || keptDays[35] != "2023-11-15" {
 			t.Fatalf("kept months %v, days %v", keptMonths, keptDays)
+		}
+	})
+
+	t.Run("an ad's, a keyword's and a product's days hold their last 90 days only, keeping none before", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.results["2222222222"]["keyword_view"] = append(f.results["2222222222"]["keyword_view"],
+			`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88"},"segments":{"date":"2026-09-14"},"metrics":{"impressions":"5"}}`,
+			`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88"},"segments":{"date":"2026-09-15"},"metrics":{"impressions":"6"}}`)
+		sink, err := sync(t, f, "keyword_daily")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rowsOf(sink); len(got) != 2 || !strings.Contains(got[0], `"date":"2026-09-15"`) || !strings.Contains(got[1], `"date":"2026-12-01"`) ||
+			len(sink.kept) != 0 {
+			t.Fatalf("keyword days = %v, kept %v", got, sink.kept)
+		}
+		var spans []string
+		for _, a := range f.took() {
+			if m := googleAdsBetweenRE.FindStringSubmatch(a); m != nil && strings.HasPrefix(a, "2222222222") {
+				spans = append(spans, m[1]+".."+m[2])
+			}
+		}
+		if want := []string{"2026-09-15..2026-09-30", "2026-10-01..2026-12-15"}; !slices.Equal(spans, want) {
+			t.Fatalf("spans = %v", spans)
+		}
+		for _, table := range googleAdsTables {
+			recent := slices.Contains([]string{"ad_daily", "keyword_daily", "shopping_product_daily"}, table.name)
+			if table.recent != recent || table.schema().Windowed != recent || WindowedTable("google_ads", table.name) != recent {
+				t.Fatalf("%s: recent %t, windowed %t", table.name, table.recent, table.schema().Windowed)
+			}
+		}
+		if WindowedTable("google_ads", "foxpro") {
+			t.Fatal("an unknown table is windowed")
+		}
+		// A history start inside the window is the first day, as for any table.
+		keyword, _ := googleAdsTableOf("keyword_daily")
+		campaign, _ := googleAdsTableOf("campaign_daily")
+		today, late, early := googleAdsDay(googleAdsToday), time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+		if keyword.since(late, today) != late || keyword.since(early, today) != today.AddDate(0, 0, -googleAdsRecentDays) ||
+			campaign.since(early, today) != early {
+			t.Fatal("since doesn't take the later of the history start and the window")
 		}
 	})
 
@@ -845,6 +1030,63 @@ func TestGoogleAdsErrors(t *testing.T) {
 			t.Fatalf("err = %v, calls = %d", err, calls)
 		}
 	})
+}
+
+// TestGoogleAdsTables holds every table to what a read and a load rely
+// on: unique names, a key of stored columns that are never null, each
+// field read once, and foreign keys whose columns are stored and whose
+// pairs, named or single, are their table's whole primary key.
+func TestGoogleAdsTables(t *testing.T) {
+	names := map[string]bool{}
+	for _, table := range googleAdsTables {
+		if names[table.name] {
+			t.Fatalf("%s twice", table.name)
+		}
+		names[table.name] = true
+		schema := table.schema()
+		columns := map[string]Column{}
+		for _, c := range schema.Columns {
+			if _, twice := columns[c.Name]; twice {
+				t.Errorf("%s: column %s twice", table.name, c.Name)
+			}
+			columns[c.Name] = c
+		}
+		for _, k := range table.key {
+			if c, ok := columns[k]; !ok || c.Nullable || c.Type != "string" {
+				t.Errorf("%s: key column %s is %+v", table.name, k, c)
+			}
+		}
+		if table.daily != slices.Contains(table.key, "date") {
+			t.Errorf("%s: daily %t, key %v", table.name, table.daily, table.key)
+		}
+		named := map[string][]ForeignKey{}
+		for _, fk := range schema.ForeignKeys {
+			if _, ok := columns[fk.Column]; !ok {
+				t.Errorf("%s: foreign key on %s, no column", table.name, fk.Column)
+			}
+			if fk.Constraint == "" {
+				named[fk.Column+">"+fk.ReferencedTable] = []ForeignKey{fk}
+			} else {
+				named[fk.Constraint] = append(named[fk.Constraint], fk)
+			}
+		}
+		for name, pairs := range named {
+			to, ok := googleAdsTableOf(pairs[0].ReferencedTable)
+			var referenced []string
+			for _, fk := range pairs {
+				referenced = append(referenced, fk.ReferencedColumn)
+				ok = ok && fk.ReferencedTable == to.name
+			}
+			if !ok || !slices.Equal(referenced, to.key) {
+				t.Errorf("%s: foreign key %s is %+v; %s is keyed by %v", table.name, name, pairs, to.name, to.key)
+			}
+		}
+	}
+	for table := range googleAdsForeignKeys {
+		if !names[table] {
+			t.Errorf("foreign keys of %s, which is no table", table)
+		}
+	}
 }
 
 func TestGoogleAdsIntervalFloor(t *testing.T) {

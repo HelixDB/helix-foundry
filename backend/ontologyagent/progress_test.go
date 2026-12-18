@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +72,77 @@ func TestProgress(t *testing.T) {
 		p.Event(json.RawMessage(`not json`))
 		if got := p.View(start).Phase; got != model.GenerationDryRun {
 			t.Fatalf("phase %s after an unknown tool, want dry_run", got)
+		}
+	})
+
+	// A turn waits for the model from its start until a tool says more:
+	// a model's answer without a known tool says nothing more, and a later
+	// start never moves a turn back.
+	t.Run("waits for the model", func(t *testing.T) {
+		started := json.RawMessage(`{"event":"turn_started","contract_version":"4.40.0","model":{"provider":"ollama","name":"qwen3.5:4b"}}`)
+		p := NewProgress(limits, nil, nil, 0)
+		p.Event(started)
+		if got := p.View(start).Phase; got != model.GenerationWaiting {
+			t.Fatalf("phase %s once the turn started, want waiting", got)
+		}
+		p.Event(usage(0.1))
+		p.Event(json.RawMessage(`{"event":"tool_call","name":"a_new_tool","args_summary":""}`))
+		if got := p.View(start).Phase; got != model.GenerationWaiting {
+			t.Fatalf("phase %s after an answer that says nothing, want waiting", got)
+		}
+		p.Event(json.RawMessage(`{"event":"tool_call","name":"list_sources","args_summary":""}`))
+		p.Event(started)
+		if got := p.View(start).Phase; got != model.GenerationReading {
+			t.Fatalf("phase %s, want reading", got)
+		}
+	})
+
+	// The last model call that failed is worded until the model answers:
+	// from the attempt before, then each the agent warns of, by its class
+	// and HTTP status alone; a usage (a call that succeeded) clears it, and
+	// a stopped turn keeps it. A warning of no failure the contract names
+	// changes nothing.
+	t.Run("notes the last model call that failed", func(t *testing.T) {
+		warn := func(text string) json.RawMessage {
+			return json.RawMessage(`{"event":"warning","text":"` + text + `"}`)
+		}
+		p := NewProgress(limits, nil, nil, 0)
+		p.Words(func(c FailedCall) string {
+			if c.Failure == ModelContextTooLong {
+				return ""
+			}
+			return fmt.Sprintf("%s %d", c.Failure, c.HTTPStatus)
+		}, "the attempt before's")
+		p.Start(start)
+		for _, step := range []struct {
+			event json.RawMessage
+			want  string
+		}{
+			{nil, "the attempt before's"},
+			{warn("the model call failed: unavailable (HTTP 500, api_error, request req_1)"), "unavailable 500"},
+			{warn("the model call failed: tired (HTTP 500)"), "unavailable 500"},
+			{warn("the wall-time cap passed during a model call"), "unavailable 500"},
+			{warn("the model call failed: rate_limited (HTTP 4290)"), "rate_limited 0"},
+			{usage(1), ""},
+			{warn("the model call failed: timeout"), "timeout 0"},
+			{warn("the model call failed: context_too_long (HTTP 400, invalid_request_error)"), ""},
+			{warn("the model call failed: unavailable (transport error: connect)"), "unavailable 0"},
+		} {
+			if step.event != nil {
+				p.Event(step.event)
+			}
+			if got := p.View(start).FailedCall; got != step.want {
+				t.Fatalf("after %s: failed call %q, want %q", step.event, got, step.want)
+			}
+		}
+		if got := p.Stopped(start, model.GenerationStopModel, 3, true).FailedCall; got != "unavailable 0" {
+			t.Fatalf("a stopped turn's failed call = %q", got)
+		}
+		// Without words, a failed call is only counted.
+		q := NewProgress(limits, nil, nil, 0)
+		q.Event(warn("the model call failed: unavailable (HTTP 500)"))
+		if v := q.View(start); v.FailedCall != "" || v.Steps != 1 {
+			t.Fatalf("unworded = %+v", v)
 		}
 	})
 
@@ -340,6 +412,62 @@ func TestGeneratorProgress(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		if len(h.reported()) != n {
 			t.Fatal("reported after the turn ended")
+		}
+	})
+
+	// Once its turn starts, the attempt waits for the model; a call that
+	// fails says so in the progress, which the turn that stops on it keeps
+	// and the next attempt carries until its model answers.
+	t.Run("waits for the model, and notes a call that failed", func(t *testing.T) {
+		started := `{"event":"turn_started","contract_version":"4.40.0","model":{"provider":"anthropic","name":"claude-opus-5-5"}}`
+		const note = "the call failed: unavailable 500"
+		pause := func(stream agentv1.Agent_TurnServer, events ...string) error {
+			if err := send(stream, events, ""); err != nil {
+				return err
+			}
+			time.Sleep(100 * time.Millisecond)
+			return nil
+		}
+		h := newHarness(t, func(stream agentv1.Agent_TurnServer) error {
+			if err := pause(stream, started); err != nil {
+				return err
+			}
+			return send(stream, []string{`{"event":"warning","text":"the model call failed: unavailable (HTTP 500, api_error)"}`},
+				testResult(`{"model_failed":{"reason":"unavailable"}}`, 1))
+		}, func(stream agentv1.Agent_TurnServer) error {
+			if err := pause(stream, started); err != nil {
+				return err
+			}
+			return send(stream, testEvents[1:], testResult(`"done"`, 2))
+		})
+		h.generator.ReportEvery = 10 * time.Millisecond
+		gen := generation()
+		first, err := h.generator.Run(ctx, gen, h.report)
+		if err != nil || first.ContinueAfter != modelContinueWait || first.State == nil {
+			t.Fatalf("first = %+v, %v", first, err)
+		}
+		if p := first.Progress; p.Phase != model.GenerationWaiting || p.Stopped != model.GenerationStopModel || p.FailedCall != note {
+			t.Fatalf("first progress = %+v", p)
+		}
+		seen := func(phase model.OntologyGenerationPhase, failed string) bool {
+			return slices.ContainsFunc(h.reported(), func(r model.OntologyGenerationProgress) bool {
+				return r.Phase == phase && r.FailedCall == failed
+			})
+		}
+		if !seen(model.GenerationWaiting, "") {
+			t.Fatalf("no report waited for the model: %+v", h.reported())
+		}
+		next := *gen
+		next.TurnState, next.Progress = first.State, first.Progress
+		second, err := h.generator.Run(ctx, &next, h.report)
+		if err != nil || second.Definition == nil {
+			t.Fatalf("second = %+v, %v", second, err)
+		}
+		if !seen(model.GenerationPreparing, note) || !seen(model.GenerationWaiting, note) {
+			t.Fatalf("the next attempt didn't carry the note while it waited: %+v", h.reported())
+		}
+		if p := second.Progress; p.FailedCall != "" || p.Steps != 2 {
+			t.Fatalf("second progress = %+v", p)
 		}
 	})
 

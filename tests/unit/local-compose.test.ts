@@ -407,6 +407,7 @@ describe.skipIf(!compose)("local/compose.yaml's secrets", () => {
       "acme-db",
       "foundry",
       "helix",
+      "helix-ready",
       "init-secrets",
       "mysql",
       "ontology-agent",
@@ -459,6 +460,29 @@ describe.skipIf(!compose)("local/compose.yaml's secrets", () => {
         "service_completed_successfully",
       );
     }
+  });
+
+  // HelixDB's image has no shell or curl to check itself: foundry starts
+  // once the foundry image's curl finds it ready, so no load is claimed
+  // while it opens its store and refuses connections.
+  it("starts foundry once HelixDB answers ready", () => {
+    const { services } = composed({});
+    const ready = services["helix-ready"];
+    expect(ready.image).toBe(services.foundry.image);
+    expect(ready.entrypoint[0]).toBe("curl");
+    expect(ready.entrypoint).toContain("--retry-all-errors");
+    expect(ready.entrypoint.at(-1)).toBe("http://helix:8080/readyz");
+    expect(
+      ready.entrypoint[ready.entrypoint.indexOf("--retry-max-time") + 1],
+    ).toBe("1800");
+    expect(ready.network_mode).toBeUndefined();
+    expect(ready.restart).toBe("no");
+    expect(ready.healthcheck.disable).toBe(true);
+    expect(ready.depends_on.helix.condition).toBe("service_started");
+    expect(services.foundry.depends_on["helix-ready"].condition).toBe(
+      "service_completed_successfully",
+    );
+    expect(services.foundry.depends_on).not.toHaveProperty("helix");
   });
 
   it("adopts an old install's secrets from its .env", () => {

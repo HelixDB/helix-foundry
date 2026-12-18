@@ -120,6 +120,8 @@ type Task struct {
 	advice  *advisor
 	// refreshLag records how long a refresh load waited for its first claim.
 	refreshLag prometheus.Observer
+	// refused are the databases this worker's attempts found no connection to.
+	refused refusals
 }
 
 func New(d Deps) (*Task, error) {
@@ -473,7 +475,10 @@ func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, jobID 
 // building indexWait after an attempt first found one fails the job. So is
 // one a new database's gateway turned away before any query of it reached
 // the database (attempt.starting), but after startingRetry: it left no write
-// to settle, and the database is taken on within minutes. So is one the
+// to settle, and the database is taken on within minutes. So is one that
+// found no connection to its database and reached nothing (refusals), after
+// unreachableRetry, until the database has refused this worker for
+// unreachableWait: a HelixDB opening its store or restarting. So is one the
 // agent turned away for being busy (failure.Busy), after busyRetry: its
 // call did nothing, and every call before it in the attempt ended. The agent's
 // internal error is Helix's bug: it is logged as an error, for on-call, and
@@ -481,6 +486,7 @@ func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, jobID 
 func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attempt, err error, stopping bool) model.FoundryGraphJobOutcome {
 	outcome := model.FoundryGraphJobOutcome{IngestDone: a.ingestDone, Report: a.report(), Progress: a.progress, ReindexReviews: a.reindexReviews(),
 		MoveSent: a.moveSent}
+	refusedSince, refused := t.refused.note(a, t.now())
 	if err == nil {
 		outcome.Status = model.FoundryGraphJobSucceeded
 		return outcome
@@ -554,6 +560,12 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 		// goes on, as for a worker stopping.
 		startingRetries.Inc()
 		retryAt := t.now().Add(startingRetry)
+		outcome.RetryAt, outcome.Uncounted, outcome.Error = &retryAt, true, f.Message
+		outcome.IndexesPendingSince = job.IndexesPendingSince
+	case !f.Internal && refused && t.now().Sub(refusedSince) < unreachableWait:
+		// As for a database still starting.
+		unreachableRetries.Inc()
+		retryAt := t.now().Add(unreachableRetry)
 		outcome.RetryAt, outcome.Uncounted, outcome.Error = &retryAt, true, f.Message
 		outcome.IndexesPendingSince = job.IndexesPendingSince
 	case job.Attempts < maxAttempts:

@@ -19,6 +19,8 @@ export type MockUser = {
   emailUnverified?: true;
   // Set by a password sign-up or reset; Ada's is PASSWORD.
   password?: string;
+  // Made by WorkOS for an invitation and never signed in (mock/invited.ts).
+  neverSignedIn?: true;
 };
 export type Membership = {
   id: string;
@@ -35,8 +37,11 @@ export type PendingLogin = {
   state: string;
   redirectUri: string;
   provider: string;
-  // AUTH_PROVIDER_SSO's email, which chose the company's IdP.
+  // AUTH_PROVIDER_SSO's email, which chose the company's IdP, or the
+  // email an invitation's sign-in is for (mock/invited.ts).
   email?: string;
+  // The invitation the sign-in carries: the exchange takes it.
+  invitationId?: string;
   code?: string;
   userId?: string;
 };

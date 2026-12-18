@@ -71,8 +71,15 @@ spec:
             secretName: {{ include "foundry.secretName" . }}
             defaultMode: 0440
           {{- end }}
-      {{- if not $team }}
       initContainers:
+        # HelixDB answers /readyz once its store is open and migrated: until
+        # then foundry would claim loads it can't write.
+        - name: wait-for-helix
+          image: {{ include "foundry.image" .Values.images.foundry | quote }}
+          command: [/bin/bash, -c]
+          args:
+            - until curl -fs -o /dev/null --max-time 5 http://{{ $fullname }}-helix:8080/readyz; do sleep 2; done
+      {{- if not $team }}
         - name: wait-for-mysql
           image: {{ include "foundry.image" .Values.images.foundry | quote }}
           command: [/bin/bash, -c]

@@ -32,13 +32,21 @@ export type StartedLogin = {
 
 /**
  * Starts a login for `provider` at the WFE, as the Foundry application.
- * AUTH_PROVIDER_SSO needs `email`, which picks the company's IdP. Null when
- * the WFE refuses or fails, or answers anything unsafe.
+ * AUTH_PROVIDER_SSO needs `email`, which picks the company's IdP; an
+ * emailed invitation's `invitationSession` (./invitation.ts) has WorkOS sign
+ * the person up into its workspace. "refused" when the WFE refuses the
+ * request (an invitation's session that ran out or was used), null when it
+ * fails or answers anything unsafe.
  */
 export async function startLogin(
   config: AuthConfig,
-  login: { provider: AuthProvider; email?: string; returnPath: string },
-): Promise<StartedLogin | null> {
+  login: {
+    provider: AuthProvider;
+    email?: string;
+    invitationSession?: string;
+    returnPath: string;
+  },
+): Promise<StartedLogin | "refused" | null> {
   let started: StartLoginResponse;
   try {
     const body: StartLoginRequest = {
@@ -46,6 +54,9 @@ export async function startLogin(
       provider: login.provider,
       application: FOUNDRY_APPLICATION,
       ...(login.email && { email: login.email }),
+      ...(login.invitationSession && {
+        invitationSession: login.invitationSession,
+      }),
     };
     const res = await fetch(new URL("/v1/auth/login:start", config.wfeOrigin), {
       method: "POST",
@@ -54,6 +65,8 @@ export async function startLogin(
       cache: "no-store",
       redirect: "manual",
     });
+    if (res.status >= 400 && res.status < 500 && res.status !== 429)
+      return "refused";
     if (!res.ok) return null;
     started = await res.json();
   } catch {
@@ -98,7 +111,7 @@ export async function throughSso(
     email,
     returnPath: transaction.returnPath,
   });
-  if (!started) return null;
+  if (!started || started === "refused") return null;
   return {
     to: started.authorize,
     set: (response) =>

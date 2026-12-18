@@ -44,7 +44,9 @@ func (c *googleAdsChanges) Columns(table string, _ []Column) { c.columns = appen
 func TestGoogleAdsCapture(t *testing.T) {
 	kind := kindOf(t, NewCatalog(DefaultEndpoints(), Guard{}, S3Options{}, EventsOptions{}), "google_ads").(ChangeReader)
 	pro, free := Source{Captures: everyCapture}, Source{Captures: []Capture{CaptureFull}}
-	for table, want := range map[string]Capture{"campaign_daily": CaptureCursor, "pmax_search_terms_daily": CaptureCursor, "campaigns": CaptureFull,
+	for table, want := range map[string]Capture{"campaign_daily": CaptureCursor, "pmax_search_terms_daily": CaptureCursor, "ad_daily": CaptureCursor,
+		"keyword_daily": CaptureCursor, "shopping_product_daily": CaptureCursor, "asset_groups": CaptureFull, "labels": CaptureFull,
+		"campaigns": CaptureFull,
 		"customers": CaptureFull, "foxpro": CaptureFull} {
 		if got := kind.Capture(pro, table); got != want {
 			t.Errorf("Capture(pro, %s) = %s; want %s", table, got, want)
@@ -128,6 +130,23 @@ func TestGoogleAdsChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 		if w.ops[0] != "delete campaign_daily where date = 2026-12-01" || len(w.ops) != 15+1 {
+			t.Fatalf("ops = %v", w.ops)
+		}
+	})
+
+	t.Run("reads no day of a recent table before its window", func(t *testing.T) {
+		kind := googleAdsAgency(t).serve()
+		src := googleAdsSourceOf(t, kind, googleAdsUserSecret(), settings)
+		cursor := json.RawMessage(`{"customers":["2222222222","3333333333"],"login":"1111111111","history_start":"2025-01-01",` +
+			`"read":{"campaign_daily":"2026-09-20","keyword_daily":"2026-09-20"}}`)
+		w := &googleAdsChanges{}
+		if _, err := kind.Changes(context.Background(), src, tables("campaign_daily", "keyword_daily"), cursor, w); err != nil {
+			t.Fatal(err)
+		}
+		// campaign_daily from 30 days before the cursor's day; keyword_daily
+		// from 90 days before today, the later.
+		if !slices.Contains(w.ops, "delete campaign_daily where date = 2026-08-21") || slices.Contains(w.ops, "delete keyword_daily where date = 2026-09-14") ||
+			!slices.Contains(w.ops, "delete keyword_daily where date = 2026-09-15") {
 			t.Fatalf("ops = %v", w.ops)
 		}
 	})

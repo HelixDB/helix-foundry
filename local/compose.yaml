@@ -244,7 +244,7 @@ services:
       <<: *secrets-first
       mysql: { condition: service_healthy }
       storage: { condition: service_healthy }
-      helix: { condition: service_started }
+      helix-ready: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8083/readyz"]
       interval: 5s
@@ -398,6 +398,38 @@ services:
     volumes: ["helix:/var/lib/helix"]
     depends_on: *secrets-first
     restart: unless-stopped
+
+  # Once each start (up or start), before foundry: waits until HelixDB
+  # answers its /readyz, which it serves once its store is open and its
+  # migrations ran (a large store takes a minute or more), so no load is
+  # claimed while it refuses connections. HelixDB's image has no shell or
+  # curl for a health check of its own; this asks with the foundry image's
+  # curl. It gives up after 30 minutes, and then `docker compose logs helix`
+  # says why. Docker restarting the stack by itself (after a reboot) runs
+  # no such wait: foundry then tries a load HelixDB refused again in
+  # seconds, without counting the attempt, for up to 15 minutes.
+  helix-ready:
+    image: *foundry-image
+    entrypoint:
+      - curl
+      - -fsS
+      - -o
+      - /dev/null
+      - --max-time
+      - "5"
+      - --retry
+      - "1800"
+      - --retry-delay
+      - "1"
+      - --retry-max-time
+      - "1800"
+      - --retry-all-errors
+      - http://helix:8080/readyz
+    healthcheck: { disable: true }
+    depends_on:
+      <<: *secrets-first
+      helix: { condition: service_started }
+    restart: "no"
 
   # Ollama, with the ollama profile (docker compose --profile ollama up -d,
   # or COMPOSE_PROFILES=ollama). In the pod's network namespace and

@@ -372,8 +372,10 @@ type FoundryOntologyOutput struct {
 	CurrentLoad   *FoundryLoadRefOutput   `json:"current_load,omitempty"`
 	LastLoad      *FoundryLastLoadOutput  `json:"last_load,omitempty"`
 	ActiveJob     *FoundryActiveJobOutput `json:"active_job,omitempty"`
-	Documents     int32                   `json:"documents"`
-	CreatedAt     string                  `json:"created_at"`
+	// Documents is nil when the count is withheld: a grantee is never told it, so nil is
+	// unknown, never 0.
+	Documents *int32 `json:"documents,omitempty" jsonschema:"Documents stored in the document sets the ontology's reading version was given (the current load's version, else the current version; 0 with neither), whether or not a load read them. Absent when it isn't counted for the caller: one that reads the ontology through source grants (a scoped key, a restricted member or a partner app), whether they cover all of its current load or part of it, so absence means unknown, never none, and partial_access doesn't tell the two apart. Such a caller lists the documents it may read with helix_foundry_list_documents."`
+	CreatedAt string `json:"created_at"`
 }
 
 type ListFoundryOntologiesOutput struct {
@@ -2483,7 +2485,11 @@ func (s *Service) FoundryOntology(identity *Identity, workspaceID string, o *fou
 		ID: o.GetId(), WorkspaceID: workspaceID, Name: o.GetName(), CurrentVersionID: o.GetCurrentVersionId(),
 		URL: s.FoundryLink(workspaceID, "ontology", o.GetId()), ExploreURL: s.FoundryLink(workspaceID, "explore", o.GetId()),
 		AskURL:    s.FoundryLink(workspaceID, "ask", o.GetId()),
-		Documents: o.GetCounts().GetDocuments(), CreatedAt: protoTimestamp(o.GetCreatedAt()), PartialAccess: o.GetPartialAccess(),
+		CreatedAt: protoTimestamp(o.GetCreatedAt()), PartialAccess: o.GetPartialAccess(),
+	}
+	if counts := o.GetCounts(); counts != nil {
+		documents := counts.GetDocuments()
+		out.Documents = &documents
 	}
 	visible := identity.Allows(workspaceID, o.GetProjectId(), ProjectRead)
 	if visible && o.GetTenantId() != "" {

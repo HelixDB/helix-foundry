@@ -45,6 +45,7 @@ import {
 import { GenerationQuestions } from "./questions";
 import { versionFormat } from "./format";
 import { ProgressBar, useGenerationProgress } from "./job-progress";
+import { failedCallNote } from "./progress";
 import {
   generationTitle,
   jobBadge,
@@ -321,7 +322,8 @@ export function LiveGeneration() {
         {bar}
       </Callout>
     );
-  const title = generationTitle(live, "");
+  const title = generationTitle(live, ""),
+    failedCall = failedCallNote(live);
   return (
     <Callout
       icon={LoaderCircle}
@@ -333,13 +335,20 @@ export function LiveGeneration() {
             ? "Retrying a new ontology"
             : "A new ontology is queued"
       }
-      text={`From ${sourcesText(live)}${title ? `, for “${title}”` : ""}. ${
-        isRetrying(live)
-          ? retryText(live, now)
-          : ontology.currentVersionId
-            ? "Your current version stays as it is."
-            : "You review the draft before it is used."
-      }`}
+      text={
+        // The model call that failed last may say where an owner fixes it.
+        <SettingsLinked
+          text={`From ${sourcesText(live)}${title ? `, for “${title}”` : ""}. ${
+            isRetrying(live)
+              ? retryText(live, now)
+              : failedCall
+                ? sentence(failedCall)
+                : ontology.currentVersionId
+                  ? "Your current version stays as it is."
+                  : "You review the draft before it is used."
+          }`}
+        />
+      }
       action={
         <ButtonLink size="sm" to={paths.generation(o, live.id)}>
           View progress

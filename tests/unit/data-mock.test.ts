@@ -1997,11 +1997,38 @@ describe("testing and creating", () => {
     expect(keys(direct)).toMatchObject({
       customers: "customer_id",
       ads: "ad_group_id+ad_id",
+      asset_groups: "asset_group_id",
+      labels: "label_id",
+      campaign_labels: "campaign_id+label_id",
+      ad_labels: "ad_group_id+ad_id+label_id",
       campaign_daily: "campaign_id+date",
+      ad_daily: "ad_group_id+ad_id+date",
+      keyword_daily: "ad_group_id+criterion_id+date",
       search_terms_daily:
         "ad_group_id+keyword_criterion_id+search_term+match_type+date",
       pmax_search_terms_daily: "campaign_id+search_term+date",
+      shopping_product_daily: "campaign_id+ad_group_id+product_item_id+date",
     });
+    expect(links(direct, "ad_daily")).toEqual([
+      "customer_id>customers.customer_id",
+      "ad_group_id>ads.ad_group_id",
+      "ad_id>ads.ad_id",
+    ]);
+    expect(links(direct, "keyword_daily")).toEqual([
+      "customer_id>customers.customer_id",
+      "ad_group_id>keywords.ad_group_id",
+      "criterion_id>keywords.criterion_id",
+    ]);
+    expect(links(direct, "asset_groups")).toEqual([
+      "customer_id>customers.customer_id",
+      "campaign_id>campaigns.campaign_id",
+    ]);
+    expect(links(direct, "keyword_labels")).toEqual([
+      "customer_id>customers.customer_id",
+      "ad_group_id>keywords.ad_group_id",
+      "criterion_id>keywords.criterion_id",
+      "label_id>labels.label_id",
+    ]);
     expect(links(direct, "conversions_daily")).toEqual([
       "customer_id>customers.customer_id",
       "campaign_id>campaigns.campaign_id",
@@ -2028,17 +2055,26 @@ describe("testing and creating", () => {
       call("GET", `${base(GLOBEX)}/connectors/${c.id}`),
     ).connector;
     expect(read.tables!.map((t) => t.name).sort()).toEqual([
+      "ad_daily",
       "ad_group_daily",
+      "ad_group_labels",
       "ad_groups",
+      "ad_labels",
       "ads",
+      "asset_groups",
       "campaign_daily",
+      "campaign_labels",
       "campaigns",
       "conversion_actions",
       "conversions_daily",
       "customers",
+      "keyword_daily",
+      "keyword_labels",
       "keywords",
+      "labels",
       "pmax_search_terms_daily",
       "search_terms_daily",
+      "shopping_product_daily",
     ]);
     expect(
       JSON.stringify(call("GET", `${base(GLOBEX)}/connectors`).body),
