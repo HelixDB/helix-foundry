@@ -55,6 +55,36 @@ func DraftFailure(r Resolved, f ontologyagent.ModelFailure) Copy {
 	return Copy{Message: p + " is unavailable; Helix will retry"}
 }
 
+// DraftCallFailure words a draft's model call that the agent warned
+// failed (call), on r, while its attempt goes on: what a person reads beside
+// the running draft. It says the call's class and the provider's HTTP
+// status, never what the provider wrote. A provider's passing trouble
+// (unavailable, rate limited, timed out, an answer that couldn't be read) is
+// tried again: by the agent, by a continue a minute later, else by the
+// attempts DraftFailure retries. Any other failure is DraftFailure's words,
+// as the attempt it ends will say; a conversation past the model's context
+// says nothing, as a continue resumes it in a fresh one.
+func DraftCallFailure(r Resolved, call ontologyagent.FailedCall) string {
+	p := r.Label()
+	var status string
+	if call.HTTPStatus != 0 {
+		status = fmt.Sprintf(" (HTTP %d)", call.HTTPStatus)
+	}
+	switch call.Failure {
+	case ontologyagent.ModelContextTooLong:
+		return ""
+	case ontologyagent.ModelUnavailable:
+		return p + " was unavailable for the last model call" + status + "; Helix will retry"
+	case ontologyagent.ModelRateLimited:
+		return p + " rate limited the last model call" + status + "; Helix will retry"
+	case ontologyagent.ModelTimeout:
+		return p + " stopped responding to the last model call; Helix will retry"
+	case ontologyagent.ModelMalformed:
+		return p + "’s answer to the last model call couldn’t be read; Helix will retry"
+	}
+	return DraftFailure(r, call.Failure).Message
+}
+
 // AskFailure words a question whose model call failed with f, on r. On
 // Helix's Claude each failure says what it is (askCopy): the agent has
 // already retried a busy provider, so one still busy says to try again; a

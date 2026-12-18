@@ -62,8 +62,8 @@ func TestFrontAgentIntegration(t *testing.T) {
 	// README's Ports: the site moved, so every link follows it.
 	t.Setenv("HELIX_LOCAL__SITE_ORIGIN", "http://localhost:3100")
 	rest, _, _, _ := startFront(t, "http://helix:8080")
-	for _, path := range []string{"/mcp", "/v1/ontologies/unknown/questions/unknown"} {
-		assert.Equal(t, http.StatusUnauthorized, call(t, "GET", rest+path, "", nil, nil))
+	for _, path := range []string{"/mcp", "/v1/ontologies", "/v1/ontologies/unknown/questions/unknown"} {
+		assert.Equal(t, http.StatusUnauthorized, call(t, "GET", rest+path, "", nil, nil), path)
 	}
 	var ws map[string]any
 	require.Equal(t, 200, call(t, "POST", rest+"/v1/workspaces", siteToken, map[string]any{"slug": "mcp-test", "displayName": "MCP test", "region": "local"}, &ws))
@@ -121,6 +121,16 @@ func TestFrontAgentIntegration(t *testing.T) {
 	created, failed := tool("helix_foundry_execute_operation", operation)
 	require.False(t, failed, created)
 	ontologyID := created["result"].(map[string]any)["id"].(string)
+	// HTTP lists the install's ontologies at /v1/ontologies itself, never by a
+	// redirect to /v1/ontologies/ (#608).
+	var listedOntologies struct {
+		Ontologies []struct {
+			ID string `json:"id"`
+		} `json:"ontologies"`
+	}
+	require.Equal(t, 200, call(t, "GET", rest+"/v1/ontologies", siteToken, nil, &listedOntologies))
+	require.Len(t, listedOntologies.Ontologies, 1)
+	assert.Equal(t, ontologyID, listedOntologies.Ontologies[0].ID)
 	_, failed = tool("helix_foundry_execute_operation", operation)
 	require.True(t, failed, "confirmation must be one-use")
 	ontology, failed := tool("helix_foundry_get_ontology", map[string]any{"workspace_id": workspaceID, "ontology_id": ontologyID})

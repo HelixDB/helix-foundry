@@ -1,6 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { parseReturnPath } from "@/shared/return-path";
+import { invitationReturnPath } from "@/shared/invitation";
 import {
+  type CompleteInvitationSignUpRequest,
   FOUNDRY_APPLICATION,
   type PasswordAuthResponse,
   type RequestPasswordResetRequest,
@@ -22,6 +24,7 @@ import {
   loginFlowId,
   sealLoginTransaction,
 } from "./login-transaction";
+import { endInvitation, heldInvitation } from "./invitation";
 import { errorResponse } from "./papi-handler";
 import {
   finishSignIn,
@@ -43,9 +46,18 @@ import {
 // for an address without an account). That link's GET keeps the token in a
 // cookie and opens /login/reset (resetLink), so no URL, history entry or
 // analytics beacon carries it; reset { password } sets the password with it
-// and answers { reset }. Anything refused is { error } (PasswordAnswer).
+// and answers { reset }. complete-invitation { name, password } sets the
+// first password of an invited account that has never signed in, with the
+// emailed invitation's session this browser holds (./invitation.ts), and
+// signs in to its workspace, answering { redirectTo } as sign-in does.
+// Anything refused is { error } (PasswordAnswer).
 
-export type PasswordAction = "sign-in" | "sign-up" | "forgot" | "reset";
+export type PasswordAction =
+  | "sign-in"
+  | "sign-up"
+  | "forgot"
+  | "reset"
+  | "complete-invitation";
 
 // How long an opened reset link's token is kept: WorkOS's own runs out first.
 const RESET_TTL_SECONDS = 60 * 60;
@@ -283,6 +295,41 @@ export async function handlePassword(
   }
 
   if (!password) return invalid("Enter a password.");
+  if (action === "complete-invitation") {
+    const invitation = heldInvitation(request, config);
+    if (invitation?.session?.kind !== "password_setup")
+      return invalid(
+        "This invitation link has run out. Open it again from the email.",
+      );
+    const name = splitName(field(form, "name", MAX_NAME) ?? "");
+    if (!name) return invalid("Enter your name.");
+    const body: CompleteInvitationSignUpRequest = {
+      session: invitation.session.id,
+      password,
+      ...name,
+      application: FOUNDRY_APPLICATION,
+    };
+    const called = await callWfe(
+      config,
+      "/v1/auth/password:complete-invitation",
+      body,
+    );
+    if (called.kind !== "ok")
+      return refuse(
+        called.kind === "refused"
+          ? refusal(action, called.code, called.message)
+          : { error: "unavailable" },
+      );
+    const response = await signedIn(
+      request,
+      config,
+      (called.body ?? {}) as PasswordAuthResponse,
+      invitationReturnPath(invitation.workspace),
+    );
+    // The WFE took the session: it is single use.
+    endInvitation(response, config);
+    return response;
+  }
   if (action === "reset") {
     const cookie = resetCookieName(config),
       token = Buffer.from(

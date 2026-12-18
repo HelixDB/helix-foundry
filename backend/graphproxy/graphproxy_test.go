@@ -6,9 +6,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -427,6 +430,49 @@ func TestProxy(t *testing.T) {
 		}
 	})
 
+	// A HelixDB opening its store, or restarting, refuses connections: a
+	// query whose connection was never made was never sent, so it is relayed
+	// as unreached at once, and an attempt that met only that says so. One
+	// that failed after connecting, or that another query reached, does not.
+	t.Run("says whether the database could not be connected to", func(t *testing.T) {
+		refused := &url.Error{Op: "Post", URL: "http://helix:8080/v2/query",
+			Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}}
+		noHost := &url.Error{Op: "Post", URL: "http://helix:8080/v2/query",
+			Err: &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "helix", IsNotFound: true}}}
+		reset := &url.Error{Op: "Post", URL: "http://helix:8080/v2/query",
+			Err: &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}}
+		for name, tc := range map[string]struct {
+			answers                        []answered
+			unreachable, reached, starting bool
+		}{
+			"no query":                          {nil, false, false, false},
+			"refused":                           {[]answered{{err: refused}, {err: refused}}, true, false, false},
+			"a name that doesn't resolve":       {[]answered{{err: noHost}}, true, false, false},
+			"refused, then a query that ran":    {[]answered{{err: refused}, {resp: ok}}, false, true, false},
+			"a query that ran, then refused":    {[]answered{{resp: ok}, {err: refused}}, false, true, false},
+			"a connection that failed after":    {[]answered{{err: reset}}, false, true, false},
+			"refused, then turned away":         {[]answered{{err: refused}, {resp: noLimit}}, true, false, true},
+			"a failure that names no operation": {[]answered{{err: errors.New("dial")}}, false, true, false},
+		} {
+			g := &scripted{answers: tc.answers}
+			p, err := Serve(context.Background(), Binding{OntologyID: "ont-1", TenantID: "tenant-1", Endpoint: "http://helix:8080/v2/query"}, g, nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = p.Close() })
+			for _, a := range tc.answers {
+				resp := post(t, p, QueryPath, p.Token(), []byte(`{"request_type":"write"}`), nil)
+				if a.err != nil && resp.StatusCode != http.StatusBadGateway {
+					t.Fatalf("%s: status %d, want 502", name, resp.StatusCode)
+				}
+			}
+			if p.Unreachable() != tc.unreachable || p.Reached() != tc.reached || p.Starting() != tc.starting {
+				t.Fatalf("%s: unreachable %v, reached %v, starting %v; want %v, %v, %v",
+					name, p.Unreachable(), p.Reached(), p.Starting(), tc.unreachable, tc.reached, tc.starting)
+			}
+		}
+	})
+
 	// A database paused or deleted while a query waits stops it from being sent again.
 	t.Run("checks the binding before sending again", func(t *testing.T) {
 		g := &gateway{answer: rateLimited}
@@ -697,5 +743,49 @@ func TestBind(t *testing.T) {
 	s.ontology.DeletedAt = &now
 	if _, err := BindRead(context.Background(), s, dbs, "ws-1", "ont-1"); status.Code(err) != codes.NotFound {
 		t.Fatalf("a read of a deleted ontology: %v", err)
+	}
+}
+
+// unsent tells a connection never made from a request that may have left, as
+// net/http reports them: a refused or unresolved dial is unsent, a server
+// that took the connection and dropped it is not.
+func TestUnsent(t *testing.T) {
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusedAt := "http://" + closed.Addr().String() + QueryPath
+	_ = closed.Close()
+	dropping, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dropping.Close() })
+	go func() {
+		for {
+			conn, err := dropping.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = conn.Read(make([]byte, 1)) // the request has left
+			_ = conn.Close()
+		}
+	}()
+	client := &helixgateway.Client{HTTP: helixgateway.NewHTTPClient(5 * time.Second), Keyless: true, MaxResponseBytes: 1 << 20}
+	for name, tc := range map[string]struct {
+		endpoint string
+		want     bool
+	}{
+		"refused":                     {refusedAt, true},
+		"a name that doesn't resolve": {"http://helix.invalid" + QueryPath, true},
+		"dropped after it was sent":   {"http://" + dropping.Addr().String() + QueryPath, false},
+	} {
+		_, err := client.Query(context.Background(), tc.endpoint, "", []byte(`{}`), nil)
+		if err == nil || unsent(err) != tc.want {
+			t.Fatalf("%s: err %v, unsent %v, want %v", name, err, err != nil && unsent(err), tc.want)
+		}
+	}
+	if unsent(context.Canceled) || unsent(errors.New("dial tcp: refused")) {
+		t.Fatal("an error that isn't a dial's is unsent")
 	}
 }

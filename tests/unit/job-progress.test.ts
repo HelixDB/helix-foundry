@@ -13,6 +13,7 @@ import {
   agentStats,
   draftStage,
   expectedDuration,
+  failedCallNote,
   generationProgress,
   loadProgress,
   progressLine,
@@ -342,6 +343,63 @@ describe("a draft's agent", () => {
       ).toBe("Drafting types, links and mappings");
     // Every phase has words.
     expect(Object.values(PHASE_TEXT).every(Boolean)).toBe(true);
+  });
+
+  it("says it waits for the model once its turn starts", () => {
+    expect(
+      generationProgress(
+        running({ phase: "ONTOLOGY_GENERATION_PHASE_WAITING" }),
+        MIN,
+        T0,
+      ).step,
+    ).toBe("Waiting for the model");
+    expect(draftStage("ONTOLOGY_GENERATION_PHASE_WAITING")).toBe(0);
+  });
+
+  it("notes the model call that failed last while the draft is live, not on a retry or once it ended", () => {
+    const note =
+      "Ollama was unavailable for the last model call (HTTP 500); Helix will retry";
+    const gen = (g: Partial<OntologyGeneration>): OntologyGeneration => ({
+      id: "gen_1",
+      progress: { failedCall: ` ${note} ` },
+      ...g,
+    });
+    expect(
+      failedCallNote(gen({ status: "ONTOLOGY_GENERATION_STATUS_RUNNING" })),
+    ).toBe(note);
+    // Waiting to continue after the model failed: no attempt counted.
+    expect(
+      failedCallNote(gen({ status: "ONTOLOGY_GENERATION_STATUS_QUEUED" })),
+    ).toBe(note);
+    // A retry says its own error.
+    for (const retry of [{ attempts: 1 }, { error: "Ollama is unavailable" }])
+      expect(
+        failedCallNote(
+          gen({ status: "ONTOLOGY_GENERATION_STATUS_QUEUED", ...retry }),
+        ),
+      ).toBe("");
+    for (const status of [
+      "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
+      "ONTOLOGY_GENERATION_STATUS_FAILED",
+      "ONTOLOGY_GENERATION_STATUS_NEEDS_INPUT",
+      "ONTOLOGY_GENERATION_STATUS_CANCELLED",
+    ] as const)
+      expect(failedCallNote(gen({ status }))).toBe("");
+    // None failed, or none worded.
+    expect(
+      failedCallNote({
+        id: "gen_1",
+        status: "ONTOLOGY_GENERATION_STATUS_RUNNING",
+      }),
+    ).toBe("");
+    expect(
+      failedCallNote(
+        gen({
+          status: "ONTOLOGY_GENERATION_STATUS_RUNNING",
+          progress: { failedCall: "  " },
+        }),
+      ),
+    ).toBe("");
   });
 
   it("says a queued draft continues, and why it stopped", () => {

@@ -461,9 +461,7 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 			ep.Gateway.ServeHTTP(w, r)
 		}))
 	}
-	ep.RegisterHTTPHandler("/mcp", integrations)
-	ep.RegisterHTTPHandler("/v1/ontologies/", integrations)
-	ep.RegisterHTTPHandler("/agent-host/", integrations)
+	mountIntegrations(ep, integrations)
 	if team {
 		signIn, err := signin.New(signin.Config{
 			Issuer: cfg.Local.Team.OIDC.Issuer, ClientID: cfg.Local.Team.OIDC.ClientID, ClientSecret: cfg.oidcClientSecret(),
@@ -478,6 +476,17 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 		signIn.Register(func(pattern string, h http.Handler) { ep.RegisterHTTPHandler(pattern, h) })
 	}
 	return f, nil
+}
+
+// mountIntegrations puts local MCP, the integration HTTP API and the helpers'
+// routes on the REST listener. The API lists ontologies at /v1/ontologies,
+// which the subtree /v1/ontologies/ alone doesn't match: ServeMux would
+// redirect there, to a path the API answers with 404.
+func mountIntegrations(ep *endpoint.Endpoint, integrations http.Handler) {
+	ep.RegisterHTTPHandler("/mcp", integrations)
+	ep.RegisterHTTPHandler("/v1/ontologies", integrations)
+	ep.RegisterHTTPHandler("/v1/ontologies/", integrations)
+	ep.RegisterHTTPHandler("/agent-host/", integrations)
 }
 
 // teamPolicy is who may sign in to a team install, and who owns it.
