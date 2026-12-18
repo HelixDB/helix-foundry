@@ -69,7 +69,7 @@ func TestEveryMethodIsCatalogued(t *testing.T) {
 			t.Errorf("the audit catalog names %s, which no service serves", method)
 		}
 	}
-	if len(served) != 226 || len(entries()) != 118 {
+	if len(served) != 227 || len(entries()) != 118 {
 		t.Errorf("%d methods, %d recorded: update the counts with the catalog", len(served), len(entries()))
 	}
 }
@@ -102,6 +102,7 @@ var auditPinnedSkips = map[string]auditSkipReason{
 	foundryv1.FoundryEventsService_CallSlackForRelay_FullMethodName:             skipInternalDoor,
 	foundryv1.FoundryEventsService_StartFoundryRelaySlackInstall_FullMethodName: skipInternalDoor,
 	foundryv1.FoundryEventsService_RevokeFoundryRelayToken_FullMethodName:       skipInternalDoor,
+	directoryv1.DirectoryService_DeleteWorkspace_FullMethodName:                 skipWorkspaceGone,
 }
 
 // Every GET is a read, but the export, which is recorded once; every

@@ -54,6 +54,7 @@ import {
 import { documentSetQueries } from "../documents/documents-api";
 import { readersText } from "../documents/model";
 import { useOntologyNames } from "../documents/sets";
+import { mapsTablesText } from "../ontology/model";
 import { Callout } from "../ontology/parts";
 import { ProGate } from "../workspace/pro-gate";
 import { ConnectionForm } from "./connection-form";
@@ -101,6 +102,7 @@ import {
 } from "./model";
 import { SlackNotices, SlackStatusLine } from "./slack-status";
 import { SyncDetailDialog } from "./sync-detail";
+import { useTableMappings } from "./mapped-tables";
 import { useAccessCheck } from "../workspace/access-guard";
 import {
   AccountNotices,
@@ -849,6 +851,17 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
   }, [cancelling, toCancel.length, action.pending]);
   // Who would stop reading through source grants, asked before it goes.
   const access = useAccessCheck();
+  // The ontologies whose current versions map its tables, read once its
+  // delete is asked for: their loads fail until they stop mapping them.
+  const mappedBy = useTableMappings(
+    connectorId,
+    deleting
+      ? (connector.data?.connector.tables || []).flatMap((t) =>
+          t.name ? [t.name] : [],
+        )
+      : [],
+    ontologyName,
+  );
   useEffect(() => {
     if (signIn.error) notify(signIn.error.message, true);
   }, [signIn.error]);
@@ -1422,7 +1435,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       {deleting && (
         <ConfirmDialog
           title={`Delete ${name}?`}
-          description={`Foundry stops syncing it, and its tables${own.length ? " and documents" : ""} leave this workspace’s data. The source itself is not changed.`}
+          description={`Foundry stops syncing it, and its tables${own.length ? " and documents" : ""} leave this workspace’s data. The source itself is not changed.${mappedBy.length ? ` ${mapsTablesText(mappedBy)}: ${mappedBy.length === 1 ? "its" : "their"} loads and automatic refreshes then fail, naming the tables, until ${mappedBy.length === 1 ? "the version is" : "the versions are"} revised to stop mapping them; the current load serves on meanwhile.` : ""}`}
           confirmLabel="Delete connection"
           tone="danger"
           pending={deleting === "pending"}

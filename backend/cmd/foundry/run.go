@@ -151,7 +151,7 @@ func run(parent context.Context, cfg *Config) error {
 			return err
 		}
 	}
-	directorySvc := directory.NewService(dir, cfg.Local.HelixURL, helixgateway.NewHTTPClient(directory.QueryTimeout))
+	directorySvc := directory.NewService(dir, cfg.Local.HelixURL, helixgateway.NewHTTPClient(directory.QueryTimeout, 0))
 	if team {
 		directorySvc.EnableTeam(cfg.teamPolicy(), cfg.Local.Team.WorkspaceName)
 	}
@@ -412,6 +412,8 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 		return nil, err
 	}
 	f := &front{ep: ep, api: foundrySvc, sessions: sessions, hosts: dir, logger: logger.With("component", "agent")}
+	// A workspace's delete stops and removes Foundry's side of it.
+	directorySvc.EnableDeletes(local.FoundryWorkspaces{Store: st})
 	// The directory's changes (members, keys, workspaces) are in the
 	// workspace's audit log, as FoundryService's are.
 	ep.GRPC.RegisterService(foundrySvc.Audited(&directoryv1.DirectoryService_ServiceDesc), directorySvc)

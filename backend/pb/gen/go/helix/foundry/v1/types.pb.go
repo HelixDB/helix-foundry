@@ -7051,8 +7051,8 @@ type MetaAdsConnectorConfig struct {
 	// ad's day by product_id, as Meta writes it, with the ad set's
 	// attribution setting and the actions by window, for this month and the
 	// one before (older months are kept as read). A day where Meta returns
-	// its most products for an ad fails the sync rather than store it as
-	// whole.
+	// its most products for an ad fails that table alone rather than store it
+	// as whole.
 	ProductInsights bool `protobuf:"varint,4,opt,name=product_insights,json=productInsights,proto3" json:"product_insights,omitempty"`
 }
 
@@ -7313,7 +7313,8 @@ func (x *AmazonSellerConnectorConfig) GetHistoryStart() string {
 // their addresses, email and phone entries and DATEV debitor and creditor
 // numbers, invoices, credit notes, orders and vouchers (Belege) with their
 // positions, check accounts and their transactions, which document each
-// transaction was booked to, booking accounts (SKR03/SKR04), parts and tags.
+// transaction was booked to, booking accounts (SKR03/SKR04), the tax rules
+// documents name by id, parts and tags.
 type SevdeskConnectorConfig struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache

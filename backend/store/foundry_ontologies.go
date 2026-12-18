@@ -266,6 +266,13 @@ WHERE id=? AND workspace_id=? AND deleted_at IS NULL`, on, on, id, workspaceID)
 // for none, as a deleted connector's): the automation run that started it,
 // if one did, is the refresh's cause while every sync that owes it shares
 // it, and the refresh load queued for it carries it (QueueFoundryRefresh).
+// An ontology whose version maps a table no longer synced
+// (missingFoundryMappedTables) owes one only when tables are those that just
+// went (a table left out, a connector deleted): that refresh fails for good,
+// naming them, and the current load serves on. A sync of its other tables
+// owes none, so it doesn't fail again every refresh interval; once the
+// table syncs again its sync owes one, and a load a person starts on a
+// revised version reads afresh.
 func (s *mysqlDB) OweFoundryRefreshes(ctx context.Context, workspaceID, connectorID, syncID string, tables []string, refreshEvery time.Duration) error {
 	rows, err := s.db.QueryContext(ctx, `SELECT o.id, g.input
 FROM foundry_ontologies o
@@ -307,6 +314,15 @@ WHERE o.workspace_id=? AND o.deleted_at IS NULL AND o.auto_refresh`, workspaceID
 		}
 	}
 	for _, id := range marks {
+		missing, err := s.missingFoundryMappedTables(ctx, id)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(missing, func(t model.OntologyGenerationTable) bool {
+			return t.ConnectorID != connectorID || !slices.Contains(tables, t.Table)
+		}) {
+			continue
+		}
 		last, err := s.lastFoundryRefresh(ctx, id)
 		if err != nil {
 			return err
@@ -316,6 +332,58 @@ WHERE o.workspace_id=? AND o.deleted_at IS NULL AND o.auto_refresh`, workspaceID
 		}
 	}
 	return nil
+}
+
+// missingFoundryMappedTables are the tables the version of the ontology's
+// current load maps (model.MappedSources over its generation's tables) that
+// no live connector holds synced: a load or refresh of that version fails
+// for good naming them (ontologyagent.SnapshotCache.Pinned), until the
+// version is revised or they sync again. None without a current load, for
+// a version with no generation or mappings (Definition v1), and for mappings
+// that don't read, whose load fails for that instead.
+func (s *mysqlDB) missingFoundryMappedTables(ctx context.Context, ontologyID string) ([]model.OntologyGenerationTable, error) {
+	var format string
+	var raw, input sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT v.format, JSON_EXTRACT(v.definition, '$.mappings_toml'), g.input
+FROM foundry_ontologies o
+JOIN foundry_loads l ON l.id = o.current_load_id
+JOIN foundry_ontology_versions v ON v.id = l.version_id
+LEFT JOIN foundry_ontology_generations g ON g.id = v.generation_id
+WHERE o.id=?`, ontologyID).Scan(&format, &raw, &input)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the mappings of ontology %s: %w", ontologyID, err)
+	}
+	if model.OntologyFormat(format) != model.OntologyFormatAgentBundle || !raw.Valid || !input.Valid {
+		return nil, nil
+	}
+	var mappings string
+	var in model.OntologyGenerationInput
+	if json.Unmarshal([]byte(raw.String), &mappings) != nil || json.Unmarshal([]byte(input.String), &in) != nil {
+		return nil, nil
+	}
+	mapped, err := model.MappedSources(mappings)
+	if err != nil {
+		return nil, nil
+	}
+	var missing []model.OntologyGenerationTable
+	for _, t := range in.Tables {
+		if !slices.Contains(mapped, model.TableSourceID(t.ConnectorID, t.Table)) {
+			continue
+		}
+		var synced bool
+		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM connector_tables t
+JOIN connectors c ON c.id = t.connector_id AND c.deleted_at IS NULL
+WHERE t.connector_id=? AND t.table_name=?)`, t.ConnectorID, t.Table).Scan(&synced); err != nil {
+			return nil, fmt.Errorf("read whether table %s of connector %s is synced: %w", t.Table, t.ConnectorID, err)
+		}
+		if !synced {
+			missing = append(missing, t)
+		}
+	}
+	return missing, nil
 }
 
 // foundryRefreshCause is the automation run that started the sync owing a

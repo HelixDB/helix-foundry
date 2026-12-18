@@ -157,8 +157,8 @@ func TestServesTheWFEsRoutes(t *testing.T) {
 			t.Errorf("installOnly names %s, which the directory doesn't serve", field)
 		}
 	}
-	if ops != 18 {
-		t.Errorf("the directory has %d operations, want 18", ops)
+	if ops != 19 {
+		t.Errorf("the directory has %d operations, want 19", ops)
 	}
 
 	// And it has what the site reads of each answer.

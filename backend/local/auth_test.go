@@ -165,7 +165,7 @@ func TestAuthenticatorChecksTheRequest(t *testing.T) {
 		code   codes.Code
 	}{
 		"a workspace":                {foundry("ListConnectors"), request{workspace: "ws"}, codes.OK},
-		"a workspace being deleted":  {foundry("ListConnectors"), request{workspace: "deleting"}, codes.OK},
+		"a workspace being deleted":  {foundry("ListConnectors"), request{workspace: "deleting"}, codes.PermissionDenied},
 		"no workspace":               {foundry("ListConnectors"), request{}, codes.InvalidArgument},
 		"an unknown workspace":       {foundry("ListConnectors"), request{workspace: "nope"}, codes.PermissionDenied},
 		"a deleted workspace":        {foundry("ListConnectors"), request{workspace: "gone"}, codes.PermissionDenied},

@@ -757,14 +757,21 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         and phone entries and DATEV accounts, invoices, credit notes, orders and
         vouchers with their positions, bank accounts and their transactions,
         which documents each transaction was booked against, the booking
-        accounts, parts and tags. It syncs at most hourly and keeps its requests
-        that fail to a minimum, since sevdesk may block a token that causes
-        errors. Changed contacts, invoices, orders and vouchers are read at each
-        sync; deletions show at the daily full read.
+        accounts, sevdesk’s tax rules, parts and tags. It syncs at most hourly
+        and keeps its requests that fail to a minimum, since sevdesk may block a
+        token that causes errors. Changed contacts, invoices, orders and
+        vouchers are read at each sync; deletions show at the daily full read.
       </li>
       <li>
         Choose the tables to sync before you test, such as only vouchers and
         voucher positions: the test and syncs ask sevdesk for nothing else.
+      </li>
+      <li>
+        Tax rules holds every rule sevdesk has, by its id, whether or not a
+        document uses it. A voucher, invoice, credit note or order names its
+        rule by that id (tax_rule_id), so a voucher position reaches its rule
+        through its voucher, never by the rule’s name, which may change. sevdesk
+        accounts still on bookkeeping system 1.0 have no tax rules.
       </li>
       <li>
         sevdesk’s API has no BWA, SuSa or EÜR. Foundry never runs its DATEV
@@ -1513,14 +1520,16 @@ db.createUser({
       <li>
         Foundry only reads. It keeps the history from the date you choose (two
         years back by default; orders older than two years come from Amazon’s
-        archive), but Amazon serves settlement reports for 90 days and sales and
-        traffic for two years. Amazon builds about one report a minute for an
-        app, so the first sync takes about a minute for each month of orders and
-        returns, and each full read builds them all again, settlement reports of
-        the last 90 days included. In between, each sync reads the orders
-        updated since, the last 30 days of transactions and returns and the last
-        60 days of sales and traffic, whose returns Amazon fills in late. Remove
-        the app’s authorization in Seller Central to revoke Foundry’s access.
+        archive), but Amazon serves settlement reports for 90 days and
+        transactions, payouts and sales and traffic for two years (what earlier
+        syncs read before then is kept). Amazon builds about one report a minute
+        for an app, so the first sync takes about a minute for each month of
+        orders and returns, and each full read builds them all again, settlement
+        reports of the last 90 days included. In between, each sync reads the
+        orders updated since, the last 30 days of transactions and returns and
+        the last 60 days of sales and traffic, whose returns Amazon fills in
+        late. Remove the app’s authorization in Seller Central to revoke
+        Foundry’s access.
       </li>
     </ol>
   ),

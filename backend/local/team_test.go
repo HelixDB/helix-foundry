@@ -128,6 +128,8 @@ func TestTeamPermissions(t *testing.T) {
 		{"bob", foundry("UpdateFoundryAI"), request{workspace: "ws"}, false},
 		{"ann", foundry("CreateConnector"), request{workspace: "ws"}, true},
 		{"ann", foundry("CreateFoundryLoad"), request{workspace: "ws", ontology: "o"}, true},
+		{"bob", foundry("UpdateFoundryOntology"), request{workspace: "ws", ontology: "o"}, false},
+		{"ann", foundry("UpdateFoundryOntology"), request{workspace: "ws", ontology: "o"}, true},
 		{"ann", foundry("UpdateFoundryAI"), request{workspace: "ws"}, false},
 		{"ada", foundry("UpdateFoundryAI"), request{workspace: "ws"}, true},
 		{"bob", directoryv1.DirectoryService_ListWorkspaceMembers_FullMethodName, request{workspace: "ws"}, true},

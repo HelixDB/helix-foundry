@@ -1426,8 +1426,8 @@ func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) erro
 }
 
 // unseen says a stored row the read left out is one its source no longer
-// shows, so it stays: one of its columns holds a time before the window's
-// (KeepUnwrittenBefore), or its column holds the key of a row its parent
+// shows, so it stays: one of its columns holds a time (RFC 3339, or a date
+// as its midnight UTC) before the window's (KeepUnwrittenBefore), or its column holds the key of a row its parent
 // kept (KeepUnwrittenOf); with neither, every one.
 func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
 	switch {
@@ -1437,7 +1437,11 @@ func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
 			if json.Unmarshal(fields[column], &text) != nil {
 				continue
 			}
-			if at, err := time.Parse(time.RFC3339, text); err == nil && at.Before(w.before) {
+			at, err := time.Parse(time.RFC3339, text)
+			if err != nil {
+				at, err = time.Parse(time.DateOnly, text)
+			}
+			if err == nil && at.Before(w.before) {
 				return true, nil
 			}
 		}

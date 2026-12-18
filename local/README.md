@@ -309,6 +309,42 @@ done
 
 A sync whose attempt failed stays `CONNECTOR_SYNC_STATUS_QUEUED` and retries by itself (its `attempts`, `error` and `nextAttemptAt` say why and when); `FAILED` is final. `"full":true` reads every table in full; without it, a sync reads only what changed where the connection can tell. Without `followUp`, a request while a sync is queued or running is refused with 409 (`ALREADY_EXISTS`). The key may start a sync of a connection its grants hold in full (a `KIND_CONNECTOR` or `KIND_WORKSPACE` target, on a connection that doesn't limit its items to their readers, as Slack does) and read that connection's syncs; any other connection's sync is 404, and the list of syncs is refused. The owner token may do the same without a key.
 
+## Delete a workspace
+
+A workspace made to try a connector can be deleted with what it connected, leaving the install's other workspaces as they are. Only the owner token deletes one; an agent's key is refused with 403, whichever workspace it belongs to. With the owner token loaded as in [Connect your agent](#connect-your-agent), and the ID from `GET /v1/workspaces`:
+
+```sh
+curl --fail-with-body -X DELETE http://localhost:8081/v1/workspaces/WORKSPACE_ID \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN"
+```
+
+It answers the workspace with `"status":"RESOURCE_STATUS_DELETED"`. From then on the workspace is gone from every list and page, every call that names it is refused with 403 (its connectors' syncs too), and its agents' keys sign in no more. Its connectors are deleted with their tables and the documents their syncs wrote, whose files the sync worker removes from the store; its agents are paused, its own AI keys and public dashboard links dropped, and its Slack ended (the Helix Foundry app added through Helix answers for it no more, and its link to Helix is revoked: unlink it in Connectors › Slack first to tell Helix too). Its projects and databases are deleted with it. Its slug, and its databases' slugs, are free for new ones. Nothing else is deleted: documents uploaded to it stay in the store, out of reach.
+
+The delete is refused (400, `FAILED_PRECONDITION`, saying why) and changes nothing while:
+
+- the workspace has ontologies: delete each first (its page's Delete, or `DELETE /v1/workspaces/WORKSPACE_ID/foundry/ontologies/ONTOLOGY_ID`), which deletes what its loads wrote to the database, then delete the workspace once that is done (it is refused until then, and each refusal tries again what failed of those deletes);
+- a sync of one of its connectors is queued or running: delete it again once the sync ends.
+
+A sync that started just as the delete began is waited for a few seconds; if it is still running the call answers 409 (`ABORTED`), the workspace stays out of the lists, every call that names it is refused and none of its connectors syncs again, and the same request finishes the delete once the sync ends. A delete refused once it had begun (an ontology made just as it began) leaves the workspace as it was, so the ontology can be deleted first. A team install has one workspace and refuses the call.
+
+## Hold an ontology's refreshes
+
+An ontology refreshes by itself (`autoRefresh`, on by default): when a sync changes a table its current load reads, it loads the current version again. To change a connection without that reaching the current load (say, drop a table and generate a version that no longer maps it), turn one ontology's refresh off first, with the owner token loaded as in [Connect your agent](#connect-your-agent) and the IDs from `GET /v1/workspaces` and `GET /v1/workspaces/WORKSPACE_ID/foundry/ontologies`:
+
+```sh
+curl --fail-with-body -X PATCH http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/ontologies/ONTOLOGY_ID \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"autoRefresh":false}'
+```
+
+Its `autoRefresh` then reads `false` and a refresh it owed is forgotten (`refreshDueAt` is unset); later syncs owe it none, while other ontologies refresh as before. A refresh already queued or running still runs: once due, a refresh is queued within moments of the sync that owed it, so turn refresh off before the sync. To stop one that is still being written, cancel its load (the Loads page's Cancel load, or the call below with its id from `GET .../loads`): what it wrote is deleted and the current load keeps serving. Loads you start yourself still run, and so does the one full reload a release may owe every current load at its first start. `{"autoRefresh":true}` turns it back on: the next sync that changes a table it reads owes a refresh again. An agent's key may not change it.
+
+```sh
+curl --fail-with-body -X POST http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/ontologies/ONTOLOGY_ID/loads/LOAD_ID:cancel \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN"
+```
+
 ## Ports
 
 The site must stay on `http://localhost:3000` and the store on `http://localhost:8333`: the site refuses any other host, and documents upload to the address Foundry signs. To move them, edit `local/compose.yaml`:

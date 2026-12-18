@@ -123,7 +123,9 @@ WHERE id=? AND workspace_id=? AND deleted_at IS NULL`, args...); err != nil {
 // writer of documents does: the workspace's live ontologies, then the
 // connector, FOR UPDATE, then its sets and documents. Each ontology with
 // refresh on whose current load reads one of its tables owes a refresh due
-// now (OweFoundryRefreshes), which leaves the tables out; one whose live or
+// now (OweFoundryRefreshes), which leaves out a table its version doesn't
+// map, and fails for good, naming it, while the version maps one, the
+// current load serving on until the version is revised; one whose live or
 // current load holds one of its documents takes them out of the graph with
 // an extract (oweFoundryRemovals). A connector read through Helix's Slack
 // app (one with a feed) keeps nothing past its delete: its documents leave

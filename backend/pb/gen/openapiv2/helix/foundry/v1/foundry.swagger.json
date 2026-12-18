@@ -18535,7 +18535,7 @@
         },
         "productInsights": {
           "type": "boolean",
-          "description": "Also read catalog product insights (ad_insights_product_daily): each\nad's day by product_id, as Meta writes it, with the ad set's\nattribution setting and the actions by window, for this month and the\none before (older months are kept as read). A day where Meta returns\nits most products for an ad fails the sync rather than store it as\nwhole."
+          "description": "Also read catalog product insights (ad_insights_product_daily): each\nad's day by product_id, as Meta writes it, with the ad set's\nattribution setting and the actions by window, for this month and the\none before (older months are kept as read). A day where Meta returns\nits most products for an ad fails that table alone rather than store it\nas whole."
         }
       },
       "description": "MetaAdsConnectorConfig reads Meta (Facebook and Instagram) ad accounts\nthrough the Marketing API with a system user's access token: the\naccounts, their campaigns, ad sets, ads and the ads' creatives, and daily\nad-level insights from history_start on (archived and deleted ads\nincluded), also by age and gender, by country and by placement, and the\nads' actions by type, and, when chosen, by catalog product. Values follow\neach ad set's attribution setting, as Ads Manager shows them. Every sync\nreads the last 30 days of insights again: Meta updates them for 28 days."
@@ -19583,7 +19583,7 @@
           "description": "Tables to sync, such as vouchers and voucher_positions; empty means\nevery table. A test and every sync ask sevdesk for these lists alone."
         }
       },
-      "description": "SevdeskConnectorConfig reads a sevdesk account's bookkeeping: contacts with\ntheir addresses, email and phone entries and DATEV debitor and creditor\nnumbers, invoices, credit notes, orders and vouchers (Belege) with their\npositions, check accounts and their transactions, which document each\ntransaction was booked to, booking accounts (SKR03/SKR04), parts and tags."
+      "description": "SevdeskConnectorConfig reads a sevdesk account's bookkeeping: contacts with\ntheir addresses, email and phone entries and DATEV debitor and creditor\nnumbers, invoices, credit notes, orders and vouchers (Belege) with their\npositions, check accounts and their transactions, which document each\ntransaction was booked to, booking accounts (SKR03/SKR04), the tax rules\ndocuments name by id, parts and tags."
     },
     "v1SharePointServerConnectorConfig": {
       "type": "object",

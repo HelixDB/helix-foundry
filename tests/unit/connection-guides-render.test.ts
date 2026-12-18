@@ -394,6 +394,10 @@ describe("SaaS guides", () => {
     expect(text(markup)).toContain("syncs ask sevdesk for nothing else");
     expect(text(markup)).toContain("no BWA, SuSa or EÜR");
     expect(text(markup)).toContain("never runs its DATEV export");
+    // Tax rules resolve by id, through a position's voucher.
+    expect(text(markup)).toContain(
+      "a voucher position reaches its rule through its voucher, never by the rule’s name",
+    );
   });
 
   it("Granola offers a workspace key first, linking both keys' pages", async () => {

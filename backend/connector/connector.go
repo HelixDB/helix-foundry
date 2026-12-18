@@ -227,7 +227,8 @@ type WindowKeeper interface {
 	UnwrittenKeeper
 	// KeepUnwrittenBefore keeps each row of the table's last snapshot whose
 	// key no row of the read holds and one of whose columns holds a time
-	// before at (RFC 3339); every other row the read leaves out goes.
+	// before at (RFC 3339, or a date, as its midnight UTC); every other row
+	// the read leaves out goes.
 	KeepUnwrittenBefore(at time.Time, columns ...string) error
 	// KeepUnwrittenOf keeps each row of the table's last snapshot whose key
 	// no row of the read holds and whose column holds the key of a row
