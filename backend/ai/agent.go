@@ -213,7 +213,8 @@ func ReportOf(r ontologyagent.ProbeResult, key ontologyagent.ModelKey) ProbeRepo
 }
 
 // Draft is what ws's next draft runs on, for the agent's generator, whose
-// sidecar calls providers: its model failures worded by DraftFailure. A
+// sidecar calls providers: its model failures worded by DraftFailure, and
+// the calls that failed while it runs by DraftCallFailure. A
 // setting that can't run is an *ontologygen.Failure worded by
 // ResolveFailure.
 func (r *Resolver) Draft(ctx context.Context, workspaceID string, providers []string) (ontologyagent.Draft, error) {
@@ -226,6 +227,7 @@ func (r *Resolver) Draft(ctx context.Context, workspaceID string, providers []st
 		Failure: func(ctx context.Context, f ontologyagent.ModelFailure) error {
 			return Failure(ctx, DraftFailure(resolved, f), fmt.Errorf("the draft's model failed: %s", f))
 		},
+		CallFailure: func(call ontologyagent.FailedCall) string { return DraftCallFailure(resolved, call) },
 	}, nil
 }
 

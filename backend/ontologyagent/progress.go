@@ -3,7 +3,9 @@ package ontologyagent
 import (
 	"encoding/json"
 	"maps"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,6 +50,32 @@ const (
 	wallCutWarning    = "the wall-time cap passed during a model call"
 )
 
+// FailedCall is a model call the agent warned failed: the contract's class
+// of the failure and, when the provider answered, its HTTP status (0
+// otherwise). The warning carries the provider's codes, never what it
+// wrote; FailedCall keeps less still, so wording it says nothing a
+// provider sent but a status.
+type FailedCall struct {
+	Failure    ModelFailure
+	HTTPStatus int
+}
+
+// failedCallText reads the agent's warning of a failed call (the engine's
+// driver writes it): "the model call failed: <failure> (<codes>)", its codes
+// starting "HTTP <status>" when the provider answered.
+var failedCallText = regexp.MustCompile(`^` + failedCallWarning + `: ([a-z_]+)(?: \(HTTP ([1-5][0-9]{2})\b)?`)
+
+// parseFailedCall reads a warning's text as a failed call; false for any
+// other warning, or a failure the contract doesn't name.
+func parseFailedCall(text string) (FailedCall, bool) {
+	m := failedCallText.FindStringSubmatch(text)
+	if m == nil || !slices.Contains(ModelFailures, ModelFailure(m[1])) {
+		return FailedCall{}, false
+	}
+	status, _ := strconv.Atoi(m[2]) // "" (no status) is 0
+	return FailedCall{Failure: ModelFailure(m[1]), HTTPStatus: status}, true
+}
+
 // toolPhases are the phases the agent's tools stand for. A tool this table
 // doesn't know leaves the phase as it was.
 var toolPhases = map[string]model.OntologyGenerationPhase{
@@ -66,8 +94,11 @@ var tableTools = []string{"describe", "sample_rows", "profile_columns", "check_k
 // Progress summarizes one turn's events as the generation's progress: its
 // steps, spend and time added to what the turns before spent (Resume),
 // against the generation's caps, so continues never run a generation past
-// its time cap either; the tables it read. Not safe for concurrent use: its caller serializes the turn's
-// events and the views it reports.
+// its time cap either; the tables it read; waiting for the model from the
+// turn's start until a tool says more (GenerationWaiting); the last model
+// call that failed, worded by Words, until the model answers. Not safe for
+// concurrent use: its caller serializes the turn's events and the views it
+// reports.
 //
 // Steps bound the engine's count from above, since the contract's events
 // carry no count of their own: one per usage event (the engine sends one
@@ -88,6 +119,10 @@ type Progress struct {
 	usd          float64
 	// warnings are the agent's warnings that say why a turn stopped short.
 	contextTooLong, unfinished, pending bool
+	// word words a failed call for FailedCall ("" for none), and failed is
+	// the last one's, until a model call succeeds.
+	word   func(FailedCall) string
+	failed string
 }
 
 // NewProgress is the progress of a generation's next turn under limits over
@@ -125,13 +160,21 @@ func (p *Progress) Ended(usage Usage) { p.usd = usage.USD }
 // before spent, time included.
 func (p *Progress) TurnLimits() Limits { return p.turn }
 
+// Words has the turn's failed model calls worded by word ("" says
+// nothing), carrying last, what the attempt before left, until the model
+// answers. Without it a failed call is only counted.
+func (p *Progress) Words(word func(FailedCall) string, last string) {
+	p.word, p.failed = word, last
+}
+
 // Start marks the turn's call as started at now.
 func (p *Progress) Start(now time.Time) { p.started = now }
 
-// Event takes one line of the turn's stream: a tool call sets the phase and
-// the tables read, a usage a step and the spend so far, a warning a step it
-// counts with no usage or why the turn may stop short. Lines it doesn't read
-// are skipped.
+// Event takes one line of the turn's stream: its start has it wait for the
+// model, a tool call sets the phase and the tables read, a usage (a model
+// call that succeeded) a step and the spend so far, a warning a step it
+// counts with no usage, a failed call, or why the turn may stop short. Lines
+// it doesn't read are skipped.
 func (p *Progress) Event(e json.RawMessage) {
 	var line struct {
 		Event string `json:"event"`
@@ -144,6 +187,10 @@ func (p *Progress) Event(e json.RawMessage) {
 		return
 	}
 	switch line.Event {
+	case "turn_started":
+		if p.phase == model.GenerationPreparing {
+			p.phase = model.GenerationWaiting
+		}
 	case "tool_call":
 		if phase, ok := toolPhases[line.Name]; ok {
 			p.phase = phase
@@ -159,10 +206,14 @@ func (p *Progress) Event(e json.RawMessage) {
 		if line.Usage != nil {
 			p.steps++
 			p.usd = line.Usage.USD
+			p.failed = ""
 		}
 	case "warning":
 		if strings.HasPrefix(line.Text, failedCallWarning) || strings.HasPrefix(line.Text, wallCutWarning) {
 			p.steps++
+		}
+		if call, ok := parseFailedCall(line.Text); ok && p.word != nil {
+			p.failed = p.word(call)
 		}
 		p.contextTooLong = p.contextTooLong || strings.HasSuffix(line.Text, contextWarning)
 		p.unfinished = p.unfinished || strings.HasSuffix(line.Text, unfinishedWarning)
@@ -183,7 +234,7 @@ func (p *Progress) View(now time.Time) model.OntologyGenerationProgress {
 	return model.OntologyGenerationProgress{
 		Phase: p.phase, Steps: p.before.Steps + p.steps, MaxSteps: p.limits.MaxSteps, USD: p.before.USD + p.usd, MaxUSD: p.limits.MaxUSD,
 		ElapsedSecs: p.before.WallSecs + uint64(elapsed/time.Second), MaxWallSecs: p.limits.MaxWallSecs, TablesRead: len(p.read), Tables: len(p.tables),
-		Continues: p.continues, MaxContinues: MaxContinues, UpdatedAt: now.UTC(),
+		Continues: p.continues, MaxContinues: MaxContinues, FailedCall: p.failed, UpdatedAt: now.UTC(),
 		WrappingUp: running && (p.steps+2 >= p.turn.MaxSteps || p.turn.MaxSteps-min(p.steps, p.turn.MaxSteps) <= wrapUpSteps ||
 			p.usd >= p.turn.MaxUSD*softCap || elapsed.Seconds() >= float64(p.turn.MaxWallSecs)*softCap),
 	}

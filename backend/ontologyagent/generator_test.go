@@ -102,7 +102,7 @@ func (d *fakeDrafter) Draft(_ context.Context, _ string, providers []string) (Dr
 	}
 	return Draft{Models: houseTurn(), Key: NewModelKey(testKey), Failure: func(_ context.Context, f ModelFailure) error {
 		return &ontologygen.Failure{Message: "the model failed: " + string(f), Permanent: f == ModelRefused}
-	}}, nil
+	}, CallFailure: func(c FailedCall) string { return fmt.Sprintf("the call failed: %s %d", c.Failure, c.HTTPStatus) }}, nil
 }
 
 // send sends events, then the result unless it is empty.
