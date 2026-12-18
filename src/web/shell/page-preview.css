@@ -18,8 +18,15 @@
   font-family: var(--hf-font-sans);
   -webkit-font-smoothing: antialiased;
   transform-origin: left center;
+  /* One layer of its own for good: the page in it is rastered once, never
+     again as the card moves in or its border changes. */
+  will-change: transform;
   animation: hf-preview-in 120ms var(--hf-ease);
-  transition: border-color var(--hf-duration) var(--hf-ease);
+}
+/* The card stays in the document once used, holding each section's page;
+   only an open one shows. */
+.hf-preview:not(.is-open) {
+  display: none;
 }
 .hf-preview:hover {
   border-color: var(--hf-border-strong);
@@ -27,13 +34,12 @@
 @keyframes hf-preview-in {
   from {
     opacity: 0;
-    transform: translateX(-4px) scale(0.98);
+    transform: translateX(-4px);
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .hf-preview {
     animation: none;
-    transition: none;
   }
 }
 .hf-preview-head {
@@ -66,6 +72,9 @@
    pointer or the focus. */
 .hf-preview-frame {
   position: relative;
+  /* Its size is fixed: nothing in the page lays out, styles or paints the
+     document around it. */
+  contain: strict;
   width: 360px;
   height: 225px;
   overflow: clip;
@@ -87,7 +96,15 @@
   height: 800px;
   min-height: 0;
   overflow: clip;
+  contain: strict;
   transform-origin: 0 0;
+}
+/* A glance at the page, held still: no shimmer or transition repaints it. */
+.hf-preview .hf-preview-page *,
+.hf-preview .hf-preview-page *::before,
+.hf-preview .hf-preview-page *::after {
+  animation: none !important;
+  transition: none !important;
 }
 .hf-preview-note {
   padding: var(--hf-space-4);
