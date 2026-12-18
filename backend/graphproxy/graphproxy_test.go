@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"syscall"
@@ -441,6 +442,13 @@ func TestProxy(t *testing.T) {
 			Err: &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "helix", IsNotFound: true}}}
 		reset := &url.Error{Op: "Post", URL: "http://helix:8080/v2/query",
 			Err: &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}}
+		// This host out of local ports, or of files, fails the dial itself.
+		noPort := &url.Error{Op: "Post", URL: "http://helix:8080/v2/query",
+			Err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.EADDRNOTAVAIL)}}
+		noFile := &url.Error{Op: "Post", URL: "http://helix:8080/v2/query",
+			Err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("socket", syscall.EMFILE)}}
+		portAfter := &url.Error{Op: "Post", URL: "http://helix:8080/v2/query",
+			Err: &net.OpError{Op: "write", Net: "tcp", Err: syscall.EADDRNOTAVAIL}}
 		for name, tc := range map[string]struct {
 			answers                        []answered
 			unreachable, reached, starting bool
@@ -453,6 +461,11 @@ func TestProxy(t *testing.T) {
 			"a connection that failed after":    {[]answered{{err: reset}}, false, true, false},
 			"refused, then turned away":         {[]answered{{err: refused}, {resp: noLimit}}, true, false, true},
 			"a failure that names no operation": {[]answered{{err: errors.New("dial")}}, false, true, false},
+			"no local port":                     {[]answered{{err: noPort}}, true, false, false},
+			"no file":                           {[]answered{{err: noFile}}, true, false, false},
+			"no local port, then refused":       {[]answered{{err: noPort}, {err: refused}}, true, false, false},
+			"a query that ran, then no port":    {[]answered{{resp: ok}, {err: noPort}}, false, true, false},
+			"no port named past the dial":       {[]answered{{err: portAfter}}, false, true, false},
 		} {
 			g := &scripted{answers: tc.answers}
 			p, err := Serve(context.Background(), Binding{OntologyID: "ont-1", TenantID: "tenant-1", Endpoint: "http://helix:8080/v2/query"}, g, nil, 0)
@@ -462,8 +475,14 @@ func TestProxy(t *testing.T) {
 			t.Cleanup(func() { _ = p.Close() })
 			for _, a := range tc.answers {
 				resp := post(t, p, QueryPath, p.Token(), []byte(`{"request_type":"write"}`), nil)
+				body, _ := io.ReadAll(resp.Body)
 				if a.err != nil && resp.StatusCode != http.StatusBadGateway {
 					t.Fatalf("%s: status %d, want 502", name, resp.StatusCode)
+				}
+				// The agent is told whose failure it was.
+				if local := a.err == noPort || a.err == noFile; a.err != nil &&
+					strings.Contains(string(body), LocalFailureText) != local {
+					t.Fatalf("%s: relayed %q", name, body)
 				}
 			}
 			if p.Unreachable() != tc.unreachable || p.Reached() != tc.reached || p.Starting() != tc.starting {
@@ -771,7 +790,7 @@ func TestUnsent(t *testing.T) {
 			_ = conn.Close()
 		}
 	}()
-	client := &helixgateway.Client{HTTP: helixgateway.NewHTTPClient(5 * time.Second), Keyless: true, MaxResponseBytes: 1 << 20}
+	client := &helixgateway.Client{HTTP: helixgateway.NewHTTPClient(5*time.Second, 0), Keyless: true, MaxResponseBytes: 1 << 20}
 	for name, tc := range map[string]struct {
 		endpoint string
 		want     bool

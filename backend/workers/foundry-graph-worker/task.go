@@ -162,9 +162,11 @@ func New(d Deps) (*Task, error) {
 			DB: d.DB, Snapshots: snapshots, WorkDir: cfg.Agent.WorkDir, Dir: ontologyagent.GraphCache,
 			MaxBytes: cfg.Agent.MaxWorkBytes, KeepBytes: cfg.Agent.CacheKeepBytes, Now: time.Now,
 		},
-		// One request waits up to the agent's Helix timeout; the margin covers the gateway's own.
+		// One request waits up to the agent's Helix timeout; the margin
+		// covers the gateway's own. Each job's Extract writes as many
+		// documents at once as documents_in_flight.
 		gateway: &helixgateway.Client{
-			HTTP:             helixgateway.NewHTTPClient(time.Duration(cfg.HelixTimeoutSecs)*time.Second + 10*time.Second),
+			HTTP:             helixgateway.NewHTTPClient(time.Duration(cfg.HelixTimeoutSecs)*time.Second+10*time.Second, cfg.Concurrency*cfg.DocumentsInFlight),
 			ProvisionerKey:   d.Cfg.Host.GatewayKey,
 			Keyless:          d.Cfg.Host.Local,
 			MaxResponseBytes: graphproxy.MaxResponseBytes,
@@ -478,7 +480,9 @@ func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, jobID 
 // to settle, and the database is taken on within minutes. So is one that
 // found no connection to its database and reached nothing (refusals), after
 // unreachableRetry, until the database has refused this worker for
-// unreachableWait: a HelixDB opening its store or restarting. So is one the
+// unreachableWait: a HelixDB opening its store or restarting, or this host
+// out of local ports, which closed connections free within a minute
+// (hostFailure says so). So is one the
 // agent turned away for being busy (failure.Busy), after busyRetry: its
 // call did nothing, and every call before it in the attempt ended. The agent's
 // internal error is Helix's bug: it is logged as an error, for on-call, and
