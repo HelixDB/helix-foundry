@@ -1151,6 +1151,9 @@ type klaviyoReport struct {
 			DateTimes []string `json:"date_times"`
 		} `json:"attributes"`
 	} `json:"data"`
+	Links struct {
+		Next string `json:"next"`
+	} `json:"links"`
 }
 
 // campaignStats writes each campaign message's statistics by channel, of
@@ -1189,21 +1192,22 @@ func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 			ids[i] = messages[i].id
 		}
 		start := messages[0].at.UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)
-		var out klaviyoReport
 		attributes := map[string]any{"statistics": append(slices.Clone(klaviyoStatistics), klaviyoTextStatistics...),
 			"timeframe":            map[string]string{"start": klaviyoDay(start), "end": klaviyoDay(klaviyoEarlier(start.AddDate(0, 0, 364), end))},
 			"conversion_metric_id": r.s.ConversionMetricID,
 			"filter":               "contains-any(campaign_message_id," + string(encodeJSON(ids)) + ")"}
-		if err := r.c.post(ctx, "/api/campaign-values-reports", "campaign-values-report", attributes, &out); err != nil {
-			return err
-		}
-		for _, result := range out.Data.Attributes.Results {
-			row := map[string]any{"campaign_message_id": klaviyoText(result.Groupings["campaign_message_id"]),
-				"send_channel": klaviyoText(result.Groupings["send_channel"]), "campaign_id": klaviyoNull(result.Groupings["campaign_id"])}
-			klaviyoFill(row, append(slices.Clone(klaviyoStatistics), klaviyoTextStatistics...), func(name string) any { return result.Statistics[name] })
-			if err := r.put("campaign_message_stats", row); err != nil {
-				return err
+		if err := r.c.reports(ctx, "/api/campaign-values-reports", "campaign-values-report", attributes, func(out klaviyoReport) error {
+			for _, result := range out.Data.Attributes.Results {
+				row := map[string]any{"campaign_message_id": klaviyoText(result.Groupings["campaign_message_id"]),
+					"send_channel": klaviyoText(result.Groupings["send_channel"]), "campaign_id": klaviyoNull(result.Groupings["campaign_id"])}
+				klaviyoFill(row, append(slices.Clone(klaviyoStatistics), klaviyoTextStatistics...), func(name string) any { return result.Statistics[name] })
+				if err := r.put("campaign_message_stats", row); err != nil {
+					return err
+				}
 			}
+			return nil
+		}); err != nil {
+			return err
 		}
 		messages = messages[n:]
 	}
@@ -1216,29 +1220,30 @@ func (r klaviyoRead) flowDaily(ctx context.Context, from time.Time) error {
 	first, end := r.days(from)
 	for day := first; day.Before(end); day = day.AddDate(0, 0, klaviyoSeriesDays) {
 		last := klaviyoEarlier(day.AddDate(0, 0, klaviyoSeriesDays), end)
-		var out klaviyoReport
 		attributes := map[string]any{"statistics": klaviyoStatistics, "interval": "daily",
 			"timeframe":            map[string]string{"start": klaviyoDay(day), "end": klaviyoDay(last)},
 			"conversion_metric_id": r.s.ConversionMetricID}
-		if err := r.c.post(ctx, "/api/flow-series-reports", "flow-series-report", attributes, &out); err != nil {
-			return err
-		}
-		for _, result := range out.Data.Attributes.Results {
-			for i, at := range out.Data.Attributes.DateTimes {
-				date, ok := klaviyoDate(at, day, last)
-				if !ok {
-					continue
-				}
-				row := map[string]any{"flow_message_id": klaviyoText(result.Groupings["flow_message_id"]),
-					"send_channel": klaviyoText(result.Groupings["send_channel"]), "date": date,
-					"flow_id": klaviyoNull(result.Groupings["flow_id"])}
-				if !klaviyoFill(row, klaviyoStatistics, func(name string) any { return klaviyoAt(klaviyoSeries(result.Statistics[name]), i) }) {
-					continue
-				}
-				if err := r.put("flow_message_daily", row); err != nil {
-					return err
+		if err := r.c.reports(ctx, "/api/flow-series-reports", "flow-series-report", attributes, func(out klaviyoReport) error {
+			for _, result := range out.Data.Attributes.Results {
+				for i, at := range out.Data.Attributes.DateTimes {
+					date, ok := klaviyoDate(at, day, last)
+					if !ok {
+						continue
+					}
+					row := map[string]any{"flow_message_id": klaviyoText(result.Groupings["flow_message_id"]),
+						"send_channel": klaviyoText(result.Groupings["send_channel"]), "date": date,
+						"flow_id": klaviyoNull(result.Groupings["flow_id"])}
+					if !klaviyoFill(row, klaviyoStatistics, func(name string) any { return klaviyoAt(klaviyoSeries(result.Statistics[name]), i) }) {
+						continue
+					}
+					if err := r.put("flow_message_daily", row); err != nil {
+						return err
+					}
 				}
 			}
+			return nil
+		}); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -1263,27 +1268,28 @@ func (r klaviyoRead) segmentDaily(ctx context.Context, from time.Time) error {
 	for chunk := range slices.Chunk(segments, klaviyoMaxSegments) {
 		for day := first; day.Before(end); day = day.AddDate(0, 0, klaviyoSeriesDays) {
 			last := klaviyoEarlier(day.AddDate(0, 0, klaviyoSeriesDays), end)
-			var out klaviyoReport
 			attributes := map[string]any{"statistics": klaviyoSegmentStatistics, "interval": "daily",
 				"timeframe": map[string]string{"start": klaviyoDay(day), "end": klaviyoDay(last)},
 				"filter":    "any(segment_id," + string(encodeJSON(chunk)) + ")"}
-			if err := r.c.post(ctx, "/api/segment-series-reports", "segment-series-report", attributes, &out); err != nil {
-				return err
-			}
-			for _, result := range out.Data.Attributes.Results {
-				for i, at := range out.Data.Attributes.DateTimes {
-					date, ok := klaviyoDate(at, day, last)
-					if !ok {
-						continue
-					}
-					row := map[string]any{"segment_id": klaviyoText(result.Groupings["segment_id"]), "date": date}
-					if !klaviyoFill(row, klaviyoSegmentStatistics, func(name string) any { return klaviyoAt(klaviyoSeries(result.Statistics[name]), i) }) {
-						continue
-					}
-					if err := r.put("segment_daily", row); err != nil {
-						return err
+			if err := r.c.reports(ctx, "/api/segment-series-reports", "segment-series-report", attributes, func(out klaviyoReport) error {
+				for _, result := range out.Data.Attributes.Results {
+					for i, at := range out.Data.Attributes.DateTimes {
+						date, ok := klaviyoDate(at, day, last)
+						if !ok {
+							continue
+						}
+						row := map[string]any{"segment_id": klaviyoText(result.Groupings["segment_id"]), "date": date}
+						if !klaviyoFill(row, klaviyoSegmentStatistics, func(name string) any { return klaviyoAt(klaviyoSeries(result.Statistics[name]), i) }) {
+							continue
+						}
+						if err := r.put("segment_daily", row); err != nil {
+							return err
+						}
 					}
 				}
+				return nil
+			}); err != nil {
+				return err
 			}
 		}
 	}
@@ -1470,6 +1476,17 @@ func (c *klaviyoClient) page(ctx context.Context, target string) (klaviyoPage, e
 	return p, nil
 }
 
+func (c *klaviyoClient) nextTarget(base *url.URL, nextURL string) (string, error) {
+	if nextURL == "" {
+		return "", nil
+	}
+	next, err := url.Parse(nextURL)
+	if err != nil || next.Scheme != base.Scheme || next.Host != base.Host {
+		return "", refused(nil, "Klaviyo sent a page link to another host")
+	}
+	return next.RequestURI(), nil
+}
+
 // list reads every page of path with query, following each page's next
 // link: only one to Klaviyo's own host, so the key never goes elsewhere.
 func (c *klaviyoClient) list(ctx context.Context, path string, query url.Values, each func(klaviyoPage) error) error {
@@ -1489,13 +1506,33 @@ func (c *klaviyoClient) list(ctx context.Context, path string, query url.Values,
 		if err := each(p); err != nil {
 			return err
 		}
-		target = ""
-		if p.Links.Next != "" {
-			next, err := url.Parse(p.Links.Next)
-			if err != nil || next.Scheme != base.Scheme || next.Host != base.Host {
-				return refused(nil, "Klaviyo sent a page link to another host")
-			}
-			target = next.RequestURI()
+		target, err = c.nextTarget(base, p.Links.Next)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// reports reads every page of a reporting POST endpoint, following each
+// response's next link on Klaviyo's own host.
+func (c *klaviyoClient) reports(ctx context.Context, path, typ string, attributes map[string]any, each func(klaviyoReport) error) error {
+	base, err := url.Parse(c.k.base)
+	if err != nil {
+		return err
+	}
+	target := path
+	for target != "" {
+		var out klaviyoReport
+		if err := c.post(ctx, target, typ, attributes, &out); err != nil {
+			return err
+		}
+		if err := each(out); err != nil {
+			return err
+		}
+		target, err = c.nextTarget(base, out.Links.Next)
+		if err != nil {
+			return err
 		}
 	}
 	return nil
