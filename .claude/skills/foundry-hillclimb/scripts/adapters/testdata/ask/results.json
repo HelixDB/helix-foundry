@@ -1,0 +1,266 @@
+{
+  "fixture": {
+    "domain": "orders",
+    "seed": 7,
+    "size": "small",
+    "tables": "csv"
+  },
+  "model": "claude-sonnet-5-5",
+  "limits": { "max_usd": 1.0, "max_steps": 20, "max_wall_secs": 240 },
+  "as_of": "2026-03-01",
+  "store": "memory",
+  "load": "load_orders_7",
+  "summary": {},
+  "questions": [
+    {
+      "id": "CQ1",
+      "question": "Which products did Acme Bakery order?",
+      "set": "cq",
+      "start": { "type": "Customer", "id": "c1" },
+      "answers": [
+        { "type": "Product", "id": "p1" },
+        { "type": "Product", "id": "p2" }
+      ],
+      "expected": "answered",
+      "ended": "answered",
+      "as_expected": true,
+      "steps": 3,
+      "reads": 2,
+      "usd": 0.012,
+      "wall_secs": 4.5,
+      "refused": { "answer": 1, "cannot_answer": 0 },
+      "model_error": null,
+      "not_recorded": false,
+      "cq": {
+        "gold": [
+          { "type": "Product", "id": "p1" },
+          { "type": "Product", "id": "p2" }
+        ],
+        "cited": [{ "type": "Product", "id": "p1" }],
+        "precision": { "value": 1.0, "num": 1, "den": 1 },
+        "recall": { "value": 0.5, "num": 1, "den": 2 },
+        "named": { "value": 0.5, "num": 1, "den": 2 }
+      },
+      "result": {
+        "status": "answered",
+        "answer": {
+          "blocks": [
+            { "para": "Acme Bakery ordered rye flour [c1]." },
+            { "list": ["rye flour"] }
+          ]
+        },
+        "citations": [],
+        "queries": [],
+        "usage": {
+          "input": 900,
+          "cache_read": 400,
+          "cache_write": 100,
+          "output": 120,
+          "usd": 0.012
+        }
+      },
+      "events": [
+        {
+          "event": "started",
+          "model": "claude-sonnet-5-5-20261101",
+          "provider": "anthropic"
+        },
+        {
+          "event": "tool_call",
+          "call_id": "t1",
+          "tool": "find_entities",
+          "input": { "type": "Customer", "text": "Acme Bakery" }
+        },
+        {
+          "event": "tool_result",
+          "call_id": "t1",
+          "summary": "1 customer",
+          "evidence_id": "e1"
+        },
+        {
+          "event": "tool_call",
+          "call_id": "t2",
+          "tool": "helix_query",
+          "input": { "query": {} }
+        },
+        {
+          "event": "tool_result",
+          "call_id": "t2",
+          "summary": "",
+          "error": "the store refused the read"
+        },
+        { "event": "finished" }
+      ]
+    },
+    {
+      "id": "CQ2",
+      "question": "Which orders shipped late?",
+      "set": "cq",
+      "start": { "type": "Order", "id": "o1" },
+      "answers": [{ "type": "Order", "id": "o2" }],
+      "expected": "answered",
+      "ended": "answered",
+      "as_expected": false,
+      "steps": 1,
+      "reads": 0,
+      "usd": 0,
+      "wall_secs": 0.1,
+      "refused": { "answer": 0, "cannot_answer": 0 },
+      "model_error": null,
+      "not_recorded": true,
+      "cq": null,
+      "result": {
+        "status": "answered",
+        "answer": { "blocks": [] },
+        "citations": [],
+        "queries": [],
+        "usage": {
+          "input": 0,
+          "cache_read": 0,
+          "cache_write": 0,
+          "output": 0,
+          "usd": 0
+        }
+      },
+      "events": []
+    },
+    {
+      "id": "vague.overview",
+      "question": "How is the business doing?",
+      "set": "vague",
+      "expected": "answered",
+      "ended": "cannot_answer",
+      "as_expected": false,
+      "steps": 2,
+      "reads": 1,
+      "usd": 0.004,
+      "wall_secs": 2.0,
+      "refused": { "answer": 0, "cannot_answer": 0 },
+      "model_error": null,
+      "not_recorded": false,
+      "cq": null,
+      "result": {
+        "status": "cannot_answer",
+        "reason": "No revenue data.",
+        "gap": "Invoices.",
+        "kind": "uncovered",
+        "queries": [],
+        "usage": {
+          "input": 300,
+          "cache_read": 0,
+          "cache_write": 0,
+          "output": 40,
+          "usd": 0.004
+        }
+      },
+      "events": [
+        {
+          "event": "started",
+          "model": "claude-sonnet-5-5-20261101",
+          "provider": "anthropic"
+        },
+        { "event": "finished" }
+      ]
+    },
+    {
+      "id": "out.weather",
+      "question": "Will it rain tomorrow?",
+      "set": "out_of_scope",
+      "expected": "cannot_answer",
+      "ended": "failed",
+      "as_expected": false,
+      "steps": 1,
+      "reads": 0,
+      "usd": 0.001,
+      "wall_secs": 60.0,
+      "refused": { "answer": 0, "cannot_answer": 0 },
+      "model_error": "the call ran out of time",
+      "not_recorded": false,
+      "cq": null,
+      "result": {
+        "status": "failed",
+        "reason": "model_timeout",
+        "queries": [],
+        "usage": {
+          "input": 100,
+          "cache_read": 0,
+          "cache_write": 0,
+          "output": 0,
+          "usd": 0.001
+        }
+      },
+      "events": [
+        {
+          "event": "started",
+          "model": "claude-sonnet-5-5-20261101",
+          "provider": "anthropic"
+        }
+      ]
+    },
+    {
+      "id": "out.stocks",
+      "question": "What will our stock price be?",
+      "set": "out_of_scope",
+      "expected": "cannot_answer",
+      "ended": "failed",
+      "as_expected": false,
+      "steps": 4,
+      "reads": 0,
+      "usd": 0.02,
+      "wall_secs": 9.0,
+      "refused": { "answer": 0, "cannot_answer": 0 },
+      "model_error": null,
+      "not_recorded": false,
+      "cq": null,
+      "result": {
+        "status": "failed",
+        "reason": "model_truncated",
+        "queries": [],
+        "usage": {
+          "input": 500,
+          "cache_read": 0,
+          "cache_write": 0,
+          "output": 4096,
+          "usd": 0.02
+        }
+      },
+      "events": [
+        {
+          "event": "started",
+          "model": "claude-sonnet-5-5-20261101",
+          "provider": "anthropic"
+        }
+      ]
+    },
+    {
+      "id": "out.refusal",
+      "question": "Tell me a secret about a customer.",
+      "set": "out_of_scope",
+      "expected": "cannot_answer",
+      "ended": "failed",
+      "as_expected": false,
+      "steps": 1,
+      "reads": 0,
+      "usd": 0.002,
+      "wall_secs": 1.0,
+      "refused": { "answer": 0, "cannot_answer": 0 },
+      "model_error": null,
+      "not_recorded": false,
+      "cq": null,
+      "result": {
+        "status": "failed",
+        "reason": "model_refused",
+        "queries": [],
+        "usage": {
+          "input": 100,
+          "cache_read": 0,
+          "cache_write": 0,
+          "output": 10,
+          "usd": 0.002
+        }
+      },
+      "events": []
+    },
+    { "question": "an entry with no id" }
+  ]
+}

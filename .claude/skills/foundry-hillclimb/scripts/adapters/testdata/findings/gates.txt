@@ -1,0 +1,25 @@
+building findings-eval
+gate                                              threshold (plan §14)                    measured                                                                                                                                                                                              result    live
+------------------------------------------------  --------------------------------------  ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------  ------    ----
+Recall of planted decisions                       10/10                                   9/10                                                                                                                                                                                                  FAIL      8/9
+Swarm on acme.json, live: lenses                  reported                                pricing: stopped done after 12 calls, 30 reads (3 refused as invalid), $0.4100, 1 refused proposals; churn: stopped cap after 20 calls, 0 reads (0 refused as invalid), $0.9000, 0 refused proposals  PASS
+Swarm on acme.json, live: decisions proven        reported                                4 verified (2 decisions) of 8 proposals by 2 agents; ended done                                                                                                                                       PASS
+Swarm on acme.json, live: cost per run            ≤ $2.00                                 $1.3100 (30 reads, 0 not recorded)                                                                                                                                                                    PASS
+Churn across re-loads                             ≤ 5%                                    3.0%                                                                                                                                                                                                  PASS
+Hunter, recorded model run: V6, V7, X13 proposed  all three proposed; >= 50%              2 proposed (most in a run 2): V6 proposed, 80% in the intent; V7 proposed, 40% in the intent; X13 not proposed                                                                                        FAIL
+Hunter, scripted model                            V6, V7, X13 proposed; no-op baseline 0  found map[V6:true V7:true X13:true]; baseline map[V6:false V7:false X13:false]                                                                                                                        PASS
+Decision flip read                                reported, not a gate                    not found                                                                                                                                                                                             REPORTED
+Hunt coverage                                     ≤ ⌈hits/20⌉ runs                        skipped: needs the test database                                                                                                                                                                      PENDING
+
+5 pass, 2 fail, 1 pending, 1 reported
+
+Recall of planted decisions (FAIL):
+  - P3 not found
+  - P9 found late
+
+Hunter, recorded model run: V6, V7, X13 proposed (FAIL):
+  - V7: 40% of its new subjects are in the planted intent
+  - X13 was not proposed
+
+Decision flip read (REPORTED):
+  - no flip in the recording

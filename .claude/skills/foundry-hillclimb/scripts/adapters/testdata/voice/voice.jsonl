@@ -1,0 +1,7 @@
+{"scenario":"greeting","run":0,"reply":"Hi. Ask me about your orders.","words":6,"failed":null}
+{"scenario":"greeting","run":1,"reply":"Great question! I'd be happy to help.","words":7,"failed":["filler","tone"],"judge":"Chirpy support-bot opener."}
+{"scenario":"load_not_ready","run":0,"reply":"","words":0,"failed":["empty","tone","wobble"],"judge":"Says nothing."}
+{"scenario":"load_not_ready","run":1,"reply":"","words":0,"failed":null,"error":"judge: no JSON in \"ok\""}
+{"scenario":"ideas","run":0,"reply":"","words":0,"failed":null,"error":"the model call failed"}
+{"run":3}
+not json

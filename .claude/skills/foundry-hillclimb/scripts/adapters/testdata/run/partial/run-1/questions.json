@@ -1,0 +1,8 @@
+{
+  "questions_asked": 1,
+  "must_ask_recall": { "value": 1, "num": 2, "den": 2 },
+  "unneeded_questions": 0,
+  "round_valid": false,
+  "round_errors": ["option labels repeat"],
+  "coverage": []
+}

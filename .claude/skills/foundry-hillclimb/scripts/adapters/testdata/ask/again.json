@@ -1,0 +1,51 @@
+{
+  "fixture": {
+    "domain": "orders",
+    "seed": 7,
+    "size": "small",
+    "tables": "csv"
+  },
+  "model": "claude-sonnet-5-5",
+  "as_of": "2026-03-01",
+  "store": "http://helix.example.test:6969",
+  "load": "load_orders_7",
+  "summary": {},
+  "questions": [
+    {
+      "id": "CQ1",
+      "question": "Which products did Acme Bakery order?",
+      "set": "cq",
+      "start": { "type": "Customer", "id": "c1" },
+      "answers": [{ "type": "Product", "id": "p1" }],
+      "expected": "answered",
+      "ended": "budget_exhausted",
+      "as_expected": false,
+      "steps": 20,
+      "reads": 12,
+      "usd": 1.0,
+      "wall_secs": 120.0,
+      "refused": { "answer": 0, "cannot_answer": 0 },
+      "model_error": null,
+      "not_recorded": false,
+      "cq": {
+        "gold": [{ "type": "Product", "id": "p1" }],
+        "cited": [],
+        "precision": { "value": 1.0, "num": 0, "den": 0 },
+        "recall": { "value": 0.0, "num": 0, "den": 1 },
+        "named": { "value": 0.0, "num": 0, "den": 1 }
+      },
+      "result": {
+        "status": "budget_exhausted",
+        "queries": [],
+        "usage": {
+          "input": 9000,
+          "cache_read": 0,
+          "cache_write": 0,
+          "output": 900,
+          "usd": 1.0
+        }
+      },
+      "events": []
+    }
+  ]
+}

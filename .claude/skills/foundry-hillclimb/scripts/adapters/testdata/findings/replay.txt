@@ -1,0 +1,6 @@
+true      metric_shift   decision acme/orders/price-change
+    Prices rose 8% after the March review.
+false     rule_break     note     acme/orders/late-ship
+    Two orders shipped after their promised date.
+    rejected: {Reason:no_evidence Detail:the rows don't say}
+2 signals, 1 verified, 0 notes

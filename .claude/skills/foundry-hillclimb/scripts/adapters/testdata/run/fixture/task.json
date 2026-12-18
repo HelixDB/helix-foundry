@@ -1,0 +1,5 @@
+{
+  "workflow": "Track Acme Hardware's orders and shipments.",
+  "goals": ["Which orders shipped late?", "Who are the top customers?"],
+  "sources": []
+}

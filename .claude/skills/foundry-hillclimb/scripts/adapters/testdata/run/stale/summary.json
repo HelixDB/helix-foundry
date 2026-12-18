@@ -1,0 +1,44 @@
+{
+  "sessions": [
+    {
+      "run": 1,
+      "wall_secs": 12.0,
+      "tool_calls": 1,
+      "usage": {
+        "input": 900,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 80,
+        "usd": 0.03
+      },
+      "outcome": "scored",
+      "status": "stale_draft",
+      "scores": {
+        "validity": "invalid",
+        "stage": "parse",
+        "errors": ["empty draft"]
+      }
+    },
+    {
+      "run": 2,
+      "wall_secs": 40.0,
+      "tool_calls": 1,
+      "usage": {
+        "input": 3000,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 700,
+        "usd": 0.15
+      },
+      "outcome": "scored",
+      "status": "done",
+      "scores": {
+        "validity": "invalid",
+        "stage": "check",
+        "errors": ["link Order.customer names no type"]
+      }
+    }
+  ],
+  "valid": { "value": 0, "num": 0, "den": 2 },
+  "metrics": {}
+}

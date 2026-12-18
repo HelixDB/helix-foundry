@@ -1,0 +1,1 @@
+ok  	github.com/example/findings	0.012s

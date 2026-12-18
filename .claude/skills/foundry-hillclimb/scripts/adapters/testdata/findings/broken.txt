@@ -1,0 +1,18 @@
+building findings-eval
+gate                                         threshold (plan §14)                               measured                                                  result
+-------------------------------------------  -------------------------------------------------  --------------------------------------------------------  ------
+Drafts, recorded model                       recall (average) ≥ 0.8; precision (average) ≥ 0.9  did not run                                               FAIL
+Planted Acme: recall P1-P5, P9-P13 (replay)  100% (10/10), replayed and live                    dial tcp 127.0.0.1:3306: connect: connection refused      FAIL
+Planted Acme: recall P1-P5, P9-P13 (live)    100% (10/10), replayed and live                    7/10                                                      FAIL
+Hunter harness, scripted model               V6, V7, X13 proposed; no-op baseline 0             replay hunter: no answer recorded for call 3              FAIL
+VC missed deals                              see §14                                            open testdata/vc/planted.json: no such file or directory  FAIL
+VC 5k: every hit within ⌈hits/20⌉ runs       ≤ ⌈hits/20⌉ runs                                   4 runs for 120 hits (limit 6)                             PASS
+Churn across re-loads                        ≤ 5%                                               9.0%                                                      FAIL
+
+1 pass, 6 fail, 0 pending
+
+Drafts, recorded model (FAIL):
+  - FAIL github.com/acme/api [build failed]
+
+Planted Acme: recall P1-P5, P9-P13 (live) (FAIL):
+  - P3 not found

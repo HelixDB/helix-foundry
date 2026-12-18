@@ -1,0 +1,10 @@
+=== RUN   TestDraftScoring
+DRAFT-MODEL anthropic claude-sonnet-5-5
+DRAFT-WORDS late-renewals when 1: a renewal signed after its term ended
+DRAFT-FOUND late-renewals found=[V6 V7] meant=[V6 V7 X13]
+DRAFT-SCORE late-renewals recall=0.6667 precision=1.0000 found=2 meant=3 cost=41000 status="drafted"
+DRAFT-SCORE quiet-churn recall=1.0000 precision=1.0000 found=0 meant=0 cost=12000 status="failed: the model provider couldn't answer: unavailable"
+DRAFT-SCORE long-hunt recall=0.0000 precision=1.0000 found=0 meant=2 cost=90000 status="failed: the hunt was too long for the model to write in one answer: write it shorter, with fewer branches"
+DRAFT-SCORE vague-ask recall=0.0000 precision=1.0000 found=0 meant=1 cost=30000 status="cannot: too_vague"
+DRAFT-AVERAGE recall=0.4167 precision=1.0000 cost=173000 drafts=4
+--- PASS: TestDraftScoring (12.00s)

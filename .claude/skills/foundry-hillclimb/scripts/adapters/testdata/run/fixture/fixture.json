@@ -1,0 +1,7 @@
+{
+  "domain": "orders",
+  "seed": 3,
+  "size": "small",
+  "tables": "csv_declared",
+  "naming": "opaque"
+}

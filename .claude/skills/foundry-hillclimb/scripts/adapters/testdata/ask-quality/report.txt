@@ -1,0 +1,29 @@
+E3: asking 3 questions in 3 samples
+{
+  "answers": {
+    "current.refresh.title.0": [
+      { "fared": "correct", "cited": { "supporting": 2, "checked": 2, "held": 0 } },
+      { "fared": { "wrong": { "from_now": true } }, "cited": { "supporting": 0, "checked": 1, "held": 1 } },
+      { "fared": { "stale": { "changed": "prompt" } }, "cited": { "supporting": 0, "checked": 0, "held": 0 } }
+    ],
+    "asof.history.manager.1": [
+      { "fared": "abstain", "cited": { "supporting": 0, "checked": 0, "held": 0 } },
+      { "fared": "build", "cited": { "supporting": 1, "checked": 2, "held": 0 } },
+      { "fared": "error", "cited": { "supporting": 0, "checked": 0, "held": 0 } }
+    ],
+    "asof.refresh.city.2": [
+      { "fared": "correct", "cited": { "supporting": 1, "checked": 1, "held": 0 } },
+      { "fared": "nonsense", "cited": { "supporting": 0, "checked": 0, "held": 0 } },
+      { "fared": "correct", "cited": { "supporting": 1, "checked": 1, "held": 0 } }
+    ]
+  },
+  "usd": 0.84,
+  "observations": {},
+  "judged": {
+    "verdicts": { "asof.history.manager.1#1": "correct", "asof.history.manager.1#2": null },
+    "rates": {},
+    "spent": 0,
+    "refused": 0
+  },
+  "recording": { "spent": 0.1, "unrecorded": ["asof.refresh.city.2#2"] }
+}
