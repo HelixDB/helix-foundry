@@ -1151,6 +1151,16 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 		}
 	}
 	if err := c.use(ctx, cacheDir, keys, len(pins) > 0); err != nil {
+		// A pinned snapshot that is gone names the table it held.
+		var missing *MissingSnapshotError
+		if errors.As(err, &missing) {
+			for _, pin := range read {
+				if pin.S3Key == missing.Key {
+					missing.ConnectorID, missing.ConnectorName, missing.Table = pin.ConnectorID, names[pin.ConnectorID], pin.Table
+					break
+				}
+			}
+		}
 		return nil, nil, err
 	}
 	return out, read, nil
