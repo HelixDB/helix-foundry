@@ -89,6 +89,7 @@ import {
   keyLabel,
   lastSyncedAt,
   liveSyncs,
+  manualOnly,
   noTlsLabel,
   pausedReason,
   readsThroughApp,
@@ -135,6 +136,8 @@ function details(
             }
           : { label: "Credential", value: c.secretHint, mono: true },
     ];
+  if (manualOnly(c))
+    items.push({ label: "Syncs", value: "Only when you press Sync now" });
   if (c.account && c.kind === "github")
     items.push({
       label: "GitHub App",

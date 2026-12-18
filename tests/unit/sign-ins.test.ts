@@ -15,6 +15,7 @@ import {
   codeStale,
   connectedPath,
   failureCode,
+  finishRequest,
   isProviderUrl,
   needsSignIn,
   readConnect,
@@ -25,6 +26,7 @@ import {
   startAndAuthorize,
   isSignInKind,
   keyInstead,
+  leftOutRefusal,
   providerName,
   widenRefusal,
   widensReach,
@@ -149,6 +151,52 @@ describe("the callback's URL", () => {
     expect(codeStale({ ...ENTRY, error: "access_denied", at: 0 }, 1e9)).toBe(
       false,
     );
+  });
+});
+
+describe("a new connection's choice of syncs", () => {
+  const MANUAL: ConnectEntry = { ...ENTRY, manual: true };
+
+  it("is kept in the tab's entry, true or not at all", () => {
+    const s = storage();
+    writeConnect(s, MANUAL);
+    expect(readConnect(s)?.manual).toBe(true);
+    for (const v of [false, "true", 1, null]) {
+      s.setItem(CONNECT_KEY, JSON.stringify({ ...ENTRY, manual: v }));
+      expect(readConnect(s), String(v)).not.toHaveProperty("manual");
+    }
+  });
+
+  it("crosses the provider's return with the code", () => {
+    const s = storage();
+    writeConnect(s, MANUAL);
+    captureCallback(
+      new URL("/connect/callback?connect_code=abc", "https://foundry.test"),
+      s,
+      () => {},
+      7,
+    );
+    expect(readConnect(s)).toEqual({ ...MANUAL, code: "abc", at: 7 });
+  });
+
+  it("makes the finish's connector manual only, with a code alone", () => {
+    expect(finishRequest({ ...MANUAL, code: "abc" })).toEqual({
+      connectCode: "abc",
+      syncEverySeconds: "-1",
+    });
+    // Automatic, the default: the backend's schedule, due at once.
+    expect(finishRequest({ ...ENTRY, code: "abc" })).toEqual({
+      connectCode: "abc",
+    });
+    // A decline makes nothing, and signing in again keeps the schedule.
+    expect(finishRequest({ ...MANUAL, error: "access_denied" })).toEqual({
+      error: "access_denied",
+    });
+    expect(
+      finishRequest({ ...MANUAL, connectorId: "conn_1", code: "abc" }),
+    ).toEqual({ connectCode: "abc" });
+    // Nothing came back yet: nothing to finish with.
+    expect(finishRequest(MANUAL)).toBeNull();
   });
 });
 
@@ -624,6 +672,25 @@ describe("widening a signed-in connector", () => {
       }),
     ).toBe(
       "Only Ada Lovelace, whose Notion access it reads with, can add tables, sync every table or read every shared page. You can remove some.",
+    );
+  });
+
+  it("says only its member syncs a table it leaves out again", () => {
+    expect(
+      leftOutRefusal({
+        kind: "github",
+        account: { connectedBy: "Ada Lovelace" },
+      }),
+    ).toBe(
+      "Only Ada Lovelace, whose GitHub access it reads with, can sync a table it leaves out. You can leave more out.",
+    );
+    expect(
+      leftOutRefusal({
+        kind: "linear",
+        account: { connectedBy: "a former member" },
+      }),
+    ).toBe(
+      "Only the member who connected it, whose Linear access it reads with, can sync a table it leaves out. You can leave more out.",
     );
   });
 

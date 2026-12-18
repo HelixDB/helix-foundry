@@ -48,8 +48,10 @@ spec:
             {{- end }}
           ports:
             - { name: http, containerPort: 8080 }
+          # Ready once its store is open and migrated: the headless Service
+          # names it, and foundry's wait-for-helix starts, only then.
           readinessProbe:
-            tcpSocket: { port: 8080 }
+            httpGet: { path: /readyz, port: 8080 }
             periodSeconds: 3
           resources: {{- toYaml .Values.resources.helix | nindent 12 }}
           volumeMounts:

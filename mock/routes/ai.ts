@@ -912,6 +912,14 @@ export function draftFailure(ws: string, failure: "refused" | "auth"): string {
     : `${p} is unavailable; Helix will retry`;
 }
 
+/**
+ * A draft's model call the agent warned failed as unavailable with HTTP
+ * 500, worded as the WFE's DraftCallFailure.
+ */
+export function draftCallFailure(ws: string): string {
+  return `${aiLabel(ws)} was unavailable for the last model call (HTTP 500); Helix will retry`;
+}
+
 const PRINTABLE = /^[\x20-\x7e]*$/;
 const USD = /^(\d{1,7})(?:\.(\d{1,3}))?$/;
 

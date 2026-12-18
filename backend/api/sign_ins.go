@@ -63,6 +63,8 @@ const (
 	// The longest discovery problem and account label kept.
 	maxDiscoveryProblemChars = 512
 	maxAccountLabelChars     = 255
+	// signInLeavesNoTablesOut refuses excluded_tables on a sign-in.
+	signInLeavesNoTablesOut = "a sign-in connects every table: leave tables out on the connector's page once it is connected"
 )
 
 var connectorSignIns = promauto.NewCounterVec(prometheus.CounterOpts{
@@ -106,6 +108,11 @@ func (s *Service) StartConnectorSignIn(ctx context.Context, req *foundryv1.Start
 			return nil, status.Errorf(codes.InvalidArgument, "client_token must be at most %d characters", maxClientTokenLength)
 		}
 		si.ClientToken = &token
+	}
+	// Tables are left out of a connector, not a sign-in (the finish
+	// discovers them): refused rather than dropped.
+	if len(req.GetConfig().GetExcludedTables().GetTables()) > 0 {
+		return nil, status.Error(codes.InvalidArgument, signInLeavesNoTablesOut)
 	}
 	if connectorID := req.GetConnectorId(); connectorID != "" {
 		if req.GetName() != "" || req.GetConfig().GetKind() != nil {
@@ -268,7 +275,10 @@ func (s *Service) AuthorizeConnectorSignIn(ctx context.Context, req *foundryv1.A
 // refreshed or doubled callback or a retry included, returns it as it
 // stands, so no second code is spent and a connection is never undone. The
 // finish runs past the caller's going away, within signInFinishTimeout
-// (finishSignIn), and the sign-in is returned as it ended.
+// (finishSignIn), and the sign-in is returned as it ended. sync_every_seconds
+// is the new connector's schedule, as CreateConnector takes it (-1 manual
+// only: never due, so nothing reads the source until someone syncs it),
+// checked before the claim, so a refusal spends no code.
 func (s *Service) FinishConnectorSignIn(ctx context.Context, req *foundryv1.FinishConnectorSignInRequest) (*foundryv1.ConnectorSignInResponse, error) {
 	catalog, keyring, err := s.connectors(req.GetWorkspaceId())
 	if err != nil {
@@ -282,6 +292,15 @@ func (s *Service) FinishConnectorSignIn(ctx context.Context, req *foundryv1.Fini
 	if current, _ := si.StatusAt(now, now.Add(-signInStale)); current != foundrymodel.ConnectorSignInAuthorizing {
 		return signInResponse(si, caller.UserID)
 	}
+	var schedule *foundrymodel.ConnectorScheduleUpdate
+	if req.SyncEverySeconds != nil {
+		if si.ConnectorID != nil {
+			return nil, status.Error(codes.InvalidArgument, "signing a connector in again keeps its schedule; change it on its page")
+		}
+		if schedule, err = s.scheduleUpdate(ctx, si.WorkspaceID, req.GetSyncEverySeconds()); err != nil {
+			return nil, err
+		}
+	}
 	err = s.deps.DB.ClaimConnectorSignIn(ctx, si.WorkspaceID, si.ID)
 	switch {
 	case errors.Is(err, foundrystore.ErrNotFound):
@@ -291,7 +310,7 @@ func (s *Service) FinishConnectorSignIn(ctx context.Context, req *foundryv1.Fini
 	default:
 		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), signInFinishTimeout)
 		defer cancel()
-		if err := s.finishSignIn(finishCtx, catalog, keyring, si, req.GetConnectCode(), req.GetError()); err != nil {
+		if err := s.finishSignIn(finishCtx, catalog, keyring, si, schedule, req.GetConnectCode(), req.GetError()); err != nil {
 			return nil, err
 		}
 	}
@@ -315,9 +334,9 @@ func (s *Service) FinishConnectorSignIn(ctx context.Context, req *foundryv1.Fini
 //     id, or where either id is unknown, has the next sync read in full;
 //  5. Discover's failure is kept, in Foundry's words, as the sign-in's
 //     discovery problem, and doesn't stop it;
-//  6. one transaction creates the connector, due to sync now, or signs the
-//     existing one in again, and connects the sign-in
-//     (ConnectConnectorSignIn).
+//  6. one transaction creates the connector, due to sync now unless
+//     schedule makes it manual only, or signs the existing one in again,
+//     and connects the sign-in (ConnectConnectorSignIn).
 //
 // A failure ends it failed with a fixed code, never the provider's text, and
 // an account it saved goes to the purge, unless the connector reads with it
@@ -328,7 +347,7 @@ func (s *Service) FinishConnectorSignIn(ctx context.Context, req *foundryv1.Fini
 // sign-in sees waited out only briefly (connector.Interactive); each write
 // that records the outcome has a time of its own (recordContext).
 func (s *Service) finishSignIn(ctx context.Context, catalog *connector.Catalog, keyring *secretbox.Keyring,
-	si *foundrymodel.ConnectorSignIn, code, callbackError string) error {
+	si *foundrymodel.ConnectorSignIn, schedule *foundrymodel.ConnectorScheduleUpdate, code, callbackError string) error {
 	ctx = connector.Interactive(ctx)
 	ws := si.WorkspaceID
 	if code == "" {
@@ -443,8 +462,14 @@ func (s *Service) finishSignIn(ctx context.Context, catalog *connector.Catalog, 
 		// kind that needs none does.
 		c := &foundrymodel.Connector{ID: id.New(), WorkspaceID: ws, Kind: si.Kind, Name: si.Name, Config: src.Settings,
 			CreatedByUserID: &si.CreatedByUserID, Account: &signedIn}
-		now := time.Now()
-		c.NextSyncAt = &now
+		if schedule != nil {
+			c.SyncEverySeconds = schedule.SyncEverySeconds
+		}
+		// Due now, as CreateConnector schedules one, unless manual only.
+		if c.SyncEverySeconds == nil || *c.SyncEverySeconds != 0 {
+			now := time.Now()
+			c.NextSyncAt = &now
+		}
 		if c.SecretCiphertext, c.SecretKeyID, err = keyring.Seal(nil, connector.SecretContext(c.ID)); err != nil {
 			return fail(foundrymodel.SignInUnavailable, fmt.Errorf("seal the connector's empty credential: %w", err))
 		}

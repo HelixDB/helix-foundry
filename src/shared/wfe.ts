@@ -132,6 +132,22 @@ export type SignUpWithPasswordRequest = {
   application: AuthApplication;
 };
 /**
+ * v1CompleteInvitationSignUpRequest: POST
+ * /v1/auth/password:complete-invitation. Sets the first password of an
+ * invited account that has never signed in, with the `password_setup`
+ * session the WFE's /invited landing handed the site, then signs in as
+ * SignInWithPassword does. A session that ran out or was used is
+ * FAILED_PRECONDITION or UNAUTHENTICATED, a password WorkOS refuses
+ * INVALID_ARGUMENT with its reasons.
+ */
+export type CompleteInvitationSignUpRequest = {
+  session: string;
+  password: string;
+  firstName?: string;
+  lastName?: string;
+  application: AuthApplication;
+};
+/**
  * v1PasswordAuthResponse, both password calls' answer: tokens, or none and
  * one of an exchange's two detours. emailVerificationRequired comes with the
  * `sessionId` VerifyEmail takes the emailed code under.
@@ -1320,11 +1336,13 @@ export type HubSpotConnectorConfig = {
 /**
  * v1SevdeskConnectorConfig: a sevdesk account's bookkeeping, read with an
  * API token (32 hexadecimal characters, from Erweiterungen › API); the
- * connector reads everything the token's user may read.
+ * connector reads the chosen tables (empty is every table) the token's
+ * user may read, and asks sevdesk for no other list.
  */
 export type SevdeskConnectorConfig = {
   // Write-only.
   apiKey?: string;
+  tables?: string[];
 };
 /**
  * v1SalesforceConnectorConfig: a Salesforce org, signed in with the client
@@ -1817,10 +1835,18 @@ export type EventSourceCapacity = {
   maxBytes?: string;
 };
 /**
- * v1ConnectorConfig: a proto oneof, so exactly one kind is set. Responses
- * rebuild it from stored settings, so write-only fields come back empty.
+ * v1ConnectorExcludedTables: the tables a connector leaves out, never read
+ * nor stored, for a kind whose settings don't choose tables (not an API
+ * source, a SharePoint Server connection or Slack through Helix's app). On
+ * an update, left out keeps what is stored; set, even empty, replaces it.
  */
-export type ConnectorConfig =
+export type ConnectorExcludedTables = { tables?: string[] };
+/**
+ * v1ConnectorConfig: a proto oneof, so exactly one kind is set, beside the
+ * tables it leaves out. Responses rebuild it from stored settings, so
+ * write-only fields come back empty.
+ */
+export type ConnectorConfig = (
   | { stripe: StripeConnectorConfig }
   | { workos: WorkOSConnectorConfig }
   | { posthog: PostHogConnectorConfig }
@@ -1858,7 +1884,8 @@ export type ConnectorConfig =
   | { metaAds: MetaAdsConnectorConfig }
   | { googleAds: GoogleAdsConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }
-  | { sevdesk: SevdeskConnectorConfig };
+  | { sevdesk: SevdeskConnectorConfig }
+) & { excludedTables?: ConnectorExcludedTables };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {
@@ -1891,6 +1918,8 @@ export type ConnectorTable = {
   // int64, database tests only: the database's own estimate of the table's
   // rows, a hint that may be well off; missing when it keeps none.
   estimatedRows?: string;
+  // The connector leaves it out (ConnectorConfig.excludedTables).
+  excluded?: boolean;
 };
 /** v1ConnectorDiscovery: what a source exposes to the credential. */
 export type ConnectorDiscovery = {
@@ -2122,8 +2151,18 @@ export type TestConnectorResponse = {
   discovery?: ConnectorDiscovery | null;
   config?: ConnectorConfig | null;
 };
-/** v1WfeServiceCreateConnectorBody: POST .../foundry/connectors (tests first). */
-export type CreateConnectorRequest = { name: string; config: ConnectorConfig };
+/**
+ * v1WfeServiceCreateConnectorBody: POST .../foundry/connectors (tests
+ * first). `syncEverySeconds` (int64) is set with the connector: "-1"
+ * manual only, so nothing syncs until someone asks; unset, "0" (the plan's
+ * interval) or a positive interval first syncs at the scheduler's next
+ * tick. A connector its source pushes to refuses it.
+ */
+export type CreateConnectorRequest = {
+  name: string;
+  config: ConnectorConfig;
+  syncEverySeconds?: string;
+};
 /**
  * v1WfeServiceUpdateConnectorBody: PATCH .../foundry/connectors/{id}. A
  * config replaces settings and credential together, tested first; a blank
@@ -2301,11 +2340,15 @@ export type AuthorizeConnectorSignInResponse = { url: string };
  * FoundryServiceFinishConnectorSignInBody: POST .../sign-ins/{id}:finish,
  * from the callback: its `connectCode`, or its `error` when it came back
  * without one (access_denied: declined). A repeat returns the sign-in as it
- * stands.
+ * stands. `syncEverySeconds` (int64) is the new connector's schedule, as
+ * CreateConnectorRequest's ("-1" manual only, so nothing syncs until
+ * someone asks), checked before the code is spent; a sign-in that signs a
+ * connector in again refuses it.
  */
-export type FinishConnectorSignInRequest =
+export type FinishConnectorSignInRequest = (
   | { connectCode: string }
-  | { error: string };
+  | { error: string }
+) & { syncEverySeconds?: string };
 
 // ---------------------------------------------------------------- Ontology: versions and generations
 
@@ -2540,7 +2583,9 @@ export type OntologyGenerationPhase =
   | "ONTOLOGY_GENERATION_PHASE_PREVIEWING"
   | "ONTOLOGY_GENERATION_PHASE_EVALUATING"
   | "ONTOLOGY_GENERATION_PHASE_CHECKING"
-  | "ONTOLOGY_GENERATION_PHASE_FINISHING";
+  | "ONTOLOGY_GENERATION_PHASE_FINISHING"
+  // The agent's turn has started and waits for the model's first answer.
+  | "ONTOLOGY_GENERATION_PHASE_WAITING";
 
 /** v1OntologyGenerationStop: why a draft stopped early. */
 export type OntologyGenerationStop =
@@ -2592,6 +2637,11 @@ export type OntologyGenerationProgress = {
   // finished. A stopped draft lists what it left out in its definition.
   stopped?: OntologyGenerationStop;
   updatedAt?: string | null;
+  // The turn's last model call that failed, in Helix's words (the provider,
+  // what went wrong and its HTTP status, never what it wrote; whether Helix
+  // retries); "" while none has and once the model has answered since. A
+  // new attempt keeps the one before's until its model answers.
+  failedCall?: string;
 };
 
 /**

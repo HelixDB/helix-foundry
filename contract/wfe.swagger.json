@@ -48,6 +48,39 @@
         ]
       }
     },
+    "/v1/auth/password:complete-invitation": {
+      "post": {
+        "operationId": "WfeService_CompleteInvitationSignUp",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1PasswordAuthResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "description": "Sets the first password for an invited account that has never signed in,\nusing the short-lived session issued by the emailed invitation link.",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1CompleteInvitationSignUpRequest"
+            }
+          }
+        ],
+        "tags": [
+          "WfeService"
+        ]
+      }
+    },
     "/v1/auth/login:start": {
       "post": {
         "operationId": "WfeService_StartLogin",
@@ -1714,6 +1747,27 @@
       "default": "AUTH_PROVIDER_UNSPECIFIED",
       "description": "- AUTH_PROVIDER_SSO: Single sign-on through the IdP of the workspace that verified the email's domain.",
       "title": "AuthProvider names a supported identity provider"
+    },
+    "v1CompleteInvitationSignUpRequest": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string"
+        },
+        "firstName": {
+          "type": "string"
+        },
+        "lastName": {
+          "type": "string"
+        },
+        "application": {
+          "$ref": "#/definitions/v1AuthApplication"
+        }
+      },
+      "description": "Sets the first password for an invited account that has never signed in,\nusing the short-lived session issued by the emailed invitation link."
     },
     "v1DatabaseReference": {
       "type": "object",

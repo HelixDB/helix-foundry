@@ -46,6 +46,7 @@ export type PreviewCue<K> =
  * shows, its own link holds it and another link switches to it after a
  * shorter rest, so the rows a pointer crosses on its way to the card don't.
  * Leaving gives the pointer time to reach the card, which holds it open.
+ * A cue that changes nothing returns `s` itself, so nothing re-renders.
  *
  * @example
  * previewIntent({ at: "idle" }, { type: "enter", key: "dashboards" });
@@ -57,13 +58,17 @@ export function previewIntent<K>(
 ): PreviewIntent<K> {
   switch (cue.type) {
     case "enter":
-      return s.at === "idle" || s.at === "waiting"
-        ? { at: "waiting", key: cue.key }
-        : s.key === cue.key
-          ? { at: "open", key: s.key }
-          : s.at === "switching" && s.next === cue.key
-            ? s
-            : { at: "switching", key: s.key, next: cue.key };
+      return s.at === "waiting" && s.key === cue.key
+        ? s
+        : s.at === "idle" || s.at === "waiting"
+          ? { at: "waiting", key: cue.key }
+          : s.key === cue.key
+            ? s.at === "open"
+              ? s
+              : { at: "open", key: s.key }
+            : s.at === "switching" && s.next === cue.key
+              ? s
+              : { at: "switching", key: s.key, next: cue.key };
     case "leave":
       return s.at === "open" || s.at === "switching"
         ? { at: "closing", key: s.key }

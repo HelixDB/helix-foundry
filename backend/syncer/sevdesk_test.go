@@ -106,7 +106,8 @@ func (b *sevdeskBooks) serve(t *testing.T) string {
 			case q.Has("createAfter") && unix(row, "create") <= bound("createAfter"),
 				q.Has("createBefore") && unix(row, "create") >= bound("createBefore"),
 				q.Has("updateAfter") && unix(row, "update") <= bound("updateAfter"),
-				q.Has("invoice[id]") && row["invoice"].(map[string]any)["id"] != q.Get("invoice[id]"):
+				q.Has("invoice[id]") && row["invoice"].(map[string]any)["id"] != q.Get("invoice[id]"),
+				q.Has("voucher[id]") && row["voucher"].(map[string]any)["id"] != q.Get("voucher[id]"):
 				continue
 			}
 			matched = append(matched, row)
@@ -123,7 +124,12 @@ func (b *sevdeskBooks) serve(t *testing.T) string {
 
 func sevdeskFixture(t *testing.T, code string, books *sevdeskBooks) fixture {
 	t.Helper()
-	f := newFixture(t, "http://unused", "sevdesk", sevdeskSettings(t), plan{code: code})
+	return sevdeskFixtureOf(t, code, sevdeskSettings(t), books)
+}
+
+func sevdeskFixtureOf(t *testing.T, code, settings string, books *sevdeskBooks) fixture {
+	t.Helper()
+	f := newFixture(t, "http://unused", "sevdesk", settings, plan{code: code})
 	endpoints := connector.DefaultEndpoints()
 	endpoints.Sevdesk = books.serve(t)
 	f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
@@ -222,6 +228,74 @@ func TestSevdeskSyncs(t *testing.T) {
 			t.Fatalf("contacts = %v", got)
 		}
 	})
+}
+
+// TestSevdeskChosenTables syncs a connector that chose vouchers and their
+// positions: sevdesk is asked the bookkeeping system version and those two
+// lists alone, in the full read and the change read after it, and only the
+// two tables are stored, each position naming its voucher.
+func TestSevdeskChosenTables(t *testing.T) {
+	long := time.Date(2024, time.March, 1, 9, 0, 0, 0, time.FixedZone("CET", 3600))
+	b := &sevdeskBooks{lists: map[string][]map[string]any{}}
+	b.put("/Voucher", sevdeskRecord("Voucher", 1, long, long, map[string]any{"sumGross": "119.00"}))
+	for _, id := range []int{11, 12} {
+		b.put("/VoucherPos", sevdeskRecord("VoucherPos", id, long, long, map[string]any{"voucher": map[string]any{"id": "1", "objectName": "Voucher"}}))
+	}
+	// Collections the connector didn't choose, which no read may ask.
+	b.put("/Contact", sevdeskRecord("Contact", 5, long, long, map[string]any{"name": "Acme GmbH"}))
+	b.put("/Invoice", sevdeskRecord("Invoice", 101, long, long, nil))
+	b.put("/CheckAccountTransaction", sevdeskRecord("CheckAccountTransaction", 301, long, long, nil))
+	f := sevdeskFixtureOf(t, "pro", `{"tables":["vouchers","voucher_positions"]}`, b)
+	positions := func() []string {
+		var out []string
+		for _, line := range f.snapshotRows(t, "voucher_positions") {
+			var row map[string]any
+			if err := json.Unmarshal([]byte(line), &row); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, fmt.Sprint(row["id"], " ", row["voucher_id"]))
+		}
+		slices.Sort(out)
+		return out
+	}
+	asked := func() {
+		t.Helper()
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		for _, path := range b.asked {
+			if !slices.Contains([]string{"/Tools/bookkeepingSystemVersion", "/Voucher", "/VoucherPos"}, path) {
+				t.Fatalf("asked %s, which the connector didn't choose", path)
+			}
+		}
+		b.asked = nil
+	}
+
+	if res := f.run(t, "sync-1"); res.Mode != model.ConnectorSyncFull {
+		t.Fatalf("mode = %s", res.Mode)
+	}
+	asked()
+	if tables := slices.Sorted(maps.Keys(f.store.tables)); !slices.Equal(tables, []string{"voucher_positions", "vouchers"}) {
+		t.Fatalf("tables = %v", tables)
+	}
+	if got := positions(); !slices.Equal(got, []string{"11 1", "12 1"}) {
+		t.Fatalf("voucher_positions = %v", got)
+	}
+
+	// An edited voucher replaces its positions in the change read.
+	now := time.Now()
+	b.put("/Voucher", sevdeskRecord("Voucher", 1, long, now, map[string]any{"sumGross": "238.00"}))
+	b.remove("/VoucherPos", "12")
+	b.put("/VoucherPos", sevdeskRecord("VoucherPos", 13, now, now, map[string]any{"voucher": map[string]any{"id": "1", "objectName": "Voucher"}}))
+	if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges || !slices.Contains(res.Changed, "voucher_positions") {
+		t.Fatalf("mode = %s, changed = %v", res.Mode, res.Changed)
+	}
+	asked()
+	if tables := slices.Sorted(maps.Keys(f.store.tables)); !slices.Equal(tables, []string{"voucher_positions", "vouchers"}) {
+		t.Fatalf("tables = %v", tables)
+	}
+	if got := positions(); !slices.Equal(got, []string{"11 1", "13 1"}) {
+		t.Fatalf("voucher_positions = %v", got)
+	}
 }
 
 // TestSevdeskLiveSyncs runs the real account of FOUNDRY_LIVE_SEVDESK

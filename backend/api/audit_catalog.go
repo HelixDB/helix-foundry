@@ -144,7 +144,7 @@ var auditRecorded = map[string]auditEntry{
 
 	// Connectors.
 	foundryv1.FoundryService_CreateConnector_FullMethodName: {action: audit.ActionConnectorCreated, durability: inTx,
-		resource: audit.ResourceTypeConnector, id: fromStore, name: fromStore, keep: []auditPath{rqCase("config.kind")}},
+		resource: audit.ResourceTypeConnector, id: fromStore, name: fromStore, keep: []auditPath{rqCase("config.kind"), rq("sync_every_seconds")}},
 	foundryv1.FoundryService_UpdateConnector_FullMethodName: {action: audit.ActionConnectorUpdated, durability: inTx,
 		resource: audit.ResourceTypeConnector, id: rq("id"), name: rq("name"),
 		keep: []auditPath{rqCase("config.kind"), rq("sync_every_seconds")}, changed: []string{"name", "config", "sync_every_seconds"}},
@@ -159,7 +159,7 @@ var auditRecorded = map[string]auditEntry{
 	foundryv1.FoundryService_AuthorizeConnectorSignIn_FullMethodName: {action: audit.ActionConnectorSignInAuthorized, durability: afterSuccess,
 		resource: audit.ResourceTypeConnectorSignIn, id: rq("id")},
 	foundryv1.FoundryService_FinishConnectorSignIn_FullMethodName: {action: audit.ActionConnectorSignInFinished, durability: inTx,
-		resource: audit.ResourceTypeConnectorSignIn, id: rq("id")},
+		resource: audit.ResourceTypeConnectorSignIn, id: rq("id"), keep: []auditPath{rq("sync_every_seconds")}},
 	foundryv1.FoundryService_CreateFoundryEventSourceToken_FullMethodName: {action: audit.ActionEventSourceTokenCreated, durability: inTx,
 		resource: audit.ResourceTypeEventSourceToken, id: fromStore, keep: []auditPath{rq("connector_id")}},
 	foundryv1.FoundryService_RevokeFoundryEventSourceToken_FullMethodName: {action: audit.ActionEventSourceTokenRevoked, durability: inTx,

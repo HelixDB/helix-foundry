@@ -196,6 +196,19 @@ describe("starting a sign-in", () => {
       refusal(start({ kind: "linear", config: { github: {} } })).status,
     ).toBe(400);
     expect(refusal(start({ kind: "github" }, "usr_alan")).status).toBe(403);
+    // Tables are left out once connected, on its page.
+    expect(
+      refusal(
+        start({
+          kind: "hubspot",
+          config: { hubspot: {}, excludedTables: { tables: ["contacts"] } },
+        }),
+      ),
+    ).toMatchObject({
+      status: 400,
+      message:
+        "a sign-in connects every table: leave tables out on the connector's page once it is connected",
+    });
   });
 
   it("returns what a client token started", () => {
@@ -312,6 +325,67 @@ describe("authorizing and finishing", () => {
     });
     expect(c.lastSync?.status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
     expect(s.discoveryProblem).toBe("");
+  });
+
+  // The person's choice before leaving for the provider, carried to the
+  // finish: manual only queues nothing, and a bad interval spends no code.
+  it("makes the connector on the schedule the finish names", async () => {
+    const connectLinear = async (syncEverySeconds: string) => {
+      const s = started({ kind: "linear" });
+      ok(authorize(s.id));
+      const code = (await consent(s.id)).searchParams.get("connect_code");
+      return {
+        s,
+        code,
+        reply: finish(s.id, { connectCode: code, syncEverySeconds }),
+      };
+    };
+    const manual = await connectLinear("-1");
+    const made = connector(
+      ok<{ signIn: ConnectorSignIn }>(manual.reply).signIn.connectorId!,
+    );
+    expect(made.schedule?.everySeconds).toBe("-1");
+    expect(made.lastSync).toBeNull();
+
+    const hourly = await connectLinear("7200");
+    const every = connector(
+      ok<{ signIn: ConnectorSignIn }>(hourly.reply).signIn.connectorId!,
+    );
+    expect(every.schedule?.everySeconds).toBe("7200");
+    expect(every.lastSync?.status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
+
+    // Pro syncs at most hourly: refused before the claim, so the same code
+    // still finishes it.
+    const fast = await connectLinear("900");
+    expect(refusal(fast.reply)).toMatchObject({
+      status: 400,
+      message: "Foundry Pro syncs at most every 1h0m0s",
+    });
+    expect(signInOf(fast.s.id).status).toBe(
+      "CONNECTOR_SIGN_IN_STATUS_AUTHORIZING",
+    );
+    expect(
+      ok<{ signIn: ConnectorSignIn }>(
+        finish(fast.s.id, { connectCode: fast.code }),
+      ).signIn.status,
+    ).toBe("CONNECTOR_SIGN_IN_STATUS_CONNECTED");
+  });
+
+  it("keeps a connector's schedule when it is signed in again", async () => {
+    const { connectorId } = await connectGitHub();
+    const again = started({ kind: "github", connectorId });
+    ok(authorize(again.id));
+    const code = (await consent(again.id)).searchParams.get("connect_code");
+    expect(
+      refusal(finish(again.id, { connectCode: code, syncEverySeconds: "-1" })),
+    ).toMatchObject({
+      status: 400,
+      message:
+        "signing a connector in again keeps its schedule; change it on its page",
+    });
+    expect(signInOf(again.id).status).toBe(
+      "CONNECTOR_SIGN_IN_STATUS_AUTHORIZING",
+    );
   });
 
   it("finishes once: a repeat returns it as it stands and spends no code", async () => {
@@ -548,6 +622,38 @@ describe("a signed-in connector", () => {
       "ACCOUNT_OWNER_ONLY",
     );
     ok(patch(["ACME/API"]));
+  });
+
+  it("lets another admin leave tables out, but only its account's member sync them again", async () => {
+    const { connectorId } = await connectGitHub([]);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    Object.assign(config, { alanRole: "WORKSPACE_ROLE_ADMIN" });
+    const patch = (tables: string[], userId: string) => {
+      vi.setSystemTime(Date.now() + 5000);
+      return call(
+        "PATCH",
+        `${base}/connectors/${connectorId}`,
+        {
+          config: {
+            github: { token: "", repos: [], reviewDays: 30 },
+            excludedTables: { tables },
+          },
+        },
+        userId,
+      );
+    };
+    ok(patch(["users"], "usr_alan"));
+    ok(patch(["labels", "users"], "usr_alan"));
+    expect(connector(connectorId!).config?.excludedTables).toEqual({
+      tables: ["labels", "users"],
+    });
+    expect(refusal(patch(["users"], "usr_alan"))).toMatchObject({
+      reason: "ACCOUNT_OWNER_ONLY",
+      message:
+        "Only Ada Lovelace can sync a table GitHub leaves out: it reads with their GitHub access. You can leave more out",
+    });
+    ok(patch([], "usr_ada"));
+    expect(connector(connectorId!).config?.excludedTables).toBeUndefined();
   });
 
   it("lets only its account's member add Notion tables, clear its choice or turn database rows only off", async () => {

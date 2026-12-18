@@ -8,6 +8,7 @@ import {
 } from "@/server/login-transaction";
 import { refusal, sentence, type PasswordAction } from "@/server/password";
 import { exchangeFailure, verifyFailure } from "@/server/sign-in";
+import { readInvitation } from "@/shared/invitation";
 
 // The callback's two answers without tokens, over a stubbed WFE and AuthKit:
 // WorkOS emailing a code (the callback keeps the login, /auth/verify-email
@@ -394,6 +395,8 @@ describe("a callback that fails", () => {
     const res = await callback();
     expect(res.headers.get("location")).toBe(`${SITE}/data`);
     expect(saveSession).toHaveBeenCalledOnce();
+    // Signed in, an invitation this browser held is spent.
+    expect(setCookie(res, "foundry-invite")).toBe("");
   });
 });
 
@@ -446,6 +449,8 @@ const passwordRoutes = {
   "sign-up": () => import("@/app/auth/password/sign-up/route"),
   forgot: () => import("@/app/auth/password/forgot/route"),
   reset: () => import("@/app/auth/password/reset/route"),
+  "complete-invitation": () =>
+    import("@/app/auth/password/complete-invitation/route"),
 };
 
 const password = async (
@@ -869,5 +874,207 @@ describe("refusal and sentence", () => {
     ["x".repeat(400), `${"X" + "x".repeat(299)}.`],
   ])("makes %o a sentence", (message, text) => {
     expect(sentence(message)).toBe(text);
+  });
+});
+
+describe("an emailed invitation", () => {
+  const INVITE = "foundry-invite",
+    TOKEN = "i".repeat(43),
+    held = (q: string) => `${INVITE}=${Buffer.from(q).toString("base64url")}`,
+    landing = async (q: string) => {
+      const { GET } = await import("@/app/invited/complete/route");
+      return GET(request(`/invited/complete?${q}`, {}));
+    },
+    state = async (cookies?: string) => {
+      const { GET } = await import("@/app/auth/invited/route");
+      return GET(request("/auth/invited", { cookies }));
+    },
+    login = async (q: string, cookies?: string) => {
+      const { GET } = await import("@/app/auth/login/route");
+      return GET(request(`/auth/login?${q}`, { cookies }));
+    };
+
+  it.each([
+    ["workspace=Acme", { workspace: "acme" }],
+    [
+      `workspace=acme&invitation_session=${TOKEN}`,
+      { workspace: "acme", session: { kind: "sign_in", id: TOKEN } },
+    ],
+    [
+      `workspace=acme&password_setup=${TOKEN}&onboarding=invite-or-create`,
+      { workspace: "acme", session: { kind: "password_setup", id: TOKEN } },
+    ],
+    ["", null],
+    ["workspace=../acme", null],
+    ["workspace=acme&workspace=globex", null],
+    [`workspace=acme&invitation_session=short`, null],
+    [
+      `workspace=acme&invitation_session=${TOKEN}&password_setup=${TOKEN}`,
+      null,
+    ],
+    [`workspace=acme&password_setup=${TOKEN}&password_setup=${TOKEN}`, null],
+  ])("reads what the WFE's landing names (%s)", (q, invitation) => {
+    expect(readInvitation(new URLSearchParams(q))).toEqual(invitation);
+  });
+
+  it("keeps the session out of the page's URL", async () => {
+    const res = await landing(`workspace=acme&invitation_session=${TOKEN}`);
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe(`${SITE}/login/invited`);
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const kept = (res as NextResponse).cookies.get(INVITE)!;
+    expect(kept).toMatchObject({ httpOnly: true, sameSite: "lax", path: "/" });
+    expect(Buffer.from(kept.value, "base64url").toString()).toBe(
+      `workspace=acme&invitation_session=${TOKEN}`,
+    );
+    // The page learns how to sign in, never the session.
+    const answer = await (await state(`${INVITE}=${kept.value}`)).json();
+    expect(answer).toEqual({
+      invitation: { workspace: "acme", signIn: "sign_in" },
+    });
+  });
+
+  it("opens the workspace of an invitation already accepted, through sign-in", async () => {
+    const res = await landing("workspace=acme");
+    expect(res.headers.get("location")).toBe(
+      `${SITE}/login?return_to=%2F%3Fworkspace%3Dacme`,
+    );
+    expect(setCookie(res, INVITE)).toBeUndefined();
+  });
+
+  it("says a link that isn't one didn't work", async () => {
+    const res = await landing("workspace=../x");
+    expect(res.headers.get("location")).toBe(`${SITE}/login?error=invitation`);
+  });
+
+  it("holds nothing for a browser without the invitation, or a tampered one", async () => {
+    for (const cookies of [
+      undefined,
+      `${INVITE}=!!!`,
+      held("workspace=acme"),
+      held(`workspace=..&invitation_session=${TOKEN}`),
+    ])
+      expect(await (await state(cookies)).json()).toEqual({ invitation: null });
+  });
+
+  it("carries the invitation's session on a provider's sign-in, once", async () => {
+    answers["/v1/auth/login:start"] = () =>
+      json({
+        url: `https://auth.example.com/authorize?state=${STATE}`,
+        sessionId: SESSION,
+      });
+    const res = await login(
+      "provider=google&return_to=%2F%3Fworkspace%3Dacme&invitation=1",
+      held(`workspace=acme&invitation_session=${TOKEN}`),
+    );
+    expect(res.status).toBe(307);
+    expect(calls).toEqual([
+      {
+        path: "/v1/auth/login:start",
+        body: {
+          redirectUri: `${SITE}/login/callback`,
+          provider: "AUTH_PROVIDER_GOOGLE",
+          application: "AUTH_APPLICATION_FOUNDRY",
+          invitationSession: TOKEN,
+        },
+      },
+    ]);
+    expect(
+      openLoginTransaction(setCookie(res, cookie)!, PASSWORD)?.returnPath,
+    ).toBe("/?workspace=acme");
+    expect(setCookie(res, INVITE)).toBe("");
+  });
+
+  it("says the invitation ran out when this browser no longer holds it, or the WFE refuses it", async () => {
+    // Held for a first password, not a sign-in's session: none to carry.
+    for (const cookies of [
+      undefined,
+      held(`workspace=acme&password_setup=${TOKEN}`),
+    ]) {
+      const res = await login("provider=google&invitation=1", cookies);
+      expect(res.headers.get("location")).toBe(
+        `${SITE}/login?error=invitation`,
+      );
+    }
+    expect(calls).toEqual([]);
+    answers["/v1/auth/login:start"] = () => grpc(9, 400);
+    const refused = await login(
+      "provider=google&invitation=1",
+      held(`workspace=acme&invitation_session=${TOKEN}`),
+    );
+    expect(refused.headers.get("location")).toBe(
+      `${SITE}/login?error=invitation`,
+    );
+    expect(setCookie(refused, INVITE)).toBe("");
+    // Without an invitation, a refusal is sign-in being away, as before.
+    const plain = await login("provider=google");
+    expect(plain.headers.get("location")).toBe(
+      `${SITE}/login?error=unavailable`,
+    );
+    const odd = await login("provider=google&invitation=yes");
+    expect(odd.headers.get("location")).toBe(`${SITE}/login?error=request`);
+  });
+
+  it("sets an invited account's first password and opens its workspace", async () => {
+    answers["/v1/auth/password:complete-invitation"] = () =>
+      json({ accessToken, refreshToken: "rt_1", email: "grace@example.com" });
+    const res = await password(
+      "complete-invitation",
+      { name: "Grace Hopper", password: "a-new-password" },
+      { cookies: held(`workspace=acme&password_setup=${TOKEN}`) },
+    );
+    expect(await res.json()).toEqual({ redirectTo: "/?workspace=acme" });
+    expect(calls).toEqual([
+      {
+        path: "/v1/auth/password:complete-invitation",
+        body: {
+          session: TOKEN,
+          password: "a-new-password",
+          firstName: "Grace",
+          lastName: "Hopper",
+          application: "AUTH_APPLICATION_FOUNDRY",
+        },
+      },
+    ]);
+    expect(saveSession).toHaveBeenCalled();
+    expect(setCookie(res, INVITE)).toBe("");
+  });
+
+  it("says why a first password was refused, without a call it can't make", async () => {
+    const form = { name: "Grace", password: "a-new-password" };
+    for (const cookies of [
+      undefined,
+      held(`workspace=acme&invitation_session=${TOKEN}`),
+    ])
+      expect(
+        await (await password("complete-invitation", form, { cookies })).json(),
+      ).toEqual({
+        error: "refused",
+        message:
+          "This invitation link has run out. Open it again from the email.",
+      });
+    const setup = held(`workspace=acme&password_setup=${TOKEN}`);
+    expect(
+      await (
+        await password(
+          "complete-invitation",
+          { ...form, name: " " },
+          { cookies: setup },
+        )
+      ).json(),
+    ).toEqual({ error: "refused", message: "Enter your name." });
+    expect(calls).toEqual([]);
+    answers["/v1/auth/password:complete-invitation"] = () =>
+      json({ code: 9, message: "invitation password setup expired" }, 400);
+    const res = await password("complete-invitation", form, {
+      cookies: setup,
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "refused",
+      message: "Invitation password setup expired.",
+    });
+    expect(saveSession).not.toHaveBeenCalled();
   });
 });
