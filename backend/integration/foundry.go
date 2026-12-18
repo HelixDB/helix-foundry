@@ -549,6 +549,29 @@ type FoundryLoadOutput struct {
 	IngestViolations *uint64 `json:"ingest_violations,omitempty"`
 	// Unread is its documents the model failed; absent when it failed none.
 	Unread *FoundryLoadUnreadOutput `json:"unread,omitempty" jsonschema:"Documents the model failed to read: absent when it failed none. They are not in the graph (no names or facts of them), so a load with unread documents is not complete: say how many went unread and why. A ready or partial load with them reads as ready, N documents not read (reason). A load whose every document the model failed is failed, its load job's error saying so."`
+	// Subgraphs is where each subgraph of the current load stands; absent on every other load.
+	Subgraphs []FoundryLoadSubgraphOutput `json:"subgraphs,omitempty" jsonschema:"Only on the current load whose version declares subgraphs, where the deployment splits ontologies: each subgraph, where it stands and whether reload_subgraphs can bring it up to date. Absent on every other load, and to a caller reading through source grants."`
+	// SubgraphsCut is how many subgraphs were left out to keep the result small.
+	SubgraphsCut int `json:"subgraphs_cut,omitempty" jsonschema:"How many subgraphs were left out of subgraphs to keep the result small (their shared_with is dropped first); the site's Loads page lists them all."`
+	// RemapVersionID is the version reload_subgraphs can move the load to in place.
+	RemapVersionID string `json:"remap_version_id,omitempty" jsonschema:"The ontology's current version, when it differs from this current load's, both declare subgraphs and moving a load in place is on: reload_subgraphs with it as version_id moves the load to it, when the versions differ only inside the subgraphs reloaded. Absent otherwise: load the version in full."`
+}
+
+// FoundryLoadSubgraphOutput is one subgraph of the current load.
+type FoundryLoadSubgraphOutput struct {
+	Name             string   `json:"name"`
+	Status           string   `json:"status" jsonschema:"ready (the newest job that covers it wrote it, nothing waits), partial (documents of its routes still wait to be read), failed (that job failed: error says why) or reloading (a live job covers it)."`
+	JobID            string   `json:"job_id,omitempty" jsonschema:"The job that covers it: the newest load, apply or reload of it, or the live one."`
+	JobKind          string   `json:"job_kind,omitempty" jsonschema:"load, apply or reload."`
+	LoadedAt         string   `json:"loaded_at,omitempty"`
+	Error            string   `json:"error,omitempty"`
+	Tables           int32    `json:"tables" jsonschema:"The connector tables its mappings read."`
+	TablesBehind     int32    `json:"tables_behind" jsonschema:"How many of them were synced since the load read them: reload_subgraphs brings them up to date."`
+	DocumentsWaiting int32    `json:"documents_waiting" jsonschema:"Its routes' documents the load waits for."`
+	SharedWith       []string `json:"shared_with,omitempty" jsonschema:"Other subgraphs whose mappings read one of its tables: reloading it diffs their rows of those tables too."`
+	Blocked          string   `json:"blocked,omitempty" jsonschema:"Why it can't be reloaded now, in words: offer a full load (create_load) instead. Absent when it can."`
+	Unsettled        uint64   `json:"unsettled,omitempty" jsonschema:"Rows the covering job left waiting for entities another subgraph removed: reloading the subgraphs it uses settles them."`
+	RefreshLoadID    string   `json:"refresh_load_id,omitempty" jsonschema:"A failed reload that may have written part of its subgraphs: the full load Helix queued in its place."`
 }
 
 // FoundryLoadUnreadOutput is a load's documents the model failed.
@@ -563,8 +586,10 @@ type FoundryLoadUnreadOutput struct {
 // documents to it, or the delete that removes it.
 type FoundryJobOutput struct {
 	ID string `json:"id"`
-	// Kind is load, extract, apply, resend or delete.
-	Kind string `json:"kind" jsonschema:"load (writes the load: its tables, then its documents), extract (adds documents to it), apply (brings its tables up to their newest sync in place), resend (sends documents it holds again after a review decision) or delete (removes it)."`
+	// Kind is load, extract, apply, resend, reload or delete.
+	Kind string `json:"kind" jsonschema:"load (writes the load: its tables, then its documents), extract (adds documents to it), apply (brings its tables up to their newest sync in place), resend (sends documents it holds again after a review decision), reload (brings the subgraphs it names up to their tables' newest sync in place) or delete (removes it)."`
+	// Subgraphs are a reload's selection.
+	Subgraphs []string `json:"subgraphs,omitempty" jsonschema:"A reload's subgraphs; absent on every other kind."`
 	// Status is queued, running, succeeded, budget_exhausted, failed or cancelled.
 	Status string `json:"status"`
 	// Phase is provisioning, ingest, documents or finishing; deleting for a
@@ -2284,7 +2309,7 @@ func (s *Service) GetFoundryLoad(
 		out.Jobs = append(out.Jobs, FoundryJobOutput{
 			ID: job.GetId(), Kind: job.GetKind(), Status: job.GetStatus(), Phase: job.GetPhase(), Progress: FoundryJobProgress(job.GetProgress()),
 			Error: job.GetError(), USDMicros: job.GetUsdMicros(), CreatedAt: protoTimestamp(job.GetCreatedAt()),
-			StartedAt: protoTimestamp(job.GetStartedAt()), FinishedAt: protoTimestamp(job.GetFinishedAt()),
+			StartedAt: protoTimestamp(job.GetStartedAt()), FinishedAt: protoTimestamp(job.GetFinishedAt()), Subgraphs: job.GetSubgraphs(),
 		})
 	}
 	return out, 1, nil
@@ -2852,11 +2877,48 @@ func (s *Service) FoundryVersion(workspaceID, ontologyID string, v *foundryv1.On
 }
 
 func (s *Service) FoundryLoad(workspaceID, ontologyID string, load *foundryv1.FoundryLoad) FoundryLoadOutput {
-	return FoundryLoadOutput{
+	out := FoundryLoadOutput{
 		ID: load.GetId(), URL: s.FoundryLink(workspaceID, "ontology", ontologyID, "loads", load.GetId()), VersionID: load.GetVersionId(), Version: load.GetVersion(), Status: load.GetStatus(), Current: load.GetCurrent(),
 		Origin: load.GetOrigin(), CreatedAt: protoTimestamp(load.GetCreatedAt()), FinishedAt: protoTimestamp(load.GetFinishedAt()),
 		USDMicros: load.GetUsdMicros(), IngestViolations: load.IngestViolations, Unread: foundryLoadUnread(load.GetUnread()),
 	}
+	if load.GetCurrent() {
+		out.Subgraphs, out.SubgraphsCut = FoundryLoadSubgraphs(load.GetSubgraphs())
+		out.RemapVersionID = load.GetRemapVersionId()
+	}
+	return out
+}
+
+// maxLoadSubgraphsBytes bounds a load's subgraphs as JSON, so a split ontology's load stays a
+// small tool result (the ontology agent's own cap on one).
+const maxLoadSubgraphsBytes = 6144
+
+// FoundryLoadSubgraphs is the current load's subgraphs as a tool result says them, within
+// maxLoadSubgraphsBytes: past it, every subgraph's shared_with is dropped first, then the last
+// subgraphs until the rest fit, cut counting those left out.
+func FoundryLoadSubgraphs(rows []*foundryv1.FoundryLoadSubgraph) (out []FoundryLoadSubgraphOutput, cut int) {
+	for _, row := range rows {
+		out = append(out, FoundryLoadSubgraphOutput{
+			Name: row.GetName(), Status: EnumName(row.GetStatus().String(), "FOUNDRY_LOAD_SUBGRAPH_STATUS_"), JobID: row.GetJobId(),
+			JobKind: row.GetJobKind(), LoadedAt: protoTimestamp(row.GetLoadedAt()), Error: row.GetError(), Tables: row.GetTables(),
+			TablesBehind: row.GetTablesBehind(), DocumentsWaiting: row.GetDocumentsWaiting(), SharedWith: row.GetSharedWith(),
+			Blocked: row.GetBlocked(), Unsettled: row.GetUnsettled(), RefreshLoadID: row.GetRefreshLoadId(),
+		})
+	}
+	size := func() int {
+		b, _ := json.Marshal(out)
+		return len(b)
+	}
+	if size() <= maxLoadSubgraphsBytes {
+		return out, 0
+	}
+	for i := range out {
+		out[i].SharedWith = nil
+	}
+	for len(out) > 0 && size() > maxLoadSubgraphsBytes {
+		out, cut = out[:len(out)-1], cut+1
+	}
+	return out, cut
 }
 
 // foundryLoadUnread is what the model left unread of a load, nil when nothing.

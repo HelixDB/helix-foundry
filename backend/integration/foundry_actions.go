@@ -99,6 +99,9 @@ var (
 	foundrySlugSeparators = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
+// maxShownPayloadBytes is how much of a malformed payload its refusal repeats.
+const maxShownPayloadBytes = 300
+
 // FoundryClients is Foundry's API as the MCP calls it: FoundryService, and FoundryEventsService
 // for the pieces helix_foundry_send_pieces sends.
 type FoundryClients struct {
@@ -115,6 +118,7 @@ type FoundryActionAPI interface {
 	CreateFoundryLoad(context.Context, *foundryv1.CreateFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
 	SetCurrentFoundryLoad(context.Context, *foundryv1.SetCurrentFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
 	CancelFoundryLoad(context.Context, *foundryv1.CancelFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
+	ReloadFoundryLoad(context.Context, *foundryv1.ReloadFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
 	DeleteFoundryLoad(context.Context, *foundryv1.DeleteFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
 	ReviseOntologyVersion(context.Context, *foundryv1.ReviseOntologyVersionRequest, ...grpc.CallOption) (*foundryv1.OntologyGenerationResponse, error)
 	AnswerOntologyGeneration(context.Context, *foundryv1.AnswerOntologyGenerationRequest, ...grpc.CallOption) (*foundryv1.OntologyGenerationResponse, error)
@@ -673,6 +677,30 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 			return nil, err
 		}
 		return CancelLoadOperation{payload: payload, req: req}, nil
+	case "reload_subgraphs":
+		var payload ReloadSubgraphsPayload
+		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.LoadID}) || payload.VersionID != nil && !ValidIDs([]string{*payload.VersionID}) {
+			// The payload it was given, cut short: what to fix is in it.
+			got := string(raw)
+			if len(got) > maxShownPayloadBytes {
+				got = strings.ToValidUTF8(got[:maxShownPayloadBytes], "") + "…"
+			}
+			return nil, invalid(fmt.Sprintf("reload_subgraphs takes payload {load_id, subgraphs, version_id}: the current load's id, 1 to %d distinct subgraph names "+
+				"its version declares, and optionally the ontology's current version to move the load to; it was given %s", foundrymodel.MaxSubgraphs, got))
+		}
+		sel, err := foundrymodel.NewFoundryReload(payload.Subgraphs, nil)
+		if err != nil {
+			return nil, invalid(err.Error())
+		}
+		// The selection sorted: its confirmation binds the same reload however its names were ordered.
+		payload.Subgraphs = sel.Subgraphs()
+		req := &foundryv1.ReloadFoundryLoadRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, Id: payload.LoadID, Subgraphs: payload.Subgraphs,
+			VersionId: payload.VersionID}
+		// A reload's budget is a person's share, as the API's is.
+		if err := s.AuthorizeFoundry(ctx, identity, req, foundryUserOnly, "ReloadFoundryLoad"); err != nil {
+			return nil, err
+		}
+		return ReloadSubgraphsOperation{payload: payload, req: req}, nil
 	case "delete_load":
 		var payload DeleteLoadPayload
 		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.LoadID}) {
@@ -1285,6 +1313,32 @@ type CancelLoadOperation struct {
 func (o CancelLoadOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
 func (o CancelLoadOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
 	response, err := s.Actions.CancelFoundryLoad(ctx, o.req)
+	if err != nil {
+		return nil, err
+	}
+	return s.FoundryLoad(o.req.GetWorkspaceId(), o.req.GetOntologyId(), response.GetLoad()), nil
+}
+
+type ReloadSubgraphsPayload struct {
+	LoadID string `json:"load_id"`
+	// Subgraphs are 1 to 16 distinct names the load's version declares, sorted once prepared.
+	Subgraphs []string `json:"subgraphs"`
+	// VersionID, the ontology's current version, also moves the load to it in place.
+	VersionID *string `json:"version_id,omitempty"`
+}
+
+type ReloadSubgraphsOperation struct {
+	payload ReloadSubgraphsPayload
+	req     *foundryv1.ReloadFoundryLoadRequest
+}
+
+func (o ReloadSubgraphsOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
+
+// Execute queues the reload under the confirmation's id as its client token: running the same
+// confirmation again returns the same reload.
+func (o ReloadSubgraphsOperation) Execute(ctx context.Context, s *Service, _ *Identity, confirmationID string) (any, error) {
+	o.req.ClientToken = confirmationID
+	response, err := s.Actions.ReloadFoundryLoad(ctx, o.req)
 	if err != nil {
 		return nil, err
 	}
