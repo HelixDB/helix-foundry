@@ -13,11 +13,36 @@ import (
 	"time"
 )
 
+// The idle connections NewHTTPClient keeps. A worker sends every query to
+// one host (hosted, the gateway; on an install, its HelixDB), and Go's
+// default keeps 2 idle a host: with more in flight, every connection past
+// the second is closed once its query ends and the next query dials a new
+// one, and each closed connection holds its local port for a minute
+// (TIME_WAIT), until the client has none left ("connect: cannot assign
+// requested address"). So it keeps as many as its workers send at once: the
+// graph worker's jobs at once (foundry.graph.concurrency, 3 on an install)
+// times the documents each Extract works on at once (documents_in_flight,
+// 12), or the ask worker's questions (4) times the reads each runs at once
+// (the engine's 8), with room to spare. A connection idle for
+// idleConnTimeout is closed: sooner than the minute a load balancer commonly
+// closes one after, so a query rarely takes a connection the server is
+// closing.
+const (
+	maxIdleConnsPerHost = 64
+	maxIdleConns        = 2 * maxIdleConnsPerHost
+	idleConnTimeout     = 30 * time.Second
+)
+
 // NewHTTPClient calls gateways directly: no proxy from the environment, and
-// redirects are returned rather than followed.
+// redirects are returned rather than followed. It keeps maxIdleConnsPerHost
+// connections idle a host, so queries in parallel reuse them; Client.Query
+// reads every answer whole, which a connection must be to be reused.
 func NewHTTPClient(timeout time.Duration) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
+	transport.MaxIdleConns = maxIdleConns
+	transport.MaxIdleConnsPerHost = maxIdleConnsPerHost
+	transport.IdleConnTimeout = idleConnTimeout
 	return &http.Client{
 		Timeout:   timeout,
 		Transport: transport,
@@ -94,7 +119,9 @@ func (c *Client) Query(ctx context.Context, endpoint, tenantID string, body []by
 	if err != nil {
 		return Response{}, err
 	}
-	defer func() { _ = resp.Body.Close() }() // best-effort: read whole below
+	// Read to its end below, an answer leaves its connection to be reused;
+	// one refused as too large is closed unread rather than drained.
+	defer func() { _ = resp.Body.Close() }()
 	if resp.ContentLength > c.MaxResponseBytes {
 		return Response{}, ErrResponseTooLarge
 	}
