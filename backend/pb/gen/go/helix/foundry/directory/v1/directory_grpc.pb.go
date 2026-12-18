@@ -33,6 +33,7 @@ const (
 	DirectoryService_ListWorkspaces_FullMethodName            = "/helix.foundry.directory.v1.DirectoryService/ListWorkspaces"
 	DirectoryService_CreateWorkspace_FullMethodName           = "/helix.foundry.directory.v1.DirectoryService/CreateWorkspace"
 	DirectoryService_GetWorkspace_FullMethodName              = "/helix.foundry.directory.v1.DirectoryService/GetWorkspace"
+	DirectoryService_DeleteWorkspace_FullMethodName           = "/helix.foundry.directory.v1.DirectoryService/DeleteWorkspace"
 	DirectoryService_ListProjects_FullMethodName              = "/helix.foundry.directory.v1.DirectoryService/ListProjects"
 	DirectoryService_CreateProject_FullMethodName             = "/helix.foundry.directory.v1.DirectoryService/CreateProject"
 	DirectoryService_ListTenants_FullMethodName               = "/helix.foundry.directory.v1.DirectoryService/ListTenants"
@@ -59,6 +60,12 @@ type DirectoryServiceClient interface {
 	ListWorkspaces(ctx context.Context, in *ListWorkspacesRequest, opts ...grpc.CallOption) (*ListWorkspacesResponse, error)
 	CreateWorkspace(ctx context.Context, in *CreateWorkspaceRequest, opts ...grpc.CallOption) (*Workspace, error)
 	GetWorkspace(ctx context.Context, in *GetWorkspaceRequest, opts ...grpc.CallOption) (*Workspace, error)
+	// Deletes a workspace of a standalone install, as a hosted control plane's
+	// route of the same path does: the owner's alone, never an agent's key,
+	// and refused on a team install, which has one workspace. It leaves the
+	// install's other workspaces as they are. The answer is the workspace,
+	// deleted.
+	DeleteWorkspace(ctx context.Context, in *DeleteWorkspaceRequest, opts ...grpc.CallOption) (*Workspace, error)
 	// A workspace's live projects, newest first.
 	ListProjects(ctx context.Context, in *ListProjectsRequest, opts ...grpc.CallOption) (*ListProjectsResponse, error)
 	CreateProject(ctx context.Context, in *CreateProjectRequest, opts ...grpc.CallOption) (*Project, error)
@@ -128,6 +135,16 @@ func (c *directoryServiceClient) GetWorkspace(ctx context.Context, in *GetWorksp
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Workspace)
 	err := c.cc.Invoke(ctx, DirectoryService_GetWorkspace_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *directoryServiceClient) DeleteWorkspace(ctx context.Context, in *DeleteWorkspaceRequest, opts ...grpc.CallOption) (*Workspace, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Workspace)
+	err := c.cc.Invoke(ctx, DirectoryService_DeleteWorkspace_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -284,6 +301,12 @@ type DirectoryServiceServer interface {
 	ListWorkspaces(context.Context, *ListWorkspacesRequest) (*ListWorkspacesResponse, error)
 	CreateWorkspace(context.Context, *CreateWorkspaceRequest) (*Workspace, error)
 	GetWorkspace(context.Context, *GetWorkspaceRequest) (*Workspace, error)
+	// Deletes a workspace of a standalone install, as a hosted control plane's
+	// route of the same path does: the owner's alone, never an agent's key,
+	// and refused on a team install, which has one workspace. It leaves the
+	// install's other workspaces as they are. The answer is the workspace,
+	// deleted.
+	DeleteWorkspace(context.Context, *DeleteWorkspaceRequest) (*Workspace, error)
 	// A workspace's live projects, newest first.
 	ListProjects(context.Context, *ListProjectsRequest) (*ListProjectsResponse, error)
 	CreateProject(context.Context, *CreateProjectRequest) (*Project, error)
@@ -329,6 +352,9 @@ func (UnimplementedDirectoryServiceServer) CreateWorkspace(context.Context, *Cre
 }
 func (UnimplementedDirectoryServiceServer) GetWorkspace(context.Context, *GetWorkspaceRequest) (*Workspace, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetWorkspace not implemented")
+}
+func (UnimplementedDirectoryServiceServer) DeleteWorkspace(context.Context, *DeleteWorkspaceRequest) (*Workspace, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteWorkspace not implemented")
 }
 func (UnimplementedDirectoryServiceServer) ListProjects(context.Context, *ListProjectsRequest) (*ListProjectsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListProjects not implemented")
@@ -460,6 +486,24 @@ func _DirectoryService_GetWorkspace_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(DirectoryServiceServer).GetWorkspace(ctx, req.(*GetWorkspaceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DirectoryService_DeleteWorkspace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteWorkspaceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DirectoryServiceServer).DeleteWorkspace(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DirectoryService_DeleteWorkspace_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DirectoryServiceServer).DeleteWorkspace(ctx, req.(*DeleteWorkspaceRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -738,6 +782,10 @@ var DirectoryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetWorkspace",
 			Handler:    _DirectoryService_GetWorkspace_Handler,
+		},
+		{
+			MethodName: "DeleteWorkspace",
+			Handler:    _DirectoryService_DeleteWorkspace_Handler,
 		},
 		{
 			MethodName: "ListProjects",
