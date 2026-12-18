@@ -71,36 +71,6 @@ func (r DocumentRoutes) Sets() []string {
 	return slices.Sorted(maps.Keys(r.sets))
 }
 
-// MappedSources returns the ids of the sources a mappings.toml's
-// [mappings.<name>] tables read, sorted and once each. A nested mapping
-// (parent) reads its parent's source, and names none of its own. Mappings
-// with no [mappings] read none; a source that is not a string is an error.
-func MappedSources(mappingsTOML string) ([]string, error) {
-	var mappings map[string]any
-	if _, err := toml.Decode(mappingsTOML, &mappings); err != nil {
-		return nil, fmt.Errorf("read mappings: %w", err)
-	}
-	tables, ok := mappings["mappings"].(map[string]any)
-	if !ok && mappings["mappings"] != nil {
-		return nil, fmt.Errorf("mappings must be a table of mappings")
-	}
-	sources := map[string]bool{}
-	for name, value := range tables {
-		mapping, ok := value.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("mappings.%s must be a table", name)
-		}
-		switch source := mapping["source"].(type) {
-		case nil:
-		case string:
-			sources[source] = true
-		default:
-			return nil, fmt.Errorf("mappings.%s.source must be a source id", name)
-		}
-	}
-	return slices.Sorted(maps.Keys(sources)), nil
-}
-
 // Enrichment is a version's People enrichment: the [enrichments.<name>] item
 // of its mappings.toml, at most one per file. The agent validates the item
 // against the ontology and the built-in catalog; this reads what the backend

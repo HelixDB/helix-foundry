@@ -64,7 +64,7 @@ func (s *AgentSessions) Session(ctx context.Context, actor ports.Actor, confirm 
 	}
 	w, err := s.auth.directory.Workspace(ctx, actor.WorkspaceID)
 	switch {
-	case errors.Is(err, store.ErrNotFound) || err == nil && (w.DeletedAt != nil || w.Status == directory.StatusDeleted):
+	case errors.Is(err, store.ErrNotFound) || err == nil && !w.Live():
 		return integration.Session{}, status.Error(codes.NotFound, "workspace not found")
 	case err != nil:
 		return integration.Session{}, err
@@ -111,7 +111,7 @@ func (s *AgentSessions) teamSession(ctx context.Context, actor ports.Actor, via 
 	}
 	w, err := s.auth.directory.Workspace(ctx, actor.WorkspaceID)
 	switch {
-	case errors.Is(err, store.ErrNotFound) || err == nil && (w.DeletedAt != nil || w.Status == directory.StatusDeleted):
+	case errors.Is(err, store.ErrNotFound) || err == nil && !w.Live():
 		return integration.Session{}, status.Error(codes.NotFound, "workspace not found")
 	case err != nil:
 		return integration.Session{}, err

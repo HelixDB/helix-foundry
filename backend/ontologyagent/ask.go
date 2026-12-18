@@ -2,8 +2,6 @@ package ontologyagent
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -261,12 +259,10 @@ type AskTurn struct {
 	Answer   string `json:"answer"`
 }
 
-// TableSourceID is the id the agent knows a connector table by: the first 8
-// bytes of SHA-256 of the connector id, NUL and the table, so every turn and
-// question names one connector table alike.
+// TableSourceID is the id the agent knows a connector table by
+// (model.TableSourceID).
 func TableSourceID(connectorID, table string) string {
-	sum := sha256.Sum256([]byte(connectorID + "\x00" + table))
-	return "src_" + hex.EncodeToString(sum[:8])
+	return model.TableSourceID(connectorID, table)
 }
 
 // TableDisplayName is what the user calls a connector table, as a

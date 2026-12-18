@@ -608,13 +608,21 @@ WHERE load_id=? AND (kind='prop' AND applied_status IN ('pending', 'carried', 'r
 		}
 		// An apply that left the load's tables behind hands the refresh to a full
 		// load, while the load it was for is still current; that load's own end
-		// then queues what follows.
+		// then queues what follows. Not while the version maps a table no longer
+		// synced: the full load would fail for good as the apply did, naming
+		// it, and the current load serves on with the apply's error saying why.
 		if job.Kind == model.FoundryGraphJobApply && outcome.Status == model.FoundryGraphJobFailed && !outcome.IngestDone &&
 			o.DeletedAt == nil && o.CurrentLoadID != nil && *o.CurrentLoadID == job.LoadID {
 			if outcome.Next.RefreshID == "" {
 				return fmt.Errorf("an apply that ends failed needs the full refresh's id")
 			}
-			return tx.queueFullFoundryRefresh(ctx, o, job.VersionID, &model.FoundryGraphJob{ID: outcome.Next.RefreshID})
+			missing, err := tx.missingFoundryMappedTables(ctx, o.ID)
+			if err != nil {
+				return err
+			}
+			if len(missing) == 0 {
+				return tx.queueFullFoundryRefresh(ctx, o, job.VersionID, &model.FoundryGraphJob{ID: outcome.Next.RefreshID})
+			}
 		}
 		if job.Kind == model.FoundryGraphJobApply && outcome.Status == model.FoundryGraphJobSucceeded && outcome.IngestDone &&
 			o.DeletedAt == nil && o.CurrentLoadID != nil && *o.CurrentLoadID == job.LoadID && !outcome.Next.RebuildBefore.IsZero() {

@@ -551,7 +551,7 @@ func TestSnapshotCacheSharing(t *testing.T) {
 	t.Run("a pinned snapshot that is gone fails for good", func(t *testing.T) {
 		c, _, tables := newCacheFixture(t, 1, 300)
 		_, _, err := c.Pinned(context.Background(), "ws-1", tables, nil,
-			[]model.FoundryLoadSource{{ConnectorID: "conn-1", Table: "t0", S3Key: "swept.jsonl.gz"}}, nil)
+			nil, []model.FoundryLoadSource{{ConnectorID: "conn-1", Table: "t0", S3Key: "swept.jsonl.gz"}}, nil)
 		if f := asFailure(t, err); !f.Permanent || !strings.Contains(f.Message, "synced again and are gone") {
 			t.Fatalf("failure %+v", f)
 		}
