@@ -83,7 +83,7 @@ func TestSevdeskLive(t *testing.T) {
 		for _, table := range sevdeskTables {
 			switch {
 			case slices.Contains(account.Details.Unavailable, table.name),
-				table.name == "accounts" && account.System == "1.0":
+				table.system2 != "" && account.System == "1.0":
 				unavailable = append(unavailable, table.name)
 			default:
 				want = append(want, table.name)
@@ -135,6 +135,62 @@ func TestSevdeskLive(t *testing.T) {
 						t.Errorf("invoices: showAll left out invoice %s", id)
 					}
 				}
+			}
+		}
+	})
+
+	t.Run("every document's tax rule is a row of tax_rules, by id", func(t *testing.T) {
+		if account.System == "1.0" {
+			t.Skip("bookkeeping system 1.0 has no tax rules")
+		}
+		rules, err := read("tax_rules")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := sevdeskLiveKeys(rules, "id")
+		// sevdesk's own list: every rule, named or not, each with its code.
+		if len(ids) < 2 || len(slices.Compact(slices.Clone(ids))) != len(ids) {
+			t.Fatalf("tax rules = %v", ids)
+		}
+		for _, rule := range rules {
+			if code, _ := rule["code"].(string); code == "" || rule["name"] == nil {
+				t.Errorf("rule %v has no code or name", rule)
+			}
+		}
+		named := map[string]bool{}
+		for _, table := range []string{"invoices", "credit_notes", "orders", "vouchers"} {
+			rows, err := read(table)
+			if err != nil {
+				t.Fatalf("%s: %v", table, err)
+			}
+			for _, row := range rows {
+				if id, ok := row["tax_rule_id"]; ok && id != nil {
+					named[fmt.Sprint(id)] = true
+					if !slices.Contains(ids, fmt.Sprint(id)) {
+						t.Errorf("%s %v names tax rule %v, which tax_rules lacks", table, row["id"], id)
+					}
+				}
+			}
+		}
+		if len(named) == 0 || len(named) >= len(ids) {
+			t.Errorf("documents name %d of %d rules; the account's seeded documents name some, not all", len(named), len(ids))
+		}
+		// Each voucher position reaches its voucher's rule.
+		vouchers, err := read("vouchers")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ruleOf := map[string]string{}
+		for _, v := range vouchers {
+			ruleOf[fmt.Sprint(v["id"])] = fmt.Sprint(v["tax_rule_id"])
+		}
+		positions, err := read("voucher_positions")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range positions {
+			if rule := ruleOf[fmt.Sprint(p["voucher_id"])]; !slices.Contains(ids, rule) {
+				t.Errorf("voucher position %v resolves to no rule (%q)", p["id"], rule)
 			}
 		}
 	})

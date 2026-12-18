@@ -34,6 +34,13 @@ import (
 // syncs then follow without asking again (SevdeskSettings). A connector
 // that chooses its tables asks sevdesk for those lists alone.
 //
+// Tax rules (TaxRule, also outside the published API) are sevdesk's own
+// list, the same for every account of a country: each invoice, credit note,
+// order and voucher of bookkeeping system 2.0 names one by id (taxRule), so
+// a position reaches its rule through its document (voucher_positions'
+// voucher_id, then vouchers' tax_rule_id), and every rule is a row whether
+// or not a document names it. Its name may change; its id doesn't.
+//
 // Lists page by offset over a sort sevdesk doesn't keep stable (ties on a
 // document date come back in another order on each request, and sorting by
 // id is refused), so contacts, invoices, credit notes, orders and vouchers,
@@ -119,12 +126,18 @@ const (
 // sevdeskTable is one table: the list it reads, with the query every read
 // of it sends, its key column and how it is read. A list outside sevdesk's
 // published API (unpublished) is asked only by a test while it may be gone.
+// A list of bookkeeping system 2.0 alone (system2, why it is unavailable on
+// 1.0) is never asked of a 1.0 account. sevdesk's own list, which every
+// account has rows of (fixed, what the table holds in words), fails a read
+// that finds none rather than empty the table.
 type sevdeskTable struct {
 	name, path  string
 	query       url.Values
 	key         string
 	read        sevdeskRead
 	unpublished bool
+	system2     string
+	fixed       string
 }
 
 var sevdeskTables = []sevdeskTable{
@@ -149,9 +162,11 @@ var sevdeskTables = []sevdeskTable{
 	// Which document each transaction was booked to, and for how much.
 	{name: "transaction_bookings", path: "/CheckAccountTransactionLog", key: "id", unpublished: true},
 	// The booking accounts of the client's chart (SKR03 or SKR04); bookkeeping system 2.0 only.
-	{name: "accounts", path: "/ReceiptGuidance/forAllAccounts", key: "account_datev_id", read: sevdeskOneAnswer},
+	{name: "accounts", path: "/ReceiptGuidance/forAllAccounts", key: "account_datev_id", read: sevdeskOneAnswer, system2: sevdeskLegacyAccounts},
 	// The booking accounts of bookkeeping system 1.0, which older positions name.
 	{name: "accounting_types", path: "/AccountingType", key: "id", unpublished: true},
+	// The tax rules documents name (taxRule), every one sevdesk has, by id.
+	{name: "tax_rules", path: "/TaxRule", key: "id", unpublished: true, system2: sevdeskLegacyTaxRules, fixed: "tax rules"},
 	{name: "parts", path: "/Part", key: "id"},
 	{name: "tags", path: "/Tag", key: "id"},
 	{name: "tag_relations", path: "/TagRelation", key: "id"},
@@ -161,17 +176,18 @@ var sevdeskTables = []sevdeskTable{
 // reference to an invoice, voucher or credit note by type (an object's
 // object_id and object_type) has none.
 var sevdeskForeignKeys = map[string][]ForeignKey{
-	"contacts":              {foreignKey("parent_id", "contacts", "id")},
-	"contact_addresses":     {foreignKey("contact_id", "contacts", "id")},
-	"communication_ways":    {foreignKey("contact_id", "contacts", "id")},
-	"accounting_contacts":   {foreignKey("contact_id", "contacts", "id")},
-	"invoices":              {foreignKey("contact_id", "contacts", "id")},
-	"invoice_positions":     {foreignKey("invoice_id", "invoices", "id"), foreignKey("part_id", "parts", "id")},
-	"credit_notes":          {foreignKey("contact_id", "contacts", "id"), foreignKey("ref_src_invoice_id", "invoices", "id")},
+	"contacts":            {foreignKey("parent_id", "contacts", "id")},
+	"contact_addresses":   {foreignKey("contact_id", "contacts", "id")},
+	"communication_ways":  {foreignKey("contact_id", "contacts", "id")},
+	"accounting_contacts": {foreignKey("contact_id", "contacts", "id")},
+	"invoices":            {foreignKey("contact_id", "contacts", "id"), foreignKey("tax_rule_id", "tax_rules", "id")},
+	"invoice_positions":   {foreignKey("invoice_id", "invoices", "id"), foreignKey("part_id", "parts", "id")},
+	"credit_notes": {foreignKey("contact_id", "contacts", "id"), foreignKey("ref_src_invoice_id", "invoices", "id"),
+		foreignKey("tax_rule_id", "tax_rules", "id")},
 	"credit_note_positions": {foreignKey("credit_note_id", "credit_notes", "id"), foreignKey("part_id", "parts", "id")},
-	"orders":                {foreignKey("contact_id", "contacts", "id")},
+	"orders":                {foreignKey("contact_id", "contacts", "id"), foreignKey("tax_rule_id", "tax_rules", "id")},
 	"order_positions":       {foreignKey("order_id", "orders", "id"), foreignKey("part_id", "parts", "id")},
-	"vouchers":              {foreignKey("supplier_id", "contacts", "id")},
+	"vouchers":              {foreignKey("supplier_id", "contacts", "id"), foreignKey("tax_rule_id", "tax_rules", "id")},
 	"voucher_positions": {foreignKey("voucher_id", "vouchers", "id"),
 		foreignKey("account_datev_id", "accounts", "account_datev_id"), foreignKey("accounting_type_id", "accounting_types", "id")},
 	"check_account_transactions": {foreignKey("check_account_id", "check_accounts", "id"),
@@ -264,8 +280,12 @@ func (k *sevdeskKind) Hint(secret string) string { return keyHint(strings.TrimSp
 // MinInterval keeps a connector to one scheduled sync an hour (sevdeskMinInterval).
 func (k *sevdeskKind) MinInterval(Source) time.Duration { return sevdeskMinInterval }
 
-// sevdeskLegacyAccounts is why accounts is unavailable on bookkeeping system 1.0.
-const sevdeskLegacyAccounts = "sevdesk serves booking accounts this way only on bookkeeping system 2.0"
+// sevdeskLegacyAccounts and sevdeskLegacyTaxRules are why accounts and
+// tax_rules are unavailable on bookkeeping system 1.0.
+const (
+	sevdeskLegacyAccounts = "sevdesk serves booking accounts this way only on bookkeeping system 2.0"
+	sevdeskLegacyTaxRules = "sevdesk has tax rules only on bookkeeping system 2.0; documents of 1.0 name a tax type instead"
+)
 
 // Discover proves the token on the account's bookkeeping system version,
 // which a wrong token can't read. A test (or a sync of settings no test
@@ -273,8 +293,8 @@ const sevdeskLegacyAccounts = "sevdesk serves booking accounts this way only on 
 // settings don't sync): a list the token may not read, or an unpublished
 // one sevdesk no longer serves, is unavailable, and the settings returned
 // record them beside the choice. A sync of recorded settings asks nothing
-// more. Accounts are unavailable on bookkeeping system 1.0, which a test
-// warns of.
+// more. Accounts and tax rules are unavailable on bookkeeping system 1.0,
+// which a test warns of.
 func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	settings, err := sevdeskSettingsOf(src.Settings)
 	if err != nil {
@@ -294,7 +314,7 @@ func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			limit = 1
 		}
 		for _, t := range sevdeskTables {
-			if !settings.chosen(t.name) || t.name == "accounts" && legacy {
+			if !settings.chosen(t.name) || legacy && t.system2 != "" {
 				continue
 			}
 			rows, reason, err := c.probe(ctx, t, limit)
@@ -312,15 +332,19 @@ func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	for _, t := range sevdeskTables {
 		objects = append(objects, saasTable{t.name, t.key})
 	}
+	// why is why a table can't be read, empty when it can.
+	why := func(name string) string {
+		if t, _ := sevdeskTableNamed(name); legacy && t.system2 != "" {
+			return t.system2
+		}
+		return unreadable[name]
+	}
 	d := saasDiscovery(objects, func(name string) bool {
 		_, out := unreadable[name]
-		return !out && (name != "accounts" || !legacy)
+		return !out && why(name) == ""
 	}, sevdeskForeignKeys)
 	for i, u := range d.Unavailable {
-		d.Unavailable[i].Reason = unreadable[u.Name]
-		if u.Name == "accounts" && legacy {
-			d.Unavailable[i].Reason = sevdeskLegacyAccounts
-		}
+		d.Unavailable[i].Reason = why(u.Name)
 	}
 	if !src.ForSync {
 		for i := range d.Tables {
@@ -342,7 +366,13 @@ func (k *sevdeskKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		return table, invalid("sevdesk has no table %q", table.Name)
 	}
 	r := k.client(src).reader(t, w.Write)
-	return table, r.all(ctx)
+	if err := r.all(ctx); err != nil {
+		return table, err
+	}
+	if t.fixed != "" && len(r.seen) == 0 {
+		return table, refused(fmt.Errorf("%s listed no rows", t.path), "sevdesk listed no %s; Helix will read them again", t.fixed)
+	}
+	return table, nil
 }
 
 // client is a read of src's token, paced with every other read of it.

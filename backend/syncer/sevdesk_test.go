@@ -36,7 +36,7 @@ func sevdeskSettings(t *testing.T) string {
 	unreadable := map[string]string{}
 	for _, name := range []string{"contact_addresses", "communication_ways", "accounting_contacts", "credit_notes",
 		"credit_note_positions", "orders", "order_positions", "vouchers", "voucher_positions", "check_accounts",
-		"check_account_transactions", "transaction_bookings", "accounts", "accounting_types", "parts", "tags", "tag_relations"} {
+		"check_account_transactions", "transaction_bookings", "accounts", "accounting_types", "tax_rules", "parts", "tags", "tag_relations"} {
 		unreadable[name] = "the sevdesk user this token belongs to may not read it; use an administrator's API token"
 	}
 	raw, err := json.Marshal(connector.SevdeskSettings{Unreadable: unreadable})
@@ -296,6 +296,76 @@ func TestSevdeskChosenTables(t *testing.T) {
 	if got := positions(); !slices.Equal(got, []string{"11 1", "13 1"}) {
 		t.Fatalf("voucher_positions = %v", got)
 	}
+}
+
+// TestSevdeskTaxRules syncs a connector that chose vouchers, their
+// positions and the tax rules: both rules are stored by id though a voucher
+// names only the first, the voucher's tax_rule_id is a key to them (so its
+// position resolves to the first rule through its voucher), and a rule
+// renamed at sevdesk is the same row after the next sync, a change read
+// that reads the rules in full.
+func TestSevdeskTaxRules(t *testing.T) {
+	long := time.Date(2024, time.March, 1, 9, 0, 0, 0, time.FixedZone("CET", 3600))
+	rule := func(id, code, name string) map[string]any {
+		return map[string]any{"id": id, "objectName": "TaxRule", "additionalInformation": nil, "name": name, "description": name,
+			"code": code, "countryClient": map[string]any{"id": "1", "objectName": "StaticCountry"}, "countryContactType": "DE"}
+	}
+	b := &sevdeskBooks{lists: map[string][]map[string]any{}}
+	b.put("/TaxRule", rule("1", "USTPFL_UMS_EINN", "Umsatzsteuerpflichtige Umsätze"))
+	b.put("/TaxRule", rule("9", "VORST_ABZUGSF_AUFW", "Vorsteuerabziehbare Aufwendungen"))
+	b.put("/Voucher", sevdeskRecord("Voucher", 1, long, long, map[string]any{"sumGross": "119.00",
+		"taxRule": map[string]any{"id": "1", "objectName": "TaxRule"}}))
+	b.put("/VoucherPos", sevdeskRecord("VoucherPos", 11, long, long, map[string]any{"taxRate": "19",
+		"voucher": map[string]any{"id": "1", "objectName": "Voucher"}}))
+	f := sevdeskFixtureOf(t, "pro", `{"tables":["vouchers","voucher_positions","tax_rules"]}`, b)
+	rows := func(table string) map[string]map[string]any {
+		out := map[string]map[string]any{}
+		for _, line := range f.snapshotRows(t, table) {
+			var row map[string]any
+			if err := json.Unmarshal([]byte(line), &row); err != nil {
+				t.Fatal(err)
+			}
+			out[fmt.Sprint(row["id"])] = row
+		}
+		return out
+	}
+	check := func(name string) {
+		t.Helper()
+		rules := rows("tax_rules")
+		if ids := slices.Sorted(maps.Keys(rules)); !slices.Equal(ids, []string{"1", "9"}) {
+			t.Fatalf("tax rules = %v", ids)
+		}
+		if rules["1"]["name"] != name || rules["1"]["code"] != "USTPFL_UMS_EINN" {
+			t.Fatalf("rule 1 = %v", rules["1"])
+		}
+		position := rows("voucher_positions")["11"]
+		voucher := rows("vouchers")[fmt.Sprint(position["voucher_id"])]
+		if got := rules[fmt.Sprint(voucher["tax_rule_id"])]; got == nil || got["code"] != "USTPFL_UMS_EINN" {
+			t.Fatalf("position 11 resolves to rule %v (voucher %v)", got, voucher)
+		}
+		var fks []connector.ForeignKey
+		if err := json.Unmarshal(f.store.tables["vouchers"].ForeignKeys, &fks); err != nil ||
+			!slices.ContainsFunc(fks, func(fk connector.ForeignKey) bool {
+				return fk.Column == "tax_rule_id" && fk.ReferencedTable == "tax_rules"
+			}) {
+			t.Fatalf("vouchers' keys = %s, %v", f.store.tables["vouchers"].ForeignKeys, err)
+		}
+	}
+
+	if res := f.run(t, "sync-1"); res.Mode != model.ConnectorSyncFull {
+		t.Fatalf("mode = %s", res.Mode)
+	}
+	if tables := slices.Sorted(maps.Keys(f.store.tables)); !slices.Equal(tables, []string{"tax_rules", "voucher_positions", "vouchers"}) {
+		t.Fatalf("tables = %v", tables)
+	}
+	check("Umsatzsteuerpflichtige Umsätze")
+
+	b.put("/TaxRule", rule("1", "USTPFL_UMS_EINN", "Steuerpflichtige Umsätze"))
+	res := f.run(t, "sync-2")
+	if res.Mode != model.ConnectorSyncChanges || !slices.Contains(res.Changed, "tax_rules") {
+		t.Fatalf("mode = %s, changed = %v", res.Mode, res.Changed)
+	}
+	check("Steuerpflichtige Umsätze")
 }
 
 // TestSevdeskLiveSyncs runs the real account of FOUNDRY_LIVE_SEVDESK
