@@ -8,6 +8,9 @@ import { moveLoadTo, ontologyVersion, seedVersions } from "../routes/ontology";
 import { splitDefinition } from "../routes/ontology-revise";
 import { db } from "../state";
 import contractsBundle from "./agent-bundle-contracts.json";
+import { ACME_SPLIT } from "./acme-split";
+
+export { ACME_SPLIT };
 
 // Partitions (a version's subgraphs and the home of every type) for the
 // mock and its tests, and "Contracts by area": an Acme ontology whose
@@ -38,41 +41,6 @@ export const CONTRACTS_SPLIT: OntologyPartition = {
   },
   homes: {
     types: { Contract: "core", Customer: "core", Invoice: "billing" },
-  },
-};
-
-/**
- * The sample company's draft (backend/sample/acme.json) in three subgraphs
- * with a core: the worked split of the engine contract (3.2).
- */
-export const ACME_SPLIT: OntologyPartition = {
-  subgraphs: {
-    core: {
-      description:
-        "Accounts, their contacts and tickets, and what was said and promised to them.",
-      exports: ["Account"],
-    },
-    billing: {
-      description: "Plans, subscriptions and invoices.",
-      uses: ["core"],
-    },
-    usage: {
-      description: "Each account's monthly product usage.",
-      uses: ["core"],
-    },
-  },
-  homes: {
-    types: {
-      Account: "core",
-      Contact: "core",
-      Ticket: "core",
-      Conversation: "core",
-      Commitment: "core",
-      Plan: "billing",
-      Subscription: "billing",
-      Invoice: "billing",
-      MonthlyUsage: "usage",
-    },
   },
 };
 
