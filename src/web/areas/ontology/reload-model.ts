@@ -86,7 +86,7 @@ type Change = {
   refused?: UnconfinedKind;
 };
 
-const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+const byText = (a: string, b: string) => Number(a > b) - Number(a < b);
 const isTable = (v: unknown): v is Table =>
   !!v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Date);
 const get = (t: Table, key: string): unknown =>
@@ -390,7 +390,7 @@ function subgraphs(from: Table, to: Table, changes: Change[]) {
     if (was === undefined) refuse("subgraph_added", at);
     else if (is === undefined) refuse("subgraph_removed", at);
     else {
-      const [old, now] = [isTable(was) ? was : {}, isTable(is) ? is : {}];
+      const [old, now] = [section(a, name), section(b, name)];
       // A description is no part of what a load holds.
       if (set(old, "exports") !== set(now, "exports"))
         refuse("exports_changed", `${at}.exports`);

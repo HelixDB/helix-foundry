@@ -223,6 +223,23 @@ describe("confinement can't judge", () => {
     });
   });
 
+  it("refuses only the enrichment that changed", () => {
+    const c = byName("enrichment");
+    const leads = c.to_mappings_toml.replace(
+      "[enrichments.people]",
+      '[enrichments.leads]\ntype = "Contact"\n\n[enrichments.leads.clues]\nemail = "email"\n\n[enrichments.people]',
+    );
+    expect(leads).not.toBe(c.to_mappings_toml);
+    const [base, next] = [
+      bundle(c.to_ontology_toml, c.to_mappings_toml),
+      bundle(c.to_ontology_toml, leads),
+    ];
+    expect(next.layout.kind).toBe("split");
+    expect(refusedKinds(base, next)).toEqual([
+      { kind: "enrichment", item: "enrichments.leads", subgraph: "core" },
+    ]);
+  });
+
   it("dates compare by what they say", () => {
     const at = (d: string) =>
       bundle(

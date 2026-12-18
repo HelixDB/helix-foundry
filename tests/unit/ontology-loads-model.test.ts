@@ -504,6 +504,9 @@ describe("loads", () => {
     expect(tablesStep({ kind: "reload", subgraphs: ["billing", "core"] })).toBe(
       "Reloading 2 subgraphs’ tables",
     );
+    expect(tablesStep({ kind: "reload" })).toBe(
+      "Reloading 0 subgraphs’ tables",
+    );
     expect(tablesStep({ kind: "apply" })).toBe("Updating the changed tables");
     expect(tablesStep({ kind: "load" })).toBe("Loading 4 tables");
   });
