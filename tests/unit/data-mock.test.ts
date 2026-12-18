@@ -1320,6 +1320,7 @@ describe("testing and creating", () => {
       "transaction_bookings",
       "accounts",
       "accounting_types",
+      "tax_rules",
       "parts",
       "tags",
       "tag_relations",
@@ -1329,7 +1330,12 @@ describe("testing and creating", () => {
     expect(keys(all)).toMatchObject({
       contacts: "id",
       accounts: "account_datev_id",
+      tax_rules: "id",
     });
+    // Each document names its tax rule by id; a position reaches it through
+    // its document.
+    for (const name of ["invoices", "orders", "vouchers"])
+      expect(links(all, name)).toContain("tax_rule_id>tax_rules.id");
     expect(links(all, "voucher_positions")).toEqual([
       "voucher_id>vouchers.id",
       "account_datev_id>accounts.account_datev_id",
@@ -1338,13 +1344,16 @@ describe("testing and creating", () => {
     expect(links(all, "credit_notes")).toEqual([
       "contact_id>contacts.id",
       "ref_src_invoice_id>invoices.id",
+      "tax_rule_id>tax_rules.id",
     ]);
 
-    // Bookkeeping system 1.0: no accounts, so no link to them.
+    // Bookkeeping system 1.0: no accounts or tax rules, so no link to them.
     const legacy = tested({ sevdesk: { apiKey: token("decade") } });
     expect(legacy.discovery.unavailable).toEqual([
       "accounts: sevdesk serves booking accounts this way only on bookkeeping system 2.0",
+      "tax_rules: sevdesk has tax rules only on bookkeeping system 2.0; documents of 1.0 name a tax type instead",
     ]);
+    expect(links(legacy, "vouchers")).toEqual(["supplier_id>contacts.id"]);
     expect(legacy.discovery.warnings).toEqual([
       "this account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types",
     ]);
@@ -1364,6 +1373,7 @@ describe("testing and creating", () => {
     ).toEqual([
       "transaction_bookings: sevdesk no longer serves /CheckAccountTransactionLog, which is not part of its published API",
       "accounting_types: sevdesk no longer serves /AccountingType, which is not part of its published API",
+      "tax_rules: sevdesk no longer serves /TaxRule, which is not part of its published API",
     ]);
 
     const key = token();

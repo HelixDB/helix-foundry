@@ -19642,7 +19642,7 @@
           "description": "Tables to sync, such as vouchers and voucher_positions; empty means\nevery table. A test and every sync ask sevdesk for these lists alone."
         }
       },
-      "description": "SevdeskConnectorConfig reads a sevdesk account's bookkeeping: contacts with\ntheir addresses, email and phone entries and DATEV debitor and creditor\nnumbers, invoices, credit notes, orders and vouchers (Belege) with their\npositions, check accounts and their transactions, which document each\ntransaction was booked to, booking accounts (SKR03/SKR04), parts and tags."
+      "description": "SevdeskConnectorConfig reads a sevdesk account's bookkeeping: contacts with\ntheir addresses, email and phone entries and DATEV debitor and creditor\nnumbers, invoices, credit notes, orders and vouchers (Belege) with their\npositions, check accounts and their transactions, which document each\ntransaction was booked to, booking accounts (SKR03/SKR04), the tax rules\ndocuments name by id, parts and tags."
     },
     "v1SharePointServerConnectorConfig": {
       "type": "object",

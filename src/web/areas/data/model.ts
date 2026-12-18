@@ -695,6 +695,7 @@ export const SEVDESK_TABLES = [
   "transaction_bookings",
   "accounts",
   "accounting_types",
+  "tax_rules",
   "parts",
   "tags",
   "tag_relations",
