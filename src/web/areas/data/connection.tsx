@@ -66,7 +66,7 @@ import {
   rememberInstall,
 } from "./github-install";
 import {
-  cancelConnectorSync,
+  cancelSyncs,
   connectorKindsQuery,
   connectorQuery,
   connectorSyncQuery,
@@ -87,6 +87,7 @@ import {
   isLiveSync,
   keyLabel,
   lastSyncedAt,
+  liveSyncs,
   noTlsLabel,
   pausedReason,
   readsThroughApp,
@@ -1015,14 +1016,22 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                   </MenuItem>
                 )}
                 {/* A sync someone doesn't want to wait for: it ends at
-                    once, and the tables it finished keep what it wrote. */}
-                {live && current && !pushed && (
+                    once, with a follow-up waiting behind it, and the
+                    tables it finished keep what it wrote. */}
+                {live && !pushed && (
                   <MenuItem
                     icon={CircleStop}
                     disabled={action.pending}
                     onSelect={() =>
                       action.run(
-                        () => cancelConnectorSync(id, current.id),
+                        () =>
+                          cancelSyncs(
+                            id,
+                            c.kind || "",
+                            liveSyncs(current, syncs.data?.syncs || []).map(
+                              (s) => s.id,
+                            ),
+                          ),
                         "Sync cancelled",
                       )
                     }

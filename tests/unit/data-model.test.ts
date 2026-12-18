@@ -41,6 +41,7 @@ import {
   isHanaCloudHost,
   isKnownKind,
   isLiveSync,
+  liveSyncs,
   keyLabel,
   keySummary,
   kindFolders,
@@ -270,8 +271,51 @@ describe("syncs", () => {
     expect(isLiveSync(sync({ status: "CONNECTOR_SYNC_STATUS_FAILED" }))).toBe(
       false,
     );
+    expect(
+      isLiveSync(sync({ status: "CONNECTOR_SYNC_STATUS_CANCELLED" })),
+    ).toBe(false);
     expect(isLiveSync(null)).toBe(false);
     expect(isLiveSync(undefined)).toBe(false);
+  });
+
+  // Cancel sync stops them newest first: the follow-up before the sync it
+  // waits behind, each once, the polled copy over the history's.
+  it("lists a connection's live syncs, newest first", () => {
+    const running = sync({
+        id: "s1",
+        status: "CONNECTOR_SYNC_STATUS_RUNNING",
+        createdAt: "2026-10-18T12:00:00Z",
+      }),
+      followUp = sync({
+        id: "s2",
+        status: "CONNECTOR_SYNC_STATUS_QUEUED",
+        createdAt: "2026-10-18T12:01:00Z",
+      }),
+      done = sync({
+        id: "s0",
+        status: "CONNECTOR_SYNC_STATUS_SUCCEEDED",
+        createdAt: "2026-10-18T11:00:00Z",
+      }),
+      cancelled = sync({
+        id: "s3",
+        status: "CONNECTOR_SYNC_STATUS_CANCELLED",
+        createdAt: "2026-10-18T12:02:00Z",
+      });
+    expect(
+      liveSyncs(running, [cancelled, followUp, running, done]).map((s) => s.id),
+    ).toEqual(["s2", "s1"]);
+    expect(liveSyncs(followUp, [running, done]).map((s) => s.id)).toEqual([
+      "s2",
+      "s1",
+    ]);
+    // The polled copy says it ended: the history's stale copy isn't live.
+    expect(
+      liveSyncs({ ...running, status: "CONNECTOR_SYNC_STATUS_SUCCEEDED" }, [
+        running,
+      ]),
+    ).toEqual([]);
+    expect(liveSyncs(null, [])).toEqual([]);
+    expect(liveSyncs(undefined, [done, cancelled])).toEqual([]);
   });
 
   it("badges every state", () => {

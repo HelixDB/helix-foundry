@@ -23,7 +23,12 @@ import type {
   TestConnectorResponse,
   UpdateConnectorRequest,
 } from "../../../shared/wfe";
-import { jobSeen, jobStarted, type SyncFrom } from "../../analytics";
+import {
+  jobSeen,
+  jobStarted,
+  trackEvent,
+  type SyncFrom,
+} from "../../analytics";
 import { api } from "../../api";
 import {
   eventSourceWaiting,
@@ -236,16 +241,26 @@ export const syncConnector = async (
 };
 
 /**
- * Stops a queued or running sync (owners and admins): it ends cancelled at
- * once, and the tables it finished keep what it wrote. A second cancel
- * returns it; the WFE refuses one that ended otherwise
- * (FAILED_PRECONDITION).
+ * Stops a connection's live syncs (owners and admins), in the order given
+ * (`liveSyncs`: newest first). Each ends cancelled at once, and the tables
+ * a running one finished keep what it wrote. A second cancel returns the
+ * sync; the WFE refuses one that ended otherwise meanwhile, and a pushed
+ * connection's (FAILED_PRECONDITION).
  */
-export const cancelConnectorSync = (workspaceId: string, syncId: string) =>
-  api<ConnectorSyncResponse>(
-    `${foundry(workspaceId)}/connector-syncs/${enc(syncId)}:cancel`,
-    {},
-  );
+export const cancelSyncs = async (
+  workspaceId: string,
+  kind: string,
+  syncIds: string[],
+) => {
+  for (const syncId of syncIds)
+    await api<ConnectorSyncResponse>(
+      `${foundry(workspaceId)}/connector-syncs/${enc(syncId)}:cancel`,
+      {},
+    );
+  trackEvent("connector_sync_cancelled", {
+    kind: isKnownKind(kind) ? kind : "other",
+  });
+};
 
 // Connecting by signing in at the provider (GitHub, Linear): a sign-in is
 // started with the connector's settings, authorized in this browser (the

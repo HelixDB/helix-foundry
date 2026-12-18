@@ -639,6 +639,24 @@ export const isLiveSync = (s?: ConnectorSync | null) =>
   s?.status === "CONNECTOR_SYNC_STATUS_RUNNING";
 
 /**
+ * A connection's live syncs, newest first, each once: its last sync (the
+ * polled copy, which is newer) and those of its history. Cancel sync stops
+ * them in this order, so a follow-up waiting behind the running sync goes
+ * first and stopping the running one queues nothing next.
+ *
+ * @example
+ * liveSyncs(running, [followUp, running, done]); // [followUp, running]
+ */
+export const liveSyncs = (
+  current: ConnectorSync | null | undefined,
+  history: ConnectorSync[],
+): ConnectorSync[] =>
+  [...(current ? [current] : []), ...history]
+    .filter((s, i, all) => all.findIndex((x) => x.id === s.id) === i)
+    .filter(isLiveSync)
+    .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+
+/**
  * How long a finished sync ran, from when it started (else was queued) to
  * when it finished; "—" while either is unknown.
  *
