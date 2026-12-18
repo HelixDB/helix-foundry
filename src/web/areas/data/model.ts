@@ -1611,6 +1611,7 @@ export const catalogTitle = (slug: string) => catalogEntry(slug)?.title;
  * // "Send pieces of data from your app or agent, over HTTP or the Helix MCP. Foundry keeps every piece."
  */
 export const catalogDescription = (entry: CatalogEntry, overHttp: boolean) =>
+  // events-only: a Clay source's tile says Clay sends it, never HTTP.
   entry.kind === "events" && overHttp
     ? "Send pieces of data from your app or agent, over HTTP or the Helix MCP. Foundry keeps every piece."
     : entry.description;

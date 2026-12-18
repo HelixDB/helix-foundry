@@ -127,5 +127,6 @@ func utcMonth(t time.Time) string {
 // (model.TakesPieces), whose sets share the API sources' allowance, and the
 // connector's own kind for any other.
 func allowanceKind(column string) string {
+	// events-only: the kind whose allowance every event source spends.
 	return `IF(` + column + ` IN (` + model.PieceKindsSQL + `), '` + model.ConnectorKindEvents + `', ` + column + `)`
 }

@@ -806,6 +806,7 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 	case *foundryv1.ConnectorConfig_Events:
 		// Each field only when the request carries it: an update that leaves one out keeps it.
 		e := k.Events
+		// events-only: an API source's config; a Clay source's is the case below.
 		name, settings, secretless = foundrymodel.ConnectorKindEvents, connector.EventsSettings{Description: e.Description, TextField: e.TextField}, true
 	case *foundryv1.ConnectorConfig_Clay:
 		// As an API source's, with the Clay column its rows' ids come from.

@@ -2482,6 +2482,7 @@ function connect(a: Ask): Step[] {
   const offered = kinds(a.ws, a.userId),
     k = offered.find(
       (x) =>
+        // events-only: create_event_source makes an API source; a Clay source's form is linked.
         x.kind !== "events" &&
         (new RegExp(`\\b${x.kind}\\b`, "i").test(a.text) ||
           says(a.text, x.displayName || "")),
@@ -2491,6 +2492,7 @@ function connect(a: Ask): Step[] {
       said(
         () =>
           `Which kind of data? Foundry connects ${offered
+            // events-only: as above.
             .filter((x) => x.kind !== "events")
             .map((x) => x.displayName)
             .join(", ")}.`,

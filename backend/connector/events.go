@@ -152,6 +152,7 @@ func (k *eventsKind) Name() string {
 	if k.clay {
 		return model.ConnectorKindClay
 	}
+	// events-only: the kind's own name, a Clay source's returned above.
 	return model.ConnectorKindEvents
 }
 

@@ -1914,7 +1914,7 @@ export const dataRoutes: MockRoute[] = [
           "INVALID_ARGUMENT",
           c.kind === "clay"
             ? "set a name, description, text field or key column to update"
-            : c.kind === "events"
+            : takesPieces(c.kind)
               ? "set a name, description or text field to update"
               : "set a name or config to update",
         );
