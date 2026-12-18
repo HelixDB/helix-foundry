@@ -52,7 +52,11 @@ import { config, db, displayName, onReset } from "../state";
 import { subgraphDigests } from "../subgraph-digests";
 import { routedSets } from "../graph/scope";
 import { pieceSettings, takesPieces } from "../event-pieces";
-import { connectionKind, workspaceConnectors } from "./data";
+import {
+  connectionKind,
+  deletedConnectionName,
+  workspaceConnectors,
+} from "./data";
 import {
   ACME_GENERAL,
   documentSets,
@@ -1329,7 +1333,8 @@ function stepInputs(workspaceId: string, refs: readonly PlanSourceRef[]) {
  * backend's StepInput words, or null: model work the workspace can't run
  * (ai.ResolveFailure's words), then each own source gone or with nothing to
  * read (a table's connection deleted or no longer syncing it, an API
- * source deleted, a set deleted, a file deleted or not read as a table),
+ * source deleted, each named as its row still names it, a set deleted, a
+ * file deleted or not read as a table),
  * then sources with no table, file or text to read.
  */
 export function planStepRefusal(
@@ -1350,13 +1355,24 @@ export function planStepRefusal(
     const { table, eventSource, set } = ref;
     if (table) {
       const c = connectors.find((x) => x.id === table.connectorId);
-      if (!c)
-        return `${name} read ${table.table} from a connection that was deleted: ${other}`;
+      if (!c) {
+        const gone = deletedConnectionName(workspaceId, table.connectorId);
+        return gone === undefined
+          ? `${name} read ${table.table} from a connection that was deleted: ${other}`
+          : `${name} read ${table.table} from ${JSON.stringify(gone)}, a connection that was deleted: ${other}`;
+      }
       if (!c.tables?.some((t) => t.name === table.table))
         return `"${c.name}" no longer syncs ${table.table}: sync it again, or ${other}`;
     } else if (eventSource) {
-      if (!connectors.some((x) => x.id === eventSource.connectorId))
-        return `${name} read an API source that was deleted: ${other}`;
+      if (!connectors.some((x) => x.id === eventSource.connectorId)) {
+        const gone = deletedConnectionName(
+          workspaceId,
+          eventSource.connectorId,
+        );
+        return gone === undefined
+          ? `${name} read an API source that was deleted: ${other}`
+          : `${name} read the API source ${JSON.stringify(gone)}, which was deleted: ${other}`;
+      }
     } else if (set) {
       if (!sets.some((x) => x.id === set))
         return `document set ${set} not found`;

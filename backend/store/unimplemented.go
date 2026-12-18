@@ -217,6 +217,10 @@ func (u Unimplemented) GetConnector(context.Context, string, string) (*model.Con
 	u.unimplemented("GetConnector")
 	return nil, nil
 }
+func (u Unimplemented) GetConnectorName(context.Context, string, string) (string, error) {
+	u.unimplemented("GetConnectorName")
+	return "", nil
+}
 func (u Unimplemented) ListConnectors(context.Context, string) ([]*model.Connector, error) {
 	u.unimplemented("ListConnectors")
 	return nil, nil

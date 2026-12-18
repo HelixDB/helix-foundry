@@ -130,6 +130,10 @@ func (shop) ListConnectors(context.Context, string) ([]*model.Connector, error) 
 	}, nil
 }
 
+func (shop) GetConnectorName(context.Context, string, string) (string, error) {
+	return "", store.ErrNotFound
+}
+
 func (shop) ListConnectorTables(_ context.Context, _, connectorID string) ([]*model.ConnectorTable, error) {
 	if connectorID == "conn_events" {
 		return []*model.ConnectorTable{{TableName: "events", SyncID: "sync_e", RowCount: 12}}, nil

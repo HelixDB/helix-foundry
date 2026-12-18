@@ -1427,6 +1427,22 @@ describe("running a plan", () => {
       expect((await get(held.id)).state).toBe("done");
     });
 
+    it("refuses a step whose connection was deleted, naming it as the backend reads its row", async () => {
+      const review = await reviewed({});
+      expect(
+        (await call("DELETE", `${W}/connectors/conn_acme_stripe`)).status,
+      ).toBe(200);
+      const refused = await run(review.id, { continue: {} }, review.revision!);
+      expect([refused.status, refused.body.code, refused.body.message]).toEqual(
+        [
+          400,
+          9,
+          'billing read invoices from "Stripe", a connection that was deleted: give billing other sources',
+        ],
+      );
+      expect((await get(review.id)).holdReason).toBe("review");
+    });
+
     it("holds a head too large for one more step", async () => {
       const held = await afterFirst({ planOutcome: "too_large" });
       const head = (await call("GET", `${F}/versions/${held.headVersionId}`))

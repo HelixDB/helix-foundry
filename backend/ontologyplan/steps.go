@@ -381,6 +381,21 @@ func (b *builder) connector(connectorID string) (*model.Connector, bool) {
 	return b.connectors[i], true
 }
 
+// deletedName is the name of the workspace's connector id, which the
+// workspace no longer lists; "" for one the store has no row of. A deleted
+// connector keeps its row, so a refusal names it from there and nothing
+// new is stored.
+func (b *builder) deletedName(connectorID string) (string, error) {
+	name, err := b.deps.Store.GetConnectorName(b.ctx, b.ws, connectorID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("read deleted connector %s: %w", connectorID, err)
+	}
+	return name, nil
+}
+
 // table is the synced table of the connector, if it still has it.
 func (b *builder) table(c *model.Connector, name string) (*model.ConnectorTable, error) {
 	rows, ok := b.rows[c.ID]
@@ -432,7 +447,14 @@ func (b *builder) ownSources(entry model.PlanEntry, base model.OntologyGeneratio
 		case model.PlanTable:
 			c, ok := b.connector(src.ConnectorID)
 			if !ok {
-				return resolved{}, refused("%s read %s from a connection that was deleted: give %s other sources", entry.Name, src.Table, entry.Name), nil
+				switch name, err := b.deletedName(src.ConnectorID); {
+				case err != nil:
+					return resolved{}, nil, err
+				case name == "":
+					return resolved{}, refused("%s read %s from a connection that was deleted: give %s other sources", entry.Name, src.Table, entry.Name), nil
+				default:
+					return resolved{}, refused("%s read %s from %q, a connection that was deleted: give %s other sources", entry.Name, src.Table, name, entry.Name), nil
+				}
 			}
 			if c.Kind == model.ConnectorKindEvents {
 				return resolved{}, refused("%q is an API source: add it to %s as one, with how to read it", c.Name, entry.Name), nil
@@ -456,7 +478,14 @@ func (b *builder) ownSources(entry model.PlanEntry, base model.OntologyGeneratio
 			c, ok := b.connector(src.ConnectorID)
 			switch {
 			case !ok:
-				return resolved{}, refused("%s read an API source that was deleted: give %s other sources", entry.Name, entry.Name), nil
+				switch name, err := b.deletedName(src.ConnectorID); {
+				case err != nil:
+					return resolved{}, nil, err
+				case name == "":
+					return resolved{}, refused("%s read an API source that was deleted: give %s other sources", entry.Name, entry.Name), nil
+				default:
+					return resolved{}, refused("%s read the API source %q, which was deleted: give %s other sources", entry.Name, name, entry.Name), nil
+				}
 			case c.Kind != model.ConnectorKindEvents:
 				return resolved{}, refused("%q is not an API source: add its tables to %s instead", c.Name, entry.Name), nil
 			}

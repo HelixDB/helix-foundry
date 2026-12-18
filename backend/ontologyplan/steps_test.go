@@ -26,11 +26,13 @@ import (
 // ontology's generations, in memory; each failure is set by name.
 type fakeStore struct {
 	connectors []*model.Connector
-	tables     map[string][]*model.ConnectorTable
-	sets       []*model.FoundryDocumentSet
-	docs       map[string]*model.FoundryDocument
-	text       map[string]int // a set's documents read as text
-	gens       map[string]*model.OntologyGeneration
+	// deleted are the names of connectors deleted since, by id.
+	deleted map[string]string
+	tables  map[string][]*model.ConnectorTable
+	sets    []*model.FoundryDocumentSet
+	docs    map[string]*model.FoundryDocument
+	text    map[string]int // a set's documents read as text
+	gens    map[string]*model.OntologyGeneration
 	// fail is the error of each method by name, and of ListConnectorTables
 	// by "tables:<connector>"; docsCalls counts ListFoundryDocumentsByID,
 	// which failDocsAt fails at that call (from 1).
@@ -41,6 +43,20 @@ type fakeStore struct {
 
 func (f *fakeStore) ListConnectors(context.Context, string) ([]*model.Connector, error) {
 	return f.connectors, f.fail["ListConnectors"]
+}
+
+func (f *fakeStore) GetConnectorName(_ context.Context, _, id string) (string, error) {
+	if err := f.fail["GetConnectorName"]; err != nil {
+		return "", err
+	}
+	if i := slices.IndexFunc(f.connectors, func(c *model.Connector) bool { return c.ID == id }); i >= 0 {
+		return f.connectors[i].Name, nil
+	}
+	name, ok := f.deleted[id]
+	if !ok {
+		return "", store.ErrNotFound
+	}
+	return name, nil
 }
 
 func (f *fakeStore) ListConnectorTables(_ context.Context, _, connectorID string) ([]*model.ConnectorTable, error) {
@@ -678,6 +694,12 @@ func TestStepInputRefusals(t *testing.T) {
 		"connection deleted": {entry: 2, mode: model.PlanStepDraft,
 			change: func(fx *fixture) { fx.sources(2, model.PlanTable{ConnectorID: "conn_gone", Table: "invoices"}) },
 			says:   "billing read invoices from a connection that was deleted"},
+		"connection deleted, named from its row": {entry: 2, mode: model.PlanStepDraft,
+			change: func(fx *fixture) {
+				fx.store.deleted = map[string]string{"conn_gone": "Old shop"}
+				fx.sources(2, model.PlanTable{ConnectorID: "conn_gone", Table: "invoices"})
+			},
+			says: `billing read invoices from "Old shop", a connection that was deleted: give billing other sources`},
 		"an API source as a table": {entry: 2, mode: model.PlanStepDraft,
 			change: func(fx *fixture) { fx.sources(2, model.PlanTable{ConnectorID: "conn_events", Table: "events"}) },
 			says:   `"Signals" is an API source`},
@@ -695,6 +717,12 @@ func TestStepInputRefusals(t *testing.T) {
 				fx.sources(2, model.PlanEventSource{ConnectorID: "conn_gone", Mode: model.PlanEventStructured})
 			},
 			says: "billing read an API source that was deleted"},
+		"API source deleted, named from its row": {entry: 2, mode: model.PlanStepDraft,
+			change: func(fx *fixture) {
+				fx.store.deleted = map[string]string{"conn_gone": "Signals v1"}
+				fx.sources(2, model.PlanEventSource{ConnectorID: "conn_gone", Mode: model.PlanEventExtraction})
+			},
+			says: `billing read the API source "Signals v1", which was deleted: give billing other sources`},
 		"a connection as an API source": {entry: 2, mode: model.PlanStepDraft,
 			change: func(fx *fixture) {
 				fx.sources(2, model.PlanEventSource{ConnectorID: "conn_shop", Mode: model.PlanEventStructured})
@@ -781,6 +809,14 @@ func TestStepInputErrors(t *testing.T) {
 			fx.store.connectors[1].Config = json.RawMessage(`[`)
 			fx.sources(2, model.PlanEventSource{ConnectorID: "conn_events", Mode: model.PlanEventExtraction})
 		}, says: "read API source conn_events settings"},
+		"a deleted connection's name": {step: Enqueue{Entry: 2, Mode: model.PlanStepDraft}, change: func(fx *fixture) {
+			fx.store.fail["GetConnectorName"] = down
+			fx.sources(2, model.PlanTable{ConnectorID: "conn_gone", Table: "invoices"})
+		}, says: "read deleted connector conn_gone: down"},
+		"a deleted API source's name": {step: Enqueue{Entry: 2, Mode: model.PlanStepDraft}, change: func(fx *fixture) {
+			fx.store.fail["GetConnectorName"] = down
+			fx.sources(2, model.PlanEventSource{ConnectorID: "conn_gone", Mode: model.PlanEventStructured})
+		}, says: "read deleted connector conn_gone: down"},
 		"text count": {step: Enqueue{Entry: 2, Mode: model.PlanStepDraft}, change: func(fx *fixture) {
 			fx.store.fail["CountReadableFoundryTextDocuments"] = down
 		}, says: "count documents: down"},

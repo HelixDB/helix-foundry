@@ -22,6 +22,9 @@ const MaxDocumentSets = 20
 // plan step's base generation. The backend's store is one.
 type Store interface {
 	ListConnectors(ctx context.Context, workspaceID string) ([]*model.Connector, error)
+	// GetConnectorName answers the name of the workspace's connector, deleted
+	// or not; store.ErrNotFound when it has none.
+	GetConnectorName(ctx context.Context, workspaceID, id string) (string, error)
 	ListConnectorTables(ctx context.Context, workspaceID, connectorID string) ([]*model.ConnectorTable, error)
 	ListFoundryDocumentSets(ctx context.Context, workspaceID string) ([]*model.FoundryDocumentSet, error)
 	// ListFoundryDocumentsByID answers the documents with the ids, deleted

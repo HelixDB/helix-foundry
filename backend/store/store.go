@@ -96,6 +96,7 @@ type ReadStore interface {
 
 	// Foundry connectors
 	GetConnector(ctx context.Context, workspaceID, id string) (*model.Connector, error)
+	GetConnectorName(ctx context.Context, workspaceID, id string) (string, error)
 	ListConnectors(ctx context.Context, workspaceID string) ([]*model.Connector, error)
 	// ListConnectorAccounts is every provider account the workspace holds:
 	// its live signed-in connectors', those waiting to be purged (deleted
