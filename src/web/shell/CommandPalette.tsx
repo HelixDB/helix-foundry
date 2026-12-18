@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQueries } from "@tanstack/react-query";
-import { SELF_HOSTED } from "../../shared/deployment";
+import { CLAY, SELF_HOSTED } from "../../shared/deployment";
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -14,6 +14,7 @@ import {
   Moon,
   Plus,
   Search,
+  Sheet,
   Sparkles,
   Sun,
   Type,
@@ -186,6 +187,20 @@ export function CommandPalette({
                     icon: Braces,
                     run: go(paths.newConnector("events")),
                   },
+                  // A Clay source only where the build offers Clay.
+                  ...(CLAY
+                    ? [
+                        {
+                          key: "action:new-clay-source",
+                          group: "Actions",
+                          title: "New Clay source",
+                          subtitle: "Send the rows of a Clay table",
+                          terms: "new clay source table rows enrich http api",
+                          icon: Sheet,
+                          run: go(paths.newConnector("clay")),
+                        },
+                      ]
+                    : []),
                 ]),
           ]
         : []),

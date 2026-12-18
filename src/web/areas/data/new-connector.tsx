@@ -54,7 +54,7 @@ export function NewConnectionPage() {
     signIn = params.get("sign_in");
   // Clay only where the build offers it (CLAY): elsewhere it is no connector.
   const found = catalogEntry(kind),
-    entry = found?.clay && !CLAY ? undefined : found;
+    entry = found?.kind === "clay" && !CLAY ? undefined : found;
   const done = async (connector: Connector, message: string) => {
     void qc.invalidateQueries({ queryKey: [id, "connectors"] });
     notify(message);
@@ -93,7 +93,6 @@ export function NewConnectionPage() {
             key={`${kind} ${signIn}`}
             kind={entry.kind}
             teams={!!entry.teams}
-            clay={!!entry.clay}
             provider={entry.provider}
             signIn={signIn}
             onKind={(k) =>

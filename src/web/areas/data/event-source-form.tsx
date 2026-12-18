@@ -8,16 +8,20 @@ import { createConnector, updateConnector } from "./data-api";
 import { EventSourceSend } from "./event-source-send";
 import { eventsConfig } from "./model";
 
-// A new API source, in the connection form's style (connection-form.tsx):
-// its name and what each piece is, then, once made, its send panel in place
-// of the form, so a token and the prompt are a click away; Done hands the
-// source on. `onCreated` hears of it as soon as it is made, since the form
-// may be closed without Done. Editing (`connector` set) changes the name and
-// description only: its fields are learned from the pieces sent, never
-// written here.
+// A new event source, in the connection form's style (connection-form.tsx):
+// an API source's name and what each piece is, a Clay source's also with
+// its key column and text field, then, once made, its send panel in place of
+// the form, so a token and the prompt (or Clay's steps) are a click away;
+// Done hands the source on. `onCreated` hears of it as soon as it is made,
+// since the form may be closed without Done. Editing (`connector` set)
+// changes the name, description and a Clay source's key column only: its
+// fields are learned from the pieces sent, never written here, and its text
+// field is chosen on its page.
 
 /** The longest description the WFE stores, in characters. */
 const MAX_DESCRIPTION = 1000;
+/** The longest key column the WFE stores, in characters. */
+const MAX_KEY_COLUMN = 100;
 // Set per stamp in next.config.ts: empty where API sources take pieces only
 // over the Helix MCP (prod, local mode).
 const OVER_HTTP = !!process.env.NEXT_PUBLIC_HELIX_EVENTS_URL;
@@ -26,47 +30,62 @@ export function EventSourceForm({
   connector,
   onCreated,
   onDone,
-  clay = false,
+  clay: clayKind = false,
 }: {
   // Editing this source rather than making one.
   connector?: Connector;
-  // Made from the Clay tile: its words and send step are Clay's.
+  // A new Clay source (kind clay) rather than an API source.
   clay?: boolean;
   onCreated?: (connector: Connector) => void;
   onDone: (connector: Connector, message: string) => void | Promise<void>;
 }) {
   const { id } = useWorkspace(),
-    qc = useQueryClient();
+    qc = useQueryClient(),
+    clay = connector ? connector.kind === "clay" : clayKind,
+    noun = clay ? "Clay source" : "API source",
+    stored = connector ? eventsConfig(connector) : {};
   const [name, setName] = useState(connector?.name || ""),
-    [description, setDescription] = useState(
-      connector ? eventsConfig(connector).description || "" : "",
-    ),
+    [description, setDescription] = useState(stored.description || ""),
+    [keyColumn, setKeyColumn] = useState(stored.keyColumn || ""),
+    [textField, setTextField] = useState(""),
     [pending, setPending] = useState(false),
     [error, setError] = useState<Error | null>(null),
     // The source this form made, whose send panel shows in its place.
     [made, setMade] = useState<Connector>();
-  const config = { events: { description: description.trim() } };
-  const changed =
-    !connector ||
-    name.trim() !== connector.name ||
-    description.trim() !== (eventsConfig(connector).description || "");
+  const described = description.trim() !== (stored.description || ""),
+    keyed = clay && keyColumn.trim() !== (stored.keyColumn || ""),
+    changed =
+      !connector || name.trim() !== connector.name || described || keyed;
   const submit = async () => {
     setPending(true);
     setError(null);
     try {
       if (connector) {
         const renamed = name.trim() !== connector.name,
-          described =
-            description.trim() !== (eventsConfig(connector).description || "");
+          settings = {
+            ...(described ? { description: description.trim() } : {}),
+            ...(keyed ? { keyColumn: keyColumn.trim() } : {}),
+          };
         const saved = await updateConnector(id, connector.id, {
           ...(renamed ? { name: name.trim() } : {}),
-          ...(described ? { config } : {}),
+          ...(described || keyed
+            ? { config: clay ? { clay: settings } : { events: settings } }
+            : {}),
         });
-        await onDone(saved.connector, "API source saved");
+        await onDone(saved.connector, `${noun} saved`);
         return;
       }
+      const config = clay
+        ? {
+            clay: {
+              description: description.trim(),
+              ...(keyColumn.trim() ? { keyColumn: keyColumn.trim() } : {}),
+              ...(textField.trim() ? { textField: textField.trim() } : {}),
+            },
+          }
+        : { events: { description: description.trim() } };
       const created = await createConnector(id, { name: name.trim(), config });
-      trackEvent("connector_created", { kind: "events" });
+      trackEvent("connector_created", { kind: clay ? "clay" : "events" });
       onCreated?.(created.connector);
       await qc.invalidateQueries({ queryKey: [id, "connectors"] });
       setMade(created.connector);
@@ -93,10 +112,10 @@ export function EventSourceForm({
             </>
           )}
         </p>
-        <EventSourceSend source={made} clay={clay} />
+        <EventSourceSend source={made} />
         <button
           className="button primary"
-          onClick={() => void onDone(made, "API source created")}
+          onClick={() => void onDone(made, `${noun} created`)}
         >
           Done
         </button>
@@ -113,7 +132,7 @@ export function EventSourceForm({
       >
         {!connector && (
           <p className="span2">
-            {clay && OVER_HTTP
+            {clay
               ? "A Clay table sends it each row as a piece of data, through an HTTP API column: a JSON object keyed by a column such as the domain. Foundry keeps every piece, merges them by id into one table, and learns its fields from what arrives."
               : OVER_HTTP
                 ? "Your apps and agents send it pieces of data over HTTP or the Helix MCP: JSON objects, each with an id. Foundry keeps every piece, merges them by id into one table, and learns its fields from what arrives."
@@ -146,6 +165,34 @@ export function EventSourceForm({
             What each piece is: Foundry’s agent reads this.
           </small>
         </label>
+        {clay && (
+          <label className={connector ? "span2" : undefined}>
+            Key column (optional)
+            <input
+              maxLength={MAX_KEY_COLUMN}
+              placeholder="e.g. Domain"
+              value={keyColumn}
+              onChange={(e) => setKeyColumn(e.target.value)}
+            />
+            <small className="muted">
+              The Clay column that tells rows apart: each row’s id.
+            </small>
+          </label>
+        )}
+        {clay && !connector && (
+          <label>
+            Text field (optional)
+            <input
+              maxLength={64}
+              placeholder="e.g. summary"
+              value={textField}
+              onChange={(e) => setTextField(e.target.value)}
+            />
+            <small className="muted">
+              The field of each row’s data Foundry reads as a document.
+            </small>
+          </label>
+        )}
         <button
           className="button primary"
           disabled={pending || !changed || !name.trim()}
@@ -156,12 +203,12 @@ export function EventSourceForm({
               : "Creating…"
             : connector
               ? "Save changes"
-              : "Create API source"}
+              : `Create ${noun}`}
         </button>
       </form>
       {error &&
         (isProRequired(error) ? (
-          <ProGate feature="API sources" />
+          <ProGate feature={clay ? "Clay sources" : "API sources"} />
         ) : (
           <p role="alert" className="error-box">
             {error.message}

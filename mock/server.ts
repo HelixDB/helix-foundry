@@ -116,8 +116,9 @@ import { handleWorkos } from "./workos";
 // /mock/connect is a provider's consent page for connecting a source by
 // signing in (./routes/sign-ins.ts), as /mock/checkout is Stripe Checkout.
 //
-// POST /__mock/event-sources/{connectorId}/pieces sends pieces to an API
-// source, as an agent does through the Helix MCP: { clientToken?, pieces:
+// POST /__mock/event-sources/{connectorId}/pieces sends pieces to an event
+// source (an API source, or a Clay source, as its Clay table does), as an
+// agent does through the Helix MCP: { clientToken?, pieces:
 // [{ id, occurredAt?, data }], workflowRunId? }, answered as
 // SendFoundryEvents answers. The WFE has no route that sends pieces, so
 // neither has the app.

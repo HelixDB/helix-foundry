@@ -13,7 +13,7 @@ import type {
   ConnectorSyncResponse,
   ConnectorSyncStatus,
   DatabaseConnectorConfig,
-  EventsConnectorConfig,
+  ClayConnectorConfig,
   ListConnectorKindsResponse,
   ListConnectorSyncsResponse,
   ListConnectorsResponse,
@@ -69,6 +69,7 @@ import {
   pieceStreams,
   syncEventSource,
 } from "./event-sources";
+import { pieceSettings, takesPieces } from "../event-pieces";
 import { foundryPrecondition } from "./ai";
 import {
   forgetGateway,
@@ -524,7 +525,7 @@ function advance(s: StoredSync) {
     held = tables.get(s.connectorId);
   const written = gone
     ? { error: gone, permanent: true }
-    : c.kind === "events"
+    : takesPieces(c.kind)
       ? syncEventSource(c.id)
       : c.kind === "sharepoint_server"
         ? syncGateway(c.id)
@@ -594,8 +595,8 @@ function advance(s: StoredSync) {
   writeConnectorDocuments(
     c.workspaceId,
     c.id,
-    "events" in c.source.settings
-      ? pieceStreams(c.id, c.source.settings.events)
+    pieceSettings(c.source.settings)
+      ? pieceStreams(c.id, pieceSettings(c.source.settings)!)
       : "sharepointServer" in c.source.settings
         ? gatewayStreams(c.id, c.source.settings.sharepointServer)
         : documentStreams(c.source, s.finishedAt),
@@ -670,7 +671,7 @@ function queueSync(
     rowsSynced: 0,
     createdAt,
     runMs:
-      c.kind === "events" || c.kind === "sharepoint_server"
+      takesPieces(c.kind) || c.kind === "sharepoint_server"
         ? (knobs.eventSyncMs ?? EVENT_SYNC_MS)
         : RUN_MS,
     byPerson,
@@ -739,6 +740,15 @@ function responseConfig(
         description: settings.events.description || "",
         fields: connectorId ? eventFields(connectorId) : [],
         textField: settings.events.textField || "",
+      },
+    };
+  if ("clay" in settings)
+    return {
+      clay: {
+        description: settings.clay.description || "",
+        fields: connectorId ? eventFields(connectorId) : [],
+        textField: settings.clay.textField || "",
+        keyColumn: settings.clay.keyColumn || "",
       },
     };
   if ("sharepointServer" in settings)
@@ -1083,20 +1093,18 @@ function toConnector(c: StoredConnector): Connector {
     // has Slack through Helix's app.
     // Through Helix's Slack app, Slack's messages queue its syncs: no
     // interval, but a failure for good pauses it as any other.
-    schedule:
-      c.kind === "events"
-        ? null
-        : {
-            // A SharePoint Server connection syncs as its gateway pushes.
-            everySeconds:
-              (c.slackApp && !c.slackApp.staged) ||
-              c.kind === "sharepoint_server"
-                ? "0"
-                : "-1",
-            effectiveEverySeconds: "0",
-            nextSyncAt: null,
-            pausedReason: c.paused || "",
-          },
+    schedule: takesPieces(c.kind)
+      ? null
+      : {
+          // A SharePoint Server connection syncs as its gateway pushes.
+          everySeconds:
+            (c.slackApp && !c.slackApp.staged) || c.kind === "sharepoint_server"
+              ? "0"
+              : "-1",
+          effectiveEverySeconds: "0",
+          nextSyncAt: null,
+          pausedReason: c.paused || "",
+        },
     account: c.account ? toAccount(c, c.account) : null,
     slackStatus: c.slackApp ? slackStatusOf(c) : null,
     cdcStatus: cdcStatusOf(c),
@@ -1504,7 +1512,7 @@ function eventSourceRefusal(
 ): MockReply | undefined {
   const others = [...connectors.values()].filter(
     (c) =>
-      c.workspaceId === workspaceId && c.kind === "events" && c !== renamed,
+      c.workspaceId === workspaceId && takesPieces(c.kind) && c !== renamed,
   );
   const same = others.find((c) => sameName(c.name, name));
   if (same)
@@ -1640,14 +1648,12 @@ export const dataRoutes: MockRoute[] = [
       const tested = testSource(req.params.workspaceId!, req.body?.config);
       if ("status" in tested) return tested;
       const refused =
-        tested.source.kind === "events" &&
+        takesPieces(tested.source.kind) &&
         eventSourceRefusal(req.params.workspaceId!, name);
       if (refused) return refused;
       // An API source's text field is locked as a string from the start.
       const connectorId = id("conn"),
-        textField =
-          "events" in tested.source.settings &&
-          tested.source.settings.events.textField,
+        textField = pieceSettings(tested.source.settings)?.textField,
         lock = textField ? lockTextField(connectorId, textField) : undefined;
       if (lock && typeof lock !== "function") return lock;
       const at = now();
@@ -1720,7 +1726,7 @@ export const dataRoutes: MockRoute[] = [
         )
           config.notion.pages =
             c.source.settings.notion.pages || "NOTION_PAGES_UNSPECIFIED";
-        if (c.kind === "events") {
+        if (takesPieces(c.kind)) {
           // UpdateEventSource, under the lock sends take: the description
           // and the text field, each only when sent, and an update that
           // sets neither, nor a name, is refused. A description alone is
@@ -1731,10 +1737,11 @@ export const dataRoutes: MockRoute[] = [
           // are never written.
           const prepared = prepare(config, c.workspaceId);
           if ("code" in prepared) return sourceFailure(prepared);
-          const held: EventsConnectorConfig =
-              "events" in c.source.settings ? c.source.settings.events : {},
-            asked: EventsConnectorConfig =
-              "events" in prepared.settings ? prepared.settings.events : {};
+          const held: ClayConnectorConfig =
+              pieceSettings(c.source.settings) || {},
+            asked: ClayConnectorConfig =
+              (prepared.kind === c.kind && pieceSettings(prepared.settings)) ||
+              {};
           textChanged =
             asked.textField !== undefined &&
             asked.textField !== (held.textField || "");
@@ -1748,10 +1755,17 @@ export const dataRoutes: MockRoute[] = [
             if (typeof locked !== "function") return locked;
             lock = locked;
           }
-          if (asked.description !== undefined || asked.textField !== undefined)
+          if (
+            asked.description !== undefined ||
+            asked.textField !== undefined ||
+            asked.keyColumn !== undefined
+          )
             source = {
               ...c.source,
-              settings: { events: { ...held, ...asked } },
+              settings:
+                c.kind === "clay"
+                  ? { clay: { ...held, ...asked } }
+                  : { events: { ...held, ...asked } },
             };
         } else if (
           c.kind === "slack" &&
@@ -1898,17 +1912,19 @@ export const dataRoutes: MockRoute[] = [
       if (name === undefined && !source)
         return fail(
           "INVALID_ARGUMENT",
-          c.kind === "events"
-            ? "set a name, description or text field to update"
-            : "set a name or config to update",
+          c.kind === "clay"
+            ? "set a name, description, text field or key column to update"
+            : c.kind === "events"
+              ? "set a name, description or text field to update"
+              : "set a name or config to update",
         );
       const refused =
-        c.kind === "events" &&
+        takesPieces(c.kind) &&
         name !== undefined &&
         eventSourceRefusal(c.workspaceId, name, c);
       if (refused) return refused;
       const moved =
-        c.kind !== "events" &&
+        !takesPieces(c.kind) &&
         !!source &&
         JSON.stringify(source.settings) !== JSON.stringify(c.source.settings);
       if (name !== undefined) c.name = name;
@@ -1947,7 +1963,7 @@ export const dataRoutes: MockRoute[] = [
       connectors.delete(c.id);
       tables.delete(c.id);
       dropConnectorDocuments(c.id);
-      if (c.kind === "events") forgetEventSource(c.id);
+      if (takesPieces(c.kind)) forgetEventSource(c.id);
       if (c.kind === "sharepoint_server") forgetGateway(c.id);
       return ok({});
     },
@@ -1967,12 +1983,12 @@ export const dataRoutes: MockRoute[] = [
       const { followUp } = (req.body ?? {}) as SyncConnectorRequest;
       if (c.account?.broken)
         return refusedFor("ACCOUNT_NEEDS_SIGN_IN", brokenMessage(c));
-      if (c.kind === "events" && followUp)
+      if (takesPieces(c.kind) && followUp)
         return fail(
           "FAILED_PRECONDITION",
           "an API source syncs when pieces arrive; it takes no follow-up sync",
         );
-      if (c.kind === "events" && !holdsBatches(c.id))
+      if (takesPieces(c.kind) && !holdsBatches(c.id))
         return fail(
           "FAILED_PRECONDITION",
           "an API source syncs when pieces arrive; send some first",

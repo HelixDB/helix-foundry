@@ -116,8 +116,7 @@ const labels: Record<string, string> = {
   // No kind: a Microsoft 365 connection with Teams on (the Data area's
   // catalog has an entry of its own for it).
   teams: "Microsoft Teams",
-  // No kind either: an API source that a Clay table's HTTP API column sends
-  // to (the catalog's Clay entry).
+  // A Clay source: an event source a Clay table's HTTP API column sends to.
   clay: "Clay",
 };
 // Kinds without a logo file draw these. Clay grants no licence to its logo

@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Copy, Terminal } from "lucide-react";
-import { CLAY } from "../../../shared/deployment";
 import type { Connector } from "../../../shared/wfe";
 import { ApiError } from "../../api";
 import { Button, Dialog, SkeletonText } from "../../kit";
@@ -23,9 +22,10 @@ import {
   isEventSource,
 } from "./model";
 
-// How pieces reach an API source: its send tokens, then the prompt to copy
-// for whoever sends, and, where the stamp takes pieces over HTTP, the curl
-// that POSTs them. The same panel shows wherever a source is set up: the
+// How pieces reach an event source: its send tokens, then, for an API
+// source, the prompt to copy for whoever sends and, where the stamp takes
+// pieces over HTTP, the curl that POSTs them; for a Clay source, the steps
+// that make a Clay table's HTTP API column send its rows. The same panel shows wherever a source is set up: the
 // new-source form's second step, the source's page, the Ontology area's
 // source picker and its ?token=new dialog. The site never sends pieces:
 // apps and agents do, through the Helix MCP or over HTTP.
@@ -37,39 +37,44 @@ const MCP_URL =
 const EVENTS_URL = process.env.NEXT_PUBLIC_HELIX_EVENTS_URL || "";
 
 /**
- * The send panel of a live API source: its tokens above the prompt, then
- * "Send over HTTP" where the stamp has the endpoint and, folded, the Clay
- * steps where the build offers Clay (CLAY). `clay` (a source made from the Clay tile) shows the tokens and
- * the Clay steps alone. `focusCreate` focuses "Create a send token" when a
- * dialog opens on it.
+ * The send panel of a live event source: its tokens, then for an API source
+ * the prompt and "Send over HTTP" where the stamp has the endpoint, and for
+ * a Clay source (kind clay) the Clay steps with its body template, which
+ * need the endpoint (a stamp without it offers no Clay). `focusCreate`
+ * focuses "Create a send token" when a dialog opens on it.
  */
 export function EventSourceSend({
   source,
   focusCreate = false,
-  clay = false,
 }: {
   source: Connector;
   focusCreate?: boolean;
-  clay?: boolean;
 }) {
-  if (clay && EVENTS_URL)
+  if (source.kind === "clay") {
+    const { keyColumn, textField } = eventsConfig(source);
     return (
       <div className="dc-event-send">
         <EventSourceTokens source={source} focusCreate={focusCreate} />
-        <ClayGuide sourceId={source.id} eventsUrl={EVENTS_URL} />
+        {EVENTS_URL ? (
+          <ClayGuide
+            sourceId={source.id}
+            eventsUrl={EVENTS_URL}
+            keyColumn={keyColumn}
+            textField={textField}
+          />
+        ) : (
+          <p className="muted small">
+            This Foundry takes no pieces over HTTP, so Clay can’t send here.
+          </p>
+        )}
       </div>
     );
+  }
   return (
     <div className="dc-event-send">
       <EventSourceTokens source={source} focusCreate={focusCreate} />
       <EventSourcePrompt source={source} />
       {EVENTS_URL && <EventSourceHttp sourceId={source.id} />}
-      {CLAY && (
-        <details className="disclosure">
-          <summary>Sending from Clay?</summary>
-          <ClayGuide sourceId={source.id} eventsUrl={EVENTS_URL} />
-        </details>
-      )}
     </div>
   );
 }
@@ -181,7 +186,9 @@ export function EventSourceSendDialog({
   return (
     <Dialog
       title={
-        c && !gone ? `Send pieces to ${c.name || "API source"}` : "Send pieces"
+        c && !gone
+          ? `Send pieces to ${c.name || (c.kind === "clay" ? "Clay source" : "API source")}`
+          : "Send pieces"
       }
       size="lg"
       onClose={onClose}

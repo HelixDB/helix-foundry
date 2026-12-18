@@ -3315,10 +3315,10 @@ test("lists connections by category, with the kinds to add under them", async ({
   await entry("Applications").click();
   await expect(connections(page).getByRole("link")).toHaveText(["Stripe"]);
   await expect(tiles.first()).toHaveAccessibleName("Salesforce");
-  // The API source, then Clay (an API source of Clay's) where the stamp
-  // takes HTTP, as the mock's does.
-  await expect(tiles.nth(-2)).toHaveAccessibleName("API source");
-  await expect(tiles.last()).toHaveAccessibleName("Clay");
+  // Clay, the last app (where the build offers it, as the mock's does), then
+  // the API source.
+  await expect(tiles.nth(-2)).toHaveAccessibleName("Clay");
+  await expect(tiles.last()).toHaveAccessibleName("API source");
   await tiles.filter({ hasText: "Linear" }).click();
   await expect(page).toHaveURL(/\/data\/new\/linear$/);
   await expect(entry("Applications")).toHaveAttribute("aria-current", "true");

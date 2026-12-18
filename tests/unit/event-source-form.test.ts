@@ -49,7 +49,14 @@ vi.mock("@/web/areas/data/data-api", async (original) => ({
   },
   createConnector: async (...args: unknown[]) => {
     sent.creates.push(args);
-    return { connector: { id: "c2", kind: "events", name: "Made" } };
+    const { config } = args[1] as { config: object };
+    return {
+      connector: {
+        id: "c2",
+        kind: "clay" in config ? "clay" : "events",
+        name: "Made",
+      },
+    };
   },
 }));
 
@@ -73,13 +80,29 @@ function findComponent(node: unknown, name: string): El | undefined {
     : findComponent(el.props.children, name);
 }
 
+/** The input of a rendered tree with this placeholder, depth first. */
+function inputWith(node: unknown, placeholder: string): El | undefined {
+  if (Array.isArray(node))
+    return node.map((n) => inputWith(n, placeholder)).find(Boolean);
+  if (!node || typeof node !== "object" || !("props" in node)) return;
+  const el = node as El;
+  return el.type === "input" && el.props.placeholder === placeholder
+    ? el
+    : inputWith(el.props.children, placeholder);
+}
+
 /**
  * The form for `connector` (none makes one), with `edit` typed into its
  * fields (each a render of its own), then submitted, its calls settled.
  */
 async function submit(
   connector: Connector | undefined,
-  edit: { name?: string; description?: string },
+  edit: {
+    name?: string;
+    description?: string;
+    keyColumn?: string;
+    textField?: string;
+  },
   clay = false,
 ) {
   hooks.slots = [];
@@ -92,6 +115,14 @@ async function submit(
   if (edit.description !== undefined)
     find(render(), "textarea")!.props.onChange({
       target: { value: edit.description },
+    });
+  if (edit.keyColumn !== undefined)
+    inputWith(render(), "e.g. Domain")!.props.onChange({
+      target: { value: edit.keyColumn },
+    });
+  if (edit.textField !== undefined)
+    inputWith(render(), "e.g. summary")!.props.onChange({
+      target: { value: edit.textField },
     });
   find(render(), "form")!.props.onSubmit({ preventDefault() {} });
   // The stand-ins answer at once: a macrotask settles every step after.
@@ -172,20 +203,70 @@ describe("the API source form", () => {
     expect(sent.updates).toEqual([]);
   });
 
-  it("makes a Clay source as any other, and hands its send step Clay's", async () => {
-    const made = await submit(undefined, { name: "Clay companies" }, true);
+  it("asks an API source for no key column or text field", async () => {
+    const form = await submit(undefined, {});
+    expect(inputWith(form, "e.g. Domain")).toBeUndefined();
+    expect(inputWith(form, "e.g. summary")).toBeUndefined();
+  });
+});
+
+describe("the Clay source form", () => {
+  const clay: Connector = {
+    id: "c3",
+    kind: "clay",
+    name: "Clay companies",
+    config: { clay: { description: "A company", keyColumn: "Domain" } },
+  };
+
+  it("makes a Clay source with its key column and text field, and shows Clay's send step", async () => {
+    const made = await submit(
+      undefined,
+      {
+        name: "Clay companies",
+        keyColumn: " Domain ",
+        textField: "summary",
+      },
+      true,
+    );
     expect(sent.creates).toEqual([
       [
         "ws_1",
-        { name: "Clay companies", config: { events: { description: "" } } },
+        {
+          name: "Clay companies",
+          config: {
+            clay: {
+              description: "",
+              keyColumn: "Domain",
+              textField: "summary",
+            },
+          },
+        },
       ],
     ]);
     const send = findComponent(made, "EventSourceSend");
-    expect(send?.props).toMatchObject({ clay: true, source: { id: "c2" } });
+    expect(send?.props).toMatchObject({ source: { id: "c2", kind: "clay" } });
   });
 
-  it("hands any other source's send step no Clay", async () => {
-    const made = await submit(undefined, { name: "Orders" });
-    expect(findComponent(made, "EventSourceSend")?.props.clay).toBe(false);
+  it("leaves out a key column and text field left blank", async () => {
+    await submit(undefined, { name: "Clay companies" }, true);
+    expect(sent.creates).toEqual([
+      [
+        "ws_1",
+        { name: "Clay companies", config: { clay: { description: "" } } },
+      ],
+    ]);
+  });
+
+  it("edits its key column alone, and offers no text field", async () => {
+    const form = await submit(clay, { keyColumn: "Website" });
+    expect(sent.updates).toEqual([
+      ["ws_1", "c3", { config: { clay: { keyColumn: "Website" } } }],
+    ]);
+    expect(inputWith(form, "e.g. summary")).toBeUndefined();
+  });
+
+  it("sends nothing for the same key column", async () => {
+    await submit(clay, { keyColumn: "Domain" });
+    expect(sent.updates).toEqual([]);
   });
 });

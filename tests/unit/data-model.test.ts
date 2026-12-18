@@ -143,6 +143,7 @@ describe("kinds and roles", () => {
       "sevdesk",
       "dealhub",
       "apollo",
+      "clay",
       "events",
       "sharepoint_server",
     ]);
@@ -254,8 +255,8 @@ describe("kinds and roles", () => {
     expect(gatewaySettings("", "c").host).toBe("");
   });
 
-  it("knows an API source by its kind alone", () => {
-    expect(KINDS.filter(isEventSource)).toEqual(["events"]);
+  it("knows an event source (an API or Clay source) by its kind alone", () => {
+    expect(KINDS.filter(isEventSource)).toEqual(["clay", "events"]);
     expect(isEventSource("event")).toBe(false);
     expect(isEventSource("Events")).toBe(false);
     expect(isEventSource("")).toBe(false);

@@ -27,6 +27,7 @@ import {
   isSampleSet,
 } from "../../src/web/areas/ontology/sample";
 import { setLabel } from "../../src/web/areas/documents/model";
+import { takesPieces } from "../event-pieces";
 import { fail, ok, type MockRoute } from "../http";
 import { config, isReply, membership, onReset } from "../state";
 import { aiSource } from "./ai";
@@ -554,7 +555,7 @@ function setupSuggestions(
   );
   const sources = workspaceConnectors(ws)
     .filter(
-      (c) => !read.has(c.id) && c.kind !== "events" && !isSampleConnector(c),
+      (c) => !read.has(c.id) && !takesPieces(c.kind) && !isSampleConnector(c),
     )
     .slice(0, MAX_SETUP);
   const scope = new Set(versionScope(ontologyId, versionId));
@@ -563,7 +564,7 @@ function setupSuggestions(
       (x) =>
         Number(x.documents) > 0 &&
         !scope.has(x.id) &&
-        x.connector?.connectorKind !== "events" &&
+        !takesPieces(x.connector?.connectorKind || "") &&
         !isSampleSet(x),
     )
     .slice(0, MAX_SETUP);

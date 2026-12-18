@@ -24,8 +24,9 @@ export const SELF_HOSTED = LOCAL || TEAM;
 // Founder on /ask; the Analyst answers under it.
 export const FOUNDER = !!process.env.NEXT_PUBLIC_FOUNDRY_ASSISTANT;
 
-// Whether this build offers Clay (areas/data's catalog `clay`: an API source a
-// Clay table's HTTP API column POSTs rows to, with no client_token). It needs
+// Whether this build offers Clay (connector kind clay: an event source a Clay
+// table's HTTP API column POSTs rows to, with no client_token, sharing an API
+// source's push machinery). It needs
 // the stamp's HTTP door (NEXT_PUBLIC_HELIX_EVENTS_URL) and a door that gives a
 // send without a client_token one of its own (NEXT_PUBLIC_FOUNDRY_CLAY, set in
 // next.config.ts: dev and the mock, not prod, whose door still requires one).

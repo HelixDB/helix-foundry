@@ -408,7 +408,7 @@ test("shows how to send over HTTP: the picker, the palette, and a source's curl 
   ).toHaveText(curl);
 });
 
-test("adds Clay as an API source: its tile, ?add=clay, and its steps on the send panel", async ({
+test("makes a Clay source from its tile: its steps, a token, its rows and Pieces, and a draft reading it", async ({
   page,
   context,
 }) => {
@@ -417,19 +417,24 @@ test("adds Clay as an API source: its tile, ?add=clay, and its steps on the send
   await signIn(page);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 
-  // Its tile is beside the API source’s, and counts none of its sources.
-  const before = await apiSource(page, "ws_acme", "Order lines");
+  // Its tile is an app's, not beside the API source's.
   await page.goto("/data/new");
   const tile = page
-    .getByRole("region", { name: "From your app or agent" })
+    .getByRole("region", { name: "Applications" })
     .getByRole("link", { name: "Clay", exact: true });
   await expect(tile).toHaveAccessibleDescription(
     "Rows of your Clay tables, sent by an HTTP API column as they’re enriched",
   );
   await expect(tile).toHaveAttribute("href", /\/data\/new\/clay$/);
+  await expect(
+    page
+      .getByRole("region", { name: "From your app or agent" })
+      .getByRole("link", { name: "Clay", exact: true }),
+  ).toHaveCount(0);
 
-  // The MCP's link opens its form, an API source's.
-  await page.goto("/data?add=clay");
+  // The tile opens its form: a Clay source's, with its key column and text
+  // field.
+  await tile.click();
   await expect(page).toHaveURL(/\/data\/new\/clay$/);
   await expect(
     page.getByRole("heading", { level: 1, name: "Clay" }),
@@ -439,17 +444,24 @@ test("adds Clay as an API source: its tile, ?add=clay, and its steps on the send
     "A Clay table sends it each row as a piece of data, through an HTTP API column",
   );
   await form.getByLabel("Name").fill("Clay companies");
+  await form.getByLabel("Key column (optional)").fill("Domain");
+  await form.getByLabel("Text field (optional)").fill("summary");
   const created = page.waitForResponse(
     (r) =>
       r.request().method() === "POST" &&
       new URL(r.url()).pathname.endsWith("/foundry/connectors"),
   );
-  await form.getByRole("button", { name: "Create API source" }).click();
+  await form.getByRole("button", { name: "Create Clay source" }).click();
   const made = await (await created).json();
-  expect(made.connector.kind).toBe("events");
+  expect(made.connector.kind).toBe("clay");
+  expect(made.connector.config.clay).toMatchObject({
+    keyColumn: "Domain",
+    textField: "summary",
+  });
   const source: string = made.connector.id;
 
-  // Its send step: the tokens, then Clay's steps, no agent prompt or curl.
+  // Its send step: the tokens, then Clay's steps for its key column and text
+  // field, no agent prompt or curl.
   const clay = form.getByRole("region", { name: "Send from Clay" });
   await expect(clay).toBeVisible();
   await expect(form.getByRole("button", { name: "Copy prompt" })).toHaveCount(
@@ -464,19 +476,20 @@ test("adds Clay as an API source: its tile, ?add=clay, and its steps on the send
   ).toHaveText(url);
   await clay.getByRole("button", { name: "Copy endpoint" }).click();
   await expect.poll(clipboard).toBe(url);
+  const body = clayBodyExample({ keyColumn: "Domain", textField: "summary" });
+  expect(body).toContain("/Domain");
   await expect(
     clay.getByRole("figure", { name: "Body" }).locator("pre"),
-  ).toHaveText(clayBodyExample());
+  ).toHaveText(body);
   await clay.getByRole("button", { name: "Copy body" }).click();
-  await expect.poll(clipboard).toBe(clayBodyExample());
+  await expect.poll(clipboard).toBe(body);
   for (const line of [
+    "your Domain column",
     "Never put the token in the column’s own headers",
     "Turn on the option to leave empty fields out of the request",
-    "add a Formula column that writes it in lower case with dashes for spaces",
     "Keep existing results",
-    "Each run uses another Clay action.",
     "A row you delete in Clay stays in Foundry",
-    "choose it as this source’s text field on its page",
+    "Foundry reads each piece’s summary as a document",
     "at most 5 requests every 1,000 ms",
   ])
     await expect(clay).toContainText(line);
@@ -486,28 +499,76 @@ test("adds Clay as an API source: its tile, ?add=clay, and its steps on the send
     .getByRole("group", { name: "New send token" })
     .locator("input")
     .inputValue();
-  expect(secret).toMatch(/^hx_ev_/);
+  expect(secret).toMatch(/^hx_ev_[0-9a-f]{64}$/);
   expect(await clay.innerText()).not.toContain(secret);
   await form.getByRole("button", { name: "Done" }).first().click();
   await form.getByRole("button", { name: "Done" }).click();
   await expect(page).toHaveURL(new RegExp(`/data/connections/${source}$`));
 
-  // Every source's send panel keeps Clay's steps folded.
-  for (const id of [source, before]) {
-    await page.goto(`/data/connections/${id}`);
-    const send = page.getByRole("region", { name: "Send pieces" });
-    await expect(
-      send.getByRole("region", { name: "Send over HTTP" }),
-    ).toBeVisible();
-    const folded = send.locator("details", { hasText: "Sending from Clay?" });
-    await expect(
-      folded.getByRole("region", { name: "Send from Clay" }),
-    ).toBeHidden();
-    await folded.getByText("Sending from Clay?").click();
-    await expect(
-      folded.getByRole("figure", { name: "Endpoint" }).locator("pre"),
-    ).toHaveText(eventSourceSendUrl({ eventsUrl: EVENTS_URL, sourceId: id }));
-  }
+  // Its page is Clay's: the kind, its actions and its send panel.
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Clay companies" }),
+  ).toBeVisible();
+  await expect(detail(page, "Connector")).toHaveText("Clay");
+  await expect(
+    page.getByRole("button", { name: "Clay source actions" }),
+  ).toBeVisible();
+  const send = page.getByRole("region", { name: "Send pieces" });
+  await expect(send).toContainText(
+    "A Clay table’s HTTP API column sends each row as a piece",
+  );
+  await expect(
+    send.getByRole("region", { name: "Send from Clay" }),
+  ).toBeVisible();
+
+  // Rows Clay sends (mock.sendPieces stands in for its column) reach the
+  // page without a reload, and its text field makes them its Pieces.
+  const rows = [
+    { domain: "acme.example", company: "Acme", summary: "Acme makes anvils." },
+    { domain: "globex.example", company: "Globex", summary: "Globex sells." },
+    {
+      domain: "initech.example",
+      company: "Initech",
+      summary: "Initech codes.",
+    },
+  ];
+  expect(
+    (
+      await mock.sendPieces(source, {
+        pieces: rows.map((data) => ({ id: data.domain, data })),
+      })
+    ).status,
+  ).toBe(200);
+  await expect(page.locator(".hf-page-header")).toContainText(
+    /3 pieces, synced/,
+    { timeout: 15_000 },
+  );
+  const set = await piecesOf(page, "ws_acme", source, 3);
+  const sets = (await get(page, "/v1/workspaces/ws_acme/foundry/document-sets"))
+    .sets as FoundryDocumentSet[];
+  expect(sets.find((s) => s.id === set)?.connector).toMatchObject({
+    connectorId: source,
+    connectorKind: "clay",
+    stream: "pieces",
+  });
+
+  // Generate offers it among the API sources, and reads it by extraction.
+  await page.goto("/ontology/ont_acme_contracts/generate");
+  await page.getByLabel("Goal").fill("Enriched companies");
+  const row = sourceRow(page, "Clay companies");
+  await expect(row).toContainText(/3 pieces, synced/);
+  await expect(row).toContainText(
+    "Text field summary · 3 of 500 pieces as documents",
+  );
+  await row.getByRole("radio", { name: "Entity extraction" }).click();
+  await sourceBox(row).check();
+  const sent = page.waitForRequest(/ont_acme_contracts:generate$/);
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    goal: "Enriched companies",
+    eventSources: [{ connectorId: source, mode: EXTRACTION }],
+    documentSetIds: [],
+  });
 });
 
 test("manages an API source in the Data area: fields, refusals, tokens and delete", async ({

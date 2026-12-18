@@ -4,30 +4,34 @@ import { useWorkspace } from "../../ui";
 import { Callout } from "../ontology/parts";
 import { clayBodyExample, eventSourceSendUrl } from "./event-source-prompt";
 
-// How a Clay table sends its rows to an API source: an HTTP API column
-// (Clay's Growth and Enterprise plans) POSTs each row to the source's HTTP
-// door, the token in a saved Clay account. Clay is no kind of its own: its
-// catalog entry opens the API source's form, whose send panel shows this
-// under the tokens; every other API source's panel offers it folded, where
-// the stamp takes pieces over HTTP (eventsUrl). The words name Clay's own
-// labels as its docs give them (university.clay.com: HTTP API integration,
-// table settings).
+// How a Clay table sends its rows to a Clay source (kind clay): an HTTP API
+// column (Clay's Growth and Enterprise plans) POSTs each row to the source's
+// HTTP door, the token in a saved Clay account. The source's send panel shows
+// this under the tokens, where the stamp takes pieces over HTTP (eventsUrl).
+// The words name Clay's own labels as its docs give them
+// (university.clay.com: HTTP API integration, table settings).
 
 /**
  * The Clay steps for source `sourceId` at `eventsUrl`: the account holding
- * the token, the method, URL and body, empty fields left out, the column's
- * rate, and what re-runs, deletes and a text field do.
+ * the token, the method, URL and body (keyed by its `keyColumn`, its text in
+ * `textField`), empty fields left out, the column's rate, and what re-runs,
+ * deletes and the text field do.
  */
 export function ClayGuide({
   sourceId,
   eventsUrl,
+  keyColumn,
+  textField,
 }: {
   sourceId: string;
   eventsUrl: string;
+  keyColumn?: string;
+  textField?: string;
 }) {
   const { notify } = useWorkspace(),
     url = eventSourceSendUrl({ eventsUrl, sourceId }),
-    body = clayBodyExample();
+    body = clayBodyExample({ keyColumn, textField }),
+    key = keyColumn?.trim();
   const copy = (text: string, what: string) =>
     navigator.clipboard
       .writeText(text)
@@ -87,11 +91,17 @@ export function ClayGuide({
           </figure>
         </li>
         <li>
-          The <code>id</code> is the row’s key, the same every time the row is
-          sent: a domain, an email or a LinkedIn URL. An id is 1 to 128
-          characters with no spaces, so for a key with spaces, such as a company
-          name, add a <strong>Formula</strong> column that writes it in lower
-          case with dashes for spaces, and use that.
+          The <code>id</code> is the row’s key
+          {key ? (
+            <>
+              , your <strong>{key}</strong> column
+            </>
+          ) : null}
+          , the same every time the row is sent: a domain, an email or a
+          LinkedIn URL. An id is 1 to 128 characters with no spaces, so for a
+          key with spaces, such as a company name, add a{" "}
+          <strong>Formula</strong> column that writes it in lower case with
+          dashes for spaces, and use that.
         </li>
         <li>
           Turn on the option to leave empty fields out of the request, so an
@@ -120,9 +130,19 @@ export function ClayGuide({
           it’s gone.
         </li>
         <li>
-          To read a text column as documents, such as a Claygent summary, send
-          it in <code>data</code> and choose it as this source’s text field on
-          its page once a piece has arrived.
+          {textField ? (
+            <>
+              Foundry reads each piece’s <code>{textField}</code> as a document
+              of the source’s Pieces set: send a text column there, such as a
+              Claygent summary.
+            </>
+          ) : (
+            <>
+              To read a text column as documents, such as a Claygent summary,
+              send it in <code>data</code> and choose it as this source’s text
+              field on its page once a piece has arrived.
+            </>
+          )}
         </li>
         <li>
           If Clay shows 401, the token is wrong or was revoked: create another

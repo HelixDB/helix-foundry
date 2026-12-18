@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { noPosixSh, posixSh, posixShellEnv } from "./posix-sh";
 import {
   clayBodyExample,
+  clayField,
   eventSourceCurl,
   eventSourceSendUrl,
   eventSourcePiecesExample,
@@ -740,5 +741,43 @@ describe("clayBodyExample", () => {
       "/Claygent Summary",
     ]);
     expect(clayBodyExample()).toBe(clayBodyExample());
+  });
+
+  it("keys a source's rows by its key column and names its text field", () => {
+    const body = clayBodyExample({
+      keyColumn: " Company Website ",
+      textField: "notes",
+    })
+      .split("/Company Website")
+      .join("acme.example")
+      .replace("/Employee Count", "120");
+    expect(JSON.parse(body).pieces[0]).toEqual({
+      id: "acme.example",
+      data: {
+        company_website: "acme.example",
+        company: "/Company Name",
+        employees: 120,
+        notes: "/Claygent Summary",
+      },
+    });
+  });
+
+  it("names a field once when the text field is another column's", () => {
+    const data = JSON.parse(
+      clayBodyExample({ keyColumn: "Domain", textField: "company" }).replace(
+        "/Employee Count",
+        "1",
+      ),
+    ).pieces[0].data;
+    expect(Object.keys(data)).toEqual(["domain", "company", "employees"]);
+  });
+
+  it.each([
+    ["Company Domain", "company_domain"],
+    ["  LinkedIn URL! ", "linkedin_url"],
+    ["Größe", "größe"],
+    ["—", "key"],
+  ])("writes column %j as field %j", (column, field) => {
+    expect(clayField(column)).toBe(field);
   });
 });

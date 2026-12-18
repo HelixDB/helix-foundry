@@ -82,7 +82,8 @@ const crumbs = [{ label: "Connectors", to: paths.data() }];
 const COL = 170;
 
 /**
- * /data/connections/:connectorId of an API source: what it is (its name and
+ * /data/connections/:connectorId of an event source (an API source, or a
+ * Clay source, labelled Clay, whose send panel holds Clay's steps): what it is (its name and
  * description, which owners and admins edit), the fields its pieces have
  * carried with their types (read-only: a field keeps its first type), its
  * table, its state, capacity and recent sends, and its send panel. It has
@@ -138,7 +139,8 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
         },
         { replace: true },
       );
-  const name = c.name || connectorLabel(c.kind),
+  const noun = c.kind === "clay" ? "Clay source" : "API source",
+    name = c.name || connectorLabel(c.kind),
     { description, fields = [], textField } = eventsConfig(c),
     table = eventsTable(c),
     batches = sends.data?.batches || [],
@@ -161,7 +163,7 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
           qc.invalidateQueries({ queryKey: [id, key] }),
         ),
       );
-      notify("API source deleted");
+      notify(`${noun} deleted`);
     } catch (e) {
       setDeleting("confirm");
       notify((e as Error).message, true);
@@ -189,19 +191,19 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
         actions={
           manage && (
             <DropdownMenu
-              label="API source actions"
+              label={`${noun} actions`}
               align="end"
               trigger={<MoreHorizontal size={16} aria-hidden />}
             >
               <MenuItem icon={Pencil} onSelect={() => setEditing(true)}>
-                Edit API source
+                Edit {noun}
               </MenuItem>
               <MenuItem
                 icon={Trash2}
                 danger
                 onSelect={() => setDeleting("confirm")}
               >
-                Delete API source
+                Delete {noun}
               </MenuItem>
             </DropdownMenu>
           )
@@ -457,9 +459,11 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
         title="Send pieces"
         id="es-send"
         description={
-          OVER_HTTP
-            ? "Apps and agents send pieces over HTTP or the Helix MCP, with a send token as their bearer, or over the MCP signed in as an owner or admin. Anyone who can send can replace a piece by its id."
-            : "Apps and agents send pieces over the Helix MCP, with a send token as their bearer or signed in as an owner or admin. Anyone who can send can replace a piece by its id."
+          c.kind === "clay"
+            ? "A Clay table’s HTTP API column sends each row as a piece, with a send token as its bearer. Anyone who can send can replace a piece by its id."
+            : OVER_HTTP
+              ? "Apps and agents send pieces over HTTP or the Helix MCP, with a send token as their bearer, or over the MCP signed in as an owner or admin. Anyone who can send can replace a piece by its id."
+              : "Apps and agents send pieces over the Helix MCP, with a send token as their bearer or signed in as an owner or admin. Anyone who can send can replace a piece by its id."
         }
       >
         <EventSourceSend source={c} />
@@ -489,7 +493,7 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
         <ConfirmDialog
           title={`Delete ${name}?`}
           description="Deletes its pieces and their documents, and revokes its tokens."
-          confirmLabel="Delete API source"
+          confirmLabel={`Delete ${noun}`}
           tone="danger"
           pending={deleting === "pending"}
           onCancel={() => setDeleting(null)}

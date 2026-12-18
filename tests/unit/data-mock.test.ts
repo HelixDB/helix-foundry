@@ -168,6 +168,7 @@ describe("connector kinds", () => {
       "sevdesk:true",
       "dealhub:true",
       "apollo:true",
+      "clay:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -210,6 +211,7 @@ describe("connector kinds", () => {
       "sevdesk:true",
       "dealhub:true",
       "apollo:true",
+      "clay:true",
       "events:true",
       "sharepoint_server:true",
     ]);

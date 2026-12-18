@@ -19,6 +19,8 @@ import {
   connectorCategory,
   documentFolders,
   documentOf,
+  eventsConfig,
+  isEventSource,
   rowKeyAction,
   syncDuration,
   treeRows,
@@ -96,7 +98,7 @@ describe("categories", () => {
 
 describe("the catalog", () => {
   it("holds every kind once, enterprise first and API sources last", () => {
-    const kinds = CATALOG.filter((e) => !e.teams && !e.provider && !e.clay).map(
+    const kinds = CATALOG.filter((e) => !e.teams && !e.provider).map(
       (e) => e.kind,
     );
     expect([...kinds].sort()).toEqual([...KINDS].sort());
@@ -147,8 +149,8 @@ describe("the catalog", () => {
       "amazon_seller",
       "sevdesk",
       "dealhub",
-      "events",
       "clay",
+      "events",
     ]);
   });
 
@@ -198,15 +200,25 @@ describe("the catalog", () => {
     expect(catalogDescription(stripe, true)).toBe(stripe.description);
   });
 
-  it("offers Clay as an API source, under a slug of its own", () => {
+  it("offers Clay as a kind of its own, among the applications", () => {
     expect(catalogEntry("clay")).toMatchObject({
-      kind: "events",
+      kind: "clay",
       title: "Clay",
-      group: "agent",
-      clay: true,
+      group: "applications",
     });
     expect(catalogTitle("clay")).toBe("Clay");
-    expect(catalogEntry("events")?.clay).toBeUndefined();
+    expect(isEventSource("clay")).toBe(true);
+    expect(isEventSource("stripe")).toBe(false);
+    expect(
+      eventsConfig({
+        id: "c",
+        kind: "clay",
+        config: { clay: { keyColumn: "Domain", textField: "summary" } },
+      }),
+    ).toEqual({ keyColumn: "Domain", textField: "summary" });
+    expect(
+      eventsConfig({ id: "c", kind: "stripe", config: { stripe: {} } }),
+    ).toEqual({});
     const clay = catalogEntry("clay")!;
     expect(catalogDescription(clay, true)).toBe(clay.description);
     expect(clay.description).toBe(
@@ -355,7 +367,7 @@ describe("the kinds a workspace may add", () => {
         overHttp: true,
         clay: true,
       }).map(catalogSlug),
-    ).toEqual(["events", "clay"]);
+    ).toEqual(["clay", "events"]);
     // Clay's tile shows only where the build offers Clay (deployment.ts
     // CLAY): HTTP alone (prod's door, which requires a client_token) isn't.
     expect(found("clay")).toEqual([]);
@@ -374,7 +386,7 @@ describe("the kinds a workspace may add", () => {
         overHttp: true,
         clay: true,
       }).map((k) => [catalogSlug(k), k.kind, k.title]),
-    ).toEqual([["clay", "events", "Clay"]]);
+    ).toEqual([["clay", "clay", "Clay"]]);
     expect(
       addableKinds(every, {
         gateway: true,
@@ -384,7 +396,7 @@ describe("the kinds a workspace may add", () => {
       })
         .slice(-2)
         .map(catalogSlug),
-    ).toEqual(["events", "clay"]);
+    ).toEqual(["clay", "events"]);
     expect(found("nothing like it")).toEqual([]);
   });
 

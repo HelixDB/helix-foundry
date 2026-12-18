@@ -44,6 +44,7 @@ import type {
   SalesforceConnectorConfig,
   PowerBIConnectorConfig,
   ShopifyConnectorConfig,
+  ClayConnectorConfig,
 } from "../../../shared/wfe";
 import type { Status } from "../../kit";
 import {
@@ -101,13 +102,15 @@ export const KINDS: readonly ConnectorKindName[] = [
   "sevdesk",
   "dealhub",
   "apollo",
+  "clay",
   "events",
   "sharepoint_server",
 ];
 /**
  * A kind connected through a credential form (connection-form.tsx): every
- * kind but events, an API source, and sharepoint_server, whose gateway
- * pushes: neither has a credential.
+ * kind but the event sources (`isEventSource`: events, an API source, and
+ * clay, a Clay source) and sharepoint_server, whose gateway pushes: none
+ * has a credential.
  */
 export type CredentialKind = ConnectionForm["kind"];
 export const isKnownKind = (kind: string): kind is ConnectorKindName =>
@@ -159,12 +162,20 @@ export const tlsHint = (
     : undefined;
 
 /**
- * An API source (kind events): people and their agents send it pieces of
- * data, which it keeps in one table, `events`. It has no credential, test or
+ * An event source: a source people push pieces of data to, which keeps them
+ * in one table, `events`. An API source (kind events) takes them from
+ * people and their agents, a Clay source (kind clay) from a Clay table's
+ * HTTP API column; both share the same send tokens, sends, syncs and Pieces
+ * set (the backend's model.TakesPieces). It has no credential, test or
  * schedule: it syncs when pieces arrive.
+ *
+ * @example
+ * isEventSource("events"); // true
+ * isEventSource("clay"); // true
+ * isEventSource("stripe"); // false
  */
-export const isEventSource = (kind: string): kind is "events" =>
-  kind === "events";
+export const isEventSource = (kind: string): kind is "events" | "clay" =>
+  kind === "events" || kind === "clay";
 /**
  * A SharePoint Server connection (kind sharepoint_server): the customer's
  * Helix Gateway pushes its document libraries through the foundry-events
@@ -914,16 +925,23 @@ export const rowTotal = (c: Connector) =>
 // ---------------------------------------------------------------- API sources
 
 /**
- * An API source's settings as the WFE returns them: its description, and
- * the fields its pieces have carried, each with the JSON type it keeps.
- * Empty for any other kind, or a config the WFE left out.
+ * An event source's settings as the WFE returns them (an API source's
+ * `events` or a Clay source's `clay`): its description, text field, a Clay
+ * source's key column, and the fields its pieces have carried, each with
+ * the JSON type it keeps. Empty for any other kind, or a config the WFE
+ * left out.
  *
  * @example
  * eventsConfig({ id: "c", kind: "events", config: { events: { description: "Orders" } } });
  * // { description: "Orders" }
+ * eventsConfig({ id: "c", kind: "clay", config: { clay: { keyColumn: "Domain" } } });
+ * // { keyColumn: "Domain" }
  */
-export const eventsConfig = (c: Connector): EventsConnectorConfig =>
-  (c.config && "events" in c.config && c.config.events) || {};
+export const eventsConfig = (c: Connector): ClayConnectorConfig =>
+  (c.config &&
+    (("events" in c.config && c.config.events) ||
+      ("clay" in c.config && c.config.clay))) ||
+  {};
 
 /** An API source's one table, `events`, once a sync has written it. */
 export const eventsTable = (c: Connector): SyncedTable | undefined =>
@@ -1282,10 +1300,7 @@ export type ConnectorGroup =
  * `provider` is a hosted PostgreSQL or MySQL service (DATABASE_PROVIDERS),
  * no kind of its own either: its entry opens its first engine's form (its
  * `kind`) with the service's guide, a service of both engines with a
- * choice of engine. `clay` is Clay, no kind either: an API source that a
- * Clay table's HTTP API column sends each row to, so its entry opens the API
- * source's form with Clay's guide, only where the build offers Clay
- * (deployment.ts CLAY).
+ * choice of engine.
  */
 export type CatalogEntry = {
   kind: ConnectorKindName;
@@ -1294,7 +1309,6 @@ export type CatalogEntry = {
   group: ConnectorGroup;
   teams?: true;
   provider?: DatabaseProvider;
-  clay?: true;
 };
 
 const DATABASE_KINDS: ReadonlySet<string> = new Set([
@@ -1334,10 +1348,10 @@ export const connectorCategory = (kind: string): ConnectorCategory =>
 /**
  * Every kind a connection can be made of, enterprise systems first, then
  * databases (the hosted PostgreSQL and MySQL services after the engines),
- * applications and, last, API sources: the order of the new-connector page
- * and of the tiles of kinds to add. Microsoft Teams follows Microsoft 365,
- * whose form it opens with Teams on, and Clay the API source, whose form it
- * opens with Clay's guide. The API
+ * applications (Clay, an event source a Clay table sends rows to, among
+ * them) and, last, API sources: the order of the new-connector page and of
+ * the tiles of kinds to add. Microsoft Teams follows Microsoft 365, whose
+ * form it opens with Teams on. The API
  * source's description is the one for a stamp that takes pieces over the
  * Helix MCP only; `catalogDescription` words it for one that takes HTTP
  * too.
@@ -1498,6 +1512,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "clay",
+    "Clay",
+    "Rows of your Clay tables, sent by an HTTP API column as they’re enriched",
+    "applications",
+  ],
+  [
     "events",
     "API source",
     "Send pieces of data from your agent, over the Helix MCP. Foundry keeps every piece.",
@@ -1510,17 +1530,6 @@ export const CATALOG: readonly CatalogEntry[] = [
     description: description!,
     group: group as ConnectorGroup,
   };
-  if (kind === "events")
-    return [
-      entry,
-      {
-        ...entry,
-        title: "Clay",
-        description:
-          "Rows of your Clay tables, sent by an HTTP API column as they’re enriched",
-        clay: true,
-      },
-    ];
   if (kind === "microsoft365")
     return [
       entry,
@@ -1551,25 +1560,23 @@ export const CATALOG: readonly CatalogEntry[] = [
 
 /**
  * An entry's path segment on the new-connector pages (/data/new/<slug>,
- * /data?add=<slug>) and its key: its kind, `teams` for Microsoft Teams,
- * `clay` for Clay, or a hosted database's provider (`rds`).
+ * /data?add=<slug>) and its key: its kind, `teams` for Microsoft Teams, or
+ * a hosted database's provider (`rds`).
  *
  * @example
  * CATALOG.filter((e) => e.kind === "microsoft365").map(catalogSlug);
  * // ["microsoft365", "teams"]
  * CATALOG.filter((e) => e.provider === "rds").map(catalogSlug); // ["rds"]
- * CATALOG.filter((e) => e.kind === "events").map(catalogSlug);
- * // ["events", "clay"]
  */
 export const catalogSlug = (entry: CatalogEntry) =>
-  entry.teams ? "teams" : entry.clay ? "clay" : (entry.provider ?? entry.kind);
+  entry.teams ? "teams" : (entry.provider ?? entry.kind);
 
 /**
  * The catalog's entry for a slug (`catalogSlug`), if any.
  *
  * @example
  * catalogEntry("teams")?.kind; // "microsoft365"
- * catalogEntry("clay")?.kind; // "events"
+ * catalogEntry("clay")?.kind; // "clay"
  * catalogEntry("nope"); // undefined
  */
 export const catalogEntry = (slug: string) =>
@@ -1604,7 +1611,7 @@ export const catalogTitle = (slug: string) => catalogEntry(slug)?.title;
  * // "Send pieces of data from your app or agent, over HTTP or the Helix MCP. Foundry keeps every piece."
  */
 export const catalogDescription = (entry: CatalogEntry, overHttp: boolean) =>
-  entry.kind === "events" && !entry.clay && overHttp
+  entry.kind === "events" && overHttp
     ? "Send pieces of data from your app or agent, over HTTP or the Helix MCP. Foundry keeps every piece."
     : entry.description;
 
@@ -1618,8 +1625,7 @@ export type Addable = CatalogEntry & { available: boolean };
  * A hosted database is offered while either of its engines is, as the
  * first of them offered, and available while either is. SharePoint Server
  * needs the stamp's foundry-events door (`gateway`), and Clay a build that
- * offers it (`clay`, deployment.ts CLAY: Clay can only POST, with no
- * client_token); a kind the catalog
+ * offers it (`clay`, deployment.ts CLAY); a kind the catalog
  * doesn't hold is left out. `category` keeps one
  * Connectors page's kinds; a search `term` (any case) keeps those whose
  * title or description holds it.
@@ -1632,9 +1638,9 @@ export type Addable = CatalogEntry & { available: boolean };
  * // [["snowflake", false], ["stripe", true]]
  * addableKinds([{ kind: "mysql" }], { gateway: false }).map(catalogSlug);
  * // ["mysql", "rds", "cloudsql", "azure", "planetscale"]
- * addableKinds([{ kind: "events" }], { gateway: true, overHttp: true, clay: true }).map(catalogSlug);
- * // ["events", "clay"]
- * addableKinds([{ kind: "events" }], { gateway: true, overHttp: true }).map(catalogSlug);
+ * addableKinds([{ kind: "events" }, { kind: "clay" }], { gateway: true, overHttp: true, clay: true }).map(catalogSlug);
+ * // ["clay", "events"]
+ * addableKinds([{ kind: "events" }, { kind: "clay" }], { gateway: true, overHttp: true }).map(catalogSlug);
  * // ["events"]
  */
 export function addableKinds(
@@ -1661,7 +1667,7 @@ export function addableKinds(
     ).flatMap((kind) => kinds.get(kind) ?? []);
     const first = engines[0];
     if (!first || (isGatewaySource(entry.kind) && !gateway)) return [];
-    if (entry.clay && !clay) return [];
+    if (entry.kind === "clay" && !clay) return [];
     if (category && connectorCategory(entry.kind) !== category) return [];
     if (
       wanted &&

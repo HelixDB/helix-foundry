@@ -1122,7 +1122,8 @@ export type ConnectorKindName =
   | "amazon_seller"
   | "sevdesk"
   | "dealhub"
-  | "apollo";
+  | "apollo"
+  | "clay";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -1806,6 +1807,20 @@ export type EventsConnectorConfig = {
   textField?: string;
 };
 /**
+ * v1ClayConnectorConfig: a Clay source (kind clay), an event source a Clay
+ * table's HTTP API column sends each row to as a piece, keyed by one of its
+ * columns. It shares an API source's machinery: send tokens, the
+ * foundry-events door, its one table `events` and, with a text field, its
+ * Pieces set. It has no credential.
+ */
+export type ClayConnectorConfig = EventsConnectorConfig & {
+  // The Clay column whose value is each row's piece id, as the source's send
+  // steps write it into the body Clay sends; at most 100 characters. Foundry
+  // reads a piece's id from the piece, never by this name. Left out of an
+  // update, it stays; "" clears it.
+  keyColumn?: string;
+};
+/**
  * v1PowerBIConnectorConfig: Power BI semantic models, read as the customer's
  * own Entra app registration (a service principal) from the workspaces it
  * was added to.
@@ -1888,7 +1903,8 @@ export type ConnectorConfig =
   | { amazonSeller: AmazonSellerConnectorConfig }
   | { sevdesk: SevdeskConnectorConfig }
   | { dealhub: DealhubConnectorConfig }
-  | { apollo: ApolloConnectorConfig };
+  | { apollo: ApolloConnectorConfig }
+  | { clay: ClayConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

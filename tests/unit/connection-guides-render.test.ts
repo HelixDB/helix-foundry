@@ -124,7 +124,7 @@ describe("every guide's links", () => {
     const t = await load();
     const pages: string[] = [];
     for (const kind of t.model.KINDS)
-      if (kind !== "events" && kind !== "sharepoint_server")
+      if (kind !== "events" && kind !== "clay" && kind !== "sharepoint_server")
         pages.push(t.guide(t.model.emptyForm(kind)));
     for (const provider of Object.keys(
       t.model.DATABASE_PROVIDERS,

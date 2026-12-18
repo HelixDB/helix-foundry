@@ -26,7 +26,8 @@ import type {
   SyncedSnapshot,
 } from "./data-sources";
 
-// API sources (connectors of kind events), as the backend serves them
+// Event sources (connectors of kind events, API sources, and clay, Clay
+// sources: rules.takesPieces), as the backend serves them
 // (api/event_sources.go): what was
 // sent to each, its send tokens and its table. The connector itself (name,
 // description, syncs and the synced table) is ./data.ts's, which calls
@@ -405,7 +406,7 @@ function send(connectorId: string, body: unknown): MockReply {
     } satisfies SendPiecesResponse);
   }
   if (!c) return fail("NOT_FOUND", "connector not found");
-  if (c.kind !== "events") return notEventSource(c);
+  if (!rules.takesPieces(c.kind)) return notEventSource(c);
   const s = sourceOf(connectorId);
   const merged = rules.mergeSchema(s.schema, send);
   if (rules.isRefusal(merged)) return refusal(merged);
@@ -451,7 +452,7 @@ function tokenSource(
   const c = storedConnector(connectorId);
   if (!c || c.workspaceId !== workspaceId)
     return fail("NOT_FOUND", "connector not found");
-  return c.kind === "events" || c.kind === "sharepoint_server"
+  return rules.takesPieces(c.kind) || c.kind === "sharepoint_server"
     ? c
     : notEventSource(c);
 }
@@ -464,7 +465,7 @@ function eventSource(
   const c = storedConnector(connectorId);
   if (!c || c.workspaceId !== workspaceId)
     return fail("NOT_FOUND", "connector not found");
-  return c.kind === "events" ? c : notEventSource(c);
+  return rules.takesPieces(c.kind) ? c : notEventSource(c);
 }
 const isSource = (x: StoredConnector | MockReply): x is StoredConnector =>
   "source" in x;

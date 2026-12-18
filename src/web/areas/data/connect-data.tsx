@@ -181,25 +181,21 @@ export function KindTile({
 /**
  * How many connections of each catalog entry the workspace has: of its
  * kind, for Microsoft Teams those of Microsoft 365 with Teams on, and for a
- * hosted database those whose host is its service's. Clay counts none: an
- * API source doesn't say who sends to it, and the API source's tile counts
- * them all.
+ * hosted database those whose host is its service's.
  */
 export function useKindCounts() {
   const { id } = useWorkspace(),
     connectors = useQuery(connectorsQuery(id)).data?.connectors || [];
   return (entry: CatalogEntry) =>
-    entry.clay
-      ? 0
-      : connectors.filter((c) =>
-          entry.provider
-            ? connectorProvider(c) === entry.provider
-            : c.kind === entry.kind &&
-              (!entry.teams ||
-                (!!c.config &&
-                  "microsoft365" in c.config &&
-                  !!c.config.microsoft365.teams)),
-        ).length;
+    connectors.filter((c) =>
+      entry.provider
+        ? connectorProvider(c) === entry.provider
+        : c.kind === entry.kind &&
+          (!entry.teams ||
+            (!!c.config &&
+              "microsoft365" in c.config &&
+              !!c.config.microsoft365.teams)),
+    ).length;
 }
 
 /**
@@ -294,8 +290,9 @@ export function ConnectorPicker({
  * its agent started, for that sign-in's own kind (`onKind` moves to it),
  * until `onUnbind`. `teams` opens Microsoft 365's form with Teams on, and
  * `provider` a hosted database's engine's with its guide (a choice of its
- * engines the WFE offers above it), and `clay` an API source's with Clay's
- * guide. `onCreated` hears of a source as soon as it is made;
+ * engines the WFE offers above it). An event source's form (an API
+ * source's, or a Clay source's with Clay's steps) asks for no credential.
+ * `onCreated` hears of a source as soon as it is made;
  * `onDone` of the connection made, with what to say. A sign-in's callback
  * returns to `returnPath` (else the page's SignInReturn, else the new
  * connection's page).
@@ -303,7 +300,6 @@ export function ConnectorPicker({
 export function KindForm({
   kind: entryKind,
   teams = false,
-  clay = false,
   provider,
   signIn,
   onKind,
@@ -314,7 +310,6 @@ export function KindForm({
 }: {
   kind: ConnectorKindName;
   teams?: boolean;
-  clay?: boolean;
   provider?: DatabaseProvider;
   signIn?: string | null;
   onKind: (kind: ConnectorKindName) => void;
@@ -393,7 +388,9 @@ export function KindForm({
         <ProGate
           feature={
             isEventSource(kind)
-              ? "API sources"
+              ? kind === "clay"
+                ? "Clay sources"
+                : "API sources"
               : `${(teams ? "Microsoft Teams" : provider ? DATABASE_PROVIDERS[provider].title : catalogTitle(kind)) || kind} connections`
           }
         />
@@ -401,7 +398,11 @@ export function KindForm({
     );
   if (isEventSource(kind))
     return (
-      <EventSourceForm clay={clay} onCreated={onCreated} onDone={onDone} />
+      <EventSourceForm
+        clay={kind === "clay"}
+        onCreated={onCreated}
+        onDone={onDone}
+      />
     );
   if (isGatewaySource(kind))
     return <GatewaySourceForm onCreated={onCreated} onDone={onDone} />;
@@ -462,7 +463,7 @@ export function ConnectData({
     qc = useQueryClient();
   const initial = initialKind ? catalogEntry(initialKind) : undefined;
   const [entry, setEntry] = useState<CatalogEntry | null>(
-      initial && !(initial.clay && !CLAY) ? initial : null,
+      initial && !(initial.kind === "clay" && !CLAY) ? initial : null,
     ),
     [bound, setBound] = useState(signIn || null),
     kind = entry?.kind;
@@ -498,7 +499,6 @@ export function ConnectData({
           <KindForm
             kind={kind}
             teams={!!entry?.teams}
-            clay={!!entry?.clay}
             provider={entry?.provider}
             signIn={bound}
             onKind={(k) => setEntry(catalogEntry(k) || null)}

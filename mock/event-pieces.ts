@@ -1,4 +1,5 @@
-// The rules and encodings of API sources' pieces (connector kind events), as
+// The rules and encodings of event sources' pieces (connector kinds events
+// and clay: takesPieces), as
 // the backend's events package holds them, so the mock refuses
 // and stores what the backend does, with its messages. Pure: no state and no
 // clock. tests/unit/event-sources-mock.test.ts runs the backend's rule table
@@ -17,6 +18,25 @@
 //
 // Strings here are JavaScript's (UTF-16); every size is counted in UTF-8
 // bytes, as the backend counts it.
+
+import type { ClayConnectorConfig, ConnectorConfig } from "../src/shared/wfe";
+
+/**
+ * A kind people push pieces to: an API source (events) or a Clay source
+ * (clay), which share these rules and every route of sends, tokens and
+ * syncs, as the backend's model.TakesPieces.
+ */
+export const takesPieces = (kind: string) =>
+  kind === "events" || kind === "clay";
+
+/**
+ * An event source's stored settings (an API source's `events`, a Clay
+ * source's `clay`); undefined for any other kind's.
+ */
+export const pieceSettings = (
+  s: ConnectorConfig,
+): ClayConnectorConfig | undefined =>
+  "events" in s ? s.events : "clay" in s ? s.clay : undefined;
 
 /** The JSON type a field holds; "null" until its first non-null value locks one. */
 export type FieldType =

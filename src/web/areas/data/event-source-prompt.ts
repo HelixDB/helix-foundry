@@ -252,33 +252,68 @@ export const eventSourceSendUrl = ({
 }) => `${eventsUrl}/v1/sources/${encodeURIComponent(sourceId)}/pieces`;
 
 /**
+ * The field of a piece's data that holds a Clay column's value: its name in
+ * lower case, each run of anything but a letter or digit one underscore,
+ * none at either end ("key" for a name of none).
+ *
+ * ```ts
+ * clayField("Company Domain"); // "company_domain"
+ * clayField("  LinkedIn URL! "); // "linkedin_url"
+ * clayField("—"); // "key"
+ * ```
+ */
+export const clayField = (column: string) =>
+  column
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "_")
+    .replace(/^_+|_+$/g, "") || "key";
+
+/**
  * The body a Clay HTTP API column sends for each row, as Clay's body editor
  * shows it: a column's value goes where `/Column name` is (Clay inserts one
- * when you type `/`). One piece a row, its id the row's key column, its data
- * the columns to keep. Text columns are quoted; a number column isn't, so
- * the field is a number, which it stays (a field keeps its first JSON type).
- * It has no client_token: Clay can't make one a send, so the door gives each
- * call one of its own (a re-run stores the row again, which changes nothing,
- * as pieces are merged by id).
- * With the column's option to leave empty fields out on, an empty cell
- * drops its field rather than sending invalid JSON.
+ * when you type `/`). One piece a row, its id the row's key column (the
+ * source's `keyColumn`, Domain when it names none), its data the columns to
+ * keep, the key column's first and the text field's (`textField`, summary
+ * when none) last, filled by a Claygent summary. Text columns are quoted; a
+ * number column isn't, so the field is a number, which it stays (a field
+ * keeps its first JSON type). It has no client_token: Clay can't make one a
+ * send, so the door gives each call one of its own (a re-run stores the row
+ * again, which changes nothing, as pieces are merged by id). With the
+ * column's option to leave empty fields out on, an empty cell drops its
+ * field rather than sending invalid JSON.
  *
  * ```ts
  * JSON.parse(clayBodyExample().replace("/Employee Count", "120")).pieces[0].id;
  * // "/Domain"
+ * JSON.parse(clayBodyExample({ keyColumn: "Website", textField: "notes" }).replace("/Employee Count", "1")).pieces[0];
+ * // { id: "/Website", data: { website: "/Website", company: "/Company Name", employees: 1, notes: "/Claygent Summary" } }
  * ```
  */
-export function clayBodyExample(): string {
+export function clayBodyExample({
+  keyColumn,
+  textField,
+}: { keyColumn?: string; textField?: string } = {}): string {
+  const key = keyColumn?.trim() || "Domain",
+    text = textField || "summary",
+    keyField = clayField(key);
+  const fields = [
+    [keyField, JSON.stringify(`/${key}`)],
+    ["company", '"/Company Name"'],
+    ["employees", "/Employee Count"],
+    [text, '"/Claygent Summary"'],
+  ].filter(
+    ([name], i, all) => all.findIndex(([other]) => other === name) === i,
+  );
   return [
     "{",
     '  "pieces": [',
     "    {",
-    '      "id": "/Domain",',
+    `      "id": ${JSON.stringify(`/${key}`)},`,
     '      "data": {',
-    '        "domain": "/Domain",',
-    '        "company": "/Company Name",',
-    '        "employees": /Employee Count,',
-    '        "summary": "/Claygent Summary"',
+    ...fields.map(
+      ([name, value], i) =>
+        `        ${JSON.stringify(name)}: ${value}${i < fields.length - 1 ? "," : ""}`,
+    ),
     "      }",
     "    }",
     "  ]",

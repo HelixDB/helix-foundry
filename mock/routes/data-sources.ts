@@ -8,6 +8,7 @@ import type {
   ConnectorTable,
   DatabaseConnectorConfig,
   DatabricksConnectorConfig,
+  ClayConnectorConfig,
   EventsConnectorConfig,
   GitHubConnectorConfig,
   PostHogConnectorConfig,
@@ -31,7 +32,7 @@ import type {
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { columnsOf, textFieldProblem } from "../event-pieces";
+import { columnsOf, takesPieces, textFieldProblem } from "../event-pieces";
 import { textPdf } from "../pdf-text";
 import { PEOPLE, PEOPLE_COLUMNS } from "../fixtures/sales-graph";
 import { config, onReset } from "../state";
@@ -314,6 +315,7 @@ export const kinds: MockKind[] = [
   { name: "sevdesk", displayName: "sevdesk", requiresPro: false },
   { name: "dealhub", displayName: "DealHub", requiresPro: false },
   { name: "apollo", displayName: "Apollo", requiresPro: false },
+  { name: "clay", displayName: "Clay", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
     name: "sharepoint_server",
@@ -323,6 +325,8 @@ export const kinds: MockKind[] = [
 ];
 /** An API source's description, in characters. */
 export const MAX_EVENT_DESCRIPTION = 1000;
+/** The longest key column a Clay source stores, in characters. */
+const MAX_CLAY_KEY_COLUMN = 100;
 
 const invalid = (message: string): SourceError => ({
   code: "INVALID_ARGUMENT",
@@ -11010,6 +11014,39 @@ export function prepare(
       }
       return { kind, settings: { events }, secret: "", workspaceId };
     }
+    case "clay": {
+      // An API source's settings and Clay's key column, as the backend's
+      // eventsKind with clay set prepares them.
+      const clay: ClayConnectorConfig = {};
+      if (raw.apiKey) return invalid("a Clay source takes no key");
+      if (raw.description != null) {
+        clay.description = String(raw.description).trim();
+        const n = [...clay.description].length;
+        if (n > MAX_EVENT_DESCRIPTION)
+          return invalid(
+            `a description holds at most ${MAX_EVENT_DESCRIPTION} characters; this one holds ${n}`,
+          );
+      }
+      if (raw.keyColumn != null) {
+        clay.keyColumn = String(raw.keyColumn).trim();
+        const n = [...clay.keyColumn].length;
+        if (n > MAX_CLAY_KEY_COLUMN)
+          return invalid(
+            `a key column's name holds at most ${MAX_CLAY_KEY_COLUMN} characters; this one holds ${n}`,
+          );
+        // eslint-disable-next-line no-control-regex
+        if (/[\u0000-\u001f\u007f-\u009f]/.test(clay.keyColumn))
+          return invalid(
+            "a key column's name is one line of text: Clay's name for the column",
+          );
+      }
+      if (raw.textField != null) {
+        clay.textField = String(raw.textField);
+        const problem = clay.textField && textFieldProblem(clay.textField);
+        if (problem) return invalid(problem);
+      }
+      return { kind, settings: { clay }, secret: "", workspaceId };
+    }
     case "sharepoint_server": {
       // A description alone: its Helix Gateway pushes with send tokens.
       if (raw.apiKey !== undefined)
@@ -11046,7 +11083,7 @@ export function discover(
   if ("s3" in s) return discoverS3(src, s.s3);
   // Nothing to dial: one table, events, keyed by the pieces' ids, whose
   // fields come with the first pieces.
-  if ("events" in s)
+  if ("events" in s || "clay" in s)
     return {
       discovery: {
         tables: [
@@ -11507,7 +11544,7 @@ export function discover(
 }
 
 export function hint(src: Source) {
-  if (src.kind === "events" || src.kind === "sharepoint_server") return "";
+  if (takesPieces(src.kind) || src.kind === "sharepoint_server") return "";
   // The key's service account and its key id's last four characters.
   if (src.kind === "google" || src.kind === "bigquery") {
     const k = serviceAccount(src.secret);
