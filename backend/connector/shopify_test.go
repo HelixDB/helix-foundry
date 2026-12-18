@@ -648,7 +648,7 @@ func TestShopifySync(t *testing.T) {
 			"discount_allocations": []any{map[string]any{"amount": "2.00", "type": "DiscountCodeApplication", "code": "WELCOME", "title": nil}}})
 		check("shipping_lines", 0, map[string]any{"order_id": "gid://shopify/Order/1", "tax_total": nil, "is_removed": false})
 		check("order_transactions", 0, map[string]any{"id": "gid://shopify/OrderTransaction/11", "order_id": "gid://shopify/Order/1",
-			"legacy_id": "11", "amount": "30.00", "currency_code": "USD", "kind": "SALE"})
+			"legacy_id": "11", "amount": "30.00", "currency_code": "USD", "kind": "SALE", "payment_id": "pay-11", "authorization_code": "AUTH-11"})
 		check("refunds", 0, map[string]any{"order_id": "gid://shopify/Order/1", "total_refunded": "10.00", "return_id": nil})
 		check("fulfillments", 0, map[string]any{"order_id": "gid://shopify/Order/1", "location_id": "gid://shopify/Location/5",
 			"tracking": []any{map[string]any{"company": "UPS", "number": "1Z", "url": "https://ups.example/1Z"}}})
@@ -1079,6 +1079,69 @@ func TestShopifyChanges(t *testing.T) {
 		if msg := refusedMessage(t, err); !strings.Contains(msg, "refused the app the bulk read of the store's orders") {
 			t.Fatalf("message = %q", msg)
 		}
+	})
+}
+
+// TestShopifyAuthorizationCode reads each order transaction's gateway
+// authorization reference beside its payment id, in a full read and in a
+// change read, and null where the gateway gave none.
+func TestShopifyAuthorizationCode(t *testing.T) {
+	ctx := context.Background()
+	order := `{"__typename":"Order","id":"gid://shopify/Order/1","name":"#1001","updatedAt":"2026-12-01T00:00:00Z","transactions":[` +
+		`{"id":"gid://shopify/OrderTransaction/11","kind":"CAPTURE","status":"SUCCESS","gateway":"shopify_payments","test":false,` +
+		`"paymentId":"pay-a","authorizationCode":"AUTH-A"},` +
+		`{"id":"gid://shopify/OrderTransaction/12","kind":"CAPTURE","status":"SUCCESS","gateway":"paypal","test":false,` +
+		`"paymentId":"pay-b","authorizationCode":"AUTH-B"},` +
+		`{"id":"gid://shopify/OrderTransaction/13","kind":"CAPTURE","status":"SUCCESS","gateway":"bogus","test":true,` +
+		`"paymentId":"pay-c","authorizationCode":"53433"},` +
+		`{"id":"gid://shopify/OrderTransaction/14","kind":"SALE","status":"SUCCESS","gateway":"manual","test":false,` +
+		`"paymentId":null,"authorizationCode":null}],"refunds":[],"fulfillments":[]}`
+	want := map[string][5]any{
+		"gid://shopify/OrderTransaction/11": {"pay-a", "AUTH-A", "CAPTURE", "shopify_payments", false},
+		"gid://shopify/OrderTransaction/12": {"pay-b", "AUTH-B", "CAPTURE", "paypal", false},
+		"gid://shopify/OrderTransaction/13": {"pay-c", "53433", "CAPTURE", "bogus", true},
+		"gid://shopify/OrderTransaction/14": {nil, nil, "SALE", "manual", false},
+	}
+	check := func(t *testing.T, rows []map[string]any) {
+		t.Helper()
+		if len(rows) != len(want) {
+			t.Fatalf("transactions = %v", rows)
+		}
+		for _, row := range rows {
+			w, ok := want[fmt.Sprint(row["id"])]
+			got := [5]any{row["payment_id"], row["authorization_code"], row["kind"], row["gateway"], row["test"]}
+			if !ok || got != w || row["order_id"] != "gid://shopify/Order/1" || row["status"] != "SUCCESS" {
+				t.Errorf("transaction %v: got %v, want %v", row["id"], row, w)
+			}
+		}
+	}
+	selects := func(t *testing.T, s *shopifyStore) {
+		t.Helper()
+		if len(s.started) == 0 || !strings.Contains(s.started[0].query, "authorizationCode") {
+			t.Fatalf("bulk reads = %v: none selects authorizationCode", s.started)
+		}
+	}
+	t.Run("a full read", func(t *testing.T) {
+		s := newShopifyStore(t)
+		s.bulk["orders"] = shopifyLines(order)
+		got, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), "order_transactions")
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, got["order_transactions"])
+		selects(t, s)
+	})
+	t.Run("a change read", func(t *testing.T) {
+		s := newShopifyStore(t)
+		s.changed["orders"] = shopifyLines(order)
+		w := &shopifyChanges{}
+		c, _ := json.Marshal(shopifyCursor{Shop: "gid://shopify/Shop/1", AllOrders: true,
+			Tables: map[string]time.Time{"order_transactions": time.Now().Add(-time.Hour).UTC().Truncate(time.Second)}})
+		if _, err := shopifyTestKind(t, s).Changes(ctx, shopifySource(s), shopifyTablesOf("order_transactions"), c, w); err != nil {
+			t.Fatal(err)
+		}
+		check(t, w.rows["order_transactions"])
+		selects(t, s)
 	})
 }
 
