@@ -2,9 +2,12 @@ package ontologyagent
 
 import (
 	"cmp"
+	"container/list"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -54,10 +57,11 @@ func PlanReload(in ReloadInput) (*model.FoundryReloadPlan, error) {
 	if remap && in.From == nil {
 		return nil, fmt.Errorf("a remap needs the version the load moves from")
 	}
-	members, def, err := readReloadMembers(in.Target)
+	read, err := readReloadMembers(in.Target)
 	if err != nil {
 		return nil, err
 	}
+	members := read.members
 	switch {
 	case members == nil:
 		plan.Refused = model.FoundryReloadWhole(in.Target.Version)
@@ -72,10 +76,8 @@ func PlanReload(in ReloadInput) (*model.FoundryReloadPlan, error) {
 			return plan, nil
 		}
 	}
-	enriches, sources, err := versionBlocked(in.Target.Version, def, members, in.Generation, in.Gone)
+	enriches, sources := versionBlocked(in.Target.Version, read, in.Generation, in.Gone)
 	switch {
-	case err != nil:
-		return nil, err
 	case enriches != nil:
 		plan.Refused = enriches
 		return plan, nil
@@ -122,14 +124,12 @@ func PlanReload(in ReloadInput) (*model.FoundryReloadPlan, error) {
 // ReloadInput's.
 func SubgraphReads(version *model.OntologyVersion, gen *model.OntologyGeneration, gone []GoneDocumentTable) (model.FoundryReloadReads, error) {
 	reads := model.FoundryReloadReads{VersionID: version.ID}
-	members, def, err := readReloadMembers(version)
+	read, err := readReloadMembers(version)
+	members := read.members
 	if err != nil || members == nil {
 		return reads, err
 	}
-	enriches, sources, err := versionBlocked(version.Version, def, members, gen, gone)
-	if err != nil {
-		return reads, err
-	}
+	enriches, sources := versionBlocked(version.Version, read, gen, gone)
 	if blocked := cmp.Or(enriches, sources); blocked != nil {
 		reads.Blocked = blocked.Message
 	}
@@ -160,36 +160,105 @@ func SubgraphReads(version *model.OntologyVersion, gen *model.OntologyGeneration
 	return reads, nil
 }
 
-// readReloadMembers reads version's definition and its subgraphs: nil
-// members for a version that declares none, as every Definition v1 does.
-func readReloadMembers(version *model.OntologyVersion) (*SubgraphMembers, Definition, error) {
-	var def Definition
+// reloadMembers is what a reload reads of a version's files alone: its
+// subgraphs (nil when it declares none, as every Definition v1 does) and
+// whether it enriches people.
+type reloadMembers struct {
+	members  *SubgraphMembers
+	enriches bool
+}
+
+// readReloadMembers reads version's subgraphs and People enrichment item,
+// kept in reloadMembersCache: a version's files never change, and the Loads
+// page asks its current load's at every poll.
+func readReloadMembers(version *model.OntologyVersion) (reloadMembers, error) {
 	if len(version.Subgraphs) == 0 || version.Format != model.OntologyFormatAgentBundle {
-		return nil, def, nil
+		return reloadMembers{}, nil
 	}
+	sum := sha256.Sum256(version.Definition)
+	if read, ok := reloadMembersCache.get(version.ID, sum); ok {
+		return read, nil
+	}
+	var def Definition
 	if err := json.Unmarshal(version.Definition, &def); err != nil {
-		return nil, def, fmt.Errorf("read version %s: %w", version.ID, err)
+		return reloadMembers{}, fmt.Errorf("read version %s: %w", version.ID, err)
 	}
 	members, err := ReadSubgraphMembers(def)
 	if err != nil {
-		return nil, def, fmt.Errorf("read version %s's subgraphs: %w", version.ID, err)
+		return reloadMembers{}, fmt.Errorf("read version %s's subgraphs: %w", version.ID, err)
 	}
-	return members, def, nil
+	read := reloadMembers{members: members}
+	if members != nil {
+		item, err := ParseEnrichments(def.MappingsTOML)
+		if err != nil {
+			return reloadMembers{}, fmt.Errorf("read version %s's People enrichment item: %w", version.ID, err)
+		}
+		read.enriches = item != nil
+	}
+	reloadMembersCache.put(version.ID, sum, read)
+	return read, nil
 }
 
-// versionBlocked is why a version that declares subgraphs can't have any of
-// them reloaded, whatever its load: enriches when it enriches people, else
-// sources when it maps a file that is gone or a source its generation
-// doesn't name; both nil when none holds.
-func versionBlocked(version int, def Definition, members *SubgraphMembers, gen *model.OntologyGeneration,
-	gone []GoneDocumentTable) (enriches, sources *model.FoundryReloadRefusal, err error) {
-	item, err := ParseEnrichments(def.MappingsTOML)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read the version's People enrichment item: %w", err)
+// reloadMembersCache keeps the newest reloadMembersCap versions read.
+var reloadMembersCache = membersCache{byID: map[string]*list.Element{}, order: list.New()}
+
+// reloadMembersCap is how many versions reloadMembersCache keeps.
+const reloadMembersCap = 256
+
+// membersCache is a least-recently-used cache of what readReloadMembers
+// read, by version id. An entry holds only for the definition it was read
+// from (its SHA-256): ids are unique, and a version's definition never
+// changes, but this never trusts the second. A *SubgraphMembers is never
+// changed once read, so callers share it.
+type membersCache struct {
+	mu    sync.Mutex
+	order *list.List // of *membersEntry, the most recently used first
+	byID  map[string]*list.Element
+}
+
+type membersEntry struct {
+	id   string
+	sum  [sha256.Size]byte
+	read reloadMembers
+}
+
+func (c *membersCache) get(id string, sum [sha256.Size]byte) (reloadMembers, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.byID[id]
+	if !ok || e.Value.(*membersEntry).sum != sum {
+		return reloadMembers{}, false
 	}
-	if item != nil {
-		return model.FoundryReloadEnriches(version), nil, nil
+	c.order.MoveToFront(e)
+	return e.Value.(*membersEntry).read, true
+}
+
+func (c *membersCache) put(id string, sum [sha256.Size]byte, read reloadMembers) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.byID[id]; ok {
+		e.Value = &membersEntry{id: id, sum: sum, read: read}
+		c.order.MoveToFront(e)
+		return
 	}
+	c.byID[id] = c.order.PushFront(&membersEntry{id: id, sum: sum, read: read})
+	for c.order.Len() > reloadMembersCap {
+		oldest := c.order.Back()
+		c.order.Remove(oldest)
+		delete(c.byID, oldest.Value.(*membersEntry).id)
+	}
+}
+
+// versionBlocked is why a version that declares subgraphs (read) can't have
+// any of them reloaded, whatever its load: enriches when it enriches
+// people, else sources when it maps a file that is gone or a source its
+// generation doesn't name; both nil when none holds.
+func versionBlocked(version int, read reloadMembers, gen *model.OntologyGeneration,
+	gone []GoneDocumentTable) (enriches, sources *model.FoundryReloadRefusal) {
+	if read.enriches {
+		return model.FoundryReloadEnriches(version), nil
+	}
+	members := read.members
 	named := map[string]bool{}
 	if gen != nil {
 		for _, t := range gen.Input.Tables {
@@ -211,12 +280,12 @@ func versionBlocked(version int, def Definition, members *SubgraphMembers, gen *
 				break
 			}
 		}
-		return nil, model.FoundryReloadFileGone(GoneFileWords(g.Name), by), nil
+		return nil, model.FoundryReloadFileGone(GoneFileWords(g.Name), by)
 	}
 	for _, id := range mapped {
 		if !named[id] {
-			return nil, model.FoundryReloadNotGenerated(version), nil
+			return nil, model.FoundryReloadNotGenerated(version)
 		}
 	}
-	return nil, nil, nil
+	return nil, nil
 }

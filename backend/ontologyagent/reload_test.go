@@ -1,6 +1,8 @@
 package ontologyagent
 
 import (
+	"container/list"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -228,4 +230,42 @@ func withoutInvoices(tables []model.OntologyGenerationTable) []model.OntologyGen
 		}
 	}
 	return out
+}
+
+// A version's members are read from its files once, and kept by its id for
+// the definition they were read from; the cache holds reloadMembersCap
+// versions, forgetting the least recently used first.
+func TestReloadMembersCache(t *testing.T) {
+	v := reloadVersion(t, "v-cached", 8, reloadOntology, reloadMappings(""))
+	first, err := readReloadMembers(v)
+	require.NoError(t, err)
+	again, err := readReloadMembers(v)
+	require.NoError(t, err)
+	assert.Same(t, first.members, again.members, "read once")
+
+	enriched := reloadVersion(t, "v-cached", 8, reloadOntology,
+		reloadMappings("[enrichments.people]\ntype = \"Customer\"\nclues = { email = \"name\" }\n"))
+	other, err := readReloadMembers(enriched)
+	require.NoError(t, err)
+	assert.NotSame(t, first.members, other.members, "another definition under the same id is read again")
+	assert.True(t, other.enriches)
+	assert.False(t, first.enriches)
+
+	c := membersCache{byID: map[string]*list.Element{}, order: list.New()}
+	sum := func(i int) [sha256.Size]byte { return sha256.Sum256([]byte(fmt.Sprint(i))) }
+	for i := range reloadMembersCap + 1 {
+		c.put(fmt.Sprint(i), sum(i), reloadMembers{enriches: i%2 == 0})
+		if i > 0 {
+			_, ok := c.get("1", sum(1)) // kept in use
+			require.True(t, ok)
+		}
+	}
+	assert.Equal(t, reloadMembersCap, c.order.Len())
+	assert.Len(t, c.byID, reloadMembersCap)
+	_, ok := c.get("0", sum(0))
+	assert.False(t, ok, "the least recently used is forgotten")
+	_, ok = c.get("1", sum(1))
+	assert.True(t, ok, "one in use is kept")
+	_, ok = c.get("1", sum(2))
+	assert.False(t, ok, "only for the definition it was read from")
 }
