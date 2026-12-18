@@ -34,6 +34,7 @@ const (
 	FoundryService_DeleteConnector_FullMethodName                       = "/helix.foundry.v1.FoundryService/DeleteConnector"
 	FoundryService_SyncConnector_FullMethodName                         = "/helix.foundry.v1.FoundryService/SyncConnector"
 	FoundryService_GetConnectorSync_FullMethodName                      = "/helix.foundry.v1.FoundryService/GetConnectorSync"
+	FoundryService_CancelConnectorSync_FullMethodName                   = "/helix.foundry.v1.FoundryService/CancelConnectorSync"
 	FoundryService_ListConnectorSyncs_FullMethodName                    = "/helix.foundry.v1.FoundryService/ListConnectorSyncs"
 	FoundryService_StartConnectorSignIn_FullMethodName                  = "/helix.foundry.v1.FoundryService/StartConnectorSignIn"
 	FoundryService_GetConnectorSignIn_FullMethodName                    = "/helix.foundry.v1.FoundryService/GetConnectorSignIn"
@@ -254,6 +255,7 @@ type FoundryServiceClient interface {
 	DeleteConnector(ctx context.Context, in *DeleteConnectorRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	SyncConnector(ctx context.Context, in *SyncConnectorRequest, opts ...grpc.CallOption) (*ConnectorSyncResponse, error)
 	GetConnectorSync(ctx context.Context, in *GetConnectorSyncRequest, opts ...grpc.CallOption) (*ConnectorSyncResponse, error)
+	CancelConnectorSync(ctx context.Context, in *CancelConnectorSyncRequest, opts ...grpc.CallOption) (*ConnectorSyncResponse, error)
 	ListConnectorSyncs(ctx context.Context, in *ListConnectorSyncsRequest, opts ...grpc.CallOption) (*ListConnectorSyncsResponse, error)
 	// Connecting a connector by signing in at its provider: started by a user
 	// or their agent, authorized and finished in that user's browser. Only
@@ -917,6 +919,16 @@ func (c *foundryServiceClient) GetConnectorSync(ctx context.Context, in *GetConn
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ConnectorSyncResponse)
 	err := c.cc.Invoke(ctx, FoundryService_GetConnectorSync_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) CancelConnectorSync(ctx context.Context, in *CancelConnectorSyncRequest, opts ...grpc.CallOption) (*ConnectorSyncResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConnectorSyncResponse)
+	err := c.cc.Invoke(ctx, FoundryService_CancelConnectorSync_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2752,6 +2764,7 @@ type FoundryServiceServer interface {
 	DeleteConnector(context.Context, *DeleteConnectorRequest) (*emptypb.Empty, error)
 	SyncConnector(context.Context, *SyncConnectorRequest) (*ConnectorSyncResponse, error)
 	GetConnectorSync(context.Context, *GetConnectorSyncRequest) (*ConnectorSyncResponse, error)
+	CancelConnectorSync(context.Context, *CancelConnectorSyncRequest) (*ConnectorSyncResponse, error)
 	ListConnectorSyncs(context.Context, *ListConnectorSyncsRequest) (*ListConnectorSyncsResponse, error)
 	// Connecting a connector by signing in at its provider: started by a user
 	// or their agent, authorized and finished in that user's browser. Only
@@ -3321,6 +3334,9 @@ func (UnimplementedFoundryServiceServer) SyncConnector(context.Context, *SyncCon
 }
 func (UnimplementedFoundryServiceServer) GetConnectorSync(context.Context, *GetConnectorSyncRequest) (*ConnectorSyncResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetConnectorSync not implemented")
+}
+func (UnimplementedFoundryServiceServer) CancelConnectorSync(context.Context, *CancelConnectorSyncRequest) (*ConnectorSyncResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CancelConnectorSync not implemented")
 }
 func (UnimplementedFoundryServiceServer) ListConnectorSyncs(context.Context, *ListConnectorSyncsRequest) (*ListConnectorSyncsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListConnectorSyncs not implemented")
@@ -4127,6 +4143,24 @@ func _FoundryService_GetConnectorSync_Handler(srv interface{}, ctx context.Conte
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(FoundryServiceServer).GetConnectorSync(ctx, req.(*GetConnectorSyncRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_CancelConnectorSync_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelConnectorSyncRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).CancelConnectorSync(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_CancelConnectorSync_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).CancelConnectorSync(ctx, req.(*CancelConnectorSyncRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -7415,6 +7449,10 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetConnectorSync",
 			Handler:    _FoundryService_GetConnectorSync_Handler,
+		},
+		{
+			MethodName: "CancelConnectorSync",
+			Handler:    _FoundryService_CancelConnectorSync_Handler,
 		},
 		{
 			MethodName: "ListConnectorSyncs",

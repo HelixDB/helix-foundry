@@ -581,6 +581,82 @@ export const hasTableChoice = (
 ): kind is DatabaseKind | (typeof TABLE_CHOICE_KINDS)[number] =>
   isDatabase(kind) || (TABLE_CHOICE_KINDS as readonly string[]).includes(kind);
 /**
+ * Kinds whose connections may leave tables out (ConnectorConfig.excludedTables):
+ * every kind Helix reads whose settings don't choose tables. An API source
+ * and a SharePoint Server connection are sent their rows; Slack through
+ * Helix's app reads every table (the form leaves it out).
+ *
+ * @example
+ * canLeaveTablesOut("klaviyo"); // true
+ * canLeaveTablesOut("postgres"); // false: it chooses its tables
+ * canLeaveTablesOut("events"); // false
+ */
+export const canLeaveTablesOut = (kind: string) =>
+  isKnownKind(kind) &&
+  !hasTableChoice(kind) &&
+  kind !== "events" &&
+  kind !== "sharepoint_server";
+
+/**
+ * The tables a connection leaves out, sorted.
+ *
+ * @example
+ * leftOutTables({ klaviyo: {}, excludedTables: { tables: ["profiles", "list_members"] } }); // ["list_members", "profiles"]
+ * leftOutTables(undefined); // []
+ */
+export const leftOutTables = (config: ConnectorConfig | null | undefined) =>
+  [...(config?.excludedTables?.tables || [])].sort();
+
+/**
+ * The tables to tick or leave out, sorted and each once: a test's (`tested`),
+ * else, before one, those the connection's syncs hold; with those it leaves
+ * out already either way, which a test may no longer list.
+ *
+ * @example
+ * exclusionChoices(["orders", "customers"], ["orders"], ["profiles"]); // ["customers", "orders", "profiles"]
+ * exclusionChoices(null, ["orders"], ["profiles"]); // ["orders", "profiles"]
+ */
+export function exclusionChoices(
+  tested: readonly string[] | null,
+  synced: readonly string[],
+  leftOut: readonly string[],
+): string[] {
+  return [...new Set([...(tested ?? synced), ...leftOut])].sort();
+}
+
+/**
+ * Why tables left out can't be saved, as the WFE refuses them: every table
+ * the test lists left out; "" when they can.
+ *
+ * @example
+ * exclusionProblem(["orders", "profiles"], new Set(["orders", "profiles"])); // "Keep at least one table syncing."
+ * exclusionProblem(["orders", "profiles"], new Set(["profiles"])); // ""
+ * exclusionProblem([], new Set()); // ""
+ */
+export function exclusionProblem(
+  tested: readonly string[],
+  leftOut: ReadonlySet<string>,
+): string {
+  return tested.length && tested.every((t) => leftOut.has(t))
+    ? "Keep at least one table syncing."
+    : "";
+}
+
+/**
+ * config with the tables it leaves out, sorted: set even when empty, so an
+ * edit that ticks every table again syncs them all.
+ *
+ * @example
+ * withLeftOut({ klaviyo: {} }, new Set(["profiles"])); // { klaviyo: {}, excludedTables: { tables: ["profiles"] } }
+ */
+export function withLeftOut<C extends ConnectorConfig>(
+  config: C,
+  leftOut: ReadonlySet<string>,
+): C {
+  return { ...config, excludedTables: { tables: [...leftOut].sort() } };
+}
+
+/**
  * sevdesk's tables, in sevdesk.go's sevdeskTables order. They never change,
  * so the form offers them before a test, which then asks sevdesk for the
  * chosen lists alone.
@@ -686,6 +762,24 @@ export const isLiveSync = (s?: ConnectorSync | null) =>
   s?.status === "CONNECTOR_SYNC_STATUS_RUNNING";
 
 /**
+ * A connection's live syncs, newest first, each once: its last sync (the
+ * polled copy, which is newer) and those of its history. Cancel sync stops
+ * them in this order, so a follow-up waiting behind the running sync goes
+ * first and stopping the running one queues nothing next.
+ *
+ * @example
+ * liveSyncs(running, [followUp, running, done]); // [followUp, running]
+ */
+export const liveSyncs = (
+  current: ConnectorSync | null | undefined,
+  history: ConnectorSync[],
+): ConnectorSync[] =>
+  [...(current ? [current] : []), ...history]
+    .filter((s, i, all) => all.findIndex((x) => x.id === s.id) === i)
+    .filter(isLiveSync)
+    .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+
+/**
  * How long a finished sync ran, from when it started (else was queued) to
  * when it finished; "—" while either is unknown.
  *
@@ -728,6 +822,62 @@ export function syncProgress(
 }
 
 /**
+ * What Cancel sync does, said in its confirm: a cancelled sync ends as a
+ * failed one does, nothing rolled back (the backend's CancelConnectorSync).
+ */
+export const CANCEL_SYNC_TEXT =
+  "It stops now. Tables it has already read keep their new data, as after a failed sync; the rest keep what they had.";
+
+/** What a cancelled sync that ran kept, in its details and its row. */
+export const CANCELLED_SYNC_NOTE = "Tables it finished keep their new data";
+
+/** What a sync cancelled while queued, before any attempt ran, kept. */
+export const CANCELLED_UNRUN_NOTE = "Cancelled before it ran; no table changed";
+
+/**
+ * What a sync kept, said once it was cancelled: tables an attempt of it
+ * finished keep their new data, unless none started (`startedAt` is its
+ * first attempt's, kept across retries); undefined for any other sync.
+ *
+ * @example
+ * cancelledNote({ id: "s", status: "CONNECTOR_SYNC_STATUS_CANCELLED" }); // "Cancelled before it ran; no table changed"
+ * cancelledNote({ id: "s", status: "CONNECTOR_SYNC_STATUS_FAILED" }); // undefined
+ */
+export const cancelledNote = (
+  s: Pick<ConnectorSync, "status" | "startedAt">,
+) =>
+  s.status !== "CONNECTOR_SYNC_STATUS_CANCELLED"
+    ? undefined
+    : s.startedAt
+      ? CANCELLED_SYNC_NOTE
+      : CANCELLED_UNRUN_NOTE;
+
+/**
+ * A sync's Recent syncs details: a cancelled one says what it kept (an
+ * earlier attempt's error is in its details; one that never ran only
+ * that), any other why its last attempt failed, else how long it took and
+ * its attempts; "—" for none.
+ *
+ * @example
+ * syncSummary({ id: "s", status: "CONNECTOR_SYNC_STATUS_CANCELLED", startedAt: "2026-12-01T10:00:00Z" }); // "Tables it finished keep their new data"
+ * syncSummary({ id: "s", error: "bad key" }); // "bad key"
+ */
+export function syncSummary(s: ConnectorSync) {
+  const cancelled = cancelledNote(s);
+  if (s.error && !cancelled) return s.error;
+  if (cancelled === CANCELLED_UNRUN_NOTE) return cancelled;
+  return (
+    [
+      cancelled,
+      s.finishedAt && `Took ${syncDuration(s)}`,
+      (s.attempts || 0) > 1 && `${s.attempts} attempts`,
+    ]
+      .filter(Boolean)
+      .join(" · ") || "—"
+  );
+}
+
+/**
  * A sync as a status badge. A queued sync that has already run and waits
  * for its next attempt is retrying; a connector with no sync is not synced.
  *
@@ -749,6 +899,8 @@ export function syncBadge(
       return { status: "succeeded", label: "Synced" };
     case "CONNECTOR_SYNC_STATUS_FAILED":
       return { status: "failed", label: "Failed" };
+    case "CONNECTOR_SYNC_STATUS_CANCELLED":
+      return { status: "canceled", label: "Cancelled" };
     default:
       return { status: "draft", label: "Not synced" };
   }

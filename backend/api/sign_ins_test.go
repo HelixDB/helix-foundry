@@ -1069,6 +1069,20 @@ func TestConnectorSignIns(t *testing.T) {
 		if status.Code(err) != codes.InvalidArgument {
 			t.Fatalf("Start with a key = %v", err)
 		}
+		// Tables are left out once it is connected: a new sign-in's and
+		// signing one in again alike, which would otherwise drop them.
+		leaving := &foundryv1.ConnectorExcludedTables{Tables: []string{"users"}}
+		_, err = f.s.StartConnectorSignIn(as("user-1"), &foundryv1.StartConnectorSignInRequest{WorkspaceId: "ws-1", Kind: "linear",
+			Config: &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Linear{Linear: &foundryv1.LinearConnectorConfig{}}, ExcludedTables: leaving}})
+		if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() != signInLeavesNoTablesOut {
+			t.Fatalf("Start leaving a table out = %v", err)
+		}
+		connected := f.connect(t, "user-1", linearSignIn())
+		_, err = f.s.StartConnectorSignIn(as("user-1"), &foundryv1.StartConnectorSignInRequest{WorkspaceId: "ws-1", Kind: "linear",
+			ConnectorId: connected.GetConnectorId(), Config: &foundryv1.ConnectorConfig{ExcludedTables: leaving}})
+		if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() != signInLeavesNoTablesOut {
+			t.Fatalf("Start again leaving a table out = %v", err)
+		}
 		_, err = f.s.StartConnectorSignIn(as("user-1"), &foundryv1.StartConnectorSignInRequest{WorkspaceId: "ws-1", Kind: "stripe"})
 		if reasonOf(err) != "SIGN_IN_UNAVAILABLE" {
 			t.Fatalf("Start of stripe = %v", err)
@@ -1172,6 +1186,29 @@ func TestSignedInConnectorUpdates(t *testing.T) {
 		Config: &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Github{Github: &foundryv1.GitHubConnectorConfig{Token: "ghp_abcdefghijklmnopqrstuvwxyz"}}}})
 	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "sign it in again") {
 		t.Fatalf("a key on a signed-in connector = %v", err)
+	}
+
+	// Syncing a table it leaves out again reads more with the member's
+	// access: leaving more out is anyone's, syncing one again the member's.
+	exclude := func(userID string, tables ...string) error {
+		_, err := f.s.UpdateConnector(as(userID), &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id,
+			Config: &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Github{Github: &foundryv1.GitHubConnectorConfig{Repos: []string{"acme/api"}}},
+				ExcludedTables: &foundryv1.ConnectorExcludedTables{Tables: tables}}})
+		f.store.syncs = nil
+		return err
+	}
+	if err := exclude("user-2", "users"); err != nil {
+		t.Fatalf("another member leaves a table out: %v", err)
+	}
+	if err := exclude("user-2", "labels", "users"); err != nil {
+		t.Fatalf("another member leaves more out: %v", err)
+	}
+	if err := exclude("user-2", "users"); reasonOf(err) != "ACCOUNT_OWNER_ONLY" ||
+		!strings.Contains(status.Convert(err).Message(), "Only Ada Lovelace can sync a table") {
+		t.Fatalf("another member syncs a table again: %v", err)
+	}
+	if err := exclude("user-1"); err != nil || f.store.rows[id].ExcludedTables != nil {
+		t.Fatalf("the member syncs every table again: %v, %v", err, f.store.rows[id].ExcludedTables)
 	}
 
 	f.broker.Break(c.Account.ID, ports.AccountExpired)

@@ -940,6 +940,25 @@ message ConnectorConfig {
     AmazonSellerConnectorConfig amazon_seller = 39;
     SevdeskConnectorConfig sevdesk = 40;
   }
+  // Tables the connector leaves out, for a kind whose settings don't choose
+  // tables (one with `tables` chooses them there) and that Helix reads (not
+  // an API source or a SharePoint Server connection, nor Slack through
+  // Helix's Slack app): never read nor stored, and the next sync drops what
+  // a table held, with the documents written from it, and owes a refresh due
+  // now of each ontology with refresh on whose current load reads it, which
+  // takes its records out; one with refresh off keeps them until its next
+  // load. Each name is one the connection's test lists, readable or not, or
+  // one it leaves out already; at least one listed table stays. Tables only:
+  // a table's columns can't be left out. On an update, unset keeps what is
+  // stored; set, even empty, replaces it, and a Slack connection's switch to
+  // Helix's Slack app clears it. A sign-in's start refuses it: leave tables
+  // out once it is connected.
+  ConnectorExcludedTables excluded_tables = 41;
+}
+
+// ConnectorExcludedTables is the tables a connector leaves out.
+message ConnectorExcludedTables {
+  repeated string tables = 1;
 }
 
 message Connector {
@@ -1145,6 +1164,12 @@ enum ConnectorSyncStatus {
   CONNECTOR_SYNC_STATUS_RUNNING = 2;
   CONNECTOR_SYNC_STATUS_SUCCEEDED = 3;
   CONNECTOR_SYNC_STATUS_FAILED = 4;
+  // Stopped by CancelConnectorSync before it ended. Nothing is rolled back,
+  // as after a failed sync: the tables it finished writing before then keep
+  // what it wrote, and the ontologies that read one it changed are owed a
+  // refresh; the change cursor, stored only once every table is in, stays
+  // the last sync's, or this sync's when the cancel landed after it.
+  CONNECTOR_SYNC_STATUS_CANCELLED = 5;
 }
 
 // ConnectorSync is one run copying a connector's tables into snapshots.
@@ -1234,6 +1259,9 @@ message ConnectorTable {
   // be well off; unset when the database keeps none, such as a PostgreSQL
   // table never analyzed.
   optional int64 estimated_rows = 10;
+  // Set in a discovery when the connector leaves the table out
+  // (ConnectorConfig.excluded_tables): it is never read nor stored.
+  bool excluded = 11;
 }
 
 // ConnectorDiscovery is what a source exposes to the connector's credential.

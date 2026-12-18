@@ -61,6 +61,7 @@ type store interface {
 	TouchConnectorTable(ctx context.Context, connectorID, table, syncID string, reconciled bool, workerID string) error
 	SetConnectorTableReconciled(ctx context.Context, connectorID, table, syncID string, at *time.Time, workerID string) error
 	PruneConnectorTables(ctx context.Context, workspaceID, connectorID string, keep []string, syncID, workerID string) ([]string, error)
+	DropExcludedConnectorTables(ctx context.Context, workspaceID, connectorID string, excluded []string, syncID, workerID string) ([]string, error)
 	UpdateConnectorCursor(ctx context.Context, connectorID string, generation int, cursor json.RawMessage, syncID, workerID string) error
 	SourceAudienceRead(ctx context.Context, workspaceID, connectorID string) (model.FoundrySourceAudienceRead, error)
 	ReplaceSourceAudiences(ctx context.Context, workspaceID, connectorID string, readAt time.Time, a connector.Audiences) error
@@ -204,6 +205,9 @@ const releaseTimeout = 30 * time.Second
 // A kind's documents (connector.DocumentKind) are read with their table's
 // rows and publish before its snapshot does (documents).
 //  1. Load the workspace and connector; either being deleted ends the sync.
+//     Drop the stored tables the connector leaves out (dropExcluded) before
+//     anything else, so their rows go even when the rest of the sync fails,
+//     and owe the refreshes that take them out of the ontologies' graphs.
 //  2. Read the plan, which may have lapsed since the sync was queued; its
 //     rules say which capture methods the sync may use.
 //  3. Open the credential (Credentials): the stored key, or a signed-in
@@ -256,6 +260,9 @@ func (s *Syncer) Run(ctx context.Context, sync *model.ConnectorSync) (res Result
 		return res, retryable(fmt.Errorf("load connector: %w", err))
 	}
 	res.SyncEverySeconds, res.AccountGeneration, res.PushedConnector = c.SyncEverySeconds, AccountGeneration(c), c.Pushed
+	if err := s.dropExcluded(ctx, sync, c); err != nil {
+		return res, err
+	}
 	// The kind its settings read with: a Slack connector through Helix's
 	// Slack app is pushed where one with a token is not.
 	kind, err := s.Catalog.KindFor(c.Kind, c.Config)
@@ -363,9 +370,12 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		res.StoredRows += t.RowCount
 	}
 	choice := tableChoice(c.Config)
-	tables := selected(discovery, choice)
+	tables := slices.DeleteFunc(slices.Clone(selected(discovery, choice)), func(t connector.Table) bool { return slices.Contains(c.ExcludedTables, t.Name) })
 	r := &run{s: s, sync: sync, kind: kind, src: *src, previous: previous, progress: &progress{ctx: ctx, s: s, sync: sync}}
 	for _, u := range discovery.Unavailable {
+		if slices.Contains(c.ExcludedTables, u.Name) {
+			continue
+		}
 		if _, wasSynced := previous[u.Name]; slices.Contains(choice, u.Name) || len(choice) == 0 && wasSynced {
 			reason := u.Reason
 			if reason == "" {
@@ -1685,6 +1695,31 @@ func published(err error, what string) error {
 		return retryable(fmt.Errorf("%s: lease lost", what))
 	}
 	return retryable(fmt.Errorf("%s: %w", what, err))
+}
+
+// dropExcluded drops the stored tables c leaves out, under the sync's lease,
+// as a sync drops a table no longer chosen: each gets a drop batch and its
+// snapshot waits for the sweep. In the same write each ontology with refresh
+// on whose current load reads one owes a refresh due now, which takes the
+// table's rows out of its graph (DropExcludedConnectorTables): owed with the
+// drop, never at the sync's end, since a sync that fails after it, or its
+// retry, finds nothing left to drop.
+func (s *Syncer) dropExcluded(ctx context.Context, sync *model.ConnectorSync, c *model.Connector) error {
+	if len(c.ExcludedTables) == 0 {
+		return nil
+	}
+	stored, err := s.DB.ListConnectorTables(ctx, c.WorkspaceID, c.ID)
+	if err != nil {
+		return retryable(fmt.Errorf("list connector tables: %w", err))
+	}
+	// Checked first, as the drop locks the workspace's ontologies.
+	if !slices.ContainsFunc(stored, func(t *model.ConnectorTable) bool { return slices.Contains(c.ExcludedTables, t.TableName) }) {
+		return nil
+	}
+	if _, err := s.DB.DropExcludedConnectorTables(ctx, c.WorkspaceID, c.ID, c.ExcludedTables, sync.ID, leaseOwner(sync)); err != nil {
+		return published(err, "drop excluded tables")
+	}
+	return nil
 }
 
 // tableChoice is the settings' chosen tables; none means every table.

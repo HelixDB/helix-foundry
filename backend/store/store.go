@@ -445,14 +445,17 @@ type Store interface {
 	RenewConnectorSyncLease(ctx context.Context, id, workerID string, lease time.Duration) error
 	MarkConnectorSyncProgress(ctx context.Context, id, workerID string) error
 	FinishConnectorSync(ctx context.Context, id, workerID string, outcome model.ConnectorSyncOutcome) error
+	CancelConnectorSync(ctx context.Context, workspaceID, id string, next *time.Time, refreshEvery time.Duration) (*model.ConnectorSync, error)
 	RequeueConnectorSync(ctx context.Context, id, workerID string) error
 	UpsertConnectorTable(ctx context.Context, t *model.ConnectorTable, batch *model.ConnectorChangeBatch, workerID string) error
 	TouchConnectorTable(ctx context.Context, connectorID, table, syncID string, reconciled bool, workerID string) error
 	SetConnectorTableReconciled(ctx context.Context, connectorID, table, syncID string, at *time.Time, workerID string) error
 	PruneConnectorTables(ctx context.Context, workspaceID, connectorID string, keep []string, syncID, workerID string) ([]string, error)
+	DropExcludedConnectorTables(ctx context.Context, workspaceID, connectorID string, excluded []string, syncID, workerID string) ([]string, error)
 	QueueDueConnectorSyncs(ctx context.Context, limit int, eventsAfter time.Duration) (int, error)
 	UpdateConnectorCursor(ctx context.Context, connectorID string, generation int, cursor json.RawMessage, syncID, workerID string) error
 	ListStrandedConnectorCursors(ctx context.Context, kinds []string, limit int) ([]*model.Connector, error)
+	ListCancelledFirstReads(ctx context.Context, kinds []string, within time.Duration, limit int) ([]*model.Connector, error)
 	ClearConnectorCursor(ctx context.Context, connectorID string, cursor json.RawMessage) error
 	DeleteReplacedSnapshot(ctx context.Context, id string) error
 	DeleteConnectorChangeBatch(ctx context.Context, id string) error

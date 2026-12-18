@@ -656,6 +656,10 @@ export const ACTION_LABELS: Record<
     label: "Changed what roles can do",
     area: "FOUNDRY_AUDIT_AREA_ACCESS",
   },
+  FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED: {
+    label: "Cancelled a sync",
+    area: "FOUNDRY_AUDIT_AREA_CONNECTORS",
+  },
 };
 
 // ---------------------------------------------------------------- Keys

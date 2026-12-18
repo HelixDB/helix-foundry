@@ -889,6 +889,25 @@ describe("an API source in the Data routes", () => {
     });
   });
 
+  // Its syncs merge the pieces sent, so none is cancelled.
+  it("refuses to cancel a sync", async () => {
+    const c = await create();
+    sent(c.id, [{ id: "o-1", data: { amount: 1 } }]);
+    const queued = (await connector(c.id)).lastSync;
+    expect(queued.status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
+    expect(
+      refusal(
+        await call("POST", `${base()}/connector-syncs/${queued.id}:cancel`, {}),
+      ),
+    ).toMatchObject({
+      status: 400,
+      message:
+        "this connection syncs as its data arrives; its syncs can't be cancelled",
+    });
+    later(1000);
+    expect((await connector(c.id)).tables[0].rowCount).toBe("1");
+  });
+
   it("goes with what was sent to it once deleted", async () => {
     const c = await create();
     sent(c.id, [{ id: "o-1", data: {} }]);

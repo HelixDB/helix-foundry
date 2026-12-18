@@ -95,6 +95,12 @@ service FoundryService {
   rpc GetConnectorSync(GetConnectorSyncRequest) returns (ConnectorSyncResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/connector-syncs/{id}"};
   }
+  rpc CancelConnectorSync(CancelConnectorSyncRequest) returns (ConnectorSyncResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/connector-syncs/{id}:cancel"
+      body: "*"
+    };
+  }
   rpc ListConnectorSyncs(ListConnectorSyncsRequest) returns (ListConnectorSyncsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/connectors/{connector_id}/syncs"};
   }
@@ -1546,6 +1552,7 @@ enum FoundryAuditAction {
   FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED = 119;
   FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED = 120;
   FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET = 121;
+  FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED = 122;
 }
 
 // FoundryAuditArea is the part of Foundry an action belongs to; each action
@@ -1867,6 +1874,25 @@ message ConnectorSyncResponse {
   ConnectorSync sync = 1;
 }
 message GetConnectorSyncRequest {
+  string workspace_id = 1;
+  string id = 2;
+}
+// CancelConnectorSyncRequest stops one queued or running sync, which ends
+// cancelled at once. A running one's worker stops within a third of its
+// lease, and writes nothing more once the cancel commits. Nothing it wrote
+// before then is rolled back, as after a failed sync: each table it finished
+// keeps its new snapshot (a complete read of that table), and the
+// ontologies reading one it changed are owed a refresh; the change cursor,
+// stored once every table is in, stays the last sync's, or this sync's when
+// the cancel landed after it was stored. A connector's
+// follow-up sync (SyncConnectorRequest.follow_up) waiting behind it is
+// queued as a finished sync queues it; with none, a scheduled connector's
+// next sync is one interval away. Cancelling it again returns it; a sync
+// that succeeded or failed is FAILED_PRECONDITION, and so is a sync of a
+// connection that syncs as its data arrives (an API source, whose syncs
+// merge the pieces sent, a SharePoint Server connection, whose syncs merge
+// what its gateway pushed, or a Slack connection read through Helix's app).
+message CancelConnectorSyncRequest {
   string workspace_id = 1;
   string id = 2;
 }

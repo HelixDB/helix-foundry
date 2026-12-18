@@ -246,6 +246,11 @@ export const papiRoutes = [
     method: "GET",
     path: "/v1/workspaces/{workspaceId}/foundry/connector-syncs/{id}",
   },
+  {
+    area: "data",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/connector-syncs/{id}:cancel",
+  },
 
   // Data: connecting a source by signing in at its provider (start,
   // read, the provider's page to authorize at, and finishing from

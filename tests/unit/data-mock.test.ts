@@ -5005,6 +5005,47 @@ describe("syncs", () => {
     ).toEqual([third.id, next.id, first.id]);
   });
 
+  // The backend's CancelConnectorSync: a live sync ends cancelled at once,
+  // writing nothing, and the connector syncs again.
+  it("cancels a live sync before it writes, and a follow-up behind it runs next", () => {
+    const c = create(pg({ tables: ["orders"] }));
+    const cancel = (id: string, userId?: string) =>
+      call("POST", `${base()}/connector-syncs/${id}:cancel`, {}, userId);
+    const get = (id: string) =>
+      ok<{ sync: ConnectorSync }>(
+        call("GET", `${base()}/connector-syncs/${id}`),
+      ).sync;
+    const first = syncOf(c.id);
+    vi.advanceTimersByTime(1000);
+    expect(get(first.id).status).toBe("CONNECTOR_SYNC_STATUS_RUNNING");
+    const followUp = ok<{ sync: ConnectorSync }>(
+      call("POST", `${base()}/connectors/${c.id}:sync`, { followUp: true }),
+    ).sync;
+    // A member can't; an owner can, and a second cancel returns it.
+    expect(refusal(cancel(first.id, "usr_alan")).status).toBe(403);
+    const cancelled = ok<{ sync: ConnectorSync }>(cancel(first.id)).sync;
+    expect(cancelled.status).toBe("CONNECTOR_SYNC_STATUS_CANCELLED");
+    expect(cancelled.finishedAt).toBeTruthy();
+    expect(ok<{ sync: ConnectorSync }>(cancel(first.id)).sync.status).toBe(
+      "CONNECTOR_SYNC_STATUS_CANCELLED",
+    );
+    // Past its own clock it stays cancelled, having written no table, and
+    // the follow-up, whose clock started at the cancel, syncs.
+    vi.advanceTimersByTime(3000);
+    expect(get(first.id).status).toBe("CONNECTOR_SYNC_STATUS_CANCELLED");
+    expect(get(followUp.id).status).toBe("CONNECTOR_SYNC_STATUS_SUCCEEDED");
+    const tables = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector.tables;
+    expect(tables?.map((t) => t.syncId)).toEqual([followUp.id]);
+    // One that ended otherwise, or none, is refused.
+    expect(refusal(cancel(followUp.id))).toEqual({
+      status: 400,
+      message: "the sync has already ended",
+    });
+    expect(refusal(cancel("sync_none")).status).toBe(404);
+  });
+
   it("gives API tables the column names found in their rows", () => {
     const c = create({ workos: { apiKey: "sk_live_workos1" } });
     syncOf(c.id);

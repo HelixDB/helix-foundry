@@ -73,3 +73,30 @@ func TestFoundryCatalog(t *testing.T) {
 		}
 	})
 }
+
+func TestSyncInterval(t *testing.T) {
+	rules := SyncRules{Every: 6 * time.Hour, Shortest: 15 * time.Minute}
+	seconds := func(n int) *int { return &n }
+	for _, c := range []struct {
+		name   string
+		choice *int
+		floor  time.Duration
+		want   time.Duration
+		ok     bool
+	}{
+		{"the plan's interval", nil, 0, 6 * time.Hour, true},
+		{"a negative choice is the plan's", seconds(-1), 0, 6 * time.Hour, true},
+		{"the owner's choice", seconds(3600), 0, time.Hour, true},
+		{"never below the plan's shortest", seconds(60), 0, 15 * time.Minute, true},
+		{"never below the kind's floor", seconds(1800), time.Hour, time.Hour, true},
+		{"the floor over the plan's interval", nil, 12 * time.Hour, 12 * time.Hour, true},
+		{"manual only", seconds(0), time.Hour, 0, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, ok := rules.Interval(c.choice, c.floor)
+			if got != c.want || ok != c.ok {
+				t.Fatalf("Interval = %v, %v; want %v, %v", got, ok, c.want, c.ok)
+			}
+		})
+	}
+}

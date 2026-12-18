@@ -267,6 +267,8 @@ export type AnalyticsEvents = {
   connector_sync_started: { from: SyncFrom };
   connector_synced: { kind: ConnectorKindName | "other" };
   connector_sync_failed: { kind: ConnectorKindName | "other" };
+  // Someone stopped a connection's live syncs (Cancel sync).
+  connector_sync_cancelled: { kind: ConnectorKindName | "other" };
   document_uploaded: { format: DocumentMediaType };
   document_upload_failed: { reason: "refused" | "error" };
   document_read_failed: {
@@ -1130,6 +1132,7 @@ const ENDS: { [J in Job]: Partial<Record<Status[J], End<J> | null>> } = {
       trackEvent("connector_synced", { kind: s.kind }),
     CONNECTOR_SYNC_STATUS_FAILED: (_, s) =>
       trackEvent("connector_sync_failed", { kind: s.kind }),
+    CONNECTOR_SYNC_STATUS_CANCELLED: null,
   },
   read: {
     FOUNDRY_FILE_READ_STATE_READY: null,

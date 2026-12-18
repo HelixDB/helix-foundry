@@ -123,6 +123,35 @@ describe("a SharePoint Server connection in the Data routes", () => {
 });
 
 describe("a Helix Gateway's pushes", () => {
+  // Its syncs merge what the gateway pushed, so none is cancelled, as the
+  // backend refuses a pushed connection's.
+  it("queue syncs no one cancels", async () => {
+    const c = await create();
+    ok(
+      push(c.id, "documents", {
+        client_token: token(),
+        documents: [doc("q3")],
+      }),
+    );
+    const queued = ok(await call("GET", `${base}/connectors/${c.id}`)).connector
+      .lastSync;
+    expect(queued.status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
+    expect(
+      refusal(
+        await call("POST", `${base}/connector-syncs/${queued.id}:cancel`, {}),
+      ),
+    ).toMatchObject({
+      status: 400,
+      message:
+        "this connection syncs as its data arrives; its syncs can't be cancelled",
+    });
+    later(5000);
+    const conn = ok(await call("GET", `${base}/connectors/${c.id}`)).connector;
+    expect(conn.tables.map((t: { rowCount: string }) => t.rowCount)).toEqual([
+      "1",
+    ]);
+  });
+
   it("become the connection's documents and table at the sync they queue", async () => {
     const c = await create();
     const stored = ok(

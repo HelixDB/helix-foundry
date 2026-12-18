@@ -37,6 +37,9 @@ type Connector struct {
 	// connector read through Helix's app): it syncs when something arrives,
 	// never on an interval. An event source always is.
 	Pushed bool
+	// ExcludedTables are the tables it leaves out, sorted and distinct: no
+	// sync reads or stores them, and each drops what one held. Nil is none.
+	ExcludedTables []string
 }
 
 // ConnectorAccount is the provider account a signed-in connector reads
@@ -87,6 +90,9 @@ type ConnectorUpdate struct {
 	// Schedule, when set, replaces the owner's interval, clears a pause and
 	// sets the next sync.
 	Schedule *ConnectorScheduleUpdate
+	// ExcludedTables, when set, replaces the tables it leaves out (empty:
+	// none); nil keeps them.
+	ExcludedTables *[]string
 }
 
 // ConnectorScheduleUpdate is an owner's schedule choice. A nil
@@ -129,6 +135,8 @@ const (
 	ConnectorSyncRunning   ConnectorSyncStatus = "running"
 	ConnectorSyncSucceeded ConnectorSyncStatus = "succeeded"
 	ConnectorSyncFailed    ConnectorSyncStatus = "failed"
+	// ConnectorSyncCancelled is a sync someone stopped (CancelConnectorSync).
+	ConnectorSyncCancelled ConnectorSyncStatus = "cancelled"
 )
 
 // ConnectorSync is one run copying a connector's tables to S3, and the

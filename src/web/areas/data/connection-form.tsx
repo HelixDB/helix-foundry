@@ -38,8 +38,13 @@ import {
   ORACLE_PORT,
   DATABASE_PROVIDERS,
   SLACK_APP_HISTORY_DAYS,
+  canLeaveTablesOut,
   cdcMethod,
   convexHost,
+  exclusionChoices,
+  exclusionProblem,
+  leftOutTables,
+  withLeftOut,
   shopifyStore,
   detectProvider,
   driveFolders,
@@ -81,6 +86,7 @@ import {
   accountLine,
   isSignInKind,
   keyInstead,
+  leftOutRefusal,
   providerName,
   widenRefusal,
   widensReach,
@@ -262,6 +268,10 @@ export function ConnectionForm({
       return f.kind === "s3" && roleOff ? { ...f, access: "keys" } : f;
     }),
     [name, setName] = useState(connector?.name || ""),
+    // The tables it leaves out (excludedTables): unticked in its list.
+    [leftOut, setLeftOut] = useState<Set<string>>(
+      () => new Set(leftOutTables(stored)),
+    ),
     [dirty, setDirty] = useState(false),
     [discovered, setDiscovered] = useState<ConnectorDiscovery | null>(null),
     [chosen, setChosen] = useState<Set<string>>(
@@ -404,6 +414,33 @@ export function ConnectionForm({
       </ul>
     </div>
   );
+  // A kind that doesn't choose its tables may leave some out: those its
+  // test lists, else, before one, those its syncs hold; Slack through
+  // Helix's app reads them all.
+  const excludable = canLeaveTablesOut(kind) && !slackApp,
+    storedLeftOut = leftOutTables(stored),
+    leftOutChoices = excludable
+      ? exclusionChoices(
+          discovered ? names : null,
+          (connector?.tables || []).map((t) => t.name),
+          storedLeftOut,
+        )
+      : [],
+    leftOutProblem = excludable ? exclusionProblem(names, leftOut) : "",
+    // Signed in, only the account's member syncs a table it leaves out again.
+    syncsAgain =
+      !!account &&
+      account.userId !== user.id &&
+      storedLeftOut.some((t) => !leftOut.has(t));
+  const toggleLeftOut = (table: string, synced: boolean) => {
+    setLeftOut((s) => {
+      const next = new Set(s);
+      if (synced) next.delete(table);
+      else next.add(table);
+      return next;
+    });
+    setDirty(true);
+  };
   // A signed-in Notion connection is never tested here (its token never
   // reaches the browser): its tables are chosen from those its syncs read,
   // which narrows it; every table (none chosen) and a table newly shared
@@ -489,8 +526,10 @@ export function ConnectionForm({
     run("save", async () => {
       if (selection === "none") return;
       // A signed-in connector's settings go without a credential.
-      const config =
-        (account && signInConfig(form, selection)) || toConfig(form, selection);
+      const base =
+          (account && signInConfig(form, selection)) ||
+          toConfig(form, selection),
+        config = excludable ? withLeftOut(base, leftOut) : base;
       if (connector) {
         const renamed = name.trim() !== connector.name,
           reconfigured = dirty || !!discovered;
@@ -567,6 +606,8 @@ export function ConnectionForm({
     !rowsProblem &&
     !overLimit &&
     !widened &&
+    !leftOutProblem &&
+    !syncsAgain &&
     (slackApp
       ? // Through the app there is nothing to test; a rename alone sends no
         // settings.
@@ -851,6 +892,9 @@ export function ConnectionForm({
                 {editing &&
                   !storedApp &&
                   " Your token keeps syncing until Helix Foundry has read the history."}
+                {/* The app reads every table: none stays left out. */}
+                {!!storedLeftOut.length &&
+                  ` It reads every table, so ${storedLeftOut.join(", ")} will sync again.`}
               </p>
             )}
             {(!slackApp || step?.kind === "ready") && (
@@ -3096,7 +3140,65 @@ export function ConnectionForm({
             {!!unavailable.length && cantRead}
           </fieldset>
         )}
-        {discovered && !choice && (
+        {excludable && (discovered || leftOutChoices.length > 0) && (
+          <fieldset className="span2 plain-fieldset">
+            <legend>{label} tables to sync</legend>
+            <div className="table-selection">
+              {leftOutChoices.map((name) => {
+                const t = tables.find((t) => t.name === name),
+                  held = connector?.tables?.find((t) => t.name === name);
+                return (
+                  <div
+                    className={
+                      "selection-row" +
+                      (t?.preview?.length ? " dc-file-row" : "")
+                    }
+                    key={name}
+                  >
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={!leftOut.has(name)}
+                        onChange={(e) => toggleLeftOut(name, e.target.checked)}
+                      />
+                      <span>
+                        {name}
+                        <small>
+                          {t
+                            ? keySummary(t)
+                            : held
+                              ? `${Number(held.rowCount || 0).toLocaleString()} rows stored`
+                              : "Left out"}
+                        </small>
+                      </span>
+                    </label>
+                    {!!t?.preview?.length && <FileTableDetails table={t} />}
+                  </div>
+                );
+              })}
+            </div>
+            <p
+              className={"small " + (leftOutProblem ? "error-text" : "muted")}
+              role={leftOutProblem ? "alert" : undefined}
+            >
+              {leftOutProblem ||
+                "Untick a table to leave it out: Helix never reads or stores it. The next sync removes what it holds, with any documents written from it, and ontologies that refresh automatically drop its records then; other ontologies keep them until their next load. Only whole tables can be left out, not columns."}
+              {!discovered &&
+                !leftOutProblem &&
+                " Test the connection to see tables added since."}
+              {!!unavailable.length &&
+                !reasons &&
+                ` This key cannot read: ${unavailable.join(", ")}.`}
+            </p>
+            {reasons && cantRead}
+          </fieldset>
+        )}
+        {syncsAgain && (
+          <p className="span2 small error-text" role="alert">
+            {leftOutRefusal(connector!)}
+          </p>
+        )}
+        {discovered && !choice && !excludable && (
           <fieldset className="span2 plain-fieldset">
             <legend>{label} objects this key can read</legend>
             <div className="table-selection" role="list">

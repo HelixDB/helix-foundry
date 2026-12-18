@@ -339,6 +339,42 @@ describe("a connection through the app", () => {
     expect((await slackKind()).slack.inUseByConnectorId).toBe("");
   });
 
+  it("leaves tables out by a token only, and reads every one again through the app", async () => {
+    await install();
+    const c = (
+      await call("POST", `${F}/connectors`, { name: "Slack", config: app() })
+    ).body.connector;
+    later(5_000);
+    const patch = (config: object) =>
+      call("PATCH", `${F}/connectors/${c.id}`, { config });
+    const leaving = (config: object, ...tables: string[]) => ({
+      ...config,
+      excludedTables: { tables },
+    });
+    const appOnly =
+      "a Slack connection through Helix's Slack app reads every table; to leave tables out, connect with your own app's token";
+    expect(
+      (await patch(leaving({ slack: { historyDays: 30 } }, "users"))).body
+        .message,
+    ).toBe(appOnly);
+    expect((await patch(leaving(app(), "users"))).body.message).toBe(appOnly);
+    const token = { slack: { botToken: TOKEN, historyDays: 30 } };
+    expect((await patch(leaving(token, "nope"))).body.message).toMatch(
+      /has no table "nope" to leave out/,
+    );
+    const back = await patch(leaving(token, "users"));
+    expect(back.status).toBe(200);
+    expect(back.body.connector.config.excludedTables).toEqual({
+      tables: ["users"],
+    });
+    later(5_000);
+    // Switching to the app (staged) reads every table: none left out.
+    const staged = await patch(app());
+    expect(staged.status).toBe(200);
+    expect(staged.body.connector.slackStatus.switching).toBe(true);
+    expect(staged.body.connector.config.excludedTables).toBeUndefined();
+  });
+
   it("says its install is gone, and when its data goes, and its syncs fail", async () => {
     await install();
     const c = (

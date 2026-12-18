@@ -343,7 +343,11 @@ export function SampleTour() {
                   config: await sampleDatabaseConfig(),
                 })
               ).connector;
-            if (!connector.lastSync)
+            // Never synced, or its sync was cancelled: sync it now.
+            if (
+              !connector.lastSync ||
+              connector.lastSync.status === "CONNECTOR_SYNC_STATUS_CANCELLED"
+            )
               await syncConnector(id, connector.id, "sample");
             since = connector.createdAt ?? undefined;
             setMade((m) => ({ ...m, connectorId: connector.id }));
@@ -357,6 +361,8 @@ export function SampleTour() {
                   throw new Error(
                     c.lastSync.error || "Acme Corp’s database didn’t sync",
                   );
+                if (c?.lastSync?.status === "CONNECTOR_SYNC_STATUS_CANCELLED")
+                  throw new Error("Acme Corp’s database sync was cancelled");
                 return SAMPLE.database.tables.every((t) =>
                   c?.tables?.some((s) => s.name === t),
                 )

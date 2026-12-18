@@ -371,7 +371,9 @@ export function ConnectorPicker({
                       : "first sync under way"
                     : c.lastSync?.status === "CONNECTOR_SYNC_STATUS_FAILED"
                       ? c.lastSync.error || "its sync failed"
-                      : "not synced yet"}
+                      : c.lastSync?.status === "CONNECTOR_SYNC_STATUS_CANCELLED"
+                        ? "its first sync was cancelled"
+                        : "not synced yet"}
               </small>
               {needsSignIn(c) && (
                 <small className="on-frozen">

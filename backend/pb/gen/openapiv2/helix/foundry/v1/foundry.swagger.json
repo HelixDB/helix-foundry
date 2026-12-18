@@ -1743,7 +1743,8 @@
               "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED",
               "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED",
               "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED",
-              "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET"
+              "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -2069,7 +2070,8 @@
               "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED",
               "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED",
               "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED",
-              "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET"
+              "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -2850,6 +2852,50 @@
             "in": "path",
             "required": true,
             "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/connector-syncs/{id}:cancel": {
+      "post": {
+        "operationId": "FoundryService_CancelConnectorSync",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ConnectorSyncResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceCancelConnectorSyncBody"
+            }
           }
         ],
         "tags": [
@@ -8692,6 +8738,10 @@
         }
       }
     },
+    "FoundryServiceCancelConnectorSyncBody": {
+      "type": "object",
+      "description": "CancelConnectorSyncRequest stops one queued or running sync, which ends\ncancelled at once. A running one's worker stops within a third of its\nlease, and writes nothing more once the cancel commits. Nothing it wrote\nbefore then is rolled back, as after a failed sync: each table it finished\nkeeps its new snapshot (a complete read of that table), and the\nontologies reading one it changed are owed a refresh; the change cursor,\nstored once every table is in, stays the last sync's, or this sync's when\nthe cancel landed after it was stored. A connector's\nfollow-up sync (SyncConnectorRequest.follow_up) waiting behind it is\nqueued as a finished sync queues it; with none, a scheduled connector's\nnext sync is one interval away. Cancelling it again returns it; a sync\nthat succeeded or failed is FAILED_PRECONDITION, and so is a sync of a\nconnection that syncs as its data arrives (an API source, whose syncs\nmerge the pieces sent, a SharePoint Server connection, whose syncs merge\nwhat its gateway pushed, or a Slack connection read through Helix's app)."
+    },
     "FoundryServiceCancelFoundryAgentTurnBody": {
       "type": "object",
       "description": "CancelFoundryAgentTurnRequest ends the caller's held, queued or running\nturn. A held one is taken out of its thread's queue, leaving the live turn\nrunning; a live one's end queues the thread's oldest held turn. One that\nended otherwise is FAILED_PRECONDITION."
@@ -10396,6 +10446,10 @@
         },
         "sevdesk": {
           "$ref": "#/definitions/v1SevdeskConnectorConfig"
+        },
+        "excludedTables": {
+          "$ref": "#/definitions/v1ConnectorExcludedTables",
+          "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source or a SharePoint Server connection, nor Slack through\nHelix's Slack app): never read nor stored, and the next sync drops what\na table held, with the documents written from it, and owes a refresh due\nnow of each ontology with refresh on whose current load reads it, which\ntakes its records out; one with refresh off keeps them until its next\nload. Each name is one the connection's test lists, readable or not, or\none it leaves out already; at least one listed table stays. Tables only:\na table's columns can't be left out. On an update, unset keeps what is\nstored; set, even empty, replaces it, and a Slack connection's switch to\nHelix's Slack app clears it. A sign-in's start refuses it: leave tables\nout once it is connected."
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -10436,6 +10490,18 @@
         }
       },
       "description": "ConnectorDiscovery is what a source exposes to the connector's credential."
+    },
+    "v1ConnectorExcludedTables": {
+      "type": "object",
+      "properties": {
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "ConnectorExcludedTables is the tables a connector leaves out."
     },
     "v1ConnectorForeignKey": {
       "type": "object",
@@ -10742,9 +10808,11 @@
         "CONNECTOR_SYNC_STATUS_QUEUED",
         "CONNECTOR_SYNC_STATUS_RUNNING",
         "CONNECTOR_SYNC_STATUS_SUCCEEDED",
-        "CONNECTOR_SYNC_STATUS_FAILED"
+        "CONNECTOR_SYNC_STATUS_FAILED",
+        "CONNECTOR_SYNC_STATUS_CANCELLED"
       ],
-      "default": "CONNECTOR_SYNC_STATUS_UNSPECIFIED"
+      "default": "CONNECTOR_SYNC_STATUS_UNSPECIFIED",
+      "description": " - CONNECTOR_SYNC_STATUS_CANCELLED: Stopped by CancelConnectorSync before it ended. Nothing is rolled back,\nas after a failed sync: the tables it finished writing before then keep\nwhat it wrote, and the ontologies that read one it changed are owed a\nrefresh; the change cursor, stored only once every table is in, stays\nthe last sync's, or this sync's when the cancel landed after it."
     },
     "v1ConnectorTable": {
       "type": "object",
@@ -10801,6 +10869,10 @@
           "type": "string",
           "format": "int64",
           "description": "Database tests only: the database's own estimate of the table's rows\n(PostgreSQL's pg_class.reltuples, MySQL's TABLE_ROWS), a hint that may\nbe well off; unset when the database keeps none, such as a PostgreSQL\ntable never analyzed."
+        },
+        "excluded": {
+          "type": "boolean",
+          "description": "Set in a discovery when the connector leaves the table out\n(ConnectorConfig.excluded_tables): it is never read nor stored."
         }
       }
     },
@@ -12442,7 +12514,8 @@
         "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED",
         "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED",
         "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED",
-        "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET"
+        "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET",
+        "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED"
       ],
       "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED",
       "description": "FoundryAuditAction is what an audit event records: one value per kind of\nchange, named by its stored key (FOUNDRY_AUDIT_ACTION_ and the key in\ncapitals). Values are only ever added, never renumbered or renamed: a\nstored key outlives the release that wrote it. A key this release doesn't\nknow reads as UNSPECIFIED."

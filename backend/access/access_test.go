@@ -76,7 +76,8 @@ func TestGranteesNeverWrite(t *testing.T) {
 		foundryv1.FoundryService_StartFoundrySlackUserSearch_FullMethodName, foundryv1.FoundryService_FinishFoundrySlackUserSearch_FullMethodName,
 		foundryv1.FoundryService_DeleteFoundrySlackUserSearch_FullMethodName}
 	sends := []string{foundryv1.FoundryEventsService_SendFoundryEvents_FullMethodName}
-	syncs := []string{foundryv1.FoundryService_SyncConnector_FullMethodName, foundryv1.FoundryService_GetConnectorSync_FullMethodName}
+	syncs := []string{foundryv1.FoundryService_SyncConnector_FullMethodName, foundryv1.FoundryService_GetConnectorSync_FullMethodName,
+		foundryv1.FoundryService_CancelConnectorSync_FullMethodName}
 	for _, m := range methods() {
 		name := m[strings.LastIndex(m, "/")+1:]
 		for _, w := range writes {
@@ -107,8 +108,8 @@ func TestGranteesNeverWrite(t *testing.T) {
 			t.Errorf("%s admits a Reader", m)
 		}
 	}
-	// Syncs admits exactly starting a sync and reading one, never listing a
-	// connector's syncs, and never a Reader.
+	// Syncs admits exactly starting a sync, reading one and cancelling one,
+	// never listing a connector's syncs, and never a Reader.
 	for _, m := range methods() {
 		if got, want := access.RuleOf(m) == access.Syncs, slices.Contains(syncs, m); got != want {
 			t.Errorf("%s: Syncs is %v, want %v", m, got, want)

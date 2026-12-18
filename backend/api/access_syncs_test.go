@@ -47,8 +47,8 @@ func syncsService(t *testing.T) (*Service, *accessStore) {
 }
 
 // A key with the Syncs permission (access.Syncs) syncs a connector its
-// grants hold whole and reads that connector's syncs; anything else is
-// refused or not found.
+// grants hold whole, and reads and cancels that connector's syncs;
+// anything else is refused or not found.
 func TestGranteeSyncs(t *testing.T) {
 	s, store := syncsService(t)
 	conn, as := served(t, s)
@@ -143,6 +143,9 @@ func TestGranteeSyncs(t *testing.T) {
 				status.Convert(err).Message() != "sync not found" {
 				t.Errorf("%s: %v", name, err)
 			}
+			if _, err := client.CancelConnectorSync(key, &foundryv1.CancelConnectorSyncRequest{WorkspaceId: "ws-1", Id: id}); status.Code(err) != codes.NotFound {
+				t.Errorf("cancel %s: %v", name, err)
+			}
 		}
 	})
 
@@ -172,12 +175,22 @@ func TestGranteeSyncs(t *testing.T) {
 		}
 	})
 
+	t.Run("on, the key cancels its connector's sync", func(t *testing.T) {
+		got, err := client.CancelConnectorSync(key, &foundryv1.CancelConnectorSyncRequest{WorkspaceId: "ws-1", Id: started.GetId()})
+		if err != nil || got.GetSync().GetStatus() != foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_CANCELLED {
+			t.Fatalf("cancel = %+v, %v", got, err)
+		}
+	})
+
 	t.Run("off again, or revoked, it is refused", func(t *testing.T) {
 		if resp, err := setSyncs(agentKey, false); err != nil || resp.GetSyncs() {
 			t.Fatalf("off = %+v, %v", resp, err)
 		}
 		if _, err := client.GetConnectorSync(key, &foundryv1.GetConnectorSyncRequest{WorkspaceId: "ws-1", Id: started.GetId()}); status.Code(err) != codes.PermissionDenied {
 			t.Fatalf("get = %v", err)
+		}
+		if _, err := client.CancelConnectorSync(key, &foundryv1.CancelConnectorSyncRequest{WorkspaceId: "ws-1", Id: started.GetId()}); status.Code(err) != codes.PermissionDenied {
+			t.Fatalf("cancel = %v", err)
 		}
 		listed, err := client.ListFoundryAccess(as(person), &foundryv1.ListFoundryAccessRequest{WorkspaceId: "ws-1"})
 		if err != nil || len(listed.GetSyncsOn()) != 0 {
