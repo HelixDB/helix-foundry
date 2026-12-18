@@ -2637,12 +2637,15 @@ message FoundryGraphJob {
   google.protobuf.Timestamp created_at = 8;
   google.protobuf.Timestamp started_at = 9;
   google.protobuf.Timestamp finished_at = 10;
-  // load, extract, apply, delete or resend (a person's decisions applied to
+  // load, extract, apply, delete, resend (a person's decisions applied to
   // the load: approved claims' documents sent again from their saved
-  // extractions, and the load's value decisions).
+  // extractions, and the load's value decisions) or reload (subgraphs of
+  // the current load brought up to date in place, subgraphs naming them).
   string kind = 11;
   // The load it writes or deletes.
   string load_id = 12;
+  // A reload's subgraphs, in name order; empty for every other kind.
+  repeated string subgraphs = 13;
 }
 
 // FoundryLoad is one write of an approved version into an ontology's
@@ -2708,6 +2711,17 @@ message FoundryLoad {
   // tables its grants let it read, as its sources name only those tables. A
   // deleted connector has no entry.
   repeated FoundryLoadConnector connectors = 18;
+  // The current load's subgraphs when its version declares them and the
+  // deployment splits ontologies (foundry.ontology.split_subgraphs), in name
+  // order: where each stands, and whether it can be reloaded
+  // (ReloadFoundryLoad). Empty otherwise, on every other load, and for a
+  // grantee.
+  repeated FoundryLoadSubgraph subgraphs = 19;
+  // The ontology's current version, when this is the current load, its
+  // version differs, both declare subgraphs and moving a load in place is on
+  // (foundry.graph.remap_in_place): ReloadFoundryLoad with it as version_id
+  // remaps the load. Unset otherwise, and for a grantee.
+  optional string remap_version_id = 20;
 }
 
 // FoundryLoadConnector is how fresh one connector behind a load's tables is:
@@ -2742,6 +2756,53 @@ message FoundryLoadConnector {
   int64 sync_every_seconds = 10;
   // It syncs as its source sends data, never on an interval.
   bool pushed = 11;
+}
+
+// FoundryLoadSubgraphStatus is where one subgraph of the current load
+// stands, by the newest job that covers it (a reload selecting it, or a
+// load or apply job, which covers every subgraph).
+enum FoundryLoadSubgraphStatus {
+  FOUNDRY_LOAD_SUBGRAPH_STATUS_UNSPECIFIED = 0;
+  // That job wrote it, and no document of its routes waits.
+  FOUNDRY_LOAD_SUBGRAPH_STATUS_READY = 1;
+  // That job wrote it, but documents of its routes still wait to be read.
+  FOUNDRY_LOAD_SUBGRAPH_STATUS_PARTIAL = 2;
+  // That job failed.
+  FOUNDRY_LOAD_SUBGRAPH_STATUS_FAILED = 3;
+  // A live job of the load covers it.
+  FOUNDRY_LOAD_SUBGRAPH_STATUS_RELOADING = 4;
+}
+
+// FoundryLoadSubgraph is one subgraph of the current load.
+message FoundryLoadSubgraph {
+  string name = 1;
+  FoundryLoadSubgraphStatus status = 2;
+  // The covering job (for reloading, the live one).
+  string job_id = 3;
+  // load, apply or reload.
+  string job_kind = 4;
+  // Ready and partial: when the covering job ended.
+  google.protobuf.Timestamp loaded_at = 5;
+  // Failed only: the covering job's error.
+  optional string error = 6;
+  // The connector tables its mappings read, and how many of them have a
+  // newer snapshot than the load holds.
+  int32 tables = 7;
+  int32 tables_behind = 8;
+  // Its routes' documents the load waits for: never read, or owed a read
+  // again by a remap.
+  int32 documents_waiting = 9;
+  // The other subgraphs whose mappings read one of its tables: a reload of
+  // it diffs their streams of those too.
+  repeated string shared_with = 10;
+  // Why it can't be reloaded now, in words; unset when it can.
+  optional string blocked = 11;
+  // Rows the covering job's Ingest left waiting for entities another
+  // subgraph removed.
+  uint64 unsettled = 12;
+  // Failed after it may have written: the full load Helix queued in its
+  // place.
+  optional string refresh_load_id = 13;
 }
 
 // FoundryLoadUnread is a load's documents the model failed: never read, so
