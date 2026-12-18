@@ -1199,11 +1199,41 @@ type klaviyoReport struct {
 	} `json:"data"`
 }
 
+// klaviyoSentStatuses are the statuses of campaign messages that may have
+// reached recipients: one cancelled while it was sent did too.
+var klaviyoSentStatuses = []string{"sent", "sending", "cancelled"}
+
+// klaviyoSentAt is when a campaign message was sent: its send time, else
+// the first of its variations' send times (an A/B send-time test or
+// send-time optimization has no one send time), else its creation, which
+// no send precedes. A message with none of them is refused, never
+// skipped.
+func klaviyoSentAt(m klaviyoResource) (time.Time, error) {
+	if at, err := time.Parse(time.RFC3339, klaviyoString(m.Attributes, "definition", "send_options", "send_time")); err == nil {
+		return at, nil
+	}
+	times, _ := klaviyoValue(m.Attributes, "definition", "send_options", "send_times").(map[string]any)
+	var first time.Time
+	for _, v := range times {
+		if at, err := time.Parse(time.RFC3339, klaviyoText(v)); err == nil && (first.IsZero() || at.Before(first)) {
+			first = at
+		}
+	}
+	if !first.IsZero() {
+		return first, nil
+	}
+	if at, err := time.Parse(time.RFC3339, klaviyoString(m.Attributes, "created")); err == nil {
+		return at, nil
+	}
+	return time.Time{}, refused(nil, "Klaviyo gave campaign message %s no send or creation time, so Helix can't read its statistics", m.ID)
+}
+
 // campaignStats writes each campaign message's statistics by channel, of
-// messages sent from from's day. Messages are read in batches of up to 100
-// sent within klaviyoBatchSpan days, each batch one report whose year
-// starts the day before its first send, so every message is in exactly one
-// report however Klaviyo dates its sends.
+// messages sent, being sent or cancelled from from's day (klaviyoSentAt).
+// Messages are read in batches of up to 100 sent within klaviyoBatchSpan
+// days, each batch one report whose year starts the day before its first
+// send, so every message is in exactly one report however Klaviyo dates
+// its sends.
 func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 	first, end := r.days(from)
 	type sent struct {
@@ -1211,18 +1241,25 @@ func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 		at time.Time
 	}
 	var messages []sent
-	query := url.Values{"filter": {`equals(status,"sent")`}, "page[size]": {fmt.Sprint(min(100, klaviyoPageCap))}}
-	err := r.c.list(ctx, "/api/campaign-messages", query, func(p klaviyoPage) error {
-		for _, m := range p.Data {
-			at, err := time.Parse(time.RFC3339, klaviyoString(m.Attributes, "definition", "send_options", "send_time"))
-			if err == nil && !at.Before(first) {
-				messages = append(messages, sent{m.ID, at})
+	seen := map[string]bool{} // a message whose status moved mid-read is listed twice
+	for _, status := range klaviyoSentStatuses {
+		query := url.Values{"filter": {`equals(status,"` + status + `")`}, "page[size]": {fmt.Sprint(min(100, klaviyoPageCap))}}
+		err := r.c.list(ctx, "/api/campaign-messages", query, func(p klaviyoPage) error {
+			for _, m := range p.Data {
+				at, err := klaviyoSentAt(m)
+				if err != nil {
+					return err
+				}
+				if !at.Before(first) && !seen[m.ID] {
+					seen[m.ID] = true
+					messages = append(messages, sent{m.ID, at})
+				}
 			}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
-		return nil
-	})
-	if err != nil {
-		return err
 	}
 	slices.SortFunc(messages, func(a, b sent) int { return cmp.Or(a.at.Compare(b.at), strings.Compare(a.id, b.id)) })
 	for len(messages) > 0 {
