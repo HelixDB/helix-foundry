@@ -111,6 +111,50 @@ func TestMetaAdsChanges(t *testing.T) {
 			t.Fatalf("resets %v, reports %v", w.resets, f.reports(""))
 		}
 	})
+	t.Run("reads catalog product insights again once a UTC day, within their months", func(t *testing.T) {
+		f, k := setup(t)
+		f.accounts = f.accounts[:1]
+		f.insights = append(f.insights, metaProduct("2026-11-20", "a1", "p1", nil), metaProduct("2026-12-14", "a1", "p2", nil))
+		on := metaSource(`{"history_start":"2025-01-01","product_insights":true}`)
+		both := []Table{{Name: "ad_insights_daily"}, {Name: "ad_insights_product_daily"}}
+		c := func(since string) json.RawMessage {
+			b, _ := json.Marshal(metaAdsCursor{Accounts: []string{"1"}, HistoryStart: "2025-01-01", Since: since,
+				Tables: []string{"ad_insights_daily", "ad_insights_product_daily"}})
+			return b
+		}
+		var w metaChanges
+		if _, err := k.Changes(ctx, on, both, c("2026-12-13"), &w); err != nil {
+			t.Fatal(err)
+		}
+		reports := f.reports("product_id")
+		if len(reports) != 31 || reports[0] != "1 2026-11-14..2026-11-14" || reports[30] != "1 2026-12-14..2026-12-14" ||
+			!slices.Contains(w.ops, "upsert ad_insights_product_daily a1 2026-11-20") || !slices.Contains(w.ops, "upsert ad_insights_product_daily a1 2026-12-14") {
+			t.Fatalf("reports %v, ops %v", reports, w.ops)
+		}
+		// Long unsynced: from the day before the cursor's, but never
+		// before the month before today's.
+		f.mu.Lock()
+		f.runs = nil
+		f.mu.Unlock()
+		if _, err := k.Changes(ctx, on, both, c("2026-08-01"), &metaChanges{}); err != nil {
+			t.Fatal(err)
+		}
+		if reports := f.reports("product_id"); len(reports) != 44 || reports[0] != "1 2026-11-01..2026-11-01" || f.reports("")[0] != "1 2026-07-31..2026-10-30" {
+			t.Fatalf("product reports %v, daily %v", reports, f.reports(""))
+		}
+		// A second change read of the day reads the daily table alone.
+		f.mu.Lock()
+		f.runs = nil
+		f.mu.Unlock()
+		w = metaChanges{}
+		next, err := k.Changes(ctx, on, both, c("2026-12-14"), &w)
+		if err != nil || len(f.reports("product_id")) != 0 || len(f.reports("")) != 1 || w.resets != nil {
+			t.Fatalf("err %v, reports %v, resets %v", err, f.runs, w.resets)
+		}
+		if string(next) != string(c("2026-12-14")) {
+			t.Fatalf("next = %s", next)
+		}
+	})
 	for name, c := range map[string]json.RawMessage{
 		"another account":         json.RawMessage(`{"accounts":["1"],"history_start":"2025-01-01","since":"2026-12-13","tables":["ad_insights_daily"]}`),
 		"another history start":   json.RawMessage(`{"accounts":["1","2"],"history_start":"2024-01-01","since":"2026-12-13","tables":["ad_insights_daily"]}`),

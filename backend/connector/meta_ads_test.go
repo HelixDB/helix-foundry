@@ -293,6 +293,15 @@ func TestMetaAdsPrepare(t *testing.T) {
 			t.Fatalf("got %s, %v", got, err)
 		}
 	})
+	t.Run("stores the choice of catalog product insights only when made", func(t *testing.T) {
+		if got, err := prepare(`{"history_start":"2026-01-01","product_insights":true}`, metaTestToken); err != nil ||
+			got != `{"history_start":"2026-01-01","product_insights":true}` {
+			t.Fatalf("got %s, %v", got, err)
+		}
+		if got, err := prepare(`{"history_start":"2026-01-01","product_insights":false}`, metaTestToken); err != nil || got != `{"history_start":"2026-01-01"}` {
+			t.Fatalf("got %s, %v", got, err)
+		}
+	})
 	t.Run("an empty history start is two years back", func(t *testing.T) {
 		for _, settings := range []string{``, `{}`, `{"history_start":""}`} {
 			if got, err := prepare(settings, metaTestToken); err != nil || got != `{"history_start":"2024-12-14"}` {
@@ -304,7 +313,8 @@ func TestMetaAdsPrepare(t *testing.T) {
 		{"an empty token", `{}`, "", "enter a Meta system user access token"},
 		{"a short token", `{}`, "abc123", "enter a Meta system user access token"},
 		{"a token with other characters", `{}`, metaTestToken + "|x", "enter a Meta system user access token"},
-		{"another setting", `{"history_days":90}`, metaTestToken, "this connector takes only its token, its ad accounts and its history start"},
+		{"another setting", `{"history_days":90}`, metaTestToken, "this connector takes only its token, its ad accounts, its history start and whether it reads catalog product insights"},
+		{"a product choice that isn't a choice", `{"product_insights":"yes"}`, metaTestToken, "this connector takes only its token, its ad accounts, its history start and whether it reads catalog product insights"},
 		{"an ad account by name", `{"ad_account_ids":["Shop EU"]}`, metaTestToken, `an ad account id is act_ and its digits, or the digits alone: "Shop EU" is neither`},
 		{"an empty ad account", `{"ad_account_ids":["act_"]}`, metaTestToken, `an ad account id is act_ and its digits, or the digits alone: "act_" is neither`},
 		{"a history start that isn't a date", `{"history_start":"June 2022"}`, metaTestToken, "the history start is a date, YYYY-MM-DD"},
@@ -950,4 +960,219 @@ func TestMetaAdsRetries(t *testing.T) {
 			t.Fatalf("limit %v", c.pace.Limit())
 		}
 	})
+}
+
+// metaProduct is a catalog product insights row of Meta's for account 1's
+// ad: product names the product, "" for a row Meta ties to none.
+func metaProduct(date, ad, product string, extra map[string]any) map[string]any {
+	row := metaInsight(date, "product_id", extra)
+	row["ad_id"] = ad
+	if product != "" {
+		row["product_id"] = product
+	}
+	return row
+}
+
+// TestMetaAdsProductInsights: catalog product insights are a connector's
+// choice, read one day a report for this month and the one before, each
+// product of an ad's day a row as Meta writes it, paged whole, and a day
+// Meta may have capped fails the read.
+func TestMetaAdsProductInsights(t *testing.T) {
+	ctx := context.Background()
+	on := `{"history_start":"2024-12-14","product_insights":true}`
+	t.Run("are listed only when chosen, and a test asks Meta for a day of them", func(t *testing.T) {
+		metaClock(t)
+		f := newMetaFake(t)
+		f.accounts = f.accounts[:1]
+		k := f.serve()
+		d, err := k.Discover(ctx, metaSource(`{"history_start":"2024-12-14"}`))
+		if err != nil || slices.Contains(tableNames(d), "ad_insights_product_daily") {
+			t.Fatalf("without the choice: %v, %v", tableNames(d), err)
+		}
+		f.mu.Lock()
+		f.calls = nil
+		f.mu.Unlock()
+		d, err = k.Discover(ctx, metaSource(on))
+		if err != nil {
+			t.Fatal(err)
+		}
+		products := findTable(t, d, "ad_insights_product_daily")
+		var columns []string
+		for _, c := range products.Columns {
+			columns = append(columns, c.Name)
+		}
+		for _, want := range []string{"product_id", "attribution_setting", "account_currency", "spend", "purchases", "purchase_value",
+			"purchases_1d_click", "purchases_28d_click", "purchase_value_1d_view", "add_to_cart_7d_click", "account_month"} {
+			if !slices.Contains(columns, want) {
+				t.Errorf("no column %s in %v", want, columns)
+			}
+		}
+		if slices.Contains(columns, "reach") || slices.Contains(columns, "ad_name") || strings.Join(products.PrimaryKey, ",") != "ad_id,date,product_id" || !products.Dense {
+			t.Fatalf("columns %v, key %v", columns, products.PrimaryKey)
+		}
+		for _, fk := range products.ForeignKeys {
+			if fk.Column == "product_id" {
+				t.Fatalf("product_id joins %v", fk)
+			}
+		}
+		if len(products.ForeignKeys) != 4 {
+			t.Fatalf("foreign keys = %v", products.ForeignKeys)
+		}
+		f.mu.Lock()
+		var probes []url.Values
+		for _, call := range f.calls {
+			if path, query, _ := strings.Cut(call, "?"); path == "GET /act_1/insights" {
+				q, _ := url.ParseQuery(query)
+				probes = append(probes, q)
+			}
+		}
+		f.calls = nil
+		f.mu.Unlock()
+		if len(probes) != 2 || probes[1].Get("breakdowns") != "product_id" || probes[1].Get("product_id_limit") != "1000" ||
+			probes[1].Get("date_preset") != "yesterday" || probes[1].Get("limit") != "1" || probes[1].Get("level") != "ad" ||
+			!strings.Contains(probes[1].Get("fields"), "attribution_setting") || probes[1].Has("time_range") {
+			t.Fatalf("probes = %v", probes)
+		}
+		src := metaSource(on)
+		src.ForSync = true
+		if d, err := k.Discover(ctx, src); err != nil || !slices.Contains(tableNames(d), "ad_insights_product_daily") {
+			t.Fatalf("for a sync: %v, %v", tableNames(d), err)
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if n := slices.IndexFunc(f.calls, func(c string) bool { return strings.Contains(c, "product_id") }); n >= 0 {
+			t.Fatalf("a sync's discovery probed products: %s", f.calls[n])
+		}
+	})
+	t.Run("a test refuses a product report Meta refuses", func(t *testing.T) {
+		metaClock(t)
+		f := newMetaFake(t)
+		f.accounts = f.accounts[:1]
+		f.replies["GET /act_1/insights"] = []metaReply{{status: 200, body: `{"data":[]}`},
+			{status: 400, body: metaError(100, 0, "(#100) product_id_limit must be between 1 and 500")}}
+		_, err := f.serve().Discover(ctx, metaSource(on))
+		if metaRefusal(err) != "Meta refused reading the catalog product insights of ad account act_1: (#100) product_id_limit must be between 1 and 500" {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("reads one day a report from the month before today's and keeps the months before it", func(t *testing.T) {
+		metaClock(t)
+		f := newMetaFake(t)
+		f.accounts = f.accounts[:1]
+		actions := []any{map[string]any{"action_type": "omni_purchase", "value": "2", "1d_click": "1", "7d_click": "2", "28d_click": "2", "1d_view": "1"}}
+		values := []any{map[string]any{"action_type": "omni_purchase", "value": "59.90", "7d_click": "59.90", "1d_view": "29.95"}}
+		// Two products of one ad and day, then a row Meta ties to no
+		// product, across two pages; and an older day of each.
+		f.insights = []map[string]any{
+			metaProduct("2026-12-03", "a1", "4410001", map[string]any{"impressions": "300", "spend": "4.20", "account_currency": "EUR",
+				"attribution_setting": "7d_click_1d_view", "actions": actions, "action_values": values}),
+			metaProduct("2026-12-03", "a1", "4410002", map[string]any{"impressions": "120", "spend": "1.10"}),
+			metaProduct("2026-12-03", "a1", "", map[string]any{"actions": actions}),
+			metaProduct("2026-11-01", "a1", "4410001", nil),
+		}
+		var sink rowSink
+		if _, err := f.serve().Sync(ctx, metaSource(on), Table{Name: "ad_insights_product_daily"}, &sink); err != nil {
+			t.Fatal(err)
+		}
+		reports := f.reports("product_id")
+		if len(reports) != 44 || reports[0] != "1 2026-11-01..2026-11-01" || reports[43] != "1 2026-12-14..2026-12-14" {
+			t.Fatalf("%d reports: %v", len(reports), reports)
+		}
+		if len(sink.kept) != 23 || sink.kept[0] != "account_month=1:2024-12" || sink.kept[22] != "account_month=1:2026-10" {
+			t.Fatalf("kept = %v", sink.kept)
+		}
+		var got []string
+		for _, row := range sink.rows {
+			got = append(got, fmt.Sprint(row["date"], " ", row["ad_id"], " ", row["product_id"]))
+		}
+		if !slices.Equal(got, []string{"2026-11-01 a1 4410001", "2026-12-03 a1 4410001", "2026-12-03 a1 4410002", "2026-12-03 a1 "}) {
+			t.Fatalf("rows = %v", got)
+		}
+		row := sink.rows[1]
+		want := map[string]any{"account_id": "1", "account_month": "1:2026-12", "ad_set_id": "s1", "campaign_id": "c1",
+			"attribution_setting": "7d_click_1d_view", "account_currency": "EUR", "impressions": 300.0, "spend": 4.2,
+			"purchases": 2.0, "purchases_1d_click": 1.0, "purchases_28d_click": 2.0, "purchase_value": 59.9,
+			"purchase_value_1d_view": 29.95, "purchase_value_28d_click": nil, "add_to_cart_7d_click": nil}
+		for column, v := range want {
+			if row[column] != v {
+				t.Errorf("%s = %v, want %v", column, row[column], v)
+			}
+		}
+		if len(row) != len(products(t).columns()) {
+			t.Fatalf("row has %d columns, the table %d", len(row), len(products(t).columns()))
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		form := f.runs[0].form
+		if form.Get("breakdowns") != "product_id" || form.Get("product_id_limit") != "1000" || form.Get("level") != "ad" ||
+			form.Get("time_increment") != "1" || form.Get("action_attribution_windows") != `["1d_click","7d_click","28d_click","1d_view"]` ||
+			!strings.Contains(form.Get("fields"), "attribution_setting") || !strings.Contains(form.Get("filtering"), "DELETED") {
+			t.Fatalf("form = %v", form)
+		}
+	})
+	t.Run("never reads before the history start", func(t *testing.T) {
+		metaClock(t)
+		f := newMetaFake(t)
+		var sink rowSink
+		if _, err := f.serve().Sync(ctx, metaSource(`{"history_start":"2026-12-12","product_insights":true}`), Table{Name: "ad_insights_product_daily"}, &sink); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.reports("product_id"); sink.kept != nil || !slices.Equal(got, []string{"1 2026-12-12..2026-12-12", "1 2026-12-13..2026-12-13",
+			"1 2026-12-14..2026-12-14", "2 2026-12-12..2026-12-12", "2 2026-12-13..2026-12-13", "2 2026-12-14..2026-12-14"}) {
+			t.Fatalf("kept %v, reports %v", sink.kept, got)
+		}
+	})
+	t.Run("fails a day where an ad reaches the most products Meta returns", func(t *testing.T) {
+		metaClock(t)
+		saved := metaAdsProductLimit
+		metaAdsProductLimit = 3
+		t.Cleanup(func() { metaAdsProductLimit = saved })
+		f := newMetaFake(t)
+		f.accounts = f.accounts[:1]
+		// a2 has two products and a row of none on 12-13: under the limit.
+		f.insights = []map[string]any{metaProduct("2026-12-13", "a2", "p1", nil), metaProduct("2026-12-13", "a2", "p2", nil),
+			metaProduct("2026-12-13", "a2", "", nil), metaProduct("2026-12-13", "a1", "p1", nil),
+			metaProduct("2026-12-14", "a1", "p1", nil), metaProduct("2026-12-14", "a1", "p2", nil), metaProduct("2026-12-14", "a1", "p3", nil)}
+		var sink rowSink
+		_, err := f.serve().Sync(ctx, metaSource(`{"history_start":"2026-12-13","product_insights":true}`), Table{Name: "ad_insights_product_daily"}, &sink)
+		if metaRefusal(err) != "Meta returned 3 catalog products for ad a1 of ad account act_1 on 2026-12-14, the most it returns for one ad, "+
+			"so that day's product insights may be incomplete and Foundry doesn't store them; turn off catalog product insights to sync the other tables" {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("fails a page that names a next page but no cursor to it", func(t *testing.T) {
+		metaClock(t)
+		f := newMetaFake(t)
+		f.accounts = f.accounts[:1]
+		f.replies["GET /9001/insights"] = []metaReply{{status: 200, body: `{"data":[{"account_id":"1","ad_id":"a1","date_start":"2026-12-14","product_id":"p1"}],` +
+			`"paging":{"cursors":{},"next":"https://graph.facebook.com/next"}}`}}
+		_, err := f.serve().Sync(ctx, metaSource(`{"history_start":"2026-12-14","product_insights":true}`), Table{Name: "ad_insights_product_daily"}, &rowSink{})
+		if err == nil || !strings.Contains(err.Error(), "a page names a next page but no new cursor to it") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("retries a throttled report start", func(t *testing.T) {
+		metaClock(t)
+		f := newMetaFake(t)
+		f.accounts = f.accounts[:1]
+		k := f.serve()
+		waits := recordWaits(t)
+		f.replies["POST /act_1/insights"] = []metaReply{{status: 400, body: metaError(80000, 2446079, "There have been too many calls from this ad-account")}}
+		f.insights = []map[string]any{metaProduct("2026-12-14", "a1", "p1", nil)}
+		var sink rowSink
+		if _, err := k.Sync(ctx, metaSource(`{"history_start":"2026-12-14","product_insights":true}`), Table{Name: "ad_insights_product_daily"}, &sink); err != nil ||
+			len(sink.rows) != 1 || !slices.Equal(*waits, []string{"60"}) {
+			t.Fatalf("err %v, rows %v, waits %v", err, sink.rows, *waits)
+		}
+	})
+}
+
+// products is the catalog product insights report.
+func products(t *testing.T) metaAdsReport {
+	t.Helper()
+	r, ok := metaAdsReportOf("ad_insights_product_daily")
+	if !ok || !r.products {
+		t.Fatal("no product report")
+	}
+	return r
 }

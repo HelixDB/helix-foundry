@@ -931,7 +931,7 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 	case *foundryv1.ConnectorConfig_MetaAds:
 		m := k.MetaAds
 		name, secret = "meta_ads", strings.TrimSpace(m.GetApiKey())
-		settings = connector.MetaAdsSettings{AdAccountIDs: m.GetAdAccountIds(), HistoryStart: m.GetHistoryStart()}
+		settings = connector.MetaAdsSettings{AdAccountIDs: m.GetAdAccountIds(), HistoryStart: m.GetHistoryStart(), ProductInsights: m.GetProductInsights()}
 	case *foundryv1.ConnectorConfig_GoogleAds:
 		g := k.GoogleAds
 		name, secret = "google_ads", strings.TrimSpace(g.GetCredentialsJson())
@@ -1248,7 +1248,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			return nil, err
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{MetaAds: &foundryv1.MetaAdsConnectorConfig{
-			AdAccountIds: m.AdAccountIDs, HistoryStart: m.HistoryStart,
+			AdAccountIds: m.AdAccountIDs, HistoryStart: m.HistoryStart, ProductInsights: m.ProductInsights,
 		}}}, nil
 	case "google_ads":
 		var g connector.GoogleAdsSettings

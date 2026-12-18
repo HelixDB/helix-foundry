@@ -85,6 +85,10 @@ func (b *metaAdsBusiness) serve(t *testing.T) string {
 					row += `,"country":"DE"`
 				case "publisher_platform,platform_position":
 					row += `,"publisher_platform":"instagram","platform_position":"feed"`
+				case "product_id":
+					// Two catalog products of the ad's day.
+					rows = append(rows, "{"+row+`,"product_id":"sku-2"}`)
+					row += `,"product_id":"sku-1"`
 				}
 				rows = append(rows, "{"+row+"}")
 			}
@@ -208,6 +212,48 @@ func TestMetaAdsSyncs(t *testing.T) {
 			t.Fatalf("country rows = %v", rows)
 		}
 	})
+}
+
+// TestMetaAdsProductInsightsSyncs runs a connector that chose catalog
+// product insights on Pro: the full read reads its table one day a report
+// from the first of the month before today's, and a change read the same
+// UTC day reads it no more, keeping its rows.
+func TestMetaAdsProductInsightsSyncs(t *testing.T) {
+	b := &metaAdsBusiness{spend: map[string]string{metaAdsDay(-25): "3.00", metaAdsDay(-1): "1.50"}}
+	f := metaAdsFixture(t, "pro", fmt.Sprintf(`{"history_start":%q,"product_insights":true}`, metaAdsDay(-60)), b)
+	want := append(slices.Clone(metaAdsTableNames), "ad_insights_product_daily")
+	slices.Sort(want)
+	if res := f.run(t, "sync-1"); res.Mode != model.ConnectorSyncFull || !slices.Equal(slices.Sorted(maps.Keys(f.store.tables)), want) {
+		t.Fatalf("mode = %s, tables = %v", res.Mode, slices.Sorted(maps.Keys(f.store.tables)))
+	}
+	now := time.Now().UTC()
+	window := time.Date(now.Year(), now.Month()-1, 1, 0, 0, 0, 0, time.UTC)
+	var products []string
+	for _, r := range b.took() {
+		if breakdowns, span, _ := strings.Cut(r, "|"); breakdowns == "product_id" {
+			products = append(products, span)
+		}
+	}
+	days := int(now.Truncate(24*time.Hour).Sub(window).Hours()/24) + 1
+	if len(products) != days || products[0] != window.Format(time.DateOnly)+".."+window.Format(time.DateOnly) {
+		t.Fatalf("%d product reports, want %d from %s: %v", len(products), days, window.Format(time.DateOnly), products)
+	}
+	rows := f.snapshotRows(t, "ad_insights_product_daily")
+	joined := strings.Join(rows, "\n")
+	if len(rows) != 4 || !strings.Contains(joined, `"product_id":"sku-1"`) || !strings.Contains(joined, `"product_id":"sku-2"`) {
+		t.Fatalf("product rows = %v", rows)
+	}
+	res := f.run(t, "sync-2")
+	if res.Mode != model.ConnectorSyncChanges {
+		t.Fatalf("mode = %s", res.Mode)
+	}
+	took := b.took()
+	if len(took) != 5 || slices.ContainsFunc(took, func(r string) bool { return strings.HasPrefix(r, "product_id|") }) {
+		t.Fatalf("reports = %v", took)
+	}
+	if rows := f.snapshotRows(t, "ad_insights_product_daily"); len(rows) != 4 {
+		t.Fatalf("product rows after a change read = %v", rows)
+	}
 }
 
 // TestMetaAdsLiveSyncs runs a real ad account through the syncer on Pro: a
