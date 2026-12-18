@@ -2759,7 +2759,7 @@ export function threadScope(
  * it in the order they were, then the base (every other subgraph uses it),
  * each once.
  */
-const readNames = (record: AskScopeRecord): string[] => [
+export const readNames = (record: AskScopeRecord): string[] => [
   ...new Set([
     ...record.opened.flatMap((o) => (o.by === "base" ? [] : [o.subgraph])),
     ...record.opened.flatMap((o) => (o.by === "base" ? [o.subgraph] : [])),

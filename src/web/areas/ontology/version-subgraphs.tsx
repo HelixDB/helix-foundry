@@ -9,6 +9,7 @@ import {
   CornerDownRight,
   DatabaseZap,
   PenLine,
+  RotateCcw,
   ShieldCheck,
   Split,
   TriangleAlert,
@@ -32,7 +33,7 @@ import {
   formatRelative,
 } from "../../kit";
 import { paths } from "../../paths";
-import { useWorkspace } from "../../ui";
+import { canManage, useWorkspace } from "../../ui";
 import { AiGate, useAiConfigured } from "../workspace/ai-gate";
 import { loadVersion, type AgentBundle } from "./model";
 import { Callout } from "./parts";
@@ -77,6 +78,9 @@ import { useSampleOntology } from "./use-sample-ontology";
 // now, by this viewer, it opens the split editor (`?split=edit`). A current
 // split version whose load is still read at another version says so, and
 // offers to apply it to that load when it is that version's own split.
+// When the current load carries its subgraphs and is at this version (or
+// can be moved to it in place), owners and admins reload a subgraph of it
+// from its row: the overview's Load dialog, on Reload subgraphs.
 
 /**
  * What the split editor works on, kept by the version page so it outlives
@@ -113,7 +117,7 @@ export function VersionSubgraphs({
   split?: SplitState;
 }) {
   const [params, setParams] = useSearchParams();
-  const { id: ws, notify } = useWorkspace(),
+  const { id: ws, notify, role } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     qc = useQueryClient();
   const { layout } = bundle;
@@ -128,6 +132,22 @@ export function VersionSubgraphs({
     versions.data && newestVersion(versions.data.versions || [])?.id;
   const [verifying, setVerifying] = useState(""),
     [redrafting, setRedrafting] = useState<string | null>(null);
+  // The current load, when it carries its subgraphs and is at this version
+  // or can be moved to it in place: owners and admins reload a subgraph of
+  // it from its row (the overview's Load dialog, `?reload=`).
+  const loads = useQuery({
+    ...ontologyQueries.loads(ws, o),
+    enabled: canManage(role) && layout.kind === "split",
+  });
+  const currentLoad = loads.data?.loads?.find((l) => l.current);
+  const reloadable = new Set(
+    canManage(role) &&
+    currentLoad &&
+    (currentLoad.versionId === version.id ||
+      currentLoad.remapVersionId === version.id)
+      ? (currentLoad.subgraphs || []).map((s) => s.name)
+      : [],
+  );
   const declared = new Map(
     (version.subgraphs || []).map((s): [string, OntologyVersionSubgraph] => [
       s.name,
@@ -360,7 +380,8 @@ export function VersionSubgraphs({
             // (`subgraph`) in a new thread (`new`, so a phone opens its
             // composer, not the thread list), Founder's starts a chat about
             // it (`about`). The name keeps the visible text.
-            width: 130 + (plans && canSplit ? 230 : 0),
+            width:
+              130 + (plans && canSplit ? 230 : 0) + (reloadable.size ? 100 : 0),
             render: (r) => {
               const s = declared.get(r.name);
               const verifiable =
@@ -418,6 +439,18 @@ export function VersionSubgraphs({
                         Redraft
                       </Button>
                     </span>
+                  )}
+                  {reloadable.has(r.name) && (
+                    <ButtonLink
+                      size="sm"
+                      variant="ghost"
+                      icon={RotateCcw}
+                      aria-label={`Reload: ${r.name}`}
+                      to={paths.reloadSubgraph(o, r.name)}
+                      {...stop}
+                    >
+                      Reload
+                    </ButtonLink>
                   )}
                 </span>
               );
