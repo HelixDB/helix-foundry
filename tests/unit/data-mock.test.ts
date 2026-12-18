@@ -2255,7 +2255,7 @@ describe("testing and creating", () => {
       "settlement_lines: the app lacks the Finance and Accounting role: add it to the app in Seller Central, authorize the app again and enter the new refresh token",
     ]);
     expect(lacking.discovery.warnings).toEqual([
-      "Amazon serves sales and traffic for the last 2 years and settlement reports for the last 90 days, whatever the history start; orders older than 2 years come from Amazon's archived-orders report",
+      "Amazon serves transactions, payouts and sales and traffic for the last 2 years and settlement reports for the last 90 days, whatever the history start; what earlier syncs read before then is kept, and orders older than 2 years come from Amazon's archived-orders report",
       "a full read asks Amazon for about 137 reports, which takes about 2.2 hours at Amazon's pace of one a minute: longer than one 2-hour sync attempt, so it may never finish. Choose a later history start, or on a local install raise foundry.sync.timeout",
     ]);
 
