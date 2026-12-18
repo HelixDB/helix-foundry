@@ -247,7 +247,7 @@ function details(
       {
         label: "Catalog products",
         value: config.metaAds.productInsights
-          ? "This month and the one before"
+          ? "Read for this month and the one before; earlier months kept"
           : "Not read",
       },
     );

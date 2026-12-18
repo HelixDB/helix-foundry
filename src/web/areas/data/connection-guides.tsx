@@ -541,9 +541,10 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         For catalog ads (Advantage+ catalog ads), tick{" "}
         <strong>Catalog product insights</strong> to also sync each ad’s daily
         results by product ID, with its attribution setting and each attribution
-        window, for this month and the one before. A day on which Meta returns
-        its most products for one ad fails the sync rather than store an
-        incomplete day.
+        window, for this month and the one before, read again once a day. If
+        Meta returns its most products for one ad on a day, that table keeps
+        what it held rather than store an incomplete day, and the other tables
+        still sync.
       </li>
     </ol>
   ),

@@ -1971,7 +1971,7 @@ describe("testing and creating", () => {
         }),
       ).message,
     ).toBe(
-      "Meta refused reading the catalog product insights of ad account act_1234567890: (#100) Param breakdowns[0] must be one of {age, gender, country, publisher_platform, platform_position}",
+      "Meta refused reading the catalog product insights of ad account act_1234567890: (#100) Param breakdowns[0] must be one of {age, gender, country, publisher_platform, platform_position}; turn off Catalog product insights to read the rest without them",
     );
     // Without the choice, the same token tests clean.
     expect(
@@ -2004,6 +2004,20 @@ describe("testing and creating", () => {
         "purchase_value_1d_view",
       ]),
     );
+    // meta_ads.go's order: each action metric, then each by window.
+    const names = products.columns!.map((col) => col.name);
+    expect(
+      names.slice(names.indexOf("purchases"), names.indexOf("purchases") + 7),
+    ).toEqual([
+      "purchases",
+      "purchase_value",
+      "add_to_cart",
+      "initiate_checkout",
+      "landing_page_views",
+      "purchases_1d_click",
+      "purchases_7d_click",
+    ]);
+    expect(names.at(-1)).toBe("landing_page_views_1d_view");
   });
 
   it("checks a Google Ads credential, settles its accounts as google_ads.go does, and syncs its tables", () => {

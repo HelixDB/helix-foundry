@@ -8209,6 +8209,15 @@ function discoverKlaviyo(
 // placement, its actions by type, and, when the connection chooses them
 // (productInsights), by catalog product.
 const META_ADS_ACCOUNTS = ["1234567890", "2345678901"];
+// meta_ads.go's metaAdsFromActions, in its order: a product row carries
+// each, then each by attribution window.
+const META_ADS_PRODUCT_ACTIONS = [
+  "purchases",
+  "purchase_value",
+  "add_to_cart",
+  "initiate_checkout",
+  "landing_page_views",
+];
 // Who and which day every insights row is, as meta_ads.go's
 // metaAdsIDColumns: account_month is the account and the day's month.
 const META_ADS_ID_COLUMNS = [
@@ -8424,18 +8433,12 @@ const metaAdsObjects = [
       "cpm",
       "cpc",
       "ctr",
-      ...[
-        "purchases",
-        "purchase_value",
-        "add_to_cart",
-        "initiate_checkout",
-        "landing_page_views",
-      ].flatMap((m) => [
-        m,
-        ...["1d_click", "7d_click", "28d_click", "1d_view"].map(
+      ...META_ADS_PRODUCT_ACTIONS,
+      ...META_ADS_PRODUCT_ACTIONS.flatMap((m) =>
+        ["1d_click", "7d_click", "28d_click", "1d_view"].map(
           (w) => `${m}_${w}`,
         ),
-      ]),
+      ),
     ],
     61_240,
   ),
@@ -8568,7 +8571,7 @@ function discoverMetaAds(
   const lost = named.find((id) => !META_ADS_ACCOUNTS.includes(id));
   if (!lost && !forSync && s.productInsights && secret.includes("noproducts"))
     return refused(
-      `Meta refused reading the catalog product insights of ad account act_${named[0] || META_ADS_ACCOUNTS[0]}: (#100) Param breakdowns[0] must be one of {age, gender, country, publisher_platform, platform_position}`,
+      `Meta refused reading the catalog product insights of ad account act_${named[0] || META_ADS_ACCOUNTS[0]}: (#100) Param breakdowns[0] must be one of {age, gender, country, publisher_platform, platform_position}; turn off Catalog product insights to read the rest without them`,
     );
   if (lost)
     return refused(

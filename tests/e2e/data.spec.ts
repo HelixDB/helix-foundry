@@ -755,8 +755,8 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
   await test();
   await expect(
     form
-      .getByRole("group", { name: "Meta Ads objects this key can read" })
-      .locator(".table-selection > [role=listitem]"),
+      .getByRole("group", { name: "Meta Ads tables to sync" })
+      .locator(".table-selection > .selection-row"),
   ).toHaveCount(10);
   await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
     "Meta serves insights only from",
@@ -803,13 +803,13 @@ test("connects Meta Ads with catalog product insights, and Meta's refusal of the
   await keyField.fill(token("noproducts"));
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "Meta refused reading the catalog product insights of ad account act_1234567890: (#100) Param breakdowns[0] must be one of {age, gender, country, publisher_platform, platform_position}",
+    "Meta refused reading the catalog product insights of ad account act_1234567890: (#100) Param breakdowns[0] must be one of {age, gender, country, publisher_platform, platform_position}; turn off Catalog product insights to read the rest without them",
   );
   await keyField.fill(key);
   await test();
   const tables = form
-    .getByRole("group", { name: "Meta Ads objects this key can read" })
-    .locator(".table-selection > [role=listitem]");
+    .getByRole("group", { name: "Meta Ads tables to sync" })
+    .locator(".table-selection > .selection-row");
   await expect(tables).toHaveCount(11);
   await expect(
     tables.filter({ hasText: "ad_insights_product_daily" }),
@@ -832,7 +832,7 @@ test("connects Meta Ads with catalog product insights, and Meta's refusal of the
     synced.filter({ hasText: "ad_insights_product_daily" }),
   ).toHaveCount(1);
   await expect(page.locator(".hf-kv")).toContainText(
-    "This month and the one before",
+    "Read for this month and the one before; earlier months kept",
   );
   for (const body of bodies) expect(body).not.toContain(key);
 });
