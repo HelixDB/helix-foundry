@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -30,6 +31,12 @@ func TestCancelConnectorSync(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, claimed)
 
+		// What the attempt wrote before the cancel: one table's snapshot.
+		require.NoError(t, db.UpsertConnectorTable(ctx, cancelTable(c, claimed, "customers", "before"), nil, "worker-1"))
+		tablesBefore, err := db.ListConnectorTables(ctx, workspaceID, c.ID)
+		require.NoError(t, err)
+		require.Len(t, tablesBefore, 1)
+
 		next := time.Now().Add(time.Hour)
 		cancelled, err := db.CancelConnectorSync(ctx, workspaceID, claimed.ID, &next)
 		require.NoError(t, err)
@@ -40,12 +47,24 @@ func TestCancelConnectorSync(t *testing.T) {
 		assert.ErrorIs(t, db.RenewConnectorSyncLease(ctx, claimed.ID, "worker-1", time.Minute), store.ErrNotFound)
 		assert.ErrorIs(t, db.TouchConnectorTable(ctx, c.ID, "charges", claimed.ID, true, "worker-1"), store.ErrNotFound,
 			"a write after the cancel is refused")
+		assert.ErrorIs(t, db.UpsertConnectorTable(ctx, cancelTable(c, claimed, "customers", "after"), nil, "worker-1"), store.ErrNotFound,
+			"no snapshot moves after the cancel")
+		assert.ErrorIs(t, db.UpsertConnectorTable(ctx, cancelTable(c, claimed, "invoices", "after"), nil, "worker-1"), store.ErrNotFound,
+			"no table is added after the cancel")
+		assert.ErrorIs(t, db.UpdateConnectorCursor(ctx, c.ID, 0, json.RawMessage(`{"at":"after"}`), claimed.ID, "worker-1"), store.ErrNotFound,
+			"the cursor stays where the last sync left it")
+		tablesAfter, err := db.ListConnectorTables(ctx, workspaceID, c.ID)
+		require.NoError(t, err)
+		require.Len(t, tablesAfter, 1)
+		assert.Equal(t, tablesBefore[0].S3Key, tablesAfter[0].S3Key)
+		assert.Equal(t, tablesBefore[0].SyncID, tablesAfter[0].SyncID)
 		rows := int64(3)
 		assert.ErrorIs(t, db.FinishConnectorSync(ctx, claimed.ID, "worker-1",
 			model.ConnectorSyncOutcome{Status: model.ConnectorSyncSucceeded, RowsSynced: &rows}), store.ErrNotFound)
 
 		stored, err := db.GetConnector(ctx, workspaceID, c.ID)
 		require.NoError(t, err)
+		assert.Nil(t, stored.ChangeCursor, "the cursor never moved")
 		require.NotNil(t, stored.NextSyncAt, "the scheduler's cleared schedule comes back")
 		assert.WithinDuration(t, next, *stored.NextSyncAt, time.Second)
 		_, err = db.GetActiveConnectorSync(ctx, workspaceID, c.ID)
@@ -144,4 +163,13 @@ func TestCancelConnectorSync(t *testing.T) {
 		_, err = db.CancelConnectorSync(ctx, workspaceID, id26("CANCEL-NONE"), nil)
 		assert.ErrorIs(t, err, store.ErrNotFound)
 	})
+}
+
+// cancelTable is a table snapshot sync wrote under key.
+func cancelTable(c *model.Connector, sync *model.ConnectorSync, name, key string) *model.ConnectorTable {
+	return &model.ConnectorTable{
+		ID: id26("CANCEL-TBL-" + name + "-" + key), ConnectorID: c.ID, WorkspaceID: c.WorkspaceID, TableName: name,
+		Columns: json.RawMessage(`[{"Name":"id"}]`), PrimaryKey: json.RawMessage(`["id"]`), ForeignKeys: json.RawMessage(`[]`),
+		S3Key: "ws/" + name + "/" + key + ".jsonl.gz", RowCount: 3, SyncID: sync.ID, SyncedAt: time.Now(),
+	}
 }
