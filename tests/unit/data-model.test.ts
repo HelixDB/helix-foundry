@@ -78,6 +78,8 @@ import {
   signInConfig,
   notionRowsProblem,
   syncBadge,
+  syncSummary,
+  CANCELLED_SYNC_NOTE,
   tableRows,
   tableSelection,
   textFieldChoices,
@@ -316,6 +318,50 @@ describe("syncs", () => {
     ).toEqual([]);
     expect(liveSyncs(null, [])).toEqual([]);
     expect(liveSyncs(undefined, [done, cancelled])).toEqual([]);
+  });
+
+  // A cancelled sync is rolled back no more than a failed one: its row says
+  // the tables it finished keep their new data, never an earlier attempt's
+  // error, which its details show.
+  it("sums a sync up for its Recent syncs row", () => {
+    const at = {
+      startedAt: "2026-10-18T12:00:00Z",
+      finishedAt: "2026-10-18T12:00:04Z",
+    };
+    expect(
+      syncSummary(sync({ status: "CONNECTOR_SYNC_STATUS_CANCELLED", ...at })),
+    ).toBe(`${CANCELLED_SYNC_NOTE} · Took 4s`);
+    expect(
+      syncSummary(
+        sync({
+          status: "CONNECTOR_SYNC_STATUS_CANCELLED",
+          error: "Stripe timed out",
+          attempts: 2,
+          ...at,
+        }),
+      ),
+    ).toBe(`${CANCELLED_SYNC_NOTE} · Took 4s · 2 attempts`);
+    expect(
+      syncSummary(sync({ status: "CONNECTOR_SYNC_STATUS_CANCELLED" })),
+    ).toBe("Tables it finished keep their new data");
+    expect(
+      syncSummary(
+        sync({
+          status: "CONNECTOR_SYNC_STATUS_FAILED",
+          error: "bad key",
+          attempts: 3,
+          ...at,
+        }),
+      ),
+    ).toBe("bad key");
+    expect(
+      syncSummary(
+        sync({ status: "CONNECTOR_SYNC_STATUS_SUCCEEDED", attempts: 1, ...at }),
+      ),
+    ).toBe("Took 4s");
+    expect(syncSummary(sync({ status: "CONNECTOR_SYNC_STATUS_QUEUED" }))).toBe(
+      "—",
+    );
   });
 
   it("badges every state", () => {

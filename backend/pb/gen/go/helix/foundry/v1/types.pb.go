@@ -447,10 +447,11 @@ const (
 	ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_RUNNING     ConnectorSyncStatus = 2
 	ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_SUCCEEDED   ConnectorSyncStatus = 3
 	ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_FAILED      ConnectorSyncStatus = 4
-	// Stopped by CancelConnectorSync before it ended. The tables it finished
-	// writing before then keep what it wrote, as a failed sync's do, and the
-	// ontologies that read one it changed are owed a refresh; the change
-	// cursor, stored only once every table is in, stays the last sync's.
+	// Stopped by CancelConnectorSync before it ended. Nothing is rolled back,
+	// as after a failed sync: the tables it finished writing before then keep
+	// what it wrote, and the ontologies that read one it changed are owed a
+	// refresh; the change cursor, stored only once every table is in, stays
+	// the last sync's, or this sync's when the cancel landed after it.
 	ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_CANCELLED ConnectorSyncStatus = 5
 )
 

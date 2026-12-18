@@ -424,7 +424,8 @@ WHERE connector_id=? AND active_key=2`, connectorID); err != nil {
 // stays, as a failed sync's does: each table it finished keeps the snapshot
 // it wrote, since a later sync and the graph's loads read tables one by one,
 // and the change cursor moves only in the write after every table is in, so
-// a sync cancelled before it keeps the last sync's. A table the sync
+// a sync cancelled before it keeps the last sync's, and one cancelled after
+// it keeps its own. Nothing is rolled back. A table the sync
 // changed (a change batch of it) owes the ontologies that read it a refresh
 // at once, with refreshEvery the plan's spacing (OweFoundryRefreshes): the
 // sync would have owed them at its end, and the next sync, comparing with

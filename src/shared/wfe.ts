@@ -1925,8 +1925,9 @@ export type ConnectorSyncStatus =
   | "CONNECTOR_SYNC_STATUS_RUNNING"
   | "CONNECTOR_SYNC_STATUS_SUCCEEDED"
   | "CONNECTOR_SYNC_STATUS_FAILED"
-  // Stopped by CancelConnectorSync before it ended; the tables it finished
-  // keep what it wrote, as a failed sync's do.
+  // Stopped by CancelConnectorSync before it ended. Nothing is rolled back,
+  // as after a failed sync: the tables it finished keep what it wrote, and
+  // a change cursor it stored stays.
   | "CONNECTOR_SYNC_STATUS_CANCELLED";
 
 /** v1ConnectorSync: one run copying a connector's tables into snapshots. */

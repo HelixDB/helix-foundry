@@ -77,6 +77,7 @@ import {
 import {
   DATABASE_DEFAULTS,
   amazonSummary,
+  CANCEL_SYNC_TEXT,
   cdcLine,
   connectorBadge,
   googleAdsCustomer,
@@ -93,7 +94,7 @@ import {
   readsThroughApp,
   sourceSummary,
   syncBadge,
-  syncDuration,
+  syncSummary,
 } from "./model";
 import { SlackNotices, SlackStatusLine } from "./slack-status";
 import { SyncDetailDialog } from "./sync-detail";
@@ -816,6 +817,8 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       null,
     ),
     [deleting, setDeleting] = useState<"confirm" | "pending" | null>(null),
+    // Cancel sync's confirm is open.
+    [cancelling, setCancelling] = useState(false),
     // The sync whose details are open (a Recent syncs row, or the failure's
     // Details), read live from the history or the polled sync.
     [shownSync, setShownSync] = useState<string | null>(null);
@@ -1016,27 +1019,15 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                   </MenuItem>
                 )}
                 {/* A sync someone doesn't want to wait for: it ends at
-                    once, with a follow-up waiting behind it, and the
-                    tables it finished keep what it wrote. A gateway's
-                    syncs, like Slack's through the app, merge what it
-                    pushed: the WFE refuses to cancel them. */}
+                    once, with a follow-up waiting behind it, after a
+                    confirm that says what it keeps. A gateway's syncs,
+                    like Slack's through the app, merge what it pushed:
+                    the WFE refuses to cancel them. */}
                 {live && !pushed && !isGatewaySource(c.kind) && (
                   <MenuItem
                     icon={CircleStop}
                     disabled={action.pending}
-                    onSelect={() =>
-                      action.run(
-                        () =>
-                          cancelSyncs(
-                            id,
-                            c.kind || "",
-                            liveSyncs(current, syncs.data?.syncs || []).map(
-                              (s) => s.id,
-                            ),
-                          ),
-                        "Sync cancelled",
-                      )
-                    }
+                    onSelect={() => setCancelling(true)}
                   >
                     Cancel sync
                   </MenuItem>
@@ -1204,15 +1195,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                 width: COL,
                 sortable: false,
                 render: (r) => {
-                  const text =
-                    r.error ||
-                    [
-                      r.finishedAt && `Took ${syncDuration(r)}`,
-                      (r.attempts || 0) > 1 && `${r.attempts} attempts`,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ") ||
-                    "—";
+                  const text = syncSummary(r.id === current?.id ? current : r);
                   return (
                     <span className="dc-clip" title={text}>
                       {text}
@@ -1383,6 +1366,28 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
         )}
       {shown && (
         <SyncDetailDialog sync={shown} onClose={() => setShownSync(null)} />
+      )}
+      {cancelling && (
+        <ConfirmDialog
+          title="Cancel this sync?"
+          description={CANCEL_SYNC_TEXT}
+          confirmLabel="Cancel sync"
+          cancelLabel="Keep syncing"
+          pending={action.pending}
+          onCancel={() => setCancelling(false)}
+          onConfirm={async () => {
+            await action.run(
+              () =>
+                cancelSyncs(
+                  id,
+                  c.kind || "",
+                  liveSyncs(current, syncs.data?.syncs || []).map((s) => s.id),
+                ),
+              "Sync cancelled",
+            );
+            setCancelling(false);
+          }}
+        />
       )}
       {deleting && (
         <ConfirmDialog

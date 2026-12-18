@@ -2823,6 +2823,16 @@ test("cancels a live sync, and the connection syncs again", async ({
   ).toBeDisabled();
   await page.getByRole("button", { name: "Connection actions" }).click();
   await page.getByRole("menuitem", { name: "Cancel sync" }).click();
+  // The confirm says what stops and what it keeps.
+  const confirm = page.getByRole("dialog", { name: "Cancel this sync?" });
+  await expect(
+    confirm.getByText("Tables it has already read keep their new data"),
+  ).toBeVisible();
+  await confirm.getByRole("button", { name: "Keep syncing" }).click();
+  await expect(confirm).toHaveCount(0);
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Cancel sync" }).click();
+  await confirm.getByRole("button", { name: "Cancel sync" }).click();
   await expect(page.getByText("Sync cancelled")).toBeVisible();
   await expect(
     header(page).getByText("Cancelled", { exact: true }),
@@ -2833,6 +2843,22 @@ test("cancels a live sync, and the connection syncs again", async ({
   await expect(
     header(page).getByText("Cancelled", { exact: true }),
   ).toBeVisible();
+  // Its row, and its details, say the tables it finished keep their data.
+  const row = page
+    .getByRole("grid", { name: "Recent syncs" })
+    .getByRole("row")
+    .filter({ hasText: "Tables it finished keep their new data" });
+  await expect(row).toHaveCount(1);
+  await row.click();
+  const details = page.getByRole("dialog", { name: "Sync details" });
+  await expect(
+    details.getByText("Tables it finished keep their new data."),
+  ).toBeVisible();
+  await details
+    .getByRole("button", { name: "Close" })
+    .filter({ hasText: "Close" })
+    .click();
+  await expect(details).toHaveCount(0);
   await page.getByRole("button", { name: "Connection actions" }).click();
   await expect(page.getByRole("menuitem", { name: "Cancel sync" })).toHaveCount(
     0,

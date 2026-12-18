@@ -1865,7 +1865,12 @@ message GetConnectorSyncRequest {
 }
 // CancelConnectorSyncRequest stops one queued or running sync, which ends
 // cancelled at once. A running one's worker stops within a third of its
-// lease, and writes nothing more once the cancel commits. A connector's
+// lease, and writes nothing more once the cancel commits. Nothing it wrote
+// before then is rolled back, as after a failed sync: each table it finished
+// keeps its new snapshot (a complete read of that table), and the
+// ontologies reading one it changed are owed a refresh; the change cursor,
+// stored once every table is in, stays the last sync's, or this sync's when
+// the cancel landed after it was stored. A connector's
 // follow-up sync (SyncConnectorRequest.follow_up) waiting behind it is
 // queued as a finished sync queues it; with none, a scheduled connector's
 // next sync is one interval away. Cancelling it again returns it; a sync

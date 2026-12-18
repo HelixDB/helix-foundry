@@ -1063,6 +1063,11 @@
   gap: 6px;
   margin-top: var(--hf-space-2);
 }
+.dc-sync-detail-note {
+  margin: 0 0 var(--hf-space-3);
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
 .dc-sync-detail-error {
   display: grid;
   gap: 6px;

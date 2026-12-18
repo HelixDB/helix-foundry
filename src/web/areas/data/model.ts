@@ -679,6 +679,39 @@ export function syncDuration(
 }
 
 /**
+ * What Cancel sync does, said in its confirm: a cancelled sync ends as a
+ * failed one does, nothing rolled back (the backend's CancelConnectorSync).
+ */
+export const CANCEL_SYNC_TEXT =
+  "It stops now. Tables it has already read keep their new data, as after a failed sync; the rest keep what they had.";
+
+/** What a cancelled sync kept, in its details and its Recent syncs row. */
+export const CANCELLED_SYNC_NOTE = "Tables it finished keep their new data";
+
+/**
+ * A sync's Recent syncs details: a cancelled one says what it kept (an
+ * earlier attempt's error is in its details), any other why its last
+ * attempt failed, else how long it took and its attempts; "—" for none.
+ *
+ * @example
+ * syncSummary({ id: "s", status: "CONNECTOR_SYNC_STATUS_CANCELLED" }); // "Tables it finished keep their new data"
+ * syncSummary({ id: "s", error: "bad key" }); // "bad key"
+ */
+export function syncSummary(s: ConnectorSync) {
+  const cancelled = s.status === "CONNECTOR_SYNC_STATUS_CANCELLED";
+  if (s.error && !cancelled) return s.error;
+  return (
+    [
+      cancelled && CANCELLED_SYNC_NOTE,
+      s.finishedAt && `Took ${syncDuration(s)}`,
+      (s.attempts || 0) > 1 && `${s.attempts} attempts`,
+    ]
+      .filter(Boolean)
+      .join(" · ") || "—"
+  );
+}
+
+/**
  * A sync as a status badge. A queued sync that has already run and waits
  * for its next attempt is retrying; a connector with no sync is not synced.
  *
