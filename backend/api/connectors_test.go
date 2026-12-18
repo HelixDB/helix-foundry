@@ -1147,6 +1147,84 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 			t.Fatalf("schedule = %+v", sched)
 		}
 	})
+	// Manual only at create is never due, so no scheduler tick reads the
+	// source before someone asks; a sync asked for leaves it unscheduled.
+	t.Run("creates a connector manual only, with nothing due", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, proPlan)
+		resp, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Billing",
+			Config: stripeConfig("sk_test_abcdef123456"), SyncEverySeconds: every(-1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := resp.GetConnector().GetId()
+		if row := store.rows[id]; row.SyncEverySeconds == nil || *row.SyncEverySeconds != 0 || row.NextSyncAt != nil {
+			t.Fatalf("row = %+v", row)
+		}
+		if sched := resp.GetConnector().GetSchedule(); sched.GetEverySeconds() != -1 || sched.GetEffectiveEverySeconds() != 0 || sched.NextSyncAt != nil {
+			t.Fatalf("schedule = %+v", sched)
+		}
+		if _, err := store.GetActiveConnectorSync(ctx, "ws-1", id); !errors.Is(err, foundrystore.ErrNotFound) {
+			t.Fatalf("a manual-only create queued a sync: %v", err)
+		}
+		synced, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id})
+		if err != nil || synced.GetSync().GetOrigin() != "manual" {
+			t.Fatalf("SyncConnector = (%+v, %v)", synced, err)
+		}
+		if row := store.rows[id]; row.NextSyncAt != nil {
+			t.Fatalf("next sync = %v", row.NextSyncAt)
+		}
+	})
+	t.Run("creates a connector on its own interval, first syncing at once", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, proPlan)
+		// 0 stores no choice of its own: the plan's interval.
+		for _, n := range []int64{0, 7200} {
+			resp, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Billing",
+				Config: stripeConfig("sk_test_abcdef123456"), SyncEverySeconds: every(n)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			row, stored := store.rows[resp.GetConnector().GetId()], int64(0)
+			if row.SyncEverySeconds != nil {
+				stored = int64(*row.SyncEverySeconds)
+			}
+			if stored != n || row.NextSyncAt == nil || time.Since(*row.NextSyncAt) > time.Minute {
+				t.Fatalf("every %d: row = %+v", n, row)
+			}
+		}
+	})
+	// A refused interval stores nothing and tests no credential.
+	t.Run("refuses a bad interval at create", func(t *testing.T) {
+		s, store, _ := connectorService(t, "http://unused", proPlan)
+		for _, n := range []int64{900, -2, int64(maxSyncEvery/time.Second) + 1} {
+			_, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Billing",
+				Config: stripeConfig("sk_test_abcdef123456"), SyncEverySeconds: every(n)})
+			if status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("every %d: CreateConnector error = %v", n, err)
+			}
+		}
+		if len(store.rows) != 0 {
+			t.Fatalf("stored %d connectors", len(store.rows))
+		}
+	})
+	// A source that pushes its data has no interval to choose.
+	t.Run("refuses an interval for a pushed connector", func(t *testing.T) {
+		s, store, _ := connectorService(t, "http://unused", proPlan)
+		for name, config := range map[string]*foundryv1.ConnectorConfig{
+			"events": {Kind: &foundryv1.ConnectorConfig_Events{Events: &foundryv1.EventsConnectorConfig{}}},
+			"slack app": {Kind: &foundryv1.ConnectorConfig_Slack{Slack: &foundryv1.SlackConnectorConfig{
+				Credential: &foundryv1.SlackConnectorConfig_HelixApp{HelixApp: &foundryv1.SlackAppCredential{NoticeVersion: 1}}}}},
+		} {
+			_, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Pushed", Config: config, SyncEverySeconds: every(-1)})
+			if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "no sync interval") {
+				t.Fatalf("%s: CreateConnector error = %v", name, err)
+			}
+		}
+		if len(store.rows) != 0 {
+			t.Fatalf("stored %d connectors", len(store.rows))
+		}
+	})
 	// Rotating a key changes no settings, so no sync is queued to reschedule the connector.
 	t.Run("keeps the schedule when only the credential changes", func(t *testing.T) {
 		s, store, id := created(t, proPlan)
@@ -1461,7 +1539,8 @@ func TestHubSpotConnectorConfig(t *testing.T) {
 }
 
 // A sevdesk connector stores nothing of its token; its settings hold only
-// what a test found unreadable, and the token never comes back.
+// the tables it chose and what a test found unreadable, and the token
+// never comes back.
 func TestSevdeskConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	token := strings.Repeat("0a1b", 8)
@@ -1483,6 +1562,25 @@ func TestSevdeskConnectorConfig(t *testing.T) {
 	}
 	if _, err := kind.Prepare(connector.Source{Secret: "not-a-token", Settings: src.Settings}); err == nil {
 		t.Fatal("Prepare took a token that is no sevdesk API token")
+	}
+	// A choice of tables goes to Prepare, which keeps it in its tables' order,
+	// and comes back from what a test stored beside what it found.
+	_, src, _, err = sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{
+		Sevdesk: &foundryv1.SevdeskConnectorConfig{ApiKey: token, Tables: []string{"voucher_positions", "vouchers"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings, err := kind.Prepare(src); err != nil || string(settings) != `{"tables":["vouchers","voucher_positions"]}` {
+		t.Fatalf("prepare = (%s, %v)", settings, err)
+	}
+	got, err := configToProto("sevdesk", []byte(`{"tables":["vouchers","voucher_positions"],"unreadable":{}}`))
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{
+		Tables: []string{"vouchers", "voucher_positions"}}}}
+	if err != nil || !proto.Equal(got, want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := configToProto("sevdesk", []byte(`not json`)); err == nil {
+		t.Fatal("configToProto read settings that aren't JSON")
 	}
 }
 

@@ -343,6 +343,11 @@ var shopifyTables = []shopifyTable{
 			shopifyStr("kind", "kind"), shopifyStr("status", "status"), shopifyStr("gateway", "gateway"),
 			shopifyMoney("amount", "amountSet"), shopifyStr("currency_code", "amountSet.shopMoney.currencyCode"),
 			shopifyStr("processed_at", "processedAt"), shopifyStr("created_at", "createdAt"), shopifyStr("payment_id", "paymentId"),
+			// authorizationCode is the gateway's authorization reference, which
+			// some gateways' captures are reconciled by (paymentId is
+			// Shopify's own). Shopify marks it deprecated with no replacement
+			// and still serves it; null when the gateway gave none.
+			shopifyStr("authorization_code", "authorizationCode"),
 			shopifyStr("error_code", "errorCode"), shopifyBool("test", "test"),
 			{name: "fees", path: "fees", sel: "fees { amount { amount currencyCode } flatFee { amount } rate type taxAmount { amount } }"}}},
 	{name: "refunds", list: "refunds", parent: "order_id", fks: []ForeignKey{foreignKey("order_id", "orders", "id")},

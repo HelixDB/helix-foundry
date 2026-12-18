@@ -263,14 +263,51 @@ func TestSevdeskPrepare(t *testing.T) {
 			t.Fatalf("Prepare(%q) = %v", secret, err)
 		}
 	}
-	if _, err := k.Prepare(Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"unreadable":{}}`)}); err == nil {
-		t.Fatal("Prepare took settings a person can't give")
+	for _, raw := range []string{`{"unreadable":{}}`, `{"tables":["vouchers"],"unreadable":{"vouchers":"no"}}`, `{"other":1}`, `[]`} {
+		if _, err := k.Prepare(Source{Secret: sevdeskTestToken, Settings: json.RawMessage(raw)}); err == nil {
+			t.Fatalf("Prepare took settings a person can't give: %s", raw)
+		}
+	}
+	// A choice is kept in sevdeskTables' order, trimmed and once each; none,
+	// or an empty one, is every table.
+	for raw, want := range map[string]string{
+		`{"tables":[" voucher_positions","vouchers","vouchers "]}`: `{"tables":["vouchers","voucher_positions"]}`,
+		`{"tables":[],"unreadable":null}`:                          `{}`,
+		`{"tables":[" "]}`:                                         `{}`,
+	} {
+		if got, err := k.Prepare(Source{Secret: sevdeskTestToken, Settings: json.RawMessage(raw)}); err != nil || string(got) != want {
+			t.Fatalf("Prepare(%s) = %s, %v", raw, got, err)
+		}
+	}
+	_, err = k.Prepare(Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"tables":["vouchers","Vouchers"]}`)})
+	var invalidErr *InvalidError
+	if !errors.As(err, &invalidErr) || invalidErr.Message != `sevdesk has no table "Vouchers"; test the connection and choose among its tables` {
+		t.Fatalf("an unknown table: %v", err)
 	}
 	if got := k.Hint(" " + sevdeskTestToken + " "); got != "…0a1b" {
 		t.Fatalf("Hint = %q", got)
 	}
 	if k.Name() != "sevdesk" || k.DisplayName() != "sevdesk" || k.MinInterval(Source{}) != time.Hour {
 		t.Fatalf("%s %s %s", k.Name(), k.DisplayName(), k.MinInterval(Source{}))
+	}
+}
+
+// TestSevdeskSettingsStrict pins what a rollback runs into: settings with a
+// field the binary doesn't know are refused for good, while settings with
+// the field removed (the rollback's step) read as every table.
+func TestSevdeskSettingsStrict(t *testing.T) {
+	_, err := sevdeskSettingsOf(json.RawMessage(`{"tables":["vouchers"],"later":1,"unreadable":{}}`))
+	var invalidErr *InvalidError
+	if !errors.As(err, &invalidErr) || invalidErr.Message != "these sevdesk settings can't be read; enter the API token again" {
+		t.Fatalf("a field it doesn't know: %v", err)
+	}
+	s, err := sevdeskSettingsOf(json.RawMessage(`{"unreadable":{"accounts":"bookkeeping system 1.0"}}`))
+	if err != nil || len(s.Tables) != 0 || !s.chosen("vouchers") || !s.chosen("accounts") {
+		t.Fatalf("settings without tables = %+v, %v", s, err)
+	}
+	s, err = sevdeskSettingsOf(json.RawMessage(`{"tables":["vouchers"],"unreadable":{}}`))
+	if err != nil || !s.chosen("vouchers") || s.chosen("accounts") {
+		t.Fatalf("settings with tables = %+v, %v", s, err)
 	}
 }
 
@@ -377,6 +414,56 @@ func TestSevdeskDiscover(t *testing.T) {
 			return strings.HasPrefix(c, "/Invoice?")
 		})], "limit=1&") {
 			t.Fatalf("calls = %v", a.calls)
+		}
+	})
+	t.Run("a choice asks only the chosen lists, and its settings keep it", func(t *testing.T) {
+		// The account holds only vouchers and their positions: any other list
+		// asked fails the test (serve's unexpected request).
+		a := newSevdeskAccount(t)
+		a.put("/Voucher", sevdeskDoc("Voucher", 1, 1_700_000_000, 1_700_000_000, nil))
+		a.put("/VoucherPos", sevdeskDoc("VoucherPos", 11, 1_700_000_000, 1_700_000_000, map[string]any{"voucher": sevdeskRef("1", "Voucher")}),
+			sevdeskDoc("VoucherPos", 12, 1_700_000_000, 1_700_000_000, map[string]any{"voucher": sevdeskRef("1", "Voucher")}))
+		k := sevdeskTestKind(t, a.serve())
+		choice := json.RawMessage(`{"tables":["vouchers","voucher_positions"]}`)
+		d, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, Settings: choice})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.requests("/Tools/bookkeepingSystemVersion") != 1 || a.requests("/Voucher") != 1 || a.requests("/VoucherPos") != 1 || len(a.calls) != 3 {
+			t.Fatalf("calls = %v", a.calls)
+		}
+		if string(d.Settings) != `{"tables":["vouchers","voucher_positions"],"unreadable":{}}` || len(d.Unavailable) != 0 {
+			t.Fatalf("settings = %s, unavailable = %v", d.Settings, d.Unavailable)
+		}
+		// Every table is listed to choose from; only the chosen were read.
+		if len(d.Tables) != len(sevdeskTables) || findTable(t, d, "invoices").Preview != nil {
+			t.Fatalf("tables = %v", tableNames(d))
+		}
+		positions := findTable(t, d, "voucher_positions")
+		if len(positions.Preview) != 2 || !strings.Contains(string(positions.Preview[0]), `"voucher_id":"1"`) ||
+			!slices.Contains(positions.ForeignKeys, foreignKey("voucher_id", "vouchers", "id")) {
+			t.Fatalf("voucher_positions = %+v", positions)
+		}
+
+		// A sync of settings no test recorded reads one row of each chosen list.
+		before := len(a.calls)
+		synced, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, ForSync: true, Settings: choice})
+		if err != nil || string(synced.Settings) != string(d.Settings) || len(a.calls)-before != 3 {
+			t.Fatalf("sync = %s, %v, calls = %v", synced.Settings, err, a.calls[before:])
+		}
+		// A sync of recorded settings asks the version alone.
+		before = len(a.calls)
+		if synced, err = k.Discover(ctx, Source{Secret: sevdeskTestToken, ForSync: true, Settings: d.Settings}); err != nil ||
+			synced.Settings != nil || len(a.calls)-before != 1 {
+			t.Fatalf("sync = %+v, %v, calls = %v", synced, err, a.calls[before:])
+		}
+
+		// A chosen list the token can't read is unavailable and recorded.
+		a.status["/VoucherPos"] = http.StatusForbidden
+		if d, err = k.Discover(ctx, Source{Secret: sevdeskTestToken, Settings: choice}); err != nil ||
+			!slices.Equal(unavailableNames(d), []string{"voucher_positions"}) ||
+			!strings.HasPrefix(string(d.Settings), `{"tables":["vouchers","voucher_positions"],"unreadable":{"voucher_positions":`) {
+			t.Fatalf("discovery = %+v, %v", d, err)
 		}
 	})
 	t.Run("bookkeeping system 1.0 has no accounts and says so", func(t *testing.T) {

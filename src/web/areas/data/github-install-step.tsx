@@ -15,7 +15,7 @@ import {
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { Callout } from "../ontology/parts";
-import { syncConnector } from "./data-api";
+import { connectorQuery, syncConnector } from "./data-api";
 import {
   installAction,
   installReason,
@@ -24,12 +24,14 @@ import {
   takeInstall,
   type PendingInstall,
 } from "./github-install";
+import { manualOnly } from "./model";
 
 /**
  * The install step: why a signed-in GitHub connector reads nothing yet,
  * and Install on GitHub, which leaves for the app's install page in this
  * tab, remembering the connection and where to come back to. GitHub's
- * Setup URL returns to ConnectGitHubPage, which syncs it.
+ * Setup URL returns to ConnectGitHubPage, which syncs it unless it is
+ * manual only.
  */
 export function GitHubInstallStep({
   problem,
@@ -80,8 +82,9 @@ export function GitHubInstallStep({
 // /connect/github: where GitHub returns after Helix Foundry's GitHub App
 // was installed, its repositories changed, or an owner was asked to install
 // it (the app's Setup URL, setup_action). The connection this browser left
-// to install for syncs (unless only asked for), and the user goes back where
-// they were. GitHub's own parameters are never trusted (installation_id can
+// to install for syncs (unless only asked for, or it is manual only: then
+// the person is told to press Sync now), and the user goes back where they
+// were. GitHub's own parameters are never trusted (installation_id can
 // be anyone's), and nothing syncs for a link this browser didn't leave from:
 // that page says what to do instead. A ref keeps <StrictMode>'s second
 // effect from taking the install twice.
@@ -106,14 +109,25 @@ export function ConnectGitHubPage() {
         );
       else {
         try {
-          await syncConnector(
-            install.workspaceId,
-            install.connectorId,
-            "install",
-          );
-          notify(
-            "Helix Foundry is installed on GitHub. Syncing its repositories now",
-          );
+          // A connection made manual only syncs only when someone asks.
+          const { connector } = await qc.fetchQuery({
+            ...connectorQuery(install.workspaceId, install.connectorId),
+            staleTime: 0,
+          });
+          if (manualOnly(connector))
+            notify(
+              "Helix Foundry is installed on GitHub. Press Sync now to read its repositories",
+            );
+          else {
+            await syncConnector(
+              install.workspaceId,
+              install.connectorId,
+              "install",
+            );
+            notify(
+              "Helix Foundry is installed on GitHub. Syncing its repositories now",
+            );
+          }
         } catch (e) {
           // A sync already queued or running reads the install all the same.
           if (!(e instanceof ApiError && e.status === 409))

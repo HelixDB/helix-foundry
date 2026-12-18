@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type {
   Connector,
@@ -22,6 +23,8 @@ import {
   cdcLine,
   cdcMethod,
   emptyForm,
+  manualOnly,
+  newConnection,
   eventCapacity,
   eventSourceLine,
   eventSourceState,
@@ -35,6 +38,9 @@ import {
   credentialName,
   hasCredential,
   hasTableChoice,
+  fixedTables,
+  SEVDESK_TABLES,
+  testTables,
   isDatabase,
   isEventSource,
   isGatewaySource,
@@ -212,6 +218,7 @@ describe("kinds and roles", () => {
       "sap_hana",
       "powerbi",
       "convex",
+      "sevdesk",
     ]);
   });
 
@@ -3268,20 +3275,70 @@ describe("credential forms", () => {
     ).toBe("…wxyz");
   });
 
-  it("sends a sevdesk API token, trimmed, and nothing else", () => {
+  it("offers sevdesk's fixed tables before a test, which sends the choice alone", () => {
+    // The backend's list, in its order (sevdesk.go's sevdeskTables).
+    const source = readFileSync("backend/connector/sevdesk.go", "utf8");
+    const block = source.slice(
+      source.indexOf("var sevdeskTables = []sevdeskTable{"),
+      source.indexOf("\n}\n", source.indexOf("var sevdeskTables")),
+    );
+    expect(
+      [...block.matchAll(/\{name: "([a-z_]+)"/g)].map((m) => m[1]),
+    ).toEqual([...SEVDESK_TABLES]);
+    expect(fixedTables("sevdesk")).toBe(SEVDESK_TABLES);
+    // Any other kind's test lists its tables, so it asks for every one.
+    expect(fixedTables("postgres")).toBeUndefined();
+    expect(testTables("postgres", new Set(["orders"]))).toEqual([]);
+    // sevdesk tests the chosen lists alone, in its order; every table is
+    // none named, and none chosen isn't tested.
+    const token = "0a1b".repeat(8);
+    const sent = testTables(
+      "sevdesk",
+      new Set(["voucher_positions", "vouchers"]),
+    );
+    expect(sent).toEqual(["vouchers", "voucher_positions"]);
+    expect(
+      toConfig({ kind: "sevdesk", apiKey: token }, sent as string[]),
+    ).toEqual({
+      sevdesk: { apiKey: token, tables: ["vouchers", "voucher_positions"] },
+    });
+    expect(testTables("sevdesk", new Set(SEVDESK_TABLES))).toEqual([]);
+    expect(testTables("sevdesk", new Set())).toBe("none");
+    // A name sevdesk has no table for is never sent.
+    expect(testTables("sevdesk", new Set(["vouchers", "Vouchers"]))).toEqual([
+      "vouchers",
+    ]);
+  });
+
+  it("sends a sevdesk API token, trimmed, and the tables chosen", () => {
     const token = "0a1b".repeat(8);
     expect(emptyForm("sevdesk")).toEqual({ kind: "sevdesk", apiKey: "" });
     expect(toConfig({ kind: "sevdesk", apiKey: ` ${token}\n` })).toEqual({
       sevdesk: { apiKey: token },
     });
+    // A test lists its tables to choose from; none chosen is every table.
+    expect(hasTableChoice("sevdesk")).toBe(true);
+    expect(
+      toConfig({ kind: "sevdesk", apiKey: token }, [
+        "vouchers",
+        "voucher_positions",
+      ]),
+    ).toEqual({
+      sevdesk: { apiKey: token, tables: ["vouchers", "voucher_positions"] },
+    });
     // A blank token on an edit keeps the stored one.
     expect(toConfig(emptyForm("sevdesk"))).toEqual({
       sevdesk: { apiKey: "" },
     });
-    // The token never comes back, and sevdesk has no other setting.
+    // The token never comes back; the form reads the stored tables itself.
     expect(formFromConfig("sevdesk", { sevdesk: { apiKey: "" } })).toEqual(
       emptyForm("sevdesk"),
     );
+    expect(
+      formFromConfig("sevdesk", {
+        sevdesk: { apiKey: "", tables: ["vouchers"] },
+      }),
+    ).toEqual(emptyForm("sevdesk"));
     expect(hasCredential(emptyForm("sevdesk"))).toBe(false);
     expect(hasCredential({ kind: "sevdesk", apiKey: token })).toBe(true);
     expect(suggestedName({ kind: "sevdesk", apiKey: token })).toBe("sevdesk");
@@ -4918,5 +4975,34 @@ describe("change data capture", () => {
       detail:
         "Reading from shop/-@MySQL56/x:1-9\nLast read in full: table orders was read in full: a statement changed it",
     });
+  });
+});
+
+describe("newConnection", () => {
+  const config = { stripe: { apiKey: "sk_test_1" } };
+  it("leaves the schedule to the WFE's default when syncing automatically", () => {
+    expect(newConnection("Billing", config, true)).toEqual({
+      name: "Billing",
+      config,
+    });
+  });
+  it("creates a manual-only connection in the same call", () => {
+    expect(newConnection("Billing", config, false)).toEqual({
+      name: "Billing",
+      config,
+      syncEverySeconds: "-1",
+    });
+  });
+});
+
+describe("manualOnly", () => {
+  it("is a schedule of -1 alone", () => {
+    expect(manualOnly({ schedule: { everySeconds: "-1" } })).toBe(true);
+    expect(manualOnly({ schedule: { everySeconds: "0" } })).toBe(false);
+    expect(manualOnly({ schedule: { everySeconds: "7200" } })).toBe(false);
+    // A pushed source, or a WFE that leaves the default out, has none.
+    expect(manualOnly({ schedule: {} })).toBe(false);
+    expect(manualOnly({ schedule: null })).toBe(false);
+    expect(manualOnly({})).toBe(false);
   });
 });

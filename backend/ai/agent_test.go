@@ -297,6 +297,9 @@ func TestAgentModels(t *testing.T) {
 		if err := draft.Failure(ctx, ontologyagent.ModelAuth); !errors.As(err, &f) || f.Message != houseUnavailable || f.Permanent {
 			t.Fatalf("auth = %v", err)
 		}
+		if got := draft.CallFailure(ontologyagent.FailedCall{Failure: ontologyagent.ModelUnavailable, HTTPStatus: 529}); got != "Claude was unavailable for the last model call (HTTP 529); Helix will retry" {
+			t.Fatalf("a failed call = %q", got)
+		}
 		_, err = r.Draft(ctx, "ws-1", []string{"openai"})
 		if !errors.As(err, &f) || !errors.Is(err, ErrNotServed) || f.Permanent || !strings.Contains(f.Message, "can't call this AI provider") {
 			t.Fatalf("a kind not served = %v", err)

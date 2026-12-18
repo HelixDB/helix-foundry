@@ -534,6 +534,7 @@ var generationStatusToProto = map[foundrymodel.OntologyGenerationStatus]foundryv
 
 var generationPhaseToProto = map[foundrymodel.OntologyGenerationPhase]foundryv1.OntologyGenerationPhase{
 	foundrymodel.GenerationPreparing:    foundryv1.OntologyGenerationPhase_ONTOLOGY_GENERATION_PHASE_PREPARING,
+	foundrymodel.GenerationWaiting:      foundryv1.OntologyGenerationPhase_ONTOLOGY_GENERATION_PHASE_WAITING,
 	foundrymodel.GenerationReading:      foundryv1.OntologyGenerationPhase_ONTOLOGY_GENERATION_PHASE_READING,
 	foundrymodel.GenerationCheckingKeys: foundryv1.OntologyGenerationPhase_ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS,
 	foundrymodel.GenerationWriting:      foundryv1.OntologyGenerationPhase_ONTOLOGY_GENERATION_PHASE_WRITING,
@@ -607,6 +608,7 @@ func ontologyGenerationToProto(gen *foundrymodel.OntologyGeneration, evidence bo
 			ElapsedSecs: int32(min(p.ElapsedSecs, math.MaxInt32)), MaxWallSecs: int32(min(p.MaxWallSecs, math.MaxInt32)),
 			TablesRead: int32(p.TablesRead), Tables: int32(p.Tables), Continues: int32(p.Continues), MaxContinues: int32(p.MaxContinues),
 			WrappingUp: p.WrappingUp, Stopped: generationStopToProto[p.Stopped], UpdatedAt: timestamppb.New(p.UpdatedAt),
+			FailedCall: p.FailedCall,
 		}
 	}
 	asked := gen.Questions

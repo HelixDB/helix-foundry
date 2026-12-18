@@ -169,6 +169,57 @@ test("connects Stripe, syncs it and opens its tables and keys", async ({
   expect(await page.content()).not.toContain(key);
 });
 
+test("connects Stripe manual only when asked, starting no sync", async ({
+  page,
+}) => {
+  await signIn(page);
+  await openPicker(page);
+  await pickKind(page, "Stripe");
+  await chooseKeyForm(addData(page));
+  await addData(page)
+    .getByLabel("Restricted API key")
+    .fill("rk_test_51E2eManualOnlyKeyQ4p");
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
+  // Automatic is the default; manual only is the person's to pick.
+  const syncs = addData(page).getByRole("radiogroup", { name: "How it syncs" });
+  await expect(
+    syncs.getByRole("radio", { name: "Sync automatically" }),
+  ).toHaveAttribute("aria-checked", "true");
+  await expect(
+    addData(page).getByRole("button", { name: "Connect and sync" }),
+  ).toBeVisible();
+  await syncs
+    .getByRole("radio", { name: "Only when I press Sync now" })
+    .click();
+  await expect(addData(page)).toContainText(
+    "Nothing syncs until you press Sync now on the connection’s page.",
+  );
+  await addData(page)
+    .getByRole("button", { name: "Connect", exact: true })
+    .click();
+
+  await expect(page).toHaveURL(/\/data\/connections\/conn_/);
+  await expect(
+    page.getByText("Connected. Nothing syncs until you press Sync now"),
+  ).toBeVisible();
+  await expect(page.locator(".hf-kv")).toContainText(
+    "Only when you press Sync now",
+  );
+  const id = new URL(page.url()).pathname.split("/").pop()!;
+  const calls = (await mock.stats()).requests;
+  expect(
+    calls.filter((r) => /POST \S+\/foundry\/connectors 200/.test(r)),
+  ).toHaveLength(1);
+  expect(calls.filter((r) => r.includes(`${id}:sync`))).toHaveLength(0);
+  const { connector } = await (
+    await page.request.get(
+      `/papi/v1/workspaces/ws_acme/foundry/connectors/${id}`,
+    )
+  ).json();
+  expect(connector.lastSync).toBeFalsy();
+  expect(connector.schedule.everySeconds).toBe("-1");
+});
+
 // A publisher's last step (issue #518), through the BFF: a follow-up request
 // is never refused while a sync runs; it is answered with the one sync that
 // reads the source after it, which waits for the live sync to end.

@@ -95,7 +95,7 @@ func TestScopedCredentialsAcrossLocalTransports(t *testing.T) {
 		args  []any
 	}{
 		{`INSERT INTO foundry_ontology_generations(id,workspace_id,ontology_id,status,input) VALUES(?,?,?,'succeeded','{}')`, []any{generation, ws, ontology}},
-		{`INSERT INTO foundry_ontology_versions(id,workspace_id,ontology_id,version,format,definition,source,generation_id) VALUES(?,?,?,1,'foundry_v1','{}','generated',?)`, []any{version, ws, ontology, generation}},
+		{`INSERT INTO foundry_ontology_versions(id,workspace_id,ontology_id,version,format,definition,source,generation_id,document_set_ids) VALUES(?,?,?,1,'foundry_v1','{}','generated',?,JSON_ARRAY(?,?))`, []any{version, ws, ontology, generation, sets[0], sets[1]}},
 		{`INSERT INTO foundry_loads(id,workspace_id,ontology_id,version_id,status,finished_at) VALUES(?,?,?,?,'ready',UTC_TIMESTAMP(6))`, []any{load, ws, ontology, version}},
 		{`INSERT INTO foundry_load_access(load_id) VALUES(?)`, []any{load}},
 		{`UPDATE foundry_ontologies SET current_version_id=?,current_load_id=? WHERE id=?`, []any{version, load, ontology}},
@@ -163,22 +163,57 @@ func TestScopedCredentialsAcrossLocalTransports(t *testing.T) {
 	require.Contains(t, string(encoded), "helix_foundry_ask")
 	require.NotContains(t, string(encoded), "helix_foundry_prepare_operation")
 	require.NotContains(t, string(encoded), "helix_list_workspaces")
-	code, _ = httpCall(made.GetToken(), http.MethodGet, "/v1/ontologies", "")
-	require.Equal(t, http.StatusOK, code, "a key selects its own workspace even when the install has several")
+	// The ontology as a caller lists it, over MCP and, for a key, which selects its own workspace
+	// even when the install has several, over HTTP too.
+	ontologyAs := func(bearer string, overHTTP bool) []map[string]any {
+		t.Helper()
+		args, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": map[string]any{"name": "helix_foundry_list_ontologies", "arguments": map[string]string{"workspace_id": ws}}})
+		require.NoError(t, err)
+		code, read := httpCall(bearer, http.MethodPost, "/mcp", string(args))
+		require.Equal(t, http.StatusOK, code)
+		require.Nil(t, read["error"], read)
+		result, ok := read["result"].(map[string]any)
+		require.True(t, ok, read)
+		require.NotEqual(t, true, result["isError"], read)
+		listed := []map[string]any{result["structuredContent"].(map[string]any)}
+		if overHTTP {
+			code, out := httpCall(bearer, http.MethodGet, "/v1/ontologies", "")
+			require.Equal(t, http.StatusOK, code, out)
+			listed = append(listed, out)
+		}
+		seen := make([]map[string]any, 0, len(listed))
+		for _, out := range listed {
+			ontologies := out["ontologies"].([]any)
+			require.Len(t, ontologies, 1)
+			seen = append(seen, ontologies[0].(map[string]any))
+		}
+		return seen
+	}
+	// A key reading part of the load, or all of it through set grants, is never told the count:
+	// absent, not 0.
+	for _, o := range ontologyAs(made.GetToken(), true) {
+		require.Equal(t, ontology, o["id"])
+		require.Equal(t, true, o["partial_access"])
+		require.NotContains(t, o, "documents")
+	}
+	grant.Targets = []*foundryv1.FoundryAccessTarget{{Kind: foundryv1.FoundryAccessTarget_KIND_DOCUMENT_SET, DocumentSetId: sets[0]}, {Kind: foundryv1.FoundryAccessTarget_KIND_DOCUMENT_SET, DocumentSetId: sets[1]}}
+	_, err = client.SetFoundryAccessGrants(owner, grant)
+	require.NoError(t, err)
+	for _, o := range ontologyAs(made.GetToken(), true) {
+		require.NotContains(t, o, "partial_access", "the sets cover the whole load")
+		require.NotContains(t, o, "documents")
+	}
+	for _, o := range ontologyAs(token, false) {
+		require.Equal(t, float64(2), o["documents"], "the owner is told the count")
+	}
+	grant.Targets = grant.Targets[:1]
+	_, err = client.SetFoundryAccessGrants(owner, grant)
+	require.NoError(t, err)
 	code, read := httpCall(made.GetToken(), http.MethodGet, "/v1/ontologies/"+ontology+"/documents/"+docs[0], "")
 	require.Equal(t, http.StatusOK, code, read)
 	require.Equal(t, "A", read["text"])
 	code, _ = httpCall(made.GetToken(), http.MethodGet, "/v1/ontologies/"+ontology+"/documents/"+docs[1], "")
 	require.Equal(t, http.StatusNotFound, code)
-	args, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": map[string]any{"name": "helix_foundry_list_ontologies", "arguments": map[string]string{"workspace_id": ws}}})
-	require.NoError(t, err)
-	code, read = httpCall(made.GetToken(), http.MethodPost, "/mcp", string(args))
-	require.Equal(t, http.StatusOK, code)
-	require.Nil(t, read["error"], read)
-	readResult, ok := read["result"].(map[string]any)
-	require.True(t, ok, read)
-	require.NotEqual(t, true, readResult["isError"], read)
-	require.Len(t, readResult["structuredContent"].(map[string]any)["ontologies"], 1)
 	code, _ = httpCall(made.GetToken(), http.MethodPost, "/v1/ontologies/"+ontology+"/ask", `{"question":"What is loaded?"}`)
 	require.Equal(t, http.StatusPreconditionFailed, code, "the scoped Ask reaches the no-model check, not an access refusal")
 	privateOntology := id.New()

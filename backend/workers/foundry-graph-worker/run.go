@@ -245,10 +245,12 @@ type attempt struct {
 	// (store.FillFoundryLoadNameKeys), as the alias reads need, and
 	// hasAliases that the load holds one (store.FoundryLoadHasAliases).
 	keyed, hasAliases bool
-	// proxy is the attempt's proxy to the database, once serve started it, and
-	// ontologyCreated when the ontology it serves was created (starting).
+	// proxy is the attempt's proxy to the database, once serve started it,
+	// ontologyCreated when the ontology it serves was created (starting), and
+	// endpoint the database's query URL (refusals).
 	proxy           *graphproxy.Proxy
 	ontologyCreated time.Time
+	endpoint        string
 	// grant gives back what the attempt holds of its workspace's month
 	// (budget), or is nil.
 	grant func()
@@ -276,7 +278,48 @@ const (
 	// is tried again: a call of another job, or a draft, ends any moment, and
 	// a job this one preempted stops at its next lease renewal.
 	busyRetry = 10 * time.Second
+	// unreachableWait is how long a database this worker can't connect to
+	// is taken for one opening its store or restarting (refusals): a local
+	// HelixDB opens a large store in a minute or two. unreachableRetry is how
+	// soon an attempt that met only that is tried again.
+	unreachableWait  = 15 * time.Minute
+	unreachableRetry = 10 * time.Second
 )
+
+// refusals is, per database endpoint, since when this worker's attempts have
+// found no connection to it, with nothing of theirs reaching it
+// (graphproxy.Proxy.Unreachable); an attempt that reached it ends the streak.
+// It is the worker's own, so a worker started anew starts every streak anew:
+// as it starts beside the database it can't reach, more often than not.
+type refusals struct {
+	mu    sync.Mutex
+	since map[string]time.Time
+}
+
+// note records how the attempt found its database, and reports, for one that
+// found no connection to it and reached nothing, since when the streak runs.
+func (r *refusals) note(a *attempt, now time.Time) (time.Time, bool) {
+	if a.proxy == nil {
+		return time.Time{}, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case a.proxy.Reached():
+		delete(r.since, a.endpoint)
+	case a.proxy.Unreachable():
+		since, ok := r.since[a.endpoint]
+		if !ok {
+			if r.since == nil {
+				r.since = map[string]time.Time{}
+			}
+			since = now
+			r.since[a.endpoint] = since
+		}
+		return since, true
+	}
+	return time.Time{}, false
+}
 
 // starting reports whether, at now, the attempt met a database its gateway
 // had not taken on yet, with nothing of it reaching the database
@@ -828,7 +871,7 @@ func (r *runner) serve(ctx context.Context, job *model.FoundryGraphJob, a *attem
 		release()
 		return binding, ontologyagent.HelixTarget{}, nil, retry("the database proxy could not start; Helix will retry", err)
 	}
-	a.proxy, a.ontologyCreated = proxy, binding.CreatedAt
+	a.proxy, a.ontologyCreated, a.endpoint = proxy, binding.CreatedAt, binding.Endpoint
 	stop := func() {
 		_ = proxy.Close() // best-effort: the next attempt has its own
 		release()         // after the proxy closes: no write of the attempt outlives its boost

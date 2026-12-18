@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import { compileTemplate, matchTemplate } from "@/shared/route-template";
 import type { Connector, ConnectorSync } from "@/shared/wfe";
+import { SEVDESK_TABLES, testTables, toConfig } from "@/web/areas/data/model";
 import type { MockReply } from "../../mock/http";
 import { setFoundryPlan } from "../../mock/routes/billing";
 import { dataRoutes } from "../../mock/routes/data";
@@ -1317,6 +1318,8 @@ describe("testing and creating", () => {
       "tags",
       "tag_relations",
     ]);
+    // The form offers the same tables before a test.
+    expect(Object.keys(keys(all))).toEqual([...SEVDESK_TABLES]);
     expect(keys(all)).toMatchObject({
       contacts: "id",
       accounts: "account_datev_id",
@@ -1373,6 +1376,64 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(key);
+
+    // A choice of tables, kept in sevdesk's order, is all a sync reads, and
+    // only its lists can be unreadable.
+    expect(
+      test({ sevdesk: { apiKey: key, tables: ["vouchers", "Vouchers"] } }),
+    ).toEqual({
+      status: 400,
+      message:
+        'sevdesk has no table "Vouchers"; test the connection and choose among its tables',
+    });
+    const pair = tested({
+      sevdesk: {
+        apiKey: token("face"),
+        tables: ["voucher_positions", " vouchers"],
+      },
+    });
+    // The form's test sends the choice: the rest are listed, not asked.
+    const asked = tested(
+      toConfig(
+        { kind: "sevdesk", apiKey: token("face") },
+        testTables(
+          "sevdesk",
+          new Set(["vouchers", "voucher_positions"]),
+        ) as string[],
+      ),
+    );
+    expect(asked.config).toEqual(pair.config);
+    expect(asked.discovery.unavailable).toEqual([]);
+    expect(
+      asked.discovery.tables!.map((t: { name: string }) => t.name),
+    ).toEqual([...SEVDESK_TABLES]);
+    expect(pair.config).toEqual({
+      sevdesk: { apiKey: "", tables: ["vouchers", "voucher_positions"] },
+    });
+    expect(pair.discovery.unavailable).toEqual([]);
+    expect(
+      tested({
+        sevdesk: {
+          apiKey: token("face"),
+          tables: ["vouchers", "check_accounts"],
+        },
+      }).discovery.unavailable,
+    ).toEqual([
+      "check_accounts: the sevdesk user this token belongs to may not read check accounts; use an administrator's API token",
+    ]);
+    const chosen = create({
+      sevdesk: { apiKey: key, tables: ["vouchers", "voucher_positions"] },
+    });
+    expect(chosen.config).toEqual({
+      sevdesk: { apiKey: "", tables: ["vouchers", "voucher_positions"] },
+    });
+    syncOf(chosen.id);
+    vi.advanceTimersByTime(3000);
+    expect(
+      ok<{ connector: Connector }>(
+        call("GET", `${base()}/connectors/${chosen.id}`),
+      ).connector.tables!.map((t) => t.name),
+    ).toEqual(["voucher_positions", "vouchers"]);
   });
 
   it("checks a Convex deployment and deploy key, lists its tables, and follows a change page with a truncate and a delete", () => {
@@ -1997,11 +2058,38 @@ describe("testing and creating", () => {
     expect(keys(direct)).toMatchObject({
       customers: "customer_id",
       ads: "ad_group_id+ad_id",
+      asset_groups: "asset_group_id",
+      labels: "label_id",
+      campaign_labels: "campaign_id+label_id",
+      ad_labels: "ad_group_id+ad_id+label_id",
       campaign_daily: "campaign_id+date",
+      ad_daily: "ad_group_id+ad_id+date",
+      keyword_daily: "ad_group_id+criterion_id+date",
       search_terms_daily:
         "ad_group_id+keyword_criterion_id+search_term+match_type+date",
       pmax_search_terms_daily: "campaign_id+search_term+date",
+      shopping_product_daily: "campaign_id+ad_group_id+product_item_id+date",
     });
+    expect(links(direct, "ad_daily")).toEqual([
+      "customer_id>customers.customer_id",
+      "ad_group_id>ads.ad_group_id",
+      "ad_id>ads.ad_id",
+    ]);
+    expect(links(direct, "keyword_daily")).toEqual([
+      "customer_id>customers.customer_id",
+      "ad_group_id>keywords.ad_group_id",
+      "criterion_id>keywords.criterion_id",
+    ]);
+    expect(links(direct, "asset_groups")).toEqual([
+      "customer_id>customers.customer_id",
+      "campaign_id>campaigns.campaign_id",
+    ]);
+    expect(links(direct, "keyword_labels")).toEqual([
+      "customer_id>customers.customer_id",
+      "ad_group_id>keywords.ad_group_id",
+      "criterion_id>keywords.criterion_id",
+      "label_id>labels.label_id",
+    ]);
     expect(links(direct, "conversions_daily")).toEqual([
       "customer_id>customers.customer_id",
       "campaign_id>campaigns.campaign_id",
@@ -2028,17 +2116,26 @@ describe("testing and creating", () => {
       call("GET", `${base(GLOBEX)}/connectors/${c.id}`),
     ).connector;
     expect(read.tables!.map((t) => t.name).sort()).toEqual([
+      "ad_daily",
       "ad_group_daily",
+      "ad_group_labels",
       "ad_groups",
+      "ad_labels",
       "ads",
+      "asset_groups",
       "campaign_daily",
+      "campaign_labels",
       "campaigns",
       "conversion_actions",
       "conversions_daily",
       "customers",
+      "keyword_daily",
+      "keyword_labels",
       "keywords",
+      "labels",
       "pmax_search_terms_daily",
       "search_terms_daily",
+      "shopping_product_daily",
     ]);
     expect(
       JSON.stringify(call("GET", `${base(GLOBEX)}/connectors`).body),
@@ -4727,6 +4824,69 @@ describe("testing and creating", () => {
     ]);
     expect(everything).not.toContain(stripeKey);
     expect(everything).not.toContain("s3cret-pw");
+  });
+});
+
+describe("a create's schedule", () => {
+  const stripe = { stripe: { apiKey: stripeKey } };
+  const createWith = (syncEverySeconds: string, config: unknown = stripe) =>
+    call("POST", `${base()}/connectors`, {
+      name: "Billing",
+      config,
+      syncEverySeconds,
+    });
+  it("creates a connection manual only, with no sync until one is asked for", () => {
+    const { connector } = ok<{ connector: Connector }>(createWith("-1"));
+    expect(connector.schedule).toMatchObject({
+      everySeconds: "-1",
+      effectiveEverySeconds: "0",
+      nextSyncAt: null,
+    });
+    expect(connector.lastSync).toBeNull();
+    vi.advanceTimersByTime(60_000);
+    expect(
+      ok<{ connector: Connector }>(
+        call("GET", `${base()}/connectors/${connector.id}`),
+      ).connector.lastSync,
+    ).toBeNull();
+    expect(syncOf(connector.id).status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
+  });
+  it("reads a create without one as the plan's interval", () => {
+    const { connector } = ok<{ connector: Connector }>(
+      call("POST", `${base()}/connectors`, { name: "Billing", config: stripe }),
+    );
+    expect(connector.schedule?.everySeconds).toBe("0");
+  });
+  it("keeps the plan's interval or a longer one", () => {
+    expect(
+      ok<{ connector: Connector }>(createWith("0")).connector.schedule
+        ?.everySeconds,
+    ).toBe("0");
+    expect(
+      ok<{ connector: Connector }>(createWith("7200")).connector.schedule
+        ?.everySeconds,
+    ).toBe("7200");
+  });
+  it("refuses an interval the backend refuses, storing nothing", () => {
+    expect(refusal(createWith("900"))).toEqual({
+      status: 400,
+      message: "Foundry Pro syncs at most every 1h0m0s",
+    });
+    expect(refusal(createWith("-2")).status).toBe(400);
+    expect(refusal(createWith("soon")).status).toBe(400);
+    expect(refusal(createWith(String(31 * 86400))).status).toBe(400);
+    expect(
+      refusal(createWith("-1", { events: { description: "Notes" } })),
+    ).toEqual({
+      status: 400,
+      message:
+        "this connection syncs as its source sends data: it has no sync interval to set",
+    });
+    expect(
+      ok<{ connectors: Connector[] }>(
+        call("GET", `${base()}/connectors`),
+      ).connectors.filter((c) => c.name === "Billing"),
+    ).toEqual([]);
   });
 });
 

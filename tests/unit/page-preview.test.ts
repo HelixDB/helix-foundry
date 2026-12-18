@@ -78,7 +78,10 @@ describe("previewIntent", () => {
       at: "open",
       key: "ask",
     });
-    expect(previewIntent(open, { type: "enter", key: "ask" })).toEqual(open);
+    // A cue that changes nothing is the same state, so nothing re-renders.
+    expect(previewIntent(open, { type: "enter", key: "ask" })).toBe(open);
+    const waiting = run([{ type: "enter", key: "ask" }]);
+    expect(previewIntent(waiting, { type: "enter", key: "ask" })).toBe(waiting);
   });
 
   it("keeps the card shown while the pointer crosses other rows on its way to it", () => {
