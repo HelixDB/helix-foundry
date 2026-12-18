@@ -320,7 +320,12 @@ curl --fail-with-body -X PATCH http://localhost:8081/v1/workspaces/WORKSPACE_ID/
   -d '{"autoRefresh":false}'
 ```
 
-Its `autoRefresh` then reads `false` and a refresh it owed is forgotten (`refreshDueAt` is unset); later syncs owe it none, while other ontologies refresh as before. A refresh already running finishes; loads you start yourself still run, and so does the one full reload a release may owe every current load at its first start. `{"autoRefresh":true}` turns it back on: the next sync that changes a table it reads owes a refresh again. On a team install owners and admins may change it; an agent's key may not.
+Its `autoRefresh` then reads `false` and a refresh it owed is forgotten (`refreshDueAt` is unset); later syncs owe it none, while other ontologies refresh as before. A refresh already queued or running still runs: once due, a refresh is queued within moments of the sync that owed it, so turn refresh off before the sync. To stop one that is still being written, cancel its load (the Loads page's Cancel load, or the call below with its id from `GET .../loads`): what it wrote is deleted and the current load keeps serving. Loads you start yourself still run, and so does the one full reload a release may owe every current load at its first start. `{"autoRefresh":true}` turns it back on: the next sync that changes a table it reads owes a refresh again. An agent's key may not change it.
+
+```sh
+curl --fail-with-body -X POST http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/ontologies/ONTOLOGY_ID/loads/LOAD_ID:cancel \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN"
+```
 
 ## Ports
 
