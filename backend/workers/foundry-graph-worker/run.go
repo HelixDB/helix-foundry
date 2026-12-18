@@ -960,8 +960,7 @@ func (r *runner) documentTables(ctx context.Context, job *model.FoundryGraphJob,
 	}
 	for _, g := range gone {
 		if slices.Contains(mapped, g.ID) {
-			return nil, permanent(clip(fmt.Sprintf("the file %q this version maps was deleted or moved out of its document sets; "+
-				"revise the version to stop mapping it, or put the file back, then load again", g.Name)), nil)
+			return nil, permanent(clip(ontologyagent.GoneFileWords(g.Name)), nil)
 		}
 	}
 	return files, nil
