@@ -132,6 +132,22 @@ export type SignUpWithPasswordRequest = {
   application: AuthApplication;
 };
 /**
+ * v1CompleteInvitationSignUpRequest: POST
+ * /v1/auth/password:complete-invitation. Sets the first password of an
+ * invited account that has never signed in, with the `password_setup`
+ * session the WFE's /invited landing handed the site, then signs in as
+ * SignInWithPassword does. A session that ran out or was used is
+ * FAILED_PRECONDITION or UNAUTHENTICATED, a password WorkOS refuses
+ * INVALID_ARGUMENT with its reasons.
+ */
+export type CompleteInvitationSignUpRequest = {
+  session: string;
+  password: string;
+  firstName?: string;
+  lastName?: string;
+  application: AuthApplication;
+};
+/**
  * v1PasswordAuthResponse, both password calls' answer: tokens, or none and
  * one of an exchange's two detours. emailVerificationRequired comes with the
  * `sessionId` VerifyEmail takes the emailed code under.
