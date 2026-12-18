@@ -816,14 +816,16 @@ test("connects sevdesk with an API token and says what a token can't read", asyn
   await expect(addData(page).getByRole("alert")).toHaveText(
     "sevdesk rejected the API token; copy the current one from Erweiterungen › API",
   );
+  // sevdesk's tables are fixed: the form offers every one before a test.
+  const objects = addData(page).getByRole("group", {
+    name: "Choose tables to sync",
+  });
+  const listed = objects.getByRole("checkbox");
+  await expect(listed).toHaveCount(21);
   // An account on bookkeeping system 1.0 reads the rest, warning why its
   // booking accounts are accounting types.
   await keyField.fill(token("decade"));
   await test();
-  const objects = addData(page).getByRole("group", {
-    name: "sevdesk objects this key can read",
-  });
-  const listed = objects.locator(".table-selection > [role=listitem]");
   await expect(listed).toHaveCount(19);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
     "accounts: sevdesk serves booking accounts this way only on bookkeeping system 2.0",
