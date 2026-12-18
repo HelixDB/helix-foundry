@@ -19,6 +19,8 @@ import {
   connectorCategory,
   documentFolders,
   documentOf,
+  eventsConfig,
+  isEventSource,
   rowKeyAction,
   syncDuration,
   treeRows,
@@ -69,6 +71,8 @@ describe("categories", () => {
       "google_ads",
       "amazon_seller",
       "sevdesk",
+      "dealhub",
+      "apollo",
       "events",
       "nope",
     ])
@@ -137,12 +141,15 @@ describe("the catalog", () => {
       "databuddy",
       "attio",
       "hubspot",
+      "apollo",
       "shopify",
       "klaviyo",
       "meta_ads",
       "google_ads",
       "amazon_seller",
       "sevdesk",
+      "dealhub",
+      "clay",
       "events",
     ]);
   });
@@ -191,6 +198,33 @@ describe("the catalog", () => {
     );
     const stripe = CATALOG.find((e) => e.kind === "stripe")!;
     expect(catalogDescription(stripe, true)).toBe(stripe.description);
+  });
+
+  it("offers Clay as a kind of its own, among the applications", () => {
+    expect(catalogEntry("clay")).toMatchObject({
+      kind: "clay",
+      title: "Clay",
+      group: "applications",
+    });
+    expect(catalogTitle("clay")).toBe("Clay");
+    expect(isEventSource("clay")).toBe(true);
+    expect(isEventSource("stripe")).toBe(false);
+    expect(
+      eventsConfig({
+        id: "c",
+        kind: "clay",
+        config: { clay: { keyColumn: "Domain", textField: "summary" } },
+      }),
+    ).toEqual({ keyColumn: "Domain", textField: "summary" });
+    expect(
+      eventsConfig({ id: "c", kind: "stripe", config: { stripe: {} } }),
+    ).toEqual({});
+    const clay = catalogEntry("clay")!;
+    expect(catalogDescription(clay, true)).toBe(clay.description);
+    expect(clay.description).toBe(
+      "Rows of your Clay tables, sent by an HTTP API column as they’re enriched",
+    );
+    expect(connectorCategory(catalogEntry("clay")!.kind)).toBe("applications");
   });
 
   it("offers each hosted database as its first engine's form, under its provider's slug", () => {
@@ -312,6 +346,9 @@ describe("the kinds a workspace may add", () => {
     expect(found("seller central")).toEqual(["amazon_seller"]);
     expect(found("bookkeeping")).toEqual(["sevdesk"]);
     expect(found("Invoices")).toContain("sevdesk");
+    expect(found("cpq")).toEqual(["dealhub"]);
+    expect(found("quote PDFs")).toEqual(["dealhub"]);
+    expect(found("sequences")).toEqual(["apollo"]);
     expect(
       addableKinds(every, { gateway: true, term: "aurora" }).map(catalogSlug),
     ).toEqual(["rds"]);
@@ -323,7 +360,43 @@ describe("the kinds a workspace may add", () => {
       ]),
     ).toEqual([["microsoft365", "Microsoft Teams"]]);
     expect(found("http")).toEqual([]);
-    expect(found("http", true)).toEqual(["events"]);
+    expect(
+      addableKinds(every, {
+        gateway: true,
+        term: "http",
+        overHttp: true,
+        clay: true,
+      }).map(catalogSlug),
+    ).toEqual(["clay", "events"]);
+    // Clay's tile shows only where the build offers Clay (deployment.ts
+    // CLAY): HTTP alone (prod's door, which requires a client_token) isn't.
+    expect(found("clay")).toEqual([]);
+    expect(found("clay", true)).toEqual([]);
+    expect(
+      addableKinds(every, {
+        gateway: true,
+        term: "http",
+        overHttp: true,
+      }).map(catalogSlug),
+    ).toEqual(["events"]);
+    expect(
+      addableKinds(every, {
+        gateway: true,
+        term: "clay",
+        overHttp: true,
+        clay: true,
+      }).map((k) => [catalogSlug(k), k.kind, k.title]),
+    ).toEqual([["clay", "clay", "Clay"]]);
+    expect(
+      addableKinds(every, {
+        gateway: true,
+        category: "applications",
+        overHttp: true,
+        clay: true,
+      })
+        .slice(-2)
+        .map(catalogSlug),
+    ).toEqual(["clay", "events"]);
     expect(found("nothing like it")).toEqual([]);
   });
 

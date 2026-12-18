@@ -61,7 +61,8 @@ message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
   // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
-  // meta_ads, google_ads, amazon_seller, sevdesk or events.
+  // meta_ads, google_ads, amazon_seller, sevdesk, dealhub, apollo, clay or
+  // events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -678,6 +679,30 @@ message EventsConnectorConfig {
   optional string text_field = 3;
 }
 
+// ClayConnectorConfig is a Clay source: the rows of a Clay table, which an
+// HTTP API column POSTs to Foundry one at a time, each as a piece keyed by
+// one of the row's columns. It is pushed as an API source
+// (EventsConnectorConfig) is, with the same send tokens, pieces, text field
+// and limits, and fields 1 to 3 mean what they mean there. It has no
+// credential.
+message ClayConnectorConfig {
+  // What each row is, for people and Foundry's agent; at most 1000
+  // characters. Absent on update leaves it unchanged.
+  optional string description = 1;
+  // Output only: the top-level fields its pieces have carried, by name, each
+  // with the JSON type it holds. Ignored on create and update.
+  repeated EventSourceField fields = 2;
+  // The top-level field holding each piece's text, as
+  // EventsConnectorConfig.text_field. Absent on update leaves it unchanged;
+  // "" clears it.
+  optional string text_field = 3;
+  // The Clay column whose value is each row's piece id (such as Domain), as
+  // the source's send steps write it into the body Clay sends: at most 100
+  // characters, one line. Foundry reads the id from the piece, never this
+  // name. Absent on update leaves it unchanged; "" clears it.
+  optional string key_column = 4;
+}
+
 message EventSourceField {
   string name = 1;
   // string, number, boolean, object or array; null while it has only been null.
@@ -905,6 +930,33 @@ message SevdeskConnectorConfig {
   repeated string tables = 2;
 }
 
+// DealhubConnectorConfig reads a DealHub CPQ instance: quotes with their line
+// items, playbook answers and approvals, users, versions, the active
+// version's products, and submitted quotes' PDFs.
+message DealhubConnectorConfig {
+  // The DealHub host the instance's API answers on: service-us2.dealhub.io
+  // (US), service-eu2.dealhub.io (EU), api.dealhub.io, or another
+  // <name>.dealhub.io host, such as a sandbox's.
+  string host = 1;
+  // The client ID of the API token made in Control Panel › System Settings ›
+  // API Settings; empty for a token that is one secret alone.
+  string client_id = 2;
+  // The token's client secret (or the whole token, without a client ID);
+  // write-only.
+  string client_secret = 3;
+}
+
+// ApolloConnectorConfig reads an Apollo.io team's CRM and engagement data:
+// contacts, accounts and deals with their stages, lists and who is on each,
+// users, sequences and who is in each, outreach emails (no bodies), tasks
+// and custom field definitions. It calls only endpoints that spend no
+// credits, never enrichment or Apollo's people database.
+message ApolloConnectorConfig {
+  // Apollo API key, a scoped (non-master) key made in Settings ›
+  // Integrations › API Keys; write-only.
+  string api_key = 1;
+}
+
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
 message ConnectorConfig {
   oneof kind {
@@ -947,15 +999,18 @@ message ConnectorConfig {
     GoogleAdsConnectorConfig google_ads = 38;
     AmazonSellerConnectorConfig amazon_seller = 39;
     SevdeskConnectorConfig sevdesk = 40;
+    DealhubConnectorConfig dealhub = 42;
+    ApolloConnectorConfig apollo = 43;
+    ClayConnectorConfig clay = 44;
   }
   // Tables the connector leaves out, for a kind whose settings don't choose
   // tables (one with `tables` chooses them there) and that Helix reads (not
-  // an API source or a SharePoint Server connection, nor Slack through
-  // Helix's Slack app): never read nor stored, and the next sync drops what
-  // a table held, with the documents written from it, and owes a refresh due
-  // now of each ontology with refresh on whose current load reads it, which
-  // takes its records out; one with refresh off keeps them until its next
-  // load. Each name is one the connection's test lists, readable or not, or
+  // an API source, a Clay source or a SharePoint Server connection, nor
+  // Slack through Helix's Slack app): never read nor stored, and the next
+  // sync drops what a table held, with the documents written from it, and
+  // owes a refresh due now of each ontology with refresh on whose current
+  // load reads it, which takes its records out; one with refresh off keeps
+  // them until its next load. Each name is one the connection's test lists, readable or not, or
   // one it leaves out already; at least one listed table stays. Tables only:
   // a table's columns can't be left out. On an update, unset keeps what is
   // stored; set, even empty, replaces it, and a Slack connection's switch to
@@ -2000,7 +2055,7 @@ message FoundryDocumentSetConnector {
   int32 max_documents = 3;
   // The connector's name when the set was read.
   string connector_name = 4;
-  // The connector's kind (granola, events); it never changes.
+  // The connector's kind (granola, events, clay); it never changes.
   string connector_kind = 5;
   // What work no person started (refreshes, and extracts no one asked for)
   // has spent extracting the set's documents in the current UTC month, in
@@ -2500,8 +2555,8 @@ enum FoundryUsageTask {
   // checks.
   FOUNDRY_USAGE_TASK_LOADS = 1;
   // What work no person started (refreshes, and extracts no one asked for)
-  // spent extracting the workspace's API sources' pieces this month, its
-  // deleted sources' included. Capped by
+  // spent extracting the workspace's API sources' and Clay sources' pieces
+  // this month, its deleted sources' included. Capped by
   // foundry.events.max_system_usd_per_workspace_month. Part of LOADS' spend,
   // so FoundryUsage.total_usd_micros counts it once, there.
   FOUNDRY_USAGE_TASK_API_SOURCES = 2;
@@ -2605,7 +2660,8 @@ message FoundryLimits {
   // Syncs of the workspace that run at once, in each of two classes: API
   // sources', and the rest (foundry.sync.max_running_per_workspace).
   int32 syncs_running = 13;
-  // Live API sources a workspace has, and live send tokens a source has
+  // Live API sources a workspace has, its Clay sources counted among them,
+  // and live send tokens a source has
   // (foundry.events.max_sources_per_workspace, max_tokens_per_source).
   int32 api_sources = 14;
   int32 api_source_tokens = 15;

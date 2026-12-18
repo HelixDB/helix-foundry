@@ -29,6 +29,7 @@ import type {
   UpdateDocumentSetRequest,
 } from "../../src/shared/wfe";
 import { isRouted } from "../graph/scope";
+import { takesPieces } from "../event-pieces";
 import { transcriptText } from "../../src/shared/transcript";
 import { blankMdx } from "../mdx";
 import { readPdfText, textPdf, type PdfRead } from "../pdf-text";
@@ -283,11 +284,13 @@ export const ACME_GENERAL = "set_acme_general";
 /**
  * µ$ per UTC month that work no person started may spend extracting a set
  * of a connector of each kind (FoundryConfig.SetAllowances): an API
- * source's $5 (foundry.events.max_system_usd_per_source_month). A kind not
+ * source's or a Clay source's $5
+ * (foundry.events.max_system_usd_per_source_month). A kind not
  * here has no allowance.
  */
 export const ALLOWANCES: Partial<Record<ConnectorKindName, number>> = {
   events: 5_000_000,
+  clay: 5_000_000,
 };
 
 /**
@@ -313,16 +316,20 @@ function allowanceOf(s: StoredSet) {
 
 /**
  * What work no person started spent this month on the workspace's sets of
- * connectors of `kind`, in µ$ (allowanceOf's, summed).
+ * connectors of `kind`, in µ$ (allowanceOf's, summed); an event source's
+ * kind sums every event source's (takesPieces), whose sets share one
+ * allowance.
  */
 export const systemSpend = (workspaceId: string, kind: ConnectorKindName) =>
   [...sets.values()]
-    .filter(
-      (s) =>
+    .filter((s) => {
+      const of = s.connector && connectionKind(s.connector.connectorId);
+      return (
         s.workspaceId === workspaceId &&
-        s.connector &&
-        connectionKind(s.connector.connectorId) === kind,
-    )
+        !!of &&
+        (of === kind || (takesPieces(kind) && takesPieces(of)))
+      );
+    })
     .reduce((n, s) => n + (allowanceOf(s)?.spent || 0), 0);
 
 /**

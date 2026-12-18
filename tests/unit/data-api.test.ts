@@ -123,8 +123,8 @@ describe("data api", () => {
 
   it("sets and clears an API source's text field, sending it alone", async () => {
     const d = await load();
-    await d.setEventTextField("ws_1", "c 1", "reply");
-    await d.setEventTextField("ws_1", "c 1", "");
+    await d.setEventTextField("ws_1", { id: "c 1", kind: "events" }, "reply");
+    await d.setEventTextField("ws_1", { id: "c 1", kind: "events" }, "");
     // No name and no description: the WFE leaves both as they are.
     expect(calls).toEqual([
       {
@@ -136,6 +136,27 @@ describe("data api", () => {
         method: "PATCH",
         url: `${F}/connectors/c%201`,
         body: { config: { events: { textField: "" } } },
+      },
+    ]);
+  });
+
+  it("sets a Clay source's text field under its own kind", async () => {
+    const d = await load();
+    // The WFE refuses an events config on a Clay source (a kind can't
+    // change), so the text field goes under `clay`, alone: the key column
+    // and description stay.
+    await d.setEventTextField("ws_1", { id: "c 2", kind: "clay" }, "summary");
+    await d.setEventTextField("ws_1", { id: "c 2", kind: "clay" }, "");
+    expect(calls).toEqual([
+      {
+        method: "PATCH",
+        url: `${F}/connectors/c%202`,
+        body: { config: { clay: { textField: "summary" } } },
+      },
+      {
+        method: "PATCH",
+        url: `${F}/connectors/c%202`,
+        body: { config: { clay: { textField: "" } } },
       },
     ]);
   });

@@ -7,6 +7,7 @@ import type { FoundryDocument, FoundryDocumentSet } from "@/shared/wfe";
 import * as rules from "../../mock/event-pieces";
 import type { MockReply } from "../../mock/http";
 import { routes } from "../../mock/routes";
+import { systemSpend } from "../../mock/routes/documents";
 import { sendPieces } from "../../mock/routes/event-sources";
 import { config, db, resetState } from "../../mock/state";
 
@@ -864,7 +865,7 @@ describe("an API source in the Data routes", () => {
       refusal(await call("POST", `${base()}/connectors/${c.id}:sync`, {})),
     ).toMatchObject({
       status: 400,
-      message: "an API source syncs when pieces arrive; send some first",
+      message: "this source syncs when pieces arrive; send some first",
     });
     sent(c.id, [{ id: "o-1", data: { amount: 1 } }]);
     expect(
@@ -885,7 +886,7 @@ describe("an API source in the Data routes", () => {
     ).toMatchObject({
       status: 400,
       message:
-        "an API source syncs when pieces arrive; it takes no follow-up sync",
+        "this source syncs when pieces arrive; it takes no follow-up sync",
     });
   });
 
@@ -2223,5 +2224,161 @@ describe("generating from an API source by extraction", () => {
     expect(g.documentSetIds.filter((id: string) => id === setId)).toHaveLength(
       1,
     );
+  });
+});
+
+// ---------------------------------------------------------------- Clay
+
+// A Clay source (kind clay) is an event source as an API source is: they
+// share one pool of names, one cap, one allowance and the rule that a
+// source's Pieces set is read only through its extraction pick. Each case
+// mixes the two kinds, so a rule that went back to `kind === "events"`
+// fails here.
+describe("a Clay source beside API sources", () => {
+  const clay = async (name: string, settings: object = {}) =>
+    ok(
+      await call("POST", `${base()}/connectors`, {
+        name,
+        config: { clay: { keyColumn: "Domain", ...settings } },
+      }),
+    ).connector;
+
+  it("shares API sources' names, both ways", async () => {
+    const api = await create("Leads");
+    expect(
+      refusal(
+        await call("POST", `${base()}/connectors`, {
+          name: "leads",
+          config: { clay: { keyColumn: "Domain" } },
+        }),
+      ),
+    ).toMatchObject({
+      status: 409,
+      message: `the API source ${api.id} already has this name; choose another, or send to that source`,
+    });
+    const table = await clay("Companies");
+    expect(
+      refusal(
+        await call("POST", `${base()}/connectors`, {
+          name: "COMPANIES",
+          config: { events: {} },
+        }),
+      ),
+    ).toMatchObject({
+      status: 409,
+      message: `the API source ${table.id} already has this name; choose another, or send to that source`,
+    });
+    // A rename is checked across both kinds too.
+    expect(
+      refusal(
+        await call("PATCH", `${base()}/connectors/${table.id}`, {
+          name: "Leads",
+        }),
+      ),
+    ).toMatchObject({
+      status: 409,
+      message: `the API source ${api.id} already has this name; choose another`,
+    });
+  });
+
+  it("counts toward the one cap of event sources, of either kind", async () => {
+    for (let i = 1; i <= 10; i++) await create(`Source ${i}`);
+    for (let i = 1; i <= 10; i++) await clay(`Table ${i}`);
+    for (const kindConfig of [
+      { events: {} },
+      { clay: { keyColumn: "Domain" } },
+    ])
+      expect(
+        refusal(
+          await call("POST", `${base()}/connectors`, {
+            name: "One too many",
+            config: kindConfig,
+          }),
+        ),
+      ).toMatchObject({
+        status: 429,
+        message: "a workspace has at most 20 API sources: delete one first",
+      });
+  });
+
+  it("spends the API sources' allowance, which Settings › Usage sums", async () => {
+    const c = await clay("Companies", { textField: "summary" });
+    sent(c.id, [{ id: "acme.example", data: { summary: "Makes anvils." } }]);
+    later(1000);
+    const set = (await piecesSet(c.id))!;
+    expect(set.connector).toMatchObject({
+      connectorKind: "clay",
+      maxMonthSystemUsdMicros: "5000000",
+      monthSystemUsdMicros: "0",
+    });
+    Object.assign(config, { eventSetAllowanceSpent: true });
+    expect((await piecesSet(c.id))!.connector).toMatchObject({
+      monthSystemUsdMicros: "5000000",
+      paused: true,
+    });
+    // The workspace's API sources' spend holds the Clay source's.
+    expect(systemSpend("ws_acme", "events")).toBe(5_000_000);
+    expect(systemSpend("ws_acme", "clay")).toBe(5_000_000);
+  });
+
+  it("refuses its Pieces set among a generation's sets, as an API source's", async () => {
+    const c = await clay("Companies", { textField: "summary" });
+    sent(c.id, [{ id: "acme.example", data: { summary: "Makes anvils." } }]);
+    later(1000);
+    const setId = (await piecesSet(c.id))!.id;
+    expect(
+      refusal(
+        await call("POST", `${base()}/ontologies/ont_acme_contracts:generate`, {
+          documentSetIds: [setId],
+        }),
+      ),
+    ).toEqual({
+      status: 400,
+      message: `document set ${setId} holds the API source ${c.id}'s pieces: choose that source in event_sources with mode extraction`,
+      reason: undefined,
+    });
+    // Its extraction pick reads it.
+    ok(
+      await call("POST", `${base()}/ontologies/ont_acme_contracts:generate`, {
+        noConnectors: true,
+        eventSources: [
+          { connectorId: c.id, mode: "FOUNDRY_EVENT_SOURCE_MODE_EXTRACTION" },
+        ],
+      }),
+    );
+  });
+
+  it("sets and clears its text field under its own kind, and refuses an API source's config", async () => {
+    const c = await clay("Companies");
+    sent(c.id, [{ id: "acme.example", data: { summary: "Makes anvils." } }]);
+    later(1000);
+    expect(
+      refusal(
+        await call("PATCH", `${base()}/connectors/${c.id}`, {
+          config: { events: { textField: "summary" } },
+        }),
+      ),
+    ).toMatchObject({
+      status: 400,
+      message: "a connector's kind cannot change; create a new connector",
+    });
+    const set = ok(
+      await call("PATCH", `${base()}/connectors/${c.id}`, {
+        config: { clay: { textField: "summary" } },
+      }),
+    ).connector;
+    // The key column stays: the update sent the text field alone.
+    expect(set.config.clay).toMatchObject({
+      textField: "summary",
+      keyColumn: "Domain",
+    });
+    later(1000);
+    expect((await piecesSet(c.id))!.documents).toBe(1);
+    ok(
+      await call("PATCH", `${base()}/connectors/${c.id}`, {
+        config: { clay: { textField: "" } },
+      }),
+    );
+    expect((await connector(c.id)).config.clay.textField).toBe("");
   });
 });

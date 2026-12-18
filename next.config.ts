@@ -102,6 +102,11 @@ const nextConfig: NextConfig = {
       : appEnv === "prod"
         ? "https://ingest.helix-db.com"
         : "https://ingest.dev.helix-db.com",
+    // Clay (src/shared/deployment.ts CLAY): its HTTP API column sends no
+    // client_token, which only a door that makes one takes. Prod's door
+    // requires one until its backend is bumped, so prod (and a local or team
+    // build, which has no door) offers none.
+    NEXT_PUBLIC_FOUNDRY_CLAY: selfHosted || appEnv === "prod" ? "" : "1",
     // A team install reports nothing to Helix.
     NEXT_PUBLIC_DATABUDDY_CLIENT_ID:
       mode === "team"

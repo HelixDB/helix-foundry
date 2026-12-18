@@ -735,6 +735,56 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  apollo: () => (
+    <ol>
+      <li>
+        Only an Apollo admin can make the key. In Apollo, open{" "}
+        <External href="https://developer.apollo.io/#/keys">
+          Settings → Integrations → API Keys
+        </External>{" "}
+        and click <strong>Create new key</strong> (
+        <External href="https://docs.apollo.io/docs/create-api-key">
+          Apollo’s guide
+        </External>
+        ). Name it “Helix Foundry”, choose the <strong>Private</strong>{" "}
+        integration type and leave <strong>Set as master key</strong> off: a
+        master key can do anything your Apollo account can.
+      </li>
+      <li>
+        Select exactly these endpoints, each of which spends no credits:{" "}
+        <code>api/v1/users/api_profile</code>,{" "}
+        <code>api/v1/contacts/search</code>, <code>api/v1/accounts/search</code>
+        , <code>deals/api/v1/opportunities/search</code>,{" "}
+        <code>deals/api/v1/opportunity_stages/index</code>,{" "}
+        <code>api/v1/contact_stages/index</code>,{" "}
+        <code>api/v1/account_stages/index</code>,{" "}
+        <code>api/v1/labels/index</code>, <code>api/v1/users/search</code>,{" "}
+        <code>api/v1/emailer_campaigns/search</code>,{" "}
+        <code>api/v1/emailer_messages/search</code>,{" "}
+        <code>api/v1/tasks/search</code> and{" "}
+        <code>api/v1/typed_custom_fields/index</code>. Tables whose endpoint the
+        key lacks aren’t read.
+      </li>
+      <li>
+        Click <strong>Create API key</strong>, copy it and paste it below.
+        Foundry only reads: contacts, accounts and deals with their stages,
+        lists and who is on each, users, sequences and who is in each, outreach
+        emails (their status, never their text), tasks and custom fields. It
+        never enriches a record or searches Apollo’s database, so it spends no
+        credits.
+      </li>
+      <li>
+        Apollo limits each endpoint’s requests per team by the minute, hour and
+        day (on the Free plan 50, 200 and 600), shared with your other Apollo
+        apps, so Foundry syncs once a day. Its API shows at most 50,000 records
+        in one search, and Foundry reads 100 a request: a team with more
+        contacts, accounts, deals, emails or tasks than that, or than an hour’s
+        requests can read, can’t sync that table. Apollo lists no deletes: a
+        deleted record leaves Foundry at the daily full read. Delete the key in
+        Apollo to revoke Foundry’s access.
+      </li>
+    </ol>
+  ),
   sevdesk: () => (
     <ol>
       <li>
@@ -778,6 +828,42 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         export, the API’s only route to account-level bookings (manual entries,
         depreciation), so derive a BWA in your ontology from voucher and invoice
         positions by booking account, which leaves those out.
+      </li>
+    </ol>
+  ),
+  dealhub: () => (
+    <ol>
+      <li>
+        As a DealHub CPQ administrator, open{" "}
+        <strong>Control Panel → System Settings → API Settings</strong> and add
+        a token. Copy its client ID and client secret as it is made: DealHub
+        shows the secret only once. Make it as an administrator, or a user who
+        sees every quote: DealHub may answer a token only with the quotes its
+        user can see. Test with your{" "}
+        <External href="https://developers.dealhub.io/docs/version-api-overview">
+          sandbox
+        </External>{" "}
+        first if you have one.
+      </li>
+      <li>
+        Choose where your instance runs: US (service-us2.dealhub.io), EU
+        (service-eu2.dealhub.io), api.dealhub.io, or Other for a sandbox’s or
+        another <code>.dealhub.io</code> host. Ask your DealHub admin if you
+        aren’t sure: the token works on its own instance’s host only.
+      </li>
+      <li>
+        Paste the client ID and secret below (a token that is one secret goes in
+        Client secret, with Client ID blank). Foundry only reads: every quote
+        with its line items, playbook answers and approvals, the users, the
+        versions and the active version’s products, and each submitted quote’s
+        PDF (the newest 1,000). Users’ phone numbers and addresses are left out.
+      </li>
+      <li>
+        DealHub lists no changes, so every sync reads everything, one request
+        per quote, at most once a day; Foundry paces its requests to three a
+        second. DealHub’s API lists at most 10,050 quotes: an instance with more
+        can’t be read. Delete the token in API Settings to revoke Foundry’s
+        access.
       </li>
     </ol>
   ),

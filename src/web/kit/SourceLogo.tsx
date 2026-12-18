@@ -3,6 +3,9 @@ import {
   Database,
   FileUp,
   Globe2,
+  ReceiptText,
+  Rocket,
+  Sheet,
   Workflow,
   type LucideIcon,
   Waypoints,
@@ -97,6 +100,8 @@ const labels: Record<string, string> = {
   google_ads: "Google Ads",
   amazon_seller: "Amazon Seller Central",
   sevdesk: "sevdesk",
+  dealhub: "DealHub",
+  apollo: "Apollo",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
@@ -111,15 +116,25 @@ const labels: Record<string, string> = {
   // No kind: a Microsoft 365 connection with Teams on (the Data area's
   // catalog has an entry of its own for it).
   teams: "Microsoft Teams",
+  // A Clay source: an event source a Clay table's HTTP API column sends to.
+  clay: "Clay",
 };
-// Kinds without a logo file draw these.
+// Kinds without a logo file draw these. Clay grants no licence to its logo
+// for others' products, so its tile draws a sheet, as DealHub's and Apollo's
+// draw generic marks (public/connectors/README.md).
 const generic: Record<string, LucideIcon> = {
   events: Braces,
+  clay: Sheet,
   neo4j: Waypoints,
   upload: FileUp,
   rest: Globe2,
   api: Braces,
   pipeline: Workflow,
+  // DealHub publishes no logo or brand terms for its marks
+  // (public/connectors/README.md).
+  dealhub: ReceiptText,
+  // Apollo licenses no logo file: a generic rocket stands for it.
+  apollo: Rocket,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",

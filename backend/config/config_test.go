@@ -162,6 +162,10 @@ func TestValidateLocal(t *testing.T) {
 		"a plan sold":        {func(c *Config) { c.Billing.Plans[0].AutumnPlanID = "pro" }, "sells no plan"},
 		"two plans":          {func(c *Config) { c.Billing.Plans = DefaultPlans() }, "sells no plan"},
 		"a kind left out":    {func(c *Config) { c.Billing.Plans[0].Kinds = []string{"stripe"} }, "lacks"},
+		// Clay sends through the door alone, which an install hasn't.
+		"no Clay": {func(c *Config) {
+			c.Billing.Plans[0].Kinds = slices.DeleteFunc(slices.Clone(c.Billing.Plans[0].Kinds), func(k string) bool { return k == "clay" })
+		}, ""},
 		"a load rate limit": {func(c *Config) { c.Foundry.Graph.LoadRateLimit = GraphLoadRateLimit{RequestsPerSecond: 1, Burst: 1} },
 			"no gateway to rate limit"},
 		"a door":          {func(c *Config) { c.Foundry.Events.Endpoint.PublicURL = "https://ingest.example.com" }, "no API sources HTTP door"},
@@ -1470,5 +1474,17 @@ func TestCompanyResearchDefaults(t *testing.T) {
 		if err := r.validate(); err == nil {
 			t.Fatalf("monthly_usd %v passed", usd)
 		}
+	}
+}
+
+// Every event source's kind spends the API sources' allowance: an API
+// source's Pieces set and a Clay source's draw on the same caps.
+func TestSetAllowances(t *testing.T) {
+	f := Defaults().Foundry
+	got := f.SetAllowances()
+	want := model.FoundrySetAllowance{SetMicros: int64(f.Events.MaxSystemUSDPerSourceMonth * 1e6),
+		WorkspaceMicros: int64(f.Events.MaxSystemUSDPerWorkspaceMonth * 1e6)}
+	if len(got) != 2 || got[model.ConnectorKindEvents] != want || got[model.ConnectorKindClay] != want || want.SetMicros == 0 {
+		t.Fatalf("SetAllowances = %+v", got)
 	}
 }

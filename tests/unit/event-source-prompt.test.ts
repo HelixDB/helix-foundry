@@ -2,11 +2,15 @@ import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { noPosixSh, posixSh, posixShellEnv } from "./posix-sh";
 import {
+  clayBodyExample,
+  clayField,
   eventSourceCurl,
+  eventSourceSendUrl,
   eventSourcePiecesExample,
   eventSourcePrompt,
   type EventSourcePromptInput,
 } from "@/web/areas/data/event-source-prompt";
+import { isRefusal, validate } from "../../mock/event-pieces";
 
 const input = (
   over: Partial<EventSourcePromptInput> = {},
@@ -580,8 +584,8 @@ describe("eventSourcePrompt over HTTP", () => {
       "The rules under Send hold, with `data` for `data_json`: the piece itself as a JSON object, not as text.",
     ],
     [
-      "client_token required",
-      "`client_token` is required: a send without one is refused.",
+      "a client_token with every call",
+      "Send a `client_token` with every call: a new random value (a UUID) for each send, and the same one to retry it, so a retry is never stored twice, whenever it comes.",
     ],
     [
       "the size",
@@ -662,5 +666,155 @@ describe("eventSourcePrompt over HTTP", () => {
     const link =
       "https://foundry.example.com/data/connections/c1?workspace=ws1&token=new";
     expect(text.split(link).length - 1).toBe(3);
+  });
+});
+
+describe("eventSourceSendUrl", () => {
+  it("matches the example", () => {
+    expect(
+      eventSourceSendUrl({
+        eventsUrl: "https://ingest.helix-db.com",
+        sourceId: "c1",
+      }),
+    ).toBe("https://ingest.helix-db.com/v1/sources/c1/pieces");
+  });
+
+  it("escapes the source id as one path segment, as the curl does", () => {
+    const eventsUrl = "https://ingest.example.com";
+    expect(eventSourceSendUrl({ eventsUrl, sourceId: "c/1 x" })).toBe(
+      "https://ingest.example.com/v1/sources/c%2F1%20x/pieces",
+    );
+    expect(eventSourceCurl({ eventsUrl, sourceId: "c/1" })).toContain(
+      `"${eventSourceSendUrl({ eventsUrl, sourceId: "c/1" })}"`,
+    );
+  });
+});
+
+describe("clayBodyExample", () => {
+  // What Clay sends once it puts a row's values where the body names its
+  // columns (`/Column`): text inside the quotes, a number bare.
+  const filled = (row: Record<string, string>) =>
+    Object.entries(row).reduce(
+      (body, [column, value]) => body.split(`/${column}`).join(value),
+      clayBodyExample(),
+    );
+
+  it("matches the example", () => {
+    expect(
+      JSON.parse(clayBodyExample().replace("/Employee Count", "120")).pieces[0]
+        .id,
+    ).toBe("/Domain");
+  });
+
+  it("is one piece a row, keyed by its domain, with no client_token", () => {
+    const body = JSON.parse(
+      filled({
+        Domain: "acme.example",
+        "Company Name": "Acme",
+        "Employee Count": "120",
+        "Claygent Summary": "Makes anvils.",
+      }),
+    );
+    expect(body).toEqual({
+      pieces: [
+        {
+          id: "acme.example",
+          data: {
+            domain: "acme.example",
+            company: "Acme",
+            employees: 120,
+            summary: "Makes anvils.",
+          },
+        },
+      ],
+    });
+    expect(body).not.toHaveProperty("client_token");
+  });
+
+  it("names its columns only as Clay's body editor inserts them", () => {
+    expect(
+      [...clayBodyExample().matchAll(/\/[A-Z][\w ]*/g)].map((m) => m[0]),
+    ).toEqual([
+      "/Domain",
+      "/Domain",
+      "/Company Name",
+      "/Employee Count",
+      "/Claygent Summary",
+    ]);
+    expect(clayBodyExample()).toBe(clayBodyExample());
+  });
+
+  it("keys a source's rows by its key column and names its text field", () => {
+    const body = clayBodyExample({
+      keyColumn: " Company Website ",
+      textField: "notes",
+    })
+      .split("/Company Website")
+      .join("acme.example")
+      .replace("/Employee Count", "120");
+    expect(JSON.parse(body).pieces[0]).toEqual({
+      id: "acme.example",
+      data: {
+        company_website: "acme.example",
+        company: "/Company Name",
+        employees: 120,
+        notes: "/Claygent Summary",
+      },
+    });
+  });
+
+  it("names a field once when the text field is another column's", () => {
+    const data = JSON.parse(
+      clayBodyExample({ keyColumn: "Domain", textField: "company" }).replace(
+        "/Employee Count",
+        "1",
+      ),
+    ).pieces[0].data;
+    expect(Object.keys(data)).toEqual(["domain", "company", "employees"]);
+  });
+
+  it.each([
+    ["Company Domain", "company_domain"],
+    ["  LinkedIn URL! ", "linkedin_url"],
+    ["Größe", "größe"],
+    ["—", "key"],
+    // The row's own columns are no field of data: the door refuses them.
+    ["ID", "id_column"],
+    ["Id", "id_column"],
+    ["Occurred At", "occurred_at_column"],
+    ["Received at", "received_at_column"],
+    // At most 64 bytes, cut on a character's edge, no underscore left at
+    // the end.
+    ["a".repeat(70), "a".repeat(64)],
+    [`${"a".repeat(63)} b`, "a".repeat(63)],
+    ["ж".repeat(40), "ж".repeat(32)],
+  ])("writes column %j as field %j", (column, field) => {
+    expect(clayField(column)).toBe(field);
+  });
+
+  it.each([
+    "Domain",
+    "ID",
+    "Occurred At",
+    "Received at",
+    "x".repeat(100),
+    "Ж".repeat(100),
+    "Компания домен сайт ".repeat(5).trim(),
+  ])("gives a body the door takes for key column %j", (keyColumn) => {
+    // Clay fills each column; the key's value is the row's id.
+    const body = clayBodyExample({ keyColumn, textField: "summary" })
+      .split(`/${keyColumn.trim()}`)
+      .join("acme.example")
+      .replace("/Employee Count", "120");
+    const [piece] = JSON.parse(body).pieces;
+    const sent = validate([
+      {
+        id: piece.id,
+        data: new TextEncoder().encode(JSON.stringify(piece.data)),
+      },
+    ]);
+    expect(isRefusal(sent)).toBe(false);
+    expect(piece.id).toBe("acme.example");
+    expect(Object.values(piece.data)).toContain("acme.example");
   });
 });

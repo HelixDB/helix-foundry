@@ -8740,7 +8740,7 @@
     },
     "FoundryServiceCancelConnectorSyncBody": {
       "type": "object",
-      "description": "CancelConnectorSyncRequest stops one queued or running sync, which ends\ncancelled at once. A running one's worker stops within a third of its\nlease, and writes nothing more once the cancel commits. Nothing it wrote\nbefore then is rolled back, as after a failed sync: each table it finished\nkeeps its new snapshot (a complete read of that table), and the\nontologies reading one it changed are owed a refresh; the change cursor,\nstored once every table is in, stays the last sync's, or this sync's when\nthe cancel landed after it was stored. A connector's\nfollow-up sync (SyncConnectorRequest.follow_up) waiting behind it is\nqueued as a finished sync queues it; with none, a scheduled connector's\nnext sync is one interval away. Cancelling it again returns it; a sync\nthat succeeded or failed is FAILED_PRECONDITION, and so is a sync of a\nconnection that syncs as its data arrives (an API source, whose syncs\nmerge the pieces sent, a SharePoint Server connection, whose syncs merge\nwhat its gateway pushed, or a Slack connection read through Helix's app)."
+      "description": "CancelConnectorSyncRequest stops one queued or running sync, which ends\ncancelled at once. A running one's worker stops within a third of its\nlease, and writes nothing more once the cancel commits. Nothing it wrote\nbefore then is rolled back, as after a failed sync: each table it finished\nkeeps its new snapshot (a complete read of that table), and the\nontologies reading one it changed are owed a refresh; the change cursor,\nstored once every table is in, stays the last sync's, or this sync's when\nthe cancel landed after it was stored. A connector's\nfollow-up sync (SyncConnectorRequest.follow_up) waiting behind it is\nqueued as a finished sync queues it; with none, a scheduled connector's\nnext sync is one interval away. Cancelling it again returns it; a sync\nthat succeeded or failed is FAILED_PRECONDITION, and so is a sync of a\nconnection that syncs as its data arrives (an API source or a Clay\nsource, whose syncs merge the pieces sent, a SharePoint Server connection, whose syncs merge\nwhat its gateway pushed, or a Slack connection read through Helix's app)."
     },
     "FoundryServiceCancelFoundryAgentTurnBody": {
       "type": "object",
@@ -8799,7 +8799,7 @@
         "syncEverySeconds": {
           "type": "string",
           "format": "int64",
-          "description": "As UpdateConnectorRequest's, set with the connector so no scheduler tick\ncomes between: -1 is manual only (nothing syncs until a sync is asked\nfor), 0 or unset the plan's interval and a positive value that often,\neither first syncing at the scheduler's next tick. A connector its\nsource pushes to (an API source, a SharePoint Server connection, Slack\nthrough Helix's app) has no interval: INVALID_ARGUMENT."
+          "description": "As UpdateConnectorRequest's, set with the connector so no scheduler tick\ncomes between: -1 is manual only (nothing syncs until a sync is asked\nfor), 0 or unset the plan's interval and a positive value that often,\neither first syncing at the scheduler's next tick. A connector its\nsource pushes to (an API source, a Clay source, a SharePoint Server\nconnection, Slack through Helix's app) has no interval: INVALID_ARGUMENT."
         }
       }
     },
@@ -9164,7 +9164,7 @@
             "type": "object",
             "$ref": "#/definitions/v1FoundryEventSourcePick"
           },
-          "description": "Event sources to draft from, each with how this ontology reads it.\nconnector_ids names no event source, and its empty default never\nincludes one. Extraction reads the source's own document set, which\ncounts as one of the 20 sets, and needs the source to have a\ntext_field and a synced piece (FAILED_PRECONDITION without either)."
+          "description": "Event sources to draft from, API sources and Clay sources alike, each\nwith how this ontology reads it. connector_ids names no event source,\nand its empty default never includes one. Extraction reads the source's own document set, which\ncounts as one of the 20 sets, and needs the source to have a\ntext_field and a synced piece (FAILED_PRECONDITION without either)."
         },
         "sample": {
           "type": "string",
@@ -9589,7 +9589,7 @@
         },
         "followUp": {
           "type": "boolean",
-          "description": "Never ALREADY_EXISTS: answer the one sync that reads the source no\nearlier than this request. That is a new sync when none is live; the\nlive sync while it is queued and has never started reading; else the\nconnector's follow-up, made by the first such request, which every later\none shares, and which is queued once the live sync ends, however it\nends. full makes the sync answered read in full. For a publisher's last\nstep: one call once its write committed, then poll the sync answered\n(GetConnectorSync). An API source refuses it (FAILED_PRECONDITION): it\nsyncs when pieces arrive."
+          "description": "Never ALREADY_EXISTS: answer the one sync that reads the source no\nearlier than this request. That is a new sync when none is live; the\nlive sync while it is queued and has never started reading; else the\nconnector's follow-up, made by the first such request, which every later\none shares, and which is queued once the live sync ends, however it\nends. full makes the sync answered read in full. For a publisher's last\nstep: one call once its write committed, then poll the sync answered\n(GetConnectorSync). An API source or a Clay source refuses it\n(FAILED_PRECONDITION): it syncs when pieces arrive."
         }
       }
     },
@@ -9982,6 +9982,16 @@
       },
       "description": "AmazonSellerConnectorConfig reads an Amazon seller account through the\nSelling Partner API as the seller's own private app: order lines from\nAmazon's order reports (no buyer details), finances (transactions,\npayouts, the last 90 days of settlement reports), FBA inventory, listings\nand catalog items, returns, and daily sales and traffic, as far as the\napp's roles allow. An update that changes the client secret or the\nrefresh token enters both; both blank keep the stored ones."
     },
+    "v1ApolloConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "apiKey": {
+          "type": "string",
+          "description": "Apollo API key, a scoped (non-master) key made in Settings ›\nIntegrations › API Keys; write-only."
+        }
+      },
+      "description": "ApolloConnectorConfig reads an Apollo.io team's CRM and engagement data:\ncontacts, accounts and deals with their stages, lists and who is on each,\nusers, sequences and who is in each, outreach emails (no bodies), tasks\nand custom field definitions. It calls only endpoints that spend no\ncredits, never enrichment or Apollo's people database."
+    },
     "v1AtlassianConnectorConfig": {
       "type": "object",
       "properties": {
@@ -10112,6 +10122,32 @@
           "type": "string"
         }
       }
+    },
+    "v1ClayConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "What each row is, for people and Foundry's agent; at most 1000\ncharacters. Absent on update leaves it unchanged."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1EventSourceField"
+          },
+          "description": "Output only: the top-level fields its pieces have carried, by name, each\nwith the JSON type it holds. Ignored on create and update."
+        },
+        "textField": {
+          "type": "string",
+          "description": "The top-level field holding each piece's text, as\nEventsConnectorConfig.text_field. Absent on update leaves it unchanged;\n\"\" clears it."
+        },
+        "keyColumn": {
+          "type": "string",
+          "description": "The Clay column whose value is each row's piece id (such as Domain), as\nthe source's send steps write it into the body Clay sends: at most 100\ncharacters, one line. Foundry reads the id from the piece, never this\nname. Absent on update leaves it unchanged; \"\" clears it."
+        }
+      },
+      "description": "ClayConnectorConfig is a Clay source: the rows of a Clay table, which an\nHTTP API column POSTs to Foundry one at a time, each as a piece keyed by\none of the row's columns. It is pushed as an API source\n(EventsConnectorConfig) is, with the same send tokens, pieces, text field\nand limits, and fields 1 to 3 mean what they mean there. It has no\ncredential."
     },
     "v1ClickHouseConnectorConfig": {
       "type": "object",
@@ -10447,9 +10483,18 @@
         "sevdesk": {
           "$ref": "#/definitions/v1SevdeskConnectorConfig"
         },
+        "dealhub": {
+          "$ref": "#/definitions/v1DealhubConnectorConfig"
+        },
+        "apollo": {
+          "$ref": "#/definitions/v1ApolloConnectorConfig"
+        },
+        "clay": {
+          "$ref": "#/definitions/v1ClayConnectorConfig"
+        },
         "excludedTables": {
           "$ref": "#/definitions/v1ConnectorExcludedTables",
-          "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source or a SharePoint Server connection, nor Slack through\nHelix's Slack app): never read nor stored, and the next sync drops what\na table held, with the documents written from it, and owes a refresh due\nnow of each ontology with refresh on whose current load reads it, which\ntakes its records out; one with refresh off keeps them until its next\nload. Each name is one the connection's test lists, readable or not, or\none it leaves out already; at least one listed table stays. Tables only:\na table's columns can't be left out. On an update, unset keeps what is\nstored; set, even empty, replaces it, and a Slack connection's switch to\nHelix's Slack app clears it. A sign-in's start refuses it: leave tables\nout once it is connected."
+          "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source, a Clay source or a SharePoint Server connection, nor\nSlack through Helix's Slack app): never read nor stored, and the next\nsync drops what a table held, with the documents written from it, and\nowes a refresh due now of each ontology with refresh on whose current\nload reads it, which takes its records out; one with refresh off keeps\nthem until its next load. Each name is one the connection's test lists, readable or not, or\none it leaves out already; at least one listed table stays. Tables only:\na table's columns can't be left out. On an update, unset keeps what is\nstored; set, even empty, replaces it, and a Slack connection's switch to\nHelix's Slack app clears it. A sign-in's start refuses it: leave tables\nout once it is connected."
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -10522,7 +10567,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, sevdesk or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, sevdesk, dealhub, apollo, clay or\nevents."
         },
         "displayName": {
           "type": "string"
@@ -11167,6 +11212,24 @@
         }
       },
       "description": "DatabuddyConnectorConfig reads a Databuddy organization's web analytics:\nits websites, and per website its daily metrics, pages, referrers, custom\nevents, sessions and visitor profiles over a window of recent days."
+    },
+    "v1DealhubConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "The DealHub host the instance's API answers on: service-us2.dealhub.io\n(US), service-eu2.dealhub.io (EU), api.dealhub.io, or another\n\u003cname\u003e.dealhub.io host, such as a sandbox's."
+        },
+        "clientId": {
+          "type": "string",
+          "description": "The client ID of the API token made in Control Panel › System Settings ›\nAPI Settings; empty for a token that is one secret alone."
+        },
+        "clientSecret": {
+          "type": "string",
+          "description": "The token's client secret (or the whole token, without a client ID);\nwrite-only."
+        }
+      },
+      "description": "DealhubConnectorConfig reads a DealHub CPQ instance: quotes with their line\nitems, playbook answers and approvals, users, versions, the active\nversion's products, and submitted quotes' PDFs."
     },
     "v1DeleteFoundryDocumentSetResponse": {
       "type": "object"
@@ -13822,7 +13885,7 @@
         },
         "connectorKind": {
           "type": "string",
-          "description": "The connector's kind (granola, events); it never changes."
+          "description": "The connector's kind (granola, events, clay); it never changes."
         },
         "monthSystemUsdMicros": {
           "type": "string",
@@ -14611,7 +14674,7 @@
         "apiSources": {
           "type": "integer",
           "format": "int32",
-          "description": "Live API sources a workspace has, and live send tokens a source has\n(foundry.events.max_sources_per_workspace, max_tokens_per_source)."
+          "description": "Live API sources a workspace has, its Clay sources counted among them,\nand live send tokens a source has\n(foundry.events.max_sources_per_workspace, max_tokens_per_source)."
         },
         "apiSourceTokens": {
           "type": "integer",
@@ -17051,7 +17114,7 @@
         "FOUNDRY_USAGE_TASK_REVIEW_ADVICE"
       ],
       "default": "FOUNDRY_USAGE_TASK_UNSPECIFIED",
-      "description": "FoundryUsageTask is a kind of model work a workspace's month of AI spend\nis broken down by (FoundryUsage). Ontology drafts (generations and\nrevisions) are not among them: they record tokens, not dollars; nor are\ngeneration titles, which record no spend at all.\n\n - FOUNDRY_USAGE_TASK_LOADS: Loads and extracts of the workspace's ontologies, created this month:\nreading documents into their graphs, which is all of a load's model\nspend (tables load at no model cost). Capped by foundry.graph.monthly_usd\n(config.FoundryGraphConfig.MonthBudget), the budget the graph worker\nchecks.\n - FOUNDRY_USAGE_TASK_API_SOURCES: What work no person started (refreshes, and extracts no one asked for)\nspent extracting the workspace's API sources' pieces this month, its\ndeleted sources' included. Capped by\nfoundry.events.max_system_usd_per_workspace_month. Part of LOADS' spend,\nso FoundryUsage.total_usd_micros counts it once, there.\n - FOUNDRY_USAGE_TASK_QUESTIONS: Questions charged this month (claimed in it, whenever asked), as the\nquestions budget counts them (FoundryQuestionBudget). Capped by\nfoundry.ask.monthly_usd.\n - FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS: Workflow runs' assessments charged this month (the ontology agent's\nAssess, on the questions model), capped by\nfoundry.workflows.assess.monthly_usd, apart from questions'.\n - FOUNDRY_USAGE_TASK_REVIEW_ADVICE: Review advice charged this month: Founder's model's suggestions on the\nreview cards the rules leave undecided, on the verify model, capped by\nfoundry.reviews.advise.monthly_usd, apart from every other task's."
+      "description": "FoundryUsageTask is a kind of model work a workspace's month of AI spend\nis broken down by (FoundryUsage). Ontology drafts (generations and\nrevisions) are not among them: they record tokens, not dollars; nor are\ngeneration titles, which record no spend at all.\n\n - FOUNDRY_USAGE_TASK_LOADS: Loads and extracts of the workspace's ontologies, created this month:\nreading documents into their graphs, which is all of a load's model\nspend (tables load at no model cost). Capped by foundry.graph.monthly_usd\n(config.FoundryGraphConfig.MonthBudget), the budget the graph worker\nchecks.\n - FOUNDRY_USAGE_TASK_API_SOURCES: What work no person started (refreshes, and extracts no one asked for)\nspent extracting the workspace's API sources' and Clay sources' pieces\nthis month, its deleted sources' included. Capped by\nfoundry.events.max_system_usd_per_workspace_month. Part of LOADS' spend,\nso FoundryUsage.total_usd_micros counts it once, there.\n - FOUNDRY_USAGE_TASK_QUESTIONS: Questions charged this month (claimed in it, whenever asked), as the\nquestions budget counts them (FoundryQuestionBudget). Capped by\nfoundry.ask.monthly_usd.\n - FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS: Workflow runs' assessments charged this month (the ontology agent's\nAssess, on the questions model), capped by\nfoundry.workflows.assess.monthly_usd, apart from questions'.\n - FOUNDRY_USAGE_TASK_REVIEW_ADVICE: Review advice charged this month: Founder's model's suggestions on the\nreview cards the rules leave undecided, on the verify model, capped by\nfoundry.reviews.advise.monthly_usd, apart from every other task's."
     },
     "v1FoundryWorkflow": {
       "type": "object",

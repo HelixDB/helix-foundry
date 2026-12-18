@@ -20,6 +20,8 @@ var documentKinds = map[string]struct {
 		"note_folders": {"note_id", "folder_id"}, "folders": {"folder_id"}, "spaces": {"space_id"}}},
 	"events": {settings: json.RawMessage(`{"description":"Replies to customers","text_field":"reply"}`), keys: map[string][]string{
 		"events": {"id"}}},
+	"clay": {settings: json.RawMessage(`{"description":"Leads Clay enriched","text_field":"summary","key_column":"Domain"}`), keys: map[string][]string{
+		"events": {"id"}}},
 	"slack": {settings: json.RawMessage(`{"history_days":90}`), keys: map[string][]string{
 		"users": {"user_id"}, "channels": {"channel_id"}, "channel_members": {"channel_id", "user_id"},
 		"messages": {"message_id"}, "channel_days": {"channel_day_id"}}},
@@ -42,10 +44,14 @@ var documentKinds = map[string]struct {
 	// Its association tables are keyed by their two ids and type_id.
 	"shopify": {},
 	"klaviyo": {},
+	"apollo":  {},
 	"hubspot": {settings: json.RawMessage(`{}`), keys: map[string][]string{
 		"contacts": {"id"}, "companies": {"id"}, "deals": {"id"}, "tickets": {"id"}, "tasks": {"id"}, "notes": {"id"},
 		"emails": {"id"}, "calls": {"id"}, "meetings": {"id"}, "products": {"id"}, "line_items": {"id"}, "quotes": {"id"},
 		"owners": {"id"}, "pipelines": {"object_type", "pipeline_id"}, "pipeline_stages": {"object_type", "pipeline_id", "stage_id"}}},
+	"dealhub": {settings: json.RawMessage(`{"host":"api.dealhub.io"}`), keys: map[string][]string{
+		"quotes": {"dealhub_quote_id"}, "quote_line_items": {"dealhub_quote_id", "id"}, "quote_answers": {"dealhub_quote_id", "position"},
+		"quote_approvals": {"dealhub_quote_id", "position"}, "users": {"id"}, "versions": {"version_id"}, "products": {"version_id", "sku"}}},
 }
 
 // streamProblems lists what keeps streams from being synced: a stream the

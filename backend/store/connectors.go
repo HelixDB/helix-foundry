@@ -46,7 +46,7 @@ INSERT INTO connectors
 VALUES (?, ?, ?, ?, CAST(? AS JSON), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, `+connected+`, `+connected+`, ?, CAST(? AS JSON))`,
 			c.ID, c.WorkspaceID, c.Kind, c.Name, string(c.Config), c.SecretCiphertext, c.SecretKeyID,
 			c.SecretHint, c.CreatedByUserID, c.SyncEverySeconds, utcPtr(c.NextSyncAt), accountID, accountUser, accountLabel, accountIdentity,
-			generation, c.Pushed || c.Kind == model.ConnectorKindEvents, excludedTablesJSON(c.ExcludedTables),
+			generation, c.Pushed || model.TakesPieces(c.Kind), excludedTablesJSON(c.ExcludedTables),
 		); err != nil {
 			return err
 		}
@@ -406,7 +406,7 @@ ORDER BY next_sync_at, id LIMIT ? FOR UPDATE SKIP LOCKED`, limit)
 	for _, c := range connectors {
 		origin := model.ConnectorSyncSchedule
 		switch {
-		case c.kind == model.ConnectorKindEvents:
+		case model.TakesPieces(c.kind):
 			origin = model.ConnectorSyncEvents
 		case c.pushed:
 			origin = model.ConnectorSyncPushed

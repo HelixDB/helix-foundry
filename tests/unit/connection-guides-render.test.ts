@@ -124,7 +124,7 @@ describe("every guide's links", () => {
     const t = await load();
     const pages: string[] = [];
     for (const kind of t.model.KINDS)
-      if (kind !== "events" && kind !== "sharepoint_server")
+      if (kind !== "events" && kind !== "clay" && kind !== "sharepoint_server")
         pages.push(t.guide(t.model.emptyForm(kind)));
     for (const provider of Object.keys(
       t.model.DATABASE_PROVIDERS,
@@ -398,6 +398,54 @@ describe("SaaS guides", () => {
     expect(text(markup)).toContain(
       "a voucher position reaches its rule through its voucher, never by the rule’s name",
     );
+  });
+
+  it("DealHub asks an administrator for a token on the instance's host, and says what a sync reads", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("dealhub"));
+    expect(hrefs(markup)).toEqual([
+      "https://developers.dealhub.io/docs/version-api-overview",
+    ]);
+    expect(text(markup)).toContain(
+      "Control Panel → System Settings → API Settings",
+    );
+    expect(text(markup)).toContain("DealHub shows the secret only once");
+    expect(text(markup)).toContain("service-us2.dealhub.io");
+    expect(text(markup)).toContain("service-eu2.dealhub.io");
+    expect(text(markup)).toContain("at most once a day");
+    expect(text(markup)).toContain("10,050 quotes");
+    expect(text(markup)).toContain("phone numbers and addresses are left out");
+  });
+
+  it("Apollo asks for a scoped key ticking exactly the endpoints it reads, none that spends credits", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("apollo"));
+    expect(hrefs(markup)).toEqual([
+      "https://developer.apollo.io/#/keys",
+      "https://docs.apollo.io/docs/create-api-key",
+    ]);
+    expect(text(markup)).toContain("leave Set as master key off");
+    for (const scope of [
+      "api/v1/users/api_profile",
+      "api/v1/contacts/search",
+      "api/v1/accounts/search",
+      "deals/api/v1/opportunities/search",
+      "deals/api/v1/opportunity_stages/index",
+      "api/v1/contact_stages/index",
+      "api/v1/account_stages/index",
+      "api/v1/labels/index",
+      "api/v1/users/search",
+      "api/v1/emailer_campaigns/search",
+      "api/v1/emailer_messages/search",
+      "api/v1/tasks/search",
+      "api/v1/typed_custom_fields/index",
+    ])
+      expect(text(markup)).toContain(scope);
+    expect(text(markup)).not.toMatch(
+      /people\/match|email_accounts|conversations/,
+    );
+    expect(text(markup)).toContain("spends no credits");
+    expect(text(markup)).toContain("at most 50,000 records in one search");
   });
 
   it("Granola offers a workspace key first, linking both keys' pages", async () => {

@@ -224,6 +224,26 @@ func TestFoundryDocumentSetSpend(t *testing.T) {
 		}
 	})
 
+	// A Clay source takes pieces as an API source does, and its Pieces set
+	// spends the same allowance: both kinds read one workspace month.
+	t.Run("pools a Clay source's sets with the API sources'", func(t *testing.T) {
+		ctx := context.Background()
+		f := newFixture(t, "SSRC")
+		ws := f.ontology.WorkspaceID
+		_, err := testDB.Exec(`UPDATE connectors SET kind=? WHERE id=?`, model.ConnectorKindClay, f.b.Owner.ConnectorID)
+		require.NoError(t, err)
+		spend, err := f.db.FoundryDocumentSetSpend(ctx, ws, []string{f.a.ID, f.b.ID, f.notes.ID}, time.Now())
+		require.NoError(t, err)
+		assert.Equal(t, model.ConnectorKindClay, spend[f.b.ID].ConnectorKind)
+		assert.Equal(t, int64(4_500_000), spend[f.a.ID].WorkspaceUSDMicros)
+		assert.Equal(t, int64(4_500_000), spend[f.b.ID].WorkspaceUSDMicros)
+		assert.Equal(t, int64(7_000_000), spend[f.notes.ID].WorkspaceUSDMicros)
+		for _, kind := range model.PieceKinds() {
+			sum, err := f.db.SumFoundryDocumentSetSpend(ctx, ws, kind, time.Now())
+			require.NoError(t, err)
+			assert.Equal(t, int64(4_500_000), sum, kind)
+		}
+	})
 	// Any time in a month reads that UTC month: last month's spend, or a
 	// month with none at all.
 	t.Run("reads the UTC month the time is in", func(t *testing.T) {

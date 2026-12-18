@@ -921,7 +921,7 @@ func (s *Service) ValidateFoundryEventSourceToken(ctx context.Context, req *foun
 }
 
 // liveTokenSource is the workspace's live connector with this id, which
-// must take send tokens: an event source, or a SharePoint Server connection
+// must take send tokens: an event source (an API source or a Clay source), or a SharePoint Server connection
 // whose gateway pushes with them. NOT_FOUND for no such connector in the
 // workspace, another workspace's included, and FOUNDRY_NOT_EVENT_SOURCE for
 // another kind.
@@ -930,15 +930,15 @@ func (s *Service) liveTokenSource(ctx context.Context, workspaceID, connectorID 
 	if err != nil {
 		return nil, err
 	}
-	if c.Kind != foundrymodel.ConnectorKindEvents && c.Kind != foundrymodel.ConnectorKindSharePointServer {
+	if !foundrymodel.TakesPieces(c.Kind) && c.Kind != foundrymodel.ConnectorKindSharePointServer {
 		return nil, eventSourceError("", c.ID, foundrystore.ErrNotEventSource)
 	}
 	return c, nil
 }
 
 // updateEventSource is UpdateConnector for an event source: a new name,
-// description or text field, each only when the request carries it, nothing
-// else. Its schema, change cursor, next sync and sealed secret are its
+// description, text field or a Clay source's key column, each only when the
+// request carries it, nothing else. Its schema, change cursor, next sync and sealed secret are its
 // sends' and syncs', so store.UpdateEventSource sets the description and
 // the text field in place under the row lock a send takes: a field a
 // concurrent send learns, and the sync it schedules, both stay. A text field
@@ -951,7 +951,7 @@ func (s *Service) liveTokenSource(ctx context.Context, workspaceID, connectorID 
 func (s *Service) updateEventSource(ctx context.Context, catalog *connector.Catalog, current *foundrymodel.Connector, req *foundryv1.UpdateConnectorRequest) (
 	*foundryv1.ConnectorResponse, error) {
 	if req.SyncEverySeconds != nil {
-		return nil, status.Error(codes.InvalidArgument, "an API source syncs when pieces arrive; it has no sync interval to set")
+		return nil, status.Error(codes.InvalidArgument, "this source syncs when pieces arrive; it has no sync interval to set")
 	}
 	var update foundrymodel.EventSourceUpdate
 	if req.Name != nil {
@@ -977,9 +977,12 @@ func (s *Service) updateEventSource(ctx context.Context, catalog *connector.Cata
 		if err := json.Unmarshal(settings, &prepared); err != nil {
 			return nil, status.Errorf(codes.Internal, "read API source settings: %v", err)
 		}
-		update.Description = prepared.Description
+		update.Description, update.KeyColumn = prepared.Description, prepared.KeyColumn
 	}
-	if update.Name == nil && update.Description == nil && prepared.TextField == nil {
+	if update.Name == nil && update.Description == nil && update.KeyColumn == nil && prepared.TextField == nil {
+		if current.Kind == foundrymodel.ConnectorKindClay {
+			return nil, status.Error(codes.InvalidArgument, "set a name, description, text field or key column to update")
+		}
 		return nil, status.Error(codes.InvalidArgument, "set a name, description or text field to update")
 	}
 	var stored struct {
@@ -995,7 +998,7 @@ func (s *Service) updateEventSource(ctx context.Context, catalog *connector.Cata
 		}
 	}
 	// A text field the source already has, alone, leaves nothing to write.
-	if update.Name != nil || update.Description != nil || update.Text != nil {
+	if update.Name != nil || update.Description != nil || update.KeyColumn != nil || update.Text != nil {
 		var taken *foundrystore.EventSourceNameTakenError
 		var refusal *events.Refusal
 		switch err := s.deps.DB.UpdateEventSource(ctx, current.WorkspaceID, current.ID, update); {
@@ -1056,20 +1059,29 @@ func (s *Service) createEventSource(ctx context.Context, c *foundrymodel.Connect
 	return nil
 }
 
-// eventsConfigToProto rebuilds an event source's config from its stored
-// settings: its description, its text field ("" for none) and the fields its
-// sends learned, the text field's lock included.
-func eventsConfigToProto(settings json.RawMessage) (*foundryv1.ConnectorConfig, error) {
+// eventsConfigToProto rebuilds an event source's config, an API source's or
+// a Clay source's by kind, from its stored settings: its description, its
+// text field ("" for none) and the fields its sends learned, the text
+// field's lock included, and a Clay source's key column ("" for none).
+func eventsConfigToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorConfig, error) {
 	var stored struct {
 		Description string        `json:"description"`
 		TextField   string        `json:"text_field"`
+		KeyColumn   string        `json:"key_column"`
 		Schema      events.Schema `json:"schema"`
 	}
 	if err := json.Unmarshal(settings, &stored); err != nil {
 		return nil, err
 	}
+	fields := eventFieldsToProto(stored.Schema.Fields())
+	if kind == foundrymodel.ConnectorKindClay {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Clay{Clay: &foundryv1.ClayConnectorConfig{
+			Description: proto.String(stored.Description), TextField: proto.String(stored.TextField), Fields: fields,
+			KeyColumn: proto.String(stored.KeyColumn),
+		}}}, nil
+	}
 	return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Events{Events: &foundryv1.EventsConnectorConfig{
-		Description: proto.String(stored.Description), TextField: proto.String(stored.TextField), Fields: eventFieldsToProto(stored.Schema.Fields()),
+		Description: proto.String(stored.Description), TextField: proto.String(stored.TextField), Fields: fields,
 	}}}, nil
 }
 

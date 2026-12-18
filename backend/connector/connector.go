@@ -570,6 +570,11 @@ type Endpoints struct {
 	AmazonLWA    string
 	// Sevdesk is sevdesk's API root, for German and Austrian accounts alike.
 	Sevdesk string
+	// Dealhub is a DealHub instance's root, "{host}" where its host goes;
+	// tests give one without it, which every host's requests reach.
+	Dealhub string
+	// Apollo is Apollo.io's API root; the kind adds /api/v1 paths.
+	Apollo string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -603,6 +608,8 @@ func DefaultEndpoints() Endpoints {
 		AmazonSeller:   "https://sellingpartnerapi-{region}.amazon.com",
 		AmazonLWA:      "https://api.amazon.com/auth/o2/token",
 		Sevdesk:        "https://my.sevdesk.de/api/v1",
+		Dealhub:        "https://{host}",
+		Apollo:         "https://api.apollo.io",
 	}
 }
 
@@ -676,7 +683,14 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
 		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
 		&sevdeskKind{base: endpoints.Sevdesk, http: saas},
-		&eventsKind{pushed},
+		// An instance's host is the customer's choice, so its requests go
+		// through guard; DealHub may generate a quote's PDF as it is asked.
+		&dealhubKind{base: endpoints.Dealhub,
+			http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
+		&apolloKind{base: endpoints.Apollo, http: saas},
+		// Clay's rows arrive as an API source's pieces do, under its own name.
+		&eventsKind{EventsOptions: pushed, clay: true},
+		&eventsKind{EventsOptions: pushed},
 		&sharepointServerKind{},
 	}}
 }

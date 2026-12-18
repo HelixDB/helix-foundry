@@ -32,6 +32,7 @@ import { fail, id, now, ok, type MockRoute } from "../http";
 import { pruneDecisions } from "../review-decisions";
 import { config, onReset } from "../state";
 import { routedSets } from "../graph/scope";
+import { pieceSettings, takesPieces } from "../event-pieces";
 import { connectionKind, workspaceConnectors } from "./data";
 import {
   ACME_GENERAL,
@@ -1394,7 +1395,7 @@ export const ontologyRoutes: MockRoute[] = [
       const unknown = wanted.find((w) => !connectors.some((c) => c.id === w));
       if (unknown) return fail("NOT_FOUND", `connector ${unknown} not found`);
       const named = connectors.find(
-        (c) => c.kind === "events" && wanted.includes(c.id),
+        (c) => takesPieces(c.kind) && wanted.includes(c.id),
       );
       if (named)
         return fail(
@@ -1404,7 +1405,7 @@ export const ontologyRoutes: MockRoute[] = [
       const tables = connectors
         .filter(
           (c) =>
-            c.kind !== "events" &&
+            !takesPieces(c.kind) &&
             !none &&
             (!wanted.length || wanted.includes(c.id)),
         )
@@ -1422,7 +1423,7 @@ export const ontologyRoutes: MockRoute[] = [
         const c = connectors.find((x) => x.id === pick.connectorId);
         if (!c)
           return fail("NOT_FOUND", `connector ${pick.connectorId} not found`);
-        if (c.kind !== "events")
+        if (!takesPieces(c.kind))
           return fail(
             "INVALID_ARGUMENT",
             `connector ${c.id} is not an API source: choose it in connector_ids`,
@@ -1433,7 +1434,7 @@ export const ontologyRoutes: MockRoute[] = [
             `event_sources names the API source ${c.id} twice`,
           );
         if (pick.mode === "FOUNDRY_EVENT_SOURCE_MODE_EXTRACTION") {
-          if (!(c.config && "events" in c.config && c.config.events.textField))
+          if (!(c.config && pieceSettings(c.config)?.textField))
             return fail(
               "FAILED_PRECONDITION",
               `the API source ${JSON.stringify(c.name)} has no text field: choose the field that holds each piece's text on its page in Foundry, then wait for its next sync`,
@@ -1466,12 +1467,12 @@ export const ontologyRoutes: MockRoute[] = [
       const wantedSets = body.documentSetIds || [];
       const noSet = wantedSets.find((s) => !sets.some((x) => x.id === s));
       if (noSet) return fail("NOT_FOUND", `document set ${noSet} not found`);
-      // An API source's set is read only through its extraction pick.
+      // An event source's set is read only through its extraction pick.
       const pieces = sets.find(
         (x) =>
           wantedSets.includes(x.id) &&
           x.connector &&
-          connectionKind(x.connector.connectorId) === "events",
+          takesPieces(connectionKind(x.connector.connectorId) || ""),
       );
       if (pieces)
         return fail(

@@ -238,17 +238,28 @@ func guessing(path, body string) *http.Request {
 	return r
 }
 
-// Until the backend has taken the site's secret, the reminders share an
-// address's bucket with the sends, so one address can't flood either. Once
-// it has, the site's requests skip it: the site calls from a cloud's
-// shared addresses, which anyone's requests may hold.
+// Until the backend has taken the site's secret, the reminders have their
+// address's bucket, as each source's sends from it have theirs, all within
+// the address's ten times one, so one address can't flood either. Once it
+// has, the site's requests skip it: the site calls from a cloud's shared
+// addresses, which anyone's requests may hold.
 func TestReminderAddressBucket(t *testing.T) {
 	d := newDoor(t, func(c *config.EventsConfig) { c.Endpoint.AddressBurstRequests = 2 })
-	require.Equal(t, http.StatusOK, d.do(remind(remindPath, remindBody)).Code)
-	require.Equal(t, http.StatusOK, d.do(post(validBody)).Code)
-	requireRefused(t, d.do(guessing(remindPath, remindBody)), http.StatusTooManyRequests, codeRateLimited)
+	// Bearers of the secret's form the pod hasn't seen taken (the fake backend takes any, and
+	// the pod trusts the one it took last).
+	untrusted := func(digit string) *http.Request {
+		r := remind(remindPath, remindBody)
+		r.Header.Set("Authorization", "Bearer "+strings.Repeat(digit, 64))
+		return r
+	}
+	require.Equal(t, http.StatusOK, d.do(untrusted("1")).Code)
+	require.Equal(t, http.StatusOK, d.do(remind(remindPath, remindBody)).Code, "the address's second request")
+	requireRefused(t, d.do(untrusted("2")), http.StatusTooManyRequests, codeRateLimited)
+	for range 2 {
+		require.Equal(t, http.StatusOK, d.do(post(validBody)).Code, "the source's own bucket")
+	}
 	requireRefused(t, d.do(post(validBody)), http.StatusTooManyRequests, codeRateLimited)
-	assert.Equal(t, 1, d.backend.reminderCount())
+	assert.Equal(t, 2, d.backend.reminderCount())
 	for range 3 {
 		require.Equal(t, http.StatusOK, d.do(remind(remindPath, remindBody)).Code, "the site's secret, taken, skips the bucket")
 	}

@@ -8,6 +8,7 @@ import type {
   ConnectorTable,
   DatabaseConnectorConfig,
   DatabricksConnectorConfig,
+  ClayConnectorConfig,
   EventsConnectorConfig,
   GitHubConnectorConfig,
   PostHogConnectorConfig,
@@ -27,10 +28,11 @@ import type {
   MetaAdsConnectorConfig,
   GoogleAdsConnectorConfig,
   AmazonSellerConnectorConfig,
+  DealhubConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { columnsOf, textFieldProblem } from "../event-pieces";
+import { columnsOf, takesPieces, textFieldProblem } from "../event-pieces";
 import { textPdf } from "../pdf-text";
 import { PEOPLE, PEOPLE_COLUMNS } from "../fixtures/sales-graph";
 import { config, onReset } from "../state";
@@ -117,6 +119,25 @@ import { layout, type Listed } from "./data-files";
 //   accounts, their transactions and bookings unavailable), and "dead" an
 //   account sevdesk no longer serves the unpublished lists for
 //   (transaction_bookings, accounting_types and tax_rules unavailable).
+//   A DealHub instance (dealhub.go) answers on its host, a name under
+//   dealhub.io. A client secret containing "bad" is rejected; one
+//   containing "member" is a token DealHub doesn't let read users or
+//   versions (users, versions and products unavailable), "noversion" an
+//   instance with no active version (products unavailable) and "nothing"
+//   one that reads no quote, user or version (the test fails). A host
+//   containing "toomany" has more quotes than DealHub's API lists: a test
+//   passes and every sync fails, retried. Submitted and won quotes have a
+//   PDF each, in Quote documents.
+//   An Apollo key (apollo.go) is any 12 to 200 printable ASCII characters
+//   without a space; one containing "bad" is rejected, "deactivated" is
+//   of a workspace Apollo turned off (the test fails), "noplan" a team
+//   whose plan Apollo serves no sequences or emails through its API (both
+//   unavailable),
+//   "noscope" a key that lacks the tasks and outreach emails endpoints
+//   (tasks and emails unavailable, naming each), "big" a team with more
+//   contacts than one search shows (contacts, contact_lists and
+//   sequence_contacts unavailable), and "lowbudget" one with 40 of the
+//   day's 600 requests left (the test warns).
 //   A Salesforce org is its My Domain (https://<name>.my.salesforce.com,
 //   as salesforce.go takes it), read with an External Client App's
 //   consumer key and secret. A secret containing "bad" is rejected, as is
@@ -292,6 +313,9 @@ export const kinds: MockKind[] = [
     requiresPro: false,
   },
   { name: "sevdesk", displayName: "sevdesk", requiresPro: false },
+  { name: "dealhub", displayName: "DealHub", requiresPro: false },
+  { name: "apollo", displayName: "Apollo", requiresPro: false },
+  { name: "clay", displayName: "Clay", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
     name: "sharepoint_server",
@@ -301,6 +325,8 @@ export const kinds: MockKind[] = [
 ];
 /** An API source's description, in characters. */
 export const MAX_EVENT_DESCRIPTION = 1000;
+/** The longest key column a Clay source stores, in characters. */
+const MAX_CLAY_KEY_COLUMN = 100;
 
 const invalid = (message: string): SourceError => ({
   code: "INVALID_ARGUMENT",
@@ -3934,6 +3960,31 @@ export function documentStreams(
       },
     ];
   }
+  if ("dealhub" in s)
+    return [
+      {
+        stream: dealhubStream,
+        // dealhub.go's dealhubDocOf: a submitted or won quote's PDF, at its
+        // win, else its submission, versioned by "1|" and 32 hex digits of
+        // a hash of its status and both times.
+        documents: dealhubQuotes
+          .filter((q) => q.status === "Submitted" || q.status === "Won")
+          .map((q) => ({
+            externalId: q.id,
+            version: `1|${sha(`${q.status}\0${q.submitted}\0${q.won}`, 32)}`,
+            at: q.won || q.submitted,
+            title: `${q.name} (${q.number})`,
+            url: `https://${s.dealhub.host}/quote/${q.id}`,
+            text: textPdf([
+              [
+                `Quote ${q.number}: ${q.name}`,
+                `Status: ${q.status}`,
+                `Total: USD ${q.total.toLocaleString("en-US")}`,
+              ],
+            ]),
+          })),
+      },
+    ];
   if ("attio" in s) {
     const held = attioScopes(src.secret);
     return [
@@ -9792,6 +9843,338 @@ function discoverSevdesk(
     : d;
 }
 
+// ---------------------------------------------------------------- DealHub
+
+// A DealHub instance's quotes (dealhub.go): every 6th quote from the 1st
+// is a draft and from the 5th archived, the rest submitted, every 3rd won.
+const dealhubQuotes = Array.from({ length: 48 }, (_, i) => {
+  const n = i + 1,
+    status =
+      n % 6 === 1
+        ? "Draft"
+        : n % 6 === 5
+          ? "Archived"
+          : n % 3 === 0
+            ? "Won"
+            : "Submitted",
+    submitted =
+      status === "Draft"
+        ? ""
+        : new Date(Date.UTC(2026, 8, 1) + n * 86_400_000).toISOString(),
+    won =
+      status === "Won"
+        ? new Date(Date.UTC(2026, 8, 4) + n * 86_400_000).toISOString()
+        : "";
+  return {
+    id: `dq_${String(n).padStart(4, "0")}`,
+    number: `Q-${1000 + n}`,
+    name: `${["Acme", "Globex", "Initech", "Umbrella"][n % 4]} renewal ${n}`,
+    status,
+    submitted,
+    won,
+    total: 4_800 + n * 350,
+  };
+});
+const dealhubObjects: ApiObject[] = [
+  object(
+    "quotes",
+    "dealhub_quote_id",
+    [
+      "dealhub_quote_id",
+      "status",
+      "dealhub_quote_number",
+      "dealhub_quote_name",
+      "account_name",
+      "contact_email",
+      "external_opportunity_id",
+      "version_id",
+      "currency",
+      "total_net_price",
+      "creation_date",
+      "submission_date",
+      "won_date",
+      "deal_room_url",
+    ],
+    dealhubQuotes.length,
+  ),
+  object(
+    "quote_line_items",
+    ["dealhub_quote_id", "id"],
+    ["dealhub_quote_id", "id", "sku", "name", "list_price", "net_price"],
+    176,
+  ),
+  object(
+    "quote_answers",
+    ["dealhub_quote_id", "position"],
+    ["dealhub_quote_id", "position", "group_name", "question", "answer"],
+    288,
+  ),
+  object(
+    "quote_approvals",
+    ["dealhub_quote_id", "position"],
+    ["dealhub_quote_id", "position", "reviewer", "step", "status"],
+    23,
+  ),
+  object(
+    "users",
+    "id",
+    ["id", "login", "email", "name", "position", "country", "is_active"],
+    14,
+  ),
+  object("versions", "version_id", ["version_id", "name", "status"], 3),
+  object(
+    "products",
+    ["version_id", "sku"],
+    ["version_id", "sku", "name", "type", "price"],
+    86,
+  ),
+];
+const dealhubForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  quotes: [fk("version_id", "versions")],
+  quote_line_items: [fk("dealhub_quote_id", "quotes")],
+  quote_answers: [fk("dealhub_quote_id", "quotes")],
+  quote_approvals: [fk("dealhub_quote_id", "quotes")],
+  products: [fk("version_id", "versions")],
+};
+const dealhubStream: MockStream = {
+  name: "quote_documents",
+  table: "quotes",
+  title: "Quote documents",
+  description:
+    "The PDF of each quote submitted in DealHub (never a draft), as DealHub generates it from the quote's " +
+    "template, one document each: the newest 1,000 by when they were won, else submitted. Its text is read once, " +
+    "as an uploaded PDF's is. The quotes table names each one's opportunity, account, contact, totals and status; " +
+    "a quote generated as Word or Excel only has none.",
+  mediaType: "application/pdf",
+  keepNewest: 1000,
+};
+
+// dealhub.go's Discover and SyncPass, in their words: see the trigger
+// words at the top. DealHub's 403 says "Access denied".
+function discoverDealhub(
+  d: DealhubConnectorConfig,
+  secret: string,
+  forSync: boolean,
+): ConnectorDiscovery | SourceError {
+  const host = d.host || "";
+  if (secret.includes("bad"))
+    return {
+      ...refused(
+        `DealHub rejected the API token on ${host}; check the host is your instance's and that the client ID and secret are current (Control Panel › System Settings › API Settings)`,
+      ),
+      rejected: true,
+    };
+  if (secret.includes("nothing"))
+    return refused(
+      `this DealHub token reads no quotes, users or versions on ${host}; use a token an administrator made on your instance's host`,
+    );
+  if (forSync && host.includes("toomany"))
+    return refused(
+      "this DealHub instance has more quotes than DealHub's API lists (at most 10050), so Helix can't read every quote and reads none rather than part of them",
+    );
+  const member = secret.includes("member"),
+    denied = (what: string) =>
+      `DealHub doesn't let this token read ${what} (Access denied); use a token an administrator made`,
+    why = (name: string) =>
+      member && (name === "versions" || name === "products")
+        ? denied("versions")
+        : member && name === "users"
+          ? denied("users")
+          : secret.includes("noversion") && name === "products"
+            ? "DealHub has no active version, so it has no product catalog to read; activate a version in DealHub"
+            : "";
+  return apiDiscovery(
+    dealhubObjects,
+    dealhubForeignKeys,
+    (name) => !why(name),
+    why,
+  );
+}
+
+// ---------------------------------------------------------------- Apollo
+
+// An Apollo team (apollo.go): its tables in apolloTables' order, with the
+// columns its rows carry.
+const apolloObjects: ApiObject[] = [
+  object(
+    "contacts",
+    "id",
+    [
+      "id",
+      "name",
+      "title",
+      "email",
+      "account_id",
+      "owner_id",
+      "contact_stage_id",
+      "updated_at",
+    ],
+    1840,
+  ),
+  object(
+    "accounts",
+    "id",
+    ["id", "name", "domain", "account_stage_id", "owner_id", "created_at"],
+    312,
+  ),
+  object(
+    "deals",
+    "id",
+    [
+      "id",
+      "name",
+      "account_id",
+      "opportunity_stage_id",
+      "amount",
+      "currency",
+      "is_won",
+      "created_at",
+    ],
+    96,
+  ),
+  object(
+    "deal_stages",
+    "id",
+    ["id", "name", "display_order", "is_won", "is_closed", "probability"],
+    7,
+  ),
+  object("contact_stages", "id", ["id", "name", "display_name", "category"], 9),
+  object("account_stages", "id", ["id", "name", "display_name", "category"], 6),
+  object("lists", "id", ["id", "name", "modality", "cached_count"], 14),
+  object(
+    "contact_lists",
+    ["contact_id", "list_id"],
+    ["contact_id", "list_id"],
+    2210,
+  ),
+  object(
+    "account_lists",
+    ["account_id", "list_id"],
+    ["account_id", "list_id"],
+    280,
+  ),
+  object("users", "id", ["id", "name", "email", "title", "deleted"], 8),
+  object(
+    "sequences",
+    "id",
+    ["id", "name", "active", "archived", "num_steps", "unique_replied"],
+    11,
+  ),
+  object(
+    "sequence_contacts",
+    ["contact_id", "sequence_id"],
+    ["contact_id", "sequence_id", "status", "added_at", "finished_at"],
+    930,
+  ),
+  object(
+    "emails",
+    "id",
+    [
+      "id",
+      "contact_id",
+      "emailer_campaign_id",
+      "status",
+      "subject",
+      "completed_at",
+    ],
+    4120,
+  ),
+  object(
+    "tasks",
+    "id",
+    ["id", "type", "status", "priority", "contact_id", "due_at"],
+    205,
+  ),
+  object("custom_fields", "id", ["id", "name", "modality", "type"], 5),
+];
+// apolloForeignKeys: the references whose both ends are tables.
+const apolloForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  contacts: [
+    fk("account_id", "accounts", "id"),
+    fk("owner_id", "users", "id"),
+    fk("contact_stage_id", "contact_stages", "id"),
+  ],
+  accounts: [
+    fk("parent_account_id", "accounts", "id"),
+    fk("owner_id", "users", "id"),
+    fk("account_stage_id", "account_stages", "id"),
+  ],
+  deals: [
+    fk("account_id", "accounts", "id"),
+    fk("owner_id", "users", "id"),
+    fk("opportunity_stage_id", "deal_stages", "id"),
+  ],
+  lists: [fk("user_id", "users", "id")],
+  contact_lists: [
+    fk("contact_id", "contacts", "id"),
+    fk("list_id", "lists", "id"),
+  ],
+  account_lists: [
+    fk("account_id", "accounts", "id"),
+    fk("list_id", "lists", "id"),
+  ],
+  sequences: [fk("user_id", "users", "id")],
+  sequence_contacts: [
+    fk("contact_id", "contacts", "id"),
+    fk("sequence_id", "sequences", "id"),
+  ],
+  emails: [
+    fk("contact_id", "contacts", "id"),
+    fk("account_id", "accounts", "id"),
+    fk("user_id", "users", "id"),
+    fk("emailer_campaign_id", "sequences", "id"),
+  ],
+  tasks: [
+    fk("contact_id", "contacts", "id"),
+    fk("account_id", "accounts", "id"),
+    fk("opportunity_id", "deals", "id"),
+    fk("emailer_campaign_id", "sequences", "id"),
+    fk("user_id", "users", "id"),
+  ],
+};
+// Each table's endpoint, as a scoped key's permission names it.
+const apolloScopes: Record<string, string> = {
+  sequences: "api/v1/emailer_campaigns/search",
+  emails: "api/v1/emailer_messages/search",
+  tasks: "api/v1/tasks/search",
+};
+
+// apollo.go's Discover, in its words. A key containing "deactivated" is of
+// a workspace Apollo turned off (the test fails), "noplan" a team whose
+// plan Apollo serves no sequences or emails through its API, "noscope" a key that
+// lacks the tasks and outreach emails endpoints, "big" a team with more
+// contacts than one search shows, and "lowbudget" one with 40 of the day's
+// 600 requests left.
+function discoverApollo(secret: string): ConnectorDiscovery | SourceError {
+  if (secret.includes("deactivated"))
+    return invalid(
+      "Apollo turned off API access because this Apollo workspace is no longer active; reactivate it in Apollo, then test the connection again",
+    );
+  const why = (name: string) =>
+    secret.includes("noplan") && (name === "sequences" || name === "emails")
+      ? `Apollo serves ${apolloScopes[name]} through its API only to some Apollo plans, and not to this team's`
+      : secret.includes("noscope") && (name === "tasks" || name === "emails")
+        ? `the API key may not call ${apolloScopes[name]}; tick it for the key in Apollo › Settings › Integrations › API Keys`
+        : secret.includes("big") &&
+            ["contacts", "contact_lists", "sequence_contacts"].includes(name)
+          ? "Apollo's API shows at most 50000 contacts in one search and this team has 61234, so Helix can't read them all; bring the team's contacts under 50000 in Apollo to sync them"
+          : "";
+  const d = apiDiscovery(
+    apolloObjects,
+    apolloForeignKeys,
+    (name) => !why(name),
+    why,
+  );
+  return secret.includes("lowbudget")
+    ? {
+        ...d,
+        warnings: [
+          "Apollo allows this team 40 more requests to api/v1/contacts/search today, shared with its other Apollo apps; a full read of its contacts takes about 19",
+        ],
+      }
+    : d;
+}
+
 /** keyHint: the key's type prefix and last four characters, "sk_live…4f2a". */
 export function keyHint(key: string, prefixParts: number) {
   if (key.length < 12) return "…";
@@ -10600,6 +10983,54 @@ export function prepare(
         workspaceId,
       };
     }
+    case "dealhub": {
+      // dealhub.go's Prepare: a secret with no space, a client ID with no
+      // space or dot, and a host under dealhub.io, typed as a host or an
+      // https URL on it.
+      const secret = String(raw.clientSecret || "").trim(),
+        clientId = String(raw.clientId || "").trim();
+      if (!secret || secret.length > 1024 || /[\s\p{Cc}]/u.test(secret))
+        return invalid(
+          "enter the client secret of a DealHub API token, made in Control Panel › System Settings › API Settings",
+        );
+      let typed = String(raw.host || "")
+        .trim()
+        .toLowerCase();
+      if (typed && !typed.includes("://")) typed = "https://" + typed;
+      let host = "";
+      try {
+        const u = new URL(typed);
+        // A typed port, even 443, which URL drops, is refused.
+        const ported = /^[^:]*:\/\/[^/?#]*:\d*(?:[/?#]|$)/.test(typed);
+        if (u.protocol === "https:" && !u.username && !u.port && !ported)
+          host = u.hostname;
+      } catch {
+        // Not a URL: refused below.
+      }
+      if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.dealhub\.io$/.test(host))
+        return invalid(
+          "choose your DealHub instance's host: service-us2.dealhub.io (US), service-eu2.dealhub.io (EU), api.dealhub.io, or another <name>.dealhub.io host, such as a sandbox's",
+        );
+      if (clientId.length > 256 || /[\s\p{Cc}.]/u.test(clientId))
+        return invalid(
+          "a DealHub client ID has no spaces or dots; copy it from Control Panel › System Settings › API Settings",
+        );
+      return {
+        kind,
+        settings: { dealhub: { host, ...(clientId && { clientId }) } },
+        secret,
+        workspaceId,
+      };
+    }
+    case "apollo": {
+      // apollo.go's check: printable ASCII, no space, of a sane length.
+      const key = String(raw.apiKey || "").trim();
+      if (key.length < 12 || key.length > 200 || !/^[!-~]+$/.test(key))
+        return invalid(
+          "enter an Apollo API key, from Settings › Integrations › API Keys in Apollo",
+        );
+      return { kind, settings: { apollo: {} }, secret: key, workspaceId };
+    }
     case "atlassian":
       return prepareAtlassian(raw, workspaceId);
     case "microsoft365": {
@@ -10776,6 +11207,39 @@ export function prepare(
       }
       return { kind, settings: { events }, secret: "", workspaceId };
     }
+    case "clay": {
+      // An API source's settings and Clay's key column, as the backend's
+      // eventsKind with clay set prepares them.
+      const clay: ClayConnectorConfig = {};
+      if (raw.apiKey) return invalid("a Clay source takes no key");
+      if (raw.description != null) {
+        clay.description = String(raw.description).trim();
+        const n = [...clay.description].length;
+        if (n > MAX_EVENT_DESCRIPTION)
+          return invalid(
+            `a description holds at most ${MAX_EVENT_DESCRIPTION} characters; this one holds ${n}`,
+          );
+      }
+      if (raw.keyColumn != null) {
+        clay.keyColumn = String(raw.keyColumn).trim();
+        const n = [...clay.keyColumn].length;
+        if (n > MAX_CLAY_KEY_COLUMN)
+          return invalid(
+            `a key column's name holds at most ${MAX_CLAY_KEY_COLUMN} characters; this one holds ${n}`,
+          );
+        // eslint-disable-next-line no-control-regex
+        if (/[\u0000-\u001f\u007f-\u009f]/.test(clay.keyColumn))
+          return invalid(
+            "a key column's name is one line of text: Clay's name for the column",
+          );
+      }
+      if (raw.textField != null) {
+        clay.textField = String(raw.textField);
+        const problem = clay.textField && textFieldProblem(clay.textField);
+        if (problem) return invalid(problem);
+      }
+      return { kind, settings: { clay }, secret: "", workspaceId };
+    }
     case "sharepoint_server": {
       // A description alone: its Helix Gateway pushes with send tokens.
       if (raw.apiKey !== undefined)
@@ -10812,7 +11276,7 @@ export function discover(
   if ("s3" in s) return discoverS3(src, s.s3);
   // Nothing to dial: one table, events, keyed by the pieces' ids, whose
   // fields come with the first pieces.
-  if ("events" in s)
+  if ("events" in s || "clay" in s)
     return {
       discovery: {
         tables: [
@@ -10905,6 +11369,10 @@ export function discover(
     const d = discoverAtlassian(src, s.atlassian);
     return "code" in d ? d : { discovery: d, settings: s };
   }
+  if ("dealhub" in s) {
+    const d = discoverDealhub(s.dealhub, src.secret, forSync);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
   if (src.secret.includes("bad"))
     return {
       ...refused(
@@ -10932,6 +11400,8 @@ export function discover(
               "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again",
             sevdesk:
               "sevdesk rejected the API token; copy the current one from Erweiterungen › API",
+            apollo:
+              "Apollo rejected the API key; make a new one in Settings › Integrations › API Keys and enter it",
             salesforce:
               "Salesforce rejected the consumer key or secret (invalid client credentials); copy both from the External Client App again",
             microsoft365:
@@ -11157,6 +11627,10 @@ export function discover(
     const d = discoverSevdesk(src.secret, s.sevdesk.tables);
     return "code" in d ? d : { discovery: d, settings: s };
   }
+  if ("apollo" in s) {
+    const d = discoverApollo(src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
   if ("salesforce" in s) {
     if (s.salesforce.consumerKey?.includes("norunas"))
       return {
@@ -11263,7 +11737,7 @@ export function discover(
 }
 
 export function hint(src: Source) {
-  if (src.kind === "events" || src.kind === "sharepoint_server") return "";
+  if (takesPieces(src.kind) || src.kind === "sharepoint_server") return "";
   // The key's service account and its key id's last four characters.
   if (src.kind === "google" || src.kind === "bigquery") {
     const k = serviceAccount(src.secret);
@@ -11279,7 +11753,9 @@ export function hint(src: Source) {
     src.kind === "attio" ||
     src.kind === "hubspot" ||
     src.kind === "meta_ads" ||
-    src.kind === "sevdesk"
+    src.kind === "sevdesk" ||
+    src.kind === "dealhub" ||
+    src.kind === "apollo"
   )
     return keyHint(src.secret, 0);
   // A token's type (dapi, dose) and its last four characters.
@@ -11480,6 +11956,8 @@ export function syncTables(
           powerbi: powerbiObjects(),
           hubspot: hubspotTables(),
           sevdesk: sevdeskObjects,
+          dealhub: dealhubObjects,
+          apollo: apolloObjects,
           mongodb: mongoShop.map((c) =>
             object(`shop.${c.name}`, "_id", [], c.rows),
           ),
