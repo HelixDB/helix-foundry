@@ -1373,6 +1373,49 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(key);
+
+    // A choice of tables, kept in sevdesk's order, is all a sync reads, and
+    // only its lists can be unreadable.
+    expect(
+      test({ sevdesk: { apiKey: key, tables: ["vouchers", "Vouchers"] } }),
+    ).toEqual({
+      status: 400,
+      message:
+        'sevdesk has no table "Vouchers"; test the connection and choose among its tables',
+    });
+    const pair = tested({
+      sevdesk: {
+        apiKey: token("face"),
+        tables: ["voucher_positions", " vouchers"],
+      },
+    });
+    expect(pair.config).toEqual({
+      sevdesk: { apiKey: "", tables: ["vouchers", "voucher_positions"] },
+    });
+    expect(pair.discovery.unavailable).toEqual([]);
+    expect(
+      tested({
+        sevdesk: {
+          apiKey: token("face"),
+          tables: ["vouchers", "check_accounts"],
+        },
+      }).discovery.unavailable,
+    ).toEqual([
+      "check_accounts: the sevdesk user this token belongs to may not read check accounts; use an administrator's API token",
+    ]);
+    const chosen = create({
+      sevdesk: { apiKey: key, tables: ["vouchers", "voucher_positions"] },
+    });
+    expect(chosen.config).toEqual({
+      sevdesk: { apiKey: "", tables: ["vouchers", "voucher_positions"] },
+    });
+    syncOf(chosen.id);
+    vi.advanceTimersByTime(3000);
+    expect(
+      ok<{ connector: Connector }>(
+        call("GET", `${base()}/connectors/${chosen.id}`),
+      ).connector.tables!.map((t) => t.name),
+    ).toEqual(["voucher_positions", "vouchers"]);
   });
 
   it("checks a Convex deployment and deploy key, lists its tables, and follows a change page with a truncate and a delete", () => {

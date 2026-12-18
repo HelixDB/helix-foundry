@@ -211,6 +211,7 @@ describe("kinds and roles", () => {
       "sap_hana",
       "powerbi",
       "convex",
+      "sevdesk",
     ]);
   });
 
@@ -3235,20 +3236,35 @@ describe("credential forms", () => {
     ).toBe("…wxyz");
   });
 
-  it("sends a sevdesk API token, trimmed, and nothing else", () => {
+  it("sends a sevdesk API token, trimmed, and the tables chosen", () => {
     const token = "0a1b".repeat(8);
     expect(emptyForm("sevdesk")).toEqual({ kind: "sevdesk", apiKey: "" });
     expect(toConfig({ kind: "sevdesk", apiKey: ` ${token}\n` })).toEqual({
       sevdesk: { apiKey: token },
     });
+    // A test lists its tables to choose from; none chosen is every table.
+    expect(hasTableChoice("sevdesk")).toBe(true);
+    expect(
+      toConfig({ kind: "sevdesk", apiKey: token }, [
+        "vouchers",
+        "voucher_positions",
+      ]),
+    ).toEqual({
+      sevdesk: { apiKey: token, tables: ["vouchers", "voucher_positions"] },
+    });
     // A blank token on an edit keeps the stored one.
     expect(toConfig(emptyForm("sevdesk"))).toEqual({
       sevdesk: { apiKey: "" },
     });
-    // The token never comes back, and sevdesk has no other setting.
+    // The token never comes back; the form reads the stored tables itself.
     expect(formFromConfig("sevdesk", { sevdesk: { apiKey: "" } })).toEqual(
       emptyForm("sevdesk"),
     );
+    expect(
+      formFromConfig("sevdesk", {
+        sevdesk: { apiKey: "", tables: ["vouchers"] },
+      }),
+    ).toEqual(emptyForm("sevdesk"));
     expect(hasCredential(emptyForm("sevdesk"))).toBe(false);
     expect(hasCredential({ kind: "sevdesk", apiKey: token })).toBe(true);
     expect(suggestedName({ kind: "sevdesk", apiKey: token })).toBe("sevdesk");

@@ -568,11 +568,12 @@ const TABLE_CHOICE_KINDS = [
   "mongodb",
   "convex",
   "powerbi",
+  "sevdesk",
 ] as const;
 /**
  * Kinds whose test lists tables to choose from: the databases, S3, the
  * warehouses, MongoDB's collections, Convex's tables, Power BI's semantic
- * models and Notion's databases.
+ * models, Notion's databases and sevdesk's lists.
  */
 export const hasTableChoice = (
   kind: string,
@@ -3360,7 +3361,12 @@ export function toConfig(
         },
       };
     case "sevdesk":
-      return { sevdesk: { apiKey: form.apiKey.trim() } };
+      return {
+        sevdesk: {
+          apiKey: form.apiKey.trim(),
+          ...(tables.length ? { tables } : {}),
+        },
+      };
     case "granola":
       return {
         granola: {

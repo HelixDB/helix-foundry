@@ -770,7 +770,8 @@ function responseConfig(
   if ("calcom" in settings) return { calcom: { apiKey: "" } };
   if ("attio" in settings) return { attio: { apiKey: "" } };
   if ("hubspot" in settings) return { hubspot: { apiKey: "" } };
-  if ("sevdesk" in settings) return { sevdesk: { apiKey: "" } };
+  if ("sevdesk" in settings)
+    return { sevdesk: { apiKey: "", ...settings.sevdesk } };
   if ("convex" in settings)
     return { convex: { apiKey: "", tables: [], ...settings.convex } };
   if ("shopify" in settings)
