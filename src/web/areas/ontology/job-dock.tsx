@@ -28,6 +28,7 @@ import {
   useLoadJobProgress,
 } from "./job-progress";
 import { generationKind, generationTitle, revisionKind } from "./model";
+import { newestReload, reloadJobText } from "./reload-model";
 import {
   isBusyLoad,
   isLive,
@@ -468,7 +469,13 @@ function LoadCard({
       job={job}
       hidden={hidden}
       name={name}
-      title={live?.status === "queued" ? "Load queued" : "Loading the database"}
+      title={
+        live?.kind === "reload"
+          ? `${reloadJobText(live, l)!.replace(/`/g, "")}${live.status === "queued" ? ": queued" : ""}`
+          : live?.status === "queued"
+            ? "Load queued"
+            : "Loading the database"
+      }
       ending={loadEnding(l, o, summary?.loadId === l.id ? summary : undefined)}
     >
       {progress && (
@@ -489,6 +496,19 @@ function loadEnding(
   counted: FoundryReviewSummary | undefined,
 ): Ending | null {
   if (isBusyLoad(l)) return null;
+  // A reload of some subgraphs ends by its own job: the load stays as it
+  // was, current, whatever came of it.
+  const reload = newestReload(l);
+  if (reload?.status === "failed" || reload?.status === "cancelled")
+    return {
+      tone: "failed",
+      title:
+        reload.status === "cancelled"
+          ? "The reload was cancelled"
+          : "The reload failed",
+      go: paths.load(o, l.id),
+      label: "See why",
+    };
   if (l.status !== "ready" && l.status !== "partial")
     return {
       tone: "failed",
@@ -502,7 +522,13 @@ function loadEnding(
     : counted?.indexing && "Review";
   return {
     tone: "done",
-    title: l.status === "ready" ? "Data loaded" : "Data loaded, in part",
+    title: reload
+      ? reload.status === "budget_exhausted"
+        ? "Subgraphs reloaded, in part"
+        : "Subgraphs reloaded"
+      : l.status === "ready"
+        ? "Data loaded"
+        : "Data loaded, in part",
     ...(l.current
       ? { go: paths.ask(o, { new: true }), label: "Ask about it" }
       : { go: paths.explore(o), label: "Explore it" }),

@@ -23,7 +23,7 @@ import type {
   OntologyVersion,
 } from "../../../shared/wfe";
 import { paths } from "../../paths";
-import { RefreshFailed, useWorkspace } from "../../ui";
+import { RefreshFailed, canManage, useWorkspace } from "../../ui";
 import { PartNote } from "../explore/part-note";
 import { ReviewNotice } from "../reviews/notice";
 import { liveRead } from "../documents/model";
@@ -48,7 +48,14 @@ import {
   lastLoadBadge,
   sourceLabel,
 } from "./parts";
-import { LiveLoad, LoadButton, LoadsSection, NotLoaded } from "./loads";
+import {
+  LiveLoad,
+  LoadButton,
+  LoadsSection,
+  NotLoaded,
+  loadOffered,
+} from "./loads";
+import { useReloadParam } from "./reload-param";
 import { DeleteOntology } from "./ontologies";
 import { PlanCallout } from "./plan-live";
 import { ontologyQueries } from "./queries";
@@ -241,7 +248,7 @@ function SourceFreshness({
 }
 
 function OntologyOverview() {
-  const { id } = useWorkspace(),
+  const { id, role } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     { hash } = useLocation(),
     [params, setParams] = useSearchParams(),
@@ -287,6 +294,22 @@ function OntologyOverview() {
     enabled: !!v?.generationId,
   });
   const sources = useSources(generation.data?.generation?.tables);
+  // `?reload=<name>` (a subgraph row's Reload, the version page's link)
+  // opens the header's Load dialog on Reload subgraphs, once the loads and
+  // the current version are read.
+  const reloadContext = useMemo(
+    () =>
+      loads.isSuccess && (!currentId || current.isSuccess)
+        ? {
+            canManage: canManage(role),
+            load: currentLoad,
+            offersLoad: loadOffered(v),
+            live: liveRead(loads.data.loads),
+          }
+        : null,
+    [loads.data, loads.isSuccess, current.isSuccess, currentId, v, role],
+  );
+  const reload = useReloadParam(reloadContext);
   // No current version: nothing to read by subgraph.
   const { drawing, subgraph, setSubgraph } = useDrawing(
     currentId ? v || undefined : null,
@@ -360,6 +383,7 @@ function OntologyOverview() {
                 version={{ ...v, isCurrent: true }}
                 variant="secondary"
                 opened={newLoad}
+                reload={reload}
               />
             )}
             {setup && setup.step !== "draft" && <GenerateButton />}

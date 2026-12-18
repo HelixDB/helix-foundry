@@ -12,6 +12,7 @@ import {
   postToWfe,
   signIn,
   signInToNewWorkspace,
+  splitAndLoad,
   test,
   uploadInData,
 } from "./support/mock";
@@ -452,6 +453,22 @@ test("every main page in both themes", async ({ page }, info) => {
     revision: running.revision,
     cancel: {},
   });
+
+  // That split loaded in full: the current load's subgraphs on the
+  // overview's Loads, one behind, and the Load dialog's Reload subgraphs
+  // opened from its row.
+  await splitAndLoad();
+  await mock.configure({ tablesBehind: { billing: 1 } });
+  await page.goto("/ontology/ont_acme_areas#loads");
+  await expect(
+    page.getByRole("heading", { name: "Subgraphs of the current load" }),
+  ).toBeVisible();
+  await settle(page);
+  await shoot("loads-subgraphs");
+  await page.getByRole("button", { name: "Reload billing" }).click();
+  await expect(page.getByRole("checkbox", { name: /^billing / })).toBeChecked();
+  await shoot("load-dialog-reload");
+  await page.keyboard.press("Escape");
 
   await visit("palette", "/");
   await page.keyboard.press("ControlOrMeta+k");

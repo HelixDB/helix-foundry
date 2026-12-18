@@ -4,14 +4,23 @@ import { readAgentBundle } from "@/web/areas/ontology/model";
 import {
   changedSubgraphs,
   confinement,
+  needsFullLoad,
+  newestReload,
   notConfinedText,
+  offersReload,
+  reloadButtonText,
+  reloadCostText,
+  reloadJobText,
   refusedKinds,
   reloadChoices,
   reloadEnabled,
   reloadParam,
   rowNote,
+  scopeReloadNotes,
   selectionProblem,
   subgraphStatusText,
+  tablesBehindText,
+  tickedParts,
   unconfinedPhrase,
   type ReloadChoices,
   type Unconfined,
@@ -880,6 +889,210 @@ describe("reloadParam", () => {
     ])
       expect(reloadParam("billing", c)).toEqual({ kind: "drop" });
     expect(reloadParam("refunds", ctx)).toEqual({ kind: "drop" });
+  });
+});
+
+// ---------------------------------------------------------------- Screens
+
+describe("offersReload", () => {
+  it("offers it on a current load that carries subgraphs, unless staging", () => {
+    expect(offersReload(load(), false)).toBe(true);
+    expect(offersReload(load(), true)).toBe(false);
+    expect(offersReload(undefined, false)).toBe(false);
+    expect(offersReload(load({ current: false }), false)).toBe(false);
+    expect(offersReload(load({ subgraphs: [] }), false)).toBe(false);
+    expect(offersReload(load({ subgraphs: undefined }), false)).toBe(false);
+  });
+});
+
+describe("the dialog's words", () => {
+  it("counts the subgraphs on its button", () => {
+    expect(reloadButtonText(1)).toBe("Reload 1 subgraph");
+    expect(reloadButtonText(3)).toBe("Reload 3 subgraphs");
+  });
+
+  it("counts the tables the selection re-reads, each mapping once", () => {
+    const rows = (load().subgraphs || []).map((r) => ({
+      name: r.name,
+      row: r,
+      detail: "",
+      changed: false,
+      preselected: false,
+    }));
+    expect(reloadCostText(rows, ["billing"], 20)).toBe(
+      "Re-reads 3 tables; other subgraphs stay as loaded; documents waiting are read within the $20 cap.",
+    );
+    expect(reloadCostText(rows, ["billing", "core"], 20)).toMatch(
+      /^Re-reads 6 tables;/,
+    );
+    // A row without tables counts none, and nothing selected none.
+    expect(
+      reloadCostText([{ ...rows[0], row: { name: "usage" } }], ["usage"], 20),
+    ).toMatch(/^Re-reads 0 tables;/);
+    expect(reloadCostText(rows, [], 5)).toMatch(/within the \$5 cap\.$/);
+  });
+
+  it("says a row's tables, and how many are behind", () => {
+    expect(
+      tablesBehindText(row("billing", { tables: 5, tablesBehind: 3 })),
+    ).toBe("3 of 5 behind");
+    expect(tablesBehindText(row("billing", { tables: 5 }))).toBe("5");
+    expect(tablesBehindText({ name: "billing" })).toBe("0");
+    expect(tablesBehindText({ name: "billing", tablesBehind: 2 })).toBe(
+      "2 of 0 behind",
+    );
+  });
+});
+
+describe("reloadJobText", () => {
+  const job = (more: Partial<GraphJob>): GraphJob =>
+    ({ id: "j", kind: "reload", status: "running", ...more }) as GraphJob;
+
+  it("names one subgraph, or counts several", () => {
+    expect(reloadJobText(job({ subgraphs: ["billing"] }))).toBe(
+      "Reloading `billing`",
+    );
+    expect(reloadJobText(job({ subgraphs: ["billing", "core"] }))).toBe(
+      "Reloading 2 subgraphs",
+    );
+    expect(reloadJobText(job({ subgraphs: undefined }))).toBe(
+      "Reloading 0 subgraphs",
+    );
+  });
+
+  it("says a remap moves the load until it has moved", () => {
+    const l = load();
+    expect(
+      reloadJobText(job({ versionId: "ver_8", subgraphs: ["billing"] }), l, 8),
+    ).toBe("Moving the load to v8");
+    expect(
+      reloadJobText(job({ versionId: "ver_8", subgraphs: ["billing"] }), l),
+    ).toBe("Moving the load to the current version");
+    // Once the load is at the job's version, it reads as a reload.
+    expect(
+      reloadJobText(job({ versionId: "ver_7", subgraphs: ["billing"] }), l, 7),
+    ).toBe("Reloading `billing`");
+  });
+
+  it("says nothing of another kind of job", () => {
+    for (const kind of [
+      "load",
+      "apply",
+      "extract",
+      "resend",
+      "delete",
+    ] as const)
+      expect(reloadJobText(job({ kind }))).toBeUndefined();
+  });
+});
+
+describe("newestReload", () => {
+  const jobs = (...kinds: GraphJob["kind"][]): GraphJob[] =>
+    kinds.map(
+      (kind, i) => ({ id: `j${i}`, kind, status: "succeeded" }) as GraphJob,
+    );
+
+  it("finds a reload under the extracts that followed it", () => {
+    expect(
+      newestReload(load({ jobs: jobs("extract", "resend", "reload", "load") }))
+        ?.id,
+    ).toBe("j2");
+  });
+
+  it("is nothing once a load or an apply wrote the tables since", () => {
+    expect(
+      newestReload(load({ jobs: jobs("load", "reload") })),
+    ).toBeUndefined();
+    expect(
+      newestReload(load({ jobs: jobs("apply", "reload") })),
+    ).toBeUndefined();
+    expect(newestReload(load({ jobs: jobs("extract") }))).toBeUndefined();
+    expect(newestReload(load({ jobs: undefined }))).toBeUndefined();
+    expect(newestReload(undefined)).toBeUndefined();
+  });
+});
+
+describe("needsFullLoad", () => {
+  it("is a reload whose words ask for a full load", () => {
+    expect(
+      needsFullLoad(
+        "v8 changes the ontology in a way the load can't take in place: `Invoice.amount` changed type; load v8 in full",
+      ),
+    ).toBe(true);
+    expect(
+      needsFullLoad(
+        "the load no longer holds this snapshot; load it again in full",
+      ),
+    ).toBe(true);
+  });
+
+  it("isn't one Helix already loads in full by itself, or none", () => {
+    expect(
+      needsFullLoad(
+        "the reload stopped part way; Helix is loading v8 again in full",
+      ),
+    ).toBe(false);
+    expect(needsFullLoad("")).toBe(false);
+    expect(needsFullLoad(undefined)).toBe(false);
+  });
+});
+
+describe("scopeReloadNotes", () => {
+  const l = load({
+    id: "load_1",
+    subgraphs: [
+      row("billing", { status: "FOUNDRY_LOAD_SUBGRAPH_STATUS_RELOADING" }),
+      row("usage", { status: "FOUNDRY_LOAD_SUBGRAPH_STATUS_FAILED" }),
+      row("core", { status: "FOUNDRY_LOAD_SUBGRAPH_STATUS_PARTIAL" }),
+      row("refunds"),
+    ],
+  });
+
+  it("notes each subgraph read that is reloading, failed or partly read", () => {
+    expect(
+      scopeReloadNotes(["billing", "usage", "core", "refunds"], l, "load_1"),
+    ).toEqual([
+      "`billing` was being reloaded",
+      "`usage`’s last reload failed",
+      "`core` is partly read",
+    ]);
+    // Once each, and nothing for a name the load doesn't carry.
+    expect(scopeReloadNotes(["core", "core", "gone"], l, "load_1")).toEqual([
+      "`core` is partly read",
+    ]);
+  });
+
+  it("notes nothing for another load's answer", () => {
+    expect(scopeReloadNotes(["billing"], l, "load_2")).toEqual([]);
+    expect(scopeReloadNotes(["billing"], l, undefined)).toEqual([]);
+    expect(
+      scopeReloadNotes(["billing"], { ...l, current: false }, "load_1"),
+    ).toEqual([]);
+    expect(scopeReloadNotes(["billing"], undefined, "load_1")).toEqual([]);
+    expect(
+      scopeReloadNotes(["billing"], { ...l, subgraphs: undefined }, "load_1"),
+    ).toEqual([]);
+  });
+});
+
+describe("tickedParts", () => {
+  it("sets code apart from the words around it", () => {
+    expect(tickedParts("reload `billing` now")).toEqual([
+      { text: "reload " },
+      { code: "billing" },
+      { text: " now" },
+    ]);
+    expect(tickedParts("`a` and `b`")).toEqual([
+      { code: "a" },
+      { text: " and " },
+      { code: "b" },
+    ]);
+  });
+
+  it("keeps an unmatched or empty backtick plain", () => {
+    expect(tickedParts("it's `open")).toEqual([{ text: "it's `open" }]);
+    expect(tickedParts("``")).toEqual([{ text: "``" }]);
+    expect(tickedParts("")).toEqual([]);
   });
 });
 

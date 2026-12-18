@@ -936,3 +936,164 @@ export function reloadParam(
     ? { kind: "open", subgraph: name }
     : { kind: "drop" };
 }
+
+// ---------------------------------------------------------------- Screens
+
+/**
+ * Whether the Load dialog offers Reload subgraphs: never when it only
+ * stages a load; else when the current `load` carries its subgraphs (a
+ * reload at its own version, or, when its `remapVersionId` is the dialog's
+ * version, a remap to it).
+ *
+ * @example
+ * offersReload({ id: "l1", current: true, subgraphs: [{ name: "billing" }] }, false); // true
+ * offersReload({ id: "l1", current: true, subgraphs: [{ name: "billing" }] }, true); // false
+ */
+export const offersReload = (
+  load: FoundryLoad | undefined,
+  stageOnly: boolean,
+) => !stageOnly && !!load?.current && !!load.subgraphs?.length;
+
+/**
+ * The dialog's Reload button: "Reload 1 subgraph", "Reload 3 subgraphs".
+ *
+ * @example
+ * reloadButtonText(2); // "Reload 2 subgraphs"
+ */
+export const reloadButtonText = (n: number) =>
+  `Reload ${plural(n, "subgraph")}`;
+
+/**
+ * What a reload of `selected` re-reads and spends, in a line: the tables
+ * their mappings read (a table two of them read counts for each), every
+ * other subgraph as loaded, and the documents waiting within the load's
+ * cap of `capUsd` dollars.
+ *
+ * @example
+ * reloadCostText(rows, ["billing"], 20); // "Re-reads 3 tables; other subgraphs stay as loaded; documents waiting are read within the $20 cap."
+ */
+export function reloadCostText(
+  rows: readonly ReloadRow[],
+  selected: readonly string[],
+  capUsd: number,
+): string {
+  const tables = rows
+    .filter((r) => selected.includes(r.name))
+    .reduce((n, r) => n + (r.row.tables || 0), 0);
+  return `Re-reads ${plural(tables, "table")}; other subgraphs stay as loaded; documents waiting are read within the $${capUsd} cap.`;
+}
+
+/**
+ * A subgraph's tables on the Loads page: "5", or "3 of 5 behind".
+ *
+ * @example
+ * tablesBehindText({ name: "billing", tables: 5, tablesBehind: 3 }); // "3 of 5 behind"
+ */
+export const tablesBehindText = (r: FoundryLoadSubgraph) =>
+  (r.tablesBehind || 0) > 0
+    ? `${r.tablesBehind} of ${r.tables || 0} behind`
+    : String(r.tables || 0);
+
+/**
+ * A live job of a load in words, where the load's jobs are shown: a
+ * reload by what it reloads, or, while it still moves the load to another
+ * version (its version isn't the load's yet), "Moving the load to vN"
+ * (`toVersion`, the job's version's number, when known). Undefined for a
+ * job that isn't a reload.
+ *
+ * @example
+ * reloadJobText({ id: "j", kind: "reload", subgraphs: ["billing"] }); // "Reloading `billing`"
+ * reloadJobText({ id: "j", kind: "reload", subgraphs: ["a", "b"] }); // "Reloading 2 subgraphs"
+ * reloadJobText({ id: "j", kind: "reload", versionId: "v8", subgraphs: ["a"] }, { id: "l", versionId: "v7" }, 8); // "Moving the load to v8"
+ */
+export function reloadJobText(
+  job: GraphJob,
+  load?: FoundryLoad,
+  toVersion?: number,
+): string | undefined {
+  if (job.kind !== "reload") return undefined;
+  if (load?.versionId && job.versionId && job.versionId !== load.versionId)
+    return `Moving the load to ${toVersion !== undefined ? `v${toVersion}` : "the current version"}`;
+  const [one, ...more] = job.subgraphs || [];
+  return one && !more.length
+    ? `Reloading \`${one}\``
+    : `Reloading ${plural((job.subgraphs || []).length, "subgraph")}`;
+}
+
+/**
+ * The newest job of `load` that wrote its tables, when it is a reload:
+ * what the job dock and the overview say of a reload once it ended. Jobs
+ * are newest first; an extract or resend that followed writes no tables.
+ *
+ * @example
+ * newestReload({ id: "l", jobs: [{ id: "e", kind: "extract" }, { id: "r", kind: "reload" }] })?.id; // "r"
+ */
+export function newestReload(load: FoundryLoad | undefined) {
+  const wrote = load?.jobs?.find(
+    (j) => j.kind === "load" || j.kind === "apply" || j.kind === "reload",
+  );
+  return wrote?.kind === "reload" ? wrote : undefined;
+}
+
+/**
+ * Whether a failed reload's words ask for a full load: a remap the load
+ * can't take in place, one that also changes subgraphs not selected, or a
+ * snapshot the load no longer holds. Not a reload that stopped part way,
+ * after which Helix loads the version again in full by itself.
+ *
+ * @example
+ * needsFullLoad("v8 changes the ontology in a way the load can't take in place: `Invoice.amount` changed type; load v8 in full"); // true
+ * needsFullLoad("the reload stopped part way; Helix is loading v8 again in full"); // false
+ */
+export const needsFullLoad = (error: string | undefined) =>
+  /\bload (v\d+|it again) in full\b/.test(error || "");
+
+/**
+ * The muted notes under an answer that read some subgraphs of the current
+ * `load` (its scope's names): one for each whose row says it was being
+ * reloaded, its last reload failed, or it is partly read. None for another
+ * load's answer (`questionLoadId`), or a load that carries no subgraphs.
+ *
+ * @example
+ * scopeReloadNotes(["billing"], load, "l1"); // ["`billing` was being reloaded"]
+ */
+export function scopeReloadNotes(
+  names: readonly string[],
+  load: FoundryLoad | undefined,
+  questionLoadId: string | undefined,
+): string[] {
+  if (!load?.current || !questionLoadId || load.id !== questionLoadId)
+    return [];
+  const rows = new Map((load.subgraphs || []).map((r) => [r.name, r]));
+  return [...new Set(names)].flatMap((name) => {
+    switch (rows.get(name)?.status) {
+      case "FOUNDRY_LOAD_SUBGRAPH_STATUS_RELOADING":
+        return [`\`${name}\` was being reloaded`];
+      case "FOUNDRY_LOAD_SUBGRAPH_STATUS_FAILED":
+        return [`\`${name}\`’s last reload failed`];
+      case "FOUNDRY_LOAD_SUBGRAPH_STATUS_PARTIAL":
+        return [`\`${name}\` is partly read`];
+      default:
+        return [];
+    }
+  });
+}
+
+/**
+ * Text with `code` spans, as the server and these words write names: the
+ * plain parts and the code parts in order, for a screen to set the code
+ * apart. An unmatched backtick stays plain.
+ *
+ * @example
+ * tickedParts("reload `billing` now"); // [{ text: "reload " }, { code: "billing" }, { text: " now" }]
+ */
+export function tickedParts(
+  text: string,
+): ({ text: string } | { code: string })[] {
+  return text
+    .split(/(`[^`]+`)/)
+    .filter(Boolean)
+    .map((part) =>
+      /^`[^`]+`$/.test(part) ? { code: part.slice(1, -1) } : { text: part },
+    );
+}
