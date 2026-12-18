@@ -8551,7 +8551,9 @@ const GOOGLE_ADS_METRICS =
   "impressions clicks interactions cost_micros conversions conversions_value all_conversions all_conversions_value view_through_conversions";
 
 // google_ads.go's tables: each keyed as the backend keys it, with
-// customer_id first and a daily table's date and month after it.
+// customer_id first and a daily table's date and month after it. A link
+// of two columns to one table (an ad's or a keyword's days) is its key to
+// that table's two-column key.
 const googleAdsTables: {
   name: string;
   key: string[];
@@ -8586,6 +8588,14 @@ const googleAdsTables: {
       41,
     ],
     [
+      "asset_groups",
+      ["asset_group_id"],
+      "asset_group_id campaign_id name status primary_status ad_strength final_urls",
+      { campaign_id: "campaigns" },
+      false,
+      7,
+    ],
+    [
       "ads",
       ["ad_group_id", "ad_id"],
       "ad_group_id ad_id campaign_id type name status ad_strength approval_status final_urls headlines descriptions",
@@ -8610,6 +8620,46 @@ const googleAdsTables: {
       6,
     ],
     [
+      "labels",
+      ["label_id"],
+      "label_id name status description background_color",
+      {},
+      false,
+      5,
+    ],
+    [
+      "campaign_labels",
+      ["campaign_id", "label_id"],
+      "campaign_id label_id",
+      { campaign_id: "campaigns", label_id: "labels" },
+      false,
+      9,
+    ],
+    [
+      "ad_group_labels",
+      ["ad_group_id", "label_id"],
+      "ad_group_id label_id",
+      { ad_group_id: "ad_groups", label_id: "labels" },
+      false,
+      17,
+    ],
+    [
+      "ad_labels",
+      ["ad_group_id", "ad_id", "label_id"],
+      "ad_group_id ad_id label_id",
+      { ad_group_id: "ads", ad_id: "ads", label_id: "labels" },
+      false,
+      22,
+    ],
+    [
+      "keyword_labels",
+      ["ad_group_id", "criterion_id", "label_id"],
+      "ad_group_id criterion_id label_id",
+      { ad_group_id: "keywords", criterion_id: "keywords", label_id: "labels" },
+      false,
+      40,
+    ],
+    [
       "campaign_daily",
       ["campaign_id", "date"],
       `campaign_id ${GOOGLE_ADS_METRICS}`,
@@ -8624,6 +8674,22 @@ const googleAdsTables: {
       { ad_group_id: "ad_groups" },
       true,
       14965,
+    ],
+    [
+      "ad_daily",
+      ["ad_group_id", "ad_id", "date"],
+      `ad_group_id ad_id campaign_id ${GOOGLE_ADS_METRICS}`,
+      { ad_group_id: "ads", ad_id: "ads" },
+      true,
+      31208,
+    ],
+    [
+      "keyword_daily",
+      ["ad_group_id", "criterion_id", "date"],
+      `ad_group_id criterion_id campaign_id ${GOOGLE_ADS_METRICS}`,
+      { ad_group_id: "keywords", criterion_id: "keywords" },
+      true,
+      87344,
     ],
     [
       "search_terms_daily",
@@ -8646,6 +8712,14 @@ const googleAdsTables: {
       { campaign_id: "campaigns" },
       true,
       9022,
+    ],
+    [
+      "shopping_product_daily",
+      ["campaign_id", "ad_group_id", "product_item_id", "date"],
+      "campaign_id ad_group_id product_item_id impressions clicks cost_micros conversions conversions_value",
+      { campaign_id: "campaigns", ad_group_id: "ad_groups" },
+      true,
+      26530,
     ],
     [
       "conversions_daily",
