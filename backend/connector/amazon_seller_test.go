@@ -92,6 +92,7 @@ type amazonFake struct {
 	kioskPages   int
 	kioskEmpty   bool
 	kioskEnd     string         // every query ends so: CANCELLED, or FATAL with an error document
+	kioskNoASIN  bool           // a by-ASIN result also holds a group without an ASIN
 	invalid      map[string]int // an operation's next answers are 400
 	foreignDocs  bool           // report documents are on another host
 	extraTab     bool           // the FBA returns report has a row with an extra value
@@ -496,6 +497,9 @@ func (f *amazonFake) file(w http.ResponseWriter, id string) {
 		group := `"groupByKey":{"marketplaceId":"` + marketplace + `"}`
 		if strings.Contains(query, "asin parentAsin") {
 			group = `"groupByKey":{"marketplaceId":"` + marketplace + `","asin":"B0001-` + id + `","parentAsin":"P1","brand":"Acme"}`
+			if f.kioskNoASIN {
+				group = `"groupByKey":{"marketplaceId":"` + marketplace + `","asin":null,"brand":"Acme"},"metrics":{"sales":{"unitsOrdered":{"value":1}}}},{` + group
+			}
 		}
 		_, _ = fmt.Fprintf(w, `{"startDate":%q,"endDate":%q,"metrics":[{%s,"metrics":{"sales":{"orderedProductSales":{"amount":{"amount":120.5,"currencyCode":"EUR"}},`+
 			`"unitsOrdered":{"value":3},"ordersShippedWithRevenue":{"unitsWithValue":{"units":2,"value":{"amount":80,"currencyCode":"EUR"}}}},`+
@@ -1070,6 +1074,12 @@ func TestAmazonSellerSync(t *testing.T) {
 			t.Fatalf("queries = %v", f.queries)
 		}
 		f = newAmazonFake(t)
+		f.kioskNoASIN = true
+		rows, err = amazonSync(t, f, `,"marketplace_ids":["`+amazonDE+`"]`, "sales_traffic_asin_daily")
+		if err != nil || len(rows) != 1 || rows[0]["asin"] != "B0001-kd1" || rows[0]["ordered_product_sales"] != 120.5 {
+			t.Fatalf("a group without an ASIN: rows = %v, %v", rows, err)
+		}
+		f = newAmazonFake(t)
 		f.kioskEmpty = true
 		if rows, err := amazonSync(t, f, "", "sales_traffic_daily"); err != nil || len(rows) != 0 {
 			t.Fatalf("a query without data = %v, %v", rows, err)
@@ -1213,9 +1223,10 @@ func TestAmazonSellerHelpers(t *testing.T) {
 		"groupByKey": map[string]any{"marketplaceId": amazonUK}}}}, false); err == nil {
 		t.Fatal("a result of another marketplace")
 	}
-	if _, err := amazonKioskRows(amazonDE, map[string]any{"startDate": "2026-01-01", "metrics": []any{map[string]any{
-		"groupByKey": map[string]any{}}}}, true); err == nil {
-		t.Fatal("a result by ASIN without one")
+	if rows, err := amazonKioskRows(amazonDE, map[string]any{"startDate": "2026-01-01", "metrics": []any{
+		map[string]any{"groupByKey": map[string]any{}}, map[string]any{"groupByKey": map[string]any{"asin": ""}},
+		map[string]any{"groupByKey": map[string]any{"asin": "B0002"}}}}, true); err != nil || len(rows) != 1 || rows[0]["asin"] != "B0002" {
+		t.Fatalf("a result by ASIN with groups of none: %v, %v", rows, err)
 	}
 	c := &amazonClient{base: "https://sellingpartnerapi-eu.amazon.com"}
 	for raw, want := range map[string]bool{"https://tortuga-prod-eu.s3-eu-west-1.amazonaws.com/doc?sig=x": true,
