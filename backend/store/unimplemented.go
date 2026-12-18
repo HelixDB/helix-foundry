@@ -381,6 +381,10 @@ func (u Unimplemented) ListStrandedConnectorCursors(context.Context, []string, i
 	u.unimplemented("ListStrandedConnectorCursors")
 	return nil, nil
 }
+func (u Unimplemented) ListCancelledFirstReads(context.Context, []string, time.Duration, int) ([]*model.Connector, error) {
+	u.unimplemented("ListCancelledFirstReads")
+	return nil, nil
+}
 func (u Unimplemented) ClearConnectorCursor(context.Context, string, json.RawMessage) error {
 	u.unimplemented("ClearConnectorCursor")
 	return nil

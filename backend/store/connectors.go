@@ -500,6 +500,45 @@ ORDER BY c.id LIMIT ?`, append(args, limit)...)
 	return out, rows.Err()
 }
 
+// ListCancelledFirstReads lists connectors of kinds with no change cursor
+// that had a sync cancelled in the last within after one of its attempts
+// began (attempts > 0), and have no live sync. Such a sync was a first read
+// that may have taken something on the source, such as a replication slot,
+// and stored no cursor to say so, so ListStrandedConnectorCursors never
+// finds it: one cancelled while it waited for a retry has no worker left to
+// give it back. A connector with a live sync is left to that sync, whose
+// own first read takes the slot up again. Driven by the cancelled syncs
+// (connector_syncs_claim_idx's status), which are few.
+func (s *mysqlDB) ListCancelledFirstReads(ctx context.Context, kinds []string, within time.Duration, limit int) ([]*model.Connector, error) {
+	if len(kinds) == 0 {
+		return nil, nil
+	}
+	args := make([]any, 0, len(kinds)+2)
+	for _, k := range kinds {
+		args = append(args, k)
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT "+connectorColumns+`
+FROM connectors c
+WHERE c.change_cursor IS NULL AND c.kind IN (`+idPlaceholders(len(kinds))+`)
+  AND c.id IN (SELECT s.connector_id FROM connector_syncs s
+    WHERE s.status = 'cancelled' AND s.attempts > 0 AND s.finished_at > NOW(6) - INTERVAL ? MICROSECOND)
+  AND NOT EXISTS (SELECT 1 FROM connector_syncs s WHERE s.connector_id = c.id AND s.active_key = 1)
+ORDER BY c.id LIMIT ?`, append(args, within.Microseconds(), limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("list cancelled first reads: %w", err)
+	}
+	defer rows.Close()
+	var out []*model.Connector
+	for rows.Next() {
+		c, err := scanConnector(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan cancelled first read: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 // ClearConnectorCursor forgets cursor once what it held on the source is
 // released. A cursor a sync has since replaced, or one a live sync is
 // reading, stays.

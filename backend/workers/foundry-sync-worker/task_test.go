@@ -51,8 +51,15 @@ type queue struct {
 	offered  []string
 	kinds    []model.FoundryGraphJobKind
 	stranded []*model.Connector
-	// strandedKinds are the kinds the release tick asked about.
+	// strandedKinds are the kinds the release tick asked about; strandedErr
+	// fails that list.
 	strandedKinds []string
+	strandedErr   error
+	// cancelledReads are the cancelled first reads the release tick lists,
+	// cancelledErr fails that list, and cancelledWithin is the window asked.
+	cancelledReads  []*model.Connector
+	cancelledErr    error
+	cancelledWithin time.Duration
 	// purges are the purge rows, in age order; held the documents a live
 	// load holds, and purgedBy the before the sweep last listed them with.
 	purges   []*model.FoundryDocumentPurge
@@ -68,8 +75,9 @@ type queue struct {
 	// finishErrs fail the next finishes, one each; a finish or a requeue
 	// with its context done fails as the database's would. requeued are
 	// the syncs given back uncounted.
-	finishErrs []error
-	requeued   []string
+	finishErrs  []error
+	requeued    []string
+	requeueErrs []error
 	// statuses are what GetConnectorSync reads of a sync, by id; live are the
 	// connectors with a live sync.
 	statuses map[string]model.ConnectorSyncStatus
@@ -136,10 +144,23 @@ func (p *prefixes) DeletePrefix(_ context.Context, prefix string) error {
 	return nil
 }
 
+func (q *queue) ListCancelledFirstReads(_ context.Context, kinds []string, within time.Duration, _ int) ([]*model.Connector, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.cancelledWithin = within
+	if q.cancelledErr != nil {
+		return nil, q.cancelledErr
+	}
+	return q.cancelledReads, nil
+}
+
 func (q *queue) ListStrandedConnectorCursors(_ context.Context, kinds []string, _ int) ([]*model.Connector, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.strandedKinds = kinds
+	if q.strandedErr != nil {
+		return nil, q.strandedErr
+	}
 	return q.stranded, nil
 }
 
@@ -297,6 +318,11 @@ func (q *queue) RequeueConnectorSync(ctx context.Context, id, _ string) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(q.requeueErrs) > 0 {
+		err := q.requeueErrs[0]
+		q.requeueErrs = q.requeueErrs[1:]
 		return err
 	}
 	q.requeued = append(q.requeued, id)
@@ -479,6 +505,54 @@ func TestFoundrySyncWorker(t *testing.T) {
 				task.drainWait(context.Background())
 				if !slices.Equal(r.released, c.want) || len(q.outcomes) != 0 {
 					t.Fatalf("released %v, outcomes %v; want released %v and no outcome", r.released, q.outcomes, c.want)
+				}
+			})
+		}
+	})
+	// A renewal is one of three ways a cancel reaches the attempt: a write
+	// it makes past the cancel (a table, its finish) can be refused first,
+	// and so can the give-back as the worker stops. Each gives the slot
+	// back; a refusal from a lease another worker took gives nothing.
+	t.Run("gives back what a first read took whichever write meets the cancel", func(t *testing.T) {
+		refusedWrite := func(context.Context, *model.ConnectorSync) (syncer.Result, error) {
+			return syncer.Result{}, &syncer.Failure{Message: "write table customers: not found", Err: store.ErrNotFound}
+		}
+		for _, c := range []struct {
+			name    string
+			status  model.ConnectorSyncStatus
+			run     func(stop context.CancelFunc) runner
+			finish  []error
+			requeue []error
+			want    []string
+		}{
+			{"a table write is refused", model.ConnectorSyncCancelled,
+				func(context.CancelFunc) runner { return refusedWrite }, []error{store.ErrNotFound}, nil, []string{"c1"}},
+			{"the finish of a read that ended is refused", model.ConnectorSyncCancelled,
+				func(context.CancelFunc) runner { return done(3) }, []error{store.ErrNotFound}, nil, []string{"c1"}},
+			{"the give-back as the worker stops is refused", model.ConnectorSyncCancelled,
+				func(stop context.CancelFunc) runner {
+					return func(runCtx context.Context, _ *model.ConnectorSync) (syncer.Result, error) {
+						stop()
+						<-runCtx.Done()
+						return syncer.Result{}, &syncer.Failure{Message: "the sync was stopped", Err: runCtx.Err()}
+					}
+				}, nil, []error{store.ErrNotFound}, []string{"c1"}},
+			{"another worker took the lease", model.ConnectorSyncRunning,
+				func(context.CancelFunc) runner { return refusedWrite }, []error{store.ErrNotFound}, nil, nil},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				q := newQueue(&model.ConnectorSync{ID: "s1", ConnectorID: "c1", Attempts: 1})
+				q.statuses, q.finishErrs, q.requeueErrs = map[string]model.ConnectorSyncStatus{"s1": c.status}, c.finish, c.requeue
+				q.connectors = map[string]*model.Connector{"c1": {ID: "c1", Kind: "postgres"}}
+				ctx, stop := context.WithCancel(context.Background())
+				defer stop()
+				task := newTask(q, c.run(stop))
+				r := &releases{}
+				task.releaser, task.releaseKinds = r, []string{"postgres"}
+				task.drainWait(ctx)
+				if !slices.Equal(r.released, c.want) || len(q.outcomes) != 0 || len(q.requeued) != 0 {
+					t.Fatalf("released %v, outcomes %v, requeued %v; want released %v and nothing recorded",
+						r.released, q.outcomes, q.requeued, c.want)
 				}
 			})
 		}
@@ -997,6 +1071,34 @@ func TestFoundrySyncRelease(t *testing.T) {
 		task.release(context.Background())
 		if !slices.Equal(r.released, []string{"c1", "c3"}) || !slices.Equal(q.strandedKinds, []string{"postgres"}) {
 			t.Fatalf("released = %v, asked for kinds %v", r.released, q.strandedKinds)
+		}
+	})
+	// A first read cancelled while it waited for a retry has no attempt
+	// left to give its slot back: the tick does, for a while after the
+	// cancel, and a list that fails leaves the other list's releases.
+	t.Run("releases first reads cancelled since the last ticks", func(t *testing.T) {
+		q := newQueue()
+		q.stranded = []*model.Connector{{ID: "c1", Kind: "postgres"}}
+		q.cancelledReads = []*model.Connector{{ID: "c2", Kind: "postgres"}}
+		task := newTask(q, nil)
+		r := &releases{}
+		task.releaser, task.releaseKinds = r, []string{"postgres"}
+		task.release(context.Background())
+		if !slices.Equal(r.released, []string{"c1", "c2"}) || q.cancelledWithin != cancelledReleaseWindow {
+			t.Fatalf("released = %v, asked within %v", r.released, q.cancelledWithin)
+		}
+
+		q.strandedErr = errors.New("connection refused")
+		r.released = nil
+		task.release(context.Background())
+		if !slices.Equal(r.released, []string{"c2"}) {
+			t.Fatalf("released = %v past a failed stranded list, want c2", r.released)
+		}
+		q.strandedErr, q.cancelledErr = nil, errors.New("connection refused")
+		r.released = nil
+		task.release(context.Background())
+		if !slices.Equal(r.released, []string{"c1"}) {
+			t.Fatalf("released = %v past a failed cancelled list, want c1", r.released)
 		}
 	})
 	t.Run("asks nothing when no kind holds anything", func(t *testing.T) {

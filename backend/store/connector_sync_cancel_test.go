@@ -184,6 +184,76 @@ func TestCancelConnectorSync(t *testing.T) {
 		assert.WithinDuration(t, time.Now(), *due, 5*time.Second, "a first refresh is due at once")
 	})
 
+	// A first read cancelled while it waited for a retry has no worker left
+	// to give back the slot its attempt took, and stored no cursor for the
+	// stranded-cursor release to find: the release tick lists it.
+	t.Run("lists first reads cancelled after an attempt began", func(t *testing.T) {
+		ctx := context.Background()
+		db := newTestStore(t)
+		ws := id26("CANCEL-FR")
+		firstRead := func(tag, kind string) (*model.Connector, *model.ConnectorSync) {
+			c := &model.Connector{
+				ID: id26("CFR-" + tag), WorkspaceID: ws, Kind: kind, Name: "First read " + tag, Config: json.RawMessage(`{}`),
+				SecretCiphertext: []byte("sealed"), SecretKeyID: "k1", SecretHint: "h",
+			}
+			require.NoError(t, db.CreateConnector(ctx, c))
+			require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("CFRS-" + tag), ConnectorID: c.ID, WorkspaceID: ws}))
+			claimed, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute, 1)
+			require.NoError(t, err)
+			require.Equal(t, c.ID, claimed.ConnectorID)
+			retry := time.Now().Add(time.Hour)
+			require.NoError(t, db.FinishConnectorSync(ctx, claimed.ID, "worker-1", model.ConnectorSyncOutcome{RetryAt: &retry, Error: "timed out"}))
+			return c, claimed
+		}
+
+		rows := int64(1)
+		followed := cdcConnector(t, db, ws, "followed", "postgres", `{"slot":"helix_foundry_f"}`,
+			model.ConnectorSyncOutcome{Status: model.ConnectorSyncSucceeded, RowsSynced: &rows})
+		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("CFRS-followed2"), ConnectorID: followed.ID, WorkspaceID: ws}))
+		claimed, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute, 1)
+		require.NoError(t, err)
+		require.Equal(t, followed.ID, claimed.ConnectorID)
+		_, err = db.CancelConnectorSync(ctx, ws, claimed.ID, nil, time.Hour)
+		require.NoError(t, err)
+
+		retried, retriedSync := firstRead("retried", "postgres")
+		_, err = db.CancelConnectorSync(ctx, ws, retriedSync.ID, nil, time.Hour)
+		require.NoError(t, err)
+
+		_, stripeSync := firstRead("stripe", "stripe")
+		_, err = db.CancelConnectorSync(ctx, ws, stripeSync.ID, nil, time.Hour)
+		require.NoError(t, err)
+
+		syncing, syncingSync := firstRead("syncing", "postgres")
+		_, err = db.CancelConnectorSync(ctx, ws, syncingSync.ID, nil, time.Hour)
+		require.NoError(t, err)
+		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("CFRS-syncing2"), ConnectorID: syncing.ID, WorkspaceID: ws}))
+
+		never := &model.Connector{ID: id26("CFR-never"), WorkspaceID: ws, Kind: "postgres", Name: "Never read", Config: json.RawMessage(`{}`),
+			SecretCiphertext: []byte("sealed"), SecretKeyID: "k1", SecretHint: "h"}
+		require.NoError(t, db.CreateConnector(ctx, never))
+		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("CFRS-never"), ConnectorID: never.ID, WorkspaceID: ws}))
+		_, err = db.CancelConnectorSync(ctx, ws, id26("CFRS-never"), nil, time.Hour)
+		require.NoError(t, err)
+
+		listed, err := db.ListCancelledFirstReads(ctx, []string{"postgres"}, time.Hour, 10)
+		require.NoError(t, err)
+		var ids []string
+		for _, c := range listed {
+			ids = append(ids, c.ID)
+		}
+		assert.Equal(t, []string{retried.ID}, ids,
+			"another kind, a connector with a live sync, a sync no attempt began and a connector with a cursor are left alone")
+
+		time.Sleep(20 * time.Millisecond)
+		listed, err = db.ListCancelledFirstReads(ctx, []string{"postgres"}, 10*time.Millisecond, 10)
+		require.NoError(t, err)
+		assert.Empty(t, listed, "a cancel older than the window is no longer listed")
+		listed, err = db.ListCancelledFirstReads(ctx, nil, time.Hour, 10)
+		require.NoError(t, err)
+		assert.Empty(t, listed, "no kinds lists nothing")
+	})
+
 	t.Run("a sync that ended, another workspace's or none is refused", func(t *testing.T) {
 		ctx := context.Background()
 		db := newTestStore(t)

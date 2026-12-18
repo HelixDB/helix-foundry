@@ -77,6 +77,7 @@ type syncQueue interface {
 	QueueFoundryReread(ctx context.Context, workspaceID, ontologyID string, classes []string, job *model.FoundryGraphJob,
 		budget model.FoundryGraphBudget, now time.Time) (bool, error)
 	ListStrandedConnectorCursors(ctx context.Context, kinds []string, limit int) ([]*model.Connector, error)
+	ListCancelledFirstReads(ctx context.Context, kinds []string, within time.Duration, limit int) ([]*model.Connector, error)
 	ListFoundryDocumentPurges(ctx context.Context, before time.Time, limit int) ([]*model.FoundryDocumentPurge, error)
 	DeleteFoundryDocumentPurge(ctx context.Context, documentID string) error
 	ListFoundryEventBatchPurges(ctx context.Context, deletedBefore time.Time, limit int) ([]*model.FoundryEventBatch, error)
@@ -127,6 +128,13 @@ const maxRateLimitWait = 6 * time.Hour
 // releaseEvery is how often stranded cursors are released; a source that
 // can't be reached is tried again at the next tick.
 const releaseEvery = 10 * time.Minute
+
+// cancelledReleaseWindow is how long after a first read is cancelled the
+// release tick gives back what it took: a few ticks, so a source that can't
+// be reached at one is tried at the next, without dialling a database that
+// holds nothing for long. A worker down for longer leaves the slot to the
+// connector's next first read.
+const cancelledReleaseWindow = time.Hour
 
 // releaseTimeout bounds one connector's release, which dials its source.
 const releaseTimeout = 30 * time.Second
@@ -282,8 +290,10 @@ func (t *Task) Start(ctx context.Context) error {
 func (t *Task) Stop(ctx context.Context) error { return t.worker.Stop(ctx) }
 
 // release drops what deleted and paused connectors still hold on their
-// sources: a PostgreSQL replication slot no sync reads keeps WAL until the
-// customer's disk fills. One whose source refuses is tried again next tick.
+// sources, and what first reads cancelled in the last cancelledReleaseWindow
+// took (ListCancelledFirstReads): a PostgreSQL replication slot no sync reads
+// keeps WAL until the customer's disk fills. One whose source refuses is
+// tried again next tick.
 func (t *Task) release(ctx context.Context) {
 	if len(t.releaseKinds) == 0 {
 		return
@@ -291,9 +301,12 @@ func (t *Task) release(ctx context.Context) {
 	stranded, err := t.queue.ListStrandedConnectorCursors(ctx, t.releaseKinds, sweepBatch)
 	if err != nil {
 		log.From(ctx).Warn("list stranded connector cursors failed", "err", err)
-		return
 	}
-	for _, c := range stranded {
+	cancelled, err := t.queue.ListCancelledFirstReads(ctx, t.releaseKinds, cancelledReleaseWindow, sweepBatch)
+	if err != nil {
+		log.From(ctx).Warn("list cancelled first reads failed", "err", err)
+	}
+	for _, c := range append(stranded, cancelled...) {
 		releaseCtx, cancel := context.WithTimeout(ctx, releaseTimeout)
 		err := t.releaser.Release(releaseCtx, c)
 		cancel()
@@ -412,6 +425,9 @@ func (t *Task) process(ctx context.Context, sync *model.ConnectorSync) {
 				return t.queue.RequeueConnectorSync(ctx, sync.ID, t.workerID)
 			}); err != nil {
 				log.From(ctx).Warn("give back a connector sync failed", "sync", sync.ID, "err", err)
+				if errors.Is(err, store.ErrNotFound) {
+					t.releaseCancelled(ctx, sync)
+				}
 				return
 			}
 			syncRuns.WithLabelValues("requeued").Inc()
@@ -425,6 +441,11 @@ func (t *Task) process(ctx context.Context, sync *model.ConnectorSync) {
 		return t.queue.FinishConnectorSync(ctx, sync.ID, t.workerID, outcome)
 	}); err != nil {
 		log.From(ctx).Warn("finish connector sync failed", "sync", sync.ID, "err", err)
+		if errors.Is(err, store.ErrNotFound) {
+			// Cancelled while the attempt ended: a write it made past the
+			// cancel was refused before a renewal saw it, or the finish was.
+			t.releaseCancelled(ctx, sync)
+		}
 		return
 	}
 	switch {
@@ -441,16 +462,22 @@ func (t *Task) process(ctx context.Context, sync *model.ConnectorSync) {
 
 // releaseCancelled gives back what a cancelled first read took on its
 // source, as a first read that fails for good does (syncer.Run): it stored
-// no cursor, so no release tick would find its replication slot, which
-// keeps WAL until the customer's disk fills. Only a sync someone cancelled:
-// a lease another worker took is that worker's read, which uses the slot.
-// And only while the connector has no live sync, a follow-up or one asked
-// for since, whose own first read takes the slot up again; a source that
-// refuses, or a read here that fails, leaves it for that next first read.
+// no cursor, so no stranded-cursor release finds its replication slot,
+// which keeps WAL until the customer's disk fills. It runs on every way a
+// cancel reaches the attempt: a renewal that finds the lease gone, a write
+// the attempt made past the cancel (its finish, or a give-back as the
+// worker stops). Only a sync someone cancelled: a lease another worker
+// took is that worker's read, which uses the slot. And only while the
+// connector has no live sync, a follow-up or one asked for since, whose
+// own first read takes the slot up again. A source that refuses, or a read
+// here that fails, is left to the release tick (releaseCancelledReads),
+// which also finds a first read cancelled while it waited for a retry.
 func (t *Task) releaseCancelled(ctx context.Context, sync *model.ConnectorSync) {
 	if len(t.releaseKinds) == 0 {
 		return
 	}
+	// Past the worker's stop too: a stop is no reason to strand the slot.
+	ctx = context.WithoutCancel(ctx)
 	ended, err := t.queue.GetConnectorSync(ctx, sync.WorkspaceID, sync.ID)
 	if err != nil || ended.Status != model.ConnectorSyncCancelled {
 		return
