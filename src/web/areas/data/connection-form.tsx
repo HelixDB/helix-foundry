@@ -80,6 +80,9 @@ import {
   type DatabaseProvider,
   type SlackCredential,
 } from "./model";
+import { useOntologyNames } from "../documents/sets";
+import { mapsTablesText } from "../ontology/model";
+import { useTableMappings } from "./mapped-tables";
 import { useSignInStart } from "./sign-in";
 import { SyncChoice } from "./sync-choice";
 import {
@@ -432,6 +435,13 @@ export function ConnectionForm({
       !!account &&
       account.userId !== user.id &&
       storedLeftOut.some((t) => !leftOut.has(t));
+  // The ontologies whose current versions map a table it leaves out: their
+  // loads and automatic refreshes fail until that changes.
+  const leftOutMapped = useTableMappings(
+    connector?.id || "",
+    connector && excludable ? [...leftOut] : [],
+    useOntologyNames(),
+  );
   const toggleLeftOut = (table: string, synced: boolean) => {
     setLeftOut((s) => {
       const next = new Set(s);
@@ -3182,7 +3192,7 @@ export function ConnectionForm({
               role={leftOutProblem ? "alert" : undefined}
             >
               {leftOutProblem ||
-                "Untick a table to leave it out: Helix never reads or stores it. The next sync removes what it holds, with any documents written from it, and ontologies that refresh automatically drop its records then; other ontologies keep them until their next load. Only whole tables can be left out, not columns."}
+                "Untick a table to leave it out: Helix never reads or stores it. The next sync removes what it holds, with any documents written from it, and ontologies that refresh automatically drop its records then, and other ontologies at their next load, unless a version maps the table: its loads then fail, naming it, and the current load serves on until the version is revised, or the table is ticked and synced again. Only whole tables can be left out, not columns."}
               {!discovered &&
                 !leftOutProblem &&
                 " Test the connection to see tables added since."}
@@ -3190,6 +3200,11 @@ export function ConnectionForm({
                 !reasons &&
                 ` This key cannot read: ${unavailable.join(", ")}.`}
             </p>
+            {!leftOutProblem && leftOutMapped.length > 0 && (
+              <p className="small error-text" role="status">
+                {`${mapsTablesText(leftOutMapped)}: ${leftOutMapped.length === 1 ? "its" : "their"} loads and automatic refreshes fail, naming the tables, until ${leftOutMapped.length === 1 ? "the version is" : "the versions are"} revised to stop mapping them, or they are ticked and synced again.`}
+              </p>
+            )}
             {reasons && cantRead}
           </fieldset>
         )}

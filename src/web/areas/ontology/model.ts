@@ -1213,6 +1213,52 @@ export function fileMapping(
   };
 }
 
+/**
+ * The tables of connector `connectorId` that `version` maps, in `ids`'
+ * order: `ids` names each table the caller asks about by its agent source
+ * id (agentSourceId), which an agent bundle's mappings name; Definition v1
+ * names the connector and the table. A mapped table that leaves the
+ * workspace (left out, or its connection deleted) fails the version's loads
+ * and automatic refreshes for good, naming it, until the version is
+ * revised or the table is synced again.
+ *
+ * @example
+ * const ids = new Map([["src_a", "customers"], ["src_b", "orders"]]);
+ * connectorTablesMapped({ id: "v", definition: { format: "agent_bundle", mappings_toml: '[mappings.c]\nsource = "src_a"' } }, "c1", ids);
+ * // ["customers"]
+ */
+export function connectorTablesMapped(
+  version: OntologyVersion,
+  connectorId: string,
+  ids: ReadonlyMap<string, string>,
+): string[] {
+  const read = versionTables(version);
+  return [...ids].flatMap(([sourceId, table]) =>
+    read.some((r) =>
+      r.kind === "agent"
+        ? r.sourceId === sourceId
+        : r.connectorId === connectorId && r.table === table,
+    )
+      ? [table]
+      : [],
+  );
+}
+
+/**
+ * "Renewals’s version 3 maps customers", "Renewals’s version 3 maps
+ * customers and orders; Billing’s version 1 maps orders": which
+ * ontologies' current versions map which tables (connectorTablesMapped).
+ */
+export const mapsTablesText = (
+  rows: readonly { ontology: string; version?: number; tables: string[] }[],
+) =>
+  rows
+    .map(
+      (r) =>
+        `${r.ontology}’s version ${r.version ?? ""} maps ${andList(r.tables)}`,
+    )
+    .join("; ");
+
 // ---------------------------------------------------------------- Sources matrix
 
 /**

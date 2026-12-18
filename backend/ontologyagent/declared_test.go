@@ -382,11 +382,11 @@ func TestSourcesDeclared(t *testing.T) {
 	// A load's first attempt (no pins yet, its read recorded) and its retries
 	// (pinned) send none.
 	cache.Dir = GraphCache
-	first, pins, err := cache.Pinned(context.Background(), "ws-1", tables[:1], nil, nil, func([]model.FoundryLoadSource) error { return nil })
+	first, pins, err := cache.Pinned(context.Background(), "ws-1", tables[:1], nil, nil, nil, func([]model.FoundryLoadSource) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, _, err := cache.Pinned(context.Background(), "ws-1", tables[:1], nil, pins, nil)
+	again, _, err := cache.Pinned(context.Background(), "ws-1", tables[:1], nil, nil, pins, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,7 @@ import {
 import {
   agentGraph,
   agentSourceId,
+  connectorTablesMapped,
   byDegree,
   fileMapping,
   fieldText,
@@ -24,6 +25,7 @@ import {
   loadSources,
   MAX_GENERATION_SETS,
   mappingSource,
+  mapsTablesText,
   ontologyConnections,
   parseAgentMappings,
   parseAgentOntology,
@@ -953,6 +955,69 @@ props = ["term_months", "amount", "amount"]
     expect(
       fileMapping("doc_1", "b", { id: "v", documentSetIds: ["g"] }),
     ).toEqual({ kind: "none" });
+  });
+
+  it("tells which of a connection's tables a version maps", async () => {
+    const [customers, orders] = await Promise.all([
+      agentSourceId("conn_1", "customers"),
+      agentSourceId("conn_1", "orders"),
+    ]);
+    const ids = new Map([
+      [customers, "customers"],
+      [orders, "orders"],
+    ]);
+    const bundle = (mappings: string) => ({
+      id: "v",
+      definition: { format: "agent_bundle", mappings_toml: mappings },
+    });
+    expect(
+      connectorTablesMapped(
+        bundle(
+          `[mappings.c]\nsource = "${orders}"\n[mappings.d]\nsource = "doc_1"\n`,
+        ),
+        "conn_1",
+        ids,
+      ),
+    ).toEqual(["orders"]);
+    // Another connection's table of the same name is another source.
+    const other = await agentSourceId("conn_2", "orders");
+    expect(
+      connectorTablesMapped(
+        bundle(`[mappings.c]\nsource = "${other}"\n`),
+        "conn_1",
+        ids,
+      ),
+    ).toEqual([]);
+    // Mappings that don't read map nothing.
+    expect(connectorTablesMapped(bundle("[mappings"), "conn_1", ids)).toEqual(
+      [],
+    );
+    // Definition v1 names the connector and the table.
+    const stripe = new Map([
+      ["src_x", "customers"],
+      ["src_y", "payouts"],
+    ]);
+    const v1 = { id: "v1", definition: foundryDefinition };
+    expect(connectorTablesMapped(v1, "conn_acme_stripe", stripe)).toEqual([
+      "customers",
+    ]);
+    expect(connectorTablesMapped(v1, "conn_other", stripe)).toEqual([]);
+  });
+
+  it("says which ontologies map which tables", () => {
+    expect(
+      mapsTablesText([
+        { ontology: "Renewals", version: 3, tables: ["customers"] },
+      ]),
+    ).toBe("Renewals’s version 3 maps customers");
+    expect(
+      mapsTablesText([
+        { ontology: "Renewals", version: 3, tables: ["customers", "orders"] },
+        { ontology: "Billing", version: 1, tables: ["orders"] },
+      ]),
+    ).toBe(
+      "Renewals’s version 3 maps customers and orders; Billing’s version 1 maps orders",
+    );
   });
 
   it("reads typed identifiers on a type", () => {
