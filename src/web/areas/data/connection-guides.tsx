@@ -1504,8 +1504,9 @@ db.createUser({
       <li>
         Foundry only reads. It keeps the history from the date you choose (two
         years back by default; orders older than two years come from Amazon’s
-        archive), but Amazon serves settlement reports for 90 days and sales and
-        traffic for two years. Amazon builds about one report a minute for an
+        archive), but Amazon serves settlement reports for 90 days and
+        transactions and sales and traffic for two years (transactions read
+        before then are kept). Amazon builds about one report a minute for an
         app, so the first sync takes about a minute for each month of orders and
         returns, and each full read builds them all again, settlement reports of
         the last 90 days included. In between, each sync reads the orders
