@@ -9303,11 +9303,12 @@ function discoverAmazonSeller(
   if (
     start < yearsBack(utcMidnight(now), 2) &&
     (ok.has("transactions") ||
+      ok.has("financial_event_groups") ||
       ok.has("sales_traffic_daily") ||
       ok.has("settlement_lines"))
   )
     warnings.push(
-      "Amazon serves transactions and sales and traffic for the last 2 years and settlement reports for the last 90 days, whatever the history start; transactions read before then are kept, and orders older than 2 years come from Amazon's archived-orders report",
+      "Amazon serves transactions, payouts and sales and traffic for the last 2 years and settlement reports for the last 90 days, whatever the history start; what earlier syncs read before then is kept, and orders older than 2 years come from Amazon's archived-orders report",
     );
   // amazonFirstReadWarning: a report a window of each windowed report
   // table, one a marketplace for listings and catalog items, seven for
