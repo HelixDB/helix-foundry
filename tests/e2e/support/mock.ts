@@ -308,7 +308,9 @@ export const mock = {
       | "interrupted"
       | "not_confined"
       | "outside_selection"
-      | "budget_exhausted";
+      | "budget_exhausted"
+      // Reloads end as they would again.
+      | null;
     remapInPlace?: boolean;
     tablesBehind?: Record<string, number>;
     reloadBlocked?: Record<string, string>;
