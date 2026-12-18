@@ -1,6 +1,7 @@
 package syncer
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -27,6 +28,8 @@ type sevdeskBooks struct {
 	mu    sync.Mutex
 	lists map[string][]map[string]any
 	asked []string
+	// refuse answers a list's path with its status instead.
+	refuse map[string]int
 }
 
 // sevdeskSettings record every table but contacts, invoices and their
@@ -83,6 +86,11 @@ func (b *sevdeskBooks) serve(t *testing.T) string {
 		}
 		if r.URL.Path == "/Tools/bookkeepingSystemVersion" {
 			answer(map[string]any{"objects": map[string]any{"version": "2.0"}})
+			return
+		}
+		if status := b.refuse[r.URL.Path]; status != 0 {
+			w.WriteHeader(status)
+			answer(map[string]any{"error": map[string]any{"message": "refused"}})
 			return
 		}
 		rows, ok := b.lists[r.URL.Path]
@@ -366,6 +374,100 @@ func TestSevdeskTaxRules(t *testing.T) {
 		t.Fatalf("mode = %s, changed = %v", res.Mode, res.Changed)
 	}
 	check("Steuerpflichtige Umsätze")
+}
+
+// TestSevdeskTaxRulesOfRecordedSettings syncs a connector whose settings a
+// test recorded before tax rules existed, so they say nothing of them: each
+// sync asks sevdesk for one rule first. Readable, the rules are stored; a
+// list sevdesk then refuses fails that table alone, the other tables
+// syncing, and a connector whose first sync finds them refused syncs the
+// rest without them.
+func TestSevdeskTaxRulesOfRecordedSettings(t *testing.T) {
+	long := time.Date(2024, time.March, 1, 9, 0, 0, 0, time.FixedZone("CET", 3600))
+	settings := func(t *testing.T) string {
+		var s connector.SevdeskSettings
+		if err := json.Unmarshal([]byte(sevdeskSettings(t)), &s); err != nil {
+			t.Fatal(err)
+		}
+		delete(s.Unreadable, "tax_rules")
+		raw, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	books := func() *sevdeskBooks {
+		b := &sevdeskBooks{lists: map[string][]map[string]any{}, refuse: map[string]int{}}
+		b.put("/Contact", sevdeskRecord("Contact", 5, long, long, map[string]any{"name": "Acme GmbH"}))
+		b.put("/Invoice", sevdeskRecord("Invoice", 101, long, long, map[string]any{"status": "200",
+			"taxRule": map[string]any{"id": "1", "objectName": "TaxRule"}, "contact": map[string]any{"id": "5", "objectName": "Contact"}}))
+		b.put("/InvoicePos", sevdeskRecord("InvoicePos", 201, long, long, map[string]any{"invoice": map[string]any{"id": "101", "objectName": "Invoice"}}))
+		b.put("/TaxRule", map[string]any{"id": "1", "objectName": "TaxRule", "name": "Umsatzsteuerpflichtige Umsätze", "code": "USTPFL_UMS_EINN",
+			"countryClient": map[string]any{"id": "1", "objectName": "StaticCountry"}, "countryContactType": "DE"})
+		return b
+	}
+	taxRuleAsks := func(b *sevdeskBooks) int {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		n := 0
+		for _, path := range b.asked {
+			if path == "/TaxRule" {
+				n++
+			}
+		}
+		b.asked = nil
+		return n
+	}
+
+	t.Run("readable rules are stored, and a refusal later fails them alone", func(t *testing.T) {
+		b := books()
+		f := sevdeskFixtureOf(t, "pro", settings(t), b)
+		if res := f.run(t, "sync-1"); res.Mode != model.ConnectorSyncFull {
+			t.Fatalf("mode = %s", res.Mode)
+		}
+		if tables := slices.Sorted(maps.Keys(f.store.tables)); !slices.Equal(tables, []string{"contacts", "invoice_positions", "invoices", "tax_rules"}) {
+			t.Fatalf("tables = %v", tables)
+		}
+		// The ask for one rule, then the read of them all.
+		if n := taxRuleAsks(b); n != 2 {
+			t.Fatalf("asked /TaxRule %d times", n)
+		}
+
+		b.refuse["/TaxRule"] = http.StatusNotFound
+		b.put("/Contact", sevdeskRecord("Contact", 5, long, time.Now(), map[string]any{"name": "Acme Holding GmbH"}))
+		res, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || fl.Message !=
+			"table tax_rules can't be synced: sevdesk no longer serves /TaxRule, which is not part of its published API; the other tables synced" {
+			t.Fatalf("failure = %+v", fl)
+		}
+		if !slices.Contains(res.Changed, "contacts") || !strings.Contains(strings.Join(f.snapshotRows(t, "contacts"), ""), "Acme Holding GmbH") {
+			t.Fatalf("changed = %v, contacts = %v", res.Changed, f.snapshotRows(t, "contacts"))
+		}
+		// Asked once, never read, and its stored rows stay.
+		if n := taxRuleAsks(b); n != 1 || f.store.tables["tax_rules"] == nil {
+			t.Fatalf("asked /TaxRule %d times, tables = %v", n, slices.Sorted(maps.Keys(f.store.tables)))
+		}
+	})
+	for name, status := range map[string]int{"refused": http.StatusForbidden, "empty": 0} {
+		empty := status == 0
+		t.Run("a first sync whose ask finds them "+name+" syncs the rest", func(t *testing.T) {
+			b := books()
+			b.refuse["/TaxRule"] = status
+			if empty {
+				b.lists["/TaxRule"] = nil
+			}
+			f := sevdeskFixtureOf(t, "pro", settings(t), b)
+			if res := f.run(t, "sync-1"); res.Mode != model.ConnectorSyncFull {
+				t.Fatalf("mode = %s", res.Mode)
+			}
+			if tables := slices.Sorted(maps.Keys(f.store.tables)); !slices.Equal(tables, []string{"contacts", "invoice_positions", "invoices"}) {
+				t.Fatalf("tables = %v", tables)
+			}
+			if n := taxRuleAsks(b); n != 1 {
+				t.Fatalf("asked /TaxRule %d times", n)
+			}
+		})
+	}
 }
 
 // TestSevdeskLiveSyncs runs the real account of FOUNDRY_LIVE_SEVDESK

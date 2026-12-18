@@ -101,7 +101,7 @@ func TestSevdeskLive(t *testing.T) {
 				t.Errorf("%s: no preview of a seeded table", table)
 			}
 		}
-		// A sync of those settings asks the version alone.
+		// A sync of those settings asks the version and one tax rule, and lists the same tables.
 		synced, err := k.Discover(ctx, Source{Secret: account.Token, ForSync: true, Settings: d.Settings})
 		if err != nil || !slices.Equal(tableNames(synced), want) {
 			t.Fatalf("a sync's tables = %v, %v", tableNames(synced), err)

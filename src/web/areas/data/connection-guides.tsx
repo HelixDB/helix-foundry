@@ -762,7 +762,7 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         document uses it. A voucher, invoice, credit note or order names its
         rule by that id (tax_rule_id), so a voucher position reaches its rule
         through its voucher, never by the rule’s name, which may change.
-        Accounts still on bookkeeping system 1.0 have no tax rules.
+        sevdesk accounts still on bookkeeping system 1.0 have no tax rules.
       </li>
       <li>
         sevdesk’s API has no BWA, SuSa or EÜR. Foundry never runs its DATEV

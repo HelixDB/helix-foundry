@@ -31,8 +31,11 @@ import (
 // outside sevdesk's published API (CheckAccountTransactionLog,
 // AccountingType) and the lists a token may not read only when a person
 // tests the connection, recording what it found in the settings, which
-// syncs then follow without asking again (SevdeskSettings). A connector
-// that chooses its tables asks sevdesk for those lists alone.
+// syncs then follow without asking again (SevdeskSettings); tax rules
+// (TaxRule), which settings recorded before them say nothing of, a sync
+// asks for one row unless a test found them unreadable (sevdeskTable's
+// late). A connector that chooses its tables asks sevdesk for those lists
+// alone.
 //
 // Tax rules (TaxRule, also outside the published API) are sevdesk's own
 // list, the same for every account of a country: each invoice, credit note,
@@ -128,8 +131,14 @@ const (
 // published API (unpublished) is asked only by a test while it may be gone.
 // A list of bookkeeping system 2.0 alone (system2, why it is unavailable on
 // 1.0) is never asked of a 1.0 account. sevdesk's own list, which every
-// account has rows of (fixed, what the table holds in words), fails a read
-// that finds none rather than empty the table.
+// account has rows of (fixed, what the table holds in words), is unavailable
+// when a test or a sync's ask finds none, and fails a read that finds none
+// rather than empty the table. A table added after tests began recording
+// what a token can't read (late) is one that settings recorded before it say
+// nothing of: a sync of recorded settings that don't name it asks it for
+// one row first, so a list sevdesk refuses this account is unavailable, not
+// a failure of the whole sync. Settings say nothing of a readable table
+// either, so such a sync asks it each time: one request more.
 type sevdeskTable struct {
 	name, path  string
 	query       url.Values
@@ -138,6 +147,7 @@ type sevdeskTable struct {
 	unpublished bool
 	system2     string
 	fixed       string
+	late        bool
 }
 
 var sevdeskTables = []sevdeskTable{
@@ -166,7 +176,7 @@ var sevdeskTables = []sevdeskTable{
 	// The booking accounts of bookkeeping system 1.0, which older positions name.
 	{name: "accounting_types", path: "/AccountingType", key: "id", unpublished: true},
 	// The tax rules documents name (taxRule), every one sevdesk has, by id.
-	{name: "tax_rules", path: "/TaxRule", key: "id", unpublished: true, system2: sevdeskLegacyTaxRules, fixed: "tax rules"},
+	{name: "tax_rules", path: "/TaxRule", key: "id", unpublished: true, system2: sevdeskLegacyTaxRules, fixed: "tax rules", late: true},
 	{name: "parts", path: "/Part", key: "id"},
 	{name: "tags", path: "/Tag", key: "id"},
 	{name: "tag_relations", path: "/TagRelation", key: "id"},
@@ -292,9 +302,10 @@ const (
 // recorded) then asks each chosen list for a few rows (never a list the
 // settings don't sync): a list the token may not read, or an unpublished
 // one sevdesk no longer serves, is unavailable, and the settings returned
-// record them beside the choice. A sync of recorded settings asks nothing
-// more. Accounts and tax rules are unavailable on bookkeeping system 1.0,
-// which a test warns of.
+// record them beside the choice. A sync of recorded settings asks only the
+// late lists they don't name, for one row, and records what it found for
+// that sync alone (the syncer stores no settings). Accounts and tax rules
+// are unavailable on bookkeeping system 1.0, which a test warns of.
 func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	settings, err := sevdeskSettingsOf(src.Settings)
 	if err != nil {
@@ -305,27 +316,32 @@ func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	if err != nil {
 		return Discovery{}, err
 	}
-	unreadable, previews := settings.Unreadable, map[string][]json.RawMessage{}
-	probe := !src.ForSync || unreadable == nil
+	// probe is a test, or a sync of settings no test recorded: it asks each
+	// chosen list. A sync of recorded settings asks only the late lists they
+	// don't name (sevdeskTable's late), and so asked says it asked any.
+	probe := !src.ForSync || settings.Unreadable == nil
+	unreadable, previews, asked := maps.Clone(settings.Unreadable), map[string][]json.RawMessage{}, probe
 	if probe {
 		unreadable = map[string]string{}
-		limit := 5
-		if src.ForSync {
-			limit = 1
+	}
+	limit := 5
+	if src.ForSync {
+		limit = 1
+	}
+	for _, t := range sevdeskTables {
+		_, recorded := unreadable[t.name]
+		if !settings.chosen(t.name) || legacy && t.system2 != "" || !probe && (recorded || !t.late) {
+			continue
 		}
-		for _, t := range sevdeskTables {
-			if !settings.chosen(t.name) || legacy && t.system2 != "" {
-				continue
-			}
-			rows, reason, err := c.probe(ctx, t, limit)
-			switch {
-			case err != nil:
-				return Discovery{}, err
-			case reason != "":
-				unreadable[t.name] = reason
-			default:
-				previews[t.name] = rows
-			}
+		asked = true
+		rows, reason, err := c.probe(ctx, t, limit)
+		switch {
+		case err != nil:
+			return Discovery{}, err
+		case reason != "":
+			unreadable[t.name] = reason
+		default:
+			previews[t.name] = rows
 		}
 	}
 	objects := make([]saasTable, 0, len(sevdeskTables))
@@ -354,7 +370,7 @@ func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	if legacy {
 		d.Warnings = append(d.Warnings, "this account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types")
 	}
-	if probe {
+	if asked {
 		d.Settings = encodeJSON(SevdeskSettings{Tables: settings.Tables, Unreadable: unreadable})
 	}
 	return d, nil
@@ -369,6 +385,7 @@ func (k *sevdeskKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 	if err := r.all(ctx); err != nil {
 		return table, err
 	}
+	// Discover found rows here this sync; none now is a read gone wrong.
 	if t.fixed != "" && len(r.seen) == 0 {
 		return table, refused(fmt.Errorf("%s listed no rows", t.path), "sevdesk listed no %s; Helix will read them again", t.fixed)
 	}
@@ -538,6 +555,9 @@ func (c *sevdeskClient) probe(ctx context.Context, t sevdeskTable, limit int) ([
 	rows, _, err := sevdeskAnswer(t, query, status, body)
 	if err != nil {
 		return nil, "", err
+	}
+	if t.fixed != "" && len(rows) == 0 {
+		return nil, fmt.Sprintf("sevdesk lists no %s for this account", t.fixed), nil
 	}
 	previews := make([]json.RawMessage, 0, min(len(rows), 5))
 	for _, row := range rows[:min(len(rows), 5)] {

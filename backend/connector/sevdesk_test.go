@@ -393,17 +393,31 @@ func TestSevdeskDiscover(t *testing.T) {
 			t.Fatalf("settings = %s", d.Settings)
 		}
 
-		// A sync of those settings asks only the version: no list, so none answers an error.
+		// A sync of those settings asks the version and one tax rule (readable
+		// tax rules are named nowhere in settings), no other list, so none
+		// answers an error; it keeps what the test recorded.
 		before := len(a.calls)
 		synced, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, ForSync: true, Settings: d.Settings})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if calls := a.calls[before:]; len(calls) != 1 || !strings.HasPrefix(calls[0], "/Tools/bookkeepingSystemVersion") {
+		if calls := a.calls[before:]; len(calls) != 2 || !strings.HasPrefix(calls[0], "/Tools/bookkeepingSystemVersion") ||
+			!strings.HasPrefix(calls[1], "/TaxRule?") || !strings.Contains(calls[1], "limit=1&") {
 			t.Fatalf("a sync asked %v", calls)
 		}
-		if !slices.Equal(synced.Unavailable, want) || synced.Settings != nil || synced.Tables[0].Preview != nil {
+		if !slices.Equal(synced.Unavailable, want) || string(synced.Settings) != string(d.Settings) || synced.Tables[0].Preview != nil {
 			t.Fatalf("sync discovery = %+v", synced)
+		}
+		// Settings that name tax rules unreadable never ask them.
+		var recorded SevdeskSettings
+		if err := json.Unmarshal(d.Settings, &recorded); err != nil {
+			t.Fatal(err)
+		}
+		recorded.Unreadable["tax_rules"] = "the sevdesk user this token belongs to may not read tax rules; use an administrator's API token"
+		before = len(a.calls)
+		if synced, err = k.Discover(ctx, Source{Secret: sevdeskTestToken, ForSync: true, Settings: encodeJSON(recorded)}); err != nil ||
+			len(a.calls)-before != 1 || synced.Settings != nil || !slices.Contains(unavailableNames(synced), "tax_rules") {
+			t.Fatalf("sync = %+v, %v, calls = %v", synced, err, a.calls[before:])
 		}
 	})
 	t.Run("a sync of settings no test recorded asks the lists itself", func(t *testing.T) {
@@ -990,6 +1004,78 @@ func TestSevdeskTaxRules(t *testing.T) {
 			if !strings.HasPrefix(call, "/Tools/bookkeepingSystemVersion") && !strings.HasPrefix(call, "/TaxRule?") {
 				t.Fatalf("asked %s", call)
 			}
+		}
+	})
+	t.Run("a test that finds no rules says so, and its settings keep syncs off them", func(t *testing.T) {
+		a := books(t)
+		a.lists["/TaxRule"] = nil
+		k := sevdeskTestKind(t, a.serve())
+		d, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"tables":["vouchers","tax_rules"]}`)})
+		if err != nil || !slices.Equal(d.Unavailable, []Unavailable{{"tax_rules", "sevdesk lists no tax rules for this account"}}) ||
+			string(d.Settings) != `{"tables":["vouchers","tax_rules"],"unreadable":{"tax_rules":"sevdesk lists no tax rules for this account"}}` {
+			t.Fatalf("discovery = %+v, %s, %v", d.Unavailable, d.Settings, err)
+		}
+		before := a.requests("/TaxRule")
+		if synced, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, ForSync: true, Settings: d.Settings}); err != nil ||
+			!slices.Equal(unavailableNames(synced), []string{"tax_rules"}) || a.requests("/TaxRule") != before {
+			t.Fatalf("a sync: %+v, %v, asked /TaxRule %d more", synced.Unavailable, err, a.requests("/TaxRule")-before)
+		}
+	})
+	// Settings a test recorded before tax rules existed say nothing of them:
+	// a sync asks for one rule, so a list sevdesk refuses, or holds none of,
+	// is unavailable for that sync rather than failing it.
+	t.Run("a sync of settings recorded before tax rules asks one rule", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			status int
+			empty  bool
+			reason string
+		}{
+			{"readable", 0, false, ""},
+			{"dropped", http.StatusNotFound, false, "sevdesk no longer serves /TaxRule, which is not part of its published API"},
+			{"refused", http.StatusBadRequest, false, "sevdesk no longer serves /TaxRule, which is not part of its published API"},
+			{"forbidden", http.StatusForbidden, false, "the sevdesk user this token belongs to may not read tax rules; use an administrator's API token"},
+			{"empty", 0, true, "sevdesk lists no tax rules for this account"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				a := books(t)
+				sevdeskEveryList(a)
+				a.status["/TaxRule"] = tc.status
+				if tc.empty {
+					a.lists["/TaxRule"] = nil
+				}
+				k := sevdeskTestKind(t, a.serve())
+				old := `{"unreadable":{"transaction_bookings":"sevdesk no longer serves /CheckAccountTransactionLog, which is not part of its published API"}}`
+				d, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, ForSync: true, Settings: json.RawMessage(old)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var calls []string
+				for _, call := range a.calls {
+					if !strings.HasPrefix(call, "/Tools/bookkeepingSystemVersion") {
+						calls = append(calls, call)
+					}
+				}
+				if len(calls) != 1 || !strings.HasPrefix(calls[0], "/TaxRule?") || !strings.Contains(calls[0], "limit=1&") {
+					t.Fatalf("a sync asked %v", calls)
+				}
+				want := []Unavailable{{"transaction_bookings", "sevdesk no longer serves /CheckAccountTransactionLog, which is not part of its published API"}}
+				if tc.reason != "" {
+					want = append(want, Unavailable{"tax_rules", tc.reason})
+				}
+				if !slices.Equal(d.Unavailable, want) || findTable(t, d, "vouchers").Preview != nil {
+					t.Fatalf("unavailable = %v", d.Unavailable)
+				}
+				// The sync goes on with what it found; the next test records it.
+				var settings SevdeskSettings
+				if err := json.Unmarshal(d.Settings, &settings); err != nil || len(settings.Unreadable) != len(want) ||
+					settings.Unreadable["tax_rules"] != tc.reason {
+					t.Fatalf("settings = %s, %v", d.Settings, err)
+				}
+				if fks := findTable(t, d, "vouchers").ForeignKeys; slices.Contains(fks, foreignKey("tax_rule_id", "tax_rules", "id")) != (tc.reason == "") {
+					t.Fatalf("vouchers = %v", fks)
+				}
+			})
 		}
 	})
 }
