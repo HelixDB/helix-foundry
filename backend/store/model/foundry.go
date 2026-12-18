@@ -260,6 +260,10 @@ const (
 	// FoundryLoadKeptSources is a version that reads other document sets,
 	// tables or table files than the load's.
 	FoundryLoadKeptSources FoundryLoadKeptWhy = "sources"
+	// FoundryLoadKeptReloading is a load a subgraph reload is writing: the
+	// reload holds the versions it was queued with, so nothing moves the
+	// load until it ends.
+	FoundryLoadKeptReloading FoundryLoadKeptWhy = "reloading"
 )
 
 // FoundryLoadJobs is what a load's jobs show: the newest few, and the count
@@ -963,6 +967,12 @@ const (
 	// person's approval of a held claim queues it, so the engine writes what
 	// the approval releases from the review the load keeps, at no cost.
 	FoundryGraphJobResend FoundryGraphJobKind = "resend"
+	// FoundryGraphJobReload brings subgraphs of the current load up to date
+	// in place (FoundryReload): the tables their mappings read at their
+	// newest snapshots, every other mapped table at the snapshot the load
+	// holds, then extracts the documents it waits for, as an apply does. A
+	// person asks for it; a sync never queues one.
+	FoundryGraphJobReload FoundryGraphJobKind = "reload"
 )
 
 // FoundryGraphJobStatus is where a graph job is in its run.
@@ -1095,8 +1105,16 @@ type FoundryGraphJob struct {
 	// IndexesPendingSince is when the job's attempts began finding an index
 	// still building, kept across those retries; nil while none is pending.
 	IndexesPendingSince *time.Time
-	// Sources are the snapshots a load job reads, pinned on its first attempt.
+	// Sources are the snapshots a load job reads, pinned on its first
+	// attempt; a reload's, pinned when it is queued.
 	Sources []FoundryLoadSource
+	// Reload is a reload job's selection, and for a remap the version its
+	// load moves from: set exactly when Kind is FoundryGraphJobReload.
+	Reload *FoundryReload
+	// GraphTouchedAt is when an attempt of the job first sent the engine an
+	// Ingest, as the job was claimed: nil while none has (a reload's,
+	// store.MarkFoundryGraphJobTouched).
+	GraphTouchedAt *time.Time
 	// Origin and RefreshesLoadID are written to the load a load job creates;
 	// a claim reads both back from the job's load.
 	Origin          FoundryLoadOrigin
@@ -1153,6 +1171,13 @@ type FoundryGraphJobOutcome struct {
 	// job's fold): only such an attempt's failure counts against the move
 	// (store failFoundryLoadMove), not one that failed before it.
 	MoveSent bool
+	// GraphUntouched, only on a reload that ends failed with its tables not
+	// in, means no attempt of the job sent the engine an Ingest (the job as
+	// claimed had no GraphTouchedAt) and this one stopped before or at a
+	// refusal the engine gives before it writes: the load is as it was, so
+	// no full refresh follows. The worker alone can tell: this attempt
+	// marks the job touched as it sends its Ingest.
+	GraphUntouched bool
 	// ModelUnread, only with Status budget_exhausted, means the model left
 	// documents unread, not a budget: a workspace's own provider refused its
 	// key or quota, or the model failed documents the run sent. A load job's
@@ -1174,10 +1199,12 @@ type FoundryGraphNext struct {
 	// ResendID is the id of the resend job queued when the current load owes
 	// documents one (FoundryLoadResend) and nothing else goes first.
 	ResendID string
-	// RefreshID is the id of the full refresh load an apply queues: in its
-	// place when it failed before its tables were in, or after it when the
-	// load it brought up to date was built before RebuildBefore (a rebuild of
-	// the same snapshots, which the rebuild then compares it with).
+	// RefreshID is the id of the full refresh load an apply or a reload
+	// queues: in its place when it failed before its tables were in (a
+	// reload only once an attempt of it sent an Ingest), or, for an apply,
+	// after it when the load it brought up to date was built before
+	// RebuildBefore (a rebuild of the same snapshots, which the rebuild then
+	// compares it with).
 	RefreshID     string
 	RebuildBefore time.Time
 	Budget        FoundryGraphBudget
