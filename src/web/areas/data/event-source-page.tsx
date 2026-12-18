@@ -561,7 +561,7 @@ export function EventSourceTextField({
   const save = async () => {
     setConfirming("pending");
     try {
-      const saved = await setEventTextField(id, source.id, next);
+      const saved = await setEventTextField(id, source, next);
       await Promise.all(
         ["connectors", "document-sets"].map((key) =>
           qc.invalidateQueries({ queryKey: [id, key] }),
