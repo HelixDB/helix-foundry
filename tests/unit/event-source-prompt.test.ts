@@ -10,6 +10,7 @@ import {
   eventSourcePrompt,
   type EventSourcePromptInput,
 } from "@/web/areas/data/event-source-prompt";
+import { isRefusal, validate } from "../../mock/event-pieces";
 
 const input = (
   over: Partial<EventSourcePromptInput> = {},
@@ -777,7 +778,43 @@ describe("clayBodyExample", () => {
     ["  LinkedIn URL! ", "linkedin_url"],
     ["Größe", "größe"],
     ["—", "key"],
+    // The row's own columns are no field of data: the door refuses them.
+    ["ID", "id_column"],
+    ["Id", "id_column"],
+    ["Occurred At", "occurred_at_column"],
+    ["Received at", "received_at_column"],
+    // At most 64 bytes, cut on a character's edge, no underscore left at
+    // the end.
+    ["a".repeat(70), "a".repeat(64)],
+    [`${"a".repeat(63)} b`, "a".repeat(63)],
+    ["ж".repeat(40), "ж".repeat(32)],
   ])("writes column %j as field %j", (column, field) => {
     expect(clayField(column)).toBe(field);
+  });
+
+  it.each([
+    "Domain",
+    "ID",
+    "Occurred At",
+    "Received at",
+    "x".repeat(100),
+    "Ж".repeat(100),
+    "Компания домен сайт ".repeat(5).trim(),
+  ])("gives a body the door takes for key column %j", (keyColumn) => {
+    // Clay fills each column; the key's value is the row's id.
+    const body = clayBodyExample({ keyColumn, textField: "summary" })
+      .split(`/${keyColumn.trim()}`)
+      .join("acme.example")
+      .replace("/Employee Count", "120");
+    const [piece] = JSON.parse(body).pieces;
+    const sent = validate([
+      {
+        id: piece.id,
+        data: new TextEncoder().encode(JSON.stringify(piece.data)),
+      },
+    ]);
+    expect(isRefusal(sent)).toBe(false);
+    expect(piece.id).toBe("acme.example");
+    expect(Object.values(piece.data)).toContain("acme.example");
   });
 });

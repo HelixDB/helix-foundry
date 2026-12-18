@@ -251,22 +251,46 @@ export const eventSourceSendUrl = ({
   sourceId: string;
 }) => `${eventsUrl}/v1/sources/${encodeURIComponent(sourceId)}/pieces`;
 
+// A field of a piece's data is 1 to 64 bytes, and never one of the row's own
+// columns, which the door refuses as a field of data (the backend's
+// events.ValidFieldName).
+const MAX_FIELD_BYTES = 64;
+const ROW_COLUMNS = new Set(["id", "received_at", "occurred_at"]);
+
 /**
  * The field of a piece's data that holds a Clay column's value: its name in
  * lower case, each run of anything but a letter or digit one underscore,
- * none at either end ("key" for a name of none).
+ * none at either end ("key" for a name of none), cut to the 64 bytes of
+ * UTF-8 a field holds (on a character's edge), and `_column` after a name
+ * that is one of the row's own columns (id, received_at, occurred_at),
+ * which no piece's data may carry. So every column gives a field the door
+ * takes.
  *
  * ```ts
  * clayField("Company Domain"); // "company_domain"
  * clayField("  LinkedIn URL! "); // "linkedin_url"
  * clayField("—"); // "key"
+ * clayField("ID"); // "id_column"
+ * clayField("Occurred At"); // "occurred_at_column"
  * ```
  */
-export const clayField = (column: string) =>
-  column
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, "_")
-    .replace(/^_+|_+$/g, "") || "key";
+export const clayField = (column: string) => {
+  const name =
+    column
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, "_")
+      .replace(/^_+|_+$/g, "") || "key";
+  const encoder = new TextEncoder();
+  let cut = "",
+    bytes = 0;
+  for (const char of name) {
+    bytes += encoder.encode(char).length;
+    if (bytes > MAX_FIELD_BYTES) break;
+    cut += char;
+  }
+  cut = cut.replace(/_+$/, "");
+  return ROW_COLUMNS.has(cut) ? `${cut}_column` : cut;
+};
 
 /**
  * The body a Clay HTTP API column sends for each row, as Clay's body editor
