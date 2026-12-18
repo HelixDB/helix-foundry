@@ -701,6 +701,18 @@ export const pausedReason = (c: Pick<Connector, "schedule" | "lastSync">) =>
   isLiveSync(c.lastSync) ? "" : c.schedule?.pausedReason || "";
 
 /**
+ * Whether a connector is manual only (its schedule's `everySeconds` "-1"):
+ * nothing reads its source until someone presses Sync now, so nothing
+ * Foundry does on its own (GitHub's install return included) syncs it.
+ *
+ * @example
+ * manualOnly({ schedule: { everySeconds: "-1" } }); // true
+ * manualOnly({ schedule: { everySeconds: "0" } }); // false
+ */
+export const manualOnly = (c: Pick<Connector, "schedule">) =>
+  c.schedule?.everySeconds === "-1";
+
+/**
  * A connector as a status badge: its newest sync's (syncBadge), unless its
  * account needs signing in again, which stops every sync until it is, or
  * its automatic syncs are paused until someone fixes it (pausedReason). A

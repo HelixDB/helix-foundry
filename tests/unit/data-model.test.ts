@@ -22,6 +22,7 @@ import {
   cdcLine,
   cdcMethod,
   emptyForm,
+  manualOnly,
   newConnection,
   eventCapacity,
   eventSourceLine,
@@ -4903,5 +4904,17 @@ describe("newConnection", () => {
       config,
       syncEverySeconds: "-1",
     });
+  });
+});
+
+describe("manualOnly", () => {
+  it("is a schedule of -1 alone", () => {
+    expect(manualOnly({ schedule: { everySeconds: "-1" } })).toBe(true);
+    expect(manualOnly({ schedule: { everySeconds: "0" } })).toBe(false);
+    expect(manualOnly({ schedule: { everySeconds: "7200" } })).toBe(false);
+    // A pushed source, or a WFE that leaves the default out, has none.
+    expect(manualOnly({ schedule: {} })).toBe(false);
+    expect(manualOnly({ schedule: null })).toBe(false);
+    expect(manualOnly({})).toBe(false);
   });
 });

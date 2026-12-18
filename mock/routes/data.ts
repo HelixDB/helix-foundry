@@ -1075,21 +1075,22 @@ function toConnector(c: StoredConnector): Connector {
       a.name.localeCompare(b.name),
     ),
     lastSync: newest ? toSync(newest) : null,
-    // The mock never syncs by itself: every connection is manual only, and
-    // an API source, which syncs as its pieces arrive, has no schedule, nor
-    // has Slack through Helix's app.
+    // The mock never syncs by itself, but reads each connection's schedule
+    // as the backend does: "0" the plan's interval, "-1" one made manual
+    // only. An API source, which syncs as its pieces arrive, has none.
     // Through Helix's Slack app, Slack's messages queue its syncs: no
     // interval, but a failure for good pauses it as any other.
     schedule:
       c.kind === "events"
         ? null
         : {
-            // A SharePoint Server connection syncs as its gateway pushes.
+            // A SharePoint Server connection syncs as its gateway pushes, and
+            // Slack through Helix's app as Slack sends messages: no interval.
             everySeconds:
               (c.slackApp && !c.slackApp.staged) ||
               c.kind === "sharepoint_server"
                 ? "0"
-                : c.every || "-1",
+                : c.every || "0",
             effectiveEverySeconds: "0",
             nextSyncAt: null,
             pausedReason: c.paused || "",

@@ -4754,6 +4754,12 @@ describe("a create's schedule", () => {
     ).toBeNull();
     expect(syncOf(connector.id).status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
   });
+  it("reads a create without one as the plan's interval", () => {
+    const { connector } = ok<{ connector: Connector }>(
+      call("POST", `${base()}/connectors`, { name: "Billing", config: stripe }),
+    );
+    expect(connector.schedule?.everySeconds).toBe("0");
+  });
   it("keeps the plan's interval or a longer one", () => {
     expect(
       ok<{ connector: Connector }>(createWith("0")).connector.schedule
