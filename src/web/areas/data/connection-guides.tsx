@@ -748,14 +748,21 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         and phone entries and DATEV accounts, invoices, credit notes, orders and
         vouchers with their positions, bank accounts and their transactions,
         which documents each transaction was booked against, the booking
-        accounts, parts and tags. It syncs at most hourly and keeps its requests
-        that fail to a minimum, since sevdesk may block a token that causes
-        errors. Changed contacts, invoices, orders and vouchers are read at each
-        sync; deletions show at the daily full read.
+        accounts, sevdesk’s tax rules, parts and tags. It syncs at most hourly
+        and keeps its requests that fail to a minimum, since sevdesk may block a
+        token that causes errors. Changed contacts, invoices, orders and
+        vouchers are read at each sync; deletions show at the daily full read.
       </li>
       <li>
         Choose the tables to sync before you test, such as only vouchers and
         voucher positions: the test and syncs ask sevdesk for nothing else.
+      </li>
+      <li>
+        Tax rules holds every rule sevdesk has, by its id, whether or not a
+        document uses it. A voucher, invoice, credit note or order names its
+        rule by that id (tax_rule_id), so a voucher position reaches its rule
+        through its voucher, never by the rule’s name, which may change. sevdesk
+        accounts still on bookkeeping system 1.0 have no tax rules.
       </li>
       <li>
         sevdesk’s API has no BWA, SuSa or EÜR. Foundry never runs its DATEV

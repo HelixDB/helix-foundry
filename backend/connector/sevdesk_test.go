@@ -345,6 +345,14 @@ func TestSevdeskDiscover(t *testing.T) {
 		if accounts := findTable(t, d, "accounts"); !slices.Equal(accounts.PrimaryKey, []string{"account_datev_id"}) {
 			t.Fatalf("accounts = %+v", accounts)
 		}
+		for _, name := range []string{"invoices", "credit_notes", "orders", "vouchers"} {
+			if fks := findTable(t, d, name).ForeignKeys; !slices.Contains(fks, foreignKey("tax_rule_id", "tax_rules", "id")) {
+				t.Fatalf("%s names no tax rule: %v", name, fks)
+			}
+		}
+		if rules := findTable(t, d, "tax_rules"); !slices.Equal(rules.PrimaryKey, []string{"id"}) || len(rules.Preview) != 1 {
+			t.Fatalf("tax_rules = %+v", rules)
+		}
 		positions := findTable(t, d, "voucher_positions")
 		if !slices.Contains(positions.ForeignKeys, foreignKey("account_datev_id", "accounts", "account_datev_id")) ||
 			!slices.Contains(positions.ForeignKeys, foreignKey("accounting_type_id", "accounting_types", "id")) {
@@ -385,17 +393,31 @@ func TestSevdeskDiscover(t *testing.T) {
 			t.Fatalf("settings = %s", d.Settings)
 		}
 
-		// A sync of those settings asks only the version: no list, so none answers an error.
+		// A sync of those settings asks the version and one tax rule (readable
+		// tax rules are named nowhere in settings), no other list, so none
+		// answers an error; it keeps what the test recorded.
 		before := len(a.calls)
 		synced, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, ForSync: true, Settings: d.Settings})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if calls := a.calls[before:]; len(calls) != 1 || !strings.HasPrefix(calls[0], "/Tools/bookkeepingSystemVersion") {
+		if calls := a.calls[before:]; len(calls) != 2 || !strings.HasPrefix(calls[0], "/Tools/bookkeepingSystemVersion") ||
+			!strings.HasPrefix(calls[1], "/TaxRule?") || !strings.Contains(calls[1], "limit=1&") {
 			t.Fatalf("a sync asked %v", calls)
 		}
-		if !slices.Equal(synced.Unavailable, want) || synced.Settings != nil || synced.Tables[0].Preview != nil {
+		if !slices.Equal(synced.Unavailable, want) || string(synced.Settings) != string(d.Settings) || synced.Tables[0].Preview != nil {
 			t.Fatalf("sync discovery = %+v", synced)
+		}
+		// Settings that name tax rules unreadable never ask them.
+		var recorded SevdeskSettings
+		if err := json.Unmarshal(d.Settings, &recorded); err != nil {
+			t.Fatal(err)
+		}
+		recorded.Unreadable["tax_rules"] = "the sevdesk user this token belongs to may not read tax rules; use an administrator's API token"
+		before = len(a.calls)
+		if synced, err = k.Discover(ctx, Source{Secret: sevdeskTestToken, ForSync: true, Settings: encodeJSON(recorded)}); err != nil ||
+			len(a.calls)-before != 1 || synced.Settings != nil || !slices.Contains(unavailableNames(synced), "tax_rules") {
+			t.Fatalf("sync = %+v, %v, calls = %v", synced, err, a.calls[before:])
 		}
 	})
 	t.Run("a sync of settings no test recorded asks the lists itself", func(t *testing.T) {
@@ -466,7 +488,7 @@ func TestSevdeskDiscover(t *testing.T) {
 			t.Fatalf("discovery = %+v, %v", d, err)
 		}
 	})
-	t.Run("bookkeeping system 1.0 has no accounts and says so", func(t *testing.T) {
+	t.Run("bookkeeping system 1.0 has no accounts or tax rules and says so", func(t *testing.T) {
 		a := newSevdeskAccount(t)
 		a.version = "1.0"
 		sevdeskEveryList(a)
@@ -475,15 +497,29 @@ func TestSevdeskDiscover(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(d.Unavailable, []Unavailable{{"accounts", sevdeskLegacyAccounts}}) ||
+		if !slices.Equal(d.Unavailable, []Unavailable{{"accounts", sevdeskLegacyAccounts}, {"tax_rules", sevdeskLegacyTaxRules}}) ||
 			!slices.Equal(d.Warnings, []string{"this account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types"}) {
 			t.Fatalf("unavailable = %v, warnings = %v", d.Unavailable, d.Warnings)
 		}
-		if a.requests("/ReceiptGuidance/forAllAccounts") != 0 || string(d.Settings) != `{"unreadable":{}}` {
-			t.Fatalf("asked for accounts, or recorded %s", d.Settings)
+		if a.requests("/ReceiptGuidance/forAllAccounts") != 0 || a.requests("/TaxRule") != 0 || string(d.Settings) != `{"unreadable":{}}` {
+			t.Fatalf("asked for accounts or tax rules, or recorded %s", d.Settings)
 		}
 		if fks := findTable(t, d, "voucher_positions").ForeignKeys; slices.Contains(fks, foreignKey("account_datev_id", "accounts", "account_datev_id")) {
 			t.Fatalf("voucher_positions = %v", fks)
+		}
+		if fks := findTable(t, d, "vouchers").ForeignKeys; slices.Contains(fks, foreignKey("tax_rule_id", "tax_rules", "id")) {
+			t.Fatalf("vouchers = %v", fks)
+		}
+		// A sync of those settings, or of a choice of tax rules alone, asks the version only.
+		before := len(a.calls)
+		for _, settings := range []string{string(d.Settings), `{"tables":["tax_rules"]}`} {
+			synced, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, ForSync: true, Settings: json.RawMessage(settings)})
+			if err != nil || !slices.Equal(unavailableNames(synced), []string{"accounts", "tax_rules"}) {
+				t.Fatalf("a sync of %s: %+v, %v", settings, synced.Unavailable, err)
+			}
+		}
+		if calls := a.calls[before:]; len(calls) != 2 || a.requests("/TaxRule") != 0 {
+			t.Fatalf("a sync asked %v", calls)
 		}
 	})
 	t.Run("a wrong token, no API access or an outage fails", func(t *testing.T) {
@@ -820,4 +856,226 @@ func TestSevdeskReadUnknown(t *testing.T) {
 	if err := r.all(context.Background()); err == nil || !strings.Contains(err.Error(), "no way to read it") {
 		t.Fatalf("all = %v", err)
 	}
+}
+
+// sevdeskTaxRule is a tax rule as sevdesk lists it: its own list, the same
+// for every account of a country, so a rule names no client and has no
+// creation or update time.
+func sevdeskTaxRule(id, code, name string) map[string]any {
+	return map[string]any{"id": id, "objectName": "TaxRule", "additionalInformation": nil, "name": name, "description": name,
+		"code": code, "countryClient": sevdeskRef("1", "StaticCountry"), "countryContactType": "DE"}
+}
+
+// TestSevdeskTaxRules reads sevdesk's tax rules: every rule by its id,
+// whether or not a document names it, which a voucher (and so each of its
+// positions) reaches by its tax_rule_id; a renamed rule keeps its id.
+func TestSevdeskTaxRules(t *testing.T) {
+	ctx := context.Background()
+	books := func(t *testing.T) *sevdeskAccount {
+		a := newSevdeskAccount(t)
+		a.put("/TaxRule", sevdeskTaxRule("1", "USTPFL_UMS_EINN", "Umsatzsteuerpflichtige Umsätze"),
+			sevdeskTaxRule("9", "VORST_ABZUGSF_AUFW", "Vorsteuerabziehbare Aufwendungen"))
+		a.put("/Voucher", sevdeskDoc("Voucher", 1, 1_700_000_000, 1_700_000_000, map[string]any{"taxRule": sevdeskRef("1", "TaxRule"), "taxType": nil}))
+		a.put("/VoucherPos", sevdeskDoc("VoucherPos", 11, 1_700_000_000, 1_700_000_000,
+			map[string]any{"voucher": sevdeskRef("1", "Voucher"), "taxRate": "19", "sumNet": "100"}))
+		return a
+	}
+	byID := func(rows []map[string]any) map[string]map[string]any {
+		out := map[string]map[string]any{}
+		for _, row := range rows {
+			out[fmt.Sprint(row["id"])] = row
+		}
+		return out
+	}
+
+	t.Run("a position resolves to its voucher's rule, and every rule is read", func(t *testing.T) {
+		a := books(t)
+		k := sevdeskTestKind(t, a.serve())
+		rules, err := sevdeskSyncTable(t, k, "tax_rules")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := sevdeskIDs(rules); !slices.Equal(got, []string{"1", "9"}) {
+			t.Fatalf("tax rules = %v", got)
+		}
+		first := byID(rules)["1"]
+		want := map[string]any{"id": "1", "name": "Umsatzsteuerpflichtige Umsätze", "description": "Umsatzsteuerpflichtige Umsätze",
+			"code": "USTPFL_UMS_EINN", "country_client_id": "1", "country_contact_type": "DE", "additional_information": nil}
+		if fmt.Sprint(first) != fmt.Sprint(want) {
+			t.Fatalf("rule 1 = %v", first)
+		}
+		vouchers, err := sevdeskSyncTable(t, k, "vouchers")
+		if err != nil || len(vouchers) != 1 || vouchers[0]["tax_rule_id"] != "1" {
+			t.Fatalf("vouchers = %v, %v", vouchers, err)
+		}
+		positions, err := sevdeskSyncTable(t, k, "voucher_positions")
+		if err != nil || len(positions) != 1 || positions[0]["voucher_id"] != "1" {
+			t.Fatalf("voucher_positions = %v, %v", positions, err)
+		}
+		// The position's rule, by its voucher, is the first, never by name.
+		if rule := byID(rules)[fmt.Sprint(byID(vouchers)[fmt.Sprint(positions[0]["voucher_id"])]["tax_rule_id"])]; rule["code"] != "USTPFL_UMS_EINN" {
+			t.Fatalf("position 11 resolves to %v", rule)
+		}
+
+		// A renamed rule is the same row: one per id, the new name.
+		a.mu.Lock()
+		a.lists["/TaxRule"][0]["name"] = "Steuerpflichtige Umsätze"
+		a.mu.Unlock()
+		if rules, err = sevdeskSyncTable(t, k, "tax_rules"); err != nil || !slices.Equal(sevdeskIDs(rules), []string{"1", "9"}) ||
+			byID(rules)["1"]["name"] != "Steuerpflichtige Umsätze" {
+			t.Fatalf("after a rename: %v, %v", rules, err)
+		}
+	})
+	t.Run("rules are paged by their count", func(t *testing.T) {
+		sevdeskSmallPages(t, 2)
+		a := newSevdeskAccount(t)
+		for i := 1; i <= 5; i++ {
+			a.put("/TaxRule", sevdeskTaxRule(strconv.Itoa(i), "R"+strconv.Itoa(i), "Rule "+strconv.Itoa(i)))
+		}
+		rows, err := sevdeskSyncTable(t, sevdeskTestKind(t, a.serve()), "tax_rules")
+		if err != nil || !slices.Equal(sevdeskIDs(rows), []string{"1", "2", "3", "4", "5"}) {
+			t.Fatalf("tax rules = %v, %v", sevdeskIDs(rows), err)
+		}
+		if a.requests("/TaxRule") != 3 {
+			t.Fatalf("asked /TaxRule %d times", a.requests("/TaxRule"))
+		}
+	})
+	t.Run("an empty list, or one short of its count, fails", func(t *testing.T) {
+		a := newSevdeskAccount(t)
+		a.put("/TaxRule")
+		k := sevdeskTestKind(t, a.serve())
+		// sevdesk always has rules: none read means the read went wrong, and
+		// publishing it would empty the table.
+		var refusedErr *RefusedError
+		if _, err := sevdeskSyncTable(t, k, "tax_rules"); !errors.As(err, &refusedErr) ||
+			refusedErr.Message != "sevdesk listed no tax rules; Helix will read them again" {
+			t.Fatalf("an empty list: %v", err)
+		}
+		// A page that holds fewer rules than sevdesk counts, at every page size.
+		// (A rule listed twice, which sevdesk counts but no read can tell apart.)
+		sevdeskSmallPages(t, 10)
+		for i := 1; i <= 12; i++ {
+			a.put("/TaxRule", sevdeskTaxRule(strconv.Itoa(i), "R", "R"))
+		}
+		a.put("/TaxRule", sevdeskTaxRule("1", "R", "R"))
+		if _, err := sevdeskSyncTable(t, k, "tax_rules"); !errors.As(err, &refusedErr) || !strings.Contains(refusedErr.Message, "incompletely") {
+			t.Fatalf("a short read: %v", err)
+		}
+	})
+	t.Run("a test says when the token can't read them or sevdesk dropped the list", func(t *testing.T) {
+		for status, reason := range map[int]string{
+			http.StatusNotFound:   "sevdesk no longer serves /TaxRule, which is not part of its published API",
+			http.StatusBadRequest: "sevdesk no longer serves /TaxRule, which is not part of its published API",
+			http.StatusForbidden:  "the sevdesk user this token belongs to may not read tax rules; use an administrator's API token",
+		} {
+			a := books(t)
+			a.status["/TaxRule"] = status
+			k := sevdeskTestKind(t, a.serve())
+			d, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"tables":["vouchers","voucher_positions","tax_rules"]}`)})
+			if err != nil || !slices.Equal(d.Unavailable, []Unavailable{{"tax_rules", reason}}) {
+				t.Fatalf("HTTP %d: %v, %v", status, d.Unavailable, err)
+			}
+			// The voucher keeps its rule's id, with no key to a table it can't read.
+			if fks := findTable(t, d, "vouchers").ForeignKeys; slices.Contains(fks, foreignKey("tax_rule_id", "tax_rules", "id")) {
+				t.Fatalf("vouchers = %v", fks)
+			}
+			var refusedErr *RefusedError
+			if _, err := sevdeskSyncTable(t, k, "tax_rules"); !errors.As(err, &refusedErr) || refusedErr.Message != reason {
+				t.Fatalf("a sync of HTTP %d: %v", status, err)
+			}
+		}
+	})
+	t.Run("a choice of tax rules alone asks no list for the account", func(t *testing.T) {
+		a := newSevdeskAccount(t)
+		a.put("/TaxRule", sevdeskTaxRule("1", "A", "A"))
+		k := sevdeskTestKind(t, a.serve())
+		src := Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"tables":["tax_rules"]}`)}
+		d, err := k.Discover(ctx, src)
+		if err != nil || len(d.Unavailable) != 0 || len(findTable(t, d, "tax_rules").Preview) != 1 {
+			t.Fatalf("discovery = %+v, %v", d, err)
+		}
+		if k.Capture(src, "tax_rules") != CaptureFull {
+			t.Fatal("tax rules have no change filter; they are read in full")
+		}
+		if _, err := k.Start(ctx, src, []Table{{Name: "tax_rules"}}); err != nil {
+			t.Fatal(err)
+		}
+		for _, call := range a.calls {
+			if !strings.HasPrefix(call, "/Tools/bookkeepingSystemVersion") && !strings.HasPrefix(call, "/TaxRule?") {
+				t.Fatalf("asked %s", call)
+			}
+		}
+	})
+	t.Run("a test that finds no rules says so, and its settings keep syncs off them", func(t *testing.T) {
+		a := books(t)
+		a.lists["/TaxRule"] = nil
+		k := sevdeskTestKind(t, a.serve())
+		d, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"tables":["vouchers","tax_rules"]}`)})
+		if err != nil || !slices.Equal(d.Unavailable, []Unavailable{{"tax_rules", "sevdesk lists no tax rules for this account"}}) ||
+			string(d.Settings) != `{"tables":["vouchers","tax_rules"],"unreadable":{"tax_rules":"sevdesk lists no tax rules for this account"}}` {
+			t.Fatalf("discovery = %+v, %s, %v", d.Unavailable, d.Settings, err)
+		}
+		before := a.requests("/TaxRule")
+		if synced, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, ForSync: true, Settings: d.Settings}); err != nil ||
+			!slices.Equal(unavailableNames(synced), []string{"tax_rules"}) || a.requests("/TaxRule") != before {
+			t.Fatalf("a sync: %+v, %v, asked /TaxRule %d more", synced.Unavailable, err, a.requests("/TaxRule")-before)
+		}
+	})
+	// Settings a test recorded before tax rules existed say nothing of them:
+	// a sync asks for one rule, so a list sevdesk refuses, or holds none of,
+	// is unavailable for that sync rather than failing it.
+	t.Run("a sync of settings recorded before tax rules asks one rule", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			status int
+			empty  bool
+			reason string
+		}{
+			{"readable", 0, false, ""},
+			{"dropped", http.StatusNotFound, false, "sevdesk no longer serves /TaxRule, which is not part of its published API"},
+			{"refused", http.StatusBadRequest, false, "sevdesk no longer serves /TaxRule, which is not part of its published API"},
+			{"forbidden", http.StatusForbidden, false, "the sevdesk user this token belongs to may not read tax rules; use an administrator's API token"},
+			{"empty", 0, true, "sevdesk lists no tax rules for this account"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				a := books(t)
+				sevdeskEveryList(a)
+				a.status["/TaxRule"] = tc.status
+				if tc.empty {
+					a.lists["/TaxRule"] = nil
+				}
+				k := sevdeskTestKind(t, a.serve())
+				old := `{"unreadable":{"transaction_bookings":"sevdesk no longer serves /CheckAccountTransactionLog, which is not part of its published API"}}`
+				d, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, ForSync: true, Settings: json.RawMessage(old)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var calls []string
+				for _, call := range a.calls {
+					if !strings.HasPrefix(call, "/Tools/bookkeepingSystemVersion") {
+						calls = append(calls, call)
+					}
+				}
+				if len(calls) != 1 || !strings.HasPrefix(calls[0], "/TaxRule?") || !strings.Contains(calls[0], "limit=1&") {
+					t.Fatalf("a sync asked %v", calls)
+				}
+				want := []Unavailable{{"transaction_bookings", "sevdesk no longer serves /CheckAccountTransactionLog, which is not part of its published API"}}
+				if tc.reason != "" {
+					want = append(want, Unavailable{"tax_rules", tc.reason})
+				}
+				if !slices.Equal(d.Unavailable, want) || findTable(t, d, "vouchers").Preview != nil {
+					t.Fatalf("unavailable = %v", d.Unavailable)
+				}
+				// The sync goes on with what it found; the next test records it.
+				var settings SevdeskSettings
+				if err := json.Unmarshal(d.Settings, &settings); err != nil || len(settings.Unreadable) != len(want) ||
+					settings.Unreadable["tax_rules"] != tc.reason {
+					t.Fatalf("settings = %s, %v", d.Settings, err)
+				}
+				if fks := findTable(t, d, "vouchers").ForeignKeys; slices.Contains(fks, foreignKey("tax_rule_id", "tax_rules", "id")) != (tc.reason == "") {
+					t.Fatalf("vouchers = %v", fks)
+				}
+			})
+		}
+	})
 }

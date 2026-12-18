@@ -7299,7 +7299,8 @@ func (x *AmazonSellerConnectorConfig) GetHistoryStart() string {
 // their addresses, email and phone entries and DATEV debitor and creditor
 // numbers, invoices, credit notes, orders and vouchers (Belege) with their
 // positions, check accounts and their transactions, which document each
-// transaction was booked to, booking accounts (SKR03/SKR04), parts and tags.
+// transaction was booked to, booking accounts (SKR03/SKR04), the tax rules
+// documents name by id, parts and tags.
 type SevdeskConnectorConfig struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache

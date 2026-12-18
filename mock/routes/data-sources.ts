@@ -112,11 +112,11 @@ import { layout, type Listed } from "./data-files";
 //   A sevdesk API token is 32 hexadecimal characters, so its trigger
 //   words are hexadecimal too ("bad" rejected as above): one containing
 //   "fee" is on a tariff without API access (the test fails), "decade" an
-//   account on bookkeeping system 1.0 (accounts unavailable, with a
-//   warning), "face" a user who isn't an administrator (the bank accounts,
-//   their transactions and bookings unavailable), and "dead" an account
-//   sevdesk no longer serves the unpublished lists for (transaction_bookings
-//   and accounting_types unavailable).
+//   account on bookkeeping system 1.0 (accounts and tax_rules unavailable,
+//   with a warning), "face" a user who isn't an administrator (the bank
+//   accounts, their transactions and bookings unavailable), and "dead" an
+//   account sevdesk no longer serves the unpublished lists for
+//   (transaction_bookings, accounting_types and tax_rules unavailable).
 //   A Salesforce org is its My Domain (https://<name>.my.salesforce.com,
 //   as salesforce.go takes it), read with an External Client App's
 //   consumer key and secret. A secret containing "bad" is rejected, as is
@@ -9429,6 +9429,7 @@ const sevdeskObjects: ApiObject[] = [
       "sum_gross",
       "booking_category",
       "ref_src_invoice_id",
+      "tax_rule_id",
     ],
     37,
   ),
@@ -9458,6 +9459,7 @@ const sevdeskObjects: ApiObject[] = [
       "order_date",
       "sum_net",
       "sum_gross",
+      "tax_rule_id",
       "created_at",
       "updated_at",
     ],
@@ -9580,6 +9582,21 @@ const sevdeskObjects: ApiObject[] = [
     ["id", "name", "skr03", "skr04", "parent_id", "translation_code"],
     312,
   ),
+  // sevdesk's own tax rules, the same for every account of a country.
+  object(
+    "tax_rules",
+    "id",
+    [
+      "id",
+      "name",
+      "description",
+      "code",
+      "country_client_id",
+      "country_contact_type",
+      "additional_information",
+    ],
+    20,
+  ),
   object(
     "parts",
     "id",
@@ -9611,7 +9628,10 @@ const sevdeskForeignKeys: Record<string, ConnectorForeignKey[]> = {
   contact_addresses: [fk("contact_id", "contacts", "id")],
   communication_ways: [fk("contact_id", "contacts", "id")],
   accounting_contacts: [fk("contact_id", "contacts", "id")],
-  invoices: [fk("contact_id", "contacts", "id")],
+  invoices: [
+    fk("contact_id", "contacts", "id"),
+    fk("tax_rule_id", "tax_rules", "id"),
+  ],
   invoice_positions: [
     fk("invoice_id", "invoices", "id"),
     fk("part_id", "parts", "id"),
@@ -9619,17 +9639,24 @@ const sevdeskForeignKeys: Record<string, ConnectorForeignKey[]> = {
   credit_notes: [
     fk("contact_id", "contacts", "id"),
     fk("ref_src_invoice_id", "invoices", "id"),
+    fk("tax_rule_id", "tax_rules", "id"),
   ],
   credit_note_positions: [
     fk("credit_note_id", "credit_notes", "id"),
     fk("part_id", "parts", "id"),
   ],
-  orders: [fk("contact_id", "contacts", "id")],
+  orders: [
+    fk("contact_id", "contacts", "id"),
+    fk("tax_rule_id", "tax_rules", "id"),
+  ],
   order_positions: [
     fk("order_id", "orders", "id"),
     fk("part_id", "parts", "id"),
   ],
-  vouchers: [fk("supplier_id", "contacts", "id")],
+  vouchers: [
+    fk("supplier_id", "contacts", "id"),
+    fk("tax_rule_id", "tax_rules", "id"),
+  ],
   voucher_positions: [
     fk("voucher_id", "vouchers", "id"),
     fk("account_datev_id", "accounts", "account_datev_id"),
@@ -9649,17 +9676,25 @@ const sevdeskForeignKeys: Record<string, ConnectorForeignKey[]> = {
 const sevdeskUnpublished: Record<string, string> = {
   transaction_bookings: "/CheckAccountTransactionLog",
   accounting_types: "/AccountingType",
+  tax_rules: "/TaxRule",
+};
+// The lists of bookkeeping system 2.0 alone, with why each is unavailable on 1.0.
+const sevdeskSystem2: Record<string, string> = {
+  accounts:
+    "sevdesk serves booking accounts this way only on bookkeeping system 2.0",
+  tax_rules:
+    "sevdesk has tax rules only on bookkeeping system 2.0; documents of 1.0 name a tax type instead",
 };
 
 // sevdesk.go's Discover, in its words. A token is 32 hexadecimal
 // characters, so its trigger words are hexadecimal too: one containing
 // "fee" is on a tariff below Buchhaltung Pro (no API access: the test
-// fails), "decade" an account still on bookkeeping system 1.0 (accounts
-// unavailable, with a warning), "face" a user who isn't an administrator
-// and may not read the bank accounts (check_accounts,
+// fails), "decade" an account still on bookkeeping system 1.0 (accounts and
+// tax_rules unavailable, with a warning), "face" a user who isn't an
+// administrator and may not read the bank accounts (check_accounts,
 // check_account_transactions and transaction_bookings unavailable), and
 // "dead" one whose account sevdesk no longer serves the unpublished lists
-// for (transaction_bookings and accounting_types unavailable). With tables
+// for (transaction_bookings, accounting_types and tax_rules unavailable). With tables
 // chosen, only their lists are asked, so only they can be unreadable.
 function discoverSevdesk(
   secret: string,
@@ -9672,8 +9707,8 @@ function discoverSevdesk(
   const legacy = secret.includes("decade"),
     asked = (name: string) => !chosen.length || chosen.includes(name),
     why = (name: string) =>
-      legacy && name === "accounts"
-        ? "sevdesk serves booking accounts this way only on bookkeeping system 2.0"
+      legacy && sevdeskSystem2[name]
+        ? sevdeskSystem2[name]
         : !asked(name)
           ? ""
           : secret.includes("face") &&
