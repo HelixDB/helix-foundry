@@ -299,6 +299,7 @@ type Stop = Exclude<
 /** What the agent is doing, by the phase of its last tool. */
 export const PHASE_TEXT: Record<Phase, string> = {
   ONTOLOGY_GENERATION_PHASE_PREPARING: "Preparing the sources",
+  ONTOLOGY_GENERATION_PHASE_WAITING: "Waiting for the model",
   ONTOLOGY_GENERATION_PHASE_READING: "Reading tables and documents",
   ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS: "Checking keys and joins",
   ONTOLOGY_GENERATION_PHASE_WRITING: "Writing types, links and mappings",
@@ -332,6 +333,30 @@ export const stoppedOf = (
   p: OntologyGenerationProgress | null | undefined,
 ): Stop | undefined =>
   p?.stopped && p.stopped in STOP_TEXT ? (p.stopped as Stop) : undefined;
+
+/**
+ * What a live draft last heard from its model: Helix's words for the model
+ * call that failed last (`progress.failedCall`), while the draft runs or
+ * waits to continue; "" otherwise. A retry says its own error instead
+ * (`retryText`, as `isRetrying` in queries.ts tells it), and an ended
+ * draft its outcome.
+ *
+ * @example
+ * failedCallNote({ status: "ONTOLOGY_GENERATION_STATUS_RUNNING",
+ *   progress: { failedCall: "Ollama was unavailable for the last model call (HTTP 500); Helix will retry" } })
+ * // "Ollama was unavailable for the last model call (HTTP 500); Helix will retry"
+ */
+export function failedCallNote(g: OntologyGeneration): string {
+  const note = g.progress?.failedCall?.trim() || "";
+  switch (g.status) {
+    case "ONTOLOGY_GENERATION_STATUS_RUNNING":
+      return note;
+    case "ONTOLOGY_GENERATION_STATUS_QUEUED":
+      return (g.attempts || 0) > 0 || g.error ? "" : note;
+    default:
+      return "";
+  }
+}
 
 /**
  * Why a draft stopped early, in a sentence; "" when it didn't.

@@ -5,6 +5,7 @@ import { SELF_HOSTED } from "../../../shared/deployment";
 import type {
   Connector,
   ConnectorDiscovery,
+  ConnectorTable,
   S3ConnectorSetup,
   SlackConnectorSetup,
 } from "../../../shared/wfe";
@@ -48,6 +49,7 @@ import {
   detectProvider,
   driveFolders,
   emptyForm,
+  fixedTables,
   formFromConfig,
   formatBytes,
   credentialName,
@@ -62,6 +64,7 @@ import {
   providerPlaceholders,
   tlsHint,
   keySummary,
+  newConnection,
   relatedTables,
   signInConfig,
   slackAppStep,
@@ -69,6 +72,7 @@ import {
   suggestedName,
   tableRows,
   tableSelection,
+  testTables,
   toConfig,
   type ConnectionForm as Form,
   type CredentialKind,
@@ -77,6 +81,7 @@ import {
   type SlackCredential,
 } from "./model";
 import { useSignInStart } from "./sign-in";
+import { SyncChoice } from "./sync-choice";
 import {
   accountLine,
   isSignInKind,
@@ -245,7 +250,10 @@ export function ConnectionForm({
         : undefined) || [],
     storedKey = !!stored && "s3" in stored && "keys" in stored.s3,
     storedPassword =
-      !!stored && "redshift" in stored && "password" in stored.redshift;
+      !!stored && "redshift" in stored && "password" in stored.redshift,
+    // A kind whose tables are fixed (sevdesk's) chooses them before a test,
+    // which asks the source for the chosen ones alone.
+    fixed = fixedTables(kind);
   const roleOff = !setup?.principalArn;
   const [form, setForm] = useState<Form>(() => {
       // An edit keeps the stored access, so a stored role stays one.
@@ -266,7 +274,9 @@ export function ConnectionForm({
     ),
     [dirty, setDirty] = useState(false),
     [discovered, setDiscovered] = useState<ConnectorDiscovery | null>(null),
-    [chosen, setChosen] = useState<Set<string>>(new Set()),
+    [chosen, setChosen] = useState<Set<string>>(
+      () => new Set(fixed ? (storedTables.length ? storedTables : fixed) : []),
+    ),
     // What is in flight: a test or a save.
     [pending, setPending] = useState<"test" | "save" | null>(null),
     [error, setError] = useState<Error | null>(null),
@@ -274,7 +284,10 @@ export function ConnectionForm({
     // waits for another test, and the form says so.
     [retest, setRetest] = useState(false),
     // A kind that signs in: its credential's form instead.
-    [useKey, setUseKey] = useState(false);
+    [useKey, setUseKey] = useState(false),
+    // A new connection's syncs: automatic unless the person asks for manual
+    // only (SyncChoice), with its create or a sign-in's finish.
+    [automatic, setAutomatic] = useState(true);
   // One sign-in per form (its client token): a retry after a refusal finds
   // it again, until the name or a setting changes (renew).
   const start = useSignInStart(),
@@ -368,7 +381,8 @@ export function ConnectionForm({
     setForm((f) => ({ ...f, ...patch }) as Form);
     setDirty(true);
     setDiscovered(null);
-    setChosen(new Set());
+    // Fixed tables stay chosen; others are a test's to list again.
+    if (!fixed) setChosen(new Set());
     renew();
   };
   const update = (key: string, v: string) => change({ [key]: v });
@@ -383,7 +397,8 @@ export function ConnectionForm({
       setPending(null);
     }
   };
-  const tables = discovered?.tables || [],
+  const tables: ConnectorTable[] =
+      discovered?.tables || (fixed || []).map((name) => ({ name })),
     names = tables.map((t) => t.name),
     related = relatedTables(tables, chosen),
     unavailable = discovered?.unavailable || [],
@@ -445,7 +460,7 @@ export function ConnectionForm({
         ? []
         : syncedNames.filter((t) => syncedChosen.has(t))
     : choice
-      ? discovered
+      ? discovered || fixed
         ? tableSelection(names, chosen)
         : storedTables
       : [];
@@ -460,13 +475,16 @@ export function ConnectionForm({
       .filter((t) => chosen.has(t.name))
       .reduce((n, t) => n + Number(t.bytes || 0), 0),
     overLimit = maxBytes > 0 && chosenBytes > maxBytes;
+  // Fixed tables test the chosen ones alone; none chosen isn't tested.
+  const testing = testTables(kind, chosen);
   const test = () =>
     run("test", async () => {
+      if (testing === "none") return;
       setRetest(false);
       const at = edits.current;
       // A test of settings changed since reports nothing, pass or fail: its
       // tables and its error describe the old ones.
-      const result = await testConnector(id, toConfig(form, [])).catch(
+      const result = await testConnector(id, toConfig(form, testing)).catch(
         (e: unknown) => {
           if (edits.current !== at) return;
           trackEvent("connector_test_failed", { kind: form.kind });
@@ -491,6 +509,8 @@ export function ConnectionForm({
             : f,
       );
       setDiscovered(found);
+      // Fixed tables keep the choice the test was asked for.
+      if (fixed) return;
       const all = (found.tables || []).map((t) => t.name);
       // A new connection syncs every table until some are cleared; an edit
       // keeps its stored choice.
@@ -525,10 +545,14 @@ export function ConnectionForm({
         );
         return;
       }
-      const created = await createConnector(id, {
-        name: name.trim() || suggestedName(form, service),
-        config,
-      });
+      const created = await createConnector(
+        id,
+        newConnection(
+          name.trim() || suggestedName(form, service),
+          config,
+          slackApp || automatic,
+        ),
+      );
       trackEvent("connector_created", { kind: form.kind });
       // Through the app, Slack sends its messages and the app reads the
       // history: there is no first sync to start.
@@ -536,6 +560,14 @@ export function ConnectionForm({
         await onDone(
           created.connector,
           "Connected. Helix Foundry is reading the channels’ history",
+        );
+        return;
+      }
+      // Manual only, nothing syncs until someone presses Sync now.
+      if (!automatic) {
+        await onDone(
+          created.connector,
+          "Connected. Nothing syncs until you press Sync now",
         );
         return;
       }
@@ -564,6 +596,8 @@ export function ConnectionForm({
       config: settings,
       clientToken: start.clientToken,
       returnPath,
+      // Carried to the callback, which makes it manual only.
+      manual: !automatic,
     });
   const renamedOnly =
     editing && !dirty && !discovered && name.trim() !== connector!.name;
@@ -2896,7 +2930,7 @@ export function ConnectionForm({
             {rowsProblem}
           </p>
         )}
-        {editing && choice && !discovered && !pickSynced && (
+        {editing && choice && !discovered && !pickSynced && !fixed && (
           <p className="span2 muted small">
             {storedTables.length
               ? `Syncs ${storedTables.join(", ")}.`
@@ -2919,6 +2953,9 @@ export function ConnectionForm({
                     ? "enter the password, or leave it blank for a server without sign-in, and test the connection."
                     : `enter ${credentialName(form)} and test the connection.`}
           </p>
+        )}
+        {signingIn && (
+          <SyncChoice automatic={automatic} onChange={setAutomatic} />
         )}
         {signingIn && (
           <div className="span2 dc-sign-in">
@@ -2969,7 +3006,7 @@ export function ConnectionForm({
               type={discovered ? "button" : "submit"}
               formNoValidate
               data-action="test"
-              disabled={!!pending}
+              disabled={!!pending || testing === "none"}
               onClick={discovered ? () => void test() : undefined}
             >
               {pending === "test" ? "Testing connection…" : "Test connection"}
@@ -2982,7 +3019,7 @@ export function ConnectionForm({
             )}
           </div>
         )}
-        {discovered && choice && (
+        {(discovered || fixed) && choice && (
           <fieldset className="span2 plain-fieldset">
             <legend>Choose tables to sync</legend>
             {form.kind === "s3" && form.region && (
@@ -2994,7 +3031,10 @@ export function ConnectionForm({
                   type="button"
                   className="text-button"
                   disabled={chosen.size === names.length}
-                  onClick={() => setChosen(new Set(names))}
+                  onClick={() => {
+                    setChosen(new Set(names));
+                    setDirty(true);
+                  }}
                 >
                   Select all
                 </button>
@@ -3002,7 +3042,10 @@ export function ConnectionForm({
                   type="button"
                   className="text-button"
                   disabled={chosen.size === 0}
-                  onClick={() => setChosen(new Set())}
+                  onClick={() => {
+                    setChosen(new Set());
+                    setDirty(true);
+                  }}
                 >
                   Clear
                 </button>
@@ -3012,7 +3055,7 @@ export function ConnectionForm({
               {tables.map((t) => {
                 // A database's own estimate, a hint: the sync's row limit
                 // is what holds.
-                const rows = tableRows(t, discovered.maxRows);
+                const rows = discovered && tableRows(t, discovered.maxRows);
                 return (
                   <div
                     className={
@@ -3026,14 +3069,15 @@ export function ConnectionForm({
                       <input
                         type="checkbox"
                         checked={chosen.has(t.name)}
-                        onChange={(e) =>
+                        onChange={(e) => {
                           setChosen((s) => {
                             const next = new Set(s);
                             if (e.target.checked) next.add(t.name);
                             else next.delete(t.name);
                             return next;
-                          })
-                        }
+                          });
+                          setDirty(true);
+                        }}
                       />
                       <span>
                         {t.name}
@@ -3042,12 +3086,16 @@ export function ConnectionForm({
                             {t.format.toUpperCase()}
                           </Tag>
                         )}
-                        <small>
-                          {t.format ? fileSummary(t) : keySummary(t)}
-                          {rows && !rows.over && ` · ${rows.text}`}
-                          {related.has(t.name) &&
-                            " · Related to your selection"}
-                        </small>
+                        {/* Fixed tables are offered before a test finds
+                            their keys. */}
+                        {discovered && (
+                          <small>
+                            {t.format ? fileSummary(t) : keySummary(t)}
+                            {rows && !rows.over && ` · ${rows.text}`}
+                            {related.has(t.name) &&
+                              " · Related to your selection"}
+                          </small>
+                        )}
                         {t.problem && (
                           <small className="dc-problem">
                             {t.problem}. The sync will fail until this is fixed.
@@ -3074,18 +3122,20 @@ export function ConnectionForm({
                 role="status"
               >
                 Selected {formatBytes(String(chosenBytes))} of{" "}
-                {formatBytes(discovered.maxBytes)}
+                {formatBytes(String(maxBytes))}
                 {overLimit &&
                   ". Choose fewer tables or a narrower folder to connect"}
                 .
               </p>
             )}
             <p className="muted small">
-              {names.length
-                ? "Only selected tables are synced. Selecting every table also syncs tables added later."
-                : form.kind === "mongodb"
-                  ? "No collections found. Check the databases and the user’s read role."
-                  : "No tables found. Check the schema and the user’s read permissions."}
+              {fixed
+                ? `Only selected tables are tested and synced: Helix asks ${label} for no other list. Selecting every table also syncs tables added later.`
+                : names.length
+                  ? "Only selected tables are synced. Selecting every table also syncs tables added later."
+                  : form.kind === "mongodb"
+                    ? "No collections found. Check the databases and the user’s read role."
+                    : "No tables found. Check the schema and the user’s read permissions."}
             </p>
             {!!unavailable.length && cantRead}
           </fieldset>
@@ -3188,13 +3238,16 @@ export function ConnectionForm({
             ))}
           </ul>
         )}
+        {!editing && !slackApp && discovered && (
+          <SyncChoice automatic={automatic} onChange={setAutomatic} />
+        )}
         {(editing || discovered || (slackApp && step?.kind === "ready")) && (
           <button className="button primary" disabled={!!pending || !canSubmit}>
             {pending === "save"
               ? "Saving connection…"
               : editing
                 ? "Save changes"
-                : slackApp
+                : slackApp || !automatic
                   ? "Connect"
                   : choice
                     ? `Connect and sync ${

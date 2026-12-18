@@ -892,6 +892,9 @@ message SevdeskConnectorConfig {
   // sevdesk API token (32 hexadecimal characters) of an administrator,
   // shown under Erweiterungen › API; write-only.
   string api_key = 1;
+  // Tables to sync, such as vouchers and voucher_positions; empty means
+  // every table. A test and every sync ask sevdesk for these lists alone.
+  repeated string tables = 2;
 }
 
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
@@ -1624,6 +1627,12 @@ message OntologyGenerationProgress {
   // finished. A stopped draft lists what it left out in its definition.
   OntologyGenerationStop stopped = 13;
   google.protobuf.Timestamp updated_at = 14;
+  // The turn's last model call that failed, as Helix words the agent's
+  // warning of it: the provider, what went wrong and its HTTP status, never
+  // what the provider wrote, and whether Helix retries. Empty while none has
+  // failed and once the model has answered since; a new attempt keeps the
+  // one before's until its model answers.
+  string failed_call = 15;
 }
 
 // OntologyGenerationPhase is what the agent is doing, from its last tool.
@@ -1646,6 +1655,9 @@ enum OntologyGenerationPhase {
   // Checking the whole draft.
   ONTOLOGY_GENERATION_PHASE_CHECKING = 8;
   ONTOLOGY_GENERATION_PHASE_FINISHING = 9;
+  // The agent's turn has started and waits for the model's first answer,
+  // before any tool says more.
+  ONTOLOGY_GENERATION_PHASE_WAITING = 10;
 }
 
 // OntologyGenerationStop is why a draft stopped early.

@@ -4,6 +4,7 @@ import type {
   ClickHouseConnectorConfig,
   Connector,
   ConnectorConfig,
+  CreateConnectorRequest,
   ConnectorForeignKey,
   ConnectorKindName,
   ConnectorSync,
@@ -568,11 +569,12 @@ const TABLE_CHOICE_KINDS = [
   "mongodb",
   "convex",
   "powerbi",
+  "sevdesk",
 ] as const;
 /**
  * Kinds whose test lists tables to choose from: the databases, S3, the
  * warehouses, MongoDB's collections, Convex's tables, Power BI's semantic
- * models and Notion's databases.
+ * models, Notion's databases and sevdesk's lists.
  */
 export const hasTableChoice = (
   kind: string,
@@ -654,6 +656,51 @@ export function withLeftOut<C extends ConnectorConfig>(
   return { ...config, excludedTables: { tables: [...leftOut].sort() } };
 }
 
+/**
+ * sevdesk's tables, in sevdesk.go's sevdeskTables order. They never change,
+ * so the form offers them before a test, which then asks sevdesk for the
+ * chosen lists alone.
+ */
+export const SEVDESK_TABLES = [
+  "contacts",
+  "contact_addresses",
+  "communication_ways",
+  "accounting_contacts",
+  "invoices",
+  "invoice_positions",
+  "credit_notes",
+  "credit_note_positions",
+  "orders",
+  "order_positions",
+  "vouchers",
+  "voucher_positions",
+  "check_accounts",
+  "check_account_transactions",
+  "transaction_bookings",
+  "accounts",
+  "accounting_types",
+  "parts",
+  "tags",
+  "tag_relations",
+] as const;
+/**
+ * The tables a kind's form offers before a test: sevdesk's, which are
+ * fixed; none for a kind whose test finds its tables.
+ */
+export const fixedTables = (kind: string): readonly string[] | undefined =>
+  kind === "sevdesk" ? SEVDESK_TABLES : undefined;
+/**
+ * The tables a test sends: a kind with fixed tables tests the chosen ones
+ * alone (every one: [], none: "none", which isn't tested); any other kind
+ * tests every table, to list them.
+ */
+export function testTables(
+  kind: string,
+  chosen: ReadonlySet<string>,
+): string[] | "none" {
+  const fixed = fixedTables(kind);
+  return fixed ? tableSelection([...fixed], chosen) : [];
+}
 /**
  * A Notion form's tables and pages, as its config sends them: the pages
  * always, so an edit says what it chose rather than keeping the stored
@@ -774,6 +821,18 @@ export function syncBadge(
  */
 export const pausedReason = (c: Pick<Connector, "schedule" | "lastSync">) =>
   isLiveSync(c.lastSync) ? "" : c.schedule?.pausedReason || "";
+
+/**
+ * Whether a connector is manual only (its schedule's `everySeconds` "-1"):
+ * nothing reads its source until someone presses Sync now, so nothing
+ * Foundry does on its own (GitHub's install return included) syncs it.
+ *
+ * @example
+ * manualOnly({ schedule: { everySeconds: "-1" } }); // true
+ * manualOnly({ schedule: { everySeconds: "0" } }); // false
+ */
+export const manualOnly = (c: Pick<Connector, "schedule">) =>
+  c.schedule?.everySeconds === "-1";
 
 /**
  * A connector as a status badge: its newest sync's (syncBadge), unless its
@@ -3392,6 +3451,25 @@ export function atlassianSite(text: string): string {
 }
 
 /**
+ * A new connection's create request. Off `automatic`, it is manual only from
+ * the start (sync_every_seconds -1): no scheduled sync comes before someone
+ * presses Sync now, and the form starts none.
+ *
+ * @example
+ * newConnection("Billing", { stripe: { apiKey: "sk_test_1" } }, false);
+ * // { name: "Billing", config: { stripe: … }, syncEverySeconds: "-1" }
+ */
+export const newConnection = (
+  name: string,
+  config: ConnectorConfig,
+  automatic: boolean,
+): CreateConnectorRequest => ({
+  name,
+  config,
+  ...(automatic ? {} : { syncEverySeconds: "-1" }),
+});
+
+/**
  * The config a form sends to test, create or update a connector. `tables`
  * is the database or S3 sync selection; empty means every table. Blank
  * optional fields are left for the WFE's defaults.
@@ -3436,7 +3514,12 @@ export function toConfig(
         },
       };
     case "sevdesk":
-      return { sevdesk: { apiKey: form.apiKey.trim() } };
+      return {
+        sevdesk: {
+          apiKey: form.apiKey.trim(),
+          ...(tables.length ? { tables } : {}),
+        },
+      };
     case "granola":
       return {
         granola: {

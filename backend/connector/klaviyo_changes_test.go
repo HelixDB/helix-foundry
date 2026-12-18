@@ -135,6 +135,9 @@ func TestKlaviyoChanges(t *testing.T) {
 				"results": []any{map[string]any{"groupings": map[string]any{"flow_id": "F1", "flow_message_id": "FM1", "send_channel": "email"},
 					"statistics": map[string]any{"opens": []any{4.0}}}}}}}
 		}
+		// An archived flow, updated after the flows' cursor.
+		f.listings["/api/flows"] = append(f.listings["/api/flows"], klaviyoRes("flow", "F2", map[string]any{"name": "Old welcome",
+			"archived": true, "updated": "2024-03-01T00:00:00+00:00"}, nil))
 		since := time.Date(2024, 2, 15, 0, 0, 0, 0, time.UTC)
 		now := time.Now().UTC()
 		tables := cursorOf(since, map[string]time.Time{
@@ -153,13 +156,21 @@ func TestKlaviyoChanges(t *testing.T) {
 			"upsert campaigns C1", "where campaign_audiences campaign_id=C1", "upsert campaign_audiences A1",
 			"upsert campaign_messages M1", "where campaign_variations message_id=M1", "upsert campaign_variations V1",
 			"upsert flows F1", "where flow_actions flow_id=F1", "where flow_messages flow_id=F1",
-			"upsert flow_actions FA1", "upsert flow_actions FA2", "upsert flow_messages FM1",
+			"upsert flow_actions FA1", "upsert flow_actions FA2",
+			"upsert flows F2", "where flow_actions flow_id=F2", "where flow_messages flow_id=F2", // listed as archived
+			"upsert flow_messages FM1",
 			"upsert events E2",
 			"upsert metric_daily MAPI@" + day, "upsert metric_daily MSHOP@" + day, "upsert metric_daily MOPEN@" + day,
 			"upsert flow_message_daily F1/FM1@" + day,
 		}
 		if !slices.Equal(w.calls, want) {
 			t.Fatalf("calls =\n%s\nwant\n%s", strings.Join(w.calls, "\n"), strings.Join(want, "\n"))
+		}
+		if !slices.ContainsFunc(f.gets, func(get string) bool {
+			return strings.HasPrefix(get, "/api/flows?") && strings.Contains(get, "sort=updated") &&
+				strings.Contains(get, "filter="+url.QueryEscape("equals(archived,true),greater-than(updated,2024-01-15T00:00:00Z)"))
+		}) {
+			t.Fatalf("archived flows never asked for since the cursor: %v", f.gets)
 		}
 		if len(f.posts["/api/campaign-values-reports"]) != 0 || len(f.posts["/api/segment-series-reports"]) != 0 {
 			t.Fatalf("read reports not due: %v", f.posts)

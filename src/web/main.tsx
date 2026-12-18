@@ -44,6 +44,7 @@ import {
   TeamSignInPage,
   VerifyEmailPage,
 } from "./sign-in";
+import { InvitedPage } from "./invited";
 import { ForgotPasswordPage, ResetPasswordPage, SignUpPage } from "./password";
 import { WorkspacePicker } from "./areas/workspace/picker";
 import { myAccessQuery } from "./areas/workspace/access-api";
@@ -232,8 +233,9 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
     return () => clearTimeout(timer);
   }, [toast]);
   // A link may name its workspace (?workspace=<id>, as the Helix MCP's
-  // connector links do). One the user belongs to opens and is remembered;
-  // the parameter then leaves the URL either way.
+  // connector links do, or its slug, as an emailed invitation does). One the
+  // user belongs to opens and is remembered; the parameter then leaves the
+  // URL either way.
   const linked = new URLSearchParams(location.search).get("workspace");
   // A sign-in this tab started ends here, once the workspaces are read.
   const signedInTo =
@@ -251,13 +253,12 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
   );
   useEffect(() => {
     if (!linked || !list.data) return;
-    if (
-      shellWorkspaces(me, list.data.workspaces || []).some(
-        (w) => w.id === linked,
-      )
-    ) {
-      chooseWorkspace(linked);
-      setChosen(linked);
+    const found = shellWorkspaces(me, list.data.workspaces || []).find(
+      (w) => w.id === linked || w.slug === linked,
+    );
+    if (found) {
+      chooseWorkspace(found.id);
+      setChosen(found.id);
     } else
       setToast({
         text: "That link is for a workspace you aren’t a member of.",
@@ -297,7 +298,7 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
     setChosen(id);
   };
   const selected =
-    workspaces.find((w) => w.id === linked) ||
+    workspaces.find((w) => w.id === linked || w.slug === linked) ||
     workspaces.find((w) => w.id === chosen) ||
     (workspaces.length === 1 ? workspaces[0] : undefined);
   if (location.pathname === "/workspaces" || !selected)
@@ -421,6 +422,17 @@ export default function FoundryApp() {
                   <Navigate to={LOCAL ? "/" : "/login"} replace />
                 ) : (
                   <VerifyEmailPage />
+                )
+              }
+            />
+            {/* An emailed invitation sent from Foundry (./invited.tsx). */}
+            <Route
+              path="/login/invited"
+              element={
+                SELF_HOSTED ? (
+                  <Navigate to={LOCAL ? "/" : "/login"} replace />
+                ) : (
+                  <InvitedPage />
                 )
               }
             />

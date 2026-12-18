@@ -1,4 +1,5 @@
 import type {
+  CompleteInvitationSignUpRequest,
   ExchangeAuthCodeRequest,
   ExchangeAuthCodeResponse,
   PasswordAuthResponse,
@@ -14,6 +15,8 @@ import type {
 } from "../../src/shared/wfe";
 import { FOUNDRY_APPLICATION } from "../../src/shared/wfe";
 import { fail, id, now, ok, type MockReply, type MockRoute } from "../http";
+import { accept, takeHandoff, takeSetup } from "../invited";
+import { invitations } from "./workspaces";
 import {
   config,
   db,
@@ -43,6 +46,11 @@ import { projectAccess } from "./workspaces";
 // verify-email takes. A sign-up makes an unverified user; forgot keeps a
 // reset token for a known address (GET /__mock/password-resets) and
 // answers the same for any; reset sets the password once per token.
+//
+// An emailed invitation (mock/invited.ts) hands the site a session: a
+// login started with it (invitationSession) signs in as the invited email
+// and the exchange takes the invitation; complete-invitation sets an
+// invited account's first password.
 
 const providers = new Set([
   "AUTH_PROVIDER_GITHUB",
@@ -70,6 +78,7 @@ const refused = () =>
 
 /** Tokens for `user`, as an exchange or a verified code answers them. */
 async function signedIn(user: MockUser): Promise<MockReply> {
+  delete user.neverSignedIn;
   const tokens = await startSession(user);
   return ok({
     accessToken: tokens.accessToken,
@@ -141,6 +150,14 @@ export const authRoutes: MockRoute[] = [
           "FAILED_PRECONDITION",
           `single sign-on is not set up for ${domainOf(email)}; sign in another way`,
         );
+      const invitation = req.invitationSession
+        ? takeHandoff(req.invitationSession)
+        : undefined;
+      if (invitation === null)
+        return fail(
+          "FAILED_PRECONDITION",
+          "invitation session expired or already used",
+        );
       stats.loginStarts += 1;
       const state = randomToken() + randomToken(),
         sessionId = randomToken() + randomToken();
@@ -150,6 +167,10 @@ export const authRoutes: MockRoute[] = [
         redirectUri: req.redirectUri,
         provider: req.provider,
         ...(sso && { email }),
+        ...(invitation && {
+          email: invitation.email,
+          invitationId: invitation.id,
+        }),
       });
       const url = new URL("/mock/authorize", process.env.MOCK_ORIGIN);
       url.searchParams.set("state", state);
@@ -177,6 +198,13 @@ export const authRoutes: MockRoute[] = [
       db.logins.delete(login.state);
       const user = db.users.get(login.userId!)!;
       if (!allowed(user.email)) return refused();
+      // WorkOS signs an invitation's person up into its workspace, its
+      // address verified by the email that carried it.
+      const invitation = invitations.find((i) => i.id === login.invitationId);
+      if (invitation && invitation.email === user.email) {
+        accept(invitation, user.id);
+        delete user.emailUnverified;
+      }
       // WorkOS counts an address its company's SSO signed in as verified.
       if (login.provider === "AUTH_PROVIDER_SSO") delete user.emailUnverified;
       // The company's IdP alone signs its people in.
@@ -271,6 +299,31 @@ export const authRoutes: MockRoute[] = [
       };
       db.users.set(user.id, user);
       return passwordSignedIn(user);
+    },
+  },
+  {
+    method: "POST",
+    path: "/v1/auth/password:complete-invitation",
+    public: true,
+    handle: ({ body }) => {
+      const req = (body || {}) as Partial<CompleteInvitationSignUpRequest>;
+      if (!req.session || !req.password)
+        return fail("INVALID_ARGUMENT", "session and password are required");
+      const wrongApp = foundryOnly(req.application);
+      if (wrongApp) return wrongApp;
+      const tooWeak = weak(req.password);
+      if (tooWeak) return tooWeak;
+      const user = takeSetup(req.session);
+      if (!user?.neverSignedIn)
+        return fail(
+          "FAILED_PRECONDITION",
+          "invitation password setup expired or already used",
+        );
+      if (!allowed(user.email)) return refused();
+      user.password = req.password;
+      user.firstName = (req.firstName || "").trim();
+      user.lastName = (req.lastName || "").trim();
+      return signedIn(user);
     },
   },
   {

@@ -69,6 +69,14 @@ func TestSevdeskCapture(t *testing.T) {
 			t.Errorf("Capture(%s) = %s, want %s", t2.name, got, want)
 		}
 	}
+	// Positions chosen without their documents are read in full: following
+	// them would ask the documents' list.
+	alone := Source{Settings: json.RawMessage(`{"tables":["voucher_positions","invoices","invoice_positions"]}`)}
+	for table, want := range map[string]Capture{"voucher_positions": CaptureFull, "invoices": CaptureCursor, "invoice_positions": CaptureCursor} {
+		if got := k.Capture(alone, table); got != want {
+			t.Errorf("Capture(%s) of a choice = %s, want %s", table, got, want)
+		}
+	}
 }
 
 func TestSevdeskChanges(t *testing.T) {
@@ -217,6 +225,68 @@ func TestSevdeskChanges(t *testing.T) {
 		}
 		if _, err := k.Changes(ctx, src, sevdeskTablesNamed("contacts"), start.Cursor, &sevdeskChanges{}); !errors.Is(err, ErrCursorExpired) {
 			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("a choice takes the client from its own lists", func(t *testing.T) {
+		vouchers := func(t *testing.T) *sevdeskAccount {
+			a := newSevdeskAccount(t)
+			a.put("/Voucher", sevdeskDoc("Voucher", 1, long, long, nil))
+			a.put("/VoucherPos", sevdeskDoc("VoucherPos", 11, long, long, map[string]any{"voucher": sevdeskRef("1", "Voucher")}))
+			return a
+		}
+		for _, test := range []struct {
+			settings string
+			asked    string
+		}{
+			{`{"tables":["vouchers","voucher_positions"]}`, "/Voucher"},
+			// Positions alone read their own list.
+			{`{"tables":["voucher_positions"]}`, "/VoucherPos"},
+			// A list the last test found unreadable is passed over.
+			{`{"tables":["vouchers","voucher_positions"],"unreadable":{"vouchers":"no"}}`, "/VoucherPos"},
+		} {
+			a := vouchers(t)
+			k := sevdeskTestKind(t, a.serve())
+			src := Source{Secret: sevdeskTestToken, Settings: json.RawMessage(test.settings)}
+			start, err := k.Start(ctx, src, sevdeskTablesNamed("vouchers", "voucher_positions"))
+			if err != nil || !strings.Contains(string(start.Cursor), `"client":"77"`) {
+				t.Fatalf("%s: cursor = %s, %v", test.settings, start.Cursor, err)
+			}
+			// The client comes from one row of the first list that holds one.
+			if len(a.calls) != 1 || !strings.HasPrefix(a.calls[0], test.asked+"?") {
+				t.Fatalf("%s: Start asked %v", test.settings, a.calls)
+			}
+			if _, err := k.Changes(ctx, src, sevdeskTablesNamed("vouchers", "voucher_positions"), start.Cursor, &sevdeskChanges{}); err != nil {
+				t.Fatalf("%s: %v", test.settings, err)
+			}
+			for _, call := range a.calls {
+				path := strings.SplitN(call, "?", 2)[0]
+				if !slices.Contains([]string{"/Voucher", "/VoucherPos"}, path) {
+					t.Fatalf("%s: asked %s", test.settings, call)
+				}
+			}
+		}
+		// Booking accounts alone hold no client: nothing is asked.
+		a := vouchers(t)
+		start, err := sevdeskTestKind(t, a.serve()).Start(ctx, Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"tables":["accounts"]}`)}, nil)
+		if err != nil || !strings.Contains(string(start.Cursor), `"client":""`) || len(a.calls) != 0 {
+			t.Fatalf("cursor = %s, %v, calls = %v", start.Cursor, err, a.calls)
+		}
+		// Settings that can't be read fail.
+		if _, err := sevdeskTestKind(t, a.serve()).Start(ctx, Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"other":1}`)}, nil); err == nil {
+			t.Fatal("Start took settings it can't read")
+		}
+		if _, err := sevdeskTestKind(t, a.serve()).Changes(ctx, Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"other":1}`)}, nil,
+			sevdeskCursorJSON(t, "77", since), &sevdeskChanges{}); err == nil {
+			t.Fatal("Changes took settings it can't read")
+		}
+	})
+	t.Run("every table passes over a list the last test found unreadable", func(t *testing.T) {
+		a := newSevdeskAccount(t)
+		a.put("/Invoice", sevdeskDoc("Invoice", 101, long, long, nil))
+		src := Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"unreadable":{"contacts":"no"}}`)}
+		start, err := sevdeskTestKind(t, a.serve()).Start(ctx, src, nil)
+		if err != nil || !strings.Contains(string(start.Cursor), `"client":"77"`) || a.requests("/Contact") != 0 {
+			t.Fatalf("cursor = %s, %v, calls = %v", start.Cursor, err, a.calls)
 		}
 	})
 	t.Run("a row naming no client fails", func(t *testing.T) {

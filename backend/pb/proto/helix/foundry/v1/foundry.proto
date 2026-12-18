@@ -1762,6 +1762,13 @@ message CreateConnectorRequest {
   string workspace_id = 1;
   string name = 2;
   ConnectorConfig config = 3;
+  // As UpdateConnectorRequest's, set with the connector so no scheduler tick
+  // comes between: -1 is manual only (nothing syncs until a sync is asked
+  // for), 0 or unset the plan's interval and a positive value that often,
+  // either first syncing at the scheduler's next tick. A connector its
+  // source pushes to (an API source, a SharePoint Server connection, Slack
+  // through Helix's app) has no interval: INVALID_ARGUMENT.
+  optional int64 sync_every_seconds = 4;
 }
 
 // ConnectorResponse carries discovery only when the call tested the credential.
@@ -1802,6 +1809,13 @@ message FinishConnectorSignInRequest {
   string connect_code = 3;
   // The callback's error when it was given no code, such as access_denied.
   string error = 4;
+  // As CreateConnectorRequest's, for the connector the finish makes, which
+  // the person chose before leaving for the provider: -1 is manual only
+  // (nothing syncs until a sync is asked for), 0 or unset the plan's
+  // interval and a positive value that often, either first syncing at the
+  // scheduler's next tick. Checked before the code is spent; a sign-in that
+  // signs a connector in again keeps its schedule: INVALID_ARGUMENT.
+  optional int64 sync_every_seconds = 5;
 }
 message ConnectorSignInResponse {
   ConnectorSignIn sign_in = 1;

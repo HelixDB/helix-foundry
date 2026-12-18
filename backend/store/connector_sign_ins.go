@@ -233,7 +233,8 @@ WHERE id=?`, string(end.Status), string(end.Failure), id); err != nil {
 // ConnectConnectorSignIn ends a finishing sign-in connected, in one
 // transaction:
 //   - a workspace being deleted is refused (ErrWorkspaceDeleting);
-//   - a new connector is created with its account, due to sync now, as
+//   - a new connector is created with its account, scheduled as the caller
+//     set it (due to sync now, or never when manual only), as
 //     CreateConnector's caller schedules one;
 //   - signing in again locks the connector (ErrNotFound when it was deleted)
 //     and gives it the account: a generation more, no longer broken, due to

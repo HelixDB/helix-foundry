@@ -780,6 +780,77 @@ func TestConnectorSignIns(t *testing.T) {
 	// Only the account's own member reauthorizes it, and Finish is told so,
 	// so the broker never deletes it; anyone else makes a new account, which
 	// replaces it, and the old one is purged.
+	// The person's choice of schedule, carried to the finish: manual only
+	// is never due, an interval is stored and due now, and a bad one is
+	// refused before the code is spent.
+	t.Run("makes a connector on the schedule the finish names", func(t *testing.T) {
+		every := func(n int64) *int64 { return &n }
+		finish := func(f signInFixture, n *int64) (string, *foundryv1.ConnectorSignIn, error) {
+			ctx := as("user-1")
+			si := f.start(t, ctx, linearSignIn())
+			f.authorize(t, ctx, si.GetId())
+			resp, err := f.s.FinishConnectorSignIn(ctx, &foundryv1.FinishConnectorSignInRequest{WorkspaceId: "ws-1", Id: si.GetId(),
+				ConnectCode: f.broker.Code(0), SyncEverySeconds: n})
+			return si.GetId(), resp.GetSignIn(), err
+		}
+		f := newSignInFixture(t)
+		_, done, err := finish(f, every(-1))
+		if err != nil || statusOf(done) != foundryv1.ConnectorSignInStatus_CONNECTOR_SIGN_IN_STATUS_CONNECTED {
+			t.Fatalf("manual only: finished = %v, %v", done, err)
+		}
+		if c := f.store.rows[done.GetConnectorId()]; c.SyncEverySeconds == nil || *c.SyncEverySeconds != 0 || c.NextSyncAt != nil {
+			t.Fatalf("manual only: connector = %+v", c)
+		}
+		// Free syncs at most daily; 0 stores no choice of its own.
+		for _, n := range []int64{0, 86400} {
+			f := newSignInFixture(t)
+			_, done, err := finish(f, every(n))
+			if err != nil {
+				t.Fatalf("every %d: %v", n, err)
+			}
+			c, stored := f.store.rows[done.GetConnectorId()], int64(0)
+			if c.SyncEverySeconds != nil {
+				stored = int64(*c.SyncEverySeconds)
+			}
+			if stored != n || c.NextSyncAt == nil || time.Since(*c.NextSyncAt) > time.Minute {
+				t.Fatalf("every %d: connector = %+v", n, c)
+			}
+		}
+		for _, n := range []int64{3600, -2} {
+			f := newSignInFixture(t)
+			id, _, err := finish(f, every(n))
+			if status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("every %d: Finish = %v, want INVALID_ARGUMENT", n, err)
+			}
+			if len(f.store.rows) != 0 || f.broker.Calls("Finish") != 0 {
+				t.Fatalf("every %d: connectors %d, broker finishes %d", n, len(f.store.rows), f.broker.Calls("Finish"))
+			}
+			// The code is unspent: the same sign-in still finishes.
+			if done := f.finish(t, as("user-1"), id, f.broker.Code(0), ""); statusOf(done) != foundryv1.ConnectorSignInStatus_CONNECTOR_SIGN_IN_STATUS_CONNECTED {
+				t.Fatalf("every %d: finished after the refusal = %v", n, done)
+			}
+		}
+	})
+
+	// Signing in again keeps the connector's schedule.
+	t.Run("refuses a schedule when signing a connector in again", func(t *testing.T) {
+		f := newSignInFixture(t)
+		first := f.connect(t, "user-1", linearSignIn())
+		si := f.start(t, as("user-1"), &foundryv1.StartConnectorSignInRequest{Kind: "linear", ConnectorId: first.GetConnectorId()})
+		f.authorize(t, as("user-1"), si.GetId())
+		manual := int64(-1)
+		if _, err := f.s.FinishConnectorSignIn(as("user-1"), &foundryv1.FinishConnectorSignInRequest{WorkspaceId: "ws-1", Id: si.GetId(),
+			ConnectCode: f.broker.Code(1), SyncEverySeconds: &manual}); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("Finish = %v, want INVALID_ARGUMENT", err)
+		}
+		if f.broker.Calls("Finish") != 1 {
+			t.Fatalf("broker finishes = %d, want only the first sign-in's", f.broker.Calls("Finish"))
+		}
+		if done := f.finish(t, as("user-1"), si.GetId(), f.broker.Code(1), ""); statusOf(done) != foundryv1.ConnectorSignInStatus_CONNECTOR_SIGN_IN_STATUS_CONNECTED {
+			t.Fatalf("finished after the refusal = %v", done)
+		}
+	})
+
 	t.Run("signs a connector in again, by the same member and another", func(t *testing.T) {
 		f := newSignInFixture(t)
 		first := f.connect(t, "user-1", linearSignIn())

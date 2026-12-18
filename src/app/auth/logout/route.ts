@@ -3,7 +3,11 @@ import { type NextRequest, NextResponse } from "next/server";
 import { authConfig, teamConfig } from "@/server/config";
 import { teamLogoutResponse } from "@/server/team";
 import { TEAM } from "@/shared/deployment";
-import { csrfCookieName, expireCookie } from "@/server/cookies";
+import {
+  csrfCookieName,
+  expireCookie,
+  inviteCookieName,
+} from "@/server/cookies";
 import { csrfAccepted, sameOrigin } from "@/server/csrf";
 import { errorResponse } from "@/server/papi-handler";
 import { resolveSession } from "@/server/session";
@@ -75,5 +79,6 @@ export async function POST(request: NextRequest) {
   );
   expireCookie(response, config.sessionCookie, config);
   expireCookie(response, csrfCookieName(config), config);
+  expireCookie(response, inviteCookieName(config), config);
   return withSessionHeaders(response, session.responseHeaders);
 }

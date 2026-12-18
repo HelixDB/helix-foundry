@@ -123,7 +123,9 @@ func (s *Service) TestConnector(ctx context.Context, req *foundryv1.TestConnecto
 // stores it. An event source has no credential, and an empty one is sealed
 // in its place; its workspace's lock keeps its name unique among the
 // workspace's live event sources, and their count within the cap
-// (createEventSource).
+// (createEventSource). sync_every_seconds is stored with the connector, so
+// one created manual only is never due: nothing reads its source until
+// someone syncs it.
 func (s *Service) CreateConnector(ctx context.Context, req *foundryv1.CreateConnectorRequest) (*foundryv1.ConnectorResponse, error) {
 	catalog, keyring, err := s.connectors(req.GetWorkspaceId())
 	if err != nil {
@@ -140,7 +142,18 @@ func (s *Service) CreateConnector(ctx context.Context, req *foundryv1.CreateConn
 	if err := exclusionAllowed(kind, req.GetConfig()); err != nil {
 		return nil, err
 	}
-	if app := req.GetConfig().GetSlack().GetHelixApp(); app != nil {
+	app := req.GetConfig().GetSlack().GetHelixApp()
+	_, pushed := kind.(connector.Pushed)
+	var schedule *foundrymodel.ConnectorScheduleUpdate
+	if req.SyncEverySeconds != nil {
+		if pushed || app != nil {
+			return nil, status.Error(codes.InvalidArgument, "this connection syncs as its source sends data: it has no sync interval to set")
+		}
+		if schedule, err = s.scheduleUpdate(ctx, req.GetWorkspaceId(), req.GetSyncEverySeconds()); err != nil {
+			return nil, err
+		}
+	}
+	if app != nil {
 		return s.createSlackAppConnector(ctx, catalog, req.GetWorkspaceId(), name, int(req.GetConfig().GetSlack().GetHistoryDays()),
 			int(app.GetNoticeVersion()))
 	}
@@ -156,12 +169,17 @@ func (s *Service) CreateConnector(ctx context.Context, req *foundryv1.CreateConn
 		ID: id.New(), WorkspaceID: req.GetWorkspaceId(), Kind: kind.Name(), Name: name,
 		Config: settings, SecretHint: kind.Hint(src.Secret), ExcludedTables: excluded,
 	}
-	// A new connector syncs at the scheduler's next tick, then on its plan's
-	// interval; a pushed one (an event source, a SharePoint Server
-	// connection) once its first pieces or documents arrive.
-	if _, pushed := kind.(connector.Pushed); pushed {
+	if schedule != nil {
+		c.SyncEverySeconds = schedule.SyncEverySeconds
+	}
+	// A new connector syncs at the scheduler's next tick, then on its
+	// interval, unless it is manual only; a pushed one (an event source, a
+	// SharePoint Server connection) once its first pieces or documents
+	// arrive.
+	switch manual := c.SyncEverySeconds != nil && *c.SyncEverySeconds == 0; {
+	case pushed:
 		c.Pushed = true
-	} else {
+	case !manual:
 		now := time.Now()
 		c.NextSyncAt = &now
 	}
@@ -925,7 +943,8 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		settings = connector.AmazonSellerSettings{Region: a.GetRegion(), MarketplaceIDs: a.GetMarketplaceIds(), ClientID: a.GetClientId(),
 			HistoryStart: a.GetHistoryStart()}
 	case *foundryv1.ConnectorConfig_Sevdesk:
-		name, settings, secret = "sevdesk", struct{}{}, strings.TrimSpace(k.Sevdesk.GetApiKey())
+		name, secret = "sevdesk", strings.TrimSpace(k.Sevdesk.GetApiKey())
+		settings = connector.SevdeskSettings{Tables: k.Sevdesk.GetTables()}
 	case *foundryv1.ConnectorConfig_SharepointServer:
 		name, settings, secretless = foundrymodel.ConnectorKindSharePointServer,
 			connector.SharePointServerSettings{Description: k.SharepointServer.GetDescription()}, true
@@ -1248,7 +1267,13 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			Region: a.Region, MarketplaceIds: a.MarketplaceIDs, ClientId: a.ClientID, HistoryStart: a.HistoryStart,
 		}}}, nil
 	case "sevdesk":
-		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{}}}, nil
+		var sv connector.SevdeskSettings
+		if err := json.Unmarshal(settings, &sv); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{
+			Tables: sv.Tables,
+		}}}, nil
 	case foundrymodel.ConnectorKindSharePointServer:
 		var sp connector.SharePointServerSettings
 		if err := json.Unmarshal(settings, &sp); err != nil {

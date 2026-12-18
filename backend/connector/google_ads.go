@@ -40,7 +40,7 @@ import (
 // login-customer-id on every call.
 //
 // Entity tables (customers, campaigns, ad groups, ads, keywords, conversion
-// actions) select no segments, so entities without impressions come back,
+// actions and the rest without a day) select no segments, so entities without impressions come back,
 // and are read in full at every sync: removed ones stay with status
 // REMOVED. Report tables are daily (segments.date in each account's time
 // zone) and keyed by their entity and day; Google leaves out a row whose
@@ -53,6 +53,14 @@ import (
 // they were last read and count toward the table's row limit, and they
 // exist only for days an earlier sync read while Google still served them.
 // Days before history_start are never kept: moving it later drops them.
+//
+// An ad's, a keyword's and a Shopping product's days are rows per entity
+// per day, far more than a campaign's: they hold only the last
+// googleAdsRecentDays days (whatever the history start), so a table of an
+// account with thousands of keywords stays under the row limit a sync
+// stores, which a followed table read in full for the first time can't go
+// over without pausing the whole connector. Days leaving that window
+// leave the table at the next full read, as no delete (Table.Windowed).
 //
 // Plans that follow changes read each report table's last
 // googleAdsRestatedDays again at every sync (ChangeReader, a cursor of the
@@ -82,6 +90,9 @@ const (
 	// googleAdsFloorMargin are days the floor keeps clear of Google's, for
 	// accounts whose time zones are ahead of UTC.
 	googleAdsFloorMargin = 2
+	// googleAdsRecentDays are the days a recent table holds
+	// (googleAdsTable.recent).
+	googleAdsRecentDays = 90
 	// googleAdsFollowedDays is how old a change cursor may grow before the
 	// change read gives way to a full read.
 	googleAdsFollowedDays = 90
@@ -342,15 +353,18 @@ func (c googleAdsColumn) column() Column {
 
 // googleAdsTable is one table: the GAQL resource it reads, a condition
 // every query of it adds, its key and its columns after customer_id (and,
-// for a daily table, date and month, which every daily table has).
+// for a daily table, date and month, which every daily table has). A
+// recent table is a daily one holding only its last googleAdsRecentDays
+// days.
 type googleAdsTable struct {
 	name, from, where string
 	key               []string
 	columns           []googleAdsColumn
-	daily             bool
+	daily, recent     bool
 }
 
-// googleAdsMetrics are the metrics of the campaign and ad group days.
+// googleAdsMetrics are the metrics of the campaign, ad group, ad and
+// keyword days.
 var googleAdsMetrics = []googleAdsColumn{
 	{"impressions", "metrics.impressions", googleAdsCount}, {"clicks", "metrics.clicks", googleAdsCount},
 	{"interactions", "metrics.interactions", googleAdsCount}, {"cost_micros", "metrics.cost_micros", googleAdsCount},
@@ -359,7 +373,8 @@ var googleAdsMetrics = []googleAdsColumn{
 	{"view_through_conversions", "metrics.view_through_conversions", googleAdsCount},
 }
 
-// googleAdsTermMetrics are the metrics of the search term days.
+// googleAdsTermMetrics are the metrics of the search term and Shopping
+// product days.
 var googleAdsTermMetrics = []googleAdsColumn{
 	{"impressions", "metrics.impressions", googleAdsCount}, {"clicks", "metrics.clicks", googleAdsCount},
 	{"cost_micros", "metrics.cost_micros", googleAdsCount},
@@ -392,6 +407,14 @@ var googleAdsTables = []googleAdsTable{
 		{"name", "ad_group.name", googleAdsText}, {"status", "ad_group.status", googleAdsText}, {"type", "ad_group.type", googleAdsText},
 		{"cpc_bid_micros", "ad_group.cpc_bid_micros", googleAdsInteger},
 	}},
+	// Performance Max's asset groups, which its campaigns have in place of
+	// ad groups.
+	{name: "asset_groups", from: "asset_group", key: []string{"asset_group_id"}, columns: []googleAdsColumn{
+		{"asset_group_id", "asset_group.id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey},
+		{"name", "asset_group.name", googleAdsText}, {"status", "asset_group.status", googleAdsText},
+		{"primary_status", "asset_group.primary_status", googleAdsText}, {"ad_strength", "asset_group.ad_strength", googleAdsText},
+		{"final_urls", "asset_group.final_urls", googleAdsStrings},
+	}},
 	{name: "ads", from: "ad_group_ad", key: []string{"ad_group_id", "ad_id"}, columns: []googleAdsColumn{
 		{"ad_group_id", "ad_group.id", googleAdsKey}, {"ad_id", "ad_group_ad.ad.id", googleAdsKey},
 		{"campaign_id", "campaign.id", googleAdsKey}, {"type", "ad_group_ad.ad.type", googleAdsText},
@@ -420,10 +443,43 @@ var googleAdsTables = []googleAdsTable{
 		{"click_through_lookback_window_days", "conversion_action.click_through_lookback_window_days", googleAdsInteger},
 		{"default_value", "conversion_action.value_settings.default_value", googleAdsNumber},
 	}},
+	// The account's labels, then the campaigns, ad groups, ads and keywords
+	// each tags, the label named by its resource (a manager's label the
+	// account uses has the manager's, and isn't among the account's own).
+	{name: "labels", from: "label", key: []string{"label_id"}, columns: []googleAdsColumn{
+		{"label_id", "label.id", googleAdsKey}, {"name", "label.name", googleAdsText}, {"status", "label.status", googleAdsText},
+		{"description", "label.text_label.description", googleAdsText},
+		{"background_color", "label.text_label.background_color", googleAdsText},
+	}},
+	{name: "campaign_labels", from: "campaign_label", key: []string{"campaign_id", "label_id"}, columns: []googleAdsColumn{
+		{"campaign_id", "campaign.id", googleAdsKey}, {"label_id", "campaign_label.label", googleAdsResourceID},
+	}},
+	{name: "ad_group_labels", from: "ad_group_label", key: []string{"ad_group_id", "label_id"}, columns: []googleAdsColumn{
+		{"ad_group_id", "ad_group.id", googleAdsKey}, {"label_id", "ad_group_label.label", googleAdsResourceID},
+	}},
+	{name: "ad_labels", from: "ad_group_ad_label", key: []string{"ad_group_id", "ad_id", "label_id"}, columns: []googleAdsColumn{
+		{"ad_group_id", "ad_group.id", googleAdsKey}, {"ad_id", "ad_group_ad.ad.id", googleAdsKey},
+		{"label_id", "ad_group_ad_label.label", googleAdsResourceID},
+	}},
+	{name: "keyword_labels", from: "ad_group_criterion_label", where: "ad_group_criterion.type = 'KEYWORD'",
+		key: []string{"ad_group_id", "criterion_id", "label_id"}, columns: []googleAdsColumn{
+			{"ad_group_id", "ad_group.id", googleAdsKey}, {"criterion_id", "ad_group_criterion.criterion_id", googleAdsKey},
+			{"label_id", "ad_group_criterion_label.label", googleAdsResourceID},
+		}},
 	{name: "campaign_daily", from: "campaign", key: []string{"campaign_id", "date"}, daily: true,
 		columns: append([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics...)},
 	{name: "ad_group_daily", from: "ad_group", key: []string{"ad_group_id", "date"}, daily: true,
 		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey}},
+			googleAdsMetrics...)},
+	// An ad's days, by the ad group it serves in (an ad shared by two ad
+	// groups is two ads): an ad group's ads add up to its day.
+	{name: "ad_daily", from: "ad_group_ad", key: []string{"ad_group_id", "ad_id", "date"}, daily: true, recent: true,
+		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey}, {"ad_id", "ad_group_ad.ad.id", googleAdsKey},
+			{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics...)},
+	// A keyword's days; negative keywords serve nothing, so have none.
+	{name: "keyword_daily", from: "keyword_view", key: []string{"ad_group_id", "criterion_id", "date"}, daily: true, recent: true,
+		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey},
+			{"criterion_id", "ad_group_criterion.criterion_id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey}},
 			googleAdsMetrics...)},
 	// Search, Shopping and other keyword campaigns' search terms, by the
 	// keyword that matched (none for a dynamic ad's).
@@ -442,6 +498,17 @@ var googleAdsTables = []googleAdsTable{
 		columns: append([]googleAdsColumn{
 			{"campaign_id", "campaign.id", googleAdsKey}, {"search_term", "campaign_search_term_view.search_term", googleAdsKey},
 		}, googleAdsTermMetrics...)},
+	// Shopping and Performance Max results by product (Merchant Center's
+	// item id, which Google lowercases), counting the products an ad showed,
+	// so its sums may differ from the campaign's days. A Performance Max
+	// campaign has no ad group: ad_group_id is "" there, read from the ad
+	// group's resource name so its absence keys the row rather than fails it.
+	{name: "shopping_product_daily", from: "shopping_performance_view",
+		key: []string{"campaign_id", "ad_group_id", "product_item_id", "date"}, daily: true, recent: true,
+		columns: append([]googleAdsColumn{
+			{"campaign_id", "campaign.id", googleAdsKey}, {"ad_group_id", "ad_group.resource_name", googleAdsResourceID},
+			{"product_item_id", "segments.product_item_id", googleAdsKey},
+		}, googleAdsTermMetrics...)},
 	// Conversions by action, dated by the click; conversions_by_conversion_date
 	// dates them by the conversion.
 	{name: "conversions_daily", from: "campaign", key: []string{"campaign_id", "conversion_action_id", "date"}, daily: true,
@@ -455,21 +522,48 @@ var googleAdsTables = []googleAdsTable{
 }
 
 // googleAdsForeignKeys tie every table to its account and its campaign,
-// ad group or conversion action. A keyword (ad group and criterion) has no
-// single-column key, so search terms have no foreign key to keywords.
+// ad group, ad, keyword, label or conversion action. An ad and a keyword
+// are keyed by their ad group and their own id, so a key to one is two
+// pairs named by the table (googleAdsKeyTo). Search terms name their
+// keyword by its criterion alone, with no key to keywords.
 var googleAdsForeignKeys = map[string][]ForeignKey{
 	"campaigns":          {foreignKey("customer_id", "customers", "customer_id")},
 	"ad_groups":          {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id")},
+	"asset_groups":       {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id")},
 	"ads":                {foreignKey("customer_id", "customers", "customer_id"), foreignKey("ad_group_id", "ad_groups", "ad_group_id")},
 	"keywords":           {foreignKey("customer_id", "customers", "customer_id"), foreignKey("ad_group_id", "ad_groups", "ad_group_id")},
 	"conversion_actions": {foreignKey("customer_id", "customers", "customer_id")},
-	"campaign_daily":     {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id")},
-	"ad_group_daily":     {foreignKey("customer_id", "customers", "customer_id"), foreignKey("ad_group_id", "ad_groups", "ad_group_id")},
+	"labels":             {foreignKey("customer_id", "customers", "customer_id")},
+	"campaign_labels": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id"),
+		foreignKey("label_id", "labels", "label_id")},
+	"ad_group_labels": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("ad_group_id", "ad_groups", "ad_group_id"),
+		foreignKey("label_id", "labels", "label_id")},
+	"ad_labels": append([]ForeignKey{foreignKey("customer_id", "customers", "customer_id")},
+		append(googleAdsKeyTo("ads", "ad_group_id", "ad_id"), foreignKey("label_id", "labels", "label_id"))...),
+	"keyword_labels": append([]ForeignKey{foreignKey("customer_id", "customers", "customer_id")},
+		append(googleAdsKeyTo("keywords", "ad_group_id", "criterion_id"), foreignKey("label_id", "labels", "label_id"))...),
+	"campaign_daily": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id")},
+	"ad_group_daily": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("ad_group_id", "ad_groups", "ad_group_id")},
+	"ad_daily":       append([]ForeignKey{foreignKey("customer_id", "customers", "customer_id")}, googleAdsKeyTo("ads", "ad_group_id", "ad_id")...),
+	"keyword_daily": append([]ForeignKey{foreignKey("customer_id", "customers", "customer_id")},
+		googleAdsKeyTo("keywords", "ad_group_id", "criterion_id")...),
 	"search_terms_daily": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("ad_group_id", "ad_groups", "ad_group_id")},
 	"pmax_search_terms_daily": {foreignKey("customer_id", "customers", "customer_id"),
 		foreignKey("campaign_id", "campaigns", "campaign_id")},
+	"shopping_product_daily": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id"),
+		foreignKey("ad_group_id", "ad_groups", "ad_group_id")},
 	"conversions_daily": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id"),
 		foreignKey("conversion_action_id", "conversion_actions", "conversion_action_id")},
+}
+
+// googleAdsKeyTo is a foreign key over columns to table's columns of the
+// same names, one pair a column under the table's name.
+func googleAdsKeyTo(table string, columns ...string) []ForeignKey {
+	out := make([]ForeignKey, len(columns))
+	for i, c := range columns {
+		out[i] = ForeignKey{Constraint: table, Column: c, ReferencedTable: table, ReferencedColumn: c}
+	}
+	return out
 }
 
 func googleAdsTableOf(name string) (googleAdsTable, bool) {
@@ -497,7 +591,16 @@ func (t googleAdsTable) schema() Table {
 		columns = append(columns, c.column())
 	}
 	return Table{Name: t.name, Columns: columns, PrimaryKey: slices.Clone(t.key), ForeignKeys: slices.Clone(googleAdsForeignKeys[t.name]),
-		Dense: true}
+		Dense: true, Windowed: WindowedTable("google_ads", t.name)}
+}
+
+// since is the first day of t's history: the history start, or for a
+// recent table the later of it and googleAdsRecentDays before today.
+func (t googleAdsTable) since(start, today time.Time) time.Time {
+	if !t.recent {
+		return start
+	}
+	return slices.MaxFunc([]time.Time{start, today.AddDate(0, 0, -googleAdsRecentDays)}, time.Time.Compare)
 }
 
 // query is the table's GAQL, over the days from from to to when it is
@@ -1292,13 +1395,15 @@ func (k *googleAdsKind) Sync(ctx context.Context, src Source, table Table, w Row
 }
 
 // read reads a daily table in full: every account's days from the later
-// of the history start and Google's floor to tomorrow, a quarter a query.
+// of its history's first day (since) and Google's floor to tomorrow, a
+// quarter a query.
 // The days from the history start to the floor are kept as the last
 // snapshot holds them (keepWhere): whole months by month, the rest by day.
 // Google refusing the first day as older than it serves, before any row
 // is written, moves it a day later (that day kept instead), a few times.
 func (c *googleAdsClient) read(ctx context.Context, t googleAdsTable, s GoogleAdsSettings, start time.Time, w RowWriter) error {
 	today := googleAdsDay(googleAdsNow())
+	start = t.since(start, today)
 	from := slices.MaxFunc([]time.Time{start, googleAdsFloor(today)}, time.Time.Compare)
 	if err := googleAdsKeep(w, start, from); err != nil {
 		return err

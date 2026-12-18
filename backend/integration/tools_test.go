@@ -816,6 +816,76 @@ func TestAKeyListsWhatSourceGrantsGiveIt(t *testing.T) {
 	assert.Equal(t, []string{own}, ids(out))
 }
 
+// An ontology's document count is told only where Foundry counted it: a grantee's comes without
+// one, whatever share of the load its grants cover, so the tool leaves it out rather than say 0,
+// and the HTTP contract publishes it optional, in the tool's words.
+func TestAnUncountedOntologyHasNoDocumentCount(t *testing.T) {
+	s := &Service{}
+	documents := func(o *foundryv1.FoundryOntology) (any, bool) {
+		var out map[string]any
+		require.NoError(t, json.Unmarshal([]byte(mustJSON(t, s.FoundryOntology(reader(), "ws", o))), &out))
+		n, ok := out["documents"]
+		return n, ok
+	}
+	for _, partial := range []bool{false, true} {
+		_, ok := documents(&foundryv1.FoundryOntology{Id: "o", PartialAccess: partial})
+		assert.False(t, ok, "a grantee's count is unknown, never 0 (partial %v)", partial)
+	}
+	for _, n := range []int32{0, 3} {
+		got, ok := documents(&foundryv1.FoundryOntology{Id: "o", Counts: &foundryv1.FoundryOntologyCounts{Documents: n}})
+		assert.True(t, ok)
+		assert.Equal(t, float64(n), got, "a counted 0 is said")
+	}
+
+	field, ok := reflect.TypeOf(FoundryOntologyOutput{}).FieldByName("Documents")
+	require.True(t, ok)
+	described := field.Tag.Get("jsonschema")
+	for _, text := range []string{"Documents stored in the document sets the ontology's reading version was given", "absence means unknown, never none", "partial_access doesn't tell the two apart"} {
+		assert.Contains(t, described, text)
+	}
+	listed, err := connect(t, s, reader()).ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	i := slices.IndexFunc(listed.Tools, func(tool *mcp.Tool) bool { return tool.Name == toolFoundryListOntologies })
+	require.GreaterOrEqual(t, i, 0)
+	var schema struct {
+		Properties struct {
+			Ontologies struct {
+				Items struct {
+					Required   []string                                `json:"required"`
+					Properties map[string]struct{ Description string } `json:"properties"`
+				} `json:"items"`
+			} `json:"ontologies"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(mustJSON(t, listed.Tools[i].OutputSchema)), &schema))
+	item := schema.Properties.Ontologies.Items
+	assert.NotContains(t, item.Required, "documents")
+	assert.Equal(t, described, item.Properties["documents"].Description)
+
+	var contract struct {
+		Components struct {
+			Schemas struct {
+				Ontology struct {
+					Required   []string `json:"required"`
+					Properties map[string]struct {
+						Type, Description string
+					} `json:"properties"`
+				} `json:"Ontology"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	raw, err := os.ReadFile("../../contract/foundry-integration.openapi.json")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &contract))
+	published := contract.Components.Schemas.Ontology
+	assert.NotContains(t, published.Required, "documents")
+	assert.Equal(t, "integer", published.Properties["documents"].Type)
+	// The same words, but the HTTP route in place of the tool.
+	shared, _, found := strings.Cut(described, " Such a caller lists")
+	require.True(t, found)
+	assert.Equal(t, shared+" Such a caller lists the documents it may read with GET /v1/ontologies/{ontologyId}/documents.", published.Properties["documents"].Description)
+}
+
 func TestAGranteeGetsTheOntologyItsGrantsCover(t *testing.T) {
 	input := OntologyInput{WorkspaceID: "01JZZZZZZZZZZZZZZZZZZZZZZW", OntologyID: "01JZZZZZZZZZZZZZZZZZZZZZZA"}
 	get := func(b *grantBackend, identity *Identity) (GetFoundryOntologyOutput, error) {

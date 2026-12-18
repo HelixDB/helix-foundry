@@ -3,6 +3,7 @@ import type {
   ConnectorAccountBroken,
   ConnectorConfig,
   ConnectorSignIn,
+  FinishConnectorSignInRequest,
   FoundryEventSourceMode,
 } from "../../../shared/wfe";
 import { parseReturnPath } from "../../../shared/return-path";
@@ -136,6 +137,9 @@ export type ConnectEntry = {
   picks?: ReturnPicks;
   // Set when it signs this connector in again.
   connectorId?: string;
+  // A new connector the person asked to be manual only (SyncChoice): its
+  // finish makes it so, and nothing syncs until someone asks.
+  manual?: true;
   // What the provider sent the callback (a code, or an error without one)
   // and when, moved here from the URL before anything else runs.
   code?: string;
@@ -171,6 +175,7 @@ export function readConnect(storage: Storage | null): ConnectEntry | null {
       returnPath: text(e.returnPath),
       picks: readPicks(e.picks),
       connectorId: text(e.connectorId),
+      ...(e.manual === true ? { manual: true as const } : {}),
       code: text(e.code),
       error: text(e.error),
       at: typeof e.at === "number" ? e.at : undefined,
@@ -223,6 +228,7 @@ export function captureCallback(
       returnPath: entry.returnPath,
       picks: entry.picks,
       connectorId: entry.connectorId,
+      ...(entry.manual ? { manual: true as const } : {}),
       ...(code ? { code } : { error: error || "unknown" }),
       at: now,
     });
@@ -261,6 +267,30 @@ export function isProviderUrl(url: string, page: string) {
     LOOPBACK.has(u.hostname) &&
     LOOPBACK.has(p.hostname)
   );
+}
+
+/**
+ * What the callback finishes the entry's sign-in with: the provider's code,
+ * or its error without one, and, with a code, a new connector the person
+ * asked to be manual only made so (`syncEverySeconds` "-1"; never for one signed in
+ * again, which keeps its schedule). Null when nothing came back yet.
+ *
+ * @example
+ * finishRequest({ workspaceId: "w", signInId: "s", kind: "github", code: "c", manual: true });
+ * // { connectCode: "c", syncEverySeconds: "-1" }
+ */
+export function finishRequest(
+  entry: ConnectEntry,
+): FinishConnectorSignInRequest | null {
+  const answer = entry.code
+    ? { connectCode: entry.code }
+    : entry.error
+      ? { error: entry.error }
+      : null;
+  if (!answer) return null;
+  return entry.manual && !entry.connectorId && entry.code
+    ? { ...answer, syncEverySeconds: "-1" }
+    : answer;
 }
 
 /** Whether the code came back too long ago to finish. */
