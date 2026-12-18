@@ -88,6 +88,45 @@ func TestConnectorLifecycle(t *testing.T) {
 		assert.Equal(t, "k1", stored.SecretKeyID)
 	})
 
+	// The tables a connector leaves out are stored apart from its config:
+	// an update without them keeps them, and an empty set clears them.
+	t.Run("keeps the tables it leaves out", func(t *testing.T) {
+		ctx := context.Background()
+		db := newTestStore(t)
+		workspaceID := id26("CONN-WS-X")
+		c := newConnector(workspaceID, "X")
+		c.ExcludedTables = []string{"customers", "profiles"}
+		require.NoError(t, db.CreateConnector(ctx, c))
+		read := func() []string {
+			stored, err := db.GetConnector(ctx, workspaceID, c.ID)
+			require.NoError(t, err)
+			return stored.ExcludedTables
+		}
+		assert.Equal(t, []string{"customers", "profiles"}, read())
+
+		require.NoError(t, db.UpdateConnector(ctx, workspaceID, c.ID, model.ConnectorUpdate{
+			Config: json.RawMessage(`{}`), SecretCiphertext: []byte{9}, SecretKeyID: "k2"}))
+		assert.Equal(t, []string{"customers", "profiles"}, read(), "an update without them keeps them")
+
+		profiles := []string{"profiles"}
+		require.NoError(t, db.UpdateConnector(ctx, workspaceID, c.ID, model.ConnectorUpdate{ExcludedTables: &profiles}))
+		assert.Equal(t, []string{"profiles"}, read())
+
+		none := []string{}
+		require.NoError(t, db.UpdateConnector(ctx, workspaceID, c.ID, model.ConnectorUpdate{ExcludedTables: &none}))
+		assert.Nil(t, read())
+		var stored *string
+		require.NoError(t, testDB.QueryRow(`SELECT excluded_tables FROM connectors WHERE id=?`, c.ID).Scan(&stored))
+		assert.Nil(t, stored, "none is NULL")
+
+		plain := newConnector(workspaceID, "Y")
+		require.NoError(t, db.CreateConnector(ctx, plain))
+		listed, err := db.ListConnectors(ctx, workspaceID)
+		require.NoError(t, err)
+		require.Len(t, listed, 2)
+		assert.Nil(t, listed[1].ExcludedTables)
+	})
+
 	// A deleted connector disappears from reads and cannot be deleted twice.
 	t.Run("soft deletes", func(t *testing.T) {
 		ctx := context.Background()

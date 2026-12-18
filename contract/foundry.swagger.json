@@ -10386,6 +10386,10 @@
         },
         "sevdesk": {
           "$ref": "#/definitions/v1SevdeskConnectorConfig"
+        },
+        "excludedTables": {
+          "$ref": "#/definitions/v1ConnectorExcludedTables",
+          "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source or a SharePoint Server connection, nor Slack through\nHelix's Slack app): never read nor stored, and the next sync drops what\na table held, with the documents written from it. Each name is one the\nconnection's test lists, readable or not, or one it leaves out already;\nat least one listed table stays. Tables only: a table's columns can't be\nleft out. On an update, unset keeps what is stored; set, even empty,\nreplaces it."
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -10426,6 +10430,18 @@
         }
       },
       "description": "ConnectorDiscovery is what a source exposes to the connector's credential."
+    },
+    "v1ConnectorExcludedTables": {
+      "type": "object",
+      "properties": {
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "ConnectorExcludedTables is the tables a connector leaves out."
     },
     "v1ConnectorForeignKey": {
       "type": "object",
@@ -10786,6 +10802,10 @@
           "type": "string",
           "format": "int64",
           "description": "Database tests only: the database's own estimate of the table's rows\n(PostgreSQL's pg_class.reltuples, MySQL's TABLE_ROWS), a hint that may\nbe well off; unset when the database keeps none, such as a PostgreSQL\ntable never analyzed."
+        },
+        "excluded": {
+          "type": "boolean",
+          "description": "Set in a discovery when the connector leaves the table out\n(ConnectorConfig.excluded_tables): it is never read nor stored."
         }
       }
     },

@@ -937,6 +937,21 @@ message ConnectorConfig {
     AmazonSellerConnectorConfig amazon_seller = 39;
     SevdeskConnectorConfig sevdesk = 40;
   }
+  // Tables the connector leaves out, for a kind whose settings don't choose
+  // tables (one with `tables` chooses them there) and that Helix reads (not
+  // an API source or a SharePoint Server connection, nor Slack through
+  // Helix's Slack app): never read nor stored, and the next sync drops what
+  // a table held, with the documents written from it. Each name is one the
+  // connection's test lists, readable or not, or one it leaves out already;
+  // at least one listed table stays. Tables only: a table's columns can't be
+  // left out. On an update, unset keeps what is stored; set, even empty,
+  // replaces it.
+  ConnectorExcludedTables excluded_tables = 41;
+}
+
+// ConnectorExcludedTables is the tables a connector leaves out.
+message ConnectorExcludedTables {
+  repeated string tables = 1;
 }
 
 message Connector {
@@ -1226,6 +1241,9 @@ message ConnectorTable {
   // be well off; unset when the database keeps none, such as a PostgreSQL
   // table never analyzed.
   optional int64 estimated_rows = 10;
+  // Set in a discovery when the connector leaves the table out
+  // (ConnectorConfig.excluded_tables): it is never read nor stored.
+  bool excluded = 11;
 }
 
 // ConnectorDiscovery is what a source exposes to the connector's credential.
