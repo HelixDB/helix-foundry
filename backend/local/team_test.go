@@ -130,6 +130,8 @@ func TestTeamPermissions(t *testing.T) {
 		{"ann", foundry("CreateFoundryLoad"), request{workspace: "ws", ontology: "o"}, true},
 		{"bob", foundry("UpdateFoundryOntology"), request{workspace: "ws", ontology: "o"}, false},
 		{"ann", foundry("UpdateFoundryOntology"), request{workspace: "ws", ontology: "o"}, true},
+		{"bob", foundry("ReloadFoundryLoad"), request{workspace: "ws", ontology: "o"}, false},
+		{"ann", foundry("ReloadFoundryLoad"), request{workspace: "ws", ontology: "o"}, true},
 		{"ann", foundry("UpdateFoundryAI"), request{workspace: "ws"}, false},
 		{"ada", foundry("UpdateFoundryAI"), request{workspace: "ws"}, true},
 		{"bob", directoryv1.DirectoryService_ListWorkspaceMembers_FullMethodName, request{workspace: "ws"}, true},
@@ -154,10 +156,11 @@ func TestTeamPermissions(t *testing.T) {
 			t.Errorf("%s: err = %v", method, err)
 		}
 	}
-	// A standalone install's owner is checked against no role.
-	_, err := call(newAuth(t, testDirectory()), bearer("Bearer "+token), foundry("UpdateFoundryAI"), request{workspace: "ws"})
-	if err != nil {
-		t.Fatalf("standalone owner: %v", err)
+	// A standalone install's owner is checked against no role, and reloads a subgraph as it loads.
+	for _, method := range []string{foundry("UpdateFoundryAI"), foundry("ReloadFoundryLoad")} {
+		if _, err := call(newAuth(t, testDirectory()), bearer("Bearer "+token), method, request{workspace: "ws", ontology: "o"}); err != nil {
+			t.Fatalf("standalone owner, %s: %v", method, err)
+		}
 	}
 }
 

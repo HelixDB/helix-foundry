@@ -633,5 +633,10 @@
     "key": "ontology_subgraph_verified",
     "area": "ontology",
     "label": "Verified a subgraph"
+  },
+  {
+    "key": "load_reloaded",
+    "area": "ontology",
+    "label": "Reloaded subgraphs of a load"
   }
 ]
