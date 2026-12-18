@@ -968,12 +968,26 @@ func amazonTransactionPage(raw []byte) (amazonTransactionsAnswer, error) {
 	return answer.Payload, err
 }
 
+// amazonFinanceFloor is the earliest time a Finances list is asked for at
+// now: listTransactions refuses a postedAfter over two years back ("Start
+// date cannot be before 2 years from now") and listFinancialEventGroups
+// keeps groups for the past two years only. It is two years back as
+// either calendar years or 730 days, whichever is later (a 29 February
+// between them makes them differ), and a day more: a window's later pages
+// send the same start while the read goes on, and Amazon may count days
+// in the marketplace's own time zone.
+func amazonFinanceFloor(now time.Time) time.Time {
+	return maxTime(now.AddDate(-2, 0, 1), now.AddDate(0, 0, -729)).UTC().Truncate(time.Second)
+}
+
 // transactions writes every transaction posted from from to to, 179 days a
 // call (a wider range answers nothing), each page until Amazon gives no
-// token: a page may be empty with more after it. The marketplace isn't
-// sent, since that leaves out the US store's seller-fulfilled orders; a
+// token: a page may be empty with more after it. from is no earlier than
+// Amazon lists (amazonFinanceFloor of to). The marketplace isn't sent,
+// since that leaves out the US store's seller-fulfilled orders; a
 // transaction of a marketplace the connector doesn't read is left out here.
 func (r *amazonRead) transactions(ctx context.Context, from, to time.Time, write func(map[string]any) error) error {
+	from = maxTime(from, amazonFinanceFloor(to))
 	to = minTime(to, time.Now().Add(-3*time.Minute))
 	for _, w := range amazonWindows(from, to, 179) {
 		query := url.Values{"postedAfter": {amazonTime(w[0])}, "postedBefore": {amazonTime(w[1])}}
@@ -1141,8 +1155,12 @@ func amazonEventGroupRow(g amazonEventGroup) map[string]any {
 // amazonV0Money is a Finances v0 Currency's amount and code.
 func amazonV0Money(m map[string]any) (any, any) { return m["CurrencyAmount"], m["CurrencyCode"] }
 
-// eventGroups writes every payout started from from to to, 179 days a call.
+// eventGroups writes every payout started from from to to, 179 days a
+// call, from no earlier than Amazon keeps them (amazonFinanceFloor of to):
+// Amazon documents that a request for groups over two years back answers
+// nothing.
 func (r *amazonRead) eventGroups(ctx context.Context, from, to time.Time, write func(map[string]any) error) error {
+	from = maxTime(from, amazonFinanceFloor(to))
 	to = minTime(to, time.Now().Add(-3*time.Minute))
 	for _, w := range amazonWindows(from, to, 179) {
 		query := url.Values{"MaxResultsPerPage": {"100"}, "FinancialEventGroupStartedAfter": {amazonTime(w[0])},

@@ -518,6 +518,21 @@ func TestFoundryConnectorRPCs(t *testing.T) {
 	})
 }
 
+// A running sync carries its attempt's progress and no due time: the time
+// its attempt was due is past while it runs, and reads as an overdue retry.
+func TestSyncToProto(t *testing.T) {
+	due, progressed := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
+	running := syncToProto(&foundrymodel.ConnectorSync{ID: "s", Status: foundrymodel.ConnectorSyncRunning, NextAttemptAt: due,
+		LastProgressAt: &progressed})
+	if running.NextAttemptAt != nil || !running.GetLastProgressAt().AsTime().Equal(progressed) {
+		t.Fatalf("running = %v", running)
+	}
+	queued := syncToProto(&foundrymodel.ConnectorSync{ID: "s", Status: foundrymodel.ConnectorSyncQueued, NextAttemptAt: due})
+	if !queued.GetNextAttemptAt().AsTime().Equal(due) || queued.LastProgressAt != nil {
+		t.Fatalf("queued = %v", queued)
+	}
+}
+
 func TestFoundryConnectorSyncRPCs(t *testing.T) {
 	ctx := context.Background()
 	createStripe := func(t *testing.T, s *Service) string {

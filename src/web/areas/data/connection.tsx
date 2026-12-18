@@ -48,6 +48,7 @@ import {
   formatNumber,
   formatRelative,
   plural,
+  useNow,
   type KeyValueItem,
 } from "../../kit";
 import { documentSetQueries } from "../documents/documents-api";
@@ -95,6 +96,7 @@ import {
   readsThroughApp,
   sourceSummary,
   syncBadge,
+  syncProgress,
   syncSummary,
 } from "./model";
 import { SlackNotices, SlackStatusLine } from "./slack-status";
@@ -782,7 +784,10 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     navigate = useNavigate(),
     arrival = (useLocation().state || {}) as SignedInArrival,
     signIn = useSignInStart(),
-    manage = canManage(role);
+    manage = canManage(role),
+    // A stuck sync's poll returns the same sync, which renders nothing:
+    // the clock ages its "Last progress" instead.
+    now = useNow(15_000);
   const connector = useQuery({
       ...connectorQuery(id, connectorId),
       // Through Helix's Slack app, its backfill moves on by itself.
@@ -908,6 +913,8 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     // changes the connection: Sync now would only fail again.
     paused = pausedReason({ ...c, lastSync: current }),
     refreshed = lastSyncedAt(c),
+    // A long sync that reads says so, unlike one that is stuck.
+    progress = current ? syncProgress(current, now) : "",
     tables = c.tables || [],
     own = (sets.data || []).filter((s) => s.connector?.connectorId === c.id),
     kind = kinds.data?.kinds?.find((k) => k.kind === c.kind),
@@ -958,6 +965,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
             <StatusBadge status={badge.status} label={badge.label} />
             <SlackStatusLine connector={c} />
             {cdc && <span title={cdc.detail || undefined}>{cdc.label}</span>}
+            {progress && <span>{progress}</span>}
             {refreshed && <span>Synced {formatRelative(refreshed)}</span>}
             {current?.status === "CONNECTOR_SYNC_STATUS_FAILED" &&
               current.finishedAt && (
@@ -1215,7 +1223,8 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                 width: COL,
                 sortable: false,
                 render: (r) => {
-                  const text = syncSummary(r.id === current?.id ? current : r);
+                  const shown = r.id === current?.id ? current : r;
+                  const text = syncProgress(shown, now) || syncSummary(shown);
                   return (
                     <span className="dc-clip" title={text}>
                       {text}

@@ -156,8 +156,12 @@ type ConnectorSync struct {
 	CreatedAt         time.Time
 	StartedAt         *time.Time
 	FinishedAt        *time.Time
-	Origin            ConnectorSyncOrigin
-	Mode              ConnectorSyncMode
+	// LastProgressAt is when its latest attempt last read rows from the
+	// source (MarkConnectorSyncProgress): nil until it reads one, and while
+	// it is queued.
+	LastProgressAt *time.Time
+	Origin         ConnectorSyncOrigin
+	Mode           ConnectorSyncMode
 }
 
 // ConnectorSyncOutcome ends a sync's attempt. A non-nil RetryAt requeues it;

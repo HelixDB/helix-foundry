@@ -140,6 +140,7 @@ var permissions = map[string][]permission{
 	foundry("CreateFoundryOntology"):                 {permOntology, permQueryWrite},
 	foundry("GetFoundryOntology"):                    {permRead},
 	foundry("DeleteFoundryOntology"):                 {permOntology, permQueryWrite},
+	foundry("UpdateFoundryOntology"):                 {permOntology, permQueryWrite},
 	foundry("ListOntologyVersions"):                  {permRead},
 	foundry("GetCurrentOntologyVersion"):             {permRead},
 	foundry("CreateFoundryOntologyDocument"):         {permConnectors},

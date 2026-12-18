@@ -164,6 +164,61 @@ func TestConnectorSyncQueue(t *testing.T) {
 		assert.Equal(t, "written while it ran", *stored.Error)
 	})
 
+	// Progress is the running attempt's alone: its holder writes it, each
+	// claim (from the queue or after a lapsed lease) and each retry or
+	// give-back clears it, and the end of the sync keeps its last.
+	t.Run("keeps the running attempt's progress", func(t *testing.T) {
+		ctx := context.Background()
+		db := newTestStore(t)
+		require.NoError(t, db.EnqueueConnectorSync(ctx, newSync("A")))
+		syncID := id26("SYNC-A")
+		assert.ErrorIs(t, db.MarkConnectorSyncProgress(ctx, syncID, "worker-1"), store.ErrNotFound, "a queued sync reads nothing")
+		progressOf := func() *time.Time {
+			t.Helper()
+			stored, err := db.GetConnectorSync(ctx, workspaceID, syncID)
+			require.NoError(t, err)
+			return stored.LastProgressAt
+		}
+		marked := func(worker string) {
+			t.Helper()
+			require.NoError(t, db.MarkConnectorSyncProgress(ctx, syncID, worker))
+			require.NotNil(t, progressOf())
+		}
+
+		claimed, err := db.ClaimConnectorSync(ctx, "worker-1", -time.Second, 1)
+		require.NoError(t, err)
+		assert.Nil(t, claimed.LastProgressAt)
+		assert.Nil(t, progressOf(), "an attempt has read nothing when it is claimed")
+		marked("worker-1")
+
+		// Its lease lapsed: another worker's attempt starts afresh.
+		again, err := db.ClaimConnectorSync(ctx, "worker-2", time.Minute, 1)
+		require.NoError(t, err)
+		require.NotNil(t, again)
+		assert.Nil(t, again.LastProgressAt)
+		assert.Nil(t, progressOf(), "a claim after a lapsed lease clears the attempt before's progress")
+		assert.ErrorIs(t, db.MarkConnectorSyncProgress(ctx, syncID, "worker-1"), store.ErrNotFound, "the worker that lost the lease writes none")
+		marked("worker-2")
+
+		due := time.Now().Add(-time.Minute)
+		require.NoError(t, db.FinishConnectorSync(ctx, syncID, "worker-2", model.ConnectorSyncOutcome{RetryAt: &due, Error: "stripe 500"}))
+		assert.Nil(t, progressOf(), "a retry waits with no progress")
+
+		_, err = db.ClaimConnectorSync(ctx, "worker-3", time.Minute, 1)
+		require.NoError(t, err)
+		marked("worker-3")
+		require.NoError(t, db.RequeueConnectorSync(ctx, syncID, "worker-3"))
+		assert.Nil(t, progressOf(), "a sync given back waits with no progress")
+
+		_, err = db.ClaimConnectorSync(ctx, "worker-3", time.Minute, 1)
+		require.NoError(t, err)
+		marked("worker-3")
+		last := progressOf()
+		require.NoError(t, db.FinishConnectorSync(ctx, syncID, "worker-3", succeeded(3)))
+		assert.Equal(t, last, progressOf(), "the end keeps the last attempt's progress")
+		assert.ErrorIs(t, db.MarkConnectorSyncProgress(ctx, syncID, "worker-3"), store.ErrNotFound, "an ended sync reads nothing")
+	})
+
 	// A workspace with many connectors must not hold every worker while others wait.
 	t.Run("runs one sync per workspace at a time", func(t *testing.T) {
 		ctx := context.Background()

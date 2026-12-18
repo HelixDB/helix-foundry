@@ -453,3 +453,23 @@ func TestJobToolsSayTheirWait(t *testing.T) {
 		})
 	}
 }
+
+// get_sync says when a running sync last read rows, and a queued one when it
+// runs next; neither carries the other's time, which would mislead.
+func TestFoundrySyncOutput(t *testing.T) {
+	due, progressed := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
+	sync := func(status foundryv1.ConnectorSyncStatus) *foundryv1.ConnectorSync {
+		return &foundryv1.ConnectorSync{Id: "sync-1", Status: status, NextAttemptAt: timestamppb.New(due), LastProgressAt: timestamppb.New(progressed)}
+	}
+	running := FoundrySync(sync(foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_RUNNING))
+	assert.Equal(t, "2026-12-01T11:00:00Z", running.LastProgressAt)
+	assert.Empty(t, running.NextAttemptAt)
+	queued := FoundrySync(sync(foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_QUEUED))
+	assert.Equal(t, "2026-12-01T09:00:00Z", queued.NextAttemptAt)
+	assert.Empty(t, queued.LastProgressAt)
+	ended := FoundrySync(sync(foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_SUCCEEDED))
+	assert.Empty(t, ended.NextAttemptAt)
+	assert.Empty(t, ended.LastProgressAt)
+	running = FoundrySync(&foundryv1.ConnectorSync{Status: foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_RUNNING})
+	assert.Empty(t, running.LastProgressAt, "absent until the attempt reads a row")
+}

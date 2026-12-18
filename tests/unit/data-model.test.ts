@@ -91,6 +91,7 @@ import {
   signInConfig,
   notionRowsProblem,
   syncBadge,
+  syncProgress,
   syncSummary,
   cancelledNote,
   CANCELLED_SYNC_NOTE,
@@ -439,6 +440,38 @@ describe("syncs", () => {
     expect(
       syncBadge(sync({ status: "CONNECTOR_SYNC_STATUS_CANCELLED" })),
     ).toEqual({ status: "canceled", label: "Cancelled" });
+  });
+
+  it("says when a running sync last read rows, and only a running one", () => {
+    const running = sync({
+      status: "CONNECTOR_SYNC_STATUS_RUNNING",
+      lastProgressAt: "2026-10-18T11:58:00Z",
+    });
+    expect(syncProgress(running, now)).toBe("Last progress 2m ago");
+    expect(
+      syncProgress({ ...running, lastProgressAt: "2026-10-18T11:59:50Z" }, now),
+    ).toBe("Last progress just now");
+    expect(
+      syncProgress({ ...running, lastProgressAt: "2026-10-18T09:00:00Z" }, now),
+    ).toBe("Last progress 3h ago");
+    // Its attempt hasn't read a row yet, or the time doesn't read.
+    // The same sync ages with the clock: a stalled attempt's poll returns
+    // nothing new, so the page passes its own clock (useNow).
+    const later = now + 10 * 60_000;
+    expect(syncProgress(running, later)).toBe("Last progress 12m ago");
+    expect(syncProgress({ ...running, lastProgressAt: null }, now)).toBe(
+      "No rows read yet",
+    );
+    expect(syncProgress({ ...running, lastProgressAt: "soon" }, now)).toBe(
+      "No rows read yet",
+    );
+    for (const status of [
+      "CONNECTOR_SYNC_STATUS_QUEUED",
+      "CONNECTOR_SYNC_STATUS_SUCCEEDED",
+      "CONNECTOR_SYNC_STATUS_FAILED",
+    ] as const)
+      expect(syncProgress({ ...running, status }, now)).toBe("");
+    expect(syncProgress(sync({}), now)).toBe("");
   });
 
   it("calls a queued sync that already ran and waits for later a retry", () => {

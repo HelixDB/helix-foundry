@@ -26,6 +26,9 @@
 // A query whose connection was never made (refused, or a name that doesn't
 // resolve: a HelixDB still opening its store, or restarting) was never sent
 // either, and a proxy that met only that says so too (Proxy.Unreachable).
+// So was one this host could not open a connection for, having no local
+// port or file free (localDial): it counts the same, but is relayed in
+// LocalFailureText, as this host's failure, not the database's.
 //
 // ReadProxy (readonly.go) is the read-only mode foundry-read and the
 // foundry-ask-worker serve: one per pod, a token per read call (a read, or a
@@ -49,6 +52,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -367,6 +371,11 @@ func (f forwarder) forward(ctx context.Context, w http.ResponseWriter, refuse fu
 		http.Error(w, "the query was cancelled", http.StatusBadGateway)
 		return "", true
 	case err != nil && unsent(err):
+		if errno, ok := localDial(err); ok {
+			log.From(ctx).Warn("graph proxy: this host could not open a connection to the database", "ontology", binding.OntologyID, "err", err)
+			http.Error(w, LocalFailureText+" ("+errno.Error()+"); the database was not reached", http.StatusBadGateway)
+			return unconnected, false
+		}
 		log.From(ctx).Warn("graph proxy: no connection to the database", "ontology", binding.OntologyID, "err", err)
 		http.Error(w, "the database could not be reached", http.StatusBadGateway)
 		return unconnected, false
@@ -396,6 +405,12 @@ const (
 // unconnected is forward's refusal for a query never sent (unsent).
 const unconnected = "unconnected"
 
+// LocalFailureText opens what the proxy answers for a query this host had no
+// local port or file to open a connection for (localDial), which an agent's
+// store error then carries: a worker tells by it that the write it reports
+// failed on this host, not at the database.
+const LocalFailureText = "Foundry's host could not open a connection to the database"
+
 // unsent reports whether err is a failure to connect, before any byte of the
 // request was written: a dial refused, timed out or whose name didn't
 // resolve. net/http sends a POST again only when nothing of it was written,
@@ -403,6 +418,24 @@ const unconnected = "unconnected"
 func unsent(err error) bool {
 	var op *net.OpError
 	return errors.As(err, &op) && op.Op == "dial"
+}
+
+// localDial reports the error of a dial (unsent) this host failed for want
+// of its own resources: no local port free (EADDRNOTAVAIL: every one held by
+// a connection, or closed ones still in TIME_WAIT), or no file for the
+// socket (EMFILE, ENFILE). Nothing was sent, as for any dial error, so the
+// attempt is tried again as one that found its database unreachable: the
+// ports a closed connection holds are free within a minute.
+func localDial(err error) (syscall.Errno, bool) {
+	if !unsent(err) {
+		return 0, false
+	}
+	for _, errno := range []syscall.Errno{syscall.EADDRNOTAVAIL, syscall.EMFILE, syscall.ENFILE} {
+		if errors.Is(err, errno) {
+			return errno, true
+		}
+	}
+	return 0, false
 }
 
 // admissionRefusal names why the gateway turned a query away before running

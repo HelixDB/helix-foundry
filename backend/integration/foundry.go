@@ -955,6 +955,8 @@ type FoundrySyncOutput struct {
 	CreatedAt     string `json:"created_at"`
 	FinishedAt    string `json:"finished_at,omitempty"`
 	NextAttemptAt string `json:"next_attempt_at,omitempty"`
+	// LastProgressAt is the running attempt's, a time only (no rows).
+	LastProgressAt string `json:"last_progress_at,omitempty" jsonschema:"While it runs, when its attempt last read rows from the source, written at most every 30 seconds while it reads; absent until it has read a row. A sync of millions of rows can run for hours: a recent last_progress_at means it is still reading, not stuck."`
 }
 
 type FoundryTableOutput struct {
@@ -1174,7 +1176,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				signingIn(", a kind with sign_in by signing in at its provider and any other through its form")+
 				apiSources(eventsKind)+"."), s.ListFoundryConnectorKinds)
 		addFoundryTool(s, server, identity, waitsFor(tool(toolFoundryGetSync,
-			"Get one sync of a Foundry connector, with its status, rows and error. With wait, waits up to "+jobWait+" while it runs; call again until it ends."), schemaFor[GetFoundrySyncInput]()), s.GetFoundrySync)
+			"Get one sync of a Foundry connector, with its status, rows and error, and while it runs when it last read rows. With wait, waits up to "+jobWait+" while it runs; call again until it ends."), schemaFor[GetFoundrySyncInput]()), s.GetFoundrySync)
 		addFoundryTool(s, server, identity, tool(toolFoundryGetAISettings,
 			"Get where a workspace's model calls go: the provider and models its generations, loads, questions and Founder, Foundry's own agent, run on (in_force), "+
 				"a saved provider waiting for its test (pending) or whose test failed (last_failed, with why), and whether Founder can run on each (assistant). "+
@@ -2848,8 +2850,11 @@ func FoundrySync(sync *foundryv1.ConnectorSync) FoundrySyncOutput {
 		RowsSynced: sync.GetRowsSynced(), Attempts: sync.GetAttempts(),
 		CreatedAt: protoTimestamp(sync.GetCreatedAt()), FinishedAt: protoTimestamp(sync.GetFinishedAt()),
 	}
-	if sync.GetStatus() == foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_QUEUED {
+	switch sync.GetStatus() {
+	case foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_QUEUED:
 		out.NextAttemptAt = protoTimestamp(sync.GetNextAttemptAt())
+	case foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_RUNNING:
+		out.LastProgressAt = protoTimestamp(sync.GetLastProgressAt())
 	}
 	return out
 }

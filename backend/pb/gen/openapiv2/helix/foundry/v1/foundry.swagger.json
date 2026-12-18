@@ -10812,7 +10812,7 @@
         "nextAttemptAt": {
           "type": "string",
           "format": "date-time",
-          "description": "When a queued sync runs next; later than now while a retry waits."
+          "description": "When a queued sync runs next; later than now while a retry waits.\nUnset while it runs: the time its attempt was due says nothing then."
         },
         "origin": {
           "type": "string",
@@ -10829,6 +10829,11 @@
             "$ref": "#/definitions/v1ConnectorTableChange"
           },
           "description": "What it changed, per table."
+        },
+        "lastProgressAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When its latest attempt last read rows from the source, written at most\nevery 30 seconds while it reads: unset until the attempt reads a row,\nand while it is queued. A running sync with a recent one is reading."
         }
       },
       "description": "ConnectorSync is one run copying a connector's tables into snapshots."

@@ -273,8 +273,14 @@ var syncStatusToProto = map[foundrymodel.ConnectorSyncStatus]foundryv1.Connector
 func syncToProto(sync *foundrymodel.ConnectorSync) *foundryv1.ConnectorSync {
 	out := &foundryv1.ConnectorSync{
 		Id: sync.ID, ConnectorId: sync.ConnectorID, Status: syncStatusToProto[sync.Status], Attempts: int32(sync.Attempts),
-		CreatedAt: timestamppb.New(sync.CreatedAt), NextAttemptAt: timestamppb.New(sync.NextAttemptAt),
-		Origin: string(sync.Origin), Mode: string(sync.Mode),
+		CreatedAt: timestamppb.New(sync.CreatedAt), Origin: string(sync.Origin), Mode: string(sync.Mode),
+	}
+	// A running attempt's due time is past and says nothing of the attempt.
+	if sync.Status != foundrymodel.ConnectorSyncRunning {
+		out.NextAttemptAt = timestamppb.New(sync.NextAttemptAt)
+	}
+	if sync.LastProgressAt != nil {
+		out.LastProgressAt = timestamppb.New(*sync.LastProgressAt)
 	}
 	if sync.Error != nil {
 		out.Error = *sync.Error

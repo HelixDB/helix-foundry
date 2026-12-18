@@ -1401,9 +1401,9 @@ export function ConnectionForm({
               Left blank, Foundry reads the last two years. Orders go back as
               far as you choose (those older than two years from Amazon’s
               archive), but Amazon keeps settlement reports for 90 days and
-              sales and traffic for two years, whatever this says. A longer
-              history takes Amazon’s report quota for longer: about a minute for
-              each month of orders.
+              transactions, payouts and sales and traffic for two years,
+              whatever this says. A longer history takes Amazon’s report quota
+              for longer: about a minute for each month of orders.
             </p>
             <fieldset className="span2 plain-fieldset">
               <legend>Marketplaces (optional)</legend>
