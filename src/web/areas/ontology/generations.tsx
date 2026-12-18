@@ -42,7 +42,12 @@ import {
   readAgentBundle,
   splitSourceText,
 } from "./model";
-import { agentStats, draftStage, stoppedText } from "./progress";
+import {
+  agentStats,
+  draftStage,
+  failedCallNote,
+  stoppedText,
+} from "./progress";
 import { RevisionEvidence } from "./version-edit";
 import { ProgressBar, useGenerationProgress } from "./job-progress";
 import { DataFeed, type FeedItem, type FeedStep } from "./ontology-scene";
@@ -240,6 +245,7 @@ export function GenerationPage({ generationId }: { generationId: string }) {
   });
   const running = g.status === "ONTOLOGY_GENERATION_STATUS_RUNNING",
     retrying = isRetrying(g),
+    failedCall = failedCallNote(g),
     p = g.progress,
     continued = !!g.continuedFromGenerationId || !!p?.continues,
     waiting =
@@ -423,6 +429,14 @@ export function GenerationPage({ generationId }: { generationId: string }) {
             icon={RotateCcw}
             title="An attempt failed. Helix will try again"
             text={retryText(g, now)}
+          />
+        )}
+        {failedCall && (
+          // Helix's copy may say where an owner fixes it.
+          <Callout
+            icon={TriangleAlert}
+            title="The last model call failed"
+            text={<SettingsLinked text={sentence(failedCall)} />}
           />
         )}
         {failed && (
