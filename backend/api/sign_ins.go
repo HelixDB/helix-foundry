@@ -63,6 +63,8 @@ const (
 	// The longest discovery problem and account label kept.
 	maxDiscoveryProblemChars = 512
 	maxAccountLabelChars     = 255
+	// signInLeavesNoTablesOut refuses excluded_tables on a sign-in.
+	signInLeavesNoTablesOut = "a sign-in connects every table: leave tables out on the connector's page once it is connected"
 )
 
 var connectorSignIns = promauto.NewCounterVec(prometheus.CounterOpts{
@@ -106,6 +108,11 @@ func (s *Service) StartConnectorSignIn(ctx context.Context, req *foundryv1.Start
 			return nil, status.Errorf(codes.InvalidArgument, "client_token must be at most %d characters", maxClientTokenLength)
 		}
 		si.ClientToken = &token
+	}
+	// Tables are left out of a connector, not a sign-in (the finish
+	// discovers them): refused rather than dropped.
+	if len(req.GetConfig().GetExcludedTables().GetTables()) > 0 {
+		return nil, status.Error(codes.InvalidArgument, signInLeavesNoTablesOut)
 	}
 	if connectorID := req.GetConnectorId(); connectorID != "" {
 		if req.GetName() != "" || req.GetConfig().GetKind() != nil {

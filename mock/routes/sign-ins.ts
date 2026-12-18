@@ -256,7 +256,11 @@ export const signInRoutes: MockRoute[] = [
         body = (req.body || {}) as {
           kind?: string;
           name?: string;
-          config?: Record<string, Record<string, unknown>> | null;
+          config?:
+            | (Record<string, Record<string, unknown>> & {
+                excludedTables?: { tables?: unknown[] };
+              })
+            | null;
           connectorId?: string;
           clientToken?: string;
         };
@@ -269,6 +273,13 @@ export const signInRoutes: MockRoute[] = [
       const k = kinds.find((x) => x.name === kind)!;
       if (k.requiresPro && !isFoundryPro(ws))
         return proRequired(ws, `${k.displayName} connectors need Foundry Pro`);
+      // Tables are left out of a connector, once connected, never a
+      // sign-in: refused rather than dropped.
+      if (body.config?.excludedTables?.tables?.length)
+        return fail(
+          "INVALID_ARGUMENT",
+          "a sign-in connects every table: leave tables out on the connector's page once it is connected",
+        );
       // What it is for is checked first, then a client token seen before
       // returns what it started.
       let settings: ConnectorConfig, name: string;

@@ -998,6 +998,20 @@ func TestConnectorSignIns(t *testing.T) {
 		if status.Code(err) != codes.InvalidArgument {
 			t.Fatalf("Start with a key = %v", err)
 		}
+		// Tables are left out once it is connected: a new sign-in's and
+		// signing one in again alike, which would otherwise drop them.
+		leaving := &foundryv1.ConnectorExcludedTables{Tables: []string{"users"}}
+		_, err = f.s.StartConnectorSignIn(as("user-1"), &foundryv1.StartConnectorSignInRequest{WorkspaceId: "ws-1", Kind: "linear",
+			Config: &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Linear{Linear: &foundryv1.LinearConnectorConfig{}}, ExcludedTables: leaving}})
+		if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() != signInLeavesNoTablesOut {
+			t.Fatalf("Start leaving a table out = %v", err)
+		}
+		connected := f.connect(t, "user-1", linearSignIn())
+		_, err = f.s.StartConnectorSignIn(as("user-1"), &foundryv1.StartConnectorSignInRequest{WorkspaceId: "ws-1", Kind: "linear",
+			ConnectorId: connected.GetConnectorId(), Config: &foundryv1.ConnectorConfig{ExcludedTables: leaving}})
+		if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() != signInLeavesNoTablesOut {
+			t.Fatalf("Start again leaving a table out = %v", err)
+		}
 		_, err = f.s.StartConnectorSignIn(as("user-1"), &foundryv1.StartConnectorSignInRequest{WorkspaceId: "ws-1", Kind: "stripe"})
 		if reasonOf(err) != "SIGN_IN_UNAVAILABLE" {
 			t.Fatalf("Start of stripe = %v", err)

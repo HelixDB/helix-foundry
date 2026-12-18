@@ -405,6 +405,10 @@ const kindOf = (config: Record<string, any>) =>
       undefined,
   )?.name;
 
+// The WFE's refusal of tables left out of Slack through Helix's app.
+const SLACK_APP_READS_EVERY_TABLE =
+  "a Slack connection through Helix's Slack app reads every table; to leave tables out, connect with your own app's token";
+
 /**
  * The WFE's exclusionAllowed: who may leave tables out at all. A config of
  * no kind is the test's to refuse.
@@ -416,10 +420,7 @@ function exclusionRefusal(
 ): MockReply | undefined {
   if (!kind || !leftOut?.length) return undefined;
   if (config.slack?.helixApp)
-    return fail(
-      "INVALID_ARGUMENT",
-      "a Slack connection through Helix's Slack app reads every table; to leave tables out, connect with your own app's token",
-    );
+    return fail("INVALID_ARGUMENT", SLACK_APP_READS_EVERY_TABLE);
   if (kind === "events" || kind === "sharepoint_server")
     return fail(
       "INVALID_ARGUMENT",
@@ -1905,8 +1906,26 @@ export const dataRoutes: MockRoute[] = [
           c.kind === "slack" &&
           (c.slackApp || config.slack?.helixApp)
         ) {
+          // Back to a token it leaves out what the save says, checked
+          // against the token's test; through the app, or switching to
+          // it, it reads every table (updateSlackConnector).
+          const toToken =
+            !config.slack?.helixApp &&
+            !!String(config.slack?.botToken || "").trim();
+          if (!toToken && leftOut?.length)
+            return fail("INVALID_ARGUMENT", SLACK_APP_READS_EVERY_TABLE);
           const updated = updateSlackApp(c, config);
           if ("status" in updated) return updated;
+          if (toToken) {
+            const checked = checkLeftOut(
+              "slack",
+              leftOut,
+              updated.discovery!,
+              c.excluded,
+            );
+            if (!Array.isArray(checked)) return checked;
+            excluded = checked;
+          } else excluded = [];
           source = updated.source;
           slackApp = updated.slackApp;
           discovery = updated.discovery;
@@ -2081,12 +2100,14 @@ export const dataRoutes: MockRoute[] = [
         name !== undefined &&
         eventSourceRefusal(c.workspaceId, name, c);
       if (refused) return refused;
+      // A staged switch to Slack's app syncs by its token on its schedule,
+      // whatever it stops leaving out.
       const moved =
         c.kind !== "events" &&
         !!source &&
         (JSON.stringify(source.settings) !==
           JSON.stringify(c.source.settings) ||
-          changedTables(excluded, c.excluded));
+          (changedTables(excluded, c.excluded) && !slackApp?.staged));
       if (name !== undefined) c.name = name;
       // Saving settings or a credential clears a pause, and resumes the
       // connector at once (its next sync due now), as the WFE does.

@@ -217,7 +217,8 @@ func (k slackStubKind) Discover(_ context.Context, src connector.Source) (connec
 	if *k.err != nil {
 		return connector.Discovery{}, *k.err
 	}
-	return connector.Discovery{Tables: []connector.Table{{Name: "messages", PrimaryKey: []string{"channel_id", "ts"}}}}, nil
+	return connector.Discovery{Tables: []connector.Table{{Name: "messages", PrimaryKey: []string{"channel_id", "ts"}},
+		{Name: "users", PrimaryKey: []string{"id"}}}}, nil
 }
 func (k slackStubKind) Sync(context.Context, connector.Source, connector.Table, connector.RowWriter) (connector.Table, error) {
 	return connector.Table{}, nil
@@ -329,7 +330,7 @@ func TestCreateSlackAppConnector(t *testing.T) {
 		assert.Equal(t, int32(slackFeedNotice), c.GetConfig().GetSlack().GetHelixApp().GetNoticeVersion())
 		assert.Equal(t, foundryv1.SlackFeedState_SLACK_FEED_STATE_LIVE, c.GetSlackStatus().GetState())
 		assert.Zero(t, c.GetSchedule().GetEffectiveEverySeconds(), "pushed: no interval")
-		assert.Len(t, resp.GetDiscovery().GetTables(), 1)
+		assert.Len(t, resp.GetDiscovery().GetTables(), 2)
 	})
 	t.Run("refused before anything is written", func(t *testing.T) {
 		for name, c := range map[string]struct {
@@ -521,6 +522,50 @@ func TestUpdateSlackConnector(t *testing.T) {
 		f.cfg.Foundry.Slack.Feed.Enabled = false
 		_, err = f.update(as("user-1"), slackTokenConfig("xoxp-not-a-bot", 0), nil)
 		assert.Equal(t, codes.InvalidArgument, status.Code(err), "tested as any token")
+	})
+	// Back to a token it leaves out what the save says, checked against the
+	// token's test; through the app it reads every table, so a switch to
+	// it syncs what was left out again, and leaves nothing out.
+	t.Run("tables left out: by a token, never through the app", func(t *testing.T) {
+		f := newSlackAppFixture(t)
+		f.install(t)
+		f.channels()
+		f.appConnector(t)
+		leaving := func(cfg *foundryv1.ConnectorConfig, tables ...string) *foundryv1.ConnectorConfig {
+			cfg.ExcludedTables = &foundryv1.ConnectorExcludedTables{Tables: tables}
+			return cfg
+		}
+		_, err := f.update(as("user-1"), leaving(slackTokenConfig(slackToken, 30), "channels"), nil)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err), "a table the token's test doesn't list")
+		_, err = f.update(as("user-1"), leaving(keptSlackConfig(30), "users"), nil)
+		assert.Equal(t, slackAppReadsEveryTable, status.Convert(err).Message(), "kept through the app")
+		assert.Empty(t, f.db.feed.switches)
+		resp, err := f.update(as("user-1"), leaving(slackTokenConfig(slackToken, 30), "users"), nil)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"users"}, f.db.conns.rows["conn-1"].ExcludedTables)
+		assert.Equal(t, []string{"users"}, resp.GetConnector().GetConfig().GetExcludedTables().GetTables())
+		require.Len(t, f.db.conns.syncs, 1, "read in full by its token, dropping users")
+		f.db.conns.syncs = nil
+
+		resp, err = f.update(as("user-1"), slackAppConfig(slackFeedNotice, 30), nil)
+		require.NoError(t, err, "staged")
+		assert.Nil(t, f.db.conns.rows["conn-1"].ExcludedTables, "the app reads every table")
+		assert.Nil(t, resp.GetConnector().GetConfig().GetExcludedTables())
+		cfg := slackAppConfig(slackFeedNotice, 30)
+		cfg.GetSlack().GetHelixApp().Now = true
+		_, err = f.update(as("user-1"), cfg, nil)
+		require.NoError(t, err, "the flip")
+		assert.Nil(t, f.db.conns.rows["conn-1"].ExcludedTables)
+
+		// One through the app that leaves tables out (stored before this
+		// was refused) syncs them again at its next save, in full.
+		f.db.conns.rows["conn-1"].ExcludedTables = []string{"users"}
+		f.db.conns.syncs, f.db.feed.switches = nil, nil
+		_, err = f.update(as("user-1"), keptSlackConfig(30), nil)
+		require.NoError(t, err)
+		assert.Nil(t, f.db.conns.rows["conn-1"].ExcludedTables)
+		require.Len(t, f.db.feed.switches, 1, "not kept as it was")
+		assert.Len(t, f.db.conns.syncs, 1, "read in full")
 	})
 	t.Run("kept: a rename alone changes nothing else", func(t *testing.T) {
 		f := newSlackAppFixture(t)

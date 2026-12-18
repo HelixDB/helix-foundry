@@ -10389,7 +10389,7 @@
         },
         "excludedTables": {
           "$ref": "#/definitions/v1ConnectorExcludedTables",
-          "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source or a SharePoint Server connection, nor Slack through\nHelix's Slack app): never read nor stored, and the next sync drops what\na table held, with the documents written from it. Each name is one the\nconnection's test lists, readable or not, or one it leaves out already;\nat least one listed table stays. Tables only: a table's columns can't be\nleft out. On an update, unset keeps what is stored; set, even empty,\nreplaces it."
+          "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source or a SharePoint Server connection, nor Slack through\nHelix's Slack app): never read nor stored, and the next sync drops what\na table held, with the documents written from it. Each name is one the\nconnection's test lists, readable or not, or one it leaves out already;\nat least one listed table stays. Tables only: a table's columns can't be\nleft out. On an update, unset keeps what is stored; set, even empty,\nreplaces it, and a Slack connection's switch to Helix's Slack app\nclears it. A sign-in's start refuses it: leave tables out once it is\nconnected."
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."

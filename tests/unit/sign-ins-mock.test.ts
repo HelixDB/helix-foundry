@@ -196,6 +196,19 @@ describe("starting a sign-in", () => {
       refusal(start({ kind: "linear", config: { github: {} } })).status,
     ).toBe(400);
     expect(refusal(start({ kind: "github" }, "usr_alan")).status).toBe(403);
+    // Tables are left out once connected, on its page.
+    expect(
+      refusal(
+        start({
+          kind: "hubspot",
+          config: { hubspot: {}, excludedTables: { tables: ["contacts"] } },
+        }),
+      ),
+    ).toMatchObject({
+      status: 400,
+      message:
+        "a sign-in connects every table: leave tables out on the connector's page once it is connected",
+    });
   });
 
   it("returns what a client token started", () => {

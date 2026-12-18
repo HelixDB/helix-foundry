@@ -858,6 +858,9 @@ export function ConnectionForm({
                 {editing &&
                   !storedApp &&
                   " Your token keeps syncing until Helix Foundry has read the history."}
+                {/* The app reads every table: none stays left out. */}
+                {!!storedLeftOut.length &&
+                  ` It reads every table, so ${storedLeftOut.join(", ")} will sync again.`}
               </p>
             )}
             {(!slackApp || step?.kind === "ready") && (

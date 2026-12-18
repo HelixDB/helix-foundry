@@ -348,13 +348,8 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 		if err != nil {
 			return nil, err
 		}
-		// Reading a table left out again reads more with a signed-in
-		// member's access, which only that member may do.
-		if current.Account != nil && actor(ctx).UserID != current.Account.UserID &&
-			slices.ContainsFunc(current.ExcludedTables, func(t string) bool { return !slices.Contains(excluded, t) }) {
-			return nil, foundryPrecondition(current.WorkspaceID, "ACCOUNT_OWNER_ONLY",
-				fmt.Sprintf("Only %s can sync a table %s leaves out: it reads with their %s access. You can leave more out",
-					s.connectedBy(ctx, current.Account), current.Name, kind.DisplayName()))
+		if err := s.syncsAgain(ctx, kind, current, excluded); err != nil {
+			return nil, err
 		}
 		update.ExcludedTables = &excluded
 		if settingsChanged = !sameJSON(current.Config, settings) || !slices.Equal(current.ExcludedTables, excluded); settingsChanged {
@@ -1445,6 +1440,10 @@ func (s *Service) connectorResponse(ctx context.Context, c *foundrymodel.Connect
 	return resp, nil
 }
 
+// slackAppReadsEveryTable refuses tables left out of a Slack connection
+// through Helix's Slack app.
+const slackAppReadsEveryTable = "a Slack connection through Helix's Slack app reads every table; to leave tables out, connect with your own app's token"
+
 // exclusionAllowed refuses a config that leaves tables out
 // (ConnectorConfig.excluded_tables) for a kind that can't: one whose
 // settings choose its tables (its config has `tables`), one Helix is sent
@@ -1455,8 +1454,7 @@ func exclusionAllowed(kind connector.Kind, cfg *foundryv1.ConnectorConfig) error
 		return nil
 	}
 	if cfg.GetSlack().GetHelixApp() != nil {
-		return status.Error(codes.InvalidArgument,
-			"a Slack connection through Helix's Slack app reads every table; to leave tables out, connect with your own app's token")
+		return status.Error(codes.InvalidArgument, slackAppReadsEveryTable)
 	}
 	if _, pushed := kind.(connector.Pushed); pushed {
 		return status.Errorf(codes.InvalidArgument, "%s connections have no tables to leave out", kind.DisplayName())
@@ -1496,6 +1494,19 @@ func excludedTables(kind connector.Kind, cfg *foundryv1.ConnectorConfig, d conne
 		return nil, status.Error(codes.InvalidArgument, "leave at least one table to sync")
 	}
 	return names, nil
+}
+
+// syncsAgain refuses leaving out only excluded where current leaves out
+// more, unless the caller is the member a signed-in current reads with:
+// reading a table left out again reads more with their access.
+func (s *Service) syncsAgain(ctx context.Context, kind connector.Kind, current *foundrymodel.Connector, excluded []string) error {
+	if current.Account == nil || actor(ctx).UserID == current.Account.UserID ||
+		!slices.ContainsFunc(current.ExcludedTables, func(t string) bool { return !slices.Contains(excluded, t) }) {
+		return nil
+	}
+	return foundryPrecondition(current.WorkspaceID, "ACCOUNT_OWNER_ONLY",
+		fmt.Sprintf("Only %s can sync a table %s leaves out: it reads with their %s access. You can leave more out",
+			s.connectedBy(ctx, current.Account), current.Name, kind.DisplayName()))
 }
 
 // sortedNames is names sorted and distinct; nil for none.
