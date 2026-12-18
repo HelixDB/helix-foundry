@@ -52,7 +52,7 @@ var foundryOperationDocs = []foundryOperationDoc{
 		doc: "{}: adds the made-up Acme Corp sample company to the workspace, as Foundry's own sample does: a read-only PostgreSQL connector \"Acme Corp\" to its six tables, whose sync it queues (its login never passes through you), " +
 			"and its 9 documents in the document set \"Acme Corp sample\"; what the workspace already has of it is kept. Name the ontology \"Acme Corp customers\" for Foundry to show it as the sample, then generate it with sample \"acme\". " +
 			"The draft calls no model, but loads read the documents with the workspace's model, so adding them is refused (FOUNDRY_AI_NOT_CONFIGURED) on a local install with no AI provider."},
-	{name: "sync_connector", doc: "{}.", events: "{}. An API source syncs when pieces arrive, so it needs none."},
+	{name: "sync_connector", doc: "{}.", events: "{}. An API source or a Clay source syncs when pieces arrive, so it needs none."},
 	{name: "generate_ontology",
 		doc: "{goal, connector_ids, document_set_ids, no_connectors, sample}, each optional. " + generateReads,
 		events: "{goal, connector_ids, document_set_ids, no_connectors, event_sources, sample}, each optional. " + generateReads +

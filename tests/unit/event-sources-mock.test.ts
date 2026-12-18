@@ -865,7 +865,7 @@ describe("an API source in the Data routes", () => {
       refusal(await call("POST", `${base()}/connectors/${c.id}:sync`, {})),
     ).toMatchObject({
       status: 400,
-      message: "an API source syncs when pieces arrive; send some first",
+      message: "this source syncs when pieces arrive; send some first",
     });
     sent(c.id, [{ id: "o-1", data: { amount: 1 } }]);
     expect(
@@ -886,7 +886,7 @@ describe("an API source in the Data routes", () => {
     ).toMatchObject({
       status: 400,
       message:
-        "an API source syncs when pieces arrive; it takes no follow-up sync",
+        "this source syncs when pieces arrive; it takes no follow-up sync",
     });
   });
 

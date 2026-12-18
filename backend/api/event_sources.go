@@ -951,7 +951,7 @@ func (s *Service) liveTokenSource(ctx context.Context, workspaceID, connectorID 
 func (s *Service) updateEventSource(ctx context.Context, catalog *connector.Catalog, current *foundrymodel.Connector, req *foundryv1.UpdateConnectorRequest) (
 	*foundryv1.ConnectorResponse, error) {
 	if req.SyncEverySeconds != nil {
-		return nil, status.Error(codes.InvalidArgument, "an API source syncs when pieces arrive; it has no sync interval to set")
+		return nil, status.Error(codes.InvalidArgument, "this source syncs when pieces arrive; it has no sync interval to set")
 	}
 	var update foundrymodel.EventSourceUpdate
 	if req.Name != nil {

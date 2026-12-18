@@ -2272,12 +2272,12 @@ export const dataRoutes: MockRoute[] = [
       if (takesPieces(c.kind) && followUp)
         return fail(
           "FAILED_PRECONDITION",
-          "an API source syncs when pieces arrive; it takes no follow-up sync",
+          "this source syncs when pieces arrive; it takes no follow-up sync",
         );
       if (takesPieces(c.kind) && !holdsBatches(c.id))
         return fail(
           "FAILED_PRECONDITION",
-          "an API source syncs when pieces arrive; send some first",
+          "this source syncs when pieces arrive; send some first",
         );
       // A follow-up is the one sync that reads the source no earlier than
       // the request: the live sync while it has never started, else the
