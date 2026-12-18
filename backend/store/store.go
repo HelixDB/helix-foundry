@@ -595,6 +595,8 @@ type Store interface {
 	SetFoundryGraphJobSources(ctx context.Context, id, workerID string, sources []model.FoundryLoadSource) error
 	MarkFoundryGraphJobTouched(ctx context.Context, id, workerID string) error
 	DropFoundryLoadMove(ctx context.Context, jobID, workerID, loadID string) error
+	RecordFoundryReloadRemap(ctx context.Context, jobID, workerID, toVersionID string, reread model.FoundryRemapReread) error
+	ListFoundryRemapResends(ctx context.Context, jobID, workerID string) ([]*model.FoundryLoadResend, error)
 	QueueFoundryReload(ctx context.Context, workspaceID, ontologyID, loadID string, plan *model.FoundryReloadPlan,
 		job *model.FoundryGraphJob) (*model.FoundryGraphJob, error)
 	ListFoundryLoadSubgraphs(ctx context.Context, o *model.FoundryOntology, load *model.FoundryLoad,

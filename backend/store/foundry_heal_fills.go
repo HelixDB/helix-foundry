@@ -166,7 +166,12 @@ WHERE load_id=? AND document_id='' AND reason=? AND status='owed'`, job.ID, job.
 // set-current had moved it, goes. With no such fill row, a marker that
 // records the version the load's row names while a foundry_load_moves row
 // says otherwise is a fold whose drop was lost (DropFoundryLoadMove): the row
-// goes, and reconciled reports it.
+// goes, and reconciled reports it. Before that, a subgraph remap of the load
+// from its version to storedVersion's (a reload job's
+// model.FoundryReload.RemapFrom, in whatever state) is a remap whose marker
+// moved before its job recorded it (RecordFoundryReloadRemap): the load's row
+// moves to the remap's version, its foundry_load_moves row goes, and the
+// documents only that version's scope reads join it.
 func (s *mysqlDB) ReconcileFoundryLoadMarker(ctx context.Context, loadID, storedVersion string) (reconciled bool, err error) {
 	err = s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
@@ -191,6 +196,33 @@ JOIN foundry_ontology_versions v ON v.id=f.to_version_id
 WHERE f.load_id=? AND CONCAT('foundry-v', v.version)=?
 ORDER BY f.created_at DESC, f.id DESC LIMIT 1`, loadID, storedVersion).Scan(&id, &from, &to, &state)
 		if err == sql.ErrNoRows {
+			// A remap moved the marker to the version it reloads into, and
+			// its job didn't record it (its marker_moved event lost, or not
+			// handled yet): the row follows, as the job's record would move
+			// it. The documents the remap reads again are owed by its next
+			// attempt, which the engine tells again (already).
+			var to string
+			err := tx.db.QueryRowContext(ctx, `SELECT j.version_id FROM foundry_load_jobs j
+JOIN foundry_loads l ON l.id=j.load_id AND l.version_id=j.remap_from_version_id
+JOIN foundry_ontology_versions v ON v.id=j.version_id
+WHERE j.load_id=? AND j.kind=? AND CONCAT('foundry-v', v.version)=?
+ORDER BY j.created_at DESC, j.id DESC LIMIT 1`, loadID, string(model.FoundryGraphJobReload), storedVersion).Scan(&to)
+			switch {
+			case err == nil:
+				var from string
+				if err := tx.db.QueryRowContext(ctx, `SELECT version_id FROM foundry_loads WHERE id=?`, loadID).Scan(&from); err != nil {
+					return err
+				}
+				if reconciled, err = tx.moveFoundryLoadVersion(ctx, loadID, from, to); err != nil || !reconciled {
+					return err
+				}
+				if err := tx.dropFoundryLoadMove(ctx, loadID); err != nil {
+					return err
+				}
+				return tx.snapshotFoundryLoadDocuments(ctx, loadID)
+			case err != sql.ErrNoRows:
+				return err
+			}
 			// A reload's fold moved the marker to the version the load's
 			// row names, and its job lost the row's drop: the two agree.
 			res, err := tx.db.ExecContext(ctx, `DELETE m FROM foundry_load_moves m

@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -369,14 +371,12 @@ func (s *mysqlDB) foundryReloadsSince(ctx context.Context, loadID string, whole 
 
 // foundryWaitingBySet counts, by the set each joined load loadID with, the
 // documents the load waits for (waitingFoundryDocumentWhere) and those a
-// remap owes a read again (model.FoundryResendExtracted).
+// remap owes a read again (foundryRemapOwed), each once.
 func (s *mysqlDB) foundryWaitingBySet(ctx context.Context, loadID string) (map[string]int, error) {
 	out := map[string]int{}
 	for _, q := range []string{
 		`SELECT m.set_id, COUNT(*)` + foundryLoadDocuments + waitingFoundryDocumentWhere + ` GROUP BY m.set_id`,
-		`SELECT m.set_id, COUNT(*) FROM foundry_load_resends w
-JOIN foundry_load_documents m ON m.load_id=w.load_id AND m.document_id=w.document_id
-WHERE w.load_id=? AND w.status='owed' AND ` + foundryResendIn("w.reason", model.FoundryResendExtracted) + ` GROUP BY m.set_id`,
+		`SELECT m.set_id, COUNT(*)` + foundryRemapOwed + ` GROUP BY m.set_id`,
 	} {
 		rows, err := s.db.QueryContext(ctx, q, loadID)
 		if err != nil {
@@ -428,3 +428,191 @@ func (s *mysqlDB) foundryReloadRefreshes(ctx context.Context, ontologyID string,
 	}
 	return out, rows.Err()
 }
+
+// A remap (a reload with model.FoundryReload.RemapFrom) moves the load's
+// marker to the version it reloads into before it writes anything else, and
+// the engine says so in its marker_moved event (contract 4.50.0), naming the
+// routes whose documents the load must read again. The worker records it as
+// it comes (RecordFoundryReloadRemap): the load's row follows the marker, and
+// the documents those routes read in either version are owed a read again,
+// as model.FoundryResendRemap rows, which only an extracting job of the load
+// sends (ListFoundryRemapResends), as replacements, under its budget.
+
+// foundryRemapOwed is the FROM and WHERE of a load's (the placeholder)
+// documents a remap owes a read again that an extracting job can send now:
+// uploaded, of the load's membership, a PDF's read ended, and not waiting
+// for the load anyway (waitingFoundryDocumentWhere), which reads it as any
+// pending document; that one's row ends with its event. A document deleted,
+// or no longer of the load, is ended by the next extracting job
+// (ListFoundryRemapResends) and never counted, nor one whose PDF is still
+// being read: its read's end wakes the load.
+var foundryRemapOwed = foundryLoadDocuments + `
+JOIN foundry_load_resends w ON w.load_id=m.load_id AND w.document_id=d.id AND w.status='owed' AND ` +
+	foundryResendIn("w.reason", model.FoundryResendExtracted) + `
+WHERE d.status='uploaded' AND` + pdfReadEnded + `
+  AND EXISTS (SELECT 1 FROM foundry_load_extractions e WHERE e.load_id=m.load_id AND e.document_id=d.id
+              AND (e.status<>'failed' OR e.error_retryable=FALSE))`
+
+// countFoundryRemapOwed counts the documents load loadID owes a read again
+// that an extracting job can send now (foundryRemapOwed).
+func (s *mysqlDB) countFoundryRemapOwed(ctx context.Context, loadID string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)`+foundryRemapOwed, loadID).Scan(&n)
+	return n, err
+}
+
+// ErrFoundryRemapElsewhere is a remap's move the store can't record: the
+// load's row is at neither the version the remap moves it from nor the one
+// it moves it to, so something else moved it since the job was queued.
+var ErrFoundryRemapElsewhere = errors.New("the load is at neither version of its remap")
+
+// RecordFoundryReloadRemap records that job jobID, a remap workerID holds the
+// lease of, moved its load's marker to version toVersionID (the job's own),
+// in one transaction under the ontology's lock: the load's row, and its
+// queued or running jobs, move from the version the remap moves from; the
+// load's foundry_load_moves row goes (the marker now records the row's
+// version); the documents of the sets only toVersionID's scope reads join
+// the load (snapshotFoundryLoadDocuments), which the job's extract reads as
+// it reads any; and every document of the load reread names is owed a read
+// again (model.FoundryResendRemap). A load already at toVersionID is a
+// retry's (the engine's already) or one ReconcileFoundryLoadMarker moved:
+// the move is not made again, and the reads are owed again, but for the
+// documents this job read again already (their rows ended with its id), so
+// a retry reads none twice; an owed row takes it once. ErrNotFound means the lease
+// was lost and nothing was written; ErrFoundryRemapElsewhere, that the
+// load's row is at neither version.
+func (s *mysqlDB) RecordFoundryReloadRemap(ctx context.Context, jobID, workerID, toVersionID string, reread model.FoundryRemapReread) error {
+	var workspaceID, ontologyID string
+	if err := s.db.QueryRowContext(ctx, `SELECT workspace_id, ontology_id FROM foundry_load_jobs WHERE id=?`, jobID).
+		Scan(&workspaceID, &ontologyID); err != nil {
+		if err == sql.ErrNoRows {
+			return ErrNotFound
+		}
+		return err
+	}
+	return s.WithTx(ctx, func(txDB Store) error {
+		tx := txDB.(*mysqlDB)
+		if _, err := tx.lockFoundryOntology(ctx, workspaceID, ontologyID); err != nil {
+			return err
+		}
+		job, err := scanFoundryGraphJob(tx.db.QueryRowContext(ctx, "SELECT "+foundryGraphJobColumns+
+			" FROM foundry_load_jobs"+ownedFoundryGraphJob+" FOR UPDATE", jobID, workerID))
+		if err != nil {
+			return err
+		}
+		var from string
+		remap := false
+		if job.Reload != nil {
+			from, remap = job.Reload.RemapFrom()
+		}
+		switch {
+		case job.Kind != model.FoundryGraphJobReload || !remap:
+			return fmt.Errorf("foundry graph job %s is a %s, not a remap", jobID, job.Kind)
+		case toVersionID != job.VersionID:
+			return fmt.Errorf("foundry graph job %s remaps into version %s, not %s", jobID, job.VersionID, toVersionID)
+		}
+		moved, err := tx.moveFoundryLoadVersion(ctx, job.LoadID, from, toVersionID)
+		if err != nil {
+			return err
+		}
+		if !moved {
+			var at string
+			if err := tx.db.QueryRowContext(ctx, `SELECT version_id FROM foundry_loads WHERE id=?`, job.LoadID).Scan(&at); err != nil {
+				return err
+			}
+			if at != toVersionID {
+				return fmt.Errorf("%w: load %s records version %s", ErrFoundryRemapElsewhere, job.LoadID, at)
+			}
+		}
+		if err := tx.dropFoundryLoadMove(ctx, job.LoadID); err != nil {
+			return err
+		}
+		if err := tx.snapshotFoundryLoadDocuments(ctx, job.LoadID); err != nil {
+			return err
+		}
+		if reread.None() {
+			return nil
+		}
+		// A document this job read again already (a retry's record, told
+		// the move again) is not owed again: its row ended with the job's id.
+		query, args := `SELECT m.document_id FROM foundry_load_documents m WHERE m.load_id=?
+  AND NOT EXISTS (SELECT 1 FROM foundry_load_resends w WHERE w.load_id=m.load_id AND w.document_id=m.document_id
+                  AND w.reason=? AND w.status='done' AND w.job_id=?)`, []any{job.LoadID, string(model.FoundryResendRemap), jobID}
+		if sets := reread.Sets(); !reread.All() {
+			query += ` AND m.set_id IN (` + idPlaceholders(len(sets)) + `)`
+			args = append(args, toAnySlice(sets)...)
+		}
+		rows, err := tx.db.QueryContext(ctx, query+` ORDER BY m.document_id`, args...)
+		if err != nil {
+			return err
+		}
+		var docs []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			docs = append(docs, id)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		return tx.oweFoundryResends(ctx, job.LoadID, model.FoundryResendRemap, docs)
+	})
+}
+
+// ListFoundryRemapResends returns the documents job jobID's load owes a read
+// again (model.FoundryResendRemap), while workerID holds the job's lease, as
+// the load sends them (ListPendingFoundryDocuments' order), each with the
+// set it joined the load with and the request the job reads
+// (EndFoundryLoadResend ends that one only). A row whose document is no
+// longer uploaded, or no longer of the load, is ended, by the job: nothing
+// sends it. One whose PDF is still being read stays owed, and is not listed.
+// ErrNotFound means the lease was lost.
+func (s *mysqlDB) ListFoundryRemapResends(ctx context.Context, jobID, workerID string) ([]*model.FoundryLoadResend, error) {
+	var loadID string
+	if err := s.db.QueryRowContext(ctx, `SELECT load_id FROM foundry_load_jobs`+ownedFoundryGraphJob, jobID, workerID).Scan(&loadID); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE foundry_load_resends w SET w.status='done', w.ended_at=NOW(6), w.job_id=?
+WHERE w.load_id=? AND w.status='owed' AND `+foundryResendIn("w.reason", model.FoundryResendExtracted)+`
+  AND NOT EXISTS (SELECT 1 FROM foundry_load_documents m JOIN foundry_documents d ON d.id=m.document_id
+                  WHERE m.load_id=w.load_id AND m.document_id=w.document_id AND d.status='uploaded')`, jobID, loadID); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+strings.Replace(foundryDocumentColumns, "d.set_id", "m.set_id", 1)+`, w.reason, w.requests`+
+		foundryLoadDocuments+`
+JOIN foundry_load_resends w ON w.load_id=m.load_id AND w.document_id=d.id AND w.status='owed' AND `+
+		foundryResendIn("w.reason", model.FoundryResendExtracted)+`
+WHERE d.status='uploaded' AND`+pdfReadEnded+`
+ORDER BY d.external_id IS NOT NULL, d.source_at DESC, d.created_at, d.id`, loadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*model.FoundryLoadResend
+	for rows.Next() {
+		var reason string
+		owed := &model.FoundryLoadResend{LoadID: loadID}
+		doc, err := scanFoundryDocument(appendScan{row: rows, more: []any{&reason, &owed.Requests}})
+		if err != nil {
+			return nil, err
+		}
+		owed.DocumentID, owed.Reason, owed.Document = doc.ID, model.FoundryResendReason(reason), doc
+		out = append(out, owed)
+	}
+	return out, rows.Err()
+}
+
+// appendScan scans a row whose columns go on past what a scanner of its
+// first columns reads: the rest into more.
+type appendScan struct {
+	row  rowScanner
+	more []any
+}
+
+func (a appendScan) Scan(dest ...any) error { return a.row.Scan(append(dest, a.more...)...) }

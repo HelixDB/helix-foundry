@@ -522,3 +522,36 @@ const foundryReloadRefreshPrefix = "reload-refresh:"
 func FoundryReloadOfRefresh(token string) (string, bool) {
 	return strings.CutPrefix(token, foundryReloadRefreshPrefix)
 }
+
+// FoundryRemapReread is which of a load's documents a remap reads again, as
+// the engine's marker_moved names routes (contract 4.50.0) and the worker
+// works out the sets they read in either version: every document of the
+// load (a route reads every set), or those of Sets. Only
+// FoundryRemapRereadAll and FoundryRemapRereadSets make one, so it is never
+// both.
+type FoundryRemapReread struct {
+	all  bool
+	sets []string
+}
+
+// FoundryRemapRereadAll reads again every document the load holds.
+func FoundryRemapRereadAll() FoundryRemapReread { return FoundryRemapReread{all: true} }
+
+// FoundryRemapRereadSets reads again the documents the load holds of sets,
+// sorted and once each; none reads nothing again.
+//
+//	FoundryRemapRereadSets([]string{"b", "a", "b"}).Sets() // [a b]
+func FoundryRemapRereadSets(sets []string) FoundryRemapReread {
+	sorted := slices.Clone(sets)
+	slices.Sort(sorted)
+	return FoundryRemapReread{sets: slices.Compact(sorted)}
+}
+
+// All reports whether every document of the load is read again.
+func (r FoundryRemapReread) All() bool { return r.all }
+
+// Sets are the sets whose documents are read again, sorted; none when All.
+func (r FoundryRemapReread) Sets() []string { return slices.Clone(r.sets) }
+
+// None reports whether nothing is read again.
+func (r FoundryRemapReread) None() bool { return !r.all && len(r.sets) == 0 }

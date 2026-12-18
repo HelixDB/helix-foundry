@@ -1001,6 +1001,14 @@ func (u Unimplemented) DropFoundryLoadMove(context.Context, string, string, stri
 	u.unimplemented("DropFoundryLoadMove")
 	return nil
 }
+func (u Unimplemented) RecordFoundryReloadRemap(context.Context, string, string, string, model.FoundryRemapReread) error {
+	u.unimplemented("RecordFoundryReloadRemap")
+	return nil
+}
+func (u Unimplemented) ListFoundryRemapResends(context.Context, string, string) ([]*model.FoundryLoadResend, error) {
+	u.unimplemented("ListFoundryRemapResends")
+	return nil, nil
+}
 func (u Unimplemented) QueueFoundryReload(context.Context, string, string, string, *model.FoundryReloadPlan,
 	*model.FoundryGraphJob) (*model.FoundryGraphJob, error) {
 	u.unimplemented("QueueFoundryReload")
