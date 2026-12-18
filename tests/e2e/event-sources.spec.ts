@@ -571,6 +571,102 @@ test("makes a Clay source from its tile: its steps, a token, its rows and Pieces
   });
 });
 
+test("opens Clay from the MCP's link and the palette, sets its text field on its page and edits its key column", async ({
+  page,
+}) => {
+  await signIn(page);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+
+  // The MCP's helix_foundry_connect links /data?add=clay: Clay's form.
+  await page.goto("/data?add=clay");
+  await expect(page).toHaveURL(/\/data\/new\/clay$/);
+  await expect(
+    addData(page).getByRole("button", { name: "Create Clay source" }),
+  ).toBeVisible();
+
+  // The palette's New Clay source opens the same form.
+  await page.goto("/data");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Connectors" }),
+  ).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "Search your workspace" });
+  await palette.getByRole("combobox").fill("New Clay source");
+  await palette.getByRole("option", { name: /New Clay source/ }).click();
+  await expect(page).toHaveURL(/\/data\/new\/clay$/);
+  await expect(
+    addData(page).getByRole("button", { name: "Create Clay source" }),
+  ).toBeVisible();
+
+  // A Clay source made without a text field, with rows sent.
+  const source: string = (
+    await postToWfe(page, "/v1/workspaces/ws_acme/foundry/connectors", {
+      name: "Clay companies",
+      config: { clay: { keyColumn: "Domain" } },
+    })
+  ).connector.id;
+  expect(
+    (
+      await mock.sendPieces(source, {
+        pieces: [
+          { id: "acme.example", data: { domain: "acme.example", summary: "Acme makes anvils." } },
+          { id: "globex.example", data: { domain: "globex.example", summary: "Globex sells." } },
+        ],
+      })
+    ).status,
+  ).toBe(200);
+  await page.goto(`/data/connections/${source}`);
+  await expect(page.locator(".hf-page-header")).toContainText(
+    /2 pieces, synced/,
+    { timeout: 15_000 },
+  );
+
+  // Its text field is chosen on its page, sent under its own kind.
+  const docs = page.getByRole("region", { name: "Documents", exact: true });
+  await expect(
+    docs.getByRole("heading", { name: "No text field" }),
+  ).toBeVisible();
+  const patched = () =>
+    page.waitForRequest(
+      (r) =>
+        r.method() === "PATCH" && r.url().endsWith(`/connectors/${source}`),
+    );
+  await choose(docs.getByRole("combobox", { name: "Text field" }), /^summary/);
+  await docs.getByRole("button", { name: "Save text field" }).click();
+  const saved = patched();
+  await page
+    .getByRole("dialog", { name: "Use summary as the text field?" })
+    .getByRole("button", { name: "Save text field" })
+    .click();
+  expect((await saved).postDataJSON()).toEqual({
+    config: { clay: { textField: "summary" } },
+  });
+  await expect(page.getByText("Text field saved")).toBeVisible();
+  await expect(detail(page, "Text field")).toHaveText("summary");
+  await piecesOf(page, "ws_acme", source, 2);
+
+  // Edit Clay source changes its key column alone, and its send panel's
+  // body follows.
+  await page.getByRole("button", { name: "Clay source actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit Clay source" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit Clay companies" });
+  await edit.getByLabel("Key column (optional)").fill("Website");
+  const keyed = patched();
+  await edit.getByRole("button", { name: "Save changes" }).click();
+  expect((await keyed).postDataJSON()).toEqual({
+    config: { clay: { keyColumn: "Website" } },
+  });
+  await expect(page.getByText("Clay source saved")).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "Send pieces" })
+      .getByRole("region", { name: "Send from Clay" })
+      .getByRole("figure", { name: "Body" })
+      .locator("pre"),
+  ).toHaveText(clayBodyExample({ keyColumn: "Website", textField: "summary" }));
+  await expect(detail(page, "Text field")).toHaveText("summary");
+});
+
 test("manages an API source in the Data area: fields, refusals, tokens and delete", async ({
   page,
 }) => {
