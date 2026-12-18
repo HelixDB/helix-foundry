@@ -2009,9 +2009,9 @@ message GenerateOntologyRequest {
   // workspace has some; connector_ids must then be empty (INVALID_ARGUMENT
   // otherwise).
   bool no_connectors = 6;
-  // Event sources to draft from, each with how this ontology reads it.
-  // connector_ids names no event source, and its empty default never
-  // includes one. Extraction reads the source's own document set, which
+  // Event sources to draft from, API sources and Clay sources alike, each
+  // with how this ontology reads it. connector_ids names no event source,
+  // and its empty default never includes one. Extraction reads the source's own document set, which
   // counts as one of the 20 sets, and needs the source to have a
   // text_field and a synced piece (FAILED_PRECONDITION without either).
   repeated FoundryEventSourcePick event_sources = 7;
