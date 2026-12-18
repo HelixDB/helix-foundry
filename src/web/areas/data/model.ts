@@ -685,24 +685,47 @@ export function syncDuration(
 export const CANCEL_SYNC_TEXT =
   "It stops now. Tables it has already read keep their new data, as after a failed sync; the rest keep what they had.";
 
-/** What a cancelled sync kept, in its details and its Recent syncs row. */
+/** What a cancelled sync that ran kept, in its details and its row. */
 export const CANCELLED_SYNC_NOTE = "Tables it finished keep their new data";
+
+/** What a sync cancelled while queued, before any attempt ran, kept. */
+export const CANCELLED_UNRUN_NOTE = "Cancelled before it ran; no table changed";
+
+/**
+ * What a sync kept, said once it was cancelled: tables an attempt of it
+ * finished keep their new data, unless none started (`startedAt` is its
+ * first attempt's, kept across retries); undefined for any other sync.
+ *
+ * @example
+ * cancelledNote({ id: "s", status: "CONNECTOR_SYNC_STATUS_CANCELLED" }); // "Cancelled before it ran; no table changed"
+ * cancelledNote({ id: "s", status: "CONNECTOR_SYNC_STATUS_FAILED" }); // undefined
+ */
+export const cancelledNote = (
+  s: Pick<ConnectorSync, "status" | "startedAt">,
+) =>
+  s.status !== "CONNECTOR_SYNC_STATUS_CANCELLED"
+    ? undefined
+    : s.startedAt
+      ? CANCELLED_SYNC_NOTE
+      : CANCELLED_UNRUN_NOTE;
 
 /**
  * A sync's Recent syncs details: a cancelled one says what it kept (an
- * earlier attempt's error is in its details), any other why its last
- * attempt failed, else how long it took and its attempts; "—" for none.
+ * earlier attempt's error is in its details; one that never ran only
+ * that), any other why its last attempt failed, else how long it took and
+ * its attempts; "—" for none.
  *
  * @example
- * syncSummary({ id: "s", status: "CONNECTOR_SYNC_STATUS_CANCELLED" }); // "Tables it finished keep their new data"
+ * syncSummary({ id: "s", status: "CONNECTOR_SYNC_STATUS_CANCELLED", startedAt: "2026-12-01T10:00:00Z" }); // "Tables it finished keep their new data"
  * syncSummary({ id: "s", error: "bad key" }); // "bad key"
  */
 export function syncSummary(s: ConnectorSync) {
-  const cancelled = s.status === "CONNECTOR_SYNC_STATUS_CANCELLED";
+  const cancelled = cancelledNote(s);
   if (s.error && !cancelled) return s.error;
+  if (cancelled === CANCELLED_UNRUN_NOTE) return cancelled;
   return (
     [
-      cancelled && CANCELLED_SYNC_NOTE,
+      cancelled,
       s.finishedAt && `Took ${syncDuration(s)}`,
       (s.attempts || 0) > 1 && `${s.attempts} attempts`,
     ]

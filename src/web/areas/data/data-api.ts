@@ -245,13 +245,16 @@ export const syncConnector = async (
  * (`liveSyncs`: newest first). Each ends cancelled at once, and the tables
  * a running one finished keep what it wrote. A second cancel returns the
  * sync; the WFE refuses one that ended otherwise meanwhile, and a pushed
- * connection's (FAILED_PRECONDITION).
+ * connection's (FAILED_PRECONDITION). None given calls nothing and
+ * reports nothing.
  */
 export const cancelSyncs = async (
   workspaceId: string,
   kind: string,
   syncIds: string[],
 ) => {
+  // Nothing to cancel is no cancel to report.
+  if (!syncIds.length) return;
   for (const syncId of syncIds)
     await api<ConnectorSyncResponse>(
       `${foundry(workspaceId)}/connector-syncs/${enc(syncId)}:cancel`,

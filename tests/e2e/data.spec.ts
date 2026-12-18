@@ -2870,6 +2870,30 @@ test("cancels a live sync, and the connection syncs again", async ({
   );
 });
 
+test("closes Cancel sync's confirm once its sync ends, cancelling nothing", async ({
+  page,
+}) => {
+  const cancels: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith(":cancel")) cancels.push(r.url());
+  });
+  await signIn(page);
+  await page.goto("/data/connections/conn_acme_stripe");
+  await header(page).getByRole("button", { name: "Sync now" }).click();
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Cancel sync" }).click();
+  const confirm = page.getByRole("dialog", { name: "Cancel this sync?" });
+  await expect(confirm).toBeVisible();
+  // The mock's sync ends while the owner reads: there is nothing left to
+  // cancel, so the confirm goes, sends nothing and says nothing was.
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(confirm).toHaveCount(0);
+  await expect(page.getByText("Sync cancelled")).toHaveCount(0);
+  expect(cancels).toEqual([]);
+});
+
 test("shows a failed sync, refuses a second live sync and deletes the connection", async ({
   page,
 }) => {

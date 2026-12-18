@@ -79,7 +79,9 @@ import {
   notionRowsProblem,
   syncBadge,
   syncSummary,
+  cancelledNote,
   CANCELLED_SYNC_NOTE,
+  CANCELLED_UNRUN_NOTE,
   tableRows,
   tableSelection,
   textFieldChoices,
@@ -341,9 +343,19 @@ describe("syncs", () => {
         }),
       ),
     ).toBe(`${CANCELLED_SYNC_NOTE} · Took 4s · 2 attempts`);
+    // Cancelled while queued, before any attempt ran: it changed nothing,
+    // and how long it waited isn't how long it ran.
     expect(
       syncSummary(sync({ status: "CONNECTOR_SYNC_STATUS_CANCELLED" })),
-    ).toBe("Tables it finished keep their new data");
+    ).toBe("Cancelled before it ran; no table changed");
+    expect(
+      syncSummary(
+        sync({
+          status: "CONNECTOR_SYNC_STATUS_CANCELLED",
+          finishedAt: "2026-10-18T12:00:01Z",
+        }),
+      ),
+    ).toBe(CANCELLED_UNRUN_NOTE);
     expect(
       syncSummary(
         sync({
@@ -362,6 +374,24 @@ describe("syncs", () => {
     expect(syncSummary(sync({ status: "CONNECTOR_SYNC_STATUS_QUEUED" }))).toBe(
       "—",
     );
+  });
+
+  // A cancelled sync that ran keeps the tables it finished (startedAt is its
+  // first attempt's, kept while it retries); one that never ran kept
+  // nothing; no other sync has a note.
+  it("says what a cancelled sync kept", () => {
+    const cancelled = "CONNECTOR_SYNC_STATUS_CANCELLED" as const;
+    expect(
+      cancelledNote({ status: cancelled, startedAt: "2026-10-18T12:00:00Z" }),
+    ).toBe(CANCELLED_SYNC_NOTE);
+    expect(cancelledNote({ status: cancelled })).toBe(CANCELLED_UNRUN_NOTE);
+    expect(
+      cancelledNote({
+        status: "CONNECTOR_SYNC_STATUS_FAILED",
+        startedAt: "2026-10-18T12:00:00Z",
+      }),
+    ).toBeUndefined();
+    expect(cancelledNote({})).toBeUndefined();
   });
 
   it("badges every state", () => {

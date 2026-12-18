@@ -817,11 +817,22 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       null,
     ),
     [deleting, setDeleting] = useState<"confirm" | "pending" | null>(null),
-    // Cancel sync's confirm is open.
-    [cancelling, setCancelling] = useState(false),
+    // Cancel sync's confirm is open on the syncs live when it opened.
+    [cancelling, setCancelling] = useState<string[] | null>(null),
     // The sync whose details are open (a Recent syncs row, or the failure's
     // Details), read live from the history or the polled sync.
     [shownSync, setShownSync] = useState<string | null>(null);
+  // Of the syncs the confirm opened on, those still live: it cancels only
+  // these, and closes once none is (a sync that ended meanwhile has nothing
+  // left to cancel), unless its own cancel is under way.
+  const toCancel = cancelling
+    ? liveSyncs(current, syncs.data?.syncs || [])
+        .map((s) => s.id)
+        .filter((s) => cancelling.includes(s))
+    : [];
+  useEffect(() => {
+    if (cancelling && !toCancel.length && !action.pending) setCancelling(null);
+  }, [cancelling, toCancel.length, action.pending]);
   // Who would stop reading through source grants, asked before it goes.
   const access = useAccessCheck();
   useEffect(() => {
@@ -1027,7 +1038,13 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                   <MenuItem
                     icon={CircleStop}
                     disabled={action.pending}
-                    onSelect={() => setCancelling(true)}
+                    onSelect={() =>
+                      setCancelling(
+                        liveSyncs(current, syncs.data?.syncs || []).map(
+                          (s) => s.id,
+                        ),
+                      )
+                    }
                   >
                     Cancel sync
                   </MenuItem>
@@ -1367,25 +1384,20 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       {shown && (
         <SyncDetailDialog sync={shown} onClose={() => setShownSync(null)} />
       )}
-      {cancelling && (
+      {cancelling && (toCancel.length > 0 || action.pending) && (
         <ConfirmDialog
           title="Cancel this sync?"
           description={CANCEL_SYNC_TEXT}
           confirmLabel="Cancel sync"
           cancelLabel="Keep syncing"
           pending={action.pending}
-          onCancel={() => setCancelling(false)}
+          onCancel={() => setCancelling(null)}
           onConfirm={async () => {
             await action.run(
-              () =>
-                cancelSyncs(
-                  id,
-                  c.kind || "",
-                  liveSyncs(current, syncs.data?.syncs || []).map((s) => s.id),
-                ),
+              () => cancelSyncs(id, c.kind || "", toCancel),
               "Sync cancelled",
             );
-            setCancelling(false);
+            setCancelling(null);
           }}
         />
       )}
