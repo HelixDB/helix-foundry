@@ -70,6 +70,25 @@ type queue struct {
 	// the syncs given back uncounted.
 	finishErrs []error
 	requeued   []string
+	// statuses are what GetConnectorSync reads of a sync, by id; live are the
+	// connectors with a live sync.
+	statuses map[string]model.ConnectorSyncStatus
+	live     map[string]bool
+}
+
+func (q *queue) GetConnectorSync(_ context.Context, _, id string) (*model.ConnectorSync, error) {
+	status, ok := q.statuses[id]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	return &model.ConnectorSync{ID: id, Status: status}, nil
+}
+
+func (q *queue) GetActiveConnectorSync(_ context.Context, _, connectorID string) (*model.ConnectorSync, error) {
+	if !q.live[connectorID] {
+		return nil, store.ErrNotFound
+	}
+	return &model.ConnectorSync{ConnectorID: connectorID, Status: model.ConnectorSyncQueued}, nil
 }
 
 func (q *queue) GetConnector(_ context.Context, _, id string) (*model.Connector, error) {
@@ -423,6 +442,45 @@ func TestFoundrySyncWorker(t *testing.T) {
 		}
 		if len(q.outcomes) != 0 || len(q.requeued) != 0 {
 			t.Fatalf("outcomes %v, requeued %v: want none recorded", q.outcomes, q.requeued)
+		}
+	})
+	// A first CDC read that someone cancels stored no cursor: its slot is
+	// given back here, as a first read that fails for good gives it back,
+	// unless the lease went to another worker or a sync behind it will read.
+	t.Run("gives back what a cancelled first read took", func(t *testing.T) {
+		slow := func(ctx context.Context, _ *model.ConnectorSync) (syncer.Result, error) {
+			<-ctx.Done()
+			return syncer.Result{}, ctx.Err()
+		}
+		cursor := json.RawMessage(`{"slot":"helix_foundry_c1"}`)
+		for _, c := range []struct {
+			name      string
+			status    model.ConnectorSyncStatus
+			connector *model.Connector
+			live      bool
+			want      []string
+		}{
+			{"cancelled before its first cursor", model.ConnectorSyncCancelled, &model.Connector{ID: "c1", Kind: "postgres"}, false, []string{"c1"}},
+			{"another worker took the lease", model.ConnectorSyncRunning, &model.Connector{ID: "c1", Kind: "postgres"}, false, nil},
+			{"a follow-up will read next", model.ConnectorSyncCancelled, &model.Connector{ID: "c1", Kind: "postgres"}, true, nil},
+			{"a cursor a later sync reads", model.ConnectorSyncCancelled, &model.Connector{ID: "c1", Kind: "postgres", ChangeCursor: cursor}, false, nil},
+			{"a kind that holds nothing", model.ConnectorSyncCancelled, &model.Connector{ID: "c1", Kind: "stripe"}, false, nil},
+			{"a deleted connector", model.ConnectorSyncCancelled, nil, false, nil},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				q := newQueue(&model.ConnectorSync{ID: "s1", ConnectorID: "c1", Attempts: 1})
+				q.loseLease, q.statuses, q.live = true, map[string]model.ConnectorSyncStatus{"s1": c.status}, map[string]bool{"c1": c.live}
+				if c.connector != nil {
+					q.connectors = map[string]*model.Connector{"c1": c.connector}
+				}
+				task := newTask(q, slow)
+				r := &releases{}
+				task.releaser, task.releaseKinds = r, []string{"postgres"}
+				task.drainWait(context.Background())
+				if !slices.Equal(r.released, c.want) || len(q.outcomes) != 0 {
+					t.Fatalf("released %v, outcomes %v; want released %v and no outcome", r.released, q.outcomes, c.want)
+				}
+			})
 		}
 	})
 }

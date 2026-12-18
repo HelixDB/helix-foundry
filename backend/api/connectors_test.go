@@ -41,15 +41,18 @@ type connectorStore struct {
 	syncs   []*foundrymodel.ConnectorSync
 	tables  []*foundrymodel.ConnectorTable
 	batches []*foundrymodel.ConnectorChangeBatch
-	// cancelNext is the next scheduled sync the last CancelConnectorSync was given.
-	cancelNext *time.Time
+	// cancelNext and cancelRefreshEvery are the next scheduled sync and the
+	// refresh spacing the last CancelConnectorSync was given.
+	cancelNext         *time.Time
+	cancelRefreshEvery time.Duration
 }
 
 // CancelConnectorSync answers as the store does, without its locks or the
 // follow-up it queues: a live sync ends cancelled, a cancelled one is
 // returned, and one that ended otherwise is ErrConflict.
-func (s *connectorStore) CancelConnectorSync(_ context.Context, workspaceID, id string, next *time.Time) (*foundrymodel.ConnectorSync, error) {
-	s.cancelNext = next
+func (s *connectorStore) CancelConnectorSync(_ context.Context, workspaceID, id string, next *time.Time, refreshEvery time.Duration) (
+	*foundrymodel.ConnectorSync, error) {
+	s.cancelNext, s.cancelRefreshEvery = next, refreshEvery
 	for _, sync := range s.syncs {
 		if sync.ID != id || sync.WorkspaceID != workspaceID {
 			continue
@@ -650,6 +653,36 @@ func TestFoundryConnectorSyncRPCs(t *testing.T) {
 		}
 		if store.cancelNext != nil {
 			t.Fatalf("next scheduled sync = %v, want none", store.cancelNext)
+		}
+	})
+	// The next sync keeps the kind's own floor (sevdesk's hour, say), as the
+	// worker's schedule does, and the refreshes it owes keep the plan's spacing.
+	t.Run("a cancelled sync's next keeps the kind's floor", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		floor := 2 * freeSyncEvery(t, s)
+		var kinds []connector.Kind
+		for _, k := range s.deps.ConnectorCatalog.Kinds() {
+			if k.Name() == "stripe" {
+				k = flooredKind{Kind: k, floor: floor}
+			}
+			kinds = append(kinds, k)
+		}
+		s.deps.ConnectorCatalog = connector.NewCatalogOf(kinds...)
+		id := createStripe(t, s)
+		queued, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := time.Now()
+		if _, err := s.CancelConnectorSync(ctx, &foundryv1.CancelConnectorSyncRequest{WorkspaceId: "ws-1", Id: queued.GetSync().GetId()}); err != nil {
+			t.Fatal(err)
+		}
+		if next := store.cancelNext; next == nil || next.Before(before.Add(floor)) || next.After(time.Now().Add(floor)) {
+			t.Fatalf("next scheduled sync = %v, want the floor (%s) from now", next, floor)
+		}
+		if want := s.foundryCatalog().Free().Sync.RefreshEvery; store.cancelRefreshEvery != want {
+			t.Fatalf("refresh spacing = %s, want the plan's %s", store.cancelRefreshEvery, want)
 		}
 	})
 	// A connector that syncs as its data arrives keeps its syncs.
@@ -2411,6 +2444,14 @@ func (s *followUpFails) EnqueueConnectorFollowUp(context.Context, *foundrymodel.
 }
 
 // freeSyncEvery is the Free plan's sync interval under s's catalog.
+// flooredKind is a kind that syncs no more often than floor (connector.IntervalFloor).
+type flooredKind struct {
+	connector.Kind
+	floor time.Duration
+}
+
+func (k flooredKind) MinInterval(connector.Source) time.Duration { return k.floor }
+
 func freeSyncEvery(t *testing.T, s *Service) time.Duration {
 	t.Helper()
 	return s.foundryCatalog().Free().Sync.Every

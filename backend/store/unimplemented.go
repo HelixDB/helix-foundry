@@ -349,7 +349,7 @@ func (u Unimplemented) FinishConnectorSync(context.Context, string, string, mode
 	u.unimplemented("FinishConnectorSync")
 	return nil
 }
-func (u Unimplemented) CancelConnectorSync(context.Context, string, string, *time.Time) (*model.ConnectorSync, error) {
+func (u Unimplemented) CancelConnectorSync(context.Context, string, string, *time.Time, time.Duration) (*model.ConnectorSync, error) {
 	u.unimplemented("CancelConnectorSync")
 	return nil, nil
 }

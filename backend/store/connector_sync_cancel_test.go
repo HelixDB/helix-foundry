@@ -38,7 +38,7 @@ func TestCancelConnectorSync(t *testing.T) {
 		require.Len(t, tablesBefore, 1)
 
 		next := time.Now().Add(time.Hour)
-		cancelled, err := db.CancelConnectorSync(ctx, workspaceID, claimed.ID, &next)
+		cancelled, err := db.CancelConnectorSync(ctx, workspaceID, claimed.ID, &next, time.Hour)
 		require.NoError(t, err)
 		assert.Equal(t, model.ConnectorSyncCancelled, cancelled.Status)
 		assert.NotNil(t, cancelled.FinishedAt)
@@ -73,7 +73,7 @@ func TestCancelConnectorSync(t *testing.T) {
 		require.NoError(t, err)
 		assert.Nil(t, again, "a cancelled sync is never claimed")
 
-		second, err := db.CancelConnectorSync(ctx, workspaceID, claimed.ID, nil)
+		second, err := db.CancelConnectorSync(ctx, workspaceID, claimed.ID, nil, time.Hour)
 		require.NoError(t, err, "a second cancel returns it")
 		assert.Equal(t, model.ConnectorSyncCancelled, second.Status)
 		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("CANCEL-NEXT"), ConnectorID: c.ID, WorkspaceID: workspaceID}),
@@ -87,7 +87,7 @@ func TestCancelConnectorSync(t *testing.T) {
 		c := scheduledConnector(t, db, workspaceID, "queued", &later)
 		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("CANCEL-Q"), ConnectorID: c.ID, WorkspaceID: workspaceID}))
 		next := time.Now().Add(time.Hour)
-		cancelled, err := db.CancelConnectorSync(ctx, workspaceID, id26("CANCEL-Q"), &next)
+		cancelled, err := db.CancelConnectorSync(ctx, workspaceID, id26("CANCEL-Q"), &next, time.Hour)
 		require.NoError(t, err)
 		assert.Equal(t, model.ConnectorSyncCancelled, cancelled.Status)
 		stored, err := db.GetConnector(ctx, workspaceID, c.ID)
@@ -110,7 +110,7 @@ func TestCancelConnectorSync(t *testing.T) {
 		require.NotEqual(t, live.ID, followUp.ID)
 
 		next := time.Now().Add(time.Hour)
-		_, err = db.CancelConnectorSync(ctx, workspaceID, live.ID, &next)
+		_, err = db.CancelConnectorSync(ctx, workspaceID, live.ID, &next, time.Hour)
 		require.NoError(t, err)
 		active, err := db.GetActiveConnectorSync(ctx, workspaceID, c.ID)
 		require.NoError(t, err)
@@ -135,7 +135,7 @@ func TestCancelConnectorSync(t *testing.T) {
 		followUp, err := db.EnqueueConnectorFollowUp(ctx, &model.ConnectorSync{ID: id26("CANCEL-F2"), ConnectorID: c.ID, WorkspaceID: workspaceID})
 		require.NoError(t, err)
 
-		_, err = db.CancelConnectorSync(ctx, workspaceID, followUp.ID, nil)
+		_, err = db.CancelConnectorSync(ctx, workspaceID, followUp.ID, nil, time.Hour)
 		require.NoError(t, err)
 		active, err := db.GetActiveConnectorSync(ctx, workspaceID, c.ID)
 		require.NoError(t, err)
@@ -144,6 +144,44 @@ func TestCancelConnectorSync(t *testing.T) {
 		again, err := db.EnqueueConnectorFollowUp(ctx, &model.ConnectorSync{ID: id26("CANCEL-F3"), ConnectorID: c.ID, WorkspaceID: workspaceID})
 		require.NoError(t, err)
 		assert.Equal(t, id26("CANCEL-F3"), again.ID, "a new follow-up can be asked for")
+	})
+
+	// A table the cancelled sync changed is never compared again: the next
+	// sync reads it against the snapshot the cancelled one wrote. So the
+	// cancel owes its ontologies the refresh the sync would have at its end.
+	t.Run("owes the refreshes of the tables it changed, not those it only read", func(t *testing.T) {
+		ctx := context.Background()
+		f, connectorID, _ := refreshFixture(t, "CXR")
+		c := &model.Connector{
+			ID: connectorID, WorkspaceID: f.ontology.WorkspaceID, Kind: "stripe", Name: "Stripe", Config: json.RawMessage(`{}`),
+			SecretCiphertext: []byte("sealed"), SecretKeyID: "k1", SecretHint: "sk_test…1234",
+		}
+		require.NoError(t, f.db.CreateConnector(ctx, c))
+		sync := func(tag string) *model.ConnectorSync {
+			require.NoError(t, f.db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("CXR-" + tag), ConnectorID: c.ID, WorkspaceID: c.WorkspaceID}))
+			claimed, err := f.db.ClaimConnectorSync(ctx, "worker-1", time.Minute, 1)
+			require.NoError(t, err)
+			require.NotNil(t, claimed)
+			return claimed
+		}
+
+		read := sync("read")
+		require.NoError(t, f.db.UpsertConnectorTable(ctx, cancelTable(c, read, "customers", "read"), nil, "worker-1"))
+		_, err := f.db.CancelConnectorSync(ctx, c.WorkspaceID, read.ID, nil, time.Hour)
+		require.NoError(t, err)
+		assert.Nil(t, f.ontologyNow(t).RefreshDueAt, "a table written with no change batch changed nothing")
+
+		changed := sync("changed")
+		key := "ws/customers/changes/cxr"
+		require.NoError(t, f.db.UpsertConnectorTable(ctx, cancelTable(c, changed, "customers", "changed"), &model.ConnectorChangeBatch{
+			ID: id26("CXR-B"), WorkspaceID: c.WorkspaceID, ConnectorID: c.ID, TableName: "customers", SyncID: changed.ID,
+			Kind: model.ConnectorChangesBatch, S3Key: &key, Inserts: 1,
+		}, "worker-1"))
+		_, err = f.db.CancelConnectorSync(ctx, c.WorkspaceID, changed.ID, nil, time.Hour)
+		require.NoError(t, err)
+		due := f.ontologyNow(t).RefreshDueAt
+		require.NotNil(t, due, "the ontology that reads customers owes a refresh")
+		assert.WithinDuration(t, time.Now(), *due, 5*time.Second, "a first refresh is due at once")
 	})
 
 	t.Run("a sync that ended, another workspace's or none is refused", func(t *testing.T) {
@@ -156,11 +194,11 @@ func TestCancelConnectorSync(t *testing.T) {
 		rows := int64(1)
 		require.NoError(t, db.FinishConnectorSync(ctx, claimed.ID, "worker-1", model.ConnectorSyncOutcome{Status: model.ConnectorSyncSucceeded, RowsSynced: &rows}))
 
-		_, err = db.CancelConnectorSync(ctx, workspaceID, claimed.ID, nil)
+		_, err = db.CancelConnectorSync(ctx, workspaceID, claimed.ID, nil, time.Hour)
 		assert.ErrorIs(t, err, store.ErrConflict)
-		_, err = db.CancelConnectorSync(ctx, id26("CANCEL-OTHER"), claimed.ID, nil)
+		_, err = db.CancelConnectorSync(ctx, id26("CANCEL-OTHER"), claimed.ID, nil, time.Hour)
 		assert.ErrorIs(t, err, store.ErrNotFound)
-		_, err = db.CancelConnectorSync(ctx, workspaceID, id26("CANCEL-NONE"), nil)
+		_, err = db.CancelConnectorSync(ctx, workspaceID, id26("CANCEL-NONE"), nil, time.Hour)
 		assert.ErrorIs(t, err, store.ErrNotFound)
 	})
 }

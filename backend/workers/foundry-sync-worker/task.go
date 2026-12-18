@@ -64,6 +64,8 @@ type syncQueue interface {
 	RequeueConnectorSync(ctx context.Context, id, workerID string) error
 	QueueDueConnectorSyncs(ctx context.Context, limit int, eventsAfter time.Duration) (int, error)
 	GetConnector(ctx context.Context, workspaceID, id string) (*model.Connector, error)
+	GetConnectorSync(ctx context.Context, workspaceID, id string) (*model.ConnectorSync, error)
+	GetActiveConnectorSync(ctx context.Context, workspaceID, connectorID string) (*model.ConnectorSync, error)
 	ListReplacedSnapshots(ctx context.Context, before time.Time, limit int) ([]*model.ReplacedSnapshot, error)
 	DeleteReplacedSnapshot(ctx context.Context, id string) error
 	ListPinnedSnapshotKeys(ctx context.Context) ([]string, error)
@@ -400,6 +402,7 @@ func (t *Task) process(ctx context.Context, sync *model.ConnectorSync) {
 			// now: its end is recorded already, or is that worker's, and
 			// every write of this attempt past the loss was refused.
 			log.From(ctx).Info("connector sync attempt stopped: its lease is gone", "sync", sync.ID)
+			t.releaseCancelled(ctx, sync)
 			return
 		}
 		if err != nil && ctx.Err() != nil {
@@ -433,6 +436,36 @@ func (t *Task) process(ctx context.Context, sync *model.ConnectorSync) {
 		syncRuns.WithLabelValues("retried").Inc()
 	default:
 		syncRuns.WithLabelValues("failed").Inc()
+	}
+}
+
+// releaseCancelled gives back what a cancelled first read took on its
+// source, as a first read that fails for good does (syncer.Run): it stored
+// no cursor, so no release tick would find its replication slot, which
+// keeps WAL until the customer's disk fills. Only a sync someone cancelled:
+// a lease another worker took is that worker's read, which uses the slot.
+// And only while the connector has no live sync, a follow-up or one asked
+// for since, whose own first read takes the slot up again; a source that
+// refuses, or a read here that fails, leaves it for that next first read.
+func (t *Task) releaseCancelled(ctx context.Context, sync *model.ConnectorSync) {
+	if len(t.releaseKinds) == 0 {
+		return
+	}
+	ended, err := t.queue.GetConnectorSync(ctx, sync.WorkspaceID, sync.ID)
+	if err != nil || ended.Status != model.ConnectorSyncCancelled {
+		return
+	}
+	c, err := t.queue.GetConnector(ctx, sync.WorkspaceID, sync.ConnectorID)
+	if err != nil || c.ChangeCursor != nil || !slices.Contains(t.releaseKinds, c.Kind) {
+		return
+	}
+	if _, err := t.queue.GetActiveConnectorSync(ctx, sync.WorkspaceID, sync.ConnectorID); !errors.Is(err, store.ErrNotFound) {
+		return
+	}
+	releaseCtx, cancel := context.WithTimeout(ctx, releaseTimeout)
+	defer cancel()
+	if err := t.releaser.Release(releaseCtx, c); err != nil {
+		log.From(ctx).Warn("release after a cancelled sync failed", "connector", c.ID, "err", err)
 	}
 }
 
@@ -598,15 +631,15 @@ func (t *Task) pushedNext(pushed *syncer.PushedResult) *model.ConnectorScheduleO
 // stretched by up to 5% so connectors created together spread out. Nil means
 // manual only.
 func (t *Task) next(result syncer.Result) *time.Time {
-	every := unscheduledRetry
+	rules, choice := foundryplan.SyncRules{Every: unscheduledRetry}, result.SyncEverySeconds
 	if result.Plan != nil {
-		every = result.Plan.Sync.Every
-		if choice := result.SyncEverySeconds; choice != nil && *choice > 0 {
-			every = max(time.Duration(*choice)*time.Second, result.Plan.Sync.Shortest)
-		}
+		rules = result.Plan.Sync
+	} else if choice != nil && *choice > 0 {
+		// Stopped before reading the plan: an hour, whatever the owner chose.
+		choice = nil
 	}
-	every = max(every, result.MinEvery)
-	if choice := result.SyncEverySeconds; choice != nil && *choice == 0 {
+	every, ok := rules.Interval(choice, result.MinEvery)
+	if !ok {
 		return nil
 	}
 	at := t.now().Add(every + time.Duration(t.jitter()*0.05*float64(every)))

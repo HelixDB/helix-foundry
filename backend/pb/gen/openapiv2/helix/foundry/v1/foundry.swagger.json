@@ -8740,7 +8740,7 @@
     },
     "FoundryServiceCancelConnectorSyncBody": {
       "type": "object",
-      "description": "CancelConnectorSyncRequest stops one queued or running sync, which ends\ncancelled at once. A running one's worker stops within a third of its\nlease, and writes nothing more once the cancel commits. A connector's\nfollow-up sync (SyncConnectorRequest.follow_up) waiting behind it is\nqueued as a finished sync queues it; with none, a scheduled connector's\nnext sync is one interval away. Cancelling it again returns it; a sync\nthat succeeded or failed is FAILED_PRECONDITION, and so is a sync of a\nconnection that syncs as its data arrives (an API source, whose syncs\nmerge the pieces sent, or a Slack connection read through Helix's app)."
+      "description": "CancelConnectorSyncRequest stops one queued or running sync, which ends\ncancelled at once. A running one's worker stops within a third of its\nlease, and writes nothing more once the cancel commits. A connector's\nfollow-up sync (SyncConnectorRequest.follow_up) waiting behind it is\nqueued as a finished sync queues it; with none, a scheduled connector's\nnext sync is one interval away. Cancelling it again returns it; a sync\nthat succeeded or failed is FAILED_PRECONDITION, and so is a sync of a\nconnection that syncs as its data arrives (an API source, whose syncs\nmerge the pieces sent, a SharePoint Server connection, whose syncs merge\nwhat its gateway pushed, or a Slack connection read through Helix's app)."
     },
     "FoundryServiceCancelFoundryAgentTurnBody": {
       "type": "object",
@@ -10781,7 +10781,7 @@
         "CONNECTOR_SYNC_STATUS_CANCELLED"
       ],
       "default": "CONNECTOR_SYNC_STATUS_UNSPECIFIED",
-      "description": " - CONNECTOR_SYNC_STATUS_CANCELLED: Stopped by CancelConnectorSync before it ended. The tables it finished\nwriting before then keep what it wrote, as a failed sync's do, and the\nchange cursor stays where the last write left it."
+      "description": " - CONNECTOR_SYNC_STATUS_CANCELLED: Stopped by CancelConnectorSync before it ended. The tables it finished\nwriting before then keep what it wrote, as a failed sync's do, and the\nontologies that read one it changed are owed a refresh; the change\ncursor, stored only once every table is in, stays the last sync's."
     },
     "v1ConnectorTable": {
       "type": "object",

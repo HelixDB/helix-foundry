@@ -15,6 +15,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/connector"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
+	foundryplan "github.com/helixdb/helix-foundry/backend/plan"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 )
@@ -137,12 +138,14 @@ func (s *Service) GetConnectorSync(ctx context.Context, req *foundryv1.GetConnec
 // CancelConnectorSync stops a queued or running sync (store's
 // CancelConnectorSync): it ends cancelled at once, and a running one's worker
 // stops at its next lease renewal, writing nothing more. The tables it
-// finished before then keep what it wrote, as a failed sync's do. A
+// finished before then keep what it wrote, as a failed sync's do, and owe
+// the ontologies that read them a refresh by the plan's spacing. A
 // follow-up waiting behind it runs next; else a scheduled connector's next
 // sync is one interval from now, as after a sync that ended. A second cancel
 // returns the sync; one that ended otherwise is FailedPrecondition, and so
-// is a pushed connector's (an API source, a Slack connection read through
-// Helix's app), which syncs as its data arrives.
+// is a pushed connector's (an API source, a SharePoint Server connection, a
+// Slack connection read through Helix's app), which syncs as its data
+// arrives.
 func (s *Service) CancelConnectorSync(ctx context.Context, req *foundryv1.CancelConnectorSyncRequest) (*foundryv1.ConnectorSyncResponse, error) {
 	if req.GetWorkspaceId() == "" || req.GetId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "workspace_id and id are required")
@@ -155,6 +158,7 @@ func (s *Service) CancelConnectorSync(ctx context.Context, req *foundryv1.Cancel
 		return nil, status.Errorf(codes.Internal, "get connector sync: %v", err)
 	}
 	var next *time.Time
+	var refreshEvery time.Duration
 	c, err := s.deps.DB.GetConnector(ctx, sync.WorkspaceID, sync.ConnectorID)
 	switch {
 	case errors.Is(err, foundrystore.ErrNotFound):
@@ -162,14 +166,16 @@ func (s *Service) CancelConnectorSync(ctx context.Context, req *foundryv1.Cancel
 	case err != nil:
 		return nil, status.Errorf(codes.Internal, "get connector: %v", err)
 	case c.Pushed:
-		// An API source's syncs merge the pieces sent, and a Slack
+		// An API source's syncs merge the pieces sent, a SharePoint Server
+		// connection's the documents its gateway pushed, and a Slack
 		// connection read through Helix's app reads its backlog sync after
-		// sync: neither waits on a schedule that would bring it back.
+		// sync: none waits on a schedule that would bring it back.
 		return nil, status.Error(codes.FailedPrecondition, "this connection syncs as its data arrives; its syncs can't be cancelled")
 	default:
-		next = s.nextScheduledSync(ctx, c)
+		plan := s.planOrFree(ctx, c.WorkspaceID)
+		next, refreshEvery = s.nextScheduledSync(ctx, c, plan), plan.Sync.RefreshEvery
 	}
-	cancelled, err := s.deps.DB.CancelConnectorSync(ctx, sync.WorkspaceID, sync.ID, next)
+	cancelled, err := s.deps.DB.CancelConnectorSync(ctx, sync.WorkspaceID, sync.ID, next, refreshEvery)
 	switch {
 	case errors.Is(err, foundrystore.ErrNotFound):
 		return nil, status.Error(codes.NotFound, "sync not found")
@@ -186,17 +192,24 @@ func (s *Service) CancelConnectorSync(ctx context.Context, req *foundryv1.Cancel
 }
 
 // nextScheduledSync is when a connector's schedule syncs it next, counted
-// from now: the owner's interval, never below the plan's shortest, else the
-// plan's; nil for a connector that syncs only when asked. A plan that can't
-// be read counts as Free, whose interval is the longest.
-func (s *Service) nextScheduledSync(ctx context.Context, c *foundrymodel.Connector) *time.Time {
-	plan := s.planOrFree(ctx, c.WorkspaceID)
-	every := plan.Sync.Every
-	if choice := c.SyncEverySeconds; choice != nil {
-		if *choice == 0 {
-			return nil
+// from now, by the interval the sync worker schedules by
+// (foundryplan.SyncRules.Interval): the owner's, never below the plan's
+// shortest or the kind's own floor, else the plan's; nil for a connector
+// that syncs only when asked. A plan that can't be read counts as Free,
+// whose interval is the longest. It isn't stretched as the worker's is: a
+// cancel is one person's, at one time, so nothing lines up with it.
+func (s *Service) nextScheduledSync(ctx context.Context, c *foundrymodel.Connector, plan *foundryplan.Plan) *time.Time {
+	var floor time.Duration
+	if catalog := s.deps.ConnectorCatalog; catalog != nil {
+		if kind, err := catalog.KindFor(c.Kind, c.Config); err == nil {
+			if f, ok := kind.(connector.IntervalFloor); ok {
+				floor = f.MinInterval(connector.Source{Settings: c.Config, WorkspaceID: c.WorkspaceID, ConnectorID: c.ID})
+			}
 		}
-		every = max(time.Duration(*choice)*time.Second, plan.Sync.Shortest)
+	}
+	every, ok := plan.Sync.Interval(c.SyncEverySeconds, floor)
+	if !ok {
+		return nil
 	}
 	next := time.Now().Add(every)
 	return &next

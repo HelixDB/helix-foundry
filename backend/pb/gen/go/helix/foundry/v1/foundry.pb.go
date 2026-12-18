@@ -3705,7 +3705,8 @@ func (x *GetConnectorSyncRequest) GetId() string {
 // next sync is one interval away. Cancelling it again returns it; a sync
 // that succeeded or failed is FAILED_PRECONDITION, and so is a sync of a
 // connection that syncs as its data arrives (an API source, whose syncs
-// merge the pieces sent, or a Slack connection read through Helix's app).
+// merge the pieces sent, a SharePoint Server connection, whose syncs merge
+// what its gateway pushed, or a Slack connection read through Helix's app).
 type CancelConnectorSyncRequest struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache

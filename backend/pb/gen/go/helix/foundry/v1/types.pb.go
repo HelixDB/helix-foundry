@@ -449,7 +449,8 @@ const (
 	ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_FAILED      ConnectorSyncStatus = 4
 	// Stopped by CancelConnectorSync before it ended. The tables it finished
 	// writing before then keep what it wrote, as a failed sync's do, and the
-	// change cursor stays where the last write left it.
+	// ontologies that read one it changed are owed a refresh; the change
+	// cursor, stored only once every table is in, stays the last sync's.
 	ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_CANCELLED ConnectorSyncStatus = 5
 )
 
