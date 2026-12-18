@@ -8740,7 +8740,7 @@
     },
     "FoundryServiceCancelConnectorSyncBody": {
       "type": "object",
-      "description": "CancelConnectorSyncRequest stops one queued or running sync, which ends\ncancelled at once. A running one's worker stops within a third of its\nlease, and writes nothing more once the cancel commits. Nothing it wrote\nbefore then is rolled back, as after a failed sync: each table it finished\nkeeps its new snapshot (a complete read of that table), and the\nontologies reading one it changed are owed a refresh; the change cursor,\nstored once every table is in, stays the last sync's, or this sync's when\nthe cancel landed after it was stored. A connector's\nfollow-up sync (SyncConnectorRequest.follow_up) waiting behind it is\nqueued as a finished sync queues it; with none, a scheduled connector's\nnext sync is one interval away. Cancelling it again returns it; a sync\nthat succeeded or failed is FAILED_PRECONDITION, and so is a sync of a\nconnection that syncs as its data arrives (an API source, whose syncs\nmerge the pieces sent, a SharePoint Server connection, whose syncs merge\nwhat its gateway pushed, or a Slack connection read through Helix's app)."
+      "description": "CancelConnectorSyncRequest stops one queued or running sync, which ends\ncancelled at once. A running one's worker stops within a third of its\nlease, and writes nothing more once the cancel commits. Nothing it wrote\nbefore then is rolled back, as after a failed sync: each table it finished\nkeeps its new snapshot (a complete read of that table), and the\nontologies reading one it changed are owed a refresh; the change cursor,\nstored once every table is in, stays the last sync's, or this sync's when\nthe cancel landed after it was stored. A connector's\nfollow-up sync (SyncConnectorRequest.follow_up) waiting behind it is\nqueued as a finished sync queues it; with none, a scheduled connector's\nnext sync is one interval away. Cancelling it again returns it; a sync\nthat succeeded or failed is FAILED_PRECONDITION, and so is a sync of a\nconnection that syncs as its data arrives (an API source or a Clay\nsource, whose syncs merge the pieces sent, a SharePoint Server connection, whose syncs merge\nwhat its gateway pushed, or a Slack connection read through Helix's app)."
     },
     "FoundryServiceCancelFoundryAgentTurnBody": {
       "type": "object",
@@ -8799,7 +8799,7 @@
         "syncEverySeconds": {
           "type": "string",
           "format": "int64",
-          "description": "As UpdateConnectorRequest's, set with the connector so no scheduler tick\ncomes between: -1 is manual only (nothing syncs until a sync is asked\nfor), 0 or unset the plan's interval and a positive value that often,\neither first syncing at the scheduler's next tick. A connector its\nsource pushes to (an API source, a SharePoint Server connection, Slack\nthrough Helix's app) has no interval: INVALID_ARGUMENT."
+          "description": "As UpdateConnectorRequest's, set with the connector so no scheduler tick\ncomes between: -1 is manual only (nothing syncs until a sync is asked\nfor), 0 or unset the plan's interval and a positive value that often,\neither first syncing at the scheduler's next tick. A connector its\nsource pushes to (an API source, a Clay source, a SharePoint Server\nconnection, Slack through Helix's app) has no interval: INVALID_ARGUMENT."
         }
       }
     },
@@ -9589,7 +9589,7 @@
         },
         "followUp": {
           "type": "boolean",
-          "description": "Never ALREADY_EXISTS: answer the one sync that reads the source no\nearlier than this request. That is a new sync when none is live; the\nlive sync while it is queued and has never started reading; else the\nconnector's follow-up, made by the first such request, which every later\none shares, and which is queued once the live sync ends, however it\nends. full makes the sync answered read in full. For a publisher's last\nstep: one call once its write committed, then poll the sync answered\n(GetConnectorSync). An API source refuses it (FAILED_PRECONDITION): it\nsyncs when pieces arrive."
+          "description": "Never ALREADY_EXISTS: answer the one sync that reads the source no\nearlier than this request. That is a new sync when none is live; the\nlive sync while it is queued and has never started reading; else the\nconnector's follow-up, made by the first such request, which every later\none shares, and which is queued once the live sync ends, however it\nends. full makes the sync answered read in full. For a publisher's last\nstep: one call once its write committed, then poll the sync answered\n(GetConnectorSync). An API source or a Clay source refuses it\n(FAILED_PRECONDITION): it syncs when pieces arrive."
         }
       }
     },
@@ -10494,7 +10494,7 @@
         },
         "excludedTables": {
           "$ref": "#/definitions/v1ConnectorExcludedTables",
-          "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source or a SharePoint Server connection, nor Slack through\nHelix's Slack app): never read nor stored, and the next sync drops what\na table held, with the documents written from it, and owes a refresh due\nnow of each ontology with refresh on whose current load reads it, which\ntakes its records out; one with refresh off keeps them until its next\nload. Each name is one the connection's test lists, readable or not, or\none it leaves out already; at least one listed table stays. Tables only:\na table's columns can't be left out. On an update, unset keeps what is\nstored; set, even empty, replaces it, and a Slack connection's switch to\nHelix's Slack app clears it. A sign-in's start refuses it: leave tables\nout once it is connected."
+          "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source, a Clay source or a SharePoint Server connection, nor\nSlack through Helix's Slack app): never read nor stored, and the next\nsync drops what a table held, with the documents written from it, and\nowes a refresh due now of each ontology with refresh on whose current\nload reads it, which takes its records out; one with refresh off keeps\nthem until its next load. Each name is one the connection's test lists, readable or not, or\none it leaves out already; at least one listed table stays. Tables only:\na table's columns can't be left out. On an update, unset keeps what is\nstored; set, even empty, replaces it, and a Slack connection's switch to\nHelix's Slack app clears it. A sign-in's start refuses it: leave tables\nout once it is connected."
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."

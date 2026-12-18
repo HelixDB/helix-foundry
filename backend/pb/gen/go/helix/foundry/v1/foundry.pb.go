@@ -2766,8 +2766,8 @@ type CreateConnectorRequest struct {
 	// comes between: -1 is manual only (nothing syncs until a sync is asked
 	// for), 0 or unset the plan's interval and a positive value that often,
 	// either first syncing at the scheduler's next tick. A connector its
-	// source pushes to (an API source, a SharePoint Server connection, Slack
-	// through Helix's app) has no interval: INVALID_ARGUMENT.
+	// source pushes to (an API source, a Clay source, a SharePoint Server
+	// connection, Slack through Helix's app) has no interval: INVALID_ARGUMENT.
 	SyncEverySeconds *int64 `protobuf:"varint,4,opt,name=sync_every_seconds,json=syncEverySeconds,proto3,oneof" json:"sync_every_seconds,omitempty"`
 }
 
@@ -3564,8 +3564,8 @@ type SyncConnectorRequest struct {
 	// one shares, and which is queued once the live sync ends, however it
 	// ends. full makes the sync answered read in full. For a publisher's last
 	// step: one call once its write committed, then poll the sync answered
-	// (GetConnectorSync). An API source refuses it (FAILED_PRECONDITION): it
-	// syncs when pieces arrive.
+	// (GetConnectorSync). An API source or a Clay source refuses it
+	// (FAILED_PRECONDITION): it syncs when pieces arrive.
 	FollowUp bool `protobuf:"varint,4,opt,name=follow_up,json=followUp,proto3" json:"follow_up,omitempty"`
 }
 
@@ -3737,8 +3737,8 @@ func (x *GetConnectorSyncRequest) GetId() string {
 // queued as a finished sync queues it; with none, a scheduled connector's
 // next sync is one interval away. Cancelling it again returns it; a sync
 // that succeeded or failed is FAILED_PRECONDITION, and so is a sync of a
-// connection that syncs as its data arrives (an API source, whose syncs
-// merge the pieces sent, a SharePoint Server connection, whose syncs merge
+// connection that syncs as its data arrives (an API source or a Clay
+// source, whose syncs merge the pieces sent, a SharePoint Server connection, whose syncs merge
 // what its gateway pushed, or a Slack connection read through Helix's app).
 type CancelConnectorSyncRequest struct {
 	state         protoimpl.MessageState
