@@ -62,10 +62,10 @@ const foldedMoved = `{"kind":"moved","links_added":[]}`
 // sentIngest is what an Ingest request names: its sources as sent, since
 // a Source is written, never read.
 type sentIngest struct {
-	Reload          ontologyagent.Reload `json:"reload"`
-	Load            string               `json:"load"`
-	OntologyVersion model.LoadLabel      `json:"ontology_version"`
-	Sources         []json.RawMessage    `json:"sources"`
+	Reload          json.RawMessage   `json:"reload"`
+	Load            string            `json:"load"`
+	OntologyVersion model.LoadLabel   `json:"ontology_version"`
+	Sources         []json.RawMessage `json:"sources"`
 }
 
 func ingestOf(t *testing.T, raw string) sentIngest {
@@ -97,7 +97,7 @@ func TestReload(t *testing.T) {
 			t.Fatalf("%d ingests, %d extracts", len(ingests), len(extracts))
 		}
 		req := ingestOf(t, ingests[0])
-		if req.Reload != ontologyagent.ReloadDiff || req.Load != "load-0" || req.OntologyVersion != "foundry-v3" || len(req.Sources) != 1 {
+		if string(req.Reload) != `"diff"` || req.Load != "load-0" || req.OntologyVersion != "foundry-v3" || len(req.Sources) != 1 {
 			t.Fatalf("ingest request = %s", ingests[0])
 		}
 		if !strings.Contains(ingests[0], firstPin.SyncID) {

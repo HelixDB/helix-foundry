@@ -86,6 +86,8 @@ type store interface {
 	ReconcileFoundryLoadMarker(ctx context.Context, loadID, storedVersion string) (bool, error)
 	MarkFoundryGraphJobTouched(ctx context.Context, id, workerID string) error
 	DropFoundryLoadMove(ctx context.Context, jobID, workerID, loadID string) error
+	RecordFoundryReloadRemap(ctx context.Context, jobID, workerID, toVersionID string, reread model.FoundryRemapReread) error
+	ListFoundryRemapResends(ctx context.Context, jobID, workerID string) ([]*model.FoundryLoadResend, error)
 	FoundryLoadMoveOwed(ctx context.Context, loadID string) (*model.FoundryHealFill, error)
 	RecordFoundryLoadMove(ctx context.Context, jobID, workerID string, fill *model.FoundryHealFill, outcome model.FoundryFoldOutcome) error
 	FoundryAskedApart(ctx context.Context, loadID string) ([]string, error)
@@ -202,8 +204,13 @@ type attempt struct {
 	// moves in place along the version's chain added (FoundryAskedApart).
 	askedApart []string
 	// applied is what an apply's or a reload's Ingest did to each stream,
-	// once it is done.
+	// once it is done, and settled what it did beyond them.
 	applied []ontologyagent.AppliedStream
+	settled ontologyagent.Settled
+	// remaps are the documents a remap owes a read again (model.FoundryResendRemap)
+	// that an Extract of the attempt was sent and has not ended yet, each
+	// with the request it read (extract): its event ends that request.
+	remaps map[string]*model.FoundryLoadResend
 	// mayHaveWritten means the attempt sent its load an Ingest that may have
 	// written it: set as each Ingest is sent, cleared when the engine
 	// answers it with a refusal it gives before it writes (prewrite). A
@@ -1042,20 +1049,31 @@ func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version
 		RequestID: job.ID, Database: binding.TenantID, Load: job.LoadID, OntologyTOML: def.OntologyTOML, OntologyVersion: ontologyVersion,
 		Helix: target, MappingsTOML: def.MappingsTOML, Sources: sources, ChunkRows: uint64(r.cfg.Foundry.Graph.ChunkRows),
 	}
-	if inPlace(job.Kind) {
-		req.Reload = ontologyagent.ReloadDiff
+	var moved func(json.RawMessage) error
+	switch remap, err := r.remapOf(ctx, job, version); {
+	case err != nil:
+		return err
+	case remap != nil:
+		// The load moves to the job's version: every call names it so, and
+		// the engine finds the marker at the version it moves from, or, on a
+		// retry, at this one. A remapped stream refuses change files, and
+		// every other is pinned where the load holds it, so none goes.
+		req.OntologyVersion, req.Reload = version.LoadLabel(), remap.reload
+		moved = func(e json.RawMessage) error { return r.markerMoved(ctx, job, version, def, remap, e) }
+	case inPlace(job.Kind):
+		req.Reload = ontologyagent.ReloadDiff{}
 		changes := filepath.Join(r.snapshots.WorkDir, jobsDir, job.ID, "changes")
 		defer func() { _ = os.RemoveAll(changes) }() // best-effort: the next attempt merges afresh
 		req.Sources = changeFiles(ctx, r.db, r.snapshots.Snapshots, r.snapshots.WorkDir, job, def.MappingsTOML, sources)
 	}
-	result, err := r.callIngest(ctx, job, req, a)
+	result, err := r.callIngest(ctx, job, req, moved, a)
 	if err == nil && result.Status == ontologyagent.IngestPositionMismatch {
 		// The load holds those tables at other positions than their change files start from.
 		if req.Sources, err = withoutChanges(req.Sources, result.Positions); err != nil {
 			return permanent("the ontology agent returned a result Helix can't read", err)
 		}
 		req.RequestID = job.ID + ":snapshots"
-		result, err = r.callIngest(ctx, job, req, a)
+		result, err = r.callIngest(ctx, job, req, moved, a)
 	}
 	if err != nil {
 		return err
@@ -1065,7 +1083,12 @@ func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version
 		// An apply's or a reload's report counts what it changed, not what
 		// the load holds.
 		if inPlace(job.Kind) {
-			a.applied = result.Applied
+			a.applied, a.settled = result.Applied, result.Settled
+			if n := result.Settled.Unsettled; n > 0 {
+				reloadUnsettled.WithLabelValues(string(job.Kind)).Add(float64(n))
+				log.From(ctx).Warn("graph job: rows still wait for what changed around them", "job", job.ID, "kind", job.Kind,
+					"unsettled", n, "rounds", result.Settled.Rounds)
+			}
 			return nil
 		}
 		// The next update records it with the phase past Ingest, which no retry runs again.
@@ -1121,6 +1144,13 @@ func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version
 			return reloadUnsupported(why)
 		}
 		return unsupported(why)
+	case ontologyagent.IngestNotConfined:
+		a.mayHaveWritten = false
+		var selected []string
+		if job.Reload != nil {
+			selected = job.Reload.Subgraphs()
+		}
+		return permanent(notConfined(selected, version.Version, result.Unconfined), nil)
 	default:
 		if err := sweepFailure(result, r.cfg.Host.Local); err != nil {
 			return err
@@ -1225,9 +1255,10 @@ func (r *runner) mismatch(ctx context.Context, job *model.FoundryGraphJob, store
 }
 
 // callIngest sends req to Ingest, counting its chunks as they come, and
-// keeps its result as the job's ingest report.
-func (r *runner) callIngest(ctx context.Context, job *model.FoundryGraphJob, req ontologyagent.IngestRequest, a *attempt) (
-	ontologyagent.IngestResult, error) {
+// keeps its result as the job's ingest report. A remap's marker_moved event
+// goes to moved; an error it returns cancels the call and is the attempt's.
+func (r *runner) callIngest(ctx context.Context, job *model.FoundryGraphJob, req ontologyagent.IngestRequest,
+	moved func(json.RawMessage) error, a *attempt) (ontologyagent.IngestResult, error) {
 	body, err := json.Marshal(req)
 	if err != nil {
 		return ontologyagent.IngestResult{}, fmt.Errorf("encode ingest request: %w", err)
@@ -1247,7 +1278,10 @@ func (r *runner) callIngest(ctx context.Context, job *model.FoundryGraphJob, req
 	streamed := false
 	raw, err := r.agent.Ingest(ctx, body, func(e json.RawMessage) error {
 		streamed = true
-		if name, _ := ontologyagent.EventName(e); name != "chunk" {
+		switch name, _ := ontologyagent.EventName(e); {
+		case name == "marker_moved" && moved != nil:
+			return moved(e)
+		case name != "chunk":
 			return nil
 		}
 		rows, outcome := chunkCounts(e)
@@ -1332,6 +1366,30 @@ func (r *runner) extract(ctx context.Context, job *model.FoundryGraphJob, def on
 				!ai.Rereads(ontologyagent.ModelFailure(e.Error.ModelFailure)))
 		})
 	}
+	// What a remap owes a read again (model.FoundryResendRemap) goes with
+	// the rest, under the same budget: a document waiting anyway goes as it
+	// is, any other as a replacement (replace: its id also in its Extract's
+	// remove), which the engine places first and reads again in place.
+	owed, err := r.db.ListFoundryRemapResends(ctx, job.ID, r.workerID)
+	if errors.Is(err, foundrystore.ErrNotFound) {
+		return retry("the job's lease was lost", err)
+	}
+	if err != nil {
+		return retry("could not list the documents to read again; Helix will retry", err)
+	}
+	replace := map[string]bool{}
+	a.remaps = map[string]*model.FoundryLoadResend{}
+	waiting := make(map[string]bool, len(pending))
+	for _, d := range pending {
+		waiting[d.ID] = true
+	}
+	for _, o := range owed {
+		a.remaps[o.DocumentID] = o
+		if !waiting[o.DocumentID] {
+			pending = append(pending, o.Document)
+			replace[o.DocumentID] = true
+		}
+	}
 	removed, err := r.db.ListRemovedFoundryDocuments(ctx, job.LoadID)
 	if err != nil {
 		return retry("could not list the documents to remove; Helix will retry", err)
@@ -1386,8 +1444,12 @@ func (r *runner) extract(ctx context.Context, job *model.FoundryGraphJob, def on
 		if err != nil {
 			return err
 		}
+		if err := r.endUnstaged(ctx, job, free, documents, a); err != nil {
+			return err
+		}
 		if len(documents) > 0 {
-			exhausted, sent, err := r.sendSplit(ctx, job, def, binding, target, ontologyVersion, job.ID, "extract", documents, maxUSD, providers, a)
+			exhausted, sent, err := r.sendSplit(ctx, job, def, binding, target, ontologyVersion, job.ID, "extract", documents, replace, maxUSD,
+				providers, a)
 			a.letGo()
 			switch {
 			case err != nil:
@@ -1427,6 +1489,9 @@ func (r *runner) extract(ctx context.Context, job *model.FoundryGraphJob, def on
 		if err != nil {
 			return err
 		}
+		if err := r.endUnstaged(ctx, job, set.docs, documents, a); err != nil {
+			return err
+		}
 		if len(documents) == 0 {
 			a.letGo()
 			finished[set.id] = true
@@ -1434,7 +1499,7 @@ func (r *runner) extract(ctx context.Context, job *model.FoundryGraphJob, def on
 		}
 		remainingUSD := float64(remaining) / 1e6
 		exhausted, sent, err := r.sendSplit(ctx, job, def, binding, target, ontologyVersion, job.ID+":"+set.id, "extract:"+set.id, documents,
-			min(maxUSD, remainingUSD), providers, a)
+			replace, min(maxUSD, remainingUSD), providers, a)
 		a.letGo()
 		switch {
 		case err != nil:
@@ -2386,10 +2451,11 @@ func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def ontol
 	}
 	artifacts := map[string]string{}
 	done := a.progress.DocumentsDone
-	// removing are the documents of remove not yet recorded as taken out.
+	// removing are the documents of remove not yet recorded as taken out:
+	// not those documents also lists, which the engine replaces in place.
 	removing := map[string]bool{}
 	for _, docID := range remove {
-		removing[docID] = true
+		removing[docID] = !sent[docID]
 	}
 	// From here the engine may change the load's reviews: its sweep at the
 	// run's end, the value decisions sent.
@@ -2413,7 +2479,12 @@ func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def ontol
 			return r.recordDocument(ctx, job, e, sent, artifacts, released, resolved, a)
 		case "document_removed":
 			var removed ontologyagent.DocumentRemoved
-			if err := json.Unmarshal(e, &removed); err != nil || !removing[removed.DocID] {
+			switch err := json.Unmarshal(e, &removed); {
+			case err == nil && sent[removed.DocID]:
+				// A replacement, out before it is read again: its event follows.
+				log.From(ctx).Info("graph job: a document left the load to be read again", "job", job.ID, "document", removed.DocID)
+				return nil
+			case err != nil || !removing[removed.DocID]:
 				log.From(ctx).Warn("graph job: the ontology agent removed a document Helix didn't send", "job", job.ID, "event", string(e))
 				return nil
 			}
@@ -2921,11 +2992,14 @@ func (r *runner) documentAliases(ctx context.Context, job *model.FoundryGraphJob
 // first goes as requestID and call, each later one numbered after them
 // (requestID:2, call:2, ...). Each may spend what the earlier ones left of
 // maxUSD, and every one goes, with nothing left to spend if need be, as one
-// Extract of them all would have read every document: a document with saved
+// Extract of them all would have read every document. Each Extract's remove
+// is its documents replace names, which the engine takes out and reads
+// again in place. A document with saved
 // work commits at $0 (exhausted says some Extract's budget ran out). A
 // single document whose own decisions (its resolves, approvals and the
 // aliases it writes) are past the caps is recorded failed, too_large, never
-// retried, and the rest go on: an ontology links any number of names, and
+// retried (one replace names, a remap's read again, keeps what the load read
+// of it, and its read again ends), and the rest go on: an ontology links any number of names, and
 // one document that writes more than an Extract carries must not stop the
 // load. One past the agent's message limit, or past it with what every
 // Extract carries (the version, its value decisions), fails the job, as no
@@ -2933,7 +3007,7 @@ func (r *runner) documentAliases(ctx context.Context, job *model.FoundryGraphJob
 // recorded every document too_large sent none, so the run's sweep is owed.
 func (r *runner) sendSplit(ctx context.Context, job *model.FoundryGraphJob, def ontologyagent.Definition, binding graphproxy.Binding,
 	target ontologyagent.HelixTarget, ontologyVersion model.LoadLabel, requestID, call string, documents []ontologyagent.ExtractDocument,
-	maxUSD float64, providers []string, a *attempt) (exhausted, sent bool, err error) {
+	replace map[string]bool, maxUSD float64, providers []string, a *attempt) (exhausted, sent bool, err error) {
 	count, start := 0, a.spent
 	var each func(batch []ontologyagent.ExtractDocument) error
 	each = func(batch []ontologyagent.ExtractDocument) error {
@@ -2943,7 +3017,13 @@ func (r *runner) sendSplit(ctx context.Context, job *model.FoundryGraphJob, def 
 			id, name = requestID+":"+n, call+":"+n
 		}
 		left := max(maxUSD-float64(a.spent-start)/1e6, 0)
-		ran, err := r.send(ctx, job, def, binding, target, ontologyVersion, id, name, batch, nil, left, providers, a)
+		var remove []string
+		for _, d := range batch {
+			if replace[d.DocID] {
+				remove = append(remove, d.DocID)
+			}
+		}
+		ran, err := r.send(ctx, job, def, binding, target, ontologyVersion, id, name, batch, remove, left, providers, a)
 		var f *failure
 		switch {
 		case err == nil:
@@ -2966,6 +3046,13 @@ func (r *runner) sendSplit(ctx context.Context, job *model.FoundryGraphJob, def 
 			return shared
 		}
 		doc := batch[0].DocID
+		if replace[doc] {
+			// The load holds what it read of it before: it keeps that, and
+			// the read again it was owed ends, as no Extract takes it.
+			log.From(ctx).Warn("graph job: a document to read again is too large for an Extract; the load keeps what it read",
+				"job", job.ID, "document", doc, "err", f.Message)
+			return r.endRemap(ctx, job, doc, a)
+		}
 		log.From(ctx).Warn("graph job: a document is too large for an Extract", "job", job.ID, "document", doc, "err", f.Message)
 		err = r.db.RecordFoundryDocumentExtraction(ctx, job.ID, r.workerID, &model.FoundryDocumentExtraction{
 			DocumentID: doc, Status: model.FoundryExtractionFailed,
@@ -3008,7 +3095,8 @@ func (r *runner) saveArtifact(ctx context.Context, job *model.FoundryGraphJob, e
 }
 
 // recordDocument stores how a document ended, with what it spent, which
-// the attempt counts. A document whose model call failed keeps the code
+// the attempt counts, and ends the read again a remap owed it
+// (attempt.remaps), whatever its outcome. A document whose model call failed keeps the code
 // model; when the failure is the workspace's own provider's that every
 // document would meet (its key, account, models or endpoint), the load then
 // stops as partial, worded as ai.DocumentFailure says, and the documents it
@@ -3170,6 +3258,9 @@ func (r *runner) recordDocument(ctx context.Context, job *model.FoundryGraphJob,
 		}
 	}
 	delete(a.resends, event.DocID)
+	if err := r.endRemap(ctx, job, event.DocID, a); err != nil {
+		return err
+	}
 	a.progress.DocumentsDone++
 	a.spent += extraction.USDMicros
 	if err := r.update(ctx, job, model.FoundryGraphJobDocuments, a); err != nil {

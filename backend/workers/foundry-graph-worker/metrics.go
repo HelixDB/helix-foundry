@@ -147,6 +147,12 @@ var reloads = promauto.NewCounterVec(prometheus.CounterOpts{
 		"was written: the load is as it was) or touched (stopped after an Ingest was sent: a full refresh load replaces it).",
 }, []string{"outcome"})
 
+var reloadUnsettled = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "helix_foundry_reload_unsettled_rows_total",
+	Help: "Rows an apply's or a subgraph reload's Ingest left waiting for what changed around them when settling ran out of rounds " +
+		"(contract 4.50.0 settled.unsettled), by job kind: the next apply or a new load states them.",
+}, []string{"kind"})
+
 var reloadRows = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "helix_foundry_reload_rows_total",
 	Help: "Table rows a subgraph reload's Ingest added, changed or removed, by where the stream's mapping sits: inside (a mapping of a " +

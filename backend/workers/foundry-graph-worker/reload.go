@@ -345,3 +345,237 @@ func countReload(ended string, a *attempt, outcome model.FoundryGraphJobOutcome)
 		reloads.WithLabelValues("touched").Inc()
 	}
 }
+
+// remap is what a remap (model.FoundryReload.RemapFrom) sends beside the
+// version it moves the load to: the version it moves it from, read once an
+// attempt starts, and the reload naming it.
+type remap struct {
+	from    *model.OntologyVersion
+	fromDef ontologyagent.Definition
+	reload  ontologyagent.ReloadRemap
+}
+
+// remapOf is the job's remap into version, nil for any other job. The
+// version it moves from gone, or no draft, ends it for good before its
+// Ingest: untouched, as a person loads version in full.
+func (r *runner) remapOf(ctx context.Context, job *model.FoundryGraphJob, version *model.OntologyVersion) (*remap, error) {
+	if job.Kind != model.FoundryGraphJobReload || job.Reload == nil {
+		return nil, nil
+	}
+	fromID, ok := job.Reload.RemapFrom()
+	if !ok {
+		return nil, nil
+	}
+	from, err := r.db.GetOntologyVersion(ctx, job.OntologyID, fromID)
+	if errors.Is(err, foundrystore.ErrNotFound) {
+		return nil, permanent(fmt.Sprintf("the version the load moves from is gone; load v%d in full", version.Version), err)
+	}
+	if err != nil {
+		return nil, retry("could not read the version the load moves from; Helix will retry", err)
+	}
+	var fromDef ontologyagent.Definition
+	if err := json.Unmarshal(from.Definition, &fromDef); err != nil || from.Format != model.OntologyFormatAgentBundle {
+		return nil, permanent(fmt.Sprintf("the version the load moves from is not an ontology agent draft; load v%d in full", version.Version), err)
+	}
+	return &remap{from: from, fromDef: fromDef, reload: ontologyagent.ReloadRemap{
+		From: from.LoadLabel(), FromOntologyTOML: fromDef.OntologyTOML, FromMappingsTOML: fromDef.MappingsTOML,
+		Subgraphs: job.Reload.Subgraphs(),
+	}}, nil
+}
+
+// markerMoved records a remap's marker_moved event (contract 4.50.0): the
+// engine moved the load's marker to version, the job's, or found it there
+// (a retry's), and names the routes whose documents the load reads again.
+// The sets those routes read in either version (remapReread) go to the store
+// with the move (store.RecordFoundryReloadRemap), which moves the load's row
+// with the marker and owes those documents a read again, sent by this job's
+// extract. The engine goes on without waiting for this: an error cancels the
+// Ingest, and the next attempt, told the move again (already), records it
+// then; a reader meanwhile puts the row right from the job
+// (ReconcileFoundryLoadMarker).
+func (r *runner) markerMoved(ctx context.Context, job *model.FoundryGraphJob, version *model.OntologyVersion, def ontologyagent.Definition,
+	from *remap, e json.RawMessage) error {
+	moved, err := ontologyagent.DecodeMarkerMovedEvent(e)
+	if err != nil {
+		return permanent("the ontology agent's word on the load's move can't be read", err)
+	}
+	if moved.ToVersion != version.LoadLabel() {
+		return permanent(fmt.Sprintf("the ontology agent moved the load to %s, not v%d; load v%d in full", moved.ToVersion, version.Version,
+			version.Version), nil)
+	}
+	reread, err := remapReread(from.fromDef.MappingsTOML, def.MappingsTOML, moved.ReextractRoutes)
+	if err != nil {
+		return permanent("the routes the load reads again can't be read", err)
+	}
+	switch err := r.db.RecordFoundryReloadRemap(ctx, job.ID, r.workerID, job.VersionID, reread); {
+	case errors.Is(err, foundrystore.ErrNotFound):
+		return retry("the job's lease was lost", err)
+	case errors.Is(err, foundrystore.ErrFoundryRemapElsewhere):
+		return permanent(fmt.Sprintf("the load moved to another version while it was moved to v%d; load v%d in full", version.Version,
+			version.Version), err)
+	case err != nil:
+		return retry("could not record the load's move; Helix will retry", err)
+	}
+	log.From(ctx).Info("graph job: a remap moved the load's marker", "job", job.ID, "load", job.LoadID, "from", moved.FromVersion,
+		"to", moved.ToVersion, "already", moved.Already, "routes", moved.ReextractRoutes, "swept", moved.SweptTypes)
+	return nil
+}
+
+// remapReread is which documents a remap reads again: those of the sets the
+// routes read, in the version it moves from (fromMappings) or the one it
+// moves to (toMappings), so a route the move removed sends its documents
+// with no route (they end out of scope, which takes back what they stated)
+// and one it added reads its sets. A route of every set in either reads
+// every document of the load.
+//
+//	remapReread("[extractions.a]\ndocuments = [\"s1\"]\n", "[extractions.b]\ndocuments = [\"s2\"]\n", []string{"a", "b"}) // sets s1, s2
+func remapReread(fromMappings, toMappings string, routes []string) (model.FoundryRemapReread, error) {
+	from, err := ontologyagent.RouteSets(fromMappings, routes)
+	if err != nil {
+		return model.FoundryRemapReread{}, err
+	}
+	to, err := ontologyagent.RouteSets(toMappings, routes)
+	if err != nil {
+		return model.FoundryRemapReread{}, err
+	}
+	if from.All() || to.All() {
+		return model.FoundryRemapRereadAll(), nil
+	}
+	return model.FoundryRemapRereadSets(append(from.Sets(), to.Sets()...)), nil
+}
+
+// notConfinedNamed is how many reasons a not_confined ending names.
+const notConfinedNamed = 3
+
+// notConfined words a remap of the selected subgraphs into version to that
+// the engine found reaches past them or destroys what the load holds
+// (contract 4.50.0). Any
+// change that destroys says a full load is the way, naming at most
+// notConfinedNamed of them; changes that only reach subgraphs it didn't
+// select (outside_selection) name them, as the remap with them selected too
+// may take it.
+func notConfined(selected []string, to int, why []ontologyagent.Unconfined) string {
+	var outside, phrases []string
+	for _, u := range why {
+		if u.Kind == ontologyagent.UnconfinedOutsideSelection {
+			if u.Subgraph != nil && !slices.Contains(outside, "`"+*u.Subgraph+"`") {
+				outside = append(outside, "`"+*u.Subgraph+"`")
+			}
+			continue
+		}
+		phrases = append(phrases, unconfinedPhrase(u))
+	}
+	if len(phrases) == 0 && len(outside) > 0 {
+		slices.Sort(outside)
+		together := slices.Clone(outside)
+		for _, s := range selected {
+			together = append(together, "`"+s+"`")
+		}
+		slices.Sort(together)
+		return clip(fmt.Sprintf("v%d also changes %s; reload %s together, or load v%d in full", to, andList(outside), andList(together), to))
+	}
+	if len(phrases) == 0 {
+		phrases = []string{"what the load holds"}
+	}
+	if more := len(phrases) - notConfinedNamed; more > 0 {
+		phrases = append(phrases[:notConfinedNamed:notConfinedNamed], fmt.Sprintf("%d more", more))
+	}
+	return clip(fmt.Sprintf("v%d changes the ontology in a way the load can't take in place: %s; load v%d in full", to, andList(phrases), to))
+}
+
+// unconfinedPhrase words one reason a remap needs a full load, its item named
+// as the ontology names it: a type `Invoice`, a property `Invoice.amount`,
+// a link, a subgraph, a mapping or route by its name.
+func unconfinedPhrase(u ontologyagent.Unconfined) string {
+	parts := strings.Split(u.Item, ".")
+	if len(parts) > 1 {
+		parts = parts[1:]
+	}
+	parts = slices.DeleteFunc(parts, func(p string) bool { return p == "props" || p == "uses" || p == "exports" })
+	name := "`" + strings.Join(parts, ".") + "`"
+	if u.Subgraph != nil && (u.Kind == ontologyagent.UnconfinedUses || u.Kind == ontologyagent.UnconfinedExports ||
+		u.Kind == ontologyagent.UnconfinedSubgraphAdded || u.Kind == ontologyagent.UnconfinedSubgraphRemoved) {
+		name = "`" + *u.Subgraph + "`"
+	}
+	switch u.Kind {
+	case ontologyagent.UnconfinedTypeRemoved, ontologyagent.UnconfinedLinkRemoved, ontologyagent.UnconfinedPropRemoved:
+		return name + " was removed"
+	case ontologyagent.UnconfinedKeyChanged:
+		return name + "'s key changed"
+	case ontologyagent.UnconfinedNamesChanged:
+		return name + "'s names changed"
+	case ontologyagent.UnconfinedIdentifiers:
+		return name + "'s identifiers changed"
+	case ontologyagent.UnconfinedPropRetyped:
+		return name + " changed type"
+	case ontologyagent.UnconfinedLinkEnds:
+		return name + "'s ends changed"
+	case ontologyagent.UnconfinedUses:
+		return "what " + name + " uses changed"
+	case ontologyagent.UnconfinedExports:
+		return "what " + name + " exports changed"
+	case ontologyagent.UnconfinedSubgraphAdded:
+		return "subgraph " + name + " was added"
+	case ontologyagent.UnconfinedSubgraphRemoved:
+		return "subgraph " + name + " was removed"
+	case ontologyagent.UnconfinedEnrichment:
+		return "People enrichment changed"
+	case ontologyagent.UnconfinedMappingHeader:
+		return "the mappings' header changed"
+	default:
+		return name + " changed"
+	}
+}
+
+// andList joins items as a sentence does: "a", "a and b", "a, b and c".
+func andList(items []string) string {
+	if len(items) < 2 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
+}
+
+// endRemap ends the read again a remap owed document docID
+// (attempt.remaps), as its Extract read it or can't send it; a document
+// owed none ends nothing. A lost lease ends the attempt; any other failure
+// is retried, and the request read again then.
+func (r *runner) endRemap(ctx context.Context, job *model.FoundryGraphJob, docID string, a *attempt) error {
+	o := a.remaps[docID]
+	if o == nil {
+		return nil
+	}
+	delete(a.remaps, docID)
+	switch err := r.db.EndFoundryLoadResend(ctx, job.ID, r.workerID, model.FoundryResendEnd{
+		DocumentID: o.DocumentID, Reason: o.Reason, Requests: o.Requests,
+	}); {
+	case errors.Is(err, foundrystore.ErrNotFound):
+		return retry("the job's lease was lost", err)
+	case err != nil:
+		return retry("could not record a document read again; Helix will retry", err)
+	}
+	return nil
+}
+
+// endUnstaged ends the read again a remap owed each of passed that stage
+// left out of staged: a document whose text is gone (stage marks it
+// deleted) or that has none to send (stage records it failed). Sent no
+// Extract, it would be owed, and counted waiting, forever.
+func (r *runner) endUnstaged(ctx context.Context, job *model.FoundryGraphJob, passed []*model.FoundryDocument,
+	staged []ontologyagent.ExtractDocument, a *attempt) error {
+	if len(a.remaps) == 0 {
+		return nil
+	}
+	sent := make(map[string]bool, len(staged))
+	for _, d := range staged {
+		sent[d.DocID] = true
+	}
+	for _, doc := range passed {
+		if sent[doc.ID] {
+			continue
+		}
+		if err := r.endRemap(ctx, job, doc.ID, a); err != nil {
+			return err
+		}
+	}
+	return nil
+}

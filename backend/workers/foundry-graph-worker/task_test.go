@@ -477,6 +477,73 @@ type memStore struct {
 	asked      []string
 	held       map[string]*model.FoundryDocument
 	notCurrent bool
+	// remapped are the moves RecordFoundryReloadRemap recorded, remapErr
+	// its answer; members are the load's documents, which a recorded move
+	// owes a read again by set (remapOwed, which ListFoundryRemapResends
+	// lists and remapListErr fails), and joins those of sets only the
+	// version it moves to reads, which join pending as the move records.
+	remapped     []remapRecord
+	remapErr     error
+	remapListErr error
+	remapOwed    []*model.FoundryLoadResend
+	members      []*model.FoundryDocument
+	joins        []*model.FoundryDocument
+}
+
+// remapRecord is one move RecordFoundryReloadRemap recorded.
+type remapRecord struct {
+	jobID, to string
+	reread    model.FoundryRemapReread
+}
+
+// RecordFoundryReloadRemap is the store's: load-0's row moves to version to
+// (version or one of versions), the documents of joins join it as pending,
+// and each member reread names is owed a read again, but for one the job
+// read again already (its row ended with the job's id).
+func (s *memStore) RecordFoundryReloadRemap(_ context.Context, jobID, _ string, to string, reread model.FoundryRemapReread) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.remapErr != nil {
+		return s.remapErr
+	}
+	s.remapped = append(s.remapped, remapRecord{jobID: jobID, to: to, reread: reread})
+	v := s.versions[to]
+	if s.version.ID == to {
+		v = s.version
+	}
+	if load := s.loads["load-0"]; v != nil && load.VersionID != to {
+		load.VersionID, load.Version, load.MarkerVersion = to, v.Version, v.Version
+		s.pending = append(s.pending, s.joins...)
+		s.members = append(s.members, s.joins...)
+	}
+	for _, doc := range s.members {
+		if reread.None() || !reread.All() && !slices.Contains(reread.Sets(), doc.SetID) || slices.ContainsFunc(s.ended, func(e model.FoundryResendEnd) bool {
+			return e.DocumentID == doc.ID && e.Reason == model.FoundryResendRemap
+		}) {
+			continue
+		}
+		if i := slices.IndexFunc(s.remapOwed, func(o *model.FoundryLoadResend) bool { return o.DocumentID == doc.ID }); i >= 0 {
+			s.remapOwed[i].Requests++
+			continue
+		}
+		s.remapOwed = append(s.remapOwed, &model.FoundryLoadResend{LoadID: "load-0", DocumentID: doc.ID, Reason: model.FoundryResendRemap,
+			Requests: 1, Document: doc})
+	}
+	return nil
+}
+
+func (s *memStore) ListFoundryRemapResends(context.Context, string, string) ([]*model.FoundryLoadResend, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.remapListErr != nil {
+		return nil, s.remapListErr
+	}
+	out := make([]*model.FoundryLoadResend, 0, len(s.remapOwed))
+	for _, o := range s.remapOwed {
+		c := *o
+		out = append(out, &c)
+	}
+	return out, nil
 }
 
 func (s *memStore) FoundryLoadDecisionsOwed(context.Context, string) (*model.FoundryLoadResend, error) {
@@ -572,6 +639,11 @@ func (s *memStore) EndFoundryLoadResend(_ context.Context, _, _ string, end mode
 		return s.endErr
 	}
 	s.ended = append(s.ended, end)
+	if end.Reason == model.FoundryResendRemap {
+		s.remapOwed = slices.DeleteFunc(s.remapOwed, func(o *model.FoundryLoadResend) bool {
+			return o.DocumentID == end.DocumentID && o.Requests == end.Requests
+		})
+	}
 	return nil
 }
 
