@@ -421,8 +421,10 @@ func (a *Authenticator) authorize(ctx context.Context, check check, req any) (st
 			return "", status.Errorf(codes.Internal, "authz: get ontology: %v", err)
 		}
 	}
+	// A workspace being deleted is gone already: nothing may be made in it
+	// that its delete would leave behind.
 	w, err := a.directory.Workspace(ctx, ws)
-	if errors.Is(err, store.ErrNotFound) || err == nil && (w.DeletedAt != nil || w.Status == directory.StatusDeleted) {
+	if errors.Is(err, store.ErrNotFound) || err == nil && !w.Live() {
 		return "", status.Error(codes.PermissionDenied, "workspace access required")
 	}
 	if err != nil {
