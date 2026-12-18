@@ -28,6 +28,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/local"
 	"github.com/helixdb/helix-foundry/backend/local/directory"
 	"github.com/helixdb/helix-foundry/backend/store"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // freeAddr is a loopback address no one listens on, for a listener the test
@@ -317,6 +318,58 @@ func TestFrontServesFoundry(t *testing.T) {
 	if code := call(t, "GET", rest+"/v1/foundry/plans", siteToken, nil, &plans); code != http.StatusBadRequest ||
 		!strings.Contains(fmt.Sprint(plans["details"]), "LOCAL_MODE_UNSUPPORTED") {
 		t.Fatalf("plans: %d %v", code, plans)
+	}
+}
+
+// The owner holds an ontology's refreshes over REST as local/README.md
+// says, PATCHing {"autoRefresh":false} with the owner token: the refresh it
+// owed is forgotten, and {"autoRefresh":true} turns it back on.
+func TestFrontHoldsAnOntologysRefreshes(t *testing.T) {
+	rest, _, _, db := startFront(t, "http://helix:8080")
+	var ws map[string]any
+	if code := call(t, "POST", rest+"/v1/workspaces", siteToken, map[string]any{"slug": "acme", "displayName": "Acme", "region": "local"}, &ws); code != http.StatusOK {
+		t.Fatalf("create workspace: %d %v", code, ws)
+	}
+	const ontologyID = "01J0000000000000000000000O"
+	if err := store.NewMySQL(db, local.Workspaces{}).CreateFoundryOntology(context.Background(), &model.FoundryOntology{ID: ontologyID,
+		WorkspaceID: ws["id"].(string), Name: "Sales", ProjectID: "01J0000000000000000000000P", TenantID: "01J0000000000000000000000T",
+		ClientToken: "sales"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE foundry_ontologies SET refresh_due_at=NOW(6) WHERE id=?`, ontologyID); err != nil {
+		t.Fatal(err)
+	}
+	held := func() (on bool, due bool) {
+		t.Helper()
+		var at sql.NullTime
+		if err := db.QueryRow(`SELECT auto_refresh, refresh_due_at FROM foundry_ontologies WHERE id=?`, ontologyID).Scan(&on, &at); err != nil {
+			t.Fatal(err)
+		}
+		return on, at.Valid
+	}
+	url := rest + "/v1/workspaces/" + ws["id"].(string) + "/foundry/ontologies/" + ontologyID
+	var refused map[string]any
+	if code := call(t, "PATCH", url, siteToken, map[string]any{}, &refused); code != http.StatusBadRequest {
+		t.Fatalf("nothing to change: %d %v", code, refused)
+	}
+	var got struct {
+		Ontology struct {
+			AutoRefresh  bool
+			RefreshDueAt *string
+		}
+	}
+	if code := call(t, "PATCH", url, siteToken, map[string]any{"autoRefresh": false}, &got); code != http.StatusOK ||
+		got.Ontology.AutoRefresh || got.Ontology.RefreshDueAt != nil {
+		t.Fatalf("off: %d %+v", code, got)
+	}
+	if on, due := held(); on || due {
+		t.Fatalf("off: auto_refresh %v, due %v", on, due)
+	}
+	if code := call(t, "PATCH", url, siteToken, map[string]any{"autoRefresh": true}, &got); code != http.StatusOK || !got.Ontology.AutoRefresh {
+		t.Fatalf("on: %d %+v", code, got)
+	}
+	if on, due := held(); !on || due {
+		t.Fatalf("on: auto_refresh %v, due %v", on, due)
 	}
 }
 

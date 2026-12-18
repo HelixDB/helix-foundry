@@ -69,7 +69,6 @@ var refused = map[string]string{
 	foundry("DeleteFoundryTeam"):                                       noMembers,
 
 	foundry("CreateOntologyVersion"): notCalled,
-	foundry("UpdateFoundryOntology"): notCalled,
 
 	foundry("FinishFoundrySlackInstall"):                                noFinish,
 	foundry("DisconnectFoundrySlack"):                                   noDisconnect,
