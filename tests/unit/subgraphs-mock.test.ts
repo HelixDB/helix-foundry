@@ -918,12 +918,18 @@ describe("set-current and the current load", () => {
       subgraphs: LISTED,
       activeJob: null,
     });
-    // The load is read at version 4, with the counts and jobs it had.
-    expect(await load(l.id)).toEqual({
+    // The load is read at version 4, with the counts and jobs it had, and
+    // now says where each subgraph stands: written by its load.
+    const { subgraphs: rows, ...moved } = await load(l.id);
+    expect(moved).toEqual({
       ...l,
       versionId: split,
       version: "foundry-v4",
     });
+    expect(rows?.map((r) => [r.name, r.status, r.jobKind, r.jobId])).toEqual([
+      ["billing", "FOUNDRY_LOAD_SUBGRAPH_STATUS_READY", "load", l.id],
+      ["core", "FOUNDRY_LOAD_SUBGRAPH_STATUS_READY", "load", l.id],
+    ]);
     expect(graph(l)).toEqual(before);
     // A retry whose first answer was lost: the load is already there.
     expect((await current(split, split)).body.loadMove).toBeNull();
