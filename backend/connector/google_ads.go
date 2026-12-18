@@ -393,6 +393,14 @@ var googleAdsTables = []googleAdsTable{
 		{"name", "ad_group.name", googleAdsText}, {"status", "ad_group.status", googleAdsText}, {"type", "ad_group.type", googleAdsText},
 		{"cpc_bid_micros", "ad_group.cpc_bid_micros", googleAdsInteger},
 	}},
+	// Performance Max's asset groups, which its campaigns have in place of
+	// ad groups.
+	{name: "asset_groups", from: "asset_group", key: []string{"asset_group_id"}, columns: []googleAdsColumn{
+		{"asset_group_id", "asset_group.id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey},
+		{"name", "asset_group.name", googleAdsText}, {"status", "asset_group.status", googleAdsText},
+		{"primary_status", "asset_group.primary_status", googleAdsText}, {"ad_strength", "asset_group.ad_strength", googleAdsText},
+		{"final_urls", "asset_group.final_urls", googleAdsStrings},
+	}},
 	{name: "ads", from: "ad_group_ad", key: []string{"ad_group_id", "ad_id"}, columns: []googleAdsColumn{
 		{"ad_group_id", "ad_group.id", googleAdsKey}, {"ad_id", "ad_group_ad.ad.id", googleAdsKey},
 		{"campaign_id", "campaign.id", googleAdsKey}, {"type", "ad_group_ad.ad.type", googleAdsText},
@@ -496,6 +504,7 @@ var googleAdsTables = []googleAdsTable{
 var googleAdsForeignKeys = map[string][]ForeignKey{
 	"campaigns":          {foreignKey("customer_id", "customers", "customer_id")},
 	"ad_groups":          {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id")},
+	"asset_groups":       {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id")},
 	"ads":                {foreignKey("customer_id", "customers", "customer_id"), foreignKey("ad_group_id", "ad_groups", "ad_group_id")},
 	"keywords":           {foreignKey("customer_id", "customers", "customer_id"), foreignKey("ad_group_id", "ad_groups", "ad_group_id")},
 	"conversion_actions": {foreignKey("customer_id", "customers", "customer_id")},

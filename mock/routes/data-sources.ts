@@ -8588,6 +8588,14 @@ const googleAdsTables: {
       41,
     ],
     [
+      "asset_groups",
+      ["asset_group_id"],
+      "asset_group_id campaign_id name status primary_status ad_strength final_urls",
+      { campaign_id: "campaigns" },
+      false,
+      7,
+    ],
+    [
       "ads",
       ["ad_group_id", "ad_id"],
       "ad_group_id ad_id campaign_id type name status ad_strength approval_status final_urls headlines descriptions",

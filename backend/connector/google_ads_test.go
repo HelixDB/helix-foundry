@@ -214,6 +214,8 @@ func googleAdsAgency(t *testing.T) *googleAdsFake {
 			"ad_group_criterion": {`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88","keyword":{"text":"red shoes","matchType":"PHRASE"},"qualityInfo":{"qualityScore":7}}}`},
 			"keyword_view":       {`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88"},"segments":{"date":"2026-12-01"},"metrics":{"impressions":"100","clicks":"3","costMicros":"1230000","viewThroughConversions":"2"}}`},
 			"conversion_action":  {`{"conversionAction":{"id":"321","name":"Purchase","primaryForGoal":true,"valueSettings":{"defaultValue":12.5}}}`},
+			"asset_group": {`{"campaign":{"id":"9002"},"assetGroup":{"id":"6001","name":"Shoes, all","status":"ENABLED","primaryStatus":"ELIGIBLE","adStrength":"GOOD","finalUrls":["https://acme.example/shoes"]}}`,
+				`{"campaign":{"id":"9002"},"assetGroup":{"id":"6002","name":"Boots","status":"PAUSED"}}`},
 			"label": {`{"label":{"id":"41","name":"brand","status":"ENABLED","textLabel":{"backgroundColor":"#3367d6","description":"Brand terms"}}}`,
 				`{"label":{"id":"42","name":"sale","status":"ENABLED"}}`},
 			"campaign_label":           {`{"campaign":{"id":"9001"},"campaignLabel":{"label":"customers/2222222222/labels/41"}}`},
@@ -313,8 +315,9 @@ func TestGoogleAdsDiscover(t *testing.T) {
 		if string(d.Settings) != `{"login_customer_id":"1111111111","customer_ids":["2222222222","3333333333"],"history_start":"2025-01-01"}` {
 			t.Fatalf("settings = %s", d.Settings)
 		}
-		want := []string{"customers", "campaigns", "ad_groups", "ads", "keywords", "conversion_actions", "labels", "campaign_labels",
-			"ad_group_labels", "ad_labels", "keyword_labels", "campaign_daily", "ad_group_daily", "ad_daily", "keyword_daily", "search_terms_daily", "pmax_search_terms_daily", "conversions_daily"}
+		want := []string{"customers", "campaigns", "ad_groups", "asset_groups", "ads", "keywords", "conversion_actions",
+			"labels", "campaign_labels", "ad_group_labels", "ad_labels", "keyword_labels", "campaign_daily", "ad_group_daily",
+			"ad_daily", "keyword_daily", "search_terms_daily", "pmax_search_terms_daily", "conversions_daily"}
 		if !slices.Equal(tableNames(d), want) || len(d.Unavailable) != 0 || len(d.Warnings) != 0 {
 			t.Fatalf("tables = %v, unavailable = %v, warnings = %v", tableNames(d), d.Unavailable, d.Warnings)
 		}
@@ -579,6 +582,27 @@ func TestGoogleAdsSync(t *testing.T) {
 				fks[2].ReferencedTable != to || fks[2].ReferencedColumn != key.key[1] {
 				t.Fatalf("%s foreign keys = %+v", table, fks)
 			}
+		}
+	})
+
+	t.Run("Performance Max asset groups under their campaign, a status read again in place", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		sink, err := sync(t, f, "asset_groups")
+		want := []string{
+			`{"ad_strength":"GOOD","asset_group_id":"6001","campaign_id":"9002","customer_id":"2222222222","final_urls":["https://acme.example/shoes"],"name":"Shoes, all","primary_status":"ELIGIBLE","status":"ENABLED"}`,
+			`{"ad_strength":null,"asset_group_id":"6002","campaign_id":"9002","customer_id":"2222222222","final_urls":[],"name":"Boots","primary_status":null,"status":"PAUSED"}`,
+		}
+		if err != nil || !slices.Equal(rowsOf(sink), want) {
+			t.Fatalf("asset groups = %v, %v", rowsOf(sink), err)
+		}
+		f.results["2222222222"]["asset_group"][1] = `{"campaign":{"id":"9002"},"assetGroup":{"id":"6002","name":"Boots","status":"ENABLED"}}`
+		if sink, err = sync(t, f, "asset_groups"); err != nil || len(sink.rows) != 2 || !strings.Contains(rowsOf(sink)[1], `"asset_group_id":"6002"`) ||
+			!strings.Contains(rowsOf(sink)[1], `"status":"ENABLED"`) {
+			t.Fatalf("asset groups read again = %v, %v", rowsOf(sink), err)
+		}
+		if q := f.took()[0]; !strings.HasSuffix(q, ": SELECT asset_group.id, campaign.id, asset_group.name, asset_group.status, "+
+			"asset_group.primary_status, asset_group.ad_strength, asset_group.final_urls FROM asset_group") {
+			t.Fatalf("query = %s", q)
 		}
 	})
 

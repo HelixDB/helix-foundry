@@ -1997,6 +1997,7 @@ describe("testing and creating", () => {
     expect(keys(direct)).toMatchObject({
       customers: "customer_id",
       ads: "ad_group_id+ad_id",
+      asset_groups: "asset_group_id",
       labels: "label_id",
       campaign_labels: "campaign_id+label_id",
       ad_labels: "ad_group_id+ad_id+label_id",
@@ -2016,6 +2017,10 @@ describe("testing and creating", () => {
       "customer_id>customers.customer_id",
       "ad_group_id>keywords.ad_group_id",
       "criterion_id>keywords.criterion_id",
+    ]);
+    expect(links(direct, "asset_groups")).toEqual([
+      "customer_id>customers.customer_id",
+      "campaign_id>campaigns.campaign_id",
     ]);
     expect(links(direct, "keyword_labels")).toEqual([
       "customer_id>customers.customer_id",
@@ -2055,6 +2060,7 @@ describe("testing and creating", () => {
       "ad_groups",
       "ad_labels",
       "ads",
+      "asset_groups",
       "campaign_daily",
       "campaign_labels",
       "campaigns",
