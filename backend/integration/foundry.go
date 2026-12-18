@@ -973,6 +973,9 @@ type FoundryConnectorOutput struct {
 	Name     string               `json:"name"`
 	Tables   []FoundryTableOutput `json:"tables"`
 	LastSync *FoundrySyncOutput   `json:"last_sync,omitempty"`
+	// ManualOnly says the user chose to sync it only when asked: nothing syncs it on a schedule,
+	// and an agent starts no sync of it the user didn't ask for.
+	ManualOnly bool `json:"manual_only,omitempty" jsonschema:"True when the user chose to sync this connector only when asked: nothing syncs it on a schedule, its first sync included. Never start a sync of it the user didn't ask for."`
 	// Account is set for a connector connected by signing in at its provider: whose access it
 	// reads with, and whether it needs signing in again.
 	Account *FoundryConnectorAccountOutput `json:"account,omitempty"`
@@ -1694,11 +1697,13 @@ func (s *Service) ListFoundryConnectors(
 	return out, len(out.Connectors), nil
 }
 
-// FoundryConnector is a connector's kind, name, tables, last sync and account, with its page.
+// FoundryConnector is a connector's kind, name, tables, last sync, account and whether it syncs
+// only when asked, with its page.
 func (s *Service) FoundryConnector(workspaceID string, c *foundryv1.Connector) FoundryConnectorOutput {
 	connector := FoundryConnectorOutput{
 		ID: c.GetId(), URL: s.FoundryLink(workspaceID, "data", "connections", c.GetId()), Kind: c.GetKind(), Name: c.GetName(),
 		Tables: make([]FoundryTableOutput, 0, len(c.GetTables())), Account: FoundryConnectorAccount(c.GetAccount()),
+		ManualOnly: c.GetSchedule().GetEverySeconds() < 0,
 	}
 	for _, table := range c.GetTables() {
 		columns := make([]string, 0, len(table.GetColumns()))

@@ -29,6 +29,7 @@ import {
   signConnectorInAgain,
   signInOffered,
   storedConnector,
+  syncEveryValue,
 } from "./data";
 import { discover, kinds, prepare } from "./data-sources";
 
@@ -430,6 +431,15 @@ export const signInRoutes: MockRoute[] = [
       // Claimed once: anything but AUTHORIZING is returned as it stands.
       if (s.status !== "CONNECTOR_SIGN_IN_STATUS_AUTHORIZING")
         return reply(s, user);
+      // The new connector's schedule, checked before the code is spent.
+      const asked = req.body?.syncEverySeconds;
+      if (asked !== undefined && asked !== null && s.again)
+        return fail(
+          "INVALID_ARGUMENT",
+          "signing a connector in again keeps its schedule; change it on its page",
+        );
+      const every = syncEveryValue(s.workspaceId, asked);
+      if (typeof every !== "string" && every) return every;
       s.status = "CONNECTOR_SIGN_IN_STATUS_FINISHING";
       const failed = (failure: ConnectorSignInFailure) => {
         s.status = "CONNECTOR_SIGN_IN_STATUS_FAILED";
@@ -475,10 +485,13 @@ export const signInRoutes: MockRoute[] = [
       };
       if (again) s.identityChanged = signConnectorInAgain(again, account);
       else
-        s.connectorId = addSignedInConnector(s.workspaceId, s.name, prepared, {
-          ...account,
-          generation: 1,
-        }).id;
+        s.connectorId = addSignedInConnector(
+          s.workspaceId,
+          s.name,
+          prepared,
+          { ...account, generation: 1 },
+          every,
+        ).id;
       s.status = "CONNECTOR_SIGN_IN_STATUS_CONNECTED";
       return reply(s, user);
     },

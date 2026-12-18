@@ -2133,8 +2133,18 @@ export type TestConnectorResponse = {
   discovery?: ConnectorDiscovery | null;
   config?: ConnectorConfig | null;
 };
-/** v1WfeServiceCreateConnectorBody: POST .../foundry/connectors (tests first). */
-export type CreateConnectorRequest = { name: string; config: ConnectorConfig };
+/**
+ * v1WfeServiceCreateConnectorBody: POST .../foundry/connectors (tests
+ * first). `syncEverySeconds` (int64) is set with the connector: "-1"
+ * manual only, so nothing syncs until someone asks; unset, "0" (the plan's
+ * interval) or a positive interval first syncs at the scheduler's next
+ * tick. A connector its source pushes to refuses it.
+ */
+export type CreateConnectorRequest = {
+  name: string;
+  config: ConnectorConfig;
+  syncEverySeconds?: string;
+};
 /**
  * v1WfeServiceUpdateConnectorBody: PATCH .../foundry/connectors/{id}. A
  * config replaces settings and credential together, tested first; a blank
@@ -2312,11 +2322,15 @@ export type AuthorizeConnectorSignInResponse = { url: string };
  * FoundryServiceFinishConnectorSignInBody: POST .../sign-ins/{id}:finish,
  * from the callback: its `connectCode`, or its `error` when it came back
  * without one (access_denied: declined). A repeat returns the sign-in as it
- * stands.
+ * stands. `syncEverySeconds` (int64) is the new connector's schedule, as
+ * CreateConnectorRequest's ("-1" manual only, so nothing syncs until
+ * someone asks), checked before the code is spent; a sign-in that signs a
+ * connector in again refuses it.
  */
-export type FinishConnectorSignInRequest =
+export type FinishConnectorSignInRequest = (
   | { connectCode: string }
-  | { error: string };
+  | { error: string }
+) & { syncEverySeconds?: string };
 
 // ---------------------------------------------------------------- Ontology: versions and generations
 

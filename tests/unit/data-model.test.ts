@@ -22,6 +22,8 @@ import {
   cdcLine,
   cdcMethod,
   emptyForm,
+  manualOnly,
+  newConnection,
   eventCapacity,
   eventSourceLine,
   eventSourceState,
@@ -4885,5 +4887,34 @@ describe("change data capture", () => {
       detail:
         "Reading from shop/-@MySQL56/x:1-9\nLast read in full: table orders was read in full: a statement changed it",
     });
+  });
+});
+
+describe("newConnection", () => {
+  const config = { stripe: { apiKey: "sk_test_1" } };
+  it("leaves the schedule to the WFE's default when syncing automatically", () => {
+    expect(newConnection("Billing", config, true)).toEqual({
+      name: "Billing",
+      config,
+    });
+  });
+  it("creates a manual-only connection in the same call", () => {
+    expect(newConnection("Billing", config, false)).toEqual({
+      name: "Billing",
+      config,
+      syncEverySeconds: "-1",
+    });
+  });
+});
+
+describe("manualOnly", () => {
+  it("is a schedule of -1 alone", () => {
+    expect(manualOnly({ schedule: { everySeconds: "-1" } })).toBe(true);
+    expect(manualOnly({ schedule: { everySeconds: "0" } })).toBe(false);
+    expect(manualOnly({ schedule: { everySeconds: "7200" } })).toBe(false);
+    // A pushed source, or a WFE that leaves the default out, has none.
+    expect(manualOnly({ schedule: {} })).toBe(false);
+    expect(manualOnly({ schedule: null })).toBe(false);
+    expect(manualOnly({})).toBe(false);
   });
 });

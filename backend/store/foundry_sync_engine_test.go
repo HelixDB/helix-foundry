@@ -128,6 +128,47 @@ func TestConnectorSchedules(t *testing.T) {
 		assert.Equal(t, 0, *stored.SyncEverySeconds)
 	})
 
+	// A connector created manual only is never due: the scheduler queues
+	// nothing until someone syncs it, and that sync leaves it unscheduled.
+	t.Run("never queues a connector created manual only", func(t *testing.T) {
+		ctx := context.Background()
+		db := newTestStore(t)
+		manual := 0
+		c := &model.Connector{
+			ID: id26("SC-mc"), WorkspaceID: workspaceID, Kind: "stripe", Name: "Stripe mc", Config: json.RawMessage(`{}`),
+			SecretCiphertext: []byte("sealed"), SecretKeyID: "k1", SecretHint: "sk_test…1234", SyncEverySeconds: &manual,
+		}
+		require.NoError(t, db.CreateConnector(ctx, c))
+		stored, err := db.GetConnector(ctx, workspaceID, c.ID)
+		require.NoError(t, err)
+		require.NotNil(t, stored.SyncEverySeconds)
+		assert.Equal(t, 0, *stored.SyncEverySeconds)
+		assert.Nil(t, stored.NextSyncAt)
+		n, err := db.QueueDueConnectorSyncs(ctx, 10, time.Minute)
+		require.NoError(t, err)
+		assert.Zero(t, n)
+		syncs, err := db.ListConnectorSyncs(ctx, workspaceID, c.ID, 10)
+		require.NoError(t, err)
+		assert.Empty(t, syncs)
+
+		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("SC-mc1"), ConnectorID: c.ID, WorkspaceID: workspaceID,
+			Origin: model.ConnectorSyncManual}))
+		claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute, 1)
+		require.NoError(t, err)
+		require.NoError(t, db.FinishConnectorSync(ctx, claimed.ID, "w1", model.ConnectorSyncOutcome{
+			Status: model.ConnectorSyncSucceeded, Schedule: &model.ConnectorScheduleOutcome{Every: &manual},
+		}))
+		n, err = db.QueueDueConnectorSyncs(ctx, 10, time.Minute)
+		require.NoError(t, err)
+		assert.Zero(t, n)
+		stored, err = db.GetConnector(ctx, workspaceID, c.ID)
+		require.NoError(t, err)
+		assert.Nil(t, stored.NextSyncAt)
+		syncs, err = db.ListConnectorSyncs(ctx, workspaceID, c.ID, 10)
+		require.NoError(t, err)
+		assert.Len(t, syncs, 1)
+	})
+
 	// A queued change read that ran in full is recorded as full.
 	t.Run("records the mode a sync ran with", func(t *testing.T) {
 		ctx := context.Background()

@@ -4766,6 +4766,69 @@ describe("testing and creating", () => {
   });
 });
 
+describe("a create's schedule", () => {
+  const stripe = { stripe: { apiKey: stripeKey } };
+  const createWith = (syncEverySeconds: string, config: unknown = stripe) =>
+    call("POST", `${base()}/connectors`, {
+      name: "Billing",
+      config,
+      syncEverySeconds,
+    });
+  it("creates a connection manual only, with no sync until one is asked for", () => {
+    const { connector } = ok<{ connector: Connector }>(createWith("-1"));
+    expect(connector.schedule).toMatchObject({
+      everySeconds: "-1",
+      effectiveEverySeconds: "0",
+      nextSyncAt: null,
+    });
+    expect(connector.lastSync).toBeNull();
+    vi.advanceTimersByTime(60_000);
+    expect(
+      ok<{ connector: Connector }>(
+        call("GET", `${base()}/connectors/${connector.id}`),
+      ).connector.lastSync,
+    ).toBeNull();
+    expect(syncOf(connector.id).status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
+  });
+  it("reads a create without one as the plan's interval", () => {
+    const { connector } = ok<{ connector: Connector }>(
+      call("POST", `${base()}/connectors`, { name: "Billing", config: stripe }),
+    );
+    expect(connector.schedule?.everySeconds).toBe("0");
+  });
+  it("keeps the plan's interval or a longer one", () => {
+    expect(
+      ok<{ connector: Connector }>(createWith("0")).connector.schedule
+        ?.everySeconds,
+    ).toBe("0");
+    expect(
+      ok<{ connector: Connector }>(createWith("7200")).connector.schedule
+        ?.everySeconds,
+    ).toBe("7200");
+  });
+  it("refuses an interval the backend refuses, storing nothing", () => {
+    expect(refusal(createWith("900"))).toEqual({
+      status: 400,
+      message: "Foundry Pro syncs at most every 1h0m0s",
+    });
+    expect(refusal(createWith("-2")).status).toBe(400);
+    expect(refusal(createWith("soon")).status).toBe(400);
+    expect(refusal(createWith(String(31 * 86400))).status).toBe(400);
+    expect(
+      refusal(createWith("-1", { events: { description: "Notes" } })),
+    ).toEqual({
+      status: 400,
+      message:
+        "this connection syncs as its source sends data: it has no sync interval to set",
+    });
+    expect(
+      ok<{ connectors: Connector[] }>(
+        call("GET", `${base()}/connectors`),
+      ).connectors.filter((c) => c.name === "Billing"),
+    ).toEqual([]);
+  });
+});
+
 describe("syncs", () => {
   it("queues, runs and writes each table's newest snapshot", () => {
     const c = create(pg({ tables: ["orders", "users"] }));

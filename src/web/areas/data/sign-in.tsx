@@ -27,6 +27,7 @@ import {
   startSignIn,
 } from "./data-api";
 import { GitHubInstallStep } from "./github-install-step";
+import { SyncChoice } from "./sync-choice";
 import { inWorkspace, needsGitHubInstall } from "./github-install";
 import {
   accountLine,
@@ -61,6 +62,9 @@ export type SignInRequest = {
   config?: ConnectorConfig;
   // Sign this connector in again.
   connectorId?: string;
+  // A new connector the person asked to be manual only (SyncChoice),
+  // carried in this tab's entry to the callback's finish.
+  manual?: boolean;
   // Makes a retry of the start return the sign-in it started: the hook's
   // `clientToken`, for a new connector's form.
   clientToken?: string;
@@ -153,6 +157,7 @@ export function useSignInStart() {
         ...(returnPath ? { returnPath } : {}),
         ...(picks ? { picks } : {}),
         ...(r.connectorId ? { connectorId: r.connectorId } : {}),
+        ...(r.manual && !r.connectorId ? { manual: true as const } : {}),
       });
       // Under a fixed path: the button runs on pages whose paths name ids.
       await trackBeforeLeavingAt("/data", "connector_sign_in_started", {
@@ -230,7 +235,9 @@ function signInSettings(s: ConnectorSignIn) {
 /**
  * The form an agent's link opens (/data?add=<kind>&sign_in=<id>): the
  * sign-in its agent started, bound to it, with its workspace, name and
- * settings and one button, which never runs on its own. One that names a
+ * settings, a new connector's choice of syncs (automatic unless the person
+ * picks manual only, carried to the callback's finish) and one button,
+ * which never runs on its own. One that names a
  * connector signs it in again: it says so, and that the connector then
  * reads with the clicker's own access, in place of whose it reads with now
  * when that is someone else's (the WFE makes them a new account). A link
@@ -249,7 +256,9 @@ export function AgentSignIn({
 }) {
   const { id, name: workspace, user } = useWorkspace();
   const signIn = useQuery(signInQuery(id, signInId)),
-    start = useSignInStart();
+    start = useSignInStart(),
+    // A new connector's syncs: automatic unless the person asks otherwise.
+    [automatic, setAutomatic] = useState(true);
   // The connector it signs in again, while it may: who it reads as now.
   const named = signIn.data?.signIn,
     againId =
@@ -350,6 +359,9 @@ export function AgentSignIn({
           )}
         </p>
       ) : null}
+      {s.mine && !ended && last?.retry !== "start" && !againId && (
+        <SyncChoice automatic={automatic} onChange={setAutomatic} />
+      )}
       {s.mine && !ended && last?.retry !== "start" && (
         <button
           className="button primary"
@@ -361,7 +373,7 @@ export function AgentSignIn({
               signInId: s.id,
               returnPath,
               // Signing a connector in again: its page, never a new one's.
-              ...(againId ? { connectorId: againId } : {}),
+              ...(againId ? { connectorId: againId } : { manual: !automatic }),
             })
           }
         >

@@ -57,6 +57,7 @@ import {
   providerPlaceholders,
   tlsHint,
   keySummary,
+  newConnection,
   relatedTables,
   signInConfig,
   slackAppStep,
@@ -72,6 +73,7 @@ import {
   type SlackCredential,
 } from "./model";
 import { useSignInStart } from "./sign-in";
+import { SyncChoice } from "./sync-choice";
 import {
   accountLine,
   isSignInKind,
@@ -264,7 +266,10 @@ export function ConnectionForm({
     // waits for another test, and the form says so.
     [retest, setRetest] = useState(false),
     // A kind that signs in: its credential's form instead.
-    [useKey, setUseKey] = useState(false);
+    [useKey, setUseKey] = useState(false),
+    // A new connection's syncs: automatic unless the person asks for manual
+    // only (SyncChoice), with its create or a sign-in's finish.
+    [automatic, setAutomatic] = useState(true);
   // One sign-in per form (its client token): a retry after a refusal finds
   // it again, until the name or a setting changes (renew).
   const start = useSignInStart(),
@@ -486,10 +491,14 @@ export function ConnectionForm({
         );
         return;
       }
-      const created = await createConnector(id, {
-        name: name.trim() || suggestedName(form, service),
-        config,
-      });
+      const created = await createConnector(
+        id,
+        newConnection(
+          name.trim() || suggestedName(form, service),
+          config,
+          slackApp || automatic,
+        ),
+      );
       trackEvent("connector_created", { kind: form.kind });
       // Through the app, Slack sends its messages and the app reads the
       // history: there is no first sync to start.
@@ -497,6 +506,14 @@ export function ConnectionForm({
         await onDone(
           created.connector,
           "Connected. Helix Foundry is reading the channels’ history",
+        );
+        return;
+      }
+      // Manual only, nothing syncs until someone presses Sync now.
+      if (!automatic) {
+        await onDone(
+          created.connector,
+          "Connected. Nothing syncs until you press Sync now",
         );
         return;
       }
@@ -525,6 +542,8 @@ export function ConnectionForm({
       config: settings,
       clientToken: start.clientToken,
       returnPath,
+      // Carried to the callback, which makes it manual only.
+      manual: !automatic,
     });
   const renamedOnly =
     editing && !dirty && !discovered && name.trim() !== connector!.name;
@@ -2877,6 +2896,9 @@ export function ConnectionForm({
           </p>
         )}
         {signingIn && (
+          <SyncChoice automatic={automatic} onChange={setAutomatic} />
+        )}
+        {signingIn && (
           <div className="span2 dc-sign-in">
             <button
               className="button primary"
@@ -3086,13 +3108,16 @@ export function ConnectionForm({
             ))}
           </ul>
         )}
+        {!editing && !slackApp && discovered && (
+          <SyncChoice automatic={automatic} onChange={setAutomatic} />
+        )}
         {(editing || discovered || (slackApp && step?.kind === "ready")) && (
           <button className="button primary" disabled={!!pending || !canSubmit}>
             {pending === "save"
               ? "Saving connection…"
               : editing
                 ? "Save changes"
-                : slackApp
+                : slackApp || !automatic
                   ? "Connect"
                   : choice
                     ? `Connect and sync ${
