@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -589,16 +590,25 @@ func TestAuthentication(t *testing.T) {
 				}
 				return r
 			}
-			for range sendtoken.FailuresPerMinute {
+			// The same refusal again is dead: 401 every time, spending only the first's failure.
+			for range 3 * sendtoken.FailuresPerMinute {
 				rec := d.do(request())
 				requireRefused(t, rec, http.StatusUnauthorized, c.code)
 				assert.True(t, strings.HasPrefix(rec.Header().Get("WWW-Authenticate"), "Bearer"))
 			}
-			rec := d.do(request())
-			requireRefused(t, rec, http.StatusTooManyRequests, codeRateLimited)
-			assert.NotEmpty(t, rec.Header().Get("Retry-After"))
 			assert.Zero(t, d.backend.lookups.Load())
 			assert.Zero(t, d.backend.sends.Load())
+			// New guesses each spend one of the 9 failures left.
+			for i := range sendtoken.FailuresPerMinute - 1 {
+				r := post(validBody)
+				r.Header.Set("Authorization", fmt.Sprintf("Bearer hx_ev_%d", i))
+				requireRefused(t, d.do(r), http.StatusUnauthorized, codeInvalidToken)
+			}
+			r := post(validBody)
+			r.Header.Set("Authorization", "Bearer hx_ev_x")
+			rec := d.do(r)
+			requireRefused(t, rec, http.StatusTooManyRequests, codeRateLimited)
+			assert.NotEmpty(t, rec.Header().Get("Retry-After"))
 		})
 	}
 
@@ -657,22 +667,98 @@ func TestAuthentication(t *testing.T) {
 		}
 		assert.Equal(t, int32(1), d.backend.lookups.Load(), "the five were admitted from the cache")
 
-		// The next request looks the token up again, and finds it revoked: a second failure.
+		// The token is dead: its next requests are refused with no lookup and no failure.
 		d.backend.revoke(liveToken)
-		requireRefused(t, d.do(post(validBody)), http.StatusUnauthorized, codeInvalidToken)
-		assert.Equal(t, int32(2), d.backend.lookups.Load())
+		for range 20 {
+			requireRefused(t, d.do(post(validBody)), http.StatusUnauthorized, codeInvalidToken)
+		}
+		assert.Equal(t, int32(1), d.backend.lookups.Load())
 
-		// So 8 of the address's 10 failures are left.
-		unsigned := func() *http.Request {
+		// So 9 of the address's 10 failures are left, for new guesses.
+		guess := func(i int) *http.Request {
 			r := post(validBody)
-			r.Header.Del("Authorization")
+			r.Header.Set("Authorization", fmt.Sprintf("Bearer hx_ev_%d", i))
 			return r
 		}
-		for range 8 {
-			requireRefused(t, d.do(unsigned()), http.StatusUnauthorized, codeUnauthorized)
+		for i := range 9 {
+			requireRefused(t, d.do(guess(i)), http.StatusUnauthorized, codeInvalidToken)
 		}
-		requireRefused(t, d.do(unsigned()), http.StatusTooManyRequests, codeRateLimited)
+		requireRefused(t, d.do(guess(9)), http.StatusTooManyRequests, codeRateLimited)
 	})
+}
+
+// Clay sends every customer's HTTP API column from its few egress addresses. One customer's table
+// sending a mistyped or revoked token over and over must not close the address to the others: a
+// token refused once is refused again with nothing spent, neither the address's failures nor its
+// bucket, so another customer's token, not yet found live on this pod, is still looked up.
+func TestSharedAddress(t *testing.T) {
+	d := newDoor(t, func(cfg *config.EventsConfig) {
+		cfg.Endpoint.AddressRequestsPerSecond, cfg.Endpoint.AddressBurstRequests = 1, 4 // each bad token's first request, and the send
+	})
+	for _, bad := range []string{"Bearer " + token(666), "Bearer hx_ev_pasted-wrong", ""} {
+		for i := range 200 {
+			r := post(validBody)
+			r.Header.Del("Authorization")
+			if bad != "" {
+				r.Header.Set("Authorization", bad)
+			}
+			rec := d.do(r)
+			require.Equal(t, http.StatusUnauthorized, rec.Code, "request %d bearing %q: %s", i, bad, rec.Body.String())
+		}
+	}
+	assert.Equal(t, int32(1), d.backend.lookups.Load(), "only the unknown token's first request was looked up")
+
+	rec := d.do(post(validBody))
+	require.Equal(t, http.StatusOK, rec.Code, "another customer's token, never found live here, still sends: %s", rec.Body.String())
+	assert.Equal(t, int32(2), d.backend.lookups.Load())
+	assert.Equal(t, int32(1), d.backend.sends.Load())
+	assert.Equal(t, 7, func() int {
+		n := 0
+		for d.h.admission.Unauthenticated(sendtoken.Key(address, "source-1"), t0).Verdict == sendtoken.Refused {
+			n++
+		}
+		return n
+	}(), "the three dead tokens spent one failure each")
+}
+
+// New tokens guessed at one source never close a shared address to another source's: the door
+// counts failures, buckets and places by address and source, so 11 distinct unknown tokens sent
+// to source-1 spend source-1's failures, and a token of source-2 never found live on this pod,
+// sent from the same address, is still looked up and sends.
+func TestSharedAddressNewGuesses(t *testing.T) {
+	d := newDoor(t, nil)
+	other := token(2)
+	d.backend.live[sendtoken.Hash(other)] = sendtoken.Sender{TokenID: "token-2", WorkspaceID: "workspace-2", ConnectorID: "source-2"}
+	guess := func(i int) *http.Request {
+		r := post(validBody)
+		r.Header.Set("Authorization", "Bearer "+token(1000+i))
+		return r
+	}
+	for i := range sendtoken.FailuresPerMinute {
+		requireRefused(t, d.do(guess(i)), http.StatusUnauthorized, codeInvalidToken)
+	}
+	requireRefused(t, d.do(guess(sendtoken.FailuresPerMinute)), http.StatusTooManyRequests, codeRateLimited)
+
+	r := post(validBody)
+	r.URL.Path = "/v1/sources/source-2/pieces"
+	r.Header.Set("Authorization", "Bearer "+other)
+	rec := d.do(r)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "source-2", d.backend.last().GetConnectorId())
+
+	// Asking for many sources buys a guesser no more than its address's failures.
+	refused := 0
+	for i := 0; ; i++ {
+		r := post(validBody)
+		r.URL.Path = fmt.Sprintf("/v1/sources/guessed-%d/pieces", i/sendtoken.FailuresPerMinute)
+		r.Header.Set("Authorization", "Bearer "+token(5000+i))
+		if rec := d.do(r); rec.Code != http.StatusUnauthorized {
+			requireRefused(t, rec, http.StatusTooManyRequests, codeRateLimited)
+			break
+		}
+		refused++
+	}
+	assert.Equal(t, sendtoken.AddressFailuresPerMinute-sendtoken.FailuresPerMinute, refused, "the address's failures, less source-1's")
 }
 
 // One address, whatever tokens it holds, has at most address_max_in_flight of a pod's places,
@@ -778,21 +864,19 @@ func TestFreeRefusals(t *testing.T) {
 			})
 			if c.spent {
 				for range sendtoken.FailuresPerMinute {
-					d.h.admission.Unauthenticated(elsewhere, t0)
+					d.h.admission.Unauthenticated(sendtoken.Key(elsewhere, "source-1"), t0)
 				}
 			}
-			for i := range 3 * sendtoken.FailuresPerMinute {
+			for range 3 * sendtoken.FailuresPerMinute {
 				r := post(validBody)
 				r.Header.Set("X-Forwarded-For", elsewhere)
 				r.Header.Del("Authorization")
 				if c.authorization != "" {
 					r.Header.Set("Authorization", c.authorization)
 				}
-				status, code := c.status, c.code
-				if i >= sendtoken.FailuresPerMinute {
-					status, code = http.StatusTooManyRequests, codeRateLimited
-				}
-				requireRefused(t, d.do(r), status, code)
+				// A refusal sent again is dead (401 with nothing spent); a limited address stays
+				// limited.
+				requireRefused(t, d.do(r), c.status, c.code)
 			}
 			assert.Zero(t, d.backend.lookups.Load())
 			d.requireIdle(t, config.Defaults().Foundry.Events.Endpoint)
@@ -882,8 +966,6 @@ func TestBody(t *testing.T) {
 		{name: "an unknown field of a piece", body: send(`{"id":"o-1","data":{},"kind":"x"}`)},
 		{name: "a second JSON value", body: validBody + `{}`},
 		{name: "data after the JSON", body: validBody + `x`},
-		{name: "a missing client_token", body: `{"pieces":[` + piece("o-1", `{}`) + `]}`},
-		{name: "an empty client_token", body: `{"client_token":"","pieces":[` + piece("o-1", `{}`) + `]}`},
 		{name: "a short client_token", body: `{"client_token":"0123456789abcde","pieces":[` + piece("o-1", `{}`) + `]}`},
 		{name: "a long client_token", body: `{"client_token":"` + strings.Repeat("a", 65) + `","pieces":[` + piece("o-1", `{}`) + `]}`},
 		{name: "a client_token with a space", body: `{"client_token":"0123456789 abcdef","pieces":[` + piece("o-1", `{}`) + `]}`},
@@ -928,6 +1010,83 @@ func TestBody(t *testing.T) {
 		assert.Nil(t, pieces[1].GetOccurredAt())
 		assert.Nil(t, pieces[2].GetOccurredAt())
 	})
+}
+
+// A send without a client_token (a Clay HTTP API column's, which can make no value per send) gets a
+// random one: every such call is a send of its own, so a row sent as A, then B, then A again within
+// the minute keeps A, its last.
+func TestDoorClientToken(t *testing.T) {
+	const a = `{"pieces":[{"id":"acme.com","data":{"name":"Acme","employees":120}}]}`
+	const b = `{"pieces":[{"id":"acme.com","data":{"name":"Acme","employees":121}}]}`
+	d := newDoor(t, nil)
+	send := func(body string) *foundryv1.SendFoundryEventsRequest {
+		t.Helper()
+		rec := d.do(post(body))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		return d.backend.last()
+	}
+
+	first := send(a).GetClientToken()
+	assert.True(t, strings.HasPrefix(first, doorTokenPrefix), first)
+	assert.Len(t, first, len(doorTokenPrefix)+43, "32 random bytes in unpadded base64url")
+	assert.True(t, validClientToken(first), "the backend's rules take it")
+	second := send(b).GetClientToken()
+	third := send(a)
+	assert.NotEqual(t, first, second)
+	assert.NotEqual(t, first, third.GetClientToken(), "A again is no replay of the first send")
+	assert.NotEqual(t, second, third.GetClientToken())
+	assert.Equal(t, `{"name":"Acme","employees":120}`, third.GetPieces()[0].GetDataJson(), "the last send is A, forwarded to be stored")
+	d.backend.mu.Lock()
+	assert.Len(t, d.backend.received, 3, "three sends reach the backend")
+	d.backend.mu.Unlock()
+
+	explicit := send(`{"client_token":"","pieces":[{"id":"acme.com","data":{"name":"Acme","employees":120}}]}`).GetClientToken()
+	assert.True(t, strings.HasPrefix(explicit, doorTokenPrefix), "an empty client_token is none")
+	assert.Equal(t, clientToken, send(validBody).GetClientToken(), "a client_token given is the sender's")
+}
+
+// A Clay HTTP API column's sends, as Clay's docs describe them (testdata/clay_requests.json):
+// each is taken with no client_token, its row forwarded compacted under its key, and the same row
+// sent again (a re-run, or Clay's own retry) is a send of its own, which stores it again.
+func TestClayRequests(t *testing.T) {
+	raw, err := os.ReadFile("testdata/clay_requests.json")
+	require.NoError(t, err)
+	var fixture struct {
+		Requests []struct {
+			Name    string            `json:"name"`
+			Headers map[string]string `json:"headers"`
+			Body    string            `json:"body"`
+			ID      string            `json:"id"`
+			Data    string            `json:"data"`
+		} `json:"requests"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &fixture))
+	require.Len(t, fixture.Requests, 3)
+	for _, c := range fixture.Requests {
+		t.Run(c.Name, func(t *testing.T) {
+			require.NotContains(t, c.Body, "client_token")
+			d := newDoor(t, nil)
+			send := func() string {
+				t.Helper()
+				r := httptest.NewRequest(http.MethodPost, sendPath, strings.NewReader(c.Body))
+				for k, v := range c.Headers {
+					r.Header.Set(k, strings.ReplaceAll(v, "<token>", liveToken))
+				}
+				r.Header.Set("X-Forwarded-For", address)
+				rec := d.do(r)
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				req := d.backend.last()
+				require.Len(t, req.GetPieces(), 1)
+				assert.Equal(t, c.ID, req.GetPieces()[0].GetId())
+				assert.Equal(t, c.Data, req.GetPieces()[0].GetDataJson())
+				assert.True(t, validClientToken(req.GetClientToken()), req.GetClientToken())
+				return req.GetClientToken()
+			}
+			first := send()
+			assert.True(t, strings.HasPrefix(first, doorTokenPrefix), first)
+			assert.NotEqual(t, first, send(), "a re-run is a send of its own")
+		})
+	}
 }
 
 // The door forwards what it checked: each piece's data compacted, byte for byte as sent, as the

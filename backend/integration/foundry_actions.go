@@ -512,6 +512,8 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 				return nil, invalid("text_field: " + err.Error())
 			}
 		}
+		// events-only: create_event_source makes an API source. A Clay source is made through its
+		// form, which gives the steps to take in Clay (helix_foundry_connect links it).
 		req := &foundryv1.CreateConnectorRequest{WorkspaceId: workspaceID, Name: payload.Name, Config: &foundryv1.ConnectorConfig{
 			Kind: &foundryv1.ConnectorConfig_Events{Events: &foundryv1.EventsConnectorConfig{Description: proto.String(payload.Description), TextField: payload.TextField}},
 		}}

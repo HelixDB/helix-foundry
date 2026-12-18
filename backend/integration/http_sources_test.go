@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
@@ -40,6 +41,9 @@ func (b *sourcesBackend) ListConnectors(_ context.Context, r *foundryv1.ListConn
 			TextField: &text, Fields: []*foundryv1.EventSourceField{{Name: "body", Type: "string"}, {Name: "score", Type: "number"}},
 		}}}},
 		{Id: "src-2", Kind: "events", Name: "Notes"},
+		{Id: "clay-1", Kind: "clay", Name: "Enriched leads", Config: &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Clay{Clay: &foundryv1.ClayConnectorConfig{
+			TextField: proto.String("summary"), KeyColumn: proto.String("Domain"), Fields: []*foundryv1.EventSourceField{{Name: "summary", Type: "string"}},
+		}}}},
 	}}, nil
 }
 
@@ -111,12 +115,16 @@ func TestHTTPListSources(t *testing.T) {
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
 		assert.NoError(t, contractSchema(t, "SourceList").Validate(out), w.Body.String())
 		sources := out["sources"].([]any)
-		require.Len(t, sources, 2, "the PostgreSQL connector is no API source")
+		require.Len(t, sources, 3, "the PostgreSQL connector is no API source; the Clay source is one")
 		leads := sources[0].(map[string]any)
 		assert.Equal(t, "src-1", leads["id"])
 		assert.Equal(t, "body", leads["text_field"])
 		assert.Len(t, leads["fields"], 2)
 		assert.NotContains(t, sources[1].(map[string]any), "text_field")
+		clay := sources[2].(map[string]any)
+		assert.Equal(t, "clay-1", clay["id"])
+		assert.Equal(t, "summary", clay["text_field"])
+		assert.Len(t, clay["fields"], 1)
 	})
 	t.Run("a person lists them as one who may sync its connectors", func(t *testing.T) {
 		h := sourcesFixture(t, true, false)

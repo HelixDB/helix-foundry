@@ -23,6 +23,8 @@ import {
   connectorBadge,
   atlassianSite,
   databuddyWebsites,
+  dealhubHost,
+  dealhubInstanceOf,
   driveFolderIds,
   driveFolders,
   cdcLine,
@@ -156,6 +158,9 @@ describe("kinds and roles", () => {
       "google_ads",
       "amazon_seller",
       "sevdesk",
+      "dealhub",
+      "apollo",
+      "clay",
       "events",
       "sharepoint_server",
     ]);
@@ -204,6 +209,10 @@ describe("kinds and roles", () => {
     expect(isDatabase("amazon_seller")).toBe(false);
     expect(isKnownKind("sevdesk")).toBe(true);
     expect(isDatabase("sevdesk")).toBe(false);
+    expect(isKnownKind("dealhub")).toBe(true);
+    expect(isDatabase("dealhub")).toBe(false);
+    expect(isKnownKind("apollo")).toBe(true);
+    expect(isDatabase("apollo")).toBe(false);
     expect(isKnownKind("pipedrive")).toBe(false);
     expect(isDatabase("mysql")).toBe(true);
     expect(isDatabase("postgres")).toBe(true);
@@ -264,8 +273,8 @@ describe("kinds and roles", () => {
     expect(gatewaySettings("", "c").host).toBe("");
   });
 
-  it("knows an API source by its kind alone", () => {
-    expect(KINDS.filter(isEventSource)).toEqual(["events"]);
+  it("knows an event source (an API or Clay source) by its kind alone", () => {
+    expect(KINDS.filter(isEventSource)).toEqual(["clay", "events"]);
     expect(isEventSource("event")).toBe(false);
     expect(isEventSource("Events")).toBe(false);
     expect(isEventSource("")).toBe(false);
@@ -3482,6 +3491,138 @@ describe("credential forms", () => {
         }),
       ),
     ).toBe("…0a1b");
+  });
+
+  it("sends a DealHub host from its instance, a client ID and secret, trimmed", () => {
+    const secret = "s9".repeat(16);
+    const empty = emptyForm("dealhub") as Extract<
+      ConnectionForm,
+      { kind: "dealhub" }
+    >;
+    expect(empty).toEqual({
+      kind: "dealhub",
+      instance: "",
+      host: "",
+      clientId: "",
+      clientSecret: "",
+    });
+    // No instance chosen sends no host: the WFE says to choose one.
+    expect(toConfig(empty)).toEqual({
+      dealhub: { host: "", clientId: "", clientSecret: "" },
+    });
+    for (const [instance, host] of [
+      ["us", "service-us2.dealhub.io"],
+      ["eu", "service-eu2.dealhub.io"],
+      ["api", "api.dealhub.io"],
+    ] as const)
+      expect(
+        toConfig({
+          ...empty,
+          instance,
+          // A host typed before choosing a datacenter is not sent.
+          host: "acme-sandbox.dealhub.io",
+          clientId: " cid7 ",
+          clientSecret: ` ${secret}\n`,
+        }),
+      ).toEqual({ dealhub: { host, clientId: "cid7", clientSecret: secret } });
+    const other = {
+      ...empty,
+      instance: "other" as const,
+      host: " acme-sandbox.dealhub.io ",
+      clientSecret: secret,
+    };
+    expect(toConfig(other)).toEqual({
+      dealhub: {
+        host: "acme-sandbox.dealhub.io",
+        clientId: "",
+        clientSecret: secret,
+      },
+    });
+    // The secret never comes back; the host names its instance.
+    expect(
+      formFromConfig("dealhub", {
+        dealhub: { host: "service-eu2.dealhub.io", clientId: "cid7" },
+      }),
+    ).toEqual({ ...empty, instance: "eu", clientId: "cid7" });
+    expect(
+      formFromConfig("dealhub", {
+        dealhub: { host: "acme-sandbox.dealhub.io", clientSecret: "" },
+      }),
+    ).toEqual({ ...empty, instance: "other", host: "acme-sandbox.dealhub.io" });
+    expect(hasCredential(empty)).toBe(false);
+    expect(hasCredential({ ...empty, clientSecret: "  " })).toBe(false);
+    expect(hasCredential(other)).toBe(true);
+    expect(suggestedName({ ...empty, instance: "us" })).toBe("DealHub");
+    expect(suggestedName(other)).toBe("DealHub (acme-sandbox)");
+    expect(suggestedName({ ...other, host: "example.com" })).toBe("DealHub");
+    expect(signInConfig(other)).toBeUndefined();
+    expect(configKind({ dealhub: {} })).toBe("dealhub");
+    expect(
+      sourceSummary(
+        connector({
+          kind: "dealhub",
+          config: { dealhub: { host: "service-us2.dealhub.io" } },
+          secretHint: "…s9s9",
+        }),
+      ),
+    ).toBe("service-us2.dealhub.io");
+  });
+
+  it("reads a DealHub host as dealhub.go does, and names its instance", () => {
+    expect(dealhubHost("https://Acme-Sandbox.dealhub.io/quotes")).toBe(
+      "acme-sandbox.dealhub.io",
+    );
+    expect(dealhubHost(" service-us2.dealhub.io ")).toBe(
+      "service-us2.dealhub.io",
+    );
+    for (const typed of [
+      "",
+      "dealhub.example.com",
+      "dealhub.io",
+      "http://api.dealhub.io",
+      "https://api.dealhub.io:8443",
+      "https://api.dealhub.io:443",
+      "api.dealhub.io:443/quotes",
+      "api.dealhub.io:",
+      "https://ada@api.dealhub.io",
+      "https://-bad.dealhub.io",
+      "https://[::1]",
+    ])
+      expect(dealhubHost(typed), typed).toBe("");
+    expect(dealhubInstanceOf("service-us2.dealhub.io")).toBe("us");
+    expect(dealhubInstanceOf("service-eu2.dealhub.io")).toBe("eu");
+    expect(dealhubInstanceOf("api.dealhub.io")).toBe("api");
+    expect(dealhubInstanceOf("acme-sandbox.dealhub.io")).toBe("other");
+    expect(dealhubInstanceOf("")).toBe("other");
+  });
+
+  it("sends an Apollo API key, trimmed, and nothing else", () => {
+    const key = "Zq7".repeat(6) + "4f2a";
+    expect(emptyForm("apollo")).toEqual({ kind: "apollo", apiKey: "" });
+    expect(toConfig({ kind: "apollo", apiKey: ` ${key}\n` })).toEqual({
+      apollo: { apiKey: key },
+    });
+    // A blank key on an edit keeps the stored one.
+    expect(toConfig(emptyForm("apollo"))).toEqual({ apollo: { apiKey: "" } });
+    // The key never comes back, and Apollo has no other setting.
+    expect(formFromConfig("apollo", { apollo: { apiKey: "" } })).toEqual(
+      emptyForm("apollo"),
+    );
+    expect(hasCredential(emptyForm("apollo"))).toBe(false);
+    expect(hasCredential({ kind: "apollo", apiKey: key })).toBe(true);
+    expect(suggestedName({ kind: "apollo", apiKey: key })).toBe("Apollo");
+    // No sign-in: Apollo routes integrations that act for others to its partner OAuth.
+    expect(signInConfig({ kind: "apollo", apiKey: key })).toBeUndefined();
+    expect(configKind({ apollo: {} })).toBe("apollo");
+    expect(
+      sourceSummary(
+        connector({
+          kind: "apollo",
+          config: { apollo: {} },
+          secretHint: "…4f2a",
+        }),
+      ),
+    ).toBe("…4f2a");
   });
 
   it("sends an Atlassian site, account and token with the products on and their keys", () => {

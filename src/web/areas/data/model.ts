@@ -14,6 +14,7 @@ import type {
   DatabaseConnectorConfig,
   DatabricksConnectorConfig,
   DatabuddyConnectorConfig,
+  DealhubConnectorConfig,
   DocumentSetConnector,
   EventSourceCapacity,
   EventSourceField,
@@ -44,6 +45,7 @@ import type {
   SalesforceConnectorConfig,
   PowerBIConnectorConfig,
   ShopifyConnectorConfig,
+  ClayConnectorConfig,
 } from "../../../shared/wfe";
 import type { Status } from "../../kit";
 import {
@@ -99,13 +101,17 @@ export const KINDS: readonly ConnectorKindName[] = [
   "google_ads",
   "amazon_seller",
   "sevdesk",
+  "dealhub",
+  "apollo",
+  "clay",
   "events",
   "sharepoint_server",
 ];
 /**
  * A kind connected through a credential form (connection-form.tsx): every
- * kind but events, an API source, and sharepoint_server, whose gateway
- * pushes: neither has a credential.
+ * kind but the event sources (`isEventSource`: events, an API source, and
+ * clay, a Clay source) and sharepoint_server, whose gateway pushes: none
+ * has a credential.
  */
 export type CredentialKind = ConnectionForm["kind"];
 export const isKnownKind = (kind: string): kind is ConnectorKindName =>
@@ -157,12 +163,20 @@ export const tlsHint = (
     : undefined;
 
 /**
- * An API source (kind events): people and their agents send it pieces of
- * data, which it keeps in one table, `events`. It has no credential, test or
+ * An event source: a source people push pieces of data to, which keeps them
+ * in one table, `events`. An API source (kind events) takes them from
+ * people and their agents, a Clay source (kind clay) from a Clay table's
+ * HTTP API column; both share the same send tokens, sends, syncs and Pieces
+ * set (the backend's model.TakesPieces). It has no credential, test or
  * schedule: it syncs when pieces arrive.
+ *
+ * @example
+ * isEventSource("events"); // true
+ * isEventSource("clay"); // true
+ * isEventSource("stripe"); // false
  */
-export const isEventSource = (kind: string): kind is "events" =>
-  kind === "events";
+export const isEventSource = (kind: string): kind is "events" | "clay" =>
+  kind === "events" || kind === "clay";
 /**
  * A SharePoint Server connection (kind sharepoint_server): the customer's
  * Helix Gateway pushes its document libraries through the foundry-events
@@ -582,19 +596,21 @@ export const hasTableChoice = (
   isDatabase(kind) || (TABLE_CHOICE_KINDS as readonly string[]).includes(kind);
 /**
  * Kinds whose connections may leave tables out (ConnectorConfig.excludedTables):
- * every kind Helix reads whose settings don't choose tables. An API source
- * and a SharePoint Server connection are sent their rows; Slack through
+ * every kind Helix reads whose settings don't choose tables. An API or Clay
+ * source and a SharePoint Server connection are sent their rows; Slack through
  * Helix's app reads every table (the form leaves it out).
  *
  * @example
  * canLeaveTablesOut("klaviyo"); // true
  * canLeaveTablesOut("postgres"); // false: it chooses its tables
  * canLeaveTablesOut("events"); // false
+ * canLeaveTablesOut("clay"); // false
+ * canLeaveTablesOut("apollo"); // true
  */
 export const canLeaveTablesOut = (kind: string) =>
   isKnownKind(kind) &&
   !hasTableChoice(kind) &&
-  kind !== "events" &&
+  !isEventSource(kind) &&
   kind !== "sharepoint_server";
 
 /**
@@ -1143,16 +1159,23 @@ export const rowTotal = (c: Connector) =>
 // ---------------------------------------------------------------- API sources
 
 /**
- * An API source's settings as the WFE returns them: its description, and
- * the fields its pieces have carried, each with the JSON type it keeps.
- * Empty for any other kind, or a config the WFE left out.
+ * An event source's settings as the WFE returns them (an API source's
+ * `events` or a Clay source's `clay`): its description, text field, a Clay
+ * source's key column, and the fields its pieces have carried, each with
+ * the JSON type it keeps. Empty for any other kind, or a config the WFE
+ * left out.
  *
  * @example
  * eventsConfig({ id: "c", kind: "events", config: { events: { description: "Orders" } } });
  * // { description: "Orders" }
+ * eventsConfig({ id: "c", kind: "clay", config: { clay: { keyColumn: "Domain" } } });
+ * // { keyColumn: "Domain" }
  */
-export const eventsConfig = (c: Connector): EventsConnectorConfig =>
-  (c.config && "events" in c.config && c.config.events) || {};
+export const eventsConfig = (c: Connector): ClayConnectorConfig =>
+  (c.config &&
+    (("events" in c.config && c.config.events) ||
+      ("clay" in c.config && c.config.clay))) ||
+  {};
 
 /** An API source's one table, `events`, once a sync has written it. */
 export const eventsTable = (c: Connector): SyncedTable | undefined =>
@@ -1559,9 +1582,10 @@ export const connectorCategory = (kind: string): ConnectorCategory =>
 /**
  * Every kind a connection can be made of, enterprise systems first, then
  * databases (the hosted PostgreSQL and MySQL services after the engines),
- * applications and, last, API sources: the order of the new-connector page
- * and of the tiles of kinds to add. Microsoft Teams follows Microsoft 365,
- * whose form it opens with Teams on. The API
+ * applications (Clay, an event source a Clay table sends rows to, among
+ * them) and, last, API sources: the order of the new-connector page and of
+ * the tiles of kinds to add. Microsoft Teams follows Microsoft 365, whose
+ * form it opens with Teams on. The API
  * source's description is the one for a stamp that takes pieces over the
  * Helix MCP only; `catalogDescription` words it for one that takes HTTP
  * too.
@@ -1674,6 +1698,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "apollo",
+    "Apollo",
+    "Sales engagement: contacts, accounts, deals, lists, sequences, outreach emails and tasks",
+    "applications",
+  ],
+  [
     "shopify",
     "Shopify",
     "Store orders, customers, products, inventory and payouts",
@@ -1707,6 +1737,18 @@ export const CATALOG: readonly CatalogEntry[] = [
     "sevdesk",
     "sevdesk",
     "Bookkeeping: contacts, invoices, vouchers, bank transactions and accounts",
+    "applications",
+  ],
+  [
+    "dealhub",
+    "DealHub",
+    "CPQ: quotes with their line items, answers and approvals, the product catalog and quote PDFs",
+    "applications",
+  ],
+  [
+    "clay",
+    "Clay",
+    "Rows of your Clay tables, sent by an HTTP API column as they’re enriched",
     "applications",
   ],
   [
@@ -1768,6 +1810,7 @@ export const catalogSlug = (entry: CatalogEntry) =>
  *
  * @example
  * catalogEntry("teams")?.kind; // "microsoft365"
+ * catalogEntry("clay")?.kind; // "clay"
  * catalogEntry("nope"); // undefined
  */
 export const catalogEntry = (slug: string) =>
@@ -1802,6 +1845,7 @@ export const catalogTitle = (slug: string) => catalogEntry(slug)?.title;
  * // "Send pieces of data from your app or agent, over HTTP or the Helix MCP. Foundry keeps every piece."
  */
 export const catalogDescription = (entry: CatalogEntry, overHttp: boolean) =>
+  // events-only: a Clay source's tile says Clay sends it, never HTTP.
   entry.kind === "events" && overHttp
     ? "Send pieces of data from your app or agent, over HTTP or the Helix MCP. Foundry keeps every piece."
     : entry.description;
@@ -1815,7 +1859,8 @@ export type Addable = CatalogEntry & { available: boolean };
  * workspace's plan includes each (`available: false` opens the Pro gate).
  * A hosted database is offered while either of its engines is, as the
  * first of them offered, and available while either is. SharePoint Server
- * needs the stamp's foundry-events door (`gateway`); a kind the catalog
+ * needs the stamp's foundry-events door (`gateway`), and Clay a build that
+ * offers it (`clay`, deployment.ts CLAY); a kind the catalog
  * doesn't hold is left out. `category` keeps one
  * Connectors page's kinds; a search `term` (any case) keeps those whose
  * title or description holds it.
@@ -1828,6 +1873,10 @@ export type Addable = CatalogEntry & { available: boolean };
  * // [["snowflake", false], ["stripe", true]]
  * addableKinds([{ kind: "mysql" }], { gateway: false }).map(catalogSlug);
  * // ["mysql", "rds", "cloudsql", "azure", "planetscale"]
+ * addableKinds([{ kind: "events" }, { kind: "clay" }], { gateway: true, overHttp: true, clay: true }).map(catalogSlug);
+ * // ["clay", "events"]
+ * addableKinds([{ kind: "events" }, { kind: "clay" }], { gateway: true, overHttp: true }).map(catalogSlug);
+ * // ["events"]
  */
 export function addableKinds(
   offered: readonly { kind: string; available?: boolean }[],
@@ -1836,11 +1885,13 @@ export function addableKinds(
     category,
     term = "",
     overHttp = false,
+    clay = false,
   }: {
     gateway: boolean;
     category?: ConnectorCategory;
     term?: string;
     overHttp?: boolean;
+    clay?: boolean;
   },
 ): Addable[] {
   const kinds = new Map(offered.map((k) => [k.kind, k])),
@@ -1851,6 +1902,7 @@ export function addableKinds(
     ).flatMap((kind) => kinds.get(kind) ?? []);
     const first = engines[0];
     if (!first || (isGatewaySource(entry.kind) && !gateway)) return [];
+    if (entry.kind === "clay" && !clay) return [];
     if (category && connectorCategory(entry.kind) !== category) return [];
     if (
       wanted &&
@@ -2243,7 +2295,8 @@ export type ConnectionForm =
         | "calcom"
         | "attio"
         | "hubspot"
-        | "sevdesk";
+        | "sevdesk"
+        | "apollo";
       apiKey: string;
     }
   | {
@@ -2353,6 +2406,16 @@ export type ConnectionForm =
       // MySQL's replica server id, set only through the API; 0 derives one.
       // Kept so an edit doesn't change it.
       serverId: number;
+    }
+  | {
+      kind: "dealhub";
+      // The instance's datacenter, or "other" for a host typed in `host`
+      // (a sandbox's); "" until chosen: Foundry assumes none.
+      instance: DealhubInstance | "";
+      host: string;
+      // Empty for a token that is one secret.
+      clientId: string;
+      clientSecret: string;
     }
   | {
       kind: "atlassian";
@@ -2595,6 +2658,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "attio":
     case "hubspot":
     case "sevdesk":
+    case "apollo":
       return { kind, apiKey: "" };
     case "granola":
       return { kind, apiKey: "", transcripts: false };
@@ -2757,6 +2821,8 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         customerIds: "",
         historyStart: "",
       };
+    case "dealhub":
+      return { kind, instance: "", host: "", clientId: "", clientSecret: "" };
     case "atlassian":
       return {
         kind,
@@ -3188,6 +3254,16 @@ export function formFromConfig(
         consumerKey: sf.consumerKey || "",
       };
     }
+    case "dealhub": {
+      const d = (config as { dealhub: DealhubConnectorConfig }).dealhub,
+        instance = dealhubInstanceOf(d.host || "");
+      return {
+        ...form,
+        instance,
+        host: instance === "other" ? d.host || "" : "",
+        clientId: d.clientId || "",
+      };
+    }
     case "atlassian": {
       const a = (config as { atlassian: AtlassianConnectorConfig }).atlassian;
       return {
@@ -3529,6 +3605,59 @@ export function shopifyStore(text: string): string {
   return /^[a-z0-9][a-z0-9-]{0,61}$/.test(name) ? name : "";
 }
 
+/** DealHub's datacenters' hosts, as its support names them. */
+export const DEALHUB_HOSTS = {
+  us: "service-us2.dealhub.io",
+  eu: "service-eu2.dealhub.io",
+  api: "api.dealhub.io",
+} as const;
+export type DealhubInstance = keyof typeof DEALHUB_HOSTS | "other";
+
+/**
+ * A DealHub host, from what a person typed: a <name>.dealhub.io host or
+ * any https URL on it, a bare name taken as one under dealhub.io; "" for
+ * anything else. The WFE checks it again (dealhub.go's dealhubHost).
+ *
+ * @example
+ * dealhubHost("https://Acme-Sandbox.dealhub.io/quotes"); // "acme-sandbox.dealhub.io"
+ * dealhubHost("dealhub.example.com"); // ""
+ * dealhubHost("api.dealhub.io:443"); // ""
+ */
+export function dealhubHost(text: string): string {
+  let typed = text.trim().toLowerCase();
+  if (!typed) return "";
+  if (!typed.includes("://")) typed = "https://" + typed;
+  // A typed port, even https's own 443, which URL drops, as dealhub.go refuses it.
+  if (/^[^:]*:\/\/[^/?#]*:\d*(?:[/?#]|$)/.test(typed)) return "";
+  try {
+    const u = new URL(typed);
+    return u.protocol === "https:" &&
+      !u.username &&
+      !u.port &&
+      /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.dealhub\.io$/.test(u.hostname)
+      ? u.hostname
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The instance a stored host is: one of DealHub's datacenters, else
+ * "other".
+ *
+ * @example
+ * dealhubInstanceOf("service-eu2.dealhub.io"); // "eu"
+ * dealhubInstanceOf("acme-sandbox.dealhub.io"); // "other"
+ */
+export function dealhubInstanceOf(host: string): DealhubInstance {
+  return (
+    (Object.keys(DEALHUB_HOSTS) as (keyof typeof DEALHUB_HOSTS)[]).find(
+      (k) => DEALHUB_HOSTS[k] === host,
+    ) ?? "other"
+  );
+}
+
 /**
  * An Atlassian site's name, from what a person typed: its bare name, its
  * host, or any URL on it; "" for anything that is no Cloud site. The WFE
@@ -3617,6 +3746,21 @@ export function toConfig(
           ...(tables.length ? { tables } : {}),
         },
       };
+    case "dealhub":
+      return {
+        dealhub: {
+          host:
+            form.instance === "other"
+              ? form.host.trim()
+              : form.instance
+                ? DEALHUB_HOSTS[form.instance]
+                : "",
+          clientId: form.clientId.trim(),
+          clientSecret: form.clientSecret.trim(),
+        },
+      };
+    case "apollo":
+      return { apollo: { apiKey: form.apiKey.trim() } };
     case "granola":
       return {
         granola: {
@@ -4152,6 +4296,8 @@ export function hasCredential(form: ConnectionForm) {
       return !!form.clientSecret.trim() && !!form.refreshToken.trim();
     case "atlassian":
       return !!form.apiToken.trim();
+    case "dealhub":
+      return !!form.clientSecret.trim();
     case "microsoft365":
     case "powerbi":
       return !!form.clientSecret.trim();
@@ -4223,6 +4369,14 @@ export function suggestedName(
     }
     case "sevdesk":
       return "sevdesk";
+    case "dealhub": {
+      const host = form.instance === "other" ? dealhubHost(form.host) : "";
+      return host
+        ? `DealHub (${host.replace(/\.dealhub\.io$/, "")})`
+        : "DealHub";
+    }
+    case "apollo":
+      return "Apollo";
     case "slack":
       return "Slack";
     case "notion":
@@ -4461,6 +4615,7 @@ export function sourceSummary(c: Connector): string {
   }
   if ("salesforce" in config)
     return (config.salesforce.myDomain || "").replace(/^https:\/\//, "");
+  if ("dealhub" in config) return config.dealhub.host || "";
   if ("atlassian" in config) {
     const a = config.atlassian,
       keys = (list: string[] | undefined, one: string, every: string) =>

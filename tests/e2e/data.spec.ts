@@ -908,6 +908,158 @@ test("syncs sevdesk's tax rules beside vouchers, so a voucher position resolves 
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
+test("connects DealHub on its instance's host with a client ID and secret, and says what a token can't read", async ({
+  page,
+}) => {
+  // The token's parts, built here: no vendor's pattern.
+  const secret = (word = "") => word + "s9".repeat(8) + "e2e5";
+  const key = secret();
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=dealhub");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "DealHub" }),
+  ).toBeVisible();
+  const form = addData(page);
+  await expect(
+    form.getByRole("button", { name: "Connect with DealHub" }),
+  ).toHaveCount(0);
+  await expect(form.locator(".connection-guide")).toContainText(
+    "Control Panel → System Settings → API Settings",
+  );
+  const secretField = form.getByLabel("Client secret", { exact: true });
+  await expect(secretField).toHaveAttribute("type", "password");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await form.getByLabel("Client ID", { exact: true }).fill("cid777");
+  await secretField.fill(key);
+  // No instance chosen: the WFE says to choose one.
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "choose your DealHub instance's host: service-us2.dealhub.io (US), service-eu2.dealhub.io (EU), api.dealhub.io, or another <name>.dealhub.io host, such as a sandbox's",
+  );
+  // Other asks for the host.
+  await form.getByRole("combobox", { name: "Instance" }).click();
+  await page.getByRole("option", { name: /^Other/ }).click();
+  await form
+    .getByLabel("Host", { exact: true })
+    .fill("acme-sandbox.dealhub.io");
+  await secretField.fill(secret("bad"));
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "DealHub rejected the API token on acme-sandbox.dealhub.io; check the host is your instance's and that the client ID and secret are current (Control Panel › System Settings › API Settings)",
+  );
+  await form.getByRole("combobox", { name: "Instance" }).click();
+  await page.getByRole("option", { name: /^EU/ }).click();
+  await expect(form.getByLabel("Host", { exact: true })).toHaveCount(0);
+  // A user's token reads the quotes alone.
+  await secretField.fill(secret("member"));
+  await test();
+  // Each table the token reads may be left out.
+  const tables = form
+    .getByRole("group", { name: "DealHub tables to sync" })
+    .locator(".table-selection > .selection-row");
+  await expect(tables).toHaveCount(4);
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "users: DealHub doesn't let this token read users (Access denied); use a token an administrator made",
+    "versions: DealHub doesn't let this token read versions (Access denied); use a token an administrator made",
+    "products: DealHub doesn't let this token read versions (Access denied); use a token an administrator made",
+  ]);
+  await secretField.fill(key);
+  await test();
+  await expect(tables).toHaveCount(7);
+  await expect(form.locator(".dc-unavailable li")).toHaveCount(0);
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "DealHub" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("service-eu2.dealhub.io");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
+  ).toHaveCount(7);
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
+test("connects Apollo with a scoped API key and says what the key or plan can't read", async ({
+  page,
+}) => {
+  // A key of no vendor's shape, a trigger word in it.
+  const keyOf = (word: string) => `${word}Zq7Zq7Zq7Zq7wxyz`;
+  const key = keyOf("e2e");
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=apollo");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Apollo" }),
+  ).toBeVisible();
+  // No sign-in: the key is the form.
+  await expect(
+    addData(page).getByRole("button", { name: "Connect with Apollo" }),
+  ).toHaveCount(0);
+  const guide = addData(page).locator(".connection-guide");
+  await expect(guide).toContainText("Set as master key off");
+  await expect(guide).toContainText("deals/api/v1/opportunities/search");
+  await expect(guide).toContainText("spends no credits");
+  const keyField = addData(page).getByLabel("API key");
+  await expect(keyField).toHaveAttribute(
+    "placeholder",
+    "A scoped key, not a master key",
+  );
+  await expect(keyField).toHaveAttribute("type", "password");
+  const test = () =>
+    addData(page).getByRole("button", { name: "Test connection" }).click();
+  await keyField.fill("too-short");
+  await test();
+  await expect(addData(page).getByRole("alert")).toHaveText(
+    "enter an Apollo API key, from Settings › Integrations › API Keys in Apollo",
+  );
+  await keyField.fill(keyOf("bad"));
+  await test();
+  await expect(addData(page).getByRole("alert")).toHaveText(
+    "Apollo rejected the API key; make a new one in Settings › Integrations › API Keys and enter it",
+  );
+  // A Free team reads the rest; sequences and outreach emails need a paid plan.
+  await keyField.fill(keyOf("noplan"));
+  await test();
+  // Each table the key reads may be left out.
+  const objects = addData(page).getByRole("group", {
+    name: "Apollo tables to sync",
+  });
+  const listed = objects.locator(".table-selection > .selection-row");
+  await expect(listed).toHaveCount(13);
+  await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
+    "sequences: Apollo serves api/v1/emailer_campaigns/search through its API only to some Apollo plans, and not to this team's",
+    "emails: Apollo serves api/v1/emailer_messages/search through its API only to some Apollo plans, and not to this team's",
+  ]);
+  await keyField.fill(key);
+  await test();
+  await expect(listed).toHaveCount(15);
+  for (const name of ["contacts", "sequence_contacts", "custom_fields"])
+    await expect(objects).toContainText(name);
+  await expect(addData(page).locator(".dc-unavailable li")).toHaveCount(0);
+  // Outreach emails left out: never read nor stored.
+  await objects.getByRole("checkbox", { name: /^emails\b/ }).uncheck();
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Apollo" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("…wxyz");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  const synced = page
+    .getByRole("list", { name: "Synced tables" })
+    .getByRole("listitem");
+  await expect(synced).toHaveCount(14);
+  await expect(synced.filter({ hasText: /^emails\b/ })).toHaveCount(0);
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
 test("connects Atlassian's Jira and Confluence with an API token, and says what the account can't read", async ({
   page,
 }) => {
@@ -3355,6 +3507,9 @@ test("lists connections by category, with the kinds to add under them", async ({
   await entry("Applications").click();
   await expect(connections(page).getByRole("link")).toHaveText(["Stripe"]);
   await expect(tiles.first()).toHaveAccessibleName("Salesforce");
+  // Clay, the last app (where the build offers it, as the mock's does), then
+  // the API source.
+  await expect(tiles.nth(-2)).toHaveAccessibleName("Clay");
   await expect(tiles.last()).toHaveAccessibleName("API source");
   await tiles.filter({ hasText: "Linear" }).click();
   await expect(page).toHaveURL(/\/data\/new\/linear$/);

@@ -510,9 +510,9 @@ func (c Cards) describe(ctx context.Context, a integration.PreparedAction, t tar
 			if err != nil {
 				return nil, err
 			}
-			// API sources are read only when named, as event_sources.
+			// Event sources (API and Clay sources) are read only when named, as event_sources.
 			for _, co := range all {
-				if co.Kind != model.ConnectorKindEvents {
+				if !model.TakesPieces(co.Kind) {
 					out.Connectors = append(out.Connectors, connector(co))
 				}
 			}

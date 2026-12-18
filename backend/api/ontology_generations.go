@@ -133,13 +133,13 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 		switch c, ok := byID[want]; {
 		case !ok:
 			return nil, status.Errorf(codes.NotFound, "connector %s not found", want)
-		case c.Kind == foundrymodel.ConnectorKindEvents:
+		case foundrymodel.TakesPieces(c.Kind):
 			return nil, status.Errorf(codes.InvalidArgument, "connector %s is an API source: choose it in event_sources, with a mode", want)
 		}
 	}
 	gen := &foundrymodel.OntologyGeneration{ID: id.New(), WorkspaceID: ws, OntologyID: o.ID}
 	for _, c := range connectors {
-		if c.Kind == foundrymodel.ConnectorKindEvents || req.GetNoConnectors() || len(req.GetConnectorIds()) > 0 && !slices.Contains(req.GetConnectorIds(), c.ID) {
+		if foundrymodel.TakesPieces(c.Kind) || req.GetNoConnectors() || len(req.GetConnectorIds()) > 0 && !slices.Contains(req.GetConnectorIds(), c.ID) {
 			continue
 		}
 		tables, err := s.deps.DB.ListConnectorTables(ctx, ws, c.ID)
@@ -163,7 +163,7 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 		switch {
 		case !ok:
 			return nil, status.Errorf(codes.NotFound, "connector %s not found", pick.GetConnectorId())
-		case c.Kind != foundrymodel.ConnectorKindEvents:
+		case !foundrymodel.TakesPieces(c.Kind):
 			return nil, status.Errorf(codes.InvalidArgument, "connector %s is not an API source: choose it in connector_ids", c.ID)
 		case picked[c.ID]:
 			return nil, status.Errorf(codes.InvalidArgument, "event_sources names the API source %s twice", c.ID)
@@ -213,7 +213,7 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 		switch {
 		case i < 0:
 			return nil, status.Errorf(codes.NotFound, "document set %s not found", want)
-		case sets[i].Owner != nil && sets[i].Owner.ConnectorKind == foundrymodel.ConnectorKindEvents:
+		case sets[i].Owner != nil && foundrymodel.TakesPieces(sets[i].Owner.ConnectorKind):
 			return nil, status.Errorf(codes.InvalidArgument,
 				"document set %s holds the API source %s's pieces: choose that source in event_sources with mode extraction", want, sets[i].Owner.ConnectorID)
 		}

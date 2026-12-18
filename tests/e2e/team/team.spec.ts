@@ -305,3 +305,40 @@ test("shows nothing of Helix's", async ({ page }) => {
     "Disallow: /",
   );
 });
+
+test("offers no Clay: no tile, no palette entry, and ?add=clay opens the kinds", async ({
+  page,
+}) => {
+  // Clay's HTTP API column posts to Helix's HTTP door, which an install has
+  // none of.
+  await page.goto("/data/new");
+  await signIn(page, "ada@example.com");
+  const picker = page.locator(".dc-picker");
+  await expect(
+    picker.getByRole("link", { name: "PostgreSQL", exact: true }),
+  ).toBeVisible();
+  await expect(
+    picker.getByRole("link", { name: "Clay", exact: true }),
+  ).toHaveCount(0);
+
+  await page.goto("/data?add=clay");
+  await expect(page).toHaveURL(/\/data\/new$/);
+  await page.goto("/data/new/clay");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Unknown connector" }),
+  ).toBeVisible();
+
+  await page.goto("/data");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Connectors" }),
+  ).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "Search your workspace" });
+  await palette.getByRole("combobox").fill("new");
+  await expect(
+    palette.getByRole("option", { name: /Create an ontology/ }),
+  ).toBeVisible();
+  await expect(
+    palette.getByRole("option", { name: /New Clay source/ }),
+  ).toHaveCount(0);
+});

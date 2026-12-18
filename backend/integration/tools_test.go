@@ -59,14 +59,14 @@ func TestToolsNameAPISourcesOnlyOnAHostWithThem(t *testing.T) {
 		require.NoError(t, err)
 		return string(raw)
 	}
-	words := []string{"API source", "create_event_source", "event_source", "send_pieces", "send token", "kind events", "or events"}
+	words := []string{"API source", "create_event_source", "event_source", "send_pieces", "send token", "kind events", "or events", "clay"}
 	local := listed(&Service{FoundryURL: "http://localhost:3000"})
 	for _, word := range words {
 		assert.NotContains(t, local, word)
 	}
 	assert.Contains(t, local, `"enum":["create_ontology","add_sample_data","sync_connector",`)
 	assert.Contains(t, local, "- generate_ontology: {goal, connector_ids, document_set_ids, no_connectors, sample}")
-	assert.Contains(t, local, "s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks, sap_hana, convex, shopify, klaviyo, meta_ads, google_ads, amazon_seller or sevdesk.")
+	assert.Contains(t, local, "s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks, sap_hana, convex, shopify, klaviyo, meta_ads, google_ads, amazon_seller, sevdesk, dealhub or apollo (Apollo.io).")
 	hosted := listed(&Service{FoundryURL: "https://foundry.example", Events: true})
 	for _, word := range words {
 		assert.Contains(t, hosted, word)

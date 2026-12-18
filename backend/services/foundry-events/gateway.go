@@ -102,7 +102,7 @@ func (h *handler) forwardGateway(w http.ResponseWriter, r *http.Request, route f
 	})
 	if status.Code(err) == codes.PermissionDenied {
 		token, _ := bearer(r.Header)
-		h.admission.Revoked(clientAddress(r), token, h.now())
+		h.admission.Revoked(sendClient(r), token, h.now())
 	}
 	if err != nil {
 		return nil, backendFailure(err)

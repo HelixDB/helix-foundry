@@ -207,20 +207,25 @@ export const updateConnector = (
   );
 
 /**
- * Sets an API source's text field (owners and admins), or clears it with
- * "". It sends the text field alone, so its description and name stay. A
- * change queues one full sync, which re-renders its newest pieces as
- * documents (none once cleared); the WFE refuses it while a sync of the
- * source is live (FAILED_PRECONDITION), and a field its pieces hold as
- * another type, as their sends are refused.
+ * Sets an event source's text field (owners and admins), or clears it with
+ * "". It sends the text field alone, under the source's own kind (an API
+ * source's `events`, a Clay source's `clay`: the WFE refuses a config of
+ * another kind), so its description, key column and name stay. A change
+ * queues one full sync, which re-renders its newest pieces as documents
+ * (none once cleared); the WFE refuses it while a sync of the source is live
+ * (FAILED_PRECONDITION), and a field its pieces hold as another type, as
+ * their sends are refused.
  */
 export const setEventTextField = (
   workspaceId: string,
-  connectorId: string,
+  source: Pick<Connector, "id" | "kind">,
   textField: string,
 ) =>
-  updateConnector(workspaceId, connectorId, {
-    config: { events: { textField } },
+  updateConnector(workspaceId, source.id, {
+    config:
+      source.kind === "clay"
+        ? { clay: { textField } }
+        : { events: { textField } },
   });
 
 export const deleteConnector = (workspaceId: string, connectorId: string) =>

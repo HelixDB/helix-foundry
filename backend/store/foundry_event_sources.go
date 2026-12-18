@@ -67,7 +67,7 @@ const eventSourceTokenColumns = `t.id, t.workspace_id, t.connector_id, t.hash, t
 func (s *mysqlDB) liveEventSourceTokens() string {
 	return ` FROM foundry_event_source_tokens t
 JOIN connectors c ON c.id = t.connector_id AND c.workspace_id = t.workspace_id AND c.deleted_at IS NULL
-  AND c.kind IN ('events', 'sharepoint_server')
+  AND c.kind IN (` + model.PieceKindsSQL + `, 'sharepoint_server')
 JOIN ` + s.workspaces.Table() + ` w ON w.id = t.workspace_id AND w.deleted_at IS NULL
 WHERE t.revoked_at IS NULL AND `
 }
@@ -76,15 +76,16 @@ WHERE t.revoked_at IS NULL AND `
 // deleted before the bound. A deleted workspace's sources are among them,
 // since its delete deletes its connectors first (DeleteWorkspaceConnectors),
 // and no send reaches a deleted source, so none gains a batch again.
-const purgeableEventSources = `SELECT c.id FROM connectors c WHERE c.kind = 'events' AND c.deleted_at < ?`
+const purgeableEventSources = `SELECT c.id FROM connectors c WHERE c.kind IN (` + model.PieceKindsSQL + `) AND c.deleted_at < ?`
 
-// CreateEventSource stores c, a new connector of kind events, under the
-// workspace's lock. A live event source of the workspace with c's name, in
-// the column's collation, is an *EventSourceNameTakenError naming it, and a
-// workspace that already has max live event sources is ErrLimitExceeded.
+// CreateEventSource stores c, a new event source (model.TakesPieces: an API
+// source or a Clay source), under the workspace's lock. A live event source
+// of the workspace with c's name, of either kind, in the column's collation,
+// is an *EventSourceNameTakenError naming it, and a workspace that already
+// has max live event sources, of both kinds together, is ErrLimitExceeded.
 // ErrNotFound is a workspace that is gone.
 func (s *mysqlDB) CreateEventSource(ctx context.Context, c *model.Connector, max int) error {
-	if c.Kind != model.ConnectorKindEvents {
+	if !model.TakesPieces(c.Kind) {
 		return fmt.Errorf("create event source: kind is %q", c.Kind)
 	}
 	return s.WithTx(ctx, func(txDB Store) error {
@@ -97,7 +98,7 @@ func (s *mysqlDB) CreateEventSource(ctx context.Context, c *model.Connector, max
 		}
 		var n int
 		if err := tx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM connectors
-WHERE workspace_id=? AND kind='events' AND deleted_at IS NULL`, c.WorkspaceID).Scan(&n); err != nil {
+WHERE workspace_id=? AND kind IN (`+model.PieceKindsSQL+`) AND deleted_at IS NULL`, c.WorkspaceID).Scan(&n); err != nil {
 			return fmt.Errorf("count event sources: %w", err)
 		}
 		if n >= max {
@@ -114,7 +115,7 @@ WHERE workspace_id=? AND kind='events' AND deleted_at IS NULL`, c.WorkspaceID).S
 func (s *mysqlDB) eventSourceNameFree(ctx context.Context, workspaceID, name, exceptID string) error {
 	var taken string
 	err := s.db.QueryRowContext(ctx, `SELECT id FROM connectors
-WHERE workspace_id=? AND kind='events' AND name=? AND id<>? AND deleted_at IS NULL
+WHERE workspace_id=? AND kind IN (`+model.PieceKindsSQL+`) AND name=? AND id<>? AND deleted_at IS NULL
 ORDER BY created_at, id LIMIT 1`, workspaceID, name, exceptID).Scan(&taken)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -126,14 +127,15 @@ ORDER BY created_at, id LIMIT 1`, workspaceID, name, exceptID).Scan(&taken)
 }
 
 // UpdateEventSource renames a live event source of the workspace, replaces
-// its description (config.description) or changes its text field
-// (config.text_field), in one transaction that holds the source's row lock,
+// its description (config.description) or a Clay source's key column
+// (config.key_column), or changes its text field (config.text_field), in
+// one transaction that holds the source's row lock,
 // the one a send takes (FOR UPDATE), from before it reads the source:
 //
 //   - A rename takes the workspace's lock first and refuses a name another
 //     live event source has, as CreateEventSource does.
-//   - The description and the text field are set in place with one
-//     JSON_SET, each only when the update carries it, so the schema a
+//   - The description, the key column and the text field are set in place
+//     with one JSON_SET, each only when the update carries it, so the schema a
 //     concurrent send learns stays.
 //   - A new text field is locked as a string in the locked schema
 //     (events.Schema.WithText), whose *events.Refusal it returns, and the
@@ -153,7 +155,7 @@ ORDER BY created_at, id LIMIT 1`, workspaceID, name, exceptID).Scan(&taken)
 // this id in the workspace. A change stages the call's audit event with it
 // (a run again stages it again, under the same id).
 func (s *mysqlDB) UpdateEventSource(ctx context.Context, workspaceID, connectorID string, update model.EventSourceUpdate) error {
-	if update.Name == nil && update.Description == nil && update.Text == nil {
+	if update.Name == nil && update.Description == nil && update.KeyColumn == nil && update.Text == nil {
 		return fmt.Errorf("event source update is empty")
 	}
 	attempt := func(txDB Store) error {
@@ -172,7 +174,7 @@ func (s *mysqlDB) UpdateEventSource(ctx context.Context, workspaceID, connectorI
 		}
 		var config string
 		err := tx.db.QueryRowContext(ctx, `SELECT config FROM connectors
-WHERE id=? AND workspace_id=? AND kind='events' AND deleted_at IS NULL FOR UPDATE`, connectorID, workspaceID).Scan(&config)
+WHERE id=? AND workspace_id=? AND kind IN (`+model.PieceKindsSQL+`) AND deleted_at IS NULL FOR UPDATE`, connectorID, workspaceID).Scan(&config)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -181,6 +183,9 @@ WHERE id=? AND workspace_id=? AND kind='events' AND deleted_at IS NULL FOR UPDAT
 		}
 		if update.Description != nil {
 			paths, values = append(paths, "'$.description', ?"), append(values, *update.Description)
+		}
+		if update.KeyColumn != nil {
+			paths, values = append(paths, "'$.key_column', ?"), append(values, *update.KeyColumn)
 		}
 		if text := update.Text; text != nil {
 			var stored struct {
@@ -250,7 +255,7 @@ func (s *mysqlDB) eventSourceState(ctx context.Context, workspaceID, connectorID
 	if err != nil {
 		return model.FoundryEventSourceState{}, err
 	}
-	if c.Kind != model.ConnectorKindEvents {
+	if !model.TakesPieces(c.Kind) {
 		return model.FoundryEventSourceState{}, ErrNotEventSource
 	}
 	schema, cursor, err := eventSourceProgress(c.ID, c.Config, c.ChangeCursor)
@@ -516,7 +521,7 @@ WHERE connector_id=? AND seq > ? ORDER BY seq LIMIT ?`, connectorID, after, limi
 func (s *mysqlDB) eventSourceSchema(ctx context.Context, connectorID string) (events.Schema, int64, error) {
 	var config string
 	var cursor sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT config, change_cursor FROM connectors WHERE id=? AND kind='events'`,
+	err := s.db.QueryRowContext(ctx, `SELECT config, change_cursor FROM connectors WHERE id=? AND kind IN (`+model.PieceKindsSQL+`)`,
 		connectorID).Scan(&config, &cursor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return events.Schema{}, 0, ErrNotFound
@@ -576,7 +581,7 @@ func (s *mysqlDB) CreateFoundryEventSourceToken(ctx context.Context, t *model.Fo
 			return ErrNotFound
 		case err != nil:
 			return fmt.Errorf("lock event source %s: %w", t.ConnectorID, err)
-		case kind != model.ConnectorKindEvents && kind != model.ConnectorKindSharePointServer:
+		case !model.TakesPieces(kind) && kind != model.ConnectorKindSharePointServer:
 			return ErrNotEventSource
 		}
 		var live int
@@ -697,7 +702,7 @@ WHERE id=? AND connector_id IN (`+purgeableEventSources+`)`, id, deletedBefore.U
 func (s *mysqlDB) ListFoundryEventSourcePurges(ctx context.Context, deletedBefore time.Time, after model.FoundryEventSourcePurge, limit int) (
 	[]model.FoundryEventSourcePurge, error) {
 	q := `SELECT c.workspace_id, c.id, c.deleted_at, EXISTS (SELECT 1 FROM foundry_event_batches b WHERE b.connector_id = c.id)
-FROM connectors c WHERE c.kind = 'events' AND c.deleted_at < ?`
+FROM connectors c WHERE c.kind IN (` + model.PieceKindsSQL + `) AND c.deleted_at < ?`
 	args := []any{deletedBefore.UTC()}
 	if after.ConnectorID != "" {
 		q += ` AND (c.deleted_at > ? OR (c.deleted_at = ? AND c.id > ?))`
@@ -749,7 +754,7 @@ func (s *mysqlDB) DeleteExpiredEventSyncs(ctx context.Context, finishedBefore ti
 	before := finishedBefore.UTC()
 	rows, err := s.db.QueryContext(ctx, `SELECT s.id FROM connectors c
 JOIN connector_syncs s FORCE INDEX (connector_syncs_history_idx) ON s.connector_id = c.id AND s.created_at < ?
-WHERE c.kind = 'events' AND s.origin = 'events' AND s.status = 'succeeded' AND s.finished_at < ?
+WHERE c.kind IN (`+model.PieceKindsSQL+`) AND s.origin = 'events' AND s.status = 'succeeded' AND s.finished_at < ?
   AND EXISTS (SELECT 1 FROM connector_syncs n WHERE n.connector_id = s.connector_id
     AND (n.created_at > s.created_at OR (n.created_at = s.created_at AND n.id > s.id)))
 LIMIT ?`, before, before, limit)

@@ -41,6 +41,38 @@ describe("next.config.ts", () => {
     },
   );
 
+  // Clay's HTTP API column sends no client_token, which prod's door still
+  // requires, and a self-hosted build has no door: dev and the mock only.
+  it.each([
+    { name: "dev", appEnv: "dev", mode: undefined, on: "1" },
+    { name: "the mock", appEnv: "mock", mode: undefined, on: "1" },
+    {
+      name: "an unset app env (e2e)",
+      appEnv: undefined,
+      mode: undefined,
+      on: "1",
+    },
+    { name: "prod", appEnv: "prod", mode: undefined, on: "" },
+    {
+      name: "prod, spaced and capitalised",
+      appEnv: " Prod ",
+      mode: undefined,
+      on: "",
+    },
+    { name: "local mode", appEnv: undefined, mode: "local", on: "" },
+    { name: "local mode on dev", appEnv: "dev", mode: "local", on: "" },
+    { name: "local mode on prod", appEnv: "prod", mode: "local", on: "" },
+    { name: "team mode on dev", appEnv: "dev", mode: "team", on: "" },
+    { name: "team mode on prod", appEnv: "prod", mode: "team", on: "" },
+    { name: "team mode in the mock", appEnv: "mock", mode: "team", on: "" },
+  ])("offers Clay in $name: '$on'", async ({ appEnv, mode, on }) => {
+    const env = await load({
+      NEXT_PUBLIC_APP_ENV: appEnv,
+      NEXT_PUBLIC_FOUNDRY_MODE: mode,
+    });
+    expect(env.NEXT_PUBLIC_FOUNDRY_CLAY).toBe(on);
+  });
+
   it.each([
     { name: "dev", appEnv: "dev", mode: undefined, on: "1" },
     { name: "prod", appEnv: " Prod ", mode: undefined, on: "1" },

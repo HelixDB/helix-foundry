@@ -6,7 +6,7 @@ import type {
   FoundryUsage,
 } from "../../../shared/wfe";
 import { formatNumber } from "../../kit/util";
-import { formatBytes } from "../data/model";
+import { formatBytes, isEventSource } from "../data/model";
 import { formatUsd } from "../documents/model";
 import { TASKS, USAGE_WARNING, capBars, usageView, type Level } from "./usage";
 
@@ -128,8 +128,10 @@ export function heldCounts(
             Date.parse(d.createdAt || "") >= since),
       ).length,
     documentSets: sets && sets.filter((s) => !s.connector).length,
+    // Clay sources count toward the API sources' cap, as the backend counts
+    // every event source.
     apiSources:
-      connectors && connectors.filter((c) => c.kind === "events").length,
+      connectors && connectors.filter((c) => isEventSource(c.kind)).length,
   };
 }
 

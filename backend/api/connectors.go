@@ -190,7 +190,7 @@ func (s *Service) CreateConnector(ctx context.Context, req *foundryv1.CreateConn
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "seal connector credential: %v", err)
 	}
-	if c.Kind == foundrymodel.ConnectorKindEvents {
+	if foundrymodel.TakesPieces(c.Kind) {
 		err = s.createEventSource(ctx, c)
 	} else if err = s.deps.DB.CreateConnector(ctx, c); err != nil {
 		err = status.Errorf(codes.Internal, "create connector: %v", err)
@@ -285,7 +285,7 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 			return nil, err
 		}
 	}
-	if current.Kind == foundrymodel.ConnectorKindEvents {
+	if foundrymodel.TakesPieces(current.Kind) {
 		return s.updateEventSource(ctx, catalog, current, req)
 	}
 	// A Slack connection that reads, or is to read, through Helix's Slack
@@ -860,7 +860,13 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 	case *foundryv1.ConnectorConfig_Events:
 		// Each field only when the request carries it: an update that leaves one out keeps it.
 		e := k.Events
+		// events-only: an API source's config; a Clay source's is the case below.
 		name, settings, secretless = foundrymodel.ConnectorKindEvents, connector.EventsSettings{Description: e.Description, TextField: e.TextField}, true
+	case *foundryv1.ConnectorConfig_Clay:
+		// As an API source's, with the Clay column its rows' ids come from.
+		c := k.Clay
+		name, secretless = foundrymodel.ConnectorKindClay, true
+		settings = connector.EventsSettings{Description: c.Description, TextField: c.TextField, KeyColumn: c.KeyColumn}
 	case *foundryv1.ConnectorConfig_Salesforce:
 		sf := k.Salesforce
 		name, secret = "salesforce", strings.TrimSpace(sf.GetConsumerSecret())
@@ -945,6 +951,12 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 	case *foundryv1.ConnectorConfig_Sevdesk:
 		name, secret = "sevdesk", strings.TrimSpace(k.Sevdesk.GetApiKey())
 		settings = connector.SevdeskSettings{Tables: k.Sevdesk.GetTables()}
+	case *foundryv1.ConnectorConfig_Dealhub:
+		d := k.Dealhub
+		name, secret = "dealhub", strings.TrimSpace(d.GetClientSecret())
+		settings = connector.DealhubSettings{Host: d.GetHost(), ClientID: d.GetClientId()}
+	case *foundryv1.ConnectorConfig_Apollo:
+		name, settings, secret = "apollo", struct{}{}, strings.TrimSpace(k.Apollo.GetApiKey())
 	case *foundryv1.ConnectorConfig_SharepointServer:
 		name, settings, secretless = foundrymodel.ConnectorKindSharePointServer,
 			connector.SharePointServerSettings{Description: k.SharepointServer.GetDescription()}, true
@@ -1164,8 +1176,8 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			c.Auth = &foundryv1.S3ConnectorConfig_Keys{Keys: &foundryv1.S3KeyAuth{AccessKeyId: s.Keys.AccessKeyID, Endpoint: s.Keys.Endpoint}}
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_S3{S3: c}}, nil
-	case foundrymodel.ConnectorKindEvents:
-		return eventsConfigToProto(settings)
+	case foundrymodel.ConnectorKindEvents, foundrymodel.ConnectorKindClay:
+		return eventsConfigToProto(kind, settings)
 	case "salesforce":
 		var sf connector.SalesforceSettings
 		if err := json.Unmarshal(settings, &sf); err != nil {
@@ -1274,6 +1286,15 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{
 			Tables: sv.Tables,
 		}}}, nil
+	case "dealhub":
+		var d connector.DealhubSettings
+		if err := json.Unmarshal(settings, &d); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Dealhub{Dealhub: &foundryv1.DealhubConnectorConfig{
+			Host: d.Host, ClientId: d.ClientID}}}, nil
+	case "apollo":
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Apollo{Apollo: &foundryv1.ApolloConnectorConfig{}}}, nil
 	case foundrymodel.ConnectorKindSharePointServer:
 		var sp connector.SharePointServerSettings
 		if err := json.Unmarshal(settings, &sp); err != nil {

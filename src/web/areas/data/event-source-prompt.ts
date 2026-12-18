@@ -100,7 +100,7 @@ export function eventSourcePrompt(input: EventSourcePromptInput): string {
         "```",
         "",
         "- The rules under Send hold, with `data` for `data_json`: the piece itself as a JSON object, not as text. Its numbers are kept exactly as written.",
-        "- `client_token` is required: a send without one is refused.",
+        "- Send a `client_token` with every call: a new random value (a UUID) for each send, and the same one to retry it, so a retry is never stored twice, whenever it comes.",
         "- At most about 1 MiB of data a call, counted without the whitespace between its JSON tokens, in a body of at most 2 MiB.",
         '- A 200 answers what `helix_foundry_send_pieces` would, so watch `capacity`, `warning` and `next` the same way. Foundry’s other answers are `{"error": {"code": …, "message": …}}`, with `piece` or `reason` beside `message` where said below.',
         "",
@@ -231,7 +231,118 @@ export function eventSourceCurl({
   eventsUrl: string;
   sourceId: string;
 }): string {
-  return `printf 'Authorization: Bearer %s\\n' "$HELIX_EVENT_TOKEN" | curl -sS -X POST "${eventsUrl}/v1/sources/${encodeURIComponent(sourceId)}/pieces" -H @- -H "Content-Type: application/json" --data-binary @pieces.json`;
+  return `printf 'Authorization: Bearer %s\\n' "$HELIX_EVENT_TOKEN" | curl -sS -X POST "${eventSourceSendUrl({ eventsUrl, sourceId })}" -H @- -H "Content-Type: application/json" --data-binary @pieces.json`;
+}
+
+/**
+ * Where an API source takes pieces over HTTP: the URL the curl and a Clay
+ * HTTP API column POST to, the source id escaped as one path segment.
+ *
+ * ```ts
+ * eventSourceSendUrl({ eventsUrl: "https://ingest.helix-db.com", sourceId: "c1" });
+ * // "https://ingest.helix-db.com/v1/sources/c1/pieces"
+ * ```
+ */
+export const eventSourceSendUrl = ({
+  eventsUrl,
+  sourceId,
+}: {
+  eventsUrl: string;
+  sourceId: string;
+}) => `${eventsUrl}/v1/sources/${encodeURIComponent(sourceId)}/pieces`;
+
+// A field of a piece's data is 1 to 64 bytes, and never one of the row's own
+// columns, which the door refuses as a field of data (the backend's
+// events.ValidFieldName).
+const MAX_FIELD_BYTES = 64;
+const ROW_COLUMNS = new Set(["id", "received_at", "occurred_at"]);
+
+/**
+ * The field of a piece's data that holds a Clay column's value: its name in
+ * lower case, each run of anything but a letter or digit one underscore,
+ * none at either end ("key" for a name of none), cut to the 64 bytes of
+ * UTF-8 a field holds (on a character's edge), and `_column` after a name
+ * that is one of the row's own columns (id, received_at, occurred_at),
+ * which no piece's data may carry. So every column gives a field the door
+ * takes.
+ *
+ * ```ts
+ * clayField("Company Domain"); // "company_domain"
+ * clayField("  LinkedIn URL! "); // "linkedin_url"
+ * clayField("—"); // "key"
+ * clayField("ID"); // "id_column"
+ * clayField("Occurred At"); // "occurred_at_column"
+ * ```
+ */
+export const clayField = (column: string) => {
+  const name =
+    column
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, "_")
+      .replace(/^_+|_+$/g, "") || "key";
+  const encoder = new TextEncoder();
+  let cut = "",
+    bytes = 0;
+  for (const char of name) {
+    bytes += encoder.encode(char).length;
+    if (bytes > MAX_FIELD_BYTES) break;
+    cut += char;
+  }
+  cut = cut.replace(/_+$/, "");
+  return ROW_COLUMNS.has(cut) ? `${cut}_column` : cut;
+};
+
+/**
+ * The body a Clay HTTP API column sends for each row, as Clay's body editor
+ * shows it: a column's value goes where `/Column name` is (Clay inserts one
+ * when you type `/`). One piece a row, its id the row's key column (the
+ * source's `keyColumn`, Domain when it names none), its data the columns to
+ * keep, the key column's first and the text field's (`textField`, summary
+ * when none) last, filled by a Claygent summary. Text columns are quoted; a
+ * number column isn't, so the field is a number, which it stays (a field
+ * keeps its first JSON type). It has no client_token: Clay can't make one a
+ * send, so the door gives each call one of its own (a re-run stores the row
+ * again, which changes nothing, as pieces are merged by id). With the
+ * column's option to leave empty fields out on, an empty cell drops its
+ * field rather than sending invalid JSON.
+ *
+ * ```ts
+ * JSON.parse(clayBodyExample().replace("/Employee Count", "120")).pieces[0].id;
+ * // "/Domain"
+ * JSON.parse(clayBodyExample({ keyColumn: "Website", textField: "notes" }).replace("/Employee Count", "1")).pieces[0];
+ * // { id: "/Website", data: { website: "/Website", company: "/Company Name", employees: 1, notes: "/Claygent Summary" } }
+ * ```
+ */
+export function clayBodyExample({
+  keyColumn,
+  textField,
+}: { keyColumn?: string; textField?: string } = {}): string {
+  const key = keyColumn?.trim() || "Domain",
+    text = textField || "summary",
+    keyField = clayField(key);
+  const fields = [
+    [keyField, JSON.stringify(`/${key}`)],
+    ["company", '"/Company Name"'],
+    ["employees", "/Employee Count"],
+    [text, '"/Claygent Summary"'],
+  ].filter(
+    ([name], i, all) => all.findIndex(([other]) => other === name) === i,
+  );
+  return [
+    "{",
+    '  "pieces": [',
+    "    {",
+    `      "id": ${JSON.stringify(`/${key}`)},`,
+    '      "data": {',
+    ...fields.map(
+      ([name, value], i) =>
+        `        ${JSON.stringify(name)}: ${value}${i < fields.length - 1 ? "," : ""}`,
+    ),
+    "      }",
+    "    }",
+    "  ]",
+    "}",
+  ].join("\n");
 }
 
 /**

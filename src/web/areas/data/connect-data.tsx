@@ -2,6 +2,7 @@ import { useContext, useEffect, useId, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, MessageSquarePlus, SearchX } from "lucide-react";
+import { CLAY } from "../../../shared/deployment";
 import type { Connector, ConnectorKindName } from "../../../shared/wfe";
 import {
   Button,
@@ -70,7 +71,10 @@ const OVER_HTTP = !!process.env.NEXT_PUBLIC_HELIX_EVENTS_URL;
 
 /** The kinds this workspace may add, from the WFE's catalog (see addableKinds). */
 export function useAddableKinds(
-  options: Omit<Parameters<typeof addableKinds>[1], "gateway" | "overHttp">,
+  options: Omit<
+    Parameters<typeof addableKinds>[1],
+    "gateway" | "overHttp" | "clay"
+  >,
 ) {
   const { id } = useWorkspace(),
     kinds = useQuery(connectorKindsQuery(id));
@@ -80,6 +84,7 @@ export function useAddableKinds(
       ...options,
       gateway: !!GATEWAY_URL,
       overHttp: OVER_HTTP,
+      clay: CLAY,
     }),
   };
 }
@@ -285,7 +290,9 @@ export function ConnectorPicker({
  * its agent started, for that sign-in's own kind (`onKind` moves to it),
  * until `onUnbind`. `teams` opens Microsoft 365's form with Teams on, and
  * `provider` a hosted database's engine's with its guide (a choice of its
- * engines the WFE offers above it). `onCreated` hears of a source as soon as it is made;
+ * engines the WFE offers above it). An event source's form (an API
+ * source's, or a Clay source's with Clay's steps) asks for no credential.
+ * `onCreated` hears of a source as soon as it is made;
  * `onDone` of the connection made, with what to say. A sign-in's callback
  * returns to `returnPath` (else the page's SignInReturn, else the new
  * connection's page).
@@ -381,14 +388,22 @@ export function KindForm({
         <ProGate
           feature={
             isEventSource(kind)
-              ? "API sources"
+              ? kind === "clay"
+                ? "Clay sources"
+                : "API sources"
               : `${(teams ? "Microsoft Teams" : provider ? DATABASE_PROVIDERS[provider].title : catalogTitle(kind)) || kind} connections`
           }
         />
       </>
     );
   if (isEventSource(kind))
-    return <EventSourceForm onCreated={onCreated} onDone={onDone} />;
+    return (
+      <EventSourceForm
+        clay={kind === "clay"}
+        onCreated={onCreated}
+        onDone={onDone}
+      />
+    );
   if (isGatewaySource(kind))
     return <GatewaySourceForm onCreated={onCreated} onDone={onDone} />;
   return (
@@ -446,8 +461,9 @@ export function ConnectData({
     location = useLocation(),
     page = useContext(SignInReturn),
     qc = useQueryClient();
+  const initial = initialKind ? catalogEntry(initialKind) : undefined;
   const [entry, setEntry] = useState<CatalogEntry | null>(
-      (initialKind && catalogEntry(initialKind)) || null,
+      initial && !(initial.kind === "clay" && !CLAY) ? initial : null,
     ),
     [bound, setBound] = useState(signIn || null),
     kind = entry?.kind;

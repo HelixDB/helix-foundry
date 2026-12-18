@@ -1137,7 +1137,10 @@ export type ConnectorKindName =
   | "meta_ads"
   | "google_ads"
   | "amazon_seller"
-  | "sevdesk";
+  | "sevdesk"
+  | "dealhub"
+  | "apollo"
+  | "clay";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -1343,6 +1346,33 @@ export type SevdeskConnectorConfig = {
   // Write-only.
   apiKey?: string;
   tables?: string[];
+};
+/**
+ * v1DealhubConnectorConfig: a DealHub CPQ instance: quotes with their line
+ * items, playbook answers and approvals, users, versions, the active
+ * version's products, and submitted quotes' PDFs.
+ */
+export type DealhubConnectorConfig = {
+  // The host its API answers on: service-us2.dealhub.io (US),
+  // service-eu2.dealhub.io (EU), api.dealhub.io, or another
+  // <name>.dealhub.io host, such as a sandbox's.
+  host?: string;
+  // The API token's client ID; empty for a token that is one secret.
+  clientId?: string;
+  // The token's client secret (or the whole token, without a client ID).
+  // Write-only.
+  clientSecret?: string;
+};
+/**
+ * v1ApolloConnectorConfig: an Apollo.io team's CRM and engagement data:
+ * contacts, accounts and deals with their stages, lists and who is on
+ * each, users, sequences and who is in each, outreach emails (no bodies),
+ * tasks and custom field definitions. It calls only endpoints that spend
+ * no credits, never enrichment or Apollo's people database.
+ */
+export type ApolloConnectorConfig = {
+  // Write-only: a scoped (non-master) key from Settings › Integrations › API Keys.
+  apiKey?: string;
 };
 /**
  * v1SalesforceConnectorConfig: a Salesforce org, signed in with the client
@@ -1796,6 +1826,20 @@ export type EventsConnectorConfig = {
   textField?: string;
 };
 /**
+ * v1ClayConnectorConfig: a Clay source (kind clay), an event source a Clay
+ * table's HTTP API column sends each row to as a piece, keyed by one of its
+ * columns. It shares an API source's machinery: send tokens, the
+ * foundry-events door, its one table `events` and, with a text field, its
+ * Pieces set. It has no credential.
+ */
+export type ClayConnectorConfig = EventsConnectorConfig & {
+  // The Clay column whose value is each row's piece id, as the source's send
+  // steps write it into the body Clay sends; at most 100 characters. Foundry
+  // reads a piece's id from the piece, never by this name. Left out of an
+  // update, it stays; "" clears it.
+  keyColumn?: string;
+};
+/**
  * v1PowerBIConnectorConfig: Power BI semantic models, read as the customer's
  * own Entra app registration (a service principal) from the workspaces it
  * was added to.
@@ -1885,6 +1929,9 @@ export type ConnectorConfig = (
   | { googleAds: GoogleAdsConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }
   | { sevdesk: SevdeskConnectorConfig }
+  | { dealhub: DealhubConnectorConfig }
+  | { apollo: ApolloConnectorConfig }
+  | { clay: ClayConnectorConfig }
 ) & { excludedTables?: ConnectorExcludedTables };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */

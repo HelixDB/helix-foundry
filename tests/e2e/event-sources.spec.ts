@@ -14,8 +14,10 @@ import {
   test,
 } from "./support/mock";
 import {
+  clayBodyExample,
   eventSourceCurl,
   eventSourcePiecesExample,
+  eventSourceSendUrl,
 } from "../../src/web/areas/data/event-source-prompt";
 
 // API sources (connector kind events): made in the onboarding wizard's
@@ -404,6 +406,271 @@ test("shows how to send over HTTP: the picker, the palette, and a source's curl 
       .getByRole("figure", { name: "curl command" })
       .locator("pre"),
   ).toHaveText(curl);
+});
+
+test("makes a Clay source from its tile: its steps, a token, its rows and Pieces, and a draft reading it", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await signIn(page);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+
+  // Its tile is an app's, not beside the API source's.
+  await page.goto("/data/new");
+  const tile = page
+    .getByRole("region", { name: "Applications" })
+    .getByRole("link", { name: "Clay", exact: true });
+  await expect(tile).toHaveAccessibleDescription(
+    "Rows of your Clay tables, sent by an HTTP API column as they’re enriched",
+  );
+  await expect(tile).toHaveAttribute("href", /\/data\/new\/clay$/);
+  await expect(
+    page
+      .getByRole("region", { name: "From your app or agent" })
+      .getByRole("link", { name: "Clay", exact: true }),
+  ).toHaveCount(0);
+
+  // The tile opens its form: a Clay source's, with its key column and text
+  // field.
+  await tile.click();
+  await expect(page).toHaveURL(/\/data\/new\/clay$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Clay" }),
+  ).toBeVisible();
+  const form = addData(page);
+  await expect(form).toContainText(
+    "A Clay table sends it each row as a piece of data, through an HTTP API column",
+  );
+  await form.getByLabel("Name").fill("Clay companies");
+  await form.getByLabel("Key column (optional)").fill("Domain");
+  await form.getByLabel("Text field (optional)").fill("summary");
+  const created = page.waitForResponse(
+    (r) =>
+      r.request().method() === "POST" &&
+      new URL(r.url()).pathname.endsWith("/foundry/connectors"),
+  );
+  await form.getByRole("button", { name: "Create Clay source" }).click();
+  const made = await (await created).json();
+  expect(made.connector.kind).toBe("clay");
+  expect(made.connector.config.clay).toMatchObject({
+    keyColumn: "Domain",
+    textField: "summary",
+  });
+  const source: string = made.connector.id;
+
+  // Its send step: the tokens, then Clay's steps for its key column and text
+  // field, no agent prompt or curl.
+  const clay = form.getByRole("region", { name: "Send from Clay" });
+  await expect(clay).toBeVisible();
+  await expect(form.getByRole("button", { name: "Copy prompt" })).toHaveCount(
+    0,
+  );
+  await expect(
+    form.getByRole("region", { name: "Send over HTTP" }),
+  ).toHaveCount(0);
+  const url = eventSourceSendUrl({ eventsUrl: EVENTS_URL, sourceId: source });
+  await expect(
+    clay.getByRole("figure", { name: "Endpoint" }).locator("pre"),
+  ).toHaveText(url);
+  await clay.getByRole("button", { name: "Copy endpoint" }).click();
+  await expect.poll(clipboard).toBe(url);
+  const body = clayBodyExample({ keyColumn: "Domain", textField: "summary" });
+  expect(body).toContain("/Domain");
+  await expect(
+    clay.getByRole("figure", { name: "Body" }).locator("pre"),
+  ).toHaveText(body);
+  await clay.getByRole("button", { name: "Copy body" }).click();
+  await expect.poll(clipboard).toBe(body);
+  for (const line of [
+    "your Domain column",
+    "Never put the token in the column’s own headers",
+    "Turn on the option to leave empty fields out of the request",
+    "Keep existing results",
+    "A row you delete in Clay stays in Foundry",
+    "Foundry reads each piece’s summary as a document",
+    "at most 5 requests every 1,000 ms",
+  ])
+    await expect(clay).toContainText(line);
+  // A token made here shows once, and never in Clay's steps.
+  await form.getByRole("button", { name: "Create a send token" }).click();
+  const secret = await form
+    .getByRole("group", { name: "New send token" })
+    .locator("input")
+    .inputValue();
+  expect(secret).toMatch(/^hx_ev_[0-9a-f]{64}$/);
+  expect(await clay.innerText()).not.toContain(secret);
+  await form.getByRole("button", { name: "Done" }).first().click();
+  await form.getByRole("button", { name: "Done" }).click();
+  await expect(page).toHaveURL(new RegExp(`/data/connections/${source}$`));
+
+  // Its page is Clay's: the kind, its actions and its send panel.
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Clay companies" }),
+  ).toBeVisible();
+  await expect(detail(page, "Connector")).toHaveText("Clay");
+  await expect(
+    page.getByRole("button", { name: "Clay source actions" }),
+  ).toBeVisible();
+  const send = page.getByRole("region", { name: "Send pieces" });
+  await expect(send).toContainText(
+    "A Clay table’s HTTP API column sends each row as a piece",
+  );
+  await expect(
+    send.getByRole("region", { name: "Send from Clay" }),
+  ).toBeVisible();
+
+  // Rows Clay sends (mock.sendPieces stands in for its column) reach the
+  // page without a reload, and its text field makes them its Pieces.
+  const rows = [
+    { domain: "acme.example", company: "Acme", summary: "Acme makes anvils." },
+    { domain: "globex.example", company: "Globex", summary: "Globex sells." },
+    {
+      domain: "initech.example",
+      company: "Initech",
+      summary: "Initech codes.",
+    },
+  ];
+  expect(
+    (
+      await mock.sendPieces(source, {
+        pieces: rows.map((data) => ({ id: data.domain, data })),
+      })
+    ).status,
+  ).toBe(200);
+  await expect(page.locator(".hf-page-header")).toContainText(
+    /3 pieces, synced/,
+    { timeout: 15_000 },
+  );
+  const set = await piecesOf(page, "ws_acme", source, 3);
+  const sets = (await get(page, "/v1/workspaces/ws_acme/foundry/document-sets"))
+    .sets as FoundryDocumentSet[];
+  expect(sets.find((s) => s.id === set)?.connector).toMatchObject({
+    connectorId: source,
+    connectorKind: "clay",
+    stream: "pieces",
+  });
+
+  // Generate offers it among the API sources, and reads it by extraction.
+  await page.goto("/ontology/ont_acme_contracts/generate");
+  await page.getByLabel("Goal").fill("Enriched companies");
+  const row = sourceRow(page, "Clay companies");
+  await expect(row).toContainText(/3 pieces, synced/);
+  await expect(row).toContainText(
+    "Text field summary · 3 of 500 pieces as documents",
+  );
+  await row.getByRole("radio", { name: "Entity extraction" }).click();
+  await sourceBox(row).check();
+  const sent = page.waitForRequest(/ont_acme_contracts:generate$/);
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    goal: "Enriched companies",
+    eventSources: [{ connectorId: source, mode: EXTRACTION }],
+    documentSetIds: [],
+  });
+});
+
+test("opens Clay from the MCP's link and the palette, sets its text field on its page and edits its key column", async ({
+  page,
+}) => {
+  await signIn(page);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+
+  // The MCP's helix_foundry_connect links /data?add=clay: Clay's form.
+  await page.goto("/data?add=clay");
+  await expect(page).toHaveURL(/\/data\/new\/clay$/);
+  await expect(
+    addData(page).getByRole("button", { name: "Create Clay source" }),
+  ).toBeVisible();
+
+  // The palette's New Clay source opens the same form.
+  await page.goto("/data");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Connectors" }),
+  ).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "Search your workspace" });
+  await palette.getByRole("combobox").fill("New Clay source");
+  await palette.getByRole("option", { name: /New Clay source/ }).click();
+  await expect(page).toHaveURL(/\/data\/new\/clay$/);
+  await expect(
+    addData(page).getByRole("button", { name: "Create Clay source" }),
+  ).toBeVisible();
+
+  // A Clay source made without a text field, with rows sent.
+  const source: string = (
+    await postToWfe(page, "/v1/workspaces/ws_acme/foundry/connectors", {
+      name: "Clay companies",
+      config: { clay: { keyColumn: "Domain" } },
+    })
+  ).connector.id;
+  expect(
+    (
+      await mock.sendPieces(source, {
+        pieces: [
+          {
+            id: "acme.example",
+            data: { domain: "acme.example", summary: "Acme makes anvils." },
+          },
+          {
+            id: "globex.example",
+            data: { domain: "globex.example", summary: "Globex sells." },
+          },
+        ],
+      })
+    ).status,
+  ).toBe(200);
+  await page.goto(`/data/connections/${source}`);
+  await expect(page.locator(".hf-page-header")).toContainText(
+    /2 pieces, synced/,
+    { timeout: 15_000 },
+  );
+
+  // Its text field is chosen on its page, sent under its own kind.
+  const docs = page.getByRole("region", { name: "Documents", exact: true });
+  await expect(
+    docs.getByRole("heading", { name: "No text field" }),
+  ).toBeVisible();
+  const patched = () =>
+    page.waitForRequest(
+      (r) =>
+        r.method() === "PATCH" && r.url().endsWith(`/connectors/${source}`),
+    );
+  await choose(docs.getByRole("combobox", { name: "Text field" }), /^summary/);
+  await docs.getByRole("button", { name: "Save text field" }).click();
+  const saved = patched();
+  await page
+    .getByRole("dialog", { name: "Use summary as the text field?" })
+    .getByRole("button", { name: "Save text field" })
+    .click();
+  expect((await saved).postDataJSON()).toEqual({
+    config: { clay: { textField: "summary" } },
+  });
+  await expect(page.getByText("Text field saved")).toBeVisible();
+  await expect(detail(page, "Text field")).toHaveText("summary");
+  await piecesOf(page, "ws_acme", source, 2);
+
+  // Edit Clay source changes its key column alone, and its send panel's
+  // body follows.
+  await page.getByRole("button", { name: "Clay source actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit Clay source" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit Clay companies" });
+  await edit.getByLabel("Key column (optional)").fill("Website");
+  const keyed = patched();
+  await edit.getByRole("button", { name: "Save changes" }).click();
+  expect((await keyed).postDataJSON()).toEqual({
+    config: { clay: { keyColumn: "Website" } },
+  });
+  await expect(page.getByText("Clay source saved")).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "Send pieces" })
+      .getByRole("region", { name: "Send from Clay" })
+      .getByRole("figure", { name: "Body" })
+      .locator("pre"),
+  ).toHaveText(clayBodyExample({ keyColumn: "Website", textField: "summary" }));
+  await expect(detail(page, "Text field")).toHaveText("summary");
 });
 
 test("manages an API source in the Data area: fields, refusals, tokens and delete", async ({

@@ -1,0 +1,2897 @@
+{
+ "_note": "Apollo's published 200 response schemas of the endpoints the apollo kind reads, from docs.apollo.io's API reference (fetched 2026-12-17), with descriptions and examples removed and $refs inlined. Two endpoints publish no schema, only an example: their schema is derived from that example's field types (derived_from_example). apollo_test.go validates every fake answer against these.",
+ "endpoints": {
+  "/api/v1/account_stages": {
+   "method": "GET",
+   "schema": {
+    "properties": {
+     "account_stages": {
+      "items": {
+       "properties": {
+        "category": {},
+        "default_exclude_for_leadgen": {
+         "type": "boolean"
+        },
+        "display_name": {
+         "type": "string"
+        },
+        "display_order": {
+         "type": "integer"
+        },
+        "id": {
+         "type": "string"
+        },
+        "is_meeting_set": {},
+        "name": {
+         "type": "string"
+        },
+        "team_id": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "server": [
+    "https://api.apollo.io/api/v1"
+   ],
+   "source": "https://docs.apollo.io/reference/list-account-stages"
+  },
+  "/api/v1/accounts/search": {
+   "method": "POST",
+   "schema": {
+    "properties": {
+     "accounts": {
+      "items": {
+       "properties": {
+        "account_playbook_statuses": {
+         "type": "array"
+        },
+        "account_rule_config_statuses": {
+         "type": "array"
+        },
+        "account_stage_id": {
+         "type": "string"
+        },
+        "contact_campaign_status_tally": {
+         "properties": {},
+         "type": "object"
+        },
+        "contact_emailer_campaign_ids": {
+         "type": "array"
+        },
+        "created_at": {
+         "type": "string"
+        },
+        "creator_id": {},
+        "crm_owner_id": {},
+        "crm_record_url": {},
+        "custom_field_errors": {
+         "properties": {},
+         "type": "object"
+        },
+        "domain": {
+         "type": "string"
+        },
+        "existence_level": {
+         "type": "string"
+        },
+        "has_intent_signal_account": {
+         "type": "boolean"
+        },
+        "hubspot_id": {},
+        "id": {
+         "type": "string"
+        },
+        "intent_signal_account": {},
+        "label_ids": {
+         "type": "array"
+        },
+        "last_activity_date": {},
+        "linkedin_url": {},
+        "modality": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "num_contacts": {
+         "type": "integer"
+        },
+        "organization_id": {},
+        "original_source": {
+         "type": "string"
+        },
+        "owner_id": {
+         "type": "string"
+        },
+        "parent_account_id": {},
+        "phone": {
+         "type": "string"
+        },
+        "phone_status": {
+         "type": "string"
+        },
+        "salesforce_id": {},
+        "sanitized_phone": {
+         "type": "string"
+        },
+        "show_intent": {
+         "type": "boolean"
+        },
+        "source": {
+         "type": "string"
+        },
+        "source_display_name": {
+         "type": "string"
+        },
+        "team_id": {
+         "type": "string"
+        },
+        "typed_custom_fields": {
+         "properties": {},
+         "type": "object"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "breadcrumbs": {
+      "items": {
+       "properties": {
+        "display_name": {
+         "type": "string"
+        },
+        "label": {
+         "type": "string"
+        },
+        "signal_field_name": {
+         "type": "string"
+        },
+        "value": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "disable_eu_prospecting": {
+      "type": "boolean"
+     },
+     "has_join": {
+      "type": "boolean"
+     },
+     "num_fetch_result": {},
+     "pagination": {
+      "properties": {
+       "page": {
+        "type": "integer"
+       },
+       "per_page": {
+        "type": "integer"
+       },
+       "total_entries": {
+        "type": "integer"
+       },
+       "total_pages": {
+        "type": "integer"
+       }
+      },
+      "type": "object"
+     },
+     "partial_results_limit": {
+      "type": "integer"
+     },
+     "partial_results_only": {
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "server": [
+    "https://api.apollo.io/api/v1"
+   ],
+   "source": "https://docs.apollo.io/reference/search-for-accounts"
+  },
+  "/api/v1/contact_stages": {
+   "derived_from_example": true,
+   "method": "GET",
+   "schema": {
+    "properties": {
+     "contact_stages": {
+      "items": {
+       "properties": {
+        "category": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "display_name": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "display_order": {
+         "type": [
+          "number",
+          "null"
+         ]
+        },
+        "id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "ignore_trigger_override": {},
+        "is_meeting_set": {},
+        "name": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "team_id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "server": [
+    "https://api.apollo.io/api/v1"
+   ],
+   "source": "https://docs.apollo.io/reference/list-contact-stages"
+  },
+  "/api/v1/contacts/search": {
+   "method": "POST",
+   "schema": {
+    "properties": {
+     "breadcrumbs": {
+      "items": {
+       "properties": {
+        "display_name": {
+         "type": "string"
+        },
+        "label": {
+         "type": "string"
+        },
+        "signal_field_name": {
+         "type": "string"
+        },
+        "value": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "contacts": {
+      "items": {
+       "properties": {
+        "account": {
+         "properties": {
+          "account_playbook_statuses": {
+           "type": "array"
+          },
+          "account_rule_config_statuses": {
+           "items": {
+            "properties": {
+             "_id": {
+              "type": "string"
+             },
+             "created_at": {},
+             "id": {
+              "type": "string"
+             },
+             "key": {
+              "type": "string"
+             },
+             "rule_action_config_id": {
+              "type": "string"
+             },
+             "rule_config_id": {
+              "type": "string"
+             },
+             "status_cd": {
+              "type": "string"
+             },
+             "updated_at": {}
+            },
+            "type": "object"
+           },
+           "type": "array"
+          },
+          "account_stage_id": {},
+          "alexa_ranking": {
+           "type": "integer"
+          },
+          "angellist_url": {},
+          "blog_url": {},
+          "created_at": {
+           "type": "string"
+          },
+          "creator_id": {},
+          "crm_owner_id": {
+           "type": "string"
+          },
+          "crm_record_url": {
+           "type": "string"
+          },
+          "crunchbase_url": {},
+          "custom_field_errors": {
+           "properties": {},
+           "type": "object"
+          },
+          "domain": {
+           "type": "string"
+          },
+          "existence_level": {
+           "type": "string"
+          },
+          "facebook_url": {
+           "type": "string"
+          },
+          "founded_year": {
+           "type": "integer"
+          },
+          "hubspot_id": {
+           "type": "string"
+          },
+          "id": {
+           "type": "string"
+          },
+          "label_ids": {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "languages": {
+           "type": "array"
+          },
+          "linkedin_uid": {
+           "type": "string"
+          },
+          "linkedin_url": {
+           "type": "string"
+          },
+          "logo_url": {
+           "type": "string"
+          },
+          "modality": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          },
+          "organization_id": {
+           "type": "string"
+          },
+          "original_source": {
+           "type": "string"
+          },
+          "owner_id": {
+           "type": "string"
+          },
+          "parent_account_id": {},
+          "phone": {
+           "type": "string"
+          },
+          "phone_status": {
+           "type": "string"
+          },
+          "primary_domain": {
+           "type": "string"
+          },
+          "primary_phone": {
+           "properties": {},
+           "type": "object"
+          },
+          "publicly_traded_exchange": {},
+          "publicly_traded_symbol": {},
+          "salesforce_id": {},
+          "sanitized_phone": {
+           "type": "string"
+          },
+          "source": {
+           "type": "string"
+          },
+          "source_display_name": {
+           "type": "string"
+          },
+          "team_id": {
+           "type": "string"
+          },
+          "twitter_url": {
+           "type": "string"
+          },
+          "typed_custom_fields": {
+           "properties": {},
+           "type": "object"
+          },
+          "website_url": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "account_id": {
+         "type": "string"
+        },
+        "account_phone_note": {},
+        "contact_campaign_statuses": {
+         "items": {
+          "properties": {
+           "added_at": {
+            "format": "date-time",
+            "type": "string"
+           },
+           "added_by_user_id": {
+            "type": "string"
+           },
+           "auto_unpause_at": {
+            "format": "date-time",
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "bcc_emails": {
+            "items": {
+             "type": "string"
+            },
+            "type": [
+             "array",
+             "null"
+            ]
+           },
+           "cc_emails": {
+            "items": {
+             "type": "string"
+            },
+            "type": [
+             "array",
+             "null"
+            ]
+           },
+           "current_step_id": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "current_step_position": {
+            "type": [
+             "integer",
+             "null"
+            ]
+           },
+           "emailer_campaign_id": {
+            "type": "string"
+           },
+           "failure_reason": {
+            "enum": [
+             "hard_bounced",
+             "spam_blocked",
+             "bounced",
+             "past_date_failure"
+            ],
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "finished_at": {
+            "format": "date-time",
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "id": {
+            "type": "string"
+           },
+           "in_response_to_emailer_message_id": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "inactive_reason": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "manually_set_unpause": {
+            "type": [
+             "boolean",
+             "null"
+            ]
+           },
+           "paused_at": {
+            "format": "date-time",
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "send_email_from_email_account_id": {
+            "type": "string"
+           },
+           "send_email_from_email_address": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "send_email_from_user_id": {
+            "type": "string"
+           },
+           "status": {
+            "enum": [
+             "active",
+             "failed",
+             "paused",
+             "finished"
+            ],
+            "type": "string"
+           },
+           "to_emails": {
+            "items": {
+             "type": "string"
+            },
+            "type": [
+             "array",
+             "null"
+            ]
+           }
+          },
+          "required": [
+           "id",
+           "emailer_campaign_id",
+           "send_email_from_user_id",
+           "status",
+           "added_at",
+           "added_by_user_id",
+           "send_email_from_email_account_id"
+          ],
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "contact_emails": {
+         "type": "array"
+        },
+        "contact_job_change_event": {},
+        "contact_roles": {
+         "type": "array"
+        },
+        "contact_rule_config_statuses": {
+         "type": "array"
+        },
+        "contact_stage_id": {
+         "type": "string"
+        },
+        "created_at": {
+         "type": "string"
+        },
+        "creator_id": {
+         "type": "string"
+        },
+        "crm_id": {},
+        "crm_owner_id": {},
+        "crm_record_url": {},
+        "custom_field_errors": {
+         "properties": {},
+         "type": "object"
+        },
+        "direct_dial_enrichment_failed_at": {},
+        "direct_dial_status": {},
+        "email": {
+         "type": "string"
+        },
+        "email_domain_catchall": {
+         "type": "boolean"
+        },
+        "email_from_customer": {
+         "type": "boolean"
+        },
+        "email_needs_tickling": {},
+        "email_source": {},
+        "email_status": {
+         "type": "string"
+        },
+        "email_status_unavailable_reason": {},
+        "email_true_status": {
+         "type": "string"
+        },
+        "email_unsubscribed": {},
+        "emailer_campaign_ids": {
+         "type": "array"
+        },
+        "existence_level": {
+         "type": "string"
+        },
+        "extrapolated_email_confidence": {
+         "type": [
+          "number",
+          "null"
+         ]
+        },
+        "first_name": {
+         "type": "string"
+        },
+        "free_domain": {
+         "type": "boolean"
+        },
+        "has_email_arcgate_request": {
+         "type": "boolean"
+        },
+        "has_pending_email_arcgate_request": {
+         "type": "boolean"
+        },
+        "headline": {},
+        "hubspot_company_id": {},
+        "hubspot_vid": {},
+        "id": {
+         "type": "string"
+        },
+        "is_likely_to_engage": {
+         "type": "boolean"
+        },
+        "label_ids": {
+         "type": "array"
+        },
+        "last_activity_date": {},
+        "last_name": {
+         "type": "string"
+        },
+        "linkedin_uid": {},
+        "linkedin_url": {},
+        "merged_crm_ids": {},
+        "name": {
+         "type": "string"
+        },
+        "organization": {
+         "properties": {
+          "alexa_ranking": {
+           "type": "integer"
+          },
+          "angellist_url": {},
+          "blog_url": {},
+          "crunchbase_url": {},
+          "facebook_url": {
+           "type": "string"
+          },
+          "founded_year": {
+           "type": "integer"
+          },
+          "id": {
+           "type": "string"
+          },
+          "languages": {
+           "type": "array"
+          },
+          "linkedin_uid": {
+           "type": "string"
+          },
+          "linkedin_url": {
+           "type": "string"
+          },
+          "logo_url": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          },
+          "phone": {},
+          "primary_domain": {
+           "type": "string"
+          },
+          "primary_phone": {
+           "properties": {},
+           "type": "object"
+          },
+          "publicly_traded_exchange": {},
+          "publicly_traded_symbol": {},
+          "twitter_url": {
+           "type": "string"
+          },
+          "website_url": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "organization_id": {
+         "type": "string"
+        },
+        "organization_name": {
+         "type": "string"
+        },
+        "original_source": {
+         "type": "string"
+        },
+        "owner_id": {
+         "type": "string"
+        },
+        "person_id": {},
+        "phone_numbers": {
+         "type": "array"
+        },
+        "photo_url": {},
+        "present_raw_address": {},
+        "queued_for_crm_push": {
+         "type": "boolean"
+        },
+        "salesforce_account_id": {},
+        "salesforce_contact_id": {},
+        "salesforce_id": {},
+        "salesforce_lead_id": {},
+        "sanitized_phone": {},
+        "show_intent": {
+         "type": "boolean"
+        },
+        "source": {
+         "type": "string"
+        },
+        "source_display_name": {
+         "type": "string"
+        },
+        "suggested_from_rule_engine_config_id": {},
+        "title": {
+         "type": "string"
+        },
+        "twitter_url": {},
+        "typed_custom_fields": {
+         "properties": {},
+         "type": "object"
+        },
+        "updated_at": {
+         "type": "string"
+        },
+        "updated_email_true_status": {
+         "type": "boolean"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "disable_eu_prospecting": {
+      "type": "boolean"
+     },
+     "has_join": {
+      "type": "boolean"
+     },
+     "num_fetch_result": {},
+     "pagination": {
+      "properties": {
+       "page": {
+        "type": "integer"
+       },
+       "per_page": {
+        "type": "integer"
+       },
+       "total_entries": {
+        "type": "integer"
+       },
+       "total_pages": {
+        "type": "integer"
+       }
+      },
+      "type": "object"
+     },
+     "partial_results_limit": {
+      "type": "integer"
+     },
+     "partial_results_only": {
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "server": [
+    "https://api.apollo.io/api/v1"
+   ],
+   "source": "https://docs.apollo.io/reference/search-for-contacts"
+  },
+  "/api/v1/emailer_campaigns/search": {
+   "method": "POST",
+   "schema": {
+    "properties": {
+     "breadcrumbs": {
+      "items": {
+       "properties": {
+        "display_name": {
+         "type": "string"
+        },
+        "label": {
+         "type": "string"
+        },
+        "signal_field_name": {
+         "type": "string"
+        },
+        "value": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "emailer_campaigns": {
+      "items": {
+       "properties": {
+        "ab_test_step_ids": {
+         "type": "array"
+        },
+        "active": {
+         "type": "boolean"
+        },
+        "archived": {
+         "type": "boolean"
+        },
+        "bcc_emails": {
+         "type": "string"
+        },
+        "bounce_rate": {
+         "type": "integer"
+        },
+        "cc_emails": {
+         "type": "string"
+        },
+        "click_rate": {
+         "type": "integer"
+        },
+        "contact_email_event_to_stage_mapping": {
+         "properties": {},
+         "type": "object"
+        },
+        "create_task_if_email_open": {
+         "type": "boolean"
+        },
+        "created_at": {
+         "type": "string"
+        },
+        "creation_type": {
+         "type": "string"
+        },
+        "days_to_wait_before_mark_as_response": {
+         "type": "integer"
+        },
+        "demo_rate": {
+         "type": "integer"
+        },
+        "email_open_trigger_task_threshold": {
+         "type": "integer"
+        },
+        "emailer_schedule_id": {
+         "type": "string"
+        },
+        "excluded_account_stage_ids": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "excluded_contact_stage_ids": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "folder_id": {},
+        "hard_bounce_rate": {
+         "type": "integer"
+        },
+        "id": {
+         "type": "string"
+        },
+        "is_performing_poorly": {
+         "type": "boolean"
+        },
+        "label_ids": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "last_used_at": {},
+        "loaded_stats": {
+         "type": "boolean"
+        },
+        "mark_finished_if_click": {
+         "type": "boolean"
+        },
+        "mark_finished_if_interested": {
+         "type": "boolean"
+        },
+        "mark_finished_if_reply": {
+         "type": "boolean"
+        },
+        "mark_paused_if_ooo": {
+         "type": "boolean"
+        },
+        "max_emails_per_day": {},
+        "name": {
+         "type": "string"
+        },
+        "num_contacts_email_status_extrapolated": {
+         "type": "integer"
+        },
+        "num_steps": {
+         "type": "integer"
+        },
+        "open_rate": {
+         "type": "integer"
+        },
+        "opt_out_rate": {
+         "type": "integer"
+        },
+        "prioritized_by_user": {},
+        "remind_ab_test_results": {
+         "type": "boolean"
+        },
+        "reply_rate": {
+         "type": "integer"
+        },
+        "same_account_reply_delay_days": {
+         "type": "integer"
+        },
+        "same_account_reply_policy_cd": {},
+        "sequence_by_exact_daytime": {},
+        "sequence_ruleset_id": {
+         "type": "string"
+        },
+        "sharing_permission": {
+         "properties": {
+          "access_type": {
+           "enum": [
+            "can_view",
+            "can_edit",
+            "full_access"
+           ],
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "is_owner": {
+           "type": "boolean"
+          },
+          "object_id": {
+           "type": "string"
+          },
+          "object_type": {
+           "type": "string"
+          },
+          "owner_id": {
+           "type": "string"
+          },
+          "sharing_accesses": {
+           "items": {
+            "properties": {
+             "access_type": {
+              "enum": [
+               "can_view",
+               "can_edit",
+               "full_access"
+              ],
+              "type": "string"
+             },
+             "id": {
+              "type": "string"
+             },
+             "is_default": {
+              "type": "boolean"
+             },
+             "object_id": {
+              "type": "string"
+             },
+             "object_type": {
+              "type": "string"
+             },
+             "shared_by": {
+              "type": "string"
+             },
+             "user_or_team_id": {
+              "type": "string"
+             },
+             "user_or_team_type": {
+              "type": "string"
+             }
+            },
+            "type": "object"
+           },
+           "type": "array"
+          },
+          "visibility": {
+           "enum": [
+            "restricted",
+            "everyone"
+           ],
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "spam_block_rate": {
+         "type": "integer"
+        },
+        "starred_by_user_ids": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "underperforming_touches_count": {
+         "type": "integer"
+        },
+        "unique_bounced": {
+         "type": "integer"
+        },
+        "unique_clicked": {
+         "type": "integer"
+        },
+        "unique_delivered": {
+         "type": "integer"
+        },
+        "unique_demoed": {
+         "type": "integer"
+        },
+        "unique_hard_bounced": {
+         "type": "integer"
+        },
+        "unique_opened": {
+         "type": "integer"
+        },
+        "unique_replied": {
+         "type": "integer"
+        },
+        "unique_scheduled": {
+         "type": "integer"
+        },
+        "unique_spam_blocked": {
+         "type": "integer"
+        },
+        "unique_unsubscribed": {
+         "type": "integer"
+        },
+        "user_id": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "num_fetch_result": {},
+     "pagination": {
+      "properties": {
+       "page": {
+        "type": "integer"
+       },
+       "per_page": {
+        "type": "integer"
+       },
+       "total_entries": {
+        "type": "integer"
+       },
+       "total_pages": {
+        "type": "integer"
+       }
+      },
+      "type": "object"
+     }
+    },
+    "type": "object"
+   },
+   "server": [
+    "https://api.apollo.io/api/v1"
+   ],
+   "source": "https://docs.apollo.io/reference/search-for-sequences"
+  },
+  "/api/v1/emailer_messages/search": {
+   "derived_from_example": true,
+   "method": "GET",
+   "schema": {
+    "properties": {
+     "breadcrumbs": {
+      "items": {},
+      "type": "array"
+     },
+     "emailer_messages": {
+      "items": {
+       "properties": {
+        "account_id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "appendment_html": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "appendment_html_loaded": {
+         "type": [
+          "boolean",
+          "null"
+         ]
+        },
+        "async_sending": {
+         "type": [
+          "boolean",
+          "null"
+         ]
+        },
+        "attachment_ids": {
+         "items": {},
+         "type": "array"
+        },
+        "bcc_emails": {
+         "items": {},
+         "type": "array"
+        },
+        "body_html": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "body_html_loaded": {
+         "type": [
+          "boolean",
+          "null"
+         ]
+        },
+        "body_text": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "bounce": {},
+        "campaign_max_emails_per_day": {},
+        "campaign_name": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "campaign_position": {
+         "type": [
+          "number",
+          "null"
+         ]
+        },
+        "cc_emails": {
+         "items": {},
+         "type": "array"
+        },
+        "completed_at": {},
+        "contact_id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "created_at": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "crm_id": {},
+        "demoed": {},
+        "due_at": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "due_at_manually_changed": {
+         "type": [
+          "boolean",
+          "null"
+         ]
+        },
+        "due_at_source": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "email_account_id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "emailer_campaign_id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "emailer_step_id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "emailer_touch_id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "enable_tracking": {
+         "type": [
+          "boolean",
+          "null"
+         ]
+        },
+        "failed_at": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "failure_reason": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "from_email": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "from_name": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "needs_dynamic_assemble": {
+         "type": [
+          "boolean",
+          "null"
+         ]
+        },
+        "not_sent_reason": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "personalized_opener": {},
+        "provider_message_id": {},
+        "provider_thread_id": {},
+        "recipients": {
+         "items": {
+          "properties": {
+           "contact_id": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "email": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "raw_name": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "recipient_type_cd": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "user_id": {}
+          },
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "replied": {},
+        "reply_class": {},
+        "schedule_delayed_limit_reason": {},
+        "schedule_delayed_reason": {},
+        "schedule_delayed_reason_details": {},
+        "send_from": {
+         "properties": {
+          "contact_id": {},
+          "email": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "raw_name": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "recipient_type_cd": {},
+          "user_id": {}
+         },
+         "type": "object"
+        },
+        "send_from_info": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "sensitive_info_redacted": {},
+        "spam_blocked": {},
+        "status": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "step_max_emails_per_day": {},
+        "subject": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "time_zone": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "to_email": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "to_name": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "tracking_disabled_reason": {},
+        "type": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "user_id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "emailer_steps": {
+      "items": {
+       "properties": {
+        "auto_skip_in_x_days": {},
+        "emailer_campaign_id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "exact_datetime": {},
+        "id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "max_emails_per_day": {},
+        "position": {
+         "type": [
+          "number",
+          "null"
+         ]
+        },
+        "wait_mode": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "wait_time": {
+         "type": [
+          "number",
+          "null"
+         ]
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "num_fetch_result": {}
+    },
+    "type": "object"
+   },
+   "server": [
+    "https://api.apollo.io/api/v1"
+   ],
+   "source": "https://docs.apollo.io/reference/search-for-outreach-emails"
+  },
+  "/api/v1/labels": {
+   "method": "GET",
+   "schema": {
+    "items": {
+     "properties": {
+      "_id": {
+       "type": "string"
+      },
+      "cached_count": {
+       "type": "integer"
+      },
+      "concurrency_locks": {
+       "properties": {},
+       "type": "object"
+      },
+      "created_at": {
+       "type": "string"
+      },
+      "id": {
+       "type": "string"
+      },
+      "key": {
+       "type": "string"
+      },
+      "modality": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "need_cached_count_update": {
+       "type": "boolean"
+      },
+      "needs_count_update_at": {
+       "type": "string"
+      },
+      "rule_config_template_id": {},
+      "team_id": {
+       "type": "string"
+      },
+      "updated_at": {
+       "type": "string"
+      },
+      "user_id": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "server": [
+    "https://api.apollo.io/api/v1"
+   ],
+   "source": "https://docs.apollo.io/reference/get-a-list-of-all-lists"
+  },
+  "/api/v1/opportunities/search": {
+   "method": "GET",
+   "schema": {
+    "properties": {
+     "breadcrumbs": {
+      "type": "array"
+     },
+     "disable_eu_prospecting": {
+      "type": "boolean"
+     },
+     "has_join": {
+      "type": "boolean"
+     },
+     "num_fetch_result": {},
+     "opportunities": {
+      "items": {
+       "properties": {
+        "account": {
+         "properties": {
+          "account_playbook_statuses": {
+           "type": "array"
+          },
+          "account_rule_config_statuses": {
+           "items": {
+            "properties": {
+             "_id": {
+              "type": "string"
+             },
+             "created_at": {},
+             "id": {
+              "type": "string"
+             },
+             "key": {
+              "type": "string"
+             },
+             "rule_action_config_id": {
+              "type": "string"
+             },
+             "rule_config_id": {
+              "type": "string"
+             },
+             "status_cd": {
+              "type": "string"
+             },
+             "updated_at": {}
+            },
+            "type": "object"
+           },
+           "type": "array"
+          },
+          "account_stage_id": {
+           "type": "string"
+          },
+          "alexa_ranking": {
+           "type": "integer"
+          },
+          "angellist_url": {},
+          "blog_url": {},
+          "contact_campaign_status_tally": {
+           "properties": {},
+           "type": "object"
+          },
+          "contact_emailer_campaign_ids": {
+           "type": "array"
+          },
+          "created_at": {
+           "type": "string"
+          },
+          "creator_id": {},
+          "crm_owner_id": {},
+          "crm_record_url": {},
+          "crunchbase_url": {},
+          "custom_field_errors": {},
+          "domain": {
+           "type": "string"
+          },
+          "existence_level": {
+           "type": "string"
+          },
+          "facebook_url": {
+           "type": "string"
+          },
+          "founded_year": {
+           "type": "integer"
+          },
+          "hubspot_id": {},
+          "id": {
+           "type": "string"
+          },
+          "label_ids": {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "languages": {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "last_activity_date": {},
+          "linkedin_uid": {
+           "type": "string"
+          },
+          "linkedin_url": {
+           "type": "string"
+          },
+          "logo_url": {
+           "type": "string"
+          },
+          "modality": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          },
+          "num_contacts": {
+           "type": "integer"
+          },
+          "organization_id": {
+           "type": "string"
+          },
+          "original_source": {
+           "type": "string"
+          },
+          "owner_id": {},
+          "parent_account_id": {},
+          "phone": {
+           "type": "string"
+          },
+          "phone_status": {
+           "type": "string"
+          },
+          "primary_domain": {
+           "type": "string"
+          },
+          "primary_phone": {
+           "properties": {
+            "number": {
+             "type": "string"
+            },
+            "sanitized_number": {
+             "type": "string"
+            },
+            "source": {
+             "type": "string"
+            }
+           },
+           "type": "object"
+          },
+          "publicly_traded_exchange": {
+           "type": "string"
+          },
+          "publicly_traded_symbol": {},
+          "salesforce_id": {},
+          "sanitized_phone": {
+           "type": "string"
+          },
+          "source": {
+           "type": "string"
+          },
+          "source_display_name": {
+           "type": "string"
+          },
+          "team_id": {
+           "type": "string"
+          },
+          "twitter_url": {
+           "type": "string"
+          },
+          "typed_custom_fields": {
+           "properties": {},
+           "type": "object"
+          },
+          "website_url": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "account_id": {
+         "type": "string"
+        },
+        "actual_close_date": {},
+        "amount": {
+         "type": "integer"
+        },
+        "amount_in_team_currency": {
+         "type": "integer"
+        },
+        "closed_date": {
+         "type": "string"
+        },
+        "closed_lost_reason": {},
+        "closed_won_reason": {},
+        "created_at": {
+         "type": "string"
+        },
+        "created_by_id": {
+         "type": "string"
+        },
+        "crm_id": {},
+        "crm_owner_id": {},
+        "crm_record_url": {},
+        "currency": {
+         "properties": {
+          "iso_code": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          },
+          "symbol": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "current_solutions": {},
+        "deal_probability": {
+         "type": "integer"
+        },
+        "deal_source": {},
+        "description": {},
+        "exchange_rate_code": {
+         "type": "string"
+        },
+        "exchange_rate_value": {
+         "type": "integer"
+        },
+        "existence_level": {
+         "type": "string"
+        },
+        "forecast_category": {
+         "type": "string"
+        },
+        "forecasted_revenue": {
+         "type": "number"
+        },
+        "id": {
+         "type": "string"
+        },
+        "is_closed": {
+         "type": "boolean"
+        },
+        "is_won": {
+         "type": "boolean"
+        },
+        "last_activity_date": {
+         "type": "string"
+        },
+        "manually_updated_forecast": {},
+        "manually_updated_probability": {},
+        "name": {
+         "type": "string"
+        },
+        "next_step": {},
+        "next_step_date": {},
+        "next_step_last_updated_at": {},
+        "opportunity_contact_roles": {
+         "type": "array"
+        },
+        "opportunity_pipeline_id": {},
+        "opportunity_rule_config_statuses": {
+         "type": "array"
+        },
+        "opportunity_stage_id": {
+         "type": "string"
+        },
+        "owner_id": {
+         "type": "string"
+        },
+        "probability": {},
+        "salesforce_id": {},
+        "salesforce_owner_id": {},
+        "source": {
+         "type": "string"
+        },
+        "stage_name": {},
+        "stage_updated_at": {
+         "type": "string"
+        },
+        "team_id": {
+         "type": "string"
+        },
+        "typed_custom_fields": {
+         "properties": {},
+         "type": "object"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "pagination": {
+      "properties": {
+       "page": {
+        "type": "integer"
+       },
+       "per_page": {
+        "type": "integer"
+       },
+       "total_entries": {
+        "type": "integer"
+       },
+       "total_pages": {
+        "type": "integer"
+       }
+      },
+      "type": "object"
+     },
+     "partial_results_limit": {
+      "type": "integer"
+     },
+     "partial_results_only": {
+      "type": "boolean"
+     },
+     "salesforce_users": {
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "server": [
+    "https://api.apollo.io/api/v1"
+   ],
+   "source": "https://docs.apollo.io/reference/list-all-deals"
+  },
+  "/api/v1/opportunity_stages": {
+   "method": "GET",
+   "schema": {
+    "properties": {
+     "opportunity_stages": {
+      "items": {
+       "properties": {
+        "description": {
+         "type": "string"
+        },
+        "display_order": {
+         "type": "integer"
+        },
+        "forecast_category_cd": {
+         "type": "string"
+        },
+        "id": {
+         "type": "string"
+        },
+        "is_closed": {
+         "type": "boolean"
+        },
+        "is_editable": {},
+        "is_meeting_set": {},
+        "is_won": {
+         "type": "boolean"
+        },
+        "name": {
+         "type": "string"
+        },
+        "opportunity_pipeline_id": {
+         "type": "string"
+        },
+        "probability": {
+         "type": "integer"
+        },
+        "salesforce_id": {
+         "type": "string"
+        },
+        "team_id": {
+         "type": "string"
+        },
+        "type": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "server": [
+    "https://api.apollo.io/api/v1"
+   ],
+   "source": "https://docs.apollo.io/reference/list-deal-stages"
+  },
+  "/api/v1/tasks/search": {
+   "method": "POST",
+   "schema": {
+    "properties": {
+     "breadcrumbs": {
+      "type": "array"
+     },
+     "faceting": {
+      "properties": {
+       "added_technology_uids_facets": {
+        "type": "array"
+       },
+       "contact_stage_facets": {
+        "type": "array"
+       },
+       "currently_not_using_any_of_technology_uids_facets": {
+        "type": "array"
+       },
+       "currently_using_all_of_technology_uids_facets": {
+        "type": "array"
+       },
+       "currently_using_any_of_technology_uids_facets": {
+        "type": "array"
+       },
+       "dropped_technology_uids_facets": {
+        "type": "array"
+       },
+       "forecast_category_facets": {
+        "type": "array"
+       },
+       "intent_topic_count_facets": {
+        "type": "array"
+       },
+       "latest_funding_stage_facets": {
+        "type": "array"
+       },
+       "linkedin_industry_facets": {
+        "type": "array"
+       },
+       "linkedin_task": {
+        "type": "array"
+       },
+       "normalized_person_title_facets": {
+        "type": "array"
+       },
+       "num_employees_facets": {
+        "type": "array"
+       },
+       "organization_hq_city_facets": {
+        "type": "array"
+       },
+       "organization_hq_country_facets": {
+        "type": "array"
+       },
+       "organization_hq_state_facets": {
+        "type": "array"
+       },
+       "organization_ids_facets": {
+        "type": "array"
+       },
+       "organization_ids_in_query_facets": {
+        "type": "array"
+       },
+       "organization_intent_scoring_facets": {
+        "type": "array"
+       },
+       "organization_keywords_facets": {
+        "type": "array"
+       },
+       "organization_trading_status_facets": {
+        "type": "array"
+       },
+       "person_city_facets": {
+        "type": "array"
+       },
+       "person_country_facets": {
+        "type": "array"
+       },
+       "person_function_facets": {
+        "type": "array"
+       },
+       "person_persona_facets": {
+        "type": "array"
+       },
+       "person_seniority_facets": {
+        "type": "array"
+       },
+       "person_state_facets": {
+        "type": "array"
+       },
+       "playbook_step_facets": {
+        "type": "array"
+       },
+       "revenues_facets": {
+        "type": "array"
+       },
+       "task_types": {
+        "items": {
+         "properties": {
+          "count": {
+           "type": "integer"
+          },
+          "display_name": {
+           "type": "string"
+          },
+          "value": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "total_facets": {
+        "items": {
+         "properties": {
+          "count": {
+           "type": "integer"
+          },
+          "display_name": {
+           "type": "string"
+          },
+          "value": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "num_fetch_result": {},
+     "pagination": {
+      "properties": {
+       "page": {
+        "type": "integer"
+       },
+       "per_page": {
+        "type": "integer"
+       },
+       "total_entries": {
+        "type": "integer"
+       },
+       "total_pages": {
+        "type": "integer"
+       }
+      },
+      "type": "object"
+     },
+     "pipeline_total": {
+      "type": "integer"
+     },
+     "tasks": {
+      "items": {
+       "properties": {
+        "account_id": {},
+        "adherence_status": {
+         "enum": [
+          "open",
+          "overdue",
+          "on_time",
+          "late",
+          "skipped",
+          "failed",
+          "not_applicable"
+         ],
+         "type": "string"
+        },
+        "answered": {},
+        "completed_at": {},
+        "contact_id": {},
+        "created_at": {
+         "type": "string"
+        },
+        "created_from": {},
+        "creator_id": {
+         "type": "string"
+        },
+        "due_at": {
+         "type": "string"
+        },
+        "due_date": {
+         "type": "string"
+        },
+        "emailer_campaign_id": {},
+        "hubspot_id": {},
+        "id": {
+         "type": "string"
+        },
+        "needs_playbook_autoprospecting": {},
+        "note": {},
+        "opportunity": {
+         "properties": {
+          "account": {
+           "properties": {
+            "account_playbook_statuses": {
+             "type": "array"
+            },
+            "account_rule_config_statuses": {
+             "items": {
+              "properties": {
+               "_id": {
+                "type": "string"
+               },
+               "created_at": {},
+               "id": {
+                "type": "string"
+               },
+               "key": {
+                "type": "string"
+               },
+               "rule_action_config_id": {
+                "type": "string"
+               },
+               "rule_config_id": {
+                "type": "string"
+               },
+               "status_cd": {
+                "type": "string"
+               },
+               "updated_at": {}
+              },
+              "type": "object"
+             },
+             "type": "array"
+            },
+            "account_stage_id": {
+             "type": "string"
+            },
+            "contact_campaign_status_tally": {
+             "properties": {},
+             "type": "object"
+            },
+            "contact_emailer_campaign_ids": {
+             "type": "array"
+            },
+            "created_at": {
+             "type": "string"
+            },
+            "creator_id": {},
+            "crm_owner_id": {},
+            "crm_record_url": {},
+            "custom_field_errors": {},
+            "domain": {
+             "type": "string"
+            },
+            "existence_level": {
+             "type": "string"
+            },
+            "hubspot_id": {},
+            "id": {
+             "type": "string"
+            },
+            "label_ids": {
+             "items": {
+              "type": "string"
+             },
+             "type": "array"
+            },
+            "last_activity_date": {},
+            "linkedin_url": {},
+            "modality": {
+             "type": "string"
+            },
+            "name": {
+             "type": "string"
+            },
+            "num_contacts": {
+             "type": "integer"
+            },
+            "organization_id": {
+             "type": "string"
+            },
+            "original_source": {
+             "type": "string"
+            },
+            "owner_id": {},
+            "parent_account_id": {},
+            "phone": {},
+            "phone_status": {
+             "type": "string"
+            },
+            "salesforce_id": {},
+            "source": {
+             "type": "string"
+            },
+            "source_display_name": {
+             "type": "string"
+            },
+            "team_id": {
+             "type": "string"
+            },
+            "typed_custom_fields": {
+             "properties": {},
+             "type": "object"
+            }
+           },
+           "type": "object"
+          },
+          "account_id": {
+           "type": "string"
+          },
+          "actual_close_date": {},
+          "amount": {
+           "type": "integer"
+          },
+          "amount_in_team_currency": {
+           "type": "integer"
+          },
+          "closed_date": {
+           "type": "string"
+          },
+          "closed_lost_reason": {},
+          "closed_won_reason": {},
+          "created_at": {
+           "type": "string"
+          },
+          "created_by_id": {
+           "type": "string"
+          },
+          "crm_id": {},
+          "crm_owner_id": {},
+          "crm_record_url": {},
+          "currency": {
+           "properties": {
+            "iso_code": {
+             "type": "string"
+            },
+            "name": {
+             "type": "string"
+            },
+            "symbol": {
+             "type": "string"
+            }
+           },
+           "type": "object"
+          },
+          "current_solutions": {},
+          "deal_probability": {
+           "type": "integer"
+          },
+          "deal_source": {},
+          "description": {},
+          "exchange_rate_code": {
+           "type": "string"
+          },
+          "exchange_rate_value": {
+           "type": "integer"
+          },
+          "existence_level": {
+           "type": "string"
+          },
+          "forecast_category": {
+           "type": "string"
+          },
+          "forecasted_revenue": {
+           "type": "integer"
+          },
+          "id": {
+           "type": "string"
+          },
+          "is_closed": {
+           "type": "boolean"
+          },
+          "is_won": {},
+          "last_activity_date": {
+           "type": "string"
+          },
+          "manually_updated_forecast": {},
+          "manually_updated_probability": {},
+          "name": {
+           "type": "string"
+          },
+          "next_step": {
+           "type": "string"
+          },
+          "next_step_date": {},
+          "next_step_last_updated_at": {
+           "type": "string"
+          },
+          "opportunity_contact_roles": {
+           "items": {
+            "properties": {
+             "contact_id": {
+              "type": "string"
+             },
+             "created_at": {
+              "type": "string"
+             },
+             "id": {
+              "type": "string"
+             },
+             "is_primary": {
+              "type": "boolean"
+             },
+             "role": {
+              "items": {
+               "properties": {
+                "crm_id": {},
+                "crm_role_id": {},
+                "is_primary": {
+                 "type": "boolean"
+                },
+                "opportunity_contact_role_type_id": {
+                 "type": "string"
+                }
+               },
+               "type": "object"
+              },
+              "type": "array"
+             },
+             "updated_at": {
+              "type": "string"
+             }
+            },
+            "type": "object"
+           },
+           "type": "array"
+          },
+          "opportunity_pipeline_id": {
+           "type": "string"
+          },
+          "opportunity_rule_config_statuses": {
+           "type": "array"
+          },
+          "opportunity_stage_id": {
+           "type": "string"
+          },
+          "owner_id": {
+           "type": "string"
+          },
+          "probability": {},
+          "salesforce_id": {},
+          "salesforce_owner_id": {},
+          "source": {
+           "type": "string"
+          },
+          "stage_name": {},
+          "stage_updated_at": {
+           "type": "string"
+          },
+          "team_id": {
+           "type": "string"
+          },
+          "typed_custom_fields": {
+           "properties": {
+            "6095a711bd01d100a506d4da": {
+             "items": {
+              "type": "string"
+             },
+             "type": "array"
+            },
+            "6095a711bd01d100a506d4dc": {
+             "items": {
+              "type": "string"
+             },
+             "type": "array"
+            },
+            "66e4ba346fe95a073461e00e": {
+             "items": {
+              "type": "string"
+             },
+             "type": "array"
+            }
+           },
+           "type": "object"
+          }
+         },
+         "type": "object"
+        },
+        "opportunity_id": {
+         "type": "string"
+        },
+        "organization_id": {},
+        "person_id": {},
+        "persona_ids": {
+         "type": "array"
+        },
+        "playbook_id": {},
+        "playbook_step_ids": {
+         "type": "array"
+        },
+        "priority": {
+         "type": "string"
+        },
+        "rule_config_id": {},
+        "salesforce_id": {},
+        "salesforce_type": {},
+        "skipped_at": {},
+        "starred_by_user_ids": {
+         "type": "array"
+        },
+        "status": {
+         "type": "string"
+        },
+        "subject": {},
+        "title": {
+         "type": "string"
+        },
+        "type": {
+         "type": "string"
+        },
+        "user_id": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "server": [
+    "https://api.apollo.io/api/v1"
+   ],
+   "source": "https://docs.apollo.io/reference/search-tasks"
+  },
+  "/api/v1/typed_custom_fields": {
+   "method": "GET",
+   "schema": {
+    "properties": {
+     "typed_custom_fields": {
+      "items": {
+       "properties": {
+        "additional_mapped_crm_field": {},
+        "finder_view_ids": {
+         "type": "array"
+        },
+        "id": {
+         "type": "string"
+        },
+        "is_local": {
+         "type": "boolean"
+        },
+        "is_readonly_mapped_crm_field": {},
+        "mapped_crm_field": {},
+        "mirrored": {
+         "type": "boolean"
+        },
+        "modality": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "picklist_options": {
+         "type": "array"
+        },
+        "picklist_options_last_synced_at": {
+         "type": "string"
+        },
+        "picklist_value_set_id": {},
+        "system_name": {},
+        "text_field_max_length": {},
+        "type": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "server": [
+    "https://api.apollo.io/api/v1"
+   ],
+   "source": "https://docs.apollo.io/reference/get-a-list-of-all-custom-fields"
+  },
+  "/api/v1/users/api_profile": {
+   "method": "GET",
+   "schema": {
+    "properties": {
+     "effective_num_ai_credits": {
+      "type": "integer"
+     },
+     "effective_num_direct_dial_credits": {
+      "type": "integer"
+     },
+     "effective_num_export_credits": {
+      "type": "integer"
+     },
+     "effective_num_lead_credits": {
+      "type": "integer"
+     },
+     "effective_num_power_up_credits": {
+      "type": "integer"
+     },
+     "email": {
+      "type": "string"
+     },
+     "first_name": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "last_name": {
+      "type": "string"
+     },
+     "num_ai_credits_used": {
+      "type": "integer"
+     },
+     "num_credits_remaining": {
+      "type": "integer"
+     },
+     "num_direct_dial_credits_used": {
+      "type": "integer"
+     },
+     "num_export_credits_used": {
+      "type": "integer"
+     },
+     "num_lead_credits_used": {
+      "type": "integer"
+     },
+     "num_power_up_credits_used": {
+      "type": "integer"
+     },
+     "team_id": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "total_unified_credits_used": {
+      "type": "integer"
+     }
+    },
+    "type": "object"
+   },
+   "server": [
+    "https://api.apollo.io/api/v1"
+   ],
+   "source": "https://docs.apollo.io/reference/get-current-user-profile"
+  },
+  "/api/v1/users/search": {
+   "method": "GET",
+   "schema": {
+    "properties": {
+     "num_fetch_result": {},
+     "pagination": {
+      "properties": {
+       "page": {
+        "type": "string"
+       },
+       "per_page": {
+        "type": "string"
+       },
+       "total_entries": {
+        "type": "integer"
+       },
+       "total_pages": {
+        "type": "integer"
+       }
+      },
+      "type": "object"
+     },
+     "users": {
+      "items": {
+       "properties": {
+        "ai_credit_limit": {},
+        "apollo_everywhere_search_count": {
+         "type": "integer"
+        },
+        "assistant_setting": {
+         "properties": {
+          "_id": {
+           "type": "string"
+          },
+          "deal_size_metric": {
+           "type": "string"
+          },
+          "id": {
+           "type": "string"
+          },
+          "inactive_account_stage_ids": {
+           "type": "array"
+          },
+          "inactive_contact_stage_ids": {
+           "type": "array"
+          },
+          "insight_deal_size_signals": {
+           "properties": {},
+           "type": "object"
+          },
+          "insight_sale_cycle_signals": {
+           "properties": {},
+           "type": "object"
+          },
+          "insight_win_rate_signals": {
+           "properties": {},
+           "type": "object"
+          },
+          "is_persona_recommendation_requested": {
+           "type": "boolean"
+          },
+          "job_posting_locations": {
+           "type": "array"
+          },
+          "job_posting_titles": {
+           "type": "array"
+          },
+          "key": {
+           "type": "string"
+          },
+          "latest_funding_days": {
+           "type": "integer"
+          },
+          "max_num_active_accounts": {
+           "type": "integer"
+          },
+          "max_people_in_sequence_per_account": {
+           "type": "integer"
+          },
+          "num_inactive_days_to_re_engage": {
+           "type": "integer"
+          },
+          "persona_ids": {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "should_show_persona_banner": {
+           "type": "boolean"
+          },
+          "success_case_account_stage_ids": {
+           "type": "array"
+          },
+          "team_id": {
+           "type": "string"
+          },
+          "technology_uids": {
+           "type": "array"
+          },
+          "territory_company_size_ranges": {
+           "type": "array"
+          },
+          "territory_location_override": {
+           "type": "boolean"
+          },
+          "territory_locations": {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "territory_person_locations": {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "user_id": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "bridge_calls": {
+         "type": "boolean"
+        },
+        "bridge_incoming_calls": {
+         "type": "boolean"
+        },
+        "bridge_incoming_phone_number": {},
+        "bridge_phone_number": {},
+        "chrome_extension_auto_match_salesforce_opportunity": {
+         "type": "boolean"
+        },
+        "chrome_extension_downloaded": {
+         "type": "boolean"
+        },
+        "chrome_extension_enabled_features": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "chrome_extension_everywhere_icon_horizontal_position": {
+         "type": "string"
+        },
+        "chrome_extension_everywhere_icon_vertical_position_in_vh": {
+         "type": "integer"
+        },
+        "chrome_extension_exclude_from_websites": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "chrome_extension_gmail_enable_crm_sidebar": {
+         "type": "boolean"
+        },
+        "chrome_extension_gmail_enable_email_tools": {
+         "type": "boolean"
+        },
+        "connected_to_slack": {
+         "type": "boolean"
+        },
+        "conversation_is_private": {},
+        "created_at": {
+         "type": "string"
+        },
+        "credit_limit": {},
+        "crm_email": {},
+        "crm_requested_to_integrate": {},
+        "current_email_verified": {
+         "type": "boolean"
+        },
+        "daily_data_request_email": {
+         "type": "boolean"
+        },
+        "daily_task_email": {
+         "type": "boolean"
+        },
+        "data_request_emails": {
+         "type": "boolean"
+        },
+        "default_account_overview_layout_id": {},
+        "default_chrome_extension_enable_reminders": {
+         "type": "boolean"
+        },
+        "default_chrome_extension_log_email_send_to_hubspot": {
+         "type": "boolean"
+        },
+        "default_chrome_extension_log_email_send_to_salesforce": {
+         "type": "boolean"
+        },
+        "default_cockpit_layout": {},
+        "default_contact_overview_layout_id": {},
+        "default_home_overview_layout_id": {},
+        "default_opportunity_overview_layout_id": {},
+        "default_organization_overview_layout_id": {},
+        "default_person_overview_layout_id": {},
+        "default_use_local_numbers": {
+         "type": "boolean"
+        },
+        "deleted": {
+         "type": "boolean"
+        },
+        "direct_dial_credit_limit": {},
+        "disable_email_linking": {},
+        "dismiss_new_team_suggestion": {
+         "type": "boolean"
+        },
+        "email": {
+         "type": "string"
+        },
+        "email_oauth_signin_only": {
+         "type": "boolean"
+        },
+        "enable_click_tracking": {
+         "type": "boolean"
+        },
+        "enable_desktop_notifications": {
+         "type": "boolean"
+        },
+        "enable_gmail_desktop_notifications": {},
+        "enable_one_click_unsubscribe": {},
+        "enable_open_tracking": {
+         "type": "boolean"
+        },
+        "export_credit_limit": {},
+        "fields_fully_loaded": {
+         "type": "boolean"
+        },
+        "first_name": {},
+        "free_data_credits_email": {
+         "type": "boolean"
+        },
+        "has_conference_account": {
+         "type": "boolean"
+        },
+        "has_hidden_onboarding": {
+         "type": "boolean"
+        },
+        "has_invited_user": {
+         "type": "boolean"
+        },
+        "has_uploaded_csv": {
+         "type": "boolean"
+        },
+        "has_used_enrichment": {
+         "type": "boolean"
+        },
+        "id": {
+         "type": "string"
+        },
+        "last_name": {},
+        "linked_bot_conference_account": {
+         "type": "boolean"
+        },
+        "linked_bot_conference_account_platforms": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "linked_crm_name": {},
+        "linked_hubspot": {
+         "type": "boolean"
+        },
+        "linked_salesforce": {},
+        "linked_salesloft": {
+         "type": "boolean"
+        },
+        "linked_zoom_conference_account": {
+         "type": "boolean"
+        },
+        "name": {
+         "type": "string"
+        },
+        "notification_last_created_at": {},
+        "notification_last_read_at": {},
+        "opt_out_html_template": {
+         "type": "string"
+        },
+        "password_needs_reset": {
+         "type": "boolean"
+        },
+        "permission_set_id": {
+         "type": "string"
+        },
+        "prospect_territory_ids": {
+         "type": "array"
+        },
+        "record_calls": {
+         "type": "boolean"
+        },
+        "referral_code": {
+         "type": "string"
+        },
+        "request_email_change_to": {},
+        "salesforce_account": {},
+        "salesforce_id": {},
+        "salesforce_instance_url": {},
+        "self_identified_persona": {},
+        "should_include_unsubscribe_link": {
+         "type": "boolean"
+        },
+        "show_chrome_extension_buying_intent_promo": {
+         "type": "boolean"
+        },
+        "show_deals_detail_page_updates_modal": {
+         "type": "boolean"
+        },
+        "subteam_ids": {
+         "type": "array"
+        },
+        "sync_crm_id": {},
+        "sync_salesforce_id": {},
+        "team_id": {
+         "type": "string"
+        },
+        "territory_is_active": {
+         "type": "boolean"
+        },
+        "title": {},
+        "toggled_on_territory_ids": {
+         "type": "array"
+        },
+        "triggered_referral_campaigns": {
+         "type": "array"
+        },
+        "typed_custom_fields": {},
+        "zp_contact_id": {
+         "type": "string"
+        },
+        "zp_is_super_analytics_user": {}
+       },
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "server": [
+    "https://api.apollo.io/api/v1"
+   ],
+   "source": "https://docs.apollo.io/reference/get-a-list-of-users"
+  }
+ }
+}

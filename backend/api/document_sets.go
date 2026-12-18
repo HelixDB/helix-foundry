@@ -357,7 +357,7 @@ func (s *Service) foundryDocumentSetProtos(ctx context.Context, workspaceID stri
 			ConnectorId: owner.ConnectorID, Stream: owner.Stream, MaxDocuments: int32(cfg.Documents.MaxPerStream), ConnectorName: owner.ConnectorName,
 			ConnectorKind: owner.ConnectorKind,
 		}
-		if owner.ConnectorKind == foundrymodel.ConnectorKindEvents {
+		if foundrymodel.TakesPieces(owner.ConnectorKind) {
 			c.MaxDocuments = int32(cfg.Events.MaxExtracted)
 		}
 		if allowance, ok := allowances[owner.ConnectorKind]; ok {
