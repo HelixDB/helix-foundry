@@ -747,11 +747,17 @@ function advance(s: StoredSync) {
 /**
  * A connector's syncs that ended, oldest first, with how and the rows they
  * wrote: what an automation's sync_finished trigger looks for
- * (./automations.ts, the backend's FindFoundryAutomationEnded).
+ * (./automations.ts, the backend's FindFoundryAutomationEnded). A cancelled
+ * sync is none: it neither succeeded nor failed.
  */
 export const syncsEnded = (connectorId: string) =>
   syncsOf(connectorId)
-    .filter((s) => !live(s) && s.finishedAt)
+    .filter(
+      (s) =>
+        !live(s) &&
+        s.finishedAt &&
+        s.status !== "CONNECTOR_SYNC_STATUS_CANCELLED",
+    )
     .reverse()
     .map((s) => ({
       id: s.id,
@@ -2294,6 +2300,43 @@ export const dataRoutes: MockRoute[] = [
       );
       if (!s) return fail("NOT_FOUND", "sync not found");
       advance(s);
+      return ok({ sync: toSync(s) } satisfies ConnectorSyncResponse);
+    },
+  },
+  {
+    // The backend's CancelConnectorSync: a live sync ends cancelled at once,
+    // writing nothing (the mock writes a sync's tables when it ends), and a
+    // follow-up waiting on it starts its clock, as after any end. A second
+    // cancel returns it; one that ended otherwise, or a pushed connection's
+    // (an API source, a SharePoint Server connection, Slack read through
+    // Helix's app), is refused.
+    method: "POST",
+    path: `${BASE}/connector-syncs/{id}:cancel`,
+    handle: (req) => {
+      const denied = access(req, true);
+      if (denied) return denied;
+      const s = syncs.find(
+        (x) =>
+          x.id === req.params.id && x.workspaceId === req.params.workspaceId,
+      );
+      if (!s) return fail("NOT_FOUND", "sync not found");
+      advance(s);
+      const c = connectors.get(s.connectorId);
+      if (
+        c?.kind === "events" ||
+        c?.kind === "sharepoint_server" ||
+        (c?.slackApp && !c.slackApp.staged)
+      )
+        return fail(
+          "FAILED_PRECONDITION",
+          "this connection syncs as its data arrives; its syncs can't be cancelled",
+        );
+      if (s.status === "CONNECTOR_SYNC_STATUS_CANCELLED")
+        return ok({ sync: toSync(s) } satisfies ConnectorSyncResponse);
+      if (!live(s))
+        return fail("FAILED_PRECONDITION", "the sync has already ended");
+      s.status = "CONNECTOR_SYNC_STATUS_CANCELLED";
+      s.finishedAt = now();
       return ok({ sync: toSync(s) } satisfies ConnectorSyncResponse);
     },
   },

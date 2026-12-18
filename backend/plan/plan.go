@@ -38,6 +38,24 @@ type SyncRules struct {
 
 func (r SyncRules) Allows(c Capture) bool { return slices.Contains(r.Capture, c) }
 
+// Interval is how often a connector syncs under these rules: the owner's
+// choice in seconds (choice; nil or negative is the plan's Every, 0 manual
+// only) never below Shortest, and never below floor, the kind's own
+// (connector.IntervalFloor). ok is false for a connector that syncs only
+// when asked. The sync worker schedules by it after a sync, and a cancel
+// after the sync it stopped.
+func (r SyncRules) Interval(choice *int, floor time.Duration) (every time.Duration, ok bool) {
+	switch {
+	case choice != nil && *choice == 0:
+		return 0, false
+	case choice != nil && *choice > 0:
+		every = max(time.Duration(*choice)*time.Second, r.Shortest)
+	default:
+		every = r.Every
+	}
+	return max(every, floor), true
+}
+
 // Plan is one entry of the Foundry plan catalog. Plans are ordered by Rank: a
 // customer holding two mid-switch gets the higher.
 type Plan struct {

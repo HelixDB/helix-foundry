@@ -762,6 +762,24 @@ export const isLiveSync = (s?: ConnectorSync | null) =>
   s?.status === "CONNECTOR_SYNC_STATUS_RUNNING";
 
 /**
+ * A connection's live syncs, newest first, each once: its last sync (the
+ * polled copy, which is newer) and those of its history. Cancel sync stops
+ * them in this order, so a follow-up waiting behind the running sync goes
+ * first and stopping the running one queues nothing next.
+ *
+ * @example
+ * liveSyncs(running, [followUp, running, done]); // [followUp, running]
+ */
+export const liveSyncs = (
+  current: ConnectorSync | null | undefined,
+  history: ConnectorSync[],
+): ConnectorSync[] =>
+  [...(current ? [current] : []), ...history]
+    .filter((s, i, all) => all.findIndex((x) => x.id === s.id) === i)
+    .filter(isLiveSync)
+    .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+
+/**
  * How long a finished sync ran, from when it started (else was queued) to
  * when it finished; "—" while either is unknown.
  *
@@ -781,6 +799,62 @@ export function syncDuration(
     : secs < 3600
       ? `${Math.floor(secs / 60)}m ${secs % 60}s`
       : `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m`;
+}
+
+/**
+ * What Cancel sync does, said in its confirm: a cancelled sync ends as a
+ * failed one does, nothing rolled back (the backend's CancelConnectorSync).
+ */
+export const CANCEL_SYNC_TEXT =
+  "It stops now. Tables it has already read keep their new data, as after a failed sync; the rest keep what they had.";
+
+/** What a cancelled sync that ran kept, in its details and its row. */
+export const CANCELLED_SYNC_NOTE = "Tables it finished keep their new data";
+
+/** What a sync cancelled while queued, before any attempt ran, kept. */
+export const CANCELLED_UNRUN_NOTE = "Cancelled before it ran; no table changed";
+
+/**
+ * What a sync kept, said once it was cancelled: tables an attempt of it
+ * finished keep their new data, unless none started (`startedAt` is its
+ * first attempt's, kept across retries); undefined for any other sync.
+ *
+ * @example
+ * cancelledNote({ id: "s", status: "CONNECTOR_SYNC_STATUS_CANCELLED" }); // "Cancelled before it ran; no table changed"
+ * cancelledNote({ id: "s", status: "CONNECTOR_SYNC_STATUS_FAILED" }); // undefined
+ */
+export const cancelledNote = (
+  s: Pick<ConnectorSync, "status" | "startedAt">,
+) =>
+  s.status !== "CONNECTOR_SYNC_STATUS_CANCELLED"
+    ? undefined
+    : s.startedAt
+      ? CANCELLED_SYNC_NOTE
+      : CANCELLED_UNRUN_NOTE;
+
+/**
+ * A sync's Recent syncs details: a cancelled one says what it kept (an
+ * earlier attempt's error is in its details; one that never ran only
+ * that), any other why its last attempt failed, else how long it took and
+ * its attempts; "—" for none.
+ *
+ * @example
+ * syncSummary({ id: "s", status: "CONNECTOR_SYNC_STATUS_CANCELLED", startedAt: "2026-12-01T10:00:00Z" }); // "Tables it finished keep their new data"
+ * syncSummary({ id: "s", error: "bad key" }); // "bad key"
+ */
+export function syncSummary(s: ConnectorSync) {
+  const cancelled = cancelledNote(s);
+  if (s.error && !cancelled) return s.error;
+  if (cancelled === CANCELLED_UNRUN_NOTE) return cancelled;
+  return (
+    [
+      cancelled,
+      s.finishedAt && `Took ${syncDuration(s)}`,
+      (s.attempts || 0) > 1 && `${s.attempts} attempts`,
+    ]
+      .filter(Boolean)
+      .join(" · ") || "—"
+  );
 }
 
 /**
@@ -805,6 +879,8 @@ export function syncBadge(
       return { status: "succeeded", label: "Synced" };
     case "CONNECTOR_SYNC_STATUS_FAILED":
       return { status: "failed", label: "Failed" };
+    case "CONNECTOR_SYNC_STATUS_CANCELLED":
+      return { status: "canceled", label: "Cancelled" };
     default:
       return { status: "draft", label: "Not synced" };
   }

@@ -421,6 +421,7 @@ var uses = map[string]Use{
 	foundryv1.FoundryService_DeleteConnector_FullMethodName:               EditOf(AreaConnectors),
 	foundryv1.FoundryService_SyncConnector_FullMethodName:                 EditOf(AreaConnectors),
 	foundryv1.FoundryService_GetConnectorSync_FullMethodName:              ViewOf(AreaConnectors),
+	foundryv1.FoundryService_CancelConnectorSync_FullMethodName:           EditOf(AreaConnectors),
 	foundryv1.FoundryService_ListConnectorSyncs_FullMethodName:            ViewOf(AreaConnectors),
 	foundryv1.FoundryService_StartConnectorSignIn_FullMethodName:          EditOf(AreaConnectors),
 	foundryv1.FoundryService_GetConnectorSignIn_FullMethodName:            ViewOf(AreaConnectors),

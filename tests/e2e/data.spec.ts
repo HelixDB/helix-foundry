@@ -2863,6 +2863,88 @@ test("gates a database connection's syncs once the workspace leaves Pro", async 
   await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
 });
 
+test("cancels a live sync, and the connection syncs again", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/data/connections/conn_acme_stripe");
+  await header(page).getByRole("button", { name: "Sync now" }).click();
+  await expect(
+    header(page).getByRole("button", { name: "Syncing…" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Cancel sync" }).click();
+  // The confirm says what stops and what it keeps.
+  const confirm = page.getByRole("dialog", { name: "Cancel this sync?" });
+  await expect(
+    confirm.getByText("Tables it has already read keep their new data"),
+  ).toBeVisible();
+  await confirm.getByRole("button", { name: "Keep syncing" }).click();
+  await expect(confirm).toHaveCount(0);
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Cancel sync" }).click();
+  await confirm.getByRole("button", { name: "Cancel sync" }).click();
+  await expect(page.getByText("Sync cancelled")).toBeVisible();
+  await expect(
+    header(page).getByText("Cancelled", { exact: true }),
+  ).toBeVisible();
+  // Past the time it would have taken, it stays cancelled, and nothing live
+  // is left to cancel.
+  await page.waitForTimeout(3000);
+  await expect(
+    header(page).getByText("Cancelled", { exact: true }),
+  ).toBeVisible();
+  // Its row, and its details, say the tables it finished keep their data.
+  const row = page
+    .getByRole("grid", { name: "Recent syncs" })
+    .getByRole("row")
+    .filter({ hasText: "Tables it finished keep their new data" });
+  await expect(row).toHaveCount(1);
+  await row.click();
+  const details = page.getByRole("dialog", { name: "Sync details" });
+  await expect(
+    details.getByText("Tables it finished keep their new data."),
+  ).toBeVisible();
+  await details
+    .getByRole("button", { name: "Close" })
+    .filter({ hasText: "Close" })
+    .click();
+  await expect(details).toHaveCount(0);
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await expect(page.getByRole("menuitem", { name: "Cancel sync" })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press("Escape");
+  await header(page).getByRole("button", { name: "Sync now" }).click();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+});
+
+test("closes Cancel sync's confirm once its sync ends, cancelling nothing", async ({
+  page,
+}) => {
+  const cancels: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith(":cancel")) cancels.push(r.url());
+  });
+  await signIn(page);
+  await page.goto("/data/connections/conn_acme_stripe");
+  await header(page).getByRole("button", { name: "Sync now" }).click();
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Cancel sync" }).click();
+  const confirm = page.getByRole("dialog", { name: "Cancel this sync?" });
+  await expect(confirm).toBeVisible();
+  // The mock's sync ends while the owner reads: there is nothing left to
+  // cancel, so the confirm goes, sends nothing and says nothing was.
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(confirm).toHaveCount(0);
+  await expect(page.getByText("Sync cancelled")).toHaveCount(0);
+  expect(cancels).toEqual([]);
+});
+
 test("shows a failed sync, refuses a second live sync and deletes the connection", async ({
   page,
 }) => {

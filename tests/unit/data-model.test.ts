@@ -52,6 +52,7 @@ import {
   isHanaCloudHost,
   isKnownKind,
   isLiveSync,
+  liveSyncs,
   keyLabel,
   keySummary,
   kindFolders,
@@ -88,6 +89,10 @@ import {
   signInConfig,
   notionRowsProblem,
   syncBadge,
+  syncSummary,
+  cancelledNote,
+  CANCELLED_SYNC_NOTE,
+  CANCELLED_UNRUN_NOTE,
   tableRows,
   tableSelection,
   textFieldChoices,
@@ -282,8 +287,123 @@ describe("syncs", () => {
     expect(isLiveSync(sync({ status: "CONNECTOR_SYNC_STATUS_FAILED" }))).toBe(
       false,
     );
+    expect(
+      isLiveSync(sync({ status: "CONNECTOR_SYNC_STATUS_CANCELLED" })),
+    ).toBe(false);
     expect(isLiveSync(null)).toBe(false);
     expect(isLiveSync(undefined)).toBe(false);
+  });
+
+  // Cancel sync stops them newest first: the follow-up before the sync it
+  // waits behind, each once, the polled copy over the history's.
+  it("lists a connection's live syncs, newest first", () => {
+    const running = sync({
+        id: "s1",
+        status: "CONNECTOR_SYNC_STATUS_RUNNING",
+        createdAt: "2026-10-18T12:00:00Z",
+      }),
+      followUp = sync({
+        id: "s2",
+        status: "CONNECTOR_SYNC_STATUS_QUEUED",
+        createdAt: "2026-10-18T12:01:00Z",
+      }),
+      done = sync({
+        id: "s0",
+        status: "CONNECTOR_SYNC_STATUS_SUCCEEDED",
+        createdAt: "2026-10-18T11:00:00Z",
+      }),
+      cancelled = sync({
+        id: "s3",
+        status: "CONNECTOR_SYNC_STATUS_CANCELLED",
+        createdAt: "2026-10-18T12:02:00Z",
+      });
+    expect(
+      liveSyncs(running, [cancelled, followUp, running, done]).map((s) => s.id),
+    ).toEqual(["s2", "s1"]);
+    expect(liveSyncs(followUp, [running, done]).map((s) => s.id)).toEqual([
+      "s2",
+      "s1",
+    ]);
+    // The polled copy says it ended: the history's stale copy isn't live.
+    expect(
+      liveSyncs({ ...running, status: "CONNECTOR_SYNC_STATUS_SUCCEEDED" }, [
+        running,
+      ]),
+    ).toEqual([]);
+    expect(liveSyncs(null, [])).toEqual([]);
+    expect(liveSyncs(undefined, [done, cancelled])).toEqual([]);
+  });
+
+  // A cancelled sync is rolled back no more than a failed one: its row says
+  // the tables it finished keep their new data, never an earlier attempt's
+  // error, which its details show.
+  it("sums a sync up for its Recent syncs row", () => {
+    const at = {
+      startedAt: "2026-10-18T12:00:00Z",
+      finishedAt: "2026-10-18T12:00:04Z",
+    };
+    expect(
+      syncSummary(sync({ status: "CONNECTOR_SYNC_STATUS_CANCELLED", ...at })),
+    ).toBe(`${CANCELLED_SYNC_NOTE} · Took 4s`);
+    expect(
+      syncSummary(
+        sync({
+          status: "CONNECTOR_SYNC_STATUS_CANCELLED",
+          error: "Stripe timed out",
+          attempts: 2,
+          ...at,
+        }),
+      ),
+    ).toBe(`${CANCELLED_SYNC_NOTE} · Took 4s · 2 attempts`);
+    // Cancelled while queued, before any attempt ran: it changed nothing,
+    // and how long it waited isn't how long it ran.
+    expect(
+      syncSummary(sync({ status: "CONNECTOR_SYNC_STATUS_CANCELLED" })),
+    ).toBe("Cancelled before it ran; no table changed");
+    expect(
+      syncSummary(
+        sync({
+          status: "CONNECTOR_SYNC_STATUS_CANCELLED",
+          finishedAt: "2026-10-18T12:00:01Z",
+        }),
+      ),
+    ).toBe(CANCELLED_UNRUN_NOTE);
+    expect(
+      syncSummary(
+        sync({
+          status: "CONNECTOR_SYNC_STATUS_FAILED",
+          error: "bad key",
+          attempts: 3,
+          ...at,
+        }),
+      ),
+    ).toBe("bad key");
+    expect(
+      syncSummary(
+        sync({ status: "CONNECTOR_SYNC_STATUS_SUCCEEDED", attempts: 1, ...at }),
+      ),
+    ).toBe("Took 4s");
+    expect(syncSummary(sync({ status: "CONNECTOR_SYNC_STATUS_QUEUED" }))).toBe(
+      "—",
+    );
+  });
+
+  // A cancelled sync that ran keeps the tables it finished (startedAt is its
+  // first attempt's, kept while it retries); one that never ran kept
+  // nothing; no other sync has a note.
+  it("says what a cancelled sync kept", () => {
+    const cancelled = "CONNECTOR_SYNC_STATUS_CANCELLED" as const;
+    expect(
+      cancelledNote({ status: cancelled, startedAt: "2026-10-18T12:00:00Z" }),
+    ).toBe(CANCELLED_SYNC_NOTE);
+    expect(cancelledNote({ status: cancelled })).toBe(CANCELLED_UNRUN_NOTE);
+    expect(
+      cancelledNote({
+        status: "CONNECTOR_SYNC_STATUS_FAILED",
+        startedAt: "2026-10-18T12:00:00Z",
+      }),
+    ).toBeUndefined();
+    expect(cancelledNote({})).toBeUndefined();
   });
 
   it("badges every state", () => {
@@ -307,6 +427,9 @@ describe("syncs", () => {
     expect(syncBadge(sync({ status: "CONNECTOR_SYNC_STATUS_FAILED" }))).toEqual(
       { status: "failed", label: "Failed" },
     );
+    expect(
+      syncBadge(sync({ status: "CONNECTOR_SYNC_STATUS_CANCELLED" })),
+    ).toEqual({ status: "canceled", label: "Cancelled" });
   });
 
   it("calls a queued sync that already ran and waits for later a retry", () => {

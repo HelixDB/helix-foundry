@@ -135,6 +135,8 @@ const (
 	ConnectorSyncRunning   ConnectorSyncStatus = "running"
 	ConnectorSyncSucceeded ConnectorSyncStatus = "succeeded"
 	ConnectorSyncFailed    ConnectorSyncStatus = "failed"
+	// ConnectorSyncCancelled is a sync someone stopped (CancelConnectorSync).
+	ConnectorSyncCancelled ConnectorSyncStatus = "cancelled"
 )
 
 // ConnectorSync is one run copying a connector's tables to S3, and the
