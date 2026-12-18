@@ -48,8 +48,7 @@ function eventsKindTests(text: string): string[] {
     if (i > 0 && DEFINITIONS.test(lines[i - 1])) return [];
     const refused =
       (COMPARES.test(line) && /kind/i.test(line)) ||
-      (/case\s+"events"\s*:/.test(line) &&
-        !near(i, 80, /case\s+"clay"\s*:/)) ||
+      (/case\s+"events"\s*:/.test(line) && !near(i, 80, /case\s+"clay"\s*:/)) ||
       (/"events"\s+in\b/.test(line) &&
         !/"clay"\s+in\b/.test(line) &&
         !near(i, 12, /"clay"\s+in\b/));
@@ -88,15 +87,15 @@ describe("event source kinds", () => {
       '  case "events":', // 12
       '  case "clay":', // 13
       "}", // 14
-      'if ("events" in config) read(config.events);', // 15
-      'const s = "events" in c ? c.events : "clay" in c ? c.clay : undefined;', // 16
-      ' * e.kind === "events"', // 17
+      'const s = "events" in c ? c.events : "clay" in c ? c.clay : undefined;', // 15
+      ' * e.kind === "events"', // 16
+      'if ("events" in config) read(config.events);', // 17
     ].join("\n");
     expect(eventsKindTests(src).map((p) => p.split(":")[0])).toEqual([
       "1",
       "2",
       "9",
-      "15",
+      "17",
     ]);
   });
 });

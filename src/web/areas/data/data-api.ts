@@ -218,7 +218,9 @@ export const setEventTextField = (
 ) =>
   updateConnector(workspaceId, source.id, {
     config:
-      source.kind === "clay" ? { clay: { textField } } : { events: { textField } },
+      source.kind === "clay"
+        ? { clay: { textField } }
+        : { events: { textField } },
   });
 
 export const deleteConnector = (workspaceId: string, connectorId: string) =>

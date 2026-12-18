@@ -609,8 +609,14 @@ test("opens Clay from the MCP's link and the palette, sets its text field on its
     (
       await mock.sendPieces(source, {
         pieces: [
-          { id: "acme.example", data: { domain: "acme.example", summary: "Acme makes anvils." } },
-          { id: "globex.example", data: { domain: "globex.example", summary: "Globex sells." } },
+          {
+            id: "acme.example",
+            data: { domain: "acme.example", summary: "Acme makes anvils." },
+          },
+          {
+            id: "globex.example",
+            data: { domain: "globex.example", summary: "Globex sells." },
+          },
         ],
       })
     ).status,
