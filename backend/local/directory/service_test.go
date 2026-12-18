@@ -2,11 +2,14 @@ package directory_test
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -15,6 +18,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/local/directory"
 	directoryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/directory/v1"
 	"github.com/helixdb/helix-foundry/backend/ports"
+	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 )
 
 func wantCode(t *testing.T, err error, want codes.Code, contains string) {
@@ -198,6 +202,219 @@ func TestGetWorkspace(t *testing.T) {
 	wantCode(t, err, codes.NotFound, "workspace not found")
 	_, err = svc.GetWorkspace(ctx, &directoryv1.GetWorkspaceRequest{})
 	wantCode(t, err, codes.InvalidArgument, "id is required")
+}
+
+// fakeData is Foundry's side of a delete: it records what it is asked,
+// refuses while refuse is set, and finds a sync live the first busy times
+// it is asked to empty a workspace.
+type fakeData struct {
+	refuse  error
+	busy    int
+	stopped map[string][]string
+	emptied []string
+	// emptying, if set, runs as Empty is asked.
+	emptying func()
+}
+
+func (f *fakeData) Stop(_ context.Context, tx *sql.Tx, workspaceID string, tenants []string) error {
+	if tx == nil {
+		return errors.New("no transaction")
+	}
+	if f.refuse != nil {
+		return f.refuse
+	}
+	if f.stopped == nil {
+		f.stopped = map[string][]string{}
+	}
+	f.stopped[workspaceID] = tenants
+	return nil
+}
+
+func (f *fakeData) Empty(_ context.Context, workspaceID string) error {
+	f.emptied = append(f.emptied, workspaceID)
+	if f.emptying != nil {
+		f.emptying()
+	}
+	if f.busy > 0 {
+		f.busy--
+		return directory.ErrSyncLive
+	}
+	return nil
+}
+
+func rowOf(t *testing.T, id string) (status, slug string, deleted bool) {
+	t.Helper()
+	if err := testDB.QueryRow(`SELECT status, slug, deleted_at IS NOT NULL FROM workspaces WHERE id = ?`, id).Scan(&status, &slug, &deleted); err != nil {
+		t.Fatal(err)
+	}
+	return status, slug, deleted
+}
+
+// Deleting a workspace ends it for good, as a hosted delete does, and
+// leaves the install's other workspaces as they were.
+func TestDeleteWorkspace(t *testing.T) {
+	defer directory.SetEmptyWait(time.Millisecond)()
+	st := needDB(t)
+	svc := newService(st, "")
+	ctx := asOwner(t, st)
+	test, kept := createWorkspace(t, ctx, svc, "connector-test"), createWorkspace(t, ctx, svc, "acme")
+
+	// Without Foundry's side, an install deletes nothing.
+	_, err := svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{Id: test.GetId()})
+	wantCode(t, err, codes.Unimplemented, "doesn't delete workspaces")
+
+	data := &fakeData{}
+	svc.EnableDeletes(data)
+	project, err := st.CreateProject(ctx, test.GetId(), "default", "Default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenant, err := st.CreateTenant(ctx, project, "sales", "sales")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := st.Owner(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, testKey, err := st.CreateServiceCredential(ctx, test.GetId(), "test agent", owner.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, keptKey, err := st.CreateServiceCredential(ctx, kept.GetId(), "kept agent", owner.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Foundry's refusal is the caller's, and changes nothing.
+	data.refuse = status.Error(codes.FailedPrecondition, "the workspace has ontologies")
+	_, err = svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{Id: test.GetId()})
+	wantCode(t, err, codes.FailedPrecondition, "the workspace has ontologies")
+	if status, _, deleted := rowOf(t, test.GetId()); status != directory.StatusActive || deleted || len(data.emptied) != 0 {
+		t.Fatalf("refused: %s, deleted %v, emptied %v", status, deleted, data.emptied)
+	}
+	data.refuse = errors.New("the database went away")
+	_, err = svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{Id: test.GetId()})
+	wantCode(t, err, codes.Internal, "the database went away")
+	data.refuse = nil
+
+	// A sync that started as it was marked deleting is waited for.
+	data.busy = 2
+	got, err := svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{Id: test.GetId()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetId() != test.GetId() || got.GetSlug() != "connector-test" || got.GetStatus() != directoryv1.ResourceStatus_RESOURCE_STATUS_DELETED ||
+		got.GetTimestamps().GetDeletedAt() == nil {
+		t.Fatalf("deleted = %v", got)
+	}
+	if tenants := data.stopped[test.GetId()]; len(tenants) != 1 || tenants[0] != tenant.ID {
+		t.Fatalf("stopped with databases %v", data.stopped)
+	}
+	if len(data.emptied) != 3 {
+		t.Fatalf("emptied %v", data.emptied)
+	}
+	// Its row is deleted as Foundry's store reads it (store.Workspaces),
+	// and gives its slug back.
+	if status, slug, deleted := rowOf(t, test.GetId()); status != directory.StatusDeleted || !deleted || slug != "~"+test.GetId() {
+		t.Fatalf("row = %s, %s, deleted %v", status, slug, deleted)
+	}
+	// It is gone from every read, and its agents' keys sign in no more.
+	_, err = svc.GetWorkspace(ctx, &directoryv1.GetWorkspaceRequest{Id: test.GetId()})
+	wantCode(t, err, codes.NotFound, "workspace not found")
+	list, err := svc.ListWorkspaces(ctx, &directoryv1.ListWorkspacesRequest{})
+	if err != nil || len(list.GetWorkspaces()) != 1 || list.GetWorkspaces()[0].GetId() != kept.GetId() {
+		t.Fatalf("list = %v, %v", list, err)
+	}
+	me, err := svc.Whoami(ctx, &directoryv1.WhoamiRequest{})
+	if err != nil || len(me.GetWorkspaces()) != 1 || me.GetWorkspaces()[0].GetWorkspaceId() != kept.GetId() {
+		t.Fatalf("whoami = %v, %v", me, err)
+	}
+	if _, err := st.AuthenticateServiceCredential(ctx, testKey); !errors.Is(err, foundrystore.ErrNotFound) {
+		t.Fatalf("the deleted workspace's key = %v", err)
+	}
+	// The other workspace, and its key, are as they were.
+	if again, err := svc.GetWorkspace(ctx, &directoryv1.GetWorkspaceRequest{Id: kept.GetId()}); err != nil || !proto.Equal(again, kept) {
+		t.Fatalf("kept = %v, %v; want %v", again, err, kept)
+	}
+	if c, err := st.AuthenticateServiceCredential(ctx, keptKey); err != nil || c.WorkspaceID != kept.GetId() {
+		t.Fatalf("the kept workspace's key = %v, %v", c, err)
+	}
+	// Its slug is free for a new workspace, which is another.
+	if again := createWorkspace(t, ctx, svc, "connector-test"); again.GetId() == test.GetId() {
+		t.Fatal("a new workspace took the deleted one's id")
+	}
+
+	_, err = svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{Id: test.GetId()})
+	wantCode(t, err, codes.FailedPrecondition, "is already deleted")
+	_, err = svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{Id: "01J00000000000000000000000"})
+	wantCode(t, err, codes.NotFound, "workspace not found")
+	_, err = svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{})
+	wantCode(t, err, codes.InvalidArgument, "id is required")
+}
+
+// A sync still running after the waits leaves the workspace being deleted,
+// and the next delete goes on from there, without stopping it again.
+func TestDeleteWorkspaceGoesOn(t *testing.T) {
+	defer directory.SetEmptyWait(time.Millisecond)()
+	st := needDB(t)
+	svc := newService(st, "")
+	ctx := asOwner(t, st)
+	w := createWorkspace(t, ctx, svc, "acme")
+	data := &fakeData{busy: 5}
+	svc.EnableDeletes(data)
+
+	_, err := svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{Id: w.GetId()})
+	wantCode(t, err, codes.Aborted, "delete it again once the sync ends")
+	if status, slug, deleted := rowOf(t, w.GetId()); status != directory.StatusDeleting || deleted || slug != "acme" {
+		t.Fatalf("row = %s, %s, deleted %v", status, slug, deleted)
+	}
+	if len(data.emptied) != 5 {
+		t.Fatalf("emptied %d times", len(data.emptied))
+	}
+	_, err = svc.GetWorkspace(ctx, &directoryv1.GetWorkspaceRequest{Id: w.GetId()})
+	if err != nil {
+		t.Fatalf("a workspace being deleted is still read: %v", err)
+	}
+
+	data.stopped = nil
+	data.refuse = errors.New("stop isn't asked twice")
+	got, err := svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{Id: w.GetId()})
+	if err != nil || got.GetStatus() != directoryv1.ResourceStatus_RESOURCE_STATUS_DELETED {
+		t.Fatalf("deleted = %v, %v", got, err)
+	}
+	if status, _, deleted := rowOf(t, w.GetId()); status != directory.StatusDeleted || !deleted {
+		t.Fatalf("row = %s, deleted %v", status, deleted)
+	}
+
+	// A call that ends while it waits for the sync ends there, the
+	// workspace left being deleted for the next.
+	other := createWorkspace(t, ctx, svc, "globex")
+	cancelled, cancel := context.WithCancel(ctx)
+	defer cancel()
+	data.refuse, data.busy, data.emptied, data.emptying = nil, 5, nil, cancel
+	_, err = svc.DeleteWorkspace(cancelled, &directoryv1.DeleteWorkspaceRequest{Id: other.GetId()})
+	if status.Code(err) != codes.Canceled || len(data.emptied) != 1 {
+		t.Fatalf("cancelled = %v, emptied %d times", err, len(data.emptied))
+	}
+	if status, _, deleted := rowOf(t, other.GetId()); status != directory.StatusDeleting || deleted {
+		t.Fatalf("row = %s, deleted %v", status, deleted)
+	}
+}
+
+// A team install has one workspace, which it never deletes.
+func TestTeamInstallDeletesNoWorkspace(t *testing.T) {
+	st := needDB(t)
+	svc := newService(st, "")
+	ctx := asOwner(t, st)
+	w := createWorkspace(t, ctx, svc, "acme")
+	svc.EnableDeletes(&fakeData{})
+	svc.EnableTeam(directory.TeamPolicy{}, "Acme")
+	_, err := svc.DeleteWorkspace(ctx, &directoryv1.DeleteWorkspaceRequest{Id: w.GetId()})
+	wantCode(t, err, codes.FailedPrecondition, "this install has one workspace")
+	if got, err := st.Workspace(ctx, w.GetId()); err != nil || !got.Live() {
+		t.Fatalf("workspace = %v, %v", got, err)
+	}
 }
 
 func TestListWorkspacesPages(t *testing.T) {

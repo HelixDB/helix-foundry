@@ -32,6 +32,8 @@ import (
 	"fmt"
 
 	"github.com/pressly/goose/v3"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/helixdb/helix-foundry/backend/local/directory"
 	directorymigrations "github.com/helixdb/helix-foundry/backend/local/directory/migrations"
@@ -88,4 +90,65 @@ func (Workspaces) Deleting(ctx context.Context, q store.Executor, id string) (bo
 		return false, store.ErrNotFound
 	}
 	return deleting, err
+}
+
+// FoundryWorkspaces is Foundry's side of deleting a standalone install's
+// workspace (directory.WorkspaceData), over Foundry's store on the same
+// database, as a hosted control plane's delete runs it.
+type FoundryWorkspaces struct{ Store store.Store }
+
+var _ directory.WorkspaceData = FoundryWorkspaces{}
+
+// Stop refuses deleting a workspace that holds an ontology, or a deleted
+// one still deleting what its loads wrote: every ontology loads into the
+// install's one HelixDB, so its data goes only with its own delete. It
+// refuses one with a sync of a connector queued or running too, as deleting
+// a connector does. Otherwise it stops the workspace's Foundry work
+// (store.CancelWorkspaceFoundryWork), in tx.
+func (f FoundryWorkspaces) Stop(ctx context.Context, tx *sql.Tx, workspaceID string, tenants []string) error {
+	st := store.InTx(tx, Workspaces{})
+	live, _, err := st.ListFoundryOntologies(ctx, workspaceID, "", 1)
+	if err != nil {
+		return fmt.Errorf("list ontologies: %w", err)
+	}
+	if len(live) > 0 {
+		return status.Errorf(codes.FailedPrecondition,
+			"the workspace has ontologies, such as %q: delete them first, which deletes what their loads wrote to the database", live[0].Name)
+	}
+	for _, tenant := range tenants {
+		_, err := st.GetFoundryOntologyByTenant(ctx, tenant)
+		switch {
+		case err == nil:
+			return status.Error(codes.FailedPrecondition,
+				"the workspace's deleted ontologies are still deleting what their loads wrote to the database: delete it once they're done")
+		case !errors.Is(err, store.ErrNotFound):
+			return fmt.Errorf("read database %s's ontology: %w", tenant, err)
+		}
+	}
+	connectors, err := st.ListConnectors(ctx, workspaceID)
+	if err != nil {
+		return fmt.Errorf("list connectors: %w", err)
+	}
+	for _, c := range connectors {
+		_, err := st.GetActiveConnectorSync(ctx, workspaceID, c.ID)
+		switch {
+		case err == nil:
+			return status.Errorf(codes.FailedPrecondition,
+				"a sync of the workspace's connector %q is queued or running: delete it once the sync ends", c.Name)
+		case !errors.Is(err, store.ErrNotFound):
+			return fmt.Errorf("read connector %s's sync: %w", c.ID, err)
+		}
+	}
+	return st.CancelWorkspaceFoundryWork(ctx, workspaceID)
+}
+
+// Empty deletes the workspace's connectors with the tables and documents
+// their syncs wrote (store.DeleteWorkspaceConnectors): directory.ErrSyncLive
+// while a sync of one is live.
+func (f FoundryWorkspaces) Empty(ctx context.Context, workspaceID string) error {
+	err := f.Store.DeleteWorkspaceConnectors(ctx, workspaceID)
+	if errors.Is(err, store.ErrConflict) {
+		return directory.ErrSyncLive
+	}
+	return err
 }

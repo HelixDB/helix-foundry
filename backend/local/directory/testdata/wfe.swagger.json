@@ -1,7 +1,7 @@
 {
   "swagger": "2.0",
   "info": {
-    "title": "The Helix WFE routes a standalone install serves (DirectoryService), from the Foundry site's contract/wfe.swagger.json, and the member and invitation routes a team install serves, from hosted Helix's pb/gen/openapiv2/helix/wfe/v1/wfe.swagger.json",
+    "title": "The Helix WFE routes a standalone install serves (DirectoryService), from the Foundry site's contract/wfe.swagger.json, and the member and invitation routes a team install serves and the workspace delete a standalone install serves, from hosted Helix's pb/gen/openapiv2/helix/wfe/v1/wfe.swagger.json",
     "version": "version not set"
   },
   "paths": {
@@ -113,6 +113,34 @@
     "/v1/workspaces/{id}": {
       "get": {
         "operationId": "WfeService_GetWorkspace",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1Workspace"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "WfeService"
+        ]
+      },
+      "delete": {
+        "operationId": "WfeService_DeleteWorkspace",
         "responses": {
           "200": {
             "description": "A successful response.",
@@ -888,7 +916,7 @@
           "type": "string"
         }
       },
-      "description": "ApiKey is one gateway bearer key (cluster- or tenant-scoped). The raw\ntoken is never returned here \u2014 it is handed out exactly once at creation."
+      "description": "ApiKey is one gateway bearer key (cluster- or tenant-scoped). The raw\ntoken is never returned here — it is handed out exactly once at creation."
     },
     "v1ApiKeyStatus": {
       "type": "string",

@@ -47,6 +47,7 @@ var methods = map[string]check{
 	directoryv1.DirectoryService_ListWorkspaces_FullMethodName:           checkHandler,
 	directoryv1.DirectoryService_CreateWorkspace_FullMethodName:          checkHandler,
 	directoryv1.DirectoryService_GetWorkspace_FullMethodName:             checkHandler,
+	directoryv1.DirectoryService_DeleteWorkspace_FullMethodName:          checkHandler,
 	directoryv1.DirectoryService_ListProjects_FullMethodName:             checkWorkspace,
 	directoryv1.DirectoryService_CreateProject_FullMethodName:            checkWorkspace,
 	directoryv1.DirectoryService_ListTenants_FullMethodName:              checkHandler,

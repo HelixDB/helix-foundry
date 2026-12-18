@@ -183,6 +183,7 @@ func run(parent context.Context, cfg *Config) error {
 	}
 
 	st := store.NewMySQL(db, local.Workspaces{})
+	directorySvc.EnableDeletes(local.FoundryWorkspaces{Store: st})
 	rebuildsOwed, err := local.RebuildOwedLoads(ctx, db, st, logger)
 	if err != nil {
 		return err

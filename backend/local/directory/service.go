@@ -2,6 +2,7 @@ package directory
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,6 +69,9 @@ type Service struct {
 	// sendsEmail is whether the install emails (EnableMail), which Whoami
 	// says.
 	sendsEmail bool
+	// data is Foundry's side of deleting a workspace (EnableDeletes); nil
+	// refuses DeleteWorkspace.
+	data WorkspaceData
 }
 
 // teamService is what a team install's directory serves by.
@@ -253,6 +257,101 @@ func (s *Service) GetWorkspace(ctx context.Context, req *directoryv1.GetWorkspac
 	}
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "get workspace: %v", err)
+	}
+	return workspaceProto(w), nil
+}
+
+// WorkspaceData is what deleting a workspace asks of Foundry's data (package
+// local's FoundryWorkspaces).
+type WorkspaceData interface {
+	// Stop runs in the transaction that marks the workspace deleting, under
+	// its row's lock, given its databases: a status error refuses the delete
+	// while the workspace holds what it must let go of first, and otherwise
+	// Foundry's work for it stops.
+	Stop(ctx context.Context, tx *sql.Tx, workspaceID string, tenants []string) error
+	// Empty deletes the workspace's connectors with what their syncs wrote:
+	// ErrSyncLive while a sync of one is live.
+	Empty(ctx context.Context, workspaceID string) error
+}
+
+// ErrSyncLive is WorkspaceData.Empty's while a sync of one of the
+// workspace's connectors is queued or running.
+var ErrSyncLive = errors.New("directory: a sync of the workspace's connectors is live")
+
+// EnableDeletes serves DeleteWorkspace, with data as Foundry's side of it.
+func (s *Service) EnableDeletes(data WorkspaceData) { s.data = data }
+
+// emptyTries and emptyWait bound how long DeleteWorkspace waits for a sync
+// that started as the workspace was marked deleting: it fails at its start
+// (syncer.Run), and then ends.
+var (
+	emptyTries = 5
+	emptyWait  = 2 * time.Second
+)
+
+// DeleteWorkspace deletes a standalone install's workspace, in the steps a
+// hosted control plane's delete takes, each safe to repeat:
+//  1. Under its row's lock, refuse while it holds what must go first
+//     (WorkspaceData.Stop), else stop Foundry's work for it and mark it
+//     deleting: Foundry treats it as gone from then on.
+//  2. Delete its connectors with the tables and documents their syncs wrote,
+//     which the sync worker's sweep removes from storage.
+//  3. Mark it deleted, giving its slug back.
+//
+// A delete that stops after step 1 (a sync still running) leaves it being
+// deleted, and the next delete goes on from step 2. The front end lets only
+// the owner call it: an agent's key is refused before it gets here. A team
+// install has one workspace, which it never deletes.
+func (s *Service) DeleteWorkspace(ctx context.Context, req *directoryv1.DeleteWorkspaceRequest) (*directoryv1.Workspace, error) {
+	if s.team != nil {
+		return nil, status.Error(codes.FailedPrecondition, "this install has one workspace")
+	}
+	if s.data == nil {
+		return nil, status.Error(codes.Unimplemented, "this install doesn't delete workspaces")
+	}
+	id := req.GetId()
+	if id == "" {
+		return nil, status.Error(codes.InvalidArgument, "id is required")
+	}
+	_, err := s.store.StartDeletingWorkspace(ctx, id, func(tx *sql.Tx, tenants []string) error {
+		return s.data.Stop(ctx, tx, id, tenants)
+	})
+	switch {
+	case err == nil:
+	case errors.Is(err, store.ErrNotFound):
+		return nil, status.Error(codes.NotFound, "workspace not found")
+	case errors.Is(err, ErrWorkspaceDeleted):
+		return nil, status.Errorf(codes.FailedPrecondition, "workspace %s is already deleted", id)
+	case status.Code(err) != codes.Unknown:
+		// Stop's refusal.
+		return nil, err
+	default:
+		return nil, status.Errorf(codes.Internal, "delete workspace: %v", err)
+	}
+	for try := 1; ; try++ {
+		err = s.data.Empty(ctx, id)
+		if !errors.Is(err, ErrSyncLive) || try == emptyTries {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, status.FromContextError(ctx.Err()).Err()
+		case <-time.After(emptyWait):
+		}
+	}
+	switch {
+	case errors.Is(err, ErrSyncLive):
+		return nil, status.Error(codes.Aborted,
+			"the workspace is being deleted, but a sync of one of its connectors is still running: delete it again once the sync ends")
+	case err != nil:
+		return nil, status.Errorf(codes.Internal, "delete the workspace's connectors: %v", err)
+	}
+	w, err := s.store.FinishDeletingWorkspace(ctx, id)
+	switch {
+	case errors.Is(err, ErrWorkspaceDeleted):
+		return nil, status.Errorf(codes.FailedPrecondition, "workspace %s is already deleted", id)
+	case err != nil:
+		return nil, status.Errorf(codes.Internal, "delete workspace: %v", err)
 	}
 	return workspaceProto(w), nil
 }
