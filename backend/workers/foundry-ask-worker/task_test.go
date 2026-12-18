@@ -189,6 +189,24 @@ type memStore struct {
 	// defaults); answerErr fails reading them.
 	answerSettings map[string]model.FoundryAnswerSettings
 	answerErr      error
+	// reconciles are the versions ReconcileFoundryLoadMarker puts the load
+	// at (a move it records), and reconciled the versions it was asked for.
+	reconciles map[string]bool
+	reconciled []string
+}
+
+// ReconcileFoundryLoadMarker answers reconciles, putting the load's marker at
+// its version when that is the version asked for, as the store drops a fold's
+// lost move.
+func (s *memStore) ReconcileFoundryLoadMarker(_ context.Context, loadID, storedVersion string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reconciled = append(s.reconciled, storedVersion)
+	ok := s.reconciles[storedVersion]
+	if ok && s.load != nil && s.load.ID == loadID && s.load.VersionLabel() == storedVersion {
+		s.load.MarkerVersion = s.load.Version
+	}
+	return ok, nil
 }
 
 func (s *memStore) GetFoundryAnswerSettings(_ context.Context, workspaceID string) (model.FoundryAnswerSettings, error) {
@@ -1060,6 +1078,81 @@ func TestAnswerOfALoadMovedInPlace(t *testing.T) {
 			t.Fatalf("scope %s, want a route from what the split kept", got)
 		}
 	})
+}
+
+// A load whose reload folded its marker and stopped before its move was
+// dropped: the agent finds it under the version it is read at, the store
+// puts its row right, and the question is asked once more by that label.
+func TestAnswerAfterALostFold(t *testing.T) {
+	mismatch := failedResult(ontologyagent.AskLoadMismatch)
+	// asks answers each call with the next of results.
+	asks := func(results ...string) func(string, agentv1.Agent_AskServer) error {
+		n := 0
+		return func(req string, stream agentv1.Agent_AskServer) error {
+			n++
+			return answer(results[min(n, len(results))-1])(req, stream)
+		}
+	}
+	t.Run("asks again once the store put the load right", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.load.MarkerVersion = 2
+		h.store.reconciles = map[string]bool{"foundry-v3": true}
+		h.agent.ask = asks(mismatch, answeredResult)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered || string(settled[0].Result) != answeredResult {
+			t.Fatalf("settled %+v", settled)
+		}
+		// Charged both: what the first spent, and the second's answer.
+		if got := settled[0].Spend; got.USDMicros != 4_000+31_000 || got.InputTokens != 10+1500 || got.OutputTokens != 5+400 {
+			t.Fatalf("spend %+v", got)
+		}
+		calls := h.agent.calls()
+		if len(calls) != 2 {
+			t.Fatalf("%d asks", len(calls))
+		}
+		first, _ := decodeAsk(t, calls[0])
+		second, _ := decodeAsk(t, calls[1])
+		if first.OntologyVersion != "foundry-v2" || second.OntologyVersion != "foundry-v3" || second.RequestID != first.RequestID {
+			t.Fatalf("asked as %s, then %s", first.OntologyVersion, second.OntologyVersion)
+		}
+		if got := second.Limits.MaxUSD; got < 0.4959 || got > 0.4961 {
+			t.Fatalf("the second ask's cap is $%v: want what the first left of $0.50", second.Limits.MaxUSD)
+		}
+		if !slices.Equal(h.store.reconciled, []string{"foundry-v3"}) {
+			t.Fatalf("reconciled %v", h.store.reconciled)
+		}
+	})
+	t.Run("fails on a second mismatch", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.load.MarkerVersion = 2
+		h.store.reconciles = map[string]bool{"foundry-v3": true}
+		h.agent.ask = asks(mismatch)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || settled[0].RetryAt != nil ||
+			!strings.Contains(settled[0].Error, "another version") || settled[0].Spend.USDMicros != 8_000 {
+			t.Fatalf("settled %+v", settled)
+		}
+		if calls := h.agent.calls(); len(calls) != 2 {
+			t.Fatalf("%d asks, want one more and no further", len(calls))
+		}
+	})
+	for name, setup := range map[string]func(h *harness){
+		"a load whose row and marker agree": func(*harness) {},
+		"a move the store doesn't record":   func(h *harness) { h.store.load.MarkerVersion = 2 },
+	} {
+		t.Run(name+" is not asked again", func(t *testing.T) {
+			h := newHarness(t)
+			setup(h)
+			h.agent.ask = asks(mismatch, answeredResult)
+			settled := h.run(t, question(1))
+			if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || !strings.Contains(settled[0].Error, "another version") {
+				t.Fatalf("settled %+v", settled)
+			}
+			if calls := h.agent.calls(); len(calls) != 1 {
+				t.Fatalf("%d asks", len(calls))
+			}
+		})
+	}
 }
 
 func TestSharedReadProxy(t *testing.T) {
