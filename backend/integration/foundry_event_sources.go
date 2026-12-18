@@ -224,9 +224,6 @@ type ListFoundrySendSourcesOutput struct {
 	Sources      []FoundrySendSourceOutput `json:"sources"`
 }
 
-// ListFoundrySendSources lists the API sources of the Workspace the caller may send to: every one
-// for a person who may sync its connectors, and for a partner app's install (SourceSend) those its
-// grants cover, which Foundry narrows the list to.
 // EventSourceConfig is what an event source's config says of it, an API
 // source's (EventsConnectorConfig) or a Clay source's (ClayConnectorConfig)
 // alike: its description, its text field and the fields its sends learned.
@@ -245,6 +242,9 @@ func EventSourceConfigOf(c *foundryv1.ConnectorConfig) EventSourceConfig {
 	return c.GetEvents()
 }
 
+// ListFoundrySendSources lists the event sources (API and Clay sources) of the Workspace the
+// caller may send to: every one for a person who may sync its connectors, and for a partner app's
+// install (SourceSend) those its grants cover, which Foundry narrows the list to.
 func (s *Service) ListFoundrySendSources(
 	ctx context.Context, identity *Identity, call *Call, input FoundryWorkspaceInput,
 ) (ListFoundrySendSourcesOutput, int, error) {
