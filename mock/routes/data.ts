@@ -1040,6 +1040,7 @@ function responseConfig(
         apiKey: "",
         adAccountIds: settings.metaAds.adAccountIds || [],
         historyStart: settings.metaAds.historyStart || "",
+        productInsights: !!settings.metaAds.productInsights,
       },
     };
   if ("powerbi" in settings)

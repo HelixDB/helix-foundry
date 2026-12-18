@@ -447,6 +447,31 @@ func refused(err error, format string, args ...any) error {
 	return &RefusedError{Message: fmt.Sprintf(format, args...), Err: err}
 }
 
+// TableLimitError is one table that a source's own limit keeps from being
+// read whole: the source would leave rows out (Meta's catalog products past
+// an ad's product_id_limit), so the read can't store the table as complete.
+// The syncer fails that table alone, as it fails one over Foundry's row
+// limit: it keeps its snapshot, the other tables go on, and a followed
+// table is read in full again no sooner than a reconcile interval. Message
+// is written for the customer and names the table.
+type TableLimitError struct {
+	Message string
+	Err     error
+}
+
+func (e *TableLimitError) Error() string {
+	if e.Err == nil {
+		return e.Message
+	}
+	return e.Message + ": " + e.Err.Error()
+}
+
+func (e *TableLimitError) Unwrap() error { return e.Err }
+
+func tableLimit(err error, format string, args ...any) error {
+	return &TableLimitError{Message: fmt.Sprintf(format, args...), Err: err}
+}
+
 // AuthError is the provider rejecting the credential itself, not one
 // request: GitHub's HTTP 401, Linear's AUTHENTICATION_ERROR. It rides in the
 // RefusedError that words it for a key, so a caller that doesn't look for it

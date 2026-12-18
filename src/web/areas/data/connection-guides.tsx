@@ -537,6 +537,15 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         only the last 37 months; Foundry keeps the days it has read after that.
         Remove the system user, or its token, to revoke Foundry’s access.
       </li>
+      <li>
+        For catalog ads (Advantage+ catalog ads), tick{" "}
+        <strong>Catalog product insights</strong> to also sync each ad’s daily
+        results by product ID, with its attribution setting and each attribution
+        window, for this month and the one before, read again once a day. If
+        Meta returns its most products for one ad on a day, that table keeps
+        what it held rather than store an incomplete day, and the other tables
+        still sync.
+      </li>
     </ol>
   ),
   attio: () => (

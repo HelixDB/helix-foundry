@@ -74,7 +74,10 @@ func (k *metaAdsKind) Start(ctx context.Context, src Source, tables []Table) (St
 // from an ad's day) stays until the next full read, the daily reconcile. A
 // table the cursor doesn't follow is reset and read in full, and an object
 // table always is; a cursor of other accounts or another history start is
-// expired.
+// expired. Catalog product insights are never read again here: a product
+// report is Meta's heaviest, one day a report, and the daily reconcile's
+// full read reads their whole window (metaAdsReport.servedFrom) again, so
+// a change read reading them too would only read them twice.
 func (k *metaAdsKind) Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error) {
 	today := metaAdsDay(metaAdsNow())
 	var prev metaAdsCursor
@@ -104,7 +107,6 @@ func (k *metaAdsKind) Changes(ctx context.Context, src Source, tables []Table, c
 		return nil, fmt.Errorf("meta ads change cursor of other accounts or another history start: %w", ErrCursorExpired)
 	}
 	reread := slices.MinFunc([]time.Time{today.AddDate(0, 0, -metaAdsReread), since.AddDate(0, 0, -1)}, time.Time.Compare)
-	from := slices.MaxFunc([]time.Time{start, metaAdsServedFrom(today), reread}, time.Time.Compare)
 	for _, table := range tables {
 		r, ok := metaAdsReportOf(table.Name)
 		switch {
@@ -114,7 +116,10 @@ func (k *metaAdsKind) Changes(ctx context.Context, src Source, tables []Table, c
 		case !slices.Contains(prev.Tables, table.Name):
 			w.Reset(table.Name, "the table has no change cursor yet")
 			continue
+		case r.products:
+			continue
 		}
+		from := slices.MaxFunc([]time.Time{start, r.servedFrom(today), reread}, time.Time.Compare)
 		for _, a := range accounts {
 			if err := c.report(ctx, a.id, r, from, today, func(row map[string]any) error { return w.Upsert(table.Name, row) }); err != nil {
 				return nil, err

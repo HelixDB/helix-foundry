@@ -835,9 +835,9 @@ message KlaviyoConnectorConfig {
 // accounts, their campaigns, ad sets, ads and the ads' creatives, and daily
 // ad-level insights from history_start on (archived and deleted ads
 // included), also by age and gender, by country and by placement, and the
-// ads' actions by type. Values follow each ad set's attribution setting, as
-// Ads Manager shows them. Every sync reads the last 30 days of insights
-// again: Meta updates them for 28 days.
+// ads' actions by type, and, when chosen, by catalog product. Values follow
+// each ad set's attribution setting, as Ads Manager shows them. Every sync
+// reads the last 30 days of insights again: Meta updates them for 28 days.
 message MetaAdsConnectorConfig {
   // System user access token with the ads_read permission, made in Business
   // settings › Users › System users with expiry Never; write-only.
@@ -849,6 +849,13 @@ message MetaAdsConnectorConfig {
   // the connector was made. Meta serves only the last 37 months: earlier
   // days are never read, and days that age past them are kept as read.
   string history_start = 3;
+  // Also read catalog product insights (ad_insights_product_daily): each
+  // ad's day by product_id, as Meta writes it, with the ad set's
+  // attribution setting and the actions by window, for this month and the
+  // one before (older months are kept as read). A day where Meta returns
+  // its most products for an ad fails that table alone rather than store it
+  // as whole.
+  bool product_insights = 4;
 }
 
 // GoogleAdsConnectorConfig reads Google Ads accounts through the Google Ads

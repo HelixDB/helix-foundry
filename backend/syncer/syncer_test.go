@@ -2652,3 +2652,12 @@ func TestSyncerEventSourceResend(t *testing.T) {
 		t.Fatalf("documents = %v", got)
 	}
 }
+
+// A source's table limit met where no one table's full read can fail
+// alone (a change read) fails the sync with the kind's words, retried.
+func TestClassifyTableLimit(t *testing.T) {
+	err := classify(fmt.Errorf("read changes: %w", &connector.TableLimitError{Message: "table t keeps what it held"}))
+	if fl := failure(t, err); fl.Message != "table t keeps what it held" || fl.Permanent || fl.TablesFailed {
+		t.Fatalf("failure = %+v", fl)
+	}
+}

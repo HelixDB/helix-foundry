@@ -2666,6 +2666,7 @@ describe("credential forms", () => {
       apiKey: "",
       adAccountIds: "",
       historyStart: "",
+      productInsights: false,
     });
     const form = {
       ...emptyForm("meta_ads"),
@@ -2726,6 +2727,29 @@ describe("credential forms", () => {
       sourceSummary(connector({ kind: "meta_ads", config: { metaAds: {} } })),
     ).toBe("Every ad account");
     expect(configKind(stored)).toBe("meta_ads");
+  });
+
+  // Catalog product insights are sent only when ticked, and come back ticked.
+  it("sends a Meta Ads connection's choice of catalog product insights", () => {
+    const form = {
+      ...emptyForm("meta_ads"),
+      apiKey: "metaToken",
+      productInsights: true,
+    } as ConnectionForm;
+    expect(toConfig(form)).toEqual({
+      metaAds: { apiKey: "metaToken", adAccountIds: [], productInsights: true },
+    });
+    const stored = {
+      metaAds: { historyStart: "2026-01-01", productInsights: true },
+    };
+    expect(formFromConfig("meta_ads", stored)).toEqual({
+      ...emptyForm("meta_ads"),
+      historyStart: "2026-01-01",
+      productInsights: true,
+    });
+    expect(sourceSummary(connector({ kind: "meta_ads", config: stored }))).toBe(
+      "Every ad account · from 2026-01-01 · by product",
+    );
   });
 
   // Google Ads' form sends a JSON key as pasted, or builds authorized-user

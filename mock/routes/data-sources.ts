@@ -8257,8 +8257,18 @@ function discoverKlaviyo(
 // token: the ad accounts it is assigned (act_1234567890, Acme Shop, and
 // act_2345678901, Acme EU), their campaigns, ad sets, ads and creatives,
 // and each ad's daily insights, also by age and gender, country and
-// placement, and its actions by type.
+// placement, its actions by type, and, when the connection chooses them
+// (productInsights), by catalog product.
 const META_ADS_ACCOUNTS = ["1234567890", "2345678901"];
+// meta_ads.go's metaAdsFromActions, in its order: a product row carries
+// each, then each by attribution window.
+const META_ADS_PRODUCT_ACTIONS = [
+  "purchases",
+  "purchase_value",
+  "add_to_cart",
+  "initiate_checkout",
+  "landing_page_views",
+];
 // Who and which day every insights row is, as meta_ads.go's
 // metaAdsIDColumns: account_month is the account and the day's month.
 const META_ADS_ID_COLUMNS = [
@@ -8457,6 +8467,32 @@ const metaAdsObjects = [
     ],
     88_060,
   ),
+  // meta_ads.go's catalog product report: the metrics of a breakdown, the
+  // ad set's attribution setting, and each action metric by window.
+  object(
+    "ad_insights_product_daily",
+    ["ad_id", "date", "product_id"],
+    [
+      ...META_ADS_ID_COLUMNS,
+      "product_id",
+      "attribution_setting",
+      "account_currency",
+      "impressions",
+      "clicks",
+      "inline_link_clicks",
+      "spend",
+      "cpm",
+      "cpc",
+      "ctr",
+      ...META_ADS_PRODUCT_ACTIONS,
+      ...META_ADS_PRODUCT_ACTIONS.flatMap((m) =>
+        ["1d_click", "7d_click", "28d_click", "1d_view"].map(
+          (w) => `${m}_${w}`,
+        ),
+      ),
+    ],
+    61_240,
+  ),
 ];
 const metaAdsForeignKeys: Record<string, ConnectorForeignKey[]> = {
   campaigns: [fk("account_id", "ad_accounts")],
@@ -8507,8 +8543,9 @@ function metaAdsServedFrom(today: Date): string {
 
 // meta_ads.go's Prepare: a token of 32 to 512 letters and digits, ad
 // account ids as act_<digits> or <digits>, stored as digits, sorted and
-// once each, and a history start from 2010-01-01 to today, two years back
-// when left empty.
+// once each, a history start from 2010-01-01 to today, two years back
+// when left empty, and the choice of catalog product insights, kept only
+// when made.
 function prepareMetaAds(
   raw: MetaAdsConnectorConfig,
   workspaceId: string,
@@ -8549,7 +8586,11 @@ function prepareMetaAds(
   return {
     kind: "meta_ads",
     settings: {
-      metaAds: { ...(ids.length ? { adAccountIds: ids } : {}), historyStart },
+      metaAds: {
+        ...(ids.length ? { adAccountIds: ids } : {}),
+        historyStart,
+        ...(raw.productInsights ? { productInsights: true } : {}),
+      },
     },
     secret: token,
     workspaceId,
@@ -8560,10 +8601,14 @@ function prepareMetaAds(
 // ads_read, one containing "noaccount" is assigned no ad account (when
 // none is named), and a named account the mock lacks can't be read. A
 // history start before what Meta serves, and a token containing "devtier"
-// (an app on the development access tier), warn.
+// (an app on the development access tier), warn. Catalog product insights
+// are listed only when chosen; a test (not a sync's discovery, as the
+// backend probes them only in a test) of a token containing "noproducts"
+// then answers Meta's refusal of the product report.
 function discoverMetaAds(
   s: MetaAdsConnectorConfig,
   secret: string,
+  forSync: boolean,
 ): ConnectorDiscovery | SourceError {
   if (secret.includes("noperm"))
     return refused(
@@ -8575,6 +8620,10 @@ function discoverMetaAds(
       "the system user is assigned no ad account; assign one in Business settings › Accounts › Ad accounts",
     );
   const lost = named.find((id) => !META_ADS_ACCOUNTS.includes(id));
+  if (!lost && !forSync && s.productInsights && secret.includes("noproducts"))
+    return refused(
+      `Meta refused reading the catalog product insights of ad account act_${named[0] || META_ADS_ACCOUNTS[0]}: (#100) Param breakdowns[0] must be one of {age, gender, country, publisher_platform, platform_position}; turn off Catalog product insights to read the rest without them`,
+    );
   if (lost)
     return refused(
       `the system user can't read ad account act_${lost}; assign it the account with View performance or Full control in Business settings › Accounts › Ad accounts`,
@@ -8592,7 +8641,13 @@ function discoverMetaAds(
           ]
         : []),
     ];
-  const d = apiDiscovery(metaAdsObjects, metaAdsForeignKeys, () => true);
+  const d = apiDiscovery(
+    metaAdsObjects.filter(
+      (o) => s.productInsights || o.name !== "ad_insights_product_daily",
+    ),
+    metaAdsForeignKeys,
+    () => true,
+  );
   return warnings.length ? { ...d, warnings } : d;
 }
 
@@ -11645,7 +11700,7 @@ export function discover(
   }
   if ("klaviyo" in s) return discoverKlaviyo(s.klaviyo, src.secret);
   if ("metaAds" in s) {
-    const d = discoverMetaAds(s.metaAds, src.secret);
+    const d = discoverMetaAds(s.metaAds, src.secret, forSync);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   if ("databuddy" in s) {

@@ -22,7 +22,8 @@ import (
 //	{"token": "…", "ad_account_ids": ["act_123"], "history_start": "2026-09-01",
 //	 "seeded": {"campaigns": 1, "ad_sets": 1, "ads": 2, "ad_creatives": 1},
 //	 "seeded_details": {"campaign_ids": ["…"], "archived_ad_id": "…",
-//	   "spend_day": "2026-11-20", "purchase_day": "2026-11-20"}}
+//	   "spend_day": "2026-11-20", "purchase_day": "2026-11-20",
+//	   "product_day": "2026-12-01"}}
 //
 // token is a system user's token with ads_read, assigned the accounts;
 // ad_account_ids the accounts to read (all it is assigned when empty);
@@ -32,7 +33,10 @@ import (
 // spent, whose days the insights must keep; a day with spend, on which
 // the ads' daily spend must add up to the account's (archived and deleted
 // ads included); and a day with an omni_purchase, whose action row must
-// carry its windows. Each check of a detail is skipped when it is absent.
+// carry its windows; and a day, of this month or the one before, on which
+// a catalog ad (Advantage+ catalog ads) delivered, whose product insights
+// must hold that day's catalog ads by product. Each check of a detail is
+// skipped when it is absent.
 type metaAdsLiveAccount struct {
 	Token        string         `json:"token"`
 	AdAccountIDs []string       `json:"ad_account_ids"`
@@ -43,6 +47,7 @@ type metaAdsLiveAccount struct {
 		ArchivedAdID string   `json:"archived_ad_id"`
 		SpendDay     string   `json:"spend_day"`
 		PurchaseDay  string   `json:"purchase_day"`
+		ProductDay   string   `json:"product_day"`
 	} `json:"seeded_details"`
 }
 
@@ -186,6 +191,59 @@ func TestMetaAdsLive(t *testing.T) {
 		}
 		if rows[i]["count"] == nil || rows[i]["count_7d_click"] == nil && rows[i]["count_1d_view"] == nil {
 			t.Fatalf("a purchase without its windows: %v", rows[i])
+		}
+	})
+
+	t.Run("catalog product insights, when chosen", func(t *testing.T) {
+		var settings MetaAdsSettings
+		_ = json.Unmarshal(src.Settings, &settings)
+		settings.ProductInsights = true
+		raw, _ := json.Marshal(settings)
+		prepared, err := k.Prepare(Source{Settings: raw, Secret: a.Token})
+		if err != nil {
+			t.Fatal(err)
+		}
+		products := Source{Settings: prepared, Secret: a.Token}
+		d, err := k.Discover(Interactive(ctx), products)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tableNames(d); got[len(got)-1] != "ad_insights_product_daily" {
+			t.Fatalf("tables %v", got)
+		}
+		rows := metaAdsLiveRows(t, k, products, "ad_insights_product_daily")
+		keys := map[string]bool{}
+		for _, row := range rows {
+			key := fmt.Sprint(row["ad_id"], " ", row["date"], " ", row["product_id"])
+			if keys[key] {
+				t.Fatalf("%s is written twice", key)
+			}
+			keys[key] = true
+		}
+		day := a.Details.ProductDay
+		if day == "" {
+			return
+		}
+		ads := map[string]bool{}
+		for _, row := range metaAdsLiveRows(t, k, src, "ad_insights_daily") {
+			if row["date"] == day {
+				ads[row["ad_id"].(string)] = true
+			}
+		}
+		var named int
+		for _, row := range rows {
+			if row["date"] != day {
+				continue
+			}
+			if !ads[row["ad_id"].(string)] {
+				t.Errorf("product row of ad %s on %s, which ad_insights_daily doesn't hold", row["ad_id"], day)
+			}
+			if row["product_id"] != "" {
+				named++
+			}
+		}
+		if named == 0 {
+			t.Fatalf("no product row on %s", day)
 		}
 	})
 

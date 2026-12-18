@@ -1963,25 +1963,29 @@ func TestKlaviyoConnectorConfig(t *testing.T) {
 }
 
 // A Meta Ads connector stores its ad accounts as digits, sorted and once
-// each, and its history start; the token never comes back.
+// each, its history start and its choice of catalog product insights; the
+// token never comes back.
 func TestMetaAdsConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	// Built here, so no scanner takes the fixture for a real token.
 	token := "metaTest" + strings.Repeat("0", 28) + "WXYZ"
 	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{
-		MetaAds: &foundryv1.MetaAdsConnectorConfig{ApiKey: " " + token + "\n", AdAccountIds: []string{"act_20", " 10 ", "20"}, HistoryStart: "2022-06-01"}}})
+		MetaAds: &foundryv1.MetaAdsConnectorConfig{ApiKey: " " + token + "\n", AdAccountIds: []string{"act_20", " 10 ", "20"}, HistoryStart: "2022-06-01", ProductInsights: true}}})
 	if err != nil || kind.Name() != "meta_ads" || kind.DisplayName() != "Meta Ads" || secretless || src.Secret != token {
 		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
 	}
 	settings, err := kind.Prepare(src)
-	if err != nil || string(settings) != `{"ad_account_ids":["10","20"],"history_start":"2022-06-01"}` || kind.Hint(src.Secret) != "…WXYZ" {
+	if err != nil || string(settings) != `{"ad_account_ids":["10","20"],"history_start":"2022-06-01","product_insights":true}` || kind.Hint(src.Secret) != "…WXYZ" {
 		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
 	}
 	got, err := configToProto("meta_ads", settings)
 	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{MetaAds: &foundryv1.MetaAdsConnectorConfig{
-		AdAccountIds: []string{"10", "20"}, HistoryStart: "2022-06-01"}}}
+		AdAccountIds: []string{"10", "20"}, HistoryStart: "2022-06-01", ProductInsights: true}}}
 	if err != nil || !proto.Equal(got, want) || got.GetMetaAds().GetApiKey() != "" {
 		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if got, err := configToProto("meta_ads", []byte(`{"history_start":"2022-06-01"}`)); err != nil || got.GetMetaAds().GetProductInsights() {
+		t.Fatalf("a connector without the choice reads products: (%v, %v)", got, err)
 	}
 	if _, err := configToProto("meta_ads", []byte("not json")); err == nil {
 		t.Fatal("configToProto read malformed settings")

@@ -2370,6 +2370,8 @@ export type ConnectionForm =
       adAccountIds: string;
       // YYYY-MM-DD; blank is two years before the connection is made.
       historyStart: string;
+      // Read catalog product insights too.
+      productInsights: boolean;
     }
   | {
       kind: "github";
@@ -2695,7 +2697,13 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         predictiveAnalytics: false,
       };
     case "meta_ads":
-      return { kind, apiKey: "", adAccountIds: "", historyStart: "" };
+      return {
+        kind,
+        apiKey: "",
+        adAccountIds: "",
+        historyStart: "",
+        productInsights: false,
+      };
     case "posthog":
       return {
         kind,
@@ -3028,6 +3036,7 @@ export function formFromConfig(
         ...form,
         adAccountIds: (m.adAccountIds || []).join("\n"),
         historyStart: m.historyStart || "",
+        productInsights: !!m.productInsights,
       };
     }
     case "granola":
@@ -3826,6 +3835,7 @@ export function toConfig(
           apiKey: form.apiKey.trim(),
           adAccountIds: form.adAccountIds.split(/[\s,]+/).filter(Boolean),
           ...(historyStart ? { historyStart } : {}),
+          ...(form.productInsights ? { productInsights: true } : {}),
         },
       };
     }
@@ -4609,6 +4619,7 @@ export function sourceSummary(c: Connector): string {
         ? `${accounts.length} ad accounts`
         : accounts.map((id) => `act_${id}`).join(", ") || "Every ad account",
       config.metaAds.historyStart && `from ${config.metaAds.historyStart}`,
+      config.metaAds.productInsights && "by product",
     ]
       .filter(Boolean)
       .join(" · ");
