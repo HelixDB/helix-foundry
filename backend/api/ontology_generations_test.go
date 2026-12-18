@@ -1214,6 +1214,27 @@ func TestGenerateOntologyContinue(t *testing.T) {
 		}
 	})
 
+	t.Run("shows a draft waiting for the model, and the call that failed", func(t *testing.T) {
+		s, store := generationService(t, 50)
+		gen := stopped()
+		gen.Status, gen.Continuable = foundrymodel.OntologyGenerationRunning, false
+		gen.Progress.Phase, gen.Progress.Stopped = foundrymodel.GenerationWaiting, ""
+		gen.Progress.FailedCall = "Ollama was unavailable for the last model call (HTTP 500); Helix will retry"
+		store.generations = []*foundrymodel.OntologyGeneration{gen}
+		got, err := s.GetOntologyGeneration(ctx, &foundryv1.GetOntologyGenerationRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: "gen-stopped"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := protojson.Marshal(got.GetGeneration().GetProgress())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), `"phase":"ONTOLOGY_GENERATION_PHASE_WAITING"`) ||
+			!strings.Contains(string(raw), `"failedCall":"Ollama was unavailable for the last model call (HTTP 500); Helix will retry"`) {
+			t.Fatalf("json = %s", raw)
+		}
+	})
+
 	t.Run("queues a continue of what it read", func(t *testing.T) {
 		s, store := generationService(t, 50)
 		store.generations = []*foundrymodel.OntologyGeneration{stopped()}

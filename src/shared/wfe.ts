@@ -2551,7 +2551,9 @@ export type OntologyGenerationPhase =
   | "ONTOLOGY_GENERATION_PHASE_PREVIEWING"
   | "ONTOLOGY_GENERATION_PHASE_EVALUATING"
   | "ONTOLOGY_GENERATION_PHASE_CHECKING"
-  | "ONTOLOGY_GENERATION_PHASE_FINISHING";
+  | "ONTOLOGY_GENERATION_PHASE_FINISHING"
+  // The agent's turn has started and waits for the model's first answer.
+  | "ONTOLOGY_GENERATION_PHASE_WAITING";
 
 /** v1OntologyGenerationStop: why a draft stopped early. */
 export type OntologyGenerationStop =
@@ -2603,6 +2605,11 @@ export type OntologyGenerationProgress = {
   // finished. A stopped draft lists what it left out in its definition.
   stopped?: OntologyGenerationStop;
   updatedAt?: string | null;
+  // The turn's last model call that failed, in Helix's words (the provider,
+  // what went wrong and its HTTP status, never what it wrote; whether Helix
+  // retries); "" while none has and once the model has answered since. A
+  // new attempt keeps the one before's until its model answers.
+  failedCall?: string;
 };
 
 /**
