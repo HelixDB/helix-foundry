@@ -42,6 +42,8 @@ type memoryStore struct {
 	replaced []string
 	// failPrune fails the next prune, as an attempt that dies after writing its tables does.
 	failPrune bool
+	// owedForDropped are the excluded tables a drop owed refreshes for.
+	owedForDropped []string
 	// reconciles are the tables owed a reconcile, and stopped those whose
 	// full read stopped at a limit, in order.
 	reconciles, stopped []string
@@ -232,6 +234,22 @@ func (m *memoryStore) PruneConnectorTables(_ context.Context, _, _ string, keep 
 			delete(m.tables, name)
 		}
 	}
+	return removed, nil
+}
+
+func (m *memoryStore) DropExcludedConnectorTables(_ context.Context, _, _ string, excluded []string, _, workerID string) ([]string, error) {
+	if workerID != m.leaseOwner {
+		return nil, foundrystore.ErrNotFound
+	}
+	var removed []string
+	for name, t := range m.tables {
+		if slices.Contains(excluded, name) {
+			removed = append(removed, name)
+			m.replaced = append(m.replaced, t.S3Key)
+			delete(m.tables, name)
+		}
+	}
+	m.owedForDropped = append(m.owedForDropped, removed...)
 	return removed, nil
 }
 
@@ -677,6 +695,19 @@ func TestSyncerExcludedTables(t *testing.T) {
 		if f.store.tables["customers"] != nil || !slices.Equal(f.store.replaced, []string{"customers-key"}) || res.StoredRows != 0 {
 			t.Fatalf("tables %v, replaced %v, stored rows %d", f.store.tables, f.store.replaced, res.StoredRows)
 		}
+		// The drop owes the refreshes that take its rows out of the graphs.
+		if !slices.Equal(f.store.owedForDropped, []string{"customers"}) {
+			t.Fatalf("owed refreshes for %v", f.store.owedForDropped)
+		}
+	})
+	t.Run("drops nothing, and owes nothing, once the table is gone", func(t *testing.T) {
+		f := excluding(t, &fakeKind{discovery: discovery, rows: rows}, "customers")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		if f.store.owedForDropped != nil || f.store.replaced != nil {
+			t.Fatalf("owed refreshes for %v, replaced %v", f.store.owedForDropped, f.store.replaced)
+		}
 	})
 	// The rows go even when nothing else of the sync works out.
 	t.Run("drops them before a read that fails", func(t *testing.T) {
@@ -688,6 +719,9 @@ func TestSyncerExcludedTables(t *testing.T) {
 		}
 		if f.store.tables["customers"] != nil || f.store.tables["orders"] == nil || !slices.Equal(f.store.replaced, []string{"customers-key"}) {
 			t.Fatalf("tables %v, replaced %v", f.store.tables, f.store.replaced)
+		}
+		if !slices.Equal(f.store.owedForDropped, []string{"customers"}) {
+			t.Fatalf("a failed sync owed refreshes for %v", f.store.owedForDropped)
 		}
 	})
 	// One the source can't read is no failure once it is left out.

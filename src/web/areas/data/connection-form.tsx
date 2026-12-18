@@ -3132,7 +3132,7 @@ export function ConnectionForm({
               role={leftOutProblem ? "alert" : undefined}
             >
               {leftOutProblem ||
-                "Untick a table to leave it out: Helix never reads or stores it, and the next sync removes what it holds, with any documents written from it. Only whole tables can be left out, not columns."}
+                "Untick a table to leave it out: Helix never reads or stores it. The next sync removes what it holds, with any documents written from it, and ontologies that refresh automatically drop its records then; other ontologies keep them until their next load. Only whole tables can be left out, not columns."}
               {!discovered &&
                 !leftOutProblem &&
                 " Test the connection to see tables added since."}

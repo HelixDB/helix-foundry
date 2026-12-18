@@ -275,6 +275,65 @@ func TestDeleteConnector(t *testing.T) {
 	assert.ErrorIs(t, c.db.DeleteConnector(ctx, ws, c.connector.ID), store.ErrNotFound)
 }
 
+// Dropping the tables a connector leaves out takes them as a prune does, and
+// owes, in the same write, a refresh due now of each ontology with refresh
+// on whose current load reads one: the refresh takes their rows out of its
+// graph.
+func TestDropExcludedConnectorTables(t *testing.T) {
+	ctx := context.Background()
+	c := newConnectorSync(t, newFoundryFixture(t, "EXC"), "EXC")
+	ws := c.ontology.WorkspaceID
+	connectorTable(t, ws, c.connector.ID, "customers", "EXC-customers")
+	connectorTable(t, ws, c.connector.ID, "orders", "EXC-orders")
+	customers := []model.OntologyGenerationTable{{ConnectorID: c.connector.ID, Table: "customers"}}
+	// A reads the excluded table, B reads it with refresh off, and the
+	// fixture's own ontology reads only the table kept.
+	reads := foundryFixture{db: c.db, ontology: sampleOntology(t, c.db, ws, "EXCA")}
+	readsLoad := reads.currentReading(t, "EXCA", customers, []string{generalSetID(reads.ontology.ID)})
+	off := foundryFixture{db: c.db, ontology: sampleOntology(t, c.db, ws, "EXCB")}
+	off.currentReading(t, "EXCB", customers, []string{generalSetID(off.ontology.ID)})
+	require.NoError(t, c.db.SetFoundryOntologyAutoRefresh(ctx, ws, off.ontology.ID, false))
+	c.currentReading(t, "EXCC", []model.OntologyGenerationTable{{ConnectorID: c.connector.ID, Table: "orders"}},
+		[]string{generalSetID(c.ontology.ID)})
+	// A refreshed ten minutes ago; a drop owes the next one now all the same.
+	_, err := testDB.Exec(`UPDATE foundry_loads SET origin='refresh', created_at=NOW(6) - INTERVAL 10 MINUTE WHERE id=?`, readsLoad)
+	require.NoError(t, err)
+
+	// A worker that lost the lease drops nothing and owes nothing.
+	_, err = c.db.DropExcludedConnectorTables(ctx, ws, c.connector.ID, []string{"customers"}, c.sync.ID, "another-worker")
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	assert.Nil(t, reads.ontologyNow(t).RefreshDueAt)
+
+	start := time.Now().UTC()
+	removed, err := c.db.DropExcludedConnectorTables(ctx, ws, c.connector.ID, []string{"customers", "profiles"}, c.sync.ID, syncWorker)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"customers"}, removed, "a table it never stored is no drop")
+	tables, err := c.db.ListConnectorTables(ctx, ws, c.connector.ID)
+	require.NoError(t, err)
+	require.Len(t, tables, 1)
+	assert.Equal(t, "orders", tables[0].TableName)
+	assert.Equal(t, []string{"EXC-customers"}, replacedKeys(t, c.db), "its snapshot waits for the sweep")
+	batches, err := c.db.ListConnectorChangeBatches(ctx, ws, c.sync.ID)
+	require.NoError(t, err)
+	require.Len(t, batches, 1)
+	assert.Equal(t, model.ConnectorDropBatch, batches[0].Kind)
+	assert.Equal(t, "customers", batches[0].TableName)
+
+	due := reads.ontologyNow(t).RefreshDueAt
+	require.NotNil(t, due, "its current load reads the table")
+	assert.WithinDuration(t, start, *due, 5*time.Second, "due now, whatever its last refresh")
+	assert.Nil(t, off.ontologyNow(t).RefreshDueAt, "refresh is off: it keeps the rows until its next load")
+	assert.Nil(t, c.ontologyNow(t).RefreshDueAt, "it reads only the table kept")
+
+	// Once dropped, nothing is left to drop and nothing more is owed.
+	_, err = testDB.Exec(`UPDATE foundry_ontologies SET refresh_due_at=NULL WHERE id=?`, reads.ontology.ID)
+	require.NoError(t, err)
+	removed, err = c.db.DropExcludedConnectorTables(ctx, ws, c.connector.ID, []string{"customers"}, c.sync.ID, syncWorker)
+	require.NoError(t, err)
+	assert.Empty(t, removed)
+	assert.Nil(t, reads.ontologyNow(t).RefreshDueAt)
+}
+
 // A workspace being deleted takes its connectors and what their syncs wrote
 // with it, once no sync of them can still write.
 func TestDeleteWorkspaceConnectors(t *testing.T) {

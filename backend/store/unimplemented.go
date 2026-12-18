@@ -493,6 +493,10 @@ func (u Unimplemented) PruneConnectorTables(context.Context, string, string, []s
 	u.unimplemented("PruneConnectorTables")
 	return nil, nil
 }
+func (u Unimplemented) DropExcludedConnectorTables(context.Context, string, string, []string, string, string) ([]string, error) {
+	u.unimplemented("DropExcludedConnectorTables")
+	return nil, nil
+}
 func (u Unimplemented) ListConnectorDocuments(context.Context, string, string, string, int) ([]model.ConnectorDocument, error) {
 	u.unimplemented("ListConnectorDocuments")
 	return nil, nil

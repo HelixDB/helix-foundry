@@ -7385,13 +7385,15 @@ type ConnectorConfig struct {
 	// tables (one with `tables` chooses them there) and that Helix reads (not
 	// an API source or a SharePoint Server connection, nor Slack through
 	// Helix's Slack app): never read nor stored, and the next sync drops what
-	// a table held, with the documents written from it. Each name is one the
-	// connection's test lists, readable or not, or one it leaves out already;
-	// at least one listed table stays. Tables only: a table's columns can't be
-	// left out. On an update, unset keeps what is stored; set, even empty,
-	// replaces it, and a Slack connection's switch to Helix's Slack app
-	// clears it. A sign-in's start refuses it: leave tables out once it is
-	// connected.
+	// a table held, with the documents written from it, and owes a refresh due
+	// now of each ontology with refresh on whose current load reads it, which
+	// takes its records out; one with refresh off keeps them until its next
+	// load. Each name is one the connection's test lists, readable or not, or
+	// one it leaves out already; at least one listed table stays. Tables only:
+	// a table's columns can't be left out. On an update, unset keeps what is
+	// stored; set, even empty, replaces it, and a Slack connection's switch to
+	// Helix's Slack app clears it. A sign-in's start refuses it: leave tables
+	// out once it is connected.
 	ExcludedTables *ConnectorExcludedTables `protobuf:"bytes,41,opt,name=excluded_tables,json=excludedTables,proto3" json:"excluded_tables,omitempty"`
 }
 

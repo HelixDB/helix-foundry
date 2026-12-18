@@ -536,52 +536,89 @@ VALUES (?, ?, ?, ?)`, id.New(), workspaceID, connectorID, key); err != nil {
 // and its snapshot waits for the sweep.
 func (s *mysqlDB) PruneConnectorTables(ctx context.Context, workspaceID, connectorID string, keep []string, syncID, workerID string) ([]string, error) {
 	var removed []string
-	err := s.withConnectorSyncLease(ctx, syncID, workerID, func(tx *sql.Tx) error {
-		if err := shareLiveConnector(ctx, tx, workspaceID, connectorID); err != nil {
-			return err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, table_name, s3_key, change_seq FROM connector_tables
-WHERE connector_id=? AND workspace_id=? FOR UPDATE`, connectorID, workspaceID)
-		if err != nil {
-			return fmt.Errorf("list connector tables: %w", err)
-		}
-		type dropped struct {
-			id, table, key string
-			seq            int64
-		}
-		var drops []dropped
-		for rows.Next() {
-			var d dropped
-			if err := rows.Scan(&d.id, &d.table, &d.key, &d.seq); err != nil {
-				rows.Close()
-				return fmt.Errorf("scan connector table: %w", err)
-			}
-			if !slices.Contains(keep, d.table) {
-				drops = append(drops, d)
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("list connector tables: %w", err)
-		}
-		for _, d := range drops {
-			batch := &model.ConnectorChangeBatch{ID: id.New(), WorkspaceID: workspaceID, ConnectorID: connectorID, TableName: d.table,
-				Seq: d.seq + 1, SyncID: syncID, Kind: model.ConnectorDropBatch}
-			if err := insertChangeBatch(ctx, tx, batch); err != nil {
-				return err
-			}
-			if err := recordReplacedSnapshot(ctx, tx, workspaceID, connectorID, d.key); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM connector_tables WHERE id=?`, d.id); err != nil {
-				return fmt.Errorf("delete connector table %s: %w", d.table, err)
-			}
-			removed = append(removed, d.table)
-		}
-		return nil
+	err := s.withConnectorSyncLease(ctx, syncID, workerID, func(tx *sql.Tx) (err error) {
+		removed, err = dropConnectorTables(ctx, tx, workspaceID, connectorID, syncID, func(table string) bool { return !slices.Contains(keep, table) })
+		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	return removed, nil
+}
+
+// DropExcludedConnectorTables removes the connector's tables named in
+// excluded, the tables it leaves out (model.Connector.ExcludedTables), as
+// PruneConnectorTables removes a table no longer kept, and returns their
+// names. In the same transaction each live ontology with refresh on whose
+// current load reads one owes a refresh due now (OweFoundryRefreshes), as a
+// deleted connector's do: the refresh no longer reads the tables, which
+// takes their rows out of its graph. An ontology with refresh off keeps them
+// until its next load. Like every write of what loads read, it locks the
+// workspace's live ontologies before the connector.
+func (s *mysqlDB) DropExcludedConnectorTables(ctx context.Context, workspaceID, connectorID string, excluded []string, syncID, workerID string) ([]string, error) {
+	var removed []string
+	err := s.withConnectorSyncLease(ctx, syncID, workerID, func(sqlTx *sql.Tx) (err error) {
+		tx := &mysqlDB{db: sqlTx, workspaces: s.workspaces}
+		if _, err := tx.lockLiveFoundryOntologies(ctx, workspaceID); err != nil {
+			return err
+		}
+		removed, err = dropConnectorTables(ctx, sqlTx, workspaceID, connectorID, syncID, func(table string) bool { return slices.Contains(excluded, table) })
+		if err != nil || len(removed) == 0 {
+			return err
+		}
+		return tx.OweFoundryRefreshes(ctx, workspaceID, connectorID, "", removed, 0)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return removed, nil
+}
+
+// dropConnectorTables removes the live connector's tables drop names, in tx,
+// and returns their names: each gets a drop batch, and its snapshot waits
+// for the sweep.
+func dropConnectorTables(ctx context.Context, tx *sql.Tx, workspaceID, connectorID, syncID string, drop func(table string) bool) ([]string, error) {
+	if err := shareLiveConnector(ctx, tx, workspaceID, connectorID); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id, table_name, s3_key, change_seq FROM connector_tables
+WHERE connector_id=? AND workspace_id=? FOR UPDATE`, connectorID, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list connector tables: %w", err)
+	}
+	type dropped struct {
+		id, table, key string
+		seq            int64
+	}
+	var drops []dropped
+	for rows.Next() {
+		var d dropped
+		if err := rows.Scan(&d.id, &d.table, &d.key, &d.seq); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan connector table: %w", err)
+		}
+		if drop(d.table) {
+			drops = append(drops, d)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list connector tables: %w", err)
+	}
+	var removed []string
+	for _, d := range drops {
+		batch := &model.ConnectorChangeBatch{ID: id.New(), WorkspaceID: workspaceID, ConnectorID: connectorID, TableName: d.table,
+			Seq: d.seq + 1, SyncID: syncID, Kind: model.ConnectorDropBatch}
+		if err := insertChangeBatch(ctx, tx, batch); err != nil {
+			return nil, err
+		}
+		if err := recordReplacedSnapshot(ctx, tx, workspaceID, connectorID, d.key); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM connector_tables WHERE id=?`, d.id); err != nil {
+			return nil, fmt.Errorf("delete connector table %s: %w", d.table, err)
+		}
+		removed = append(removed, d.table)
 	}
 	return removed, nil
 }
