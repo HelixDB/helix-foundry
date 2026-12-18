@@ -1103,6 +1103,29 @@ func TestSignedInConnectorUpdates(t *testing.T) {
 		t.Fatalf("a key on a signed-in connector = %v", err)
 	}
 
+	// Syncing a table it leaves out again reads more with the member's
+	// access: leaving more out is anyone's, syncing one again the member's.
+	exclude := func(userID string, tables ...string) error {
+		_, err := f.s.UpdateConnector(as(userID), &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id,
+			Config: &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Github{Github: &foundryv1.GitHubConnectorConfig{Repos: []string{"acme/api"}}},
+				ExcludedTables: &foundryv1.ConnectorExcludedTables{Tables: tables}}})
+		f.store.syncs = nil
+		return err
+	}
+	if err := exclude("user-2", "users"); err != nil {
+		t.Fatalf("another member leaves a table out: %v", err)
+	}
+	if err := exclude("user-2", "labels", "users"); err != nil {
+		t.Fatalf("another member leaves more out: %v", err)
+	}
+	if err := exclude("user-2", "users"); reasonOf(err) != "ACCOUNT_OWNER_ONLY" ||
+		!strings.Contains(status.Convert(err).Message(), "Only Ada Lovelace can sync a table") {
+		t.Fatalf("another member syncs a table again: %v", err)
+	}
+	if err := exclude("user-1"); err != nil || f.store.rows[id].ExcludedTables != nil {
+		t.Fatalf("the member syncs every table again: %v, %v", err, f.store.rows[id].ExcludedTables)
+	}
+
 	f.broker.Break(c.Account.ID, ports.AccountExpired)
 	if err := update("user-1", "acme/api"); reasonOf(err) != "ACCOUNT_NEEDS_SIGN_IN" {
 		t.Fatalf("an expired account's re-test = %v", err)
