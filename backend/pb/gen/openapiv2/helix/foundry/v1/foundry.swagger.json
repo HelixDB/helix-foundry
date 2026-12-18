@@ -9047,6 +9047,11 @@
         "error": {
           "type": "string",
           "description": "The callback's error when it was given no code, such as access_denied."
+        },
+        "syncEverySeconds": {
+          "type": "string",
+          "format": "int64",
+          "description": "As CreateConnectorRequest's, for the connector the finish makes, which\nthe person chose before leaving for the provider: -1 is manual only\n(nothing syncs until a sync is asked for), 0 or unset the plan's\ninterval and a positive value that often, either first syncing at the\nscheduler's next tick. Checked before the code is spent; a sign-in that\nsigns a connector in again keeps its schedule: INVALID_ARGUMENT."
         }
       }
     },

@@ -445,13 +445,15 @@ const toAccount = (c: StoredConnector, a: StoredAccount): ConnectorAccount => ({
 /**
  * Makes the connector a finished sign-in names, reading with `account`, and
  * schedules its first sync at once (the mock has no scheduler: it queues
- * it), as FinishConnectorSignIn does.
+ * it), as FinishConnectorSignIn does, unless `every` (its
+ * sync_every_seconds) is "-1": manual only, nothing queued.
  */
 export function addSignedInConnector(
   workspaceId: string,
   name: string,
   source: Source,
   account: StoredAccount,
+  every?: string,
 ): StoredConnector {
   const at = now();
   const c: StoredConnector = {
@@ -463,9 +465,11 @@ export function addSignedInConnector(
     createdAt: at,
     updatedAt: at,
     account,
+    ...(every ? { every } : {}),
   };
   connectors.set(c.id, c);
-  queueSync(c, false);
+  // Due now, as the scheduler's next tick, unless it is manual only.
+  if (every !== "-1") queueSync(c, false);
   return c;
 }
 
@@ -1305,6 +1309,18 @@ function syncEvery(
       "INVALID_ARGUMENT",
       "this connection syncs as its source sends data: it has no sync interval to set",
     );
+  return syncEveryValue(workspaceId, every);
+}
+
+/**
+ * A sync_every_seconds as scheduleUpdate checks it (CreateConnector's, a
+ * sign-in's finish): the choice, undefined for none, or the refusal.
+ */
+export function syncEveryValue(
+  workspaceId: string,
+  every: unknown,
+): string | undefined | MockReply {
+  if (every === undefined || every === null) return undefined;
   const seconds = Number(every);
   // Each plan's shortest, and as Go writes it.
   const [plan, shortest, written] = isFoundryMax(workspaceId)

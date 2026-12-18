@@ -73,6 +73,7 @@ import {
   type SlackCredential,
 } from "./model";
 import { useSignInStart } from "./sign-in";
+import { SyncChoice } from "./sync-choice";
 import {
   accountLine,
   isSignInKind,
@@ -266,7 +267,8 @@ export function ConnectionForm({
     [retest, setRetest] = useState(false),
     // A kind that signs in: its credential's form instead.
     [useKey, setUseKey] = useState(false),
-    // A new connection's Sync automatically: off, it is created manual only.
+    // A new connection's syncs: automatic unless the person asks for manual
+    // only (SyncChoice), with its create or a sign-in's finish.
     [automatic, setAutomatic] = useState(true);
   // One sign-in per form (its client token): a retry after a refusal finds
   // it again, until the name or a setting changes (renew).
@@ -540,6 +542,8 @@ export function ConnectionForm({
       config: settings,
       clientToken: start.clientToken,
       returnPath,
+      // Carried to the callback, which makes it manual only.
+      manual: !automatic,
     });
   const renamedOnly =
     editing && !dirty && !discovered && name.trim() !== connector!.name;
@@ -2892,6 +2896,9 @@ export function ConnectionForm({
           </p>
         )}
         {signingIn && (
+          <SyncChoice automatic={automatic} onChange={setAutomatic} />
+        )}
+        {signingIn && (
           <div className="span2 dc-sign-in">
             <button
               className="button primary"
@@ -3102,21 +3109,7 @@ export function ConnectionForm({
           </ul>
         )}
         {!editing && !slackApp && discovered && (
-          <label className="span2 checkbox">
-            <input
-              type="checkbox"
-              checked={automatic}
-              onChange={(e) => setAutomatic(e.target.checked)}
-            />
-            <span>
-              Sync automatically
-              <small>
-                {automatic
-                  ? "The first sync starts once connected, then it syncs on a schedule."
-                  : "Nothing syncs until you press Sync now on the connection’s page."}
-              </small>
-            </span>
-          </label>
+          <SyncChoice automatic={automatic} onChange={setAutomatic} />
         )}
         {(editing || discovered || (slackApp && step?.kind === "ready")) && (
           <button className="button primary" disabled={!!pending || !canSubmit}>

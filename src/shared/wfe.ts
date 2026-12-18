@@ -2306,11 +2306,15 @@ export type AuthorizeConnectorSignInResponse = { url: string };
  * FoundryServiceFinishConnectorSignInBody: POST .../sign-ins/{id}:finish,
  * from the callback: its `connectCode`, or its `error` when it came back
  * without one (access_denied: declined). A repeat returns the sign-in as it
- * stands.
+ * stands. `syncEverySeconds` (int64) is the new connector's schedule, as
+ * CreateConnectorRequest's ("-1" manual only, so nothing syncs until
+ * someone asks), checked before the code is spent; a sign-in that signs a
+ * connector in again refuses it.
  */
-export type FinishConnectorSignInRequest =
+export type FinishConnectorSignInRequest = (
   | { connectCode: string }
-  | { error: string };
+  | { error: string }
+) & { syncEverySeconds?: string };
 
 // ---------------------------------------------------------------- Ontology: versions and generations
 
