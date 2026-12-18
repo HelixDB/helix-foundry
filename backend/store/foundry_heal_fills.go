@@ -44,6 +44,31 @@ func (s *mysqlDB) dropFoundryLoadMove(ctx context.Context, loadID string) error 
 	return err
 }
 
+// DropFoundryLoadMove forgets load loadID's foundry_load_moves row once job
+// jobID's fold moved the load's marker to the version the load's row names
+// (a reload's first step on a load set-current moved), while workerID holds
+// the job's lease and the job is of that load; ErrNotFound means the lease
+// was lost, and nothing was written. No row, nothing to forget. Set-current
+// writes no row while a reload of the load is live (moveCurrentFoundryLoad),
+// so the job's row lock is all it takes, as RecordFoundryLoadMove.
+func (s *mysqlDB) DropFoundryLoadMove(ctx context.Context, jobID, workerID, loadID string) error {
+	return s.WithTx(ctx, func(txDB Store) error {
+		tx := txDB.(*mysqlDB)
+		var jobLoad string
+		if err := tx.db.QueryRowContext(ctx, `SELECT load_id FROM foundry_load_jobs`+ownedFoundryGraphJob+` FOR UPDATE`,
+			jobID, workerID).Scan(&jobLoad); err != nil {
+			if err == sql.ErrNoRows {
+				return ErrNotFound
+			}
+			return err
+		}
+		if jobLoad != loadID {
+			return fmt.Errorf("foundry graph job %s writes load %s, not %s", jobID, jobLoad, loadID)
+		}
+		return tx.dropFoundryLoadMove(ctx, loadID)
+	})
+}
+
 // moveFoundryLoadVersion moves load loadID from version from to version to,
 // with its jobs that are queued or running at from, so no attempt runs at a
 // version the load no longer records: moved reports the load's row was at
@@ -138,7 +163,10 @@ WHERE load_id=? AND document_id='' AND reason=? AND status='owed'`, job.ID, job.
 // links the load's Extracts ask apart. reconciled reports the load moved here;
 // the caller retries what met the mismatch once. The load's row then names
 // the version its marker records, so its foundry_load_moves row, if
-// set-current had moved it, goes.
+// set-current had moved it, goes. With no such fill row, a marker that
+// records the version the load's row names while a foundry_load_moves row
+// says otherwise is a fold whose drop was lost (DropFoundryLoadMove): the row
+// goes, and reconciled reports it.
 func (s *mysqlDB) ReconcileFoundryLoadMarker(ctx context.Context, loadID, storedVersion string) (reconciled bool, err error) {
 	err = s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
@@ -163,7 +191,18 @@ JOIN foundry_ontology_versions v ON v.id=f.to_version_id
 WHERE f.load_id=? AND CONCAT('foundry-v', v.version)=?
 ORDER BY f.created_at DESC, f.id DESC LIMIT 1`, loadID, storedVersion).Scan(&id, &from, &to, &state)
 		if err == sql.ErrNoRows {
-			return nil
+			// A reload's fold moved the marker to the version the load's
+			// row names, and its job lost the row's drop: the two agree.
+			res, err := tx.db.ExecContext(ctx, `DELETE m FROM foundry_load_moves m
+JOIN foundry_loads l ON l.id=m.load_id
+JOIN foundry_ontology_versions v ON v.id=l.version_id
+WHERE m.load_id=? AND CONCAT('foundry-v', v.version)=?`, loadID, storedVersion)
+			if err != nil {
+				return err
+			}
+			n, err := res.RowsAffected()
+			reconciled = n > 0
+			return err
 		}
 		if err != nil {
 			return err
@@ -206,8 +245,9 @@ func (r *FillRefusal) Error() string { return r.Why }
 // needs_load, why saying what, and nothing is owed; the engine judges the
 // rest when the move is sent (FoundryFoldWhy). The same suggestion pressed
 // again replaces its row only where that row needs a load and no fold of it
-// failed (FillRefusal otherwise), and no press goes through while a move of
-// the load is under way: a fold that may have moved the marker keeps the
+// failed (FillRefusal otherwise), and no press goes through while a
+// subgraph reload of the load is queued or running, or a move of the load
+// is under way: a fold that may have moved the marker keeps the
 // versions repair reads (ReconcileFoundryLoadMarker). The returned row is nil
 // when there is no load to move.
 func (s *mysqlDB) SetCurrentOntologyVersionFilling(ctx context.Context, workspaceID, ontologyID, versionID string, expected *string,
@@ -239,6 +279,9 @@ func (s *mysqlDB) SetCurrentOntologyVersionFilling(ctx context.Context, workspac
 		}
 		if o.CurrentLoadID == nil {
 			return nil
+		}
+		if live != nil && live.Kind == model.FoundryGraphJobReload && live.LoadID == *o.CurrentLoadID {
+			return &FillRefusal{Why: "a subgraph reload of this load is running; try once it ends"}
 		}
 		load, err := tx.GetFoundryLoad(ctx, ontologyID, *o.CurrentLoadID)
 		if err != nil {

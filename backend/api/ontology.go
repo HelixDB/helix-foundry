@@ -304,7 +304,7 @@ func foundryLoadMoveToProto(ctx context.Context, v *foundrymodel.OntologyVersion
 			"from", move.FromVersion, "to", v.Version, "marker", outcome.MarkerVersion, "back", outcome.Back, "user", userID)
 	case foundrymodel.FoundryLoadKept:
 		reason, counted := foundryv1.FoundryLoadKeptReason_FOUNDRY_LOAD_KEPT_REASON_NEEDS_LOAD, "kept_needs_load"
-		if outcome.Why == foundrymodel.FoundryLoadKeptMoving {
+		if outcome.Why == foundrymodel.FoundryLoadKeptMoving || outcome.Why == foundrymodel.FoundryLoadKeptReloading {
 			reason, counted = foundryv1.FoundryLoadKeptReason_FOUNDRY_LOAD_KEPT_REASON_BUSY, "kept_busy"
 		}
 		out.Outcome = &foundryv1.FoundryLoadMove_Kept{Kept: &foundryv1.FoundryLoadKept{
@@ -331,6 +331,8 @@ func loadKeptMessage(kept foundrymodel.FoundryLoadKept, loaded, made int) string
 		return fmt.Sprintf("the current load's last move in place failed: load version %d", made)
 	case foundrymodel.FoundryLoadKeptMoving:
 		return fmt.Sprintf("the current load is moving to another version: make version %d current again once it has", made)
+	case foundrymodel.FoundryLoadKeptReloading:
+		return fmt.Sprintf("a subgraph reload of the current load is running: make version %d current again once it ends", made)
 	}
 	return ""
 }

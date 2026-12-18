@@ -987,6 +987,14 @@ func (s *mysqlDB) queueFoundryExtract(ctx context.Context, o *model.FoundryOntol
 	if err != nil {
 		return false, err
 	}
+	// Documents a remap owes a read again wait as the others do: an extract
+	// reads them (model.FoundryResendRemap).
+	var remap int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_load_resends WHERE load_id=? AND status='owed' AND `+
+		foundryResendIn("reason", model.FoundryResendExtracted), loadID).Scan(&remap); err != nil {
+		return false, err
+	}
+	waiting += remap
 	removed, err := s.countRemovedFoundryDocuments(ctx, loadID)
 	if err != nil || waiting == 0 && removed == 0 {
 		return false, err

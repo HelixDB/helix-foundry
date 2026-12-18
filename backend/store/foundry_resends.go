@@ -595,7 +595,8 @@ func (s *mysqlDB) queueFoundryResend(ctx context.Context, o *model.FoundryOntolo
 	}
 	var owed bool
 	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM foundry_load_resends w WHERE w.load_id=? AND w.status='owed' AND `+
-		foundryResendIn("w.reason", model.FoundryResendKnown)+held+` AND `+foundryResendLive+`)`,
+		foundryResendIn("w.reason", model.FoundryResendKnown)+` AND NOT `+foundryResendIn("w.reason", model.FoundryResendExtracted)+held+
+		` AND `+foundryResendLive+`)`,
 		loadID).Scan(&owed); err != nil || !owed {
 		return false, err
 	}

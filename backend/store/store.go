@@ -593,6 +593,12 @@ type Store interface {
 	OweFoundryRefreshes(ctx context.Context, workspaceID, connectorID, syncID string, tables []string, refreshEvery time.Duration) error
 	SetFoundryOntologyAutoRefresh(ctx context.Context, workspaceID, id string, on bool) error
 	SetFoundryGraphJobSources(ctx context.Context, id, workerID string, sources []model.FoundryLoadSource) error
+	MarkFoundryGraphJobTouched(ctx context.Context, id, workerID string) error
+	DropFoundryLoadMove(ctx context.Context, jobID, workerID, loadID string) error
+	QueueFoundryReload(ctx context.Context, workspaceID, ontologyID, loadID string, plan *model.FoundryReloadPlan,
+		job *model.FoundryGraphJob) (*model.FoundryGraphJob, error)
+	ListFoundryLoadSubgraphs(ctx context.Context, o *model.FoundryOntology, load *model.FoundryLoad,
+		reads model.FoundryReloadReads) ([]model.FoundryLoadSubgraph, error)
 	SetCurrentFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID string, extract, resend *model.FoundryGraphJob,
 		budget model.FoundryGraphBudget) (bool, error)
 	DeleteFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID, deleteJobID string) error

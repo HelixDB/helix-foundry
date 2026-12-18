@@ -117,8 +117,9 @@ ON DUPLICATE KEY UPDATE moved_by_user_id=VALUES(moved_by_user_id), moved_at=NOW(
 // membership-equal, so nothing could move, and an ontology nobody split
 // answers as it always did.
 //
-// Otherwise the load is kept, at the first of these that holds: it is not
-// ready or partial; a heal fill of it is moving (the engine is moving its
+// Otherwise the load is kept, at the first of these that holds: a subgraph
+// reload of it is queued or running (its job writes at the load's version);
+// it is not ready or partial; a heal fill of it is moving (the engine is moving its
 // marker, and RecordFoundryLoadMove, which holds a job's lease and not the
 // ontology's lock, acts only on a moving fill, so with none nothing else
 // writes the load's version); a heal fill from its version was given up
@@ -158,6 +159,14 @@ func (s *mysqlDB) moveCurrentFoundryLoad(ctx context.Context, o *model.FoundryOn
 	kept := func(why model.FoundryLoadKeptWhy) (*model.FoundryLoadMove, error) {
 		move.Outcome = model.FoundryLoadKept{Why: why, LoadStatus: load.Status}
 		return move, nil
+	}
+	// A reload writes the load at the version its job names, which a move
+	// would change under it (moveFoundryLoadVersion retargets live jobs).
+	switch live, err := s.liveFoundryGraphJob(ctx, o.ID); {
+	case err != nil:
+		return nil, err
+	case live != nil && live.Kind == model.FoundryGraphJobReload && live.LoadID == load.ID:
+		return kept(model.FoundryLoadKeptReloading)
 	}
 	if load.Status != model.FoundryLoadReady && load.Status != model.FoundryLoadPartial {
 		return kept(model.FoundryLoadKeptNotServable)

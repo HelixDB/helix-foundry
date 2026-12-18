@@ -993,6 +993,24 @@ func (u Unimplemented) SetFoundryGraphJobSources(context.Context, string, string
 	u.unimplemented("SetFoundryGraphJobSources")
 	return nil
 }
+func (u Unimplemented) MarkFoundryGraphJobTouched(context.Context, string, string) error {
+	u.unimplemented("MarkFoundryGraphJobTouched")
+	return nil
+}
+func (u Unimplemented) DropFoundryLoadMove(context.Context, string, string, string) error {
+	u.unimplemented("DropFoundryLoadMove")
+	return nil
+}
+func (u Unimplemented) QueueFoundryReload(context.Context, string, string, string, *model.FoundryReloadPlan,
+	*model.FoundryGraphJob) (*model.FoundryGraphJob, error) {
+	u.unimplemented("QueueFoundryReload")
+	return nil, nil
+}
+func (u Unimplemented) ListFoundryLoadSubgraphs(context.Context, *model.FoundryOntology, *model.FoundryLoad,
+	model.FoundryReloadReads) ([]model.FoundryLoadSubgraph, error) {
+	u.unimplemented("ListFoundryLoadSubgraphs")
+	return nil, nil
+}
 func (u Unimplemented) GetFoundryEnrichmentConsent(context.Context, string) (*model.FoundryEnrichmentConsent, error) {
 	u.unimplemented("GetFoundryEnrichmentConsent")
 	return nil, nil
