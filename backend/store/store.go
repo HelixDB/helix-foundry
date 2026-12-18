@@ -526,6 +526,7 @@ type Store interface {
 	EndFoundryLoadResend(ctx context.Context, jobID, workerID string, end model.FoundryResendEnd) error
 	RecordFoundryReleaseOutcomes(ctx context.Context, jobID, workerID, docID string, outcomes []model.FoundryReleaseOutcome, names []model.FoundryDocumentName) error
 	ReconcileFoundryLoadMarker(ctx context.Context, loadID, storedVersion string) (bool, error)
+	FoundryLoadRemapLabel(ctx context.Context, loadID string) (string, error)
 	SetCurrentOntologyVersionFilling(ctx context.Context, workspaceID, ontologyID, versionID string, expected *string, fingerprint string,
 		resend *model.FoundryGraphJob) (*model.FoundryHealFill, error)
 	FoundryLoadMoveOwed(ctx context.Context, loadID string) (*model.FoundryHealFill, error)

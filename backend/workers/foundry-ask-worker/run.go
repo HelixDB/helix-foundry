@@ -55,6 +55,7 @@ type store interface {
 	SourceSharingFor(ctx context.Context, workspaceID string, reader *connector.Email) ([]model.FoundrySourceSharing, error)
 	GetFoundryAnswerSettings(ctx context.Context, workspaceID string) (model.FoundryAnswerSettings, error)
 	ReconcileFoundryLoadMarker(ctx context.Context, loadID, storedVersion string) (bool, error)
+	FoundryLoadRemapLabel(ctx context.Context, loadID string) (string, error)
 }
 
 // agent is the sidecar; *ontologyagent.Client calls it.
@@ -726,31 +727,46 @@ func budgetMessage(limit ontologyagent.AskLimit, maxUSDMicros int64, cfg config.
 }
 
 // askMoved asks q once more after the agent found its load under another
-// version than the load's row names: a reload's fold that moved the marker
-// to the version the load is read at, and whose job stopped before it
-// dropped the load's move (DropFoundryLoadMove). The agent's result names no
-// version, so the one the store can put right from is the load's own:
-// ReconcileFoundryLoadMarker drops the move only when it records one, and
-// then q is asked again by the label the load's row now names, in the same
-// attempt, within what is left of its cap. Anything else leaves the
-// mismatch's failure as it is, as does a second mismatch.
+// version than the request named. The agent's result names no version, so
+// what the store can put right from is the load's own row, read again:
+//   - its label is no longer the one the request was built with: a fold or a
+//     remap moved the load, and recorded it, after the request was built;
+//   - its row and marker disagree (a foundry_load_moves row): a reload's fold
+//     moved the marker to the version the row names, and its job stopped
+//     before it dropped the move (DropFoundryLoadMove);
+//   - else a subgraph remap of the load from the version its row names
+//     (FoundryLoadRemapLabel) moved the marker before its job recorded it
+//     (RecordFoundryReloadRemap), its marker_moved lost or not handled yet.
+//
+// In the last two ReconcileFoundryLoadMarker puts the row right only when it
+// records such a move. Then q is asked again by the label the load's row now
+// names, in the same attempt, within what is left of its cap. Anything else
+// leaves the mismatch's failure as it is, as does a second mismatch.
 func (r *runner) askMoved(ctx context.Context, q *model.FoundryQuestion, held heldLoad, asked *ontologyagent.AskRequest,
 	resolved ai.Resolved, lost func(), a *attempt) error {
 	load, err := r.db.GetFoundryLoad(ctx, q.OntologyID, q.LoadID)
 	if err != nil {
 		return retry("could not read the load; Helix will retry", err)
 	}
-	if load.MarkerVersion == load.Version {
-		return nil
+	if load.OntologyVersion() == asked.OntologyVersion {
+		stored := load.VersionLabel()
+		if load.MarkerVersion == load.Version {
+			if stored, err = r.db.FoundryLoadRemapLabel(ctx, load.ID); err != nil {
+				return retry("could not read the load's reloads; Helix will retry", err)
+			}
+			if stored == "" {
+				return nil
+			}
+		}
+		switch reconciled, err := r.db.ReconcileFoundryLoadMarker(ctx, load.ID, stored); {
+		case err != nil:
+			return retry("could not read the load's version; Helix will retry", err)
+		case !reconciled:
+			return nil
+		}
 	}
-	switch reconciled, err := r.db.ReconcileFoundryLoadMarker(ctx, load.ID, load.VersionLabel()); {
-	case err != nil:
-		return retry("could not read the load's version; Helix will retry", err)
-	case !reconciled:
-		return nil
-	}
-	log.From(ctx).Info("foundry-ask-worker: the load's marker was folded already; asking again", "question", q.ID, "load", load.ID,
-		"version", load.VersionLabel())
+	log.From(ctx).Info("foundry-ask-worker: the load moved to another version; asking again", "question", q.ID, "load", load.ID,
+		"asked", asked.OntologyVersion)
 	request, err := r.request(ctx, q, held)
 	if err != nil {
 		return err

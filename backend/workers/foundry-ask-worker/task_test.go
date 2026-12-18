@@ -193,20 +193,31 @@ type memStore struct {
 	// at (a move it records), and reconciled the versions it was asked for.
 	reconciles map[string]bool
 	reconciled []string
+	// remapLabel answers FoundryLoadRemapLabel: the version a remap of the
+	// load moves it to ("" when none does); remapErr fails it.
+	remapLabel string
+	remapErr   error
 }
 
-// ReconcileFoundryLoadMarker answers reconciles, putting the load's marker at
-// its version when that is the version asked for, as the store drops a fold's
-// lost move.
+// ReconcileFoundryLoadMarker answers reconciles, putting the load's row and
+// marker at the version asked for, as the store drops a fold's lost move or
+// follows a remap whose record was lost.
 func (s *memStore) ReconcileFoundryLoadMarker(_ context.Context, loadID, storedVersion string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reconciled = append(s.reconciled, storedVersion)
 	ok := s.reconciles[storedVersion]
-	if ok && s.load != nil && s.load.ID == loadID && s.load.VersionLabel() == storedVersion {
-		s.load.MarkerVersion = s.load.Version
+	var n int
+	if _, err := fmt.Sscanf(storedVersion, "foundry-v%d", &n); ok && err == nil && s.load != nil && s.load.ID == loadID {
+		s.load.Version, s.load.MarkerVersion = n, n
 	}
 	return ok, nil
+}
+
+func (s *memStore) FoundryLoadRemapLabel(context.Context, string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.remapLabel, s.remapErr
 }
 
 func (s *memStore) GetFoundryAnswerSettings(_ context.Context, workspaceID string) (model.FoundryAnswerSettings, error) {
@@ -1134,6 +1145,80 @@ func TestAnswerAfterALostFold(t *testing.T) {
 		}
 		if calls := h.agent.calls(); len(calls) != 2 {
 			t.Fatalf("%d asks, want one more and no further", len(calls))
+		}
+	})
+	t.Run("asks again once a remap whose record was lost is put right", func(t *testing.T) {
+		// The remap moved the marker from v3 to v5 and its job crashed before
+		// recording it: the row names v3, with no move of its own.
+		h := newHarness(t)
+		h.store.remapLabel = "foundry-v5"
+		h.store.reconciles = map[string]bool{"foundry-v5": true}
+		h.agent.ask = asks(mismatch, answeredResult)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered {
+			t.Fatalf("settled %+v", settled)
+		}
+		calls := h.agent.calls()
+		if len(calls) != 2 {
+			t.Fatalf("%d asks", len(calls))
+		}
+		first, _ := decodeAsk(t, calls[0])
+		second, _ := decodeAsk(t, calls[1])
+		if first.OntologyVersion != "foundry-v3" || second.OntologyVersion != "foundry-v5" {
+			t.Fatalf("asked as %s, then %s", first.OntologyVersion, second.OntologyVersion)
+		}
+		if !slices.Equal(h.store.reconciled, []string{"foundry-v5"}) {
+			t.Fatalf("reconciled %v", h.store.reconciled)
+		}
+	})
+	t.Run("asks again by the label the load moved to meanwhile", func(t *testing.T) {
+		// A fold or remap moved the load, and recorded it, after the request
+		// was built: nothing is left to put right.
+		h := newHarness(t)
+		first := asks(mismatch)
+		calls := 0
+		h.agent.ask = func(req string, stream agentv1.Agent_AskServer) error {
+			calls++
+			if calls == 1 {
+				h.store.mu.Lock()
+				h.store.load.Version, h.store.load.MarkerVersion = 4, 4
+				h.store.mu.Unlock()
+				return first(req, stream)
+			}
+			return answer(answeredResult)(req, stream)
+		}
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered {
+			t.Fatalf("settled %+v", settled)
+		}
+		asked := h.agent.calls()
+		second, _ := decodeAsk(t, asked[len(asked)-1])
+		if len(asked) != 2 || second.OntologyVersion != "foundry-v4" {
+			t.Fatalf("%d asks, the last as %s", len(asked), second.OntologyVersion)
+		}
+		if len(h.store.reconciled) != 0 {
+			t.Fatalf("reconciled %v: the row had moved already", h.store.reconciled)
+		}
+	})
+	t.Run("a remap the store doesn't record is not asked again", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.remapLabel = "foundry-v5"
+		h.agent.ask = asks(mismatch, answeredResult)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || len(h.agent.calls()) != 1 {
+			t.Fatalf("settled %+v after %d asks", settled, len(h.agent.calls()))
+		}
+		if !slices.Equal(h.store.reconciled, []string{"foundry-v5"}) {
+			t.Fatalf("reconciled %v", h.store.reconciled)
+		}
+	})
+	t.Run("a failed read of the load's reloads is retried", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.remapErr = errors.New("db blip")
+		h.agent.ask = asks(mismatch, answeredResult)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].RetryAt == nil {
+			t.Fatalf("settled %+v", settled)
 		}
 	})
 	for name, setup := range map[string]func(h *harness){

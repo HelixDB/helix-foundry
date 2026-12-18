@@ -96,6 +96,10 @@ func (u Unimplemented) ReconcileFoundryLoadMarker(context.Context, string, strin
 	u.unimplemented("ReconcileFoundryLoadMarker")
 	return false, nil
 }
+func (u Unimplemented) FoundryLoadRemapLabel(context.Context, string) (string, error) {
+	u.unimplemented("FoundryLoadRemapLabel")
+	return "", nil
+}
 func (u Unimplemented) SetCurrentOntologyVersionFilling(context.Context, string, string, string, *string, string,
 	*model.FoundryGraphJob) (*model.FoundryHealFill, error) {
 	u.unimplemented("SetCurrentOntologyVersionFilling")

@@ -85,6 +85,14 @@ func TestRecordFoundryReloadRemap(t *testing.T) {
 		assert.Empty(t, markerOf(t, f.loadID), "the marker records the row's version")
 		assert.Contains(t, members(t, f.loadID), joined.ID, "the calls set's document joins with the version that reads it")
 		assert.Equal(t, map[string]string{f.doc: "owed/1"}, remapRows(t, f.loadID), "the General set's document, not the joined one")
+		// Its client token still names the remap as it was asked, which a
+		// replay compares, though the load's row is at its target now.
+		held, err := f.db.GetFoundryGraphJobByClientToken(ctx, f.ontology.ID, *job.ClientToken)
+		require.NoError(t, err)
+		from, remap := held.Reload.RemapFrom()
+		assert.True(t, remap)
+		assert.Equal(t, f.versionID, from)
+		assert.Equal(t, to.ID, held.VersionID)
 
 		// The move told again: nothing moves, the row is owed once more.
 		require.NoError(t, f.db.RecordFoundryReloadRemap(ctx, job.ID, f.worker, to.ID, general(f)))
@@ -226,6 +234,9 @@ func TestReconcileFoundryLoadMarkerAdoptsARemap(t *testing.T) {
 	f.movedInPlace(t, f.loadID, f.versionID)
 	to, _ := f.remapped(t, "RA")
 	other := f.draftVersion(t, "RA-3", reloadTOML)
+	label, err := f.db.FoundryLoadRemapLabel(ctx, f.loadID)
+	require.NoError(t, err)
+	assert.Equal(t, string(to.LoadLabel()), label, "a reader with no version to go by finds the remap's")
 	reconciled, err := f.db.ReconcileFoundryLoadMarker(ctx, f.loadID, string(other.LoadLabel()))
 	require.NoError(t, err)
 	assert.False(t, reconciled, "a label no remap of the load moves to")
@@ -242,4 +253,7 @@ func TestReconcileFoundryLoadMarkerAdoptsARemap(t *testing.T) {
 	reconciled, err = f.db.ReconcileFoundryLoadMarker(ctx, f.loadID, string(to.LoadLabel()))
 	require.NoError(t, err)
 	assert.False(t, reconciled, "done once: the row is where the marker is")
+	label, err = f.db.FoundryLoadRemapLabel(ctx, f.loadID)
+	require.NoError(t, err)
+	assert.Empty(t, label, "no remap moves the load from where it is now")
 }

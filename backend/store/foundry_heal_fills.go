@@ -257,6 +257,25 @@ WHERE m.load_id=? AND CONCAT('foundry-v', v.version)=?`, loadID, storedVersion)
 	return reconciled, err
 }
 
+// FoundryLoadRemapLabel is the label ("foundry-v<N>") of the version the
+// newest subgraph remap of load loadID moves it to from the version its row
+// names now (a reload job's model.FoundryReload.RemapFrom, in whatever
+// state), "" when none does: what a reader that met a load_mismatch, whose
+// result names no version, hands ReconcileFoundryLoadMarker for a remap that
+// moved the marker before its job recorded it.
+func (s *mysqlDB) FoundryLoadRemapLabel(ctx context.Context, loadID string) (string, error) {
+	var label string
+	err := s.db.QueryRowContext(ctx, `SELECT CONCAT('foundry-v', v.version) FROM foundry_load_jobs j
+JOIN foundry_loads l ON l.id=j.load_id AND l.version_id=j.remap_from_version_id
+JOIN foundry_ontology_versions v ON v.id=j.version_id
+WHERE j.load_id=? AND j.kind=?
+ORDER BY j.created_at DESC, j.id DESC LIMIT 1`, loadID, string(model.FoundryGraphJobReload)).Scan(&label)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return label, err
+}
+
 // FillRefusal is a press of a suggestion's "Add this link" that can't move
 // the current load now, and why, in words for the person.
 type FillRefusal struct{ Why string }
