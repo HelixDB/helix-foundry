@@ -38,8 +38,8 @@ func klaviyoNoPace(t *testing.T) {
 
 // klaviyoFake is a Klaviyo account a test serves and edits: each listing's
 // resources and the resources included with it, the paths that refuse the
-// key (403) or answer a status of the test's, each report's answer, and
-// what it was asked.
+// key (403) or answer a status of the test's, each report's answer (which
+// reads the page asked for from cursor), and what it was asked.
 type klaviyoFake struct {
 	t        *testing.T
 	mu       sync.Mutex
@@ -51,6 +51,7 @@ type klaviyoFake struct {
 	headers  map[string]http.Header
 	reports  map[string]func(attributes map[string]any) any
 	nextHost string
+	cursor   string
 	gets     []string
 	posts    map[string][]map[string]any
 }
@@ -143,10 +144,12 @@ func (f *klaviyoFake) serve(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal(raw, &body); err != nil || r.Header.Get("Content-Type") != "application/vnd.api+json" {
 			t.Errorf("%s: %s (%s)", r.URL.Path, raw, r.Header.Get("Content-Type"))
 		}
-		f.posts[r.URL.Path] = append(f.posts[r.URL.Path], body.Data.Attributes)
-		answer, ok := f.reports[r.URL.Path]
+		path := strings.TrimSuffix(r.URL.Path, "/") // Klaviyo's page links end in a slash
+		f.posts[path] = append(f.posts[path], body.Data.Attributes)
+		f.cursor = r.URL.Query().Get("page_cursor")
+		answer, ok := f.reports[path]
 		if !ok {
-			t.Errorf("unexpected POST %s", r.URL.Path)
+			t.Errorf("unexpected POST %s", path)
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
@@ -1022,6 +1025,54 @@ func TestKlaviyoSync(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+	t.Run("every page of a report is read, the same request to its next link", func(t *testing.T) {
+		start := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+		klaviyoPin(t, start.AddDate(0, 0, 10))
+		for _, c := range []struct {
+			path, table, settings, group string
+			columns                      []string
+		}{
+			{"/api/flow-series-reports", "flow_message_daily", settings, "flow_message_id", []string{"flow_message_id", "date"}},
+			{"/api/segment-series-reports", "segment_daily", `{"history_start":"2025-01-01","segment_ids":["S1"]}`, "segment_id", []string{"segment_id", "date"}},
+			{"/api/campaign-values-reports", "campaign_message_stats", settings, "campaign_message_id", []string{"campaign_message_id"}},
+		} {
+			t.Run(c.table, func(t *testing.T) {
+				f := newKlaviyoFake(t)
+				f.listings["/api/campaign-messages"] = []klaviyoResource{klaviyoRes("campaign-message", "M1",
+					map[string]any{"definition": map[string]any{"status": "sent", "send_options": map[string]any{"send_time": "2025-01-02T00:00:00+00:00"}}}, nil)}
+				f.reports[c.path] = func(map[string]any) any {
+					// Page 1 holds G1 and G2 and links page 2, which holds G3
+					// and, as a continuation may, no dates of its own.
+					result := func(id string) any {
+						return map[string]any{"groupings": map[string]any{c.group: id, "send_channel": "email"},
+							"statistics": map[string]any{"recipients": 1.0, "opens": []any{1.0}, "total_members": []any{1.0}}}
+					}
+					if f.cursor == "" {
+						return map[string]any{"data": map[string]any{"attributes": map[string]any{"date_times": []string{"2025-01-02T00:00:00+00:00"},
+							"results": []any{result("G1"), result("G2")}}}, "links": map[string]any{"next": f.url + c.path + "/?page_cursor=p2"}}
+					}
+					if f.cursor != "p2" {
+						t.Errorf("page cursor %q", f.cursor)
+					}
+					return map[string]any{"data": map[string]any{"attributes": map[string]any{"results": []any{result("G3")}}}, "links": map[string]any{}}
+				}
+				rows, err := klaviyoSync(t, f, c.settings, c.table)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := []string{"G1", "G2", "G3"}
+				if len(c.columns) == 2 {
+					want = []string{"G1/2025-01-02", "G2/2025-01-02", "G3/2025-01-02"}
+				}
+				if got := klaviyoIDsOf(rows, c.columns...); !slices.Equal(got, want) {
+					t.Fatalf("rows = %v", got)
+				}
+				if posts := f.posts[c.path]; len(posts) != 2 || fmt.Sprint(posts[0]) != fmt.Sprint(posts[1]) {
+					t.Fatalf("posts = %v", posts)
+				}
+			})
+		}
+	})
 }
 
 func TestKlaviyoErrors(t *testing.T) {
@@ -1117,6 +1168,34 @@ func TestKlaviyoErrors(t *testing.T) {
 		t.Cleanup(func() { klaviyoPageCap = saved })
 		_, err := klaviyoSync(t, f, settings, "list_members")
 		refusal(t, err, "Klaviyo sent a page link to another host")
+	})
+	for name, c := range map[string]struct {
+		host, path, want string
+	}{
+		"to another host":   {"https://elsewhere.example", "/api/flow-series-reports", "Klaviyo sent a page link to another host"},
+		"to another report": {"", "/api/campaign-values-reports", "Klaviyo sent a page link of /api/flow-series-reports to another report"},
+	} {
+		t.Run("a report's page link "+name+" is never followed", func(t *testing.T) {
+			f := newKlaviyoFake(t)
+			f.reports["/api/flow-series-reports"] = func(map[string]any) any {
+				return map[string]any{"data": map[string]any{}, "links": map[string]any{"next": cmp.Or(c.host, f.url) + c.path + "?page_cursor=p2"}}
+			}
+			_, err := klaviyoSync(t, f, `{"history_start":"2026-11-01","conversion_metric_id":"MSHOP"}`, "flow_message_daily")
+			refusal(t, err, c.want)
+			if len(f.posts["/api/flow-series-reports"]) != 1 || len(f.posts["/api/campaign-values-reports"]) != 0 {
+				t.Fatalf("posts = %v", f.posts)
+			}
+		})
+	}
+	t.Run("a metric aggregate in pages is refused, never read in part", func(t *testing.T) {
+		f := newKlaviyoFake(t)
+		f.seed()
+		f.reports["/api/metric-aggregates"] = func(map[string]any) any {
+			return map[string]any{"data": map[string]any{"attributes": map[string]any{"dates": []string{}, "data": []any{}}},
+				"links": map[string]any{"next": f.url + "/api/metric-aggregates?page_cursor=p2"}}
+		}
+		_, err := klaviyoSync(t, f, settings, "metric_daily")
+		refusal(t, err, "Klaviyo answered /api/metric-aggregates in more than one page, which Helix doesn't read; nothing of it was written")
 	})
 	t.Run("a page without data fails the read", func(t *testing.T) {
 		f := newKlaviyoFake(t)
