@@ -90,6 +90,9 @@ const (
 	// groups, settle marks and their auto-settle setting): it changes
 	// nothing of the workspace's and no one else sees it.
 	skipPersonal
+	// skipWorkspaceGone deletes the workspace whose log would record it: a
+	// deleted workspace's log is read by no one.
+	skipWorkspaceGone
 )
 
 // auditSkip records nothing of a method's calls.
@@ -526,6 +529,9 @@ var auditSkipped = map[auditSkipReason][]string{
 		foundryv1.FoundryService_UpdateFoundryAgentThreadGroup_FullMethodName,
 		foundryv1.FoundryService_DeleteFoundryAgentThreadGroup_FullMethodName,
 		foundryv1.FoundryService_SetFoundryAgentThreadSettings_FullMethodName,
+	},
+	skipWorkspaceGone: {
+		directoryv1.DirectoryService_DeleteWorkspace_FullMethodName,
 	},
 	skipInternalDoor: {
 		foundryv1.FoundryEventsService_CallFoundryGateway_FullMethodName,
