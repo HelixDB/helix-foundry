@@ -17,6 +17,9 @@ import (
 	"time"
 	_ "time/tzdata" // the accounts' time zones, wherever Helix runs
 
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/time/rate"
 )
@@ -1201,20 +1204,39 @@ type klaviyoReport struct {
 	Links klaviyoLinks `json:"links"`
 }
 
+// klaviyoMessagesUndated counts the campaign messages a read left out of
+// campaign_message_stats for want of a send time it reads (campaignStats).
+var klaviyoMessagesUndated = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "foundry_connector_klaviyo_messages_undated_total",
+	Help: "Klaviyo campaign messages sent or being sent that a read left out of campaign_message_stats because Klaviyo gave no send time Helix reads.",
+})
+
 // klaviyoSentStatuses are the statuses of campaign messages that may have
 // reached recipients: one cancelled while it was sent did too.
 var klaviyoSentStatuses = []string{"sent", "sending", "cancelled"}
 
+// klaviyoDating is how klaviyoSentAt dates a campaign message.
+type klaviyoDating int
+
+const (
+	// klaviyoDated is a message dated by a send time.
+	klaviyoDated klaviyoDating = iota
+	// klaviyoNeverSent is a cancelled message with no send time, cancelled
+	// before it was scheduled.
+	klaviyoNeverSent
+	// klaviyoUndated is any other message without a send time Helix reads.
+	klaviyoUndated
+)
+
 // klaviyoSentAt is when a campaign message was sent: its send time, else
 // the first of its variations' send times (send_times, keyed by variation
 // id, each a time or a send-time object's datetime: an A/B send-time test
-// or send-time optimization has no one send time). ok is false for a
-// cancelled message with neither, which was cancelled before it was
-// scheduled and so never sent; any other message with neither is refused,
-// never dated by a guess that would leave its sends out of its report.
-func klaviyoSentAt(m klaviyoResource) (at time.Time, ok bool, err error) {
+// or send-time optimization has no one send time). A message with neither
+// is never dated by a guess that would leave its sends out of its report:
+// a cancelled one is klaviyoNeverSent, any other klaviyoUndated, with why.
+func klaviyoSentAt(m klaviyoResource) (at time.Time, dating klaviyoDating, why string) {
 	if sent, err := time.Parse(time.RFC3339, klaviyoString(m.Attributes, "definition", "send_options", "send_time")); err == nil {
-		return sent, true, nil
+		return sent, klaviyoDated, ""
 	}
 	times, _ := klaviyoValue(m.Attributes, "definition", "send_options", "send_times").(map[string]any)
 	for _, v := range times {
@@ -1227,24 +1249,27 @@ func klaviyoSentAt(m klaviyoResource) (at time.Time, ok bool, err error) {
 		}
 		t, err := time.Parse(time.RFC3339, text)
 		if err != nil {
-			return time.Time{}, false, refused(err, "Klaviyo gave campaign message %s a send time Helix can't read (%v), so Helix can't read its statistics", m.ID, v)
+			return time.Time{}, klaviyoUndated, fmt.Sprintf("a send time Helix can't read (%v)", v)
 		}
 		if at.IsZero() || t.Before(at) {
 			at = t
 		}
 	}
-	if !at.IsZero() {
-		return at, true, nil
+	switch {
+	case !at.IsZero():
+		return at, klaviyoDated, ""
+	case klaviyoString(m.Attributes, "definition", "status") == "cancelled":
+		return time.Time{}, klaviyoNeverSent, ""
 	}
-	if klaviyoString(m.Attributes, "definition", "status") == "cancelled" {
-		return time.Time{}, false, nil
-	}
-	return time.Time{}, false, refused(nil, "Klaviyo gave campaign message %s no send time, so Helix can't read its statistics", m.ID)
+	return time.Time{}, klaviyoUndated, "no send time"
 }
 
 // campaignStats writes each campaign message's statistics by channel, of
 // messages sent, being sent or cancelled from from's day to the report's
-// end (klaviyoSentAt).
+// end (klaviyoSentAt). A message Helix can't date (klaviyoUndated) is in
+// no report: it is left out of the table alone, logged and counted
+// (klaviyoMessagesUndated), so one shape Helix doesn't read never stops
+// the rest of the account's sync.
 // Messages are read in batches of up to 100 sent within klaviyoBatchSpan
 // days, each batch one report whose year starts the day before its first
 // send, so every message is in exactly one report however Klaviyo dates
@@ -1257,17 +1282,22 @@ func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 	}
 	var messages []sent
 	seen := map[string]bool{} // a message whose status moved mid-read is listed twice
+	var undated []string
 	for _, status := range klaviyoSentStatuses {
 		query := url.Values{"filter": {`equals(status,"` + status + `")`}, "page[size]": {fmt.Sprint(min(100, klaviyoPageCap))}}
 		err := r.c.list(ctx, "/api/campaign-messages", query, func(p klaviyoPage) error {
 			for _, m := range p.Data {
-				at, ok, err := klaviyoSentAt(m)
-				if err != nil {
-					return err
+				if seen[m.ID] {
+					continue
 				}
+				at, dating, why := klaviyoSentAt(m)
+				switch {
+				case dating == klaviyoUndated:
+					seen[m.ID] = true
+					undated = append(undated, m.ID+": "+why)
 				// A message dated past the report's end, a cancelled one
 				// that was scheduled ahead, has no statistics yet.
-				if ok && !at.Before(first) && !at.After(end) && !seen[m.ID] {
+				case dating == klaviyoDated && !at.Before(first) && !at.After(end):
 					seen[m.ID] = true
 					messages = append(messages, sent{m.ID, at})
 				}
@@ -1277,6 +1307,11 @@ func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 		if err != nil {
 			return err
 		}
+	}
+	if len(undated) > 0 {
+		klaviyoMessagesUndated.Add(float64(len(undated)))
+		log.From(ctx).Warn("klaviyo: campaign messages without a send time Helix reads are left out of campaign_message_stats",
+			"skipped", len(undated), "messages", undated[:min(len(undated), 10)])
 	}
 	slices.SortFunc(messages, func(a, b sent) int { return cmp.Or(a.at.Compare(b.at), strings.Compare(a.id, b.id)) })
 	for len(messages) > 0 {

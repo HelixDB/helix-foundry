@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"golang.org/x/time/rate"
 )
 
@@ -1020,26 +1021,71 @@ func TestKlaviyoSync(t *testing.T) {
 			t.Fatalf("posts = %v", posts)
 		}
 	})
-	t.Run("a campaign message sent with no readable send time fails the statistics", func(t *testing.T) {
+	t.Run("a campaign message with no readable send time is left out alone, and the pass's other tables are read", func(t *testing.T) {
+		f := newKlaviyoFake(t)
+		f.seed()
+		undated := func(id, status string, options map[string]any) klaviyoResource {
+			return klaviyoRes("campaign-message", id,
+				map[string]any{"created": "2025-01-01T00:00:00+00:00", "definition": map[string]any{"status": status, "send_options": options}}, nil)
+		}
+		f.listings["/api/campaign-messages"] = []klaviyoResource{
+			undated("EMPTY", "sent", map[string]any{"send_times": map[string]any{}}),
+			undated("UNSCHEDULED", "sending", map[string]any{"send_times": map[string]any{"V1": nil}}),
+			undated("SOON", "cancelled", map[string]any{"send_times": map[string]any{"V1": map[string]any{"datetime": "soon"}}}),
+			undated("ARRAY", "sent", map[string]any{"send_times": []any{"2025-02-01T00:00:00+00:00"}}),
+			klaviyoRes("campaign-message", "SENT", map[string]any{"definition": map[string]any{"status": "sent",
+				"send_options": map[string]any{"send_time": "2025-03-01T15:00:00+00:00"}}}, nil),
+		}
+		f.reports["/api/campaign-values-reports"] = func(attributes map[string]any) any {
+			return map[string]any{"data": map[string]any{"attributes": map[string]any{"results": []any{
+				map[string]any{"groupings": map[string]any{"campaign_message_id": "SENT", "send_channel": "email"},
+					"statistics": map[string]any{"recipients": 10.0}}}}}}
+		}
+		klaviyoPin(t, time.Date(2025, 7, 1, 12, 0, 0, 0, time.UTC))
+		before := testutil.ToFloat64(klaviyoMessagesUndated)
+		names := []string{"metrics", "campaign_message_stats"}
+		sinks, rows := map[string]*rowSink{}, map[string]RowWriter{}
+		var tables []Table
+		for _, name := range names {
+			sinks[name] = &rowSink{}
+			rows[name] = sinks[name]
+			tables = append(tables, Table{Name: name})
+		}
+		if _, err := f.kind().SyncPass(context.Background(), klaviyoSource(settings), tables, rows, noDocuments{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := klaviyoIDsOf(sinks["campaign_message_stats"].rows, "campaign_message_id"); !slices.Equal(got, []string{"SENT"}) {
+			t.Fatalf("campaign message stats = %v", got)
+		}
+		if len(sinks["metrics"].rows) == 0 {
+			t.Fatal("the pass's metrics weren't written")
+		}
+		if posts := f.posts["/api/campaign-values-reports"]; len(posts) != 1 || posts[0]["filter"] != `contains-any(campaign_message_id,["SENT"])` {
+			t.Fatalf("posts = %v", posts)
+		}
+		if got := testutil.ToFloat64(klaviyoMessagesUndated) - before; got != 4 {
+			t.Fatalf("undated messages counted = %v, want 4", got)
+		}
+	})
+	t.Run("klaviyoSentAt says why a message has no date", func(t *testing.T) {
 		for _, c := range []struct {
 			status  string
-			options map[string]any
-			want    string
+			options any
+			dating  klaviyoDating
+			why     string
 		}{
-			{"sent", map[string]any{"send_times": map[string]any{}},
-				"Klaviyo gave campaign message NOTIME no send time, so Helix can't read its statistics"},
-			{"sending", map[string]any{"send_times": map[string]any{"V1": nil}},
-				"Klaviyo gave campaign message NOTIME no send time, so Helix can't read its statistics"},
-			{"cancelled", map[string]any{"send_times": map[string]any{"V1": map[string]any{"datetime": "soon"}}},
-				"Klaviyo gave campaign message NOTIME a send time Helix can't read (map[datetime:soon]), so Helix can't read its statistics"},
+			{"sent", map[string]any{"send_times": map[string]any{}}, klaviyoUndated, "no send time"},
+			{"sending", map[string]any{"send_times": map[string]any{"V1": nil}}, klaviyoUndated, "no send time"},
+			{"sent", map[string]any{"send_time": "2025-03-01"}, klaviyoUndated, "no send time"},
+			{"cancelled", map[string]any{"send_times": map[string]any{"V1": map[string]any{"datetime": "soon"}}}, klaviyoUndated,
+				"a send time Helix can't read (map[datetime:soon])"},
+			{"sent", map[string]any{"send_times": map[string]any{"V1": 7.0}}, klaviyoUndated, "a send time Helix can't read (7)"},
+			{"cancelled", map[string]any{}, klaviyoNeverSent, ""},
+			{"cancelled", nil, klaviyoNeverSent, ""},
 		} {
-			f := newKlaviyoFake(t)
-			f.listings["/api/campaign-messages"] = []klaviyoResource{klaviyoRes("campaign-message", "NOTIME",
-				map[string]any{"created": "2025-01-01T00:00:00+00:00", "definition": map[string]any{"status": c.status, "send_options": c.options}}, nil)}
-			_, err := klaviyoSync(t, f, settings, "campaign_message_stats")
-			var refusal *RefusedError
-			if !errors.As(err, &refusal) || refusal.Message != c.want {
-				t.Fatalf("%s: err = %v", c.status, err)
+			m := klaviyoRes("campaign-message", "M", map[string]any{"definition": map[string]any{"status": c.status, "send_options": c.options}}, nil)
+			if at, dating, why := klaviyoSentAt(m); !at.IsZero() || dating != c.dating || why != c.why {
+				t.Errorf("%s %v: %v, %v, %q", c.status, c.options, at, dating, why)
 			}
 		}
 	})
