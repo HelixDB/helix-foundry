@@ -2,6 +2,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { authConfig, teamConfig } from "@/server/config";
 import { teamCallbackResponse } from "@/server/team";
 import { TEAM } from "@/shared/deployment";
+import { endInvitation } from "@/server/invitation";
 import {
   cookieOptions,
   expireCookie,
@@ -157,5 +158,7 @@ export async function GET(request: NextRequest) {
     { status: 303, headers: NO_STORE },
   );
   expireCookie(response, cookie, config);
+  // Signed in: any invitation this browser held has served its purpose.
+  endInvitation(response, config);
   return response;
 }

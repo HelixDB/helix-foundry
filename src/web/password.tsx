@@ -10,7 +10,8 @@ import { parseReturnPath } from "../shared/return-path";
 // Signing in with an email and password: the sign-in page's form, and the
 // pages to create an account (/login/sign-up), ask for a reset link
 // (/login/forgot) and choose a new password from it (/login/reset, which the
-// emailed /reset-password?token= opens). Each POSTs to
+// emailed /reset-password?token= opens), and an invited account's first
+// password (InvitationPassword, on /login/invited). Each POSTs to
 // /auth/password/<action> (src/server/password.ts), which calls the WFE.
 
 /** What /auth/password/<action> answers (src/server/password.ts). */
@@ -30,7 +31,12 @@ export type PasswordAnswer =
   // link that ran out.
   | { error: "refused"; message: string };
 
-type Action = "sign-in" | "sign-up" | "forgot" | "reset";
+type Action =
+  | "sign-in"
+  | "sign-up"
+  | "forgot"
+  | "reset"
+  | "complete-invitation";
 type Refusal = Extract<PasswordAnswer, { error: string }>;
 
 const refusals: Record<Exclude<Refusal["error"], "refused">, string> = {
@@ -271,6 +277,72 @@ export function SignUpPage() {
       </p>
       <Terms />
     </GatePage>
+  );
+}
+
+/**
+ * An invited account's first password (./invited.tsx): its name and a
+ * password, with the emailed invitation's session this browser holds. Signs
+ * in to the invitation's workspace.
+ */
+export function InvitationPassword({ disabled }: { disabled: boolean }) {
+  const [name, setName] = useState(""),
+    [password, setPassword] = useState("");
+  const form = usePasswordForm("complete-invitation");
+  const describedBy = form.refused ? "password-error" : undefined;
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    await signInStarted("password_invitation");
+    await form.send({ name, password });
+  };
+  return (
+    <form
+      className="hf-gate-body hf-gate-form"
+      aria-label="Set a password"
+      onSubmit={(e) => void submit(e)}
+    >
+      <label className="hf-field">
+        <span>Name</span>
+        <input
+          name="name"
+          required
+          autoComplete="name"
+          maxLength={128}
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value);
+            form.clear();
+          }}
+        />
+      </label>
+      <label className="hf-field">
+        <span>Password</span>
+        <input
+          name="password"
+          type="password"
+          required
+          autoComplete="new-password"
+          maxLength={1024}
+          value={password}
+          aria-invalid={form.refused?.error === "refused" || undefined}
+          aria-describedby={describedBy}
+          onChange={(e) => {
+            setPassword(e.target.value);
+            form.clear();
+          }}
+        />
+      </label>
+      <RefusalText refused={form.refused} />
+      <Button
+        type="submit"
+        variant="primary"
+        size="lg"
+        pending={form.pending}
+        disabled={disabled || !name.trim() || !password}
+      >
+        Set password and join
+      </Button>
+    </form>
   );
 }
 
