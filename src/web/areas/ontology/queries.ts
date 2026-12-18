@@ -19,6 +19,7 @@ import type {
   ListOntologyGenerationsResponse,
   ListOntologyVersionsResponse,
   LoadResponse,
+  ReloadFoundryLoadRequest,
   OntologyGeneration,
   OntologyGenerationResponse,
   OntologyPlan,
@@ -250,6 +251,10 @@ export const ontologyQueries = {
     queryFn: async () => {
       const r = await api<ListLoadsResponse>(`${at(ws, o)}/loads`);
       jobSeen("load", r.loads || []);
+      jobSeen(
+        "reload",
+        (r.loads || []).flatMap((l) => l.jobs || []),
+      );
       return r;
     },
     refetchInterval: (q: { state: { data?: ListLoadsResponse } }) =>
@@ -261,6 +266,7 @@ export const ontologyQueries = {
     queryFn: async () => {
       const r = await api<LoadResponse>(`${at(ws, o)}/loads/${enc(id)}`);
       jobSeen("load", [r.load]);
+      jobSeen("reload", r.load.jobs || []);
       return r;
     },
     refetchInterval: (q: { state: { data?: LoadResponse } }) =>
@@ -421,6 +427,40 @@ export const createLoad = async (
   jobStarted(
     { job: "load", sample, ...(body.staged ? { staged: true as const } : {}) },
     r.load.id,
+  );
+  watchJob(ws, { kind: "load", ontologyId: o, id: r.load.id });
+  return r;
+};
+
+/**
+ * Reloads some subgraphs of the ontology's current load in place
+ * (ReloadFoundryLoad): their tables at their newest snapshots, every other
+ * table as the load holds it, then the documents it waits for; with
+ * `versionId`, the ontology's current version (the load's
+ * `remapVersionId`), it also moves the load to that version (`remap`).
+ * Reports its start by its job, which the job dock follows as its load's,
+ * and why the WFE refused it.
+ */
+export const reloadLoad = async (
+  ws: string,
+  o: string,
+  id: string,
+  body: ReloadFoundryLoadRequest,
+) => {
+  const r = await api<LoadResponse>(
+    `${at(ws, o)}/loads/${enc(id)}:reload`,
+    body,
+  ).catch((e: unknown) => {
+    trackEvent("subgraph_reload_refused", { reason: refusalOf(e) });
+    throw e;
+  });
+  jobStarted(
+    {
+      job: "reload",
+      mode: body.versionId ? "remap" : "same",
+      subgraphs: body.subgraphs.length,
+    },
+    r.load.jobs?.find((j) => j.kind === "reload" && isLiveJob(j))?.id,
   );
   watchJob(ws, { kind: "load", ontologyId: o, id: r.load.id });
   return r;

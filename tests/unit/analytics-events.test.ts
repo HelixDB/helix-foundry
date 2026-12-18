@@ -23,6 +23,7 @@ import {
   planQueries,
   proposeOntologyPlan,
   proposeOntologySubgraphs,
+  reloadLoad,
   researchCompany,
   reviseOntologyVersion,
   runOntologyPlan,
@@ -328,6 +329,61 @@ describe("custom events of API calls", () => {
       );
     },
   );
+
+  it("starts a subgraph reload by its live reload job, never naming one", async () => {
+    call.mockResolvedValueOnce({
+      load: {
+        id: "load_1",
+        jobs: [
+          { id: "job_r", kind: "reload", status: "queued" },
+          { id: "job_l", kind: "load", status: "succeeded" },
+        ],
+      },
+    });
+    await reloadLoad("ws", "o", "load_1", {
+      subgraphs: ["billing", "core"],
+      clientToken: "t",
+    });
+    call.mockResolvedValueOnce({
+      load: {
+        id: "load_1",
+        jobs: [{ id: "job_m", kind: "reload", status: "running" }],
+      },
+    });
+    await reloadLoad("ws", "o", "load_1", {
+      subgraphs: ["billing"],
+      versionId: "v8",
+      clientToken: "t2",
+    });
+    expect(call.mock.calls[0]![0]).toBe(
+      "/v1/workspaces/ws/foundry/ontologies/o/loads/load_1:reload",
+    );
+    expect(vi.mocked(jobStarted).mock.calls).toEqual([
+      [{ job: "reload", mode: "same", subgraphs: 2 }, "job_r"],
+      [{ job: "reload", mode: "remap", subgraphs: 1 }, "job_m"],
+    ]);
+    expect(trackEvent).not.toHaveBeenCalled();
+  });
+
+  it("reports why a subgraph reload was refused, and starts nothing", async () => {
+    const run = () =>
+      reloadLoad("ws", "o", "load_1", {
+        subgraphs: ["billing"],
+        clientToken: "t",
+      });
+    call.mockRejectedValueOnce(new ApiError("slow down", 429));
+    await expect(run()).rejects.toThrow("slow down");
+    call.mockRejectedValueOnce(new ApiError("needs a full load", 400));
+    await expect(run()).rejects.toThrow("needs a full load");
+    call.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await expect(run()).rejects.toThrow("Failed to fetch");
+    expect(jobStarted).not.toHaveBeenCalled();
+    expect(vi.mocked(trackEvent).mock.calls).toEqual([
+      ["subgraph_reload_refused", { reason: "rate_limit" }],
+      ["subgraph_reload_refused", { reason: "refused" }],
+      ["subgraph_reload_refused", { reason: "error" }],
+    ]);
+  });
 
   it("reports how a generation's questions were answered, and carries its end on", async () => {
     await answerGeneration("ws", "o", "g1", {

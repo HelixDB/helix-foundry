@@ -507,6 +507,38 @@ describe("jobs", () => {
     ]);
   });
 
+  it("reports a subgraph reload's start by number and mode, and its end", async () => {
+    const a = await load();
+    a.jobStarted({ job: "reload", mode: "same", subgraphs: 1 }, "job_r1");
+    a.jobStarted({ job: "reload", mode: "remap", subgraphs: 3 }, "job_r2");
+    a.jobStarted({ job: "reload", mode: "same", subgraphs: 2 }, "job_r3");
+    a.jobStarted({ job: "reload", mode: "same", subgraphs: 2 }, "job_r4");
+    // A job without an id (the WFE answered none live) starts nothing.
+    a.jobStarted({ job: "reload", mode: "same", subgraphs: 1 }, undefined);
+    a.jobSeen("reload", [
+      { id: "job_r1", status: "running" },
+      { id: "job_r2", status: "failed" },
+      // Another kind of job, or one this browser didn't start, says nothing.
+      { id: "job_other", status: "succeeded" },
+    ]);
+    a.jobSeen("reload", [
+      { id: "job_r1", status: "succeeded" },
+      { id: "job_r3", status: "budget_exhausted" },
+      { id: "job_r4", status: "cancelled" },
+    ]);
+    expect(sent()).toEqual([
+      ["subgraph_reload_started", { subgraphs: 1, mode: "same" }],
+      ["subgraph_reload_started", { subgraphs: 3, mode: "remap" }],
+      ["subgraph_reload_started", { subgraphs: 2, mode: "same" }],
+      ["subgraph_reload_started", { subgraphs: 2, mode: "same" }],
+      ["subgraph_reload_ended", { status: "failed" }],
+      ["subgraph_reload_ended", { status: "succeeded" }],
+      ["subgraph_reload_ended", { status: "budget_exhausted" }],
+      ["subgraph_reload_ended", { status: "cancelled" }],
+    ]);
+    expect(local.values.has(PENDING)).toBe(false);
+  });
+
   it("reports a Founder turn's end with where its thread ran", async () => {
     const a = await load();
     a.jobStarted(
