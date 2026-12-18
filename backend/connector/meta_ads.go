@@ -581,32 +581,51 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 // the ads that use them (field expansion), a page of metaAdsCreativePage
 // ads a request: an account's creative listing stops at 50,000, Graph reads
 // no objects by ids since v26.0, and a read per creative would spend an
-// hour's calls of a large account at every sync. One that comes back as its
-// id alone is read by itself, and left out when Meta no longer has it
+// hour's calls of a large account at every sync. A page Graph refuses to
+// expand (100, as for a creative it no longer has, or 1, asked for too much)
+// is read again with its creatives' ids alone. A creative that comes back as
+// its id alone is read by itself, and left out when Meta no longer has it
 // (100/33).
 func (c *metaAdsClient) creatives(ctx context.Context, account string, write func(map[string]any) error) error {
 	fields := metaAdsObjectOf("ad_creatives").fields
-	q := metaAdsObjectOf("ads").query(min(metaAdsPage, metaAdsCreativePage))
-	q.Set("fields", "creative{"+fields+"}")
+	path := "/act_" + account + "/ads"
+	expanded := metaAdsObjectOf("ads").query(min(metaAdsPage, metaAdsCreativePage))
+	expanded.Set("fields", "creative{"+fields+"}")
+	bare := maps.Clone(expanded)
+	bare.Set("fields", "creative{id}")
 	seen := map[string]bool{}
-	return c.list(ctx, "/act_"+account+"/ads", q, func(ad map[string]any) error {
-		creative := metaAdsMap(ad["creative"])
-		id := metaAdsText(creative["id"])
-		if id == "" || seen[id] {
-			return nil
+	for after := ""; ; {
+		ads, next, err := c.page(ctx, path, expanded, after)
+		if e := (*metaAdsError)(nil); errors.As(err, &e) && (e.Code == 100 || e.Code == 1) {
+			ads, next, err = c.page(ctx, path, bare, after)
 		}
-		seen[id] = true
-		if len(creative) == 1 {
-			if err := c.get(ctx, "/"+url.PathEscape(id), url.Values{"fields": {fields}}, &creative); err != nil {
-				var e *metaAdsError
-				if errors.As(err, &e) && e.Code == 100 && e.Subcode == 33 {
-					return nil
+		if err != nil {
+			return err
+		}
+		for _, ad := range ads {
+			creative := metaAdsMap(ad["creative"])
+			id := metaAdsText(creative["id"])
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			if len(creative) == 1 {
+				if err := c.get(ctx, "/"+url.PathEscape(id), url.Values{"fields": {fields}}, &creative); err != nil {
+					if e := (*metaAdsError)(nil); errors.As(err, &e) && e.Code == 100 && e.Subcode == 33 {
+						continue
+					}
+					return err
 				}
+			}
+			if err := write(creative); err != nil {
 				return err
 			}
 		}
-		return write(creative)
-	})
+		if next == "" {
+			return nil
+		}
+		after = next
+	}
 }
 
 // metaAdsRow is an object of the ad account whose fields are account as
@@ -1074,39 +1093,55 @@ func (c *metaAdsClient) call(ctx context.Context, method, path string, query url
 	return nil
 }
 
-// list writes each object of every page of a listing, following its
-// cursor (paging.cursors.after) while Meta names a next page.
+// list writes each object of every page of a listing.
 func (c *metaAdsClient) list(ctx context.Context, path string, query url.Values, each func(map[string]any) error) error {
-	query = maps.Clone(query)
-	if query == nil {
-		query = url.Values{}
-	}
-	for {
-		var page struct {
-			Data   []map[string]any `json:"data"`
-			Paging struct {
-				Cursors struct {
-					After string `json:"after"`
-				} `json:"cursors"`
-				Next string `json:"next"`
-			} `json:"paging"`
-		}
-		if err := c.get(ctx, path, query, &page); err != nil {
+	for after := ""; ; {
+		rows, next, err := c.page(ctx, path, query, after)
+		if err != nil {
 			return err
 		}
-		for _, raw := range page.Data {
+		for _, raw := range rows {
 			if err := each(raw); err != nil {
 				return err
 			}
 		}
-		switch {
-		case page.Paging.Next == "":
+		if next == "" {
 			return nil
-		case page.Paging.Cursors.After == "" || page.Paging.Cursors.After == query.Get("after"):
-			return fmt.Errorf("meta ads %s: a page names a next page but no new cursor to it", path)
 		}
-		query.Set("after", page.Paging.Cursors.After)
+		after = next
 	}
+}
+
+// page reads one page of a listing from the cursor after ("" for its
+// first) and returns its objects and the cursor to the next page
+// (paging.cursors.after), "" when Meta names none.
+func (c *metaAdsClient) page(ctx context.Context, path string, query url.Values, after string) ([]map[string]any, string, error) {
+	query = maps.Clone(query)
+	if query == nil {
+		query = url.Values{}
+	}
+	if after != "" {
+		query.Set("after", after)
+	}
+	var page struct {
+		Data   []map[string]any `json:"data"`
+		Paging struct {
+			Cursors struct {
+				After string `json:"after"`
+			} `json:"cursors"`
+			Next string `json:"next"`
+		} `json:"paging"`
+	}
+	if err := c.get(ctx, path, query, &page); err != nil {
+		return nil, "", err
+	}
+	switch {
+	case page.Paging.Next == "":
+		return page.Data, "", nil
+	case page.Paging.Cursors.After == "" || page.Paging.Cursors.After == after:
+		return nil, "", fmt.Errorf("meta ads %s: a page names a next page but no new cursor to it", path)
+	}
+	return page.Data, page.Paging.Cursors.After, nil
 }
 
 // do sends one request with the token in its header, never its URL, and
