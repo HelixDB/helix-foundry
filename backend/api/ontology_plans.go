@@ -313,24 +313,20 @@ func (s *Service) checkedPlan(ctx context.Context, ws string, draft foundrymodel
 		return foundrymodel.DraftPlan{}, foundrymodel.PlanEstimate{}, err
 	}
 	draft = ontologyplan.Expand(draft, base)
-	if err := ontologyplan.Validate(draft, base, ontologyplan.Caps{UnitCap: s.unitCap(rates), MaxTables: s.deps.Cfg.Foundry.Ontology.MaxTables}); err != nil {
+	if err := ontologyplan.Validate(draft, base, ontologyplan.Caps{UnitCap: s.unitCap(rates.PlanRates), MaxTables: s.deps.Cfg.Foundry.Ontology.MaxTables}); err != nil {
 		return foundrymodel.DraftPlan{}, foundrymodel.PlanEstimate{}, status.Error(codes.InvalidArgument, err.Error())
 	}
 	return draft, ontologyplan.Estimate(draft, rates), nil
 }
 
-// planRates are a unit's rates from the workspace's newest drafts: a draft
-// from before spend was kept is read by its progress's USD.
-func (s *Service) planRates(ctx context.Context, ws string) (foundrymodel.PlanRates, error) {
-	stored, err := s.deps.DB.ListOntologyRateSamples(ctx, ws, ontologyplan.MaxRateSamples)
+// planRates are a plan step's rates from the workspace's newest plan steps,
+// else its whole drafts scaled (ontologyplan.ReadRates).
+func (s *Service) planRates(ctx context.Context, ws string) (ontologyplan.Rates, error) {
+	rates, err := ontologyplan.ReadRates(ctx, s.deps.DB, ws)
 	if err != nil {
-		return foundrymodel.PlanRates{}, status.Errorf(codes.Internal, "read the workspace's drafts: %v", err)
+		return ontologyplan.Rates{}, status.Errorf(codes.Internal, "%v", err)
 	}
-	samples := make([]ontologyplan.RateSample, 0, len(stored))
-	for _, r := range stored {
-		samples = append(samples, ontologyplan.SampleOf(r))
-	}
-	return ontologyplan.MeasureRates(samples), nil
+	return rates, nil
 }
 
 // unitCap is the most own sources one entry drafts at rates, under the

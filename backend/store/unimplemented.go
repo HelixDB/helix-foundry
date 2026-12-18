@@ -2867,3 +2867,8 @@ func (u Unimplemented) ListOntologyRateSamples(context.Context, string, int) ([]
 	u.unimplemented("ListOntologyRateSamples")
 	return nil, nil
 }
+
+func (u Unimplemented) ListOntologyStepRateSamples(context.Context, string, int) ([]model.OntologyRateSample, error) {
+	u.unimplemented("ListOntologyStepRateSamples")
+	return nil, nil
+}

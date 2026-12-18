@@ -370,7 +370,7 @@ func (h *sweepHarness) plan(names ...string) *model.OntologyPlan {
 		draft.Entries = append(draft.Entries, model.PlanEntry{Name: name, Description: "The " + name + ".", Uses: uses, Mode: model.PlanEntryDraft,
 			Sources: []model.PlanSourceRef{{Source: model.PlanSet{SetID: h.db.sets[i].ID}}}})
 	}
-	estimate := ontologyplan.Estimate(draft, ontologyplan.MeasureRates(nil))
+	estimate := ontologyplan.Estimate(draft, ontologyplan.StepRates(nil, nil))
 	p := &model.OntologyPlan{ID: id.New(), WorkspaceID: h.ws, OntologyID: h.o.ID, Plan: draft, ReviewAfterFirst: true, Estimate: &estimate, CreatedByUserID: ada}
 	if err := h.db.CreateOntologyPlan(h.ctx, p); err != nil {
 		h.t.Fatal(err)

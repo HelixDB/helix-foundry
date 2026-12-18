@@ -1074,6 +1074,69 @@ func TestOntologyPlanRunReads(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, limited, 1)
 	})
+
+	// A plan step's rates read the workspace's succeeded steps that draft or
+	// redraft a subgraph, newest first, by their own sources: no exports
+	// revision, nothing that failed, no whole draft and nothing of another
+	// workspace. A whole draft's rates read no step.
+	t.Run("lists the plan steps that measure rates", func(t *testing.T) {
+		f := newPlanFixture(t, "STEPRATES")
+		p := f.newPlan("A")
+		require.NoError(t, f.db.CreateOntologyPlan(ctx, p))
+		run := func(gen *model.OntologyGeneration, outcome model.OntologyGenerationOutcome, progress string) {
+			t.Helper()
+			current, err := f.db.GetOntologyPlan(ctx, f.o.ID, p.ID)
+			require.NoError(t, err)
+			_, err = f.db.AdvanceOntologyPlan(ctx, model.AdvanceArgs{PlanID: p.ID, From: []model.PlanState{model.PlanProposed, model.PlanRunning},
+				Revision: current.Revision, Gen: gen, PerHour: 10, Update: model.PlanUpdate{State: model.PlanRunning}})
+			require.NoError(t, err)
+			f.claim(t, gen.ID)
+			require.NoError(t, f.db.FinishOntologyGeneration(ctx, gen.ID, "worker-1", outcome))
+			_, err = testDB.Exec(`UPDATE foundry_ontology_generations SET progress=CAST(? AS JSON),
+  started_at=finished_at - INTERVAL 90 SECOND WHERE id=?`, nullable(progress), gen.ID)
+			require.NoError(t, err)
+		}
+		step0 := f.step("SR0", p.ID, 0, model.PlanStepDraft, true, "")
+		v0 := f.version(step0.ID, "SR0", "done")
+		run(step0, model.OntologyGenerationOutcome{Status: model.OntologyGenerationSucceeded, Result: v0, SpentUSDMicros: 200_000},
+			`{"usd": 0.2, "elapsed_secs": 40}`)
+		failed := f.step("SR1", p.ID, 1, model.PlanStepDraft, false, v0.ID)
+		run(failed, model.OntologyGenerationOutcome{Status: model.OntologyGenerationFailed, Error: "the agent stopped", SpentUSDMicros: 9}, "")
+		step1 := f.step("SR2", p.ID, 1, model.PlanStepRedraft, false, v0.ID)
+		step1.Input.Scope.Sources = []string{"src_b", "src_c", "src_d"}
+		v1 := f.version(step1.ID, "SR2", "done")
+		run(step1, model.OntologyGenerationOutcome{Status: model.OntologyGenerationSucceeded, Result: v1}, `{"usd": 0.6}`)
+		exports := f.step("SR3", p.ID, 1, model.PlanStepExports, false, "")
+		exports.Input.Revise = &model.OntologyRevision{ParentVersionID: v1.ID, Change: model.OntologyPartition{
+			Subgraphs: map[string]model.OntologySubgraphPlan{"core": {Description: "Customers."}}, Homes: model.OntologyHomes{Types: map[string]string{}}}}
+		run(exports, model.OntologyGenerationOutcome{Status: model.OntologyGenerationSucceeded, Result: f.version(exports.ID, "SR3", "done"),
+			SpentUSDMicros: 7}, "")
+		_, err := testDB.Exec(`UPDATE foundry_ontology_generations SET created_at = created_at - INTERVAL 1 HOUR WHERE id=?`, step0.ID)
+		require.NoError(t, err)
+		whole := f.draft("SRWHOLE", f.other)
+		require.NoError(t, f.db.EnqueueOntologyGeneration(ctx, whole, 100))
+		f.claim(t, whole.ID)
+		require.NoError(t, f.db.FinishOntologyGeneration(ctx, whole.ID, "worker-1", model.OntologyGenerationOutcome{Status: model.OntologyGenerationSucceeded,
+			SpentUSDMicros: 5, Result: &model.OntologyVersion{ID: id26("PVER-SRWHOLE"), WorkspaceID: f.ws, OntologyID: f.other.ID,
+				Format: model.OntologyFormatAgentBundle, Source: model.OntologySourceGenerated, GenerationID: &whole.ID,
+				Definition: json.RawMessage(`{"format":"agent_bundle","status":"done"}`), DocumentSetIDs: &[]string{}}}))
+
+		samples, err := f.db.ListOntologyStepRateSamples(ctx, f.ws, 10)
+		require.NoError(t, err)
+		require.Len(t, samples, 2)
+		assert.Equal(t, model.OntologyRateSample{ProgressUSD: 0.6, Secs: 90, Units: 3}, samples[0], "newest first, by its own sources and wall clock")
+		assert.Equal(t, model.OntologyRateSample{SpentUSDMicros: 200_000, ProgressUSD: 0.2, Secs: 40, Units: 1}, samples[1])
+		limited, err := f.db.ListOntologyStepRateSamples(ctx, f.ws, 1)
+		require.NoError(t, err)
+		assert.Len(t, limited, 1)
+		elsewhere, err := f.db.ListOntologyStepRateSamples(ctx, id26("PL-WS-STEPRATES-OTHER"), 10)
+		require.NoError(t, err)
+		assert.Empty(t, elsewhere, "another workspace's steps are its own")
+		drafts, err := f.db.ListOntologyRateSamples(ctx, f.ws, 10)
+		require.NoError(t, err)
+		require.Len(t, drafts, 1, "a whole draft's rates read no step")
+		assert.EqualValues(t, 5, drafts[0].SpentUSDMicros)
+	})
 }
 
 // nullable is s, or SQL NULL for "".

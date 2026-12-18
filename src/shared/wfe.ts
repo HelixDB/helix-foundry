@@ -3435,8 +3435,10 @@ export type PlanEntryEstimate = {
 
 /**
  * v1OntologyPlanEstimate (PlanEstimate): what a plan is expected to cost and
- * take, entry by entry, at the workspace's measured rates, or the defaults
- * while fewer than 3 drafts measured them (`measured` false).
+ * take, entry by entry, at a plan step's rates: the workspace's own subgraph
+ * drafts' once 3 measure them (`measured`), else its whole drafts' with
+ * their spend scaled up for a subgraph draft (`measured` false, 3 or more
+ * `samples`), else the defaults (fewer).
  */
 export type PlanEstimate = {
   entries?: PlanEntryEstimate[];
@@ -3446,7 +3448,8 @@ export type PlanEstimate = {
   ceilingUsdMicros?: string;
   usdMicrosPerUnit?: string;
   secsPerUnit?: string;
-  // The workspace's drafts the rates were measured from.
+  // The drafts the rates were measured from: subgraph drafts when
+  // measured, else whole drafts.
   samples?: number;
   measured?: boolean;
 };

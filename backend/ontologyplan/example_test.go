@@ -72,14 +72,17 @@ func ExampleSampleOf() {
 	// {USDMicros:900000 Secs:300 Units:3}
 }
 
-func ExampleMeasureRates() {
-	fmt.Printf("%+v\n", ontologyplan.MeasureRates([]ontologyplan.RateSample{
+func ExampleStepRates() {
+	three := []ontologyplan.RateSample{
 		{USDMicros: 900_000, Secs: 300, Units: 3}, {USDMicros: 400_000, Secs: 100, Units: 2}, {USDMicros: 1_000_000, Secs: 400, Units: 4},
-	}))
-	fmt.Printf("%+v\n", ontologyplan.MeasureRates(nil))
+	}
+	fmt.Printf("%+v\n", ontologyplan.StepRates(three, nil))
+	fmt.Printf("%+v\n", ontologyplan.StepRates(nil, three))
+	fmt.Printf("%+v\n", ontologyplan.StepRates(nil, nil))
 	// Output:
-	// {USDMicrosPerUnit:250000 SecsPerUnit:100 Samples:3}
-	// {USDMicrosPerUnit:250000 SecsPerUnit:45 Samples:0}
+	// {PlanRates:{USDMicrosPerUnit:250000 SecsPerUnit:100 Samples:3} Basis:2}
+	// {PlanRates:{USDMicrosPerUnit:475000 SecsPerUnit:100 Samples:3} Basis:1}
+	// {PlanRates:{USDMicrosPerUnit:250000 SecsPerUnit:45 Samples:0} Basis:0}
 }
 
 func ExampleUnitCap() {
@@ -93,7 +96,7 @@ func ExampleEstimate() {
 		{Name: "core", Sources: []model.PlanSourceRef{table("public.accounts"), table("public.contacts")}},
 		{Name: "sales", Sources: []model.PlanSourceRef{table("public.orders"), table("public.lines"), table("public.products")}},
 	}}
-	e := ontologyplan.Estimate(plan, model.PlanRates{USDMicrosPerUnit: 250_000, SecsPerUnit: 45})
+	e := ontologyplan.Estimate(plan, ontologyplan.Rates{PlanRates: model.PlanRates{USDMicrosPerUnit: 250_000, SecsPerUnit: 45}})
 	fmt.Printf("%+v %d %d %d %v\n", e.Entries, e.USDMicros, e.Secs, e.CeilingUSDMicros, e.Measured)
 	// Output: [{Units:2 USDMicros:500000 Secs:90} {Units:3 USDMicros:750000 Secs:135}] 1250000 225 1875000 false
 }

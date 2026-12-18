@@ -11312,7 +11312,9 @@ func (x *OntologyPlanLeftOut) GetReason() string {
 }
 
 // OntologyPlanEstimate is what a plan is expected to cost and take, entry
-// by entry, at the workspace's measured rates (or the defaults).
+// by entry, at a plan step's rates: the workspace's own plan steps' once 3
+// measure them, else its whole drafts' with their spend scaled up for a
+// plan step, else the defaults.
 type OntologyPlanEstimate struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
@@ -11325,9 +11327,11 @@ type OntologyPlanEstimate struct {
 	CeilingUsdMicros int64 `protobuf:"varint,4,opt,name=ceiling_usd_micros,json=ceilingUsdMicros,proto3" json:"ceiling_usd_micros,omitempty"`
 	UsdMicrosPerUnit int64 `protobuf:"varint,5,opt,name=usd_micros_per_unit,json=usdMicrosPerUnit,proto3" json:"usd_micros_per_unit,omitempty"`
 	SecsPerUnit      int64 `protobuf:"varint,6,opt,name=secs_per_unit,json=secsPerUnit,proto3" json:"secs_per_unit,omitempty"`
-	// The workspace's drafts the rates were measured from.
+	// The drafts the rates were measured from: plan steps when measured,
+	// else whole drafts.
 	Samples int32 `protobuf:"varint,7,opt,name=samples,proto3" json:"samples,omitempty"`
-	// Whether there were enough of them (3); else the rates are the defaults.
+	// Whether 3 plan steps measured the rates; else they are whole drafts'
+	// scaled (samples 3 or more) or the defaults.
 	Measured bool `protobuf:"varint,8,opt,name=measured,proto3" json:"measured,omitempty"`
 }
 

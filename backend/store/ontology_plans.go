@@ -256,14 +256,33 @@ func (c *stepResultCache) put(versionID string, made stepResult) {
 // ListOntologyRateSamples returns at most limit of the workspace's newest
 // succeeded drafts that a plan's rates measure, newest first: drafts from
 // the brief by the model, so neither a revision, a plan step, a proposal, a
-// sample (which calls no model) nor a continue of another's turn.
+// sample (which calls no model) nor a continue of another's turn. Units are
+// the input's tables, files and sets.
 func (s *mysqlDB) ListOntologyRateSamples(ctx context.Context, workspaceID string, limit int) ([]model.OntologyRateSample, error) {
+	return s.listRateSamples(ctx, `COALESCE(JSON_LENGTH(input, '$.tables'), 0) + COALESCE(JSON_LENGTH(input, '$.documents'), 0) + COALESCE(JSON_LENGTH(input, '$.document_set_ids'), 0)`,
+		`JSON_EXTRACT(input, '$.revise') IS NULL AND JSON_EXTRACT(input, '$.plan') IS NULL
+  AND JSON_EXTRACT(input, '$.propose') IS NULL AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(input, '$.sample')), '') = ''`, workspaceID, limit)
+}
+
+// ListOntologyStepRateSamples returns at most limit of the workspace's
+// newest succeeded plan steps that draft or redraft a subgraph, newest
+// first, as ListOntologyRateSamples does drafts: neither an exports
+// revision nor a continue of a step stopped at its caps. Units are the
+// step's own sources (its scope's), which a plan's estimate counts too.
+func (s *mysqlDB) ListOntologyStepRateSamples(ctx context.Context, workspaceID string, limit int) ([]model.OntologyRateSample, error) {
+	return s.listRateSamples(ctx, `COALESCE(JSON_LENGTH(input, '$.scope.sources'), 0)`,
+		`JSON_UNQUOTE(JSON_EXTRACT(input, '$.plan.mode')) IN ('draft', 'redraft')`, workspaceID, limit)
+}
+
+// listRateSamples lists at most limit of the workspace's newest succeeded
+// generations that match where and continue no other's turn: what each
+// spent, its progress's USD, its time (the progress's elapsed seconds,
+// else the wall clock) and its units.
+func (s *mysqlDB) listRateSamples(ctx context.Context, units, where, workspaceID string, limit int) ([]model.OntologyRateSample, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT spent_usd_micros, JSON_EXTRACT(progress, '$.usd'), JSON_EXTRACT(progress, '$.elapsed_secs'),
-  COALESCE(TIMESTAMPDIFF(SECOND, started_at, finished_at), 0),
-  COALESCE(JSON_LENGTH(input, '$.tables'), 0) + COALESCE(JSON_LENGTH(input, '$.documents'), 0) + COALESCE(JSON_LENGTH(input, '$.document_set_ids'), 0)
+  COALESCE(TIMESTAMPDIFF(SECOND, started_at, finished_at), 0), `+units+`
 FROM foundry_ontology_generations
-WHERE workspace_id=? AND status='succeeded' AND JSON_EXTRACT(input, '$.revise') IS NULL AND JSON_EXTRACT(input, '$.plan') IS NULL
-  AND JSON_EXTRACT(input, '$.propose') IS NULL AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(input, '$.sample')), '') = ''
+WHERE workspace_id=? AND status='succeeded' AND `+where+`
   AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(input, '$.continue_from')), '') = ''
 ORDER BY created_at DESC, id DESC LIMIT ?`, workspaceID, limit)
 	if err != nil {

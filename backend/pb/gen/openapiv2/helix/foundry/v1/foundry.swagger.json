@@ -20350,14 +20350,14 @@
         "samples": {
           "type": "integer",
           "format": "int32",
-          "description": "The workspace's drafts the rates were measured from."
+          "description": "The drafts the rates were measured from: plan steps when measured,\nelse whole drafts."
         },
         "measured": {
           "type": "boolean",
-          "description": "Whether there were enough of them (3); else the rates are the defaults."
+          "description": "Whether 3 plan steps measured the rates; else they are whole drafts'\nscaled (samples 3 or more) or the defaults."
         }
       },
-      "description": "OntologyPlanEstimate is what a plan is expected to cost and take, entry\nby entry, at the workspace's measured rates (or the defaults)."
+      "description": "OntologyPlanEstimate is what a plan is expected to cost and take, entry\nby entry, at a plan step's rates: the workspace's own plan steps' once 3\nmeasure them, else its whole drafts' with their spend scaled up for a\nplan step, else the defaults."
     },
     "v1OntologyPlanExports": {
       "type": "string",

@@ -20,13 +20,16 @@ import (
 // nothing to move.
 type noPlans struct {
 	store.Unimplemented
-	samples []model.OntologyRateSample
+	samples, steps []model.OntologyRateSample
 }
 
 func (noPlans) ListRunningPlans(context.Context, int) ([]*model.OntologyPlan, error) { return nil, nil }
 func (noPlans) ExpireOntologyPlans(context.Context, time.Time) (int, error)          { return 0, nil }
 func (p noPlans) ListOntologyRateSamples(context.Context, string, int) ([]model.OntologyRateSample, error) {
 	return p.samples, nil
+}
+func (p noPlans) ListOntologyStepRateSamples(context.Context, string, int) ([]model.OntologyRateSample, error) {
+	return p.steps, nil
 }
 func (noPlans) GetOntologyVersion(context.Context, string, string) (*model.OntologyVersion, error) {
 	return nil, store.ErrNotFound
@@ -62,9 +65,10 @@ func proposed() *model.DraftPlan {
 
 // A planning generation goes to the planner, never the generator, and
 // succeeds with its proposal and no version or load: a draft proposal's
-// with the plan it makes, validated and estimated at the workspace's rates,
-// a split's with none. A proposal ending for good keeps its result; a
-// retry stores none. Every outcome carries what the attempt spent.
+// with the plan it makes, validated and estimated at a plan step's rates
+// (the workspace's plan steps', else its whole drafts' scaled), a split's
+// with none. A proposal ending for good keeps its result; a retry stores
+// none. Every outcome carries what the attempt spent.
 func TestProposals(t *testing.T) {
 	raw := json.RawMessage(`{"status":"planned","plan":{}}`)
 	for _, tc := range []struct {
@@ -72,6 +76,7 @@ func TestProposals(t *testing.T) {
 		kind    model.ProposeKind
 		base    string
 		samples []model.OntologyRateSample
+		steps   []model.OntologyRateSample
 		answer  func() (ontologygen.Result, error)
 		// status and error are the outcome's; plan is a plan made, and
 		// proposal the result stored.
@@ -82,6 +87,7 @@ func TestProposals(t *testing.T) {
 		proposal  bool
 		perUnit   int64
 		estimated int64
+		measured  bool
 		// unitCap is what the planner was asked to plan within.
 		unitCap int
 	}{
@@ -90,12 +96,19 @@ func TestProposals(t *testing.T) {
 				return ontologygen.Result{Proposal: raw, Plan: proposed(), SpentUSDMicros: 30_000}, nil
 			},
 			status: model.OntologyGenerationSucceeded, plan: true, proposal: true, perUnit: 250_000, estimated: 500_000, unitCap: 16},
-		{name: "estimated at the workspace's rates", kind: model.ProposeDraft,
+		{name: "estimated at the workspace's drafts' rates, scaled for a step", kind: model.ProposeDraft,
 			samples: []model.OntologyRateSample{{SpentUSDMicros: 400_000, Secs: 60, Units: 1}, {ProgressUSD: 0.4, Secs: 60, Units: 1}, {SpentUSDMicros: 800_000, Secs: 120, Units: 2}},
 			answer: func() (ontologygen.Result, error) {
 				return ontologygen.Result{Proposal: raw, Plan: proposed(), SpentUSDMicros: 30_000}, nil
 			},
-			status: model.OntologyGenerationSucceeded, plan: true, proposal: true, perUnit: 400_000, estimated: 800_000, unitCap: 10},
+			status: model.OntologyGenerationSucceeded, plan: true, proposal: true, perUnit: 760_000, estimated: 1_520_000, unitCap: 5},
+		{name: "estimated at the workspace's plan steps' rates", kind: model.ProposeDraft,
+			samples: []model.OntologyRateSample{{SpentUSDMicros: 400_000, Secs: 60, Units: 1}, {ProgressUSD: 0.4, Secs: 60, Units: 1}, {SpentUSDMicros: 800_000, Secs: 120, Units: 2}},
+			steps:   []model.OntologyRateSample{{SpentUSDMicros: 500_000, Secs: 60, Units: 1}, {SpentUSDMicros: 1_000_000, Secs: 120, Units: 2}, {ProgressUSD: 1.5, Secs: 180, Units: 3}},
+			answer: func() (ontologygen.Result, error) {
+				return ontologygen.Result{Proposal: raw, Plan: proposed(), SpentUSDMicros: 30_000}, nil
+			},
+			status: model.OntologyGenerationSucceeded, plan: true, proposal: true, perUnit: 500_000, estimated: 1_000_000, measured: true, unitCap: 8},
 		{name: "a split's proposal makes none", kind: model.ProposeSplit,
 			answer: func() (ontologygen.Result, error) {
 				return ontologygen.Result{Proposal: raw, SpentUSDMicros: 30_000}, nil
@@ -138,7 +151,7 @@ func TestProposals(t *testing.T) {
 				return ontologygen.Result{}, nil
 			})
 			task.cfg.MaxTables, task.cfg.Agent.Limits = 50, config.AgentLimits{MaxUSD: 5, MaxSteps: 200, MaxWallSecs: 1200}
-			task.plans = noPlans{samples: tc.samples}
+			task.plans = noPlans{samples: tc.samples, steps: tc.steps}
 			var asked *model.OntologyGeneration
 			planner := &capPlanner{plannerFunc: func(_ context.Context, g *model.OntologyGeneration) (ontologygen.Result, error) {
 				asked = g
@@ -168,7 +181,7 @@ func TestProposals(t *testing.T) {
 			if tc.plan {
 				p := got.ProposedPlan
 				if p.ID == "" || len(p.Plan.Entries) != 2 || p.Estimate == nil || p.Estimate.Rates.USDMicrosPerUnit != tc.perUnit ||
-					p.Estimate.USDMicros != tc.estimated || p.Estimate.CeilingUSDMicros != tc.estimated*3/2 || p.Estimate.Measured != (len(tc.samples) >= 3) {
+					p.Estimate.USDMicros != tc.estimated || p.Estimate.CeilingUSDMicros != tc.estimated*3/2 || p.Estimate.Measured != tc.measured {
 					t.Fatalf("plan %+v, estimate %+v", p, p.Estimate)
 				}
 			}

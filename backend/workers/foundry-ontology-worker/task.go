@@ -360,7 +360,7 @@ func (t *Task) process(ctx context.Context, gen *model.OntologyGeneration) {
 		if gen.Input.Propose != nil {
 			// A draft proposal plans within the unit cap the workspace's
 			// rates give, which its plan is then validated and estimated at.
-			var rates model.PlanRates
+			var rates ontologyplan.Rates
 			var unitCap int
 			if rates, unitCap, err = t.planRates(runCtx, gen.WorkspaceID); err == nil {
 				result, err = t.planner.Propose(runCtx, gen, unitCap, report)

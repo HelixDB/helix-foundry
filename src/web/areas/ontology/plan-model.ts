@@ -418,7 +418,10 @@ function waitWords(secs: number) {
 
 /**
  * What a plan is expected to cost and take, in a line, and what the rates
- * came from; null without an estimate.
+ * came from (the backend's ontologyplan.StepRates): the workspace's own
+ * subgraph drafts (`measured`); else its whole drafts (3 or more
+ * `samples`), whose spend is scaled up as a subgraph draft spends more a
+ * source; else the defaults. Null without an estimate.
  *
  * @example
  * estimateLine({ usdMicros: "3750000", secs: "675", entries: [{ units: 9 }, { units: 6 }], samples: 0, measured: false });
@@ -429,13 +432,17 @@ export function estimateLine(
 ): string | null {
   if (!estimate) return null;
   const entries = estimate.entries ?? [],
-    units = entries.reduce((sum, e) => sum + micros(e.units), 0);
+    units = entries.reduce((sum, e) => sum + micros(e.units), 0),
+    samples = micros(estimate.samples);
+  const basis = estimate.measured
+    ? `at this workspace’s rates from its last ${plural(samples, "subgraph draft")}.`
+    : samples >= 3
+      ? `at this workspace’s rates from its last ${plural(samples, "draft")}, with spend scaled up for drafting one subgraph at a time until 3 subgraph drafts measure it.`
+      : "at default rates until this workspace has 3 drafts to measure.";
   return (
     `About ${formatUsd(micros(estimate.usdMicros))} and ${waitWords(micros(estimate.secs))}` +
     ` for ${plural(entries.length, "subgraph")} of ${plural(units, "source")}, ` +
-    (estimate.measured
-      ? `at this workspace’s rates from its last ${plural(micros(estimate.samples), "draft")}.`
-      : "at default rates until this workspace has 3 drafts to measure.")
+    basis
   );
 }
 

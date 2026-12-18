@@ -1,6 +1,6 @@
 // Package ontologyplan is a subgraph plan's rules, without the store or the
 // API: whether a plan may be stored (Validate, Expand), what it is expected
-// to cost (Estimate, MeasureRates, UnitCap), and what its run does next
+// to cost (Estimate, StepRates, UnitCap), and what its run does next
 // (Next). The plan's types are the store's (model.DraftPlan and its
 // entries), which the stored JSON is; everything here is pure and decides
 // from what it is given.

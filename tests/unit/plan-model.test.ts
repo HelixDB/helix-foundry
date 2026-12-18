@@ -524,10 +524,27 @@ describe("estimateLine", () => {
         measured: true,
       }),
     ).toBe(
-      "About $0.25 and under a minute for 1 subgraph of 1 source, at this workspace’s rates from its last 12 drafts.",
+      "About $0.25 and under a minute for 1 subgraph of 1 source, at this workspace’s rates from its last 12 subgraph drafts.",
     );
     expect(estimateLine({ usdMicros: "0", secs: "7200", measured: true })).toBe(
-      "About $0 and 2 hours for 0 subgraphs of 0 sources, at this workspace’s rates from its last 0 drafts.",
+      "About $0 and 2 hours for 0 subgraphs of 0 sources, at this workspace’s rates from its last 0 subgraph drafts.",
+    );
+    // Whole drafts' rates, their spend scaled, until 3 subgraph drafts.
+    expect(
+      estimateLine({
+        usdMicros: "950000",
+        secs: "90",
+        entries: [{ units: 2 }],
+        samples: 3,
+        measured: false,
+      }),
+    ).toBe(
+      "About $0.95 and 2 minutes for 1 subgraph of 2 sources, at this workspace’s rates from its last 3 drafts, with spend scaled up for drafting one subgraph at a time until 3 subgraph drafts measure it.",
+    );
+    expect(
+      estimateLine({ usdMicros: "250000", samples: 2, measured: false }),
+    ).toBe(
+      "About $0.25 and under a minute for 0 subgraphs of 0 sources, at default rates until this workspace has 3 drafts to measure.",
     );
     expect(estimateLine({})).toBe(
       "About $0 and under a minute for 0 subgraphs of 0 sources, at default rates until this workspace has 3 drafts to measure.",
