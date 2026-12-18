@@ -39,6 +39,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/document"
 	"github.com/helixdb/helix-foundry/backend/enrichment"
+	"github.com/helixdb/helix-foundry/backend/graphproxy"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent/contracttest"
 	agentv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/ontology_agent/v1"
@@ -219,11 +220,32 @@ func writeThroughProxy(request string) error {
 	if err != nil {
 		return err
 	}
-	_ = resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("proxy answered %d", resp.StatusCode)
+		body, _ := io.ReadAll(resp.Body)
+		return &proxyAnswer{status: resp.StatusCode, body: strings.TrimSpace(string(body))}
 	}
 	return nil
+}
+
+// proxyAnswer is a write the proxy answered other than 200, with its text,
+// which the engine's store error carries (its Helix client's remote error).
+type proxyAnswer struct {
+	status int
+	body   string
+}
+
+func (e *proxyAnswer) Error() string { return fmt.Sprintf("proxy answered %d", e.status) }
+
+// storeFailed is the agent's store_failed result for a write the proxy
+// answered with err: the engine's words, which keep the answer's text.
+func storeFailed(err error) string {
+	words := err.Error()
+	if answer, ok := errors.AsType[*proxyAnswer](err); ok {
+		words = "helix: remote error: " + answer.body
+	}
+	encoded, _ := json.Marshal(words)
+	return `{"status":"store_failed","error":` + string(encoded) + `}`
 }
 
 const (
@@ -2631,11 +2653,20 @@ func TestLoadOutcomes(t *testing.T) {
 	// minute) fails the dial itself: the job says so, not that the database
 	// refused a write. An attempt that reached nothing is tried again soon
 	// and given back, as for a database it can't connect to; one that
-	// reached the database first is counted.
+	// reached the database first is counted. Only the failure the agent
+	// reports is worded so: an earlier query the host had no port for says
+	// nothing of a later failure.
 	t.Run("says this host had no port to connect with", func(t *testing.T) {
 		h := newHarness(t)
 		h.gateway.dialErr = os.NewSyscallError("connect", syscall.EADDRNOTAVAIL)
 		const local = "Foundry's host ran out of connections to the database (no local port or file free); Helix will retry"
+		unconnected := func() {
+			h.gateway.mu.Lock()
+			h.gateway.unconnected = 1
+			h.gateway.mu.Unlock()
+		}
+		at := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+		h.task.now = func() time.Time { return at }
 		for name, tc := range map[string]struct {
 			writes int
 			soon   bool
@@ -2643,17 +2674,13 @@ func TestLoadOutcomes(t *testing.T) {
 			"before any write reached it": {1, true},
 			"after a write reached it":    {2, false},
 		} {
-			at := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
-			h.task.now = func() time.Time { return at }
 			h.agent.ingest = func(req string, stream agentv1.Agent_IngestServer) error {
 				for i := range tc.writes {
 					if i == tc.writes-1 {
-						h.gateway.mu.Lock()
-						h.gateway.unconnected = 1
-						h.gateway.mu.Unlock()
+						unconnected()
 					}
 					if err := writeThroughProxy(req); err != nil {
-						return ingestEvents(stream, nil, `{"status":"store_failed","error":"`+err.Error()+`"}`)
+						return ingestEvents(stream, nil, storeFailed(err))
 					}
 				}
 				return ingestDone(req, stream)
@@ -2668,18 +2695,52 @@ func TestLoadOutcomes(t *testing.T) {
 			if outcome.RetryAt == nil || !outcome.RetryAt.Equal(want) || outcome.Uncounted != tc.soon || outcome.Error != local {
 				t.Fatalf("%s: outcome = %+v, want a retry at %v, uncounted %v", name, outcome, want, tc.soon)
 			}
+			at = at.Add(time.Hour)
 		}
 
-		// A failure no retry helps keeps its own words.
-		h.agent.ingest = func(req string, stream agentv1.Agent_IngestServer) error {
-			h.gateway.mu.Lock()
-			h.gateway.unconnected = 1
-			h.gateway.mu.Unlock()
-			_ = writeThroughProxy(req)
-			return ingestEvents(stream, nil, `{"status":"invalid_mappings","errors":["no such table"]}`)
+		// A query the host had no port for, then another failure: the job
+		// keeps that failure's words.
+		for name, tc := range map[string]struct {
+			then string
+			want string
+		}{
+			"the database refusing a write": {"refused", "the database refused a write; Helix will retry"},
+			"a table the agent can't read": {`{"status":"source_unavailable","source":"src_1"}`,
+				"the ontology agent could not read a synced table; Helix will retry"},
+			"a failure no retry helps": {`{"status":"invalid_mappings","errors":["no such table"]}`,
+				"the version's mappings don't fit its tables: no such table"},
+		} {
+			if tc.then == "refused" {
+				h.gateway.mu.Lock()
+				h.gateway.answers = []helixgateway.Response{{StatusCode: 500, ContentType: "text/plain", Body: []byte("refused")}}
+				h.gateway.mu.Unlock()
+			}
+			h.agent.ingest = func(req string, stream agentv1.Agent_IngestServer) error {
+				unconnected()
+				if err := writeThroughProxy(req); err == nil {
+					t.Errorf("%s: a write with no port went through", name)
+				}
+				if tc.then != "refused" {
+					return ingestEvents(stream, nil, tc.then)
+				}
+				err := writeThroughProxy(req)
+				if err == nil {
+					t.Errorf("%s: the refused write went through", name)
+				}
+				return ingestEvents(stream, nil, storeFailed(err))
+			}
+			if outcome := h.run(t, loadJob()); outcome.Error != tc.want {
+				t.Fatalf("%s: outcome = %+v, want %q", name, outcome, tc.want)
+			}
+			at = at.Add(time.Hour)
 		}
-		if outcome := h.run(t, loadJob()); outcome.Status != model.FoundryGraphJobFailed || strings.Contains(outcome.Error, "Foundry's host") {
-			t.Fatalf("a permanent failure: outcome = %+v", outcome)
+
+		// A document's write says so too.
+		h.agent.ingest = ingestDone
+		h.agent.extract = extractResult(`{"status":"store_failed","error":"helix: remote error: ` + graphproxy.LocalFailureText +
+			` (connect: cannot assign requested address); the database was not reached"}`)
+		if outcome := h.run(t, loadJob()); outcome.RetryAt == nil || outcome.Error != local {
+			t.Fatalf("an Extract: outcome = %+v", outcome)
 		}
 	})
 
@@ -4921,6 +4982,16 @@ func TestInDoubt(t *testing.T) {
 				"(raising FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS"},
 		"a chunk's write": {chunk, true, "a write may not have landed; Helix will retry once the database settles: " +
 			"mapping customers pass create chunk 2: the store did not answer within 60s"},
+		// A write this host had no port for never left it: it says so, and
+		// a sweep's still says the rows were written.
+		"a chunk's write with no port": {ontologyagent.IngestResult{Status: ontologyagent.IngestOutcomeUnknown, Mapping: "customers", Pass: "create",
+			Error: "helix: remote error: " + graphproxy.LocalFailureText + " (connect: cannot assign requested address)"}, false,
+			"Foundry's host ran out of connections to the database (no local port or file free); Helix will retry: helix: remote error: " +
+				graphproxy.LocalFailureText},
+		"a sweep with no port": {ontologyagent.IngestResult{Status: ontologyagent.IngestStoreFailed,
+			Error: "sweeping the created entities: helix: remote error: " + graphproxy.LocalFailureText + " (too many open files)"}, true,
+			"the rows were written, but Foundry's host ran out of connections to the database for the constraint sweep after the write " +
+				"(no local port or file free); Helix will retry: sweeping"},
 		// A sweep's words inside a chunk's error are the chunk's.
 		"a chunk named like a sweep": {ontologyagent.IngestResult{Mapping: "m", Pass: "create", Error: sweep.Error}, true,
 			"a write may not have landed"},

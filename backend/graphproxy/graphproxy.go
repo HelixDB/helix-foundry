@@ -27,8 +27,8 @@
 // resolve: a HelixDB still opening its store, or restarting) was never sent
 // either, and a proxy that met only that says so too (Proxy.Unreachable).
 // So was one this host could not open a connection for, having no local
-// port or file free (Proxy.LocalFailure): it is relayed as this host's
-// failure, not the database's.
+// port or file free (localDial): it counts the same, but is relayed in
+// LocalFailureText, as this host's failure, not the database's.
 //
 // ReadProxy (readonly.go) is the read-only mode foundry-read and the
 // foundry-ask-worker serve: one per pod, a token per read call (a read, or a
@@ -181,9 +181,6 @@ type Proxy struct {
 	// unconnected is set once a query's connection to the database was never
 	// made (unsent).
 	unconnected atomic.Bool
-	// local is set once a query's connection was never made for want of this
-	// host's own resources (localDial).
-	local atomic.Bool
 }
 
 // Starting reports whether the gateway turned a query away because it has
@@ -200,13 +197,6 @@ func (p *Proxy) Starting() bool { return p.unknownTenant.Load() && !p.reached.Lo
 // store or restarting answers, while no query reached the database. Such an
 // attempt, too, left nothing in flight to settle.
 func (p *Proxy) Unreachable() bool { return p.unconnected.Load() && !p.reached.Load() }
-
-// LocalFailure reports whether a query's connection could not be opened for
-// want of this host's own resources (localDial): no local port free, as when
-// closed connections hold them all, or no file. Such a query was never sent,
-// so it counts toward Unreachable too, but the database was never asked:
-// the failure is this host's.
-func (p *Proxy) LocalFailure() bool { return p.local.Load() }
 
 // Reached reports whether a query may have reached the database: the gateway
 // answered it other than by turning it away, or its answer never came.
@@ -278,9 +268,6 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.unknownTenant.Store(true)
 	case refusal == unconnected:
 		p.unconnected.Store(true)
-	case refusal == localFailure:
-		p.unconnected.Store(true)
-		p.local.Store(true)
 	}
 }
 
@@ -349,8 +336,7 @@ type forwarder struct {
 // the gateway turned away before running it is sent again with backoff until
 // admissionWait has passed; stillBound, when set, is checked before each
 // resend, and its refusal ends the query. It returns the admission refusal
-// relayed (admissionRefusal, unconnected for a query never sent, or
-// localFailure for one this host could not open a connection for; "" for
+// relayed (admissionRefusal, or unconnected for a query never sent; "" for
 // any other answer), and whether the query may have reached the database:
 // the gateway answered otherwise, or never answered.
 func (f forwarder) forward(ctx context.Context, w http.ResponseWriter, refuse func(int, string), binding Binding, body []byte, extra http.Header,
@@ -387,8 +373,8 @@ func (f forwarder) forward(ctx context.Context, w http.ResponseWriter, refuse fu
 	case err != nil && unsent(err):
 		if errno, ok := localDial(err); ok {
 			log.From(ctx).Warn("graph proxy: this host could not open a connection to the database", "ontology", binding.OntologyID, "err", err)
-			http.Error(w, "Foundry's host could not open a connection to the database ("+errno.Error()+"); the database was not reached", http.StatusBadGateway)
-			return localFailure, false
+			http.Error(w, LocalFailureText+" ("+errno.Error()+"); the database was not reached", http.StatusBadGateway)
+			return unconnected, false
 		}
 		log.From(ctx).Warn("graph proxy: no connection to the database", "ontology", binding.OntologyID, "err", err)
 		http.Error(w, "the database could not be reached", http.StatusBadGateway)
@@ -416,13 +402,14 @@ const (
 	rateLimitUnavailable = "rate_limit_unavailable"
 )
 
-// forward's refusals for a query never sent (unsent): unconnected, and
-// localFailure for one this host had no resources to connect for
-// (localDial).
-const (
-	unconnected  = "unconnected"
-	localFailure = "local"
-)
+// unconnected is forward's refusal for a query never sent (unsent).
+const unconnected = "unconnected"
+
+// LocalFailureText opens what the proxy answers for a query this host had no
+// local port or file to open a connection for (localDial), which an agent's
+// store error then carries: a worker tells by it that the write it reports
+// failed on this host, not at the database.
+const LocalFailureText = "Foundry's host could not open a connection to the database"
 
 // unsent reports whether err is a failure to connect, before any byte of the
 // request was written: a dial refused, timed out or whose name didn't
