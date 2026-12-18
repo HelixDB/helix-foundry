@@ -309,6 +309,19 @@ done
 
 A sync whose attempt failed stays `CONNECTOR_SYNC_STATUS_QUEUED` and retries by itself (its `attempts`, `error` and `nextAttemptAt` say why and when); `FAILED` is final. `"full":true` reads every table in full; without it, a sync reads only what changed where the connection can tell. Without `followUp`, a request while a sync is queued or running is refused with 409 (`ALREADY_EXISTS`). The key may start a sync of a connection its grants hold in full (a `KIND_CONNECTOR` or `KIND_WORKSPACE` target, on a connection that doesn't limit its items to their readers, as Slack does) and read that connection's syncs; any other connection's sync is 404, and the list of syncs is refused. The owner token may do the same without a key.
 
+## Hold an ontology's refreshes
+
+An ontology refreshes by itself (`autoRefresh`, on by default): when a sync changes a table its current load reads, it loads the current version again. To change a connection without that reaching the current load (say, drop a table and generate a version that no longer maps it), turn one ontology's refresh off first, with the owner token loaded as in [Connect your agent](#connect-your-agent) and the IDs from `GET /v1/workspaces` and `GET /v1/workspaces/WORKSPACE_ID/foundry/ontologies`:
+
+```sh
+curl --fail-with-body -X PATCH http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/ontologies/ONTOLOGY_ID \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"autoRefresh":false}'
+```
+
+Its `autoRefresh` then reads `false` and a refresh it owed is forgotten (`refreshDueAt` is unset); later syncs owe it none, while other ontologies refresh as before. A refresh already running finishes; loads you start yourself still run, and so does the one full reload a release may owe every current load at its first start. `{"autoRefresh":true}` turns it back on: the next sync that changes a table it reads owes a refresh again. On a team install owners and admins may change it; an agent's key may not.
+
 ## Ports
 
 The site must stay on `http://localhost:3000` and the store on `http://localhost:8333`: the site refuses any other host, and documents upload to the address Foundry signs. To move them, edit `local/compose.yaml`:
