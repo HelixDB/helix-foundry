@@ -827,6 +827,7 @@ test("connects sevdesk with an API token and says what a token can't read", asyn
   await expect(listed).toHaveCount(19);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
     "accounts: sevdesk serves booking accounts this way only on bookkeeping system 2.0",
+    "tax_rules: sevdesk has tax rules only on bookkeeping system 2.0; documents of 1.0 name a tax type instead",
   ]);
   await expect(
     addData(page).getByRole("list", { name: "Warnings" }).getByRole("listitem"),
@@ -836,8 +837,13 @@ test("connects sevdesk with an API token and says what a token can't read", asyn
   ]);
   await keyField.fill(key);
   await test();
-  await expect(listed).toHaveCount(20);
-  for (const name of ["invoices", "voucher_positions", "transaction_bookings"])
+  await expect(listed).toHaveCount(21);
+  for (const name of [
+    "invoices",
+    "voucher_positions",
+    "transaction_bookings",
+    "tax_rules",
+  ])
     await expect(objects).toContainText(name);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveCount(0);
   await addData(page).getByRole("button", { name: "Connect and sync" }).click();
@@ -851,7 +857,52 @@ test("connects sevdesk with an API token and says what a token can't read", asyn
   );
   await expect(
     page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
-  ).toHaveCount(20);
+  ).toHaveCount(21);
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
+test("syncs sevdesk's tax rules beside vouchers, so a voucher position resolves its rule by id", async ({
+  page,
+}) => {
+  const key = "7a" + "0".repeat(26) + "beef";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=sevdesk");
+  await addData(page).getByLabel("API token").fill(key);
+  // Tax rules are offered before a test, beside the other fixed tables.
+  const choice = addData(page).getByRole("group", {
+    name: "Choose tables to sync",
+  });
+  await choice.getByRole("button", { name: "Clear" }).click();
+  for (const name of ["vouchers", "voucher_positions", "tax_rules"])
+    await choice.getByRole("checkbox", { name, exact: true }).check();
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
+  await expect(
+    addData(page).getByRole("checkbox", { name: /^tax_rules/ }),
+  ).toBeChecked();
+  await expect(addData(page).locator(".dc-unavailable li")).toHaveCount(0);
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  const synced = page.getByRole("list", { name: "Synced tables" });
+  await expect(synced.getByRole("listitem")).toHaveCount(3);
+  await expect(synced.getByText("tax_rules", { exact: true })).toBeVisible();
+
+  // A position names its voucher, and the voucher its tax rule's id.
+  await synced.getByRole("link", { name: /^voucher_positions/ }).click();
+  const keys = page.getByRole("list", { name: "Foreign keys" });
+  await expect(keys.getByRole("listitem").first()).toContainText("voucher_id");
+  await keys.getByRole("link", { name: "vouchers.id" }).click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "vouchers" }),
+  ).toBeVisible();
+  await expect(keys).toContainText("tax_rule_id");
+  await keys.getByRole("link", { name: "tax_rules.id" }).click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "tax_rules" }),
+  ).toBeVisible();
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
