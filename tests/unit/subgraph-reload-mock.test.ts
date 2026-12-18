@@ -392,9 +392,11 @@ describe("a reload job", () => {
       reloadUnsettled: { billing: 4 },
     });
     const behind = await currentLoad();
+    // Never more tables behind than it reads: billing reads one.
     expect(row(behind, "billing")).toMatchObject({
       status: "FOUNDRY_LOAD_SUBGRAPH_STATUS_PARTIAL",
-      tablesBehind: 2,
+      tables: 1,
+      tablesBehind: 1,
       documentsWaiting: 3,
     });
     expect(row(behind, "core")).toMatchObject({

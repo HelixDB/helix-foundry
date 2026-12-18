@@ -2933,12 +2933,16 @@ function loadSubgraphs(
     j.kind === "load" ||
     (j.kind === "reload" && !!j.reload?.subgraphs.includes(name));
   const subgraphs = reads.subgraphs.map((s): FoundryLoadSubgraph => {
+    // The knob says how many of its tables a sync changed: never more
+    // than it reads.
+    const knob = knobs.tablesBehind?.[s.name];
     const behind =
-      knobs.tablesBehind?.[s.name] ??
-      s.tables.filter((t) => {
-        const at = newest.get(pinKey(t));
-        return at !== undefined && at !== l.pins.get(pinKey(t));
-      }).length;
+      knob !== undefined
+        ? Math.min(Math.max(knob, 0), s.tables.length)
+        : s.tables.filter((t) => {
+            const at = newest.get(pinKey(t));
+            return at !== undefined && at !== l.pins.get(pinKey(t));
+          }).length;
     const waitingHere =
       docs.filter((d) => s.allSets || s.sets.includes(d.setId)).length +
       (knobs.documentsWaiting?.[s.name] ?? 0);
