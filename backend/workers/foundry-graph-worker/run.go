@@ -788,6 +788,10 @@ func (r *runner) people(ctx context.Context, job *model.FoundryGraphJob, version
 // tables resolves the version's generation's tables to the snapshots the
 // job pinned, and its table files still uploaded in the version's sets to
 // their reads (documentTables), as local files under the agent's files root.
+// A table its mappings read that is no longer synced fails the load for good,
+// naming it, as a mapped table file that is gone does, before anything is
+// pinned or written: a refresh that fails so leaves the current load serving
+// as it was. A table they don't read is left out.
 // The job's first call pins the newest snapshot of each table, before
 // downloading any (SnapshotCache.Pinned), and sets job.Sources; every later
 // call, in that attempt or another, reads those. So a load's People
@@ -819,10 +823,14 @@ func (r *runner) tables(ctx context.Context, job *model.FoundryGraphJob, version
 		}
 		return nil
 	}
-	sources, pins, err := r.snapshots.Pinned(ctx, job.WorkspaceID, gen.Input.Tables, files, job.Sources, pin)
+	mapped, err := ontologyagent.MappedSources(def.MappingsTOML)
+	if err != nil {
+		return nil, permanent("the version's mappings can't be read", err)
+	}
+	sources, pins, err := r.snapshots.Pinned(ctx, job.WorkspaceID, gen.Input.Tables, files, mapped, job.Sources, pin)
 	var genFailure *ontologygen.Failure
 	if errors.As(err, &genFailure) {
-		return nil, &failure{Message: genFailure.Message, Permanent: genFailure.Permanent, Err: genFailure.Err}
+		return nil, &failure{Message: clip(genFailure.Message), Permanent: genFailure.Permanent, Err: genFailure.Err}
 	}
 	if err != nil {
 		return nil, retry("could not read the synced data; Helix will retry", err)

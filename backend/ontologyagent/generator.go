@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -880,7 +881,7 @@ type SnapshotCache struct {
 // ontologygen.Failure.
 func (c *SnapshotCache) Sources(ctx context.Context, workspaceID string, tables []model.OntologyGenerationTable, documents []DocumentTable) (
 	[]Source, error) {
-	sources, _, err := c.Pinned(ctx, workspaceID, tables, documents, nil, nil)
+	sources, _, err := c.Pinned(ctx, workspaceID, tables, documents, nil, nil, nil)
 	return sources, err
 }
 
@@ -891,9 +892,16 @@ func (c *SnapshotCache) Sources(ctx context.Context, workspaceID string, tables 
 // record gets the newest snapshots before any is downloaded: the sweep spares
 // a replaced snapshot only for its grace until something pins it. Each
 // table's source says the sync its snapshot was pinned at (ObservedSync), so
-// every attempt sends the same; each table file's, its upload.
+// every attempt sends the same; each table file's, its upload. mapped are
+// the source ids a load's mappings read (MappedSources): a table among them
+// that is no longer synced, or that pins leave out, fails for good before
+// anything is pinned or downloaded, naming each such table, as a table file
+// the version maps that is gone does: the version maps a table that is no
+// longer there, until it is revised or the table is synced again. A table
+// the mappings don't read is left out as Sources leaves it out, and a
+// generation (Sources) passes none: it drafts from what is synced now.
 func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables []model.OntologyGenerationTable, documents []DocumentTable,
-	pins []model.FoundryLoadSource, record func([]model.FoundryLoadSource) error) ([]Source, []model.FoundryLoadSource, error) {
+	mapped []string, pins []model.FoundryLoadSource, record func([]model.FoundryLoadSource) error) ([]Source, []model.FoundryLoadSource, error) {
 	retry := func(err error) error {
 		return &ontologygen.Failure{Message: "could not read the synced data; Helix will retry", Err: err}
 	}
@@ -977,9 +985,19 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 	var read []model.FoundryLoadSource
 	discovered := map[database][]DeclaringTable{} // the sent tables' rows, by database
 	keys := map[string]string{}                   // cache file name to the key of the object it copies
+	var missing []string                          // the mapped tables no longer synced, quoted as people call them
 	for _, t := range tables {
 		found, ok := synced[[2]string{t.ConnectorID, t.Table}]
 		if !ok {
+			if !slices.Contains(mapped, TableSourceID(t.ConnectorID, t.Table)) {
+				continue
+			}
+			name, live := names[t.ConnectorID]
+			if !live {
+				missing = append(missing, strconv.Quote(t.Table)+" (its connection was deleted)")
+				continue
+			}
+			missing = append(missing, strconv.Quote(TableDisplayName(name, t.Table)))
 			continue
 		}
 		read = append(read, found.pin)
@@ -1000,6 +1018,15 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 			Description: descriptions[t.ConnectorID], Path: filepath.Join(c.Dir, keyHash+".jsonl"), Fingerprint: keyHash,
 			Observed: observed,
 		})
+	}
+	if len(missing) > 0 {
+		what, it := "the table "+missing[0]+" this version maps is", "it"
+		if len(missing) > 1 {
+			what = "the tables " + strings.Join(missing[:len(missing)-1], ", ") + " and " + missing[len(missing)-1] + " this version maps are"
+			it = "them"
+		}
+		return nil, nil, &ontologygen.Failure{Permanent: true, Message: what + " no longer synced; revise the version to stop mapping " + it +
+			", or sync " + it + " again, then load again"}
 	}
 	declared := map[string]*Declared{}
 	for _, sending := range discovered {

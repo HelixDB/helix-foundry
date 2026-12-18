@@ -4334,6 +4334,82 @@ func TestExtractReviewDecisionFailures(t *testing.T) {
 	}
 }
 
+func TestLoadUnsyncedTable(t *testing.T) {
+	// withOrders gives the version's generation a second table, orders,
+	// synced unless gone, under a version whose mappings read mapped.
+	withOrders := func(t *testing.T, gone bool, mapped ...string) *harness {
+		t.Helper()
+		h := newHarness(t)
+		h.store.pending = nil
+		var mappings strings.Builder
+		for _, table := range mapped {
+			fmt.Fprintf(&mappings, "[mappings.%s]\nsource = %q\n", table, ontologyagent.TableSourceID("conn-1", table))
+		}
+		def, _ := json.Marshal(ontologyagent.Definition{
+			Format: "agent_bundle", Status: ontologyagent.StatusDone, OntologyTOML: "version = \"draft\"\n", MappingsTOML: mappings.String(),
+			Draft: json.RawMessage(`{}`), Questions: json.RawMessage(`[]`),
+		})
+		h.store.version.Definition = def
+		h.store.generation.Input.Tables = append(h.store.generation.Input.Tables, model.OntologyGenerationTable{ConnectorID: "conn-1", Table: "orders"})
+		if !gone {
+			orders := firstPin
+			orders.Table, orders.S3Key = "orders", "ws/ws-1/connectors/conn-1/orders/s1.jsonl.gz"
+			h.store.tables = append(h.store.tables, &model.ConnectorTable{ConnectorID: "conn-1", TableName: "orders", S3Key: orders.S3Key,
+				SyncID: orders.SyncID, SyncedAt: orders.SyncedAt, ChangeSeq: orders.ChangeSeq})
+			h.bucket.objects[orders.S3Key] = gz(t, `{"id":"ord_1"}`+"\n")
+		}
+		return h
+	}
+	refreshJob := func() *model.FoundryGraphJob {
+		job := loadJob()
+		job.Origin = model.FoundryLoadByRefresh
+		return job
+	}
+
+	// A table the version maps that is no longer synced fails a load, a
+	// refresh load and an apply alike for good, naming it, before anything
+	// is pinned or sent: the current load an apply or refresh was for stays
+	// as it was.
+	t.Run("fails for good when a table the version maps is no longer synced", func(t *testing.T) {
+		for name, job := range map[string]func() *model.FoundryGraphJob{"load": loadJob, "refresh": refreshJob, "apply": applyJob} {
+			h := withOrders(t, true, "customers", "orders")
+			outcome := h.run(t, job())
+			ingests, extracts := h.agent.calls()
+			if outcome.Status != model.FoundryGraphJobFailed || outcome.RetryAt != nil || outcome.IngestDone || len(ingests)+len(extracts) != 0 ||
+				!strings.Contains(outcome.Error, `the table "Stripe / orders" this version maps is no longer synced; revise the version to stop mapping it, or sync it again`) {
+				t.Fatalf("%s: outcome = %+v after %d ingests", name, outcome, len(ingests))
+			}
+			if len(h.store.pins) != 0 {
+				t.Fatalf("%s: pinned %+v", name, h.store.pins)
+			}
+		}
+	})
+
+	// A table the generation read that the version doesn't map is left out.
+	t.Run("leaves out an unsynced table the version doesn't map", func(t *testing.T) {
+		h := withOrders(t, true, "customers")
+		if outcome := h.run(t, refreshJob()); outcome.Status != model.FoundryGraphJobSucceeded {
+			t.Fatalf("outcome = %+v", outcome)
+		}
+		if pins := h.store.pins["job-1"]; len(pins) != 1 || pins[0] != firstPin {
+			t.Fatalf("pins = %+v", pins)
+		}
+	})
+
+	// Every mapped table synced, the load reads them all, as before.
+	t.Run("reads every mapped table that is synced", func(t *testing.T) {
+		for name, job := range map[string]func() *model.FoundryGraphJob{"load": loadJob, "refresh": refreshJob} {
+			h := withOrders(t, false, "customers", "orders")
+			if outcome := h.run(t, job()); outcome.Status != model.FoundryGraphJobSucceeded {
+				t.Fatalf("%s: outcome = %+v", name, outcome)
+			}
+			if pins := h.store.pins["job-1"]; len(pins) != 2 || pins[0] != firstPin || pins[1].Table != "orders" {
+				t.Fatalf("%s: pins = %+v", name, pins)
+			}
+		}
+	})
+}
+
 func TestLoadTableFiles(t *testing.T) {
 	// withFiles records two of the set's table files on the version's
 	// generation: a CSV read to rows, and a JSON document kept as it is.
