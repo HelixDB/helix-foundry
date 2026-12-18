@@ -14,7 +14,7 @@ import (
 )
 
 const connectorSyncColumns = `id, connector_id, workspace_id, status, lease_owner, lease_until, attempts,
-       next_attempt_at, error, rows_synced, requested_by_user_id, created_at, started_at, finished_at, origin, mode`
+       next_attempt_at, error, rows_synced, requested_by_user_id, created_at, started_at, finished_at, last_progress_at, origin, mode`
 
 // EnqueueConnectorSync queues a sync. ErrConflict means the connector already
 // has a live one; GetActiveConnectorSync returns it.
@@ -287,7 +287,12 @@ FROM connector_syncs c WHERE c.id=? AND `+connectorSyncDue+` FOR UPDATE SKIP LOC
 			return sync, sync.ID, nil
 		}
 		return nil, "", ErrNotFound
-	}, func(_ *sql.Tx, sync *model.ConnectorSync, now, leaseUntil time.Time) error {
+	}, func(tx *sql.Tx, sync *model.ConnectorSync, now, leaseUntil time.Time) error {
+		// A new attempt has read nothing yet, whatever the one before it did.
+		if _, err := tx.ExecContext(ctx, `UPDATE connector_syncs SET last_progress_at=NULL WHERE id=?`, sync.ID); err != nil {
+			return fmt.Errorf("claim connector sync %s: %w", sync.ID, err)
+		}
+		sync.LastProgressAt = nil
 		sync.Error = retryErrorCleared(sync.Status == model.ConnectorSyncQueued, sync.Error)
 		sync.Status, sync.LeaseOwner, sync.LeaseUntil = model.ConnectorSyncRunning, &workerID, &leaseUntil
 		sync.Attempts++
@@ -304,6 +309,15 @@ func (s *mysqlDB) RenewConnectorSyncLease(ctx context.Context, id, workerID stri
 WHERE id=? AND status='running' AND lease_owner=?`, time.Now().UTC().Add(lease), id, workerID)
 }
 
+// MarkConnectorSyncProgress records that workerID's running attempt read
+// rows from the source just now. The syncer calls it at most every
+// syncer.progressEvery, so a fast read writes it once. ErrNotFound means
+// workerID no longer holds the sync.
+func (s *mysqlDB) MarkConnectorSyncProgress(ctx context.Context, id, workerID string) error {
+	return execOrNotFound(ctx, s.db, `UPDATE connector_syncs SET last_progress_at=NOW(6)
+WHERE id=? AND status='running' AND lease_owner=?`, id, workerID)
+}
+
 // RequeueConnectorSync gives back workerID's attempt of a sync it stopped
 // before the attempt ended, because the worker is stopping: queued again,
 // due when it was, and its attempt not counted, so a deploy never brings a
@@ -311,7 +325,7 @@ WHERE id=? AND status='running' AND lease_owner=?`, time.Now().UTC().Add(lease),
 // it.
 func (s *mysqlDB) RequeueConnectorSync(ctx context.Context, id, workerID string) error {
 	return execOrNotFound(ctx, s.db, `UPDATE connector_syncs
-SET status='queued', attempts=GREATEST(attempts - 1, 0), lease_owner=NULL, lease_until=NULL
+SET status='queued', attempts=GREATEST(attempts - 1, 0), lease_owner=NULL, lease_until=NULL, last_progress_at=NULL
 WHERE id=? AND status='running' AND lease_owner=?`, id, workerID)
 }
 
@@ -335,7 +349,7 @@ WHERE id=? AND status='running' AND lease_owner=?`, id, workerID)
 func (s *mysqlDB) FinishConnectorSync(ctx context.Context, id, workerID string, outcome model.ConnectorSyncOutcome) error {
 	if outcome.RetryAt != nil {
 		return execOrNotFound(ctx, s.db, `UPDATE connector_syncs
-SET status='queued', next_attempt_at=?, error=NULLIF(?, ''), lease_owner=NULL, lease_until=NULL
+SET status='queued', next_attempt_at=?, error=NULLIF(?, ''), lease_owner=NULL, lease_until=NULL, last_progress_at=NULL
 WHERE id=? AND status='running' AND lease_owner=?`, outcome.RetryAt.UTC(), outcome.Error, id, workerID)
 	}
 	if outcome.Status != model.ConnectorSyncSucceeded && outcome.Status != model.ConnectorSyncFailed {
@@ -923,12 +937,12 @@ func scanConnectorSync(scanner rowScanner) (*model.ConnectorSync, error) {
 	var sync model.ConnectorSync
 	var status string
 	var leaseOwner, errText, requestedBy sql.NullString
-	var leaseUntil, startedAt, finishedAt sql.NullTime
+	var leaseUntil, startedAt, finishedAt, lastProgress sql.NullTime
 	var rowsSynced sql.NullInt64
 	var origin, mode string
 	if err := scanner.Scan(&sync.ID, &sync.ConnectorID, &sync.WorkspaceID, &status, &leaseOwner, &leaseUntil,
 		&sync.Attempts, &sync.NextAttemptAt, &errText, &rowsSynced, &requestedBy, &sync.CreatedAt, &startedAt, &finishedAt,
-		&origin, &mode,
+		&lastProgress, &origin, &mode,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, ErrNotFound
@@ -957,6 +971,9 @@ func scanConnectorSync(scanner rowScanner) (*model.ConnectorSync, error) {
 	}
 	if finishedAt.Valid {
 		sync.FinishedAt = &finishedAt.Time
+	}
+	if lastProgress.Valid {
+		sync.LastProgressAt = &lastProgress.Time
 	}
 	return &sync, nil
 }

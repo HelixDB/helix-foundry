@@ -802,6 +802,26 @@ export function syncDuration(
 }
 
 /**
+ * What a running sync has read lately, since one reading millions of rows
+ * can run for hours and look no different from a stuck one: when its
+ * attempt last read rows (written at most every 30 seconds while it
+ * reads), or that it has read none yet; "" for a sync that isn't running.
+ *
+ * @example
+ * syncProgress({ id: "s", status: "CONNECTOR_SYNC_STATUS_RUNNING", lastProgressAt: "2026-12-01T10:00:00Z" }, Date.parse("2026-12-01T10:02:00Z")); // "Last progress 2m ago"
+ * syncProgress({ id: "s", status: "CONNECTOR_SYNC_STATUS_RUNNING" }); // "No rows read yet"
+ * syncProgress({ id: "s", status: "CONNECTOR_SYNC_STATUS_SUCCEEDED" }); // ""
+ */
+export function syncProgress(
+  s: Pick<ConnectorSync, "status" | "lastProgressAt">,
+  now = Date.now(),
+) {
+  if (s.status !== "CONNECTOR_SYNC_STATUS_RUNNING") return "";
+  const ago = s.lastProgressAt ? formatRelative(s.lastProgressAt, now) : "";
+  return ago ? `Last progress ${ago}` : "No rows read yet";
+}
+
+/**
  * What Cancel sync does, said in its confirm: a cancelled sync ends as a
  * failed one does, nothing rolled back (the backend's CancelConnectorSync).
  */

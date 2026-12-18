@@ -79,6 +79,7 @@ type store interface {
 	SumFoundryGraphJobSpend(ctx context.Context, workspaceID string, since time.Time) (int64, error)
 	BreakConnectorAccount(ctx context.Context, workspaceID, connectorID string, generation int, reason string) (bool, error)
 	MarkConnectorAccountChecked(ctx context.Context, workspaceID, connectorID string) error
+	MarkConnectorSyncProgress(ctx context.Context, id, workerID string) error
 }
 
 type planReader interface {
@@ -370,7 +371,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	}
 	choice := tableChoice(c.Config)
 	tables := slices.DeleteFunc(slices.Clone(selected(discovery, choice)), func(t connector.Table) bool { return slices.Contains(c.ExcludedTables, t.Name) })
-	r := &run{s: s, sync: sync, kind: kind, src: *src, previous: previous}
+	r := &run{s: s, sync: sync, kind: kind, src: *src, previous: previous, progress: &progress{ctx: ctx, s: s, sync: sync}}
 	for _, u := range discovery.Unavailable {
 		if slices.Contains(c.ExcludedTables, u.Name) {
 			continue
@@ -755,6 +756,8 @@ type run struct {
 	failed []*tableFailure
 	// followed are the tables a change read follows; nil before they are known.
 	followed map[string]bool
+	// progress records that the source gives rows, through every row writer.
+	progress *progress
 }
 
 // tableFailure is why one table fails a sync alone: it is over a limit, or
@@ -976,7 +979,7 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 	var read []connector.Table
 	for _, table := range tables {
 		if r.done(table.Name, followed[table.Name]) {
-			rows[table.Name] = discard{}
+			rows[table.Name] = discard{r.progress}
 			if err := r.docs.begin(ctx, table.Name, discarding); err != nil {
 				return err
 			}
@@ -999,7 +1002,7 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 				return retryable(err)
 			}
 			open = append(open, w)
-			writers[table.Name] = &passWriter{Writer: w, table: table.Name, key: table.PrimaryKey}
+			writers[table.Name] = &passWriter{Writer: w, table: table.Name, key: table.PrimaryKey, progress: r.progress}
 			rows[table.Name] = writers[table.Name]
 			if err := r.docs.begin(ctx, table.Name, readingFull); err != nil {
 				return err
@@ -1068,6 +1071,8 @@ type passWriter struct {
 	keptKeys map[[16]byte]struct{}
 	keptDone bool
 	keptErr  error
+	// progress notes each row the source gave (run.progress).
+	progress *progress
 }
 
 func (w *passWriter) KeepWhere(column string, value any) error {
@@ -1124,6 +1129,7 @@ func (w *passWriter) KeepUnwrittenOf(parent connector.RowWriter, column string) 
 }
 
 func (w *passWriter) Write(row map[string]any) error {
+	w.progress.read()
 	if w.written != nil {
 		k, err := snapshot.KeyHash(w.key, row)
 		if err != nil {
@@ -1135,6 +1141,7 @@ func (w *passWriter) Write(row map[string]any) error {
 }
 
 func (w *passWriter) WriteJSON(row []byte) error {
+	w.progress.read()
 	if w.written != nil {
 		k, err := snapshot.LineKey(row, w.key)
 		if err != nil {
@@ -1153,11 +1160,11 @@ func (w *passWriter) keep(err error) error {
 }
 
 // discard takes the rows of a table a pass reads that an earlier attempt
-// of the sync already published.
-type discard struct{}
+// of the sync already published: read from the source all the same.
+type discard struct{ progress *progress }
 
-func (discard) Write(map[string]any) error { return nil }
-func (discard) WriteJSON([]byte) error     { return nil }
+func (d discard) Write(map[string]any) error { d.progress.read(); return nil }
+func (d discard) WriteJSON([]byte) error     { d.progress.read(); return nil }
 
 // readChanges reads every followed table's changes in one pass, merges each
 // into its snapshot, and reads in full the tables the kind can't follow or
@@ -1183,7 +1190,7 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 			return nil, err
 		}
 	}
-	w := &changeSets{DocumentWriter: r.docs, dir: r.s.TempDir, sets: map[string]*snapshot.ChangeSet{}, resets: map[string]bool{},
+	w := &changeSets{DocumentWriter: r.docs, progress: r.progress, dir: r.s.TempDir, sets: map[string]*snapshot.ChangeSet{}, resets: map[string]bool{},
 		columns: map[string][]connector.Column{}}
 	defer w.close()
 	next, err := reader.Changes(ctx, r.src, follow, cursor, w)
@@ -1264,7 +1271,7 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	if err := r.docs.begin(ctx, table.Name, readingFull); err != nil {
 		return err
 	}
-	pw := &passWriter{Writer: w, key: table.PrimaryKey}
+	pw := &passWriter{Writer: w, key: table.PrimaryKey, progress: r.progress}
 	var written connector.Table
 	if kind, ok := r.kind.(connector.DocumentKind); ok && r.docs.carries(table.Name) {
 		written, err = kind.SyncDocuments(ctx, src, table, pw, r.docs)
@@ -1576,11 +1583,13 @@ func (r *run) publish(ctx context.Context, row *model.ConnectorTable, w *snapsho
 // The first spool error stops further writes and fails the read.
 type changeSets struct {
 	connector.DocumentWriter
-	dir     string
-	sets    map[string]*snapshot.ChangeSet
-	resets  map[string]bool
-	columns map[string][]connector.Column
-	err     error
+	// progress notes each change the source gave (run.progress).
+	progress *progress
+	dir      string
+	sets     map[string]*snapshot.ChangeSet
+	resets   map[string]bool
+	columns  map[string][]connector.Column
+	err      error
 }
 
 // The events kind declares its columns through it, by a type assertion: a
@@ -1588,6 +1597,7 @@ type changeSets struct {
 var _ connector.ColumnWriter = (*changeSets)(nil)
 
 func (c *changeSets) record(table string, fn func(*snapshot.ChangeSet) error) error {
+	c.progress.read()
 	if c.err != nil {
 		return c.err
 	}

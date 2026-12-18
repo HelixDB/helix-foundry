@@ -1976,7 +1976,12 @@ export type ConnectorSync = {
   startedAt?: string | null;
   finishedAt?: string | null;
   // When a queued sync runs next; later than now while a retry waits.
+  // Unset while it runs.
   nextAttemptAt?: string | null;
+  // When its latest attempt last read rows from the source, written at
+  // most every 30 seconds while it reads: unset until the attempt reads a
+  // row, and while it is queued.
+  lastProgressAt?: string | null;
 };
 
 /** v1ConnectorAccountState */

@@ -775,18 +775,38 @@ function syncsOf(connectorId: string) {
     .reverse();
 }
 
-const toSync = (s: StoredSync): ConnectorSync => ({
-  id: s.id,
-  connectorId: s.connectorId,
-  status: s.status,
-  attempts: s.attempts,
-  error: s.error,
-  rowsSynced: String(s.rowsSynced),
-  createdAt: s.createdAt,
-  startedAt: s.startedAt,
-  finishedAt: s.finishedAt,
-  nextAttemptAt: s.createdAt,
-});
+// The syncer writes an attempt's progress at its first row, then at most
+// every 30 seconds while it reads (backend syncer.progressEvery).
+const PROGRESS_MS = 30_000;
+
+/**
+ * When a sync's attempt last read rows, as the syncer writes it: from its
+ * start every PROGRESS_MS until it ended, and none while it is queued. A
+ * running sync has no next attempt, whose time would only be past.
+ */
+const toSync = (s: StoredSync): ConnectorSync => {
+  const from = Date.parse(s.startedAt || ""),
+    to = Date.parse(s.finishedAt || "") || Date.now();
+  return {
+    id: s.id,
+    connectorId: s.connectorId,
+    status: s.status,
+    attempts: s.attempts,
+    error: s.error,
+    rowsSynced: String(s.rowsSynced),
+    createdAt: s.createdAt,
+    startedAt: s.startedAt,
+    finishedAt: s.finishedAt,
+    nextAttemptAt:
+      s.status === "CONNECTOR_SYNC_STATUS_RUNNING" ? null : s.createdAt,
+    lastProgressAt:
+      s.status === "CONNECTOR_SYNC_STATUS_QUEUED" || Number.isNaN(from)
+        ? null
+        : new Date(
+            from + Math.floor((to - from) / PROGRESS_MS) * PROGRESS_MS,
+          ).toISOString(),
+  };
+};
 
 function queueSync(
   c: StoredConnector,

@@ -4901,7 +4901,9 @@ describe("syncs", () => {
       finishedAt: null,
       rowsSynced: "0",
       error: "",
+      lastProgressAt: null,
     });
+    expect(queued.nextAttemptAt).toBeTruthy();
     expect(
       refusal(call("POST", `${base()}/connectors/${c.id}:sync`, {})),
     ).toEqual({
@@ -4916,9 +4918,14 @@ describe("syncs", () => {
     expect(get()).toMatchObject({
       status: "CONNECTOR_SYNC_STATUS_RUNNING",
       attempts: 1,
+      // A running attempt read its first rows as it started, and has no
+      // next attempt, whose time would only be past.
+      nextAttemptAt: null,
     });
     expect(get().startedAt).toBeTruthy();
+    expect(get().lastProgressAt).toBe(get().startedAt);
     vi.advanceTimersByTime(2000);
+    expect(get().lastProgressAt).toBe(get().startedAt);
     expect(get()).toMatchObject({
       status: "CONNECTOR_SYNC_STATUS_SUCCEEDED",
       rowsSynced: String(9604 + 2318),

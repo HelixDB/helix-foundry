@@ -64,6 +64,21 @@ type memoryStore struct {
 	problemAt     map[string]time.Time
 	failAudiences error
 	onAudiences   func()
+	// progress are the progress writes, as sync@worker; failProgress fails
+	// every one.
+	progress     []string
+	failProgress error
+}
+
+func (m *memoryStore) MarkConnectorSyncProgress(_ context.Context, id, workerID string) error {
+	switch {
+	case m.failProgress != nil:
+		return m.failProgress
+	case workerID != m.leaseOwner:
+		return foundrystore.ErrNotFound
+	}
+	m.progress = append(m.progress, id+"@"+workerID)
+	return nil
 }
 
 func (m *memoryStore) SourceAudienceRead(_ context.Context, workspaceID, connectorID string) (model.FoundrySourceAudienceRead, error) {
