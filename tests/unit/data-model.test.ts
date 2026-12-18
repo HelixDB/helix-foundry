@@ -311,6 +311,10 @@ describe("syncs", () => {
       syncProgress({ ...running, lastProgressAt: "2026-10-18T09:00:00Z" }, now),
     ).toBe("Last progress 3h ago");
     // Its attempt hasn't read a row yet, or the time doesn't read.
+    // The same sync ages with the clock: a stalled attempt's poll returns
+    // nothing new, so the page passes its own clock (useNow).
+    const later = now + 10 * 60_000;
+    expect(syncProgress(running, later)).toBe("Last progress 12m ago");
     expect(syncProgress({ ...running, lastProgressAt: null }, now)).toBe(
       "No rows read yet",
     );
