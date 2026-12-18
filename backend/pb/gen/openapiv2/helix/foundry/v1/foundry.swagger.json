@@ -8745,6 +8745,11 @@
         },
         "config": {
           "$ref": "#/definitions/v1ConnectorConfig"
+        },
+        "syncEverySeconds": {
+          "type": "string",
+          "format": "int64",
+          "description": "As UpdateConnectorRequest's, set with the connector so no scheduler tick\ncomes between: -1 is manual only (nothing syncs until a sync is asked\nfor), 0 or unset the plan's interval and a positive value that often,\neither first syncing at the scheduler's next tick. A connector its\nsource pushes to (an API source, a SharePoint Server connection, Slack\nthrough Helix's app) has no interval: INVALID_ARGUMENT."
         }
       }
     },
