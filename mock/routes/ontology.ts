@@ -1425,12 +1425,12 @@ export const ontologyRoutes: MockRoute[] = [
       const wantedSets = body.documentSetIds || [];
       const noSet = wantedSets.find((s) => !sets.some((x) => x.id === s));
       if (noSet) return fail("NOT_FOUND", `document set ${noSet} not found`);
-      // An API source's set is read only through its extraction pick.
+      // An event source's set is read only through its extraction pick.
       const pieces = sets.find(
         (x) =>
           wantedSets.includes(x.id) &&
           x.connector &&
-          connectionKind(x.connector.connectorId) === "events",
+          takesPieces(connectionKind(x.connector.connectorId) || ""),
       );
       if (pieces)
         return fail(
