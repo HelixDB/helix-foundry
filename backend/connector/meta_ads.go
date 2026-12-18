@@ -54,12 +54,16 @@ import (
 // product breakdown is the heaviest report Meta builds, so it reads only
 // this month and the one before (metaAdsProductMonths), keeping the months
 // before as stored as the other reports keep what Meta no longer serves,
-// one day a report, and a change read reads it again at most once a UTC
-// day. Meta returns at most product_id_limit products for an ad
+// one day a report. A change read never reads it: the daily reconcile's
+// full read reads its whole window again, so it is as fresh as that read.
+// A connector that didn't sync for longer than that window never reads
+// the days between its last sync and the window's first: they stay as
+// stored (none). Meta returns at most product_id_limit products for an ad
 // (metaAdsProductLimit); reading one day a report makes that a limit on
 // an ad's day whichever way Meta counts it, and a day where an ad reaches
-// it fails the read rather than store the day as whole. product_id is no
-// key of any table here: Foundry joins it to nothing.
+// it fails the table alone (TableLimitError) rather than store the day as
+// whole: it keeps what it held, and the other tables sync. product_id is
+// no key of any table here: Foundry joins it to nothing.
 var (
 	_ Kind         = (*metaAdsKind)(nil)
 	_ ChangeReader = (*metaAdsKind)(nil)
@@ -97,8 +101,9 @@ const (
 	// ids did.
 	metaAdsCreativePage = 50
 	// metaAdsProductMonths are the months a read of catalog product
-	// insights asks for: today's and the one before (at least 32 days,
-	// more than a change read's 30).
+	// insights asks for: today's and the one before, from 28 to 61 days
+	// back, so the daily full read reads each day again until the end of
+	// the month after it, at least 28 days, as long as Meta updates one.
 	metaAdsProductMonths = 2
 )
 
@@ -510,12 +515,16 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		}
 		// A test also asks for a day of the product report as a sync asks,
 		// so a breakdown or field Meta refuses says so now, not at a sync.
+		// Meta builds a synchronous answer whole before it pages it, so a
+		// large catalog's day may be too much to answer at once: Meta
+		// accepted the breakdown and fields by then, and a sync's
+		// asynchronous one-day reports build it, so that passes.
 		if s.ProductInsights && !src.ForSync {
 			query := products.form()
 			query.Set("date_preset", "yesterday")
 			query.Set("limit", "1")
-			if err := c.get(ctx, "/act_"+a.id+"/insights", query, &probe); err != nil {
-				return Discovery{}, c.accountRefusal(err, a.id, "the catalog product insights of ")
+			if err := c.get(ctx, "/act_"+a.id+"/insights", query, &probe); err != nil && !metaAdsTooMuchAtOnce(err) {
+				return Discovery{}, c.productRefusal(err, a.id)
 			}
 		}
 	}
@@ -868,7 +877,7 @@ func (c *metaAdsClient) report(ctx context.Context, account string, r metaAdsRep
 				err = c.await(ctx, job)
 			}
 			if err != nil {
-				jobs, err := c.retry(job, err, account)
+				jobs, err := c.retry(r, job, err, account)
 				if err != nil {
 					return err
 				}
@@ -884,7 +893,10 @@ func (c *metaAdsClient) report(ctx context.Context, account string, r metaAdsRep
 				}
 				return metaAdsReportRows(r, raw, job.from, job.to, write)
 			})
-			if err != nil {
+			switch {
+			case err != nil && r.products:
+				return c.productRefusal(err, account)
+			case err != nil:
 				return c.accountRefusal(err, account, "the insights of ")
 			}
 		}
@@ -893,10 +905,12 @@ func (c *metaAdsClient) report(ctx context.Context, account string, r metaAdsRep
 	return nil
 }
 
-// retry is what follows a report that couldn't start or finish with err:
-// its halves when Meta found it too large, itself once more when it failed,
-// expired or met a passing error, else the refusal.
-func (c *metaAdsClient) retry(job *metaAdsJob, err error, account string) ([]*metaAdsJob, error) {
+// retry is what follows a report of r that couldn't start or finish with
+// err: its halves when Meta found it too large, itself once more when it
+// failed, expired or met a passing error, else the refusal. A product
+// report is one day, which can't be split: Meta finding it too large is a
+// limit of that table alone (TableLimitError).
+func (c *metaAdsClient) retry(r metaAdsReport, job *metaAdsJob, err error, account string) ([]*metaAdsJob, error) {
 	var e *metaAdsError
 	switch {
 	case !errors.As(err, &e):
@@ -907,6 +921,12 @@ func (c *metaAdsClient) retry(job *metaAdsJob, err error, account string) ([]*me
 		return []*metaAdsJob{{from: job.from, to: middle.AddDate(0, 0, -1)}, {from: middle, to: job.to}}, nil
 	case !job.retried && (e.failedJob || e.transient()):
 		return []*metaAdsJob{{from: job.from, to: job.to, retried: true}}, nil
+	case r.products && e.tooLarge():
+		return nil, tableLimit(err, "table %s keeps what it held: Meta found ad account act_%s's catalog product insights of %s "+
+			"too large to build; it is read again at the next daily full read, or turn off Catalog product insights to stop reading it",
+			r.name, account, job.from.Format(time.DateOnly))
+	case r.products:
+		return nil, c.productRefusal(err, account)
 	case e.failedJob:
 		return nil, refused(err, "Meta could not build a report of ad account act_%s: %s", account, e.Message)
 	}
@@ -919,6 +939,7 @@ func (c *metaAdsClient) retry(job *metaAdsJob, err error, account string) ([]*me
 // product (off-Meta web conversions, which Meta returns without the
 // breakdown's value) counts as none.
 func metaAdsProductCount(products map[string]map[string]bool, raw map[string]any, account string) error {
+	const table = "ad_insights_product_daily"
 	ad, product := metaAdsText(raw["ad_id"]), metaAdsText(raw["product_id"])
 	if product == "" {
 		return nil
@@ -928,9 +949,10 @@ func metaAdsProductCount(products map[string]map[string]bool, raw map[string]any
 	}
 	products[ad][product] = true
 	if len(products[ad]) >= metaAdsProductLimit {
-		return refused(nil, "Meta returned %d catalog products for ad %s of ad account act_%s on %s, the most it returns for one ad, "+
-			"so that day's product insights may be incomplete and Foundry doesn't store them; turn off catalog product insights to sync the other tables",
-			metaAdsProductLimit, ad, account, metaAdsText(raw["date_start"]))
+		return tableLimit(nil, "table %s keeps what it held: Meta returned %d catalog products for ad %s of ad account act_%s on %s, "+
+			"the most it returns for one ad, so that day may be missing some; it is read again at the next daily full read, "+
+			"or turn off Catalog product insights to stop reading it",
+			table, metaAdsProductLimit, ad, account, metaAdsText(raw["date_start"]))
 	}
 	return nil
 }
@@ -1180,6 +1202,27 @@ func (c *metaAdsClient) refusal(err error, what string) error {
 		return refused(err, "Meta refused this access token %s: %s", what, e.Message)
 	}
 	return refused(err, "Meta refused reading %s: %s", what, cmp.Or(e.Message, "no reason given"))
+}
+
+// metaAdsTooMuchAtOnce is Meta refusing a synchronous read as too much to
+// answer at once: a too-large range, or its unknown error (1), which Meta
+// also answers so ("Please reduce the amount of data you're asking for").
+func metaAdsTooMuchAtOnce(err error) bool {
+	var e *metaAdsError
+	return errors.As(err, &e) && (e.tooLarge() || e.Code == 1)
+}
+
+// productRefusal words an error of reading an ad account's catalog
+// product insights, which the account's other insights read through: a
+// rejected token or a blocked app as any read, anything else as Meta's
+// reason with the way to read the rest without them.
+func (c *metaAdsClient) productRefusal(err error, account string) error {
+	var e *metaAdsError
+	if !errors.As(err, &e) || e.rejected() || e.Code == 368 {
+		return c.refusal(err, "the catalog product insights of ad account act_"+account)
+	}
+	return refused(err, "Meta refused reading the catalog product insights of ad account act_%s: %s; "+
+		"turn off Catalog product insights to read the rest without them", account, cmp.Or(e.Message, "no reason given"))
 }
 
 // accountRefusal words an error of reading what of an ad account: one it

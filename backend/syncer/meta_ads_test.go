@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -25,10 +26,12 @@ import (
 // account (1) with one campaign, ad set, ad (a1) and creative, and a1's
 // spend by day, each day's report rows built from it.
 type metaAdsBusiness struct {
-	mu      sync.Mutex
-	spend   map[string]string
-	runs    []url.Values
-	reports []string // "<breakdowns>|<since>..<until>", as started
+	mu    sync.Mutex
+	spend map[string]string
+	// products is how many catalog products an ad's day has, 2 when 0.
+	products int
+	runs     []url.Values
+	reports  []string // "<breakdowns>|<since>..<until>", as started
 }
 
 func (b *metaAdsBusiness) serve(t *testing.T) string {
@@ -86,8 +89,10 @@ func (b *metaAdsBusiness) serve(t *testing.T) string {
 				case "publisher_platform,platform_position":
 					row += `,"publisher_platform":"instagram","platform_position":"feed"`
 				case "product_id":
-					// Two catalog products of the ad's day.
-					rows = append(rows, "{"+row+`,"product_id":"sku-2"}`)
+					// The ad's day's catalog products, two unless set.
+					for p := cmp.Or(b.products, 2); p > 1; p-- {
+						rows = append(rows, "{"+row+fmt.Sprintf(`,"product_id":"sku-%d"}`, p))
+					}
 					row += `,"product_id":"sku-1"`
 				}
 				rows = append(rows, "{"+row+"}")
@@ -216,8 +221,8 @@ func TestMetaAdsSyncs(t *testing.T) {
 
 // TestMetaAdsProductInsightsSyncs runs a connector that chose catalog
 // product insights on Pro: the full read reads its table one day a report
-// from the first of the month before today's, and a change read the same
-// UTC day reads it no more, keeping its rows.
+// from the first of the month before today's, and a change read never
+// reads it (the daily reconcile does), keeping its rows.
 func TestMetaAdsProductInsightsSyncs(t *testing.T) {
 	b := &metaAdsBusiness{spend: map[string]string{metaAdsDay(-25): "3.00", metaAdsDay(-1): "1.50"}}
 	f := metaAdsFixture(t, "pro", fmt.Sprintf(`{"history_start":%q,"product_insights":true}`, metaAdsDay(-60)), b)
@@ -254,6 +259,77 @@ func TestMetaAdsProductInsightsSyncs(t *testing.T) {
 	if rows := f.snapshotRows(t, "ad_insights_product_daily"); len(rows) != 4 {
 		t.Fatalf("product rows after a change read = %v", rows)
 	}
+}
+
+// TestMetaAdsProductLimitSyncs: a day where an ad reaches the most catalog
+// products Meta returns fails ad_insights_product_daily alone. The other
+// tables sync and the cursor moves on; the product table keeps what it
+// held, and is read in full again no sooner than its next reconcile.
+func TestMetaAdsProductLimitSyncs(t *testing.T) {
+	const capped = "table ad_insights_product_daily keeps what it held: Meta returned 1000 catalog products for ad a1 of ad account act_1 on "
+	settings := fmt.Sprintf(`{"history_start":%q,"product_insights":true}`, metaAdsDay(-60))
+	t.Run("pro: after a full read, a reconcile that meets the limit fails the table alone", func(t *testing.T) {
+		b := &metaAdsBusiness{spend: map[string]string{metaAdsDay(-25): "3.00", metaAdsDay(-1): "1.50"}}
+		f := metaAdsFixture(t, "pro", settings, b)
+		f.syncer.MaxRows = 100_000
+		f.run(t, "sync-1")
+		b.took()
+		b.mu.Lock()
+		b.products, b.spend[metaAdsDay(-1)] = 1000, "2.25"
+		b.mu.Unlock()
+		// Its reconcile is due.
+		long := time.Now().Add(-48 * time.Hour)
+		f.store.tables["ad_insights_product_daily"].ReconciledAt = &long
+		res, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		fl := failure(t, err)
+		if fl.Permanent || !fl.TablesFailed || !strings.HasPrefix(fl.Message, capped+metaAdsDay(-25)) ||
+			!strings.HasSuffix(fl.Message, "or turn off Catalog product insights to stop reading it; the other tables synced") ||
+			res.Mode != model.ConnectorSyncChanges {
+			t.Fatalf("mode = %s, failure = %+v", res.Mode, fl)
+		}
+		products := f.store.tables["ad_insights_product_daily"]
+		if daily := f.store.tables["ad_insights_daily"]; daily.SyncID != "sync-2" || products.SyncID != "sync-1" || !overLimit(products) ||
+			!strings.Contains(strings.Join(f.snapshotRows(t, "ad_insights_daily"), "\n"), `"spend":2.25`) {
+			t.Fatalf("daily %+v, products %+v", daily, products)
+		}
+		if rows := f.snapshotRows(t, "ad_insights_product_daily"); len(rows) != 4 {
+			t.Fatalf("product rows = %d", len(rows))
+		}
+		// Not due again: the next change read reads no product report, and fails nothing.
+		b.took()
+		res, err = f.syncer.Run(context.Background(), newSync("sync-3"))
+		if err != nil || res.Mode != model.ConnectorSyncChanges ||
+			slices.ContainsFunc(b.took(), func(r string) bool { return strings.HasPrefix(r, "product_id|") }) {
+			t.Fatalf("sync-3 = (%+v, %v)", res, err)
+		}
+	})
+	// Nothing stored would say the cursor covers a followed table that never
+	// synced, so its first full read meeting the limit fails the sync for
+	// good, naming the way out; the tables read before it are kept.
+	t.Run("pro: a first full read that meets the limit pauses the connector", func(t *testing.T) {
+		b := &metaAdsBusiness{spend: map[string]string{metaAdsDay(-1): "1.50"}, products: 1000}
+		f := metaAdsFixture(t, "pro", settings, b)
+		f.syncer.MaxRows = 100_000
+		_, err := f.syncer.Run(context.Background(), newSync("sync-1"))
+		if fl := failure(t, err); !fl.Permanent || fl.TablesFailed || !strings.HasPrefix(fl.Message, capped+metaAdsDay(-1)) {
+			t.Fatalf("failure = %+v", fl)
+		}
+		if f.store.tables["ad_insights_product_daily"] != nil || f.store.tables["ad_insights_daily"] == nil {
+			t.Fatalf("tables = %v", slices.Sorted(maps.Keys(f.store.tables)))
+		}
+	})
+	t.Run("free: the other tables sync and the product table is left out", func(t *testing.T) {
+		b := &metaAdsBusiness{spend: map[string]string{metaAdsDay(-1): "1.50"}, products: 1000}
+		f := metaAdsFixture(t, "free", settings, b)
+		f.syncer.MaxRows = 100_000
+		_, err := f.syncer.Run(context.Background(), newSync("sync-1"))
+		if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || !strings.HasPrefix(fl.Message, capped+metaAdsDay(-1)) {
+			t.Fatalf("failure = %+v", fl)
+		}
+		if !slices.Equal(slices.Sorted(maps.Keys(f.store.tables)), metaAdsTableNames) {
+			t.Fatalf("tables = %v", slices.Sorted(maps.Keys(f.store.tables)))
+		}
+	})
 }
 
 // TestMetaAdsLiveSyncs runs a real ad account through the syncer on Pro: a

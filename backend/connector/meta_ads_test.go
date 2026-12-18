@@ -1044,15 +1044,58 @@ func TestMetaAdsProductInsights(t *testing.T) {
 			t.Fatalf("a sync's discovery probed products: %s", f.calls[n])
 		}
 	})
-	t.Run("a test refuses a product report Meta refuses", func(t *testing.T) {
-		metaClock(t)
-		f := newMetaFake(t)
-		f.accounts = f.accounts[:1]
-		f.replies["GET /act_1/insights"] = []metaReply{{status: 200, body: `{"data":[]}`},
-			{status: 400, body: metaError(100, 0, "(#100) product_id_limit must be between 1 and 500")}}
-		_, err := f.serve().Discover(ctx, metaSource(on))
-		if metaRefusal(err) != "Meta refused reading the catalog product insights of ad account act_1: (#100) product_id_limit must be between 1 and 500" {
-			t.Fatalf("err = %v", err)
+	t.Run("a test refuses a product report Meta refuses, saying how to go on without it", func(t *testing.T) {
+		for name, c := range map[string]struct {
+			reply metaReply
+			want  string
+		}{
+			"a parameter": {metaReply{status: 400, body: metaError(100, 0, "(#100) product_id_limit must be between 1 and 500")},
+				"Meta refused reading the catalog product insights of ad account act_1: (#100) product_id_limit must be between 1 and 500; " +
+					"turn off Catalog product insights to read the rest without them"},
+			// The plain insights of the account passed: the account is
+			// assigned, so this is no advice to assign it.
+			"a permission": {metaReply{status: 403, body: metaError(10, 0, "(#10) Application does not have permission for this action")},
+				"Meta refused reading the catalog product insights of ad account act_1: (#10) Application does not have permission for this action; " +
+					"turn off Catalog product insights to read the rest without them"},
+			"a rejected token": {metaReply{status: 400, body: metaError(190, 460, "Error validating access token")},
+				"Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				metaClock(t)
+				f := newMetaFake(t)
+				f.accounts = f.accounts[:1]
+				f.replies["GET /act_1/insights"] = []metaReply{{status: 200, body: `{"data":[]}`}, c.reply}
+				_, err := f.serve().Discover(ctx, metaSource(on))
+				if metaRefusal(err) != c.want {
+					t.Fatalf("err = %v", err)
+				}
+			})
+		}
+	})
+	// Meta builds a synchronous answer whole before paging it, so a large
+	// catalog's day may be too much to answer at once: it accepted the
+	// breakdown and fields, and the sync's one-day reports build it.
+	t.Run("a test passes a product report too large to answer at once", func(t *testing.T) {
+		for name, reply := range map[string]metaReply{
+			"too much data":     {status: 400, body: metaError(100, 1487534, "Please reduce the amount of data you're asking for, then retry your request")},
+			"an unknown error":  {status: 500, body: metaError(1, 0, "Please reduce the amount of data you're asking for, then retry your request")},
+			"too large a range": {status: 400, body: metaError(100, 1504018, "The request took too long and has been timed out")},
+		} {
+			t.Run(name, func(t *testing.T) {
+				metaClock(t)
+				f := newMetaFake(t)
+				f.accounts = f.accounts[:1]
+				queued := []metaReply{{status: 200, body: `{"data":[]}`}}
+				// An unknown error is retried first, as any read's.
+				for range maxRetries + 1 {
+					queued = append(queued, reply)
+				}
+				f.replies["GET /act_1/insights"] = queued
+				d, err := f.serve().Discover(ctx, metaSource(on))
+				if err != nil || !slices.Contains(tableNames(d), "ad_insights_product_daily") {
+					t.Fatalf("tables %v, err %v", tableNames(d), err)
+				}
+			})
 		}
 	})
 	t.Run("reads one day a report from the month before today's and keeps the months before it", func(t *testing.T) {
@@ -1122,7 +1165,7 @@ func TestMetaAdsProductInsights(t *testing.T) {
 			t.Fatalf("kept %v, reports %v", sink.kept, got)
 		}
 	})
-	t.Run("fails a day where an ad reaches the most products Meta returns", func(t *testing.T) {
+	t.Run("fails the table alone on a day where an ad reaches the most products Meta returns", func(t *testing.T) {
 		metaClock(t)
 		saved := metaAdsProductLimit
 		metaAdsProductLimit = 3
@@ -1135,8 +1178,61 @@ func TestMetaAdsProductInsights(t *testing.T) {
 			metaProduct("2026-12-14", "a1", "p1", nil), metaProduct("2026-12-14", "a1", "p2", nil), metaProduct("2026-12-14", "a1", "p3", nil)}
 		var sink rowSink
 		_, err := f.serve().Sync(ctx, metaSource(`{"history_start":"2026-12-13","product_insights":true}`), Table{Name: "ad_insights_product_daily"}, &sink)
-		if metaRefusal(err) != "Meta returned 3 catalog products for ad a1 of ad account act_1 on 2026-12-14, the most it returns for one ad, "+
-			"so that day's product insights may be incomplete and Foundry doesn't store them; turn off catalog product insights to sync the other tables" {
+		var limit *TableLimitError
+		if !errors.As(err, &limit) || limit.Message != "table ad_insights_product_daily keeps what it held: Meta returned 3 catalog products for ad a1 "+
+			"of ad account act_1 on 2026-12-14, the most it returns for one ad, so that day may be missing some; it is read again at the next "+
+			"daily full read, or turn off Catalog product insights to stop reading it" {
+			t.Fatalf("err = %v", err)
+		}
+		// Under the limit, a day reads whole: a2's three rows hold two products.
+		metaAdsProductLimit = 4
+		sink = rowSink{}
+		if _, err := f.serve().Sync(ctx, metaSource(`{"history_start":"2026-12-13","product_insights":true}`), Table{Name: "ad_insights_product_daily"}, &sink); err != nil ||
+			len(sink.rows) != 7 {
+			t.Fatalf("err %v, %d rows", err, len(sink.rows))
+		}
+	})
+	t.Run("fails the table alone on a day Meta finds too large to build", func(t *testing.T) {
+		metaClock(t)
+		f := newMetaFake(t)
+		f.accounts = f.accounts[:1]
+		f.start = func(form url.Values) (int, string) {
+			if strings.Contains(form.Get("time_range"), "2026-12-14") {
+				return http.StatusBadRequest, metaError(100, 1487534, "Please reduce the amount of data you're asking for, then retry your request")
+			}
+			return 0, ""
+		}
+		_, err := f.serve().Sync(ctx, metaSource(`{"history_start":"2026-12-13","product_insights":true}`), Table{Name: "ad_insights_product_daily"}, &rowSink{})
+		var limit *TableLimitError
+		if !errors.As(err, &limit) || limit.Message != "table ad_insights_product_daily keeps what it held: Meta found ad account act_1's catalog "+
+			"product insights of 2026-12-14 too large to build; it is read again at the next daily full read, or turn off Catalog product insights to stop reading it" {
+			t.Fatalf("err = %v", err)
+		}
+		// The same answer to a report of the other tables is split, not a limit.
+		f.mu.Lock()
+		f.start = func(form url.Values) (int, string) {
+			if form.Get("time_range") == `{"since":"2026-12-13","until":"2026-12-14"}` {
+				return http.StatusBadRequest, metaError(100, 1487534, "Please reduce the amount of data you're asking for, then retry your request")
+			}
+			return 0, ""
+		}
+		f.runs = nil
+		f.mu.Unlock()
+		if _, err := f.serve().Sync(ctx, metaSource(`{"history_start":"2026-12-13"}`), Table{Name: "ad_insights_daily"}, &rowSink{}); err != nil ||
+			!slices.Equal(f.reports(""), []string{"1 2026-12-13..2026-12-13", "1 2026-12-14..2026-12-14"}) {
+			t.Fatalf("err %v, reports %v", err, f.reports(""))
+		}
+	})
+	t.Run("words a product report Meta refuses at a sync, saying how to go on without it", func(t *testing.T) {
+		metaClock(t)
+		f := newMetaFake(t)
+		f.accounts = f.accounts[:1]
+		f.start = func(url.Values) (int, string) {
+			return http.StatusBadRequest, metaError(100, 0, "(#100) breakdowns[0] must be one of the following values")
+		}
+		_, err := f.serve().Sync(ctx, metaSource(`{"history_start":"2026-12-14","product_insights":true}`), Table{Name: "ad_insights_product_daily"}, &rowSink{})
+		if metaRefusal(err) != "Meta refused reading the catalog product insights of ad account act_1: (#100) breakdowns[0] must be one of the following values; "+
+			"turn off Catalog product insights to read the rest without them" {
 			t.Fatalf("err = %v", err)
 		}
 	})

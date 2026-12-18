@@ -1232,10 +1232,14 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 	return next, nil
 }
 
-// limitFailure names the limit a table went over, or returns nil. The
-// table fails alone (failTable), by cause.
+// limitFailure names the limit a table went over, or returns nil: Foundry's
+// own (rows, bytes) or one the source keeps (a connector.TableLimitError,
+// worded by the kind). The table fails alone (failTable), by cause.
 func (r *run) limitFailure(table string, err error, cause tableCause) *tableFailure {
+	var own *connector.TableLimitError
 	switch {
+	case errors.As(err, &own):
+		return &tableFailure{table: table, err: err, cause: cause, message: own.Message}
 	case errors.Is(err, snapshot.ErrRowLimit):
 		return &tableFailure{table: table, err: err, cause: cause,
 			message: message.NewPrinter(language.English).Sprintf("table %s has more than %d rows, the most one table may hold", table, r.s.MaxRows)}
@@ -1756,6 +1760,7 @@ func classify(err error) error {
 	var refusedErr *connector.RefusedError
 	var documentErr *connector.DocumentError
 	var rejected *connector.AuthError
+	var limitErr *connector.TableLimitError
 	switch {
 	case errors.As(err, &documentErr):
 		return documentFailure(documentErr)
@@ -1763,6 +1768,10 @@ func classify(err error) error {
 		return &Failure{Message: invalidErr.Message, Permanent: true, Err: err}
 	case errors.As(err, &refusedErr):
 		return &Failure{Message: refusedErr.Message, Permanent: errors.As(err, &rejected), Err: err}
+	case errors.As(err, &limitErr):
+		// A source's limit met outside one table's full read (a change
+		// read) can't fail that table alone: the sync is retried.
+		return &Failure{Message: limitErr.Message, Err: err}
 	case errors.Is(err, context.DeadlineExceeded):
 		return &Failure{Message: "the sync took too long; Helix will retry", Err: err}
 	}
