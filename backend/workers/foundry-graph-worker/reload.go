@@ -492,6 +492,16 @@ func unconfinedPhrase(u ontologyagent.Unconfined) string {
 		parts = parts[1:]
 	}
 	parts = slices.DeleteFunc(parts, func(p string) bool { return p == "props" || p == "uses" || p == "exports" })
+	// The engine names a changed field of a type or link by its path (`types.Invoice.identifiers`,
+	// `links.owns.from`), which the phrase below says in words.
+	if field := map[ontologyagent.UnconfinedKind][]string{
+		ontologyagent.UnconfinedKeyChanged:   {"key"},
+		ontologyagent.UnconfinedNamesChanged: {"names"},
+		ontologyagent.UnconfinedIdentifiers:  {"identifiers"},
+		ontologyagent.UnconfinedLinkEnds:     {"from", "to"},
+	}[u.Kind]; len(parts) > 1 && slices.Contains(field, parts[len(parts)-1]) {
+		parts = parts[:len(parts)-1]
+	}
 	name := "`" + strings.Join(parts, ".") + "`"
 	if u.Subgraph != nil && (u.Kind == ontologyagent.UnconfinedUses || u.Kind == ontologyagent.UnconfinedExports ||
 		u.Kind == ontologyagent.UnconfinedSubgraphAdded || u.Kind == ontologyagent.UnconfinedSubgraphRemoved) {
