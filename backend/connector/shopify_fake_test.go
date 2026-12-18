@@ -491,7 +491,7 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 		`{"__typename":"Order","id":"gid://shopify/Order/1","name":"#1001","updatedAt":"2026-12-01T00:00:00Z","test":false,`+
 			`"customer":{"id":"gid://shopify/Customer/7"},"totalPriceSet":{"shopMoney":{"amount":"30.00"},"presentmentMoney":{"amount":"27.50"}},`+
 			`"tags":["vip"],"transactions":[{"id":"gid://shopify/OrderTransaction/11","kind":"SALE","status":"SUCCESS",`+
-			`"amountSet":{"shopMoney":{"amount":"30.00","currencyCode":"USD"}},"fees":[]}],`+
+			`"paymentId":"pay-11","authorizationCode":"AUTH-11","amountSet":{"shopMoney":{"amount":"30.00","currencyCode":"USD"}},"fees":[]}],`+
 			`"refunds":[{"id":"gid://shopify/Refund/31","totalRefundedSet":{"shopMoney":{"amount":"10.00"}},"return":null,"duties":[]}],`+
 			`"fulfillments":[{"id":"gid://shopify/Fulfillment/41","status":"SUCCESS","location":{"id":"gid://shopify/Location/5"},`+
 			`"trackingInfo":[{"company":"UPS","number":"1Z","url":"https://ups.example/1Z"}]}]}`,
