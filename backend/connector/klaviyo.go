@@ -1206,32 +1206,45 @@ type klaviyoReport struct {
 var klaviyoSentStatuses = []string{"sent", "sending", "cancelled"}
 
 // klaviyoSentAt is when a campaign message was sent: its send time, else
-// the first of its variations' send times (an A/B send-time test or
-// send-time optimization has no one send time), else its creation, which
-// no send precedes. A message with none of them is refused, never
-// skipped.
-func klaviyoSentAt(m klaviyoResource) (time.Time, error) {
-	if at, err := time.Parse(time.RFC3339, klaviyoString(m.Attributes, "definition", "send_options", "send_time")); err == nil {
-		return at, nil
+// the first of its variations' send times (send_times, keyed by variation
+// id, each a time or a send-time object's datetime: an A/B send-time test
+// or send-time optimization has no one send time). ok is false for a
+// cancelled message with neither, which was cancelled before it was
+// scheduled and so never sent; any other message with neither is refused,
+// never dated by a guess that would leave its sends out of its report.
+func klaviyoSentAt(m klaviyoResource) (at time.Time, ok bool, err error) {
+	if sent, err := time.Parse(time.RFC3339, klaviyoString(m.Attributes, "definition", "send_options", "send_time")); err == nil {
+		return sent, true, nil
 	}
 	times, _ := klaviyoValue(m.Attributes, "definition", "send_options", "send_times").(map[string]any)
-	var first time.Time
 	for _, v := range times {
-		if at, err := time.Parse(time.RFC3339, klaviyoText(v)); err == nil && (first.IsZero() || at.Before(first)) {
-			first = at
+		if v == nil { // a variation not scheduled
+			continue
+		}
+		text := klaviyoText(v)
+		if object, isObject := v.(map[string]any); isObject {
+			text = klaviyoText(object["datetime"])
+		}
+		t, err := time.Parse(time.RFC3339, text)
+		if err != nil {
+			return time.Time{}, false, refused(err, "Klaviyo gave campaign message %s a send time Helix can't read (%v), so Helix can't read its statistics", m.ID, v)
+		}
+		if at.IsZero() || t.Before(at) {
+			at = t
 		}
 	}
-	if !first.IsZero() {
-		return first, nil
+	if !at.IsZero() {
+		return at, true, nil
 	}
-	if at, err := time.Parse(time.RFC3339, klaviyoString(m.Attributes, "created")); err == nil {
-		return at, nil
+	if klaviyoString(m.Attributes, "definition", "status") == "cancelled" {
+		return time.Time{}, false, nil
 	}
-	return time.Time{}, refused(nil, "Klaviyo gave campaign message %s no send or creation time, so Helix can't read its statistics", m.ID)
+	return time.Time{}, false, refused(nil, "Klaviyo gave campaign message %s no send time, so Helix can't read its statistics", m.ID)
 }
 
 // campaignStats writes each campaign message's statistics by channel, of
-// messages sent, being sent or cancelled from from's day (klaviyoSentAt).
+// messages sent, being sent or cancelled from from's day to the report's
+// end (klaviyoSentAt).
 // Messages are read in batches of up to 100 sent within klaviyoBatchSpan
 // days, each batch one report whose year starts the day before its first
 // send, so every message is in exactly one report however Klaviyo dates
@@ -1248,11 +1261,13 @@ func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 		query := url.Values{"filter": {`equals(status,"` + status + `")`}, "page[size]": {fmt.Sprint(min(100, klaviyoPageCap))}}
 		err := r.c.list(ctx, "/api/campaign-messages", query, func(p klaviyoPage) error {
 			for _, m := range p.Data {
-				at, err := klaviyoSentAt(m)
+				at, ok, err := klaviyoSentAt(m)
 				if err != nil {
 					return err
 				}
-				if !at.Before(first) && !seen[m.ID] {
+				// A message dated past the report's end, a cancelled one
+				// that was scheduled ahead, has no statistics yet.
+				if ok && !at.Before(first) && !at.After(end) && !seen[m.ID] {
 					seen[m.ID] = true
 					messages = append(messages, sent{m.ID, at})
 				}
