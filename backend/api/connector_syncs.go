@@ -141,7 +141,8 @@ func (s *Service) GetConnectorSync(ctx context.Context, req *foundryv1.GetConnec
 // follow-up waiting behind it runs next; else a scheduled connector's next
 // sync is one interval from now, as after a sync that ended. A second cancel
 // returns the sync; one that ended otherwise is FailedPrecondition, and so
-// is an API source's, whose syncs merge the pieces sent.
+// is a pushed connector's (an API source, a Slack connection read through
+// Helix's app), which syncs as its data arrives.
 func (s *Service) CancelConnectorSync(ctx context.Context, req *foundryv1.CancelConnectorSyncRequest) (*foundryv1.ConnectorSyncResponse, error) {
 	if req.GetWorkspaceId() == "" || req.GetId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "workspace_id and id are required")
@@ -160,9 +161,12 @@ func (s *Service) CancelConnectorSync(ctx context.Context, req *foundryv1.Cancel
 		// A deleted connector's sync ends with nothing to schedule.
 	case err != nil:
 		return nil, status.Errorf(codes.Internal, "get connector: %v", err)
-	case c.Kind == foundrymodel.ConnectorKindEvents:
-		return nil, status.Error(codes.FailedPrecondition, "an API source's syncs merge the pieces sent; they can't be cancelled")
-	case !c.Pushed:
+	case c.Pushed:
+		// An API source's syncs merge the pieces sent, and a Slack
+		// connection read through Helix's app reads its backlog sync after
+		// sync: neither waits on a schedule that would bring it back.
+		return nil, status.Error(codes.FailedPrecondition, "this connection syncs as its data arrives; its syncs can't be cancelled")
+	default:
 		next = s.nextScheduledSync(ctx, c)
 	}
 	cancelled, err := s.deps.DB.CancelConnectorSync(ctx, sync.WorkspaceID, sync.ID, next)

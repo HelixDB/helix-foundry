@@ -652,6 +652,24 @@ func TestFoundryConnectorSyncRPCs(t *testing.T) {
 			t.Fatalf("next scheduled sync = %v, want none", store.cancelNext)
 		}
 	})
+	// A connector that syncs as its data arrives keeps its syncs.
+	t.Run("refuses to cancel a pushed connector's sync", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		id := createStripe(t, s)
+		queued, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		store.rows[id].Pushed = true
+		_, err = s.CancelConnectorSync(ctx, &foundryv1.CancelConnectorSyncRequest{WorkspaceId: "ws-1", Id: queued.GetSync().GetId()})
+		if status.Code(err) != codes.FailedPrecondition {
+			t.Fatalf("cancelling a pushed connector's sync = %v, want FailedPrecondition", err)
+		}
+		if got := store.syncs[0].Status; got != foundrymodel.ConnectorSyncQueued {
+			t.Fatalf("the sync is %s, want still queued", got)
+		}
+	})
 	// A workspace that dropped to Free cannot queue database syncs.
 	t.Run("refuses to queue a pro kind on a free workspace", func(t *testing.T) {
 		plans := &stubFoundryPlans{status: held("pro")}
