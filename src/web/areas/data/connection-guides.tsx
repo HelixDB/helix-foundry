@@ -754,8 +754,8 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         sync; deletions show at the daily full read.
       </li>
       <li>
-        Test the connection, then choose the tables to sync, such as only
-        vouchers and voucher positions: syncs ask sevdesk for nothing else.
+        Choose the tables to sync before you test, such as only vouchers and
+        voucher positions: the test and syncs ask sevdesk for nothing else.
       </li>
       <li>
         sevdesk’s API has no BWA, SuSa or EÜR. Foundry never runs its DATEV

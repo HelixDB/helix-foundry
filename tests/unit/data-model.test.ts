@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type {
   Connector,
@@ -35,6 +36,9 @@ import {
   credentialName,
   hasCredential,
   hasTableChoice,
+  fixedTables,
+  SEVDESK_TABLES,
+  testTables,
   isDatabase,
   isEventSource,
   isGatewaySource,
@@ -3234,6 +3238,41 @@ describe("credential forms", () => {
         }),
       ),
     ).toBe("…wxyz");
+  });
+
+  it("offers sevdesk's fixed tables before a test, which sends the choice alone", () => {
+    // The backend's list, in its order (sevdesk.go's sevdeskTables).
+    const source = readFileSync("backend/connector/sevdesk.go", "utf8");
+    const block = source.slice(
+      source.indexOf("var sevdeskTables = []sevdeskTable{"),
+      source.indexOf("\n}\n", source.indexOf("var sevdeskTables")),
+    );
+    expect(
+      [...block.matchAll(/\{name: "([a-z_]+)"/g)].map((m) => m[1]),
+    ).toEqual([...SEVDESK_TABLES]);
+    expect(fixedTables("sevdesk")).toBe(SEVDESK_TABLES);
+    // Any other kind's test lists its tables, so it asks for every one.
+    expect(fixedTables("postgres")).toBeUndefined();
+    expect(testTables("postgres", new Set(["orders"]))).toEqual([]);
+    // sevdesk tests the chosen lists alone, in its order; every table is
+    // none named, and none chosen isn't tested.
+    const token = "0a1b".repeat(8);
+    const sent = testTables(
+      "sevdesk",
+      new Set(["voucher_positions", "vouchers"]),
+    );
+    expect(sent).toEqual(["vouchers", "voucher_positions"]);
+    expect(
+      toConfig({ kind: "sevdesk", apiKey: token }, sent as string[]),
+    ).toEqual({
+      sevdesk: { apiKey: token, tables: ["vouchers", "voucher_positions"] },
+    });
+    expect(testTables("sevdesk", new Set(SEVDESK_TABLES))).toEqual([]);
+    expect(testTables("sevdesk", new Set())).toBe("none");
+    // A name sevdesk has no table for is never sent.
+    expect(testTables("sevdesk", new Set(["vouchers", "Vouchers"]))).toEqual([
+      "vouchers",
+    ]);
   });
 
   it("sends a sevdesk API token, trimmed, and the tables chosen", () => {

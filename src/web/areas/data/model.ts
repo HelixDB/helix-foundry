@@ -580,6 +580,51 @@ export const hasTableChoice = (
 ): kind is DatabaseKind | (typeof TABLE_CHOICE_KINDS)[number] =>
   isDatabase(kind) || (TABLE_CHOICE_KINDS as readonly string[]).includes(kind);
 /**
+ * sevdesk's tables, in sevdesk.go's sevdeskTables order. They never change,
+ * so the form offers them before a test, which then asks sevdesk for the
+ * chosen lists alone.
+ */
+export const SEVDESK_TABLES = [
+  "contacts",
+  "contact_addresses",
+  "communication_ways",
+  "accounting_contacts",
+  "invoices",
+  "invoice_positions",
+  "credit_notes",
+  "credit_note_positions",
+  "orders",
+  "order_positions",
+  "vouchers",
+  "voucher_positions",
+  "check_accounts",
+  "check_account_transactions",
+  "transaction_bookings",
+  "accounts",
+  "accounting_types",
+  "parts",
+  "tags",
+  "tag_relations",
+] as const;
+/**
+ * The tables a kind's form offers before a test: sevdesk's, which are
+ * fixed; none for a kind whose test finds its tables.
+ */
+export const fixedTables = (kind: string): readonly string[] | undefined =>
+  kind === "sevdesk" ? SEVDESK_TABLES : undefined;
+/**
+ * The tables a test sends: a kind with fixed tables tests the chosen ones
+ * alone (every one: [], none: "none", which isn't tested); any other kind
+ * tests every table, to list them.
+ */
+export function testTables(
+  kind: string,
+  chosen: ReadonlySet<string>,
+): string[] | "none" {
+  const fixed = fixedTables(kind);
+  return fixed ? tableSelection([...fixed], chosen) : [];
+}
+/**
  * A Notion form's tables and pages, as its config sends them: the pages
  * always, so an edit says what it chose rather than keeping the stored
  * choice.

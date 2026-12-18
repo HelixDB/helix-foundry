@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import { compileTemplate, matchTemplate } from "@/shared/route-template";
 import type { Connector, ConnectorSync } from "@/shared/wfe";
+import { SEVDESK_TABLES, testTables, toConfig } from "@/web/areas/data/model";
 import type { MockReply } from "../../mock/http";
 import { setFoundryPlan } from "../../mock/routes/billing";
 import { dataRoutes } from "../../mock/routes/data";
@@ -1317,6 +1318,8 @@ describe("testing and creating", () => {
       "tags",
       "tag_relations",
     ]);
+    // The form offers the same tables before a test.
+    expect(Object.keys(keys(all))).toEqual([...SEVDESK_TABLES]);
     expect(keys(all)).toMatchObject({
       contacts: "id",
       accounts: "account_datev_id",
@@ -1389,6 +1392,21 @@ describe("testing and creating", () => {
         tables: ["voucher_positions", " vouchers"],
       },
     });
+    // The form's test sends the choice: the rest are listed, not asked.
+    const asked = tested(
+      toConfig(
+        { kind: "sevdesk", apiKey: token("face") },
+        testTables(
+          "sevdesk",
+          new Set(["vouchers", "voucher_positions"]),
+        ) as string[],
+      ),
+    );
+    expect(asked.config).toEqual(pair.config);
+    expect(asked.discovery.unavailable).toEqual([]);
+    expect(
+      asked.discovery.tables!.map((t: { name: string }) => t.name),
+    ).toEqual([...SEVDESK_TABLES]);
     expect(pair.config).toEqual({
       sevdesk: { apiKey: "", tables: ["vouchers", "voucher_positions"] },
     });
