@@ -3,9 +3,11 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -260,12 +262,13 @@ WHERE workspace_id=? AND connector_id IN (`+idPlaceholders(len(ids))+`)`, append
 // ListFoundryLoadSubgraphs says where each subgraph of load, the current
 // load of o, stands (model.SubgraphStatuses), from reads, what each subgraph
 // of the load's version reads (ontologyagent.SubgraphReads). A version that
-// declares none has no rows. It reads, each bounded: the load's newest ended
-// load or apply job, its reload jobs since (newest first, until each
-// subgraph's newest ended one is read), the ontology's live job, the load's
-// snapshots and the newest ones of the tables they read, its waiting
-// documents and owed re-reads by set, and the full loads failed reloads
-// queued.
+// declares none has no rows. It reads a bounded number of rows, whatever the
+// load's history, and of each job only what a status says
+// (foundrySubgraphJobColumns): the load's newest ended load and apply job,
+// each subgraph's newest ended reload since (at most model.MaxSubgraphs),
+// the ontology's live job, the load's snapshots and the newest ones of the
+// tables they read, its waiting documents and owed re-reads by set, and the
+// full loads failed reloads queued.
 func (s *mysqlDB) ListFoundryLoadSubgraphs(ctx context.Context, o *model.FoundryOntology, load *model.FoundryLoad,
 	reads model.FoundryReloadReads) ([]model.FoundryLoadSubgraph, error) {
 	if len(reads.Subgraphs) == 0 {
@@ -274,20 +277,26 @@ func (s *mysqlDB) ListFoundryLoadSubgraphs(ctx context.Context, o *model.Foundry
 	if reads.VersionID != load.VersionID {
 		return nil, fmt.Errorf("subgraph reads of version %s for load %s at %s", reads.VersionID, load.ID, load.VersionID)
 	}
-	facts := model.FoundryLoadSubgraphFacts{Load: load}
-	whole, err := scanFoundryGraphJob(s.db.QueryRowContext(ctx, "SELECT "+foundryGraphJobColumns+` FROM foundry_load_jobs
-WHERE load_id=? AND kind IN ('load', 'apply') AND status IN ('succeeded', 'budget_exhausted', 'failed')
-ORDER BY created_at DESC, id DESC LIMIT 1`, load.ID))
-	switch {
-	case errors.Is(err, ErrNotFound):
-	case err != nil:
-		return nil, err
-	default:
-		facts.Whole = whole
+	facts := model.FoundryLoadSubgraphFacts{Load: load, Unsettled: map[string]uint64{}}
+	// The newest of each kind, by foundry_load_jobs_load_kind_idx: a kind IN
+	// with the status filter would walk every apply an hourly refresh made.
+	for _, kind := range []model.FoundryGraphJobKind{model.FoundryGraphJobLoad, model.FoundryGraphJobApply} {
+		job, unsettled, err := scanFoundrySubgraphJob(s.db.QueryRowContext(ctx, "SELECT "+foundrySubgraphJobColumns+` FROM foundry_load_jobs
+WHERE load_id=? AND kind=? AND status IN `+foundryEndedJob+`
+ORDER BY created_at DESC, id DESC LIMIT 1`, load.ID, string(kind)))
+		switch {
+		case errors.Is(err, ErrNotFound):
+		case err != nil:
+			return nil, err
+		case facts.Whole == nil || newerFoundryJob(job, facts.Whole):
+			facts.Whole = job
+			facts.Unsettled[job.ID] = unsettled
+		}
 	}
-	if facts.Reloads, err = s.foundryReloadsSince(ctx, load.ID, facts.Whole, reads.Subgraphs); err != nil {
+	if err := s.foundryReloadsSince(ctx, load.ID, reads.Subgraphs, &facts); err != nil {
 		return nil, err
 	}
+	var err error
 	if facts.Live, err = s.liveFoundryGraphJobUnlocked(ctx, o.ID); err != nil {
 		return nil, err
 	}
@@ -320,6 +329,59 @@ ORDER BY created_at DESC, id DESC LIMIT 1`, load.ID))
 	return model.SubgraphStatuses(reads, facts), nil
 }
 
+// foundryEndedJob is the statuses of a job that ended and wrote: a
+// cancelled one covers nothing.
+const foundryEndedJob = `('succeeded', 'budget_exhausted', 'failed')`
+
+// foundrySubgraphJobColumns are what a subgraph's status reads of a job, and
+// how many rows its Ingest left unsettled: never its report or pins whole.
+const foundrySubgraphJobColumns = `id, kind, status, subgraphs, remap_from_version_id, created_at, finished_at, error,
+       JSON_EXTRACT(report, '$.ingest.settled.unsettled')`
+
+// scanFoundrySubgraphJob reads a row of foundrySubgraphJobColumns: the job,
+// and its unsettled rows (0 when its report says none, or not as a count).
+func scanFoundrySubgraphJob(scanner rowScanner) (*model.FoundryGraphJob, uint64, error) {
+	var job model.FoundryGraphJob
+	var kind, status string
+	var subgraphs, remapFrom, errText, unsettled sql.NullString
+	var finishedAt sql.NullTime
+	if err := scanner.Scan(&job.ID, &kind, &status, &subgraphs, &remapFrom, &job.CreatedAt, &finishedAt, &errText, &unsettled); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, 0, ErrNotFound
+		}
+		return nil, 0, err
+	}
+	job.Kind, job.Status = model.FoundryGraphJobKind(kind), model.FoundryGraphJobStatus(status)
+	if finishedAt.Valid {
+		job.FinishedAt = &finishedAt.Time
+	}
+	if errText.Valid {
+		job.Error = &errText.String
+	}
+	if subgraphs.Valid {
+		var names []string
+		if err := json.Unmarshal([]byte(subgraphs.String), &names); err != nil {
+			return nil, 0, fmt.Errorf("decode reload job %s subgraphs: %w", job.ID, err)
+		}
+		var from *string
+		if remapFrom.Valid {
+			from = &remapFrom.String
+		}
+		reload, err := model.NewFoundryReload(names, from)
+		if err != nil {
+			return nil, 0, fmt.Errorf("reload job %s: %w", job.ID, err)
+		}
+		job.Reload = &reload
+	}
+	n, _ := strconv.ParseUint(unsettled.String, 10, 64) // not a count: none
+	return &job, n, nil
+}
+
+// newerFoundryJob reports whether a was created after b, by the jobs' order.
+func newerFoundryJob(a, b *model.FoundryGraphJob) bool {
+	return a.CreatedAt.After(b.CreatedAt) || a.CreatedAt.Equal(b.CreatedAt) && a.ID > b.ID
+}
+
 // liveFoundryGraphJobUnlocked is the ontology's queued or running job, nil
 // when none is, read without a lock.
 func (s *mysqlDB) liveFoundryGraphJobUnlocked(ctx context.Context, ontologyID string) (*model.FoundryGraphJob, error) {
@@ -330,43 +392,41 @@ func (s *mysqlDB) liveFoundryGraphJobUnlocked(ctx context.Context, ontologyID st
 	return job, err
 }
 
-// foundryReloadsSince reads load loadID's reload jobs created after whole
-// (all of them when nil), newest first, until every one of subgraphs has
-// met its newest ended reload: the rows past that can't change a status.
-func (s *mysqlDB) foundryReloadsSince(ctx context.Context, loadID string, whole *model.FoundryGraphJob,
-	subgraphs []model.FoundrySubgraphReads) ([]*model.FoundryGraphJob, error) {
-	q := "SELECT " + foundryGraphJobColumns + ` FROM foundry_load_jobs WHERE load_id=? AND kind='reload'`
-	args := []any{loadID}
-	if whole != nil {
+// foundryReloadsSince puts in facts, for each of subgraphs, load loadID's
+// newest ended reload selecting it created after facts.Whole (any, when
+// nil), each job once, newest first: one row a subgraph, however many
+// reloads of others came since.
+func (s *mysqlDB) foundryReloadsSince(ctx context.Context, loadID string, subgraphs []model.FoundrySubgraphReads,
+	facts *model.FoundryLoadSubgraphFacts) error {
+	q := "SELECT " + foundrySubgraphJobColumns + ` FROM foundry_load_jobs
+WHERE load_id=? AND kind='reload' AND status IN ` + foundryEndedJob + ` AND JSON_CONTAINS(subgraphs, JSON_QUOTE(?))`
+	var after []any
+	if facts.Whole != nil {
 		q += ` AND (created_at, id) > (?, ?)`
-		args = append(args, whole.CreatedAt, whole.ID)
+		after = []any{facts.Whole.CreatedAt, facts.Whole.ID}
 	}
-	rows, err := s.db.QueryContext(ctx, q+` ORDER BY created_at DESC, id DESC`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	open := map[string]bool{}
+	q += ` ORDER BY created_at DESC, id DESC LIMIT 1`
+	facts.Reloads = nil
 	for _, sub := range subgraphs {
-		open[sub.Name] = true
-	}
-	var out []*model.FoundryGraphJob
-	for len(open) > 0 && rows.Next() {
-		job, err := scanFoundryGraphJob(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, job)
-		if job.Status.Live() || job.Status == model.FoundryGraphJobCancelled {
+		job, unsettled, err := scanFoundrySubgraphJob(s.db.QueryRowContext(ctx, q, append([]any{loadID, sub.Name}, after...)...))
+		switch {
+		case errors.Is(err, ErrNotFound):
+			continue
+		case err != nil:
+			return err
+		case slices.ContainsFunc(facts.Reloads, func(j *model.FoundryGraphJob) bool { return j.ID == job.ID }):
 			continue
 		}
-		for name := range open {
-			if job.Reload.Covers(name) {
-				delete(open, name)
-			}
-		}
+		facts.Reloads = append(facts.Reloads, job)
+		facts.Unsettled[job.ID] = unsettled
 	}
-	return out, rows.Err()
+	slices.SortFunc(facts.Reloads, func(a, b *model.FoundryGraphJob) int {
+		if newerFoundryJob(a, b) {
+			return -1
+		}
+		return 1
+	})
+	return nil
 }
 
 // foundryWaitingBySet counts, by the set each joined load loadID with, the

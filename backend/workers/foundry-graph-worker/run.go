@@ -368,8 +368,9 @@ func (a *attempt) reindexReviews() bool {
 	return false
 }
 
-// report is the job's report: each call's result, the ingest report cut to
-// its status when the whole would pass maxReportBytes.
+// report is the job's report: each call's result, each cut to its status
+// and what it settled (an apply's or a reload's Ingest) when the whole would
+// pass maxReportBytes.
 func (a *attempt) report() json.RawMessage {
 	if len(a.results) == 0 {
 		return nil
@@ -380,11 +381,12 @@ func (a *attempt) report() json.RawMessage {
 	}
 	trimmed := map[string]json.RawMessage{}
 	for call, result := range a.results {
-		var status struct {
-			Status string `json:"status"`
+		var kept struct {
+			Status  string          `json:"status"`
+			Settled json.RawMessage `json:"settled,omitempty"`
 		}
-		_ = json.Unmarshal(result, &status) // best-effort: an unreadable result keeps no status
-		trimmed[call], _ = json.Marshal(status)
+		_ = json.Unmarshal(result, &kept) // best-effort: an unreadable result keeps no status
+		trimmed[call], _ = json.Marshal(kept)
 	}
 	raw, _ = json.Marshal(trimmed)
 	return raw
@@ -513,6 +515,15 @@ func (m *monthGrants) take(ws string, want, left int64) (release func(), release
 // version's sets (documentTables).
 func (r *runner) run(ctx context.Context, job *model.FoundryGraphJob) (*attempt, error) {
 	a := &attempt{ingestDone: !job.Phase.RunsIngest(), results: map[string]json.RawMessage{}, aliases: map[string][]*model.FoundryReviewDecision{}}
+	if a.ingestDone {
+		// Each attempt's report replaces the last: one resumed past Ingest
+		// carries an earlier attempt's ingest result, which says what it
+		// settled (the subgraph rows' unsettled count reads it).
+		var held map[string]json.RawMessage
+		if json.Unmarshal(job.Report, &held) == nil && held["ingest"] != nil {
+			a.results["ingest"] = held["ingest"]
+		}
+	}
 	defer a.letGo()
 	infoCtx, cancelInfo := context.WithTimeout(ctx, agentReadyWait)
 	info, err := r.agent.Info(infoCtx)

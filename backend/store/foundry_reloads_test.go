@@ -812,6 +812,39 @@ func TestListFoundryLoadSubgraphs(t *testing.T) {
 		assert.Equal(t, f.loadID, ready.JobID, "core's newest writer is still the load")
 		assert.Zero(t, rows["core"].Unsettled)
 	})
+	t.Run("reads each subgraph's newest reload, however many of others came since", func(t *testing.T) {
+		f := newReloadFixture(t, "LM")
+		core := f.queued(t, "LM-core", "core")
+		f.end(t, core, "LM-core", model.FoundryGraphJobOutcome{Status: model.FoundryGraphJobSucceeded, IngestDone: true,
+			Report: json.RawMessage(`{"ingest":{"settled":{"unsettled":2}},"extract":{"status":"done"}}`)})
+		var last *model.FoundryGraphJob
+		for i := range 12 {
+			// Letters, as id26 pads with zeros: LM-1 and LM-10 would be one id.
+			tag := fmt.Sprintf("LM-%c", 'a'+i)
+			last = f.queued(t, tag, "billing")
+			outcome := model.FoundryGraphJobOutcome{Status: model.FoundryGraphJobSucceeded, IngestDone: true}
+			if i%3 == 0 {
+				outcome = model.FoundryGraphJobOutcome{Status: model.FoundryGraphJobFailed, GraphUntouched: true}
+			}
+			f.end(t, last, tag, outcome)
+			require.Nil(t, f.liveJob(t), "%s left a job", tag)
+		}
+		last = f.queued(t, "LM-last", "billing")
+		f.end(t, last, "LM-last", model.FoundryGraphJobOutcome{Status: model.FoundryGraphJobSucceeded, IngestDone: true,
+			Report: json.RawMessage(`{"ingest":{"settled":{"unsettled":"many"}}}`)})
+		rows := f.subgraphs(t, f.loadID, f.reads(f.versionID))
+		ready, ok := rows["core"].Status.(model.SubgraphReady)
+		require.True(t, ok, "%#v", rows["core"].Status)
+		assert.Equal(t, core.ID, ready.JobID, "core's own reload, past every one of billing's")
+		assert.Equal(t, uint64(2), rows["core"].Unsettled)
+		ready, ok = rows["billing"].Status.(model.SubgraphReady)
+		require.True(t, ok, "%#v", rows["billing"].Status)
+		assert.Equal(t, last.ID, ready.JobID)
+		assert.Zero(t, rows["billing"].Unsettled, "a count that isn't one reads as none")
+		ready, ok = rows["usage"].Status.(model.SubgraphReady)
+		require.True(t, ok, "%#v", rows["usage"].Status)
+		assert.Equal(t, f.loadID, ready.JobID, "never reloaded: the load's own job")
+	})
 	t.Run("counts the documents its routes wait for", func(t *testing.T) {
 		f := newReloadFixture(t, "LW")
 		_, err := testDB.Exec(`INSERT INTO foundry_load_resends (load_id, document_id, reason) VALUES (?, ?, ?)`,

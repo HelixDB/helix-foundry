@@ -1,7 +1,6 @@
 package model
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -105,14 +104,6 @@ func TestFoundryReloadRefusalWords(t *testing.T) {
 		assert.Equal(t, c.words, c.got.Error())
 		assert.Equal(t, c.invalid, c.got.Invalid, c.words)
 	}
-}
-
-func TestReportUnsettled(t *testing.T) {
-	assert.Equal(t, uint64(3), ReportUnsettled(json.RawMessage(`{"ingest": {"status": "done", "settled": {"unsettled": 3}}}`)))
-	assert.Zero(t, ReportUnsettled(nil))
-	assert.Zero(t, ReportUnsettled(json.RawMessage(`{"ingest": {"status": "done"}}`)), "an engine before 4.50.0")
-	assert.Zero(t, ReportUnsettled(json.RawMessage(`not json`)))
-	assert.Zero(t, ReportUnsettled(json.RawMessage(`{"ingest": {"settled": {"unsettled": "many"}}}`)))
 }
 
 func TestFoundryReloadRefreshToken(t *testing.T) {
@@ -296,11 +287,11 @@ func TestSubgraphStatuses(t *testing.T) {
 		f.facts.Load.Status = FoundryLoadPartial
 		assert.Equal(t, SubgraphReady{JobID: "load", Kind: FoundryGraphJobLoad, LoadedAt: t0}, f.rows()["core"].Status)
 	})
-	t.Run("reads unsettled rows from the covering job's report", func(t *testing.T) {
+	t.Run("reads unsettled rows of the covering job", func(t *testing.T) {
 		f := newStatusFixture()
 		r := ended("r1", FoundryGraphJobReload, FoundryGraphJobSucceeded, t0.Add(time.Hour), "billing")
-		r.Report = json.RawMessage(`{"ingest": {"settled": {"unsettled": 4}}}`)
 		f.facts.Reloads = []*FoundryGraphJob{r}
+		f.facts.Unsettled = map[string]uint64{"r1": 4, "other": 9}
 		rows := f.rows()
 		assert.Equal(t, uint64(4), rows["billing"].Unsettled)
 		assert.Zero(t, rows["core"].Unsettled)

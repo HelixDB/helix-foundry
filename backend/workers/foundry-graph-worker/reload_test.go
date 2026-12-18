@@ -564,3 +564,59 @@ func TestReloadCountsItsRows(t *testing.T) {
 		}
 	}
 }
+
+// settledIn is how many rows report's ingest result says still wait.
+func settledIn(t *testing.T, report json.RawMessage) uint64 {
+	t.Helper()
+	var r struct {
+		Ingest *struct {
+			Settled struct {
+				Unsettled uint64 `json:"unsettled"`
+			} `json:"settled"`
+		} `json:"ingest"`
+	}
+	if err := json.Unmarshal(report, &r); err != nil || r.Ingest == nil {
+		t.Fatalf("report = %s: no ingest result (%v)", report, err)
+	}
+	return r.Ingest.Settled.Unsettled
+}
+
+// Each attempt's report replaces the last, and one past maxReportBytes is
+// cut: what a reload's Ingest settled stays in either, as the subgraph rows
+// read it.
+func TestReloadReportKeepsWhatItSettled(t *testing.T) {
+	t.Run("an attempt resumed past Ingest carries it", func(t *testing.T) {
+		h := newHarness(t)
+		h.agent.ingest = ingestApplied
+		job := reloadJob(t, nil)
+		job.Phase = model.FoundryGraphJobDocuments
+		job.Report = json.RawMessage(`{"ingest":{"status":"done","settled":{"unsettled":3}}}`)
+		outcome := h.run(t, job)
+		if outcome.Status != model.FoundryGraphJobSucceeded {
+			t.Fatalf("outcome = %+v", outcome)
+		}
+		if ingests, _ := h.agent.calls(); len(ingests) != 0 {
+			t.Fatalf("%d ingests: the tables were in", len(ingests))
+		}
+		if got := settledIn(t, outcome.Report); got != 3 {
+			t.Fatalf("unsettled = %d in %s", got, outcome.Report)
+		}
+	})
+	t.Run("a report cut to its statuses keeps it", func(t *testing.T) {
+		a := &attempt{results: map[string]json.RawMessage{
+			"ingest":  json.RawMessage(`{"status":"done","settled":{"unsettled":4,"rounds":2},"applied":[]}`),
+			"extract": json.RawMessage(`{"status":"done","big":"` + strings.Repeat("x", maxReportBytes) + `"}`),
+		}}
+		report := a.report()
+		if len(report) > maxReportBytes {
+			t.Fatalf("report of %d bytes", len(report))
+		}
+		var cut map[string]json.RawMessage
+		if err := json.Unmarshal(report, &cut); err != nil {
+			t.Fatal(err)
+		}
+		if string(cut["extract"]) != `{"status":"done"}` || settledIn(t, report) != 4 {
+			t.Fatalf("report = %s", report)
+		}
+	})
+}

@@ -1,7 +1,6 @@
 package model
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -351,10 +350,13 @@ type FoundryLoadSubgraphFacts struct {
 	// Whole is the load's newest ended load or apply job, which covers every
 	// subgraph; nil when none ended (or none is left).
 	Whole *FoundryGraphJob
-	// Reloads are the load's reload jobs created after Whole, newest first,
-	// live ones included: enough of them that each subgraph's newest ended
-	// one is among them, if it has one.
+	// Reloads are, for each subgraph, the load's newest ended reload created
+	// after Whole that selects it, if one does, each job once, newest first.
 	Reloads []*FoundryGraphJob
+	// Unsettled is, by job id, how many rows an ended job's Ingest left
+	// waiting for entities another subgraph removed (its ingest result's
+	// settled.unsettled, contract 4.50.0); none for a job that says none.
+	Unsettled map[string]uint64
 	// Live is the ontology's live job, nil when none.
 	Live *FoundryGraphJob
 	// Pins are the snapshots the load holds, and Newest each table's newest
@@ -435,7 +437,7 @@ func SubgraphStatuses(reads FoundryReloadReads, facts FoundryLoadSubgraphFacts) 
 			row.Status = subgraphSettled(covering.ID, covering.Kind, covering.FinishedAt, row.DocumentsWaiting)
 		}
 		if covering != nil {
-			row.Unsettled = ReportUnsettled(covering.Report)
+			row.Unsettled = facts.Unsettled[covering.ID]
 		}
 		out = append(out, row)
 	}
@@ -484,26 +486,6 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
-}
-
-// ReportUnsettled reads, from a graph job's report, how many rows its
-// Ingest left waiting for entities another subgraph removed: the ingest
-// result's settled.unsettled (contract 4.50.0). A report without it, or one
-// that doesn't read, says none.
-//
-//	ReportUnsettled(json.RawMessage(`{"ingest": {"status": "done", "settled": {"unsettled": 3}}}`)) // 3
-func ReportUnsettled(report json.RawMessage) uint64 {
-	var r struct {
-		Ingest struct {
-			Settled struct {
-				Unsettled uint64 `json:"unsettled"`
-			} `json:"settled"`
-		} `json:"ingest"`
-	}
-	if len(report) == 0 || json.Unmarshal(report, &r) != nil {
-		return 0
-	}
-	return r.Ingest.Settled.Unsettled
 }
 
 // FoundryReloadRefreshToken is the client token of the full refresh load a
