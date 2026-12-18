@@ -1,0 +1,890 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { readAgentBundle } from "@/web/areas/ontology/model";
+import {
+  changedSubgraphs,
+  confinement,
+  notConfinedText,
+  refusedKinds,
+  reloadChoices,
+  reloadEnabled,
+  reloadParam,
+  rowNote,
+  selectionProblem,
+  subgraphStatusText,
+  unconfinedPhrase,
+  type ReloadChoices,
+  type Unconfined,
+} from "@/web/areas/ontology/reload-model";
+import { layoutOf } from "@/web/areas/ontology/subgraphs";
+import type {
+  FoundryLoad,
+  FoundryLoadSubgraph,
+  GraphJob,
+  OntologyVersion,
+} from "@/shared/wfe";
+
+// The site's model of reloading some subgraphs of the current load: its
+// port of the engine's remap judge (heal's fold::confined, contract 4.50.0)
+// held to the engine's own case table (tests/unit/__fixtures__/
+// confined_cases.json, vendored by pnpm contract:sync), the backend's words
+// for a refused remap, and every arm of what the dialog, the rows and
+// ?reload= offer.
+
+type Case = {
+  name: string;
+  selection: string[];
+  from_ontology_toml: string;
+  from_mappings_toml: string;
+  to_ontology_toml: string;
+  to_mappings_toml: string;
+  expected:
+    | {
+        confined: {
+          subgraphs: string[];
+          reextract_routes: string[];
+          sweep_types: string[];
+        };
+      }
+    | { needs_load: Unconfined[] };
+};
+
+const CASES: Case[] = JSON.parse(
+  readFileSync("tests/unit/__fixtures__/confined_cases.json", "utf8"),
+);
+
+const bundle = (ontology_toml: string, mappings_toml: string) =>
+  readAgentBundle({ ontology_toml, mappings_toml });
+const sides = (c: Case) =>
+  [
+    bundle(c.from_ontology_toml, c.from_mappings_toml),
+    bundle(c.to_ontology_toml, c.to_mappings_toml),
+  ] as const;
+const byName = (name: string) => {
+  const c = CASES.find((x) => x.name === name);
+  if (!c) throw new Error(`no case ${name}`);
+  return c;
+};
+
+describe("the engine's remap case table", () => {
+  it("holds cases of both verdicts", () => {
+    expect(CASES.length).toBeGreaterThanOrEqual(40);
+    expect(CASES.some((c) => "confined" in c.expected)).toBe(true);
+    expect(CASES.some((c) => "needs_load" in c.expected)).toBe(true);
+  });
+
+  for (const c of CASES)
+    it(`${c.name}: the same verdict as the engine`, () => {
+      const [from, to] = sides(c);
+      const got = confinement(from, to, c.selection);
+      if ("confined" in c.expected) {
+        expect(got).toEqual({
+          kind: "confined",
+          subgraphs: c.expected.confined.subgraphs,
+        });
+        // The changed subgraphs are the engine's, and nothing refuses it.
+        expect(changedSubgraphs(from, to)).toEqual(
+          c.expected.confined.subgraphs,
+        );
+        expect(refusedKinds(from, to)).toEqual([]);
+        return;
+      }
+      const why = c.expected.needs_load;
+      expect(got).toEqual({ kind: "needs_load", why });
+      const destroys = why.filter((w) => w.kind !== "outside_selection");
+      if (destroys.length) {
+        // A refused case is flagged refused whatever is selected.
+        expect(refusedKinds(from, to)).toEqual(destroys);
+        return;
+      }
+      // Only subgraphs left out: selecting what changed confines it.
+      expect(refusedKinds(from, to)).toEqual([]);
+      const changed = changedSubgraphs(from, to);
+      expect(changed.filter((s) => !c.selection.includes(s))).toEqual(
+        why.map((w) => w.subgraph),
+      );
+      expect(confinement(from, to, changed)).toEqual({
+        kind: "confined",
+        subgraphs: changed,
+      });
+    });
+});
+
+describe("confinement can't judge", () => {
+  const c = byName("type_added");
+  const [from, to] = sides(c);
+  const whole = bundle(
+    'version = "v1"\n[types.Account]\ndescription = "A customer."',
+    'version = "m1"\nontology = "v1"',
+  );
+
+  it("a side that declares no subgraphs", () => {
+    expect(confinement(whole, to, ["billing"])).toBeNull();
+    expect(confinement(from, whole, ["billing"])).toBeNull();
+    expect(changedSubgraphs(whole, to)).toEqual([]);
+    expect(refusedKinds(from, whole)).toEqual([]);
+  });
+
+  it("a selected subgraph the version moved to doesn't declare", () => {
+    expect(confinement(from, to, ["refunds"])).toBeNull();
+  });
+
+  it("a file that doesn't parse as written", () => {
+    // The layout reads a split, but the file as written doesn't parse: the
+    // walk judges written tables, so it says nothing.
+    const broken = { ...to, mappingsToml: "[x" };
+    expect(confinement(from, broken, ["billing"])).toBeNull();
+    expect(changedSubgraphs(from, broken)).toEqual([]);
+  });
+
+  it("an integer is no float, as TOML has them", () => {
+    const changed = c.to_ontology_toml.replace(
+      'version = "draft"',
+      'version = "draft"\nlimit = 1',
+    );
+    const floated = c.to_ontology_toml.replace(
+      'version = "draft"',
+      'version = "draft"\nlimit = 1.0',
+    );
+    const [a, b] = [
+      bundle(changed, c.to_mappings_toml),
+      bundle(floated, c.to_mappings_toml),
+    ];
+    expect(refusedKinds(a, b)).toEqual([
+      { kind: "other", item: "limit", subgraph: null },
+    ]);
+    expect(refusedKinds(a, a)).toEqual([]);
+  });
+
+  it("refuses keys the formats don't know, as the engine's walk does", () => {
+    const base = bundle(c.to_ontology_toml, c.to_mappings_toml);
+    const refused = (ontology: string, mappings = c.to_mappings_toml) =>
+      refusedKinds(base, bundle(ontology, mappings));
+    expect(
+      refused(
+        c.to_ontology_toml.replace(
+          "[types.Account]",
+          '[types.Account]\ncolor = "red"',
+        ),
+      ),
+    ).toEqual([
+      { kind: "other", item: "types.Account.color", subgraph: "core" },
+    ]);
+    expect(
+      refused(c.to_ontology_toml, `extra = "x"\n${c.to_mappings_toml}`),
+    ).toEqual([{ kind: "other", item: "extra", subgraph: null }]);
+    // The mappings' header changed but the same on both sides: nothing.
+    const header = c.to_mappings_toml.replace(
+      'ontology = "draft"',
+      'ontology = "other"',
+    );
+    expect(header).not.toBe(c.to_mappings_toml);
+    const other = bundle(c.to_ontology_toml, header);
+    expect(refusedKinds(other, other)).toEqual([]);
+    expect(refusedKinds(base, other)).toEqual([
+      { kind: "mapping_header", item: "ontology", subgraph: null },
+    ]);
+    // An item that isn't a table is compared as it is.
+    const odd = (v: string) =>
+      bundle(
+        c.to_ontology_toml.replace(
+          "[rules.renewal_due]",
+          `[rules]\nodd = ${v}\n\n[rules.renewal_due]`,
+        ),
+        c.to_mappings_toml,
+      );
+    expect(odd("1").layout.kind).toBe("split");
+    expect(refusedKinds(odd("1"), odd("1"))).toEqual([]);
+    expect(confinement(odd("1"), odd("2"), [])).toEqual({
+      kind: "confined",
+      subgraphs: [],
+    });
+  });
+
+  it("dates compare by what they say", () => {
+    const at = (d: string) =>
+      bundle(
+        c.to_ontology_toml.replace(
+          'version = "draft"',
+          `version = "draft"\nsince = ${d}`,
+        ),
+        c.to_mappings_toml,
+      );
+    expect(refusedKinds(at("2026-01-01"), at("2026-01-01"))).toEqual([]);
+    expect(refusedKinds(at("2026-01-01"), at("2026-01-02"))).toEqual([
+      { kind: "other", item: "since", subgraph: null },
+    ]);
+    // A date is no string.
+    expect(refusedKinds(at("2026-01-01"), at('"2026-01-01"'))).toHaveLength(1);
+  });
+});
+
+describe("the backend's words for a remap that needs a full load", () => {
+  const sub = (kind: Unconfined["kind"], item: string, subgraph?: string) => ({
+    kind,
+    item,
+    subgraph: subgraph ?? null,
+  });
+
+  it("words each kind as the graph worker does", () => {
+    const table: [Unconfined, string][] = [
+      [sub("type_removed", "types.Lead"), "`Lead` was removed"],
+      [sub("link_removed", "links.owns"), "`owns` was removed"],
+      [
+        sub("prop_removed", "types.Lead.props.score"),
+        "`Lead.score` was removed",
+      ],
+      [sub("key_changed", "types.Invoice.key"), "`Invoice.key`'s key changed"],
+      [sub("names_changed", "types.Lead"), "`Lead`'s names changed"],
+      [
+        sub("identifiers_changed", "types.Lead"),
+        "`Lead`'s identifiers changed",
+      ],
+      [
+        sub("prop_retyped", "types.Invoice.props.amount"),
+        "`Invoice.amount` changed type",
+      ],
+      [sub("link_ends_changed", "links.owns"), "`owns`'s ends changed"],
+      [
+        sub("uses_changed", "subgraphs.core.uses", "core"),
+        "what `core` uses changed",
+      ],
+      [
+        sub("exports_changed", "subgraphs.core.exports", "core"),
+        "what `core` exports changed",
+      ],
+      [
+        sub("subgraph_added", "subgraphs.core", "core"),
+        "subgraph `core` was added",
+      ],
+      [
+        sub("subgraph_removed", "subgraphs.core", "core"),
+        "subgraph `core` was removed",
+      ],
+      [sub("enrichment", "enrichments.people"), "People enrichment changed"],
+      [sub("mapping_header", "ontology"), "the mappings' header changed"],
+      [sub("other", "rules.overdue"), "`overdue` changed"],
+      [sub("other", "goal"), "`goal` changed"],
+    ];
+    for (const [u, want] of table) expect(unconfinedPhrase(u)).toBe(want);
+  });
+
+  it("names the subgraphs left out, to reload together", () => {
+    expect(
+      notConfinedText(["core"], 4, [
+        sub("outside_selection", "types.Invoice", "usage"),
+        sub("outside_selection", "types.Bill", "billing"),
+        sub("outside_selection", "types.Bill.props.x", "billing"),
+      ]),
+    ).toBe(
+      "v4 also changes `billing` and `usage`; reload `billing`, `core` and `usage` together, or load v4 in full",
+    );
+  });
+
+  it("names at most three changes that destroy, then how many more", () => {
+    expect(
+      notConfinedText([], 4, [
+        sub("prop_retyped", "types.Invoice.props.amount"),
+        sub("key_changed", "types.Invoice"),
+        sub("link_removed", "links.billed_to"),
+        sub("enrichment", "enrichments.people"),
+        sub("mapping_header", "mappings"),
+        // Left out ones say nothing beside a change that destroys.
+        sub("outside_selection", "types.Bill", "billing"),
+      ]),
+    ).toBe(
+      "v4 changes the ontology in a way the load can't take in place: `Invoice.amount` changed type, `Invoice`'s key changed, `billed_to` was removed and 2 more; load v4 in full",
+    );
+    expect(notConfinedText([], 4, [sub("type_removed", "types.Lead")])).toBe(
+      "v4 changes the ontology in a way the load can't take in place: `Lead` was removed; load v4 in full",
+    );
+  });
+
+  it("says what the load holds of a subgraph left out without a name", () => {
+    expect(notConfinedText([], 4, [sub("outside_selection", "x")])).toBe(
+      "v4 changes the ontology in a way the load can't take in place: what the load holds; load v4 in full",
+    );
+  });
+
+  it("words the engine's refusals of a real case", () => {
+    const [from, to] = sides(byName("prop_retyped"));
+    expect(notConfinedText(["billing"], 8, refusedKinds(from, to))).toBe(
+      "v8 changes the ontology in a way the load can't take in place: `Invoice.amount_usd` changed type; load v8 in full",
+    );
+  });
+});
+
+// ---------------------------------------------------------------- Choices
+
+const row = (
+  name: string,
+  more: Partial<FoundryLoadSubgraph> = {},
+): FoundryLoadSubgraph => ({
+  name,
+  status: "FOUNDRY_LOAD_SUBGRAPH_STATUS_READY",
+  tables: 3,
+  tablesBehind: 0,
+  documentsWaiting: 0,
+  sharedWith: [],
+  unsettled: "0",
+  ...more,
+});
+const load = (more: Partial<FoundryLoad> = {}): FoundryLoad => ({
+  id: "load_1",
+  current: true,
+  status: "ready",
+  versionId: "ver_7",
+  version: "foundry-v7",
+  subgraphs: [
+    row("usage"),
+    row("billing", { tablesBehind: 1, sharedWith: ["core"] }),
+    row("core", { sharedWith: ["billing"] }),
+  ],
+  ...more,
+});
+const version = (id: string, n: number): OntologyVersion =>
+  ({ id, version: n, isCurrent: true }) as OntologyVersion;
+
+const remapCase = byName("type_added");
+const [fromBundle, toBundle] = sides(remapCase);
+const layout = fromBundle.layout;
+
+describe("reloadChoices", () => {
+  it("offers nothing without a current load that carries subgraphs", () => {
+    expect(reloadChoices(undefined, layout)).toEqual({
+      kind: "none",
+      why: "Nothing is loaded yet.",
+    });
+    expect(reloadChoices(load({ current: false }), layout).kind).toBe("none");
+    expect(reloadChoices(load({ subgraphs: [] }), layout)).toEqual({
+      kind: "none",
+      why: "This load’s version declares no subgraphs.",
+    });
+    expect(reloadChoices(load({ subgraphs: undefined }), layout).kind).toBe(
+      "none",
+    );
+  });
+
+  it("offers nothing when every subgraph is blocked, saying the first why", () => {
+    const why =
+      "v7 enriches people, which only a full load applies; load it again in full";
+    expect(
+      reloadChoices(
+        load({
+          subgraphs: [
+            row("billing", { blocked: why }),
+            row("core", { blocked: why }),
+          ],
+        }),
+        layout,
+      ),
+    ).toEqual({
+      kind: "none",
+      why: "v7 enriches people, which only a full load applies; load it again in full.",
+    });
+  });
+
+  it("reloads at the load's version, the layout's order, one preselected", () => {
+    const got = reloadChoices(load(), layout, version("ver_7", 7));
+    expect(got.kind).toBe("same");
+    if (got.kind !== "same") return;
+    expect(got.rows.map((r) => r.name)).toEqual(["billing", "core", "usage"]);
+    const billing = got.rows[0]!;
+    expect(billing).toMatchObject({
+      detail: "3 tables, 1 behind",
+      shared: "Also re-reads `core`’s mapping of a shared table",
+      changed: false,
+      preselected: true,
+    });
+    expect(got.rows.filter((r) => r.preselected)).toHaveLength(1);
+    expect(got.rows[2]!.shared).toBeUndefined();
+  });
+
+  it("preselects the subgraph ticked, unless it is blocked", () => {
+    const ticked = reloadChoices(
+      load(),
+      layout,
+      undefined,
+      undefined,
+      undefined,
+      "usage",
+    );
+    expect(
+      ticked.kind === "same" &&
+        ticked.rows.filter((r) => r.preselected).map((r) => r.name),
+    ).toEqual(["usage"]);
+    const blocked = load({
+      subgraphs: [row("usage", { blocked: "no positions" }), row("billing")],
+    });
+    const got = reloadChoices(
+      blocked,
+      layout,
+      undefined,
+      undefined,
+      undefined,
+      "usage",
+    );
+    if (got.kind !== "same") throw new Error(got.kind);
+    expect(got.rows.find((r) => r.name === "usage")).toMatchObject({
+      blocked: "No positions.",
+      preselected: false,
+    });
+    // Nothing to do anywhere: nothing preselected.
+    expect(got.rows.some((r) => r.preselected)).toBe(false);
+  });
+
+  it("orders subgraphs the layout doesn't know last, by name", () => {
+    const got = reloadChoices(
+      load({ subgraphs: [row("zeta"), row("alpha"), row("core")] }),
+      { kind: "whole" },
+    );
+    if (got.kind !== "same") throw new Error(got.kind);
+    expect(got.rows.map((r) => r.name)).toEqual(["alpha", "core", "zeta"]);
+    const known = reloadChoices(
+      load({ subgraphs: [row("zeta"), row("billing"), row("alpha")] }),
+      layout,
+    );
+    if (known.kind !== "same") throw new Error(known.kind);
+    expect(known.rows.map((r) => r.name)).toEqual(["billing", "alpha", "zeta"]);
+  });
+
+  it("reloads at the load's version when the remap target isn't the dialog's", () => {
+    const l = load({ remapVersionId: "ver_9" });
+    expect(reloadChoices(l, layout, version("ver_8", 8)).kind).toBe("same");
+    expect(reloadChoices(l, layout).kind).toBe("same");
+  });
+
+  it("waits for both bundles before judging a remap", () => {
+    const l = load({ remapVersionId: "ver_8" });
+    expect(reloadChoices(l, layout, version("ver_8", 8))).toEqual({
+      kind: "reading",
+      toVersionId: "ver_8",
+    });
+    expect(reloadChoices(l, layout, version("ver_8", 8), fromBundle).kind).toBe(
+      "reading",
+    );
+  });
+
+  it("remaps: what changed is preselected and says so", () => {
+    const l = load({ remapVersionId: "ver_8" });
+    const got = reloadChoices(
+      l,
+      layout,
+      version("ver_8", 8),
+      fromBundle,
+      toBundle,
+    );
+    expect(got).toMatchObject({
+      kind: "remap",
+      toVersionId: "ver_8",
+      changed: ["billing"],
+    });
+    if (got.kind !== "remap") return;
+    expect(got.refused).toBeUndefined();
+    expect(got.rows.find((r) => r.name === "billing")).toMatchObject({
+      detail: "changed in v8",
+      changed: true,
+      preselected: true,
+    });
+    expect(got.rows.find((r) => r.name === "core")).toMatchObject({
+      detail: "3 tables, 0 behind",
+      changed: false,
+      preselected: false,
+    });
+  });
+
+  it("remaps: a blocked row stays blocked, a row without tables says none", () => {
+    const got = reloadChoices(
+      load({
+        remapVersionId: "ver_8",
+        subgraphs: [
+          row("billing", { blocked: "no positions" }),
+          { name: "core" },
+        ],
+      }),
+      layout,
+      version("ver_8", 8),
+      fromBundle,
+      toBundle,
+    );
+    if (got.kind !== "remap") throw new Error(got.kind);
+    expect(got.rows.map((r) => [r.name, r.blocked, r.detail])).toEqual([
+      ["billing", "No positions.", "changed in v8"],
+      ["core", undefined, "0 tables, 0 behind"],
+    ]);
+  });
+
+  it("remaps: a version without a number reads as the current version", () => {
+    const got = reloadChoices(
+      load({ remapVersionId: "ver_8" }),
+      layout,
+      { id: "ver_8" } as OntologyVersion,
+      fromBundle,
+      toBundle,
+    );
+    if (got.kind !== "remap") throw new Error(got.kind);
+    expect(got.rows[0]!.detail).toBe("changed in the current version");
+  });
+
+  it("remaps: a refused remap lists why up front", () => {
+    const [from, to] = sides(byName("prop_retyped"));
+    const got = reloadChoices(
+      load({ remapVersionId: "ver_8" }),
+      layout,
+      version("ver_8", 8),
+      from,
+      to,
+    );
+    if (got.kind !== "remap") throw new Error(got.kind);
+    expect(got.refused).toEqual([
+      {
+        kind: "prop_retyped",
+        item: "types.Invoice.props.amount_usd",
+        subgraph: "billing",
+      },
+    ]);
+  });
+
+  it("remaps by membership alone: nothing changed, the row ticked preselected", () => {
+    const [from, to] = sides(byName("membership_only"));
+    const got = reloadChoices(
+      load({ remapVersionId: "ver_8" }),
+      layout,
+      version("ver_8", 8),
+      from,
+      to,
+      "core",
+    );
+    if (got.kind !== "remap") throw new Error(got.kind);
+    expect(got.changed).toEqual([]);
+    expect(got.rows.filter((r) => r.preselected).map((r) => r.name)).toEqual([
+      "core",
+    ]);
+  });
+});
+
+describe("selectionProblem", () => {
+  const same = reloadChoices(load(), layout);
+  const remap = reloadChoices(
+    load({ remapVersionId: "ver_8" }),
+    layout,
+    version("ver_8", 8),
+    fromBundle,
+    sides(byName("two_subgraphs_selected"))[1],
+  );
+
+  it("says nothing of choices that offer none", () => {
+    expect(selectionProblem({ kind: "none", why: "x" }, [], 8)).toBeNull();
+    expect(
+      selectionProblem({ kind: "reading", toVersionId: "v" }, [], 8),
+    ).toBeNull();
+  });
+
+  it("needs 1 to 16 subgraphs, none blocked", () => {
+    expect(selectionProblem(same, [], 7)).toBe("Tick a subgraph to reload.");
+    expect(
+      selectionProblem(
+        same,
+        Array.from({ length: 17 }, (_, i) => `s${i}`),
+        7,
+      ),
+    ).toBe("Reload at most 16 subgraphs at once.");
+    const blocked: ReloadChoices = {
+      kind: "same",
+      rows: [
+        {
+          name: "core",
+          row: row("core"),
+          detail: "",
+          changed: false,
+          blocked: "Blocked.",
+          preselected: false,
+        },
+      ],
+    };
+    expect(selectionProblem(blocked, ["core"], 7)).toBe("Blocked.");
+    expect(selectionProblem(same, ["billing"], 7)).toBeNull();
+  });
+
+  it("a remap names every subgraph it changes", () => {
+    if (remap.kind !== "remap") throw new Error(remap.kind);
+    expect(remap.changed).toEqual(["billing", "core"]);
+    expect(selectionProblem(remap, ["billing"], 8)).toBe(
+      "v8 also changes `core`; reload `billing` and `core` together, or load v8 in full.",
+    );
+    expect(selectionProblem(remap, ["core", "billing"], 8)).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------- Rows
+
+describe("subgraphStatusText", () => {
+  const text = (
+    r: Partial<FoundryLoadSubgraph>,
+    loads: FoundryLoad[] = [],
+    uses?: string[],
+  ) => subgraphStatusText(row("billing", r), loads, uses);
+
+  it("ready: up to date, or how many tables synced since", () => {
+    expect(text({})).toEqual({
+      text: "Up to date",
+      status: "succeeded",
+      notes: [],
+    });
+    expect(text({ tablesBehind: 1 })).toEqual({
+      text: "1 table synced since",
+      status: "stale",
+      notes: [],
+    });
+    expect(text({ status: undefined, tablesBehind: 3 }).text).toBe(
+      "3 tables synced since",
+    );
+  });
+
+  it("reloading, by the job's kind", () => {
+    const live = { status: "FOUNDRY_LOAD_SUBGRAPH_STATUS_RELOADING" } as const;
+    expect(text({ ...live, jobKind: "reload" })).toMatchObject({
+      text: "Reloading…",
+      status: "running",
+    });
+    expect(text({ ...live, jobKind: "apply" }).text).toBe("Updating…");
+    expect(text({ ...live, jobKind: "load" }).text).toBe("Loading…");
+    // Tables behind are said beside it.
+    expect(text({ ...live, jobKind: "reload", tablesBehind: 2 }).notes).toEqual(
+      ["2 tables synced since"],
+    );
+  });
+
+  it("partly read", () => {
+    const partial = { status: "FOUNDRY_LOAD_SUBGRAPH_STATUS_PARTIAL" } as const;
+    expect(text({ ...partial, documentsWaiting: 12 })).toMatchObject({
+      text: "Partly read: 12 documents wait",
+      status: "review",
+    });
+    expect(text({ ...partial, documentsWaiting: 1 }).text).toBe(
+      "Partly read: 1 document waits",
+    );
+  });
+
+  it("failed, and the full load Helix queued in its place", () => {
+    const failed = {
+      status: "FOUNDRY_LOAD_SUBGRAPH_STATUS_FAILED",
+      jobKind: "reload",
+      error: "v8 changes the ontology in a way the load can't take in place.",
+    } as const;
+    expect(text(failed)).toEqual({
+      text: "Reload failed: v8 changes the ontology in a way the load can't take in place",
+      status: "failed",
+      notes: [],
+    });
+    expect(text({ ...failed, jobKind: "load", error: undefined }).text).toBe(
+      "Load failed",
+    );
+    const refresh = (
+      status: FoundryLoad["status"],
+      v = "foundry-v8",
+    ): FoundryLoad => ({
+      id: "load_2",
+      status,
+      version: v,
+    });
+    expect(
+      text({ ...failed, refreshLoadId: "load_2" }, [refresh("writing")]),
+    ).toMatchObject({
+      text: "Helix is loading v8 again in full",
+      status: "running",
+    });
+    expect(
+      text({ ...failed, refreshLoadId: "load_2" }, [refresh("failed", "")]),
+    ).toMatchObject({
+      text: "The reload stopped part way and the full load failed; load this version in full",
+      status: "failed",
+    });
+    // A refresh the list doesn't hold (or that ended otherwise) reads as the failure.
+    expect(
+      text({ ...failed, refreshLoadId: "load_9" }, [refresh("writing")]).text,
+    ).toMatch(/^Reload failed/);
+    expect(
+      text({ ...failed, refreshLoadId: "load_2" }, [refresh("ready")]).text,
+    ).toMatch(/^Reload failed/);
+  });
+
+  it("notes rows left waiting on removed entities, and why it is blocked", () => {
+    expect(text({ unsettled: "2" }, [], ["core"]).notes).toEqual([
+      "2 rows wait for entities `core` removed; reload `core`",
+    ]);
+    expect(text({ unsettled: "1" }, [], ["core", "usage"]).notes).toEqual([
+      "1 row waits for entities `core` or `usage` removed; reload `core` and `usage`",
+    ]);
+    expect(text({ unsettled: "3" }).notes).toEqual([
+      "3 rows wait for entities another subgraph removed",
+    ]);
+    expect(text({ unsettled: undefined }).notes).toEqual([]);
+    expect(text({ blocked: "this load is failed" }).notes).toEqual([
+      "This load is failed.",
+    ]);
+  });
+});
+
+describe("reloadEnabled", () => {
+  const l = load();
+  const job = (kind: GraphJob["kind"]): GraphJob => ({
+    id: "j",
+    kind,
+    status: "running",
+  });
+
+  it("is enabled when the subgraph has something to do", () => {
+    expect(
+      reloadEnabled(row("b", { tablesBehind: 1 }), l, undefined, false),
+    ).toEqual({ enabled: true });
+    expect(
+      reloadEnabled(row("b", { documentsWaiting: 1 }), l, undefined, false)
+        .enabled,
+    ).toBe(true);
+    expect(
+      reloadEnabled(
+        row("b", { status: "FOUNDRY_LOAD_SUBGRAPH_STATUS_FAILED" }),
+        l,
+        undefined,
+        false,
+      ).enabled,
+    ).toBe(true);
+    expect(
+      reloadEnabled(
+        row("b", { status: "FOUNDRY_LOAD_SUBGRAPH_STATUS_PARTIAL" }),
+        l,
+        undefined,
+        false,
+      ).enabled,
+    ).toBe(true);
+    // A load that can move to the current version may be reloaded into it.
+    expect(
+      reloadEnabled(
+        row("b"),
+        load({ remapVersionId: "ver_8" }),
+        undefined,
+        false,
+      ),
+    ).toEqual({
+      enabled: true,
+    });
+  });
+
+  it("is disabled when up to date", () => {
+    expect(reloadEnabled(row("billing"), l, undefined, false)).toEqual({
+      enabled: false,
+      why: "`billing` is up to date.",
+    });
+  });
+
+  it("is disabled while blocked, the database is hidden, or a job is live", () => {
+    const behind = row("b", { tablesBehind: 1 });
+    expect(
+      reloadEnabled(
+        { ...behind, blocked: "no positions" },
+        l,
+        undefined,
+        false,
+      ),
+    ).toEqual({
+      enabled: false,
+      why: "No positions.",
+    });
+    expect(reloadEnabled(behind, l, undefined, true)).toEqual({
+      enabled: false,
+      why: "You can’t read this ontology’s database, so you can’t reload it.",
+    });
+    expect(
+      reloadEnabled(behind, l, { load: l, job: job("extract") }, false),
+    ).toEqual({
+      enabled: false,
+      why: "A load or job of this ontology is queued or running; reload once it ends.",
+    });
+    const stagedLoad: FoundryLoad = {
+      id: "s",
+      origin: "staged",
+      status: "writing",
+      version: "foundry-v9",
+    };
+    expect(
+      reloadEnabled(behind, l, { load: stagedLoad, job: job("load") }, false),
+    ).toEqual({
+      enabled: false,
+      why: "A staged load of v9 is being written; reload once it ends.",
+    });
+    // A user's load being written is any live job.
+    expect(
+      reloadEnabled(
+        behind,
+        l,
+        { load: { ...stagedLoad, origin: "user" }, job: job("load") },
+        false,
+      ).enabled,
+    ).toBe(false);
+  });
+});
+
+describe("rowNote", () => {
+  it("says a reload stays at the load's version when it can't move", () => {
+    expect(rowNote(load(), version("ver_8", 8))).toBe(
+      "Reloads at v7; v8 needs a full load.",
+    );
+    expect(rowNote(load(), { id: "ver_8" } as OntologyVersion)).toBe(
+      "Reloads at v7; the current version needs a full load.",
+    );
+  });
+
+  it("says nothing otherwise", () => {
+    expect(rowNote(load(), version("ver_7", 7))).toBeUndefined();
+    expect(rowNote(load(), undefined)).toBeUndefined();
+    expect(
+      rowNote(load({ remapVersionId: "ver_8" }), version("ver_8", 8)),
+    ).toBeUndefined();
+    expect(
+      rowNote(load({ subgraphs: [] }), version("ver_8", 8)),
+    ).toBeUndefined();
+  });
+});
+
+describe("reloadParam", () => {
+  const ctx = {
+    canManage: true,
+    load: load(),
+    offersLoad: true,
+    live: undefined,
+  };
+
+  it("opens the dialog on a subgraph of the current load", () => {
+    expect(reloadParam("billing", ctx)).toEqual({
+      kind: "open",
+      subgraph: "billing",
+    });
+  });
+
+  it("drops it otherwise", () => {
+    const l = load();
+    for (const c of [
+      { ...ctx, canManage: false },
+      { ...ctx, offersLoad: false },
+      { ...ctx, load: undefined },
+      { ...ctx, load: { ...l, current: false } },
+      { ...ctx, load: { ...l, subgraphs: undefined } },
+      {
+        ...ctx,
+        live: {
+          load: l,
+          job: { id: "j", kind: "extract", status: "queued" } as GraphJob,
+        },
+      },
+    ])
+      expect(reloadParam("billing", c)).toEqual({ kind: "drop" });
+    expect(reloadParam("refunds", ctx)).toEqual({ kind: "drop" });
+  });
+});
+
+it("the layout the tests read is the split's", () => {
+  expect(
+    layoutOf(remapCase.from_ontology_toml, remapCase.from_mappings_toml).kind,
+  ).toBe("split");
+});

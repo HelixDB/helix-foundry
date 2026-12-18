@@ -1,0 +1,938 @@
+import { parse } from "smol-toml";
+import type {
+  FoundryLoad,
+  FoundryLoadSubgraph,
+  GraphJob,
+  OntologyVersion,
+} from "../../../shared/wfe";
+import type { Status } from "../../kit";
+import { sentence } from "../../api";
+import { plural } from "../../kit/util";
+import type { AgentBundle } from "./model";
+import type { Layout } from "./subgraphs";
+
+// Reloading some subgraphs of the current load (ReloadFoundryLoad), as the
+// site decides what to offer: which subgraphs a reload covers, what a remap
+// (the load moved in place to the ontology's current version) changes or
+// refuses, where each subgraph stands in words, and whether its Reload is
+// enabled. Pure: the screens give it the load, the loads list and the two
+// versions' bundles. The server's checks and words stay the judge: what
+// this says is what the dialog shows before asking.
+
+// ---------------------------------------------------------------- Remap
+
+/**
+ * What keeps a remap from confining to the subgraphs selected: the engine's
+ * `UnconfinedKind` (contract 4.50.0), by its JSON name.
+ */
+export type UnconfinedKind =
+  | "outside_selection"
+  | "type_removed"
+  | "link_removed"
+  | "key_changed"
+  | "names_changed"
+  | "identifiers_changed"
+  | "prop_removed"
+  | "prop_retyped"
+  | "link_ends_changed"
+  | "uses_changed"
+  | "exports_changed"
+  | "subgraph_added"
+  | "subgraph_removed"
+  | "enrichment"
+  | "mapping_header"
+  | "other";
+
+/**
+ * One reason a remap needs a full load: its kind, the item as a dotted path
+ * of its table, and the subgraph it is homed in (`next`'s, else `base`'s);
+ * null for an item homed in none.
+ */
+export type Unconfined = {
+  kind: UnconfinedKind;
+  item: string;
+  subgraph: string | null;
+};
+
+/**
+ * Whether a load of `base` may be remapped in place to `next` by reloading
+ * the subgraphs selected: it may (the subgraphs a change is homed in, in
+ * name order), or it needs a full load, for each reason in file then table
+ * order (each subgraph changed but not selected once, in name order, when
+ * nothing else refuses it).
+ */
+export type Confinement =
+  | { kind: "confined"; subgraphs: string[] }
+  | { kind: "needs_load"; why: [Unconfined, ...Unconfined[]] };
+
+type Table = Record<string, unknown>;
+type Homes = Extract<Layout, { kind: "split" }>["homes"];
+/** One side of a remap: its two files as written, and where things live. */
+type Side = { ontology: Table; mappings: Table; homes: Homes };
+/** The kinds of item a change is homed by. */
+type Item =
+  | "types"
+  | "links"
+  | "relations"
+  | "rules"
+  | "constraints"
+  | "mappings"
+  | "routes"
+  | "enrichments";
+/** One item that differs, its homes (`base`'s, then `next`'s), and what refuses it. */
+type Change = {
+  item: string;
+  homes: [string | null, string | null];
+  refused?: UnconfinedKind;
+};
+
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+const isTable = (v: unknown): v is Table =>
+  !!v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Date);
+const get = (t: Table, key: string): unknown =>
+  Object.hasOwn(t, key) ? t[key] : undefined;
+/** The sub-table `key` of `t`, empty when it isn't one. */
+const section = (t: Table, key: string): Table => {
+  const v = get(t, key);
+  return isTable(v) ? v : {};
+};
+/** The item `key` of `t`, if it is a table. */
+const table = (t: Table, key: string): Table | undefined => {
+  const v = get(t, key);
+  return isTable(v) ? v : undefined;
+};
+/** The keys either table has, each once, in order. */
+const keys = (a: Table, b: Table) =>
+  [...new Set([...Object.keys(a), ...Object.keys(b)])].sort(byText);
+
+/**
+ * Whether two TOML values are the same value, as the engine's `toml::Value`
+ * compares them: tables by their entries whatever their order, arrays in
+ * order, an integer never equal to a float, a date by what it says.
+ */
+function same(a: unknown, b: unknown): boolean {
+  if (a instanceof Date || b instanceof Date)
+    return a instanceof Date && b instanceof Date && String(a) === String(b);
+  if (Array.isArray(a) || Array.isArray(b))
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((x, i) => same(x, b[i]))
+    );
+  if (isTable(a) || isTable(b)) {
+    if (!isTable(a) || !isTable(b)) return false;
+    const [ka, kb] = [Object.keys(a), Object.keys(b)];
+    return (
+      ka.length === kb.length &&
+      ka.every((k) => Object.hasOwn(b, k) && same(a[k], b[k]))
+    );
+  }
+  return a === b;
+}
+
+/** A file as written, or null when it doesn't parse. Integers stay apart from floats. */
+const tomlOf = (source: string): Table | null => {
+  try {
+    return parse(source, { integersAsBigInt: true });
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * ontology.toml without membership: no `subgraphs` table, and no
+ * `subgraph` key in a type, relation, rule or constraint.
+ */
+function unsplit(ontology: Table): Table {
+  const out: Table = {};
+  for (const key of Object.keys(ontology)) {
+    if (key === "subgraphs") continue;
+    const v = ontology[key];
+    out[key] =
+      ["types", "relations", "rules", "constraints"].includes(key) && isTable(v)
+        ? Object.fromEntries(
+            Object.entries(v).map(([name, item]) => [
+              name,
+              isTable(item)
+                ? Object.fromEntries(
+                    Object.entries(item).filter(([k]) => k !== "subgraph"),
+                  )
+                : item,
+            ]),
+          )
+        : v;
+  }
+  return out;
+}
+
+const sideOf = (bundle: AgentBundle): Side | null => {
+  if (bundle.layout.kind !== "split") return null;
+  const ontology = tomlOf(bundle.ontologyToml),
+    mappings = tomlOf(bundle.mappingsToml);
+  return ontology && mappings
+    ? { ontology, mappings, homes: bundle.layout.homes }
+    : null;
+};
+
+const homeOf = (side: Side, what: Item, name: string): string | null =>
+  (side.homes[what] as ReadonlyMap<string, string | null>).get(name) ?? null;
+
+/** The subgraph a change is said to be in: `next`'s, else `base`'s. */
+const said = (c: Change) => c.homes[1] ?? c.homes[0];
+
+/**
+ * Every item of `base` that differs in `next`, in file then table order, as
+ * the engine's walk finds them (heal's `fold::confined`): each with its
+ * homes and, when it destroys something a load holds, what refuses it.
+ * Null when a side declares no subgraphs or a file doesn't parse.
+ */
+function changesOf(base: AgentBundle, next: AgentBundle): Change[] | null {
+  const [from, to] = [sideOf(base), sideOf(next)];
+  if (!from || !to) return null;
+  const changes: Change[] = [];
+  const homes = (what: Item, name: string): [string | null, string | null] => [
+    homeOf(from, what, name),
+    homeOf(to, what, name),
+  ];
+  const change = (
+    what: Item,
+    name: string,
+    item: string,
+    refused?: UnconfinedKind,
+  ) => changes.push({ item, homes: homes(what, name), refused });
+  const props = (
+    what: Item,
+    name: string,
+    at: string,
+    old: Table,
+    now: Table,
+  ) => {
+    const [a, b] = [section(old, "props"), section(now, "props")];
+    for (const prop of keys(a, b)) {
+      const [was, is] = [get(a, prop), get(b, prop)];
+      const refused: UnconfinedKind | undefined | null =
+        is === undefined
+          ? "prop_removed"
+          : was === undefined
+            ? undefined
+            : same(was, is)
+              ? null
+              : "prop_retyped";
+      if (refused !== null) change(what, name, `${at}.${prop}`, refused);
+    }
+  };
+
+  // ontology.toml: each item compared without membership.
+  const [old, now] = [unsplit(from.ontology), unsplit(to.ontology)];
+  for (const key of keys(from.ontology, to.ontology)) {
+    const [a, b] = [section(old, key), section(now, key)];
+    if (key === "version") continue;
+    if (key === "subgraphs") {
+      subgraphs(from.ontology, to.ontology, changes);
+      continue;
+    }
+    if (key === "types") {
+      for (const ty of keys(a, b)) {
+        const at = `types.${ty}`;
+        const [was, is] = [table(a, ty), table(b, ty)];
+        if (was && is && same(was, is)) continue;
+        if (!was) {
+          change("types", ty, at);
+          continue;
+        }
+        if (!is) {
+          change("types", ty, at, "type_removed");
+          continue;
+        }
+        for (const field of keys(was, is)) {
+          if (same(get(was, field), get(is, field))) continue;
+          if (field === "props") {
+            props("types", ty, `${at}.props`, was, is);
+            continue;
+          }
+          const refused = FIELD_REFUSALS[field];
+          change(
+            "types",
+            ty,
+            `${at}.${field}`,
+            field === "description" ? undefined : (refused ?? "other"),
+          );
+        }
+      }
+      continue;
+    }
+    if (key === "links") {
+      for (const link of keys(a, b)) {
+        const at = `links.${link}`;
+        const [was, is] = [table(a, link), table(b, link)];
+        if (was && is && same(was, is)) continue;
+        if (!was) {
+          change("links", link, at);
+          continue;
+        }
+        if (!is) {
+          change("links", link, at, "link_removed");
+          continue;
+        }
+        for (const field of keys(was, is)) {
+          if (same(get(was, field), get(is, field))) continue;
+          if (field === "props") {
+            props("links", link, `${at}.props`, was, is);
+            continue;
+          }
+          change(
+            "links",
+            link,
+            `${at}.${field}`,
+            field === "from" || field === "to"
+              ? "link_ends_changed"
+              : field === "identity"
+                ? "key_changed"
+                : undefined,
+          );
+        }
+      }
+      continue;
+    }
+    if (key === "relations" || key === "rules" || key === "constraints") {
+      for (const name of keys(a, b))
+        if (!same(get(a, name), get(b, name)))
+          change(key, name, `${key}.${name}`);
+      continue;
+    }
+    if (!same(get(old, key), get(now, key)))
+      changes.push({ item: key, homes: [null, null], refused: "other" });
+  }
+
+  // mappings.toml.
+  const versionOf = (t: Table) => get(t, "version");
+  const follows = (m: Table, o: Table) =>
+    typeof get(m, "ontology") === "string" &&
+    get(m, "ontology") === versionOf(o);
+  const [ma, mb] = [from.mappings, to.mappings];
+  for (const key of keys(ma, mb)) {
+    const [a, b] = [section(ma, key), section(mb, key)];
+    if (key === "version") continue;
+    if (
+      key === "ontology" &&
+      follows(ma, from.ontology) &&
+      follows(mb, to.ontology)
+    )
+      continue;
+    if (key === "mappings" || key === "extractions") {
+      const what = key === "mappings" ? "mappings" : "routes";
+      for (const name of keys(a, b)) {
+        if (same(get(a, name), get(b, name))) continue;
+        const homeless = homes(what, name).every((h) => h === null);
+        change(what, name, `${key}.${name}`, homeless ? "other" : undefined);
+      }
+      continue;
+    }
+    if (key === "enrichments") {
+      for (const name of keys(a, b))
+        if (!same(get(a, name), get(b, name)))
+          change("enrichments", name, `${key}.${name}`, "enrichment");
+      continue;
+    }
+    if (same(get(ma, key), get(mb, key))) continue;
+    changes.push({
+      item: key,
+      homes: [null, null],
+      refused: key === "ontology" ? "mapping_header" : "other",
+    });
+  }
+  return changes;
+}
+
+/** What a changed field of a type refuses; `description` is allowed. */
+const FIELD_REFUSALS: Partial<Record<string, UnconfinedKind>> = {
+  key: "key_changed",
+  names: "names_changed",
+  identifiers: "identifiers_changed",
+};
+
+/** The subgraph tables: one removed or added refuses, and so do changed `uses` or `exports`. */
+function subgraphs(from: Table, to: Table, changes: Change[]) {
+  const declared = (t: Table) => section(t, "subgraphs");
+  const set = (sub: Table, key: string) => {
+    const v = get(sub, key);
+    return [
+      ...new Set(
+        Array.isArray(v)
+          ? v.filter((x): x is string => typeof x === "string")
+          : [],
+      ),
+    ]
+      .sort(byText)
+      .join("\n");
+  };
+  const [a, b] = [declared(from), declared(to)];
+  for (const name of keys(a, b)) {
+    const at = `subgraphs.${name}`;
+    const refuse = (kind: UnconfinedKind, item: string) =>
+      changes.push({ item, homes: [name, name], refused: kind });
+    const [was, is] = [get(a, name), get(b, name)];
+    if (was === undefined) refuse("subgraph_added", at);
+    else if (is === undefined) refuse("subgraph_removed", at);
+    else {
+      const [old, now] = [isTable(was) ? was : {}, isTable(is) ? is : {}];
+      // A description is no part of what a load holds.
+      if (set(old, "exports") !== set(now, "exports"))
+        refuse("exports_changed", `${at}.exports`);
+      if (set(old, "uses") !== set(now, "uses"))
+        refuse("uses_changed", `${at}.uses`);
+    }
+  }
+}
+
+/**
+ * Whether a load of `base` may be remapped in place to `next` by reloading
+ * `selection`, as the engine judges it (heal's `fold::confined`, held to its
+ * case table). Null when it can't judge: a side declares no subgraphs, a
+ * file doesn't parse, or `next` declares no subgraph selected.
+ *
+ * @example
+ * confinement(v7, v8, ["billing"]); // { kind: "confined", subgraphs: ["billing"] }
+ * confinement(v7, v9, ["billing"]); // { kind: "needs_load", why: [{ kind: "prop_retyped", item: "types.Invoice.props.amount_usd", subgraph: "billing" }] }
+ */
+export function confinement(
+  base: AgentBundle,
+  next: AgentBundle,
+  selection: readonly string[],
+): Confinement | null {
+  const changes = changesOf(base, next);
+  if (!changes || next.layout.kind !== "split") return null;
+  const declared = new Set(next.layout.subgraphs.map((s) => s.name));
+  if (selection.some((s) => !declared.has(s))) return null;
+  const refused = changes.flatMap((c): Unconfined[] =>
+    c.refused ? [{ kind: c.refused, item: c.item, subgraph: said(c) }] : [],
+  );
+  const [first, ...rest] = refused;
+  if (first) return { kind: "needs_load", why: [first, ...rest] };
+  // Each subgraph a change is homed in, with the first item homed there.
+  const homed = new Map<string, string>();
+  for (const c of changes)
+    for (const home of c.homes)
+      if (home !== null && !homed.has(home)) homed.set(home, c.item);
+  const outside = [...homed]
+    .filter(([home]) => !selection.includes(home))
+    .sort(([a], [b]) => byText(a, b))
+    .map(
+      ([home, item]): Unconfined => ({
+        kind: "outside_selection",
+        item,
+        subgraph: home,
+      }),
+    );
+  const [out, ...more] = outside;
+  return out
+    ? { kind: "needs_load", why: [out, ...more] }
+    : { kind: "confined", subgraphs: [...homed.keys()].sort(byText) };
+}
+
+/**
+ * The subgraphs a change from `base` to `next` is homed in, in name order:
+ * what a remap must reload together. Empty when the versions differ by
+ * membership alone, or when it can't be judged.
+ *
+ * @example
+ * changedSubgraphs(v7, v8); // ["billing"]
+ */
+export function changedSubgraphs(
+  base: AgentBundle,
+  next: AgentBundle,
+): string[] {
+  const homed = new Set(
+    (changesOf(base, next) || []).flatMap((c) =>
+      c.homes.filter((h): h is string => h !== null),
+    ),
+  );
+  return [...homed].sort(byText);
+}
+
+/**
+ * Why a remap from `base` to `next` needs a full load whatever is selected,
+ * in file then table order; empty when nothing refuses it (or it can't be
+ * judged: the server then judges alone).
+ *
+ * @example
+ * refusedKinds(v7, v9); // [{ kind: "prop_retyped", item: "types.Invoice.props.amount_usd", subgraph: "billing" }]
+ */
+export function refusedKinds(
+  base: AgentBundle,
+  next: AgentBundle,
+): Unconfined[] {
+  return (changesOf(base, next) || []).flatMap((c) =>
+    c.refused ? [{ kind: c.refused, item: c.item, subgraph: said(c) }] : [],
+  );
+}
+
+const quoted = (names: readonly string[]) => names.map((n) => `\`${n}\``);
+const andList = (names: readonly string[]) =>
+  new Intl.ListFormat("en", { style: "long", type: "conjunction" }).format(
+    names,
+  );
+const orList = (names: readonly string[]) =>
+  new Intl.ListFormat("en", { style: "long", type: "disjunction" }).format(
+    names,
+  );
+
+/** Items joined as the backend joins them: "a", "a and b", "a, b and c". */
+const serverList = (items: readonly string[]) =>
+  items.length < 2
+    ? items.join("")
+    : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+
+/**
+ * One reason a remap needs a full load, its item named as the ontology
+ * names it (the backend's `unconfinedPhrase`).
+ *
+ * @example
+ * unconfinedPhrase({ kind: "prop_removed", item: "types.Lead.props.score", subgraph: null }); // "`Lead.score` was removed"
+ */
+export function unconfinedPhrase(u: Unconfined): string {
+  const parts = u.item.split(".");
+  const named = (parts.length > 1 ? parts.slice(1) : parts).filter(
+    (p) => p !== "props" && p !== "uses" && p !== "exports",
+  );
+  const bySubgraph =
+    u.subgraph !== null &&
+    (u.kind === "uses_changed" ||
+      u.kind === "exports_changed" ||
+      u.kind === "subgraph_added" ||
+      u.kind === "subgraph_removed");
+  const name = `\`${bySubgraph ? u.subgraph : named.join(".")}\``;
+  switch (u.kind) {
+    case "type_removed":
+    case "link_removed":
+    case "prop_removed":
+      return `${name} was removed`;
+    case "key_changed":
+      return `${name}'s key changed`;
+    case "names_changed":
+      return `${name}'s names changed`;
+    case "identifiers_changed":
+      return `${name}'s identifiers changed`;
+    case "prop_retyped":
+      return `${name} changed type`;
+    case "link_ends_changed":
+      return `${name}'s ends changed`;
+    case "uses_changed":
+      return `what ${name} uses changed`;
+    case "exports_changed":
+      return `what ${name} exports changed`;
+    case "subgraph_added":
+      return `subgraph ${name} was added`;
+    case "subgraph_removed":
+      return `subgraph ${name} was removed`;
+    case "enrichment":
+      return "People enrichment changed";
+    case "mapping_header":
+      return "the mappings' header changed";
+    default:
+      return `${name} changed`;
+  }
+}
+
+/**
+ * Why a remap of `selected` into version `version` needs a full load, in
+ * the backend's words (its graph worker's `notConfined`): the changes that
+ * destroy what the load holds, at most three named, else the subgraphs it
+ * also changes, to reload together.
+ *
+ * @example
+ * notConfinedText(["billing"], 8, [{ kind: "prop_retyped", item: "types.Invoice.props.amount", subgraph: "billing" }]); // "v8 changes the ontology in a way the load can't take in place: `Invoice.amount` changed type; load v8 in full"
+ * notConfinedText(["core"], 8, [{ kind: "outside_selection", item: "types.Invoice", subgraph: "billing" }]); // "v8 also changes `billing`; reload `billing` and `core` together, or load v8 in full"
+ */
+export function notConfinedText(
+  selected: readonly string[],
+  version: number,
+  why: readonly Unconfined[],
+): string {
+  const outside: string[] = [],
+    phrases: string[] = [];
+  for (const u of why) {
+    if (u.kind !== "outside_selection") {
+      phrases.push(unconfinedPhrase(u));
+      continue;
+    }
+    if (u.subgraph !== null && !outside.includes(`\`${u.subgraph}\``))
+      outside.push(`\`${u.subgraph}\``);
+  }
+  if (!phrases.length && outside.length) {
+    outside.sort(byText);
+    const together = [...outside, ...quoted(selected)].sort(byText);
+    return `v${version} also changes ${serverList(outside)}; reload ${serverList(together)} together, or load v${version} in full`;
+  }
+  const said = phrases.length ? phrases : ["what the load holds"];
+  const more = said.length - 3;
+  const named = more > 0 ? [...said.slice(0, 3), `${more} more`] : said;
+  return `v${version} changes the ontology in a way the load can't take in place: ${serverList(named)}; load v${version} in full`;
+}
+
+// ---------------------------------------------------------------- Choices
+
+/** One subgraph in the dialog's checklist. */
+export type ReloadRow = {
+  name: string;
+  row: FoundryLoadSubgraph;
+  // "3 tables, 1 behind", or for a remap "changed in v8".
+  detail: string;
+  // "Also re-reads `core`’s mapping of a shared table", when one is.
+  shared?: string;
+  // A remap changes it: it must be reloaded with the others changed.
+  changed: boolean;
+  // Why it can't be ticked, in words; unset when it can.
+  blocked?: string;
+  preselected: boolean;
+};
+
+/**
+ * What the Load dialog's Reload subgraphs offers: nothing (and why), a
+ * reload at the load's version, a remap to the dialog's version (what
+ * changes, and what refuses it whatever is ticked), or a remap whose two
+ * bundles are still being read.
+ */
+export type ReloadChoices =
+  | { kind: "none"; why: string }
+  | { kind: "same"; rows: ReloadRow[] }
+  | { kind: "reading"; toVersionId: string }
+  | {
+      kind: "remap";
+      toVersionId: string;
+      changed: string[];
+      refused?: [Unconfined, ...Unconfined[]];
+      rows: ReloadRow[];
+    };
+
+const rowStatus = (r: FoundryLoadSubgraph) => r.status;
+/** Whether a row has something a reload would do at the load's version. */
+const owes = (r: FoundryLoadSubgraph) =>
+  (r.tablesBehind || 0) > 0 ||
+  (r.documentsWaiting || 0) > 0 ||
+  rowStatus(r) === "FOUNDRY_LOAD_SUBGRAPH_STATUS_FAILED" ||
+  rowStatus(r) === "FOUNDRY_LOAD_SUBGRAPH_STATUS_PARTIAL";
+
+const tablesDetail = (r: FoundryLoadSubgraph) =>
+  `${plural(r.tables || 0, "table")}, ${r.tablesBehind || 0} behind`;
+const sharedText = (r: FoundryLoadSubgraph) =>
+  r.sharedWith?.length
+    ? `Also re-reads ${andList(quoted(r.sharedWith).map((n) => `${n}’s`))} mapping of a shared table`
+    : undefined;
+
+/**
+ * What Reload subgraphs offers on the current `load` from the Load dialog
+ * of `currentVersion` (the ontology's current version): a remap when the
+ * load carries `remapVersionId` and it is the dialog's version, which needs
+ * both bundles (`loadBundle`, the load's version's; `currentBundle`, the
+ * dialog's) read; else a reload at the load's version. `ticked`, the
+ * subgraph a row's Reload or `?reload=` named, is the one preselected in a
+ * reload (one by default: else the first that has something to do); a
+ * remap preselects every subgraph it changes. `layout`, the load's
+ * version's, orders the rows.
+ *
+ * @example
+ * reloadChoices({ id: "l1", current: true }, { kind: "whole" }); // { kind: "none", why: "This load’s version declares no subgraphs." }
+ * reloadChoices(load, layout, v8); // { kind: "same", rows: [{ name: "billing", detail: "3 tables, 1 behind", preselected: true, … }, …] }
+ */
+export function reloadChoices(
+  load: FoundryLoad | undefined,
+  layout: Layout,
+  currentVersion?: OntologyVersion,
+  loadBundle?: AgentBundle,
+  currentBundle?: AgentBundle,
+  ticked?: string,
+): ReloadChoices {
+  if (!load?.current) return { kind: "none", why: "Nothing is loaded yet." };
+  const given = load.subgraphs || [];
+  if (!given.length)
+    return { kind: "none", why: "This load’s version declares no subgraphs." };
+  // In the layout's order, then any the layout doesn't know.
+  const order =
+    layout.kind === "split" ? layout.subgraphs.map((s) => s.name) : [];
+  const rank = (name: string) => {
+    const at = order.indexOf(name);
+    return at < 0 ? order.length : at;
+  };
+  const sorted = [...given].sort(
+    (a, b) => rank(a.name) - rank(b.name) || byText(a.name, b.name),
+  );
+  const [firstBlocked] = sorted;
+  if (firstBlocked && sorted.every((r) => r.blocked))
+    return { kind: "none", why: sentence(firstBlocked.blocked!) };
+  const remapTo =
+    load.remapVersionId &&
+    currentVersion &&
+    load.remapVersionId === currentVersion.id
+      ? currentVersion
+      : undefined;
+  if (!remapTo) {
+    const pick =
+      (ticked && sorted.find((r) => r.name === ticked && !r.blocked)) ||
+      sorted.find((r) => !r.blocked && owes(r));
+    return {
+      kind: "same",
+      rows: sorted.map((r) => ({
+        name: r.name,
+        row: r,
+        detail: tablesDetail(r),
+        ...(sharedText(r) ? { shared: sharedText(r) } : {}),
+        changed: false,
+        ...(r.blocked ? { blocked: sentence(r.blocked) } : {}),
+        preselected: r === pick,
+      })),
+    };
+  }
+  if (!loadBundle || !currentBundle)
+    return { kind: "reading", toVersionId: remapTo.id };
+  const changed = changedSubgraphs(loadBundle, currentBundle);
+  const [first, ...rest] = refusedKinds(loadBundle, currentBundle);
+  const n = remapTo.version;
+  return {
+    kind: "remap",
+    toVersionId: remapTo.id,
+    changed,
+    ...(first ? { refused: [first, ...rest] } : {}),
+    rows: sorted.map((r) => {
+      const isChanged = changed.includes(r.name);
+      return {
+        name: r.name,
+        row: r,
+        detail: isChanged
+          ? `changed in ${n !== undefined ? `v${n}` : "the current version"}`
+          : tablesDetail(r),
+        ...(sharedText(r) ? { shared: sharedText(r) } : {}),
+        changed: isChanged,
+        ...(r.blocked ? { blocked: sentence(r.blocked) } : {}),
+        preselected: isChanged || (!changed.length && r.name === ticked),
+      };
+    }),
+  };
+}
+
+/**
+ * Why the ticked subgraphs can't be sent as they are, as a sentence; null
+ * when they can. A selection names 1 to 16 subgraphs, none blocked; a remap
+ * to version `version` also names every subgraph it changes (else the
+ * server's own words for what it also changes).
+ *
+ * @example
+ * selectionProblem(remap, ["billing"], 8); // "v8 also changes `core`; reload `billing` and `core` together, or load v8 in full."
+ */
+export function selectionProblem(
+  choices: ReloadChoices,
+  selected: readonly string[],
+  version: number,
+): string | null {
+  if (choices.kind !== "same" && choices.kind !== "remap") return null;
+  if (!selected.length) return "Tick a subgraph to reload.";
+  if (selected.length > 16) return "Reload at most 16 subgraphs at once.";
+  const blocked = choices.rows.find(
+    (r) => r.blocked && selected.includes(r.name),
+  );
+  if (blocked) return blocked.blocked!;
+  if (choices.kind === "same") return null;
+  const outside = choices.changed
+    .filter((s) => !selected.includes(s))
+    .map(
+      (s): Unconfined => ({ kind: "outside_selection", item: s, subgraph: s }),
+    );
+  return outside.length
+    ? `${notConfinedText(selected, version, outside)}.`
+    : null;
+}
+
+// ---------------------------------------------------------------- Rows
+
+/** A subgraph's state on the Loads page: its words, its badge and its notes. */
+export type SubgraphStatusText = {
+  text: string;
+  status: Status;
+  notes: string[];
+};
+
+/**
+ * Where one subgraph of the current load stands, in words. `loads` (the
+ * loads list) says how the full load Helix queued after a reload stopped
+ * part way is going; `uses`, the subgraphs this one uses (its layout's),
+ * says what to reload for rows left waiting on removed entities.
+ *
+ * @example
+ * subgraphStatusText({ name: "billing", status: "FOUNDRY_LOAD_SUBGRAPH_STATUS_READY", tablesBehind: 3 }, []).text; // "3 tables synced since"
+ * subgraphStatusText({ name: "billing", status: "FOUNDRY_LOAD_SUBGRAPH_STATUS_PARTIAL", documentsWaiting: 12 }, []).text; // "Partly read: 12 documents wait"
+ */
+export function subgraphStatusText(
+  row: FoundryLoadSubgraph,
+  loads: readonly FoundryLoad[],
+  uses: readonly string[] = [],
+): SubgraphStatusText {
+  const behind = row.tablesBehind || 0,
+    waiting = row.documentsWaiting || 0;
+  const notes: string[] = [];
+  const behindText = `${plural(behind, "table")} synced since`;
+  const head = ((): Omit<SubgraphStatusText, "notes"> => {
+    switch (row.status) {
+      case "FOUNDRY_LOAD_SUBGRAPH_STATUS_RELOADING":
+        return {
+          text:
+            row.jobKind === "reload"
+              ? "Reloading…"
+              : row.jobKind === "apply"
+                ? "Updating…"
+                : "Loading…",
+          status: "running",
+        };
+      case "FOUNDRY_LOAD_SUBGRAPH_STATUS_FAILED": {
+        const what = row.jobKind === "reload" ? "Reload" : "Load";
+        const refresh = row.refreshLoadId
+          ? loads.find((l) => l.id === row.refreshLoadId)
+          : undefined;
+        const v = refresh ? versionOf(refresh) : "";
+        if (refresh?.status === "writing")
+          return {
+            text: `Helix is loading ${v} again in full`,
+            status: "running",
+          };
+        if (refresh?.status === "failed")
+          return {
+            text: `The reload stopped part way and the full load failed; load ${v} in full`,
+            status: "failed",
+          };
+        return {
+          text: `${what} failed${row.error ? `: ${row.error.replace(/\.$/, "")}` : ""}`,
+          status: "failed",
+        };
+      }
+      case "FOUNDRY_LOAD_SUBGRAPH_STATUS_PARTIAL":
+        return {
+          text: `Partly read: ${plural(waiting, "document")} ${waiting === 1 ? "waits" : "wait"}`,
+          status: "review",
+        };
+      default:
+        return behind > 0
+          ? { text: behindText, status: "stale" }
+          : { text: "Up to date", status: "succeeded" };
+    }
+  })();
+  if (behind > 0 && head.text !== behindText) notes.push(behindText);
+  const unsettled = Number(row.unsettled || 0);
+  if (unsettled > 0) {
+    const rows = `${plural(unsettled, "row")} ${unsettled === 1 ? "waits" : "wait"}`;
+    notes.push(
+      uses.length
+        ? `${rows} for entities ${orList(quoted(uses))} removed; reload ${andList(quoted(uses))}`
+        : `${rows} for entities another subgraph removed`,
+    );
+  }
+  if (row.blocked) notes.push(sentence(row.blocked));
+  return { ...head, notes };
+}
+
+const versionOf = (l: FoundryLoad) => {
+  const n = /(\d+)$/.exec(l.version || "")?.[1];
+  return n ? `v${n}` : "this version";
+};
+
+/** What the ontology's live job is: a load or job, and which load it is of. */
+export type LiveJob = { load: FoundryLoad; job: GraphJob };
+
+/** Whether a row's Reload is offered: enabled, or disabled with why. */
+export type ReloadEnabled = { enabled: true } | { enabled: false; why: string };
+
+/**
+ * Whether one subgraph's Reload is enabled: when it has something to do (a
+ * table synced since, documents waiting, a failed or partial status) or the
+ * load can be moved to the current version; never while it is blocked, a
+ * job of the ontology is live, or the user can't read the database.
+ *
+ * @example
+ * reloadEnabled({ name: "billing", tablesBehind: 2 }, load, undefined, false); // { enabled: true }
+ * reloadEnabled({ name: "billing" }, load, undefined, false); // { enabled: false, why: "`billing` is up to date." }
+ */
+export function reloadEnabled(
+  row: FoundryLoadSubgraph,
+  load: FoundryLoad,
+  live: LiveJob | undefined,
+  databaseHidden: boolean,
+): ReloadEnabled {
+  if (row.blocked) return { enabled: false, why: sentence(row.blocked) };
+  if (databaseHidden)
+    return {
+      enabled: false,
+      why: "You can’t read this ontology’s database, so you can’t reload it.",
+    };
+  if (live)
+    return {
+      enabled: false,
+      why:
+        live.job.kind === "load" && live.load.origin === "staged"
+          ? `A staged load of ${versionOf(live.load)} is being written; reload once it ends.`
+          : "A load or job of this ontology is queued or running; reload once it ends.",
+    };
+  if (owes(row) || load.remapVersionId) return { enabled: true };
+  return { enabled: false, why: `\`${row.name}\` is up to date.` };
+}
+
+/**
+ * The note beside the current load's subgraphs when its version isn't the
+ * ontology's current one and it can't be moved there in place: a reload
+ * stays at its own version.
+ *
+ * @example
+ * rowNote({ id: "l1", current: true, versionId: "v7", version: "foundry-v7", subgraphs: [{ name: "billing" }] }, { id: "v8", version: 8 }); // "Reloads at v7; v8 needs a full load."
+ */
+export function rowNote(
+  load: FoundryLoad,
+  currentVersion: OntologyVersion | undefined,
+): string | undefined {
+  if (
+    !load.subgraphs?.length ||
+    !currentVersion ||
+    load.versionId === currentVersion.id ||
+    load.remapVersionId
+  )
+    return undefined;
+  const now =
+    currentVersion.version !== undefined
+      ? `v${currentVersion.version}`
+      : "the current version";
+  return `Reloads at ${versionOf(load)}; ${now} needs a full load.`;
+}
+
+// ---------------------------------------------------------------- ?reload=
+
+/** What the page knows when it reads `?reload=`. */
+export type ReloadParamContext = {
+  // The user may manage the ontology (an owner or admin).
+  canManage: boolean;
+  // The current load, if any.
+  load: FoundryLoad | undefined;
+  // The page's header offers Load (the current version can be loaded).
+  offersLoad: boolean;
+  // The ontology's live job, if any.
+  live: LiveJob | undefined;
+};
+
+/**
+ * What `?reload=<name>` does once the page has read the loads: open the
+ * Load dialog on Reload subgraphs with `name` ticked, or nothing (the page
+ * drops the parameter either way). Only for owners and admins, when the
+ * current load carries `name` among its subgraphs, the header offers Load
+ * and no job is live.
+ *
+ * @example
+ * reloadParam("billing", { canManage: true, load, offersLoad: true, live: undefined }); // { kind: "open", subgraph: "billing" }
+ * reloadParam("nope", { canManage: true, load, offersLoad: true, live: undefined }); // { kind: "drop" }
+ */
+export function reloadParam(
+  name: string,
+  ctx: ReloadParamContext,
+): { kind: "open"; subgraph: string } | { kind: "drop" } {
+  const known = ctx.load?.current
+    ? ctx.load.subgraphs?.some((s) => s.name === name)
+    : false;
+  return ctx.canManage && known && ctx.offersLoad && !ctx.live
+    ? { kind: "open", subgraph: name }
+    : { kind: "drop" };
+}
