@@ -84,6 +84,8 @@ type store interface {
 	EndFoundryLoadResend(ctx context.Context, jobID, workerID string, end model.FoundryResendEnd) error
 	RecordFoundryReleaseOutcomes(ctx context.Context, jobID, workerID, docID string, outcomes []model.FoundryReleaseOutcome, names []model.FoundryDocumentName) error
 	ReconcileFoundryLoadMarker(ctx context.Context, loadID, storedVersion string) (bool, error)
+	MarkFoundryGraphJobTouched(ctx context.Context, id, workerID string) error
+	DropFoundryLoadMove(ctx context.Context, jobID, workerID, loadID string) error
 	FoundryLoadMoveOwed(ctx context.Context, loadID string) (*model.FoundryHealFill, error)
 	RecordFoundryLoadMove(ctx context.Context, jobID, workerID string, fill *model.FoundryHealFill, outcome model.FoundryFoldOutcome) error
 	FoundryAskedApart(ctx context.Context, loadID string) ([]string, error)
@@ -199,8 +201,17 @@ type attempt struct {
 	// askedApart are the links every Extract of the attempt asks apart: those
 	// moves in place along the version's chain added (FoundryAskedApart).
 	askedApart []string
-	// applied is what an apply's Ingest did to each stream, once it is done.
+	// applied is what an apply's or a reload's Ingest did to each stream,
+	// once it is done.
 	applied []ontologyagent.AppliedStream
+	// mayHaveWritten means the attempt sent its load an Ingest that may have
+	// written it: set as each Ingest is sent, cleared when the engine
+	// answers it with a refusal it gives before it writes (prewrite). A
+	// reload ends untouched only when no attempt of it did (reloadUntouched).
+	mayHaveWritten bool
+	// version is the number of the version the job writes, once read: a
+	// reload's endings name it.
+	version int
 	// sentExtract means the attempt sent the agent an Extract.
 	sentExtract bool
 	// ingestViolations is how many violation records this attempt's Ingest
@@ -520,6 +531,7 @@ func (r *runner) run(ctx context.Context, job *model.FoundryGraphJob) (*attempt,
 	if err := json.Unmarshal(version.Definition, &def); err != nil || version.Format != model.OntologyFormatAgentBundle {
 		return a, permanent("the version is not an ontology agent draft", err)
 	}
+	a.version = version.Version
 	var item *ontologyagent.Enrichment
 	var profiles *model.FoundryEnrichmentApplied
 	if !a.ingestDone {
@@ -529,6 +541,10 @@ func (r *runner) run(ctx context.Context, job *model.FoundryGraphJob) (*attempt,
 		// Applying in place would reuse the profiles the load was built with.
 		if item != nil && job.Kind == model.FoundryGraphJobApply {
 			return a, unsupported("the version enriches people")
+		}
+		// So would a reload, which the API refuses for such a version.
+		if item != nil && job.Kind == model.FoundryGraphJobReload {
+			return a, permanent(model.FoundryReloadEnriches(version.Version).Message, nil)
 		}
 		if item != nil {
 			if profiles, err = r.enrich(ctx, job, version, def, item); err != nil {
@@ -544,6 +560,13 @@ func (r *runner) run(ctx context.Context, job *model.FoundryGraphJob) (*attempt,
 		return a, err
 	}
 	defer stop()
+	// A reload first folds a marker set-current left behind: what it writes
+	// then goes at the version the load is read at.
+	if job.Kind == model.FoundryGraphJobReload {
+		if err := r.foldMarker(ctx, job, binding, target, info.GetProviders(), a); err != nil {
+			return a, err
+		}
+	}
 	// The label every call names the load by is the load's own, its
 	// marker's: not the job's version's, which set-current may have moved
 	// the load to in place since the graph recorded it.
@@ -556,6 +579,14 @@ func (r *runner) run(ctx context.Context, job *model.FoundryGraphJob) (*attempt,
 			return a, err
 		}
 		a.ingestDone = true
+		if job.Kind == model.FoundryGraphJobReload {
+			countReloadRows(ctx, job, def, a.applied)
+			// The load's row may have moved with its marker (a remap): what
+			// follows names it, and reads its version, as it is now.
+			if ontologyVersion, def, err = r.reloaded(ctx, job, version, def); err != nil {
+				return a, err
+			}
+		}
 	}
 	if job.Kind == model.FoundryGraphJobResend {
 		defer r.timeStep("resend", r.now())
@@ -863,9 +894,20 @@ func (r *runner) tables(ctx context.Context, job *model.FoundryGraphJob, version
 		}
 		return nil
 	}
-	sources, pins, err := r.snapshots.Pinned(ctx, job.WorkspaceID, gen.Input.Tables, files, mapped, job.Sources, pin)
+	tables, record := gen.Input.Tables, pin
+	if job.Kind == model.FoundryGraphJobReload {
+		// A reload reads exactly what it was queued with: the generation's
+		// tables it pinned, and none it didn't (one no mapping reads that the
+		// load holds no snapshot of), never a newest snapshot in their place.
+		tables, record = reloadTables(gen.Input.Tables, job.Sources), nil
+	}
+	sources, pins, err := r.snapshots.Pinned(ctx, job.WorkspaceID, tables, files, mapped, job.Sources, record)
 	var genFailure *ontologygen.Failure
 	if errors.As(err, &genFailure) {
+		var missing *ontologyagent.MissingSnapshotError
+		if job.Kind == model.FoundryGraphJobReload && genFailure.Permanent && errors.As(err, &missing) {
+			return nil, permanent(reloadSnapshotGone(missing), err)
+		}
 		return nil, &failure{Message: clip(genFailure.Message), Permanent: genFailure.Permanent, Err: genFailure.Err}
 	}
 	if err != nil {
@@ -1000,7 +1042,7 @@ func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version
 		RequestID: job.ID, Database: binding.TenantID, Load: job.LoadID, OntologyTOML: def.OntologyTOML, OntologyVersion: ontologyVersion,
 		Helix: target, MappingsTOML: def.MappingsTOML, Sources: sources, ChunkRows: uint64(r.cfg.Foundry.Graph.ChunkRows),
 	}
-	if job.Kind == model.FoundryGraphJobApply {
+	if inPlace(job.Kind) {
 		req.Reload = ontologyagent.ReloadDiff
 		changes := filepath.Join(r.snapshots.WorkDir, jobsDir, job.ID, "changes")
 		defer func() { _ = os.RemoveAll(changes) }() // best-effort: the next attempt merges afresh
@@ -1020,8 +1062,9 @@ func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version
 	}
 	switch result.Status {
 	case ontologyagent.IngestDone:
-		// An apply's report counts what it changed, not what the load holds.
-		if job.Kind == model.FoundryGraphJobApply {
+		// An apply's or a reload's report counts what it changed, not what
+		// the load holds.
+		if inPlace(job.Kind) {
 			a.applied = result.Applied
 			return nil
 		}
@@ -1043,15 +1086,19 @@ func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version
 		}
 		return nil
 	case ontologyagent.IngestLoadMismatch:
+		a.mayHaveWritten = false
 		return r.mismatch(ctx, job, result.StoredVersion, "; start a new load")
 	case ontologyagent.IngestLoadUnknown:
+		a.mayHaveWritten = false
 		return permanent("this load is being deleted from the database; start a new load", nil)
 	case ontologyagent.IngestIndexesPending:
 		return &failure{Uncounted: true, Message: "the database is still indexing its data; Helix will retry",
 			Err: fmt.Errorf("index on %s still building", result.Label)}
 	case ontologyagent.IngestSourcesChanged:
+		a.mayHaveWritten = false
 		return permanent("the tables were synced again while this load was written; start a new load", nil)
 	case ontologyagent.IngestInvalidMappings:
+		a.mayHaveWritten = false
 		return permanent(clip("the version's mappings don't fit its tables: "+strings.Join(result.Errors, "; ")), nil)
 	case ontologyagent.IngestSourceUnavailable:
 		r.snapshots.Forget(tables, result.Source)
@@ -1061,9 +1108,19 @@ func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version
 	case ontologyagent.IngestCancelled:
 		return retry("the load was stopped; Helix will retry", nil)
 	case ontologyagent.IngestDiffUnsupported:
-		return unsupported(fmt.Sprintf("%s (%s)", result.Reason, strings.Join(result.Unsupported, ", ")))
+		a.mayHaveWritten = false
+		why := fmt.Sprintf("%s (%s)", result.Reason, strings.Join(result.Unsupported, ", "))
+		if job.Kind == model.FoundryGraphJobReload {
+			return reloadUnsupported(why)
+		}
+		return unsupported(why)
 	case ontologyagent.IngestPositionMismatch:
-		return unsupported("the graph holds the tables at other positions than their snapshots")
+		a.mayHaveWritten = false
+		why := "the graph holds the tables at other positions than their snapshots"
+		if job.Kind == model.FoundryGraphJobReload {
+			return reloadUnsupported(why)
+		}
+		return unsupported(why)
 	default:
 		if err := sweepFailure(result, r.cfg.Host.Local); err != nil {
 			return err
@@ -1175,6 +1232,17 @@ func (r *runner) callIngest(ctx context.Context, job *model.FoundryGraphJob, req
 	if err != nil {
 		return ontologyagent.IngestResult{}, fmt.Errorf("encode ingest request: %w", err)
 	}
+	// A reload records, before its first Ingest, that the job may have
+	// written its load from here on: its failure then queues a full load.
+	if job.Kind == model.FoundryGraphJobReload && !a.mayHaveWritten {
+		switch err := r.db.MarkFoundryGraphJobTouched(ctx, job.ID, r.workerID); {
+		case errors.Is(err, foundrystore.ErrNotFound):
+			return ontologyagent.IngestResult{}, retry("the job's lease was lost", err)
+		case err != nil:
+			return ontologyagent.IngestResult{}, retry("could not record the reload's start; Helix will retry", err)
+		}
+	}
+	a.mayHaveWritten = true
 	ingestStart := r.now()
 	streamed := false
 	raw, err := r.agent.Ingest(ctx, body, func(e json.RawMessage) error {

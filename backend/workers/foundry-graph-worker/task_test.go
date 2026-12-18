@@ -341,6 +341,13 @@ type memStore struct {
 	// reconciles are the versions a move of the load in place records, which
 	// ReconcileFoundryLoadMarker puts the load at.
 	reconciles map[string]bool
+	// touched are the jobs MarkFoundryGraphJobTouched marked, touchErr its
+	// answer; dropped are the loads whose move row DropFoundryLoadMove
+	// dropped, dropErr its answer.
+	touched  []string
+	touchErr error
+	dropped  []string
+	dropErr  error
 	// versions are versions beside version, by id.
 	versions map[string]*model.OntologyVersion
 	// moveOwed is the move in place the load owes, and moves what the jobs
@@ -521,10 +528,41 @@ func (s *memStore) OweFoundryAskingResends(_ context.Context, job *model.Foundry
 	return true, nil
 }
 
-func (s *memStore) ReconcileFoundryLoadMarker(_ context.Context, _, storedVersion string) (bool, error) {
+// ReconcileFoundryLoadMarker answers reconciles; a marker reconciled at the
+// version the load's row names is a fold whose drop was lost, whose move row
+// goes, as the store drops it.
+func (s *memStore) ReconcileFoundryLoadMarker(_ context.Context, loadID, storedVersion string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.reconciles[storedVersion], nil
+	reconciled := s.reconciles[storedVersion]
+	if load := s.loads[loadID]; reconciled && load != nil && load.VersionLabel() == storedVersion {
+		load.MarkerVersion = load.Version
+	}
+	return reconciled, nil
+}
+
+func (s *memStore) MarkFoundryGraphJobTouched(_ context.Context, id, _ string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.touchErr != nil {
+		return s.touchErr
+	}
+	s.touched = append(s.touched, id)
+	return nil
+}
+
+// DropFoundryLoadMove drops the load's move row: its marker is at its version.
+func (s *memStore) DropFoundryLoadMove(_ context.Context, _, _, loadID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dropErr != nil {
+		return s.dropErr
+	}
+	s.dropped = append(s.dropped, loadID)
+	if load := s.loads[loadID]; load != nil {
+		load.MarkerVersion = load.Version
+	}
+	return nil
 }
 
 func (s *memStore) EndFoundryLoadResend(_ context.Context, _, _ string, end model.FoundryResendEnd) error {
