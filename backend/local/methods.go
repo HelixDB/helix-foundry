@@ -82,6 +82,7 @@ var methods = map[string]check{
 	foundry("CreateFoundryOntology"):                 checkTenant,
 	foundry("GetFoundryOntology"):                    checkWorkspace,
 	foundry("DeleteFoundryOntology"):                 checkOntology,
+	foundry("UpdateFoundryOntology"):                 checkOntology,
 	foundry("ListOntologyVersions"):                  checkWorkspace,
 	foundry("GetCurrentOntologyVersion"):             checkWorkspace,
 	foundry("CreateFoundryOntologyDocument"):         checkOntology,

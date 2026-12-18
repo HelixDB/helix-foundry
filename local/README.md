@@ -327,6 +327,24 @@ The delete is refused (400, `FAILED_PRECONDITION`, saying why) and changes nothi
 
 A sync that started just as the delete began is waited for a few seconds; if it is still running the call answers 409 (`ABORTED`), the workspace stays out of the lists, every call that names it is refused and none of its connectors syncs again, and the same request finishes the delete once the sync ends. A delete refused once it had begun (an ontology made just as it began) leaves the workspace as it was, so the ontology can be deleted first. A team install has one workspace and refuses the call.
 
+## Hold an ontology's refreshes
+
+An ontology refreshes by itself (`autoRefresh`, on by default): when a sync changes a table its current load reads, it loads the current version again. To change a connection without that reaching the current load (say, drop a table and generate a version that no longer maps it), turn one ontology's refresh off first, with the owner token loaded as in [Connect your agent](#connect-your-agent) and the IDs from `GET /v1/workspaces` and `GET /v1/workspaces/WORKSPACE_ID/foundry/ontologies`:
+
+```sh
+curl --fail-with-body -X PATCH http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/ontologies/ONTOLOGY_ID \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"autoRefresh":false}'
+```
+
+Its `autoRefresh` then reads `false` and a refresh it owed is forgotten (`refreshDueAt` is unset); later syncs owe it none, while other ontologies refresh as before. A refresh already queued or running still runs: once due, a refresh is queued within moments of the sync that owed it, so turn refresh off before the sync. To stop one that is still being written, cancel its load (the Loads page's Cancel load, or the call below with its id from `GET .../loads`): what it wrote is deleted and the current load keeps serving. Loads you start yourself still run, and so does the one full reload a release may owe every current load at its first start. `{"autoRefresh":true}` turns it back on: the next sync that changes a table it reads owes a refresh again. An agent's key may not change it.
+
+```sh
+curl --fail-with-body -X POST http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/ontologies/ONTOLOGY_ID/loads/LOAD_ID:cancel \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN"
+```
+
 ## Ports
 
 The site must stay on `http://localhost:3000` and the store on `http://localhost:8333`: the site refuses any other host, and documents upload to the address Foundry signs. To move them, edit `local/compose.yaml`:

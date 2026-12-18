@@ -151,7 +151,7 @@ func run(parent context.Context, cfg *Config) error {
 			return err
 		}
 	}
-	directorySvc := directory.NewService(dir, cfg.Local.HelixURL, helixgateway.NewHTTPClient(directory.QueryTimeout))
+	directorySvc := directory.NewService(dir, cfg.Local.HelixURL, helixgateway.NewHTTPClient(directory.QueryTimeout, 0))
 	if team {
 		directorySvc.EnableTeam(cfg.teamPolicy(), cfg.Local.Team.WorkspaceName)
 	}

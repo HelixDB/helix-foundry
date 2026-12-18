@@ -6,8 +6,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -235,6 +239,29 @@ func TestReadProxy(t *testing.T) {
 		resp := postRead(t, p.URL(), register(t, p, ctx, "tenant-1"), []byte(readQueryBody), nil)
 		if body, _ := io.ReadAll(resp.Body); resp.StatusCode != 200 || string(body) != `{"ok":1}` || len(g.sent()) != 2 {
 			t.Fatalf("response = %d %s after %d queries", resp.StatusCode, body, len(g.sent()))
+		}
+	})
+
+	// A read this host had no local port to connect for is relayed as this
+	// host's failure; one the database refused, as the database's.
+	t.Run("says whose failure a read that never connected was", func(t *testing.T) {
+		dial := func(err error) error {
+			return &url.Error{Op: "Post", URL: "https://gw.example/v2/query", Err: &net.OpError{Op: "dial", Net: "tcp", Err: err}}
+		}
+		for name, tc := range map[string]struct {
+			err   error
+			local bool
+		}{
+			"no local port":         {dial(os.NewSyscallError("connect", syscall.EADDRNOTAVAIL)), true},
+			"refused":               {dial(os.NewSyscallError("connect", syscall.ECONNREFUSED)), false},
+			"no port past the dial": {&url.Error{Op: "Post", URL: "https://gw.example/v2/query", Err: &net.OpError{Op: "read", Net: "tcp", Err: syscall.EADDRNOTAVAIL}}, false},
+		} {
+			p := serveReadOnly(t, &scripted{answers: []answered{{err: tc.err}}}, 0)
+			resp := postRead(t, p.URL(), register(t, p, ctx, "tenant-1"), []byte(readQueryBody), nil)
+			body, _ := io.ReadAll(resp.Body)
+			if resp.StatusCode != http.StatusBadGateway || strings.Contains(string(body), LocalFailureText) != tc.local {
+				t.Fatalf("%s: response = %d %s", name, resp.StatusCode, body)
+			}
 		}
 	})
 
