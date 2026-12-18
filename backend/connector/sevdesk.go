@@ -196,6 +196,12 @@ func sevdeskTableNamed(name string) (sevdeskTable, bool) {
 // or a sync asks (besides the bookkeeping system version); none is every
 // table. Unreadable is each such table with why; nil (settings never
 // tested) has a sync ask sevdesk itself, as a test does.
+//
+// Settings are read strictly: a field this binary doesn't know makes them
+// unreadable, a permanent failure. A binary from before Tables so refuses a
+// connector that chose tables, and pauses it; a rollback past Tables first
+// removes the field (JSON_REMOVE(config, '$.tables')), which reads every
+// table, as before.
 type SevdeskSettings struct {
 	Tables     []string          `json:"tables,omitempty"`
 	Unreadable map[string]string `json:"unreadable"`

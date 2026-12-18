@@ -292,6 +292,25 @@ func TestSevdeskPrepare(t *testing.T) {
 	}
 }
 
+// TestSevdeskSettingsStrict pins what a rollback runs into: settings with a
+// field the binary doesn't know are refused for good, while settings with
+// the field removed (the rollback's step) read as every table.
+func TestSevdeskSettingsStrict(t *testing.T) {
+	_, err := sevdeskSettingsOf(json.RawMessage(`{"tables":["vouchers"],"later":1,"unreadable":{}}`))
+	var invalidErr *InvalidError
+	if !errors.As(err, &invalidErr) || invalidErr.Message != "these sevdesk settings can't be read; enter the API token again" {
+		t.Fatalf("a field it doesn't know: %v", err)
+	}
+	s, err := sevdeskSettingsOf(json.RawMessage(`{"unreadable":{"accounts":"bookkeeping system 1.0"}}`))
+	if err != nil || len(s.Tables) != 0 || !s.chosen("vouchers") || !s.chosen("accounts") {
+		t.Fatalf("settings without tables = %+v, %v", s, err)
+	}
+	s, err = sevdeskSettingsOf(json.RawMessage(`{"tables":["vouchers"],"unreadable":{}}`))
+	if err != nil || !s.chosen("vouchers") || s.chosen("accounts") {
+		t.Fatalf("settings with tables = %+v, %v", s, err)
+	}
+}
+
 func TestSevdeskDiscover(t *testing.T) {
 	ctx := context.Background()
 	t.Run("a test lists every table with previews and records what it read", func(t *testing.T) {
