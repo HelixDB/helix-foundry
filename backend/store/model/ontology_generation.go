@@ -2,6 +2,8 @@ package model
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -337,6 +339,15 @@ type OntologyGenerationTable struct {
 	ConnectorID string `json:"connector_id"`
 	Table       string `json:"table"`
 	SyncID      string `json:"sync_id"`
+}
+
+// TableSourceID is the id the agent knows a connector table by: the first 8
+// bytes of SHA-256 of the connector id, NUL and the table, so every turn and
+// question names one connector table alike, and a version's mappings name it
+// so (MappedSources).
+func TableSourceID(connectorID, table string) string {
+	sum := sha256.Sum256([]byte(connectorID + "\x00" + table))
+	return "src_" + hex.EncodeToString(sum[:8])
 }
 
 // OntologyGenerationDocument is a table file a generation drafts from, and

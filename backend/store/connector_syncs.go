@@ -691,9 +691,12 @@ func (s *mysqlDB) PruneConnectorTables(ctx context.Context, workspaceID, connect
 // names. In the same transaction each live ontology with refresh on whose
 // current load reads one owes a refresh due now (OweFoundryRefreshes), as a
 // deleted connector's do: the refresh no longer reads the tables, which
-// takes their rows out of its graph. An ontology with refresh off keeps them
-// until its next load. Like every write of what loads read, it locks the
-// workspace's live ontologies before the connector.
+// takes their rows out of its graph when its version doesn't map them; while
+// it maps one, the refresh fails for good naming it, and the current load
+// serves on until the version is revised or the table is synced again. An
+// ontology with refresh off keeps them until its next load. Like every
+// write of what loads read, it locks the workspace's live ontologies before
+// the connector.
 func (s *mysqlDB) DropExcludedConnectorTables(ctx context.Context, workspaceID, connectorID string, excluded []string, syncID, workerID string) ([]string, error) {
 	var removed []string
 	err := s.withConnectorSyncLease(ctx, syncID, workerID, func(sqlTx *sql.Tx) (err error) {

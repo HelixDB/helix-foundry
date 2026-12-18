@@ -27,7 +27,9 @@ import (
 	"github.com/helixdb/helix-foundry/backend/ai/detect"
 	"github.com/helixdb/helix-foundry/backend/local"
 	"github.com/helixdb/helix-foundry/backend/local/directory"
+	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // freeAddr is a loopback address no one listens on, for a listener the test
@@ -158,7 +160,7 @@ func TestFrontServesTheDirectory(t *testing.T) {
 		_, _ = w.Write([]byte(`{"tenant":"` + r.Header.Get("X-Helix-Tenant-ID") + `"}`))
 	}))
 	defer helix.Close()
-	rest, _, _, _ := startFront(t, helix.URL)
+	rest, _, _, db := startFront(t, helix.URL)
 
 	var refused map[string]any
 	if code := call(t, "GET", rest+"/v1/whoami", "", nil, &refused); code != http.StatusUnauthorized || refused["code"] != float64(16) {
@@ -283,6 +285,37 @@ func TestFrontServesTheDirectory(t *testing.T) {
 	if fmt.Sprint(entries) != fmt.Sprint(want) {
 		t.Fatalf("audit log = %+v, want %+v", entries, want)
 	}
+
+	// The owner deletes a disposable workspace, and its connector, at the
+	// WFE's route; the other workspace stays.
+	var other map[string]any
+	if code := call(t, "POST", rest+"/v1/workspaces", siteToken, map[string]any{"slug": "connector-test", "region": "local"}, &other); code != http.StatusOK {
+		t.Fatalf("create workspace: %d %v", code, other)
+	}
+	otherID := other["id"].(string)
+	if err := store.NewMySQL(db, local.Workspaces{}).CreateConnector(context.Background(), &model.Connector{ID: id.New(), WorkspaceID: otherID,
+		Kind: "stripe", Name: "Stripe", Config: json.RawMessage(`{}`), SecretCiphertext: []byte("sealed"), SecretKeyID: "k1"}); err != nil {
+		t.Fatal(err)
+	}
+	var connectors struct{ Connectors []map[string]any }
+	if code := call(t, "GET", rest+"/v1/workspaces/"+otherID+"/foundry/connectors", siteToken, nil, &connectors); code != http.StatusOK || len(connectors.Connectors) != 1 {
+		t.Fatalf("connectors: %d %+v", code, connectors)
+	}
+	var deleted map[string]any
+	if code := call(t, "DELETE", rest+"/v1/workspaces/"+otherID, siteToken, nil, &deleted); code != http.StatusOK ||
+		deleted["id"] != otherID || deleted["status"] != "RESOURCE_STATUS_DELETED" {
+		t.Fatalf("delete workspace: %d %v", code, deleted)
+	}
+	if code := call(t, "GET", rest+"/v1/workspaces/"+otherID+"/foundry/connectors", siteToken, nil, &refused); code != http.StatusForbidden {
+		t.Fatalf("a deleted workspace's connectors: %d %v", code, refused)
+	}
+	if code := call(t, "DELETE", rest+"/v1/workspaces/"+otherID, siteToken, nil, &refused); code != http.StatusBadRequest || refused["code"] != float64(9) {
+		t.Fatalf("delete again: %d %v", code, refused)
+	}
+	if code := call(t, "GET", rest+"/v1/workspaces?page.size=200", siteToken, nil, &list); code != http.StatusOK ||
+		len(list.Workspaces) != 1 || list.Workspaces[0]["id"] != wsID {
+		t.Fatalf("list workspaces: %d %+v", code, list)
+	}
 }
 
 // The site's calls of Foundry's API go to FoundryService, behind the same
@@ -317,6 +350,58 @@ func TestFrontServesFoundry(t *testing.T) {
 	if code := call(t, "GET", rest+"/v1/foundry/plans", siteToken, nil, &plans); code != http.StatusBadRequest ||
 		!strings.Contains(fmt.Sprint(plans["details"]), "LOCAL_MODE_UNSUPPORTED") {
 		t.Fatalf("plans: %d %v", code, plans)
+	}
+}
+
+// The owner holds an ontology's refreshes over REST as local/README.md
+// says, PATCHing {"autoRefresh":false} with the owner token: the refresh it
+// owed is forgotten, and {"autoRefresh":true} turns it back on.
+func TestFrontHoldsAnOntologysRefreshes(t *testing.T) {
+	rest, _, _, db := startFront(t, "http://helix:8080")
+	var ws map[string]any
+	if code := call(t, "POST", rest+"/v1/workspaces", siteToken, map[string]any{"slug": "acme", "displayName": "Acme", "region": "local"}, &ws); code != http.StatusOK {
+		t.Fatalf("create workspace: %d %v", code, ws)
+	}
+	const ontologyID = "01J0000000000000000000000O"
+	if err := store.NewMySQL(db, local.Workspaces{}).CreateFoundryOntology(context.Background(), &model.FoundryOntology{ID: ontologyID,
+		WorkspaceID: ws["id"].(string), Name: "Sales", ProjectID: "01J0000000000000000000000P", TenantID: "01J0000000000000000000000T",
+		ClientToken: "sales"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE foundry_ontologies SET refresh_due_at=NOW(6) WHERE id=?`, ontologyID); err != nil {
+		t.Fatal(err)
+	}
+	held := func() (on bool, due bool) {
+		t.Helper()
+		var at sql.NullTime
+		if err := db.QueryRow(`SELECT auto_refresh, refresh_due_at FROM foundry_ontologies WHERE id=?`, ontologyID).Scan(&on, &at); err != nil {
+			t.Fatal(err)
+		}
+		return on, at.Valid
+	}
+	url := rest + "/v1/workspaces/" + ws["id"].(string) + "/foundry/ontologies/" + ontologyID
+	var refused map[string]any
+	if code := call(t, "PATCH", url, siteToken, map[string]any{}, &refused); code != http.StatusBadRequest {
+		t.Fatalf("nothing to change: %d %v", code, refused)
+	}
+	var got struct {
+		Ontology struct {
+			AutoRefresh  bool
+			RefreshDueAt *string
+		}
+	}
+	if code := call(t, "PATCH", url, siteToken, map[string]any{"autoRefresh": false}, &got); code != http.StatusOK ||
+		got.Ontology.AutoRefresh || got.Ontology.RefreshDueAt != nil {
+		t.Fatalf("off: %d %+v", code, got)
+	}
+	if on, due := held(); on || due {
+		t.Fatalf("off: auto_refresh %v, due %v", on, due)
+	}
+	if code := call(t, "PATCH", url, siteToken, map[string]any{"autoRefresh": true}, &got); code != http.StatusOK || !got.Ontology.AutoRefresh {
+		t.Fatalf("on: %d %+v", code, got)
+	}
+	if on, due := held(); !on || due {
+		t.Fatalf("on: auto_refresh %v, due %v", on, due)
 	}
 }
 

@@ -788,6 +788,10 @@ func (r *runner) people(ctx context.Context, job *model.FoundryGraphJob, version
 // tables resolves the version's generation's tables to the snapshots the
 // job pinned, and its table files still uploaded in the version's sets to
 // their reads (documentTables), as local files under the agent's files root.
+// A table its mappings read that is no longer synced fails the load for good,
+// naming it, as a mapped table file that is gone does, before anything is
+// pinned or written: a refresh that fails so leaves the current load serving
+// as it was. A table they don't read is left out.
 // The job's first call pins the newest snapshot of each table, before
 // downloading any (SnapshotCache.Pinned), and sets job.Sources; every later
 // call, in that attempt or another, reads those. So a load's People
@@ -805,7 +809,11 @@ func (r *runner) tables(ctx context.Context, job *model.FoundryGraphJob, version
 	if err != nil {
 		return nil, retry("could not read the synced data; Helix will retry", err)
 	}
-	files, err := r.documentTables(ctx, job, version, def, gen)
+	mapped, err := model.MappedSources(def.MappingsTOML)
+	if err != nil {
+		return nil, permanent("the version's mappings can't be read", err)
+	}
+	files, err := r.documentTables(ctx, job, version, mapped, gen)
 	if err != nil {
 		return nil, err
 	}
@@ -819,10 +827,10 @@ func (r *runner) tables(ctx context.Context, job *model.FoundryGraphJob, version
 		}
 		return nil
 	}
-	sources, pins, err := r.snapshots.Pinned(ctx, job.WorkspaceID, gen.Input.Tables, files, job.Sources, pin)
+	sources, pins, err := r.snapshots.Pinned(ctx, job.WorkspaceID, gen.Input.Tables, files, mapped, job.Sources, pin)
 	var genFailure *ontologygen.Failure
 	if errors.As(err, &genFailure) {
-		return nil, &failure{Message: genFailure.Message, Permanent: genFailure.Permanent, Err: genFailure.Err}
+		return nil, &failure{Message: clip(genFailure.Message), Permanent: genFailure.Permanent, Err: genFailure.Err}
 	}
 	if err != nil {
 		return nil, retry("could not read the synced data; Helix will retry", err)
@@ -898,9 +906,10 @@ func (r *runner) update(ctx context.Context, job *model.FoundryGraphJob, phase m
 
 // documentTables are the table files the version's generation recorded that
 // are still uploaded, read and in the version's sets, which the load reads
-// as tables. A file its mappings read that is gone fails the load for good:
-// the version maps a table that is no longer there, until it is revised.
-func (r *runner) documentTables(ctx context.Context, job *model.FoundryGraphJob, version *model.OntologyVersion, def ontologyagent.Definition,
+// as tables. A file its mappings read (mapped, model.MappedSources) that is
+// gone fails the load for good: the version maps a table that is no longer
+// there, until it is revised.
+func (r *runner) documentTables(ctx context.Context, job *model.FoundryGraphJob, version *model.OntologyVersion, mapped []string,
 	gen *model.OntologyGeneration) ([]ontologyagent.DocumentTable, error) {
 	if len(gen.Input.Documents) == 0 {
 		return nil, nil
@@ -912,13 +921,6 @@ func (r *runner) documentTables(ctx context.Context, job *model.FoundryGraphJob,
 	files, gone, err := ontologyagent.ResolveDocumentTables(ctx, r.db, job.WorkspaceID, gen.Input.Documents, scope)
 	if err != nil {
 		return nil, retry("could not read the version's files; Helix will retry", err)
-	}
-	if len(gone) == 0 {
-		return files, nil
-	}
-	mapped, err := ontologyagent.MappedSources(def.MappingsTOML)
-	if err != nil {
-		return nil, permanent("the version's mappings can't be read", err)
 	}
 	for _, g := range gone {
 		if slices.Contains(mapped, g.ID) {
@@ -1031,8 +1033,25 @@ func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version
 		if err := sweepFailure(result, r.cfg.Host.Local); err != nil {
 			return err
 		}
+		if err := hostFailure(result.Error); err != nil {
+			return err
+		}
 		return retry("the database refused a write; Helix will retry", errors.New(result.Error))
 	}
+}
+
+// hostFailure words a store failure the graph proxy answered for a query
+// this host had no local port or file to open a connection for
+// (graphproxy.LocalFailureText, which the agent's error carries), nil for
+// any other: the write never left this host, so neither the database
+// refused it nor may it have landed. It is tied to the failure the agent
+// reports, never to another query of the attempt.
+func hostFailure(storeError string) error {
+	if !strings.Contains(storeError, graphproxy.LocalFailureText) {
+		return nil
+	}
+	return retry("Foundry's host ran out of connections to the database (no local port or file free); Helix will retry",
+		errors.New(storeError))
 }
 
 // sweepFailed opens the agent's error for the constraint sweep that follows
@@ -1063,6 +1082,9 @@ func inDoubt(result ontologyagent.IngestResult, local bool) error {
 	if err := sweepFailure(result, local); err != nil {
 		return err
 	}
+	if err := hostFailure(result.Error); err != nil {
+		return err
+	}
 	return retry("a write may not have landed; Helix will retry once the database settles",
 		fmt.Errorf("mapping %s pass %s chunk %d: %s", result.Mapping, result.Pass, result.Chunk, result.Error))
 }
@@ -1083,6 +1105,10 @@ func sweepFailure(result ontologyagent.IngestResult, local bool) error {
 			message += " (raising FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS, with FOUNDRY_GRAPH_LEASE and FOUNDRY_GRAPH_RETRY_BACKOFF at least twice it, gives it longer)"
 		}
 		return retry(message, errors.New(result.Error))
+	}
+	if strings.Contains(result.Error, graphproxy.LocalFailureText) {
+		return retry("the rows were written, but Foundry's host ran out of connections to the database for the constraint sweep after the write "+
+			"(no local port or file free); Helix will retry", errors.New(result.Error))
 	}
 	if result.Status == ontologyagent.IngestOutcomeUnknown {
 		return retry("the rows were written, but the constraint sweep after the write could not reach the database; Helix will retry",
@@ -2312,9 +2338,15 @@ func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def ontol
 	case ontologyagent.ExtractCancelled:
 		return false, retry("the load was stopped; Helix will retry", nil)
 	case ontologyagent.ExtractOutcomeUnknown:
+		if err := hostFailure(result.Error); err != nil {
+			return false, err
+		}
 		return false, retry("a document's write may not have landed; Helix will retry once the database settles",
 			fmt.Errorf("document %s: %s", result.DocID, result.Error))
 	default:
+		if err := hostFailure(result.Error); err != nil {
+			return false, err
+		}
 		return false, retry("the database refused a write; Helix will retry", errors.New(result.Error))
 	}
 }
@@ -2379,8 +2411,14 @@ func (r *runner) deleteLoad(ctx context.Context, job *model.FoundryGraphJob, a *
 	case ontologyagent.DeleteLoadCancelled:
 		return retry("the delete was stopped; Helix will retry", nil)
 	case ontologyagent.DeleteLoadOutcomeUnknown:
+		if err := hostFailure(result.Error); err != nil {
+			return err
+		}
 		return retry("a delete may not have landed; Helix will retry", fmt.Errorf("label %s: %s", result.Label, result.Error))
 	default:
+		if err := hostFailure(result.Error); err != nil {
+			return err
+		}
 		return retry("the database refused a delete; Helix will retry", errors.New(result.Error))
 	}
 }

@@ -190,6 +190,150 @@ func (s *Store) CreateWorkspace(ctx context.Context, w Workspace) error {
 	return err
 }
 
+// ErrWorkspaceDeleted refuses deleting a workspace that is deleted already.
+var ErrWorkspaceDeleted = errors.New("directory: the workspace is deleted")
+
+// DeleteGuard is what the store asks of Foundry as it marks a workspace
+// deleting and deleted, in the transaction that holds the workspace's row.
+type DeleteGuard interface {
+	// Holds refuses, with a FailedPrecondition status, while the workspace
+	// holds what must go before it (tenants are its databases' ids).
+	Holds(ctx context.Context, tx *sql.Tx, workspaceID string, tenants []string) error
+	// Stop stops Foundry's work for the workspace as it is marked deleting,
+	// or refuses with a FailedPrecondition status.
+	Stop(ctx context.Context, tx *sql.Tx, workspaceID string) error
+}
+
+// refused reports whether err is a guard's refusal.
+func refused(err error) bool { return status.Code(err) == codes.FailedPrecondition }
+
+// StartDeletingWorkspace marks the live workspace with id deleting, under
+// its row's lock, once guard holds nothing back and has stopped Foundry's
+// work for it (a refusal leaves it live). Foundry treats a workspace being
+// deleted as gone (store.Workspaces). One being deleted already, a delete
+// that stopped halfway, is checked again: guard's refusal makes it live
+// again, so what holds it back can be deleted, and otherwise it goes on as
+// it is. It returns the ids of the workspace's databases: store.ErrNotFound
+// when it is absent, ErrWorkspaceDeleted when it is deleted.
+func (s *Store) StartDeletingWorkspace(ctx context.Context, id string, guard DeleteGuard) ([]string, error) {
+	var tenants []string
+	var refusal error
+	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		w, err := scanWorkspace(tx.QueryRowContext(ctx, `SELECT `+workspaceColumns+` FROM workspaces WHERE id = ? FOR UPDATE`, id))
+		switch {
+		case err != nil:
+			return err
+		case w.DeletedAt != nil || w.Status == StatusDeleted:
+			return ErrWorkspaceDeleted
+		}
+		if tenants, err = workspaceTenants(ctx, tx, id); err != nil {
+			return err
+		}
+		if err := guard.Holds(ctx, tx, id, tenants); err != nil {
+			if w.Status == StatusDeleting && refused(err) {
+				refusal = err
+				return reviveWorkspace(ctx, tx, id)
+			}
+			return err
+		}
+		if w.Status == StatusDeleting {
+			return nil
+		}
+		if err := guard.Stop(ctx, tx, id); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE workspaces SET status = ? WHERE id = ?`, StatusDeleting, id)
+		return err
+	})
+	if err == nil {
+		err = refusal
+	}
+	return tenants, err
+}
+
+// FinishDeletingWorkspace ends the delete of the workspace with id, being
+// deleted, once guard holds nothing back (a refusal makes it live again):
+// status deleted and deleted_at now, as a hosted control plane's delete
+// ends, its projects and databases deleted with it, and their slugs given
+// back for new ones to take. Their rows stay. It returns the workspace,
+// deleted, as it was named, and the ids of its databases:
+// store.ErrNotFound when it is absent, ErrWorkspaceDeleted when it is
+// deleted already or not being deleted.
+func (s *Store) FinishDeletingWorkspace(ctx context.Context, id string, guard DeleteGuard) (Workspace, []string, error) {
+	var w Workspace
+	var tenants []string
+	var refusal error
+	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		var err error
+		w, err = scanWorkspace(tx.QueryRowContext(ctx, `SELECT `+workspaceColumns+` FROM workspaces WHERE id = ? FOR UPDATE`, id))
+		if err != nil {
+			return err
+		}
+		if w.DeletedAt != nil || w.Status != StatusDeleting {
+			return ErrWorkspaceDeleted
+		}
+		if tenants, err = workspaceTenants(ctx, tx, id); err != nil {
+			return err
+		}
+		// Something made while the delete went on (a call that passed its
+		// check before the workspace was marked deleting) holds it back.
+		if err := guard.Holds(ctx, tx, id, tenants); err != nil {
+			if refused(err) {
+				refusal = err
+				return reviveWorkspace(ctx, tx, id)
+			}
+			return err
+		}
+		// A deleted row's slug is "~" and its id, which no live workspace's
+		// can be (validSlug), so its own is free to reuse.
+		for _, stmt := range []string{
+			`UPDATE workspaces SET status = 'deleted', deleted_at = CURRENT_TIMESTAMP(6), slug = CONCAT('~', id) WHERE id = ?`,
+			`UPDATE projects SET deleted_at = COALESCE(deleted_at, CURRENT_TIMESTAMP(6)), slug = CONCAT('~', id)
+WHERE workspace_id = ?`,
+			`UPDATE tenants SET status = 'deleted', deleted_at = COALESCE(deleted_at, CURRENT_TIMESTAMP(6)), slug = CONCAT('~', id)
+WHERE workspace_id = ?`,
+		} {
+			if _, err := tx.ExecContext(ctx, stmt, id); err != nil {
+				return err
+			}
+		}
+		return tx.QueryRowContext(ctx, `SELECT updated_at, deleted_at FROM workspaces WHERE id = ?`, id).Scan(&w.UpdatedAt, &w.DeletedAt)
+	})
+	switch {
+	case err != nil:
+		return Workspace{}, nil, err
+	case refusal != nil:
+		return Workspace{}, tenants, refusal
+	}
+	w.Status = StatusDeleted
+	return w, tenants, nil
+}
+
+// reviveWorkspace makes a workspace being deleted live again, in tx.
+func reviveWorkspace(ctx context.Context, tx *sql.Tx, id string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE workspaces SET status = ? WHERE id = ? AND status = ?`, StatusActive, id, StatusDeleting)
+	return err
+}
+
+// workspaceTenants returns the ids of a workspace's databases, deleted ones
+// too, in tx.
+func workspaceTenants(ctx context.Context, tx *sql.Tx, id string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM tenants WHERE workspace_id = ? ORDER BY id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var tenants []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return nil, err
+		}
+		tenants = append(tenants, t)
+	}
+	return tenants, rows.Err()
+}
+
 const projectColumns = `id, workspace_id, slug, display_name, created_at, updated_at, deleted_at`
 
 func scanProject(row scanner) (Project, error) {

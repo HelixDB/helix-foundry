@@ -86,12 +86,14 @@ type amazonFake struct {
 	settled      []amazonFakeSettlement
 	settledSince time.Time
 	txs          []map[string]any
-	emptyPage    bool // listTransactions answers an empty first page with a token
+	emptyPage    bool          // listTransactions answers an empty first page with a token
+	txMargin     time.Duration // listTransactions also refuses a postedAfter less than this after two years back
 	groups       []string
 	inventory    []string
 	kioskPages   int
 	kioskEmpty   bool
 	kioskEnd     string         // every query ends so: CANCELLED, or FATAL with an error document
+	kioskNoASIN  bool           // a by-ASIN result also holds a group without an ASIN
 	invalid      map[string]int // an operation's next answers are 400
 	foreignDocs  bool           // report documents are on another host
 	extraTab     bool           // the FBA returns report has a row with an extra value
@@ -290,6 +292,9 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 		started := time.Now().AddDate(0, 0, -14).UTC().Truncate(time.Second)
 		after, _ := time.Parse(time.RFC3339, r.URL.Query().Get("FinancialEventGroupStartedAfter"))
 		before, _ := time.Parse(time.RFC3339, r.URL.Query().Get("FinancialEventGroupStartedBefore"))
+		if after.Before(time.Now().AddDate(-2, 0, 0)) {
+			f.t.Errorf("payouts asked for from %s, over two years back: Amazon answers nothing", after)
+		}
 		for _, id := range f.groups {
 			if started.Before(after) || (!before.IsZero() && !started.Before(before)) {
 				continue
@@ -427,6 +432,10 @@ func (f *amazonFake) listReports(w http.ResponseWriter, q url.Values) {
 func (f *amazonFake) transactions(w http.ResponseWriter, q url.Values) {
 	after, _ := time.Parse(time.RFC3339, q.Get("postedAfter"))
 	before, _ := time.Parse(time.RFC3339, q.Get("postedBefore"))
+	if after.Before(time.Now().AddDate(-2, 0, 0).Add(f.txMargin)) {
+		f.json(w, http.StatusBadRequest, amazonFakeError("InvalidInput", "Start date cannot be before 2 years from now", ""))
+		return
+	}
 	if before.Sub(after) > 180*24*time.Hour {
 		f.json(w, http.StatusOK, map[string]any{"payload": map[string]any{"transactions": []any{}}}) // as Amazon: empty, no error
 		return
@@ -496,6 +505,9 @@ func (f *amazonFake) file(w http.ResponseWriter, id string) {
 		group := `"groupByKey":{"marketplaceId":"` + marketplace + `"}`
 		if strings.Contains(query, "asin parentAsin") {
 			group = `"groupByKey":{"marketplaceId":"` + marketplace + `","asin":"B0001-` + id + `","parentAsin":"P1","brand":"Acme"}`
+			if f.kioskNoASIN {
+				group = `"groupByKey":{"marketplaceId":"` + marketplace + `","asin":null,"brand":"Acme"},"metrics":{"sales":{"unitsOrdered":{"value":1}}}},{` + group
+			}
 		}
 		_, _ = fmt.Fprintf(w, `{"startDate":%q,"endDate":%q,"metrics":[{%s,"metrics":{"sales":{"orderedProductSales":{"amount":{"amount":120.5,"currencyCode":"EUR"}},`+
 			`"unitsOrdered":{"value":3},"ordersShippedWithRevenue":{"unitsWithValue":{"units":2,"value":{"amount":80,"currencyCode":"EUR"}}}},`+
@@ -1023,6 +1035,81 @@ func TestAmazonSellerSync(t *testing.T) {
 			}
 		}
 	})
+	t.Run("finances and sales and traffic: a history start past two years reads what Amazon lists and keeps the stored rows older", func(t *testing.T) {
+		now := time.Now().UTC()
+		floor := amazonFinanceFloor(now).Format(time.DateOnly)
+		kiosk := now.Truncate(24*time.Hour).AddDate(-2, 0, 1).Format(time.DateOnly)
+		for _, c := range []struct {
+			table, kept string
+			rows        int
+		}{
+			{"transactions", "before " + floor + " posted_date", 6},
+			{"financial_event_groups", "before " + floor + " group_start", 2},
+			{"sales_traffic_daily", "before " + kiosk + " date", 2},
+			{"sales_traffic_asin_daily", "before " + kiosk + " date", 2},
+		} {
+			for _, extra := range []string{"", `,"history_start":"2020-01-01"`} {
+				f := newAmazonFake(t)
+				// Amazon may refuse a start under a day after two years back:
+				// a window's later pages send it while the read goes on.
+				f.txMargin = 23 * time.Hour
+				k := f.kind()
+				sink := &rowSink{}
+				if _, err := k.Sync(context.Background(), amazonTestSource(k, t, extra), Table{Name: c.table}, sink); err != nil {
+					t.Fatalf("%s %q: %v", c.table, extra, err)
+				}
+				if len(sink.rows) != c.rows || sink.window != c.kept {
+					t.Fatalf("%s %q: %d rows, kept %q, want %q", c.table, extra, len(sink.rows), sink.window, c.kept)
+				}
+			}
+			// A year of history asks for what Amazon serves, so a full read
+			// keeps nothing it doesn't write again.
+			f := newAmazonFake(t)
+			k := f.kind()
+			sink := &rowSink{}
+			extra := `,"history_start":"` + now.AddDate(-1, 0, 0).Format(time.DateOnly) + `"`
+			if _, err := k.Sync(context.Background(), amazonTestSource(k, t, extra), Table{Name: c.table}, sink); err != nil || sink.unwritten {
+				t.Fatalf("%s: a year of history kept stored rows (%v) or failed: %v", c.table, sink.unwritten, err)
+			}
+		}
+		f := newAmazonFake(t)
+		k := f.kind()
+		r, err := k.read(context.Background(), amazonTestSource(k, t, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []map[string]any
+		collect := func(row map[string]any) error {
+			got = append(got, row)
+			return nil
+		}
+		if err := r.transactions(context.Background(), time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC), time.Now(), collect); err != nil || len(got) != 6 {
+			t.Fatalf("transactions from 2015: %d rows, %v", len(got), err)
+		}
+		got = nil
+		if err := r.eventGroups(context.Background(), time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC), time.Now(), collect); err != nil || len(got) != 2 {
+			t.Fatalf("payouts from 2015: %d rows, %v", len(got), err)
+		}
+	})
+	t.Run("settlements: a full read keeps the stored lines it doesn't read again", func(t *testing.T) {
+		f := newAmazonFake(t)
+		k := f.kind()
+		for _, extra := range []string{"", `,"history_start":"` + time.Now().UTC().AddDate(0, 0, -30).Format(time.DateOnly) + `"`} {
+			sink := &rowSink{}
+			if _, err := k.Sync(context.Background(), amazonTestSource(k, t, extra), Table{Name: "settlement_lines"}, sink); err != nil || !sink.unwritten || sink.window != "" {
+				t.Fatalf("%q: kept %v %q, %v", extra, sink.unwritten, sink.window, err)
+			}
+		}
+	})
+	t.Run("finance floor: a day after Amazon's two years, either way they're counted", func(t *testing.T) {
+		for _, now := range []time.Time{time.Date(2026, 12, 18, 23, 59, 59, 0, time.UTC), time.Date(2028, 3, 1, 0, 0, 0, 0, time.UTC),
+			time.Date(2028, 2, 29, 12, 0, 0, 0, time.UTC), time.Date(2026, 3, 1, 0, 30, 0, 0, time.FixedZone("x", 5*3600))} {
+			floor := amazonFinanceFloor(now)
+			if floor.Before(now.AddDate(-2, 0, 1)) || floor.Before(now.AddDate(0, 0, -729)) || floor.After(now.AddDate(0, 0, -728)) || floor.Location() != time.UTC {
+				t.Errorf("floor of %s = %s", now, floor)
+			}
+		}
+	})
 	t.Run("a transaction without an id fails the read", func(t *testing.T) {
 		f := newAmazonFake(t)
 		delete(f.txs[0], "transactionId")
@@ -1068,6 +1155,12 @@ func TestAmazonSellerSync(t *testing.T) {
 		if len(f.queries) != 4 || !strings.Contains(f.queries[0], `startDate:"`+first+`"`) || !strings.Contains(f.queries[0], `currencyCode:"GBP"`) ||
 			!strings.HasSuffix(f.queries[1], "token=k1") || !strings.Contains(f.queries[2], `currencyCode:"EUR"`) {
 			t.Fatalf("queries = %v", f.queries)
+		}
+		f = newAmazonFake(t)
+		f.kioskNoASIN = true
+		rows, err = amazonSync(t, f, `,"marketplace_ids":["`+amazonDE+`"]`, "sales_traffic_asin_daily")
+		if err != nil || len(rows) != 1 || rows[0]["asin"] != "B0001-kd1" || rows[0]["ordered_product_sales"] != 120.5 {
+			t.Fatalf("a group without an ASIN: rows = %v, %v", rows, err)
 		}
 		f = newAmazonFake(t)
 		f.kioskEmpty = true
@@ -1213,9 +1306,10 @@ func TestAmazonSellerHelpers(t *testing.T) {
 		"groupByKey": map[string]any{"marketplaceId": amazonUK}}}}, false); err == nil {
 		t.Fatal("a result of another marketplace")
 	}
-	if _, err := amazonKioskRows(amazonDE, map[string]any{"startDate": "2026-01-01", "metrics": []any{map[string]any{
-		"groupByKey": map[string]any{}}}}, true); err == nil {
-		t.Fatal("a result by ASIN without one")
+	if rows, err := amazonKioskRows(amazonDE, map[string]any{"startDate": "2026-01-01", "metrics": []any{
+		map[string]any{"groupByKey": map[string]any{}}, map[string]any{"groupByKey": map[string]any{"asin": ""}},
+		map[string]any{"groupByKey": map[string]any{"asin": "B0002"}}}}, true); err != nil || len(rows) != 1 || rows[0]["asin"] != "B0002" {
+		t.Fatalf("a result by ASIN with groups of none: %v, %v", rows, err)
 	}
 	c := &amazonClient{base: "https://sellingpartnerapi-eu.amazon.com"}
 	for raw, want := range map[string]bool{"https://tortuga-prod-eu.s3-eu-west-1.amazonaws.com/doc?sig=x": true,
