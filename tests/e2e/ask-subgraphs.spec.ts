@@ -496,7 +496,7 @@ const STRIPE = { kind: "KIND_CONNECTOR", connectorId: "conn_acme_stripe" },
     table: "customers",
   };
 
-test("a grantee of part of it routes or reads all; one of all of it picks", async ({
+test("a grantee of part of it by source grants is told of no subgraph, in its answers too; one of all of it picks", async ({
   page,
   browser,
 }) => {
@@ -511,13 +511,28 @@ test("a grantee of part of it routes or reads all; one of all of it picks", asyn
   await eve.goto(`${AREAS}?new=1&subgraph=billing`);
   // A pick isn't offered: the parameter is dropped. Source grants alone
   // tell it of no subgraph (the backend's granteeSubgraphs), so the
-  // version it reads names none and there is no control at all.
+  // version it reads names none and there is no control at all; it asks
+  // the version whole, so its answer has no Tags either: they would name
+  // the subgraphs it read.
   await expect(eve).not.toHaveURL(/subgraph=/);
   await expect(control(eve)).toHaveCount(0);
   await askFrom(eve, CUSTOMERS);
-  await expect(tagsOf(eve, CUSTOMERS)).toHaveText(["core"], {
-    timeout: 20_000,
-  });
+  await expect(asked(eve, CUSTOMERS).locator(".ak-trace-status")).toContainText(
+    "Worked for",
+    { timeout: 20_000 },
+  );
+  await expect(
+    asked(eve, CUSTOMERS).getByRole("list", { name: "Subgraphs read" }),
+  ).toHaveCount(0);
+  await expect(
+    asked(eve, CUSTOMERS).getByRole("button", { name: "Search the rest" }),
+  ).toHaveCount(0);
+  await asked(eve, CUSTOMERS)
+    .getByRole("button", { name: "Show the steps" })
+    .click();
+  await expect(
+    asked(eve, CUSTOMERS).getByRole("listitem", { name: /^Step \d+: Opened / }),
+  ).toHaveCount(0);
 
   // Given every source, the version's own subgraphs.
   await grantEve(page, [GENERAL, STRIPE]);

@@ -32,7 +32,7 @@ import { ENRICHMENT_SOURCE } from "../../src/web/areas/ontology/enrichment-field
 import { contractErrors } from "../agent-contract";
 import { LoadGraph, type MockNode } from "../graph/store";
 import { compile, evaluate, answer as readAnswer } from "../graph/rules";
-import { viewOf, type View } from "../graph/view";
+import { toldOntology, viewOf, type View } from "../graph/view";
 import {
   fail,
   id,
@@ -2253,11 +2253,17 @@ export function askQuestion(req: MockRequest): MockReply {
     ontology_toml?: unknown;
     mappings_toml?: unknown;
   };
+  // Holding part of it, it is told of the subgraphs its subgraph grants
+  // give now, as the worker reads them at each attempt; told of none, it
+  // asks the version whole (toldOntology), so nothing routes or says where.
+  const told = partial
+    ? req.grantee!.subgraphs(s.o.id).filter((n) => split.includes(n))
+    : undefined;
   const view =
     partial && req.grantee
       ? viewOf(
           req.grantee.visibility(s.o.id),
-          String(def.ontology_toml || ""),
+          toldOntology(String(def.ontology_toml || ""), told || []),
           String(def.mappings_toml || ""),
         )
       : undefined;
@@ -2269,11 +2275,9 @@ export function askQuestion(req: MockRequest): MockReply {
         (q) => q.threadId === body.threadId && visible(req, q),
       )
     : [];
-  // Holding part of the load, it picks among the subgraphs its grants give
-  // now, as the worker checks at each attempt.
-  const told = partial ? req.grantee!.subgraphs(s.o.id) : undefined;
+  // Holding part of the load, it picks among the subgraphs its grants give.
   const engine = resolveScope(
-    split,
+    told?.length === 0 ? [] : split,
     splitSubgraphsOn(),
     told ? (n) => told.includes(n) : anyPick,
     sent,

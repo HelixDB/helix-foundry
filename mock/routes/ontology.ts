@@ -45,7 +45,7 @@ import contractsBundle from "../fixtures/agent-bundle-contracts.json";
 import foundryDefinition from "../fixtures/foundry-definition.json";
 // The Sales graph: public.people, and version 2 enriching its people.
 import { PEOPLE, salesGraphBundle } from "../fixtures/sales-graph";
-import { viewOf } from "../graph/view";
+import { toldOntology, viewOf } from "../graph/view";
 import { fail, id, now, ok, type MockReply, type MockRoute } from "../http";
 import { decisionsFor, pruneDecisions } from "../review-decisions";
 import { config, db, displayName, onReset } from "../state";
@@ -2744,9 +2744,11 @@ export const ontologyRoutes: MockRoute[] = [
       // and nothing else of the definition.
       if (req.grantee?.load?.partial) {
         const def = version.definition as Record<string, unknown>;
+        // Told of no subgraph, the agent reads the version whole for it.
+        const told = req.grantee.subgraphs(scope.o.id);
         const view = viewOf(
           req.grantee.visibility(scope.o.id),
-          String(def.ontology_toml || ""),
+          toldOntology(String(def.ontology_toml || ""), told),
           String(def.mappings_toml || ""),
         );
         version.definition = {
@@ -2759,9 +2761,8 @@ export const ontologyRoutes: MockRoute[] = [
         version.documentSetIds = [];
         // Only the subgraphs its subgraph grants give anything of, as the
         // ontology's answer tells them: none with source grants alone.
-        const told = new Set(req.grantee.subgraphs(scope.o.id));
         version.subgraphs = (version.subgraphs || []).filter((sg) =>
-          told.has(sg.name || ""),
+          told.includes(sg.name || ""),
         );
       }
       return ok({ version } satisfies OntologyVersionResponse);

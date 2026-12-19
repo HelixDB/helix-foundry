@@ -295,6 +295,33 @@ const heads = (datalog: string) =>
   );
 
 /**
+ * `ontologyToml` as the agent is given it for a reader holding part of a
+ * load, `told` the subgraphs its subgraph grants tell it of: whole, its
+ * subgraphs taken out (the engine's `schema::without_subgraphs`, the
+ * backend's `ontologyagent.WithoutSubgraphs`), while it is told of none, so
+ * nothing the engine shows it (the projected file, a question's route and
+ * scope record) names one; else as it is. A subgraph's name and description
+ * may be of what is withheld.
+ */
+export function toldOntology(
+  ontologyToml: string,
+  told: readonly string[],
+): string {
+  if (told.length) return ontologyToml;
+  const file = parse(ontologyToml) as Table;
+  // The types, relations, rules and constraints that name their subgraph.
+  const homed = ["types", "relations", "rules", "constraints"].flatMap((what) =>
+    entries(file[what])
+      .map(([, item]) => item)
+      .filter((item) => "subgraph" in item),
+  );
+  if (!("subgraphs" in file) && !homed.length) return ontologyToml;
+  delete file.subgraphs;
+  for (const item of homed) delete item.subgraph;
+  return stringify(file);
+}
+
+/**
  * The reader's view of the version these two files are; throws what can't be
  * read of them or of `visibility`, and the reader gets nothing.
  */

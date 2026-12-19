@@ -2031,30 +2031,39 @@ describe("a grantee of part of an ontology split into subgraphs", () => {
     applyConfig();
   });
 
-  it("is shown its version as its sources fill it, told of no subgraph", async () => {
+  it("is shown its version whole as its sources fill it, told of no subgraph", async () => {
     // Core's table: Customer, and the Contract documents state. Of billing
     // it keeps no type, only the rule that reads core's link. Source grants
     // alone tell it of no subgraph (D10): a subgraph's name and description
-    // may be of what is withheld.
+    // may be of what is withheld, so the agent reads the version whole for
+    // it, and its projected file names none.
     await grant(user("usr_eve"), [customers]);
     const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
       .version as wfe.OntologyVersion;
     expect(v.subgraphs).toEqual([]);
     const toml = String(v.definition?.ontology_toml);
-    expect(toml).toContain('[rules.under_contract]\nsubgraph = "billing"');
+    expect(toml).toContain("[rules.under_contract]");
+    expect(toml).toContain("[types.Customer]");
+    expect(toml).not.toMatch(/subgraph|\bbilling\b|\bcore\b/);
     for (const gone of ["[types.Invoice]", "billed_to", "invoiced"])
       expect(toml).not.toContain(gone);
     // Nor can it split or cut again.
     expect(v.splitAvailable).toBe(false);
   });
 
-  it("is shown a subgraph without the exports it can't read", async () => {
-    // Billing's table: Invoice. Of core it keeps Contract and not Customer,
+  it("is shown a subgraph it is told of without the exports it can't read", async () => {
+    // Billing's grant: Invoice. Of core it keeps Contract and not Customer,
     // which core no longer exports to it.
-    await grant(user("usr_eve"), [invoices]);
+    await call("PUT", `${A}/grants`, {
+      principal: user("usr_eve"),
+      targets: [],
+      subgraphGrants: {
+        refs: [{ ontologyId: "ont_acme_areas", subgraph: "billing" }],
+      },
+    });
     const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
       .version as wfe.OntologyVersion;
-    expect(v.subgraphs).toEqual([]);
+    expect(v.subgraphs?.map((s) => s.name)).toEqual(["billing"]);
     const toml = String(v.definition?.ontology_toml);
     expect(toml).toContain('exports = [ "Contract" ]');
     expect(toml).not.toContain("[types.Customer]");
@@ -2080,7 +2089,7 @@ describe("a grantee of part of an ontology split into subgraphs", () => {
     ).toEqual(["billing", "core"]);
   });
 
-  it("asks with auto or all, never a pick, routing in what it reads", async () => {
+  it("asks the version whole, never a pick, with nothing that names a subgraph", async () => {
     await grant(user("usr_eve"), [invoices]);
     expect(
       ((await eve("GET", AREAS)).body.ontology as wfe.FoundryOntology)
@@ -2099,44 +2108,36 @@ describe("a grantee of part of an ontology split into subgraphs", () => {
       400,
       "you can ask about every subgraph you can read, or all of them; picking isn't offered with partial access",
     ]);
-    // It asks of invoices, so its start opens billing, the one it holds them
-    // in: its own words name it.
-    const q = (
-      await eve("POST", Q, { question: "Which invoices?", clientToken: "e2" })
-    ).body.question as wfe.FoundryQuestion;
-    later(60_000);
-    const done = (await eve("GET", `${Q}/${q.id}`)).body
-      .question as wfe.FoundryQuestion;
-    expect(done.status).toBe("answered");
-    const result = JSON.parse(done.resultJson!);
-    expect(contractErrors("ask_result", result)).toEqual([]);
-    expect(result.queries[0].query.start.type).toBe("Invoice");
-    expect(result.citations[0].evidence_id).toBe("e3");
-    expect(result.scope).toEqual({
-      mode: "route",
-      opened: [
-        { subgraph: "core", by: "base" },
-        { subgraph: "billing", by: "question" },
-      ],
-      unopened: [],
-      ignored: [],
-    });
-    // Asked of all, it reads all it holds.
-    const all = (
-      await eve("POST", Q, {
-        question: "Which invoices?",
-        clientToken: "e3",
-        scope: { all: {} },
-      })
-    ).body.question as wfe.FoundryQuestion;
-    later(60_000);
-    expect(
-      JSON.parse((await eve("GET", `${Q}/${all.id}`)).body.question.resultJson)
-        .scope.mode,
-    ).toBe("all");
+    // Routed or asked of all, it reads its invoices of the version whole:
+    // no scope record, no open, and no event names a subgraph.
+    for (const [token, scope] of [
+      ["e2", undefined],
+      ["e3", { all: {} }],
+    ] as const) {
+      const q = (
+        await eve("POST", Q, {
+          question: "Which invoices?",
+          clientToken: token,
+          ...(scope ? { scope } : {}),
+        })
+      ).body.question as wfe.FoundryQuestion;
+      later(60_000);
+      const done = (await eve("GET", `${Q}/${q.id}`)).body
+        .question as wfe.FoundryQuestion;
+      expect(done.status).toBe("answered");
+      const result = JSON.parse(done.resultJson!);
+      expect(contractErrors("ask_result", result)).toEqual([]);
+      expect(result.queries[0].query.start.type).toBe("Invoice");
+      expect(result.scope).toBeUndefined();
+      const events = JSON.stringify(
+        (await eve("GET", `${Q}/${q.id}/events`)).body,
+      );
+      expect(events).not.toMatch(/subgraph|\bbilling\b|\bcore\b/);
+      expect(done.resultJson).not.toMatch(/subgraph|\bbilling\b|\bcore\b/);
+    }
   });
 
-  it("reads its customers from core, leaving billing unopened", async () => {
+  it("reads its customers of the version whole, leaving nothing unopened", async () => {
     await grant(user("usr_eve"), [customers]);
     const Q = `${AREAS}/questions`;
     const q = (
@@ -2148,12 +2149,24 @@ describe("a grantee of part of an ontology split into subgraphs", () => {
     );
     expect(contractErrors("ask_result", result)).toEqual([]);
     expect(result.queries[0].query.start.type).toBe("Customer");
-    expect(result.scope).toEqual({
-      mode: "route",
-      opened: [{ subgraph: "core", by: "base" }],
-      unopened: ["billing"],
-      ignored: [],
+    expect(result.scope).toBeUndefined();
+  });
+
+  it("reads the Records' rows of the version whole: no read names a subgraph", async () => {
+    await grant(user("usr_eve"), [invoices]);
+    const load = (
+      (await eve("GET", AREAS)).body.ontology as wfe.FoundryOntology
+    ).currentLoad!.id;
+    const read = await eve("POST", `${AREAS}/loads/${load}:read`, {
+      readsJson: JSON.stringify([{ view: {} }]),
     });
+    expect(read.status).toBe(200);
+    const view = JSON.parse(
+      (read.body as wfe.ReadFoundryGraphResponse).resultJson ?? "",
+    ).results[0];
+    const toml = String(view.ok?.ontology_toml);
+    expect(toml).toContain("[types.Invoice]");
+    expect(toml).not.toMatch(/subgraph|\bbilling\b|\bcore\b/);
   });
 
   it("reads the version's own subgraphs once it holds every source", async () => {

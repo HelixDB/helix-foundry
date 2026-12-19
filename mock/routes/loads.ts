@@ -80,7 +80,7 @@ import {
   sweepViolations,
 } from "../graph/rules";
 import { isRouted, scopeFor } from "../graph/scope";
-import { viewOf, type View } from "../graph/view";
+import { toldOntology, viewOf, type View } from "../graph/view";
 import {
   fail,
   id,
@@ -3689,7 +3689,10 @@ export function readLoad(req: MockRequest, readsJson: unknown): MockReply {
   const view = req.grantee?.load?.partial
     ? viewOf(
         req.grantee.visibility(s.o.id),
-        String(def.ontology_toml || ""),
+        toldOntology(
+          String(def.ontology_toml || ""),
+          req.grantee.subgraphs(s.o.id),
+        ),
         String(def.mappings_toml || ""),
       )
     : undefined;
