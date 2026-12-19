@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -610,6 +611,7 @@ func TestNotConfinedWords(t *testing.T) {
 		{ontologyagent.Unconfined{Kind: ontologyagent.UnconfinedIdentifiers, Item: "types.Lead"}, "`Lead`'s identifiers changed"},
 		{ontologyagent.Unconfined{Kind: ontologyagent.UnconfinedIdentifiers, Item: "types.Invoice.identifiers"}, "`Invoice`'s identifiers changed"},
 		{ontologyagent.Unconfined{Kind: ontologyagent.UnconfinedKeyChanged, Item: "types.Invoice.key"}, "`Invoice`'s key changed"},
+		{ontologyagent.Unconfined{Kind: ontologyagent.UnconfinedKeyChanged, Item: "links.owns.identity"}, "`owns`'s key changed"},
 		{ontologyagent.Unconfined{Kind: ontologyagent.UnconfinedNamesChanged, Item: "types.Invoice.names"}, "`Invoice`'s names changed"},
 		{ontologyagent.Unconfined{Kind: ontologyagent.UnconfinedLinkEnds, Item: "links.owns.to"}, "`owns`'s ends changed"},
 		{ontologyagent.Unconfined{Kind: ontologyagent.UnconfinedPropRetyped, Item: "types.Invoice.props.key"}, "`Invoice.key` changed type"},
@@ -634,6 +636,54 @@ func TestNotConfinedWords(t *testing.T) {
 		if got := andList(list); got != want {
 			t.Errorf("andList(%q) = %q, want %q", items, got, want)
 		}
+	}
+}
+
+// TestNotConfinedWordsTheEnginesCases words every refusal of the engine's
+// remap case table (the site's vendored confined_cases.json, the engine's
+// heal fold::confined cases) as the golden the site's copy is held to too:
+// the item paths the engine names, a link's key by `identity` and its two
+// ends, read as their type's or link's name, each said once.
+func TestNotConfinedWordsTheEnginesCases(t *testing.T) {
+	var cases []struct {
+		Name      string   `json:"name"`
+		Selection []string `json:"selection"`
+		Expected  struct {
+			NeedsLoad []ontologyagent.Unconfined `json:"needs_load"`
+		} `json:"expected"`
+	}
+	raw, err := os.ReadFile("../../../tests/unit/__fixtures__/confined_cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]string
+	raw, err = os.ReadFile("../../../tests/unit/__fixtures__/not_confined_words.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatal(err)
+	}
+	worded := 0
+	for _, c := range cases {
+		if c.Expected.NeedsLoad == nil {
+			continue
+		}
+		worded++
+		w, ok := want[c.Name]
+		if !ok {
+			t.Errorf("%s: no words in not_confined_words.json", c.Name)
+			continue
+		}
+		if got := notConfined(c.Selection, 8, c.Expected.NeedsLoad); got != w {
+			t.Errorf("%s:\n got %q\nwant %q", c.Name, got, w)
+		}
+	}
+	if worded != len(want) {
+		t.Errorf("%d refused cases, %d in the golden", worded, len(want))
 	}
 }
 

@@ -500,7 +500,7 @@ const serverList = (items: readonly string[]) =>
 
 /** The field each kind names last in its item's path, which its words say. */
 const FIELD_OF: Partial<Record<Unconfined["kind"], readonly string[]>> = {
-  key_changed: ["key"],
+  key_changed: ["key", "identity"],
   names_changed: ["names"],
   identifiers_changed: ["identifiers"],
   link_ends_changed: ["from", "to"],
@@ -519,7 +519,8 @@ export function unconfinedPhrase(u: Unconfined): string {
     (p) => p !== "props" && p !== "uses" && p !== "exports",
   );
   // The engine names a changed field of a type or link by its path
-  // (`types.Invoice.identifiers`, `links.owns.from`), said below in words.
+  // (`types.Invoice.identifiers`, `links.owns.from`, a link's key
+  // `links.owns.identity`), said below in words.
   const field = FIELD_OF[u.kind];
   const named =
     kept.length > 1 && field?.includes(kept[kept.length - 1]!)
@@ -583,7 +584,9 @@ export function notConfinedText(
     phrases: string[] = [];
   for (const u of why) {
     if (u.kind !== "outside_selection") {
-      phrases.push(unconfinedPhrase(u));
+      // A link's two ends are two reasons said in the same words: once.
+      const phrase = unconfinedPhrase(u);
+      if (!phrases.includes(phrase)) phrases.push(phrase);
       continue;
     }
     if (u.subgraph !== null && !outside.includes(`\`${u.subgraph}\``))

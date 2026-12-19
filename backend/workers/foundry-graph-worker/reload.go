@@ -463,7 +463,10 @@ func notConfined(selected []string, to int, why []ontologyagent.Unconfined) stri
 			}
 			continue
 		}
-		phrases = append(phrases, unconfinedPhrase(u))
+		// A link's two ends are two reasons said in the same words: once.
+		if p := unconfinedPhrase(u); !slices.Contains(phrases, p) {
+			phrases = append(phrases, p)
+		}
 	}
 	if len(phrases) == 0 && len(outside) > 0 {
 		slices.Sort(outside)
@@ -493,9 +496,9 @@ func unconfinedPhrase(u ontologyagent.Unconfined) string {
 	}
 	parts = slices.DeleteFunc(parts, func(p string) bool { return p == "props" || p == "uses" || p == "exports" })
 	// The engine names a changed field of a type or link by its path (`types.Invoice.identifiers`,
-	// `links.owns.from`), which the phrase below says in words.
+	// `links.owns.from`, a link's key `links.owns.identity`), which the phrase below says in words.
 	if field := map[ontologyagent.UnconfinedKind][]string{
-		ontologyagent.UnconfinedKeyChanged:   {"key"},
+		ontologyagent.UnconfinedKeyChanged:   {"key", "identity"},
 		ontologyagent.UnconfinedNamesChanged: {"names"},
 		ontologyagent.UnconfinedIdentifiers:  {"identifiers"},
 		ontologyagent.UnconfinedLinkEnds:     {"from", "to"},

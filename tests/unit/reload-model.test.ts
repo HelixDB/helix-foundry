@@ -259,6 +259,28 @@ describe("confinement can't judge", () => {
 });
 
 describe("the backend's words for a remap that needs a full load", () => {
+  // The golden the graph worker's notConfined is held to as well
+  // (TestNotConfinedWordsTheEnginesCases), one sentence per refused case.
+  const WORDS: Record<string, string> = JSON.parse(
+    readFileSync("tests/unit/__fixtures__/not_confined_words.json", "utf8"),
+  );
+  const refused = CASES.flatMap((c) =>
+    "needs_load" in c.expected
+      ? [{ c, why: c.expected.needs_load as Unconfined[] }]
+      : [],
+  );
+
+  it("has words for every refused case of the engine's table", () => {
+    expect(Object.keys(WORDS).sort()).toEqual(
+      refused.map(({ c }) => c.name).sort(),
+    );
+  });
+
+  for (const { c, why } of refused)
+    it(`${c.name}: worded as the graph worker words it`, () => {
+      expect(notConfinedText(c.selection, 8, why)).toBe(WORDS[c.name]);
+    });
+
   const sub = (kind: Unconfined["kind"], item: string, subgraph?: string) => ({
     kind,
     item,
@@ -274,6 +296,7 @@ describe("the backend's words for a remap that needs a full load", () => {
         "`Lead.score` was removed",
       ],
       [sub("key_changed", "types.Invoice.key"), "`Invoice`'s key changed"],
+      [sub("key_changed", "links.owns.identity"), "`owns`'s key changed"],
       [
         sub("names_changed", "types.Invoice.names"),
         "`Invoice`'s names changed",
