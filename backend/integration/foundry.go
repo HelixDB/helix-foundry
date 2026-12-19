@@ -395,9 +395,9 @@ type FoundryLoadRefOutput struct {
 	Version    string `json:"version"`
 	FinishedAt string `json:"finished_at,omitempty"`
 	// Subgraphs are the load's version's, which a question of the load is asked with: it may
-	// not be the current version. Only get_ontology reads that version, and names none to a
-	// caller with partial access, whom a pick is refused.
-	Subgraphs []string `json:"subgraphs,omitempty" jsonschema:"The names of the subgraphs the load's version declares, in name order: what helix_foundry_ask's scope may pick from when it asks this load. Only helix_foundry_get_ontology returns it; absent when the version declares none, or with partial_access, which may not pick (ask it with auto or all)."`
+	// not be the current version. Only get_ontology reads that version, and names to a caller
+	// with partial access only the subgraphs its subgraph grants give, which it picks among.
+	Subgraphs []string `json:"subgraphs,omitempty" jsonschema:"The names of the subgraphs the load's version declares, in name order: what helix_foundry_ask's scope may pick from when it asks this load. Only helix_foundry_get_ontology returns it; absent when the version declares none. With partial_access it lists only the subgraphs the caller's subgraph grants give, and a pick may name only those (absent when none do: ask with auto or all)."`
 }
 
 type FoundryLastLoadOutput struct {

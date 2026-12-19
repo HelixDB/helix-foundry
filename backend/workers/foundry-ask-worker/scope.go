@@ -21,9 +21,11 @@ var routeHints = []ontologyagent.AskOpenedBy{
 // it was sent, else what its thread last said. split is the subgraphs of the
 // version the question reads (q.VersionID's, never the load's or the current
 // one's), none for a version without them; flagOn is
-// foundry.ontology.split_subgraphs; partial says its grantee holds only part
-// of the load; thread is ListFoundryQuestionThreadScopes, newest first,
-// keeping only rows the grantee may be told of.
+// foundry.ontology.split_subgraphs; may says which of them the asker may
+// pick (anyPick, but for a grantee holding only part of the load, who may
+// pick only the subgraphs its subgraph grants give: heldLoad.pickable);
+// thread is ListFoundryQuestionThreadScopes, newest first, keeping only rows
+// the grantee may be told of.
 //
 // It sends, in this order (the build spec's rows):
 //   - 1, a version without subgraphs: nil, no scope, as before them;
@@ -37,8 +39,8 @@ var routeHints = []ontologyagent.AskOpenedBy{
 // from before scopes, is skipped):
 //   - 6a, no such row: AskRoute with no start;
 //   - 6b, a pick: AskOnly of its names the version has, or, once any of
-//     them is gone or the asker holds part of the load (whom a pick can't be
-//     offered), AskRoute starting from them;
+//     them is gone or is one the asker may no longer pick (a grant of it
+//     lost), AskRoute starting from them;
 //   - 6c, all: AskAll;
 //   - 6d, auto, or none with a recorded route: AskRoute starting from what
 //     that route opened, but its base and what its question's words opened,
@@ -50,20 +52,20 @@ var routeHints = []ontologyagent.AskOpenedBy{
 //
 // For example:
 //
-//	resolveScope([]string{"billing", "core"}, true, false, nil, nil)
+//	resolveScope([]string{"billing", "core"}, true, anyPick, nil, nil)
 //	// AskRoute{Start: []}
-//	resolveScope(nil, true, false, model.ScopeAll{}, nil)
+//	resolveScope(nil, true, anyPick, model.ScopeAll{}, nil)
 //	// nil: a version without subgraphs
 //
 // A record the engine wrote that DecodeAskScopeRecord refuses is no record.
-func resolveScope(split []string, flagOn, partial bool, sent model.QuestionScope, thread []model.ThreadScopeRow) ontologyagent.AskScope {
+func resolveScope(split []string, flagOn bool, may pickable, sent model.QuestionScope, thread []model.ThreadScopeRow) ontologyagent.AskScope {
 	switch {
 	case len(split) == 0:
 		return nil
 	case !flagOn:
 		return ontologyagent.AskAll{}
 	case sent != nil:
-		return scopeOf(split, partial, sent, nil)
+		return scopeOf(split, may, sent, nil)
 	}
 	for _, row := range thread {
 		var record *ontologyagent.AskScopeRecord
@@ -75,19 +77,19 @@ func resolveScope(split []string, flagOn, partial bool, sent model.QuestionScope
 		if row.Scope == nil && record == nil {
 			continue
 		}
-		return scopeOf(split, partial, row.Scope, record)
+		return scopeOf(split, may, row.Scope, record)
 	}
 	return ontologyagent.AskRoute{Start: []string{}}
 }
 
 // scopeOf is the scope sent, or with none what record says (rows 3 to 6 of
 // resolveScope): record is nil only when a scope was sent.
-func scopeOf(split []string, partial bool, sent model.QuestionScope, record *ontologyagent.AskScopeRecord) ontologyagent.AskScope {
+func scopeOf(split []string, may pickable, sent model.QuestionScope, record *ontologyagent.AskScopeRecord) ontologyagent.AskScope {
 	switch sent := sent.(type) {
 	case model.ScopeAll:
 		return ontologyagent.AskAll{}
 	case model.ScopePick:
-		return pickOf(split, partial, sent.Subgraphs())
+		return pickOf(split, may, sent.Subgraphs())
 	case model.ScopeAuto:
 		// Whatever it read: one asked with choosing subgraphs off read all.
 		return ontologyagent.AskRoute{Start: within(split, opened(record, routeHints...))}
@@ -101,19 +103,28 @@ func scopeOf(split []string, partial bool, sent model.QuestionScope, record *ont
 		if len(pinned) == 0 {
 			pinned = opened(record, ontologyagent.OpenedBase)
 		}
-		return pickOf(split, partial, pinned)
+		return pickOf(split, may, pinned)
 	default:
 		return ontologyagent.AskRoute{Start: within(split, opened(record, routeHints...))}
 	}
 }
 
-// pickOf asks only names, those the version has: all of them, for an asker
-// that may pick. A name the version dropped, or an asker holding part of the
-// load, makes them where a route starts instead, since the engine would
-// refuse the pick.
-func pickOf(split []string, partial bool, names []string) ontologyagent.AskScope {
+// pickable says whether the asker may pick a subgraph: rechecked at each
+// attempt, so a grant lost since the pick was sent routes instead.
+type pickable func(subgraph string) bool
+
+// anyPick is an asker that may pick every subgraph: one that isn't a
+// grantee, or holds all of the load.
+func anyPick(string) bool { return true }
+
+// pickOf asks only names, those the version has: all of them, when the asker
+// may pick each (a grantee holding part of the load picks among the
+// subgraphs its grants give, which the engine takes beside its visibility).
+// A name the version dropped, or one the asker may no longer pick, makes
+// them where a route starts instead.
+func pickOf(split []string, may pickable, names []string) ontologyagent.AskScope {
 	kept := within(split, names)
-	if partial || len(kept) == 0 || len(kept) < len(names) {
+	if len(kept) == 0 || len(kept) < len(names) || slices.ContainsFunc(kept, func(n string) bool { return !may(n) }) {
 		return ontologyagent.AskRoute{Start: kept}
 	}
 	return ontologyagent.AskOnly{Subgraphs: kept}

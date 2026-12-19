@@ -52,6 +52,7 @@ import { layoutOf } from "../../src/web/areas/ontology/subgraphs";
 import {
   Routing,
   resolveScope,
+  anyPick,
   sameScope,
   scopeOut,
   sentScope,
@@ -2268,10 +2269,13 @@ export function askQuestion(req: MockRequest): MockReply {
         (q) => q.threadId === body.threadId && visible(req, q),
       )
     : [];
+  // Holding part of the load, it picks among the subgraphs its grants give
+  // now, as the worker checks at each attempt.
+  const told = partial ? req.grantee!.subgraphs(s.o.id) : undefined;
   const engine = resolveScope(
     split,
     splitSubgraphsOn(),
-    partial,
+    told ? (n) => told.includes(n) : anyPick,
     sent,
     thread.map((q) => ({
       scope: q.scope,

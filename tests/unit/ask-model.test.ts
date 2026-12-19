@@ -3480,9 +3480,7 @@ describe("subgraph scopes", () => {
       });
 
     // The worker's table (resolveScope), its rows for a question sent none.
-    it.each<
-      [string, FoundryQuestion[], ScopeChoice | null, string[]?, boolean?]
-    >([
+    it.each<[string, FoundryQuestion[], ScopeChoice | null, string[]?]>([
       ["1 whole", thread({ scope: { all: {} } }), null, []],
       ["6a no thread", [], auto],
       [
@@ -3516,11 +3514,16 @@ describe("subgraph scopes", () => {
         auto,
       ],
       [
-        "6b a thread's pick, holding part of the load",
+        "6b a thread's pick, told of only one of its subgraphs",
         thread({ scope: pick("billing", "core") }),
         auto,
-        split,
-        true,
+        ["billing"],
+      ],
+      [
+        "6b a thread's pick, told of the subgraphs it names",
+        thread({ scope: pick("billing", "core") }),
+        only("billing", "core"),
+        ["billing", "core"],
       ],
       [
         "6c a thread's all",
@@ -3555,18 +3558,16 @@ describe("subgraph scopes", () => {
         only("core"),
       ],
       [
-        "6e a recorded pick of the base, holding part of the load",
+        "6e a recorded pick of the base, told of another subgraph",
         thread({ record: BASE_ONLY }),
         auto,
-        split,
-        true,
+        ["billing"],
       ],
       [
-        "6e a recorded pick, holding part of the load",
+        "6e a recorded pick, told of its subgraph",
         thread({ record: ONLY }),
-        auto,
-        split,
-        true,
+        only("billing"),
+        ["billing"],
       ],
       [
         "6e a recorded pick the version dropped",
@@ -3589,12 +3590,10 @@ describe("subgraph scopes", () => {
         thread({ scope: pick() }, { scope: { all: {} } }),
         all,
       ],
-    ])("%s", (_, questions, want, versionSplit = split, partial = false) => {
-      expect(threadScope(questions, versionSplit, partial)).toEqual(want);
+    ])("%s", (_, questions, want, versionSplit = split) => {
+      expect(threadScope(questions, versionSplit)).toEqual(want);
       // In any order: the newest decides.
-      expect(
-        threadScope([...questions].reverse(), versionSplit, partial),
-      ).toEqual(want);
+      expect(threadScope([...questions].reverse(), versionSplit)).toEqual(want);
     });
 
     it("keeps a pick, and all until auto is sent", () => {

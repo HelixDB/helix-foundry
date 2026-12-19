@@ -15,6 +15,61 @@ import (
 // what billing gives at the current load: Stripe's customers, which billing's
 // mapping reads, and not the deals table core's reads.
 func TestSubgraphGranteeQuestions(t *testing.T) {
+	h, q := billingGrantee(t)
+	settled := h.run(t, q)
+	if len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered {
+		t.Fatalf("settled %+v", settled)
+	}
+	req := askedWithin(t, h)
+	if req.Visibility == nil || !slices.Equal(req.Visibility.Sources, []string{ontologyagent.TableSourceID("conn-1", "customers")}) ||
+		len(req.Visibility.Sets) != 0 {
+		t.Fatalf("visibility %+v", req.Visibility)
+	}
+	seen := access.Inputs{Tables: []access.TableRef{{ConnectorID: "conn-1", Table: "customers"}}}
+	if got := h.store.seen[q.ID]; got == nil || fmt.Sprint(*got) != fmt.Sprint(seen) {
+		t.Fatalf("seen %+v", h.store.seen)
+	}
+}
+
+// A grantee holding part of the load picks among the subgraphs its grants
+// give, which the engine takes beside its visibility: its pick is asked
+// only, sent or followed from its thread, and a pick of one it no longer
+// holds a grant of routes from it instead.
+func TestSubgraphGranteePicks(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		sent   model.QuestionScope
+		thread []model.ThreadScopeRow
+		want   string
+	}{
+		{name: "its pick, sent", sent: pick(t, "billing"), want: `{"only":["billing"]}`},
+		// Its own earlier question, of what it held then (as now): a thread's
+		// row is a grantee's only while its grants keep what that turn read.
+		{name: "its thread's pick", thread: []model.ThreadScopeRow{{ID: "q-1", LoadID: "load-1", Scope: pick(t, "billing"),
+			Seen: &access.Inputs{Tables: []access.TableRef{{ConnectorID: "conn-1", Table: "customers"}}}}},
+			want: `{"only":["billing"]}`},
+		{name: "a pick of a subgraph it holds no grant of", sent: pick(t, "core"), want: `{"route":{"start":["core"]}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, q := billingGrantee(t)
+			h.task.runner.cfg.Foundry.Ontology.SplitSubgraphs = true
+			q.Scope = tc.sent
+			h.store.threadScopes = tc.thread
+			if settled := h.run(t, q); len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered {
+				t.Fatalf("settled %+v", settled)
+			}
+			if got := askedScope(t, h); got != tc.want {
+				t.Fatalf("scope %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// billingGrantee is the part harness's question asked by a key that holds
+// only billing's subgraph of a version split into billing (Stripe's
+// customers) and core (a deals table of a connector gone).
+func billingGrantee(t *testing.T) (*harness, *model.FoundryQuestion) {
+	t.Helper()
 	h, q := partHarness(t)
 	h.store.grants = nil
 	h.store.subgraphGrants = []model.FoundryAccessSubgraphGrant{{ID: "sg-1", WorkspaceID: "ws-1", Principal: *q.Grantee,
@@ -53,17 +108,5 @@ missing = "create"
 	}
 	h.store.version.Definition = def
 	h.store.version.Subgraphs = []model.OntologyVersionSubgraph{{Name: "billing"}, {Name: "core"}}
-	settled := h.run(t, q)
-	if len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered {
-		t.Fatalf("settled %+v", settled)
-	}
-	req := askedWithin(t, h)
-	if req.Visibility == nil || !slices.Equal(req.Visibility.Sources, []string{ontologyagent.TableSourceID("conn-1", "customers")}) ||
-		len(req.Visibility.Sets) != 0 {
-		t.Fatalf("visibility %+v", req.Visibility)
-	}
-	seen := access.Inputs{Tables: []access.TableRef{{ConnectorID: "conn-1", Table: "customers"}}}
-	if got := h.store.seen[q.ID]; got == nil || fmt.Sprint(*got) != fmt.Sprint(seen) {
-		t.Fatalf("seen %+v", h.store.seen)
-	}
+	return h, q
 }

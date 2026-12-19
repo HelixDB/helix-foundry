@@ -241,15 +241,13 @@ function focusOf(param: string | null): EntityRef | undefined {
  * Where the Analyst's questions of a load may read: the subgraphs of the
  * version the load is read at (`names`, in name order; empty for a version
  * without them; for one who reads part of the load through grants, those
- * its subgraph grants give anything of), whether the asker reads part of
- * the load (`partial`, whose pick the worker starts a route from, so a
- * thread it sent one in reads as Auto), and the control's choices
+ * its subgraph grants give anything of, which they pick among as anyone
+ * picks, so a thread they picked in keeps its pick), and the control's choices
  * (scopeOptions: none while the names are read, for a version without
  * subgraphs, and while choosing them is off, so no control).
  */
 export type ScopeSetup = {
   names: readonly string[];
-  partial: boolean;
   options: ScopeOption[];
   // The names are known, or there is no control to wait for.
   settled: boolean;
@@ -267,8 +265,7 @@ export type ScopeSetup = {
  */
 function useScopeSetup(versionId: string, loadPending: boolean): ScopeSetup {
   const { id: ws, grantee } = useWorkspace(),
-    { id: o, ontology } = useOntology(),
-    partial = useReadsPart();
+    { id: o, ontology } = useOntology();
   const on = !!ontology.subgraphScopes && !!versionId;
   const list = useQuery({
     ...ontologyQueries.versions(ws, o),
@@ -287,7 +284,6 @@ function useScopeSetup(versionId: string, loadPending: boolean): ScopeSetup {
   return useMemo(
     () => ({
       names,
-      partial,
       options: version ? scopeOptions(names, !!ontology.subgraphScopes) : [],
       settled:
         !ontology.subgraphScopes ||
@@ -295,7 +291,6 @@ function useScopeSetup(versionId: string, loadPending: boolean): ScopeSetup {
     }),
     [
       names,
-      partial,
       version,
       ontology.subgraphScopes,
       loadPending,
@@ -717,7 +712,7 @@ export function ThreadView({
   const [picked, setChosen] = useState<ScopeChoice | null>(null);
   const chosen = scope ? offered(picked, scope) : null;
   const inherited = scope?.options.length
-    ? threadScope(questions, scope.names, scope.partial)
+    ? threadScope(questions, scope.names)
     : null;
   const choice = chosen ?? inherited;
   const control = scope && (
