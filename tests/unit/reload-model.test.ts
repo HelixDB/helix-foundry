@@ -190,8 +190,9 @@ describe("confinement can't judge", () => {
     ).toEqual([
       { kind: "other", item: "types.Account.color", subgraph: "core" },
     ]);
-    // A link's `required` and what it derives are allowed (the engine
-    // sweeps for them); a field it doesn't know is refused.
+    // A link's `required` and what it derives are swept for, but refused
+    // beside a check that holds facts back, as `billing`'s `block`
+    // constraint does; a field it doesn't know is refused.
     const link = (field: string) =>
       refused(
         c.to_ontology_toml.replace(
@@ -202,7 +203,13 @@ describe("confinement can't judge", () => {
     expect(link('color = "red"')).toEqual([
       { kind: "other", item: "links.invoice_for.color", subgraph: "billing" },
     ]);
-    expect(link("transitive = true")).toEqual([]);
+    expect(link("transitive = true")).toEqual([
+      {
+        kind: "other",
+        item: "links.invoice_for.transitive",
+        subgraph: "billing",
+      },
+    ]);
     expect(
       refused(c.to_ontology_toml, `extra = "x"\n${c.to_mappings_toml}`),
     ).toEqual([{ kind: "other", item: "extra", subgraph: null }]);
@@ -267,6 +274,39 @@ describe("confinement can't judge", () => {
     ]);
     // A date is no string.
     expect(refusedKinds(at("2026-01-01"), at('"2026-01-01"'))).toHaveLength(1);
+  });
+});
+
+describe("what a load's commits hold back", () => {
+  // A load's commits hold back each fact that opens a `block` violation; a
+  // remap only sweeps. So what feeds such a check refuses a remap in place.
+  it("refuses a `block` constraint's change, and says so in the dialog", () => {
+    const c = byName("constraint_changed");
+    const [from, to] = sides(c);
+    const why = refusedKinds(from, to);
+    expect(why).toEqual([
+      {
+        kind: "other",
+        item: "constraints.ended_after_started",
+        subgraph: "billing",
+      },
+    ]);
+    expect(notConfinedText(["billing"], 8, why)).toBe(
+      "v8 changes the ontology in a way the load can't take in place: `ended_after_started` changed; load v8 in full",
+    );
+  });
+
+  it("refuses a rule only beside a check that holds facts back", () => {
+    for (const [name, refused] of [
+      ["rule_added_far_from_any_held_back_fact", false],
+      ["rule_added_near_a_one_valued_link", true],
+      ["rule_changed", false],
+      ["warn_constraint_changed", false],
+      ["block_constraint_description_changed", false],
+    ] as const) {
+      const [from, to] = sides(byName(name));
+      expect(refusedKinds(from, to).length > 0, name).toBe(refused);
+    }
   });
 });
 

@@ -1,4 +1,15 @@
 {
+  "required_link_added": "v8 changes the ontology in a way the load can't take in place: `renews` changed; load v8 in full",
+  "link_required_changed": "v8 changes the ontology in a way the load can't take in place: `on_plan.required` changed; load v8 in full",
+  "link_derivation_changed": "v8 changes the ontology in a way the load can't take in place: `on_plan.inverse_of` changed; load v8 in full",
+  "derived_link_added": "v8 changes the ontology in a way the load can't take in place: `renews` changed; load v8 in full",
+  "rule_added": "v8 changes the ontology in a way the load can't take in place: `lapsed` changed; load v8 in full",
+  "rule_removed": "v8 changes the ontology in a way the load can't take in place: `renewal_due` changed; load v8 in full",
+  "constraint_changed": "v8 changes the ontology in a way the load can't take in place: `ended_after_started` changed; load v8 in full",
+  "constraint_added": "v8 changes the ontology in a way the load can't take in place: `paid_after_issued` changed; load v8 in full",
+  "constraint_removed": "v8 changes the ontology in a way the load can't take in place: `ended_after_started` changed; load v8 in full",
+  "relation_added": "v8 changes the ontology in a way the load can't take in place: `billed_with` changed; load v8 in full",
+  "core_block_constraint_made_warn": "v8 changes the ontology in a way the load can't take in place: `ticket_closed_after_opened` changed; load v8 in full",
   "link_cardinality_changed": "v8 changes the ontology in a way the load can't take in place: `invoice_for.cardinality` changed; load v8 in full",
   "link_made_one_valued": "v8 changes the ontology in a way the load can't take in place: `promised_to.cardinality` changed; load v8 in full",
   "outside_selection": "v8 also changes `core`; reload `billing` and `core` together, or load v8 in full",
@@ -20,5 +31,7 @@
   "mapping_header": "v8 changes the ontology in a way the load can't take in place: the mappings' header changed; load v8 in full",
   "route_writing_nothing_changed": "v8 changes the ontology in a way the load can't take in place: `mentions` changed; load v8 in full",
   "lookup_only_mapping_changed": "v8 changes the ontology in a way the load can't take in place: `account_checks` changed; load v8 in full",
-  "refused_before_outside_selection": "v8 changes the ontology in a way the load can't take in place: `Invoice.amount_usd` changed type; load v8 in full"
+  "refused_before_outside_selection": "v8 changes the ontology in a way the load can't take in place: `Invoice.amount_usd` changed type; load v8 in full",
+  "relation_removed": "v8 changes the ontology in a way the load can't take in place: `billed_with` changed; load v8 in full",
+  "rule_added_near_a_one_valued_link": "v8 changes the ontology in a way the load can't take in place: `untitled` changed; load v8 in full"
 }

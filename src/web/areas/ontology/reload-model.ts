@@ -214,6 +214,32 @@ function walk(base: AgentBundle, next: AgentBundle): Walked | null {
     homeOf(from, what, name),
     homeOf(to, what, name),
   ];
+  // Whether either side declares a check whose violations a commit holds
+  // back (a `block` constraint, a one-valued link) in the sweep's closure of
+  // `at`: homed in one of them, in a subgraph one reaches through `uses`, or
+  // in one that reaches one; one homed nowhere is near everything (heal's
+  // `holds_back`). A load's commits hold such facts back, a remap only
+  // sweeps, so what feeds those checks can't change in place.
+  const holdsBack = (at: [string | null, string | null]) =>
+    [from, to].some((side) => {
+      const owed = at.filter((h): h is string => h !== null);
+      const near = (home: string | undefined) =>
+        home === undefined ||
+        owed.some(
+          (o) => o === home || reaches(side, o, home) || reaches(side, home, o),
+        );
+      const held = (
+        key: "constraints" | "links",
+        holds: (item: Table) => boolean,
+      ) =>
+        Object.entries(section(side.ontology, key)).flatMap(([name, item]) =>
+          isTable(item) && holds(item) ? [side.homes[key].get(name)] : [],
+        );
+      return [
+        ...held("constraints", (c) => get(c, "severity") === "block"),
+        ...held("links", (l) => get(l, "cardinality") === "one"),
+      ].some(near);
+    });
   const change = (
     what: Item,
     name: string,
@@ -289,7 +315,12 @@ function walk(base: AgentBundle, next: AgentBundle): Walked | null {
         if (was && is && same(was, is)) continue;
         touched.links.add(link);
         if (!was) {
-          change("links", link, at);
+          // A one-valued link's own facts are rows and documents the remap
+          // commits; `required`, and what it derives, reach other facts.
+          const reaching =
+            !!is && (get(is, "required") === true || derives(is));
+          const near = reaching && holdsBack(homes("links", link));
+          change("links", link, at, near ? "other" : undefined);
           continue;
         }
         if (!is) {
@@ -302,15 +333,34 @@ function walk(base: AgentBundle, next: AgentBundle): Walked | null {
             props("links", link, `${at}.props`, was, is);
             continue;
           }
-          change("links", link, `${at}.${field}`, linkRefusal(field));
+          const feeds = field === "required" || DERIVES.includes(field);
+          change(
+            "links",
+            link,
+            `${at}.${field}`,
+            feeds && holdsBack(homes("links", link))
+              ? "other"
+              : linkRefusal(field),
+          );
         }
       }
       continue;
     }
     if (key === "relations" || key === "rules" || key === "constraints") {
-      for (const name of keys(a, b))
-        if (!same(get(a, name), get(b, name)))
-          change(key, name, `${key}.${name}`);
+      for (const name of keys(a, b)) {
+        const [was, is] = [get(a, name), get(b, name)];
+        if (same(was, is)) continue;
+        // A description changes nothing a load holds back. A constraint
+        // `block` on either side does; a relation or rule may feed one.
+        const block = (v: unknown) =>
+          isTable(v) && get(v, "severity") === "block";
+        const refuses =
+          !same(saying(was), saying(is)) &&
+          (key === "constraints"
+            ? block(was) || block(is)
+            : holdsBack(homes(key, name)));
+        change(key, name, `${key}.${name}`, refuses ? "other" : undefined);
+      }
       continue;
     }
     if (!same(get(old, key), get(now, key)))
@@ -405,7 +455,8 @@ const FIELD_REFUSALS: Partial<Record<string, UnconfinedKind>> = {
 /**
  * What a changed field of a link refuses, as the engine's judge does: its ends
  * and `identity` destroy what the load holds; its description, `required` and
- * what it derives are allowed (the engine sweeps for the last two); its
+ * what it derives are allowed (the engine sweeps for the last two, and
+ * refuses them near a check that holds facts back: `holdsBack`); its
  * `cardinality` (a one-valued link's commit keeps one statement of each slot,
  * so the edges held change) and any other field are `other`.
  */
@@ -413,6 +464,39 @@ function linkRefusal(field: string): UnconfinedKind | undefined {
   if (field === "from" || field === "to") return "link_ends_changed";
   if (field === "identity") return "key_changed";
   return LINK_ALLOWED.has(field) ? undefined : "other";
+}
+
+/** What a link may derive (heal's `DERIVES`). */
+const DERIVES = ["implies", "inverse_of", "symmetric", "transitive", "chain"];
+
+/** Whether a link derives anything: a field of `DERIVES` set, and not false or empty. */
+const derives = (link: Table) =>
+  DERIVES.some((key) => {
+    const v = get(link, key);
+    return v !== undefined && v !== false && !(Array.isArray(v) && !v.length);
+  });
+
+/** An item without its description: what it says. */
+const saying = (v: unknown) =>
+  isTable(v)
+    ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "description"))
+    : v;
+
+/** Whether subgraph `from` of `side` reaches `to` through one or more `uses`. */
+function reaches(side: Side, from: string, to: string): boolean {
+  const subs = section(side.ontology, "subgraphs");
+  const seen = new Set<string>();
+  const todo = [from];
+  while (todo.length) {
+    for (const next of texts(get(section(subs, todo.pop()!), "uses"))) {
+      if (next === to) return true;
+      if (!seen.has(next)) {
+        seen.add(next);
+        todo.push(next);
+      }
+    }
+  }
+  return false;
 }
 
 const LINK_ALLOWED = new Set([
