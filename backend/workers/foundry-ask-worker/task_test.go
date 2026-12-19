@@ -317,6 +317,15 @@ func (s *memStore) GetOntologyVersion(_ context.Context, ontologyID, id string) 
 	return s.version, nil
 }
 
+// GetOntologyVersionSubgraphs is the list the version was stored with.
+func (s *memStore) GetOntologyVersionSubgraphs(ctx context.Context, ontologyID, id string) ([]model.OntologyVersionSubgraph, error) {
+	v, err := s.GetOntologyVersion(ctx, ontologyID, id)
+	if err != nil {
+		return nil, err
+	}
+	return v.Subgraphs, nil
+}
+
 func (s *memStore) GetOntologyGeneration(_ context.Context, _, id string) (*model.OntologyGeneration, error) {
 	if s.generation == nil || s.generation.ID != id {
 		return nil, foundrystore.ErrNotFound

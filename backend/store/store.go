@@ -266,6 +266,7 @@ type ReadStore interface {
 	// ontology's current load, which their expansion reads them at.
 	ListFoundryAccessSubgraphGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessSubgraphGrant, error)
 	ListFoundryCurrentLoadVersions(ctx context.Context, workspaceID string, ontologyIDs []string) (map[string]string, error)
+	ListFoundryOntologySplits(ctx context.Context, workspaceID string, ontologyIDs []string) (map[string]model.FoundryOntologySplits, error)
 	ListFoundryCurrentLoadInputs(ctx context.Context, workspaceID string, ontologyIDs []string) (map[string]model.FoundryLoadInputs, error)
 	ListFoundryLoadInputs(ctx context.Context, workspaceID string, loadIDs []string) (map[string]model.FoundryLoadInputs, error)
 	FoundryLoadHoldings(ctx context.Context, workspaceID, loadID string) (access.Holdings, error)

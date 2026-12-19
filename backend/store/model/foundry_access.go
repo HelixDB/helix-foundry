@@ -27,6 +27,15 @@ type FoundryLoadInputs struct {
 	Partial bool
 }
 
+// FoundryOntologySplits is what Settings › Access says of an ontology's
+// subgraphs: whether its current load's version declares any (LoadSplit), and
+// SplitVersion, its current version's number when that version declares
+// subgraphs and the current load isn't at it, 0 otherwise.
+type FoundryOntologySplits struct {
+	LoadSplit    bool
+	SplitVersion int
+}
+
 // SubgraphRef names one subgraph of one ontology. Subgraph passes
 // ValidSubgraphName; whether the ontology's current load's version has it is
 // decided when the grant is read, not stored.

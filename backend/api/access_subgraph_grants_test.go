@@ -336,6 +336,30 @@ func TestSubgraphGrantRaces(t *testing.T) {
 	})
 }
 
+// Settings › Access reads every ontology's subgraphs in one read and a
+// version's files only for a load whose version declares subgraphs, and an
+// ontology deleted since its load was read is left out, not a failure.
+func TestListFoundryAccessReads(t *testing.T) {
+	s, store := sgService(t)
+	ctx := ports.WithActor(context.Background(), person)
+	listed := func() []string {
+		t.Helper()
+		got, err := s.ListFoundryAccess(ctx, &foundryv1.ListFoundryAccessRequest{WorkspaceId: "ws-1"})
+		require.NoError(t, err)
+		var out []string
+		for _, o := range got.GetOntologies() {
+			out = append(out, o.GetOntologyId())
+		}
+		return out
+	}
+	assert.Contains(t, listed(), "ont-3")
+	assert.Equal(t, 1, store.splitsRead, "one read of every ontology's subgraphs")
+	assert.Zero(t, store.versionReads["ver-3"], "ont-3's load's version declares none: its definition isn't read")
+	gone := time.Now()
+	store.ontologies["ont-3"].DeletedAt = &gone
+	assert.NotContains(t, listed(), "ont-3")
+}
+
 // ListFoundryAccess lists every subgraph grant raw with its state, whether
 // subgraphs may be granted, each principal holding only subgraph grants
 // among the readers, and each ontology's subgraphs as a grant of each reads

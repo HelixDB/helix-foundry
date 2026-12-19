@@ -61,8 +61,8 @@ FROM foundry_access_subgraph_grants WHERE workspace_id=?`
 
 // SetFoundryAccessSubgraphGrants replaces principal's subgraph grants in the
 // workspace with refs, a ref named twice stored once. Every ontology refs
-// name must be live in the workspace (ErrOntologyNotFound otherwise, writing
-// nothing); whether its current load's version has the subgraph is not
+// name must be the workspace's and not deleted, checked under its row's lock
+// (ErrOntologyNotFound otherwise, writing nothing); whether its current load's version has the subgraph is not
 // checked here, since a row that names none expands to nothing. Grants kept
 // keep their id and creation. Giving a member or a team any restricts that
 // member or the team's members in the same transaction, as source grants do,
@@ -94,12 +94,22 @@ func (s *mysqlDB) SetFoundryAccessSubgraphGrants(ctx context.Context, workspaceI
 			ontologies = append(ontologies, r.OntologyID)
 		}
 		if ontologies = slices.Compact(ontologies); len(ontologies) > 0 {
-			var n int
-			if err := tx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_ontologies WHERE workspace_id=? AND live_key=1 AND id IN (`+
-				idPlaceholders(len(ontologies))+`)`, append([]any{workspaceID}, toAnySlice(ontologies)...)...).Scan(&n); err != nil {
+			// Not deleted, rather than live_key, which a deleted ontology
+			// keeps while its loads drain; and locked, after the workspace
+			// as every write that takes both does, so a delete either
+			// commits first (its deleted_at read here) or waits for this
+			// save, then deletes what it wrote: no grant outlives its
+			// ontology.
+			rows, err := tx.db.QueryContext(ctx, `SELECT id FROM foundry_ontologies WHERE workspace_id=? AND deleted_at IS NULL AND id IN (`+
+				idPlaceholders(len(ontologies))+`) FOR SHARE`, append([]any{workspaceID}, toAnySlice(ontologies)...)...)
+			if err != nil {
 				return err
 			}
-			if n != len(ontologies) {
+			live, err := scanStrings(rows)
+			if err != nil {
+				return err
+			}
+			if len(live) != len(ontologies) {
 				return ErrOntologyNotFound
 			}
 		}
@@ -186,6 +196,47 @@ WHERE o.workspace_id=? AND o.deleted_at IS NULL AND l.status IN ('ready', 'parti
 			return nil, err
 		}
 		out[ontologyID] = versionID
+	}
+	return out, rows.Err()
+}
+
+// ListFoundryOntologySplits returns, by ontology, what Settings › Access
+// says of the subgraphs of each of ontologyIDs that is live in the workspace
+// with a servable current load (one without is left out, and naming none
+// reads nothing): whether that load's version declares subgraphs, and the
+// current version's number when it declares them and the load isn't at it.
+// It reads no version's definition, so the page reads a split version's
+// files (sourceaccess.VersionClaims) only for an ontology that has one.
+func (s *mysqlDB) ListFoundryOntologySplits(ctx context.Context, workspaceID string, ontologyIDs []string) (map[string]model.FoundryOntologySplits, error) {
+	out := map[string]model.FoundryOntologySplits{}
+	if len(ontologyIDs) == 0 {
+		return out, nil
+	}
+	ids := slices.Compact(slices.Sorted(slices.Values(ontologyIDs)))
+	rows, err := s.db.QueryContext(ctx, `SELECT o.id, COALESCE(JSON_LENGTH(lv.subgraphs), 0) > 0,
+  COALESCE(cv.id <> l.version_id AND COALESCE(JSON_LENGTH(cv.subgraphs), 0) > 0, FALSE), COALESCE(cv.version, 0)
+FROM foundry_ontologies o
+JOIN foundry_loads l ON l.id = o.current_load_id
+JOIN foundry_ontology_versions lv ON lv.id = l.version_id
+LEFT JOIN foundry_ontology_versions cv ON cv.id = o.current_version_id
+WHERE o.workspace_id=? AND o.deleted_at IS NULL AND l.status IN ('ready', 'partial') AND o.id IN (`+idPlaceholders(len(ids))+`)`,
+		append([]any{workspaceID}, toAnySlice(ids)...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ontologyID string
+		var split model.FoundryOntologySplits
+		var ahead bool
+		var version int
+		if err := rows.Scan(&ontologyID, &split.LoadSplit, &ahead, &version); err != nil {
+			return nil, err
+		}
+		if ahead {
+			split.SplitVersion = version
+		}
+		out[ontologyID] = split
 	}
 	return out, rows.Err()
 }

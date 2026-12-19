@@ -501,6 +501,18 @@ func (s *memStore) GetOntologyVersion(_ context.Context, _, id string) (*model.O
 	return &model.OntologyVersion{ID: id, Version: n}, nil
 }
 
+// GetOntologyVersionSubgraphs is the list versions' of id was stored with;
+// every other version declares none.
+func (s *memStore) GetOntologyVersionSubgraphs(_ context.Context, _, id string) ([]model.OntologyVersionSubgraph, error) {
+	if v, ok := s.versions[id]; ok {
+		return v.Subgraphs, nil
+	}
+	if id == "gone" {
+		return nil, foundrystore.ErrNotFound
+	}
+	return nil, nil
+}
+
 func (s *memStore) GetOntologyGeneration(_ context.Context, ontologyID, id string) (*model.OntologyGeneration, error) {
 	for _, g := range s.generations {
 		if g.OntologyID == ontologyID && g.ID == id {

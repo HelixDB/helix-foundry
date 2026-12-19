@@ -2,7 +2,9 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -109,6 +111,47 @@ func TestFoundryAccessSubgraphGrants(t *testing.T) {
 			assert.NotErrorIs(t, err, store.ErrNotFound, "%s: not a source's not found", name)
 		}
 		assert.ElementsMatch(t, []model.SubgraphRef{billing, core}, subgraphRefsOf(t, f.db, ws, agent), "a refused save changes nothing")
+	})
+	// A deleted ontology keeps live_key while its loads drain: deleted is
+	// deleted_at, whatever live_key says.
+	t.Run("a deleted ontology whose loads still drain", func(t *testing.T) {
+		draining := foundryFixture{db: f.db, ontology: sampleOntology(t, f.db, ws, "SGG-DRAIN")}
+		draining.load(t, "SGG-DRAIN")
+		require.NoError(t, f.db.DeleteFoundryOntology(ctx, ws, draining.ontology.ID, id26("FJ-SGG-DRAIN-DEL")))
+		var live sql.NullInt64
+		require.NoError(t, testDB.QueryRow(`SELECT live_key FROM foundry_ontologies WHERE id=?`, draining.ontology.ID).Scan(&live))
+		require.True(t, live.Valid, "the fixture's ontology still holds its database")
+		err := f.db.SetFoundryAccessSubgraphGrants(ctx, ws, agent, []model.SubgraphRef{billing, core, {OntologyID: draining.ontology.ID, Subgraph: "billing"}}, nil)
+		assert.ErrorIs(t, err, store.ErrOntologyNotFound)
+		assert.ElementsMatch(t, []model.SubgraphRef{billing, core}, subgraphRefsOf(t, f.db, ws, agent))
+	})
+	// A save racing a delete waits for the ontology's lock the delete holds,
+	// then reads it deleted: no grant row is left that the delete didn't see.
+	t.Run("a save waits for a delete holding the ontology", func(t *testing.T) {
+		racing := sampleOntology(t, f.db, ws, "SGG-RACE")
+		tx, err := testDB.BeginTx(ctx, nil)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback() }()
+		var locked string
+		require.NoError(t, tx.QueryRowContext(ctx, `SELECT id FROM foundry_ontologies WHERE id=? FOR UPDATE`, racing.ID).Scan(&locked))
+		done := make(chan error, 1)
+		go func() {
+			done <- f.db.SetFoundryAccessSubgraphGrants(ctx, ws, agent, []model.SubgraphRef{billing, core, {OntologyID: racing.ID, Subgraph: "billing"}}, nil)
+		}()
+		select {
+		case err := <-done:
+			t.Fatalf("the save ended while the delete held the ontology: %v", err)
+		case <-time.After(500 * time.Millisecond):
+		}
+		// As DeleteFoundryOntology does, its database still held (live_key).
+		_, err = tx.ExecContext(ctx, `UPDATE foundry_ontologies SET deleted_at=NOW(6), current_load_id=NULL WHERE id=?`, racing.ID)
+		require.NoError(t, err)
+		require.NoError(t, tx.Commit())
+		assert.ErrorIs(t, <-done, store.ErrOntologyNotFound)
+		var n int
+		require.NoError(t, testDB.QueryRow(`SELECT COUNT(*) FROM foundry_access_subgraph_grants WHERE ontology_id=?`, racing.ID).Scan(&n))
+		assert.Zero(t, n, "no grant of the deleted ontology")
+		assert.ElementsMatch(t, []model.SubgraphRef{billing, core}, subgraphRefsOf(t, f.db, ws, agent))
 	})
 	t.Run("only valid subgraph names", func(t *testing.T) {
 		for _, ref := range []model.SubgraphRef{{OntologyID: o, Subgraph: ""}, {OntologyID: o, Subgraph: "Billing"},
@@ -304,4 +347,56 @@ func TestFoundryCurrentLoadVersions(t *testing.T) {
 	versions, err = f.db.ListFoundryCurrentLoadVersions(ctx, ws, []string{f.ontology.ID})
 	require.NoError(t, err)
 	assert.Empty(t, versions, "a deleted ontology has none")
+}
+
+// What Settings › Access says of each named live ontology's subgraphs, in
+// one read and no definition: whether its current load's version declares
+// any, and its current version's number when that one declares them and the
+// load isn't at it. One with no servable current load, or deleted, is left
+// out.
+func TestFoundryOntologySplits(t *testing.T) {
+	ctx := context.Background()
+	f := newFoundryFixture(t, "SGS")
+	ws, o := f.ontology.WorkspaceID, f.ontology.ID
+	splits := func() map[string]model.FoundryOntologySplits {
+		t.Helper()
+		got, err := f.db.ListFoundryOntologySplits(ctx, ws, []string{o, o})
+		require.NoError(t, err)
+		return got
+	}
+	setSubgraphs := func(versionID, raw string) {
+		t.Helper()
+		_, err := testDB.Exec(`UPDATE foundry_ontology_versions SET subgraphs=? WHERE id=?`, raw, versionID)
+		require.NoError(t, err)
+	}
+	setCurrent := func(versionID string) {
+		t.Helper()
+		_, err := testDB.Exec(`UPDATE foundry_ontologies SET current_version_id=? WHERE id=?`, versionID, o)
+		require.NoError(t, err)
+	}
+
+	none, err := f.db.ListFoundryOntologySplits(ctx, ws, nil)
+	require.NoError(t, err)
+	assert.Empty(t, none, "naming none reads nothing")
+	assert.Empty(t, splits(), "no current load yet")
+	f.load(t, "SGS")
+	f.loaded(t, "w-SGS")
+	loaded, ahead := id26("FV-SGS"), f.version(t, "SGS-2")
+	setCurrent(loaded)
+	assert.Equal(t, map[string]model.FoundryOntologySplits{o: {}}, splits(), "a whole version")
+	setSubgraphs(loaded, `[{"name":"billing"},{"name":"core"}]`)
+	assert.Equal(t, model.FoundryOntologySplits{LoadSplit: true}, splits()[o])
+	setCurrent(ahead)
+	assert.Equal(t, model.FoundryOntologySplits{LoadSplit: true}, splits()[o], "a current version that declares none")
+	setSubgraphs(ahead, `[{"name":"billing"}]`)
+	v, err := f.db.GetOntologyVersion(ctx, o, ahead)
+	require.NoError(t, err)
+	assert.Equal(t, model.FoundryOntologySplits{LoadSplit: true, SplitVersion: v.Version}, splits()[o])
+	setSubgraphs(loaded, `[]`)
+	assert.Equal(t, model.FoundryOntologySplits{SplitVersion: v.Version}, splits()[o], "an empty list declares none")
+	other, err := f.db.ListFoundryOntologySplits(ctx, id26("SGS-ELSEWHERE"), []string{o})
+	require.NoError(t, err)
+	assert.Empty(t, other, "another workspace's ontology")
+	require.NoError(t, f.db.DeleteFoundryOntology(ctx, ws, o, id26("FJ-SGS-DEL")))
+	assert.Empty(t, splits(), "a deleted ontology")
 }

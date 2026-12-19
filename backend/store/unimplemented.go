@@ -1250,6 +1250,11 @@ func (u Unimplemented) ListFoundryAccessSubgraphGrants(context.Context, string, 
 	return nil, nil
 }
 
+func (u Unimplemented) ListFoundryOntologySplits(context.Context, string, []string) (map[string]model.FoundryOntologySplits, error) {
+	u.unimplemented("ListFoundryOntologySplits")
+	return nil, nil
+}
+
 func (u Unimplemented) ListFoundryCurrentLoadVersions(context.Context, string, []string) (map[string]string, error) {
 	u.unimplemented("ListFoundryCurrentLoadVersions")
 	return nil, nil

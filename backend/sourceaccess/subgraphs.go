@@ -27,14 +27,16 @@ import (
 // expansion. Every check of what a grantee reads takes them (Targets);
 // listing grants, and whether a principal holds any, read the rows raw.
 
-// TargetStore is what effective targets are read from. A version's files and
-// its generation are read only once per version (versionCache); the grants,
+// TargetStore is what effective targets are read from. A split version's
+// files and its generation are read only once per version (versionCache),
+// and a version that declares no subgraphs only by its stored list; the grants,
 // which ontologies have a current load at which version, and where the table
 // files are now are read at every call.
 type TargetStore interface {
 	ListFoundryAccessGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessGrant, error)
 	ListFoundryAccessSubgraphGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessSubgraphGrant, error)
 	ListFoundryCurrentLoadVersions(ctx context.Context, workspaceID string, ontologyIDs []string) (map[string]string, error)
+	GetOntologyVersionSubgraphs(ctx context.Context, ontologyID, versionID string) ([]model.OntologyVersionSubgraph, error)
 	GetOntologyVersion(ctx context.Context, ontologyID, id string) (*model.OntologyVersion, error)
 	GetOntologyGeneration(ctx context.Context, ontologyID, id string) (*model.OntologyGeneration, error)
 	ListFoundryDocumentsByID(ctx context.Context, workspaceID string, ids []string) (map[string]*model.FoundryDocument, error)
@@ -117,6 +119,11 @@ type Snapshot struct {
 	// gone is a target a change takes away (a deleted connector's), nil for
 	// none.
 	gone func(access.Target) bool
+	// claims are what each ontology of reads gives, worked out once as the
+	// snapshot is made (withClaims): every row's state, every principal's
+	// targets and every loss or gain reads them, and a version's claims are
+	// rebuilt from its files' sources each time otherwise.
+	claims map[string]access.Claims
 }
 
 // ReadSnapshot reads principals' grants in workspaceID, every principal's
@@ -134,7 +141,7 @@ func ReadSnapshot(ctx context.Context, db TargetStore, workspaceID string, princ
 	}
 	snap := &Snapshot{workspaceID: workspaceID, grants: grants, rows: rows, current: map[string]string{}, reads: map[string]versionReads{}}
 	if len(rows) == 0 {
-		return snap, nil
+		return snap.withClaims(), nil
 	}
 	ontologies := snap.ontologies()
 	if snap.current, err = db.ListFoundryCurrentLoadVersions(ctx, workspaceID, ontologies); err != nil {
@@ -158,7 +165,7 @@ func ReadSnapshot(ctx context.Context, db TargetStore, workspaceID string, princ
 	if snap.docs, err = tableFiles(ctx, db, workspaceID, files); err != nil {
 		return nil, err
 	}
-	return snap, nil
+	return snap.withClaims(), nil
 }
 
 // ontologies are those the snapshot's subgraph grants name, sorted.
@@ -180,11 +187,11 @@ func (s *Snapshot) WithVersion(ctx context.Context, db TargetStore, ontologyID, 
 	next.current[ontologyID] = versionID
 	delete(next.reads, ontologyID)
 	if !slices.Contains(s.ontologies(), ontologyID) {
-		return next, nil
+		return next.withClaims(), nil
 	}
 	switch r, err := readVersion(ctx, db, ontologyID, versionID); {
 	case errors.Is(err, ErrSubgraphsUnreadable):
-		return next, nil
+		return next.withClaims(), nil
 	case err != nil:
 		return nil, err
 	default:
@@ -194,7 +201,7 @@ func (s *Snapshot) WithVersion(ctx context.Context, db TargetStore, ontologyID, 
 			return nil, err
 		}
 		maps.Copy(next.docs, docs)
-		return next, nil
+		return next.withClaims(), nil
 	}
 }
 
@@ -203,7 +210,7 @@ func (s *Snapshot) WithVersion(ctx context.Context, db TargetStore, ontologyID, 
 func (s *Snapshot) WithMove(documentID, setID string) *Snapshot {
 	next := s.clone()
 	next.moves[documentID] = setID
-	return next
+	return next.withClaims()
 }
 
 // WithoutConnector is the snapshot as deleting connectorID, which owns
@@ -216,7 +223,25 @@ func (s *Snapshot) WithoutConnector(connectorID string, sets []string) *Snapshot
 	}
 	next.gone = gone
 	next.grants = slices.DeleteFunc(next.grants, func(g model.FoundryAccessGrant) bool { return gone(g.Target) })
-	return next
+	return next.withClaims()
+}
+
+// withClaims is s with each read ontology's claims worked out, as its
+// reads, docs, moves and gone leave them: the last step of making a
+// snapshot, which is never changed after.
+func (s *Snapshot) withClaims() *Snapshot {
+	s.claims = make(map[string]access.Claims, len(s.reads))
+	for o, r := range s.reads {
+		if r.members == nil {
+			continue
+		}
+		c := r.claims(s.docs, s.moves)
+		if s.gone != nil {
+			c = c.Without(s.gone)
+		}
+		s.claims[o] = c
+	}
+	return s
 }
 
 func (s *Snapshot) clone() *Snapshot {
@@ -295,17 +320,10 @@ func (s *Snapshot) targets(keep func(access.Principal) bool) []access.Target {
 
 // Claims are what ontologyID's subgraphs read at its current load in the
 // snapshot; none when it has no current load, or its version declares no
-// subgraphs or can't be read.
+// subgraphs or can't be read. They are the snapshot's own, worked out once:
+// read them, never change them.
 func (s *Snapshot) Claims(ontologyID string) access.Claims {
-	r, ok := s.reads[ontologyID]
-	if !ok || r.members == nil {
-		return access.Claims{}
-	}
-	c := r.claims(s.docs, s.moves)
-	if s.gone != nil {
-		c = c.Without(s.gone)
-	}
-	return c
+	return s.claims[ontologyID]
 }
 
 // States are every subgraph grant of the snapshot, as stored, with what it
@@ -388,6 +406,21 @@ func (s *Snapshot) stateOf(ref model.SubgraphRef) access.SubgraphState {
 		return access.SubgraphNotInVersion{}
 	}
 	return s.Claims(ref.OntologyID).StateOf(ref.Subgraph)
+}
+
+// HeldSubgraphs are the subgraphs of ontologyID that states, a grantee's
+// own and its teams' subgraph grants as they read now, give anything of: the
+// subgraphs a grantee holding part of the ontology's load is told of, and
+// may pick among. A grant that gives nothing (its subgraph gone from the
+// version, or the version unreadable) holds none.
+func HeldSubgraphs(ontologyID string, states []SubgraphGrantState) access.SubgraphSet {
+	held := access.SubgraphSet{}
+	for _, st := range states {
+		if access.Gives(st.State) && st.Grant.Ref.OntologyID == ontologyID {
+			held[st.Grant.Ref.Subgraph] = struct{}{}
+		}
+	}
+	return held
 }
 
 // compactTargets is targets with each one kept the first time it appears.
@@ -524,13 +557,25 @@ func tableFiles(ctx context.Context, db TargetStore, workspaceID string, ids []s
 }
 
 // readVersion is versionID of ontologyID as subgraph grants read it, from
-// versionCache, else from db: ErrSubgraphsUnreadable for one whose
+// versionCache, else from db (none, uncached, for one whose stored list
+// declares no subgraphs): ErrSubgraphsUnreadable for one whose
 // subgraphs can't be read or that ontologyID doesn't have (the second is
 // not kept: a read racing the version's insert reads it next time).
 func readVersion(ctx context.Context, db TargetStore, ontologyID, versionID string) (versionReads, error) {
 	key := ontologyID + "/" + versionID
 	if read, ok := versionCache.get(key); ok {
 		return read.versionReads, read.err
+	}
+	// A version that declares no subgraphs says nothing of them: its stored
+	// list says so without its files (agent drafts run to megabytes), and it
+	// isn't kept, so whole versions never push split ones out of the cache.
+	switch declared, err := db.GetOntologyVersionSubgraphs(ctx, ontologyID, versionID); {
+	case errors.Is(err, foundrystore.ErrNotFound):
+		return versionReads{}, fmt.Errorf("version %s: %w", versionID, ErrSubgraphsUnreadable)
+	case err != nil:
+		return versionReads{}, fmt.Errorf("read version %s's subgraphs: %w", versionID, err)
+	case len(declared) == 0:
+		return versionReads{}, nil
 	}
 	version, err := db.GetOntologyVersion(ctx, ontologyID, versionID)
 	switch {

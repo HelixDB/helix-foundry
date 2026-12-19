@@ -134,9 +134,17 @@ func (s *Service) subgraphGrantsOf(ctx context.Context, workspaceID string, prin
 // version (none for a version that declares none, or whose subgraphs can't
 // be read), whether that version enriches people, and, when the ontology's
 // current version declares subgraphs and the load isn't at it, that
-// version's label.
+// version's label. split says which: a version is read only when the load's
+// declares subgraphs, so a page of unsplit ontologies reads no definition.
 func (s *Service) ontologySubgraphAccess(ctx context.Context, workspaceID string, l foundrymodel.FoundryLoadInputs,
-	out *foundryv1.FoundryOntologyAccess) error {
+	split foundrymodel.FoundryOntologySplits, out *foundryv1.FoundryOntologyAccess) error {
+	if split.SplitVersion > 0 {
+		label := fmt.Sprintf("v%d", split.SplitVersion)
+		out.SplitVersion = &label
+	}
+	if !split.LoadSplit {
+		return nil
+	}
 	v, err := sourceaccess.VersionClaims(ctx, s.deps.DB, workspaceID, out.GetOntologyId(), l.VersionID, nil)
 	switch {
 	case errors.Is(err, sourceaccess.ErrSubgraphsUnreadable):
@@ -146,26 +154,6 @@ func (s *Service) ontologySubgraphAccess(ctx context.Context, workspaceID string
 		out.Subgraphs = versionSubgraphAccess(v)
 		out.EnrichesPeople = v.Enriches
 	}
-	o, err := s.deps.DB.GetFoundryOntology(ctx, workspaceID, out.GetOntologyId())
-	if err != nil {
-		return status.Errorf(codes.Internal, "get ontology: %v", err)
-	}
-	if o.CurrentVersionID == nil || *o.CurrentVersionID == l.VersionID {
-		return nil
-	}
-	subgraphs, err := s.deps.DB.GetOntologyVersionSubgraphs(ctx, o.ID, *o.CurrentVersionID)
-	if err != nil {
-		return status.Errorf(codes.Internal, "get the current version's subgraphs: %v", err)
-	}
-	if len(subgraphs) == 0 {
-		return nil
-	}
-	current, err := s.deps.DB.GetOntologyVersion(ctx, o.ID, *o.CurrentVersionID)
-	if err != nil {
-		return status.Errorf(codes.Internal, "get the current version: %v", err)
-	}
-	label := fmt.Sprintf("v%d", current.Version)
-	out.SplitVersion = &label
 	return nil
 }
 
@@ -212,12 +200,7 @@ func versionSubgraphAccess(v sourceaccess.Version) []*foundryv1.FoundryOntologyS
 // version declaring billing and core tells billing alone.
 func granteeSubgraphs(ontologyID string, subgraphs []foundrymodel.OntologyVersionSubgraph,
 	states []sourceaccess.SubgraphGrantState) []foundrymodel.OntologyVersionSubgraph {
-	held := access.SubgraphSet{}
-	for _, st := range states {
-		if access.Gives(st.State) && st.Grant.Ref.OntologyID == ontologyID {
-			held[st.Grant.Ref.Subgraph] = struct{}{}
-		}
-	}
+	held := sourceaccess.HeldSubgraphs(ontologyID, states)
 	return slices.DeleteFunc(slices.Clone(subgraphs), func(sg foundrymodel.OntologyVersionSubgraph) bool { return !held.Has(sg.Name) })
 }
 

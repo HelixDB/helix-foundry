@@ -193,6 +193,20 @@ func (s *fakeStore) ListFoundryCurrentLoadVersions(_ context.Context, _ string, 
 	return out, s.err["current"]
 }
 
+// GetOntologyVersionSubgraphs is the list a version was stored with, read
+// apart from its files (asked["subgraphs"]).
+func (s *fakeStore) GetOntologyVersionSubgraphs(_ context.Context, ontologyID, id string) ([]model.OntologyVersionSubgraph, error) {
+	s.asked["subgraphs"]++
+	if err := s.err["version"]; err != nil {
+		return nil, err
+	}
+	v, ok := s.versions[id]
+	if !ok || v.OntologyID != ontologyID {
+		return nil, foundrystore.ErrNotFound
+	}
+	return v.Subgraphs, nil
+}
+
 func (s *fakeStore) GetOntologyVersion(_ context.Context, ontologyID, id string) (*model.OntologyVersion, error) {
 	s.asked["version"]++
 	if err := s.err["version"]; err != nil {
@@ -445,7 +459,8 @@ func TestTargetsFollowTheCurrentLoad(t *testing.T) {
 }
 
 // Several ontologies' grants are read in one call: one current-load read,
-// one read of every table file, each version once, then from the cache.
+// one read of every table file, each version (its subgraphs list, then the
+// whole) once, then from the cache.
 func TestTargetsReadEachVersionOnce(t *testing.T) {
 	ctx := context.Background()
 	s := splitStore(t)
@@ -459,7 +474,7 @@ func TestTargetsReadEachVersionOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []access.Target{customers, invoices, setDeals, setOrders, events, setNotes}, targets)
 	assert.Len(t, states, 3)
-	assert.Equal(t, map[string]int{"grants": 1, "subgraph grants": 1, "current": 1, "version": 2, "generation": 2, "documents": 1}, s.asked)
+	assert.Equal(t, map[string]int{"grants": 1, "subgraph grants": 1, "current": 1, "subgraphs": 2, "version": 2, "generation": 2, "documents": 1}, s.asked)
 
 	// The same call reads nothing again, whatever the principals' order, and
 	// hands out copies.
@@ -472,7 +487,7 @@ func TestTargetsReadEachVersionOnce(t *testing.T) {
 	// Another call reads the grants and loads again, never the versions.
 	_, _, err = sourceaccess.New(s, nil, now).Targets(ctx, "ws-1", []access.Principal{ada})
 	require.NoError(t, err)
-	assert.Equal(t, map[string]int{"grants": 2, "subgraph grants": 2, "current": 2, "version": 2, "generation": 2, "documents": 2}, s.asked)
+	assert.Equal(t, map[string]int{"grants": 2, "subgraph grants": 2, "current": 2, "subgraphs": 2, "version": 2, "generation": 2, "documents": 2}, s.asked)
 }
 
 // Grants (what every check of a grantee reads) are built from the effective
@@ -595,4 +610,50 @@ func TestVersionCacheKeepsTheNewest(t *testing.T) {
 	_, err = sourceaccess.VersionClaims(ctx, s, "ws-1", "ont-1", "v-0", nil)
 	require.NoError(t, err)
 	assert.Equal(t, before+1, s.asked["version"], "the oldest was dropped")
+}
+
+// A version that declares no subgraphs is known so by its stored list: its
+// files are never read and it isn't kept, so whole versions never push split
+// ones out of the cache.
+func TestWholeVersionsAreNotRead(t *testing.T) {
+	ctx := context.Background()
+	s := splitStore(t)
+	s.versions["v-whole"] = splitVersion(t, "v-whole", "ont-1", "gen-1", "[types.Account]\ndescription = \"A customer.\"\n", "")
+	s.versions["v-whole"].Subgraphs = nil
+	cached := sourceaccess.CachedVersions()
+	for range 2 {
+		v, err := sourceaccess.VersionClaims(ctx, s, "ws-1", "ont-1", "v-whole", nil)
+		require.NoError(t, err)
+		assert.Nil(t, v.Members)
+		assert.Empty(t, v.Claims.By)
+	}
+	assert.Zero(t, s.asked["version"], "its files aren't read")
+	assert.Equal(t, 2, s.asked["subgraphs"], "its list is read each time, uncached")
+	assert.Equal(t, cached, sourceaccess.CachedVersions(), "nothing is kept")
+}
+
+// A snapshot works out each ontology's claims once, however many rows,
+// principals and changes read them, and a change's snapshot works them out
+// again as it leaves them.
+func TestSnapshotClaimsOnce(t *testing.T) {
+	ctx := context.Background()
+	s := splitStore(t)
+	s.grant(ada, "ont-1", "billing")
+	s.grant(key, "ont-1", "core")
+	snap, err := sourceaccess.ReadSnapshot(ctx, s, "ws-1", nil)
+	require.NoError(t, err)
+	first := snap.Claims("ont-1")
+	require.NotEmpty(t, first.By)
+	for range 3 {
+		snap.States()
+		snap.All()
+	}
+	again := snap.Claims("ont-1")
+	assert.Equal(t, fmt.Sprintf("%p", first.By), fmt.Sprintf("%p", again.By), "the same claims, not rebuilt")
+	all := access.Subgraphs("billing", "core", "usage")
+	assert.Contains(t, first.Expand(all), invoices)
+	gone := snap.WithoutConnector("stripe", nil)
+	assert.NotContains(t, gone.Claims("ont-1").Expand(all), invoices, "the change's own claims")
+	assert.Equal(t, first, snap.Claims("ont-1"), "the snapshot it came from is as it was")
+	assert.Empty(t, snap.Claims("ont-none").By, "an ontology it read nothing of")
 }

@@ -446,6 +446,12 @@ func (s *Service) ListFoundryAccess(ctx context.Context, req *foundryv1.ListFoun
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read current loads: %v", err)
 	}
+	// One read of every ontology's subgraphs, no version's files: those are
+	// read only for a load whose version declares subgraphs.
+	splits, err := s.deps.DB.ListFoundryOntologySplits(ctx, req.GetWorkspaceId(), slices.Collect(maps.Keys(loads)))
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read the ontologies' subgraphs: %v", err)
+	}
 	teams, err := s.deps.DB.ListFoundryTeams(ctx, req.GetWorkspaceId())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read teams: %v", err)
@@ -488,6 +494,11 @@ func (s *Service) ListFoundryAccess(ctx context.Context, req *foundryv1.ListFoun
 	}
 	for _, ontologyID := range slices.Sorted(maps.Keys(loads)) {
 		l := loads[ontologyID]
+		split, live := splits[ontologyID]
+		if !live {
+			// Deleted, or its load no longer servable, since its load was read.
+			continue
+		}
 		out := &foundryv1.FoundryOntologyAccess{OntologyId: ontologyID, LoadId: l.LoadID, Inputs: inputsToProto(l.Inputs)}
 		for _, p := range principals {
 			// A team reads as no one in any source: each member reads as themselves.
@@ -498,7 +509,7 @@ func (s *Service) ListFoundryAccess(ctx context.Context, req *foundryv1.ListFoun
 				out.PartialReaders = append(out.PartialReaders, principalToProto(p))
 			}
 		}
-		if err := s.ontologySubgraphAccess(ctx, req.GetWorkspaceId(), l, out); err != nil {
+		if err := s.ontologySubgraphAccess(ctx, req.GetWorkspaceId(), l, split, out); err != nil {
 			return nil, err
 		}
 		resp.Ontologies = append(resp.Ontologies, out)
