@@ -756,11 +756,20 @@ export function lossLines(
   principalName: (p: FoundryPrincipal) => string,
   ontologyName: (id: string) => string,
 ): string[] {
-  const bySubgraph = losses.filter((l) => l.subgraph?.subgraph);
+  const bySubgraph = losses.flatMap((l) =>
+    l.subgraph?.subgraph
+      ? [
+          {
+            principal: l.principal || {},
+            ontologyId: l.ontologyId || "",
+            name: l.subgraph.subgraph,
+            ontology: l.subgraph.ontologyId || l.ontologyId || "",
+          },
+        ]
+      : [],
+  );
   const explained = new Set(
-    bySubgraph.map(
-      (l) => `${principalKey(l.principal || {})}\u001f${l.ontologyId || ""}`,
-    ),
+    bySubgraph.map((l) => `${principalKey(l.principal)}\u001f${l.ontologyId}`),
   );
   const by = new Map<string, { p: FoundryPrincipal; ontologies: string[] }>();
   for (const l of losses) {
@@ -776,10 +785,10 @@ export function lossLines(
     if (!entry.ontologies.includes(name)) entry.ontologies.push(name);
     by.set(k, entry);
   }
-  const subgraphLines = bySubgraph.map((l) => {
-    const name = l.subgraph?.subgraph || "";
-    return `${principalName(l.principal || {})} stops reading ${name} of ${ontologyName(l.subgraph?.ontologyId || l.ontologyId || "")}: the version it changes to has no ${name}, or its subgraphs can’t be read`;
-  });
+  const subgraphLines = bySubgraph.map(
+    (l) =>
+      `${principalName(l.principal)} stops reading ${l.name} of ${ontologyName(l.ontology)}: the version it changes to has no ${l.name}, or its subgraphs can’t be read`,
+  );
   return [
     ...[...by.values()].map(
       (e) => `${principalName(e.p)}: ${e.ontologies.join(", ")}`,
@@ -799,12 +808,13 @@ export function gainLines(
   ontologyName: (id: string) => string,
   names: Names,
 ): string[] {
-  return gains
-    .filter((g) => g.added?.length)
-    .map(
-      (g) =>
-        `${principalName(g.principal || {})} will also read ${listNames((g.added || []).map((t) => targetWord(t, names)))} through ${g.subgraph?.subgraph || "a subgraph"} of ${ontologyName(g.subgraph?.ontologyId || "")}`,
-    );
+  return gains.flatMap((g) =>
+    g.added?.length
+      ? [
+          `${principalName(g.principal || {})} will also read ${listNames(g.added.map((t) => targetWord(t, names)))} through ${g.subgraph?.subgraph || "a subgraph"} of ${ontologyName(g.subgraph?.ontologyId || "")}`,
+        ]
+      : [],
+  );
 }
 
 /**

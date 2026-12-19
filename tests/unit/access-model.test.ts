@@ -59,6 +59,8 @@ import {
   subgraphReadsText,
   targetWord,
   usesCallout,
+  refOf,
+  subgraphGrantsOf,
   type Grant,
 } from "@/web/areas/workspace/access-model";
 import { subgraphCount } from "@/web/analytics";
@@ -1582,6 +1584,128 @@ describe("the grant dialog's subgraphs", () => {
       "2-5",
       "6+",
       "6+",
+    ]);
+  });
+});
+
+describe("subgraph shapes with the WFE's defaults left out", () => {
+  // grpc-gateway leaves out empty fields: every reader of a subgraph grant,
+  // a subgraph, a loss or a gain reads what is missing as empty.
+  const who = (p: wfe.FoundryPrincipal) => p.id || "nobody";
+  const onto = (id: string) => id || "an ontology";
+  const names = {
+    connection: (id: string) => `conn:${id}`,
+    set: (id: string) => `set:${id}`,
+  };
+  const invoicesTable: wfe.FoundryAccessTarget = {
+    kind: "KIND_TABLE",
+    connectorId: "conn_stripe",
+    table: "invoices",
+  };
+  // A subgraph without a name that uses core, and core sharing a source
+  // the WFE named no target or subgraphs for.
+  const sparse: wfe.FoundryOntologyAccess = {
+    subgraphs: [
+      { uses: ["core"] },
+      { name: "core", targets: [invoicesTable], shared: [{}] },
+    ],
+  };
+
+  it("reads a grant without its ontology, subgraph or principal", () => {
+    expect(refOf({})).toEqual({ ontologyId: "", subgraph: "" });
+    expect(
+      subgraphGrantsOf([{}], { kind: "KIND_USER", id: "usr_eve" }),
+    ).toEqual([]);
+    expect(grantStateText({ kind: "not_in_version" }, {}, "Contracts")).toBe(
+      "Not applied: its current load has no such subgraph",
+    );
+    expect(subgraphGrantsLine([{}], onto)).toBe(
+      "By subgraph:  (not applied) of an ontology",
+    );
+    expect(subgraphHoldersLine([{ ontologyId: "o" }], "o", who)).toBe(
+      "By subgraph:  (nobody)",
+    );
+  });
+
+  it("chooses among subgraphs without names or shared targets", () => {
+    expect(subgraphChoice(sparse, new Set(["", "core"]), false)).toEqual({
+      granted: ["", "core"],
+      reaches: [invoicesTable, {}],
+      needs: [],
+      missingUses: [],
+    });
+    expect(subgraphChoice(sparse, new Set([""]), false)).toEqual({
+      granted: [""],
+      reaches: [],
+      needs: [],
+      missingUses: ["core"],
+    });
+    expect(
+      subgraphTargets({ ontologies: [sparse] }, [
+        { ontologyId: "", subgraph: "core" },
+      ]),
+    ).toEqual([invoices]);
+    expect(subgraphReadsText({ shared: [{}] }, names)).toBe(
+      "Reads nothing yet",
+    );
+    expect(usesCallout({}, "billing", new Set())).toBe(null);
+    expect(usesCallout({ subgraphs: [{}] }, "", new Set())).toBe(null);
+  });
+
+  it("reads a workspace without ontologies", () => {
+    const billing = { ontologyId: "o", subgraph: "billing" };
+    expect(effectiveRefs({}, [billing], new Set(["o/billing"]))).toEqual([
+      billing,
+    ]);
+    expect(alsoReadableIn({}, "o", [{ kind: "KIND_DOCUMENT_SET" }])).toEqual(
+      [],
+    );
+    expect(
+      alsoReadableIn(
+        {
+          ontologies: [
+            {
+              inputs: {
+                tables: [{ connectorId: "conn_stripe", table: "invoices" }],
+              },
+            },
+          ],
+        },
+        "o",
+        [invoicesTable],
+      ),
+    ).toEqual([""]);
+  });
+
+  it("words losses and gains without their principal or ontology", () => {
+    expect(
+      lossLines(
+        [
+          { principal: eve, ontologyId: "o", subgraph: { subgraph: "core" } },
+          { subgraph: { subgraph: "billing" } },
+        ],
+        who,
+        onto,
+      ),
+    ).toEqual([
+      "usr_eve stops reading core of o: the version it changes to has no core, or its subgraphs can’t be read",
+      "nobody stops reading billing of an ontology: the version it changes to has no billing, or its subgraphs can’t be read",
+    ]);
+    expect(
+      gainLines(
+        [
+          {
+            added: [{ kind: "KIND_DOCUMENT_SET" }, { kind: "KIND_CONNECTOR" }],
+          },
+          { added: [] },
+          {},
+        ],
+        who,
+        onto,
+        names,
+      ),
+    ).toEqual([
+      `nobody will also read ${listNames(["set:", "conn:"])} through a subgraph of an ontology`,
     ]);
   });
 });
