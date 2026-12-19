@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { FoundryTeam, WorkspaceDirectory } from "../../src/shared/wfe";
+import type {
+  FoundrySubgraphGrant,
+  FoundryTeam,
+  WorkspaceDirectory,
+} from "../../src/shared/wfe";
 import {
   directoryCounts,
   directoryNotOffered,
@@ -230,6 +234,20 @@ describe("teamsWithoutSources", () => {
         { principal: { kind: "KIND_TEAM", id: "Finance" } },
         { principal: { kind: "KIND_USER", id: "Engineering" } },
       ]).map((t) => t.name),
+    ).toEqual(["Engineering"]);
+  });
+  it("counts a subgraph grant as a source held", () => {
+    const rows: FoundrySubgraphGrant[] = [
+      {
+        principal: { kind: "KIND_TEAM", id: "Finance" },
+        ontologyId: "o",
+        subgraph: "billing",
+      },
+    ];
+    expect(
+      teamsWithoutSources([synced("Engineering"), synced("Finance")], rows).map(
+        (t) => t.name,
+      ),
     ).toEqual(["Engineering"]);
   });
   it("says who reads nothing yet", () => {

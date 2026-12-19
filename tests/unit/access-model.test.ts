@@ -48,8 +48,20 @@ import {
   toggle,
   workflowsOffBy,
   workflowsOn,
+  alsoReadableIn,
+  effectiveRefs,
+  joinAnd,
+  sameRefs,
+  sharedNeedText,
+  showsSubgraphs,
+  subgraphGrantsLine,
+  subgraphHoldersLine,
+  subgraphReadsText,
+  targetWord,
+  usesCallout,
   type Grant,
 } from "@/web/areas/workspace/access-model";
+import { subgraphCount } from "@/web/analytics";
 import { workspacePaths } from "@/web/areas/workspace/paths";
 
 // Source grants as Settings › Access and restricted mode read them: grants
@@ -1295,5 +1307,281 @@ describe("subgraph grants", () => {
     expect(
       restrictedHoldingNothing(access, people).map((m) => m.user?.id),
     ).toEqual(["alan"]);
+  });
+});
+
+describe("the grant dialog's subgraphs", () => {
+  const eveUser = { kind: "KIND_USER", id: "usr_eve" } as const;
+  // Contracts by area: core (Customer and Contract, from customers and
+  // General) and billing (Invoice, from invoices, using core); usage (no
+  // types, using billing) shares events with billing.
+  const T = (table: string): wfe.FoundryAccessTarget => ({
+    kind: "KIND_TABLE",
+    connectorId: "conn_stripe",
+    table,
+  });
+  const general: wfe.FoundryAccessTarget = {
+    kind: "KIND_DOCUMENT_SET",
+    documentSetId: "set_general",
+  };
+  const names = {
+    connection: (id: string) =>
+      id === "conn_stripe" ? "Stripe" : "A deleted connection",
+    set: (id: string) => (id === "set_general" ? "General" : "A deleted set"),
+  };
+  const areas: wfe.FoundryOntologyAccess = {
+    ontologyId: "o",
+    inputs: {
+      tables: [{ connectorId: "conn_stripe", table: "invoices" }],
+      documentSets: [{ documentSetId: "set_general" }],
+    },
+    subgraphs: [
+      {
+        name: "billing",
+        uses: ["core"],
+        types: ["Invoice"],
+        targets: [T("invoices")],
+        shared: [{ target: T("events"), subgraphs: ["billing", "usage"] }],
+      },
+      {
+        name: "core",
+        types: ["Contract", "Customer"],
+        targets: [T("customers"), general],
+      },
+      {
+        name: "usage",
+        uses: ["billing"],
+        shared: [{ target: T("events"), subgraphs: ["billing", "usage"] }],
+      },
+    ],
+  };
+  const ref = (subgraph: string, ontologyId = "o") => ({
+    ontologyId,
+    subgraph,
+  });
+  const row = (
+    subgraph: string,
+    state: wfe.FoundrySubgraphGrantState = "FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE",
+    principal: wfe.FoundryPrincipal = eve,
+    ontologyId = "o",
+  ): wfe.FoundrySubgraphGrant => ({ principal, ontologyId, subgraph, state });
+
+  it("says a source in a word", () => {
+    expect(targetWord(T("invoices"), names)).toBe("invoices");
+    expect(targetWord(general, names)).toBe("General");
+    expect(
+      targetWord({ kind: "KIND_CONNECTOR", connectorId: "conn_stripe" }, names),
+    ).toBe("Stripe");
+    expect(targetWord({ kind: "KIND_WORKSPACE" }, names)).toBe(
+      "everything in the workspace",
+    );
+    expect(targetWord({ kind: "KIND_ENRICHMENT" }, names)).toBe(
+      "People enrichment",
+    );
+    expect(targetWord({ kind: "KIND_TABLE" }, names)).toBe("a table");
+  });
+
+  it("joins names without a serial comma", () => {
+    expect(joinAnd([])).toBe("");
+    expect(joinAnd(["core"])).toBe("core");
+    expect(joinAnd(["Customer", "Contract"])).toBe("Customer and Contract");
+    expect(joinAnd(["a", "b", "c"])).toBe("a, b and c");
+  });
+
+  it("shows the section for a held row, an ontology with subgraphs, or one that could have them", () => {
+    expect(showsSubgraphs({}, eveUser)).toBe(false);
+    expect(showsSubgraphs({ ontologies: [{ ontologyId: "x" }] }, eveUser)).toBe(
+      false,
+    );
+    expect(showsSubgraphs({ ontologies: [areas] }, eveUser)).toBe(true);
+    expect(
+      showsSubgraphs(
+        { ontologies: [{ ontologyId: "x", splitVersion: "v4" }] },
+        eveUser,
+      ),
+    ).toBe(true);
+    // Its own row, of an ontology that no longer lists subgraphs.
+    expect(showsSubgraphs({ subgraphGrants: [row("billing")] }, eveUser)).toBe(
+      true,
+    );
+    // Someone else's row doesn't show it for Eve.
+    expect(
+      showsSubgraphs(
+        {
+          subgraphGrants: [
+            row("billing", undefined, { kind: "KIND_TEAM", id: "t" }),
+          ],
+        },
+        eveUser,
+      ),
+    ).toBe(false);
+  });
+
+  it("sends the picks, and what a ticked pick uses, each once", () => {
+    const access = { ontologies: [areas] };
+    expect(effectiveRefs(access, [ref("billing")], new Set())).toEqual([
+      ref("billing"),
+    ]);
+    expect(
+      effectiveRefs(access, [ref("billing")], new Set(["o/billing"])),
+    ).toEqual([ref("billing"), ref("core")]);
+    // Through any number of uses, picked ones not repeated.
+    expect(
+      effectiveRefs(access, [ref("usage"), ref("core")], new Set(["o/usage"])),
+    ).toEqual([ref("usage"), ref("core"), ref("billing")]);
+    // A tick of a ref no longer picked, or of an ontology not listed, adds nothing.
+    expect(effectiveRefs(access, [], new Set(["o/billing"]))).toEqual([]);
+    expect(
+      effectiveRefs(
+        access,
+        [ref("billing", "gone")],
+        new Set(["gone/billing"]),
+      ),
+    ).toEqual([ref("billing", "gone")]);
+  });
+
+  it("tells whether two lists of refs grant the same", () => {
+    expect(sameRefs([ref("a"), ref("b")], [ref("b"), ref("a")])).toBe(true);
+    expect(sameRefs([ref("a")], [ref("a"), ref("a")])).toBe(true);
+    expect(sameRefs([ref("a")], [ref("a", "p")])).toBe(false);
+    expect(sameRefs([], [])).toBe(true);
+  });
+
+  it("says what a subgraph reads", () => {
+    expect(subgraphReadsText(areas.subgraphs![0]!, names)).toBe(
+      "Reads: invoices, events",
+    );
+    expect(subgraphReadsText(areas.subgraphs![1]!, names)).toBe(
+      "Reads: customers, General",
+    );
+    expect(subgraphReadsText({ name: "x" }, names)).toBe("Reads nothing yet");
+  });
+
+  it("says what a pick lacks without the subgraphs it uses", () => {
+    expect(usesCallout(areas, "billing", new Set(["billing"]))).toEqual({
+      title: "Billing uses core",
+      text: "Without core, they see billing’s Invoice but not the Contract and Customer it links to, and no links between them.",
+    });
+    // Granted too, nothing is said.
+    expect(usesCallout(areas, "billing", new Set(["billing", "core"]))).toBe(
+      null,
+    );
+    // Using nothing, or not listed, nothing either.
+    expect(usesCallout(areas, "core", new Set(["core"]))).toBe(null);
+    expect(usesCallout(areas, "nope", new Set())).toBe(null);
+    // A pick without types, using billing and through it core.
+    expect(usesCallout(areas, "usage", new Set(["usage"]))).toEqual({
+      title: "Usage uses billing and core",
+      text: "Without billing and core, they see usage but not the Invoice, Contract and Customer it links to, and no links between them.",
+    });
+    // Several types link; a used subgraph without types has no links to name.
+    const more: wfe.FoundryOntologyAccess = {
+      subgraphs: [
+        { name: "sales", uses: ["empty"], types: ["Deal", "Quote"] },
+        { name: "empty" },
+      ],
+    };
+    expect(usesCallout(more, "sales", new Set(["sales"]))).toEqual({
+      title: "Sales uses empty",
+      text: "Without empty, they see sales’s Deal and Quote, and no links to empty.",
+    });
+    expect(
+      usesCallout(
+        {
+          subgraphs: [...more.subgraphs!, { name: "x", types: ["A"] }].map(
+            (s) => (s.name === "empty" ? { ...s, types: ["Account"] } : s),
+          ),
+        },
+        "sales",
+        new Set(["sales"]),
+      )?.text,
+    ).toBe(
+      "Without empty, they see sales’s Deal and Quote but not the Account they link to, and no links between them.",
+    );
+  });
+
+  it("says a shared source needs its other readers", () => {
+    expect(
+      sharedNeedText({ target: T("events"), missing: ["usage"] }, names),
+    ).toBe("events is also read by usage: they read it only with usage too.");
+    expect(
+      sharedNeedText({ target: general, missing: ["core", "usage"] }, names),
+    ).toBe(
+      "General is also read by core and usage: they read it only with core and usage too.",
+    );
+  });
+
+  it("lists the other ontologies a granted source is read in", () => {
+    const renewals: wfe.FoundryOntologyAccess = {
+      ontologyId: "r",
+      inputs: { tables: [{ connectorId: "conn_stripe", table: "invoices" }] },
+    };
+    const notes: wfe.FoundryOntologyAccess = {
+      ontologyId: "n",
+      inputs: { documentSets: [{ documentSetId: "set_general" }, {}] },
+    };
+    const other: wfe.FoundryOntologyAccess = {
+      ontologyId: "x",
+      inputs: { tables: [{ connectorId: "conn_stripe", table: "refunds" }] },
+    };
+    const access = {
+      ontologies: [areas, renewals, notes, other, { ontologyId: "e" }],
+    };
+    expect(alsoReadableIn(access, "o", [T("invoices")])).toEqual(["r"]);
+    expect(alsoReadableIn(access, "o", [T("invoices"), general])).toEqual([
+      "r",
+      "n",
+    ]);
+    expect(alsoReadableIn(access, "o", [])).toEqual([]);
+    // Its own ontology is never listed.
+    expect(alsoReadableIn(access, "r", [T("invoices")])).toEqual(["o"]);
+  });
+
+  it("says a principal's rows in one line, marking those that give nothing", () => {
+    const name = (id: string) =>
+      id === "o" ? "Contracts by area" : "Renewals";
+    expect(subgraphGrantsLine([], name)).toBe("");
+    expect(
+      subgraphGrantsLine(
+        [
+          row("billing"),
+          row("core", "FOUNDRY_SUBGRAPH_GRANT_STATE_NOT_IN_VERSION"),
+          row("core", "FOUNDRY_SUBGRAPH_GRANT_STATE_UNRESOLVED", eve, "r"),
+        ],
+        name,
+      ),
+    ).toBe(
+      "By subgraph: billing and core (not applied) of Contracts by area; core of Renewals",
+    );
+  });
+
+  it("says who holds each subgraph of an ontology", () => {
+    const who = (p: wfe.FoundryPrincipal) =>
+      p.kind === "KIND_TEAM" ? "Sales" : "Eve Adler";
+    const team = { kind: "KIND_TEAM", id: "t" } as const;
+    expect(subgraphHoldersLine([], "o", who)).toBe("");
+    expect(
+      subgraphHoldersLine(
+        [
+          row("core"),
+          row("billing", undefined, team),
+          row("billing"),
+          row("billing", undefined, eve, "other"),
+        ],
+        "o",
+        who,
+      ),
+    ).toBe("By subgraph: billing (Sales, Eve Adler), core (Eve Adler)");
+  });
+
+  it("buckets how many subgraph grants a save leaves", () => {
+    expect([0, 1, 2, 5, 6, 100].map(subgraphCount)).toEqual([
+      "1",
+      "1",
+      "2-5",
+      "2-5",
+      "6+",
+      "6+",
+    ]);
   });
 });

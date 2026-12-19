@@ -4,7 +4,7 @@ import { FolderSync } from "lucide-react";
 import type {
   CreateDirectoryPortalLinkRequest,
   CreateDirectoryPortalLinkResponse,
-  FoundryAccessGrant,
+  FoundryPrincipal,
   FoundryTeam,
   WorkspaceDirectory,
 } from "../../../shared/wfe";
@@ -247,7 +247,8 @@ export function NoSourcesNudge({
   onSources,
 }: {
   teams: readonly FoundryTeam[];
-  grants: readonly FoundryAccessGrant[];
+  // Source and subgraph grants alike: either is a source held.
+  grants: readonly { principal?: FoundryPrincipal }[];
   onSources: (t: FoundryTeam) => void;
 }) {
   const bare = teamsWithoutSources(teams, grants);
