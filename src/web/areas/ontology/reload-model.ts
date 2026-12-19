@@ -498,6 +498,14 @@ const serverList = (items: readonly string[]) =>
     ? items.join("")
     : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 
+/** The field each kind names last in its item's path, which its words say. */
+const FIELD_OF: Partial<Record<Unconfined["kind"], readonly string[]>> = {
+  key_changed: ["key"],
+  names_changed: ["names"],
+  identifiers_changed: ["identifiers"],
+  link_ends_changed: ["from", "to"],
+};
+
 /**
  * One reason a remap needs a full load, its item named as the ontology
  * names it (the backend's `unconfinedPhrase`).
@@ -507,9 +515,16 @@ const serverList = (items: readonly string[]) =>
  */
 export function unconfinedPhrase(u: Unconfined): string {
   const parts = u.item.split(".");
-  const named = (parts.length > 1 ? parts.slice(1) : parts).filter(
+  const kept = (parts.length > 1 ? parts.slice(1) : parts).filter(
     (p) => p !== "props" && p !== "uses" && p !== "exports",
   );
+  // The engine names a changed field of a type or link by its path
+  // (`types.Invoice.identifiers`, `links.owns.from`), said below in words.
+  const field = FIELD_OF[u.kind];
+  const named =
+    kept.length > 1 && field?.includes(kept[kept.length - 1]!)
+      ? kept.slice(0, -1)
+      : kept;
   const bySubgraph =
     u.subgraph !== null &&
     (u.kind === "uses_changed" ||

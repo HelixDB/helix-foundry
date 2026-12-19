@@ -273,7 +273,20 @@ describe("the backend's words for a remap that needs a full load", () => {
         sub("prop_removed", "types.Lead.props.score"),
         "`Lead.score` was removed",
       ],
-      [sub("key_changed", "types.Invoice.key"), "`Invoice.key`'s key changed"],
+      [sub("key_changed", "types.Invoice.key"), "`Invoice`'s key changed"],
+      [
+        sub("names_changed", "types.Invoice.names"),
+        "`Invoice`'s names changed",
+      ],
+      [
+        sub("identifiers_changed", "types.Invoice.identifiers"),
+        "`Invoice`'s identifiers changed",
+      ],
+      [sub("link_ends_changed", "links.owns.to"), "`owns`'s ends changed"],
+      [
+        sub("prop_retyped", "types.Invoice.props.key"),
+        "`Invoice.key` changed type",
+      ],
       [sub("names_changed", "types.Lead"), "`Lead`'s names changed"],
       [
         sub("identifiers_changed", "types.Lead"),
