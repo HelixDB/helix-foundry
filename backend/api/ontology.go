@@ -146,8 +146,10 @@ func (s *Service) GetOntologyVersion(ctx context.Context, req *foundryv1.GetOnto
 // projectVersion narrows a version to what a grantee who holds only some of its
 // load's sources may see: its two files as the agent projects them, with its
 // format and status and nothing else, the draft and questions and the sets it
-// reads saying what the rest of its sources are. Its subgraphs are those the
-// projected ontology.toml declares, so none it holds nothing of is named.
+// reads saying what the rest of its sources are. Its subgraphs are those its
+// subgraph grants give anything of (granteeSubgraphs), as the ontology's
+// answer tells them, so none it holds nothing of is named; the projected
+// ontology.toml is the agent's.
 func (s *Service) projectVersion(ctx context.Context, o *foundrymodel.FoundryOntology, granted foundrymodel.FoundryLoadInputs,
 	v *foundrymodel.OntologyVersion, out *foundryv1.OntologyVersion) error {
 	if s.deps.FoundryRead == nil {
@@ -187,9 +189,11 @@ func (s *Service) projectVersion(ctx context.Context, o *foundrymodel.FoundryOnt
 	fields["mappings_toml"] = structpb.NewStringValue(view.MappingsTOML)
 	out.GenerationId = ""
 	out.DocumentSetIds = nil
-	// A projected file that does not read declares none.
-	projected, _ := foundrymodel.OntologySubgraphs(view.OntologyTOML)
-	out.Subgraphs = ontologySubgraphsToProto(projected)
+	told, err := s.granteeVersionSubgraphs(ctx, o.ID, v.Subgraphs)
+	if err != nil {
+		return err
+	}
+	out.Subgraphs = ontologySubgraphsToProto(told)
 	return nil
 }
 

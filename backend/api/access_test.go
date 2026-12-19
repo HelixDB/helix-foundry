@@ -1076,9 +1076,10 @@ func TestGranteePartial(t *testing.T) {
 		}
 	})
 	// The stored list names every subgraph of the version, the withheld
-	// ones included. One who holds part of the load gets the list its
-	// projected ontology.toml declares, and no list on the ontology, which
-	// is read without a projection.
+	// ones included. One who holds part of the load by source grants alone
+	// is told of none, by the version as by the ontology, whatever the
+	// projected ontology.toml declares (a subgraph grantee is told of those
+	// its grants give: access_subgraphs_test.go).
 	t.Run("only the subgraphs of what it holds", func(t *testing.T) {
 		version, err := store.GetOntologyVersion(ctx, "ont-4", "ver-4")
 		if err != nil {
@@ -1096,17 +1097,11 @@ func TestGranteePartial(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sg := got.GetVersion().GetSubgraphs(); len(sg) != 1 || sg[0].GetName() != "core" || sg[0].GetDescription() != "Customers." || sg[0].GetTypes() != 1 {
-			t.Fatalf("the version says %+v, want only core with the one type it holds", sg)
+		if sg := got.GetVersion().GetSubgraphs(); len(sg) != 0 {
+			t.Fatalf("the version says %+v, want none for source grants alone", sg)
 		}
-		if strings.Contains(fmt.Sprint(got), "payroll") {
+		if strings.Contains(fmt.Sprint(got.GetVersion().GetSubgraphs()), "payroll") {
 			t.Fatalf("a withheld subgraph is named: %+v", got)
-		}
-		// A projected file that does not read declares none.
-		reader.result = view
-		got, err = client.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{WorkspaceId: "ws-1", OntologyId: "ont-4", Id: "ver-4"})
-		if err != nil || len(got.GetVersion().GetSubgraphs()) != 0 {
-			t.Fatalf("%+v, %v", got.GetVersion().GetSubgraphs(), err)
 		}
 		one, err := client.GetFoundryOntology(ctx, &foundryv1.GetFoundryOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-4"})
 		if err != nil || !one.GetOntology().GetPartialAccess() || len(one.GetOntology().GetSubgraphs()) != 0 {

@@ -94,7 +94,26 @@ func (c Claims) Expand(held SubgraphSet) []Target {
 			out = append(out, t)
 		}
 	}
-	slices.SortFunc(out, compareTargets)
+	slices.SortFunc(out, CompareTargets)
+	return out
+}
+
+// Without is c with no target gone says is gone: what a subgraph reads once
+// a connector it reads is deleted. The subgraphs' unresolved counts stay.
+//
+//	var c access.Claims
+//	c.Claim(access.TableTarget("stripe", "invoices"), "billing")
+//	c.Claim(access.DocumentSetTarget("set-1"), "billing")
+//	c.Without(func(t access.Target) bool { return t.ConnectorID() == "stripe" }) // set-1 alone
+func (c Claims) Without(gone func(Target) bool) Claims {
+	out := Claims{Unresolved: c.Unresolved}
+	for t, by := range c.By {
+		if !gone(t) {
+			for s := range by {
+				out.Claim(t, s)
+			}
+		}
+	}
 	return out
 }
 
@@ -108,8 +127,8 @@ func (c Claims) StateOf(subgraph string) SubgraphState {
 	return SubgraphActive{}
 }
 
-// compareTargets orders targets by kind, then the ids each kind names.
-func compareTargets(a, b Target) int {
+// CompareTargets orders targets by kind, then the ids each kind names.
+func CompareTargets(a, b Target) int {
 	return cmp.Or(cmp.Compare(a.kind, b.kind), cmp.Compare(a.connectorID, b.connectorID), cmp.Compare(a.table, b.table),
 		cmp.Compare(a.setID, b.setID))
 }
@@ -136,6 +155,19 @@ type (
 	// version's subgraphs can't be read.
 	SubgraphUnreadable struct{}
 )
+
+// Gives reports whether a grant in state gives anything: only an active
+// one, or one that applies in part.
+//
+//	access.Gives(access.SubgraphUnresolved{Sources: 1}) // true
+//	access.Gives(access.SubgraphNotInVersion{})        // false
+func Gives(state SubgraphState) bool {
+	switch state.(type) {
+	case SubgraphActive, SubgraphUnresolved:
+		return true
+	}
+	return false
+}
 
 func (SubgraphActive) subgraphState()        {}
 func (SubgraphUnresolved) subgraphState()    {}

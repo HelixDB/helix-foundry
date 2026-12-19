@@ -2,6 +2,7 @@ package access_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -94,4 +95,49 @@ func ExampleClaims_StateOf() {
 	c.Unresolve("core")
 	fmt.Println(c.StateOf("billing"), c.StateOf("core"))
 	// Output: {} {1}
+}
+
+// Deleting a connector takes its tables out of what every subgraph reads.
+func ExampleClaims_Without() {
+	var c access.Claims
+	c.Claim(access.TableTarget("stripe", "invoices"), "billing")
+	c.Claim(access.DocumentSetTarget("set-1"), "billing")
+	c.Unresolve("billing")
+	left := c.Without(func(t access.Target) bool { return t.ConnectorID() == "stripe" })
+	for _, t := range left.Expand(access.Subgraphs("billing")) {
+		fmt.Println(t.DocumentSetID())
+	}
+	fmt.Println(left.StateOf("billing"))
+	// Output:
+	// set-1
+	// {1}
+}
+
+// Only an active grant, or one that applies in part, gives anything.
+func ExampleGives() {
+	for _, st := range []access.SubgraphState{access.SubgraphActive{}, access.SubgraphUnresolved{Sources: 1}, access.SubgraphNoCurrentLoad{},
+		access.SubgraphNotInVersion{}, access.SubgraphUnreadable{}} {
+		fmt.Println(access.Gives(st))
+	}
+	// Output:
+	// true
+	// true
+	// false
+	// false
+	// false
+}
+
+// Targets sort by kind, then by what they name.
+func ExampleCompareTargets() {
+	targets := []access.Target{access.DocumentSetTarget("set-2"), access.TableTarget("stripe", "invoices"),
+		access.TableTarget("stripe", "customers"), access.DocumentSetTarget("set-1")}
+	slices.SortFunc(targets, access.CompareTargets)
+	for _, t := range targets {
+		fmt.Println(t.Kind(), t.Table()+t.DocumentSetID())
+	}
+	// Output:
+	// table customers
+	// table invoices
+	// document_set set-1
+	// document_set set-2
 }
