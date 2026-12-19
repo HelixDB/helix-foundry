@@ -639,17 +639,19 @@ const targetKey = (t: FoundryAccessTarget) =>
 
 /**
  * Whether targets give `set`, whatever its source shares (Grants.givesSet):
- * everything in the workspace gives every set, a document in no set aside.
+ * everything in the workspace gives every set, a document in no set aside,
+ * but a connector's only while it is live (not in `dead`).
  */
 function givesSet(
   targets: readonly FoundryAccessTarget[],
   set: { setId: string; connectorId: string },
+  dead?: ReadonlySet<string>,
 ) {
   return (
     !!set.setId &&
     targets.some(
       (t) =>
-        t.kind === "KIND_WORKSPACE" ||
+        (t.kind === "KIND_WORKSPACE" && !dead?.has(set.connectorId)) ||
         (t.kind === "KIND_DOCUMENT_SET" && t.documentSetId === set.setId) ||
         (t.kind === "KIND_CONNECTOR" &&
           !!set.connectorId &&
@@ -658,14 +660,18 @@ function givesSet(
   );
 }
 
-/** Whether targets give a table, by its own grant, its connector's or everything's. */
+/**
+ * Whether targets give a table, by its own grant, its connector's or
+ * everything's while its connector is live (not in `dead`: Grants.givesTable).
+ */
 const givesTable = (
   targets: readonly FoundryAccessTarget[],
   x: { connectorId: string; table: string },
+  dead?: ReadonlySet<string>,
 ) =>
   targets.some(
     (t) =>
-      t.kind === "KIND_WORKSPACE" ||
+      (t.kind === "KIND_WORKSPACE" && !dead?.has(x.connectorId)) ||
       (t.kind === "KIND_CONNECTOR" && t.connectorId === x.connectorId) ||
       (t.kind === "KIND_TABLE" &&
         t.connectorId === x.connectorId &&
@@ -778,11 +784,13 @@ const DIRECTORY_ITEM = "*directory";
  * A principal's grants as it reads them (access.Grants with its Sharing):
  * the targets, and its reach of each of the workspace's audienced
  * connectors, by id; a connector `sharing` doesn't name is narrowed by
- * grants alone.
+ * grants alone; and the connectors a deletion leaves dead, whose tables and
+ * sets a workspace grant no longer gives (Grants.WithoutConnector).
  */
 type Reader = {
   targets: readonly FoundryAccessTarget[];
   sharing: ReadonlyMap<string, Reach>;
+  dead?: ReadonlySet<string>;
 };
 
 /** A user's verified email in the form sources match it by; "" for none. */
@@ -800,6 +808,7 @@ function readerOf(
   workspaceId: string,
   principal: Principal,
   targets: readonly FoundryAccessTarget[],
+  dead?: ReadonlySet<string>,
 ): Reader {
   const person = principal.kind === "KIND_USER",
     email = person ? userEmail(principal.id) : "";
@@ -829,7 +838,7 @@ function readerOf(
       );
     sharing.set(c.id, { known: true, items, member });
   }
-  return { targets, sharing };
+  return { targets, sharing, dead };
 }
 
 /** Whether the reader reads any item of a connector (Sharing.some). */
@@ -844,11 +853,11 @@ function some(r: Reader, connectorId: string) {
  * documents may be of channels the last read didn't list.
  */
 const coversSet = (r: Reader, set: { setId: string; connectorId: string }) =>
-  givesSet(r.targets, set) && !r.sharing.has(set.connectorId);
+  givesSet(r.targets, set, r.dead) && !r.sharing.has(set.connectorId);
 
 /** Whether they give some documents of `set` (Grants.ReachesSet). */
 const reachesSet = (r: Reader, set: { setId: string; connectorId: string }) =>
-  givesSet(r.targets, set) && some(r, set.connectorId);
+  givesSet(r.targets, set, r.dead) && some(r, set.connectorId);
 
 /**
  * Whether the reader's grants cover a table (Grants.CoversTable): never an
@@ -856,7 +865,7 @@ const reachesSet = (r: Reader, set: { setId: string; connectorId: string }) =>
  * didn't list.
  */
 const coversTable = (r: Reader, x: { connectorId: string; table: string }) =>
-  givesTable(r.targets, x) && !r.sharing.has(x.connectorId);
+  givesTable(r.targets, x, r.dead) && !r.sharing.has(x.connectorId);
 
 /**
  * What the reader holds of a table (Grants.table): all of it (covered, or
@@ -874,7 +883,7 @@ function tableHold(
       rule: Exclude<RowRule, { match: "directory" }>;
       items: string[];
     } {
-  if (!givesTable(r.targets, x)) return { kind: "none" };
+  if (!givesTable(r.targets, x, r.dead)) return { kind: "none" };
   const reach = r.sharing.get(x.connectorId),
     rule = SLACK_ROWS[x.table];
   if (!reach) return { kind: "whole" };
@@ -927,7 +936,7 @@ function sees(r: Reader, i: Item) {
  */
 function readsDocument(r: Reader, documentId: string) {
   const set = documentSet(documentId);
-  if (!givesSet(r.targets, set)) return false;
+  if (!givesSet(r.targets, set, r.dead)) return false;
   if (!r.sharing.has(set.connectorId)) return true;
   const i = itemOf(r, documentId);
   return !!i && sees(r, i);
@@ -2282,6 +2291,9 @@ export const accessRoutes: MockRoute[] = [
       // holds what it holds now.
       const after = new Map<string, Inputs>();
       let next: Snap;
+      // Connectors the change deletes: a workspace grant gives none of
+      // theirs after (Grants.WithoutConnector).
+      let dead: ReadonlySet<string> | undefined;
       if (change.loadVersion) {
         const { ontologyId, versionId } = change.loadVersion;
         const o = ontologyById(ontologyId);
@@ -2312,6 +2324,7 @@ export const accessRoutes: MockRoute[] = [
           grants: snap.grants.filter((g) => !gone(g.target)),
           gone,
         };
+        dead = new Set([connectorId]);
       } else if (change.moveDocument) {
         const { documentId, documentSetId } = change.moveDocument;
         if (!documentSets(ws).some((s) => s.id === documentSetId))
@@ -2341,7 +2354,7 @@ export const accessRoutes: MockRoute[] = [
             {
               p,
               now: readerOf(ws, p, snapTargets(snap, own)),
-              then: readerOf(ws, p, snapTargets(next, own)),
+              then: readerOf(ws, p, snapTargets(next, own), dead),
             },
           ];
         }),

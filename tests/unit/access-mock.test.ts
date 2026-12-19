@@ -1169,6 +1169,28 @@ describe("mock source grants", () => {
     ).toBe(403);
   });
 
+  it("previews a deleted connector's loss to a workspace grantee", async () => {
+    await loaded();
+    const preview = (change: unknown) =>
+      call("POST", `${A}:preview`, { change });
+    await grant(user("usr_eve"), [everything]);
+    // Everything gives a connector's tables only while it is live
+    // (Grants.WithoutConnector): without Stripe, General is still hers.
+    expect(
+      (await preview({ deleteConnector: "conn_acme_stripe" })).body.losses,
+    ).toEqual([
+      {
+        principal: user("usr_eve"),
+        ontologyId: "ont_acme_contracts",
+        keepsPart: true,
+      },
+    ]);
+    // The contracts load reads nothing of the Shop database.
+    expect(
+      (await preview({ deleteConnector: "conn_acme_shop" })).body.losses,
+    ).toEqual([]);
+  });
+
   it("checks grants, and drops those of a connector that is gone", async () => {
     expect(refusal(await grant({ kind: "KIND_USER" }, []))).toEqual([
       400,
