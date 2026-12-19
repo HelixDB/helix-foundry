@@ -302,7 +302,7 @@ func TestRead(t *testing.T) {
 			got.OntologyTOML != "version = \"x\"\n" || got.AskedAt != "2026-10-20" || got.Budget != ontologyagent.DefaultReadBudget {
 			t.Fatalf("request = %+v (asked_at is the UTC date)", got)
 		}
-		if got.Helix.URL != h.reader.proxy.URL() || got.Helix.Token == "" || got.Helix.TimeoutSecs != helixTimeoutSecs ||
+		if got.Helix.URL != h.reader.proxy.URL() || got.Helix.Token == "" || got.Helix.TimeoutSecs != 10 ||
 			got.Helix.MaxRequestBytes != graphproxy.MaxRequestBytes {
 			t.Fatalf("helix target = %+v", got.Helix)
 		}
@@ -336,6 +336,25 @@ func TestRead(t *testing.T) {
 		}
 		if !strings.Contains(h.agent.bodies[0], `"asked_at":"2026-10-20","valid_at":"2026-03-01"`) {
 			t.Fatalf("body = %s", h.agent.bodies[0])
+		}
+		if err := contracttest.Validate(t, contracttest.Schema(t, "read_request.json"), []byte(h.agent.bodies[0])); err != nil {
+			t.Fatalf("the request does not match read_request.json: %v", err)
+		}
+	})
+
+	// An install's foundry.read limits replace the agent's own wall time,
+	// matches and Helix timeout, and the request stays one the agent accepts.
+	t.Run("sends the configured read limits", func(t *testing.T) {
+		h := newHarness(t)
+		h.reader.cfg.Foundry.Read.WallMS, h.reader.cfg.Foundry.Read.ScanEntities, h.reader.cfg.Foundry.Read.HelixTimeoutSecs = 45_000, 1_000_000, 45
+		if _, err := h.reader.Read(ctx, request("ws-1", "ont-1")); err != nil {
+			t.Fatal(err)
+		}
+		requests, _ := h.agent.calls()
+		want := ontologyagent.DefaultReadBudget
+		want.WallMS, want.ScanEntities = 45_000, 1_000_000
+		if len(requests) != 1 || requests[0].Budget != want || requests[0].Helix.TimeoutSecs != 45 {
+			t.Fatalf("requests = %+v", requests)
 		}
 		if err := contracttest.Validate(t, contracttest.Schema(t, "read_request.json"), []byte(h.agent.bodies[0])); err != nil {
 			t.Fatalf("the request does not match read_request.json: %v", err)

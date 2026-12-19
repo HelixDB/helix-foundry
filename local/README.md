@@ -102,6 +102,18 @@ A read stopped at a cap fails its step, which says which cap and its value, and 
 
 To change one, set its variable in `local/.env` (`local/.env.example` lists them) and run `docker compose up -d` again. A read's wall time past the Helix timeout helps only a read of several requests, so change both together. The question's lease, `FOUNDRY_ASK_LEASE` (5 minutes), must stay at least twice the Helix timeout, or foundry won't start: past 150 s, raise it too. More matches take more memory, and the answer to one Helix request is at most 32 MiB. These caps need `foundry` 0.1.2 and `ontology-agent` 0.1.1 or newer: older images read every question with the agent's own caps.
 
+## Reading the graph
+
+Typed reads (the site's Records and entity pages, the MCP's `helix_foundry_read_graph` and HTTP Ask's `/reads`) each run up to 25 s and read up to 1,000,000 matches into memory, and each of their Helix requests ends at 25 s. That counts a step from a few thousand entities (how many order lines have their order, say), where the hosted caps, the agent's own 5 s and 20,000, stop it with `{"error":{"code":"budget","limit":5000,…}}`. A read's time grows with the entities it starts from, so a larger load reaches the caps again.
+
+| The read fails with                                       | Its setting                                              |
+| --------------------------------------------------------- | -------------------------------------------------------- |
+| `"code":"budget"`, `the evaluation ran past its deadline` | `FOUNDRY_READ_WALL_MS`, in milliseconds, at most 299,000 |
+| `"code":"too_broad"`                                      | `FOUNDRY_READ_SCAN_ENTITIES`                             |
+| `the store did not answer within …`                       | `FOUNDRY_READ_HELIX_TIMEOUT_SECS`                        |
+
+To change one, set its variable in `local/.env` and run `docker compose up -d` again. Whoever asks still gives up first: HTTP Ask's reads after 30 s and the site's pages after 60 s, so a wall time past them helps only the MCP's reads. More matches take more memory.
+
 ## Loads
 
 Each request a load sends HelixDB ends at `FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS` (60 s). On a large load, or a machine where HelixDB answers slowly, a request can run past it; the attempt then stops and Helix retries it, and the load's error says which part timed out:

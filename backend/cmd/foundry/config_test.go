@@ -162,6 +162,12 @@ func TestBakedFoundryConfig(t *testing.T) {
 		a.Lease != 5*time.Minute {
 		t.Fatalf("foundry.ask read_wall_ms %d, read_scan_entities %d, helix_timeout_secs %d, lease %s", a.ReadWallMS, a.ReadScanEntities, a.HelixTimeoutSecs, a.Lease)
 	}
+	// A typed read may take 25 s and 1,000,000 matches, past the agent's own
+	// caps, and fits HTTP Ask's 30 s for a request.
+	if r := f.Foundry.Read; r.WallMS != 25_000 || r.ScanEntities != 1_000_000 || r.HelixTimeoutSecs != 25 ||
+		r.WallMS <= defaults.Foundry.Read.WallMS || r.ScanEntities <= defaults.Foundry.Read.ScanEntities {
+		t.Fatalf("foundry.read wall_ms %d, scan_entities %d, helix_timeout_secs %d", r.WallMS, r.ScanEntities, r.HelixTimeoutSecs)
+	}
 	// Three loads and three syncs at once, all of them of the one workspace
 	// if need be; loads read 12 documents at once, and loads and drafts
 	// unpack up to 100 GiB, keeping 4 GiB of what none uses.
@@ -180,6 +186,26 @@ func TestBakedFoundryConfig(t *testing.T) {
 	}
 	if o := f.Foundry.Ontology; o.Agent.Limits.MaxWallSecs != 2400 || o.Timeout != 40*time.Minute+foundryconfig.AgentAttemptMargin {
 		t.Fatalf("foundry.ontology timeout %s, agent.limits %+v", o.Timeout, o.Agent.Limits)
+	}
+}
+
+// An install raises its typed reads' caps with HELIX_ variables, as
+// local/README.md says; one past ReadWallMSLimit stops it before it starts.
+func TestReadCapsFromEnvironment(t *testing.T) {
+	secrets(t)
+	t.Setenv("HELIX_FOUNDRY__READ__WALL_MS", "120000")
+	t.Setenv("HELIX_FOUNDRY__READ__SCAN_ENTITIES", "2000000")
+	t.Setenv("HELIX_FOUNDRY__READ__HELIX_TIMEOUT_SECS", "120")
+	cfg, err := load("foundry.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := cfg.Foundry.Read; r.WallMS != 120_000 || r.ScanEntities != 2_000_000 || r.HelixTimeoutSecs != 120 {
+		t.Fatalf("foundry.read wall_ms %d, scan_entities %d, helix_timeout_secs %d", r.WallMS, r.ScanEntities, r.HelixTimeoutSecs)
+	}
+	t.Setenv("HELIX_FOUNDRY__READ__WALL_MS", "300000")
+	if _, err := load("foundry.yaml"); err == nil || !strings.Contains(err.Error(), "foundry.read.wall_ms (300000) must be at most 299000") {
+		t.Fatalf("a wall time past the limit: %v", err)
 	}
 }
 

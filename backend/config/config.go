@@ -638,6 +638,32 @@ type ReadConfig struct {
 	HTTP ServiceHTTPConfig `koanf:"http"`
 	// AgentAddr is the sidecar's loopback gRPC address.
 	AgentAddr string `koanf:"agent_addr"`
+	// WallMS and ScanEntities cap each typed read (the read request's
+	// limits: wall_ms and scan_entities): its wall time, in milliseconds,
+	// at most ReadWallMSLimit, and the matches a query may read into memory
+	// before it is too broad. A read stopped at one fails with a budget or
+	// too_broad error. The defaults are the agent's own, 5,000 ms and 20,000
+	// matches. HelixTimeoutSecs ends each Helix request of a read (the
+	// agent's helix.timeout_secs), so a wall time past it helps only reads of
+	// several requests. Whoever calls the read still bounds it: the site's
+	// /papi gives up after 60 s and HTTP Ask's reads after 30 s.
+	WallMS           int `koanf:"wall_ms"`
+	ScanEntities     int `koanf:"scan_entities"`
+	HelixTimeoutSecs int `koanf:"helix_timeout_secs"`
+}
+
+// ReadWallMSLimit bounds foundry.read.wall_ms from above, as
+// foundry.ask.read_wall_ms is bounded by its question's time.
+const ReadWallMSLimit = (AskWallSecsLimit - 1) * 1000
+
+func (r ReadConfig) validate() error {
+	switch {
+	case r.WallMS < 1 || r.ScanEntities < 1 || r.HelixTimeoutSecs < 1:
+		return fmt.Errorf("foundry.read wall_ms, scan_entities and helix_timeout_secs must be positive")
+	case r.WallMS > ReadWallMSLimit:
+		return fmt.Errorf("foundry.read.wall_ms (%d) must be at most %d", r.WallMS, ReadWallMSLimit)
+	}
+	return nil
 }
 
 // DocumentsConfig bounds the documents a workspace uploads. The bytes go
@@ -2513,6 +2539,9 @@ func (c *Config) validateRoles(roles Roles) error {
 		case !loopback(r.AgentAddr):
 			return fmt.Errorf("foundry.read.agent_addr must be a loopback address, not %q: model keys reach the agent in plaintext", r.AgentAddr)
 		}
+		if err := r.validate(); err != nil {
+			return err
+		}
 	}
 	if roles.Events {
 		if err := f.Events.Endpoint.Validate(f.Events.MaxSendBytes); err != nil {
@@ -2917,6 +2946,10 @@ func Defaults() Config {
 		GRPC:      ServiceGRPCConfig{Listen: ":50068", MaxRecvMsgMB: 16},
 		HTTP:      ServiceHTTPConfig{Listen: ":8100"},
 		AgentAddr: "127.0.0.1:50051",
+		// The agent's own read limits; helix_timeout_secs as before.
+		WallMS:           5000,
+		ScanEntities:     20000,
+		HelixTimeoutSecs: 10,
 	}, Ask: AskConfig{
 		HTTP:             ServiceHTTPConfig{Listen: ":8100"},
 		PollInterval:     time.Second,

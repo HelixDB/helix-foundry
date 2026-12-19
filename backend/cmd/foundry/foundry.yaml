@@ -145,6 +145,14 @@ foundry:
   read:
     grpc: { listen: "127.0.0.1:50068" }
     http: { listen: "127.0.0.1:8100" }
+    # Each typed read (the site's pages, the MCP's helix_foundry_read_graph,
+    # HTTP Ask's reads): 25 s and 1,000,000 matches, so a count over a few
+    # thousand entities and a step answers, where the agent's own 5 s and
+    # 20,000 stop it; still inside HTTP Ask's 30 s for a request. Each Helix
+    # request of a read ends at helix_timeout_secs.
+    wall_ms: 25000
+    scan_entities: 1000000
+    helix_timeout_secs: 25
   ask:
     # foundry-read already listens on 8100 in this process.
     http: { listen: "127.0.0.1:8101" }

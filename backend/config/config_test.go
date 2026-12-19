@@ -431,6 +431,59 @@ func TestFoundryAskReadLimits(t *testing.T) {
 	}
 }
 
+// A typed read is held to the agent's own read limits unless a deployment
+// raises them, so a hosted read reads as it did before the setting.
+func TestFoundryReadDefaults(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(contracttest.Dir(t), "read_request.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Defs struct {
+			ReadLimits struct {
+				Properties struct {
+					WallMS       struct{ Default int } `json:"wall_ms"`
+					ScanEntities struct{ Default int } `json:"scan_entities"`
+				} `json:"properties"`
+			} `json:"ReadLimits"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	r, agent := Defaults().Foundry.Read, schema.Defs.ReadLimits.Properties
+	if r.WallMS != agent.WallMS.Default || r.ScanEntities != agent.ScanEntities.Default || r.HelixTimeoutSecs != 10 {
+		t.Fatalf("foundry.read wall_ms %d, scan_entities %d, helix_timeout_secs %d; the agent's defaults %d and %d",
+			r.WallMS, r.ScanEntities, r.HelixTimeoutSecs, agent.WallMS.Default, agent.ScanEntities.Default)
+	}
+}
+
+// A typed read's limits are positive, and its wall time at most
+// ReadWallMSLimit.
+func TestFoundryReadLimits(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mutate func(*ReadConfig)
+		want   string
+	}{
+		"the defaults":           {func(*ReadConfig) {}, ""},
+		"no wall time":           {func(r *ReadConfig) { r.WallMS = 0 }, "wall_ms, scan_entities and helix_timeout_secs must be positive"},
+		"no matches":             {func(r *ReadConfig) { r.ScanEntities = 0 }, "wall_ms, scan_entities and helix_timeout_secs must be positive"},
+		"no Helix timeout":       {func(r *ReadConfig) { r.HelixTimeoutSecs = 0 }, "wall_ms, scan_entities and helix_timeout_secs must be positive"},
+		"the most wall time":     {func(r *ReadConfig) { r.WallMS = ReadWallMSLimit }, ""},
+		"past the most":          {func(r *ReadConfig) { r.WallMS = ReadWallMSLimit + 1 }, "foundry.read.wall_ms (299001) must be at most 299000"},
+		"a local install's caps": {func(r *ReadConfig) { r.WallMS, r.ScanEntities, r.HelixTimeoutSecs = 25_000, 1_000_000, 25 }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := Defaults().Foundry.Read
+			tc.mutate(&r)
+			err := r.validate()
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !contains(err.Error(), tc.want)) {
+				t.Fatalf("validate = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 // An attempt is bounded by the wait for the sidecar, the wall-time cap and
 // its margin.
 func ExampleAskConfig_AttemptTimeout() {

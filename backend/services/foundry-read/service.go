@@ -70,7 +70,7 @@ func New(d Deps) (*Service, error) {
 		return nil, err
 	}
 	gateway := &helixgateway.Client{
-		HTTP:             helixgateway.NewHTTPClient(helixTimeoutSecs*time.Second+5*time.Second, 0),
+		HTTP:             helixgateway.NewHTTPClient(time.Duration(cfg.HelixTimeoutSecs)*time.Second+5*time.Second, 0),
 		ProvisionerKey:   d.Cfg.Host.GatewayKey,
 		Keyless:          d.Cfg.Host.Local,
 		MaxResponseBytes: graphproxy.MaxResponseBytes,
