@@ -1281,24 +1281,24 @@ func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 		at time.Time
 	}
 	var messages []sent
-	seen := map[string]bool{} // a message whose status moved mid-read is listed twice
+	campaignByMessage := map[string]string{} // a message whose status moved mid-read is listed twice
 	var undated []string
 	for _, status := range klaviyoSentStatuses {
 		query := url.Values{"filter": {`equals(status,"` + status + `")`}, "page[size]": {fmt.Sprint(min(100, klaviyoPageCap))}}
 		err := r.c.list(ctx, "/api/campaign-messages", query, func(p klaviyoPage) error {
 			for _, m := range p.Data {
-				if seen[m.ID] {
+				if _, seen := campaignByMessage[m.ID]; seen {
 					continue
 				}
 				at, dating, why := klaviyoSentAt(m)
 				switch {
 				case dating == klaviyoUndated:
-					seen[m.ID] = true
+					campaignByMessage[m.ID] = m.one("campaign")
 					undated = append(undated, m.ID+": "+why)
 				// A message dated past the report's end, a cancelled one
 				// that was scheduled ahead, has no statistics yet.
 				case dating == klaviyoDated && !at.Before(first) && !at.After(end):
-					seen[m.ID] = true
+					campaignByMessage[m.ID] = m.one("campaign")
 					messages = append(messages, sent{m.ID, at})
 				}
 			}
@@ -1330,8 +1330,9 @@ func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 			"filter":               "contains-any(campaign_message_id," + string(encodeJSON(ids)) + ")"}
 		err := r.c.report(ctx, "/api/campaign-values-reports", "campaign-values-report", attributes, func(out klaviyoReport) error {
 			for _, result := range out.Data.Attributes.Results {
-				row := map[string]any{"campaign_message_id": klaviyoText(result.Groupings["campaign_message_id"]),
-					"send_channel": klaviyoText(result.Groupings["send_channel"]), "campaign_id": klaviyoNull(result.Groupings["campaign_id"])}
+				messageID := klaviyoText(result.Groupings["campaign_message_id"])
+				row := map[string]any{"campaign_message_id": messageID, "campaign_id": nilIfEmpty(campaignByMessage[messageID]),
+					"send_channel": klaviyoText(result.Groupings["send_channel"])}
 				klaviyoFill(row, append(slices.Clone(klaviyoStatistics), klaviyoTextStatistics...), func(name string) any { return result.Statistics[name] })
 				if err := r.put("campaign_message_stats", row); err != nil {
 					return err
