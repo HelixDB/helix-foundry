@@ -509,14 +509,11 @@ test("a grantee of part of it routes or reads all; one of all of it picks", asyn
   const eve = await context.newPage();
   await signIn(eve, "eve@example.com");
   await eve.goto(`${AREAS}?new=1&subgraph=billing`);
-  // A pick isn't offered: the parameter is dropped.
+  // A pick isn't offered: the parameter is dropped. Source grants alone
+  // tell it of no subgraph (the backend's granteeSubgraphs), so the
+  // version it reads names none and there is no control at all.
   await expect(eve).not.toHaveURL(/subgraph=/);
-  await control(eve).click();
-  await expect(eve.getByRole("menuitemradio")).toHaveText([
-    "Auto",
-    "All subgraphs",
-  ]);
-  await eve.keyboard.press("Escape");
+  await expect(control(eve)).toHaveCount(0);
   await askFrom(eve, CUSTOMERS);
   await expect(tagsOf(eve, CUSTOMERS)).toHaveText(["core"], {
     timeout: 20_000,
