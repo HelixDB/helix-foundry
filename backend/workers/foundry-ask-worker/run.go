@@ -45,7 +45,9 @@ type store interface {
 	ListFoundryQuestionThreadScopes(ctx context.Context, q *model.FoundryQuestion, limit int) ([]model.ThreadScopeRow, error)
 	AppendFoundryQuestionEvents(ctx context.Context, id, workerID string, events []json.RawMessage) error
 	ReleaseFoundryQuestionReservation(ctx context.Context, id, workerID string) error
-	ListFoundryAccessGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessGrant, error)
+	// sourceaccess.TargetStore reads a grantee's effective targets: its
+	// source grants and what its subgraph grants give.
+	sourceaccess.TargetStore
 	ListFoundryCurrentLoadInputs(ctx context.Context, workspaceID string, ontologyIDs []string) (map[string]model.FoundryLoadInputs, error)
 	ListFoundryLoadInputs(ctx context.Context, workspaceID string, loadIDs []string) (map[string]model.FoundryLoadInputs, error)
 	FoundryLoadHoldings(ctx context.Context, workspaceID, loadID string) (access.Holdings, error)

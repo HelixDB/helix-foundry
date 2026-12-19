@@ -364,15 +364,13 @@ func (s *Service) principalGrants(ctx context.Context, workspaceID string, p acc
 	return grants, nil
 }
 
-// targetsOf are the targets principals' grants give in workspaceID.
+// targetsOf are the targets principals' grants give in workspaceID: their
+// source grants and what their subgraph grants give at each ontology's
+// current load (sourceaccess.Reads.Targets).
 func (s *Service) targetsOf(ctx context.Context, workspaceID string, principals []access.Principal) ([]access.Target, error) {
-	grants, err := s.deps.DB.ListFoundryAccessGrants(ctx, workspaceID, principals)
+	targets, _, err := s.sourceReads(ctx).Targets(ctx, workspaceID, principals)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read grants: %v", err)
-	}
-	targets := make([]access.Target, len(grants))
-	for i, gr := range grants {
-		targets[i] = gr.Target
 	}
 	return targets, nil
 }

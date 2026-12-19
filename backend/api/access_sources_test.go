@@ -448,6 +448,15 @@ func TestListFoundrySourceAudiences(t *testing.T) {
 		t.Fatalf("a read two days old, a failure since: %+v, %v", got, err)
 	}
 
+	// A team that holds a subgraph grant narrows its members, whatever the
+	// grant gives now (here nothing: its ontology has no such subgraph).
+	store.subgraphGrants = append(store.subgraphGrants, foundrymodel.FoundryAccessSubgraphGrant{ID: "sg-idle", WorkspaceID: "ws-1",
+		Principal: access.Principal{Kind: access.PrincipalTeam, ID: "team-idle"}, Ref: foundrymodel.SubgraphRef{OntologyID: "ont-1", Subgraph: "billing"}})
+	if got, err = client.ListFoundrySourceAudiences(as(person), &foundryv1.ListFoundrySourceAudiencesRequest{WorkspaceId: "ws-1"}); err != nil ||
+		got.GetSources()[0].GetGrantees() != 5 || !slices.Contains(got.GetSources()[0].GetUnmatchedUserIds(), "user-other") {
+		t.Fatalf("a team holding only a subgraph grant: %+v, %v", got, err)
+	}
+
 	for name, who := range map[string]ports.Actor{"a member through her grants": slackMember, "an agent's key": agent} {
 		if _, err := client.ListFoundrySourceAudiences(as(who), &foundryv1.ListFoundrySourceAudiencesRequest{WorkspaceId: "ws-1"}); status.Code(err) != codes.PermissionDenied {
 			t.Fatalf("%s: %v", name, err)

@@ -32,8 +32,10 @@ import (
 type accessStore struct {
 	*questionStore
 	grants []foundrymodel.FoundryAccessGrant
-	// subgraphGrants are the subgraph grants as stored.
+	// subgraphGrants are the subgraph grants as stored, and generations the
+	// generations their versions were drafted by.
 	subgraphGrants []foundrymodel.FoundryAccessSubgraphGrant
+	generations    []*foundrymodel.OntologyGeneration
 	// inputs are each ontology's current load as grants see it, and olderLoads
 	// its other loads, by load.
 	inputs     map[string]foundrymodel.FoundryLoadInputs

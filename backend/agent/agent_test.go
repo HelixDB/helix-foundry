@@ -90,6 +90,10 @@ type memStore struct {
 	// grants are the workspace's source grants; teams each user's teams.
 	grants []model.FoundryAccessGrant
 	teams  map[string][]string
+	// subgraphGrants are the workspace's subgraph grants, and current each
+	// ontology's current load's version: none unless a test says.
+	subgraphGrants []model.FoundryAccessSubgraphGrant
+	current        map[string]string
 	// holdings are what each load holds, by id; questions the Analyst's, by
 	// id: none unless a test says.
 	holdings  map[string]access.Holdings
@@ -209,6 +213,36 @@ func (s *memStore) ListFoundryAccessGrants(_ context.Context, _ string, principa
 	for _, g := range s.grants {
 		if slices.Contains(principals, g.Principal) {
 			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+func (s *memStore) ListFoundryAccessSubgraphGrants(_ context.Context, _ string, principals []access.Principal) ([]model.FoundryAccessSubgraphGrant, error) {
+	var out []model.FoundryAccessSubgraphGrant
+	for _, g := range s.subgraphGrants {
+		if slices.Contains(principals, g.Principal) {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+func (s *memStore) ListFoundryCurrentLoadVersions(_ context.Context, _ string, ontologyIDs []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, o := range ontologyIDs {
+		if v, ok := s.current[o]; ok {
+			out[o] = v
+		}
+	}
+	return out, nil
+}
+
+func (s *memStore) ListFoundryDocumentsByID(_ context.Context, _ string, ids []string) (map[string]*model.FoundryDocument, error) {
+	out := map[string]*model.FoundryDocument{}
+	for _, d := range s.documents {
+		if slices.Contains(ids, d.ID) {
+			out[d.ID] = d
 		}
 	}
 	return out, nil
