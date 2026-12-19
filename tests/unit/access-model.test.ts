@@ -8,13 +8,18 @@ import {
   covered,
   EVERYTHING,
   everythingNote,
+  gainLines,
   grantKey,
+  grantState,
+  grantStateText,
+  gives,
   holdsEverything,
   SLACK_GRANT_NOTE,
   grantOf,
   granteeRedirect,
   grantsOf,
   heldGrants,
+  heldSubgraphGrants,
   leftOutBy,
   leftOutText,
   lossLines,
@@ -34,6 +39,9 @@ import {
   sourcePermissions,
   sourceState,
   sourceTree,
+  subgraphChoice,
+  subgraphKey,
+  subgraphTargets,
   syncedFrom,
   targetOf,
   targetsOf,
@@ -1026,5 +1034,266 @@ describe("a link to a key's sources", () => {
       "KIND_SERVICE_CREDENTIAL:sc_1",
     ])
       expect(keyParam(raw)).toBeNull();
+  });
+});
+
+describe("subgraph grants", () => {
+  // Customer contracts split into core (customers, General), billing
+  // (invoices, using core) and usage (events, shared with billing).
+  const T = (table: string): wfe.FoundryAccessTarget => ({
+    kind: "KIND_TABLE",
+    connectorId: "conn_stripe",
+    table,
+  });
+  const set: wfe.FoundryAccessTarget = {
+    kind: "KIND_DOCUMENT_SET",
+    documentSetId: "set_general",
+  };
+  const contracts: wfe.FoundryOntologyAccess = {
+    ontologyId: "o",
+    inputs: {
+      tables: ["customers", "invoices", "events"].map((table) => ({
+        connectorId: "conn_stripe",
+        table,
+      })),
+      documentSets: [{ documentSetId: "set_general" }],
+    },
+    subgraphs: [
+      {
+        name: "billing",
+        uses: ["core"],
+        targets: [T("invoices")],
+        shared: [{ target: T("events"), subgraphs: ["billing", "usage"] }],
+      },
+      { name: "core", targets: [T("customers"), set] },
+      {
+        name: "usage",
+        uses: ["billing"],
+        shared: [{ target: T("events"), subgraphs: ["billing", "usage"] }],
+      },
+    ],
+  };
+  const row = (
+    subgraph: string,
+    principal: wfe.FoundryPrincipal = eve,
+    state: wfe.FoundrySubgraphGrantState = "FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE",
+  ): wfe.FoundrySubgraphGrant => ({
+    principal,
+    ontologyId: "o",
+    subgraph,
+    state,
+  });
+
+  it("keys a ref by its ontology and name", () => {
+    expect(subgraphKey({ ontologyId: "o", subgraph: "billing" })).toBe(
+      "o/billing",
+    );
+  });
+
+  it("gives a subgraph's own sources, and a shared one only with every sharer", () => {
+    expect(subgraphChoice(contracts, new Set(["billing"]), false)).toEqual({
+      granted: ["billing"],
+      reaches: [T("invoices")],
+      needs: [{ target: T("events"), missing: ["usage"] }],
+      missingUses: ["core"],
+    });
+    expect(
+      subgraphChoice(contracts, new Set(["billing", "usage"]), false),
+    ).toEqual({
+      granted: ["billing", "usage"],
+      reaches: [T("invoices"), T("events")],
+      needs: [],
+      missingUses: ["core"],
+    });
+  });
+
+  it("grants what a subgraph uses, through any number of uses, when asked", () => {
+    const c = subgraphChoice(contracts, new Set(["usage"]), true);
+    expect(c.granted).toEqual(["billing", "core", "usage"]);
+    expect(c.missingUses).toEqual([]);
+    expect(c.needs).toEqual([]);
+    expect(c.reaches).toEqual(
+      expect.arrayContaining([T("invoices"), T("events"), T("customers"), set]),
+    );
+    // A name the ontology doesn't list gives nothing, used or not.
+    expect(subgraphChoice(contracts, new Set(["nope"]), true)).toEqual({
+      granted: [],
+      reaches: [],
+      needs: [],
+      missingUses: [],
+    });
+    expect(subgraphChoice({}, new Set(["billing"]), false).reaches).toEqual([]);
+  });
+
+  it("expands refs as grants, each ontology's held together", () => {
+    const access: wfe.ListFoundryAccessResponse = { ontologies: [contracts] };
+    const events: Grant = { ...invoices, table: "events" };
+    expect(
+      subgraphTargets(access, [
+        { ontologyId: "o", subgraph: "billing" },
+        { ontologyId: "o", subgraph: "usage" },
+      ]),
+    ).toEqual([invoices, events]);
+    // Apart, neither gives the source they share.
+    expect(
+      subgraphTargets(access, [{ ontologyId: "o", subgraph: "usage" }]),
+    ).toEqual([]);
+    // An ontology the list doesn't carry gives nothing.
+    expect(
+      subgraphTargets(access, [{ ontologyId: "gone", subgraph: "core" }]),
+    ).toEqual([]);
+  });
+
+  it("reads a principal's grants with its teams' and their subgraph grants", () => {
+    const team: wfe.FoundryPrincipal = { kind: "KIND_TEAM", id: "t" };
+    const access: wfe.ListFoundryAccessResponse = {
+      ontologies: [contracts],
+      teams: [{ id: "t", memberUserIds: ["usr_eve"] }],
+      grants: [
+        {
+          principal: eve,
+          target: { kind: "KIND_DOCUMENT_SET", documentSetId: "set_notes" },
+        },
+      ],
+      subgraphGrants: [
+        row("billing", team),
+        row("core", { kind: "KIND_USER", id: "usr_alan" }),
+      ],
+    };
+    const self = { kind: "KIND_USER", id: "usr_eve" } as const;
+    expect(heldGrants(access, self)).toEqual([notes, invoices]);
+    expect(heldSubgraphGrants(access, self).map((g) => g.subgraph)).toEqual([
+      "billing",
+    ]);
+    // Readings count what the subgraph grants give.
+    expect(
+      readings(access, [], self, [{ ontologyId: "o", subgraph: "core" }]).map(
+        (r) => [r.ontologyId, r.reach],
+      ),
+    ).toEqual([["o", "part"]]);
+  });
+
+  it("reads each state, and words why one gives nothing", () => {
+    const of = (
+      state: wfe.FoundrySubgraphGrantState | undefined,
+      unresolvedSources?: number,
+    ) => grantState({ state, unresolvedSources });
+    expect(of("FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE")).toEqual({
+      kind: "active",
+    });
+    expect(of("FOUNDRY_SUBGRAPH_GRANT_STATE_UNRESOLVED", 2)).toEqual({
+      kind: "unresolved",
+      sources: 2,
+    });
+    // At least one source is gone in part.
+    expect(of("FOUNDRY_SUBGRAPH_GRANT_STATE_UNRESOLVED")).toEqual({
+      kind: "unresolved",
+      sources: 1,
+    });
+    expect(of("FOUNDRY_SUBGRAPH_GRANT_STATE_NO_CURRENT_LOAD").kind).toBe(
+      "no_current_load",
+    );
+    expect(of("FOUNDRY_SUBGRAPH_GRANT_STATE_NOT_IN_VERSION").kind).toBe(
+      "not_in_version",
+    );
+    for (const unknown of [
+      "FOUNDRY_SUBGRAPH_GRANT_STATE_UNREADABLE",
+      "FOUNDRY_SUBGRAPH_GRANT_STATE_UNSPECIFIED",
+      undefined,
+    ] as const)
+      expect(of(unknown).kind).toBe("unreadable");
+    const text = (s: ReturnType<typeof grantState>) =>
+      grantStateText(s, { subgraph: "billing" }, "Customer contracts");
+    expect(
+      [
+        of("FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE"),
+        of("FOUNDRY_SUBGRAPH_GRANT_STATE_UNRESOLVED", 2),
+        of("FOUNDRY_SUBGRAPH_GRANT_STATE_UNRESOLVED", 1),
+        of("FOUNDRY_SUBGRAPH_GRANT_STATE_NO_CURRENT_LOAD"),
+        of("FOUNDRY_SUBGRAPH_GRANT_STATE_NOT_IN_VERSION"),
+        of("FOUNDRY_SUBGRAPH_GRANT_STATE_UNREADABLE"),
+      ].map((s) => [text(s), gives(s)]),
+    ).toEqual([
+      ["Applies", true],
+      ["Applies in part: 2 sources it reads are gone", true],
+      ["Applies in part: 1 source it reads is gone", true],
+      ["Not applied: Customer contracts has no current load", false],
+      ["Not applied: its current load has no billing", false],
+      ["Not applied: this version’s subgraphs can’t be read", false],
+    ]);
+  });
+
+  it("says a subgraph loss once, with why", () => {
+    const loss = { principal: eve, ontologyId: "o" };
+    expect(
+      lossLines(
+        [
+          loss,
+          { ...loss, subgraph: { ontologyId: "o", subgraph: "billing" } },
+          { principal: eve, ontologyId: "o_2" },
+        ],
+        () => "Eve Adler",
+        (id) => ({ o: "Customer contracts", o_2: "Renewals" })[id] || id,
+      ),
+    ).toEqual([
+      "Eve Adler: Renewals",
+      "Eve Adler stops reading billing of Customer contracts: its current load has no billing",
+    ]);
+  });
+
+  it("says who reads more through a subgraph, a source by its name", () => {
+    const names = {
+      connection: (id: string) => ({ conn_stripe: "Stripe" })[id] || id,
+      set: (id: string) => ({ set_general: "General" })[id] || id,
+    };
+    expect(
+      gainLines(
+        [
+          {
+            principal: eve,
+            subgraph: { ontologyId: "o", subgraph: "billing" },
+            added: [T("invoices_2024")],
+          },
+          {
+            principal: { kind: "KIND_TEAM", id: "t" },
+            subgraph: { ontologyId: "o", subgraph: "core" },
+            added: [
+              set,
+              { kind: "KIND_CONNECTOR", connectorId: "conn_stripe" },
+            ],
+          },
+          // Nothing added says nothing.
+          { principal: eve, subgraph: { ontologyId: "o", subgraph: "usage" } },
+        ],
+        (p) => ({ usr_eve: "Eve Adler", t: "Sales" })[p.id || ""] || "Someone",
+        () => "Customer contracts",
+        names,
+      ),
+    ).toEqual([
+      "Eve Adler will also read invoices_2024 through billing of Customer contracts",
+      "Sales will also read General, Stripe through core of Customer contracts",
+    ]);
+  });
+
+  it("counts a member holding only subgraph grants as holding sources", () => {
+    const people: wfe.WorkspaceMember[] = ["eve", "alan"].map((id) => ({
+      workspaceId: "ws",
+      role: "WORKSPACE_ROLE_MEMBER",
+      user: { id },
+    }));
+    const access: wfe.ListFoundryAccessResponse = {
+      restrictedUserIds: ["eve", "alan"],
+      // Eve's gives nothing now: it still holds her.
+      subgraphGrants: [
+        row(
+          "billing",
+          { kind: "KIND_USER", id: "eve" },
+          "FOUNDRY_SUBGRAPH_GRANT_STATE_NOT_IN_VERSION",
+        ),
+      ],
+    };
+    expect(
+      restrictedHoldingNothing(access, people).map((m) => m.user?.id),
+    ).toEqual(["alan"]);
   });
 });

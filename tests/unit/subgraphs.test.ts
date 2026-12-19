@@ -2465,12 +2465,28 @@ type Cases = {
     findings: CaseFinding[];
   }[];
 };
-const CASES = JSON.parse(
-  readFileSync(
-    new URL("./__fixtures__/subgraph-cases.json", import.meta.url),
-    "utf8",
-  ),
-) as Cases;
+const CASES_TEXT = readFileSync(
+  new URL("./__fixtures__/subgraph-cases.json", import.meta.url),
+  "utf8",
+);
+const CASES = JSON.parse(CASES_TEXT) as Cases;
+
+describe("the case table", () => {
+  // The site's copy and the backend's are one table, byte for byte, so a
+  // case added on either side fails here until it is copied to the other
+  // (the engine's tests/fixtures/subgraph_cases.json is the source of both).
+  it("is the backend's, byte for byte", () => {
+    expect(CASES_TEXT).toBe(
+      readFileSync(
+        new URL(
+          "../../backend/ontologyagent/testdata/subgraph_cases.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  });
+});
 
 /** A problem as the engine writes a finding. */
 const asFinding = (p: subgraphs.BoundaryProblem): CaseFinding => ({
