@@ -381,6 +381,15 @@ export function LoadButton({
     if (!current) return;
     setPending(true);
     setError("");
+    // A move makes another version the load's: who reads it through grants
+    // may read less, or a subgraph grant more, as a load of it would.
+    if (
+      remap &&
+      !(await access.check({
+        loadVersion: { ontologyId: o, versionId: remap },
+      }))
+    )
+      return setPending(false);
     setSent(true);
     try {
       await reloadLoad(id, o, current.id, {

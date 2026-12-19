@@ -1,7 +1,7 @@
 import "./plan.css";
 import "./subgraphs.css";
 import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
@@ -14,6 +14,7 @@ import {
   Split,
   TriangleAlert,
 } from "lucide-react";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import type {
   FoundryOntologyLivePlan,
   OntologyGeneration,
@@ -81,7 +82,8 @@ import { useSampleOntology } from "./use-sample-ontology";
 // offers to apply it to that load when it is that version's own split.
 // When the current load carries its subgraphs and is at this version (or
 // can be moved to it in place), owners and admins reload a subgraph of it
-// from its row: the overview's Load dialog, on Reload subgraphs.
+// from its row: the overview's Load dialog, on Reload subgraphs. Hosted,
+// owners and admins are pointed to Settings › Access, which grants one.
 
 /**
  * What the split editor works on, kept by the version page so it outlives
@@ -286,6 +288,14 @@ export function VersionSubgraphs({
       {undigested && (
         <p className="on-muted" role="note">
           Create a new version to verify its subgraphs.
+        </p>
+      )}
+      {/* Settings › Access is hosted, and owners' and admins'. */}
+      {!SELF_HOSTED && canManage(role) && (
+        <p className="on-muted">
+          <Link to={paths.settings("access")}>
+            Grant a subgraph in Settings › Access.
+          </Link>
         </p>
       )}
       <DataGrid
