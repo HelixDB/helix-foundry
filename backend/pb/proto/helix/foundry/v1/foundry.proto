@@ -3238,6 +3238,11 @@ message ListFoundryAccessResponse {
   // The service credentials whose Syncs permission is on, in the order it
   // was turned on; it is off for every other principal.
   repeated FoundryPrincipal syncs_on = 6;
+  // Every subgraph grant, oldest first, with what each gives now; also
+  // where granting by subgraph is off.
+  repeated FoundrySubgraphGrant subgraph_grants = 7;
+  // Granting by subgraph is on: a save may add subgraph grants.
+  bool subgraph_grants_on = 8;
 }
 
 // SetFoundryAccessGrantsRequest replaces a principal's grants with targets,
@@ -3260,6 +3265,13 @@ message SetFoundryAccessGrantsRequest {
   // any other connector is NOT_FOUND. Absent leaves it as it is (off, unless
   // turned on).
   optional bool syncs = 5;
+  // The principal's subgraph grants, which replace those it holds; absent
+  // leaves them as they are. At most 100, each a subgraph of a live
+  // ontology's current load (FAILED_PRECONDITION
+  // FOUNDRY_SUBGRAPH_NOT_LOADED otherwise) where granting by subgraph is on
+  // (FOUNDRY_SUBGRAPH_SPLIT_OFF otherwise); one it holds already is kept
+  // as it is, whatever it gives now.
+  optional FoundrySubgraphGrantList subgraph_grants = 6;
 }
 message SetFoundryAccessGrantsResponse {
   // The principal's grants now.
@@ -3268,6 +3280,8 @@ message SetFoundryAccessGrantsResponse {
   bool workflows = 2;
   // The principal's Syncs permission now.
   bool syncs = 3;
+  // The principal's subgraph grants now, with what each gives.
+  repeated FoundrySubgraphGrant subgraph_grants = 4;
 }
 
 // PreviewFoundryAccessChangeRequest asks what a change would take away.
@@ -3298,6 +3312,8 @@ message PreviewFoundryAccessChangeResponse {
   // Each principal that reads an ontology through grants now and wouldn't
   // after the change.
   repeated FoundryAccessLoss losses = 1;
+  // Each subgraph grant that would give more after the change.
+  repeated FoundryAccessGain gains = 2;
 }
 
 // GetMyFoundryAccessRequest reads what the caller reads through grants.
@@ -3328,6 +3344,9 @@ message GetMyFoundryAccessResponse {
   // WORKSPACE (FoundrySlackBotScope). grantee is false then, and
   // ontology_ids are every live ontology with a current load.
   bool reads_workspace = 7;
+  // For a grantee, its own subgraph grants and its teams', each with its
+  // principal and what it gives now.
+  repeated FoundrySubgraphGrant subgraph_grants = 8;
 }
 
 // FoundrySourceItem is one item of a connection's source: a Slack channel,
