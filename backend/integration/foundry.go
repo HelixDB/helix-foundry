@@ -1713,10 +1713,10 @@ func (s *Service) granteeFoundryOntology(ctx context.Context, identity *Identity
 	}
 	current := s.FoundryVersion(ws, id, version.GetVersion(), false)
 	out.CurrentVersion = &current
-	// Projected to what the grantee holds, as its current_version is. One that holds part of
-	// the load may not pick (the API refuses it), so is offered nothing to pick from, as its
-	// ontology's subgraphs are none.
-	if out.Ontology.CurrentLoad != nil && !out.Ontology.PartialAccess {
+	// Projected to what the grantee holds, as its current_version is: one that holds part of
+	// the load is told only the subgraphs its subgraph grants give, and picks among those (the
+	// API refuses any other), so one holding part by source grants alone has none to pick.
+	if out.Ontology.CurrentLoad != nil {
 		out.Ontology.CurrentLoad.Subgraphs = subgraphNames(version.GetVersion())
 	}
 	return out, 1, nil
