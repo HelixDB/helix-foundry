@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiError } from "@/web/api";
+import { ApiError, sentence } from "@/web/api";
 import {
   HOLD_ACTION_WORDS,
   LANE_WORDS,
@@ -445,6 +445,25 @@ describe("holdCopy", () => {
       actions: [{ kind: "retry" }],
     });
     expect(holdCopy(holding("refused"))!.text).toBe("core can’t start.");
+  });
+
+  it("keeps a refusal that leads with a subgraph's name as the backend wrote it", () => {
+    // sentence() at render would capitalise it; holdCopy's own period
+    // leaves it alone.
+    const text = holdCopy(
+      holding("refused", {
+        holdDetail:
+          "sales reads the connector Stripe, which was deleted: draft it with another connector",
+      }),
+    )!.text;
+    expect(text).toBe(
+      "sales reads the connector Stripe, which was deleted: draft it with another connector.",
+    );
+    expect(sentence(text)).toBe(text);
+    expect(
+      holdCopy(holding("refused", { holdDetail: "sales can’t start yet!" }))!
+        .text,
+    ).toBe("sales can’t start yet!");
   });
 
   it("says an ontology is too large, with nothing to do but cancel", () => {

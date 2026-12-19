@@ -202,6 +202,29 @@ describe("a live plan's callout", () => {
     expect(unread).toContain("core is drafted. Review it, then continue.");
   });
 
+  it("shows a refusal that leads with a subgraph's name as the backend wrote it", () => {
+    const live: FoundryOntologyLivePlan = {
+      id: "plan_1",
+      state: "holding",
+      holdReason: "refused",
+      entryName: "sales",
+    };
+    const html = render(createElement(PlanCallout, { plan: live }), {
+      client: holding(
+        plan({
+          state: "holding",
+          holdReason: "refused",
+          holdEntry: 1,
+          holdDetail: "sales reads the connector Stripe, which was deleted",
+        }),
+      ),
+    });
+    expect(html).toContain(
+      "sales reads the connector Stripe, which was deleted.",
+    );
+    expect(html).not.toContain("Sales reads");
+  });
+
   it("says a running plan asked to pause finishes its step first", () => {
     const html = render(
       createElement(PlanCallout, {

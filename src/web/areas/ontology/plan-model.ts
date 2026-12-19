@@ -360,12 +360,20 @@ export function holdCopy(plan: wfe.OntologyPlan): HoldCopy | null {
         "The person running this plan can no longer manage it. Continue to take it over.",
         [{ kind: "continue" }],
       );
-    case "refused":
+    case "refused": {
+      // The backend's words as written: they may lead with a subgraph's
+      // name, which a capital would change. Only the final period is added.
+      const detail = plan.holdDetail;
       return copy(
-        plan.holdDetail || `${name} can’t start.`,
+        !detail
+          ? `${name} can’t start.`
+          : /[.!?]$/.test(detail)
+            ? detail
+            : `${detail}.`,
         [{ kind: "retry" }],
         true,
       );
+    }
     case "too_large":
       return copy(
         "This ontology is too large to draft one more subgraph in a step.",
