@@ -1154,6 +1154,14 @@ test("flags a restricted member who holds raw access again", async ({
   await mock.configure({ memberQueryRead: true });
   await page.reload();
   await expect(row).toContainText("Raw access");
+  // Granting by subgraph on: Helix refuses their direct queries while
+  // they're restricted, so only a key or write access is left to take.
+  await expect(row).toContainText(
+    "Helix refuses their direct queries of ontologies’ databases while they’re restricted",
+  );
+  // Off, it says what they still do outside Foundry.
+  await mock.configure({ subgraphSplit: false });
+  await page.reload();
   await expect(row).toContainText("queries its databases outside Foundry");
   // Nobody else is flagged, and the switch still takes it off.
   await expect(
