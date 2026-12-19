@@ -15,6 +15,7 @@ import {
   Users,
 } from "lucide-react";
 import { FOUNDER } from "../../../shared/deployment";
+import { subgraphCount, trackEvent } from "../../analytics";
 import type {
   CreateServiceCredentialResponse,
   FoundryPrincipal,
@@ -64,9 +65,11 @@ import {
   addsSources,
   EVERYTHING,
   everythingNote,
+  effectiveRefs,
   grantKey,
   grantsOf,
   heldGrants,
+  heldSubgraphGrants,
   holdsEverything,
   leftOutBy,
   leftOutText,
@@ -74,6 +77,13 @@ import {
   principalKey,
   readings,
   readsText,
+  refOf,
+  sameRefs,
+  showsSubgraphs,
+  subgraphGrantsLine,
+  subgraphGrantsOf,
+  subgraphHoldersLine,
+  subgraphKey,
   holdsRawAccess,
   keyParam,
   newlyRestricted,
@@ -93,7 +103,9 @@ import {
   type PickerAudience,
   type Principal,
   type SourceTree,
+  type SubgraphRef,
 } from "./access-model";
+import { SubgraphGrants } from "./access-subgraphs";
 import { DirectoryPanel, NoSourcesNudge } from "./access-directory";
 import { membersQuery } from "./members";
 import { initials, roleLabel } from "./people";
@@ -192,14 +204,17 @@ export type AccessData = ReturnType<typeof useAccessData>;
 
 /** "Reads Customer contracts, part of Renewals", or that it reads nothing yet. */
 export function readsLine(data: AccessData, principal: Principal) {
-  return readsText(
-    readings(
-      data.access.data || {},
-      heldGrants(data.access.data || {}, principal),
-      principal,
+  const access = data.access.data || {};
+  const reads = readsText(
+      readings(access, heldGrants(access, principal), principal),
+      data.names.ontology,
     ),
-    data.names.ontology,
-  );
+    // Its own subgraph grants, a team's members holding the team's.
+    by = subgraphGrantsLine(
+      subgraphGrantsOf(access.subgraphGrants || [], principal),
+      data.names.ontology,
+    );
+  return by ? `${reads} · ${by}` : reads;
 }
 
 // What being restricted takes, said wherever saving restricts someone:
@@ -436,7 +451,15 @@ export function GrantsDialog({
     saved = grantsOf(access.grants || [], principal),
     savedWorkflows = workflowsOn(access, principal),
     offBy = workflowsOffBy(access, principal);
+  // Its subgraph grants: those picked one by one, and the picks whose used
+  // subgraphs go with them ("Also grant the subgraphs it uses").
+  const savedRefs = subgraphGrantsOf(
+    access.subgraphGrants || [],
+    principal,
+  ).map(refOf);
   const [chosen, setChosen] = useState<Grant[]>(saved),
+    [picks, setPicks] = useState<SubgraphRef[]>(savedRefs),
+    [alsoUses, setAlsoUses] = useState<Set<string>>(new Set()),
     [workflows, setWorkflows] = useState(savedWorkflows),
     [pending, setPending] = useState(false),
     [confirming, setConfirming] = useState(false),
@@ -454,7 +477,14 @@ export function GrantsDialog({
       .map((t) => JSON.stringify(t))
       .sort()
       .join();
-  const dirty = key(chosen) !== key(saved) || workflows !== savedWorkflows;
+  const refs = effectiveRefs(access, picks, alsoUses),
+    refsChanged = !sameRefs(refs, savedRefs),
+    // A ref it doesn't hold yet: what confining them is checked for.
+    addsRefs = refs.some(
+      (r) => !savedRefs.some((x) => subgraphKey(x) === subgraphKey(r)),
+    );
+  const dirty =
+    key(chosen) !== key(saved) || workflows !== savedWorkflows || refsChanged;
   const teams =
     principal.kind === "KIND_USER"
       ? (access.teams || []).filter((t) =>
@@ -473,7 +503,14 @@ export function GrantsDialog({
         principal,
         targetsOf(chosen, owners),
         workflows !== savedWorkflows ? workflows : undefined,
+        // Sent only when changed: left out, they stay as they are.
+        refsChanged ? refs : undefined,
       );
+      if (refsChanged && refs.length)
+        trackEvent("subgraph_access_saved", {
+          count: subgraphCount(refs.length),
+          uses_ticked: picks.some((r) => alsoUses.has(subgraphKey(r))),
+        });
       await qc.invalidateQueries({ queryKey: accessQuery(id).queryKey });
       notify(`Saved what ${name} can read.`);
     } catch (e) {
@@ -484,19 +521,23 @@ export function GrantsDialog({
     }
   };
   // Sources are the limit: giving them restricts whoever isn't yet, so say so first.
-  const restricting =
-      chosen.length > 0 ? newlyRestricted(access, data.people, principal) : [],
+  // A subgraph grant restricts as a source grant does.
+  const holds = chosen.length > 0 || refs.length > 0;
+  const restricting = holds
+      ? newlyRestricted(access, data.people, principal)
+      : [],
     // A team's members not read yet: it can't name them, but still asks.
     unnamed =
-      chosen.length > 0 &&
+      holds &&
       principal.kind === "KIND_TEAM" &&
       (data.members.isPending ||
         !!data.members.error ||
         data.members.hasNextPage),
     // A synced team leaves out whom new sources can't confine, so say that too.
-    leaving = addsSources(saved, chosen)
-      ? leftOutBy(access, data.people, principal)
-      : [],
+    leaving =
+      addsSources(saved, chosen) || addsRefs
+        ? leftOutBy(access, data.people, principal)
+        : [],
     restricts = restricting.length > 0 || unnamed;
   const leavingText =
     leaving.length > 0
@@ -559,15 +600,29 @@ export function GrantsDialog({
         }
       >
         <div className="wk-access-grants" data-replay-block>
-          <SourcePicker
-            tree={tree}
-            follows={follows}
-            chosen={chosen}
-            onChange={setChosen}
-            audience={
-              principal.kind === "KIND_SERVICE_CREDENTIAL" ? "key" : "people"
-            }
-          />
+          <div className="wk-access-pickers">
+            {showsSubgraphs(access, principal) && (
+              <SubgraphGrants
+                access={access}
+                principal={principal}
+                picks={picks}
+                alsoUses={alsoUses}
+                granted={refs}
+                names={data.names}
+                onPicks={setPicks}
+                onAlsoUses={setAlsoUses}
+              />
+            )}
+            <SourcePicker
+              tree={tree}
+              follows={follows}
+              chosen={chosen}
+              onChange={setChosen}
+              audience={
+                principal.kind === "KIND_SERVICE_CREDENTIAL" ? "key" : "people"
+              }
+            />
+          </div>
           <section className="wk-access-reads" aria-labelledby="access-reads">
             <h4 id="access-reads">Can read</h4>
             {reads.length ? (
@@ -1184,7 +1239,12 @@ function PeoplePanel({ data }: { data: AccessData }) {
                 // A restriction applies only while their role is member.
                 isRestricted =
                   role === "member" && restricted.has(m.user?.id || ""),
-                held = heldGrants(data.access.data || {}, principal(m));
+                held = heldGrants(data.access.data || {}, principal(m)),
+                // A subgraph grant is a source held, giving anything or not.
+                holds =
+                  held.length > 0 ||
+                  heldSubgraphGrants(data.access.data || {}, principal(m))
+                    .length > 0;
               return (
                 <Row
                   key={m.id || m.user?.id || i}
@@ -1206,7 +1266,9 @@ function PeoplePanel({ data }: { data: AccessData }) {
                       <>
                         {readsLine(data, principal(m))}
                         {holdsRawAccess(m) &&
-                          ". Also writes a project or queries its databases outside Foundry, which this doesn’t limit: take that away in the Helix dashboard."}
+                          (data.access.data?.subgraphGrantsOn
+                            ? ". Helix refuses their direct queries of ontologies’ databases while they’re restricted. A database API key or project write access they hold isn’t limited: take it away in the Helix dashboard."
+                            : ". Also writes a project or queries its databases outside Foundry, which this doesn’t limit: take that away in the Helix dashboard.")}
                       </>
                     ) : can.ok ? (
                       "Sees everything"
@@ -1220,14 +1282,14 @@ function PeoplePanel({ data }: { data: AccessData }) {
                         <RestrictSwitch
                           member={m}
                           restricted={isRestricted}
-                          holdsSources={held.length > 0}
+                          holdsSources={holds}
                         />
                         <Button
                           size="sm"
                           data-track="access-sources"
                           aria-label={`Sources for ${nameOf(m)}`}
                           // One who can't be confined is given none, but can lose what they hold.
-                          disabled={!can.ok && held.length === 0}
+                          disabled={!can.ok && !holds}
                           title={can.ok ? undefined : can.why}
                           onClick={() => setEditing(m)}
                         >
@@ -1281,8 +1343,15 @@ function TeamDialog({
     teamGrants = team
       ? grantsOf(access.grants || [], { kind: "KIND_TEAM", id: team.id || "" })
       : [],
+    // Its subgraph grants restrict whoever joins as its source grants do.
+    teamSubgraphs = team
+      ? subgraphGrantsOf(access.subgraphGrants || [], {
+          kind: "KIND_TEAM",
+          id: team.id || "",
+        })
+      : [],
     joining =
-      team && teamGrants.length > 0
+      team && (teamGrants.length > 0 || teamSubgraphs.length > 0)
         ? people.filter((m) => {
             const userId = m.user?.id || "";
             return (
@@ -1446,7 +1515,10 @@ function TeamsPanel({ data }: { data: AccessData }) {
       >
         <NoSourcesNudge
           teams={teams}
-          grants={data.access.data?.grants || []}
+          grants={[
+            ...(data.access.data?.grants || []),
+            ...(data.access.data?.subgraphGrants || []),
+          ]}
           onSources={setEditing}
         />
         {teams.length ? (
@@ -1586,6 +1658,13 @@ function OntologiesPanel({ data }: { data: AccessData }) {
   const who = (ps: readonly FoundryPrincipal[] = []) =>
     ps.map((p) => named.get(principalKey(p)) || "Someone").join(", ");
   const ontologies = data.access.data?.ontologies || [];
+  // Who holds each of its subgraphs, giving anything now or not.
+  const bySubgraph = (ontologyId: string) =>
+    subgraphHoldersLine(
+      data.access.data?.subgraphGrants || [],
+      ontologyId,
+      (p) => named.get(principalKey(p)) || "Someone",
+    );
   return (
     <Panel
       title="Ontologies"
@@ -1611,6 +1690,9 @@ function OntologiesPanel({ data }: { data: AccessData }) {
                   ) : null}
                   {!o.readers?.length && !o.partialReaders?.length && (
                     <small>Not shared with anyone</small>
+                  )}
+                  {bySubgraph(o.ontologyId || "") && (
+                    <small>{bySubgraph(o.ontologyId || "")}</small>
                   )}
                 </div>
               </li>
