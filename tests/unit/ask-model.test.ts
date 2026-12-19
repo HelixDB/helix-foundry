@@ -3948,8 +3948,8 @@ describe("subgraph scopes", () => {
         expect(scopeRequest(choice, false)).toBe(undefined);
     });
 
-    it("offers Auto, All and each subgraph alone, Auto and All with part of the load, none without subgraphs or the flag", () => {
-      expect(scopeOptions(["billing", "core"], false, true)).toEqual([
+    it("offers Auto, All and each subgraph alone, none without subgraphs or the flag", () => {
+      expect(scopeOptions(["billing", "core"], true)).toEqual([
         { choice: { kind: "auto" }, label: "Auto" },
         { choice: { kind: "all" }, label: "All subgraphs" },
         {
@@ -3963,13 +3963,15 @@ describe("subgraph scopes", () => {
           group: "Only",
         },
       ]);
-      expect(scopeOptions(["billing", "core"], true, true)).toEqual([
-        { choice: { kind: "auto" }, label: "Auto" },
-        { choice: { kind: "all" }, label: "All subgraphs" },
+      // Someone who reads part of the load is told only the subgraphs its
+      // subgraph grants give anything of, and picks among them (D21).
+      expect(scopeOptions(["billing"], true).map((o) => o.label)).toEqual([
+        "Auto",
+        "All subgraphs",
+        "billing",
       ]);
-      expect(scopeOptions([], false, true)).toEqual([]);
-      expect(scopeOptions(["billing", "core"], false, false)).toEqual([]);
-      expect(scopeOptions(["billing", "core"], true, false)).toEqual([]);
+      expect(scopeOptions([], true)).toEqual([]);
+      expect(scopeOptions(["billing", "core"], false)).toEqual([]);
     });
   });
 

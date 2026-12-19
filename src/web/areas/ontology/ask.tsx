@@ -79,7 +79,7 @@ import {
   useReadAccess,
   useReadsPart,
 } from "../explore/graph-reader";
-import { PartNote } from "../explore/part-note";
+import { PartNote, ReadSubgraphs } from "../explore/part-note";
 import type { Naming } from "../explore/naming";
 import { useNaming } from "../explore/use-naming";
 import {
@@ -240,8 +240,10 @@ function focusOf(param: string | null): EntityRef | undefined {
 /**
  * Where the Analyst's questions of a load may read: the subgraphs of the
  * version the load is read at (`names`, in name order; empty for a version
- * without them), whether the asker reads part of the load through grants
- * (`partial`, who is never offered a pick), and the control's choices
+ * without them; for one who reads part of the load through grants, those
+ * its subgraph grants give anything of), whether the asker reads part of
+ * the load (`partial`, whose pick the worker starts a route from, so a
+ * thread it sent one in reads as Auto), and the control's choices
  * (scopeOptions: none while the names are read, for a version without
  * subgraphs, and while choosing them is off, so no control).
  */
@@ -286,9 +288,7 @@ function useScopeSetup(versionId: string, loadPending: boolean): ScopeSetup {
     () => ({
       names,
       partial,
-      options: version
-        ? scopeOptions(names, partial, !!ontology.subgraphScopes)
-        : [],
+      options: version ? scopeOptions(names, !!ontology.subgraphScopes) : [],
       settled:
         !ontology.subgraphScopes ||
         (!loadPending && (!versionId || !!version || own.isError)),
@@ -635,7 +635,8 @@ export function ChatBar({
   children: ReactNode;
 }) {
   // Its prompt has an agent read the database: not for who reads through grants.
-  const reads = useReadAccess();
+  const reads = useReadAccess(),
+    { ontology } = useOntology();
   return (
     <>
       <header className="ak-bar">
@@ -658,6 +659,7 @@ export function ChatBar({
           <span className="ak-bar-title" />
         )}
         {tag && <Tag>{tag}</Tag>}
+        <ReadSubgraphs ontology={ontology} />
         {children}
         {scope}
       </header>

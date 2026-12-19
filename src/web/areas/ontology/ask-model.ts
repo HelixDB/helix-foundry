@@ -2946,37 +2946,32 @@ export type ScopeOption = {
 /**
  * The scope control's choices for a version's subgraphs (`names`, in name
  * order): none for a version without them or while choosing them is off
- * (`flagOn`, the ontology's subgraphScopes), so no control; Auto and All for
- * one who reads part of the load (`partial`), who can't pick; else Auto,
- * All, then each subgraph alone, under Only.
+ * (`flagOn`, the ontology's subgraphScopes), so no control; else Auto,
+ * All, then each subgraph alone, under Only. Someone who reads part of the
+ * load is told only the subgraphs their subgraph grants give anything of,
+ * and may pick among those (none, through source grants alone: no
+ * control).
  *
  * @example
- * scopeOptions(["billing", "core"], false, true).map((o) => o.label); // ["Auto", "All subgraphs", "billing", "core"]
- * scopeOptions(["billing", "core"], true, true).map((o) => o.label); // ["Auto", "All subgraphs"]
- * scopeOptions([], false, true); // []
+ * scopeOptions(["billing", "core"], true).map((o) => o.label); // ["Auto", "All subgraphs", "billing", "core"]
+ * scopeOptions([], true); // []
  */
 export function scopeOptions(
   names: readonly string[],
-  partial: boolean,
   flagOn: boolean,
 ): ScopeOption[] {
   if (!names.length || !flagOn) return [];
-  const always: ScopeOption[] = [
+  return [
     { choice: { kind: "auto" }, label: "Auto" },
     { choice: { kind: "all" }, label: "All subgraphs" },
+    ...names.map(
+      (name): ScopeOption => ({
+        choice: { kind: "pick", subgraphs: [name] },
+        label: name,
+        group: "Only",
+      }),
+    ),
   ];
-  return partial
-    ? always
-    : [
-        ...always,
-        ...names.map(
-          (name): ScopeOption => ({
-            choice: { kind: "pick", subgraphs: [name] },
-            label: name,
-            group: "Only",
-          }),
-        ),
-      ];
 }
 
 /**
