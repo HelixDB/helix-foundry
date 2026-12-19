@@ -746,8 +746,10 @@ export function readsText(
  * "Eve Adler: Customer contracts, Renewals (keeps the part their sources
  * hold)", in the order the WFE lists them; then a line for each subgraph
  * grant that stops applying, "Alan Turing stops reading billing of Customer
- * contracts: its current load has no billing", which also says why that
- * principal stops reading that ontology (it isn't named twice).
+ * contracts: the version it changes to has no billing, or its subgraphs
+ * can’t be read" (the WFE's loss says neither which, and the change hasn't
+ * happened yet), which also says why that principal stops reading that
+ * ontology (it isn't named twice).
  */
 export function lossLines(
   losses: readonly FoundryAccessLoss[],
@@ -776,7 +778,7 @@ export function lossLines(
   }
   const subgraphLines = bySubgraph.map((l) => {
     const name = l.subgraph?.subgraph || "";
-    return `${principalName(l.principal || {})} stops reading ${name} of ${ontologyName(l.subgraph?.ontologyId || l.ontologyId || "")}: its current load has no ${name}`;
+    return `${principalName(l.principal || {})} stops reading ${name} of ${ontologyName(l.subgraph?.ontologyId || l.ontologyId || "")}: the version it changes to has no ${name}, or its subgraphs can’t be read`;
   });
   return [
     ...[...by.values()].map(

@@ -223,7 +223,7 @@ test("making an unsplit version current says who stops reading, then the grant d
   await expect(
     confirm.getByRole("list", { name: "Who stops reading" }),
   ).toContainText(
-    `Alan Turing stops reading billing of ${NAME}: its current load has no billing`,
+    `Alan Turing stops reading billing of ${NAME}: the version it changes to has no billing, or its subgraphs can’t be read`,
   );
   await confirm.getByRole("button", { name: "Continue" }).click();
   await expect(page.locator(".hf-toast").last()).toContainText(

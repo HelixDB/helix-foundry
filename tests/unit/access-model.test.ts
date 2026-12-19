@@ -1249,7 +1249,7 @@ describe("subgraph grants", () => {
       ),
     ).toEqual([
       "Eve Adler: Renewals",
-      "Eve Adler stops reading billing of Customer contracts: its current load has no billing",
+      "Eve Adler stops reading billing of Customer contracts: the version it changes to has no billing, or its subgraphs can’t be read",
     ]);
   });
 
