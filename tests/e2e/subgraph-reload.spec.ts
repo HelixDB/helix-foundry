@@ -363,6 +363,8 @@ test("moves the load to the current version in place from the dialog", async ({
   // ticked, said as changed; billing stays as it was.
   await expect(tick(dialog, "core")).toBeChecked();
   await expect(dialog).toContainText("changed in v2");
+  // v2 changes nothing the contracts route reads: no document is read again.
+  await expect(dialog).not.toContainText("is read again");
   // Leaving core out can't be sent: v2 changes it.
   await tick(dialog, "core").uncheck();
   await tick(dialog, "billing").check();
@@ -392,6 +394,48 @@ test("moves the load to the current version in place from the dialog", async ({
     timeout: 20_000,
   });
   await expect(reloadButton(page, "billing")).toBeDisabled();
+});
+
+test("a move that changes what a route reads says its documents are read again", async ({
+  page,
+}) => {
+  await ready(page, {});
+  // Version 4: version 3 with the contracts route reading one prop less,
+  // made current. The route is core's (it writes Contract and Customer).
+  const route =
+    '[extractions.contracts]\ndocuments = ["set_acme_general"]\nlinks = ["signed_with"]\n\n[extractions.contracts.types.Contract]\ncreate = true\nprops = ["signed_on"]\n\n[extractions.contracts.types.Customer]\nprops = ["currency"]\n';
+  const { generation } = await postToWfe(page, `${API}/versions/${V3}:revise`, {
+    edits: [{ put: { itemId: "extraction.contracts", toml: route } }],
+  });
+  const made = async () =>
+    (await getFromWfe(page, `${API}/generations/${generation.id}`)).generation
+      .resultVersionId as string | undefined;
+  await expect.poll(made, { timeout: 20_000 }).toBeTruthy();
+  const v4 = (await made())!;
+  const moved = await postToWfe(page, `${API}:set-current`, {
+    versionId: v4,
+    expectedCurrentVersionId: V3,
+  });
+  expect(moved.loadMove).toMatchObject({ kept: {} });
+  await page.reload();
+  await reloadButton(page, "core").click();
+  const dialog = page.getByRole("dialog", {
+    name: "Move the current load to version 4?",
+  });
+  await expect(tick(dialog, "core")).toBeChecked();
+  // Beside the cost, the route whose documents are read again, by its set.
+  const line = dialog.getByRole("note").filter({ hasText: "is read again" });
+  await expect(line).toHaveText(
+    "v4 changes what contracts reads, so every document of General is read again (within the $20 cap).",
+  );
+  await expect(line.locator("code")).toHaveText("contracts");
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await dialog.screenshot({
+      path: `test-results/subgraph-reload/remap-reread-${scheme}.png`,
+      animations: "disabled",
+    });
+  }
 });
 
 test("with moving in place off, a reload stays at the load's version and says so", async ({

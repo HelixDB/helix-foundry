@@ -505,6 +505,7 @@ export function LoadButton({
               load={current}
               version={version}
               sent={sent}
+              sets={sets.data || []}
               onLoadInFull={() => switchMode("load")}
             />
             {plan.problem &&

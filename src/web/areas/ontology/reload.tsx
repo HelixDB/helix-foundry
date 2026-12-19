@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { RotateCcw, TriangleAlert } from "lucide-react";
 import type {
+  FoundryDocumentSet,
   FoundryLoad,
   FoundryLoadSubgraph,
   OntologyVersion,
@@ -19,7 +20,12 @@ import {
 } from "../../kit";
 import { liveRead } from "../documents/model";
 import { versionFormat } from "./format";
-import { LOAD_LIMITS, readAgentBundle, type AgentBundle } from "./model";
+import {
+  LOAD_LIMITS,
+  readAgentBundle,
+  scopeNames,
+  type AgentBundle,
+} from "./model";
 import { Callout } from "./parts";
 import { subgraphHue } from "./plan-model";
 import { ontologyQueries } from "./queries";
@@ -28,6 +34,8 @@ import {
   reloadChoices,
   reloadCostText,
   reloadEnabled,
+  rereadSetIds,
+  rereadText,
   rowNote,
   selectionProblem,
   subgraphStatusText,
@@ -261,8 +269,8 @@ export function SubgraphsSection({
  * (reloadChoices: a reload at the load's version, or a remap to `version`
  * once both versions are read), the subgraphs ticked (preselected as it
  * says each time the dialog opens, `opened` counting its openings, and each
- * time what it offers or `ticked` changes), and why they can't be sent as
- * they are.
+ * time what it offers or `ticked` changes), why they can't be sent as
+ * they are, and, for a remap, the sets whose documents it reads again.
  */
 export function useReloadPlan(
   load: FoundryLoad | undefined,
@@ -315,6 +323,17 @@ export function useReloadPlan(
     selected,
     toggle,
     problem,
+    // A remap's routes read again read these sets: `version`'s scope for a
+    // route that reads every set.
+    rereadSets:
+      choices.kind === "remap" && loadBundle && bundle
+        ? rereadSetIds(
+            choices.rereads,
+            bundle,
+            loadBundle,
+            version.documentSetIds || [],
+          )
+        : [],
     // The load's version, read for a remap: failed, with its retry.
     reading: other
       ? {
@@ -332,18 +351,22 @@ export type ReloadPlan = ReturnType<typeof useReloadPlan>;
  * The checklist of Reload subgraphs: each subgraph with what a reload of
  * it re-reads (or that the remap changes it), a table it shares, and why it
  * can't be ticked (none can once a request was sent, `sent`); a remap the load can't take in place says why first and
- * offers the full load (`onLoadInFull`); then what it re-reads and spends.
+ * offers the full load (`onLoadInFull`); then what it re-reads and spends,
+ * and, for a remap that changes what some routes read, which of the
+ * workspace's `sets` it reads every document of again.
  */
 export function ReloadChecklist({
   plan,
   load,
   version,
   sent,
+  sets,
   onLoadInFull,
 }: {
   plan: ReloadPlan;
   load: FoundryLoad;
   version: OntologyVersion;
+  sets: readonly FoundryDocumentSet[];
   // A request was sent with the dialog's token: the choice is that
   // token's, so it can't change (a retry is the same reload).
   sent: boolean;
@@ -375,6 +398,15 @@ export function ReloadChecklist({
       ? plan.layout.subgraphs.map((s) => s.name)
       : choices.rows.map((r) => r.name);
   const note = rowNote(load, version);
+  const reread =
+    choices.kind === "remap" &&
+    rereadText(
+      n,
+      choices.rereads,
+      // Until the sets are read, no name: never "a deleted set".
+      sets.length ? scopeNames(plan.rereadSets, sets) : [],
+      LOAD_LIMITS.jobUsd,
+    );
   return (
     <div className="on-stack on-reload">
       {choices.kind === "remap" && choices.refused && (
@@ -445,6 +477,11 @@ export function ReloadChecklist({
       <p className="on-muted">
         {reloadCostText(choices.rows, selected, LOAD_LIMITS.jobUsd)}
       </p>
+      {reread && (
+        <p className="on-muted" role="note">
+          <Ticked text={reread} />
+        </p>
+      )}
     </div>
   );
 }

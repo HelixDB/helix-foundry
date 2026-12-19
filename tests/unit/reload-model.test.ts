@@ -15,6 +15,9 @@ import {
   reloadChoices,
   reloadEnabled,
   reloadParam,
+  reextractRoutes,
+  rereadSetIds,
+  rereadText,
   rowNote,
   scopeReloadNotes,
   selectionProblem,
@@ -90,7 +93,12 @@ describe("the engine's remap case table", () => {
         expect(got).toEqual({
           kind: "confined",
           subgraphs: c.expected.confined.subgraphs,
+          reextractRoutes: c.expected.confined.reextract_routes,
         });
+        // The routes read again are the engine's, whatever is selected.
+        expect(reextractRoutes(from, to)).toEqual(
+          c.expected.confined.reextract_routes,
+        );
         // The changed subgraphs are the engine's, and nothing refuses it.
         expect(changedSubgraphs(from, to)).toEqual(
           c.expected.confined.subgraphs,
@@ -102,8 +110,10 @@ describe("the engine's remap case table", () => {
       expect(got).toEqual({ kind: "needs_load", why });
       const destroys = why.filter((w) => w.kind !== "outside_selection");
       if (destroys.length) {
-        // A refused case is flagged refused whatever is selected.
+        // A refused case is flagged refused whatever is selected, and
+        // reads nothing again in place: it is a full load.
         expect(refusedKinds(from, to)).toEqual(destroys);
+        expect(reextractRoutes(from, to)).toEqual([]);
         return;
       }
       // Only subgraphs left out: selecting what changed confines it.
@@ -115,6 +125,7 @@ describe("the engine's remap case table", () => {
       expect(confinement(from, to, changed)).toEqual({
         kind: "confined",
         subgraphs: changed,
+        reextractRoutes: reextractRoutes(from, to),
       });
     });
 });
@@ -220,6 +231,7 @@ describe("confinement can't judge", () => {
     expect(confinement(odd("1"), odd("2"), [])).toEqual({
       kind: "confined",
       subgraphs: [],
+      reextractRoutes: [],
     });
   });
 
@@ -553,6 +565,8 @@ describe("reloadChoices", () => {
       kind: "remap",
       toVersionId: "ver_8",
       changed: ["billing"],
+      // A type added that no route writes: no document is read again.
+      rereads: [],
     });
     if (got.kind !== "remap") return;
     expect(got.refused).toBeUndefined();
@@ -618,6 +632,25 @@ describe("reloadChoices", () => {
         subgraph: "billing",
       },
     ]);
+    // A full load reads everything: nothing is said to be read again.
+    expect(got.rereads).toEqual([]);
+  });
+
+  it("remaps: names the routes whose documents it reads again", () => {
+    const [from, to] = sides(byName("two_subgraphs_selected"));
+    const got = reloadChoices(
+      load({ remapVersionId: "ver_8" }),
+      layout,
+      version("ver_8", 8),
+      from,
+      to,
+    );
+    if (got.kind !== "remap") throw new Error(got.kind);
+    expect(got.rereads).toEqual([
+      "customer_documents",
+      "mentions",
+      "renewal_letters",
+    ]);
   });
 
   it("remaps by membership alone: nothing changed, the row ticked preselected", () => {
@@ -635,6 +668,117 @@ describe("reloadChoices", () => {
     expect(got.rows.filter((r) => r.preselected).map((r) => r.name)).toEqual([
       "core",
     ]);
+  });
+});
+
+describe("what a remap reads again", () => {
+  // A route that writes a type changed, states a link changed, or states a
+  // link whose end changed, is read again wherever it is homed; so is one
+  // added, changed or removed. The case table holds each (above); these
+  // name the rule's parts one at a time.
+  const c = byName("type_added");
+  const base = bundle(c.from_ontology_toml, c.from_mappings_toml);
+
+  it("a type a route writes, changed", () => {
+    const [from, to] = sides(byName("type_description_changed"));
+    expect(reextractRoutes(from, to)).toEqual(["renewal_letters"]);
+  });
+
+  it("a link a route states, changed", () => {
+    const [from, to] = sides(byName("link_description_changed"));
+    expect(reextractRoutes(from, to)).toEqual(["renewal_letters"]);
+  });
+
+  it("a type at the end of a link a route states, changed", () => {
+    // `plans` states on_plan (Subscription to Plan) and writes Subscription
+    // alone: Plan changing reads it again, through the link's end.
+    const route =
+      '\n[extractions.plans]\ndocuments = ["set_plans"]\nlinks = ["on_plan"]\n\n[extractions.plans.types.Subscription]\n';
+    const mappings = c.from_mappings_toml + route;
+    const plan = '[types.Plan]\ndescription = "A product tier';
+    expect(c.from_ontology_toml).toContain(plan);
+    const [from, to] = [
+      bundle(c.from_ontology_toml, mappings),
+      bundle(
+        c.from_ontology_toml.replace(
+          plan,
+          '[types.Plan]\ndescription = "A tier',
+        ),
+        mappings,
+      ),
+    ];
+    expect(to.layout.kind).toBe("split");
+    expect(reextractRoutes(from, to)).toEqual(["plans"]);
+  });
+
+  it("nothing a route reads, changed: none", () => {
+    const [from, to] = sides(byName("mapping_changed"));
+    expect(reextractRoutes(from, to)).toEqual([]);
+    expect(reextractRoutes(base, base)).toEqual([]);
+  });
+
+  it("a route added, changed or removed", () => {
+    for (const [name, route] of [
+      ["route_added", "invoice_notes"],
+      ["route_changed", "renewal_letters"],
+      ["route_removed", "renewal_letters"],
+    ] as const) {
+      const [from, to] = sides(byName(name));
+      expect(reextractRoutes(from, to)).toEqual([route]);
+    }
+  });
+
+  it("can't judge two bundles a side of which declares no subgraphs", () => {
+    const whole = bundle(
+      'version = "v1"\n[types.Account]\ndescription = "A customer."',
+      'version = "m1"\nontology = "v1"',
+    );
+    expect(reextractRoutes(whole, base)).toEqual([]);
+  });
+
+  it("names the sets its routes read: a route's own, or the whole scope", () => {
+    const [from, to] = sides(byName("two_subgraphs_selected"));
+    expect(
+      rereadSetIds(["mentions", "renewal_letters"], to, from, ["set_x"]),
+    ).toEqual(["set_mentions", "set_renewals"]);
+    // customer_documents reads every set: the version's scope, each once.
+    expect(
+      rereadSetIds(["customer_documents", "mentions"], to, from, [
+        "set_a",
+        "set_mentions",
+      ]),
+    ).toEqual(["set_a", "set_mentions"]);
+    // A route the remap removes is read by its old sets.
+    const [was, now] = sides(byName("route_removed"));
+    expect(rereadSetIds(["renewal_letters"], now, was, [])).toEqual([
+      "set_renewals",
+    ]);
+    // A route neither side has reads nothing.
+    expect(rereadSetIds(["nope"], to, from, ["set_a"])).toEqual([]);
+  });
+
+  it("says it in a line beside the cost", () => {
+    expect(rereadText(8, [], ["General"], 20)).toBeNull();
+    expect(rereadText(8, ["contracts"], ["General"], 20)).toBe(
+      "v8 changes what `contracts` reads, so every document of General is read again (within the $20 cap).",
+    );
+    expect(
+      rereadText(
+        8,
+        ["mentions", "renewal_letters"],
+        ["Mentions", "Renewals"],
+        20,
+      ),
+    ).toBe(
+      "v8 changes what `mentions` and `renewal_letters` read, so every document of Mentions and Renewals is read again (within the $20 cap).",
+    );
+    // The sets not read yet: the line still says it, without their names.
+    expect(rereadText(3, ["contracts"], [], 5)).toBe(
+      "v3 changes what `contracts` reads, so every document it reads is read again (within the $5 cap).",
+    );
+    expect(rereadText(3, ["a", "b"], [], 5)).toBe(
+      "v3 changes what `a` and `b` read, so every document they read is read again (within the $5 cap).",
+    );
   });
 });
 

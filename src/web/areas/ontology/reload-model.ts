@@ -56,13 +56,14 @@ export type Unconfined = {
 
 /**
  * Whether a load of `base` may be remapped in place to `next` by reloading
- * the subgraphs selected: it may (the subgraphs a change is homed in, in
- * name order), or it needs a full load, for each reason in file then table
- * order (each subgraph changed but not selected once, in name order, when
- * nothing else refuses it).
+ * the subgraphs selected: it may (the subgraphs a change is homed in, and
+ * the routes whose documents are read again, each in name order), or it
+ * needs a full load, for each reason in file then table order (each
+ * subgraph changed but not selected once, in name order, when nothing else
+ * refuses it).
  */
 export type Confinement =
-  | { kind: "confined"; subgraphs: string[] }
+  | { kind: "confined"; subgraphs: string[]; reextractRoutes: string[] }
   | { kind: "needs_load"; why: [Unconfined, ...Unconfined[]] };
 
 type Table = Record<string, unknown>;
@@ -84,6 +85,18 @@ type Change = {
   item: string;
   homes: [string | null, string | null];
   refused?: UnconfinedKind;
+};
+/**
+ * What the walk found: each item that differs, the types, links and routes
+ * that changed in any way (added, removed or changed), by name, and
+ * `next`'s side, whose routes are the ones read again.
+ */
+type Walked = {
+  changes: Change[];
+  types: Set<string>;
+  links: Set<string>;
+  routes: Set<string>;
+  to: Side;
 };
 
 const byText = (a: string, b: string) => Number(a > b) - Number(a < b);
@@ -184,13 +197,19 @@ const said = (c: Change) => c.homes[1] ?? c.homes[0];
 /**
  * Every item of `base` that differs in `next`, in file then table order, as
  * the engine's walk finds them (heal's `fold::confined`): each with its
- * homes and, when it destroys something a load holds, what refuses it.
- * Null when a side declares no subgraphs or a file doesn't parse.
+ * homes and, when it destroys something a load holds, what refuses it; and
+ * the types, links and routes that changed. Null when a side declares no
+ * subgraphs or a file doesn't parse.
  */
-function changesOf(base: AgentBundle, next: AgentBundle): Change[] | null {
+function walk(base: AgentBundle, next: AgentBundle): Walked | null {
   const [from, to] = [sideOf(base), sideOf(next)];
   if (!from || !to) return null;
   const changes: Change[] = [];
+  const touched = {
+    types: new Set<string>(),
+    links: new Set<string>(),
+    routes: new Set<string>(),
+  };
   const homes = (what: Item, name: string): [string | null, string | null] => [
     homeOf(from, what, name),
     homeOf(to, what, name),
@@ -237,6 +256,7 @@ function changesOf(base: AgentBundle, next: AgentBundle): Change[] | null {
         const at = `types.${ty}`;
         const [was, is] = [table(a, ty), table(b, ty)];
         if (was && is && same(was, is)) continue;
+        touched.types.add(ty);
         if (!was) {
           change("types", ty, at);
           continue;
@@ -267,6 +287,7 @@ function changesOf(base: AgentBundle, next: AgentBundle): Change[] | null {
         const at = `links.${link}`;
         const [was, is] = [table(a, link), table(b, link)];
         if (was && is && same(was, is)) continue;
+        touched.links.add(link);
         if (!was) {
           change("links", link, at);
           continue;
@@ -315,6 +336,7 @@ function changesOf(base: AgentBundle, next: AgentBundle): Change[] | null {
       const what = key === "mappings" ? "mappings" : "routes";
       for (const name of keys(a, b)) {
         if (same(get(a, name), get(b, name))) continue;
+        if (what === "routes") touched.routes.add(name);
         const homeless = homes(what, name).every((h) => h === null);
         change(what, name, `${key}.${name}`, homeless ? "other" : undefined);
       }
@@ -333,7 +355,44 @@ function changesOf(base: AgentBundle, next: AgentBundle): Change[] | null {
       refused: key === "ontology" ? "mapping_header" : "other",
     });
   }
-  return changes;
+  return { changes, ...touched, to };
+}
+
+/** What the walk finds, its changes alone. */
+const changesOf = (base: AgentBundle, next: AgentBundle) =>
+  walk(base, next)?.changes ?? null;
+
+/** The strings of a TOML array; none of anything else. */
+const texts = (v: unknown) =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+
+/**
+ * The routes whose documents a remap reads again, in name order, as the
+ * engine's `Remap.reextract_routes` has them: every route added, changed or
+ * removed, and every route of `next` that writes or finds a type that
+ * changed, states a link that changed, or states a link one of whose ends
+ * changed, wherever it is homed.
+ */
+function reextract(w: Walked): string[] {
+  const links = section(w.to.ontology, "links");
+  const reads = (route: Table) => {
+    const stated = texts(get(route, "links"));
+    const ends = stated.flatMap((name) => {
+      const link = table(links, name);
+      return link ? texts([get(link, "from"), get(link, "to")]) : [];
+    });
+    return (
+      [...Object.keys(section(route, "types")), ...ends].some((ty) =>
+        w.types.has(ty),
+      ) || stated.some((name) => w.links.has(name))
+    );
+  };
+  const routes = section(w.to.mappings, "extractions");
+  const read = Object.keys(routes).filter((name) => {
+    const route = table(routes, name);
+    return !!route && reads(route);
+  });
+  return [...new Set([...w.routes, ...read])].sort(byText);
 }
 
 /** What a changed field of a type refuses; `description` is allowed. */
@@ -407,7 +466,7 @@ function subgraphs(from: Table, to: Table, changes: Change[]) {
  * file doesn't parse, or `next` declares no subgraph selected.
  *
  * @example
- * confinement(v7, v8, ["billing"]); // { kind: "confined", subgraphs: ["billing"] }
+ * confinement(v7, v8, ["billing"]); // { kind: "confined", subgraphs: ["billing"], reextractRoutes: ["renewal_letters"] }
  * confinement(v7, v9, ["billing"]); // { kind: "needs_load", why: [{ kind: "prop_retyped", item: "types.Invoice.props.amount_usd", subgraph: "billing" }] }
  */
 export function confinement(
@@ -415,8 +474,9 @@ export function confinement(
   next: AgentBundle,
   selection: readonly string[],
 ): Confinement | null {
-  const changes = changesOf(base, next);
-  if (!changes || next.layout.kind !== "split") return null;
+  const walked = walk(base, next);
+  if (!walked || next.layout.kind !== "split") return null;
+  const { changes } = walked;
   const declared = new Set(next.layout.subgraphs.map((s) => s.name));
   if (selection.some((s) => !declared.has(s))) return null;
   const refused = changes.flatMap((c): Unconfined[] =>
@@ -442,7 +502,81 @@ export function confinement(
   const [out, ...more] = outside;
   return out
     ? { kind: "needs_load", why: [out, ...more] }
-    : { kind: "confined", subgraphs: [...homed.keys()].sort(byText) };
+    : {
+        kind: "confined",
+        subgraphs: [...homed.keys()].sort(byText),
+        reextractRoutes: reextract(walked),
+      };
+}
+
+/**
+ * The routes whose documents a remap from `base` to `next` reads again
+ * (confinement's `reextractRoutes`, whatever is selected); empty when
+ * something refuses the remap in place, or it can't be judged.
+ *
+ * @example
+ * reextractRoutes(v7, v8); // ["renewal_letters"]
+ */
+export function reextractRoutes(
+  base: AgentBundle,
+  next: AgentBundle,
+): string[] {
+  const walked = walk(base, next);
+  return walked && !walked.changes.some((c) => c.refused)
+    ? reextract(walked)
+    : [];
+}
+
+/**
+ * The document sets `routes` read, each once, in order: the sets a route
+ * names, or the version's whole `scope` for one that reads every set. A
+ * route is `next`'s, else `base`'s (one the remap removes).
+ *
+ * @example
+ * rereadSetIds(["contracts"], v8, v7, ["set_a", "set_b"]); // ["set_a"]
+ */
+export function rereadSetIds(
+  routes: readonly string[],
+  next: AgentBundle,
+  base: AgentBundle,
+  scope: readonly string[],
+): string[] {
+  const of = (b: AgentBundle) => (b.routes.ok ? b.routes.value : []);
+  return [
+    ...new Set(
+      routes.flatMap((name) => {
+        const route =
+          of(next).find((r) => r.name === name) ??
+          of(base).find((r) => r.name === name);
+        if (!route) return [];
+        return route.documents.kind === "all" ? scope : route.documents.ids;
+      }),
+    ),
+  ];
+}
+
+/**
+ * The line beside a remap's cost saying which routes' documents it reads
+ * again (`routes`, as the mappings name them) and of which sets (`sets`,
+ * by name); null when it reads none again.
+ *
+ * @example
+ * rereadText(8, ["contracts"], ["General"], 20); // "v8 changes what `contracts` reads, so every document of General is read again (within the $20 cap)."
+ */
+export function rereadText(
+  version: number,
+  routes: readonly string[],
+  sets: readonly string[],
+  capUsd: number,
+): string | null {
+  if (!routes.length) return null;
+  const one = routes.length === 1;
+  const of = sets.length
+    ? `of ${andList(sets)}`
+    : one
+      ? "it reads"
+      : "they read";
+  return `v${version} changes what ${andList(quoted(routes))} ${one ? "reads" : "read"}, so every document ${of} is read again (within the $${capUsd} cap).`;
 }
 
 /**
@@ -634,6 +768,8 @@ export type ReloadChoices =
       kind: "remap";
       toVersionId: string;
       changed: string[];
+      // The routes whose documents it reads again; none while refused.
+      rereads: string[];
       refused?: [Unconfined, ...Unconfined[]];
       rows: ReloadRow[];
     };
@@ -725,6 +861,7 @@ export function reloadChoices(
     kind: "remap",
     toVersionId: remapTo.id,
     changed,
+    rereads: reextractRoutes(loadBundle, currentBundle),
     ...(first ? { refused: [first, ...rest] } : {}),
     rows: sorted.map((r) => {
       const isChanged = changed.includes(r.name);
