@@ -26,3 +26,24 @@ type FoundryLoadInputs struct {
 	// handlers narrow what they answer by.
 	Partial bool
 }
+
+// SubgraphRef names one subgraph of one ontology. Subgraph passes
+// ValidSubgraphName; whether the ontology's current load's version has it is
+// decided when the grant is read, not stored.
+type SubgraphRef struct {
+	OntologyID string
+	Subgraph   string
+}
+
+// FoundryAccessSubgraphGrant is one subgraph an owner or admin granted a
+// principal. It is never stored as source grants: read time expands it into
+// the targets the subgraph's writers read in the version of its ontology's
+// current load.
+type FoundryAccessSubgraphGrant struct {
+	ID              string
+	WorkspaceID     string
+	Principal       access.Principal
+	Ref             SubgraphRef
+	CreatedByUserID *string
+	CreatedAt       time.Time
+}

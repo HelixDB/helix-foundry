@@ -32,6 +32,8 @@ import (
 type accessStore struct {
 	*questionStore
 	grants []foundrymodel.FoundryAccessGrant
+	// subgraphGrants are the subgraph grants as stored.
+	subgraphGrants []foundrymodel.FoundryAccessSubgraphGrant
 	// inputs are each ontology's current load as grants see it, and olderLoads
 	// its other loads, by load.
 	inputs     map[string]foundrymodel.FoundryLoadInputs
@@ -243,6 +245,77 @@ func (s *accessStore) SetFoundryAccessGrants(_ context.Context, workspaceID stri
 		}
 	}
 	return nil
+}
+
+func (s *accessStore) ListFoundryAccessSubgraphGrants(_ context.Context, workspaceID string,
+	principals []access.Principal) ([]foundrymodel.FoundryAccessSubgraphGrant, error) {
+	var out []foundrymodel.FoundryAccessSubgraphGrant
+	for _, g := range s.subgraphGrants {
+		if g.WorkspaceID == workspaceID && (len(principals) == 0 || slices.Contains(principals, g.Principal)) {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+// SetFoundryAccessSubgraphGrants refuses an ontology that isn't one of the
+// workspace's, as the store refuses one that isn't live, keeps the rows of
+// refs it holds and restricts as source grants do.
+func (s *accessStore) SetFoundryAccessSubgraphGrants(_ context.Context, workspaceID string, p access.Principal, refs []foundrymodel.SubgraphRef,
+	by *string) error {
+	for _, r := range refs {
+		if o, ok := s.ontologies[r.OntologyID]; !ok || o.WorkspaceID != workspaceID || o.DeletedAt != nil {
+			return foundrystore.ErrOntologyNotFound
+		}
+	}
+	held := map[foundrymodel.SubgraphRef]foundrymodel.FoundryAccessSubgraphGrant{}
+	s.subgraphGrants = slices.DeleteFunc(s.subgraphGrants, func(g foundrymodel.FoundryAccessSubgraphGrant) bool {
+		if g.WorkspaceID == workspaceID && g.Principal == p {
+			held[g.Ref] = g
+			return true
+		}
+		return false
+	})
+	seen := map[foundrymodel.SubgraphRef]bool{}
+	for _, r := range refs {
+		if seen[r] {
+			continue
+		}
+		seen[r] = true
+		g, ok := held[r]
+		if !ok {
+			g = foundrymodel.FoundryAccessSubgraphGrant{ID: fmt.Sprintf("subgraph-grant-%s-%s-%s", p.ID, r.OntologyID, r.Subgraph), WorkspaceID: workspaceID,
+				Principal: p, Ref: r, CreatedByUserID: by, CreatedAt: time.Now()}
+		}
+		s.subgraphGrants = append(s.subgraphGrants, g)
+	}
+	if len(refs) > 0 {
+		switch p.Kind {
+		case access.PrincipalUser:
+			s.restrict(workspaceID, p.ID)
+		case access.PrincipalTeam:
+			for _, t := range s.teams {
+				if t.ID == p.ID {
+					s.restrict(workspaceID, t.MemberUserIDs...)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// ListFoundryCurrentLoadVersions answers each named ontology's current load's
+// version from inputs.
+func (s *accessStore) ListFoundryCurrentLoadVersions(_ context.Context, workspaceID string, ontologyIDs []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, id := range ontologyIDs {
+		if in, ok := s.inputs[id]; ok {
+			if o, ok := s.ontologies[id]; ok && o.WorkspaceID == workspaceID && o.DeletedAt == nil {
+				out[id] = in.VersionID
+			}
+		}
+	}
+	return out, nil
 }
 
 func (s *accessStore) restrict(workspaceID string, userIDs ...string) {
