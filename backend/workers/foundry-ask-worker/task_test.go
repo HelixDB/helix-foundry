@@ -193,10 +193,18 @@ type memStore struct {
 	// at (a move it records), and reconciled the versions it was asked for.
 	reconciles map[string]bool
 	reconciled []string
-	// remapLabel answers FoundryLoadRemapLabel: the version a remap of the
-	// load moves it to ("" when none does); remapErr fails it.
-	remapLabel string
-	remapErr   error
+	// remaps are the load's subgraph remaps from the version its row names,
+	// oldest first: FoundryLoadRemapLabel answers the newest live one's
+	// version ("" when none is live), as the store does; remapErr fails it.
+	remaps   []memRemap
+	remapErr error
+}
+
+// memRemap is a remap job of the load: the version it moves the load to,
+// and whether it is still queued or running.
+type memRemap struct {
+	label string
+	live  bool
 }
 
 // ReconcileFoundryLoadMarker answers reconciles, putting the load's row and
@@ -217,7 +225,15 @@ func (s *memStore) ReconcileFoundryLoadMarker(_ context.Context, loadID, storedV
 func (s *memStore) FoundryLoadRemapLabel(context.Context, string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.remapLabel, s.remapErr
+	if s.remapErr != nil {
+		return "", s.remapErr
+	}
+	for _, remap := range slices.Backward(s.remaps) {
+		if remap.live {
+			return remap.label, nil
+		}
+	}
+	return "", nil
 }
 
 func (s *memStore) GetFoundryAnswerSettings(_ context.Context, workspaceID string) (model.FoundryAnswerSettings, error) {
@@ -1151,7 +1167,7 @@ func TestAnswerAfterALostFold(t *testing.T) {
 		// The remap moved the marker from v3 to v5 and its job crashed before
 		// recording it: the row names v3, with no move of its own.
 		h := newHarness(t)
-		h.store.remapLabel = "foundry-v5"
+		h.store.remaps = []memRemap{{label: "foundry-v5", live: true}}
 		h.store.reconciles = map[string]bool{"foundry-v5": true}
 		h.agent.ask = asks(mismatch, answeredResult)
 		settled := h.run(t, question(1))
@@ -1202,7 +1218,7 @@ func TestAnswerAfterALostFold(t *testing.T) {
 	})
 	t.Run("a remap the store doesn't record is not asked again", func(t *testing.T) {
 		h := newHarness(t)
-		h.store.remapLabel = "foundry-v5"
+		h.store.remaps = []memRemap{{label: "foundry-v5", live: true}}
 		h.agent.ask = asks(mismatch, answeredResult)
 		settled := h.run(t, question(1))
 		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || len(h.agent.calls()) != 1 {
@@ -1210,6 +1226,26 @@ func TestAnswerAfterALostFold(t *testing.T) {
 		}
 		if !slices.Equal(h.store.reconciled, []string{"foundry-v5"}) {
 			t.Fatalf("reconciled %v", h.store.reconciled)
+		}
+	})
+	t.Run("a fill's marker ahead of its row after a failed remap moves nothing", func(t *testing.T) {
+		// A remap from v3 to v5 ended not_confined, its marker never moved; a
+		// fill then moved the marker ahead of the row, which still names v3.
+		// The store would follow the ended remap's version if asked (it reads
+		// a remap in any state), so the worker must not hand it that guess.
+		h := newHarness(t)
+		h.store.remaps = []memRemap{{label: "foundry-v5", live: false}}
+		h.store.reconciles = map[string]bool{"foundry-v5": true}
+		h.agent.ask = asks(mismatch, answeredResult)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || !strings.Contains(settled[0].Error, "another version") {
+			t.Fatalf("settled %+v", settled)
+		}
+		if calls := h.agent.calls(); len(calls) != 1 {
+			t.Fatalf("%d asks, want the mismatch's failure as it is", len(calls))
+		}
+		if len(h.store.reconciled) != 0 || h.store.load.Version != 3 {
+			t.Fatalf("reconciled %v, the row at v%d: want it left at v3", h.store.reconciled, h.store.load.Version)
 		}
 	})
 	t.Run("a failed read of the load's reloads is retried", func(t *testing.T) {

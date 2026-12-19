@@ -258,18 +258,23 @@ WHERE m.load_id=? AND CONCAT('foundry-v', v.version)=?`, loadID, storedVersion)
 }
 
 // FoundryLoadRemapLabel is the label ("foundry-v<N>") of the version the
-// newest subgraph remap of load loadID moves it to from the version its row
-// names now (a reload job's model.FoundryReload.RemapFrom, in whatever
-// state), "" when none does: what a reader that met a load_mismatch, whose
-// result names no version, hands ReconcileFoundryLoadMarker for a remap that
-// moved the marker before its job recorded it.
+// newest live (queued or running) subgraph remap of load loadID moves it to
+// from the version its row names now (a reload job's
+// model.FoundryReload.RemapFrom), "" when none does: what a reader that met
+// a load_mismatch, whose result names no version, hands
+// ReconcileFoundryLoadMarker for a remap that moved the marker before its
+// job recorded it. Only a live remap can have done so unrecorded: one that
+// ended either recorded its move or never made one (not_confined, a failure
+// before the fold), so a mismatch then is another move's (a fill's marker
+// ahead of its row), which this guess would put at the wrong version.
 func (s *mysqlDB) FoundryLoadRemapLabel(ctx context.Context, loadID string) (string, error) {
 	var label string
 	err := s.db.QueryRowContext(ctx, `SELECT CONCAT('foundry-v', v.version) FROM foundry_load_jobs j
 JOIN foundry_loads l ON l.id=j.load_id AND l.version_id=j.remap_from_version_id
 JOIN foundry_ontology_versions v ON v.id=j.version_id
-WHERE j.load_id=? AND j.kind=?
-ORDER BY j.created_at DESC, j.id DESC LIMIT 1`, loadID, string(model.FoundryGraphJobReload)).Scan(&label)
+WHERE j.load_id=? AND j.kind=? AND j.status IN (?, ?)
+ORDER BY j.created_at DESC, j.id DESC LIMIT 1`, loadID, string(model.FoundryGraphJobReload),
+		string(model.FoundryGraphJobQueued), string(model.FoundryGraphJobRunning)).Scan(&label)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}

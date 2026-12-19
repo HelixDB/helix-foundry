@@ -257,3 +257,31 @@ func TestReconcileFoundryLoadMarkerAdoptsARemap(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, label, "no remap moves the load from where it is now")
 }
+
+// Only a live remap can have moved the marker unrecorded: one that ended
+// not_confined never moved it, so a reader meeting a mismatch then (a fill's
+// marker ahead of its row) finds no remap's version to guess, and one still
+// queued is found again.
+func TestFoundryLoadRemapLabelIsALiveRemaps(t *testing.T) {
+	ctx := context.Background()
+	f := newReloadFixture(t, "RE")
+	to, job := f.remapped(t, "RE")
+	label, err := f.db.FoundryLoadRemapLabel(ctx, f.loadID)
+	require.NoError(t, err)
+	assert.Equal(t, string(to.LoadLabel()), label, "a running remap")
+
+	assert.Equal(t, model.FoundryGraphJobEnded, f.end(t, job, "RE", model.FoundryGraphJobOutcome{
+		Status: model.FoundryGraphJobFailed, GraphUntouched: true,
+		Error: "Reloading billing into v2 reaches past it: load everything again",
+	}))
+	label, err = f.db.FoundryLoadRemapLabel(ctx, f.loadID)
+	require.NoError(t, err)
+	assert.Empty(t, label, "an ended not_confined remap moved nothing")
+	assert.Equal(t, f.versionID, loadVersion(t, f.loadID))
+
+	queued, err := f.queue(t, "RE-2", f.planOf(t, to.ID, &f.versionID, "billing"))
+	require.NoError(t, err)
+	label, err = f.db.FoundryLoadRemapLabel(ctx, f.loadID)
+	require.NoError(t, err)
+	assert.Equal(t, string(to.LoadLabel()), label, "a remap queued again, %s", queued.ID)
+}
