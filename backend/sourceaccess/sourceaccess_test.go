@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -66,10 +67,8 @@ func (s *fakeStore) ListFoundryAccessGrants(_ context.Context, _ string, princip
 	s.asked["grants"]++
 	var out []model.FoundryAccessGrant
 	for _, g := range s.grants {
-		for _, p := range principals {
-			if g.Principal == p {
-				out = append(out, g)
-			}
+		if len(principals) == 0 || slices.Contains(principals, g.Principal) {
+			out = append(out, g)
 		}
 	}
 	return out, s.err["grants"]
