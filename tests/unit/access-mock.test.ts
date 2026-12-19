@@ -2031,24 +2031,15 @@ describe("a grantee of part of an ontology split into subgraphs", () => {
     applyConfig();
   });
 
-  it("is shown its version's subgraphs as its sources fill them", async () => {
+  it("is shown its version as its sources fill it, told of no subgraph", async () => {
     // Core's table: Customer, and the Contract documents state. Of billing
-    // it keeps no type, only the rule that reads core's link.
+    // it keeps no type, only the rule that reads core's link. Source grants
+    // alone tell it of no subgraph (D10): a subgraph's name and description
+    // may be of what is withheld.
     await grant(user("usr_eve"), [customers]);
     const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
       .version as wfe.OntologyVersion;
-    expect(v.subgraphs).toEqual([
-      {
-        name: "billing",
-        description: "The invoices customers are billed.",
-        types: 0,
-      },
-      {
-        name: "core",
-        description: "Customers and the contracts signed with them.",
-        types: 2,
-      },
-    ]);
+    expect(v.subgraphs).toEqual([]);
     const toml = String(v.definition?.ontology_toml);
     expect(toml).toContain('[rules.under_contract]\nsubgraph = "billing"');
     for (const gone of ["[types.Invoice]", "billed_to", "invoiced"])
@@ -2063,18 +2054,7 @@ describe("a grantee of part of an ontology split into subgraphs", () => {
     await grant(user("usr_eve"), [invoices]);
     const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
       .version as wfe.OntologyVersion;
-    expect(v.subgraphs).toEqual([
-      {
-        name: "billing",
-        description: "The invoices customers are billed.",
-        types: 1,
-      },
-      {
-        name: "core",
-        description: "Customers and the contracts signed with them.",
-        types: 1,
-      },
-    ]);
+    expect(v.subgraphs).toEqual([]);
     const toml = String(v.definition?.ontology_toml);
     expect(toml).toContain('exports = [ "Contract" ]');
     expect(toml).not.toContain("[types.Customer]");
@@ -2529,5 +2509,325 @@ describe("a grantee's Founder", () => {
     // Given it again, it is hers again.
     await grant(user("usr_eve"), [general]);
     expect((await eve("GET", `${AG}/threads/${thread}`)).status).toBe(200);
+  });
+});
+
+describe("subgraph grants", () => {
+  // Contracts by area at its split (version 2): core (Contract, Customer)
+  // reads Stripe's customers table and General, billing (Invoice) its
+  // invoices table; version 3 (the reload fixture) has core read invoices
+  // too. Grants are saved, listed, checked and expanded as the backend's
+  // (backend/api/access_subgraphs.go, sourceaccess.Snapshot).
+  const AREAS_ID = "ont_acme_areas",
+    AREAS = `${F}/ontologies/${AREAS_ID}`;
+  const invoices: wfe.FoundryAccessTarget = {
+      kind: "KIND_TABLE",
+      connectorId: "conn_acme_stripe",
+      table: "invoices",
+    },
+    customers: wfe.FoundryAccessTarget = { ...invoices, table: "customers" };
+  const ref = (subgraph: string, ontologyId = AREAS_ID) => ({
+    ontologyId,
+    subgraph,
+  });
+  const save = (
+    principal: wfe.FoundryPrincipal,
+    refs: { ontologyId?: string; subgraph?: string }[] | undefined,
+    targets: wfe.FoundryAccessTarget[] = [],
+  ) =>
+    call("PUT", `${A}/grants`, {
+      principal,
+      targets,
+      ...(refs ? { subgraphGrants: { refs } } : {}),
+    });
+  const list = async () =>
+    (await call("GET", A)).body as wfe.ListFoundryAccessResponse;
+  const reason = (r: { body: any }) => r.body.details?.[0]?.reason;
+  const states = async () =>
+    ((await list()).subgraphGrants || []).map((g) => [
+      g.principal?.id,
+      g.subgraph,
+      g.state,
+    ]);
+  const me = async () =>
+    (await eve("GET", `${A}/me`)).body as wfe.GetMyFoundryAccessResponse;
+  const preview = (change: unknown) => call("POST", `${A}:preview`, { change });
+  const strip = (t: wfe.FoundryAccessTarget) =>
+    Object.fromEntries(Object.entries(t).filter(([, v]) => v !== ""));
+  beforeEach(() => {
+    Object.assign(config, { subgraphFixture: true });
+    applyConfig();
+  });
+
+  it("saves a principal's subgraph grants and lists each with what it gives", async () => {
+    const r = await save(user("usr_eve"), [ref("billing")]);
+    expect(r.status).toBe(200);
+    expect(
+      (r.body as wfe.SetFoundryAccessGrantsResponse).subgraphGrants,
+    ).toEqual([
+      expect.objectContaining({
+        principal: user("usr_eve"),
+        ontologyId: AREAS_ID,
+        subgraph: "billing",
+        createdByUserId: "usr_ada",
+        state: "FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE",
+      }),
+    ]);
+    const l = await list();
+    expect(l.subgraphGrantsOn).toBe(true);
+    expect(await states()).toEqual([
+      ["usr_eve", "billing", "FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE"],
+    ]);
+    // Her source grants are what she was given: none.
+    expect(l.grants).toEqual([]);
+    // The ontology's subgraphs as a grant of each reads them, and she reads
+    // part of its load through billing's invoices.
+    const areas = l.ontologies!.find((o) => o.ontologyId === AREAS_ID)!;
+    expect(areas.subgraphs!.map((s) => s.name)).toEqual(["billing", "core"]);
+    const billing = areas.subgraphs!.find((s) => s.name === "billing")!;
+    expect(billing).toMatchObject({
+      description: "The invoices customers are billed.",
+      uses: ["core"],
+      types: ["Invoice"],
+      shared: [],
+    });
+    expect(billing.targets!.map(strip)).toEqual([invoices]);
+    const core = areas.subgraphs!.find((s) => s.name === "core")!;
+    expect(core.types).toEqual(["Contract", "Customer"]);
+    expect(core.targets!.map(strip)).toContainEqual(customers);
+    expect(areas.splitVersion).toBeUndefined();
+    expect(areas.partialReaders).toEqual([user("usr_eve")]);
+    expect(areas.readers).toEqual([]);
+    // Saving again keeps the grant's id and creation.
+    const id = (await list()).subgraphGrants![0]!.id;
+    await save(user("usr_eve"), [ref("billing")], [general]);
+    expect((await list()).subgraphGrants!.map((g) => g.id)).toEqual([id]);
+  });
+
+  it("refuses refs in the backend's order and words", async () => {
+    const eveSave = (refs: { ontologyId?: string; subgraph?: string }[]) =>
+      save(user("usr_eve"), refs);
+    const many = Array.from({ length: 101 }, (_, i) => ref(`s${i}`));
+    expect(refusal(await eveSave(many))).toEqual([
+      400,
+      "a principal holds at most 100 subgraph grants",
+    ]);
+    expect(refusal(await eveSave([{ subgraph: "billing" }]))).toEqual([
+      400,
+      "name the ontology of each subgraph grant",
+    ]);
+    for (const bad of ["Billing", "foundry_core", "all", ""])
+      expect(refusal(await eveSave([ref(bad)]))).toEqual([
+        400,
+        "subgraph names are lowercase letters, digits and underscores",
+      ]);
+    expect(refusal(await eveSave([ref("billing"), ref("billing")]))).toEqual([
+      400,
+      "each subgraph is granted once",
+    ]);
+    expect(refusal(await eveSave([ref("billing", "ont_gone")]))).toEqual([
+      404,
+      "the ontology was not found",
+    ]);
+    const missing = await eveSave([ref("usage")]);
+    expect(refusal(missing)).toEqual([
+      400,
+      `the ontology's current load has no subgraph "usage"`,
+    ]);
+    expect(reason(missing)).toBe("FOUNDRY_SUBGRAPH_NOT_LOADED");
+    // An ontology whose current load has no subgraphs: Customer contracts.
+    await loaded();
+    const whole = await eveSave([ref("billing", "ont_acme_contracts")]);
+    expect(reason(whole)).toBe("FOUNDRY_SUBGRAPH_NOT_LOADED");
+    // Nothing was saved by any of them.
+    expect(await states()).toEqual([]);
+    // Where granting by subgraph is off, a new ref is refused.
+    Object.assign(config, { subgraphSplit: false });
+    const off = await eveSave([ref("billing")]);
+    expect(refusal(off)).toEqual([
+      400,
+      "granting subgraphs is off in this deployment",
+    ]);
+    expect(reason(off)).toBe("FOUNDRY_SUBGRAPH_SPLIT_OFF");
+    expect((await list()).subgraphGrantsOn).toBe(false);
+  });
+
+  it("checks only new refs, keeps rows a save leaves out, and removes with the flag off", async () => {
+    await save(user("usr_eve"), [ref("billing")]);
+    Object.assign(config, { subgraphSplit: false });
+    // Held already: never checked again, flag or not.
+    expect((await save(user("usr_eve"), [ref("billing")])).status).toBe(200);
+    expect(
+      reason(await save(user("usr_eve"), [ref("billing"), ref("core")])),
+    ).toBe("FOUNDRY_SUBGRAPH_SPLIT_OFF");
+    // A save naming no subgraph grants leaves them as they are.
+    expect((await save(user("usr_eve"), undefined, [general])).status).toBe(
+      200,
+    );
+    expect(await states()).toEqual([
+      ["usr_eve", "billing", "FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE"],
+    ]);
+    // Taking them away is always allowed.
+    expect((await save(user("usr_eve"), [])).status).toBe(200);
+    expect(await states()).toEqual([]);
+  });
+
+  it("confines whom it gives, as source grants do", async () => {
+    // Alan queries databases outside Foundry: a new ref can't confine him.
+    expect(refusal(await save(user("usr_alan"), [ref("billing")]))).toEqual([
+      400,
+      "this member can write a project or query its databases outside Foundry; take that access away in the Helix dashboard first",
+    ]);
+    // A key given one holds it, and is listed among the principals.
+    const key = {
+      kind: "KIND_SERVICE_CREDENTIAL",
+      id: "sc_acme_support",
+    } as const;
+    expect((await save(key, [ref("core")])).status).toBe(200);
+    // Eve holding only subgraph grants still holds sources: her restriction
+    // can't be lifted until they go.
+    await save(user("usr_eve"), [ref("billing")]);
+    expect(
+      refusal(await call("PUT", `${A}/members/usr_eve`, { restricted: false })),
+    ).toEqual([
+      400,
+      "this member holds sources, their own or a team's; take those away first",
+    ]);
+    await save(user("usr_eve"), []);
+    expect(
+      (await call("PUT", `${A}/members/usr_eve`, { restricted: false })).status,
+    ).toBe(200);
+    // Revoking the key deletes its subgraph grants.
+    expect(await states()).toEqual([
+      ["sc_acme_support", "core", "FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE"],
+    ]);
+    await call("DELETE", `${WS}/service-credentials/sc_acme_support`);
+    expect(await states()).toEqual([]);
+  });
+
+  it("restricts a team's members, and goes with the team", async () => {
+    const team = (
+      await call("POST", `${A}/teams`, {
+        name: "Billing",
+        memberUserIds: ["usr_eve"],
+      })
+    ).body.team as wfe.FoundryTeam;
+    await save(user("usr_eve"), []);
+    await call("PUT", `${A}/members/usr_eve`, { restricted: false });
+    expect((await list()).restrictedUserIds).toEqual([]);
+    const principal = { kind: "KIND_TEAM", id: team.id! } as const;
+    expect((await save(principal, [ref("billing")])).status).toBe(200);
+    expect((await list()).restrictedUserIds).toEqual(["usr_eve"]);
+    // Eve reads through her team's grant: she is told her team's row.
+    const mine = await me();
+    expect(mine.hasGrants).toBe(true);
+    expect(mine.partialOntologyIds).toContain(AREAS_ID);
+    expect(mine.subgraphGrants!.map((g) => [g.principal, g.subgraph])).toEqual([
+      [principal, "billing"],
+    ]);
+    // The team holds sources, so its member stays restricted.
+    expect(
+      (await call("PUT", `${A}/members/usr_eve`, { restricted: false })).status,
+    ).toBe(400);
+    await call("DELETE", `${A}/teams/${team.id}`);
+    expect(await states()).toEqual([]);
+  });
+
+  it("counts a subgraph grant that gives nothing as a grant on /me", async () => {
+    await save(user("usr_eve"), [ref("billing")]);
+    // Its ontology deleted, the row goes with it.
+    expect((await call("DELETE", AREAS)).status).toBe(200);
+    expect(await states()).toEqual([]);
+    expect((await me()).subgraphGrants).toBeUndefined();
+  });
+
+  it("is told only the subgraphs it holds, and picks among them", async () => {
+    await save(user("usr_eve"), [ref("billing")]);
+    const o = (await eve("GET", AREAS)).body.ontology as wfe.FoundryOntology;
+    expect(o.partialAccess).toBe(true);
+    expect(o.subgraphs!.map((s) => s.name)).toEqual(["billing"]);
+    const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
+      .version as wfe.OntologyVersion;
+    expect(v.subgraphs!.map((s) => s.name)).toEqual(["billing"]);
+    const Q = `${AREAS}/questions`;
+    const pick = (subgraphs: string[], clientToken: string) =>
+      eve("POST", Q, {
+        question: "Which invoices?",
+        clientToken,
+        scope: { pick: { subgraphs } },
+      });
+    // One it isn't told of reads the same, declared or not.
+    for (const hidden of ["core", "usage"])
+      expect(refusal(await pick([hidden], hidden))).toEqual([
+        400,
+        `scope.pick names \`${hidden}\`, which is not a subgraph of this ontology you can read`,
+      ]);
+    expect((await pick(["billing"], "p1")).status).toBe(200);
+    // Holding both, it holds the whole load and is told every subgraph.
+    await save(user("usr_eve"), [ref("billing"), ref("core")]);
+    const all = (await eve("GET", AREAS)).body.ontology as wfe.FoundryOntology;
+    expect(all.partialAccess).toBeUndefined();
+    expect(all.subgraphs!.map((s) => s.name)).toEqual(["billing", "core"]);
+    expect((await me()).ontologyIds).toContain(AREAS_ID);
+    expect((await me()).partialOntologyIds || []).not.toContain(AREAS_ID);
+  });
+
+  it("previews a version that drops a subgraph as a subgraph loss", async () => {
+    await save(user("usr_eve"), [ref("billing")]);
+    const losses = (
+      await preview({
+        loadVersion: { ontologyId: AREAS_ID, versionId: "ver_areas_1" },
+      })
+    ).body.losses as wfe.FoundryAccessLoss[];
+    expect(losses).toEqual([
+      { principal: user("usr_eve"), ontologyId: AREAS_ID, keepsPart: false },
+      {
+        principal: user("usr_eve"),
+        ontologyId: AREAS_ID,
+        keepsPart: false,
+        subgraph: ref("billing"),
+      },
+    ]);
+    // With no grant of either kind, there is nothing to tell.
+    await save(user("usr_eve"), []);
+    expect(
+      (
+        await preview({
+          loadVersion: { ontologyId: AREAS_ID, versionId: "ver_areas_1" },
+        })
+      ).body,
+    ).toEqual({});
+  });
+
+  it("previews what a version gives a subgraph grant more of", async () => {
+    // At version 3 invoices are read by core and billing: billing alone
+    // gives nothing of them, and version 2 gives them to billing alone.
+    Object.assign(config, { reloadFixture: true });
+    applyConfig();
+    await save(user("usr_eve"), [ref("billing")]);
+    const areas = (await list()).ontologies!.find(
+      (o) => o.ontologyId === AREAS_ID,
+    )!;
+    const billing = areas.subgraphs!.find((s) => s.name === "billing")!;
+    expect(billing.targets).toEqual([]);
+    expect(billing.shared!.map((x) => [strip(x.target!), x.subgraphs])).toEqual(
+      [[invoices, ["billing", "core"]]],
+    );
+    const r = (
+      await preview({
+        loadVersion: { ontologyId: AREAS_ID, versionId: "ver_areas_2" },
+      })
+    ).body as wfe.PreviewFoundryAccessChangeResponse;
+    expect(r.gains).toEqual([
+      {
+        principal: user("usr_eve"),
+        subgraph: ref("billing"),
+        added: [invoices],
+      },
+    ]);
+    // Deleting the connector both read gives no one more.
+    expect(
+      (await preview({ deleteConnector: "conn_acme_stripe" })).body.gains,
+    ).toBeUndefined();
   });
 });

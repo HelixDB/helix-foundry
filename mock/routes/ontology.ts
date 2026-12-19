@@ -2757,9 +2757,11 @@ export const ontologyRoutes: MockRoute[] = [
         };
         version.generationId = "";
         version.documentSetIds = [];
-        // Only the subgraphs of the file it reads.
-        version.subgraphs = subgraphs.subgraphsOf(
-          subgraphs.layoutOf(view.ontologyToml, view.mappingsToml),
+        // Only the subgraphs its subgraph grants give anything of, as the
+        // ontology's answer tells them: none with source grants alone.
+        const told = new Set(req.grantee.subgraphs(scope.o.id));
+        version.subgraphs = (version.subgraphs || []).filter((sg) =>
+          told.has(sg.name || ""),
         );
       }
       return ok({ version } satisfies OntologyVersionResponse);

@@ -6,12 +6,16 @@ import type {
   DirectoryIssue,
   CreateServiceCredentialResponse,
   FoundryAccessChange,
+  FoundryAccessGain,
   FoundryAccessGrant,
+  FoundryAccessLoss,
   FoundryAccessTarget,
   FoundryLoadAccessInputs,
   FoundryOntologyAccess,
   FoundryPrincipal,
   FoundryPrincipalKind,
+  FoundrySubgraphGrant,
+  FoundrySubgraphRef,
   FoundryTeam,
   FoundryTeamRequest,
   FoundryTeamResponse,
@@ -27,6 +31,19 @@ import type {
   WorkspaceDirectory,
 } from "../../src/shared/wfe";
 import { parseAgentEnrichments } from "../../src/web/areas/ontology/model";
+import { subgraphName } from "../../src/web/areas/ontology/subgraphs";
+import {
+  claimsOf,
+  compareTargets,
+  expand,
+  givesState,
+  readSplit,
+  stateOf,
+  subgraphAccess,
+  without,
+  type Claims,
+  type Split,
+} from "../subgraph-claims";
 import type { HeldRows, Visibility } from "../graph/view";
 import { escape, page, send } from "../pages";
 import {
@@ -56,13 +73,21 @@ import {
   documentSet,
   documentSets,
   documentSource,
+  liveDocumentSet,
   loadDocumentIds,
   setConnector,
 } from "./documents";
 import { loadPropDecisions, servableLoad } from "./loads";
 import { ontologyById, workspaceOntologies } from "./ontologies";
 import { sourceId } from "./ontology-agent";
-import { ontologyVersion, versionInputs, versionScope } from "./ontology";
+import { foundryPrecondition } from "./ai";
+import {
+  currentVersionOf,
+  ontologyVersion,
+  splitSubgraphsOn,
+  versionInputs,
+  versionScope,
+} from "./ontology";
 import {
   manages,
   memberDirectory,
@@ -140,6 +165,20 @@ type StoredGrant = {
   createdByUserId: string;
   createdAt: string;
 };
+/**
+ * One subgraph an owner or admin granted a principal (the store's
+ * foundry_access_subgraph_grants): never expanded here, but at each read,
+ * at the version of its ontology's current load (snapshotOf).
+ */
+type StoredSubgraphGrant = {
+  id: string;
+  workspaceId: string;
+  principal: Principal;
+  ontologyId: string;
+  subgraph: string;
+  createdByUserId: string;
+  createdAt: string;
+};
 type StoredTeam = {
   id: string;
   workspaceId: string;
@@ -166,6 +205,8 @@ type Inputs = {
 
 const state = {
   grants: [] as StoredGrant[],
+  // Subgraph grants, oldest first.
+  subgraphGrants: [] as StoredSubgraphGrant[],
   teams: [] as StoredTeam[],
   // Restricted members, as `${workspaceId}\u001f${userId}`.
   restricted: new Set<string>(),
@@ -252,9 +293,7 @@ function syncDirectory(
   groups: { groupId: string; name: string; members: string[] }[],
 ) {
   const holds = (teamId: string) =>
-    state.grants.some(
-      (g) => g.principal.kind === "KIND_TEAM" && g.principal.id === teamId,
-    );
+    holdsAny(ws, new Set([principalKey({ kind: "KIND_TEAM", id: teamId })]));
   const gone = state.teams.filter(
     (t) =>
       t.workspaceId === ws &&
@@ -262,13 +301,11 @@ function syncDirectory(
       !groups.some((g) => g.groupId === t.directory!.groupId),
   );
   state.teams = state.teams.filter((t) => !gone.includes(t));
-  state.grants = state.grants.filter(
-    (g) =>
-      !(
-        g.principal.kind === "KIND_TEAM" &&
-        gone.some((t) => t.id === g.principal.id)
-      ),
-  );
+  const ofGone = (g: { principal: Principal }) =>
+    g.principal.kind === "KIND_TEAM" &&
+    gone.some((t) => t.id === g.principal.id);
+  state.grants = state.grants.filter((g) => !ofGone(g));
+  state.subgraphGrants = state.subgraphGrants.filter((g) => !ofGone(g));
   for (const t of gone)
     state.workflowsOff.delete(
       `${ws}\u001f${principalKey({ kind: "KIND_TEAM", id: t.id })}`,
@@ -558,6 +595,7 @@ onReset(() => {
   directoryPendingUntil = 0;
   portalReturns.clear();
   state.teams = [];
+  state.subgraphGrants = [];
   state.workflowsOff = new Set();
   state.syncsOn = new Set();
   state.restricted = new Set([restrictedKey("ws_acme", "usr_eve")]);
@@ -1085,17 +1123,186 @@ export function workflowsOn(workspaceId: string, userId: string) {
   ].some((k) => state.workflowsOff.has(`${workspaceId}\u001f${k}`));
 }
 
-function userTargets(workspaceId: string, userId: string) {
-  const held = new Set([
+// ---------------------------------------------------------------- subgraphs
+//
+// A subgraph grant (sourceaccess's Snapshot) gives, at each read, what its
+// subgraph reads of the version of its ontology's current load: the tables
+// its mappings read, the sets its table files are in now and the sets its
+// routes read, each only while every subgraph reading it is held too
+// (../subgraph-claims.ts). A principal's effective targets are its source
+// grants and that expansion; every check of what a grantee reads takes them
+// (userTargets), while listing grants, and whether a principal holds any,
+// read the rows raw. A grant of an ontology with no current load, of a
+// version that lacks the subgraph, or whose subgraphs can't be read, gives
+// nothing. Rows of an ontology that is deleted go with it.
+
+/** A user and their teams, as the principal keys their grants are held by. */
+const userPrincipals = (workspaceId: string, userId: string) =>
+  new Set([
     principalKey({ kind: "KIND_USER", id: userId }),
     ...teamsOf(workspaceId, userId).map((id) =>
       principalKey({ kind: "KIND_TEAM", id }),
     ),
   ]);
-  return grantsOf(workspaceId)
-    .filter((g) => held.has(principalKey(g.principal)))
-    .map((g) => g.target);
+
+/** The workspace's subgraph grants, oldest first, of its live ontologies. */
+function subgraphRowsOf(workspaceId: string) {
+  const live = new Set(workspaceOntologies(workspaceId).map((o) => o.id));
+  state.subgraphGrants = state.subgraphGrants.filter(
+    (g) => g.workspaceId !== workspaceId || live.has(g.ontologyId),
+  );
+  return state.subgraphGrants.filter((g) => g.workspaceId === workspaceId);
 }
+
+/** What a version of an ontology says of its subgraphs (VersionClaims). */
+function splitAt(workspaceId: string, ontologyId: string, versionId: string) {
+  const v = ontologyVersion(ontologyId, versionId);
+  if (!v) return { kind: "unreadable" } satisfies Split;
+  const drafted = versionInputs(ontologyId, versionId),
+    live = new Set(documentSets(workspaceId).map((x) => x.id));
+  return readSplit({
+    format: v.format,
+    definition: v.definition,
+    stored: v.subgraphs || [],
+    tables: (drafted?.tables || []).map((t) => ({
+      connectorId: t.connectorId || "",
+      table: t.table || "",
+      source: sourceId(t.connectorId || "", t.table || ""),
+    })),
+    files: drafted?.documents || [],
+    scope: versionScope(ontologyId, versionId).filter((x) => live.has(x)),
+  });
+}
+
+/**
+ * Grants as one read sees them (sourceaccess.Snapshot): the workspace's
+ * source grants and subgraph grants, and, by ontology a subgraph grant
+ * names, what the version of its current load says of its subgraphs
+ * (absent: no current load). `moves` and `gone` are a change a preview
+ * asks about: a table file in its new set, a connector's targets gone.
+ */
+type Snap = {
+  ws: string;
+  grants: StoredGrant[];
+  rows: StoredSubgraphGrant[];
+  splits: Map<string, Split>;
+  moves: Map<string, string>;
+  gone?: (t: FoundryAccessTarget) => boolean;
+};
+function snapshotOf(ws: string): Snap {
+  const rows = subgraphRowsOf(ws),
+    splits = new Map<string, Split>();
+  for (const o of new Set(rows.map((r) => r.ontologyId))) {
+    const load = servableLoad(o);
+    if (load) splits.set(o, splitAt(ws, o, load.versionId));
+  }
+  return { ws, grants: grantsOf(ws), rows, splits, moves: new Map() };
+}
+/** What an ontology's subgraphs read in the snapshot (Snapshot.Claims). */
+function snapClaims(s: Snap, ontologyId: string): Claims {
+  const split = s.splits.get(ontologyId);
+  if (!split) return { by: new Map(), unresolved: new Map() };
+  const c = claimsOf(split, liveDocumentSet, s.moves);
+  return s.gone ? without(c, s.gone) : c;
+}
+/** What a subgraph grant gives in the snapshot. */
+const snapState = (s: Snap, row: StoredSubgraphGrant) =>
+  stateOf(
+    s.splits.get(row.ontologyId),
+    snapClaims(s, row.ontologyId),
+    row.subgraph,
+  );
+/**
+ * What the principals `keep` picks read in the snapshot: their source
+ * grants, then what their subgraph grants give, each ontology's rows held
+ * together, each target once.
+ */
+function snapTargets(s: Snap, keep: (key: string) => boolean) {
+  const out: FoundryAccessTarget[] = s.grants
+    .filter((g) => keep(principalKey(g.principal)))
+    .map((g) => g.target);
+  const held = new Map<string, Set<string>>();
+  for (const r of s.rows)
+    if (keep(principalKey(r.principal)))
+      held.set(
+        r.ontologyId,
+        (held.get(r.ontologyId) || new Set()).add(r.subgraph),
+      );
+  for (const o of [...held.keys()].sort())
+    out.push(...expand(snapClaims(s, o), held.get(o)!));
+  const seen = new Set<string>();
+  return out.filter((t) => {
+    const k = targetKey(t);
+    return !seen.has(k) && !!seen.add(k);
+  });
+}
+/** Every principal holding a grant of either kind, in the order of its first. */
+function snapPrincipals(s: Snap): Principal[] {
+  const out = new Map<string, Principal>();
+  for (const p of [
+    ...s.grants.map((g) => g.principal),
+    ...s.rows.map((r) => r.principal),
+  ])
+    if (!out.has(principalKey(p))) out.set(principalKey(p), p);
+  return [...out.values()];
+}
+/** Subgraph grants as the API answers them, with what each gives now. */
+const subgraphGrantsOut = (
+  s: Snap,
+  rows: readonly StoredSubgraphGrant[],
+): FoundrySubgraphGrant[] =>
+  rows.map((r) => {
+    const { state: st, unresolvedSources } = snapState(s, r);
+    return {
+      id: r.id,
+      principal: { kind: r.principal.kind, id: r.principal.id },
+      ontologyId: r.ontologyId,
+      subgraph: r.subgraph,
+      createdByUserId: r.createdByUserId,
+      createdAt: r.createdAt,
+      state: st,
+      ...(unresolvedSources ? { unresolvedSources } : {}),
+    };
+  });
+
+/** The targets a user reads in the workspace: their own and their teams', expanded. */
+function userTargets(workspaceId: string, userId: string) {
+  const held = userPrincipals(workspaceId, userId);
+  return snapTargets(snapshotOf(workspaceId), (k) => held.has(k));
+}
+
+/**
+ * The subgraphs of an ontology a user's subgraph grants (their own and
+ * their teams') give anything of now (granteeSubgraphs): what a grantee
+ * holding part of its load is told of.
+ */
+function userSubgraphs(
+  workspaceId: string,
+  userId: string,
+  ontologyId: string,
+) {
+  const held = userPrincipals(workspaceId, userId),
+    s = snapshotOf(workspaceId);
+  return [
+    ...new Set(
+      s.rows
+        .filter(
+          (r) =>
+            r.ontologyId === ontologyId &&
+            held.has(principalKey(r.principal)) &&
+            givesState(snapState(s, r).state),
+        )
+        .map((r) => r.subgraph),
+    ),
+  ].sort();
+}
+
+/** Whether a principal of `keys` holds a grant of either kind (holdsFoundryGrant). */
+const holdsAny = (workspaceId: string, keys: ReadonlySet<string>) =>
+  state.grants.some(
+    (g) => g.workspaceId === workspaceId && keys.has(principalKey(g.principal)),
+  ) ||
+  subgraphRowsOf(workspaceId).some((g) => keys.has(principalKey(g.principal)));
 
 /**
  * The current loads a reader's grants hold anything of, by ontology
@@ -1353,6 +1560,8 @@ export function guarded(route: MockRoute): MockRoute {
               holds(o, l.loadId, l.versionId, documentId),
           ),
         visibility: (ontologyId) => visibilityOf(ontologyId, reader),
+        subgraphs: (ontologyId) =>
+          userSubgraphs(m.workspaceId, m.userId, ontologyId),
         seen: (ontologyId) => {
           const current = currentInputs(m.workspaceId).get(ontologyId)!,
             l = current.inputs,
@@ -1471,13 +1680,10 @@ export const onKeyRevoked = (
 function revoke(c: StoredCredential) {
   c.revokedAt = now();
   for (const run of keyRevoked) run(c.workspaceId, c.id);
-  state.grants = state.grants.filter(
-    (g) =>
-      !(
-        g.principal.kind === "KIND_SERVICE_CREDENTIAL" &&
-        g.principal.id === c.id
-      ),
-  );
+  const ofKey = (g: { principal: Principal }) =>
+    g.principal.kind === "KIND_SERVICE_CREDENTIAL" && g.principal.id === c.id;
+  state.grants = state.grants.filter((g) => !ofKey(g));
+  state.subgraphGrants = state.subgraphGrants.filter((g) => !ofKey(g));
   const key = `${c.workspaceId}\u001f${principalKey({ kind: "KIND_SERVICE_CREDENTIAL", id: c.id })}`;
   state.workflowsOff.delete(key);
   state.syncsOn.delete(key);
@@ -1703,6 +1909,112 @@ type UnionToFields<U> = {
     : never;
 };
 
+/** How many subgraph grants one principal holds (maxSubgraphGrantsPerPrincipal). */
+const MAX_SUBGRAPH_GRANTS = 100;
+
+/**
+ * The refs a save names (subgraphRefsOf): each of an ontology, its name a
+ * subgraph name, each once and at most 100; INVALID_ARGUMENT otherwise, in
+ * that order.
+ */
+function subgraphRefsOf(
+  sent: readonly FoundrySubgraphRef[],
+): { ontologyId: string; subgraph: string }[] | MockReply {
+  if (sent.length > MAX_SUBGRAPH_GRANTS)
+    return fail(
+      "INVALID_ARGUMENT",
+      "a principal holds at most 100 subgraph grants",
+    );
+  const refs: { ontologyId: string; subgraph: string }[] = [];
+  for (const r of sent) {
+    const ref = { ontologyId: r.ontologyId || "", subgraph: r.subgraph || "" };
+    if (!ref.ontologyId)
+      return fail(
+        "INVALID_ARGUMENT",
+        "name the ontology of each subgraph grant",
+      );
+    if (!subgraphName(ref.subgraph))
+      return fail(
+        "INVALID_ARGUMENT",
+        "subgraph names are lowercase letters, digits and underscores",
+      );
+    if (
+      refs.some(
+        (x) => x.ontologyId === ref.ontologyId && x.subgraph === ref.subgraph,
+      )
+    )
+      return fail("INVALID_ARGUMENT", "each subgraph is granted once");
+    refs.push(ref);
+  }
+  return refs;
+}
+
+/**
+ * The refusal of a save adding refs, those the principal doesn't hold yet
+ * (checkNewSubgraphRefs): where granting by subgraph is off, of an ontology
+ * that isn't live in the workspace, and of a subgraph its current load's
+ * version doesn't declare, or with no current load. A ref held already is
+ * never checked again.
+ */
+function checkNewSubgraphRefs(
+  workspaceId: string,
+  refs: readonly { ontologyId: string; subgraph: string }[],
+): MockReply | undefined {
+  if (!refs.length) return undefined;
+  if (!splitSubgraphsOn())
+    return foundryPrecondition(
+      workspaceId,
+      "FOUNDRY_SUBGRAPH_SPLIT_OFF",
+      "granting subgraphs is off in this deployment",
+    );
+  const live = new Set(workspaceOntologies(workspaceId).map((o) => o.id));
+  if (refs.some((r) => !live.has(r.ontologyId)))
+    return fail("NOT_FOUND", "the ontology was not found");
+  for (const r of refs) {
+    const load = servableLoad(r.ontologyId),
+      v = load && ontologyVersion(r.ontologyId, load.versionId);
+    if (!v || !(v.subgraphs || []).some((sg) => sg.name === r.subgraph))
+      return foundryPrecondition(
+        workspaceId,
+        "FOUNDRY_SUBGRAPH_NOT_LOADED",
+        `the ontology's current load has no subgraph ${JSON.stringify(r.subgraph)}`,
+      );
+  }
+  return undefined;
+}
+
+/**
+ * An ontology's current load as grants see it, of its subgraphs
+ * (ontologySubgraphAccess): those of the version the load is read at as a
+ * grant of each reads them, none for a version that declares none or whose
+ * subgraphs can't be read; whether that version enriches people; and, when
+ * the ontology's current version declares subgraphs and the load isn't at
+ * it, that version's label.
+ */
+function ontologySubgraphAccess(
+  workspaceId: string,
+  ontologyId: string,
+  versionId: string,
+): Pick<
+  FoundryOntologyAccess,
+  "subgraphs" | "enrichesPeople" | "splitVersion"
+> {
+  const split = splitAt(workspaceId, ontologyId, versionId);
+  const out: Pick<
+    FoundryOntologyAccess,
+    "subgraphs" | "enrichesPeople" | "splitVersion"
+  > = {};
+  if (split.kind === "split") {
+    out.subgraphs = subgraphAccess(split, claimsOf(split, liveDocumentSet));
+    if (split.enriches) out.enrichesPeople = true;
+  }
+  const current = currentVersionOf(ontologyId),
+    v = current && ontologyVersion(ontologyId, current);
+  if (v && current !== versionId && (v.subgraphs || []).length)
+    out.splitVersion = `v${v.version}`;
+  return out;
+}
+
 export const accessRoutes: MockRoute[] = [
   {
     method: "GET",
@@ -1710,22 +2022,20 @@ export const accessRoutes: MockRoute[] = [
     handle: (req) => {
       const m = manager(req);
       if (isReply(m)) return m;
-      const grants = grantsOf(m.workspaceId);
-      // Each principal's targets, in the order its first grant was made.
-      const held = new Map<
-        string,
-        Principal & { targets: FoundryAccessTarget[] }
-      >();
-      for (const g of grants) {
-        const k = principalKey(g.principal);
-        held.set(k, held.get(k) || { ...g.principal, targets: [] });
-        held.get(k)!.targets.push(g.target);
-      }
-      // Each as it reads them: a team as no one in any source, since each
-      // member reads as themselves.
-      const readers = [...held.values()].map((p) => ({
+      // Every grant of either kind, and what each subgraph grant gives now.
+      const snap = snapshotOf(m.workspaceId),
+        grants = snap.grants;
+      // Each principal reads by its own grants of either kind (a team's
+      // members each as themselves): its source grants and what its own
+      // subgraph grants give, its teams' left out. In the order of its
+      // first source grant, then of its first subgraph grant.
+      const readers = snapPrincipals(snap).map((p) => ({
         p,
-        r: readerOf(m.workspaceId, p, p.targets),
+        r: readerOf(
+          m.workspaceId,
+          p,
+          snapTargets(snap, (k) => k === principalKey(p)),
+        ),
       }));
       // The principals a permission's set names in this workspace.
       const principalsIn = (keys: Set<string>) =>
@@ -1750,6 +2060,7 @@ export const accessRoutes: MockRoute[] = [
           partialReaders: readers
             .filter(({ r }) => !covers(r, l.inputs) && reaches(r, l.inputs))
             .map(({ p }): FoundryPrincipal => ({ kind: p.kind, id: p.id })),
+          ...ontologySubgraphAccess(m.workspaceId, ontologyId, l.versionId),
         }));
       return ok({
         grants: grants.map(grantOut),
@@ -1764,6 +2075,8 @@ export const accessRoutes: MockRoute[] = [
           .map(([, userId]) => userId!),
         workflowsOff: principalsIn(state.workflowsOff),
         syncsOn: principalsIn(state.syncsOn),
+        subgraphGrants: subgraphGrantsOut(snap, snap.rows),
+        subgraphGrantsOn: splitSubgraphsOn(),
       } satisfies ListFoundryAccessResponse);
     },
   },
@@ -1798,6 +2111,25 @@ export const accessRoutes: MockRoute[] = [
         if (!targets.some((x) => targetKey(x) === targetKey(parsed)))
           targets.push(parsed);
       }
+      // Subgraph grants, when the save names them: absent leaves them as
+      // they are, so a site that knows none never takes them away.
+      const sentRefs = body.subgraphGrants
+        ? subgraphRefsOf(body.subgraphGrants.refs || [])
+        : undefined;
+      if (sentRefs && "status" in sentRefs) return sentRefs;
+      const refs = sentRefs || [];
+      const k = principalKey(principal),
+        heldRefs = subgraphRowsOf(m.workspaceId).filter(
+          (g) => principalKey(g.principal) === k,
+        ),
+        newRefs = refs.filter(
+          (r) =>
+            !heldRefs.some(
+              (g) => g.ontologyId === r.ontologyId && g.subgraph === r.subgraph,
+            ),
+        );
+      const refused = checkNewSubgraphRefs(m.workspaceId, newRefs);
+      if (refused) return refused;
       // Sources restrict whoever they reach, so they go only to whom they can confine.
       const team =
         principal.kind === "KIND_TEAM"
@@ -1813,6 +2145,7 @@ export const accessRoutes: MockRoute[] = [
           principalKey(g.principal) === principalKey(principal),
       );
       if (
+        newRefs.length > 0 ||
         !holdsAll(
           holding.map((g) => g.target),
           targets,
@@ -1850,9 +2183,8 @@ export const accessRoutes: MockRoute[] = [
           "a connector or document set to grant is not in the workspace",
         );
       // Grants kept keep their id and creation.
-      const k = principalKey(principal),
-        mine = (g: StoredGrant) =>
-          g.workspaceId === m.workspaceId && principalKey(g.principal) === k;
+      const mine = (g: StoredGrant) =>
+        g.workspaceId === m.workspaceId && principalKey(g.principal) === k;
       const kept = state.grants.filter(
         (g) =>
           mine(g) && targets.some((t) => targetKey(t) === targetKey(g.target)),
@@ -1881,7 +2213,33 @@ export const accessRoutes: MockRoute[] = [
           ...new Set([...team.directory.leftOutUserIds, ...leaveOut]),
         ].sort();
       }
-      if (targets.length > 0) {
+      if (sentRefs) {
+        const kept = heldRefs.filter((g) =>
+          refs.some(
+            (r) => r.ontologyId === g.ontologyId && r.subgraph === g.subgraph,
+          ),
+        );
+        state.subgraphGrants = [
+          ...state.subgraphGrants.filter(
+            (g) =>
+              g.workspaceId !== m.workspaceId ||
+              principalKey(g.principal) !== k ||
+              kept.includes(g),
+          ),
+          ...newRefs.map(
+            (r): StoredSubgraphGrant => ({
+              id: id("sgrant"),
+              workspaceId: m.workspaceId,
+              principal,
+              ontologyId: r.ontologyId,
+              subgraph: r.subgraph,
+              createdByUserId: req.principal.user.id,
+              createdAt: now(),
+            }),
+          ),
+        ];
+      }
+      if (targets.length > 0 || refs.length > 0) {
         if (principal.kind === "KIND_USER")
           restrict(m.workspaceId, [principal.id]);
         if (team) restrict(m.workspaceId, team.memberUserIds);
@@ -1895,6 +2253,13 @@ export const accessRoutes: MockRoute[] = [
         grants: grantsOf(m.workspaceId).filter(mine).map(grantOut),
         workflows: !state.workflowsOff.has(off),
         syncs: state.syncsOn.has(off),
+        subgraphGrants: (() => {
+          const snap = snapshotOf(m.workspaceId);
+          return subgraphGrantsOut(
+            snap,
+            snap.rows.filter((g) => principalKey(g.principal) === k),
+          );
+        })(),
       } satisfies SetFoundryAccessGrantsResponse);
     },
   },
@@ -1908,12 +2273,15 @@ export const accessRoutes: MockRoute[] = [
         change = (req.body?.change || {}) as Partial<
           UnionToFields<FoundryAccessChange>
         >;
-      const grants = grantsOf(ws);
-      if (!grants.length)
+      // Grants of either kind as one snapshot, and as the change leaves it.
+      const snap = snapshotOf(ws);
+      if (!snap.grants.length && !snap.rows.length)
         return ok({} satisfies PreviewFoundryAccessChangeResponse);
       const before = currentInputs(ws);
+      // What the change makes a current load hold; one it doesn't name
+      // holds what it holds now.
       const after = new Map<string, Inputs>();
-      let keep = (_: StoredGrant) => true;
+      let next: Snap;
       if (change.loadVersion) {
         const { ontologyId, versionId } = change.loadVersion;
         const o = ontologyById(ontologyId);
@@ -1922,6 +2290,11 @@ export const accessRoutes: MockRoute[] = [
         const inputs = versionAccessInputs(ws, o.id, versionId);
         if ("status" in inputs) return inputs;
         after.set(o.id, inputs);
+        // A version made current reads its subgraphs.
+        next = {
+          ...snap,
+          splits: new Map(snap.splits).set(o.id, splitAt(ws, o.id, versionId)),
+        };
       } else if (change.deleteConnector) {
         const connectorId = change.deleteConnector;
         if (!workspaceConnectors(ws).some((c) => c.id === connectorId))
@@ -1929,11 +2302,16 @@ export const accessRoutes: MockRoute[] = [
         const owned = documentSets(ws)
           .filter((s) => s.connector?.connectorId === connectorId)
           .map((s) => s.id);
-        // Deleting a connector deletes its grants and its sets' grants.
-        keep = (g) =>
-          g.target.connectorId !== connectorId &&
-          !owned.includes(g.target.documentSetId || "");
-        for (const [o, l] of before) after.set(o, l.inputs);
+        // Deleting a connector deletes its grants and its sets' grants, and
+        // no subgraph reads them after.
+        const gone = (t: FoundryAccessTarget) =>
+          (!!t.connectorId && t.connectorId === connectorId) ||
+          owned.includes(t.documentSetId || "");
+        next = {
+          ...snap,
+          grants: snap.grants.filter((g) => !gone(g.target)),
+          gone,
+        };
       } else if (change.moveDocument) {
         const { documentId, documentSetId } = change.moveDocument;
         if (!documentSets(ws).some((s) => s.id === documentSetId))
@@ -1947,43 +2325,93 @@ export const accessRoutes: MockRoute[] = [
         for (const [o, l] of before)
           if (holds(o, l.loadId, l.versionId, documentId))
             after.set(o, { ...l.inputs, sets: [...l.inputs.sets, moved] });
+        // A table file a subgraph maps is read in its new set.
+        next = {
+          ...snap,
+          moves: new Map(snap.moves).set(documentId, documentSetId),
+        };
       } else return fail("INVALID_ARGUMENT", "name a change");
-      const held = new Map<
-        string,
-        {
-          p: Principal;
-          now: FoundryAccessTarget[];
-          then: FoundryAccessTarget[];
-        }
-      >();
-      for (const g of grants) {
-        const k = principalKey(g.principal),
-          h = held.get(k) || { p: g.principal, now: [], then: [] };
-        h.now.push(g.target);
-        if (keep(g)) h.then.push(g.target);
-        held.set(k, h);
+      const principals = snapPrincipals(snap);
+      // Each principal by its own grants, now and as the change leaves them.
+      const narrowed = new Map(
+        principals.map((p) => {
+          const own = (k: string) => k === principalKey(p);
+          return [
+            principalKey(p),
+            {
+              p,
+              now: readerOf(ws, p, snapTargets(snap, own)),
+              then: readerOf(ws, p, snapTargets(next, own)),
+            },
+          ];
+        }),
+      );
+      const nowOf = (ontologyId: string) =>
+        after.get(ontologyId) || before.get(ontologyId)!.inputs;
+      // Every ontology's, not only the one the change names: a table one
+      // version stops giving through a subgraph is granted workspace-wide,
+      // so another ontology that reads it may be what is lost.
+      const losses: FoundryAccessLoss[] = [...before.keys()]
+        .sort()
+        .flatMap((ontologyId) => {
+          const was = before.get(ontologyId)!.inputs,
+            now = nowOf(ontologyId);
+          return [...narrowed.values()]
+            .filter(
+              (h) =>
+                (covers(h.now, was) && !covers(h.then, now)) ||
+                (reaches(h.now, was) && !reaches(h.then, now)),
+            )
+            .map((h) => ({
+              principal: h.p,
+              ontologyId,
+              keepsPart: reaches(h.then, now),
+            }));
+        });
+      // The subgraph grants that give something now and nothing after,
+      // their subgraph gone from the version made current (Snapshot.Stops).
+      for (const row of snap.rows) {
+        if (!givesState(snapState(snap, row).state)) continue;
+        const later = snapState(next, row).state;
+        if (
+          later !== "FOUNDRY_SUBGRAPH_GRANT_STATE_NOT_IN_VERSION" &&
+          later !== "FOUNDRY_SUBGRAPH_GRANT_STATE_UNREADABLE"
+        )
+          continue;
+        const h = narrowed.get(principalKey(row.principal))!,
+          now = before.has(row.ontologyId) ? nowOf(row.ontologyId) : undefined;
+        losses.push({
+          principal: h.p,
+          ontologyId: row.ontologyId,
+          keepsPart: !!now && reaches(h.then, now),
+          subgraph: { ontologyId: row.ontologyId, subgraph: row.subgraph },
+        });
       }
-      const narrowed = [...held.values()].map((h) => ({
-        p: h.p,
-        now: readerOf(ws, h.p, h.now),
-        then: readerOf(ws, h.p, h.then),
-      }));
-      const losses = [...after.keys()].sort().flatMap((ontologyId) => {
-        const was = before.get(ontologyId);
-        return narrowed
+      // The subgraph grants that give more after (Snapshot.Gains): what
+      // their principal newly reads through them.
+      const gains: FoundryAccessGain[] = [];
+      for (const row of next.rows) {
+        const own = (k: string) => k === principalKey(row.principal),
+          had = new Set(snapTargets(snap, own).map(targetKey)),
+          claims = snapClaims(next, row.ontologyId);
+        const added = snapTargets(next, own)
           .filter(
-            (h) =>
-              was &&
-              covers(h.now, was.inputs) &&
-              !covers(h.then, after.get(ontologyId)!),
+            (t) =>
+              !had.has(targetKey(t)) &&
+              !!claims.by.get(targetKey(t))?.subgraphs.has(row.subgraph),
           )
-          .map((h) => ({
-            principal: h.p,
-            ontologyId,
-            keepsPart: reaches(h.then, after.get(ontologyId)!),
-          }));
-      });
-      return ok({ losses } satisfies PreviewFoundryAccessChangeResponse);
+          .sort(compareTargets);
+        if (added.length)
+          gains.push({
+            principal: { kind: row.principal.kind, id: row.principal.id },
+            subgraph: { ontologyId: row.ontologyId, subgraph: row.subgraph },
+            added,
+          });
+      }
+      return ok({
+        losses,
+        ...(gains.length ? { gains } : {}),
+      } satisfies PreviewFoundryAccessChangeResponse);
     },
   },
   {
@@ -1999,15 +2427,25 @@ export const accessRoutes: MockRoute[] = [
           targets,
         ),
         loads = heldLoads(m.workspaceId, reader);
+      // Its subgraph grants count as grants even while they give nothing.
+      const mineOrTeams = userPrincipals(m.workspaceId, m.userId),
+        snap = snapshotOf(m.workspaceId),
+        rows = snap.rows.filter((g) =>
+          mineOrTeams.has(principalKey(g.principal)),
+        );
       return ok({
         grantee: !!req.grantee,
-        hasGrants: targets.length > 0,
+        hasGrants: targets.length > 0 || rows.length > 0,
         workflows: !req.grantee || workflowsOn(m.workspaceId, m.userId),
         ontologyIds: [...loads.keys()].sort(),
         partialOntologyIds: [...loads]
           .filter(([, l]) => l.partial)
           .map(([o]) => o)
           .sort(),
+        // A grantee's own subgraph grants and its teams', with what each
+        // gives now; never another's.
+        ...(req.grantee &&
+          rows.length > 0 && { subgraphGrants: subgraphGrantsOut(snap, rows) }),
         // What Founder records a restricted member's thread read under;
         // left out when none, as the WFE's JSON leaves an empty list out.
         ...(req.grantee &&
@@ -2093,23 +2531,8 @@ export const accessRoutes: MockRoute[] = [
         if (refused) return refused;
         restrict(m.workspaceId, [userId]);
       } else {
-        const principals = new Set([
-          principalKey({ kind: "KIND_USER", id: userId }),
-          ...state.teams
-            .filter(
-              (t) =>
-                t.workspaceId === m.workspaceId &&
-                t.memberUserIds.includes(userId),
-            )
-            .map((t) => principalKey({ kind: "KIND_TEAM", id: t.id })),
-        ]);
-        if (
-          state.grants.some(
-            (g) =>
-              g.workspaceId === m.workspaceId &&
-              principals.has(principalKey(g.principal)),
-          )
-        )
+        // A subgraph grant is a source held too, giving anything or not.
+        if (holdsAny(m.workspaceId, userPrincipals(m.workspaceId, userId)))
           return fail(
             "FAILED_PRECONDITION",
             "this member holds sources, their own or a team's; take those away first",
@@ -2166,8 +2589,9 @@ export const accessRoutes: MockRoute[] = [
       if (refused) return refused;
       if (nameTaken(m.workspaceId, team.name, t.id))
         return fail("ALREADY_EXISTS", "the workspace has a team of that name");
-      const holds = state.grants.some(
-        (g) => g.principal.kind === "KIND_TEAM" && g.principal.id === t.id,
+      const holds = holdsAny(
+        m.workspaceId,
+        new Set([principalKey({ kind: "KIND_TEAM", id: t.id })]),
       );
       // Only who joins: someone given raw access since doesn't stop a rename.
       if (
@@ -2198,6 +2622,9 @@ export const accessRoutes: MockRoute[] = [
       if (!t) return fail("NOT_FOUND", "team not found");
       state.teams = state.teams.filter((t) => t.id !== teamId);
       state.grants = state.grants.filter(
+        (g) => !(g.principal.kind === "KIND_TEAM" && g.principal.id === teamId),
+      );
+      state.subgraphGrants = state.subgraphGrants.filter(
         (g) => !(g.principal.kind === "KIND_TEAM" && g.principal.id === teamId),
       );
       state.workflowsOff.delete(

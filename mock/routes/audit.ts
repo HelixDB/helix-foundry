@@ -1692,6 +1692,8 @@ const RECORDED: Record<
           : undefined,
     }),
     count: (req.body.targets ?? []).length,
+    // That it set them, never the subgraphs' names.
+    changed: req.body.subgraphGrants ? ["subgraph_grants"] : [],
   }),
   [`POST ${W}/dashboards/{id}:publish`]: (req) => {
     const name = storedDashboard(req.params.workspaceId!, req.params.id!)?.name;
