@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/helixdb/helix-foundry/backend/access"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/sourceaccess"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
@@ -218,6 +219,27 @@ func (s *Service) granteeVersionSubgraphs(ctx context.Context, ontologyID string
 		return nil, status.Errorf(codes.Internal, "read grants: %v", err)
 	}
 	return granteeSubgraphs(ontologyID, subgraphs, states), nil
+}
+
+// granteeOntologyTOML is ontologyTOML, of v, the version of the current load
+// the call's grantee holds part of, as the agent is given it for that
+// grantee, and the subgraphs of v the grantee is told of
+// (granteeVersionSubgraphs). Told of none, it is v whole, its subgraphs
+// taken out (ontologyagent.WithoutSubgraphs), as the ask worker asks it: no
+// read, view or answer of the agent then names one, the projected
+// ontology.toml included, since a subgraph's name and description may be of
+// what is withheld.
+func (s *Service) granteeOntologyTOML(ctx context.Context, ontologyID string, v *foundrymodel.OntologyVersion,
+	ontologyTOML string) (string, []foundrymodel.OntologyVersionSubgraph, error) {
+	told, err := s.granteeVersionSubgraphs(ctx, ontologyID, v.Subgraphs)
+	if err != nil || len(told) > 0 || len(v.Subgraphs) == 0 {
+		return ontologyTOML, told, err
+	}
+	whole, err := ontologyagent.WithoutSubgraphs(ontologyTOML)
+	if err != nil {
+		return "", nil, status.Errorf(codes.Internal, "the load's version %s doesn't read: %v", v.ID, err)
+	}
+	return whole, nil, nil
 }
 
 // subgraphStateToProto is state as the API answers it, with how many

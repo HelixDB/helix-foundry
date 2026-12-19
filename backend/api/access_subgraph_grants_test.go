@@ -700,6 +700,65 @@ func TestSubgraphGranteeIsToldItsSubgraphs(t *testing.T) {
 	assert.Equal(t, "choosing subgraphs isn't on for this workspace", status.Convert(err).Message())
 }
 
+// A grantee holding part of a load whose grants tell it of no subgraph
+// (source grants alone, D10) has the agent read the version whole, its
+// subgraphs taken out: its version's projection and its own reads are sent
+// an ontology.toml that names none, so neither the projected file nor any
+// read's answer can name one. Told of one, it reads the version as stored.
+func TestSourceGranteeReadsTheVersionWhole(t *testing.T) {
+	s, store := sgService(t)
+	read := &fakeFoundryRead{result: `{"asked_at":"2026-10-30","results":[{"ok":{"kind":"view","ontology_toml":"projected","mappings_toml":"","partial":["Invoice"]}}]}`}
+	s.deps.FoundryRead = read
+	store.restricted["ws-1"] = []string{"user-7"}
+	store.holdings = map[string]access.Holdings{"load-1": {Tables: sgTables}}
+	store.subgraphGrants = nil
+	store.grants = append(store.grants, foundrymodel.FoundryAccessGrant{ID: "g-7", WorkspaceID: "ws-1", Principal: user7,
+		Target: access.TableTarget("conn-1", "invoices")})
+	conn, as := served(t, s)
+	client := foundryv1.NewFoundryServiceClient(conn)
+	ctx := as(ports.Actor{Source: ports.SourceUser, UserID: "user-7", WorkspaceID: "ws-1"})
+	var stored ontologyagent.Definition
+	for _, v := range store.versions {
+		if v.ID == "ver-sg-a" {
+			require.NoError(t, json.Unmarshal(v.Definition, &stored))
+		}
+	}
+	require.Contains(t, stored.OntologyTOML, "[subgraphs.billing]")
+	// sent is the ontology.toml of every read the agent was sent since the last.
+	sent := func(t *testing.T) []string {
+		t.Helper()
+		version, err := client.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: "ver-sg-a"})
+		require.NoError(t, err)
+		assert.Equal(t, "projected", version.GetVersion().GetDefinition().GetFields()["ontology_toml"].GetStringValue())
+		_, err = client.ReadFoundryGraph(ctx, &foundryv1.ReadFoundryGraphRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", LoadId: "load-1",
+			ReadsJson: `[{"entity":{"type":"Invoice","id":"i-1"}}]`})
+		require.NoError(t, err)
+		var out []string
+		for _, r := range read.requests {
+			out = append(out, r.GetOntologyToml())
+		}
+		read.requests = nil
+		return out
+	}
+
+	whole := sent(t)
+	require.Len(t, whole, 2, "the version's view, then the read")
+	for _, toml := range whole {
+		assert.NotContains(t, toml, "subgraph")
+		for _, kept := range []string{"[types.Account]", "[types.Invoice]", "[types.Event]", `description = "A invoice."`} {
+			assert.Contains(t, toml, kept)
+		}
+	}
+	members, err := ontologyagent.ReadSubgraphMembers(ontologyagent.Definition{OntologyTOML: whole[0], MappingsTOML: stored.MappingsTOML})
+	require.NoError(t, err)
+	assert.Nil(t, members, "the agent reads it whole")
+
+	// Told of billing, it reads the version split, as stored.
+	store.subgraphGrants = []foundrymodel.FoundryAccessSubgraphGrant{
+		{ID: "sg-1", WorkspaceID: "ws-1", Principal: user7, Ref: foundrymodel.SubgraphRef{OntologyID: "ont-1", Subgraph: "billing"}}}
+	assert.Equal(t, []string{stored.OntologyTOML, stored.OntologyTOML}, sent(t))
+}
+
 // A save's audit event says the subgraph grants changed when the save
 // names them, never which.
 func TestSubgraphGrantsAudit(t *testing.T) {

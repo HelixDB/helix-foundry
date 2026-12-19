@@ -356,23 +356,21 @@ func TestAskScope(t *testing.T) {
 		}
 	})
 	// One holding part of the load by source grants alone is told of no
-	// subgraph, so is never sent a pick: it starts a route from its thread's.
-	// A question it asked when it held all of the load isn't one it may be
-	// told of now.
-	t.Run("part of the load routes from its thread's pick", func(t *testing.T) {
+	// subgraph, so it asks the version whole (TestSourceGranteeAsksWhole):
+	// it is sent no scope, and its thread's picks aren't read.
+	t.Run("part of the load by source grants alone has none", func(t *testing.T) {
 		h, q := partHarness(t)
 		h.store.version.Subgraphs = []model.OntologyVersionSubgraph{{Name: "billing"}, {Name: "core"}}
 		h.task.runner.cfg.Foundry.Ontology.SplitSubgraphs = true
 		h.store.history = nil
-		// What it held of the load then, which its grants still keep.
 		held := access.Inputs{Tables: []access.TableRef{{ConnectorID: "conn-1", Table: "customers"}}, Sets: []access.SetRef{{SetID: "set-1"}}}
 		h.store.threadScopes = []model.ThreadScopeRow{
 			{ID: "q-whole", LoadID: "load-1", Scope: model.ScopeAll{}},
 			{ID: "q-1", LoadID: "load-1", Seen: &held, Scope: pick(t, "billing")},
 		}
 		answered(t, h, q)
-		if got := askedScope(t, h); got != `{"route":{"start":["billing"]}}` {
-			t.Fatalf("scope %s", got)
+		if got := askedScope(t, h); got != "" || h.store.threadScopeReads != 0 {
+			t.Fatalf("scope %q, %d reads of the thread", got, h.store.threadScopeReads)
 		}
 	})
 }

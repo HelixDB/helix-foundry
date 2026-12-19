@@ -1132,6 +1132,9 @@ func TestGranteePartial(t *testing.T) {
 		}
 		version.Subgraphs = []foundrymodel.OntologyVersionSubgraph{
 			{Name: "core", Description: "Customers.", Types: 2}, {Name: "payroll", Description: "What each person is paid.", Types: 4}}
+		stored := version.Definition
+		version.Definition = json.RawMessage(`{"format":"agent_bundle","ontology_toml":"[subgraphs.core]\ndescription = \"Customers.\"\n[subgraphs.payroll]\ndescription = \"What each person is paid.\"\n[types.Customer]\nsubgraph = \"core\"\n[types.Salary]\nsubgraph = \"payroll\"\n","mappings_toml":"every mapping"}`)
+		defer func() { version.Definition = stored }()
 		projected, err := json.Marshal("[subgraphs.core]\ndescription = \"Customers.\"\n[types.Customer]\nsubgraph = \"core\"\n")
 		if err != nil {
 			t.Fatal(err)
@@ -1144,6 +1147,11 @@ func TestGranteePartial(t *testing.T) {
 		}
 		if sg := got.GetVersion().GetSubgraphs(); len(sg) != 0 {
 			t.Fatalf("the version says %+v, want none for source grants alone", sg)
+		}
+		// Nor does the ontology.toml its view is read of name one.
+		if sent := reader.requests[len(reader.requests)-1].GetOntologyToml(); strings.Contains(sent, "subgraph") ||
+			strings.Contains(sent, "payroll") || !strings.Contains(sent, "[types.Salary]") {
+			t.Fatalf("the view was read of %q, want the version whole", sent)
 		}
 		if strings.Contains(fmt.Sprint(got.GetVersion().GetSubgraphs()), "payroll") {
 			t.Fatalf("a withheld subgraph is named: %+v", got)

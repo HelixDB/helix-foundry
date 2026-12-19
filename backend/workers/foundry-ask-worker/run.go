@@ -459,6 +459,17 @@ func (r *runner) request(ctx context.Context, q *model.FoundryQuestion, held hel
 	for i, s := range version.Subgraphs {
 		split[i] = s.Name
 	}
+	// One holding part of the load whose subgraph grants give none of them
+	// is told of no subgraph (the API's granteeSubgraphs: a subgraph's name
+	// and description may be of what is withheld), so it asks the version
+	// whole, as the API reads it for it: then no route, scope record, event
+	// or prompt of the engine names one, nor the answer that reads them.
+	if held.part != nil && len(split) > 0 && !slices.ContainsFunc(split, held.subgraphs.Has) {
+		if req.OntologyTOML, err = ontologyagent.WithoutSubgraphs(req.OntologyTOML); err != nil {
+			return nil, permanent("the load's version doesn't read", err)
+		}
+		split = nil
+	}
 	flagOn := r.cfg.Foundry.Ontology.SplitSubgraphs
 	var thread []model.ThreadScopeRow
 	if len(split) > 0 && flagOn && q.Scope == nil {

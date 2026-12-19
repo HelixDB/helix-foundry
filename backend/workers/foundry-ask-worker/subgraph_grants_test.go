@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/helixdb/helix-foundry/backend/access"
@@ -109,4 +110,58 @@ missing = "create"
 	h.store.version.Definition = def
 	h.store.version.Subgraphs = []model.OntologyVersionSubgraph{{Name: "billing"}, {Name: "core"}}
 	return h, q
+}
+
+// A grantee holding part of a split version's load by source grants alone
+// is told of none of its subgraphs, so it asks the version whole: the
+// engine is sent its ontology.toml with no subgraph in it and no scope,
+// whatever it was sent, so no route, scope record,
+// event or prompt names one. Holding a subgraph's grant, or all of the
+// load, it asks the version split, as stored.
+func TestSourceGranteeAsksWhole(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		grant func(h *harness, q *model.FoundryQuestion)
+		whole bool
+		scope string
+	}{
+		{name: "source grants alone", whole: true, scope: "", grant: func(h *harness, q *model.FoundryQuestion) {
+			h.store.subgraphGrants = nil
+			h.store.grants = []model.FoundryAccessGrant{{WorkspaceID: "ws-1", Principal: *q.Grantee, Target: access.TableTarget("conn-1", "customers")}}
+		}},
+		{name: "a subgraph's grant", scope: `{"all":{}}`, grant: func(*harness, *model.FoundryQuestion) {}},
+		// A load of Stripe's customers alone, which a workspace grant holds whole.
+		{name: "all of the load", scope: `{"all":{}}`, grant: func(h *harness, q *model.FoundryQuestion) {
+			h.store.subgraphGrants = nil
+			h.store.grants = []model.FoundryAccessGrant{{WorkspaceID: "ws-1", Principal: *q.Grantee, Target: access.WorkspaceTarget()}}
+			customers := []access.TableRef{{ConnectorID: "conn-1", Table: "customers"}}
+			h.store.currentLoads["ont-1"] = model.FoundryLoadInputs{LoadID: "load-1", VersionID: "ver-3", Inputs: access.Inputs{Tables: customers}}
+			h.store.holdings["load-1"] = access.Holdings{Tables: customers}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, q := billingGrantee(t)
+			h.task.runner.cfg.Foundry.Ontology.SplitSubgraphs = true
+			tc.grant(h, q)
+			q.Scope = model.ScopeAll{}
+			if settled := h.run(t, q); len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered {
+				t.Fatalf("settled %+v", settled)
+			}
+			req := askedWithin(t, h)
+			var def ontologyagent.Definition
+			if err := json.Unmarshal(h.store.version.Definition, &def); err != nil {
+				t.Fatal(err)
+			}
+			named := strings.Contains(req.OntologyTOML, "subgraph")
+			switch {
+			case tc.whole && (named || !strings.Contains(req.OntologyTOML, "[types.Customer]") || !strings.Contains(req.OntologyTOML, "[types.Deal]")):
+				t.Fatalf("asked of\n%s\nwant it whole", req.OntologyTOML)
+			case !tc.whole && req.OntologyTOML != def.OntologyTOML:
+				t.Fatalf("asked of\n%s\nwant it as stored", req.OntologyTOML)
+			}
+			if got := askedScope(t, h); got != tc.scope {
+				t.Fatalf("scope %s, want %s", got, tc.scope)
+			}
+		})
+	}
 }

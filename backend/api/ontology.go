@@ -149,7 +149,8 @@ func (s *Service) GetOntologyVersion(ctx context.Context, req *foundryv1.GetOnto
 // reads saying what the rest of its sources are. Its subgraphs are those its
 // subgraph grants give anything of (granteeSubgraphs), as the ontology's
 // answer tells them, so none it holds nothing of is named; the projected
-// ontology.toml is the agent's.
+// ontology.toml is the agent's, of the version whole while it is told of
+// none (granteeOntologyTOML).
 func (s *Service) projectVersion(ctx context.Context, o *foundrymodel.FoundryOntology, granted foundrymodel.FoundryLoadInputs,
 	v *foundrymodel.OntologyVersion, out *foundryv1.OntologyVersion) error {
 	if s.deps.FoundryRead == nil {
@@ -168,9 +169,13 @@ func (s *Service) projectVersion(ctx context.Context, o *foundrymodel.FoundryOnt
 	if err != nil {
 		return status.Errorf(codes.Internal, "get load: %v", err)
 	}
+	ontologyTOML, told, err := s.granteeOntologyTOML(ctx, o.ID, v, def.OntologyTOML)
+	if err != nil {
+		return err
+	}
 	read, err := s.deps.FoundryRead.Read(ctx, &foundryreadv1.ReadRequest{
 		WorkspaceId: o.WorkspaceID, OntologyId: o.ID, LoadId: granted.LoadID, OntologyVersion: string(load.OntologyVersion()),
-		OntologyToml: def.OntologyTOML, ReadsJson: `[{"view":{}}]`, VisibilityJson: visibility, MappingsToml: def.MappingsTOML,
+		OntologyToml: ontologyTOML, ReadsJson: `[{"view":{}}]`, VisibilityJson: visibility, MappingsToml: def.MappingsTOML,
 	})
 	if err != nil {
 		return err
@@ -189,10 +194,6 @@ func (s *Service) projectVersion(ctx context.Context, o *foundrymodel.FoundryOnt
 	fields["mappings_toml"] = structpb.NewStringValue(view.MappingsTOML)
 	out.GenerationId = ""
 	out.DocumentSetIds = nil
-	told, err := s.granteeVersionSubgraphs(ctx, o.ID, v.Subgraphs)
-	if err != nil {
-		return err
-	}
 	out.Subgraphs = ontologySubgraphsToProto(told)
 	return nil
 }
