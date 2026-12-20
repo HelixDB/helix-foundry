@@ -54,6 +54,8 @@ const (
 	FoundryService_GetFoundryDocumentBytes_FullMethodName               = "/helix.foundry.v1.FoundryService/GetFoundryDocumentBytes"
 	FoundryService_CompleteFoundryDocumentUpload_FullMethodName         = "/helix.foundry.v1.FoundryService/CompleteFoundryDocumentUpload"
 	FoundryService_MoveFoundryDocument_FullMethodName                   = "/helix.foundry.v1.FoundryService/MoveFoundryDocument"
+	FoundryService_GetFoundryDeepReadQuote_FullMethodName               = "/helix.foundry.v1.FoundryService/GetFoundryDeepReadQuote"
+	FoundryService_StartFoundryDeepRead_FullMethodName                  = "/helix.foundry.v1.FoundryService/StartFoundryDeepRead"
 	FoundryService_ListFoundryDocumentSets_FullMethodName               = "/helix.foundry.v1.FoundryService/ListFoundryDocumentSets"
 	FoundryService_CreateFoundryDocumentSet_FullMethodName              = "/helix.foundry.v1.FoundryService/CreateFoundryDocumentSet"
 	FoundryService_UpdateFoundryDocumentSet_FullMethodName              = "/helix.foundry.v1.FoundryService/UpdateFoundryDocumentSet"
@@ -286,6 +288,15 @@ type FoundryServiceClient interface {
 	GetFoundryDocumentBytes(ctx context.Context, in *GetFoundryDocumentBytesRequest, opts ...grpc.CallOption) (*GetFoundryDocumentBytesResponse, error)
 	CompleteFoundryDocumentUpload(ctx context.Context, in *CompleteFoundryDocumentUploadRequest, opts ...grpc.CallOption) (*FoundryDocumentReadsResponse, error)
 	MoveFoundryDocument(ctx context.Context, in *MoveFoundryDocumentRequest, opts ...grpc.CallOption) (*FoundryDocumentReadsResponse, error)
+	// GetFoundryDeepReadQuote says whether a PDF may be read with AI (a deep
+	// read: its pages' images read by the workspace's own model) and what it
+	// would cost: only a scanned PDF's, one whose standard read found no text.
+	GetFoundryDeepReadQuote(ctx context.Context, in *GetFoundryDeepReadQuoteRequest, opts ...grpc.CallOption) (*GetFoundryDeepReadQuoteResponse, error)
+	// StartFoundryDeepRead queues a scanned PDF's deep read, which owners and
+	// admins ask for, within the month's deep read budget. Once it reads, the
+	// document reads as its text, as a born-digital PDF does, and the loads
+	// that hold it read it again.
+	StartFoundryDeepRead(ctx context.Context, in *StartFoundryDeepReadRequest, opts ...grpc.CallOption) (*FoundryDocumentResponse, error)
 	ListFoundryDocumentSets(ctx context.Context, in *ListFoundryDocumentSetsRequest, opts ...grpc.CallOption) (*ListFoundryDocumentSetsResponse, error)
 	CreateFoundryDocumentSet(ctx context.Context, in *CreateFoundryDocumentSetRequest, opts ...grpc.CallOption) (*FoundryDocumentSetResponse, error)
 	UpdateFoundryDocumentSet(ctx context.Context, in *UpdateFoundryDocumentSetRequest, opts ...grpc.CallOption) (*FoundryDocumentSetResponse, error)
@@ -1119,6 +1130,26 @@ func (c *foundryServiceClient) MoveFoundryDocument(ctx context.Context, in *Move
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FoundryDocumentReadsResponse)
 	err := c.cc.Invoke(ctx, FoundryService_MoveFoundryDocument_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) GetFoundryDeepReadQuote(ctx context.Context, in *GetFoundryDeepReadQuoteRequest, opts ...grpc.CallOption) (*GetFoundryDeepReadQuoteResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetFoundryDeepReadQuoteResponse)
+	err := c.cc.Invoke(ctx, FoundryService_GetFoundryDeepReadQuote_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) StartFoundryDeepRead(ctx context.Context, in *StartFoundryDeepReadRequest, opts ...grpc.CallOption) (*FoundryDocumentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryDocumentResponse)
+	err := c.cc.Invoke(ctx, FoundryService_StartFoundryDeepRead_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2795,6 +2826,15 @@ type FoundryServiceServer interface {
 	GetFoundryDocumentBytes(context.Context, *GetFoundryDocumentBytesRequest) (*GetFoundryDocumentBytesResponse, error)
 	CompleteFoundryDocumentUpload(context.Context, *CompleteFoundryDocumentUploadRequest) (*FoundryDocumentReadsResponse, error)
 	MoveFoundryDocument(context.Context, *MoveFoundryDocumentRequest) (*FoundryDocumentReadsResponse, error)
+	// GetFoundryDeepReadQuote says whether a PDF may be read with AI (a deep
+	// read: its pages' images read by the workspace's own model) and what it
+	// would cost: only a scanned PDF's, one whose standard read found no text.
+	GetFoundryDeepReadQuote(context.Context, *GetFoundryDeepReadQuoteRequest) (*GetFoundryDeepReadQuoteResponse, error)
+	// StartFoundryDeepRead queues a scanned PDF's deep read, which owners and
+	// admins ask for, within the month's deep read budget. Once it reads, the
+	// document reads as its text, as a born-digital PDF does, and the loads
+	// that hold it read it again.
+	StartFoundryDeepRead(context.Context, *StartFoundryDeepReadRequest) (*FoundryDocumentResponse, error)
 	ListFoundryDocumentSets(context.Context, *ListFoundryDocumentSetsRequest) (*ListFoundryDocumentSetsResponse, error)
 	CreateFoundryDocumentSet(context.Context, *CreateFoundryDocumentSetRequest) (*FoundryDocumentSetResponse, error)
 	UpdateFoundryDocumentSet(context.Context, *UpdateFoundryDocumentSetRequest) (*FoundryDocumentSetResponse, error)
@@ -3394,6 +3434,12 @@ func (UnimplementedFoundryServiceServer) CompleteFoundryDocumentUpload(context.C
 }
 func (UnimplementedFoundryServiceServer) MoveFoundryDocument(context.Context, *MoveFoundryDocumentRequest) (*FoundryDocumentReadsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method MoveFoundryDocument not implemented")
+}
+func (UnimplementedFoundryServiceServer) GetFoundryDeepReadQuote(context.Context, *GetFoundryDeepReadQuoteRequest) (*GetFoundryDeepReadQuoteResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryDeepReadQuote not implemented")
+}
+func (UnimplementedFoundryServiceServer) StartFoundryDeepRead(context.Context, *StartFoundryDeepReadRequest) (*FoundryDocumentResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method StartFoundryDeepRead not implemented")
 }
 func (UnimplementedFoundryServiceServer) ListFoundryDocumentSets(context.Context, *ListFoundryDocumentSetsRequest) (*ListFoundryDocumentSetsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryDocumentSets not implemented")
@@ -4503,6 +4549,42 @@ func _FoundryService_MoveFoundryDocument_Handler(srv interface{}, ctx context.Co
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(FoundryServiceServer).MoveFoundryDocument(ctx, req.(*MoveFoundryDocumentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_GetFoundryDeepReadQuote_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFoundryDeepReadQuoteRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).GetFoundryDeepReadQuote(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_GetFoundryDeepReadQuote_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).GetFoundryDeepReadQuote(ctx, req.(*GetFoundryDeepReadQuoteRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_StartFoundryDeepRead_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StartFoundryDeepReadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).StartFoundryDeepRead(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_StartFoundryDeepRead_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).StartFoundryDeepRead(ctx, req.(*StartFoundryDeepReadRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -7529,6 +7611,14 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "MoveFoundryDocument",
 			Handler:    _FoundryService_MoveFoundryDocument_Handler,
+		},
+		{
+			MethodName: "GetFoundryDeepReadQuote",
+			Handler:    _FoundryService_GetFoundryDeepReadQuote_Handler,
+		},
+		{
+			MethodName: "StartFoundryDeepRead",
+			Handler:    _FoundryService_StartFoundryDeepRead_Handler,
 		},
 		{
 			MethodName: "ListFoundryDocumentSets",

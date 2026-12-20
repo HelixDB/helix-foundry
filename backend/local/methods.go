@@ -105,6 +105,8 @@ var methods = map[string]check{
 	foundry("CreateFoundryDocument"):         checkWorkspace,
 	foundry("CompleteFoundryDocumentUpload"): checkWorkspace,
 	foundry("GetFoundryDocument"):            checkWorkspace,
+	foundry("GetFoundryDeepReadQuote"):       checkWorkspace,
+	foundry("StartFoundryDeepRead"):          checkWorkspace,
 	foundry("DeleteFoundryDocument"):         checkWorkspace,
 	foundry("MoveFoundryDocument"):           checkWorkspace,
 	foundry("ListFoundryDocumentSets"):       checkWorkspace,

@@ -58,6 +58,14 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sum review advice spend: %v", err)
 	}
+	deepBudget := foundrymodel.FoundryDeepReadBudget{Since: month.Since, CapMicros: cfg.Documents.DeepRead.MonthlyMicros(), MaxPages: cfg.Documents.Worker.MaxPages}
+	if plan, err := s.deepReadPlanOf(ctx, ws); err == nil {
+		deepBudget.WorstPageMicros = plan.budget.WorstPageMicros
+	}
+	deep, err := s.deps.DB.SumFoundryDeepReadSpend(ctx, ws, deepBudget)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "sum deep reads spend: %v", err)
+	}
 	spentDays, err := s.deps.DB.ListFoundryUsageDays(ctx, ws, month.Since)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list usage days: %v", err)
@@ -79,7 +87,7 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 		MonthStart: timestamppb.New(month.Since),
 		ResetsAt:   timestamppb.New(month.Since.AddDate(0, 1, 0)),
 		// API sources' spend is part of the loads'.
-		TotalUsdMicros: loads + questions.SpentMicros + assessments + advice,
+		TotalUsdMicros: loads + questions.SpentMicros + assessments + advice + deep.SpentMicros,
 		Tasks: []*foundryv1.FoundryUsageEntry{
 			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_LOADS, SpentUsdMicros: loads, CapUsdMicros: &month.CapMicros},
 			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_API_SOURCES, SpentUsdMicros: sources, CapUsdMicros: &sourcesCap},
@@ -89,6 +97,10 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 			},
 			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS, SpentUsdMicros: assessments, CapUsdMicros: &assessCap},
 			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_REVIEW_ADVICE, SpentUsdMicros: advice, CapUsdMicros: &adviceCap},
+			{
+				Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_DEEP_READS, SpentUsdMicros: deep.SpentMicros,
+				ReservedUsdMicros: deep.ReservedMicros, CapUsdMicros: &deepBudget.CapMicros,
+			},
 		},
 		Days: days,
 	}, Limits: foundryLimits(&s.deps.Cfg.Foundry)}, nil

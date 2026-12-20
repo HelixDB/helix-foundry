@@ -34,6 +34,11 @@ var ErrNotFound = errors.New("store: not found")
 // number of event sources.
 var ErrLimitExceeded = errors.New("store: limit exceeded")
 
+// ErrNotScanned is a deep read asked of a document whose standard read did
+// not find it a scan (model.FoundryFileRead.Scanned): one that read, is
+// still being read, or failed for another reason.
+var ErrNotScanned = errors.New("store: not a scanned PDF")
+
 // ErrConflict means a uniqueness constraint rejected the write. For an
 // idempotency key that is the expected answer, not a failure.
 var ErrConflict = errors.New("store: conflict")
@@ -558,6 +563,8 @@ type Store interface {
 	ClaimFoundryFileRead(ctx context.Context, mediaTypes []model.FoundryMediaType, token string, lease time.Duration, wake model.FoundryFileReadWake) (*model.FoundryFileReadClaim, error)
 	RenewFoundryFileReadLease(ctx context.Context, documentID string, mode model.FoundryFileReadMode, token string, lease time.Duration) error
 	FinishFoundryFileRead(ctx context.Context, documentID string, mode model.FoundryFileReadMode, token string, outcome model.FoundryFileReadOutcome, wake model.FoundryFileReadWake) error
+	RequestFoundryDeepRead(ctx context.Context, workspaceID, documentID, userID string, budget model.FoundryDeepReadBudget) (*model.FoundryDocument, error)
+	SumFoundryDeepReadSpend(ctx context.Context, workspaceID string, budget model.FoundryDeepReadBudget) (model.FoundryDeepReadSpend, error)
 	PutFoundryDataLayout(ctx context.Context, l *model.FoundryDataLayout, expectedRevision int64) error
 	CreateFoundryLoad(ctx context.Context, job *model.FoundryGraphJob) error
 	QueueFoundryRefresh(ctx context.Context, workspaceID, ontologyID string, job *model.FoundryGraphJob) (bool, error)

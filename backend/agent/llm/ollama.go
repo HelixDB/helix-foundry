@@ -223,6 +223,8 @@ func (m *ollamaModel) body(r Request) ([]byte, error) {
 				}
 				req.Messages = append(req.Messages, ollamaMessage{Role: "tool", Content: content, ToolName: names[b.ToolUseID]})
 			case Reasoning:
+			case Image:
+				return nil, errors.New("llm: this wire sends no images (TakesImages)")
 			default:
 				return nil, errors.New("llm: unknown block")
 			}

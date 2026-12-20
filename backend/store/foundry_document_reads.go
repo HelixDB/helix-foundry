@@ -78,7 +78,7 @@ func readAsText() []model.FoundryMediaType {
 	return model.FoundryMediaTypesRead(model.FoundryReadText, model.FoundryReadPDF)
 }
 
-// pdfReadEnded keeps, of documents joined with their standard read (r),
+// pdfReadEnded keeps, of documents joined with their read (r, foundryDocuments),
 // every one but a PDF (model.FoundryReadPDF, application/pdf alone) whose
 // read has not ended. A load sends only these: a PDF still being read is
 // neither sent nor unrecorded, so it requeues nothing, until its read's end
@@ -246,7 +246,7 @@ WHERE document_id=? AND mode=? AND status='running' AND claimed_until < NOW(6) A
 		if err != nil || failed == 0 || !pdf {
 			return err
 		}
-		return tx.wakeFoundryDocument(ctx, ontologies, doc.ID, stringPtr(uploader), wake)
+		return tx.wakeFoundryDocument(ctx, ontologies, doc.ID, stringPtr(uploader), wake, false)
 	})
 	if err != nil {
 		return fmt.Errorf("fail lapsed foundry file read: %w", err)
@@ -279,14 +279,17 @@ WHERE document_id=? AND mode=? AND status='running' AND claim_token=?`, lease.Mi
 // FinishFoundryFileRead ends token's claim of a read with outcome: read, for
 // good; unreadable, for good; back in the queue after a failure that was not
 // the file's (the claim ended in order, so attempts starts again); or given
-// back as it was. ErrNotFound means token no longer holds it: its claim
+// back as it was. What a deep read's attempt spent is added to the read's
+// usd_micros whatever the outcome, and a scan's pages are kept on its
+// failed standard read. ErrNotFound means token no longer holds it: its claim
 // lapsed and another took it, or its document was deleted.
 //
 // A PDF's read that ends, read or unreadable, wakes the loads that hold its
 // document in the same transaction (wakeFoundryDocument, handed wake): they
-// waited for it. That transaction locks the workspace's live ontologies,
-// then the document, then the read, the order an upload and a delete take
-// them in.
+// waited for it. A deep read that succeeds also has those loads read again
+// the document they recorded failed for its scan (wakeFoundryDocument's
+// reread). That transaction locks the workspace's live ontologies, then the
+// document, then the read, the order an upload and a delete take them in.
 func (s *mysqlDB) FinishFoundryFileRead(ctx context.Context, documentID string, mode model.FoundryFileReadMode, token string,
 	outcome model.FoundryFileReadOutcome, wake model.FoundryFileReadWake) error {
 	const claimed = ` WHERE document_id=? AND mode=? AND status='running' AND claim_token=?`
@@ -294,7 +297,7 @@ func (s *mysqlDB) FinishFoundryFileRead(ctx context.Context, documentID string, 
 	key := []any{documentID, string(mode), token}
 	var query string
 	var args []any
-	ends := true
+	ends, reread := true, false
 	switch o := outcome.(type) {
 	case model.FoundryTableRead:
 		if o.ArtifactKey == "" || o.Rows < 0 {
@@ -308,20 +311,25 @@ SET status='succeeded', row_count=?, artifact_key=?, last_error=NULL, finished_a
 			return fmt.Errorf("a PDF read needs its artifact, its pages and its text's SHA-256; got %q, %d and %q", o.ArtifactKey, o.Pages, o.TextSHA256)
 		}
 		query = `UPDATE foundry_document_reads
-SET status='succeeded', page_count=?, text_sha256=?, artifact_key=?, last_error=NULL, finished_at=NOW(6), ` + ended + claimed
-		args = append([]any{o.Pages, o.TextSHA256, o.ArtifactKey}, key...)
+SET status='succeeded', page_count=?, text_sha256=?, artifact_key=?, usd_micros=usd_micros+?, last_error=NULL, finished_at=NOW(6), ` + ended + claimed
+		args = append([]any{o.Pages, o.TextSHA256, o.ArtifactKey, max(o.USDMicros, 0)}, key...)
+		reread = mode == model.FoundryFileReadDeep
 	case model.FoundryFileUnreadable:
 		if o.Error.Code != model.FoundryFileReadTooLarge && o.Error.Code != model.FoundryFileReadUnsupported {
 			return fmt.Errorf("a read fails as too_large or unsupported, not %q", o.Error.Code)
 		}
+		var pages any
+		if o.Pages > 0 {
+			pages = o.Pages
+		}
 		query = `UPDATE foundry_document_reads
-SET status='failed', error_code=?, last_error=?, finished_at=NOW(6), ` + ended + claimed
-		args = append([]any{string(o.Error.Code), clipChars(o.Error.Message, maxFileReadErrorChars)}, key...)
+SET status='failed', error_code=?, last_error=?, page_count=COALESCE(?, page_count), usd_micros=usd_micros+?, finished_at=NOW(6), ` + ended + claimed
+		args = append([]any{string(o.Error.Code), clipChars(o.Error.Message, maxFileReadErrorChars), pages, max(o.USDMicros, 0)}, key...)
 	case model.FoundryFileReadRetry:
 		ends = false
 		query = `UPDATE foundry_document_reads
-SET status='queued', attempts=0, next_attempt_at=?, last_error=?, ` + ended + claimed
-		args = append([]any{o.At.UTC(), clipChars(o.Message, maxFileReadErrorChars)}, key...)
+SET status='queued', attempts=0, next_attempt_at=?, last_error=?, usd_micros=usd_micros+?, ` + ended + claimed
+		args = append([]any{o.At.UTC(), clipChars(o.Message, maxFileReadErrorChars), max(o.USDMicros, 0)}, key...)
 	case model.FoundryFileReadReleased:
 		ends = false
 		query = `UPDATE foundry_document_reads
@@ -367,7 +375,7 @@ SET status='queued', attempts=GREATEST(attempts-1, 0), next_attempt_at=NOW(6), `
 		if err := execOrNotFound(ctx, tx.db, query, args...); err != nil {
 			return err
 		}
-		return tx.wakeFoundryDocument(ctx, ontologies, documentID, stringPtr(uploader), wake)
+		return tx.wakeFoundryDocument(ctx, ontologies, documentID, stringPtr(uploader), wake, reread)
 	})
 }
 
@@ -381,10 +389,13 @@ SET status='queued', attempts=GREATEST(attempts-1, 0), next_attempt_at=NOW(6), `
 // as the upload's own would have been (model.FoundryGraphBudget.CapFor). A
 // load holds the document when it joined its membership, which an upload
 // into a set the load reads, or the load's own start, makes; an ontology
-// whose loads don't hold it reads it at its next load. The caller holds
-// the ontologies' locks.
+// whose loads don't hold it reads it at its next load. With reread (a deep
+// read's text is there), each of those loads that recorded the document
+// failed for its read (too_large or unsupported, for good) has that failure
+// read again (made retryable), so the load waits for it once more: nothing
+// else would send it again. The caller holds the ontologies' locks.
 func (s *mysqlDB) wakeFoundryDocument(ctx context.Context, ontologies []*model.FoundryOntology, docID string, uploader *string,
-	wake model.FoundryFileReadWake) error {
+	wake model.FoundryFileReadWake, reread bool) error {
 	for _, o := range ontologies {
 		live, err := s.liveFoundryGraphJob(ctx, o.ID)
 		if err != nil {
@@ -396,6 +407,16 @@ func (s *mysqlDB) wakeFoundryDocument(ctx context.Context, ontologies []*model.F
 		}
 		if o.CurrentLoadID != nil {
 			loads = append(loads, *o.CurrentLoadID)
+		}
+		for _, l := range loads {
+			if !reread {
+				break
+			}
+			if _, err := s.db.ExecContext(ctx, `UPDATE foundry_load_extractions SET error_retryable=TRUE
+WHERE load_id=? AND document_id=? AND status='failed' AND error_retryable=FALSE AND error_code IN (?, ?)`,
+				l, docID, string(model.FoundryExtractionTooLarge), string(model.FoundryExtractionUnsupported)); err != nil {
+				return err
+			}
 		}
 		holds := false
 		for _, l := range loads {
@@ -484,4 +505,84 @@ WHERE d.workspace_id=? AND d.id IN (`+idPlaceholders(len(ids))+`) AND`+foundryDo
 		out[d.ID] = d
 	}
 	return out, err
+}
+
+// RequestFoundryDeepRead queues the deep read of a workspace's uploaded PDF
+// whose standard read found it a scan, requested by userID, under the
+// workspace's lock so two requests can't pass the month's budget together.
+// Its pages are the scan's (budget.MaxPages where the standard read counted
+// none), and its worst case, those pages at budget.WorstPageMicros, must
+// fit what the month has left (SumFoundryDeepReadSpend); ErrLimitExceeded
+// when it doesn't. A deep read already queued, running or read is left as
+// it is and the document returned; one that failed is queued again, its
+// spend kept and counted in this month, from which it is requested again.
+// ErrNotFound is no such uploaded document; ErrNotScanned one that isn't a
+// scan.
+func (s *mysqlDB) RequestFoundryDeepRead(ctx context.Context, workspaceID, documentID, userID string,
+	budget model.FoundryDeepReadBudget) (*model.FoundryDocument, error) {
+	var out *model.FoundryDocument
+	err := s.WithTx(ctx, func(txDB Store) error {
+		tx := txDB.(*mysqlDB)
+		if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
+			return err
+		}
+		doc, err := tx.GetFoundryDocument(ctx, workspaceID, documentID)
+		if err != nil {
+			return err
+		}
+		if doc.Status != model.FoundryDocumentUploaded || doc.MediaType.ReadKind() != model.FoundryReadPDF {
+			return ErrNotScanned
+		}
+		if doc.Read != nil && doc.Read.Mode == model.FoundryFileReadDeep && doc.Read.Status != model.FoundryFileReadFailed {
+			out = doc
+			return nil
+		}
+		standard, err := tx.foundryFileRead(ctx, workspaceID, documentID, model.FoundryFileReadStandard)
+		if errors.Is(err, ErrNotFound) || err == nil && !standard.Scanned() {
+			return ErrNotScanned
+		}
+		if err != nil {
+			return err
+		}
+		pages := budget.MaxPages
+		if standard.PageCount != nil {
+			pages = *standard.PageCount
+		}
+		spend, err := tx.SumFoundryDeepReadSpend(ctx, workspaceID, budget)
+		if err != nil {
+			return err
+		}
+		if spend.SpentMicros+spend.ReservedMicros+int64(pages)*budget.WorstPageMicros > budget.CapMicros {
+			return ErrLimitExceeded
+		}
+		if _, err := tx.db.ExecContext(ctx, `
+INSERT INTO foundry_document_reads (document_id, mode, workspace_id, status, page_count, requested_by_user_id)
+VALUES (?, 'deep', ?, 'queued', ?, ?)
+ON DUPLICATE KEY UPDATE status='queued', attempts=0, next_attempt_at=NOW(6), claim_token=NULL, claimed_until=NULL, error_code=NULL,
+  last_error=NULL, page_count=VALUES(page_count), requested_by_user_id=VALUES(requested_by_user_id), created_at=NOW(6), finished_at=NULL`,
+			documentID, workspaceID, pages, userID); err != nil {
+			return fmt.Errorf("queue foundry deep read: %w", err)
+		}
+		out, err = tx.GetFoundryDocument(ctx, workspaceID, documentID)
+		return err
+	})
+	return out, err
+}
+
+// SumFoundryDeepReadSpend is the workspace's deep reads requested since
+// budget.Since: what they spent, and what the queued and running ones still
+// hold back of their worst case, their pages (budget.MaxPages where
+// unknown) at budget.WorstPageMicros, less what each spent already. One
+// read of the workspace's reads by creation (foundry_document_reads_workspace_idx).
+func (s *mysqlDB) SumFoundryDeepReadSpend(ctx context.Context, workspaceID string, budget model.FoundryDeepReadBudget) (model.FoundryDeepReadSpend, error) {
+	var out model.FoundryDeepReadSpend
+	err := s.db.QueryRowContext(ctx, `
+SELECT COALESCE(SUM(usd_micros), 0),
+       COALESCE(SUM(CASE WHEN status IN ('queued', 'running') THEN GREATEST(COALESCE(page_count, ?) * ? - usd_micros, 0) ELSE 0 END), 0)
+FROM foundry_document_reads WHERE workspace_id=? AND created_at >= ? AND mode='deep'`,
+		budget.MaxPages, budget.WorstPageMicros, workspaceID, budget.Since.UTC()).Scan(&out.SpentMicros, &out.ReservedMicros)
+	if err != nil {
+		return out, fmt.Errorf("sum foundry deep reads: %w", err)
+	}
+	return out, nil
 }

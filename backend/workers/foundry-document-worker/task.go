@@ -5,12 +5,15 @@
 // document/read). It runs as a second task of the
 // foundry-sync-worker role, which already reads untrusted files in a pod
 // with a scratch volume and room for them. A PDF's read that ends wakes the
-// loads waiting for it.
+// loads waiting for it. A scanned PDF's deep read, which a person asks for,
+// is a second read of the same queue, read by the workspace's own model
+// (read.DeepPDFs).
 package foundrydocumentworker
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -21,11 +24,14 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"go.uber.org/dig"
 
+	"github.com/helixdb/helix-foundry/backend/agent/llm"
+	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/document"
 	"github.com/helixdb/helix-foundry/backend/document/read"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
+	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/server/endpoint"
 	"github.com/helixdb/helix-foundry/backend/server/tasks"
 	"github.com/helixdb/helix-foundry/backend/store"
@@ -51,6 +57,9 @@ type Deps struct {
 	Health endpoint.Health `optional:"true"`
 	DB     store.Store     `optional:"true"`
 	AWS    aws.Config      `optional:"true"`
+	// Plans tells the AI resolver which hosted workspaces may read on their
+	// own provider (deep reads).
+	Plans ports.PlanReader `optional:"true"`
 }
 
 // readQueue is foundry_document_reads, and the documents they read.
@@ -79,11 +88,15 @@ type Task struct {
 	// readers read each kind it reads; it claims documents of those kinds
 	// only.
 	readers map[model.FoundryReadKind]read.Reader
-	store   cleaner
-	now     func() time.Time
-	worker  tasks.Worker
+	// deep deep-reads scanned PDFs; nil where deep reads are off.
+	deep   read.Reader
+	store  cleaner
+	now    func() time.Time
+	worker tasks.Worker
 	// tempDir holds each file and its converted rows while it is read.
 	tempDir string
+	// deepTimeout bounds a deep read, in place of cfg.Timeout.
+	deepTimeout time.Duration
 }
 
 func New(d Deps) (*Task, error) {
@@ -93,14 +106,62 @@ func New(d Deps) (*Task, error) {
 	store := document.New(s3.NewFromConfig(d.AWS), d.Cfg.Foundry.Sync.DataBucket)
 	tempDir := os.TempDir()
 	cfg := d.Cfg.Foundry.Documents
-	return &Task{
+	pdfium := read.NewPDFium(read.PDFMemoryLimit)
+	t := &Task{
 		deps: d, cfg: cfg.Worker, queue: d.DB, store: store, now: time.Now, tempDir: tempDir, graph: d.Cfg.Foundry.Graph,
 		readers: map[model.FoundryReadKind]read.Reader{
 			model.FoundryReadTable: &read.Tables{Store: store, TempDir: tempDir, Limits: read.DocumentLimits},
-			model.FoundryReadPDF: &read.PDFs{Store: store, PDFium: read.NewPDFium(read.PDFMemoryLimit),
+			model.FoundryReadPDF: &read.PDFs{Store: store, PDFium: pdfium,
 				Limits: read.PDFLimits{MaxPages: cfg.Worker.MaxPages, MaxTextBytes: cfg.MaxBytes}},
 		},
-	}, nil
+		deepTimeout: cfg.DeepRead.Timeout,
+	}
+	if cfg.DeepRead.Enabled {
+		resolver, err := ai.NewResolver(d.Cfg, d.DB, d.Plans)
+		if err != nil {
+			return nil, fmt.Errorf("foundry-document-worker: %w", err)
+		}
+		catalog, err := ai.VendoredCatalog()
+		if err != nil {
+			return nil, fmt.Errorf("foundry-document-worker: %w", err)
+		}
+		t.deep = &read.DeepPDFs{Store: store, PDFium: pdfium,
+			Limits: read.DeepLimits{MaxPages: cfg.Worker.MaxPages, MaxTextBytes: cfg.MaxBytes, Concurrency: cfg.DeepRead.Concurrency,
+				MaxPageOutput: cfg.DeepRead.MaxPageOutputTokens},
+			Pages: func(ctx context.Context, workspaceID string) (read.PageReader, error) {
+				return DeepPages(ctx, resolver, catalog, workspaceID, cfg.DeepRead.MaxPageOutputTokens)
+			},
+		}
+	}
+	return t, nil
+}
+
+// settingRefusals are the AI resolver's answers that are the workspace's
+// setting, not a passing failure: a deep read fails for good saying why.
+var settingRefusals = []error{ai.ErrNotConfigured, ai.ErrKeyUnreadable, ai.ErrSettingsUnreadable, ai.ErrNotServed, ai.ErrProRequired}
+
+// DeepPages is the workspace's page reader: its extraction model
+// (ai.RoleExtract) on its provider, with reasoning off, when that
+// provider's wire takes images (llm.TakesImages); read.ErrNoDeepModel says
+// why not.
+func DeepPages(ctx context.Context, resolver *ai.Resolver, catalog *ai.Catalog, workspaceID string, maxOutput int) (read.PageReader, error) {
+	resolved, err := resolver.Resolve(ctx, workspaceID)
+	for _, refusal := range settingRefusals {
+		if errors.Is(err, refusal) {
+			return nil, fmt.Errorf("%w: %v", read.ErrNoDeepModel, err)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !llm.TakesImages(resolved.Settings.Provider.Kind()) {
+		return nil, fmt.Errorf("%w: the workspace's provider (%s) doesn't read pictures", read.ErrNoDeepModel, resolved.Settings.Provider.Kind())
+	}
+	binding, err := llm.NewFor(resolved, catalog, ai.RoleExtract)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", read.ErrNoDeepModel, err)
+	}
+	return read.ModelPages{Model: binding.Model, Pricer: binding.Pricer, MaxOutput: maxOutput}, nil
 }
 
 func (t *Task) Name() string { return Name }
@@ -173,10 +234,14 @@ func (t *Task) process(ctx context.Context, claim *model.FoundryFileReadClaim) {
 	doc, r := claim.Document, claim.Read
 	start := t.now()
 	format := doc.MediaType.Format()
-	runCtx, cancel := context.WithTimeout(ctx, t.cfg.Timeout)
+	timeout := t.cfg.Timeout
+	if r.Mode == model.FoundryFileReadDeep {
+		format, timeout = "PDF deep", t.deepTimeout
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	stopRenewing := t.renewLease(runCtx, cancel, r)
-	outcome, err := t.read(runCtx, doc)
+	outcome, err := t.read(runCtx, doc, r.Mode)
 	stopRenewing()
 
 	var label string
@@ -187,7 +252,7 @@ func (t *Task) process(ctx context.Context, claim *model.FoundryFileReadClaim) {
 		outcome, label = model.FoundryFileReadReleased{}, "released"
 	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
 		log.From(ctx).Warn("foundry document read timed out; its claim lapses", "document", doc.ID, "workspace", doc.WorkspaceID,
-			"format", format, "attempt", r.Attempts, "timeout", t.cfg.Timeout)
+			"format", format, "attempt", r.Attempts, "timeout", timeout)
 		reads.WithLabelValues(format, "timed_out").Inc()
 		readSeconds.WithLabelValues(format).Observe(t.now().Sub(start).Seconds())
 		return
@@ -197,8 +262,12 @@ func (t *Task) process(ctx context.Context, claim *model.FoundryFileReadClaim) {
 		wait := min(max(t.now().Sub(r.CreatedAt), t.cfg.RetryBackoff), maxRetryBackoff)
 		log.From(ctx).Warn("foundry document read failed; it will be read again", "document", doc.ID, "workspace", doc.WorkspaceID,
 			"format", format, "attempt", r.Attempts, "wait", wait, "err", err)
-		outcome = model.FoundryFileReadRetry{At: t.now().Add(wait), Message: "the file could not be read; Helix will retry"}
-		label = "retried"
+		retry := model.FoundryFileReadRetry{At: t.now().Add(wait), Message: "the file could not be read; Helix will retry"}
+		var spent *read.SpentError
+		if errors.As(err, &spent) {
+			retry.USDMicros = spent.USDMicros
+		}
+		outcome, label = retry, "retried"
 	}
 	finishCtx, cancelFinish := context.WithTimeout(context.WithoutCancel(ctx), finishWait)
 	defer cancelFinish()
@@ -222,10 +291,22 @@ func (t *Task) process(ctx context.Context, claim *model.FoundryFileReadClaim) {
 			readPages.Add(float64(o.Pages))
 		}
 	}
+	if spent := spentOf(outcome); spent > 0 && label != "lost" && label != "unrecorded" {
+		deepReadUSD.Add(float64(spent) / 1e6)
+	}
 }
 
-// read runs the reader of doc's kind.
-func (t *Task) read(ctx context.Context, doc *model.FoundryDocument) (model.FoundryFileReadOutcome, error) {
+// read runs the reader of doc's kind, or of a deep read. A deep read
+// claimed where deep reads are off (switched off after it was asked for)
+// fails for good, saying so.
+func (t *Task) read(ctx context.Context, doc *model.FoundryDocument, mode model.FoundryFileReadMode) (model.FoundryFileReadOutcome, error) {
+	if mode == model.FoundryFileReadDeep {
+		if t.deep == nil {
+			return model.FoundryFileUnreadable{Error: model.FoundryFileReadError{Code: model.FoundryFileReadUnsupported,
+				Message: "reading with AI is off here; it was turned off after this read was asked for"}}, nil
+		}
+		return t.deep.Read(ctx, doc)
+	}
 	reader, ok := t.readers[doc.MediaType.ReadKind()]
 	if !ok {
 		return nil, errors.New("foundry-document-worker: no reader for " + string(doc.MediaType))
@@ -295,4 +376,17 @@ func outcomeLabel(outcome model.FoundryFileReadOutcome) string {
 		return "released"
 	}
 	return "unknown"
+}
+
+// spentOf is what a deep read's attempt spent, as its outcome records it.
+func spentOf(outcome model.FoundryFileReadOutcome) int64 {
+	switch o := outcome.(type) {
+	case model.FoundryPDFRead:
+		return o.USDMicros
+	case model.FoundryFileUnreadable:
+		return o.USDMicros
+	case model.FoundryFileReadRetry:
+		return o.USDMicros
+	}
+	return 0
 }

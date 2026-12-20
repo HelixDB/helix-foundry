@@ -665,6 +665,44 @@ type DocumentsConfig struct {
 	// UploadTTL is how long a presigned PUT stays valid.
 	UploadTTL time.Duration        `koanf:"upload_ttl"`
 	Worker    DocumentWorkerConfig `koanf:"worker"`
+	DeepRead  DeepReadConfig       `koanf:"deep_read"`
+}
+
+// DeepReadConfig drives deep reads: a scanned PDF (its standard read found
+// no text) read again, when an owner or admin asks, by the workspace's own
+// model from its pages' images (document/read DeepPDFs), in the document
+// worker. Off by default.
+type DeepReadConfig struct {
+	Enabled bool `koanf:"enabled"`
+	// MonthlyUSD is a workspace's monthly budget for deep reads, apart from
+	// every other task's: a read is queued only while what the month's
+	// reads spent, what the live ones hold back and its own worst case fit
+	// it.
+	MonthlyUSD float64 `koanf:"monthly_usd"`
+	// Concurrency is how many pages of one read are read at once.
+	Concurrency int `koanf:"concurrency"`
+	// MaxPageOutputTokens is the most a page's call may write, and the
+	// worst case a page reserves.
+	MaxPageOutputTokens int `koanf:"max_page_output_tokens"`
+	// Timeout bounds one deep read, in place of worker.timeout.
+	Timeout time.Duration `koanf:"timeout"`
+}
+
+// MonthlyMicros is MonthlyUSD in millionths of a US dollar.
+func (r DeepReadConfig) MonthlyMicros() int64 { return int64(math.Round(r.MonthlyUSD * 1e6)) }
+
+func (r DeepReadConfig) validate() error {
+	switch {
+	case r.MonthlyUSD < 0 || math.IsNaN(r.MonthlyUSD):
+		return fmt.Errorf("foundry.documents.deep_read.monthly_usd must not be negative")
+	case r.Concurrency < 1 || r.Concurrency > 16:
+		return fmt.Errorf("foundry.documents.deep_read.concurrency must be 1 to 16")
+	case r.MaxPageOutputTokens < 256 || r.MaxPageOutputTokens > 16_384:
+		return fmt.Errorf("foundry.documents.deep_read.max_page_output_tokens must be 256 to 16384")
+	case r.Timeout <= 0:
+		return fmt.Errorf("foundry.documents.deep_read.timeout must be positive")
+	}
+	return nil
 }
 
 // MaxBytesFor is the cap on a document of mediaType, by how ontologies read
@@ -2624,6 +2662,13 @@ func (c *Config) validateRoles(roles Roles) error {
 			return err
 		}
 	}
+	// The document worker deep-reads; the API queues deep reads and reports
+	// their cap.
+	if roles.DocumentWorker || roles.API {
+		if err := f.Documents.DeepRead.validate(); err != nil {
+			return err
+		}
+	}
 	// The graph worker advises; the API reports advice's cap.
 	if roles.GraphWorker || roles.API {
 		if err := f.Reviews.Advise.validate(); err != nil {
@@ -2894,6 +2939,7 @@ func Defaults() Config {
 			MaxPages:     150,
 			RetryBackoff: time.Minute,
 		},
+		DeepRead: DeepReadConfig{MonthlyUSD: 10, Concurrency: 4, MaxPageOutputTokens: 4096, Timeout: 30 * time.Minute},
 	}, Graph: GraphConfig{
 		HTTP:              ServiceHTTPConfig{Listen: ":8099"},
 		PollInterval:      5 * time.Second,

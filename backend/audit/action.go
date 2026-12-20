@@ -144,6 +144,7 @@ const (
 	// FoundryService again: actions added since, appended.
 	ActionRolePermissionsSet
 	ActionConnectorSyncCancelled
+	ActionDocumentDeepReadStarted
 
 	actionCount
 )
@@ -293,6 +294,7 @@ var actionSpecs = [...]actionSpec{
 	ActionAgentKeyUpdated:             {"agent_key_updated", AreaAccess, byHost, "Updated an agent key"},
 	ActionRolePermissionsSet:          {"role_permissions_set", AreaAccess, byAPI, "Changed what roles can do"},
 	ActionConnectorSyncCancelled:      {"connector_sync_cancelled", AreaConnectors, byAPI, "Cancelled a sync"},
+	ActionDocumentDeepReadStarted:     {"document_deep_read_started", AreaDocuments, byAPI, "Read a PDF with AI"},
 }
 
 // Every action has a spec: the table is as long as the set.

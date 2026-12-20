@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -265,6 +266,19 @@ func (m *responsesModel) params(r Request) (responses.ResponseNewParams, error) 
 					role = responses.EasyInputMessageRoleAssistant
 				}
 				items = append(items, text(role, b.Text))
+			case Image:
+				if msg.Role != User {
+					return params, errors.New("llm: an image is a user's")
+				}
+				items = append(items, responses.ResponseInputItemUnionParam{OfMessage: &responses.EasyInputMessageParam{
+					Role: responses.EasyInputMessageRoleUser,
+					Content: responses.EasyInputMessageContentUnionParam{OfInputItemContentList: responses.ResponseInputMessageContentListParam{{
+						OfInputImage: &responses.ResponseInputImageParam{
+							Detail:   responses.ResponseInputImageDetailHigh,
+							ImageURL: openai.String("data:" + b.MediaType + ";base64," + base64.StdEncoding.EncodeToString(b.Data)),
+						},
+					}}},
+				}})
 			case ToolUse:
 				items = append(items, responses.ResponseInputItemUnionParam{OfFunctionCall: &responses.ResponseFunctionToolCallParam{
 					CallID: b.ID, Name: b.Name, Arguments: string(b.Input),

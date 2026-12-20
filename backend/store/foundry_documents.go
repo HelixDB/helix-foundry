@@ -15,9 +15,13 @@ const foundryDocumentColumns = `d.id, d.workspace_id, d.set_id, d.name, d.media_
        d.external_id, d.source_version, d.source_at, d.source_url, d.status, d.s3_key,
        d.created_by_user_id, d.created_at, d.uploaded_at, d.deleted_at, ` + foundryFileReadColumns
 
-// foundryDocuments is the documents table with each document's standard
-// read, which foundryDocumentColumns reads.
-const foundryDocuments = ` FROM foundry_documents d LEFT JOIN foundry_document_reads r ON r.document_id=d.id AND r.mode='standard'`
+// foundryDocuments is the documents table with each document's read, which
+// foundryDocumentColumns reads: its deep read once a person asked for one
+// (a scanned PDF's), else its standard read. Every filter on r (a PDF's
+// read ended, or succeeded) reads that one, so a PDF whose deep read runs
+// waits as one being read does, and loads read the deep read's text.
+const foundryDocuments = ` FROM foundry_documents d LEFT JOIN foundry_document_reads r ON r.document_id=d.id
+  AND r.mode=IF(EXISTS (SELECT 1 FROM foundry_document_reads deep WHERE deep.document_id=d.id AND deep.mode='deep'), 'deep', 'standard')`
 
 // CreateFoundryDocument writes d, an upload waiting for its bytes, into a
 // live set of its workspace, or returns the workspace's upload d repeats

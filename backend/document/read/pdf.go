@@ -24,9 +24,9 @@ import (
 )
 
 // ScannedPDF is the message of a PDF with no text layer: every page is
-// empty, as a scan's are. It stays stored and viewable; a deep read (OCR)
-// is what would read it.
-const ScannedPDF = "Scanned PDF: no text to read"
+// empty, as a scan's are. It stays stored and viewable; a deep read
+// (DeepPDFs), which a person asks for, is what reads it.
+const ScannedPDF = model.FoundryScannedPDF
 
 // PDFMemoryLimit is the memory PDFium may take for one PDF in the document
 // worker's pod, which has 3 GiB and also runs the sync worker.
@@ -147,7 +147,8 @@ func (p *PDFs) Read(ctx context.Context, doc *model.FoundryDocument) (model.Foun
 //   - of no pages: unsupported;
 //   - of more than Limits.MaxPages pages: too_large, before any page is read;
 //   - whose text passes Limits.MaxTextBytes: too_large;
-//   - with no text on any page (a scan): unsupported, ScannedPDF;
+//   - with no text on any page (a scan): unsupported, ScannedPDF, with its
+//     pages counted (a deep read reserves by them);
 //   - that PDFium fails on part way (past its memory, say): unsupported.
 //
 // An error is not the file's: PDFium could not start, or ctx ended, which
@@ -234,7 +235,11 @@ func (p *PDFs) Text(ctx context.Context, data []byte) (text string, pages int, b
 		}
 	}
 	if !hasText {
-		return fail(model.FoundryFileReadUnsupported, ScannedPDF)
+		_, _, scan, err := fail(model.FoundryFileReadUnsupported, ScannedPDF)
+		if scan != nil {
+			scan.Pages = count.PageCount
+		}
+		return "", 0, scan, err
 	}
 	return out.String(), count.PageCount, nil, nil
 }

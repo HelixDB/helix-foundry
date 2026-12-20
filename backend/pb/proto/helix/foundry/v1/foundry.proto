@@ -199,6 +199,22 @@ service FoundryService {
       body: "*"
     };
   }
+  // GetFoundryDeepReadQuote says whether a PDF may be read with AI (a deep
+  // read: its pages' images read by the workspace's own model) and what it
+  // would cost: only a scanned PDF's, one whose standard read found no text.
+  rpc GetFoundryDeepReadQuote(GetFoundryDeepReadQuoteRequest) returns (GetFoundryDeepReadQuoteResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/documents/{id}:deep-read"};
+  }
+  // StartFoundryDeepRead queues a scanned PDF's deep read, which owners and
+  // admins ask for, within the month's deep read budget. Once it reads, the
+  // document reads as its text, as a born-digital PDF does, and the loads
+  // that hold it read it again.
+  rpc StartFoundryDeepRead(StartFoundryDeepReadRequest) returns (FoundryDocumentResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/documents/{id}:deep-read"
+      body: "*"
+    };
+  }
   rpc ListFoundryDocumentSets(ListFoundryDocumentSetsRequest) returns (ListFoundryDocumentSetsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/document-sets"};
   }
@@ -1553,6 +1569,7 @@ enum FoundryAuditAction {
   FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED = 120;
   FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET = 121;
   FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED = 122;
+  FOUNDRY_AUDIT_ACTION_DOCUMENT_DEEP_READ_STARTED = 123;
 }
 
 // FoundryAuditArea is the part of Foundry an action belongs to; each action
@@ -2296,6 +2313,18 @@ message DeleteFoundryDocumentRequest {
 // PDF whose read has not succeeded (read.state is not READY), and
 // application/vnd.apache.parquet, are FAILED_PRECONDITION; read their bytes
 // with GetFoundryDocumentBytes.
+message GetFoundryDeepReadQuoteRequest {
+  string workspace_id = 1;
+  string id = 2;
+}
+message GetFoundryDeepReadQuoteResponse {
+  FoundryDeepReadQuote quote = 1;
+}
+message StartFoundryDeepReadRequest {
+  string workspace_id = 1;
+  string id = 2;
+}
+
 message GetFoundryDocumentContentRequest {
   string workspace_id = 1;
   string id = 2;

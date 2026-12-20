@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -151,6 +152,8 @@ func (m *anthropicModel) params(r Request) (anthropic.MessageNewParams, error) {
 			switch b := b.(type) {
 			case Text:
 				blocks = append(blocks, anthropic.NewTextBlock(b.Text))
+			case Image:
+				blocks = append(blocks, anthropic.NewImageBlockBase64(b.MediaType, base64.StdEncoding.EncodeToString(b.Data)))
 			case ToolUse:
 				blocks = append(blocks, anthropic.NewToolUseBlock(b.ID, b.Input, b.Name))
 			case ToolResult:

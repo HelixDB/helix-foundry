@@ -87,7 +87,8 @@ type Message struct {
 	Content []Block
 }
 
-// Block is one part of a message: Text, ToolUse, ToolResult or Reasoning.
+// Block is one part of a message: Text, Image, ToolUse, ToolResult or
+// Reasoning.
 type Block interface{ block() }
 
 // Chunk is one part of a streamed answer: TextDeltas as they come, a Block
@@ -96,6 +97,28 @@ type Chunk interface{ chunk() }
 
 // Text is plain text.
 type Text struct{ Text string }
+
+// Image is a picture in a user message, for the model to read: JPEG or PNG
+// bytes, MediaType saying which. Only the wires TakesImages names send one
+// (a deep read's pages); the others refuse it, and a transcript never
+// stores one (MarshalBlocks).
+type Image struct {
+	MediaType string
+	Data      []byte
+}
+
+// TakesImages reports a kind whose wire this package sends images on, to
+// any of its models that reads them: Claude (the Messages API), OpenAI and
+// Azure OpenAI (Responses) and Bedrock (Converse). An OpenAI-compatible
+// server, Cohere and Ollama are not offered it: nothing says whether their
+// model reads pictures.
+func TakesImages(kind ai.Kind) bool {
+	switch kind {
+	case ai.KindAnthropic, ai.KindOpenAI, ai.KindAzureOpenAI, ai.KindBedrock:
+		return true
+	}
+	return false
+}
 
 // TextDelta is text the model has just written, before its block ends.
 type TextDelta struct{ Text string }
@@ -152,6 +175,7 @@ const (
 type Stop struct{ Reason StopReason }
 
 func (Text) block()       {}
+func (Image) block()      {}
 func (ToolUse) block()    {}
 func (ToolResult) block() {}
 func (Reasoning) block()  {}
@@ -496,6 +520,8 @@ func MarshalBlocks(blocks []Block) (json.RawMessage, error) {
 			out = append(out, blockJSON{Type: "tool_result", ToolUseID: b.ToolUseID, Content: b.Content, IsError: b.IsError})
 		case Reasoning:
 			out = append(out, blockJSON{Type: "reasoning", Writer: b.Writer, Signature: b.Signature, Text: b.Text, Redacted: b.Redacted})
+		case Image:
+			return nil, errors.New("llm: a transcript stores no image")
 		default:
 			return nil, fmt.Errorf("llm: unknown block %T", b)
 		}
