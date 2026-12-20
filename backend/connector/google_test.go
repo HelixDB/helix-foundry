@@ -72,7 +72,7 @@ type googleWorkspace struct {
 	// subject is the user each assertion must act as: googleSubject unless set.
 	subject string
 	tokens  map[string]func() (int, string)
-	routes map[string]func(*http.Request) (int, string)
+	routes  map[string]func(*http.Request) (int, string)
 
 	mu        sync.Mutex
 	exchanged []string // the scopes of the token requests

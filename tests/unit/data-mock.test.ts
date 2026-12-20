@@ -3454,6 +3454,22 @@ describe("testing and creating", () => {
       ),
     );
     expect(Object.keys(keys(nocalendar))).toEqual(["users", "files"]);
+    // The service account acting as itself, reading a shared drive with no
+    // domain-wide delegation, is in no Workspace.
+    const itself = tested(
+      "Foundry@Acme-Data.iam.gserviceaccount.com",
+      "foundry@acme-data.iam.gserviceaccount.com",
+    );
+    expect(itself.discovery.unavailable).toEqual([
+      "users: foundry@acme-data.iam.gserviceaccount.com is in no Google Workspace, so the Directory's users can't be read; " +
+        "to read them, act as a Workspace admin through domain-wide delegation",
+    ]);
+    expect(Object.keys(keys(itself))).toEqual([
+      "files",
+      "calendars",
+      "calendar_events",
+      "event_attendees",
+    ]);
   });
 
   it("syncs Slack, Notion and Google Workspace with their hints, never the credential", () => {
