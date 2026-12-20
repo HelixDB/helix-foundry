@@ -21,6 +21,7 @@ import {
   extractionBadge,
   fileRead,
   fileReadLabel,
+  deepReadOffer,
   formatOf,
   formatOfName,
   isPdf,
@@ -1563,6 +1564,166 @@ describe("the documents model's examples", () => {
     expect(
       ontologyReadText("General", { ontologyId: "o1", routed: false }),
     ).toBe("No route reads General: loads store it without reading it.");
+  });
+});
+
+describe("deep reads", () => {
+  const scanDoc = (read: FoundryDocument["read"]) =>
+    ({
+      id: "p",
+      mediaType: "application/pdf",
+      status: "uploaded",
+      read,
+    }) as FoundryDocument;
+  const quote = {
+    available: true,
+    pages: 3,
+    model: "claude-haiku-5-5",
+    estimateUsdMicros: "6000",
+    maxUsdMicros: "30000",
+    monthLeftUsdMicros: "10000000",
+  };
+
+  it("says a scan, a deep read under way, read and failed", () => {
+    expect(
+      fileRead(
+        scanDoc({
+          state: "FOUNDRY_FILE_READ_STATE_FAILED",
+          scanned: true,
+          error: {
+            code: "unsupported",
+            message: "Scanned PDF: no text to read",
+          },
+        }),
+      ),
+    ).toEqual({
+      state: "failed",
+      code: "unsupported",
+      message: "Scanned PDF: no text to read.",
+      scanned: true,
+    });
+    const deep = (read: FoundryDocument["read"]) =>
+      scanDoc({ mode: "FOUNDRY_FILE_READ_MODE_DEEP", scanned: true, ...read });
+    expect(
+      fileRead(deep({ state: "FOUNDRY_FILE_READ_STATE_READY", pages: 2 })),
+    ).toEqual({ state: "ready", pages: 2, deep: true });
+    expect(
+      fileRead(deep({ state: "FOUNDRY_FILE_READ_STATE_READING" })),
+    ).toEqual({ state: "reading", retrying: false, deep: true });
+    expect(
+      fileReadLabel(deep({ state: "FOUNDRY_FILE_READ_STATE_READY", pages: 2 })),
+    ).toBe("2 pages, read with AI");
+    expect(
+      fileReadLabel(deep({ state: "FOUNDRY_FILE_READ_STATE_READING" })),
+    ).toBe("Being read with AI…");
+    expect(
+      fileReadLabel(
+        deep({
+          state: "FOUNDRY_FILE_READ_STATE_FAILED",
+          error: { code: "unsupported", message: "no text" },
+        }),
+      ),
+    ).toBe("Couldn’t be read");
+    expect(
+      fileReadLabel(
+        scanDoc({
+          state: "FOUNDRY_FILE_READ_STATE_FAILED",
+          scanned: true,
+          error: {
+            code: "unsupported",
+            message: "Scanned PDF: no text to read",
+          },
+        }),
+      ),
+    ).toBe("Scanned: no text to read");
+  });
+
+  it("offers an owner or admin a deep read with its pages and cost", () => {
+    expect(deepReadOffer(quote, true)).toEqual({
+      kind: "offer",
+      again: false,
+      text: "claude-haiku-5-5 reads its 3 pages as pictures: about <$0.01, at most $0.03, of this month’s $10.00 left for reading PDFs with AI.",
+    });
+    expect(
+      deepReadOffer(
+        {
+          ...quote,
+          pages: 0,
+          model: "",
+          existing: "FOUNDRY_FILE_READ_STATE_FAILED",
+        },
+        true,
+      ),
+    ).toMatchObject({
+      kind: "offer",
+      again: true,
+      text: expect.stringMatching(
+        /^The workspace’s model reads each page as pictures/,
+      ),
+    });
+    expect(deepReadOffer(quote, false)).toEqual({
+      kind: "refused",
+      settings: false,
+      text: "An owner or admin can have Foundry read it with AI, a page at a time.",
+    });
+  });
+
+  it("says why not, or nothing", () => {
+    expect(deepReadOffer(undefined, true)).toEqual({ kind: "none" });
+    for (const unavailable of [
+      "FOUNDRY_DEEP_READ_UNAVAILABLE_DISABLED",
+      "FOUNDRY_DEEP_READ_UNAVAILABLE_NOT_SCANNED",
+    ] as const)
+      expect(deepReadOffer({ unavailable }, true)).toEqual({ kind: "none" });
+    for (const existing of [
+      "FOUNDRY_FILE_READ_STATE_READING",
+      "FOUNDRY_FILE_READ_STATE_READY",
+    ] as const)
+      expect(deepReadOffer({ ...quote, existing }, true)).toEqual({
+        kind: "none",
+      });
+    expect(deepReadOffer({ ...quote, available: false }, true)).toEqual({
+      kind: "none",
+    });
+    expect(
+      deepReadOffer(
+        { unavailable: "FOUNDRY_DEEP_READ_UNAVAILABLE_PROVIDER" },
+        false,
+      ),
+    ).toMatchObject({ kind: "refused", settings: true });
+    expect(
+      deepReadOffer(
+        {
+          unavailable: "FOUNDRY_DEEP_READ_UNAVAILABLE_NO_MODEL",
+          detail: "the key is unreadable",
+        },
+        true,
+      ),
+    ).toEqual({
+      kind: "refused",
+      settings: true,
+      text: "No model can read it with AI: the key is unreadable. Check Settings › AI models.",
+    });
+    expect(
+      deepReadOffer(
+        { unavailable: "FOUNDRY_DEEP_READ_UNAVAILABLE_NO_MODEL" },
+        true,
+      ),
+    ).toMatchObject({ text: expect.stringContaining("no AI provider") });
+    expect(
+      deepReadOffer(
+        {
+          unavailable: "FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET",
+          monthLeftUsdMicros: "20000",
+          maxUsdMicros: "30000",
+        },
+        true,
+      ),
+    ).toEqual({
+      kind: "refused",
+      settings: false,
+      text: "This month’s budget for reading PDFs with AI has $0.02 left, and this one may cost up to $0.03. It starts again on the 1st.",
+    });
   });
 });
 

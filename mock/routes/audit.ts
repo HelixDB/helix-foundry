@@ -1662,6 +1662,13 @@ const RECORDED: Record<
       resourceName: name,
     });
   },
+  [`POST ${W}/documents/{id}:deep-read`]: (req) => (body) => ({
+    action: "document_deep_read_started",
+    resourceType: "document",
+    resourceId: req.params.id!,
+    resourceName: body.document?.name,
+    fields: kept({ "document.set_id": body.document?.setId }),
+  }),
   [`POST ${W}/access/teams`]: (req) => (body) => ({
     action: "team_created",
     resourceType: "team",

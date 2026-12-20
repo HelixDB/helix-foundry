@@ -660,6 +660,10 @@ export const ACTION_LABELS: Record<
     label: "Cancelled a sync",
     area: "FOUNDRY_AUDIT_AREA_CONNECTORS",
   },
+  FOUNDRY_AUDIT_ACTION_DOCUMENT_DEEP_READ_STARTED: {
+    label: "Read a PDF with AI",
+    area: "FOUNDRY_AUDIT_AREA_DOCUMENTS",
+  },
 };
 
 // ---------------------------------------------------------------- Keys

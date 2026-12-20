@@ -40,6 +40,7 @@ import {
   formatDate,
   formatRelative,
 } from "../../kit";
+import { DeepReadCallout, isScan } from "../documents/deep-read";
 import { DocumentView, PdfReadCallout } from "../documents/document-view";
 import {
   deleteDocument,
@@ -353,7 +354,11 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
               />
             ) : (
               <div className="on-stack">
-                <PdfReadCallout document={d} />
+                {isScan(d) ? (
+                  <DeepReadCallout document={d} />
+                ) : (
+                  <PdfReadCallout document={d} />
+                )}
                 <DocumentView
                   workspaceId={id}
                   document={d}

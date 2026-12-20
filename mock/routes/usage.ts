@@ -5,7 +5,7 @@ import type {
 } from "../../src/shared/wfe";
 import { ok, type MockRoute } from "../http";
 import { config, isReply, membership, onReset } from "../state";
-import { systemSpend } from "./documents";
+import { deepReadUsage, systemSpend } from "./documents";
 import { MONTH_CAP_MICROS, monthSpend, monthSpendDays } from "./loads";
 import { ASK_LIMITS, spend, spendDays } from "./questions";
 import { ASSESSMENTS_CAP_MICROS, assessmentSpend } from "./workflows";
@@ -16,7 +16,9 @@ import { ASSESSMENTS_CAP_MICROS, assessmentSpend } from "./workflows";
 // started (./documents.ts, which spends none unless `eventSetAllowanceSpent`;
 // part of loads' spend, so the total counts it once), and questions'
 // settled spend and reservations (./questions.ts, $30, or prod's $15), and
-// review advice's (none: ../review-advice.ts is deterministic). Any member reads it.
+// review advice's (none: ../review-advice.ts is deterministic), and scanned
+// PDFs read with AI (./documents.ts deepReadUsage, listed unless deep reads
+// are off, in the total). Any member reads it.
 // Loads' and questions' spend also comes by UTC day (loads by their jobs'
 // creation, questions by their latest claim, the backend's charged_at, what
 // the month spent before on its first day), and the response carries the
@@ -105,7 +107,8 @@ export const usageRoutes: MockRoute[] = [
       const loads = monthSpend(m.workspaceId) + past.loads,
         questions = spend(m.workspaceId),
         questionsSpent = questions.spent + past.questions,
-        assessed = assessmentSpend(m.workspaceId);
+        assessed = assessmentSpend(m.workspaceId),
+        deep = deepReadUsage(m.workspaceId);
       const days: FoundryUsageDay[] = [
         ...[...loadDays].map(([day, micros]) => ({
           day,
@@ -132,7 +135,12 @@ export const usageRoutes: MockRoute[] = [
         usage: {
           monthStart: start.toISOString(),
           resetsAt: resets.toISOString(),
-          totalUsdMicros: String(loads + questionsSpent + assessed),
+          totalUsdMicros: String(
+            loads +
+              questionsSpent +
+              assessed +
+              Number(deep?.spentUsdMicros ?? 0),
+          ),
           tasks: [
             {
               task: "FOUNDRY_USAGE_TASK_LOADS",
@@ -164,6 +172,7 @@ export const usageRoutes: MockRoute[] = [
               reservedUsdMicros: "0",
               capUsdMicros: String(REVIEW_ADVICE_CAP_MICROS),
             },
+            ...(deep ? [deep] : []),
           ],
           days,
         },

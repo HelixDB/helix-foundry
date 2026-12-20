@@ -8,6 +8,7 @@ import type {
   ExtractionError,
   FoundryDocument,
   FoundryDocumentSet,
+  FoundryDeepReadQuote,
   FoundryFileReadState,
   FoundryLoad,
   FoundryReadKind,
@@ -262,10 +263,18 @@ export const readKindOf = (d: FoundryDocument): ReadKind | undefined =>
  * - none: no read to speak of: its upload didn't complete, it was deleted,
  *   or the WFE didn't say.
  */
+// `deep`: the read shown is a deep read (a scan read with AI); `scanned`:
+// the PDF is a scan, whose standard read found no text.
 export type FileRead =
-  | { state: "ready"; rows?: number; pages?: number }
-  | { state: "reading"; retrying: boolean }
-  | { state: "failed"; code: "too_large" | "unsupported"; message: string }
+  | { state: "ready"; rows?: number; pages?: number; deep?: true }
+  | { state: "reading"; retrying: boolean; deep?: true }
+  | {
+      state: "failed";
+      code: "too_large" | "unsupported";
+      message: string;
+      scanned?: true;
+      deep?: true;
+    }
   | { state: "none" };
 
 const STATES: Partial<
@@ -285,10 +294,14 @@ const STATES: Partial<
  * fileRead({ id: "d", status: "uploaded", read: { state: "FOUNDRY_FILE_READ_STATE_READY", rows: "12" } }); // { state: "ready", rows: 12 }
  * fileRead({ id: "d", status: "uploaded", read: { state: "FOUNDRY_FILE_READ_STATE_READY", pages: 3 } }); // { state: "ready", pages: 3 }
  * fileRead({ id: "d", status: "uploaded", read: { state: "FOUNDRY_FILE_READ_STATE_READING", retrying: true } }); // { state: "reading", retrying: true }
+ * fileRead({ id: "d", status: "uploaded", read: { state: "FOUNDRY_FILE_READ_STATE_READY", pages: 2, mode: "FOUNDRY_FILE_READ_MODE_DEEP" } }); // { state: "ready", pages: 2, deep: true }
  * fileRead({ id: "d" }); // { state: "none" }
  */
 export function fileRead(d: FoundryDocument): FileRead {
   const r = d.read;
+  const deep = r?.mode === "FOUNDRY_FILE_READ_MODE_DEEP" && {
+    deep: true as const,
+  };
   switch (
     d.status === "uploaded"
       ? STATES[r?.state ?? "FOUNDRY_FILE_READ_STATE_UNSPECIFIED"]
@@ -300,10 +313,11 @@ export function fileRead(d: FoundryDocument): FileRead {
         state: "ready",
         ...(Number.isFinite(rows) && { rows }),
         ...(r?.pages !== undefined && { pages: r.pages }),
+        ...deep,
       };
     }
     case "reading":
-      return { state: "reading", retrying: !!r?.retrying };
+      return { state: "reading", retrying: !!r?.retrying, ...deep };
     case "failed": {
       const code = r?.error?.code === "too_large" ? "too_large" : "unsupported",
         message = r?.error?.message;
@@ -322,6 +336,8 @@ export function fileRead(d: FoundryDocument): FileRead {
                   ? "Fix it where it is kept, and the next sync reads it again."
                   : "Upload a fixed file."
               }`,
+        ...(r?.scanned && { scanned: true as const }),
+        ...deep,
       };
     }
     case undefined:
@@ -359,12 +375,18 @@ export function fileReadLabel(d: FoundryDocument): string | undefined {
       return r.rows !== undefined
         ? plural(r.rows, "row")
         : r.pages !== undefined
-          ? plural(r.pages, "page")
+          ? plural(r.pages, "page") + (r.deep ? ", read with AI" : "")
           : "Read";
     case "reading":
-      return r.retrying ? "Waiting to be read again" : "Being read…";
+      return r.retrying
+        ? "Waiting to be read again"
+        : r.deep
+          ? "Being read with AI…"
+          : "Being read…";
     case "failed":
-      return "Couldn’t be read";
+      return r.scanned && !r.deep
+        ? "Scanned: no text to read"
+        : "Couldn’t be read";
     case "none":
       return undefined;
   }
@@ -1183,6 +1205,73 @@ export function formatBytes(n: number | string | undefined) {
 export function formatUsd(micros: number | string | undefined) {
   const usd = Number(micros || 0) / 1e6;
   return usd === 0 ? "$0" : usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`;
+}
+
+/** What a scanned PDF's page says of reading it with AI: `deepReadOffer`. */
+export type DeepReadOffer =
+  | { kind: "offer"; text: string; again: boolean }
+  | { kind: "refused"; text: string; settings: boolean }
+  | { kind: "none" };
+
+/**
+ * What a scanned PDF's page says of reading it with AI (a deep read), from
+ * its quote: an offer with its pages and cost, for an owner or admin
+ * (`manage`), again after a deep read failed; why not, where something can
+ * be done about it (the provider, the model, the month's budget), with
+ * `settings` when Settings › AI models is where; or nothing: deep reads
+ * off here, no scan, a deep read under way or done. A member is told an
+ * owner or admin can.
+ *
+ * @example
+ * deepReadOffer({ available: true, pages: 3, model: "claude-haiku-5-5", estimateUsdMicros: "6000", maxUsdMicros: "30000", monthLeftUsdMicros: "10000000" }, true);
+ * // { kind: "offer", again: false, text: "claude-haiku-5-5 reads its 3 pages as pictures: about <$0.01, at most $0.03, of this month’s $10.00 left for reading PDFs with AI." }
+ * deepReadOffer({ unavailable: "FOUNDRY_DEEP_READ_UNAVAILABLE_DISABLED" }, true); // { kind: "none" }
+ */
+export function deepReadOffer(
+  quote: FoundryDeepReadQuote | undefined,
+  manage: boolean,
+): DeepReadOffer {
+  const none = { kind: "none" } as const;
+  if (
+    !quote ||
+    quote.existing === "FOUNDRY_FILE_READ_STATE_READING" ||
+    quote.existing === "FOUNDRY_FILE_READ_STATE_READY"
+  )
+    return none;
+  const refused = (text: string, settings = false) =>
+    ({ kind: "refused", text, settings }) as const;
+  switch (quote.unavailable ?? "FOUNDRY_DEEP_READ_UNAVAILABLE_UNSPECIFIED") {
+    case "FOUNDRY_DEEP_READ_UNAVAILABLE_DISABLED":
+    case "FOUNDRY_DEEP_READ_UNAVAILABLE_NOT_SCANNED":
+      return none;
+    case "FOUNDRY_DEEP_READ_UNAVAILABLE_PROVIDER":
+      return refused(
+        "To read a scan with AI, the workspace’s provider must read pictures: Claude, OpenAI, Azure OpenAI or Amazon Bedrock, chosen in Settings › AI models.",
+        true,
+      );
+    case "FOUNDRY_DEEP_READ_UNAVAILABLE_NO_MODEL":
+      return refused(
+        `No model can read it with AI: ${quote.detail || "the workspace has no AI provider"}. Check Settings › AI models.`,
+        true,
+      );
+    case "FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET":
+      return refused(
+        `This month’s budget for reading PDFs with AI has ${formatUsd(quote.monthLeftUsdMicros)} left, and this one may cost up to ${formatUsd(quote.maxUsdMicros)}. It starts again on the 1st.`,
+      );
+    case "FOUNDRY_DEEP_READ_UNAVAILABLE_UNSPECIFIED":
+      if (!quote.available) return none;
+      if (!manage)
+        return refused(
+          "An owner or admin can have Foundry read it with AI, a page at a time.",
+        );
+      return {
+        kind: "offer",
+        again: quote.existing === "FOUNDRY_FILE_READ_STATE_FAILED",
+        text: `${quote.model || "The workspace’s model"} reads ${
+          quote.pages ? `its ${plural(quote.pages, "page")}` : "each page"
+        } as pictures: about ${formatUsd(quote.estimateUsdMicros)}, at most ${formatUsd(quote.maxUsdMicros)}, of this month’s ${formatUsd(quote.monthLeftUsdMicros)} left for reading PDFs with AI.`,
+      };
+  }
 }
 
 // ---------------------------------------------------------------- Highlights

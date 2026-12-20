@@ -10,6 +10,10 @@ import { formatBytes, isEventSource } from "../data/model";
 import { formatUsd } from "../documents/model";
 import { TASKS, USAGE_WARNING, capBars, usageView, type Level } from "./usage";
 
+// What a task's reservation holds money for.
+const heldFor = (task: string) =>
+  TASKS.find((t) => t.task === task)?.heldFor ?? "work running";
+
 // Settings › Limits' content, pure (in test:coverage): one table of rows,
 // each a limit's name, what is used of it when something counts against
 // it, and the limit. This month's spend against each monthly cap
@@ -229,12 +233,12 @@ export function limitsView(
           held: b.heldPct / 100,
           level: b.level,
           ...(b.held > 0 && {
-            note: `${formatUsd(b.held)} held for questions running`,
+            note: `${formatUsd(b.held)} held for ${heldFor(b.task)}`,
           }),
-          said: `${b.value}${b.held > 0 ? `, ${formatUsd(b.held)} held for questions running` : ""}, ${b.status}`,
+          said: `${b.value}${b.held > 0 ? `, ${formatUsd(b.held)} held for ${heldFor(b.task)}` : ""}, ${b.status}`,
         },
       }))
-    : TASKS.map((t) => ({
+    : TASKS.filter((t) => !t.whenSent).map((t) => ({
         key: t.task,
         label: t.label,
         hint: t.within ? "Part of Loads’ cap" : t.hint,

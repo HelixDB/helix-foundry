@@ -14,9 +14,19 @@ export const MAX_PAGES = 150;
 /** The most text a PDF's read may give, in UTF-8 bytes (`max_text_bytes`). */
 export const MAX_TEXT_BYTES = 1_048_576;
 
+// A failed read keeps the pages it counted (a scan's), as the WFE keeps
+// them for a deep read's quote.
 export type PdfRead =
   | { ok: true; text: string; pages: number }
-  | { ok: false; code: "too_large" | "unsupported"; message: string };
+  | {
+      ok: false;
+      code: "too_large" | "unsupported";
+      message: string;
+      pages?: number;
+    };
+
+/** The standard read's words for a PDF with no text on any page. */
+export const SCANNED_PDF = "Scanned PDF: no text to read";
 
 const unsupported = (message: string): PdfRead => ({
   ok: false,
@@ -68,7 +78,7 @@ export async function readPdfText(bytes: Buffer): Promise<PdfRead> {
   if (!pages)
     return unsupported("the PDF's pages could not be read; it may be damaged");
   if (pages.every((p) => !p))
-    return unsupported("Scanned PDF: no text to read");
+    return { ...unsupported(SCANNED_PDF), pages: pages.length };
   const text = pages.join("\f");
   return Buffer.byteLength(text) > MAX_TEXT_BYTES
     ? {
@@ -77,6 +87,35 @@ export async function readPdfText(bytes: Buffer): Promise<PdfRead> {
         message: `the PDF's text is more than ${MAX_TEXT_BYTES >> 10} KiB, which is as much of a document as Helix reads`,
       }
     : { ok: true, text, pages: pages.length };
+}
+
+/**
+ * What the WFE's deep read stands in for here: the workspace's model
+ * writing each page's text from its picture. The mock has no model, so a
+ * scan's pages read as an order form's, each normalised as the WFE stores
+ * a page and joined by form feeds, as the standard read's text is.
+ *
+ * @example
+ * deepReadText(2).split("\f").length; // 2
+ */
+export function deepReadText(pages: number): string {
+  return Array.from({ length: pages }, (_, i) =>
+    normalizePage(
+      (i === 0
+        ? [
+            "ORDER FORM",
+            "Customer: Globex Corporation",
+            "Plan: Analytics, Enterprise rate, 250 seats",
+            "Term: 12 months from 1 December 2026",
+          ]
+        : [
+            `Page ${i + 1} of ${pages}`,
+            "Signed for Acme Corp: Ada Lovelace, 2 March 2026",
+            "Signed for Globex Corporation: Hank Scorpio, 3 March 2026",
+          ]
+      ).join("\n"),
+    ),
+  ).join("\f");
 }
 
 /**

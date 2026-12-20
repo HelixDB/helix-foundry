@@ -10,6 +10,7 @@ import type {
   DocumentSetResponse,
   DocumentUpload,
   FoundryDocument,
+  GetFoundryDeepReadQuoteResponse,
   ListDocumentSetsResponse,
   ListDocumentsQuery,
   ListDocumentsResponse,
@@ -207,6 +208,16 @@ export const documentQueries = {
       ),
     }),
   }),
+  /**
+   * Whether a scanned PDF can be read with AI (a deep read), and what it
+   * would cost: under the document's key, so its refreshes read it again.
+   */
+  deepRead: (ws: string, id: string) => ({
+    queryKey: [ws, "documents", id, "deep-read"],
+    queryFn: async () =>
+      (await api<GetFoundryDeepReadQuoteResponse>(`${doc(ws, id)}:deep-read`))
+        .quote ?? {},
+  }),
   /** Any document of the workspace, with the ontology's current load's extraction. */
   document: (ws: string, o: string, id: string) => ({
     queryKey: [ws, "ontology", o, "document", id],
@@ -293,6 +304,14 @@ export const renameDocument = (ws: string, id: string, name: string) =>
     { name } satisfies UpdateDocumentRequest,
     "PATCH",
   );
+
+/**
+ * Asks for a scanned PDF's deep read: the workspace's model reads its pages
+ * as pictures, a page at a time, within the month's budget for it. The
+ * document comes back being read with AI, and loads wait for it.
+ */
+export const startDeepRead = (ws: string, id: string) =>
+  api<DocumentResponse>(`${doc(ws, id)}:deep-read`, {}, "POST");
 
 export const deleteDocument = (ws: string, id: string) =>
   api<DocumentResponse>(doc(ws, id), undefined, "DELETE");
