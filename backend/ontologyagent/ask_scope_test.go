@@ -22,7 +22,7 @@ func scoped(t *testing.T, scope string) []byte {
 
 // withScope is a budget_exhausted result recording scope.
 func withScope(scope string) string {
-	return `{"status":"budget_exhausted","queries":[],"scope":` + scope + `,` + askUsage + `}`
+	return `{"status":"budget_exhausted","limit":"steps","queries":[],"scope":` + scope + `,` + askUsage + `}`
 }
 
 // The spec's three records (build-L3.md §2.3), one of each mode.
@@ -335,7 +335,7 @@ func TestDecodeAskResultScope(t *testing.T) {
 
 	// A whole version's result, and every result before 4.48.0, has none.
 	t.Run("has none where none is recorded", func(t *testing.T) {
-		for _, raw := range []string{withScope("null"), `{"status":"budget_exhausted","queries":[],` + askUsage + `}`} {
+		for _, raw := range []string{withScope("null"), `{"status":"budget_exhausted","limit":"steps","queries":[],` + askUsage + `}`} {
 			got, err := DecodeAskResult([]byte(raw))
 			if err != nil || got.Scope != nil || got.ScopeErr != nil {
 				t.Fatalf("%s: %+v, %v", raw, got, err)
@@ -400,7 +400,7 @@ func TestGapKind(t *testing.T) {
 		}
 		for _, raw := range []string{
 			unknown,
-			`{"status":"budget_exhausted","kind":"absent","queries":[],` + askUsage + `}`,
+			`{"status":"budget_exhausted","limit":"steps","kind":"absent","queries":[],` + askUsage + `}`,
 			strings.Replace(answered(citeEveryTarget), `"status":"answered",`, `"status":"answered","kind":"not_opened",`, 1),
 		} {
 			if got, err := DecodeAskResult([]byte(raw)); err == nil {

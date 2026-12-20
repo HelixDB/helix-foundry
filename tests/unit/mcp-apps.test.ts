@@ -579,6 +579,7 @@ describe("an ontology with subgraphs", () => {
           status: "failed",
           result: {
             status: "budget_exhausted",
+            limit: "steps",
             queries: [],
             usage: USAGE,
             scope: ROUTED,
@@ -586,7 +587,7 @@ describe("an ontology with subgraphs", () => {
         },
       }),
     );
-    expect(html).toContain("Stopped at this question’s limit");
+    expect(html).toContain("Stopped at its step limit");
     expect(tags(html)).toEqual(["billing", "core", "Widened"]);
   });
 

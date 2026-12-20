@@ -3237,6 +3237,7 @@ describe("subgraph scopes", () => {
         for (const ended of [
           {
             status: "budget_exhausted",
+            limit: "steps",
             queries: [],
             usage: USAGE,
             scope: record,
