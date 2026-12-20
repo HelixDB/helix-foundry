@@ -157,7 +157,7 @@ func New(d Deps) (*Task, error) {
 	enrich.Pro = d.Plans
 	t.runner = &runner{
 		db: d.DB, dbs: d.Databases, boosts: d.Boosts, agent: agent, ai: resolver, documents: document.New(client, bucket), cfg: d.Cfg, bucket: bucket, workerID: workerID, now: time.Now,
-		syncWait: boostSyncWait, syncPoll: boostSyncPoll, enrichment: enrich, maxRequestBytes: ontologyagent.MaxRequestBytes,
+		syncWait: boostSyncWait, syncPoll: boostSyncPoll, yieldAfter: deleteYieldAfter, yieldCheck: deleteYieldCheck, deleteWindow: deleteWindow, enrichment: enrich, maxRequestBytes: ontologyagent.MaxRequestBytes,
 		snapshots: &ontologyagent.SnapshotCache{
 			DB: d.DB, Snapshots: snapshots, WorkDir: cfg.Agent.WorkDir, Dir: ontologyagent.GraphCache,
 			MaxBytes: cfg.Agent.MaxWorkBytes, KeepBytes: cfg.Agent.CacheKeepBytes, Now: time.Now,
@@ -536,6 +536,12 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 	case stopping:
 		// Interrupted, not refused: a streak of indexes still building goes on.
 		retryAt := t.now().Add(t.cfg.RetryBackoff)
+		outcome.RetryAt, outcome.Uncounted, outcome.Error = &retryAt, true, f.Message
+		outcome.IndexesPendingSince = job.IndexesPendingSince
+	case f.Yielded:
+		// It did nothing wrong: queued again at once, it goes behind the job it
+		// gave its slot to, which has been due longer.
+		retryAt := t.now()
 		outcome.RetryAt, outcome.Uncounted, outcome.Error = &retryAt, true, f.Message
 		outcome.IndexesPendingSince = job.IndexesPendingSince
 	case f.Busy:

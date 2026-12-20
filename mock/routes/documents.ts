@@ -19,8 +19,11 @@ import type {
   FoundryDocument,
   FoundryDocumentSet,
   FoundryDocumentSource,
+  FoundryDeepReadQuote,
+  FoundryDeepReadUnavailable,
   FoundryFileRead,
   FoundryReadKind,
+  GetFoundryDeepReadQuoteResponse,
   ListDocumentSetsResponse,
   ListDocumentsResponse,
   MoveDocumentRequest,
@@ -32,7 +35,13 @@ import { isRouted } from "../graph/scope";
 import { takesPieces } from "../event-pieces";
 import { transcriptText } from "../../src/shared/transcript";
 import { blankMdx } from "../mdx";
-import { readPdfText, textPdf, type PdfRead } from "../pdf-text";
+import {
+  SCANNED_PDF,
+  deepReadText,
+  readPdfText,
+  textPdf,
+  type PdfRead,
+} from "../pdf-text";
 import { readTableFile, type Row, type TableRead } from "../table-files";
 import {
   fail,
@@ -57,7 +66,13 @@ import {
   documentArrived,
   type Arrival,
 } from "./loads";
-import { aiRefusal } from "./ai";
+import {
+  aiKind,
+  aiModel,
+  aiRefusal,
+  aiSource,
+  foundryPrecondition,
+} from "./ai";
 import { advanceSyncs, connectionKind, connectionName } from "./data";
 import type { MockSourceDocument, MockStream } from "./data-sources";
 import { isScope, ontologyOf, workspaceOntologies } from "./ontologies";
@@ -119,6 +134,19 @@ import { manages } from "./workspaces";
 //   ontology first (the WFE locks them by created_at, id). With
 //   `ontologyDatabaseHidden` the caller may write no database: each is
 //   SKIPPED.
+// - A scanned PDF (its read failed as SCANNED_PDF, keeping its pages) may be
+//   read with AI, the WFE's deep read: GET :deep-read is its quote (its
+//   pages at DEEP_PAGE_MICROS each, at most DEEP_WORST_PAGE_MICROS, on the
+//   workspace's extraction model, against DEEP_READ_CAP_MICROS a month),
+//   POST asks for it (owners and admins), which reads for twice
+//   `documentReadMs` and gives deepReadText's order form. The deep read
+//   then takes the standard one's place: the document reads as it, loads
+//   wait for it, and those that recorded it failed read it again
+//   (`rereading`). Knobs: `deepReadUnavailable` ("DISABLED", "PROVIDER",
+//   "NO_MODEL") says why not, as the WFE's quote does (a workspace with no
+//   provider is NO_MODEL, Ollama, a compatible server or Cohere PROVIDER),
+//   `deepReadOutcome: "fail"` finds no text, and `deepReadSpentUsdMicros`
+//   is what the month spent already.
 // - With MOCK_DOCUMENT_FIXTURES set (pnpm dev:mock sets it), Acme's General
 //   holds a CSV, a JSON and a PDF document from the start, read, to show
 //   their viewers, a scanned PDF whose read failed, and a call's WebVTT
@@ -241,6 +269,11 @@ type Knobs = {
   // as if work no person started had, or the workspace's share for all its
   // API sources were spent: its syncs write and trim no documents.
   eventSetAllowanceSpent?: boolean;
+  // A scanned PDF's deep read: why its quote says no, a deep read that
+  // finds no text, and what the month spent on them already.
+  deepReadUnavailable?: "DISABLED" | "PROVIDER" | "NO_MODEL";
+  deepReadOutcome?: "fail";
+  deepReadSpentUsdMicros?: number;
 };
 const knobs = config as typeof config & Knobs;
 
@@ -385,6 +418,20 @@ const READ_MS = 1500;
 // PDFs whose read hadn't finished when their upload completed: once it has,
 // their set's readers read them (wakeReads).
 const waking = new Set<string>();
+// Each scanned PDF's deep read, by document id: as `reads`, with what it
+// spent, its pages and its month; it takes the standard read's place.
+const deepReads = new Map<
+  string,
+  { at: number; result: PdfRead; pages: number; usdMicros: number }
+>();
+// Deep reads whose loads recorded the scan failed, for good: they read it
+// again once its text is read (wakeReads).
+const rereading = new Set<string>();
+// A deep read's page on the mock's Claude extraction model: typical, and
+// at worst (its every page writing the most a call may), and its month.
+const DEEP_PAGE_MICROS = 580;
+const DEEP_WORST_PAGE_MICROS = 2_228;
+const DEEP_READ_CAP_MICROS = 10_000_000;
 // What each load read from each document, by load and document id.
 const extractions = new Map<string, DocumentExtraction>();
 const readKey = (loadId: string, documentId: string) =>
@@ -463,10 +510,104 @@ export function joinLoad(
   members.set(loadId, held);
 }
 
-/** What reading a table file or a PDF has come to now. */
+/**
+ * What reading a table file or a PDF has come to now: its deep read's
+ * once it has one (being read until then), else its standard read's.
+ */
 function readOf(d: StoredDocument) {
-  const r = reads.get(d.id);
+  const r = deepReads.get(d.id) ?? reads.get(d.id);
   return !r || r.at > Date.now() ? undefined : r.result;
+}
+/** The standard read of a PDF that found it a scan, with its pages. */
+function scanOf(d: StoredDocument): { pages?: number } | undefined {
+  const read = reads.get(d.id);
+  if (!read || read.at > Date.now()) return undefined;
+  const r = read.result;
+  return !r.ok && r.message === SCANNED_PDF
+    ? { pages: "pages" in r ? r.pages : undefined }
+    : undefined;
+}
+/** What the workspace's deep reads spent this month, and what live ones hold back. */
+function deepReadSpend(ws: string) {
+  let spent = knobs.deepReadSpentUsdMicros ?? 0,
+    held = 0;
+  for (const [id, r] of deepReads) {
+    if (documents.get(id)?.workspaceId !== ws) continue;
+    if (r.at > Date.now()) held += r.pages * DEEP_WORST_PAGE_MICROS;
+    else spent += r.usdMicros;
+  }
+  return { spent, held };
+}
+/**
+ * For ./usage.ts: deep reads' month, as GetFoundryUsage lists it where they
+ * are on; undefined where they are off.
+ */
+export function deepReadUsage(ws: string) {
+  if (knobs.deepReadUnavailable === "DISABLED") return undefined;
+  const { spent, held } = deepReadSpend(ws);
+  return {
+    task: "FOUNDRY_USAGE_TASK_DEEP_READS" as const,
+    spentUsdMicros: String(spent),
+    reservedUsdMicros: String(held),
+    capUsdMicros: String(DEEP_READ_CAP_MICROS),
+  };
+}
+
+/**
+ * A scanned PDF's quote, as the WFE's GetFoundryDeepReadQuote says it: why
+ * not, else its pages and cost against the month's budget.
+ */
+function deepReadQuote(d: StoredDocument): FoundryDeepReadQuote {
+  const scan = scanOf(d),
+    deep = deepReads.get(d.id),
+    pages = deep?.pages ?? scan?.pages ?? 0,
+    kind = aiKind(d.workspaceId);
+  let unavailable: FoundryDeepReadUnavailable = knobs.deepReadUnavailable
+    ? `FOUNDRY_DEEP_READ_UNAVAILABLE_${knobs.deepReadUnavailable}`
+    : aiSource(d.workspaceId) === "none"
+      ? "FOUNDRY_DEEP_READ_UNAVAILABLE_NO_MODEL"
+      : kind === "FOUNDRY_AI_KIND_OLLAMA" ||
+          kind === "FOUNDRY_AI_KIND_OPENAI_COMPATIBLE" ||
+          kind === "FOUNDRY_AI_KIND_COHERE"
+        ? "FOUNDRY_DEEP_READ_UNAVAILABLE_PROVIDER"
+        : "FOUNDRY_DEEP_READ_UNAVAILABLE_UNSPECIFIED";
+  if (unavailable === "FOUNDRY_DEEP_READ_UNAVAILABLE_UNSPECIFIED" && !scan)
+    unavailable = "FOUNDRY_DEEP_READ_UNAVAILABLE_NOT_SCANNED";
+  const priced =
+    unavailable === "FOUNDRY_DEEP_READ_UNAVAILABLE_UNSPECIFIED" ||
+    unavailable === "FOUNDRY_DEEP_READ_UNAVAILABLE_NOT_SCANNED";
+  const { spent, held } = deepReadSpend(d.workspaceId),
+    left = Math.max(DEEP_READ_CAP_MICROS - spent - held, 0),
+    max = pages * DEEP_WORST_PAGE_MICROS;
+  if (unavailable === "FOUNDRY_DEEP_READ_UNAVAILABLE_UNSPECIFIED" && max > left)
+    unavailable = "FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET";
+  const existing = !deep
+    ? undefined
+    : deep.at > Date.now()
+      ? "FOUNDRY_FILE_READ_STATE_READING"
+      : deep.result.ok
+        ? "FOUNDRY_FILE_READ_STATE_READY"
+        : "FOUNDRY_FILE_READ_STATE_FAILED";
+  return {
+    available:
+      unavailable === "FOUNDRY_DEEP_READ_UNAVAILABLE_UNSPECIFIED" &&
+      existing !== "FOUNDRY_FILE_READ_STATE_READING" &&
+      existing !== "FOUNDRY_FILE_READ_STATE_READY",
+    ...(unavailable !== "FOUNDRY_DEEP_READ_UNAVAILABLE_UNSPECIFIED" && {
+      unavailable,
+    }),
+    ...(unavailable === "FOUNDRY_DEEP_READ_UNAVAILABLE_NO_MODEL" && {
+      detail: "the workspace has no AI provider",
+    }),
+    ...(pages && { pages }),
+    ...(priced && {
+      model: aiModel(d.workspaceId, "extract") ?? "",
+      estimateUsdMicros: String(pages * DEEP_PAGE_MICROS),
+      maxUsdMicros: String(max),
+      monthLeftUsdMicros: String(left),
+    }),
+    ...(existing && { existing }),
+  };
 }
 /** A PDF's text, once its read succeeded. */
 function pdfText(d: StoredDocument) {
@@ -809,12 +950,28 @@ function readState(d: StoredDocument): FoundryFileRead | null {
     error: null,
     retrying: false,
   } as const;
-  const r = readOf(d);
+  const r = readOf(d),
+    deep = deepReads.get(d.id),
+    // A scan, by its standard read, or once it has a deep read.
+    scanned = !!deep || !!scanOf(d),
+    failedPages = r && !r.ok && "pages" in r ? Number(r.pages) || 0 : 0,
+    extra: Partial<FoundryFileRead> = deep
+      ? {
+          scanned: true,
+          mode: "FOUNDRY_FILE_READ_MODE_DEEP",
+          pages: deep.pages,
+          ...(deep.at <= Date.now() && { usdMicros: String(deep.usdMicros) }),
+        }
+      : {
+          ...(scanned && { scanned: true }),
+          ...(failedPages ? { pages: failedPages } : {}),
+        };
   return !r
-    ? { ...base, state: "FOUNDRY_FILE_READ_STATE_READING" }
+    ? { ...base, ...extra, state: "FOUNDRY_FILE_READ_STATE_READING" }
     : r.ok
       ? {
           ...base,
+          ...extra,
           state: "FOUNDRY_FILE_READ_STATE_READY",
           ...("rows" in r
             ? { rows: String(r.rows.length) }
@@ -822,6 +979,7 @@ function readState(d: StoredDocument): FoundryFileRead | null {
         }
       : {
           ...base,
+          ...extra,
           state: "FOUNDRY_FILE_READ_STATE_FAILED",
           error: { code: r.code, message: r.message },
         };
@@ -933,6 +1091,22 @@ export function wakeReads() {
     // Woken already, by a call within this one, or still being read.
     if (!waking.has(id) || (d?.status === "uploaded" && !readOf(d))) continue;
     waking.delete(id);
+    // A scan's deep read found its text: every load that recorded it
+    // failed for its read reads it again, as the WFE makes that failure
+    // retryable.
+    if (rereading.delete(id) && d && readOf(d)?.ok)
+      for (const [key, x] of extractions)
+        if (
+          key.endsWith(`\u001f${id}`) &&
+          x.status === "failed" &&
+          x.error &&
+          !x.error.retryable &&
+          (x.error.code === "too_large" || x.error.code === "unsupported")
+        )
+          extractions.set(key, {
+            ...x,
+            error: { ...x.error, retryable: true },
+          });
     if (d?.status === "uploaded") fanOut(d, d.source ? "sync" : "person");
   }
 }
@@ -959,6 +1133,8 @@ function removeSourceDocument(d: StoredDocument) {
   contents.delete(d.id);
   reads.delete(d.id);
   waking.delete(d.id);
+  deepReads.delete(d.id);
+  rereading.delete(d.id);
 }
 
 // ---------------------------------------------------------------- For ./data.ts
@@ -1385,6 +1561,84 @@ export const documentRoutes: MockRoute[] = [
   },
   {
     method: "GET",
+    path: `${WS}/documents/{id}:deep-read`,
+    handle: (req) => {
+      const d = find(req, false);
+      if (!isDocument(d)) return d;
+      return ok({
+        quote: deepReadQuote(d),
+      } satisfies GetFoundryDeepReadQuoteResponse);
+    },
+  },
+  {
+    method: "POST",
+    path: `${WS}/documents/{id}:deep-read`,
+    handle: (req) => {
+      const d = find(req, true);
+      if (!isDocument(d)) return d;
+      const quote = deepReadQuote(d),
+        live =
+          quote.existing === "FOUNDRY_FILE_READ_STATE_READING" ||
+          quote.existing === "FOUNDRY_FILE_READ_STATE_READY";
+      if (live)
+        return ok({ document: toDocument(d) } satisfies DocumentResponse);
+      switch (quote.unavailable) {
+        case undefined:
+          break;
+        case "FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET":
+          return foundryPrecondition(
+            d.workspaceId,
+            "FOUNDRY_DEEP_READ_BUDGET",
+            "this month's budget for reading PDFs with AI has too little left for this one; it starts again on the 1st",
+          );
+        case "FOUNDRY_DEEP_READ_UNAVAILABLE_DISABLED":
+          return foundryPrecondition(
+            d.workspaceId,
+            "FOUNDRY_DEEP_READ_UNAVAILABLE",
+            "reading PDFs with AI is off here",
+          );
+        case "FOUNDRY_DEEP_READ_UNAVAILABLE_PROVIDER":
+          return foundryPrecondition(
+            d.workspaceId,
+            "FOUNDRY_DEEP_READ_UNAVAILABLE",
+            "the workspace's AI provider can't read pictures here; choose Claude, OpenAI, Azure OpenAI or Amazon Bedrock in Settings › AI models",
+          );
+        case "FOUNDRY_DEEP_READ_UNAVAILABLE_NOT_SCANNED":
+          return foundryPrecondition(
+            d.workspaceId,
+            "FOUNDRY_DEEP_READ_UNAVAILABLE",
+            "only a scanned PDF, one whose text couldn't be read, is read with AI",
+          );
+        default:
+          return foundryPrecondition(
+            d.workspaceId,
+            "FOUNDRY_DEEP_READ_UNAVAILABLE",
+            `no model can read it: ${quote.detail}`,
+          );
+      }
+      const pages = quote.pages || 1,
+        text = deepReadText(pages);
+      deepReads.set(d.id, {
+        at: Date.now() + 2 * (knobs.documentReadMs ?? READ_MS),
+        pages,
+        usdMicros: pages * DEEP_PAGE_MICROS,
+        result:
+          knobs.deepReadOutcome === "fail"
+            ? {
+                ok: false,
+                code: "unsupported",
+                message: "Helix's AI found no text on any page",
+                pages,
+              }
+            : { ok: true, text, pages },
+      });
+      waking.add(d.id);
+      rereading.add(d.id);
+      return ok({ document: toDocument(d) } satisfies DocumentResponse);
+    },
+  },
+  {
+    method: "GET",
     path: `${WS}/documents`,
     handle: (req) => {
       const m = caller(req, false);
@@ -1559,6 +1813,8 @@ export const documentRoutes: MockRoute[] = [
       contents.delete(d.id);
       reads.delete(d.id);
       waking.delete(d.id);
+      deepReads.delete(d.id);
+      rereading.delete(d.id);
       return ok({ document: toDocument(d) } satisfies DocumentResponse);
     },
   },
@@ -1989,12 +2245,17 @@ onReset(() => {
   contents.clear();
   reads.clear();
   waking.clear();
+  deepReads.clear();
+  rereading.clear();
   extractions.clear();
   unresolvedNames.clear();
   members.clear();
   legacy = 0;
   delete knobs.documentUploadFailures;
   delete knobs.documentReadMs;
+  delete knobs.deepReadUnavailable;
+  delete knobs.deepReadOutcome;
+  delete knobs.deepReadSpentUsdMicros;
   delete knobs.legacyDocumentSets;
   delete knobs.documentsPerStream;
   delete knobs.eventSetAllowanceSpent;

@@ -276,6 +276,10 @@ export type AnalyticsEvents = {
     reason: "too_large" | "unsupported" | "error";
   };
   document_moved: undefined;
+  // A scanned PDF read with AI: asked for, or refused (the month's budget,
+  // no model that reads pictures).
+  document_deep_read_started: undefined;
+  document_deep_read_refused: { reason: Refusal };
   document_set_created: undefined;
   // Connecting a source by signing in at the provider: its button, as the
   // page leaves for the provider (to a new connection or signing one in

@@ -28,6 +28,7 @@ type usageStore struct {
 	questions foundrymodel.FoundryQuestionSpend
 	assessed  int64
 	advised   int64
+	deep      foundrymodel.FoundryDeepReadSpend
 	days      []foundrymodel.FoundryUsageDay
 	failing   string
 	asked     []string
@@ -74,6 +75,13 @@ func (s *usageStore) SumFoundryReviewAdviceSpend(_ context.Context, ws string, m
 		return 0, s.ask("advice", ws, month)
 	}
 	return s.advised, s.ask("advice", ws, month)
+}
+
+func (s *usageStore) SumFoundryDeepReadSpend(_ context.Context, ws string, budget foundrymodel.FoundryDeepReadBudget) (foundrymodel.FoundryDeepReadSpend, error) {
+	if ws != "ws-1" {
+		return foundrymodel.FoundryDeepReadSpend{}, s.ask("deep", ws, budget.Since)
+	}
+	return s.deep, s.ask("deep", ws, budget.Since)
 }
 
 func (s *usageStore) ListFoundryUsageDays(_ context.Context, ws string, since time.Time) ([]foundrymodel.FoundryUsageDay, error) {
@@ -209,6 +217,27 @@ func TestGetFoundryUsage(t *testing.T) {
 		store := &usageStore{days: []foundrymodel.FoundryUsageDay{{Day: monthOf(time.Now()), Task: "advice", USDMicros: 1}}}
 		if _, err := usageService(store).GetFoundryUsage(ctx, &foundryv1.GetFoundryUsageRequest{WorkspaceId: "ws-1"}); status.Code(err) != codes.Internal {
 			t.Fatalf("err = %v", err)
+		}
+	})
+
+	// Deep reads count where they are on: their spend in the total, what
+	// live ones hold back beside it.
+	t.Run("counts deep reads where they are on", func(t *testing.T) {
+		store := &usageStore{deep: foundrymodel.FoundryDeepReadSpend{SpentMicros: 700_000, ReservedMicros: 90_000}}
+		svc := usageService(store)
+		svc.deps.Cfg.Foundry.Documents.DeepRead.Enabled = true
+		svc.deps.Cfg.Foundry.Documents.DeepRead.MonthlyUSD = 10
+		out, err := svc.GetFoundryUsage(ctx, &foundryv1.GetFoundryUsageRequest{WorkspaceId: "ws-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := out.GetUsage()
+		if u.GetTotalUsdMicros() != 700_000 {
+			t.Fatalf("total = %d", u.GetTotalUsdMicros())
+		}
+		got := entries(u)
+		if want := entry(foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_DEEP_READS, 700_000, 90_000, 10_000_000); got[len(got)-1] != want {
+			t.Fatalf("entries = %q", got)
 		}
 	})
 

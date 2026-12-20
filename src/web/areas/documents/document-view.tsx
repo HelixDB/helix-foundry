@@ -116,12 +116,18 @@ export function PdfReadCallout({ document: d }: { document: FoundryDocument }) {
           icon={LoaderCircle}
           live
           title={
-            read.retrying ? "Waiting to be read again" : "Reading its text"
+            read.retrying
+              ? "Waiting to be read again"
+              : read.deep
+                ? "Reading its pages with AI"
+                : "Reading its text"
           }
           text={
             read.retrying
               ? "Reading it failed for a reason that isn’t the file’s. Foundry tries again on its own."
-              : "Ontologies read it once its text is read. A generation started now leaves it out."
+              : read.deep
+                ? "The workspace’s model reads each page’s picture. Ontologies read it once its text is read; a generation started now leaves it out."
+                : "Ontologies read it once its text is read. A generation started now leaves it out."
           }
         />
       );

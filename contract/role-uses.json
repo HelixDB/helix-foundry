@@ -532,6 +532,12 @@
         "connectors"
       ]
     },
+    "FoundryService_GetFoundryDeepReadQuote": {
+      "need": "view",
+      "areas": [
+        "connectors"
+      ]
+    },
     "FoundryService_GetFoundryDocument": {
       "need": "view",
       "areas": [
@@ -1095,6 +1101,12 @@
       ]
     },
     "FoundryService_StartConnectorSignIn": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_StartFoundryDeepRead": {
       "need": "edit",
       "areas": [
         "connectors"

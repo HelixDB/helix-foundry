@@ -806,6 +806,14 @@ func (u Unimplemented) FinishFoundryFileRead(context.Context, string, model.Foun
 	u.unimplemented("FinishFoundryFileRead")
 	return nil
 }
+func (u Unimplemented) RequestFoundryDeepRead(context.Context, string, string, string, model.FoundryDeepReadBudget) (*model.FoundryDocument, error) {
+	u.unimplemented("RequestFoundryDeepRead")
+	return nil, nil
+}
+func (u Unimplemented) SumFoundryDeepReadSpend(context.Context, string, model.FoundryDeepReadBudget) (model.FoundryDeepReadSpend, error) {
+	u.unimplemented("SumFoundryDeepReadSpend")
+	return model.FoundryDeepReadSpend{}, nil
+}
 func (u Unimplemented) ListReadFoundryTableDocuments(context.Context, string, []string) ([]*model.FoundryDocument, error) {
 	u.unimplemented("ListReadFoundryTableDocuments")
 	return nil, nil
@@ -838,6 +846,10 @@ func (u Unimplemented) CancelFoundryLoad(context.Context, string, string, string
 func (u Unimplemented) ClaimFoundryGraphJob(context.Context, string, time.Duration) (*model.FoundryGraphJob, error) {
 	u.unimplemented("ClaimFoundryGraphJob")
 	return nil, nil
+}
+func (u Unimplemented) FoundryGraphJobWaiting(context.Context, time.Duration) (bool, error) {
+	u.unimplemented("FoundryGraphJobWaiting")
+	return false, nil
 }
 func (u Unimplemented) RenewFoundryGraphJobLease(context.Context, string, string, time.Duration) error {
 	u.unimplemented("RenewFoundryGraphJobLease")

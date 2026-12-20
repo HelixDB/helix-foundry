@@ -1173,7 +1173,11 @@ func TestFoundryFileReadProto(t *testing.T) {
 			Read: &foundrymodel.FoundryFileRead{Mode: foundrymodel.FoundryFileReadStandard, Status: foundrymodel.FoundryFileReadFailed,
 				Error: &foundrymodel.FoundryFileReadError{Code: foundrymodel.FoundryFileReadUnsupported, Message: "Scanned PDF: no text to read"}}},
 			`{"kind":"FOUNDRY_READ_KIND_PDF","state":"FOUNDRY_FILE_READ_STATE_FAILED","mode":"FOUNDRY_FILE_READ_MODE_STANDARD",` +
-				`"error":{"code":"unsupported","message":"Scanned PDF: no text to read"}}`},
+				`"error":{"code":"unsupported","message":"Scanned PDF: no text to read"},"scanned":true}`},
+		{"a scan read with AI", foundrymodel.FoundryDocument{MediaType: foundrymodel.FoundryMediaPDF, Status: foundrymodel.FoundryDocumentUploaded,
+			Read: &foundrymodel.FoundryFileRead{Mode: foundrymodel.FoundryFileReadDeep, Status: foundrymodel.FoundryFileReadSucceeded, PageCount: &pages,
+				ArtifactKey: &key, USDMicros: 4_500}},
+			`{"kind":"FOUNDRY_READ_KIND_PDF","state":"FOUNDRY_FILE_READ_STATE_READY","pages":3,"mode":"FOUNDRY_FILE_READ_MODE_DEEP","scanned":true,"usdMicros":"4500"}`},
 		{"a file uploaded before reads were queued", foundrymodel.FoundryDocument{MediaType: foundrymodel.FoundryMediaTSV, Status: foundrymodel.FoundryDocumentUploaded},
 			`{"kind":"FOUNDRY_READ_KIND_TABLE","state":"FOUNDRY_FILE_READ_STATE_READING"}`},
 	} {

@@ -32,7 +32,9 @@ const (
 	// at 4 MiB, but the backend's and the website front end's gRPC clients keep
 	// gRPC's 4 MiB default, envelope included.
 	MaxResultBytes = 3 << 20
-	// helixTimeoutSecs bounds one Helix request of a read.
+	// helixTimeoutSecs bounds one Helix request of a read, or the read's wall
+	// time when that is longer, up to foundry.ask.helix_timeout_secs
+	// (readBudget).
 	helixTimeoutSecs = 10
 	// admissionWait is how long the proxy sends a read the gateway turned
 	// away (rate limited) again: within the budget's wall time.
@@ -73,9 +75,10 @@ type reader struct {
 //  3. Check the sidecar speaks the vendored contract.
 //  4. Bind the ontology's live database and register the binding on the
 //     read-only proxy for the call's life: the budget's wall time plus
-//     readTail.
-//  5. Call the sidecar's Read with the default budget, asked today (UTC), as
-//     of the request's valid_at when it has one (a day not after today).
+//     readTail, checked again past graphproxy.RecheckEvery.
+//  5. Call the sidecar's Read with the configured budget (readBudget), asked
+//     today (UTC), as of the request's valid_at when it has one (a day not
+//     after today).
 //  6. Relay its result, at most MaxResultBytes, once it answers each read
 //     in order, with an answer of its kind or a failure.
 func (r *reader) Read(ctx context.Context, req *foundryreadv1.ReadRequest) (*foundryreadv1.ReadResponse, error) {
@@ -111,11 +114,16 @@ func (r *reader) Read(ctx context.Context, req *foundryreadv1.ReadRequest) (*fou
 	if err != nil {
 		return nil, err // gRPC statuses: NotFound, FailedPrecondition, Unavailable
 	}
-	budget := ontologyagent.DefaultReadBudget
+	budget, helixSecs := readBudget(r.cfg.Foundry.Ask)
 	callCtx, cancel := context.WithTimeout(ctx, time.Duration(budget.WallMS)*time.Millisecond+readTail)
 	defer cancel() // ends the token and any of the call's reads still in flight
-	// The call ends well within graphproxy.RecheckEvery, so its binding is not checked again.
-	token, err := r.proxy.Register(callCtx, binding, nil)
+	// A call past graphproxy.RecheckEvery (a wall time configured longer) has
+	// its binding checked again: a database paused or deleted meanwhile takes
+	// no more of its reads.
+	token, err := r.proxy.Register(callCtx, binding, func(ctx context.Context) error {
+		_, err := graphproxy.BindRead(ctx, r.db, r.dbs, req.GetWorkspaceId(), req.GetOntologyId())
+		return err
+	})
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "register read: %v", err)
 	}
@@ -130,7 +138,7 @@ func (r *reader) Read(ctx context.Context, req *foundryreadv1.ReadRequest) (*fou
 		RequestID: id.New(), Database: binding.TenantID, Load: req.GetLoadId(), OntologyTOML: req.GetOntologyToml(),
 		OntologyVersion: req.GetOntologyVersion(),
 		Helix: ontologyagent.HelixTarget{
-			URL: r.proxy.URL(), Token: token, MaxRequestBytes: graphproxy.MaxRequestBytes, TimeoutSecs: helixTimeoutSecs,
+			URL: r.proxy.URL(), Token: token, MaxRequestBytes: graphproxy.MaxRequestBytes, TimeoutSecs: helixSecs,
 		},
 		AskedAt: now.UTC().Format(time.DateOnly), ValidAt: req.GetValidAt(), Budget: budget, Reads: reads,
 		Visibility: visibility, MappingsTOML: req.GetMappingsToml(),
@@ -151,6 +159,31 @@ func (r *reader) Read(ctx context.Context, req *foundryreadv1.ReadRequest) (*fou
 		return nil, status.Error(codes.Internal, "the graph reader returned a result Helix can't read")
 	}
 	return &foundryreadv1.ReadResponse{ResultJson: string(result)}, nil
+}
+
+// readBudget is the budget each read sends and how long each of its Helix
+// requests may take: the agent's defaults (ontologyagent.DefaultReadBudget)
+// with foundry.ask's read_wall_ms and read_scan_entities, the caps a
+// question's reads run under, so a typed read (the MCP's read_graph, a
+// dashboard's tile, the site's) reads as far as a question's may. A Helix
+// request ends at helixTimeoutSecs, or at the wall time when that is longer,
+// up to helix_timeout_secs. The defaults (5,000 ms, 20,000 matches, 30 s)
+// send what was sent before; a local install's foundry.yaml sets 150 s and
+// 1,000,000. A cap not set (zero) keeps the default.
+func readBudget(ask config.AskConfig) (ontologyagent.ReadBudget, uint64) {
+	budget := ontologyagent.DefaultReadBudget
+	if ask.ReadWallMS > 0 {
+		budget.WallMS = uint64(ask.ReadWallMS)
+	}
+	if ask.ReadScanEntities > 0 {
+		budget.ScanEntities = uint64(ask.ReadScanEntities)
+	}
+	secs := uint64(helixTimeoutSecs)
+	wall := (budget.WallMS + 999) / 1000
+	if limit := uint64(max(ask.HelixTimeoutSecs, 0)); wall > secs && limit > secs {
+		secs = min(wall, limit)
+	}
+	return budget, secs
 }
 
 // agentError is the caller's status for a failed Read call. The agent's own

@@ -409,3 +409,67 @@ func TestPricer(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, free.Micros(Usage{In: 1 << 20, Out: 1 << 20}))
 }
+
+// An image goes on the wires TakesImages names, as each wire writes one,
+// and every other wire refuses it rather than drop it; no transcript stores
+// one.
+func TestImagesGoOnlyOnTheWiresThatTakeThem(t *testing.T) {
+	catalog, err := ai.VendoredCatalog()
+	require.NoError(t, err)
+	free := ai.Roles{Ask: ai.Model{Name: "qwen3", Price: ai.PriceFree{}}}
+	req := Request{MaxOutput: 100, Messages: []Message{{Role: User, Content: []Block{
+		Image{MediaType: "image/jpeg", Data: []byte("jpeg!")}, Text{Text: "Page 1 of 1."},
+	}}}}
+	body := func(m Model) (string, error) {
+		var v any
+		var err error
+		switch m := m.(type) {
+		case *anthropicModel:
+			v, err = m.params(req)
+		case *responsesModel:
+			v, err = m.params(req)
+		case *chatModel:
+			v, err = m.params(req)
+		case *ollamaModel:
+			var raw []byte
+			raw, err = m.body(req)
+			v = json.RawMessage(raw)
+		case *converseModel:
+			var raw []byte
+			raw, err = m.body(req)
+			v = json.RawMessage(raw)
+		}
+		if err != nil {
+			return "", err
+		}
+		raw, err := json.Marshal(v)
+		return string(raw), err
+	}
+	for _, c := range []struct {
+		provider ai.Provider
+		models   ai.Roles
+		want     string
+	}{
+		{ai.Anthropic{}, ai.Roles{Ask: ai.Model{Name: "claude-sonnet-5-5", Price: ai.PriceTable{}}}, `"data":"anBlZyE=","media_type":"image/jpeg"`},
+		{ai.OpenAI{}, ai.Roles{Ask: ai.Model{Name: "gpt-6.1-sol", Price: ai.PriceTable{}}}, `"image_url":"data:image/jpeg;base64,anBlZyE="`},
+		{ai.Bedrock{Region: "us-east-1"}, ai.Roles{Ask: ai.Model{Name: "global.anthropic.claude-sonnet-5-5", Price: ai.PriceTable{}}}, `"image":{"format":"jpeg","source":{"bytes":"anBlZyE="}}`},
+		{ai.Compatible{BaseURL: "https://llm.example.com/v1", API: ai.CompatChatCompletions, MaxCallsInFlight: 4}, free, ""},
+		{ai.Ollama{BaseURL: "http://127.0.0.1:11434", ContextTokens: 65536}, free, ""},
+	} {
+		b, err := New(ai.Resolved{Settings: ai.Settings{Provider: c.provider, Models: c.models}, Key: ontologyagent.NewModelKey("k")}, catalog, Pick{})
+		require.NoError(t, err, "%T", c.provider)
+		got, err := body(b.Model)
+		assert.Equal(t, c.want != "", TakesImages(c.provider.Kind()), "%T", c.provider)
+		if c.want == "" {
+			assert.Error(t, err, "%T sends no images", c.provider)
+			continue
+		}
+		require.NoError(t, err, "%T", c.provider)
+		assert.Contains(t, got, c.want, "%T", c.provider)
+	}
+	assert.True(t, TakesImages(ai.KindAzureOpenAI))
+	assert.False(t, TakesImages(ai.KindCohere))
+	assert.False(t, TakesImages(ai.KindCompatible))
+	_, err = MarshalBlocks([]Block{Image{MediaType: "image/jpeg"}})
+	assert.Error(t, err)
+}

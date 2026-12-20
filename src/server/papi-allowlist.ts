@@ -351,6 +351,18 @@ export const papiRoutes = [
     method: "POST",
     path: "/v1/workspaces/{workspaceId}/foundry/documents/{id}:move",
   },
+  // A scanned PDF's deep read: its quote (pages, cost, why not) and asking
+  // for it (owners and admins).
+  {
+    area: "data",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/documents/{id}:deep-read",
+  },
+  {
+    area: "data",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/documents/{id}:deep-read",
+  },
   // Document sets, the folders of documents: list (with the ontologies that
   // read each), create, rename or describe, and delete an empty one.
   {
