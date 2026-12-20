@@ -193,11 +193,11 @@ func TestReadersIgnoreSubgraphs(t *testing.T) {
 		}
 	})
 	t.Run("MappedSources and MappedColumns", func(t *testing.T) {
-		was, err := MappedSources(before.MappingsTOML)
+		was, err := model.MappedSources(before.MappingsTOML)
 		if err != nil || len(was) != len(sample.Tables) {
 			t.Fatalf("whole: %v, %v", was, err)
 		}
-		if got, err := MappedSources(after.MappingsTOML); err != nil || !reflect.DeepEqual(got, was) {
+		if got, err := model.MappedSources(after.MappingsTOML); err != nil || !reflect.DeepEqual(got, was) {
 			t.Fatalf("split: %v, %v", got, err)
 		}
 		snaps := snapshotStore{"invoices.jsonl.gz": {{"invoice_id": "I-1", "amount_usd": 10}}}
