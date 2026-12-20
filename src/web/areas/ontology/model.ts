@@ -2465,6 +2465,22 @@ export function loadPaused(j: GraphJob): DatabaseQueryFailure | null {
 }
 
 /**
+ * How many of a deleting load's nodes and edges its delete removed so far,
+ * over every attempt: the live delete job's `chunksDone`, which the worker
+ * counts for a delete that way. 0 before it reported any.
+ *
+ * @example
+ * deleteRemoved({ id: "l", jobs: [{ id: "j", kind: "delete", status: "running", progress: { chunksDone: 1536 } }] }); // 1536
+ */
+export function deleteRemoved(l: FoundryLoad): number {
+  const live = l.jobs?.find(
+    (j) =>
+      j.kind === "delete" && (j.status === "queued" || j.status === "running"),
+  );
+  return live?.progress?.chunksDone || 0;
+}
+
+/**
  * A load as a status badge: written, ready, or going. A ready or partial
  * load the model left documents unread of is never shown as complete: it
  * reads "Ready, 9 documents not read (provider quota)".
@@ -2491,8 +2507,15 @@ export function loadBadge(l?: FoundryLoad | null): {
       return { status: "stale", label: "Partial" };
     case "failed":
       return { status: "failed", label: "Failed" };
-    case "deleting":
-      return { status: "paused", label: "Deleting" };
+    case "deleting": {
+      const removed = deleteRemoved(l);
+      return {
+        status: "paused",
+        label: removed
+          ? `Deleting, ${removed.toLocaleString("en-US")} removed`
+          : "Deleting",
+      };
+    }
     case "delete_failed":
       return { status: "failed", label: "Delete failed" };
     default:
@@ -2634,9 +2657,15 @@ export function loadOptionLabel(l: FoundryLoad): string {
           : "writing",
       );
       break;
-    case "deleting":
-      parts.push("deleting");
+    case "deleting": {
+      const removed = deleteRemoved(l);
+      parts.push(
+        removed
+          ? `deleting, ${removed.toLocaleString("en-US")} removed`
+          : "deleting",
+      );
       break;
+    }
     case "partial":
     case "failed":
       parts.push(l.status);

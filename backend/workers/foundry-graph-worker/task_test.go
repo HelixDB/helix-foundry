@@ -333,6 +333,11 @@ func startAgent(t *testing.T, agent *fakeAgent) *ontologyagent.Client {
 // its tenant on a shared cluster, the synced customers table and the
 // ontology's documents; it records the job's progress and extractions.
 type memStore struct {
+	// waiting is whether a job waits for a slot (FoundryGraphJobWaiting),
+	// waitingErr what asking returns, and waitingAsks how often it was asked.
+	waiting     bool
+	waitingErr  error
+	waitingAsks int
 	// reconciles are the versions a move of the load in place records, which
 	// ReconcileFoundryLoadMarker puts the load at.
 	reconciles map[string]bool
@@ -916,6 +921,13 @@ func (s *memStore) ListFoundryDocumentExtractions(_ context.Context, loadID stri
 	return out, nil
 }
 
+func (s *memStore) FoundryGraphJobWaiting(context.Context, time.Duration) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.waitingAsks++
+	return s.waiting, s.waitingErr
+}
+
 func (s *memStore) UpdateFoundryGraphJob(_ context.Context, _, _ string, update model.FoundryGraphJobUpdate) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1243,6 +1255,7 @@ func newHarness(t *testing.T) *harness {
 	task.runner = &runner{
 		db: store, dbs: store, boosts: store, agent: startAgent(t, agent), ai: resolver, documents: b, cfg: &cfg, bucket: "foundry-data", workerID: "w1",
 		now: time.Now, gateway: g, syncWait: time.Minute, syncPoll: time.Millisecond, maxRequestBytes: ontologyagent.MaxRequestBytes,
+		yieldAfter: deleteYieldAfter, yieldCheck: deleteYieldCheck,
 		snapshots: &ontologyagent.SnapshotCache{
 			DB: store, Snapshots: b, WorkDir: cfg.Foundry.Graph.Agent.WorkDir, Dir: ontologyagent.GraphCache, MaxBytes: 1 << 20, KeepBytes: 1 << 20, Now: time.Now,
 		},
@@ -5079,4 +5092,140 @@ func TestInDoubt(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A delete's progress is what every attempt so far removed: each "deleted"
+// event adds its count to what the job held when claimed, and the attempt
+// records it as it goes and when it ends, so a retry goes on counting.
+func TestDeleteLoadProgress(t *testing.T) {
+	h := newHarness(t)
+	h.agent.deleteLoad = func(req string, stream agentv1.Agent_DeleteLoadServer) error {
+		if err := writeThroughProxy(req); err != nil {
+			return status.Error(codes.Internal, err.Error())
+		}
+		return deleteEvents(stream, []string{
+			`{"event":"delete_started","contract_version":"4.27.0"}`,
+			`{"event":"deleted","label":"FOUNDRY_FROM_CHUNK","element":"edge","count":512}`,
+			`{"event":"deleted","label":"FOUNDRY_FROM_CHUNK","element":"edge","count":40}`,
+			`{"event":"deleted","label":"Customer","element":"node","count":7}`,
+			`not json`, `{"event":"delete_finished"}`,
+		}, `{"status":"done","nodes":7,"edges":552}`)
+	}
+	// Every request a progress record: the clock moves past
+	// deleteProgressEvery between events.
+	var mu sync.Mutex
+	clock := time.Now()
+	h.task.runner.now = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		clock = clock.Add(deleteProgressEvery)
+		return clock
+	}
+	job := deleteJob()
+	job.Progress.ChunksDone = 1000
+	outcome, logs, _ := h.runLogged(t, job)
+	if outcome.Status != model.FoundryGraphJobSucceeded || outcome.Progress.ChunksDone != 1559 {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	var recorded []int
+	for _, u := range h.store.updates {
+		if u.Phase != model.FoundryGraphJobDeleting {
+			t.Fatalf("an update at %s", u.Phase)
+		}
+		recorded = append(recorded, u.Progress.ChunksDone)
+	}
+	if !slices.Equal(recorded, []int{1000, 1512, 1552, 1559}) {
+		t.Fatalf("recorded %v", recorded)
+	}
+	for _, want := range []string{`"msg":"graph job: load delete attempt ended"`, `"nodes":7`, `"edges":552`, `"removed":1559`, `"requests":3`,
+		`"label":"Customer"`, `"slowest_request_ms":10000`, `"mean_request_ms":10000`, `"msg":"graph job: deleting a load"`} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("logs lack %s:\n%s", want, logs)
+		}
+	}
+}
+
+// A delete gives its slot to a job that waits for one: once it has run
+// yieldAfter, it stops its call (the agent stops between requests) and is
+// queued again at once, the attempt given back. With none waiting, or while
+// it can't tell, it runs to its end.
+func TestDeleteLoadYields(t *testing.T) {
+	stopped := func(h *harness) {
+		h.agent.deleteLoad = func(req string, stream agentv1.Agent_DeleteLoadServer) error {
+			if err := writeThroughProxy(req); err != nil {
+				return status.Error(codes.Internal, err.Error())
+			}
+			if err := deleteEvents(stream, []string{`{"event":"deleted","label":"OWNS","element":"edge","count":512}`}, ""); err != nil {
+				return err
+			}
+			<-stream.Context().Done()
+			return stream.Context().Err()
+		}
+	}
+	t.Run("gives its slot to a job that waits", func(t *testing.T) {
+		h := newHarness(t)
+		h.task.runner.yieldAfter, h.task.runner.yieldCheck = time.Millisecond, time.Millisecond
+		h.store.waiting = true
+		stopped(h)
+		before := time.Now()
+		outcome := h.run(t, deleteJob())
+		if outcome.RetryAt == nil || !outcome.Uncounted || outcome.RetryAt.Before(before) || outcome.RetryAt.After(time.Now()) ||
+			!strings.Contains(outcome.Error, "gave its slot") {
+			t.Fatalf("outcome = %+v", outcome)
+		}
+		if outcome.Progress.ChunksDone != 512 {
+			t.Fatalf("progress = %+v", outcome.Progress)
+		}
+	})
+	t.Run("an agent that ends the call cancelled yields too", func(t *testing.T) {
+		h := newHarness(t)
+		h.task.runner.yieldAfter, h.task.runner.yieldCheck = time.Millisecond, time.Millisecond
+		h.store.waiting = true
+		h.agent.deleteLoad = func(req string, stream agentv1.Agent_DeleteLoadServer) error {
+			<-stream.Context().Done()
+			return nil
+		}
+		// The client sees the call it cancelled end: whatever the agent sent
+		// after is lost, and the yield is still the outcome.
+		outcome := h.run(t, deleteJob())
+		if outcome.RetryAt == nil || !outcome.Uncounted || !strings.Contains(outcome.Error, "gave its slot") {
+			t.Fatalf("outcome = %+v", outcome)
+		}
+	})
+	t.Run("runs on while none waits or it can't tell", func(t *testing.T) {
+		for name, err := range map[string]error{"none waits": nil, "can't tell": errors.New("database away")} {
+			t.Run(name, func(t *testing.T) {
+				h := newHarness(t)
+				h.task.runner.yieldAfter, h.task.runner.yieldCheck = time.Millisecond, time.Millisecond
+				h.store.waitingErr = err
+				release := make(chan struct{})
+				h.agent.deleteLoad = func(req string, stream agentv1.Agent_DeleteLoadServer) error {
+					<-release
+					return deleteDone(req, stream)
+				}
+				go func() {
+					for {
+						h.store.mu.Lock()
+						asks := h.store.waitingAsks
+						h.store.mu.Unlock()
+						if asks >= 3 {
+							close(release)
+							return
+						}
+						time.Sleep(time.Millisecond)
+					}
+				}()
+				if outcome := h.run(t, deleteJob()); outcome.Status != model.FoundryGraphJobSucceeded {
+					t.Fatalf("outcome = %+v", outcome)
+				}
+			})
+		}
+	})
+	t.Run("asks nothing before yieldAfter", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.waiting = true
+		if outcome := h.run(t, deleteJob()); outcome.Status != model.FoundryGraphJobSucceeded || h.store.waitingAsks != 0 {
+			t.Fatalf("outcome = %+v, %d asks", outcome, h.store.waitingAsks)
+		}
+	})
 }

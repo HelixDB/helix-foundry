@@ -67,6 +67,7 @@ type store interface {
 	DeleteFoundryDocument(ctx context.Context, workspaceID, id string) error
 	SumFoundryGraphJobSpend(ctx context.Context, workspaceID string, since time.Time) (int64, error)
 	UpdateFoundryGraphJob(ctx context.Context, id, workerID string, update model.FoundryGraphJobUpdate) error
+	FoundryGraphJobWaiting(ctx context.Context, waited time.Duration) (bool, error)
 	SetFoundryGraphJobSources(ctx context.Context, id, workerID string, sources []model.FoundryLoadSource) error
 	ListFoundryLoadSources(ctx context.Context, loadIDs []string) (map[string][]model.FoundryLoadSource, error)
 	ListConnectorChangeBatchesAfter(ctx context.Context, workspaceID, connectorID, table string, afterSeq, toSeq int64) (
@@ -136,6 +137,9 @@ type failure struct {
 	Uncounted bool
 	Busy      bool
 	Internal  bool
+	// Yielded is a delete that gave its slot to a job waiting for one
+	// (yield): queued again at once, the attempt given back.
+	Yielded bool
 	// Model is a budget stop for the model: the workspace's own provider
 	// refused its key, account or models (ai.DocumentFailure), so every
 	// document after would fail the same way.
@@ -390,6 +394,9 @@ type runner struct {
 	// an attempt's boost (boostSyncWait, boostSyncPoll).
 	syncWait time.Duration
 	syncPoll time.Duration
+	// yieldAfter and yieldCheck time a delete's giving its slot to a job
+	// waiting for one (deleteYieldAfter, deleteYieldCheck).
+	yieldAfter, yieldCheck time.Duration
 	// maxRequestBytes is the most JSON one Extract may send
 	// (ontologyagent.MaxRequestBytes).
 	maxRequestBytes int
@@ -2380,7 +2387,17 @@ func (r *runner) recordRemoval(ctx context.Context, job *model.FoundryGraphJob, 
 // deleteLoad deletes the job's load from the ontology's database, a batch
 // per request. DeleteLoad is idempotent and resumable: a retry goes on from
 // whatever is left, and a load already gone is done.
+//
+// What it removed is the job's progress (FoundryGraphJobProgress.ChunksDone
+// counts a delete's nodes and edges removed, by every attempt so far),
+// recorded every deleteProgressEvery and when the attempt ends, so a retry
+// shows it going on from where the last stopped; each attempt logs what it
+// removed and how long its requests took. A delete is no person's work in
+// waiting: once it has run deleteYieldAfter, it gives its slot to a job
+// that has waited deleteWaited for one (yieldTo), stopping between
+// requests, and is queued again behind it, the attempt given back.
 func (r *runner) deleteLoad(ctx context.Context, job *model.FoundryGraphJob, a *attempt) error {
+	a.progress = job.Progress
 	if err := r.update(ctx, job, model.FoundryGraphJobDeleting, a); err != nil {
 		return err
 	}
@@ -2395,9 +2412,25 @@ func (r *runner) deleteLoad(ctx context.Context, job *model.FoundryGraphJob, a *
 	if err != nil {
 		return fmt.Errorf("encode delete load request: %w", err)
 	}
+	callCtx, cancelCall := context.WithCancelCause(ctx)
+	defer cancelCall(nil)
+	stopYield := r.yieldTo(callCtx, job, cancelCall)
+	d := deleteTally{started: r.now(), recorded: r.now(), logged: r.now()}
+	d.last = d.started
 	streamed := false
-	raw, err := r.agent.DeleteLoad(ctx, body, func(json.RawMessage) error { streamed = true; return nil })
+	raw, err := r.agent.DeleteLoad(callCtx, body, func(event json.RawMessage) error {
+		streamed = true
+		return r.deleted(ctx, job, a, &d, event)
+	})
+	stopYield()
+	log.From(ctx).Info("graph job: load delete attempt ended", "job", job.ID, "load", job.LoadID, "label", d.label,
+		"nodes", d.nodes, "edges", d.edges, "removed", a.progress.ChunksDone, "requests", d.requests,
+		"mean_request_ms", d.meanMillis(), "slowest_request_ms", d.slowest.Milliseconds(), "seconds", r.now().Sub(d.started).Seconds())
+	yielded := errors.Is(context.Cause(callCtx), errYielded) && ctx.Err() == nil
 	if err != nil {
+		if yielded {
+			return yield()
+		}
 		return callFailure("delete a load", err, streamed)
 	}
 	a.results["delete"] = raw
@@ -2409,6 +2442,9 @@ func (r *runner) deleteLoad(ctx context.Context, job *model.FoundryGraphJob, a *
 	case ontologyagent.DeleteLoadDone:
 		return nil
 	case ontologyagent.DeleteLoadCancelled:
+		if yielded {
+			return yield()
+		}
 		return retry("the delete was stopped; Helix will retry", nil)
 	case ontologyagent.DeleteLoadOutcomeUnknown:
 		if err := hostFailure(result.Error); err != nil {
@@ -2421,6 +2457,121 @@ func (r *runner) deleteLoad(ctx context.Context, job *model.FoundryGraphJob, a *
 		}
 		return retry("the database refused a delete; Helix will retry", errors.New(result.Error))
 	}
+}
+
+const (
+	// deleteProgressEvery is how often a delete records what it removed.
+	deleteProgressEvery = 10 * time.Second
+	// deleteLogEvery is how often it logs what it removed.
+	deleteLogEvery = time.Minute
+	// deleteYieldAfter is how long a delete's attempt runs before it gives
+	// its slot to a job waiting for one, and deleteYieldCheck how often it
+	// then asks whether one waits: one due deleteWaited and still queued,
+	// which every worker's poll had the time to claim had it a slot free.
+	deleteYieldAfter = time.Minute
+	deleteYieldCheck = 15 * time.Second
+	deleteWaited     = 30 * time.Second
+)
+
+// errYielded is the cause a delete's call ends with when it gives its slot
+// to a job waiting for one.
+var errYielded = errors.New("a job waits for the delete's slot")
+
+// yield is a delete that gave its slot to a job waiting for one: queued
+// again at once, behind that job, the attempt given back.
+func yield() error {
+	return &failure{Message: "the delete gave its slot to a job that waited for one; it goes on after it", Yielded: true}
+}
+
+// yieldTo ends the delete's call with errYielded once a job waits for its
+// slot (FoundryGraphJobWaiting), from deleteYieldAfter into the attempt; the
+// agent stops between requests. A check that fails is logged and asked again.
+func (r *runner) yieldTo(ctx context.Context, job *model.FoundryGraphJob, cancel context.CancelCauseFunc) (stop func()) {
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		wait := time.NewTimer(r.yieldAfter)
+		defer wait.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-wait.C:
+			}
+			waiting, err := r.db.FoundryGraphJobWaiting(ctx, deleteWaited)
+			switch {
+			case err != nil && ctx.Err() == nil:
+				log.From(ctx).Warn("graph job: could not tell whether a job waits for the delete's slot", "job", job.ID, "err", err)
+			case waiting:
+				log.From(ctx).Info("graph job: the delete gives its slot to a job waiting for one", "job", job.ID, "load", job.LoadID)
+				cancel(errYielded)
+				return
+			}
+			wait.Reset(r.yieldCheck)
+		}
+	}()
+	return func() {
+		close(done)
+		wg.Wait()
+	}
+}
+
+// deleteTally is what an attempt of a delete removed, and how long its
+// requests took: each "deleted" event ends one request, timed from the end
+// of the one before (the first from the call's start).
+type deleteTally struct {
+	nodes, edges, requests          uint64
+	label                           string
+	started, last, recorded, logged time.Time
+	spent, slowest                  time.Duration
+}
+
+func (d *deleteTally) meanMillis() int64 {
+	if d.requests == 0 {
+		return 0
+	}
+	return d.spent.Milliseconds() / int64(d.requests)
+}
+
+// deleted counts a delete's event: a "deleted" event's nodes or edges go to
+// the job's progress, recorded every deleteProgressEvery, and logged every
+// deleteLogEvery. Any other event, or one it can't read, counts nothing.
+// Only a lost lease ends the call.
+func (r *runner) deleted(ctx context.Context, job *model.FoundryGraphJob, a *attempt, d *deleteTally, event json.RawMessage) error {
+	var e struct {
+		Event   string `json:"event"`
+		Label   string `json:"label"`
+		Element string `json:"element"`
+		Count   uint64 `json:"count"`
+	}
+	if json.Unmarshal(event, &e) != nil || e.Event != "deleted" {
+		return nil
+	}
+	now := r.now()
+	took := now.Sub(d.last)
+	d.last, d.requests, d.label, d.spent = now, d.requests+1, e.Label, d.spent+took
+	d.slowest = max(d.slowest, took)
+	if e.Element == "node" {
+		d.nodes += e.Count
+	} else {
+		d.edges += e.Count
+	}
+	a.progress.ChunksDone += int(e.Count)
+	if now.Sub(d.logged) >= deleteLogEvery {
+		d.logged = now
+		log.From(ctx).Info("graph job: deleting a load", "job", job.ID, "load", job.LoadID, "label", e.Label,
+			"removed", a.progress.ChunksDone, "requests", d.requests, "last_request_ms", took.Milliseconds(),
+			"mean_request_ms", d.meanMillis(), "slowest_request_ms", d.slowest.Milliseconds())
+	}
+	if now.Sub(d.recorded) < deleteProgressEvery {
+		return nil
+	}
+	d.recorded = now
+	return r.update(ctx, job, model.FoundryGraphJobDeleting, a)
 }
 
 // budget is what an Extract of the attempt may spend, in dollars: what is
