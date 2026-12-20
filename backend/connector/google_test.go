@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -68,8 +69,10 @@ func googleSource() Source {
 // else a token for the scope. Every API request must carry the token of
 // its API's scope; routes answer them by path.
 type googleWorkspace struct {
-	tokens map[string]func() (int, string)
-	routes map[string]func(*http.Request) (int, string)
+	// subject is the user each assertion must act as: googleSubject unless set.
+	subject string
+	tokens  map[string]func() (int, string)
+	routes  map[string]func(*http.Request) (int, string)
 
 	mu        sync.Mutex
 	exchanged []string // the scopes of the token requests
@@ -154,7 +157,7 @@ func (w *googleWorkspace) exchange(t *testing.T, r *http.Request, tokenURL strin
 		}
 	}
 	if h != (header{"RS256", "JWT", "5c1e0d9f8a7b6c5d4e3f1a2b"}) || claims.Iss != "foundry@acme.iam.gserviceaccount.com" ||
-		claims.Sub != googleSubject || claims.Aud != tokenURL || claims.Exp-claims.Iat != 3600 {
+		claims.Sub != cmp.Or(w.subject, googleSubject) || claims.Aud != tokenURL || claims.Exp-claims.Iat != 3600 {
 		t.Errorf("assertion header = %+v, claims = %+v", h, claims)
 	}
 	w.mu.Lock()
@@ -411,6 +414,60 @@ func TestGoogleConnector(t *testing.T) {
 		}
 		if want := []Unavailable{{"users", "ada@acme.com is not an admin, so the Directory's users can't be read"}}; !slices.Equal(d.Unavailable, want) {
 			t.Fatalf("unavailable = %v", d.Unavailable)
+		}
+	})
+	// A service account that reads a shared drive as itself, with no
+	// domain-wide delegation, belongs to no customer: Google answers the
+	// Directory's probe of my_customer 400 invalid, and Drive and Calendar
+	// as the service account.
+	t.Run("makes the Directory unavailable for a user in no Workspace", func(t *testing.T) {
+		const itself = "foundry@acme.iam.gserviceaccount.com"
+		routes := googleProbed(t)
+		routes["/admin/directory/v1/users"] = googleFailure(http.StatusBadRequest, "Invalid Input", "invalid")
+		routes["/drive/v3/files/drv1"] = googleFolderRoute(t, `,"driveId":"drv1"`)
+		key, _ := googleTestKey()
+		kind := googleAt(t, &googleWorkspace{subject: itself, routes: routes})
+		settings, err := kind.Prepare(Source{Secret: key, Settings: json.RawMessage(`{"subject":"` + itself + `","drive_folders":{"folder_ids":["drv1"]}}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, forSync := range []bool{false, true} {
+			d, err := kind.Discover(ctx, Source{Secret: key, Settings: settings, ForSync: forSync})
+			if err != nil {
+				t.Fatalf("Discover(ForSync %v) = %v", forSync, err)
+			}
+			want := []Unavailable{{"users", itself + " is in no Google Workspace, so the Directory's users can't be read; " +
+				"to read them, act as a Workspace admin through domain-wide delegation"}}
+			if !slices.Equal(d.Unavailable, want) ||
+				!slices.Equal(tableNames(d), []string{"files", "calendars", "calendar_events", "event_attendees"}) {
+				t.Fatalf("tables = %v, unavailable = %v", tableNames(d), d.Unavailable)
+			}
+		}
+	})
+	// Only the Directory's probe answering invalid means that: any other 400 is a request Google refused.
+	t.Run("fails on any other 400", func(t *testing.T) {
+		for name, tc := range map[string]struct{ path, reason, message string }{
+			"from the Directory": {"/admin/directory/v1/users", "badRequest", "Google returned HTTP 400 for /admin/directory/v1/users"},
+			"from Drive":         {"/drive/v3/files", "invalid", "Google returned HTTP 400 for /drive/v3/files"},
+			"from Calendar":      {"/calendar/v3/users/me/calendarList", "invalid", "Google returned HTTP 400 for /calendar/v3/users/me/calendarList"},
+		} {
+			routes := googleProbed(t)
+			routes[tc.path] = googleFailure(http.StatusBadRequest, "Invalid Input", tc.reason)
+			if _, err := googleAt(t, &googleWorkspace{routes: routes}).Discover(ctx, googleSource()); refusalOf(err) != tc.message {
+				t.Errorf("%s: Discover error = %v, want %q", name, err, tc.message)
+			}
+		}
+		invalid := []byte(`{"error":{"code":400,"message":"Invalid Input","errors":[{"message":"Invalid Input","domain":"global","reason":"invalid"}]}}`)
+		c := &googleClient{settings: GoogleSettings{Subject: googleSubject}}
+		// A page of the users' listing is no probe: its query is the sync's.
+		err := c.status(http.StatusBadRequest, invalid, googleDirectory, "/admin/directory/v1/users?customer=my_customer&maxResults=500")
+		if errors.Is(err, errUnreadable) || refusalOf(err) != "Google returned HTTP 400 for /admin/directory/v1/users" {
+			t.Fatalf("status = %v", err)
+		}
+		c.signIn = true
+		err = c.status(http.StatusBadRequest, invalid, googleDirectory, googleDirectory.probe)
+		if !errors.Is(err, errUnreadable) || refusalOf(err) != "the signed-in user is in no Google Workspace, so the Directory's users can't be read" {
+			t.Fatalf("status = %v", err)
 		}
 	})
 	// Only the Directory's words mean the user is no admin; a 403 or 404 otherwise is no reason Google gives.

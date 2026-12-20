@@ -3752,6 +3752,8 @@ export type JobKind = "load" | "extract" | "delete" | "resend";
 
 /** v1FoundryGraphJob.progress */
 export type JobProgress = {
+  // Chunks of rows written; a delete's nodes and edges removed, over every
+  // attempt.
   chunksDone?: number;
   documentsDone?: number;
   documentsTotal?: number;

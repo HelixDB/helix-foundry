@@ -847,6 +847,10 @@ func (u Unimplemented) ClaimFoundryGraphJob(context.Context, string, time.Durati
 	u.unimplemented("ClaimFoundryGraphJob")
 	return nil, nil
 }
+func (u Unimplemented) FoundryGraphJobWaiting(context.Context, time.Duration) (bool, error) {
+	u.unimplemented("FoundryGraphJobWaiting")
+	return false, nil
+}
 func (u Unimplemented) RenewFoundryGraphJobLease(context.Context, string, string, time.Duration) error {
 	u.unimplemented("RenewFoundryGraphJobLease")
 	return nil

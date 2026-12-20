@@ -116,6 +116,7 @@ test("reads only the Drive folders named, and keeps them on an edit", async ({
           subject: "ada@example.com",
           eventDays: 90,
         },
+        excludedTables: { tables: [] },
       },
     },
   ]);

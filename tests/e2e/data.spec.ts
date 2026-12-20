@@ -99,9 +99,7 @@ test("connects Stripe, syncs it and opens its tables and keys", async ({
   ).toBe("decimal");
   await addData(page).getByLabel("Restricted API key").fill(key);
   await addData(page).getByRole("button", { name: "Test connection" }).click();
-  await expect(
-    addData(page).getByText("Stripe objects this key can read"),
-  ).toBeVisible();
+  await expect(addData(page).getByText("Stripe tables to sync")).toBeVisible();
   await expect(addData(page)).toContainText(
     "This key cannot read: disputes, payouts, balance_transactions.",
   );
@@ -302,10 +300,12 @@ test("connects Cal.com, syncs it and edits it keeping the stored key", async ({
   await keyField.fill(key);
   await addData(page).getByRole("button", { name: "Test connection" }).click();
   const objects = addData(page).getByRole("group", {
-    name: "Cal.com objects this key can read",
+    name: "Cal.com tables to sync",
   });
-  await expect(objects.getByRole("listitem")).toHaveCount(8);
-  await expect(objects).toContainText("Every object listed is synced.");
+  await expect(
+    objects.locator(".table-selection > .selection-row"),
+  ).toHaveCount(8);
+  await expect(objects).toContainText("Untick a table to leave it out");
   await expect(objects).not.toContainText("cannot read");
   await addData(page).getByRole("button", { name: "Connect and sync" }).click();
 
@@ -345,7 +345,10 @@ test("connects Cal.com, syncs it and edits it keeping the stored key", async ({
   await expect(page.locator(".hf-toast")).toContainText("Connection saved");
   await expect(header(page)).toContainText("cal_live…4f2a");
   expect(patches.map((p) => JSON.parse(p))).toEqual([
-    { name: "Cal.com bookings", config: { calcom: { apiKey: "" } } },
+    {
+      name: "Cal.com bookings",
+      config: { calcom: { apiKey: "" }, excludedTables: { tables: [] } },
+    },
   ]);
   // The settings didn't move, so no sync was queued.
   await expect(
@@ -385,9 +388,11 @@ test("connects Granola and says what its key can't read", async ({ page }) => {
   await keyField.fill("grn_personalE2eGranolaKeyQRST");
   await keyField.press("Enter");
   const objects = addData(page).getByRole("group", {
-    name: "Granola objects this key can read",
+    name: "Granola tables to sync",
   });
-  await expect(objects.getByRole("listitem")).toHaveCount(4);
+  await expect(
+    objects.locator(".table-selection > .selection-row"),
+  ).toHaveCount(4);
   await expect(objects).toContainText("This key cannot read: spaces.");
   // A change to the key after the test hides Connect and says to test again.
   await keyField.fill("grn_personalE2eGranolaKeyQRSU");
@@ -399,7 +404,9 @@ test("connects Granola and says what its key can't read", async ({ page }) => {
     "The settings changed since the last test.",
   );
   await keyField.press("Enter");
-  await expect(objects.getByRole("listitem")).toHaveCount(4);
+  await expect(
+    objects.locator(".table-selection > .selection-row"),
+  ).toHaveCount(4);
   await addData(page).getByRole("button", { name: "Connect and sync" }).click();
 
   await expect(
@@ -455,7 +462,7 @@ test("connects Databuddy with the websites chosen and its days of history", asyn
   await keyField.fill("dbdy_nocustomE2eKey");
   await addData(page).getByRole("button", { name: "Test connection" }).click();
   const objects = addData(page).getByRole("group", {
-    name: "Databuddy objects this key can read",
+    name: "Databuddy tables to sync",
   });
   await expect(objects).toContainText("Website permission required");
   // A website the key doesn't read fails the test.
@@ -469,7 +476,9 @@ test("connects Databuddy with the websites chosen and its days of history", asyn
   await websites.fill("web_acme");
   await addData(page).getByLabel("Days of history").fill("30");
   await addData(page).getByRole("button", { name: "Test connection" }).click();
-  await expect(objects.getByRole("listitem")).toHaveCount(9);
+  await expect(
+    objects.locator(".table-selection > .selection-row"),
+  ).toHaveCount(9);
   await addData(page).getByRole("button", { name: "Connect and sync" }).click();
 
   await expect(
@@ -535,9 +544,9 @@ test("connects Attio with an access token and says which scopes a token lacks", 
   await keyField.fill(token("noscope"));
   await test();
   const objects = addData(page).getByRole("group", {
-    name: "Attio objects this key can read",
+    name: "Attio tables to sync",
   });
-  const listed = objects.locator(".table-selection > [role=listitem]");
+  const listed = objects.locator(".table-selection > .selection-row");
   await expect(listed).toHaveCount(7);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
     "notes: the token lacks the note:read scope",
@@ -612,9 +621,9 @@ test("connects HubSpot with a service key and says which scopes a token lacks", 
   await keyField.fill(token("noscope"));
   await test();
   const objects = addData(page).getByRole("group", {
-    name: "HubSpot objects this key can read",
+    name: "HubSpot tables to sync",
   });
-  const listed = objects.locator(".table-selection > [role=listitem]");
+  const listed = objects.locator(".table-selection > .selection-row");
   await expect(listed).toHaveCount(34);
   const unavailable = addData(page).locator(".dc-unavailable li");
   await expect(unavailable).toHaveCount(14);
@@ -1172,10 +1181,10 @@ test("connects Atlassian's Jira and Confluence with an API token, and says what 
   await form.getByLabel("Confluence spaces (optional)").fill("DOCS");
   await test();
   const objects = form.getByRole("group", {
-    name: "Atlassian objects this key can read",
+    name: "Atlassian tables to sync",
   });
   await expect(
-    objects.locator(".table-selection > [role=listitem]"),
+    objects.locator(".table-selection > .selection-row"),
   ).toHaveCount(7);
   await expect(form.locator(".dc-unavailable li")).toHaveCount(0);
   await form.getByRole("button", { name: "Connect and sync" }).click();
@@ -1247,9 +1256,9 @@ test("connects Microsoft 365 with an app registration and says which permission 
   await secretField.fill(secret("nousers"));
   await test();
   const objects = addData(page).getByRole("group", {
-    name: "Microsoft 365 objects this key can read",
+    name: "Microsoft 365 tables to sync",
   });
-  const listed = objects.locator(".table-selection > [role=listitem]");
+  const listed = objects.locator(".table-selection > .selection-row");
   await expect(listed).toHaveCount(6);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
     "users: needs User.Read.All",
@@ -1445,10 +1454,10 @@ test("connects Microsoft Teams through a Microsoft 365 app's Teams package", asy
   // Its tables are the Microsoft 365 ones, then Teams': the list scrolls
   // to them.
   const objects = addData(page).getByRole("group", {
-    name: "Microsoft 365 objects this key can read",
+    name: "Microsoft 365 tables to sync",
   });
   const names = objects.locator(
-    ".table-selection > [role=listitem] .checkbox > span",
+    ".table-selection > .selection-row .checkbox > span",
   );
   await expect(names).toHaveCount(13);
   for (const table of [
@@ -2531,9 +2540,9 @@ test("connects Google Ads with an OAuth client, its manager account and its hist
   await test();
   await expect(
     form
-      .getByRole("group", { name: "Google Ads objects this key can read" })
-      .getByRole("listitem"),
-  ).toHaveCount(11);
+      .getByRole("group", { name: "Google Ads tables to sync" })
+      .locator(".table-selection > .selection-row"),
+  ).toHaveCount(20);
   await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
     "Google Ads keeps daily data for 37 months",
   );
@@ -3221,7 +3230,7 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
   await form.getByRole("button", { name: "Test connection" }).click();
   // The test pinned the key's only project.
   await expect(form.getByLabel("Project ID (optional)")).toHaveValue("12345");
-  await expect(form).toContainText("PostHog objects this key can read");
+  await expect(form).toContainText("PostHog tables to sync");
   await form.getByRole("button", { name: "Connect and sync" }).click();
 
   await expect(
@@ -4219,9 +4228,9 @@ test("connects Salesforce with its My Domain and an External Client App's key an
   await secretField.fill("minimal" + secret);
   await test();
   const objects = addData(page).getByRole("group", {
-    name: "Salesforce objects this key can read",
+    name: "Salesforce tables to sync",
   });
-  const listed = objects.locator(".table-selection > [role=listitem]");
+  const listed = objects.locator(".table-selection > .selection-row");
   await expect(listed).toHaveCount(3);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveCount(18);
   await secretField.fill(secret);

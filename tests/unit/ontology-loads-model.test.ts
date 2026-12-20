@@ -23,6 +23,7 @@ import {
   jobTotals,
   loadActions,
   loadBadge,
+  deleteRemoved,
   loadOptionLabel,
   stagedLoad,
   loadVersion,
@@ -754,6 +755,29 @@ describe("versioned loads", () => {
       ),
     ).toBe("v3 · writing, 2 of 5 documents");
     expect(loadOptionLabel(load({ status: "deleting" }))).toBe("v3 · deleting");
+    // A delete says what it removed, over every attempt; only a live
+    // delete's count is read.
+    const deleting = (status: GraphJob["status"], kind = "delete") =>
+      load({
+        status: "deleting",
+        jobs: [
+          {
+            id: "d",
+            kind: kind as GraphJob["kind"],
+            status,
+            progress: { chunksDone: 12345 },
+          },
+        ],
+      });
+    expect(loadOptionLabel(deleting("running"))).toBe(
+      "v3 · deleting, 12,345 removed",
+    );
+    expect(loadBadge(deleting("queued"))).toEqual({
+      status: "paused",
+      label: "Deleting, 12,345 removed",
+    });
+    expect(loadBadge(deleting("failed")).label).toBe("Deleting");
+    expect(deleteRemoved(deleting("running", "load"))).toBe(0);
     expect(
       loadOptionLabel(
         load({
