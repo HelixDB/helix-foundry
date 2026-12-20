@@ -56,8 +56,9 @@ test("shows the current version's graph and a newer draft to review", async ({
   // The schema draws every type as a card and every link as a pill.
   await expect(page.getByRole("main").getByText(/^4 types · /)).toBeVisible();
   const types = page
+    .getByRole("main")
     .getByRole("list")
-    .filter({ has: page.getByRole("main").locator(".so-node") });
+    .filter({ has: page.locator(".so-node") });
   await expect(types.locator(".so-node")).toHaveCount(4);
   await expect(
     page.getByRole("button", { name: "Charge pays Invoice" }),
