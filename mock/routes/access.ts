@@ -78,6 +78,7 @@ import {
   setConnector,
 } from "./documents";
 import { loadPropDecisions, servableLoad } from "./loads";
+import { decisionDocuments, decisions } from "../review-decisions";
 import { ontologyById, workspaceOntologies } from "./ontologies";
 import { sourceId } from "./ontology-agent";
 import { foundryPrecondition } from "./ai";
@@ -105,11 +106,14 @@ import {
 // table, a document set, or People enrichment. A load holds its version's
 // generation's tables and table files, the sets its documents and table
 // files are in now, and People enrichment when it applied profiles; one
-// whose version has no generation holds what nothing covers (uncoverable).
-// The mock's review decisions come from the load's own documents, so they
-// add no set. A grantee reads the part of an ontology's current load its
+// whose version has no generation can't be told (unknown). Its value
+// decisions count by the sets the documents they came from are in now
+// (`decisionDocuments`), which a grantee covers only by covering them, and
+// one whose documents were never recorded holds what nothing covers
+// (uncoverable). A grantee reads the part of an ontology's current load its
 // grants (its own and its teams') hold, all of it while they cover all of it,
-// and nothing of a load whose inputs can't be told.
+// and nothing of a load whose inputs can't be told; of a part, each value
+// decided from documents it doesn't cover is withheld (Grants.Part).
 //
 // Who is a grantee (`guarded`, the backend's authorize, run on every
 // Foundry route): a member restricted in the request's workspace, on every
@@ -195,12 +199,19 @@ type StoredTeam = {
   };
 };
 type StoredCredential = ServiceCredential & { workspaceId: string };
+type SetRef = { setId: string; connectorId: string };
 /** What a load holds, as far as grants go (access.Inputs). */
 type Inputs = {
   tables: { connectorId: string; table: string }[];
-  sets: { setId: string; connectorId: string }[];
+  sets: SetRef[];
+  // The sets of the documents its value decisions came from: to be covered
+  // for the load to be, but nothing of it to read.
+  decisionSets: SetRef[];
   enrichment: boolean;
+  // It holds a value decision whose documents were never recorded.
   uncoverable: boolean;
+  // What it holds can't be told: its version has no generation.
+  unknown: boolean;
 };
 
 const state = {
@@ -960,10 +971,16 @@ const visibleItems = (r: Reader): Item[] =>
         )
     : [];
 
-/** Whether the reader's grants cover all a load holds (Grants.Covers). */
+/**
+ * Whether the reader's grants cover all a load holds, and it holds something
+ * (Grants.Covers): a load holding nothing is no one's to read.
+ */
 function covers(r: Reader, inputs: Inputs) {
   return (
+    (inputs.tables.length + inputs.sets.length > 0 || inputs.enrichment) &&
     !inputs.uncoverable &&
+    !inputs.unknown &&
+    inputs.decisionSets.every((s) => coversSet(r, s)) &&
     (!inputs.enrichment ||
       r.targets.some((t) => t.kind === "KIND_ENRICHMENT")) &&
     inputs.tables.every((x) => coversTable(r, x)) &&
@@ -979,7 +996,7 @@ function covers(r: Reader, inputs: Inputs) {
  */
 function reaches(r: Reader, inputs: Inputs) {
   return (
-    !inputs.uncoverable &&
+    !inputs.unknown &&
     ((inputs.enrichment &&
       r.targets.some((t) => t.kind === "KIND_ENRICHMENT")) ||
       inputs.tables.some((x) => readsTable(r, x)) ||
@@ -996,6 +1013,7 @@ function keeps(r: Reader, seen: MockSeen) {
   return (
     (seen.tables.length + seen.sets.length > 0 || seen.enrichment) &&
     seen.sets.every((s) => reachesSet(r, s)) &&
+    seen.decisionSets.every((s) => coversSet(r, s)) &&
     seen.tables.every((t) => readsTable(r, t)) &&
     (!seen.enrichment || r.targets.some((t) => t.kind === "KIND_ENRICHMENT")) &&
     !seen.uncoverable &&
@@ -1003,10 +1021,7 @@ function keeps(r: Reader, seen: MockSeen) {
   );
 }
 
-const withSet = (
-  sets: Inputs["sets"],
-  set: { setId: string; connectorId: string },
-) =>
+const withSet = (sets: SetRef[], set: SetRef) =>
   sets.some((s) => s.setId === set.setId && s.connectorId === set.connectorId)
     ? sets
     : [...sets, set];
@@ -1036,9 +1051,10 @@ function currentInputs(workspaceId: string) {
           connectorId: t.connectorId || "",
           table: t.table || "",
         })),
-        sets: sets.reduce(withSet, [] as Inputs["sets"]),
+        sets: sets.reduce(withSet, [] as SetRef[]),
+        ...decisionInputs(loadPropDecisions(load.loadId).map((d) => d.id)),
         enrichment: load.enrichment,
-        uncoverable: !drafted,
+        unknown: !drafted,
       },
     });
   }
@@ -1060,14 +1076,21 @@ function versionAccessInputs(
   if (!v) return fail("NOT_FOUND", "version not found");
   const drafted = versionInputs(ontologyId, versionId);
   if (!drafted)
-    return { tables: [], sets: [], enrichment: false, uncoverable: true };
+    return {
+      tables: [],
+      sets: [],
+      decisionSets: [],
+      enrichment: false,
+      uncoverable: false,
+      unknown: true,
+    };
   const live = new Set(documentSets(workspaceId).map((s) => s.id));
   const sets = [
     ...versionScope(ontologyId, versionId)
       .filter((setId) => live.has(setId))
       .map((setId) => ({ setId, connectorId: setConnector(setId) })),
     ...drafted.documents.map(documentSet),
-  ].reduce(withSet, [] as Inputs["sets"]);
+  ].reduce(withSet, [] as SetRef[]);
   const enrichments = parseAgentEnrichments(
     String(v.definition.mappings_toml || ""),
   );
@@ -1077,19 +1100,86 @@ function versionAccessInputs(
       table: t.table || "",
     })),
     sets,
+    // The ontology's value decisions, which a load copies.
+    ...decisionInputs(
+      (decisions.get(ontologyId) || []).flatMap((d) =>
+        d.kind === "prop" ? [d.id] : [],
+      ),
+    ),
     enrichment: !enrichments.ok || enrichments.value.length > 0,
-    uncoverable: false,
+    unknown: false,
   };
+}
+
+/**
+ * What value decisions add to what a load holds (foundryLoadInputs,
+ * FoundryVersionInputs): the sets their documents are in now, and, for one
+ * whose documents were never recorded, what nothing covers.
+ */
+function decisionInputs(
+  decisionIds: string[],
+): Pick<Inputs, "decisionSets" | "uncoverable"> {
+  const documents = decisionIds.map((id) => decisionDocuments.get(id) || []);
+  return {
+    decisionSets: documents.flat().map(documentSet).reduce(withSet, []),
+    uncoverable: documents.some((d) => !d.length),
+  };
+}
+
+/**
+ * A load's value decisions by property, as FoundryLoadHoldings reads them:
+ * the sets of the documents each came from, recorded only while every
+ * decision of the property recorded its documents.
+ */
+function propDecisions(loadId: string) {
+  const out: {
+    type: string;
+    prop: string;
+    recorded: boolean;
+    sets: SetRef[];
+  }[] = [];
+  for (const d of loadPropDecisions(loadId)) {
+    let p = out.find((x) => x.type === d.type && x.prop === d.prop);
+    if (!p)
+      out.push((p = { type: d.type, prop: d.prop, recorded: true, sets: [] }));
+    const documents = decisionDocuments.get(d.id) || [];
+    p.recorded &&= documents.length > 0;
+    p.sets.push(...documents.map(documentSet));
+  }
+  return out;
+}
+
+/**
+ * What a reader holding part of a load makes of its value decisions
+ * (Grants.Part): one recorded whose documents' sets it covers
+ * (Grants.Covers) gives those sets, which it must keep covering to keep
+ * what it read; any other is withheld.
+ */
+function decisionPart(r: Reader, loadId: string) {
+  const withheld: { type: string; prop: string }[] = [];
+  let decisionSets: SetRef[] = [];
+  for (const d of propDecisions(loadId)) {
+    if (
+      d.recorded &&
+      d.sets.length > 0 &&
+      d.sets.every((s) => coversSet(r, s))
+    ) {
+      decisionSets = d.sets.reduce(withSet, decisionSets);
+      continue;
+    }
+    if (!withheld.some((w) => w.type === d.type && w.prop === d.prop))
+      withheld.push({ type: d.type, prop: d.prop });
+  }
+  return { withheld, decisionSets };
 }
 
 const inputsOut = (i: Inputs): FoundryLoadAccessInputs => ({
   tables: i.tables,
-  documentSets: i.sets.map((s) => ({
-    documentSetId: s.setId,
-    connectorId: s.connectorId,
-  })),
+  documentSets: i.decisionSets
+    .reduce(withSet, i.sets)
+    .map((s) => ({ documentSetId: s.setId, connectorId: s.connectorId })),
   enrichment: i.enrichment,
-  uncoverable: i.uncoverable,
+  uncoverable: i.uncoverable || i.unknown,
 });
 
 /**
@@ -1376,13 +1466,14 @@ function visibilityOf(ontologyId: string, r: Reader): Visibility {
     sets: [...new Set([...held, ...files].map((d) => documentSet(d).setId))],
     enrichment:
       !!load?.enrichment && r.targets.some((t) => t.kind === "KIND_ENRICHMENT"),
-    withheld: all ? [] : load ? loadPropDecisions(load.loadId) : [],
+    withheld: load ? decisionPart(r, load.loadId).withheld : [],
   };
 }
 
 /**
- * Whether an ontology's load holds a document: as one of its documents, or
- * a table file its version drafted from (ListFoundryOntologiesHoldingDocument).
+ * Whether an ontology's load holds a document: as one of its documents, a
+ * table file its version drafted from, or what one of its value decisions
+ * came from (ListFoundryOntologiesHoldingDocument).
  */
 const holds = (
   ontologyId: string,
@@ -1391,7 +1482,10 @@ const holds = (
   documentId: string,
 ) =>
   loadDocumentIds(loadId).includes(documentId) ||
-  !!versionInputs(ontologyId, versionId)?.documents.includes(documentId);
+  !!versionInputs(ontologyId, versionId)?.documents.includes(documentId) ||
+  loadPropDecisions(loadId).some((d) =>
+    decisionDocuments.get(d.id)?.includes(documentId),
+  );
 
 // ---------------------------------------------------------------- the check
 
@@ -1606,6 +1700,7 @@ export function guarded(route: MockRoute): MockRoute {
           return {
             tables: l.tables.filter((t) => readsTable(reader, t)),
             sets: l.sets.filter((s) => reachesSet(reader, s)),
+            decisionSets: decisionPart(reader, current.loadId).decisionSets,
             enrichment:
               l.enrichment && targets.some((t) => t.kind === "KIND_ENRICHMENT"),
             uncoverable: false,

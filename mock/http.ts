@@ -78,6 +78,9 @@ export type MockGrantee = {
 export type MockSeen = {
   tables: { connectorId: string; table: string }[];
   sets: { setId: string; connectorId: string }[];
+  // The sets of the documents the value decisions it read came from
+  // (access.Part.DecisionSets): its answer carries those values.
+  decisionSets: { setId: string; connectorId: string }[];
   enrichment: boolean;
   uncoverable: boolean;
   items: { connectorId: string; item: string }[];

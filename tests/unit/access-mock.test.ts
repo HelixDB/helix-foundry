@@ -6,7 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import { compileTemplate, matchTemplate } from "@/shared/route-template";
 import type * as wfe from "@/shared/wfe";
-import type { MockReply } from "../../mock/http";
+import { FOUNDRY_NODES } from "@/shared/foundry-labels";
+import type { MockReply, MockSeen } from "../../mock/http";
+import type { Visibility } from "../../mock/graph/view";
+import { decisionDocuments, decisions } from "../../mock/review-decisions";
+import { tenantGraph } from "../../mock/routes/databases";
 import { contractErrors } from "../../mock/agent-contract";
 import { routes } from "../../mock/routes";
 import { guarded, WORKFLOWS_OFF } from "../../mock/routes/access";
@@ -79,25 +83,33 @@ const grant = (
 ) => call("PUT", `${A}/grants`, { principal, targets });
 
 /** Uploads the seeded contract into General through its presigned PUT. */
-async function uploadContract() {
-  const sha = createHash("sha256").update(CONTRACT).digest("hex");
-  const { document, upload } = (
+const uploadContract = () =>
+  upload("contract.md", CONTRACT, "set_acme_general", "c");
+
+/** Uploads a Markdown document into a set through its presigned PUT. */
+async function upload(
+  name: string,
+  bytes: Buffer,
+  setId: string,
+  clientToken = name,
+) {
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  const { document, upload: presigned } = (
     await call("POST", `${F}/documents`, {
-      name: "contract.md",
+      name,
       mediaType: "text/markdown",
-      sizeBytes: String(CONTRACT.length),
+      sizeBytes: String(bytes.length),
       sha256: sha,
-      clientToken: "c",
-      setId: "set_acme_general",
+      clientToken,
+      setId,
     })
   ).body;
-  const req = Object.assign(Readable.from([CONTRACT]), {
+  const req = Object.assign(Readable.from([bytes]), {
     method: "PUT",
     headers: Object.fromEntries(
-      Object.entries(upload.headers as Record<string, string>).map(([k, v]) => [
-        k.toLowerCase(),
-        v,
-      ]),
+      Object.entries(presigned.headers as Record<string, string>).map(
+        ([k, v]) => [k.toLowerCase(), v],
+      ),
     ),
   }) as unknown as IncomingMessage;
   const res = {
@@ -105,7 +117,7 @@ async function uploadContract() {
     writeHead: () => res,
     end: () => undefined,
   } as unknown as ServerResponse;
-  await handleDocumentUpload(req, res, new URL(upload.url));
+  await handleDocumentUpload(req, res, new URL(presigned.url));
   await call("POST", `${F}/documents/${document.id}:complete`, {});
   return document.id as string;
 }
@@ -2976,5 +2988,250 @@ describe("subgraph grants", () => {
     expect(
       (await preview({ deleteConnector: "conn_acme_stripe" })).body.gains,
     ).toBeUndefined();
+  });
+});
+
+describe("value decisions a grantee holds part of a load with", () => {
+  // As the backend's Grants.Part reads FoundryLoadHoldings: each property's
+  // decisions are withheld unless every one recorded the documents its value
+  // came from and the reader covers the sets those are in now, whatever the
+  // documents of the load the reader reads. One it covers gives its sets to
+  // what a question it asks keeps (Part.DecisionSets).
+  const ONT = "ont_acme_contracts";
+  const newSet = async (name: string) =>
+    (await call("POST", `${F}/document-sets`, { name })).body.set.id as string;
+  const hr = () => newSet("HR");
+  const setTarget = (documentSetId: string): wfe.FoundryAccessTarget => ({
+    kind: "KIND_DOCUMENT_SET",
+    documentSetId,
+  });
+  const doc = (name: string, setId: string) =>
+    upload(
+      name,
+      Buffer.from(`# ${name}\n\nA note of its own: ${name}.\n`),
+      setId,
+    );
+  /** Value decisions saved on the ontology, each with the documents it came from. */
+  const decide = (
+    ...made: { prop: string; documents: string[]; entityKey?: string }[]
+  ) => {
+    decisions.set(
+      ONT,
+      made.map((d, i) => ({
+        id: `dec_value_${i}`,
+        kind: "prop" as const,
+        type: "Customer",
+        entityKey: d.entityKey ?? "cus_GLOBEX01",
+        prop: d.prop,
+        value: { text: `value ${i}` },
+        decidedByUserId: "usr_ada",
+        decidedAt: "2026-10-19T12:00:00Z",
+      })),
+    );
+    made.forEach(
+      (d, i) =>
+        d.documents.length &&
+        decisionDocuments.set(`dec_value_${i}`, d.documents),
+    );
+  };
+  /** Version 3 loaded, current, copying the decisions saved now. */
+  async function load(token = "l") {
+    Object.assign(config, { loadStepMs: 50 });
+    const made = (
+      await call("POST", `${O}/loads`, {
+        versionId: "ver_seed_3",
+        clientToken: token,
+      })
+    ).body.load;
+    later(10_000);
+    expect(
+      (await call("GET", `${O}/loads/${made.id}`)).body.load,
+    ).toMatchObject({ status: "ready", current: true });
+    return made.id as string;
+  }
+  /** What `userId` is told of the load through `guarded`, if a grantee. */
+  async function told(userId = "usr_eve") {
+    const route = guarded({
+      method: "GET",
+      path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}",
+      handle: (req) => ({
+        status: 200,
+        body: req.grantee && {
+          visibility: req.grantee.visibility(ONT),
+          seen: req.grantee.seen(ONT),
+          partial: req.grantee.covered.get(ONT)?.partial,
+        },
+      }),
+    });
+    const r = await route.handle({
+      method: "GET",
+      path: O,
+      params: { workspaceId: "ws_acme", ontologyId: ONT },
+      query: new URLSearchParams(),
+      body: undefined,
+      principal: { user: db.users.get(userId)!, sessionId: "s" },
+    });
+    expect(r.status).toBe(200);
+    return r.body as
+      | { visibility: Visibility; seen: MockSeen; partial: boolean }
+      | undefined;
+  }
+  const set = (setId: string) => ({ setId, connectorId: "" });
+
+  it("withholds, of a load of no documents, only what the reader doesn't cover", async () => {
+    // The documents the values came from are in sets version 3 doesn't
+    // read, so the load reads Stripe alone and holds no document.
+    const billingSet = await newSet("Billing"),
+      hrSet = await hr();
+    const billing = await doc("billing.md", billingSet),
+      staff = await doc("staff.md", hrSet);
+    decide(
+      { prop: "currency", documents: [billing] },
+      { prop: "email", documents: [staff] },
+    );
+    await load();
+    await grant(user("usr_eve"), [stripe, general, setTarget(billingSet)]);
+    const part = (await told())!;
+    expect(part.partial).toBe(true);
+    expect(part.visibility.documents).toEqual({ only: [] });
+    // Before, a load of no documents withheld every decision.
+    expect(part.visibility.withheld).toEqual([
+      { type: "Customer", prop: "email" },
+    ]);
+    expect(part.seen.decisionSets).toEqual([set(billingSet)]);
+    // Without Billing, it covers neither.
+    await grant(user("usr_eve"), [stripe]);
+    expect((await told())!.visibility.withheld).toEqual([
+      { type: "Customer", prop: "currency" },
+      { type: "Customer", prop: "email" },
+    ]);
+  });
+
+  it("withholds, of a load whose documents it reads all, what it doesn't cover or was never recorded", async () => {
+    const hrSet = await hr();
+    const contract = await uploadContract(),
+      staff = await doc("staff.md", hrSet);
+    decide(
+      { prop: "currency", documents: [staff] },
+      { prop: "email", documents: [] },
+      { prop: "company_name", documents: [contract] },
+    );
+    await load();
+    await grant(user("usr_eve"), [stripe, general]);
+    const part = (await told())!;
+    expect(part.partial).toBe(true);
+    expect(part.visibility.documents).toBe("all");
+    // Before, a reader of every document was withheld nothing.
+    expect(part.visibility.withheld).toEqual([
+      { type: "Customer", prop: "currency" },
+      { type: "Customer", prop: "email" },
+    ]);
+    expect(part.seen.decisionSets).toEqual([set("set_acme_general")]);
+    // A decision never recorded holds what nothing covers: even everything
+    // in the workspace reads the load only in part, and withholds it.
+    await grant(user("usr_eve"), [everything]);
+    const all = (await told())!;
+    expect(all.partial).toBe(true);
+    expect(all.visibility.withheld).toEqual([
+      { type: "Customer", prop: "email" },
+    ]);
+    expect((await contractsAccess())?.inputs?.uncoverable).toBe(true);
+  });
+
+  it("gives, of a load whose documents it reads some of, a decision it covers", async () => {
+    const hrSet = await hr();
+    const contract = await uploadContract(),
+      notes = await doc("notes.md", "set_acme_general");
+    decide(
+      { prop: "currency", documents: [contract] },
+      { prop: "email", documents: [notes] },
+    );
+    await load();
+    // The notes move out of General after the load read them: they count
+    // by the set they are in now.
+    await call("POST", `${F}/documents/${notes}:move`, { setId: hrSet });
+    await grant(user("usr_eve"), [stripe, general]);
+    const part = (await told())!;
+    expect(part.visibility.documents).toEqual({ only: [contract] });
+    // Before, a reader of some documents was withheld every decision.
+    expect(part.visibility.withheld).toEqual([
+      { type: "Customer", prop: "email" },
+    ]);
+    expect(part.seen.decisionSets).toEqual([set("set_acme_general")]);
+    // Two decisions of one property: one it doesn't cover withholds both.
+    decide(
+      { prop: "currency", documents: [contract] },
+      { prop: "currency", documents: [notes], entityKey: "cus_INITECH2" },
+    );
+    await load("again");
+    expect((await told())!.visibility.withheld).toEqual([
+      { type: "Customer", prop: "currency" },
+    ]);
+  });
+
+  it("leaves a manager and a reader of the whole load as they were", async () => {
+    const hrSet = await hr();
+    const contract = await uploadContract(),
+      staff = await doc("staff.md", hrSet);
+    decide(
+      { prop: "currency", documents: [contract] },
+      { prop: "email", documents: [staff] },
+    );
+    await load();
+    // A manager reads through no grants.
+    expect(await told("usr_ada")).toBeUndefined();
+    // Covering every set the load and its decisions read, Eve reads it whole.
+    await grant(user("usr_eve"), [stripe, general, setTarget(hrSet)]);
+    const whole = (await told())!;
+    expect(whole.partial).toBe(false);
+    expect(whole.visibility).toMatchObject({ documents: "all", withheld: [] });
+    // Its decisions' sets are among what the load reads.
+    expect(
+      (await contractsAccess())?.inputs?.documentSets?.map(
+        (s) => s.documentSetId,
+      ),
+    ).toEqual(["set_acme_general", hrSet]);
+    // HR alone is what she lacks without it.
+    await grant(user("usr_eve"), [stripe, general]);
+    expect((await told())!.partial).toBe(true);
+  });
+
+  it("records what a chosen value came from, and a new value keeps it", async () => {
+    const billing = await doc("billing.md", "set_acme_general");
+    await upload(
+      "terms.md",
+      Buffer.from(
+        "# Billing terms\n\nGlobex Corporation is billed in GBP. Globex Corporation signed.\n",
+      ),
+      "set_acme_general",
+    );
+    const loadId = await load();
+    const review = [...tenantGraph("ten_acme_contracts").view(loadId).nodes()]
+      .filter((n) => n.label === FOUNDRY_NODES.Review)
+      .find((n) => n.props.reason === "prop_conflict")!;
+    const quoted = JSON.parse(String(review.props.values)).map(
+      (q: { doc_id: string }) => q.doc_id,
+    );
+    expect(quoted).not.toContain(billing);
+    const settle = (text: string) =>
+      call("POST", `${O}/reviews/${review.props.review_key}:settle`, {
+        decision: { prop: { text } },
+      });
+    const first = (await settle("GBP")).body.decision.id as string;
+    expect(decisionDocuments.get(first)).toEqual(quoted);
+    // Another value is a new decision, decided from what the first was.
+    const next = (await settle("EUR")).body.decision.id as string;
+    expect(next).not.toBe(first);
+    expect(decisionDocuments.get(next)).toEqual(quoted);
+    // Its documents in a set Eve doesn't hold, she is withheld it.
+    const hrSet = await hr();
+    for (const d of quoted)
+      await call("POST", `${F}/documents/${d}:move`, { setId: hrSet });
+    await grant(user("usr_eve"), [stripe, general]);
+    expect((await told())!.visibility.withheld).toEqual([
+      { type: "Customer", prop: "currency" },
+    ]);
+    await grant(user("usr_eve"), [stripe, general, setTarget(hrSet)]);
+    expect((await told())!.visibility.withheld).toEqual([]);
   });
 });

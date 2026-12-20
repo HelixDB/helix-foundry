@@ -11,6 +11,7 @@ import { CREDITS_PER_PROFILE } from "../../src/web/areas/ontology/enrichment-fie
 import {
   decisions as saved,
   decisionsFor,
+  inheritDocuments,
   holdsOne,
 } from "../review-decisions";
 import { FOUNDRY_NODES as N } from "../../src/shared/foundry-labels";
@@ -488,7 +489,7 @@ const state = {
   // property): it keeps a decision once, by its id.
   valuesOwed: new Set<string>(),
   was: new Map<string, { value?: Value }>(),
-  withdrawn: new Map<string, Decided[]>(),
+  withdrawn: new Map<string, Chosen[]>(),
   kept: new Map<string, string>(),
   // The documents of each load a remap owes a read again (its `remap`
   // resends), by load id: they count as waiting until a job reads them.
@@ -941,6 +942,16 @@ const sameProperty = (a: Decided, b: Decided) =>
 const propertyKey = (loadId: string, d: Decided) =>
   [loadId, d.type, d.entityKey, d.prop].join("\u001f");
 
+/**
+ * The load's copies of a property's decision: the one it sends and those
+ * taken back it still holds the value of.
+ */
+const propertyCopies = (l: StoredLoad, d: Decided): Chosen[] =>
+  [
+    ...l.decisions.filter((x): x is Chosen => x.kind === "prop"),
+    ...(state.withdrawn.get(l.id) || []),
+  ].filter((x) => sameProperty(x, d));
+
 /** Has a load owe its decisions, and queues the resend when nothing is in its way. */
 function oweValues(l: StoredLoad) {
   state.valuesOwed.add(l.id);
@@ -953,9 +964,16 @@ function oweValues(l: StoredLoad) {
 /**
  * Joins a value decision just settled to the ontology's current load, in
  * place of any the load holds for its property, to be sent by a resend job.
+ * It is decided from what those were too (SettleFoundryValue): the
+ * property's decision it replaces or stands as (`prior`), and the load's
+ * copies of the property, one taken back that the load still holds included.
  */
-export function owePendingValue(ontologyId: string, d: Chosen) {
+export function owePendingValue(ontologyId: string, d: Chosen, prior?: string) {
   const l = loadById(currentLoadId(ontologyId) || "");
+  inheritDocuments(d.id, [
+    ...(prior ? [prior] : []),
+    ...(l ? propertyCopies(l, d).map((x) => x.id) : []),
+  ]);
   if (!l) return;
   l.decisions = [
     ...l.decisions.filter((x) => !(x.kind === "prop" && sameProperty(x, d))),
@@ -998,6 +1016,12 @@ function carryValues(ontologyId: string) {
   if (!l) return;
   for (const d of saved.get(ontologyId) || []) {
     if (d.kind !== "prop") continue;
+    // What the load's copies of its property were decided from, as
+    // carryFoundryValues gives the decision that replaces them.
+    inheritDocuments(
+      d.id,
+      propertyCopies(l, d).map((x) => x.id),
+    );
     const held = l.decisions.find(
       (x) => x.kind === "prop" && sameProperty(x, d),
     );
@@ -1194,11 +1218,24 @@ export function servableLoad(ontologyId: string) {
     : undefined;
 }
 
-/** The properties a load's decisions settled, by type. */
-export const loadPropDecisions = (loadId: string) =>
-  (loadById(loadId)?.decisions || []).flatMap((d) =>
-    d.kind === "prop" ? [{ type: d.type, prop: d.prop }] : [],
-  );
+/**
+ * A load's value decisions as its list holds them (foundry_load_decisions'
+ * prop rows): those it sends, and those taken back that it still holds the
+ * value of until its request ends, ordered by type and prop.
+ */
+export const loadPropDecisions = (loadId: string) => {
+  const l = loadById(loadId);
+  return [
+    ...(l?.decisions || []).filter((d): d is Chosen => d.kind === "prop"),
+    ...(state.withdrawn.get(loadId) || []),
+  ]
+    .map((d) => ({ id: d.id, type: d.type, prop: d.prop }))
+    .sort(
+      (a, b) =>
+        (a.type < b.type ? -1 : a.type > b.type ? 1 : 0) ||
+        (a.prop < b.prop ? -1 : a.prop > b.prop ? 1 : 0),
+    );
+};
 
 /** The ontology's live job, of any kind. */
 export const liveJob = (ontologyId: string) => {
