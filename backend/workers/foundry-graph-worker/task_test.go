@@ -1255,7 +1255,7 @@ func newHarness(t *testing.T) *harness {
 	task.runner = &runner{
 		db: store, dbs: store, boosts: store, agent: startAgent(t, agent), ai: resolver, documents: b, cfg: &cfg, bucket: "foundry-data", workerID: "w1",
 		now: time.Now, gateway: g, syncWait: time.Minute, syncPoll: time.Millisecond, maxRequestBytes: ontologyagent.MaxRequestBytes,
-		yieldAfter: deleteYieldAfter, yieldCheck: deleteYieldCheck,
+		yieldAfter: deleteYieldAfter, yieldCheck: deleteYieldCheck, deleteWindow: deleteWindow,
 		snapshots: &ontologyagent.SnapshotCache{
 			DB: store, Snapshots: b, WorkDir: cfg.Foundry.Graph.Agent.WorkDir, Dir: ontologyagent.GraphCache, MaxBytes: 1 << 20, KeepBytes: 1 << 20, Now: time.Now,
 		},
@@ -5219,6 +5219,18 @@ func TestDeleteLoadYields(t *testing.T) {
 					t.Fatalf("outcome = %+v", outcome)
 				}
 			})
+		}
+	})
+	t.Run("ends its attempt at its window, whether or not a job waits", func(t *testing.T) {
+		h := newHarness(t)
+		h.task.runner.deleteWindow = 200 * time.Millisecond
+		stopped(h)
+		outcome := h.run(t, deleteJob())
+		if outcome.RetryAt == nil || !outcome.Uncounted || !outcome.RetryAt.Equal(h.task.now()) {
+			t.Fatalf("outcome = %+v", outcome)
+		}
+		if outcome.Progress.ChunksDone != 512 || h.store.waitingAsks != 0 {
+			t.Fatalf("progress = %+v, %d asks", outcome.Progress, h.store.waitingAsks)
 		}
 	})
 	t.Run("asks nothing before yieldAfter", func(t *testing.T) {

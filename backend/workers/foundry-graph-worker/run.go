@@ -396,7 +396,7 @@ type runner struct {
 	syncPoll time.Duration
 	// yieldAfter and yieldCheck time a delete's giving its slot to a job
 	// waiting for one (deleteYieldAfter, deleteYieldCheck).
-	yieldAfter, yieldCheck time.Duration
+	yieldAfter, yieldCheck, deleteWindow time.Duration
 	// maxRequestBytes is the most JSON one Extract may send
 	// (ontologyagent.MaxRequestBytes).
 	maxRequestBytes int
@@ -2395,7 +2395,8 @@ func (r *runner) recordRemoval(ctx context.Context, job *model.FoundryGraphJob, 
 // removed and how long its requests took. A delete is no person's work in
 // waiting: once it has run deleteYieldAfter, it gives its slot to a job
 // that has waited deleteWaited for one (yieldTo), stopping between
-// requests, and is queued again behind it, the attempt given back.
+// requests, and is queued again behind it, the attempt given back; and no
+// attempt runs past deleteWindow, queued again at once the same way.
 func (r *runner) deleteLoad(ctx context.Context, job *model.FoundryGraphJob, a *attempt) error {
 	a.progress = job.Progress
 	if err := r.update(ctx, job, model.FoundryGraphJobDeleting, a); err != nil {
@@ -2471,6 +2472,11 @@ const (
 	deleteYieldAfter = time.Minute
 	deleteYieldCheck = 15 * time.Second
 	deleteWaited     = 30 * time.Second
+	// deleteWindow bounds one attempt of a delete: past it the attempt ends
+	// and the delete is queued again at once, uncounted, going on from what
+	// is left (the agent's delete is stateless), so no attempt of a large
+	// delete runs to foundry.graph.timeout.
+	deleteWindow = 15 * time.Minute
 )
 
 // errYielded is the cause a delete's call ends with when it gives its slot
@@ -2494,11 +2500,17 @@ func (r *runner) yieldTo(ctx context.Context, job *model.FoundryGraphJob, cancel
 		defer wg.Done()
 		wait := time.NewTimer(r.yieldAfter)
 		defer wait.Stop()
+		window := time.NewTimer(r.deleteWindow)
+		defer window.Stop()
 		for {
 			select {
 			case <-done:
 				return
 			case <-ctx.Done():
+				return
+			case <-window.C:
+				log.From(ctx).Info("graph job: the delete's attempt ran its window; it goes on in the next", "job", job.ID, "load", job.LoadID)
+				cancel(errYielded)
 				return
 			case <-wait.C:
 			}
