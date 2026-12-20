@@ -759,6 +759,17 @@ func (c *googleClient) status(status int, body []byte, api googleAPI, target str
 		return refused(errUnreadable, "enable the %s API in %s", api.name, c.project())
 	case status == http.StatusForbidden && api == googleDirectory && !c.signIn && strings.Contains(message, "Not Authorized to access this resource/api"):
 		return refused(errUnreadable, "%s is not an admin, so the Directory's users can't be read", c.settings.Subject)
+	// The Directory's probe names the user's own customer (my_customer),
+	// which a user in no Workspace hasn't: a service account acting as
+	// itself to read a shared drive, or a personal Google account. Google
+	// answers that 400 invalid ("Invalid Input"). Only the probe's answer
+	// says so: its query is fixed, so any other 400 is a request to fix.
+	case status == http.StatusBadRequest && api == googleDirectory && target == googleDirectory.probe && slices.Contains(reasons, "invalid"):
+		if c.signIn {
+			return refused(errUnreadable, "the signed-in user is in no Google Workspace, so the Directory's users can't be read")
+		}
+		return refused(errUnreadable, "%s is in no Google Workspace, so the Directory's users can't be read; "+
+			"to read them, act as a Workspace admin through domain-wide delegation", c.settings.Subject)
 	case status == http.StatusForbidden || status == http.StatusNotFound:
 		return refused(errNoAccess, "%s cannot read %s as %s; check its access and test again", c.credential(), path, c.who())
 	// Calendar's answer to a sync token it no longer takes.
