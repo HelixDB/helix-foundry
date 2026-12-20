@@ -1,10 +1,15 @@
-# The backend's fast checks, on every change so they can be a required
-# check: build, vet, gofmt, golangci-lint and generated code. backend.yml
-# runs its tests and builds its image on changes to backend/.
+# The backend's fast checks, on every pull request (with no paths filter, so
+# they can be a required check): build, vet, gofmt, golangci-lint and
+# generated code. backend.yml runs its tests on changes to backend/, and
+# foundry-image.yml builds and starts its image.
 name: Backend check
 on:
+  # Pushes only to dev and main: a pull request's
+  # commits run once, on pull_request. Any other branch can be run by hand.
   push:
+    branches: [dev, main]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to the same pull request cancels the run it replaces.
@@ -18,26 +23,52 @@ jobs:
   # A branch protection check: named apart from the site CI's `check`.
   backend-check:
     runs-on: ubuntu-latest
+    env:
+      GOLANGCI_LINT_VERSION: v1.62.2
+      BUF_VERSION: v1.47.2
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # buf breaking compares with the pull request's base.
           fetch-depth: 0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        id: go
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
+      # golangci-lint and buf, built from source with this job's Go, so lint
+      # accepts the module's Go version (a prebuilt v1 refuses it). The
+      # binaries are kept per Go and tool version; only pushes to dev and
+      # main save them, and a pull request reads its base branch's.
+      - id: tools
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/go/bin/golangci-lint
+            ~/go/bin/buf
+          key: go-tools-${{ runner.os }}-${{ runner.arch }}-go${{ steps.go.outputs.go-version }}-golangci-lint-${{ env.GOLANGCI_LINT_VERSION }}-buf-${{ env.BUF_VERSION }}
+      - if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          go install "github.com/golangci/golangci-lint/cmd/golangci-lint@$GOLANGCI_LINT_VERSION"
+          go install "github.com/bufbuild/buf/cmd/buf@$BUF_VERSION"
+      - if: steps.tools.outputs.cache-hit != 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/go/bin/golangci-lint
+            ~/go/bin/buf
+          key: ${{ steps.tools.outputs.cache-primary-key }}
       - run: go build ./...
+      # The image's build (Dockerfile): static, with no cgo. foundry-image.yml
+      # builds and starts the image itself when its inputs change.
+      - run: CGO_ENABLED=0 go build -o /dev/null ./cmd/foundry
       - run: go vet ./...
       - name: gofmt
         run: |
           unformatted=$(gofmt -l .)
           if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
-      # Built with this job's Go, so it accepts the module's Go version.
       - name: golangci-lint
-        run: |
-          go install github.com/golangci/golangci-lint/cmd/golangci-lint@v1.62.2
-          "$(go env GOPATH)/bin/golangci-lint" run --timeout 5m ./...
+        run: '"$(go env GOPATH)/bin/golangci-lint" run --timeout 5m ./...'
       # buf.build rate-limits anonymous pulls and is sometimes down. The
       # plugins run locally (buf.gen.yaml), and googleapis, the one module
       # dependency, comes from this cache, so buf needs the registry only
@@ -49,7 +80,6 @@ jobs:
       # The generated code is committed: regenerating it changes nothing.
       - name: generated code
         run: |
-          go install github.com/bufbuild/buf/cmd/buf@v1.47.2
           buf="$(go env GOPATH)/bin/buf"
           "$buf" generate
           "$buf" generate --template buf.internal.gen.yaml

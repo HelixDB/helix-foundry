@@ -2,7 +2,7 @@
 # local/compose.yaml runs as `foundry`. Each architecture is built on its own
 # runner and started once, over MySQL and an S3-compatible store.
 #
-#   pull_request       build and start, publish nothing
+#   pull_request       build and start, publish nothing, save no layer cache
 #   push (dev, main)   the same, which fills the layer cache pull requests read
 #   workflow_dispatch  the same; with release_version, then publish exactly the
 #                      tested images as ghcr.io/helixdb/foundry:<version>
@@ -18,7 +18,8 @@
 # local/compose.yaml, which CI's required check checks again as a pair
 # (ci.yml).
 #
-# backend.yml builds the image on every change to backend/.
+# backend-check.yml builds the image's binary (CGO_ENABLED=0 ./cmd/foundry)
+# on every pull request.
 name: Foundry image
 
 on:
@@ -103,7 +104,9 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=Apache-2.0
           cache-from: type=gha,scope=foundry-${{ matrix.architecture }}
-          cache-to: type=gha,mode=max,scope=foundry-${{ matrix.architecture }}
+          # A pull request only reads: its layers would be readable by no
+          # other pull request, and would push the shared caches out.
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=max,scope=foundry-{0}', matrix.architecture) || '' }}
       # The image's own health check fetches /readyz, which answers once
       # foundry has migrated its database, made its bucket and started every
       # part. So it starts as local/compose.yaml runs it, with nothing set
