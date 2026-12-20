@@ -249,6 +249,7 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
       "Questions",
       "Run assessments",
       "Review suggestions",
+      "PDFs read with AI",
     ],
   );
   await expect(
@@ -258,6 +259,7 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
     /^<?\$[\d.]+ of \$20\.00 · \d+% used$/,
     /^<?\$[\d.]+ of \$30\.00 · \d+% used$/,
     /^<?\$[\d.]+ of \$20\.00 · \d+% used$/,
+    /^<?\$[\d.]+ of \$10\.00 · \d+% used$/,
     /^<?\$[\d.]+ of \$10\.00 · \d+% used$/,
   ]);
   // One row a day from the month's first through today.

@@ -539,7 +539,11 @@ test("connects Google Workspace, keeps its stored key on an edit, and keeps its 
   await expect(
     page.getByText("Ontologies can’t read it", { exact: true }),
   ).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText("Scanned PDF: no text to read.")).toBeVisible();
+  await expect(
+    page.getByText(
+      "It’s a scan: its pages are pictures, with no text for ontologies to read.",
+    ),
+  ).toBeVisible();
   for (const body of bodies) expect(body).not.toContain("MIIEe2eGoogleKey");
   expect(await page.content()).not.toContain("MIIEe2eGoogleKey");
 });
