@@ -228,12 +228,12 @@ func (s *Service) draftSources(ctx context.Context, ws string, sel draftSelectio
 		switch c, ok := byID[want]; {
 		case !ok:
 			return input, status.Errorf(codes.NotFound, "connector %s not found", want)
-		case c.Kind == foundrymodel.ConnectorKindEvents:
+		case foundrymodel.TakesPieces(c.Kind):
 			return input, status.Errorf(codes.InvalidArgument, "connector %s is an API source: choose it in event_sources, with a mode", want)
 		}
 	}
 	for _, c := range connectors {
-		if c.Kind == foundrymodel.ConnectorKindEvents || sel.noConnectors || len(sel.connectorIDs) > 0 && !slices.Contains(sel.connectorIDs, c.ID) {
+		if foundrymodel.TakesPieces(c.Kind) || sel.noConnectors || len(sel.connectorIDs) > 0 && !slices.Contains(sel.connectorIDs, c.ID) {
 			continue
 		}
 		tables, err := s.deps.DB.ListConnectorTables(ctx, ws, c.ID)
@@ -257,7 +257,7 @@ func (s *Service) draftSources(ctx context.Context, ws string, sel draftSelectio
 		switch {
 		case !ok:
 			return input, status.Errorf(codes.NotFound, "connector %s not found", pick.GetConnectorId())
-		case c.Kind != foundrymodel.ConnectorKindEvents:
+		case !foundrymodel.TakesPieces(c.Kind):
 			return input, status.Errorf(codes.InvalidArgument, "connector %s is not an API source: choose it in connector_ids", c.ID)
 		case picked[c.ID]:
 			return input, status.Errorf(codes.InvalidArgument, "event_sources names the API source %s twice", c.ID)

@@ -500,26 +500,6 @@
     "label": "Exported the audit log"
   },
   {
-    "key": "ontology_plan_created",
-    "area": "ontology",
-    "label": "Created a subgraph plan"
-  },
-  {
-    "key": "ontology_plan_updated",
-    "area": "ontology",
-    "label": "Edited a subgraph plan"
-  },
-  {
-    "key": "ontology_plan_run",
-    "area": "ontology",
-    "label": "Confirmed, continued, paused or cancelled a subgraph plan"
-  },
-  {
-    "key": "ontology_subgraph_verified",
-    "area": "ontology",
-    "label": "Verified a subgraph"
-  },
-  {
     "key": "workspace_created",
     "area": "workspace",
     "label": "Created a workspace"

@@ -456,7 +456,7 @@ func (b *builder) ownSources(entry model.PlanEntry, base model.OntologyGeneratio
 					return resolved{}, refused("%s read %s from %q, a connection that was deleted: give %s other sources", entry.Name, src.Table, name, entry.Name), nil
 				}
 			}
-			if c.Kind == model.ConnectorKindEvents {
+			if model.TakesPieces(c.Kind) {
 				return resolved{}, refused("%q is an API source: add it to %s as one, with how to read it", c.Name, entry.Name), nil
 			}
 			row, err := b.table(c, src.Table)
@@ -486,7 +486,7 @@ func (b *builder) ownSources(entry model.PlanEntry, base model.OntologyGeneratio
 				default:
 					return resolved{}, refused("%s read the API source %q, which was deleted: give %s other sources", entry.Name, name, entry.Name), nil
 				}
-			case c.Kind != model.ConnectorKindEvents:
+			case !model.TakesPieces(c.Kind):
 				return resolved{}, refused("%q is not an API source: add its tables to %s instead", c.Name, entry.Name), nil
 			}
 			if src.Mode == model.PlanEventStructured {

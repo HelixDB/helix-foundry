@@ -982,7 +982,7 @@ func (s *Service) adviceInventory(ctx context.Context, ws string, req *foundryv1
 	}
 	var lines []string
 	for _, c := range connectors {
-		if c.Kind == foundrymodel.ConnectorKindEvents || len(req.GetConnectorIds()) > 0 && !slices.Contains(req.GetConnectorIds(), c.ID) {
+		if foundrymodel.TakesPieces(c.Kind) || len(req.GetConnectorIds()) > 0 && !slices.Contains(req.GetConnectorIds(), c.ID) {
 			continue
 		}
 		tables, err := s.deps.DB.ListConnectorTables(ctx, ws, c.ID)
@@ -1004,7 +1004,7 @@ func (s *Service) adviceInventory(ctx context.Context, ws string, req *foundryv1
 		byID[c.ID] = c
 	}
 	for _, pick := range req.GetEventSources() {
-		if c, ok := byID[pick.GetConnectorId()]; ok && c.Kind == foundrymodel.ConnectorKindEvents {
+		if c, ok := byID[pick.GetConnectorId()]; ok && foundrymodel.TakesPieces(c.Kind) {
 			how := "its pieces as records"
 			if pick.GetMode() == foundryv1.FoundryEventSourceMode_FOUNDRY_EVENT_SOURCE_MODE_EXTRACTION {
 				how = "its pieces as documents"

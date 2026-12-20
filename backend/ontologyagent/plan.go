@@ -395,7 +395,7 @@ func (g *Generator) inventory(ctx context.Context, gen *model.OntologyGeneration
 		count := row.RowCount
 		tables = append(tables, InventoryTable{ID: id, Name: TableDisplayName(c.Name, t.Table), Columns: names, Rows: &count})
 		sent = append(sent, SentTable{ConnectorID: c.ID, Row: row})
-		if c.Kind == model.ConnectorKindEvents {
+		if model.TakesPieces(c.Kind) {
 			named[id] = model.PlanEventSource{ConnectorID: c.ID, Mode: model.PlanEventStructured}
 		} else {
 			named[id] = model.PlanTable{ConnectorID: c.ID, Table: t.Table}
@@ -429,7 +429,7 @@ func (g *Generator) inventory(ctx context.Context, gen *model.OntologyGeneration
 			return nil, nil, retry(fmt.Errorf("get document set %s: %w", setID, err))
 		}
 		sources = append(sources, InventorySet{ID: set.ID, Name: set.DisplayName(), Documents: int64(set.Documents)})
-		if owner := set.Owner; owner != nil && owner.ConnectorKind == model.ConnectorKindEvents {
+		if owner := set.Owner; owner != nil && model.TakesPieces(owner.ConnectorKind) {
 			named[set.ID] = model.PlanEventSource{ConnectorID: owner.ConnectorID, Mode: model.PlanEventExtraction}
 		} else {
 			named[set.ID] = model.PlanSet{SetID: set.ID}

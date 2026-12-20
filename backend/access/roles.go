@@ -339,6 +339,15 @@ var uses = map[string]Use{
 	foundryv1.FoundryService_DraftFoundryGoal_FullMethodName:          EditOf(AreaOntologies),
 	foundryv1.FoundryService_ListFoundryHealFindings_FullMethodName:   ViewOf(AreaOntologies),
 	foundryv1.FoundryService_DismissFoundryHealFinding_FullMethodName: EditOf(AreaOntologies),
+	// Subgraph plans: a plan's drafts are the ontology's, as Generate's are.
+	foundryv1.FoundryService_ProposeOntologyPlan_FullMethodName:      EditOf(AreaOntologies),
+	foundryv1.FoundryService_ProposeOntologySubgraphs_FullMethodName: EditOf(AreaOntologies),
+	foundryv1.FoundryService_CreateOntologyPlan_FullMethodName:       EditOf(AreaOntologies),
+	foundryv1.FoundryService_GetOntologyPlan_FullMethodName:          ViewOf(AreaOntologies),
+	foundryv1.FoundryService_UpdateOntologyPlan_FullMethodName:       EditOf(AreaOntologies),
+	foundryv1.FoundryService_RunOntologyPlan_FullMethodName:          EditOf(AreaOntologies),
+	foundryv1.FoundryService_VerifyOntologySubgraph_FullMethodName:   EditOf(AreaOntologies),
+	foundryv1.FoundryService_AdviseOntologyPlan_FullMethodName:       EditOf(AreaOntologies),
 
 	// Use cases: Usage. Recording a run is using one, as an agent does, not
 	// changing the area.

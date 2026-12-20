@@ -337,7 +337,7 @@ func WithWanted(p model.OntologyPartition, subgraph string, w *Wanted) (model.On
 func SourceRefs(in model.OntologyGenerationInput, connectors []*model.Connector, sets []*model.FoundryDocumentSet) map[string]model.PlanSourceRef {
 	events := map[string]bool{}
 	for _, c := range connectors {
-		events[c.ID] = c.Kind == model.ConnectorKindEvents
+		events[c.ID] = model.TakesPieces(c.Kind)
 	}
 	out := map[string]model.PlanSourceRef{}
 	for _, t := range in.Tables {

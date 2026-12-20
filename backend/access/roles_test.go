@@ -39,7 +39,7 @@ func TestWritesNeedEdit(t *testing.T) {
 	writes := []string{"Create", "Update", "Delete", "Set", "Settle", "Put", "Move", "Revise", "Generate", "Sync", "Test", "Complete",
 		"Revoke", "Stop", "Resume", "Detect", "Send", "Start", "Finish", "Assess", "Execute", "Refresh", "Dismiss", "Ask", "Cancel",
 		"Rate", "Pin", "Publish", "Unpublish", "Approve", "Pause", "Run", "Answer", "Edit", "Authorize", "Unlink", "Disconnect", "Add",
-		"BatchSettle", "Research", "Draft"}
+		"BatchSettle", "Research", "Draft", "Propose", "Verify", "Advise"}
 	exempt := map[string]bool{
 		foundryv1.FoundryService_CreateFoundrySlackLink_FullMethodName:       true,
 		foundryv1.FoundryService_DeleteFoundrySlackLink_FullMethodName:       true,
