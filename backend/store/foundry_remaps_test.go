@@ -258,11 +258,11 @@ func TestReconcileFoundryLoadMarkerAdoptsARemap(t *testing.T) {
 	assert.Empty(t, label, "no remap moves the load from where it is now")
 }
 
-// Only a live remap can have moved the marker unrecorded: one that ended
-// not_confined never moved it, so a reader meeting a mismatch then (a fill's
-// marker ahead of its row) finds no remap's version to guess, and one still
-// queued is found again.
-func TestFoundryLoadRemapLabelIsALiveRemaps(t *testing.T) {
+// A remap that ended may still have moved the marker unrecorded (its
+// marker_moved lost to a crash on its last attempt), so a reader with no
+// version to go by finds it; while a fill of the load moves it from the same
+// version, either move may be the marker's, so it finds none.
+func TestFoundryLoadRemapLabelIsTheOneMove(t *testing.T) {
 	ctx := context.Background()
 	f := newReloadFixture(t, "RE")
 	to, job := f.remapped(t, "RE")
@@ -271,17 +271,18 @@ func TestFoundryLoadRemapLabelIsALiveRemaps(t *testing.T) {
 	assert.Equal(t, string(to.LoadLabel()), label, "a running remap")
 
 	assert.Equal(t, model.FoundryGraphJobEnded, f.end(t, job, "RE", model.FoundryGraphJobOutcome{
-		Status: model.FoundryGraphJobFailed, GraphUntouched: true,
-		Error: "Reloading billing into v2 reaches past it: load everything again",
+		Status: model.FoundryGraphJobFailed, GraphUntouched: true, Error: "the agent stopped: gave up after 3 attempts",
 	}))
 	label, err = f.db.FoundryLoadRemapLabel(ctx, f.loadID)
 	require.NoError(t, err)
-	assert.Empty(t, label, "an ended not_confined remap moved nothing")
+	assert.Equal(t, string(to.LoadLabel()), label, "an ended remap may have moved the marker")
 	assert.Equal(t, f.versionID, loadVersion(t, f.loadID))
 
-	queued, err := f.queue(t, "RE-2", f.planOf(t, to.ID, &f.versionID, "billing"))
+	_, err = testDB.Exec(`INSERT INTO foundry_heal_fills (id, ontology_id, load_id, fingerprint, from_version_id, to_version_id, state)
+VALUES (?, ?, ?, ?, ?, ?, 'moving')`, id26("HF-RE"), f.ontology.ID, f.loadID, fingerprint("RE"), f.versionID, f.draftVersion(t, "RE-3", reloadTOML).ID)
 	require.NoError(t, err)
 	label, err = f.db.FoundryLoadRemapLabel(ctx, f.loadID)
 	require.NoError(t, err)
-	assert.Equal(t, string(to.LoadLabel()), label, "a remap queued again, %s", queued.ID)
+	assert.Empty(t, label, "a fill from the load's version may have moved the marker instead")
+	assert.Equal(t, f.versionID, loadVersion(t, f.loadID))
 }

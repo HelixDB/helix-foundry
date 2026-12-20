@@ -734,9 +734,9 @@ func budgetMessage(limit ontologyagent.AskLimit, maxUSDMicros int64, cfg config.
 //   - its row and marker disagree (a foundry_load_moves row): a reload's fold
 //     moved the marker to the version the row names, and its job stopped
 //     before it dropped the move (DropFoundryLoadMove);
-//   - else a live subgraph remap of the load from the version its row names
-//     (FoundryLoadRemapLabel; one that ended recorded its move or made none)
-//     moved the marker before its job recorded it
+//   - else a subgraph remap of the load from the version its row names
+//     (FoundryLoadRemapLabel; none while a fill from that version could be
+//     the marker's move instead) moved the marker before its job recorded it
 //     (RecordFoundryReloadRemap), its marker_moved lost or not handled yet.
 //
 // In the last two ReconcileFoundryLoadMarker puts the row right only when it
