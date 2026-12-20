@@ -797,6 +797,25 @@ describe("what a remap reads again", () => {
     expect(rereadSetIds(["nope"], to, from, ["set_a"])).toEqual([]);
   });
 
+  it("names a changed route's old sets beside its new, as the graph worker owes them", () => {
+    const routed = (documents: string) =>
+      bundle(
+        'version = "v1"\n[types.Contract]\ndescription = "A contract."',
+        `version = "m1"\nontology = "v1"\n[extractions.contracts]\ndocuments = ${documents}\n[extractions.contracts.types.Contract]\ncreate = true\n`,
+      );
+    const was = routed('["set_a"]'),
+      now = routed('["set_b"]');
+    // Moved from set_a to set_b: both sets' documents are read again.
+    expect(rereadSetIds(["contracts"], now, was, ["set_b"])).toEqual([
+      "set_b",
+      "set_a",
+    ]);
+    // Every set on either side: every set the load reads.
+    expect(
+      rereadSetIds(["contracts"], now, routed('"all"'), ["set_b", "set_c"]),
+    ).toEqual(["set_b", "set_c"]);
+  });
+
   it("says it in a line beside the cost", () => {
     expect(rereadText(8, [], ["General"], 20)).toBeNull();
     expect(rereadText(8, ["contracts"], ["General"], 20)).toBe(

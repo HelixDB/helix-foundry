@@ -490,7 +490,7 @@ describe("a reload job", () => {
 });
 
 describe("a reload to the current version", () => {
-  it("moves the load and reads its selection's documents again", async () => {
+  it("moves the load, reading again only what the engine's routes say", async () => {
     const doc = await upload(
       "order-form.md",
       "# Order form\n\nGlobex Corporation signs.\n",
@@ -532,16 +532,56 @@ describe("a reload to the current version", () => {
       reload(l.id, { subgraphs: [reader], clientToken: "tok-remap" }),
       "client_token was already used for another job",
     );
+    // Version 2 changes no route the engine reads again
+    // (reextract_routes), so, as the graph worker's remapReread owes them,
+    // no document is read again, whatever subgraph is selected.
     expect(moved.jobs?.[0]).toMatchObject({
       kind: "reload",
       status: "succeeded",
       versionId: V2,
-      progress: { documentsTotal: 1, documentsDone: 1 },
+      progress: { documentsTotal: 0, documentsDone: 0 },
     });
     expect(row(moved, reader)?.status).toBe(
       "FOUNDRY_LOAD_SUBGRAPH_STATUS_READY",
     );
     expect(doc).toBeTruthy();
+  });
+
+  it("reads a changed route's documents again", async () => {
+    await upload(
+      "order-form.md",
+      "# Order form\n\nGlobex Corporation signs.\n",
+    );
+    later();
+    const l = await currentLoad();
+    // Version 4: version 3 with core's contracts route reading one prop less.
+    const route =
+      '[extractions.contracts]\ndocuments = ["set_acme_general"]\nlinks = ["signed_with"]\n\n[extractions.contracts.types.Contract]\ncreate = true\nprops = ["signed_on"]\n\n[extractions.contracts.types.Customer]\nprops = ["currency"]\n';
+    const revised = await call("POST", `${O}/versions/${V3}:revise`, {
+      edits: [{ put: { itemId: "extraction.contracts", toml: route } }],
+    });
+    expect(revised.status, JSON.stringify(revised.body)).toBe(200);
+    let v4: string | undefined;
+    for (let i = 0; i < 20 && !v4; i++) {
+      later();
+      v4 = (await call("GET", `${O}/generations/${revised.body.generation.id}`))
+        .body.generation.resultVersionId;
+    }
+    expect(v4).toBeTruthy();
+    expect((await makeCurrent(v4!, V3)).body.loadMove).toMatchObject({
+      kept: {},
+    });
+    expect(
+      (await reload(l.id, { subgraphs: ["core"], versionId: v4 })).status,
+    ).toBe(200);
+    later();
+    const moved = await currentLoad();
+    expect(moved).toMatchObject({ id: l.id, versionId: v4 });
+    expect(moved.jobs?.[0]).toMatchObject({
+      kind: "reload",
+      status: "succeeded",
+      progress: { documentsTotal: 1, documentsDone: 1 },
+    });
   });
 
   it("is refused by the engine when the change reaches past the selection", async () => {

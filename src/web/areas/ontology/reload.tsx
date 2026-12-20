@@ -323,16 +323,14 @@ export function useReloadPlan(
     selected,
     toggle,
     problem,
-    // A remap's routes read again read these sets: `version`'s scope for a
-    // route that reads every set.
+    // A remap's routes read again read these sets: every set the load reads
+    // once it moves (either version's scope) for a route that reads every set.
     rereadSets:
       choices.kind === "remap" && loadBundle && bundle
-        ? rereadSetIds(
-            choices.rereads,
-            bundle,
-            loadBundle,
-            version.documentSetIds || [],
-          )
+        ? rereadSetIds(choices.rereads, bundle, loadBundle, [
+            ...(version.documentSetIds || []),
+            ...(loadVersion.data?.version?.documentSetIds || []),
+          ])
         : [],
     // The load's version, read for a remap: failed, with its retry.
     reading: other

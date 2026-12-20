@@ -3,6 +3,7 @@ import {
   parseAgentEnrichments,
   parseAgentMappings,
   parseAgentOntology,
+  readAgentBundle,
   ruleEvaluationRefusal,
   type AgentBinding,
 } from "../../src/web/areas/ontology/model";
@@ -43,6 +44,11 @@ import type {
 } from "../../src/shared/wfe";
 import { andList } from "../../src/web/areas/documents/model";
 import { subgraphName } from "../../src/web/areas/ontology/subgraphs";
+import { versionFormat } from "../../src/web/areas/ontology/format";
+import {
+  reextractRoutes,
+  rereadSetIds,
+} from "../../src/web/areas/ontology/reload-model";
 import { reloadReads, type ReloadReads } from "../subgraph-reads";
 import { HelixDateTime, type Value } from "../graph/store";
 import stripeRows from "../fixtures/stripe-rows.json";
@@ -2860,19 +2866,35 @@ function reloadIngest(j: StoredJob, due: number): boolean {
   for (const [key, snapshot] of r.fresh) l.pins.set(key, snapshot);
   j.chunksDone += r.fresh.size;
   if (remap) {
-    const reread = (versionId: string) =>
-      subgraphReadsOf(j.ontologyId, versionId).subgraphs.filter((s) =>
-        r.subgraphs.includes(s.name),
-      );
-    const routes = [...reread(r.from!), ...reread(j.versionId)];
+    // The routes the engine reads again (its marker_moved's
+    // reextract_routes), by their sets in either version, as the graph
+    // worker's remapReread owes them: every document of the load for a
+    // route of every set.
+    const bundle = (versionId: string) => {
+      const v = ontologyVersion(j.ontologyId, versionId);
+      return v && versionFormat(v) === "agent_bundle"
+        ? readAgentBundle(v.definition)
+        : undefined;
+    };
+    const base = bundle(r.from!),
+      next = bundle(j.versionId);
     l.versionId = j.versionId;
     for (const other of state.jobs)
       if (other.loadId === l.id && live(other)) other.versionId = j.versionId;
     joinScope(l);
-    const all = routes.some((s) => s.allSets),
-      sets = new Set(routes.flatMap((s) => s.sets));
-    const owed = loadDocuments(l.id)
-      .filter((d) => d.extraction && (all || sets.has(d.setId)))
+    const held = loadDocuments(l.id),
+      sets = new Set(
+        base && next
+          ? rereadSetIds(
+              reextractRoutes(base, next),
+              next,
+              base,
+              held.map((d) => d.setId),
+            )
+          : [],
+      );
+    const owed = held
+      .filter((d) => d.extraction && sets.has(d.setId))
       .map((d) => d.id);
     if (owed.length)
       state.rereads.set(

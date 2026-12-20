@@ -612,9 +612,11 @@ export function reextractRoutes(
 }
 
 /**
- * The document sets `routes` read, each once, in order: the sets a route
- * names, or the version's whole `scope` for one that reads every set. A
- * route is `next`'s, else `base`'s (one the remap removes).
+ * The document sets `routes` read, each once, in order, as the graph
+ * worker's remapReread owes them: a route's sets in `next` and in `base`
+ * (a route the remap removes sends its documents with no route, and one it
+ * changes reads its old sets and its new), or the whole `scope` (every set
+ * the load reads) when either side's route reads every set.
  *
  * @example
  * rereadSetIds(["contracts"], v8, v7, ["set_a", "set_b"]); // ["set_a"]
@@ -625,16 +627,13 @@ export function rereadSetIds(
   base: AgentBundle,
   scope: readonly string[],
 ): string[] {
-  const of = (b: AgentBundle) => (b.routes.ok ? b.routes.value : []);
+  const named = [next, base].flatMap((b) =>
+    (b.routes.ok ? b.routes.value : []).filter((r) => routes.includes(r.name)),
+  );
+  if (named.some((r) => r.documents.kind === "all")) return [...new Set(scope)];
   return [
     ...new Set(
-      routes.flatMap((name) => {
-        const route =
-          of(next).find((r) => r.name === name) ??
-          of(base).find((r) => r.name === name);
-        if (!route) return [];
-        return route.documents.kind === "all" ? scope : route.documents.ids;
-      }),
+      named.flatMap((r) => (r.documents.kind === "all" ? [] : r.documents.ids)),
     ),
   ];
 }
