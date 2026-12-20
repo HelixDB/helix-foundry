@@ -1678,7 +1678,10 @@ describe("deep reads", () => {
     expect(deepReadCost("50000", "52000")).toBe("Costs about $0.05");
     expect(deepReadCost(undefined, undefined)).toBe("Costs about $0");
     expect(
-      deepReadOffer({ ...quote, estimateUsdMicros: "1160", maxUsdMicros: "4456" }, true),
+      deepReadOffer(
+        { ...quote, estimateUsdMicros: "1160", maxUsdMicros: "4456" },
+        true,
+      ),
     ).toMatchObject({
       text: "claude-haiku-5-5 reads its 3 pages as pictures. Costs under $0.01; this month has $10.00 left for reading PDFs with AI.",
     });
