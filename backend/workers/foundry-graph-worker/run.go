@@ -2415,8 +2415,8 @@ func (r *runner) deleteLoad(ctx context.Context, job *model.FoundryGraphJob, a *
 	callCtx, cancelCall := context.WithCancelCause(ctx)
 	defer cancelCall(nil)
 	stopYield := r.yieldTo(callCtx, job, cancelCall)
-	d := deleteTally{started: r.now(), recorded: r.now(), logged: r.now()}
-	d.last = d.started
+	start := r.now()
+	d := deleteTally{started: start, last: start, recorded: start, logged: start}
 	streamed := false
 	raw, err := r.agent.DeleteLoad(callCtx, body, func(event json.RawMessage) error {
 		streamed = true

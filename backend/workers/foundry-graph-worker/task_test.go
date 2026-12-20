@@ -5111,14 +5111,14 @@ func TestDeleteLoadProgress(t *testing.T) {
 			`not json`, `{"event":"delete_finished"}`,
 		}, `{"status":"done","nodes":7,"edges":552}`)
 	}
-	// Every request a progress record: the clock moves past
-	// deleteProgressEvery between events.
+	// Every request a progress record and a log line: the clock moves on
+	// deleteLogEvery, past deleteProgressEvery, from one event to the next.
 	var mu sync.Mutex
 	clock := time.Now()
 	h.task.runner.now = func() time.Time {
 		mu.Lock()
 		defer mu.Unlock()
-		clock = clock.Add(deleteProgressEvery)
+		clock = clock.Add(deleteLogEvery)
 		return clock
 	}
 	job := deleteJob()
@@ -5138,7 +5138,7 @@ func TestDeleteLoadProgress(t *testing.T) {
 		t.Fatalf("recorded %v", recorded)
 	}
 	for _, want := range []string{`"msg":"graph job: load delete attempt ended"`, `"nodes":7`, `"edges":552`, `"removed":1559`, `"requests":3`,
-		`"label":"Customer"`, `"slowest_request_ms":10000`, `"mean_request_ms":10000`, `"msg":"graph job: deleting a load"`} {
+		`"label":"Customer"`, `"slowest_request_ms":60000`, `"mean_request_ms":60000`, `"last_request_ms":60000`, `"msg":"graph job: deleting a load"`} {
 		if !strings.Contains(logs, want) {
 			t.Fatalf("logs lack %s:\n%s", want, logs)
 		}
@@ -5164,12 +5164,12 @@ func TestDeleteLoadYields(t *testing.T) {
 	}
 	t.Run("gives its slot to a job that waits", func(t *testing.T) {
 		h := newHarness(t)
-		h.task.runner.yieldAfter, h.task.runner.yieldCheck = time.Millisecond, time.Millisecond
+		// Long enough for the request before it to be counted.
+		h.task.runner.yieldAfter, h.task.runner.yieldCheck = 200*time.Millisecond, time.Millisecond
 		h.store.waiting = true
 		stopped(h)
-		before := time.Now()
 		outcome := h.run(t, deleteJob())
-		if outcome.RetryAt == nil || !outcome.Uncounted || outcome.RetryAt.Before(before) || outcome.RetryAt.After(time.Now()) ||
+		if outcome.RetryAt == nil || !outcome.Uncounted || !outcome.RetryAt.Equal(h.task.now()) ||
 			!strings.Contains(outcome.Error, "gave its slot") {
 			t.Fatalf("outcome = %+v", outcome)
 		}
