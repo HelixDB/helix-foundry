@@ -35,7 +35,7 @@ const detail = (page: Page, label: string) =>
     .locator("dd");
 // The objects a test lists, not what it can't read below them.
 const listed = (objects: Locator) =>
-  objects.locator(".table-selection > [role=listitem]");
+  objects.locator(".table-selection > .selection-row");
 // The tables a test lists to choose from.
 const choices = (tables: Locator) =>
   tables.locator(".table-selection > .selection-row");
@@ -120,10 +120,15 @@ test("connects Slack, says which scope its token lacks, and keeps a document per
   await tokenField.fill("xoxb-1234-noscope");
   await runTest(page);
   const objects = addData(page).getByRole("group", {
-    name: "Slack objects this key can read",
+    name: "Slack tables to sync",
   });
   await expect(listed(objects)).toHaveCount(3);
-  await expect(listed(objects).last()).toContainText("channel_members");
+  // Listed by name: what the key reads, channel_members among them.
+  await expect(listed(objects)).toContainText([
+    "channel_members",
+    "channels",
+    "users",
+  ]);
   const unreadable = addData(page).locator(".dc-unavailable li");
   await expect(unreadable).toHaveText(
     ["messages", "channel_days"].map(
@@ -418,7 +423,7 @@ test("connects Google Workspace, keeps its stored key on an edit, and keeps its 
   await subject.fill("alan.member@example.com");
   await runTest(page);
   const objects = addData(page).getByRole("group", {
-    name: "Google Workspace objects this key can read",
+    name: "Google Workspace tables to sync",
   });
   await expect(listed(objects)).toHaveCount(1);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
@@ -476,6 +481,7 @@ test("connects Google Workspace, keeps its stored key on an edit, and keeps its 
           subject: "ada@example.com",
           eventDays: 30,
         },
+        excludedTables: { tables: [] },
       },
     },
   ]);

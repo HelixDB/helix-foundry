@@ -573,6 +573,7 @@ type Store interface {
 	DeleteFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID, deleteJobID string) error
 	CancelFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID, deleteJobID string) error
 	ClaimFoundryGraphJob(ctx context.Context, workerID string, lease time.Duration) (*model.FoundryGraphJob, error)
+	FoundryGraphJobWaiting(ctx context.Context, waited time.Duration) (bool, error)
 	RenewFoundryGraphJobLease(ctx context.Context, id, workerID string, lease time.Duration) error
 	UpdateFoundryGraphJob(ctx context.Context, id, workerID string, update model.FoundryGraphJobUpdate) error
 	RecordFoundryDocumentExtraction(ctx context.Context, jobID, workerID string, e *model.FoundryDocumentExtraction, keepExisting bool) error

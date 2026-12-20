@@ -787,15 +787,15 @@ func TestKlaviyoSync(t *testing.T) {
 			return klaviyoRes("campaign-message", id, map[string]any{"definition": map[string]any{"status": "sent",
 				"send_options": map[string]any{"send_time": at}}}, nil)
 		}
-		f.listings["/api/campaign-messages"] = []klaviyoResource{sent("M3", "2026-03-01T00:00:00+00:00"), sent("M1", "2025-03-01T15:00:00+00:00"),
+		f.listings["/api/campaign-messages"] = append(f.listings["/api/campaign-messages"], sent("M3", "2026-03-01T00:00:00+00:00"),
 			sent("M2", "2025-04-01T00:00:00+00:00"), sent("OLD", "2024-12-31T00:00:00+00:00"),
-			klaviyoRes("campaign-message", "DRAFT", map[string]any{"definition": map[string]any{"status": "draft"}}, nil)}
+			klaviyoRes("campaign-message", "DRAFT", map[string]any{"definition": map[string]any{"status": "draft"}}, nil))
 		f.reports["/api/campaign-values-reports"] = func(attributes map[string]any) any {
 			var results []any
 			filter := attributes["filter"].(string)
 			for _, id := range []string{"M1", "M2", "M3"} {
 				if strings.Contains(filter, `"`+id+`"`) {
-					results = append(results, map[string]any{"groupings": map[string]any{"campaign_id": "C1", "campaign_message_id": id,
+					results = append(results, map[string]any{"groupings": map[string]any{"campaign_id": id, "campaign_message_id": id,
 						"send_channel": "email"}, "statistics": map[string]any{"recipients": 100.0, "opens": 40.0, "open_rate": 0.4}})
 				}
 			}
@@ -811,6 +811,9 @@ func TestKlaviyoSync(t *testing.T) {
 		}
 		if rows[0]["recipients"] != 100.0 || rows[0]["campaign_id"] != "C1" || rows[0]["clicks"] != nil {
 			t.Fatalf("row = %v", rows[0])
+		}
+		if rows[1]["campaign_id"] != nil {
+			t.Fatalf("M2 has no campaign relationship, got %v", rows[1]["campaign_id"])
 		}
 		posts := f.posts["/api/campaign-values-reports"]
 		if len(posts) != 2 || posts[0]["filter"] != `contains-any(campaign_message_id,["M1","M2"])` ||

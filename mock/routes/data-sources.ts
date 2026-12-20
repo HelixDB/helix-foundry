@@ -64,7 +64,9 @@ import { layout, type Listed } from "./data-files";
 //   Notion secret containing "nousers" can't read users, and one containing
 //   "empty" has nothing shared with it. A Google Workspace key is rejected
 //   when its JSON contains "bad"; a subject containing "member" is no
-//   admin (users can't be read), one containing "nobody" is no user, and a
+//   admin (users can't be read), one equal to the key's client_email is
+//   the service account reading as itself, in no Workspace (users can't be
+//   read; Drive and Calendar as it), one containing "nobody" is no user, and a
 //   key whose client_email contains "nocalendar" wasn't delegated
 //   Calendar's scope (calendars and their events can't be read). Its Drive
 //   holds the folders Sales (Deals under it) and Board in My Drive and the
@@ -11563,8 +11565,12 @@ export function discover(
           ? `this sign-in cannot read Drive folder ${denied} as the signed-in user; check its id and that it is shared with them`
           : `this service account cannot read Drive folder ${denied} as ${subject}; check its id and that it is shared with them`,
       );
-    const notAdmin = (name: string) =>
-        subject.includes("member") && name === "users",
+    // A subject that is the key's own client_email is the service account
+    // reading as itself, which belongs to no Workspace: the Directory
+    // answers its probe 400 invalid, so its users can't be read.
+    const itself = !!email && subject.toLowerCase() === email.toLowerCase(),
+      notAdmin = (name: string) =>
+        (itself || subject.includes("member")) && name === "users",
       undelegated = (name: string) =>
         email.includes("nocalendar") &&
         googleScopes[name] === "calendar.readonly";
@@ -11575,7 +11581,9 @@ export function discover(
         (name) => !notAdmin(name) && !undelegated(name),
         (name) =>
           notAdmin(name)
-            ? `${subject} is not an admin, so the Directory's users can't be read`
+            ? itself
+              ? `${subject} is in no Google Workspace, so the Directory's users can't be read; to read them, act as a Workspace admin through domain-wide delegation`
+              : `${subject} is not an admin, so the Directory's users can't be read`
             : `allow the scope https://www.googleapis.com/auth/${googleScopes[name]} for the service account's client ID in the Admin console's domain-wide delegation`,
       ),
       settings: s,
