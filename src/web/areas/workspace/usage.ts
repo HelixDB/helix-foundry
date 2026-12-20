@@ -32,13 +32,17 @@ export const usageQuery = (workspaceId: string) => ({
 
 /**
  * The tasks Usage shows, in order, with what each one's spend is. API
- * sources' spend is part of loads'.
+ * sources' spend is part of loads'. One `listed` only when the WFE sends
+ * it (deep reads, where they are on) has no placeholder row while usage is
+ * read; `heldFor` is what its reservation holds money for.
  */
 export const TASKS: readonly {
   task: FoundryUsageTask;
   label: string;
   hint: string;
   within: boolean;
+  whenSent?: true;
+  heldFor?: string;
 }[] = [
   {
     task: "FOUNDRY_USAGE_TASK_LOADS",
@@ -57,6 +61,7 @@ export const TASKS: readonly {
     label: "Questions",
     hint: "Answering questions about the data",
     within: false,
+    heldFor: "questions running",
   },
   {
     task: "FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS",
@@ -69,6 +74,14 @@ export const TASKS: readonly {
     label: "Review suggestions",
     hint: "Founder’s model suggesting choices where the review rules can’t",
     within: false,
+  },
+  {
+    task: "FOUNDRY_USAGE_TASK_DEEP_READS",
+    label: "PDFs read with AI",
+    hint: "The workspace’s model reading scanned PDFs, a page at a time",
+    within: false,
+    whenSent: true,
+    heldFor: "PDFs being read",
   },
 ];
 
@@ -90,7 +103,8 @@ export type UsageRow = {
   // "of $50.00" and the bar: how full the cap is, 0 to 1, counting what
   // running work holds back; none for a task without a cap.
   cap?: { of: string; fill: number; level: Level };
-  // What running questions hold back, when they hold anything.
+  // What running work (questions, PDFs being read) holds back, when it
+  // holds anything.
   held?: string;
 };
 
@@ -121,11 +135,16 @@ export function usageView(usage: FoundryUsage | undefined): UsageView {
     return {
       total: PLACEHOLDER,
       resets: "",
-      rows: TASKS.map((t) => ({
-        ...t,
-        spent: PLACEHOLDER,
-        cap: { of: "", fill: 0, level: "room" },
-      })),
+      rows: TASKS.filter((t) => !t.whenSent).map(
+        ({ task, label, hint, within }) => ({
+          task,
+          label,
+          hint,
+          within,
+          spent: PLACEHOLDER,
+          cap: { of: "", fill: 0, level: "room" },
+        }),
+      ),
     };
   const resets = usage.resetsAt ? new Date(usage.resetsAt) : null;
   return {
@@ -138,8 +157,9 @@ export function usageView(usage: FoundryUsage | undefined): UsageView {
             timeZone: "UTC",
           })
         : "",
-    rows: TASKS.flatMap((t): UsageRow[] => {
-      const e = usage.tasks?.find((x) => x.task === t.task);
+    rows: TASKS.flatMap(({ task, label, hint, within }): UsageRow[] => {
+      const t = { task, label, hint, within };
+      const e = usage.tasks?.find((x) => x.task === task);
       if (!e) return [];
       const spent = Math.max(0, Number(e.spentUsdMicros) || 0),
         reserved = Math.max(0, Number(e.reservedUsdMicros) || 0),

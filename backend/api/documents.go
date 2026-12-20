@@ -808,6 +808,7 @@ func foundryFileReadProto(d *foundrymodel.FoundryDocument) *foundryv1.FoundryFil
 		return out
 	}
 	out.Mode, out.Rows, out.Retrying = foundryFileReadModeToProto[r.Mode], r.RowCount, r.Retrying()
+	out.Scanned, out.UsdMicros = deepReadScanned(d), r.USDMicros
 	if r.PageCount != nil {
 		pages := int32(*r.PageCount)
 		out.Pages = &pages

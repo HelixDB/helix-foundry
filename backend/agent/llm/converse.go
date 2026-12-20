@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -280,6 +281,14 @@ func (m *converseModel) body(r Request) ([]byte, error) {
 				if strings.TrimSpace(b.Text) != "" {
 					content = append(content, converseBlock{"text": b.Text})
 				}
+			case Image:
+				format := strings.TrimPrefix(b.MediaType, "image/")
+				if format == "jpg" {
+					format = "jpeg"
+				}
+				content = append(content, converseBlock{"image": map[string]any{
+					"format": format, "source": map[string]string{"bytes": base64.StdEncoding.EncodeToString(b.Data)},
+				}})
 			case ToolUse:
 				input := map[string]any{}
 				if err := json.Unmarshal(b.Input, &input); err != nil || input == nil {

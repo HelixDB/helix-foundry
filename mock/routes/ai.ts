@@ -824,6 +824,11 @@ export function aiSource(ws: string): "workspace" | "default" | "none" {
   return active(ws) ? "workspace" : deploymentDefault() ? "default" : "none";
 }
 
+/** The provider in force: the workspace's own, else the default's; undefined with none. */
+export function aiKind(ws: string): FoundryAiProviderKind | undefined {
+  return active(ws)?.kind ?? deploymentDefault()?.kind;
+}
+
 /** The model in force for a task, or undefined while none is set up. */
 export function aiModel(ws: string, role: FoundryAiRole): string | undefined {
   return active(ws)?.models[role].name ?? deploymentDefault()?.models[role];

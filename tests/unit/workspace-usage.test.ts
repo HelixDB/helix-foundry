@@ -869,6 +869,7 @@ describe("the mock's usage route", () => {
       ["FOUNDRY_USAGE_TASK_QUESTIONS", "30000000"],
       ["FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS", "20000000"],
       ["FOUNDRY_USAGE_TASK_REVIEW_ADVICE", "10000000"],
+      ["FOUNDRY_USAGE_TASK_DEEP_READS", "10000000"],
     ]);
     const spent = Object.fromEntries(
       u.tasks!.map((t) => [t.task, Number(t.spentUsdMicros)]),
@@ -879,7 +880,8 @@ describe("the mock's usage route", () => {
     expect(Number(u.totalUsdMicros)).toBe(
       spent.FOUNDRY_USAGE_TASK_LOADS! +
         spent.FOUNDRY_USAGE_TASK_QUESTIONS! +
-        spent.FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS!,
+        spent.FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS! +
+        spent.FOUNDRY_USAGE_TASK_DEEP_READS!,
     );
   });
 

@@ -1991,6 +1991,57 @@ message FoundryFileRead {
   // A READING read that failed for a reason that is not the file's (such as
   // storage) and waits to be read again.
   bool retrying = 7;
+  // A PDF whose standard read found no text (a scan): a deep read
+  // (GetFoundryDeepReadQuote) is what reads it. Set on its deep read too.
+  bool scanned = 8;
+  // What a deep read's model calls cost, in millionths of a US dollar,
+  // every attempt's; 0 for a standard read.
+  int64 usd_micros = 9;
+}
+
+// FoundryDeepReadUnavailable is why a PDF can't be read with AI now.
+enum FoundryDeepReadUnavailable {
+  FOUNDRY_DEEP_READ_UNAVAILABLE_UNSPECIFIED = 0;
+  // Deep reads are off here (foundry.documents.deep_read.enabled).
+  FOUNDRY_DEEP_READ_UNAVAILABLE_DISABLED = 1;
+  // Its standard read found text, hasn't ended, or failed for another
+  // reason than a scan: only a scan is read with AI.
+  FOUNDRY_DEEP_READ_UNAVAILABLE_NOT_SCANNED = 2;
+  // No model reads the workspace's documents (no AI provider, or a setting
+  // that can't run now): `detail` says why.
+  FOUNDRY_DEEP_READ_UNAVAILABLE_NO_MODEL = 3;
+  // The workspace's provider has no way to send pictures here: an
+  // OpenAI-compatible server, Cohere or Ollama.
+  FOUNDRY_DEEP_READ_UNAVAILABLE_PROVIDER = 4;
+  // The month's deep read budget left is less than its worst case.
+  FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET = 5;
+}
+
+// FoundryDeepReadQuote is whether a PDF can be read with AI, and what it
+// would cost: its pages at the extraction model's prices. A quote is an
+// estimate: a page's text is what it costs, and its worst case, every page
+// writing max_page_output_tokens, is what the month's budget holds back.
+message FoundryDeepReadQuote {
+  bool available = 1;
+  // Why not, when not available.
+  FoundryDeepReadUnavailable unavailable = 2;
+  // Why not, in words, for NO_MODEL.
+  string detail = 3;
+  // The scan's pages; 0 where its read counted none (read before pages
+  // were counted), when the worst case is foundry's page cap.
+  int32 pages = 4;
+  // What it would cost for typical pages, and at most, in millionths of a
+  // US dollar; 0 with no model.
+  int64 estimate_usd_micros = 5;
+  int64 max_usd_micros = 6;
+  // What the month's deep read budget has left, after what live deep reads
+  // hold back.
+  int64 month_left_usd_micros = 7;
+  // The model that reads it: the workspace's extraction model.
+  string model = 8;
+  // The deep read already there: READING, READY or FAILED (asking again
+  // after a failure reads it again).
+  FoundryFileReadState existing = 9;
 }
 
 // FoundryFileReadError is why a file can't be read.
@@ -2572,6 +2623,11 @@ enum FoundryUsageTask {
   // review cards the rules leave undecided, on the verify model, capped by
   // foundry.reviews.advise.monthly_usd, apart from every other task's.
   FOUNDRY_USAGE_TASK_REVIEW_ADVICE = 5;
+  // Deep reads requested this month: scanned PDFs read with AI, on the
+  // extraction model, capped by foundry.documents.deep_read.monthly_usd,
+  // apart from every other task's. Its reserved is what the live ones hold
+  // back of their worst case.
+  FOUNDRY_USAGE_TASK_DEEP_READS = 6;
 }
 
 // FoundryUsageEntry is one task's month.

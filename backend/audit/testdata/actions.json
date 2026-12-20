@@ -608,5 +608,10 @@
     "key": "connector_sync_cancelled",
     "area": "connectors",
     "label": "Cancelled a sync"
+  },
+  {
+    "key": "document_deep_read_started",
+    "area": "documents",
+    "label": "Read a PDF with AI"
   }
 ]

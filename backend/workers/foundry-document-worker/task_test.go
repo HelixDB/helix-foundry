@@ -157,7 +157,7 @@ func newTask(t *testing.T, q *queue, b *bucket) *Task {
 	return &Task{
 		cfg: config.DocumentWorkerConfig{PollInterval: time.Millisecond, Lease: 30 * time.Millisecond, Timeout: time.Minute,
 			RetryBackoff: time.Minute, MaxPages: 150},
-		queue: q, store: b, tempDir: dir, now: func() time.Time { return time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC) }, graph: config.GraphConfig{MaxJobUSD: 20, MonthlyUSD: 100},
+		queue: q, store: b, tempDir: dir, deepTimeout: time.Minute, now: func() time.Time { return time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC) }, graph: config.GraphConfig{MaxJobUSD: 20, MonthlyUSD: 100},
 		readers: map[model.FoundryReadKind]read.Reader{
 			model.FoundryReadTable: &read.Tables{Store: b, TempDir: dir, Limits: read.DocumentLimits},
 			model.FoundryReadPDF:   &read.PDFs{Store: b, PDFium: pdfium, Limits: read.PDFLimits{MaxPages: 150, MaxTextBytes: 1 << 20}},
@@ -411,6 +411,58 @@ func TestPDFReadWakes(t *testing.T) {
 		task.drain(ctx)
 		if len(q.outcomes) != 0 {
 			t.Fatalf("recorded %+v", q.outcomes)
+		}
+	})
+}
+
+// A deep read goes to the deep reader, never the PDF's standard one; one
+// that failed for a reason not the file's keeps what it spent as it waits;
+// and one claimed where deep reads are off fails, saying so.
+func TestDeepReads(t *testing.T) {
+	ctx := context.Background()
+	deepClaim := func(b *bucket) *model.FoundryFileReadClaim {
+		claim := claimOf(b, "scan", model.FoundryMediaPDF, onePagePDF(""))
+		claim.Read.Mode = model.FoundryFileReadDeep
+		return claim
+	}
+	t.Run("reads with the deep reader", func(t *testing.T) {
+		b := &bucket{objects: map[string][]byte{}}
+		q := newQueue(deepClaim(b))
+		task := newTask(t, q, b)
+		task.readers[model.FoundryReadPDF] = reader(func(context.Context, *model.FoundryDocument) (model.FoundryFileReadOutcome, error) {
+			t.Fatal("the standard reader read a deep read")
+			return nil, nil
+		})
+		task.deep = reader(func(context.Context, *model.FoundryDocument) (model.FoundryFileReadOutcome, error) {
+			return model.FoundryPDFRead{ArtifactKey: "k", Pages: 1, TextSHA256: strings.Repeat("a", 64), USDMicros: 1_200}, nil
+		})
+		task.drain(ctx)
+		if got, ok := q.outcomes["scan"].(model.FoundryPDFRead); !ok || got.USDMicros != 1_200 {
+			t.Fatalf("outcome = %+v", q.outcomes["scan"])
+		}
+	})
+	t.Run("keeps what a failed attempt spent", func(t *testing.T) {
+		b := &bucket{objects: map[string][]byte{}}
+		claim := deepClaim(b)
+		q := newQueue(claim)
+		task := newTask(t, q, b)
+		claim.Read.CreatedAt = task.now()
+		task.deep = reader(func(context.Context, *model.FoundryDocument) (model.FoundryFileReadOutcome, error) {
+			return nil, &read.SpentError{USDMicros: 300, Err: errors.New("rate limited")}
+		})
+		task.drain(ctx)
+		want := model.FoundryFileReadRetry{At: task.now().Add(time.Minute), Message: "the file could not be read; Helix will retry", USDMicros: 300}
+		if got := q.outcomes["scan"]; got != want {
+			t.Fatalf("outcome = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("fails where deep reads are off", func(t *testing.T) {
+		b := &bucket{objects: map[string][]byte{}}
+		q := newQueue(deepClaim(b))
+		newTask(t, q, b).drain(ctx)
+		bad, ok := q.outcomes["scan"].(model.FoundryFileUnreadable)
+		if !ok || bad.Error.Code != model.FoundryFileReadUnsupported || !strings.Contains(bad.Error.Message, "off") {
+			t.Fatalf("outcome = %+v", q.outcomes["scan"])
 		}
 	})
 }

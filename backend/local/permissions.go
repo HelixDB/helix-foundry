@@ -166,6 +166,8 @@ var permissions = map[string][]permission{
 	foundry("CreateFoundryDocument"):                 {permConnectors},
 	foundry("CompleteFoundryDocumentUpload"):         {permConnectors},
 	foundry("GetFoundryDocument"):                    {permRead},
+	foundry("GetFoundryDeepReadQuote"):               {permRead},
+	foundry("StartFoundryDeepRead"):                  {permConnectors},
 	foundry("DeleteFoundryDocument"):                 {permConnectors},
 	foundry("MoveFoundryDocument"):                   {permConnectors},
 	foundry("ListFoundryDocumentSets"):               {permRead},

@@ -229,6 +229,8 @@ func (m *chatModel) params(r Request) (openai.ChatCompletionNewParams, error) {
 					ToolCallID: b.ToolUseID, Content: openai.ChatCompletionToolMessageParamContentUnion{OfString: openai.String(content)},
 				}})
 			case Reasoning:
+			case Image:
+				return params, errors.New("llm: this wire sends no images (TakesImages)")
 			default:
 				return params, errors.New("llm: unknown block")
 			}

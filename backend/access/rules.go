@@ -174,6 +174,8 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_CompleteFoundryDocumentUpload_FullMethodName:         Deny,
 	foundryv1.FoundryService_UpdateFoundryDocument_FullMethodName:                 Deny,
 	foundryv1.FoundryService_MoveFoundryDocument_FullMethodName:                   Deny,
+	foundryv1.FoundryService_GetFoundryDeepReadQuote_FullMethodName:               Deny,
+	foundryv1.FoundryService_StartFoundryDeepRead_FullMethodName:                  Deny,
 	foundryv1.FoundryService_DeleteFoundryDocument_FullMethodName:                 Deny,
 	foundryv1.FoundryService_ListFoundryDocumentSets_FullMethodName:               Deny,
 	foundryv1.FoundryService_CreateFoundryDocumentSet_FullMethodName:              Deny,

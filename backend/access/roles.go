@@ -392,6 +392,8 @@ var uses = map[string]Use{
 	foundryv1.FoundryService_CompleteFoundryDocumentUpload_FullMethodName:         EditOf(AreaConnectors),
 	foundryv1.FoundryService_UpdateFoundryDocument_FullMethodName:                 EditOf(AreaConnectors),
 	foundryv1.FoundryService_MoveFoundryDocument_FullMethodName:                   EditOf(AreaConnectors),
+	foundryv1.FoundryService_GetFoundryDeepReadQuote_FullMethodName:               ViewOf(AreaConnectors),
+	foundryv1.FoundryService_StartFoundryDeepRead_FullMethodName:                  EditOf(AreaConnectors),
 	foundryv1.FoundryService_DeleteFoundryDocument_FullMethodName:                 EditOf(AreaConnectors),
 	foundryv1.FoundryService_ListFoundryDocumentSets_FullMethodName:               ViewOf(AreaConnectors, AreaOntologies),
 	foundryv1.FoundryService_CreateFoundryDocumentSet_FullMethodName:              EditOf(AreaConnectors),

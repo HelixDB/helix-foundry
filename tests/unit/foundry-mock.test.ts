@@ -2971,6 +2971,160 @@ describe("mock documents and loads", () => {
     ).toEqual([]);
   });
 
+  it("reads a scan with AI when asked, within the month's budget, and its load reads it again", async () => {
+    Object.assign(config, { loadStepMs: 100 });
+    await uploaded("contract.md", CONTRACT);
+    const scan = await uploaded("scan.pdf", textPdf([[], []]));
+    vi.setSystemTime(Date.now() + 2_000);
+    await call("POST", `${O}/loads`, {
+      versionId: "ver_seed_3",
+      clientToken: "scan",
+    });
+    vi.setSystemTime(Date.now() + 10_000);
+    const extraction = async () =>
+      (await call("GET", `${O}/documents`)).body.documents.find(
+        (d: { id: string }) => d.id === scan.id,
+      ).extraction;
+    expect(await extraction()).toMatchObject({
+      status: "failed",
+      error: { code: "unsupported", retryable: false },
+    });
+    const read = async () =>
+      (await call("GET", `${DOCS}/${scan.id}`)).body.document.read;
+    expect(await read()).toMatchObject({
+      state: "FOUNDRY_FILE_READ_STATE_FAILED",
+      mode: "FOUNDRY_FILE_READ_MODE_STANDARD",
+      scanned: true,
+      pages: 2,
+    });
+    const quote = async () =>
+      (await call("GET", `${DOCS}/${scan.id}:deep-read`)).body.quote;
+    expect(await quote()).toEqual({
+      available: true,
+      pages: 2,
+      model: expect.any(String),
+      estimateUsdMicros: "1160",
+      maxUsdMicros: "4456",
+      monthLeftUsdMicros: "10000000",
+    });
+    // Only a scan is read with AI, and only an owner or admin asks.
+    const terms = await uploaded("terms.pdf", TERMS);
+    vi.setSystemTime(Date.now() + 2_000);
+    expect(
+      (await call("GET", `${DOCS}/${terms.id}:deep-read`)).body.quote,
+    ).toMatchObject({
+      available: false,
+      unavailable: "FOUNDRY_DEEP_READ_UNAVAILABLE_NOT_SCANNED",
+    });
+    expect(
+      (await call("POST", `${DOCS}/${scan.id}:deep-read`, {}, "usr_alan"))
+        .status,
+    ).toBe(403);
+
+    const started = await call("POST", `${DOCS}/${scan.id}:deep-read`, {});
+    expect(started.body.document.read).toMatchObject({
+      state: "FOUNDRY_FILE_READ_STATE_READING",
+      mode: "FOUNDRY_FILE_READ_MODE_DEEP",
+      scanned: true,
+    });
+    expect(await quote()).toMatchObject({
+      available: false,
+      existing: "FOUNDRY_FILE_READ_STATE_READING",
+      monthLeftUsdMicros: String(10_000_000 - 4456),
+    });
+    // Asking again while it reads changes nothing.
+    expect(
+      (await call("POST", `${DOCS}/${scan.id}:deep-read`, {})).body.document
+        .read.mode,
+    ).toBe("FOUNDRY_FILE_READ_MODE_DEEP");
+    vi.setSystemTime(Date.now() + 4_000);
+    expect(await read()).toMatchObject({
+      state: "FOUNDRY_FILE_READ_STATE_READY",
+      mode: "FOUNDRY_FILE_READ_MODE_DEEP",
+      pages: 2,
+      usdMicros: "1160",
+    });
+    const text: string = (await call("GET", `${DOCS}/${scan.id}:content`)).body
+      .text;
+    expect(text.split("\f")).toHaveLength(2);
+    expect(text).toMatch(/^ORDER FORM\nCustomer: Globex Corporation\n/);
+    // Its load, which recorded it failed for good, reads its text now.
+    await call("GET", `${O}/loads`);
+    vi.setSystemTime(Date.now() + 10_000);
+    expect(await extraction()).toMatchObject({ status: "extracted" });
+    const usage = (await call("GET", "/v1/workspaces/ws_acme/foundry/usage"))
+      .body.usage;
+    expect(
+      usage.tasks.find(
+        (t: { task: string }) => t.task === "FOUNDRY_USAGE_TASK_DEEP_READS",
+      ),
+    ).toEqual({
+      task: "FOUNDRY_USAGE_TASK_DEEP_READS",
+      spentUsdMicros: "1160",
+      reservedUsdMicros: "0",
+      capUsdMicros: "10000000",
+    });
+  });
+
+  it("says why a scan can't be read with AI, and refuses one past the month's budget", async () => {
+    const scan = await uploaded("scan.pdf", textPdf([[], []]));
+    vi.setSystemTime(Date.now() + 2_000);
+    const ask = () => call("POST", `${DOCS}/${scan.id}:deep-read`, {});
+    const reason = (r: MockReply & { body: any }) =>
+      r.body.details?.[0]?.reason;
+    for (const [knob, unavailable] of [
+      ["PROVIDER", "FOUNDRY_DEEP_READ_UNAVAILABLE_PROVIDER"],
+      ["NO_MODEL", "FOUNDRY_DEEP_READ_UNAVAILABLE_NO_MODEL"],
+      ["DISABLED", "FOUNDRY_DEEP_READ_UNAVAILABLE_DISABLED"],
+    ]) {
+      Object.assign(config, { deepReadUnavailable: knob });
+      expect(
+        (await call("GET", `${DOCS}/${scan.id}:deep-read`)).body.quote,
+      ).toMatchObject({ available: false, unavailable });
+      const refused = await ask();
+      expect([refused.status, reason(refused)]).toEqual([
+        400,
+        "FOUNDRY_DEEP_READ_UNAVAILABLE",
+      ]);
+    }
+    Object.assign(config, {
+      deepReadUnavailable: undefined,
+      deepReadSpentUsdMicros: 9_999_000,
+    });
+    const quote = (await call("GET", `${DOCS}/${scan.id}:deep-read`)).body
+      .quote;
+    expect(quote).toMatchObject({
+      available: false,
+      unavailable: "FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET",
+      monthLeftUsdMicros: "1000",
+    });
+    const refused = await ask();
+    expect([refused.status, reason(refused)]).toEqual([
+      400,
+      "FOUNDRY_DEEP_READ_BUDGET",
+    ]);
+    // A deep read that finds no text fails for good, and may be asked again.
+    Object.assign(config, {
+      deepReadSpentUsdMicros: 0,
+      deepReadOutcome: "fail",
+    });
+    expect((await ask()).status).toBe(200);
+    vi.setSystemTime(Date.now() + 4_000);
+    expect(
+      (await call("GET", `${DOCS}/${scan.id}`)).body.document.read,
+    ).toMatchObject({
+      state: "FOUNDRY_FILE_READ_STATE_FAILED",
+      mode: "FOUNDRY_FILE_READ_MODE_DEEP",
+      error: { message: "Helix's AI found no text on any page" },
+    });
+    expect(
+      (await call("GET", `${DOCS}/${scan.id}:deep-read`)).body.quote,
+    ).toMatchObject({
+      available: true,
+      existing: "FOUNDRY_FILE_READ_STATE_FAILED",
+    });
+  });
+
   it("reads a PDF into the current load once its text is read", async () => {
     Object.assign(config, { loadStepMs: 100 });
     await uploaded("contract.md", CONTRACT);

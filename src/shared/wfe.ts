@@ -589,7 +589,10 @@ export type FoundryUsageTask =
   | "FOUNDRY_USAGE_TASK_QUESTIONS"
   | "FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS"
   // Founder's model's review suggestions, on their own monthly budget.
-  | "FOUNDRY_USAGE_TASK_REVIEW_ADVICE";
+  | "FOUNDRY_USAGE_TASK_REVIEW_ADVICE"
+  // Scanned PDFs read with AI, on their own monthly budget; listed only
+  // where deep reads are on.
+  | "FOUNDRY_USAGE_TASK_DEEP_READS";
 
 /** v1FoundryUsageEntry: one task's month. */
 export type FoundryUsageEntry = {
@@ -901,7 +904,8 @@ export type FoundryAuditAction =
   | "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED"
   | "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED"
   | "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET"
-  | "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED";
+  | "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED"
+  | "FOUNDRY_AUDIT_ACTION_DOCUMENT_DEEP_READ_STARTED";
 
 /**
  * A system actor's id: its worker's key (foundry.proto's FoundryAuditWorker,
@@ -3288,7 +3292,53 @@ export type FoundryFileRead = {
   // A READING read that failed for a reason that isn't the file's (such as
   // storage) and waits to be read again.
   retrying?: boolean;
+  // A PDF whose standard read found no text (a scan, "Scanned PDF: no text
+  // to read"): a deep read reads it with AI. Set on its deep read too.
+  scanned?: boolean;
+  // int64: what a deep read spent, in millionths of a US dollar.
+  usdMicros?: string;
 };
+
+/**
+ * v1FoundryDeepReadUnavailable: why a PDF can't be read with AI now.
+ * DISABLED: off here; NOT_SCANNED: only a scan is; NO_MODEL: no model reads
+ * the workspace's documents (`detail` says why); PROVIDER: the workspace's
+ * provider sends no pictures (an OpenAI-compatible server, Cohere, Ollama);
+ * BUDGET: the month's deep read budget has less left than its worst case.
+ */
+export type FoundryDeepReadUnavailable =
+  | "FOUNDRY_DEEP_READ_UNAVAILABLE_UNSPECIFIED"
+  | "FOUNDRY_DEEP_READ_UNAVAILABLE_DISABLED"
+  | "FOUNDRY_DEEP_READ_UNAVAILABLE_NOT_SCANNED"
+  | "FOUNDRY_DEEP_READ_UNAVAILABLE_NO_MODEL"
+  | "FOUNDRY_DEEP_READ_UNAVAILABLE_PROVIDER"
+  | "FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET";
+
+/**
+ * v1FoundryDeepReadQuote: whether a PDF can be read with AI, and what it
+ * would cost: its pages at the extraction model's prices. An estimate; the
+ * worst case is what the month's budget holds back while it runs.
+ */
+export type FoundryDeepReadQuote = {
+  available?: boolean;
+  unavailable?: FoundryDeepReadUnavailable;
+  // Why not, in words, for NO_MODEL.
+  detail?: string;
+  // The scan's pages; 0 where its read counted none.
+  pages?: number;
+  // int64, millionths of a US dollar: typical pages, and at most.
+  estimateUsdMicros?: string;
+  maxUsdMicros?: string;
+  // int64: what the month's budget has left after live deep reads.
+  monthLeftUsdMicros?: string;
+  // The workspace's extraction model, which reads it.
+  model?: string;
+  // The deep read already there: READING, READY or FAILED.
+  existing?: FoundryFileReadState;
+};
+
+/** helixwfev1GetFoundryDeepReadQuoteResponse. */
+export type GetFoundryDeepReadQuoteResponse = { quote?: FoundryDeepReadQuote };
 
 /**
  * v1FoundryDocumentSource: the row of a connector's table a document is the

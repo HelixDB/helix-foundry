@@ -1744,7 +1744,8 @@
               "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED",
               "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED",
               "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET",
-              "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED"
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_DEEP_READ_STARTED"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -2071,7 +2072,8 @@
               "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED",
               "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED",
               "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET",
-              "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED"
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_DEEP_READ_STARTED"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -4424,6 +4426,86 @@
             "in": "path",
             "required": true,
             "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/documents/{id}:deep-read": {
+      "get": {
+        "summary": "GetFoundryDeepReadQuote says whether a PDF may be read with AI (a deep\nread: its pages' images read by the workspace's own model) and what it\nwould cost: only a scanned PDF's, one whose standard read found no text.",
+        "operationId": "FoundryService_GetFoundryDeepReadQuote",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1GetFoundryDeepReadQuoteResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      },
+      "post": {
+        "summary": "StartFoundryDeepRead queues a scanned PDF's deep read, which owners and\nadmins ask for, within the month's deep read budget. Once it reads, the\ndocument reads as its text, as a born-digital PDF does, and the loads\nthat hold it read it again.",
+        "operationId": "FoundryService_StartFoundryDeepRead",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryDocumentResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceStartFoundryDeepReadBody"
+            }
           }
         ],
         "tags": [
@@ -9548,6 +9630,9 @@
         }
       }
     },
+    "FoundryServiceStartFoundryDeepReadBody": {
+      "type": "object"
+    },
     "FoundryServiceStartFoundryRelayLinkBody": {
       "type": "object"
     },
@@ -12578,7 +12663,8 @@
         "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED",
         "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED",
         "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET",
-        "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED"
+        "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED",
+        "FOUNDRY_AUDIT_ACTION_DOCUMENT_DEEP_READ_STARTED"
       ],
       "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED",
       "description": "FoundryAuditAction is what an audit event records: one value per kind of\nchange, named by its stored key (FOUNDRY_AUDIT_ACTION_ and the key in\ncapitals). Values are only ever added, never renumbered or renamed: a\nstored key outlives the release that wrote it. A key this release doesn't\nknow reads as UNSPECIFIED."
@@ -13566,6 +13652,63 @@
       },
       "description": "What became of a release, resolve or prop decision in the ontology's\ncurrent load."
     },
+    "v1FoundryDeepReadQuote": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "unavailable": {
+          "$ref": "#/definitions/v1FoundryDeepReadUnavailable",
+          "description": "Why not, when not available."
+        },
+        "detail": {
+          "type": "string",
+          "description": "Why not, in words, for NO_MODEL."
+        },
+        "pages": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The scan's pages; 0 where its read counted none (read before pages\nwere counted), when the worst case is foundry's page cap."
+        },
+        "estimateUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "What it would cost for typical pages, and at most, in millionths of a\nUS dollar; 0 with no model."
+        },
+        "maxUsdMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "monthLeftUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "What the month's deep read budget has left, after what live deep reads\nhold back."
+        },
+        "model": {
+          "type": "string",
+          "description": "The model that reads it: the workspace's extraction model."
+        },
+        "existing": {
+          "$ref": "#/definitions/v1FoundryFileReadState",
+          "description": "The deep read already there: READING, READY or FAILED (asking again\nafter a failure reads it again)."
+        }
+      },
+      "description": "FoundryDeepReadQuote is whether a PDF can be read with AI, and what it\nwould cost: its pages at the extraction model's prices. A quote is an\nestimate: a page's text is what it costs, and its worst case, every page\nwriting max_page_output_tokens, is what the month's budget holds back."
+    },
+    "v1FoundryDeepReadUnavailable": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_DEEP_READ_UNAVAILABLE_UNSPECIFIED",
+        "FOUNDRY_DEEP_READ_UNAVAILABLE_DISABLED",
+        "FOUNDRY_DEEP_READ_UNAVAILABLE_NOT_SCANNED",
+        "FOUNDRY_DEEP_READ_UNAVAILABLE_NO_MODEL",
+        "FOUNDRY_DEEP_READ_UNAVAILABLE_PROVIDER",
+        "FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET"
+      ],
+      "default": "FOUNDRY_DEEP_READ_UNAVAILABLE_UNSPECIFIED",
+      "description": "FoundryDeepReadUnavailable is why a PDF can't be read with AI now.\n\n - FOUNDRY_DEEP_READ_UNAVAILABLE_DISABLED: Deep reads are off here (foundry.documents.deep_read.enabled).\n - FOUNDRY_DEEP_READ_UNAVAILABLE_NOT_SCANNED: Its standard read found text, hasn't ended, or failed for another\nreason than a scan: only a scan is read with AI.\n - FOUNDRY_DEEP_READ_UNAVAILABLE_NO_MODEL: No model reads the workspace's documents (no AI provider, or a setting\nthat can't run now): `detail` says why.\n - FOUNDRY_DEEP_READ_UNAVAILABLE_PROVIDER: The workspace's provider has no way to send pictures here: an\nOpenAI-compatible server, Cohere or Ollama.\n - FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET: The month's deep read budget left is less than its worst case."
+    },
     "v1FoundryDocument": {
       "type": "object",
       "properties": {
@@ -14207,6 +14350,15 @@
         "retrying": {
           "type": "boolean",
           "description": "A READING read that failed for a reason that is not the file's (such as\nstorage) and waits to be read again."
+        },
+        "scanned": {
+          "type": "boolean",
+          "description": "A PDF whose standard read found no text (a scan): a deep read\n(GetFoundryDeepReadQuote) is what reads it. Set on its deep read too."
+        },
+        "usdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "What a deep read's model calls cost, in millionths of a US dollar,\nevery attempt's; 0 for a standard read."
         }
       },
       "description": "FoundryFileRead is how ontologies read a document, and what reading it\nhas come to."
@@ -17111,10 +17263,11 @@
         "FOUNDRY_USAGE_TASK_API_SOURCES",
         "FOUNDRY_USAGE_TASK_QUESTIONS",
         "FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS",
-        "FOUNDRY_USAGE_TASK_REVIEW_ADVICE"
+        "FOUNDRY_USAGE_TASK_REVIEW_ADVICE",
+        "FOUNDRY_USAGE_TASK_DEEP_READS"
       ],
       "default": "FOUNDRY_USAGE_TASK_UNSPECIFIED",
-      "description": "FoundryUsageTask is a kind of model work a workspace's month of AI spend\nis broken down by (FoundryUsage). Ontology drafts (generations and\nrevisions) are not among them: they record tokens, not dollars; nor are\ngeneration titles, which record no spend at all.\n\n - FOUNDRY_USAGE_TASK_LOADS: Loads and extracts of the workspace's ontologies, created this month:\nreading documents into their graphs, which is all of a load's model\nspend (tables load at no model cost). Capped by foundry.graph.monthly_usd\n(config.FoundryGraphConfig.MonthBudget), the budget the graph worker\nchecks.\n - FOUNDRY_USAGE_TASK_API_SOURCES: What work no person started (refreshes, and extracts no one asked for)\nspent extracting the workspace's API sources' and Clay sources' pieces\nthis month, its deleted sources' included. Capped by\nfoundry.events.max_system_usd_per_workspace_month. Part of LOADS' spend,\nso FoundryUsage.total_usd_micros counts it once, there.\n - FOUNDRY_USAGE_TASK_QUESTIONS: Questions charged this month (claimed in it, whenever asked), as the\nquestions budget counts them (FoundryQuestionBudget). Capped by\nfoundry.ask.monthly_usd.\n - FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS: Workflow runs' assessments charged this month (the ontology agent's\nAssess, on the questions model), capped by\nfoundry.workflows.assess.monthly_usd, apart from questions'.\n - FOUNDRY_USAGE_TASK_REVIEW_ADVICE: Review advice charged this month: Founder's model's suggestions on the\nreview cards the rules leave undecided, on the verify model, capped by\nfoundry.reviews.advise.monthly_usd, apart from every other task's."
+      "description": "FoundryUsageTask is a kind of model work a workspace's month of AI spend\nis broken down by (FoundryUsage). Ontology drafts (generations and\nrevisions) are not among them: they record tokens, not dollars; nor are\ngeneration titles, which record no spend at all.\n\n - FOUNDRY_USAGE_TASK_LOADS: Loads and extracts of the workspace's ontologies, created this month:\nreading documents into their graphs, which is all of a load's model\nspend (tables load at no model cost). Capped by foundry.graph.monthly_usd\n(config.FoundryGraphConfig.MonthBudget), the budget the graph worker\nchecks.\n - FOUNDRY_USAGE_TASK_API_SOURCES: What work no person started (refreshes, and extracts no one asked for)\nspent extracting the workspace's API sources' and Clay sources' pieces\nthis month, its deleted sources' included. Capped by\nfoundry.events.max_system_usd_per_workspace_month. Part of LOADS' spend,\nso FoundryUsage.total_usd_micros counts it once, there.\n - FOUNDRY_USAGE_TASK_QUESTIONS: Questions charged this month (claimed in it, whenever asked), as the\nquestions budget counts them (FoundryQuestionBudget). Capped by\nfoundry.ask.monthly_usd.\n - FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS: Workflow runs' assessments charged this month (the ontology agent's\nAssess, on the questions model), capped by\nfoundry.workflows.assess.monthly_usd, apart from questions'.\n - FOUNDRY_USAGE_TASK_REVIEW_ADVICE: Review advice charged this month: Founder's model's suggestions on the\nreview cards the rules leave undecided, on the verify model, capped by\nfoundry.reviews.advise.monthly_usd, apart from every other task's.\n - FOUNDRY_USAGE_TASK_DEEP_READS: Deep reads requested this month: scanned PDFs read with AI, on the\nextraction model, capped by foundry.documents.deep_read.monthly_usd,\napart from every other task's. Its reserved is what the live ones hold\nback of their worst case."
     },
     "v1FoundryWorkflow": {
       "type": "object",
@@ -17699,6 +17852,14 @@
         }
       },
       "description": "FoundryWorkflowVerdictCount is how many of a workflow's runs an\nassessment gave a verdict."
+    },
+    "v1GetFoundryDeepReadQuoteResponse": {
+      "type": "object",
+      "properties": {
+        "quote": {
+          "$ref": "#/definitions/v1FoundryDeepReadQuote"
+        }
+      }
     },
     "v1GetFoundryDocumentBytesResponse": {
       "type": "object",
