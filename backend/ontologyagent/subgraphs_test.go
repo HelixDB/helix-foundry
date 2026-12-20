@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 func ExampleReadSubgraphMembers() {
@@ -223,7 +225,7 @@ func TestReadSubgraphMembersOfTheSampleSplit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	all, err := MappedSources(after.MappingsTOML)
+	all, err := model.MappedSources(after.MappingsTOML)
 	if err != nil {
 		t.Fatal(err)
 	}

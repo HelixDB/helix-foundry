@@ -1022,6 +1022,12 @@
         "founder"
       ]
     },
+    "FoundryService_ReloadFoundryLoad": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
     "FoundryService_ResearchFoundryCompany": {
       "need": "edit",
       "areas": [
