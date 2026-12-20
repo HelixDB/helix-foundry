@@ -572,7 +572,7 @@ test("lets another admin narrow a connector that reads every repository", async 
   await alan.getByRole("button", { name: "Connection actions" }).click();
   await alan.getByRole("menuitem", { name: "Edit connection" }).click();
   const edit = addData(alan);
-  await edit.getByLabel("Repositories").fill("acme/api");
+  await edit.getByRole("textbox", { name: /^Repositories/ }).fill("acme/api");
   await expect(edit.getByRole("alert")).toHaveCount(0);
   const save = alan.waitForResponse(
     (r) => r.request().method() === "PATCH" && r.url().includes(id),
