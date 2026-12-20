@@ -1000,6 +1000,12 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         (.vtt file) and PDF (up to 3 MiB) they can open and download becomes a
         document.
       </li>
+      <li>
+        To read only a shared drive, skip domain-wide delegation: add the
+        service account to the shared drive as a viewer and enter its own email
+        (the key’s client_email) as Acts as. Foundry then reads that drive and
+        the service account’s calendars, and leaves out the Directory’s users.
+      </li>
     </ol>
   ),
   microsoft365: (form) => (
