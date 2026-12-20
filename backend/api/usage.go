@@ -58,13 +58,21 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sum review advice spend: %v", err)
 	}
-	deepBudget := foundrymodel.FoundryDeepReadBudget{Since: month.Since, CapMicros: cfg.Documents.DeepRead.MonthlyMicros(), MaxPages: cfg.Documents.Worker.MaxPages}
-	if plan, err := s.deepReadPlanOf(ctx, ws); err == nil {
-		deepBudget.WorstPageMicros = plan.budget.WorstPageMicros
-	}
-	deep, err := s.deps.DB.SumFoundryDeepReadSpend(ctx, ws, deepBudget)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "sum deep reads spend: %v", err)
+	// Deep reads show only where they are on; their reservation is what
+	// live reads may still spend on the workspace's model now.
+	var deep *foundryv1.FoundryUsageEntry
+	var deepSpent int64
+	if cfg.Documents.DeepRead.Enabled {
+		// A setting that can't be read now still has its month's budget:
+		// the reservation then counts no worst case.
+		plan, _ := s.deepReadPlanOf(ctx, ws)
+		spend, err := s.deps.DB.SumFoundryDeepReadSpend(ctx, ws, plan.budget)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "sum deep reads spend: %v", err)
+		}
+		deepSpent = spend.SpentMicros
+		deep = &foundryv1.FoundryUsageEntry{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_DEEP_READS, SpentUsdMicros: spend.SpentMicros,
+			ReservedUsdMicros: spend.ReservedMicros, CapUsdMicros: &plan.budget.CapMicros}
 	}
 	spentDays, err := s.deps.DB.ListFoundryUsageDays(ctx, ws, month.Since)
 	if err != nil {
@@ -83,11 +91,11 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 	// events-only: the allowance every event source shares is the API sources'.
 	sourcesCap := cfg.SetAllowances()[foundrymodel.ConnectorKindEvents].WorkspaceMicros
 	questionsCap := cfg.Ask.MonthlyMicros()
-	return &foundryv1.FoundryUsageResponse{Usage: &foundryv1.FoundryUsage{
+	usage := &foundryv1.FoundryUsage{
 		MonthStart: timestamppb.New(month.Since),
 		ResetsAt:   timestamppb.New(month.Since.AddDate(0, 1, 0)),
 		// API sources' spend is part of the loads'.
-		TotalUsdMicros: loads + questions.SpentMicros + assessments + advice + deep.SpentMicros,
+		TotalUsdMicros: loads + questions.SpentMicros + assessments + advice + deepSpent,
 		Tasks: []*foundryv1.FoundryUsageEntry{
 			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_LOADS, SpentUsdMicros: loads, CapUsdMicros: &month.CapMicros},
 			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_API_SOURCES, SpentUsdMicros: sources, CapUsdMicros: &sourcesCap},
@@ -97,13 +105,13 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 			},
 			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS, SpentUsdMicros: assessments, CapUsdMicros: &assessCap},
 			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_REVIEW_ADVICE, SpentUsdMicros: advice, CapUsdMicros: &adviceCap},
-			{
-				Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_DEEP_READS, SpentUsdMicros: deep.SpentMicros,
-				ReservedUsdMicros: deep.ReservedMicros, CapUsdMicros: &deepBudget.CapMicros,
-			},
 		},
 		Days: days,
-	}, Limits: foundryLimits(&s.deps.Cfg.Foundry)}, nil
+	}
+	if deep != nil {
+		usage.Tasks = append(usage.Tasks, deep)
+	}
+	return &foundryv1.FoundryUsageResponse{Usage: usage, Limits: foundryLimits(&s.deps.Cfg.Foundry)}, nil
 }
 
 // usageDayTasks are the tasks whose spend splits by day.
