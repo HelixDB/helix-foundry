@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"golang.org/x/time/rate"
 )
 
@@ -38,8 +39,8 @@ func klaviyoNoPace(t *testing.T) {
 
 // klaviyoFake is a Klaviyo account a test serves and edits: each listing's
 // resources and the resources included with it, the paths that refuse the
-// key (403) or answer a status of the test's, each report's answer, and
-// what it was asked.
+// key (403) or answer a status of the test's, each report's answer (which
+// reads the page asked for from cursor), and what it was asked.
 type klaviyoFake struct {
 	t        *testing.T
 	mu       sync.Mutex
@@ -51,6 +52,7 @@ type klaviyoFake struct {
 	headers  map[string]http.Header
 	reports  map[string]func(attributes map[string]any) any
 	nextHost string
+	cursor   string
 	gets     []string
 	posts    map[string][]map[string]any
 }
@@ -143,10 +145,12 @@ func (f *klaviyoFake) serve(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal(raw, &body); err != nil || r.Header.Get("Content-Type") != "application/vnd.api+json" {
 			t.Errorf("%s: %s (%s)", r.URL.Path, raw, r.Header.Get("Content-Type"))
 		}
-		f.posts[r.URL.Path] = append(f.posts[r.URL.Path], body.Data.Attributes)
-		answer, ok := f.reports[r.URL.Path]
+		path := strings.TrimSuffix(r.URL.Path, "/") // Klaviyo's page links end in a slash
+		f.posts[path] = append(f.posts[path], body.Data.Attributes)
+		f.cursor = r.URL.Query().Get("page_cursor")
+		answer, ok := f.reports[path]
 		if !ok {
-			t.Errorf("unexpected POST %s", r.URL.Path)
+			t.Errorf("unexpected POST %s", path)
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
@@ -169,7 +173,9 @@ func (f *klaviyoFake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	var matched []klaviyoResource
 	for _, res := range listing {
-		if klaviyoFakeMatch(q.Get("filter"), res) {
+		// Klaviyo lists archived flows only when the filter asks for them.
+		hidden := r.URL.Path == "/api/flows" && res.Attributes["archived"] == true && !strings.Contains(q.Get("filter"), "(archived,")
+		if !hidden && klaviyoFakeMatch(q.Get("filter"), res) {
 			matched = append(matched, res)
 		}
 	}
@@ -598,7 +604,8 @@ func TestKlaviyoSync(t *testing.T) {
 			path, _, _ := strings.Cut(get, "?")
 			listed[path]++
 		}
-		if listed["/api/campaigns"] != 1 || listed["/api/flows"] != 1 {
+		// Flows are listed twice: live, then archived.
+		if listed["/api/campaigns"] != 1 || listed["/api/flows"] != 2 {
 			t.Fatalf("listings = %v", listed)
 		}
 		for _, name := range []string{"campaigns", "campaign_audiences", "flows"} {
@@ -889,6 +896,257 @@ func TestKlaviyoSync(t *testing.T) {
 			t.Fatalf("rows = %v, %v", rows, err)
 		}
 	})
+	t.Run("flows live and archived, with the actions their listing left out, and every reported message", func(t *testing.T) {
+		f := newKlaviyoFake(t)
+		f.seed()
+		send := func(id, typ string) klaviyoResource {
+			return klaviyoRes("flow-action", id, map[string]any{"definition": map[string]any{"type": typ}}, nil)
+		}
+		message := func(id string) klaviyoResource {
+			return klaviyoRes("flow-message", id, map[string]any{"channel": "email", "definition": map[string]any{"name": id}}, nil)
+		}
+		// F1 names FA4, which its listing doesn't include; F2 is archived.
+		f.listings["/api/flows"] = []klaviyoResource{
+			klaviyoRes("flow", "F1", map[string]any{"name": "Welcome", "archived": false}, map[string]any{"flow-actions": []string{"FA1", "FA2", "FA4"}}),
+			klaviyoRes("flow", "F2", map[string]any{"name": "Old welcome", "archived": true}, map[string]any{"flow-actions": []string{"FA3"}}),
+		}
+		f.included["/api/flows"] = append(f.included["/api/flows"], send("FA3", "send-email"))
+		f.listings["/api/flows/F1/flow-actions"] = append(slices.Clone(f.included["/api/flows"][:2]), send("FA4", "send-sms"))
+		f.listings["/api/flow-actions/FA3/flow-messages"] = []klaviyoResource{message("FM3")}
+		f.listings["/api/flow-actions/FA4/flow-messages"] = []klaviyoResource{message("FM4")}
+		f.reports["/api/flow-series-reports"] = func(attributes map[string]any) any {
+			start := attributes["timeframe"].(map[string]any)["start"].(string)
+			var results []any
+			for _, m := range [][2]string{{"F1", "FM1"}, {"F2", "FM3"}, {"F1", "FM4"}} {
+				results = append(results, map[string]any{"groupings": map[string]any{"flow_id": m[0], "flow_message_id": m[1], "send_channel": "email"},
+					"statistics": map[string]any{"opens": []any{1.0}}})
+			}
+			return map[string]any{"data": map[string]any{"attributes": map[string]any{"date_times": []string{start[:10] + "T00:00:00+00:00"},
+				"results": results}}}
+		}
+		klaviyoPin(t, time.Date(2025, 1, 20, 12, 0, 0, 0, time.UTC))
+		names := []string{"flows", "flow_actions", "flow_messages", "flow_message_daily"}
+		sinks, rows := map[string]*rowSink{}, map[string]RowWriter{}
+		var tables []Table
+		for _, name := range names {
+			sinks[name] = &rowSink{}
+			rows[name] = sinks[name]
+			tables = append(tables, Table{Name: name})
+		}
+		if _, err := f.kind().SyncPass(context.Background(), klaviyoSource(settings), tables, rows, noDocuments{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := klaviyoIDsOf(sinks["flows"].rows, "id", "archived"); !slices.Equal(got, []string{"F1/false", "F2/true"}) {
+			t.Fatalf("flows = %v", got)
+		}
+		if got := klaviyoIDsOf(sinks["flow_actions"].rows, "flow_id", "id"); !slices.Equal(got, []string{"F1/FA1", "F1/FA2", "F1/FA4", "F2/FA3"}) {
+			t.Fatalf("flow actions = %v", got)
+		}
+		messages := klaviyoIDsOf(sinks["flow_messages"].rows, "id")
+		if got := klaviyoIDsOf(sinks["flow_messages"].rows, "flow_id", "flow_action_id", "id"); !slices.Equal(got,
+			[]string{"F1/FA1/FM1", "F1/FA4/FM4", "F2/FA3/FM3"}) {
+			t.Fatalf("flow messages = %v", got)
+		}
+		for _, row := range sinks["flow_message_daily"].rows {
+			if !slices.Contains(messages, klaviyoText(row["flow_message_id"])) {
+				t.Errorf("flow_message_daily names %v, which flow_messages lacks", row["flow_message_id"])
+			}
+		}
+		if len(sinks["flow_message_daily"].rows) != 3 {
+			t.Fatalf("flow message daily = %v", sinks["flow_message_daily"].rows)
+		}
+		if !slices.ContainsFunc(f.gets, func(get string) bool {
+			return strings.HasPrefix(get, "/api/flows?") && strings.Contains(get, url.QueryEscape("equals(archived,true)"))
+		}) {
+			t.Fatalf("archived flows never asked for: %v", f.gets)
+		}
+	})
+	t.Run("a flow deleted before its actions are listed is skipped", func(t *testing.T) {
+		f := newKlaviyoFake(t)
+		f.seed()
+		f.listings["/api/flows"][0].Relationships = klaviyoRes("flow", "F1", nil, map[string]any{"flow-actions": []string{"FA1", "GONE"}}).Relationships
+		flows, err := klaviyoSync(t, f, settings, "flows")
+		if err != nil || len(flows) != 1 {
+			t.Fatalf("flows = %v, %v", flows, err)
+		}
+		if actions, err := klaviyoSync(t, f, settings, "flow_actions"); err != nil || len(actions) != 0 {
+			t.Fatalf("actions = %v, %v", actions, err)
+		}
+	})
+	t.Run("campaign statistics of A/B send-time tests, messages being sent and cancelled ones", func(t *testing.T) {
+		f := newKlaviyoFake(t)
+		f.seed()
+		message := func(id, status string, attributes map[string]any) klaviyoResource {
+			attributes["definition"].(map[string]any)["status"] = status
+			return klaviyoRes("campaign-message", id, attributes, nil)
+		}
+		f.listings["/api/campaign-messages"] = []klaviyoResource{
+			message("SENT", "sent", map[string]any{"definition": map[string]any{"send_options": map[string]any{"send_time": "2025-03-01T15:00:00+00:00"}}}),
+			// An A/B send-time test: send times keyed by variation id, as
+			// times or send-time objects, and one not scheduled; dated by
+			// the first.
+			message("AB", "sent", map[string]any{"definition": map[string]any{"send_options": map[string]any{"send_strategy": "ab_send_time_test",
+				"send_time": nil, "send_times": map[string]any{"V2": "2025-02-10T09:00:00+00:00",
+					"V1": map[string]any{"datetime": "2025-02-09T21:00:00+00:00", "is_local": false}, "V3": nil}}}}),
+			message("SENDING", "sending", map[string]any{"definition": map[string]any{"send_options": map[string]any{"send_time": "2025-04-01T00:00:00+00:00"}}}),
+			message("CANCELLED", "cancelled", map[string]any{"definition": map[string]any{"send_options": map[string]any{"send_time": "2025-05-01T00:00:00+00:00"}}}),
+			// Cancelled before it was scheduled, or while scheduled ahead:
+			// never sent, so in no report.
+			message("UNTIMED", "cancelled", map[string]any{"created": "2025-06-01T00:00:00+00:00", "definition": map[string]any{}}),
+			message("AHEAD", "cancelled", map[string]any{"definition": map[string]any{"send_options": map[string]any{"send_time": "2027-01-10T00:00:00+00:00"}}}),
+			message("BEFORE", "sent", map[string]any{"definition": map[string]any{"send_options": map[string]any{"send_time": "2024-12-30T00:00:00+00:00"}}}),
+			message("DRAFT", "draft", map[string]any{"definition": map[string]any{}}),
+		}
+		f.reports["/api/campaign-values-reports"] = func(attributes map[string]any) any {
+			var results []any
+			for _, id := range []string{"SENT", "AB", "SENDING", "CANCELLED", "UNTIMED", "AHEAD", "BEFORE", "DRAFT"} {
+				if strings.Contains(attributes["filter"].(string), `"`+id+`"`) {
+					results = append(results, map[string]any{"groupings": map[string]any{"campaign_message_id": id, "send_channel": "email"},
+						"statistics": map[string]any{"recipients": 10.0}})
+				}
+			}
+			return map[string]any{"data": map[string]any{"attributes": map[string]any{"results": results}}}
+		}
+		klaviyoPin(t, time.Date(2025, 7, 1, 12, 0, 0, 0, time.UTC))
+		rows, err := klaviyoSync(t, f, settings, "campaign_message_stats")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := klaviyoIDsOf(rows, "campaign_message_id"); !slices.Equal(got, []string{"AB", "CANCELLED", "SENDING", "SENT"}) {
+			t.Fatalf("rows = %v", got)
+		}
+		posts := f.posts["/api/campaign-values-reports"]
+		if len(posts) != 1 || posts[0]["filter"] != `contains-any(campaign_message_id,["AB","SENT","SENDING","CANCELLED"])` ||
+			fmt.Sprint(posts[0]["timeframe"]) != "map[end:2025-07-03T00:00:00 start:2025-02-08T00:00:00]" {
+			t.Fatalf("posts = %v", posts)
+		}
+	})
+	t.Run("a campaign message with no readable send time is left out alone, and the pass's other tables are read", func(t *testing.T) {
+		f := newKlaviyoFake(t)
+		f.seed()
+		undated := func(id, status string, options map[string]any) klaviyoResource {
+			return klaviyoRes("campaign-message", id,
+				map[string]any{"created": "2025-01-01T00:00:00+00:00", "definition": map[string]any{"status": status, "send_options": options}}, nil)
+		}
+		f.listings["/api/campaign-messages"] = []klaviyoResource{
+			undated("EMPTY", "sent", map[string]any{"send_times": map[string]any{}}),
+			undated("UNSCHEDULED", "sending", map[string]any{"send_times": map[string]any{"V1": nil}}),
+			undated("SOON", "cancelled", map[string]any{"send_times": map[string]any{"V1": map[string]any{"datetime": "soon"}}}),
+			undated("ARRAY", "sent", map[string]any{"send_times": []any{"2025-02-01T00:00:00+00:00"}}),
+			klaviyoRes("campaign-message", "SENT", map[string]any{"definition": map[string]any{"status": "sent",
+				"send_options": map[string]any{"send_time": "2025-03-01T15:00:00+00:00"}}}, nil),
+		}
+		f.reports["/api/campaign-values-reports"] = func(attributes map[string]any) any {
+			return map[string]any{"data": map[string]any{"attributes": map[string]any{"results": []any{
+				map[string]any{"groupings": map[string]any{"campaign_message_id": "SENT", "send_channel": "email"},
+					"statistics": map[string]any{"recipients": 10.0}}}}}}
+		}
+		klaviyoPin(t, time.Date(2025, 7, 1, 12, 0, 0, 0, time.UTC))
+		before := testutil.ToFloat64(klaviyoMessagesUndated)
+		names := []string{"metrics", "campaign_message_stats"}
+		sinks, rows := map[string]*rowSink{}, map[string]RowWriter{}
+		var tables []Table
+		for _, name := range names {
+			sinks[name] = &rowSink{}
+			rows[name] = sinks[name]
+			tables = append(tables, Table{Name: name})
+		}
+		if _, err := f.kind().SyncPass(context.Background(), klaviyoSource(settings), tables, rows, noDocuments{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := klaviyoIDsOf(sinks["campaign_message_stats"].rows, "campaign_message_id"); !slices.Equal(got, []string{"SENT"}) {
+			t.Fatalf("campaign message stats = %v", got)
+		}
+		if len(sinks["metrics"].rows) == 0 {
+			t.Fatal("the pass's metrics weren't written")
+		}
+		if posts := f.posts["/api/campaign-values-reports"]; len(posts) != 1 || posts[0]["filter"] != `contains-any(campaign_message_id,["SENT"])` {
+			t.Fatalf("posts = %v", posts)
+		}
+		if got := testutil.ToFloat64(klaviyoMessagesUndated) - before; got != 4 {
+			t.Fatalf("undated messages counted = %v, want 4", got)
+		}
+	})
+	t.Run("klaviyoSentAt says why a message has no date", func(t *testing.T) {
+		for _, c := range []struct {
+			status  string
+			options any
+			dating  klaviyoDating
+			why     string
+		}{
+			{"sent", map[string]any{"send_times": map[string]any{}}, klaviyoUndated, "no send time"},
+			{"sending", map[string]any{"send_times": map[string]any{"V1": nil}}, klaviyoUndated, "no send time"},
+			{"sent", map[string]any{"send_time": "2025-03-01"}, klaviyoUndated, "no send time"},
+			{"cancelled", map[string]any{"send_times": map[string]any{"V1": map[string]any{"datetime": "soon"}}}, klaviyoUndated,
+				"a send time Helix can't read (map[datetime:soon])"},
+			{"sent", map[string]any{"send_times": map[string]any{"V1": 7.0}}, klaviyoUndated, "a send time Helix can't read (7)"},
+			{"cancelled", map[string]any{}, klaviyoNeverSent, ""},
+			{"cancelled", nil, klaviyoNeverSent, ""},
+		} {
+			m := klaviyoRes("campaign-message", "M", map[string]any{"definition": map[string]any{"status": c.status, "send_options": c.options}}, nil)
+			if at, dating, why := klaviyoSentAt(m); !at.IsZero() || dating != c.dating || why != c.why {
+				t.Errorf("%s %v: %v, %v, %q", c.status, c.options, at, dating, why)
+			}
+		}
+	})
+	t.Run("a cancelled message scheduled past the report's end is in no report", func(t *testing.T) {
+		f := newKlaviyoFake(t)
+		f.listings["/api/campaign-messages"] = []klaviyoResource{klaviyoRes("campaign-message", "AHEAD",
+			map[string]any{"definition": map[string]any{"status": "cancelled", "send_options": map[string]any{"send_time": "2025-07-10T00:00:00+00:00"}}}, nil)}
+		klaviyoPin(t, time.Date(2025, 7, 1, 12, 0, 0, 0, time.UTC))
+		rows, err := klaviyoSync(t, f, settings, "campaign_message_stats")
+		if err != nil || len(rows) != 0 || len(f.posts["/api/campaign-values-reports"]) != 0 {
+			t.Fatalf("rows = %v, %v, posts = %v", rows, err, f.posts)
+		}
+	})
+	t.Run("every page of a report is read, the same request to its next link", func(t *testing.T) {
+		start := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+		klaviyoPin(t, start.AddDate(0, 0, 10))
+		for _, c := range []struct {
+			path, table, settings, group string
+			columns                      []string
+		}{
+			{"/api/flow-series-reports", "flow_message_daily", settings, "flow_message_id", []string{"flow_message_id", "date"}},
+			{"/api/segment-series-reports", "segment_daily", `{"history_start":"2025-01-01","segment_ids":["S1"]}`, "segment_id", []string{"segment_id", "date"}},
+			{"/api/campaign-values-reports", "campaign_message_stats", settings, "campaign_message_id", []string{"campaign_message_id"}},
+		} {
+			t.Run(c.table, func(t *testing.T) {
+				f := newKlaviyoFake(t)
+				f.listings["/api/campaign-messages"] = []klaviyoResource{klaviyoRes("campaign-message", "M1",
+					map[string]any{"definition": map[string]any{"status": "sent", "send_options": map[string]any{"send_time": "2025-01-02T00:00:00+00:00"}}}, nil)}
+				f.reports[c.path] = func(map[string]any) any {
+					// Page 1 holds G1 and G2 and links page 2, which holds G3
+					// and, as a continuation may, no dates of its own.
+					result := func(id string) any {
+						return map[string]any{"groupings": map[string]any{c.group: id, "send_channel": "email"},
+							"statistics": map[string]any{"recipients": 1.0, "opens": []any{1.0}, "total_members": []any{1.0}}}
+					}
+					if f.cursor == "" {
+						return map[string]any{"data": map[string]any{"attributes": map[string]any{"date_times": []string{"2025-01-02T00:00:00+00:00"},
+							"results": []any{result("G1"), result("G2")}}}, "links": map[string]any{"next": f.url + c.path + "/?page_cursor=p2"}}
+					}
+					if f.cursor != "p2" {
+						t.Errorf("page cursor %q", f.cursor)
+					}
+					return map[string]any{"data": map[string]any{"attributes": map[string]any{"results": []any{result("G3")}}}, "links": map[string]any{}}
+				}
+				rows, err := klaviyoSync(t, f, c.settings, c.table)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := []string{"G1", "G2", "G3"}
+				if len(c.columns) == 2 {
+					want = []string{"G1/2025-01-02", "G2/2025-01-02", "G3/2025-01-02"}
+				}
+				if got := klaviyoIDsOf(rows, c.columns...); !slices.Equal(got, want) {
+					t.Fatalf("rows = %v", got)
+				}
+				if posts := f.posts[c.path]; len(posts) != 2 || fmt.Sprint(posts[0]) != fmt.Sprint(posts[1]) {
+					t.Fatalf("posts = %v", posts)
+				}
+			})
+		}
+	})
 }
 
 func TestKlaviyoErrors(t *testing.T) {
@@ -984,6 +1242,34 @@ func TestKlaviyoErrors(t *testing.T) {
 		t.Cleanup(func() { klaviyoPageCap = saved })
 		_, err := klaviyoSync(t, f, settings, "list_members")
 		refusal(t, err, "Klaviyo sent a page link to another host")
+	})
+	for name, c := range map[string]struct {
+		host, path, want string
+	}{
+		"to another host":   {"https://elsewhere.example", "/api/flow-series-reports", "Klaviyo sent a page link to another host"},
+		"to another report": {"", "/api/campaign-values-reports", "Klaviyo sent a page link of /api/flow-series-reports to another report"},
+	} {
+		t.Run("a report's page link "+name+" is never followed", func(t *testing.T) {
+			f := newKlaviyoFake(t)
+			f.reports["/api/flow-series-reports"] = func(map[string]any) any {
+				return map[string]any{"data": map[string]any{}, "links": map[string]any{"next": cmp.Or(c.host, f.url) + c.path + "?page_cursor=p2"}}
+			}
+			_, err := klaviyoSync(t, f, `{"history_start":"2026-11-01","conversion_metric_id":"MSHOP"}`, "flow_message_daily")
+			refusal(t, err, c.want)
+			if len(f.posts["/api/flow-series-reports"]) != 1 || len(f.posts["/api/campaign-values-reports"]) != 0 {
+				t.Fatalf("posts = %v", f.posts)
+			}
+		})
+	}
+	t.Run("a metric aggregate in pages is refused, never read in part", func(t *testing.T) {
+		f := newKlaviyoFake(t)
+		f.seed()
+		f.reports["/api/metric-aggregates"] = func(map[string]any) any {
+			return map[string]any{"data": map[string]any{"attributes": map[string]any{"dates": []string{}, "data": []any{}}},
+				"links": map[string]any{"next": f.url + "/api/metric-aggregates?page_cursor=p2"}}
+		}
+		_, err := klaviyoSync(t, f, settings, "metric_daily")
+		refusal(t, err, "Klaviyo answered /api/metric-aggregates in more than one page, which Helix doesn't read; nothing of it was written")
 	})
 	t.Run("a page without data fails the read", func(t *testing.T) {
 		f := newKlaviyoFake(t)

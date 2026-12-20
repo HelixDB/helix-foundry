@@ -2,6 +2,8 @@ package model
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -93,7 +95,10 @@ type OntologyGenerationPhase string
 const (
 	// GenerationPreparing is the attempt before its turn: the snapshots and
 	// documents being staged for the agent.
-	GenerationPreparing    OntologyGenerationPhase = "preparing"
+	GenerationPreparing OntologyGenerationPhase = "preparing"
+	// GenerationWaiting is the agent's turn begun and waiting for the
+	// model's first answer, before any tool call says more.
+	GenerationWaiting      OntologyGenerationPhase = "waiting"
 	GenerationReading      OntologyGenerationPhase = "reading"
 	GenerationCheckingKeys OntologyGenerationPhase = "checking_keys"
 	// GenerationWriting is writing the draft's types, links and mappings.
@@ -157,8 +162,14 @@ type OntologyGenerationProgress struct {
 	WrappingUp bool `json:"wrapping_up"`
 	// Stopped is why the last turn stopped short; "" while it runs and once
 	// a turn finished.
-	Stopped   OntologyGenerationStop `json:"stopped,omitempty"`
-	UpdatedAt time.Time              `json:"updated_at"`
+	Stopped OntologyGenerationStop `json:"stopped,omitempty"`
+	// FailedCall is what a person reads of the turn's last model call that
+	// failed, as the agent warned of it, worded from the failure's class and
+	// HTTP status alone (never what the provider wrote); "" while none has,
+	// and once the model has answered since. An attempt carries the one
+	// before's until its model answers.
+	FailedCall string    `json:"failed_call,omitempty"`
+	UpdatedAt  time.Time `json:"updated_at"`
 	// Resume is set exactly while TurnState holds a turn that stopped short.
 	Resume *OntologyGenerationResume `json:"resume,omitempty"`
 }
@@ -328,6 +339,15 @@ type OntologyGenerationTable struct {
 	ConnectorID string `json:"connector_id"`
 	Table       string `json:"table"`
 	SyncID      string `json:"sync_id"`
+}
+
+// TableSourceID is the id the agent knows a connector table by: the first 8
+// bytes of SHA-256 of the connector id, NUL and the table, so every turn and
+// question names one connector table alike, and a version's mappings name it
+// so (MappedSources).
+func TableSourceID(connectorID, table string) string {
+	sum := sha256.Sum256([]byte(connectorID + "\x00" + table))
+	return "src_" + hex.EncodeToString(sum[:8])
 }
 
 // OntologyGenerationDocument is a table file a generation drafts from, and

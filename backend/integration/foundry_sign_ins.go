@@ -251,9 +251,18 @@ func signInNext(signIn *foundryv1.ConnectorSignIn, display string, out GetFoundr
 	case foundryv1.ConnectorSignInStatus_CONNECTOR_SIGN_IN_STATUS_FINISHING:
 		next = "Foundry is finishing the sign-in: call again with wait."
 	case foundryv1.ConnectorSignInStatus_CONNECTOR_SIGN_IN_STATUS_CONNECTED:
-		next = display + " is connected and syncs now: once " + toolFoundryListConnectors + " shows its last_sync, follow it with " + toolFoundryGetSync + " with wait."
-		if out.Connector != nil && out.Connector.LastSync != nil {
+		// A connector the user chose to sync only when asked starts no sync, its first included:
+		// the agent tells them so, never syncs it unasked.
+		manual := out.Connector != nil && out.Connector.ManualOnly
+		switch {
+		case manual:
+			next = display + " is connected, and the user chose to sync it only when they ask (connector.manual_only): nothing syncs " +
+				"it until then. Never start a sync of it they didn't ask for: tell them it syncs when they press Sync now on its page " +
+				"(connector.url), or ask you to, and follow its last_sync with " + toolFoundryGetSync + " once there is one."
+		case out.Connector != nil && out.Connector.LastSync != nil:
 			next = display + " is connected: follow its sync with " + toolFoundryGetSync + " (connector.last_sync.id) with wait."
+		default:
+			next = display + " is connected and syncs now: once " + toolFoundryListConnectors + " shows its last_sync, follow it with " + toolFoundryGetSync + " with wait."
 		}
 		if signIn.GetIdentityChanged() {
 			next += " It now reads with a different " + display + " account than before; tell the user."
@@ -261,7 +270,12 @@ func signInNext(signIn *foundryv1.ConnectorSignIn, display string, out GetFoundr
 		if signIn.GetDiscoveryProblem() != "" {
 			next += " It can't read all it names (discovery_problem): tell the user."
 			if out.InstallURL != "" {
-				next += " A repository the app can't see needs Helix Foundry installed on its account or organization: give the user install_url, then sync_connector once it is installed."
+				next += " A repository the app can't see needs Helix Foundry installed on its account or organization: give the user install_url"
+				if manual {
+					next += ". Once it is installed, it syncs when the user presses Sync now, or asks you to."
+				} else {
+					next += ", then sync_connector once it is installed."
+				}
 			}
 		}
 	case foundryv1.ConnectorSignInStatus_CONNECTOR_SIGN_IN_STATUS_DECLINED:

@@ -47,6 +47,10 @@ type Host struct {
 	// every model provider kind, Ollama included, open to the owner, and a
 	// HelixDB that checks no gateway key.
 	Local bool
+	// LocalMail is set by a standalone install that sends email through its
+	// own SMTP server (local.mail). A hosted deployment leaves it unset: its
+	// host sends mail. SendsMail reads it.
+	LocalMail bool
 	// GatewayKey is the bearer token Foundry's graph queries send to the
 	// databases' gateway. Without one they are refused, unless Local, which
 	// sends none.
@@ -61,6 +65,13 @@ type Host struct {
 	// which every resolve of it reads. nil hosted.
 	DefaultTest *LiveAIReport
 }
+
+// SendsMail reports whether Foundry emails people here: hosted, the host
+// sends mail; a standalone install, only once its owner set up SMTP
+// (LocalMail). The API's say of it (an agent's notify step emails, a first
+// draft's email) and the workers that queue and send emails all read this
+// one value, so they never disagree.
+func (h Host) SendsMail() bool { return !h.Local || h.LocalMail }
 
 // LiveAIReport is what testing a default model provider found, as the ai
 // package's ProbeReport writes it in JSON: empty until a test ends, then
@@ -1438,9 +1449,10 @@ func (g GraphConfig) MonthBudget(now time.Time) model.FoundryGraphBudget {
 	}
 }
 
-// GraphRetryFloor is the least foundry.graph.retry_backoff may be: twice the
-// agent's Helix timeout, so a write that timed out has committed or not by
-// the time the retry reads the store.
+// GraphRetryFloor is the least foundry.graph.retry_backoff and lease may be:
+// twice the agent's Helix timeout, so a write that timed out has committed or
+// not by the time the retry reads the store, and an attempt stops writing a
+// Helix timeout before its lease could lapse.
 func (g GraphConfig) GraphRetryFloor() time.Duration {
 	return 2 * time.Duration(g.HelixTimeoutSecs) * time.Second
 }
@@ -1795,16 +1807,20 @@ type EventsEndpointConfig struct {
 	// pretty-printed, so it is above max_send_bytes, which the door checks on
 	// the data compacted.
 	MaxBodyBytes int64 `koanf:"max_body_bytes"`
-	// AddressRequestsPerSecond and AddressBurstRequests bound each client
-	// address's requests on a pod. They sit above one workspace's send rate,
-	// so they never bind a single workspace.
+	// AddressRequestsPerSecond and AddressBurstRequests bound each client's
+	// requests on a pod: for the sends, an address and the API source it
+	// sends to, so the senders sharing an address (Clay's customers) never
+	// spend each other's; an address has ten times them across its sources.
+	// They sit above one workspace's send rate, so they never bind a single
+	// source.
 	AddressRequestsPerSecond int `koanf:"address_requests_per_second"`
 	AddressBurstRequests     int `koanf:"address_burst_requests"`
-	// AddressMaxInFlight is how many requests one client address may have
-	// in flight on a pod, its bodies' bytes included, held until each is
-	// answered. It stays below MaxInFlight, and its bodies at most
-	// MaxBodyBytes each below MaxBytesInFlight, so one address, slow bodies
-	// and all, never holds all of a pod's room.
+	// AddressMaxInFlight is how many requests one client (for the sends, an
+	// address and its source) may have in flight on a pod, its bodies' bytes
+	// included, held until each is answered; an address has twice it across
+	// its sources, within the bounds below. It stays below MaxInFlight, and
+	// its bodies at most MaxBodyBytes each below MaxBytesInFlight, so one
+	// address, slow bodies and all, never holds all of a pod's room.
 	AddressMaxInFlight int `koanf:"address_max_in_flight"`
 	// RequestsPerSecond and BurstRequests bound a pod's requests.
 	RequestsPerSecond int `koanf:"requests_per_second"`
@@ -2003,14 +2019,20 @@ type EventsConfig struct {
 // SetAllowances maps a connector kind to what work no person started
 // (refreshes, and extracts no one asked for) may spend in a UTC month
 // extracting the documents of the sets that kind owns: on each set, and on
-// all of a workspace's sets of the kind together. A kind it leaves out has
-// no allowance; its sets draw on the graph's budget alone
-// (GraphConfig.MonthBudget).
+// all of a workspace's sets of the kind together. Every event source's kind
+// (model.TakesPieces) has the API sources' allowance, and the store counts
+// their sets together as one kind's. A kind it leaves out has no allowance;
+// its sets draw on the graph's budget alone (GraphConfig.MonthBudget).
 func (f Foundry) SetAllowances() map[string]model.FoundrySetAllowance {
-	return map[string]model.FoundrySetAllowance{model.ConnectorKindEvents: {
+	sources := model.FoundrySetAllowance{
 		SetMicros:       int64(math.Round(f.Events.MaxSystemUSDPerSourceMonth * 1e6)),
 		WorkspaceMicros: int64(math.Round(f.Events.MaxSystemUSDPerWorkspaceMonth * 1e6)),
-	}}
+	}
+	out := map[string]model.FoundrySetAllowance{}
+	for _, kind := range model.PieceKinds() {
+		out[kind] = sources
+	}
+	return out
 }
 
 // MaxEventSendBytes bounds foundry.events.max_send_bytes: a send is held
@@ -2186,9 +2208,9 @@ var CaptureMethods = []string{"full", "cursor", "events", "log"}
 
 // DefaultPlans is Free, Pro and Max, none of them sold.
 func DefaultPlans() []PlanConfig {
-	// Free has the SaaS kinds and the pushed kinds, event sources and
-	// SharePoint Server, whose rows Helix holds.
-	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "amazon_seller", "sevdesk", "sharepoint_server"}
+	// Free has the SaaS kinds and the pushed kinds, event sources (API
+	// sources and Clay sources) and SharePoint Server, whose rows Helix holds.
+	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "amazon_seller", "sevdesk", "dealhub", "apollo", "sharepoint_server"}
 	every := append(slices.Clone(free), "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex")
 	return []PlanConfig{
 		{Code: "free", DisplayName: "Free", Kinds: free, Sync: SyncRulesConfig{
@@ -2407,9 +2429,12 @@ func (c *Config) validateLocal() error {
 	if len(plans) != 1 || plans[0].AutumnPlanID != "" {
 		return fmt.Errorf("local mode sells no plan: billing.autumn.foundry.plans must be one plan with no autumn_plan_id")
 	}
+	// Clay sends only through the foundry-events door, a hosted role an
+	// install hasn't (below), so a local plan needs every kind but Clay
+	// (cmd/foundry/foundry.yaml's leaves it out).
 	defaults := DefaultPlans()
 	for _, kind := range defaults[len(defaults)-1].Kinds {
-		if !slices.Contains(plans[0].Kinds, kind) {
+		if kind != model.ConnectorKindClay && !slices.Contains(plans[0].Kinds, kind) {
 			return fmt.Errorf("local mode's plan must allow every connector kind; it lacks %q", kind)
 		}
 	}
@@ -2439,6 +2464,39 @@ func (c *Config) validateLocal() error {
 		return fmt.Errorf("local mode has no Slack search as each person: remove foundry.slack.user_search")
 	}
 	return nil
+}
+
+// localName is name, the local/.env variable that sets a setting, on an
+// install (a team install's chart names them in its README), and nothing
+// hosted, whose settings no .env sets.
+func (c *Config) localName(name string) string {
+	if c.Host.Local {
+		return name
+	}
+	return ""
+}
+
+// graphFloorError says which of foundry.graph's lease and retry_backoff are
+// under twice helix_timeout_secs, both at once when both are, and the least
+// each may be.
+func (c *Config) graphFloorError(g GraphConfig) error {
+	floor := g.GraphRetryFloor()
+	var under, raise []string
+	for _, v := range []struct {
+		key, env, what string
+		value          time.Duration
+	}{
+		{"lease", "FOUNDRY_GRAPH_LEASE", "the lease", g.Lease},
+		{"retry_backoff", "FOUNDRY_GRAPH_RETRY_BACKOFF", "the backoff", g.RetryBackoff},
+	} {
+		if v.value < floor {
+			under = append(under, fmt.Sprintf("foundry.graph.%s%s is %s", v.key, c.localName(" ("+v.env+")"), v.value))
+			raise = append(raise, v.what)
+		}
+	}
+	return fmt.Errorf("%s, under twice helix_timeout_secs%s (%ds): raise %s to at least %s, or lower the timeout",
+		strings.Join(under, " and "), c.localName(" (FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS)"), g.HelixTimeoutSecs,
+		strings.Join(raise, " and "), floor)
 }
 
 // validateRoles checks that every role the process runs has its listeners,
@@ -2546,11 +2604,10 @@ func (c *Config) validateRoles(roles Roles) error {
 			return fmt.Errorf("foundry.graph poll_interval, lease, concurrency, timeout, max_attempts and shutdown_drain must be positive")
 		case g.HelixTimeoutSecs < 1 || g.ChunkRows < 1 || g.DocumentsInFlight < 1:
 			return fmt.Errorf("foundry.graph helix_timeout_secs, chunk_rows and documents_in_flight must be positive")
-		case g.Lease < 2*time.Duration(g.HelixTimeoutSecs)*time.Second:
-			// An attempt stops writing a Helix timeout before its lease could lapse; the rest is its time between renewals.
-			return fmt.Errorf("foundry.graph.lease %s must be at least twice helix_timeout_secs (%ds)", g.Lease, g.HelixTimeoutSecs)
-		case g.RetryBackoff < g.GraphRetryFloor():
-			return fmt.Errorf("foundry.graph.retry_backoff %s must be at least twice helix_timeout_secs (%s)", g.RetryBackoff, g.GraphRetryFloor())
+		case g.Lease < g.GraphRetryFloor() || g.RetryBackoff < g.GraphRetryFloor():
+			// An attempt stops writing a Helix timeout before its lease could lapse (the rest is its time between
+			// renewals), and a retry reads the store once a write that timed out has committed or not.
+			return c.graphFloorError(g)
 		case g.MaxJobUSD <= 0 || g.MonthlyUSD <= g.MaxJobUSD:
 			// Work no person started stops max_job_usd short of the month: at or below it, none would run.
 			return fmt.Errorf("foundry.graph max_job_usd must be positive and monthly_usd above max_job_usd")

@@ -59,14 +59,14 @@ func TestToolsNameAPISourcesOnlyOnAHostWithThem(t *testing.T) {
 		require.NoError(t, err)
 		return string(raw)
 	}
-	words := []string{"API source", "create_event_source", "event_source", "send_pieces", "send token", "kind events", "or events"}
+	words := []string{"API source", "create_event_source", "event_source", "send_pieces", "send token", "kind events", "or events", "clay"}
 	local := listed(&Service{FoundryURL: "http://localhost:3000"})
 	for _, word := range words {
 		assert.NotContains(t, local, word)
 	}
 	assert.Contains(t, local, `"enum":["create_ontology","add_sample_data","sync_connector",`)
 	assert.Contains(t, local, "- generate_ontology: {goal, connector_ids, document_set_ids, no_connectors, sample}")
-	assert.Contains(t, local, "s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks, sap_hana, convex, shopify, klaviyo, meta_ads, google_ads, amazon_seller or sevdesk.")
+	assert.Contains(t, local, "s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks, sap_hana, convex, shopify, klaviyo, meta_ads, google_ads, amazon_seller, sevdesk, dealhub or apollo (Apollo.io).")
 	hosted := listed(&Service{FoundryURL: "https://foundry.example", Events: true})
 	for _, word := range words {
 		assert.Contains(t, hosted, word)
@@ -814,6 +814,76 @@ func TestAKeyListsWhatSourceGrantsGiveIt(t *testing.T) {
 	out, err = list(b, plain, "")
 	require.NoError(t, err)
 	assert.Equal(t, []string{own}, ids(out))
+}
+
+// An ontology's document count is told only where Foundry counted it: a grantee's comes without
+// one, whatever share of the load its grants cover, so the tool leaves it out rather than say 0,
+// and the HTTP contract publishes it optional, in the tool's words.
+func TestAnUncountedOntologyHasNoDocumentCount(t *testing.T) {
+	s := &Service{}
+	documents := func(o *foundryv1.FoundryOntology) (any, bool) {
+		var out map[string]any
+		require.NoError(t, json.Unmarshal([]byte(mustJSON(t, s.FoundryOntology(reader(), "ws", o))), &out))
+		n, ok := out["documents"]
+		return n, ok
+	}
+	for _, partial := range []bool{false, true} {
+		_, ok := documents(&foundryv1.FoundryOntology{Id: "o", PartialAccess: partial})
+		assert.False(t, ok, "a grantee's count is unknown, never 0 (partial %v)", partial)
+	}
+	for _, n := range []int32{0, 3} {
+		got, ok := documents(&foundryv1.FoundryOntology{Id: "o", Counts: &foundryv1.FoundryOntologyCounts{Documents: n}})
+		assert.True(t, ok)
+		assert.Equal(t, float64(n), got, "a counted 0 is said")
+	}
+
+	field, ok := reflect.TypeOf(FoundryOntologyOutput{}).FieldByName("Documents")
+	require.True(t, ok)
+	described := field.Tag.Get("jsonschema")
+	for _, text := range []string{"Documents stored in the document sets the ontology's reading version was given", "absence means unknown, never none", "partial_access doesn't tell the two apart"} {
+		assert.Contains(t, described, text)
+	}
+	listed, err := connect(t, s, reader()).ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	i := slices.IndexFunc(listed.Tools, func(tool *mcp.Tool) bool { return tool.Name == toolFoundryListOntologies })
+	require.GreaterOrEqual(t, i, 0)
+	var schema struct {
+		Properties struct {
+			Ontologies struct {
+				Items struct {
+					Required   []string                                `json:"required"`
+					Properties map[string]struct{ Description string } `json:"properties"`
+				} `json:"items"`
+			} `json:"ontologies"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(mustJSON(t, listed.Tools[i].OutputSchema)), &schema))
+	item := schema.Properties.Ontologies.Items
+	assert.NotContains(t, item.Required, "documents")
+	assert.Equal(t, described, item.Properties["documents"].Description)
+
+	var contract struct {
+		Components struct {
+			Schemas struct {
+				Ontology struct {
+					Required   []string `json:"required"`
+					Properties map[string]struct {
+						Type, Description string
+					} `json:"properties"`
+				} `json:"Ontology"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	raw, err := os.ReadFile("../../contract/foundry-integration.openapi.json")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &contract))
+	published := contract.Components.Schemas.Ontology
+	assert.NotContains(t, published.Required, "documents")
+	assert.Equal(t, "integer", published.Properties["documents"].Type)
+	// The same words, but the HTTP route in place of the tool.
+	shared, _, found := strings.Cut(described, " Such a caller lists")
+	require.True(t, found)
+	assert.Equal(t, shared+" Such a caller lists the documents it may read with GET /v1/ontologies/{ontologyId}/documents.", published.Properties["documents"].Description)
 }
 
 func TestAGranteeGetsTheOntologyItsGrantsCover(t *testing.T) {
@@ -1706,4 +1776,23 @@ func TestTheReadGuideFitsOneResultPerKind(t *testing.T) {
 	require.ErrorAs(t, err, &refused)
 	assert.Equal(t, errCodeInvalidArguments, refused.code)
 	assert.Contains(t, refused.message, "query")
+}
+
+// The guide's notes say what read_request.json leaves out to fit Ask's prompt: every bucket
+// the schema takes, the zone, the cyclic labels and limits, DST and UTC's reach.
+func TestTheReadGuideSaysEveryBucketAndTheTimeZone(t *testing.T) {
+	var request struct {
+		Defs map[string]struct {
+			Enum []string `json:"enum"`
+		} `json:"$defs"`
+	}
+	require.NoError(t, json.Unmarshal(protoschemas.OntologyAgentReadRequest, &request))
+	buckets := request.Defs["Bucket"].Enum
+	require.Contains(t, buckets, "hour_of_day")
+	for _, bucket := range buckets {
+		assert.Contains(t, readGuideNotes, bucket)
+	}
+	for _, said := range []string{"time_zone", "IANA", `"00:00"`, `"Mon"`, "24 or 7", "falls back", "stay UTC"} {
+		assert.Contains(t, readGuideNotes, said)
+	}
 }

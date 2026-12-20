@@ -88,6 +88,7 @@ func TestSendRequest(t *testing.T) {
 		{"a tab", "0123456789\tabcdef", false},
 		{"a non-ASCII character", "0123456789abcdeé", false},
 		{"a DEL", "0123456789abcdef\x7f", false},
+		// The handler derives one before sendRequest for a send without one.
 		{"none", "", false},
 	} {
 		t.Run("client_token of "+c.name, func(t *testing.T) {
@@ -99,7 +100,7 @@ func TestSendRequest(t *testing.T) {
 			}
 			require.NotNil(t, fail)
 			assert.Equal(t, http.StatusBadRequest, fail.status)
-			assert.Contains(t, fail.message, "client_token is required")
+			assert.Contains(t, fail.message, "client_token must be 16 to 64 printable ASCII characters")
 		})
 	}
 

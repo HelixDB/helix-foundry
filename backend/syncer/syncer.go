@@ -61,6 +61,7 @@ type store interface {
 	TouchConnectorTable(ctx context.Context, connectorID, table, syncID string, reconciled bool, workerID string) error
 	SetConnectorTableReconciled(ctx context.Context, connectorID, table, syncID string, at *time.Time, workerID string) error
 	PruneConnectorTables(ctx context.Context, workspaceID, connectorID string, keep []string, syncID, workerID string) ([]string, error)
+	DropExcludedConnectorTables(ctx context.Context, workspaceID, connectorID string, excluded []string, syncID, workerID string) ([]string, error)
 	UpdateConnectorCursor(ctx context.Context, connectorID string, generation int, cursor json.RawMessage, syncID, workerID string) error
 	SourceAudienceRead(ctx context.Context, workspaceID, connectorID string) (model.FoundrySourceAudienceRead, error)
 	ReplaceSourceAudiences(ctx context.Context, workspaceID, connectorID string, readAt time.Time, a connector.Audiences) error
@@ -78,6 +79,7 @@ type store interface {
 	SumFoundryGraphJobSpend(ctx context.Context, workspaceID string, since time.Time) (int64, error)
 	BreakConnectorAccount(ctx context.Context, workspaceID, connectorID string, generation int, reason string) (bool, error)
 	MarkConnectorAccountChecked(ctx context.Context, workspaceID, connectorID string) error
+	MarkConnectorSyncProgress(ctx context.Context, id, workerID string) error
 }
 
 type planReader interface {
@@ -203,6 +205,9 @@ const releaseTimeout = 30 * time.Second
 // A kind's documents (connector.DocumentKind) are read with their table's
 // rows and publish before its snapshot does (documents).
 //  1. Load the workspace and connector; either being deleted ends the sync.
+//     Drop the stored tables the connector leaves out (dropExcluded) before
+//     anything else, so their rows go even when the rest of the sync fails,
+//     and owe the refreshes that take them out of the ontologies' graphs.
 //  2. Read the plan, which may have lapsed since the sync was queued; its
 //     rules say which capture methods the sync may use.
 //  3. Open the credential (Credentials): the stored key, or a signed-in
@@ -255,6 +260,9 @@ func (s *Syncer) Run(ctx context.Context, sync *model.ConnectorSync) (res Result
 		return res, retryable(fmt.Errorf("load connector: %w", err))
 	}
 	res.SyncEverySeconds, res.AccountGeneration, res.PushedConnector = c.SyncEverySeconds, AccountGeneration(c), c.Pushed
+	if err := s.dropExcluded(ctx, sync, c); err != nil {
+		return res, err
+	}
 	// The kind its settings read with: a Slack connector through Helix's
 	// Slack app is pushed where one with a token is not.
 	kind, err := s.Catalog.KindFor(c.Kind, c.Config)
@@ -362,9 +370,12 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		res.StoredRows += t.RowCount
 	}
 	choice := tableChoice(c.Config)
-	tables := selected(discovery, choice)
-	r := &run{s: s, sync: sync, kind: kind, src: *src, previous: previous}
+	tables := slices.DeleteFunc(slices.Clone(selected(discovery, choice)), func(t connector.Table) bool { return slices.Contains(c.ExcludedTables, t.Name) })
+	r := &run{s: s, sync: sync, kind: kind, src: *src, previous: previous, progress: &progress{ctx: ctx, s: s, sync: sync}}
 	for _, u := range discovery.Unavailable {
+		if slices.Contains(c.ExcludedTables, u.Name) {
+			continue
+		}
 		if _, wasSynced := previous[u.Name]; slices.Contains(choice, u.Name) || len(choice) == 0 && wasSynced {
 			reason := u.Reason
 			if reason == "" {
@@ -745,6 +756,8 @@ type run struct {
 	failed []*tableFailure
 	// followed are the tables a change read follows; nil before they are known.
 	followed map[string]bool
+	// progress records that the source gives rows, through every row writer.
+	progress *progress
 }
 
 // tableFailure is why one table fails a sync alone: it is over a limit, or
@@ -966,7 +979,7 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 	var read []connector.Table
 	for _, table := range tables {
 		if r.done(table.Name, followed[table.Name]) {
-			rows[table.Name] = discard{}
+			rows[table.Name] = discard{r.progress}
 			if err := r.docs.begin(ctx, table.Name, discarding); err != nil {
 				return err
 			}
@@ -989,7 +1002,7 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 				return retryable(err)
 			}
 			open = append(open, w)
-			writers[table.Name] = &passWriter{Writer: w, table: table.Name, key: table.PrimaryKey}
+			writers[table.Name] = &passWriter{Writer: w, table: table.Name, key: table.PrimaryKey, progress: r.progress}
 			rows[table.Name] = writers[table.Name]
 			if err := r.docs.begin(ctx, table.Name, readingFull); err != nil {
 				return err
@@ -1058,6 +1071,8 @@ type passWriter struct {
 	keptKeys map[[16]byte]struct{}
 	keptDone bool
 	keptErr  error
+	// progress notes each row the source gave (run.progress).
+	progress *progress
 }
 
 func (w *passWriter) KeepWhere(column string, value any) error {
@@ -1114,6 +1129,7 @@ func (w *passWriter) KeepUnwrittenOf(parent connector.RowWriter, column string) 
 }
 
 func (w *passWriter) Write(row map[string]any) error {
+	w.progress.read()
 	if w.written != nil {
 		k, err := snapshot.KeyHash(w.key, row)
 		if err != nil {
@@ -1125,6 +1141,7 @@ func (w *passWriter) Write(row map[string]any) error {
 }
 
 func (w *passWriter) WriteJSON(row []byte) error {
+	w.progress.read()
 	if w.written != nil {
 		k, err := snapshot.LineKey(row, w.key)
 		if err != nil {
@@ -1143,11 +1160,11 @@ func (w *passWriter) keep(err error) error {
 }
 
 // discard takes the rows of a table a pass reads that an earlier attempt
-// of the sync already published.
-type discard struct{}
+// of the sync already published: read from the source all the same.
+type discard struct{ progress *progress }
 
-func (discard) Write(map[string]any) error { return nil }
-func (discard) WriteJSON([]byte) error     { return nil }
+func (d discard) Write(map[string]any) error { d.progress.read(); return nil }
+func (d discard) WriteJSON([]byte) error     { d.progress.read(); return nil }
 
 // readChanges reads every followed table's changes in one pass, merges each
 // into its snapshot, and reads in full the tables the kind can't follow or
@@ -1173,7 +1190,7 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 			return nil, err
 		}
 	}
-	w := &changeSets{DocumentWriter: r.docs, dir: r.s.TempDir, sets: map[string]*snapshot.ChangeSet{}, resets: map[string]bool{},
+	w := &changeSets{DocumentWriter: r.docs, progress: r.progress, dir: r.s.TempDir, sets: map[string]*snapshot.ChangeSet{}, resets: map[string]bool{},
 		columns: map[string][]connector.Column{}}
 	defer w.close()
 	next, err := reader.Changes(ctx, r.src, follow, cursor, w)
@@ -1215,10 +1232,14 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 	return next, nil
 }
 
-// limitFailure names the limit a table went over, or returns nil. The
-// table fails alone (failTable), by cause.
+// limitFailure names the limit a table went over, or returns nil: Foundry's
+// own (rows, bytes) or one the source keeps (a connector.TableLimitError,
+// worded by the kind). The table fails alone (failTable), by cause.
 func (r *run) limitFailure(table string, err error, cause tableCause) *tableFailure {
+	var own *connector.TableLimitError
 	switch {
+	case errors.As(err, &own):
+		return &tableFailure{table: table, err: err, cause: cause, message: own.Message}
 	case errors.Is(err, snapshot.ErrRowLimit):
 		return &tableFailure{table: table, err: err, cause: cause,
 			message: message.NewPrinter(language.English).Sprintf("table %s has more than %d rows, the most one table may hold", table, r.s.MaxRows)}
@@ -1254,7 +1275,7 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	if err := r.docs.begin(ctx, table.Name, readingFull); err != nil {
 		return err
 	}
-	pw := &passWriter{Writer: w, key: table.PrimaryKey}
+	pw := &passWriter{Writer: w, key: table.PrimaryKey, progress: r.progress}
 	var written connector.Table
 	if kind, ok := r.kind.(connector.DocumentKind); ok && r.docs.carries(table.Name) {
 		written, err = kind.SyncDocuments(ctx, src, table, pw, r.docs)
@@ -1405,8 +1426,8 @@ func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) erro
 }
 
 // unseen says a stored row the read left out is one its source no longer
-// shows, so it stays: one of its columns holds a time before the window's
-// (KeepUnwrittenBefore), or its column holds the key of a row its parent
+// shows, so it stays: one of its columns holds a time (RFC 3339, or a date
+// as its midnight UTC) before the window's (KeepUnwrittenBefore), or its column holds the key of a row its parent
 // kept (KeepUnwrittenOf); with neither, every one.
 func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
 	switch {
@@ -1416,7 +1437,11 @@ func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
 			if json.Unmarshal(fields[column], &text) != nil {
 				continue
 			}
-			if at, err := time.Parse(time.RFC3339, text); err == nil && at.Before(w.before) {
+			at, err := time.Parse(time.RFC3339, text)
+			if err != nil {
+				at, err = time.Parse(time.DateOnly, text)
+			}
+			if err == nil && at.Before(w.before) {
 				return true, nil
 			}
 		}
@@ -1566,11 +1591,13 @@ func (r *run) publish(ctx context.Context, row *model.ConnectorTable, w *snapsho
 // The first spool error stops further writes and fails the read.
 type changeSets struct {
 	connector.DocumentWriter
-	dir     string
-	sets    map[string]*snapshot.ChangeSet
-	resets  map[string]bool
-	columns map[string][]connector.Column
-	err     error
+	// progress notes each change the source gave (run.progress).
+	progress *progress
+	dir      string
+	sets     map[string]*snapshot.ChangeSet
+	resets   map[string]bool
+	columns  map[string][]connector.Column
+	err      error
 }
 
 // The events kind declares its columns through it, by a type assertion: a
@@ -1578,6 +1605,7 @@ type changeSets struct {
 var _ connector.ColumnWriter = (*changeSets)(nil)
 
 func (c *changeSets) record(table string, fn func(*snapshot.ChangeSet) error) error {
+	c.progress.read()
 	if c.err != nil {
 		return c.err
 	}
@@ -1677,6 +1705,31 @@ func published(err error, what string) error {
 	return retryable(fmt.Errorf("%s: %w", what, err))
 }
 
+// dropExcluded drops the stored tables c leaves out, under the sync's lease,
+// as a sync drops a table no longer chosen: each gets a drop batch and its
+// snapshot waits for the sweep. In the same write each ontology with refresh
+// on whose current load reads one owes a refresh due now, which takes the
+// table's rows out of its graph (DropExcludedConnectorTables): owed with the
+// drop, never at the sync's end, since a sync that fails after it, or its
+// retry, finds nothing left to drop.
+func (s *Syncer) dropExcluded(ctx context.Context, sync *model.ConnectorSync, c *model.Connector) error {
+	if len(c.ExcludedTables) == 0 {
+		return nil
+	}
+	stored, err := s.DB.ListConnectorTables(ctx, c.WorkspaceID, c.ID)
+	if err != nil {
+		return retryable(fmt.Errorf("list connector tables: %w", err))
+	}
+	// Checked first, as the drop locks the workspace's ontologies.
+	if !slices.ContainsFunc(stored, func(t *model.ConnectorTable) bool { return slices.Contains(c.ExcludedTables, t.TableName) }) {
+		return nil
+	}
+	if _, err := s.DB.DropExcludedConnectorTables(ctx, c.WorkspaceID, c.ID, c.ExcludedTables, sync.ID, leaseOwner(sync)); err != nil {
+		return published(err, "drop excluded tables")
+	}
+	return nil
+}
+
 // tableChoice is the settings' chosen tables; none means every table.
 func tableChoice(settings json.RawMessage) []string {
 	var choice struct {
@@ -1711,6 +1764,7 @@ func classify(err error) error {
 	var refusedErr *connector.RefusedError
 	var documentErr *connector.DocumentError
 	var rejected *connector.AuthError
+	var limitErr *connector.TableLimitError
 	switch {
 	case errors.As(err, &documentErr):
 		return documentFailure(documentErr)
@@ -1718,6 +1772,10 @@ func classify(err error) error {
 		return &Failure{Message: invalidErr.Message, Permanent: true, Err: err}
 	case errors.As(err, &refusedErr):
 		return &Failure{Message: refusedErr.Message, Permanent: errors.As(err, &rejected), Err: err}
+	case errors.As(err, &limitErr):
+		// A source's limit met outside one table's full read (a change
+		// read) can't fail that table alone: the sync is retried.
+		return &Failure{Message: limitErr.Message, Err: err}
 	case errors.Is(err, context.DeadlineExceeded):
 		return &Failure{Message: "the sync took too long; Helix will retry", Err: err}
 	}

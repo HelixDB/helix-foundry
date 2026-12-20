@@ -40,6 +40,8 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sum loads spend: %v", err)
 	}
+	// Every event source's sets, Clay sources' too, spend the API sources' allowance, which the
+	// store sums under the events kind (allowanceKind folds clay into it). events-only:
 	sources, err := s.deps.DB.SumFoundryDocumentSetSpend(ctx, ws, foundrymodel.ConnectorKindEvents, month.Since)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sum API sources spend: %v", err)
@@ -70,6 +72,7 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 	}
 	assessCap := cfg.Workflows.Assess.MonthlyMicros()
 	adviceCap := cfg.Reviews.Advise.MonthlyMicros()
+	// events-only: the allowance every event source shares is the API sources'.
 	sourcesCap := cfg.SetAllowances()[foundrymodel.ConnectorKindEvents].WorkspaceMicros
 	questionsCap := cfg.Ask.MonthlyMicros()
 	return &foundryv1.FoundryUsageResponse{Usage: &foundryv1.FoundryUsage{

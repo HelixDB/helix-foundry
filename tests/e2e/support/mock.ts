@@ -51,7 +51,14 @@ export const mock = {
       workspaceId: string | null;
     }[]
   > => (await (await fetch(`${MOCK}/__mock/feedback`)).json()).feedback,
+  /** The pending invitations' emailed links (mock/invited.ts). */
+  invitationLinks: async (): Promise<
+    { email: string; workspaceId: string; link: string }[]
+  > => (await (await fetch(`${MOCK}/__mock/invitations`)).json()).invitations,
   configure: (config: {
+    // WorkOS makes an invited account as the invitation is sent, so its
+    // link offers a first password (mock/invited.ts).
+    invitedAccounts?: boolean;
     // Seeds Customer contracts' demo workflows and 45 days of their runs.
     workflowDemo?: boolean;
     // New reminders the door takes an hour (300), and from one visitor (5).
@@ -158,6 +165,9 @@ export const mock = {
     askOutcome?: "answered" | "cannot_answer" | "budget_exhausted" | "failed";
     // With cannot_answer: the decline lacks a property, not a link.
     askGap?: "undeclared_property";
+    // With budget_exhausted: the cap it names (steps unless set); null names
+    // none, as a result stored before contract 4.41.0.
+    askBudgetLimit?: "spend" | "steps" | "wall_time" | "context" | null;
     askMarkup?: boolean;
     // false: answers as a 3.10.0 engine did, without outputs or visuals.
     askVisuals?: boolean;

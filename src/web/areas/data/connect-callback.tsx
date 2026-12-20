@@ -24,6 +24,7 @@ import {
   codeStale,
   connectedPath,
   failureCode,
+  finishRequest,
   forgetConnect,
   providerName,
   readConnect,
@@ -127,11 +128,7 @@ export function ConnectCallbackPage() {
     started.current = true;
     const stale = codeStale(entry);
     // What came back from the provider, spent once.
-    const answer = entry.code
-      ? { connectCode: entry.code }
-      : entry.error
-        ? { error: entry.error }
-        : null;
+    const answer = finishRequest(entry);
     void (async () => {
       let s: ConnectorSignIn;
       try {
@@ -193,7 +190,9 @@ export function ConnectCallbackPage() {
         notify(
           entry.connectorId
             ? `Signed in again. ${s.name || provider} syncs now`
-            : `Connected ${s.name || provider}. Its first sync is queued`,
+            : entry.manual
+              ? `Connected ${s.name || provider}. Nothing syncs until you press Sync now`
+              : `Connected ${s.name || provider}. Its first sync is queued`,
         );
       // The page's own picks go back to it, the new connector among them.
       const arrival: SignedInArrival & { picks?: ReturnPicks } = {
@@ -313,6 +312,7 @@ export function ConnectCallbackPage() {
                         returnPath: entry!.returnPath,
                         picks: entry!.picks,
                         connectorId: entry!.connectorId,
+                        manual: entry!.manual,
                       })
                     }
                   >

@@ -227,7 +227,8 @@ type WindowKeeper interface {
 	UnwrittenKeeper
 	// KeepUnwrittenBefore keeps each row of the table's last snapshot whose
 	// key no row of the read holds and one of whose columns holds a time
-	// before at (RFC 3339); every other row the read leaves out goes.
+	// before at (RFC 3339, or a date, as its midnight UTC); every other row
+	// the read leaves out goes.
 	KeepUnwrittenBefore(at time.Time, columns ...string) error
 	// KeepUnwrittenOf keeps each row of the table's last snapshot whose key
 	// no row of the read holds and whose column holds the key of a row
@@ -324,6 +325,9 @@ func WindowedTable(kind, table string) bool {
 	case "amazon_seller":
 		t, ok := amazonTableOf(table)
 		return ok && t.windowed
+	case "google_ads":
+		t, ok := googleAdsTableOf(table)
+		return ok && t.recent
 	case "databuddy":
 		return table == "daily_metrics" || table == "custom_events_daily" || table == "custom_event_occurrences" || table == "sessions" || table == "profiles"
 	}
@@ -361,8 +365,9 @@ type KeyPart struct {
 // is several pairs under one Constraint, in key order.
 type ForeignKey struct {
 	// Constraint names the key the pair belongs to. A connector's own keys
-	// (the SaaS kinds') are one column each and have none, as have database
-	// rows stored before discovery named constraints.
+	// (the SaaS kinds') are mostly one column each and have none, as have
+	// database rows stored before discovery named constraints; one over
+	// several columns (Google Ads' to ads and keywords) names its table.
 	Constraint       string `json:"constraint,omitempty"`
 	Column           string `json:"column"`
 	ReferencedTable  string `json:"referenced_table"`
@@ -440,6 +445,31 @@ func (e *RefusedError) Unwrap() error { return e.Err }
 
 func refused(err error, format string, args ...any) error {
 	return &RefusedError{Message: fmt.Sprintf(format, args...), Err: err}
+}
+
+// TableLimitError is one table that a source's own limit keeps from being
+// read whole: the source would leave rows out (Meta's catalog products past
+// an ad's product_id_limit), so the read can't store the table as complete.
+// The syncer fails that table alone, as it fails one over Foundry's row
+// limit: it keeps its snapshot, the other tables go on, and a followed
+// table is read in full again no sooner than a reconcile interval. Message
+// is written for the customer and names the table.
+type TableLimitError struct {
+	Message string
+	Err     error
+}
+
+func (e *TableLimitError) Error() string {
+	if e.Err == nil {
+		return e.Message
+	}
+	return e.Message + ": " + e.Err.Error()
+}
+
+func (e *TableLimitError) Unwrap() error { return e.Err }
+
+func tableLimit(err error, format string, args ...any) error {
+	return &TableLimitError{Message: fmt.Sprintf(format, args...), Err: err}
 }
 
 // AuthError is the provider rejecting the credential itself, not one
@@ -540,6 +570,11 @@ type Endpoints struct {
 	AmazonLWA    string
 	// Sevdesk is sevdesk's API root, for German and Austrian accounts alike.
 	Sevdesk string
+	// Dealhub is a DealHub instance's root, "{host}" where its host goes;
+	// tests give one without it, which every host's requests reach.
+	Dealhub string
+	// Apollo is Apollo.io's API root; the kind adds /api/v1 paths.
+	Apollo string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -573,6 +608,8 @@ func DefaultEndpoints() Endpoints {
 		AmazonSeller:   "https://sellingpartnerapi-{region}.amazon.com",
 		AmazonLWA:      "https://api.amazon.com/auth/o2/token",
 		Sevdesk:        "https://my.sevdesk.de/api/v1",
+		Dealhub:        "https://{host}",
+		Apollo:         "https://api.apollo.io",
 	}
 }
 
@@ -646,7 +683,14 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
 		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
 		&sevdeskKind{base: endpoints.Sevdesk, http: saas},
-		&eventsKind{pushed},
+		// An instance's host is the customer's choice, so its requests go
+		// through guard; DealHub may generate a quote's PDF as it is asked.
+		&dealhubKind{base: endpoints.Dealhub,
+			http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
+		&apolloKind{base: endpoints.Apollo, http: saas},
+		// Clay's rows arrive as an API source's pieces do, under its own name.
+		&eventsKind{EventsOptions: pushed, clay: true},
+		&eventsKind{EventsOptions: pushed},
 		&sharepointServerKind{},
 	}}
 }

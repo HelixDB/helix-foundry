@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage } from "node:http";
 import { compileTemplate, matchTemplate } from "../src/shared/route-template";
 import { fail, type MockReply, type Principal } from "./http";
+import { handleInvited, invitationLinks } from "./invited";
 import { handleReminders, mockReminders } from "./reminders";
 import { handleSharedDashboard } from "./routes/dashboards";
 import { mockFeedback } from "./routes/feedback";
@@ -65,7 +66,7 @@ import { handleWorkos } from "./workos";
 // githubInstalled, directoryTeams, directoryEntitled, directoryIssues,
 // directorySyncMs, remindersPerHour, remindersPerClientPerHour, assessEnabled,
 // assessMs, assessOutcome, automationClockMs, automationStepMs,
-// automationRunsPerDay, automationsDisabled, automationAnswer,
+// automationRunsPerDay, automationsDisabled, localMail, automationAnswer,
 // automationCount, automationSuggestionsMs, automationSuggestionsOutcome,
 // automationSuggestionsAi, slackAvailable, slackInstallAllowed,
 // slackTeamTaken, slackEmailMismatch, slackFeedOff, slackScopesOld,
@@ -116,8 +117,9 @@ import { handleWorkos } from "./workos";
 // /mock/connect is a provider's consent page for connecting a source by
 // signing in (./routes/sign-ins.ts), as /mock/checkout is Stripe Checkout.
 //
-// POST /__mock/event-sources/{connectorId}/pieces sends pieces to an API
-// source, as an agent does through the Helix MCP: { clientToken?, pieces:
+// POST /__mock/event-sources/{connectorId}/pieces sends pieces to an event
+// source (an API source, or a Clay source, as its Clay table does), as an
+// agent does through the Helix MCP: { clientToken?, pieces:
 // [{ id, occurredAt?, data }], workflowRunId? }, answered as
 // SendFoundryEvents answers. The WFE has no route that sends pieces, so
 // neither has the app.
@@ -351,6 +353,11 @@ const server = createServer(async (req, res) => {
         res.end(JSON.stringify({ feedback: mockFeedback() }));
         return;
       }
+      if (url.pathname === "/__mock/invitations" && req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ invitations: invitationLinks() }));
+        return;
+      }
       if (url.pathname === "/__mock/password-resets" && req.method === "GET") {
         const resets = [...db.passwordResets].map(([token, userId]) => ({
           email: db.users.get(userId)?.email,
@@ -386,6 +393,7 @@ const server = createServer(async (req, res) => {
     }
     if (handleTeam(req, res, url, raw)) return;
     if (await handleWorkos(req, res, url, raw)) return;
+    if (handleInvited(req, res, url)) return;
     if (handleBillingPage(req, res, url, raw)) return;
     if (handleConnectPage(req, res, url, raw)) return;
     if (handleDirectoryPage(req, res, url)) return;

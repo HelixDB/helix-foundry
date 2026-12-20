@@ -67,7 +67,9 @@ const (
 	OutcomeAny       Outcome = "any"
 )
 
-// SyncFinished fires when a sync of the connector ends as Outcome says.
+// SyncFinished fires when a sync of the connector ends as Outcome says. A
+// sync someone cancelled (CancelConnectorSync) neither succeeded nor failed,
+// so it fires none.
 type SyncFinished struct {
 	ConnectorID string
 	Outcome     Outcome

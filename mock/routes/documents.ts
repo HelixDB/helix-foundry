@@ -29,6 +29,7 @@ import type {
   UpdateDocumentSetRequest,
 } from "../../src/shared/wfe";
 import { isRouted } from "../graph/scope";
+import { takesPieces } from "../event-pieces";
 import { transcriptText } from "../../src/shared/transcript";
 import { blankMdx } from "../mdx";
 import { readPdfText, textPdf, type PdfRead } from "../pdf-text";
@@ -283,11 +284,13 @@ export const ACME_GENERAL = "set_acme_general";
 /**
  * µ$ per UTC month that work no person started may spend extracting a set
  * of a connector of each kind (FoundryConfig.SetAllowances): an API
- * source's $5 (foundry.events.max_system_usd_per_source_month). A kind not
+ * source's or a Clay source's $5
+ * (foundry.events.max_system_usd_per_source_month). A kind not
  * here has no allowance.
  */
 export const ALLOWANCES: Partial<Record<ConnectorKindName, number>> = {
   events: 5_000_000,
+  clay: 5_000_000,
 };
 
 /**
@@ -313,16 +316,20 @@ function allowanceOf(s: StoredSet) {
 
 /**
  * What work no person started spent this month on the workspace's sets of
- * connectors of `kind`, in µ$ (allowanceOf's, summed).
+ * connectors of `kind`, in µ$ (allowanceOf's, summed); an event source's
+ * kind sums every event source's (takesPieces), whose sets share one
+ * allowance.
  */
 export const systemSpend = (workspaceId: string, kind: ConnectorKindName) =>
   [...sets.values()]
-    .filter(
-      (s) =>
+    .filter((s) => {
+      const of = s.connector && connectionKind(s.connector.connectorId);
+      return (
         s.workspaceId === workspaceId &&
-        s.connector &&
-        connectionKind(s.connector.connectorId) === kind,
-    )
+        !!of &&
+        (of === kind || (takesPieces(kind) && takesPieces(of)))
+      );
+    })
     .reduce((n, s) => n + (allowanceOf(s)?.spent || 0), 0);
 
 /**
@@ -977,7 +984,8 @@ function documentName(title: string, externalId: string) {
 /**
  * Writes what a connector's sync read into its sets, as the WFE's syncer
  * publishes a full read. Each stream has a set of its own, made at its
- * first sync with the stream's title and description, which keeps the
+ * first sync with the stream's title and description (each sync that
+ * writes it says them again), which keeps the
  * first `documentsPerStream` documents offered (the newest; an id offered
  * again counts once), or the stream's keepNewest. One held at the same
  * version is kept, and in a keepNewest stream takes the offered time, so a
@@ -1026,6 +1034,12 @@ export function writeConnectorDocuments(
         },
       };
       sets.set(set.id, set);
+    } else if (offered) {
+      // As EnsureConnectorDocumentSet: a sync that writes the stream keeps
+      // its name and description as the kind says them now (Notion's
+      // changes with its pages mode).
+      set.name = stream.title;
+      set.description = stream.description;
     }
     // Paused: a stream turned off still empties, which spends nothing.
     const allowance = allowanceOf(set);

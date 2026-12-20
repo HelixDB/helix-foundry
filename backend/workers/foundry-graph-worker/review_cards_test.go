@@ -28,7 +28,9 @@ type reviewMem struct {
 	// stored is each document's last store: its cards, or nil once gone.
 	stored map[string]*model.FoundryReviewIndexed
 	// leaseLost makes every store find its lease lost.
-	leaseLost              bool
+	leaseLost bool
+	// leases are the leases claims asked for.
+	leases                 []time.Duration
 	parked, loadBackOffs   int
 	requested, advanced    int
 	recounted, cleared     int
@@ -84,9 +86,10 @@ func (m *reviewMem) ReserveFoundryReviewRead(_ context.Context, tenant string, g
 
 // ClaimFoundryReviewDocuments claims every owed document not set aside, 20 at
 // most, once: a claim is held until stored or backed off.
-func (m *reviewMem) ClaimFoundryReviewDocuments(context.Context, string, time.Duration) ([]model.FoundryReviewClaim, error) {
+func (m *reviewMem) ClaimFoundryReviewDocuments(_ context.Context, _ string, lease time.Duration) ([]model.FoundryReviewClaim, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.leases = append(m.leases, lease)
 	c := model.FoundryReviewClaim{LoadID: reviewLoad, OntologyID: "ont-1", WorkspaceID: "ws-1", VersionID: "ver-3"}
 	for _, d := range m.owed {
 		if m.attempts[d] < model.FoundryReviewQuarantine && len(c.Owed) < 20 {
@@ -188,7 +191,7 @@ func newReviewIndexer(t *testing.T, docs ...string) (*indexer, *reviewMem, *revi
 	for _, d := range docs {
 		g.holds[d] = true
 	}
-	x := newIndexer(mem, h.store, g, "w1")
+	x := newIndexer(mem, h.store, g, "w1", reviewLease)
 	x.readGap = 0
 	return x, mem, g
 }
@@ -338,7 +341,7 @@ func TestIndexerBacksOffAndDrops(t *testing.T) {
 func TestIndexerPacesReads(t *testing.T) {
 	x, mem, g := newReviewIndexer(t)
 	x.readGap = 30 * time.Millisecond
-	other := newIndexer(mem, nil, g, "w2")
+	other := newIndexer(mem, nil, g, "w2", reviewLease)
 	other.readGap = x.readGap
 	start := time.Now()
 	for _, by := range []*indexer{x, other, x} {
@@ -371,5 +374,25 @@ func TestReindexReviews(t *testing.T) {
 		if got := c.a.reindexReviews(); got != c.want {
 			t.Errorf("%s: reindexReviews = %t", name, got)
 		}
+	}
+}
+
+// A claim's lease outlasts a read through the gateway, which waits the Helix
+// timeout and 10s more: 2 minutes, or twice a longer timeout, as the graph's
+// own lease must be.
+func TestReviewLeaseFor(t *testing.T) {
+	for secs, want := range map[int]time.Duration{1: reviewLease, 60: reviewLease, 90: 3 * time.Minute, 180: 6 * time.Minute} {
+		if got := reviewLeaseFor(secs); got != want {
+			t.Errorf("reviewLeaseFor(%d) = %s, want %s", secs, got, want)
+		}
+	}
+	h := newHarness(t)
+	mem := newReviewMem(h.store, "doc-a")
+	g := &reviewGraph{holds: map[string]bool{"doc-a": true}, bad: map[string]int{}}
+	x := newIndexer(mem, h.store, g, "w1", reviewLeaseFor(180))
+	x.readGap = 0
+	x.tick(context.Background())
+	if len(mem.leases) == 0 || slices.ContainsFunc(mem.leases, func(l time.Duration) bool { return l != 6*time.Minute }) {
+		t.Fatalf("claims asked for leases %v, want 6m each", mem.leases)
 	}
 }

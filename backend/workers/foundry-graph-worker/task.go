@@ -120,6 +120,8 @@ type Task struct {
 	advice  *advisor
 	// refreshLag records how long a refresh load waited for its first claim.
 	refreshLag prometheus.Observer
+	// refused are the databases this worker's attempts found no connection to.
+	refused refusals
 }
 
 func New(d Deps) (*Task, error) {
@@ -160,15 +162,17 @@ func New(d Deps) (*Task, error) {
 			DB: d.DB, Snapshots: snapshots, WorkDir: cfg.Agent.WorkDir, Dir: ontologyagent.GraphCache,
 			MaxBytes: cfg.Agent.MaxWorkBytes, KeepBytes: cfg.Agent.CacheKeepBytes, Now: time.Now,
 		},
-		// One request waits up to the agent's Helix timeout; the margin covers the gateway's own.
+		// One request waits up to the agent's Helix timeout; the margin
+		// covers the gateway's own. Each job's Extract writes as many
+		// documents at once as documents_in_flight.
 		gateway: &helixgateway.Client{
-			HTTP:             helixgateway.NewHTTPClient(time.Duration(cfg.HelixTimeoutSecs)*time.Second + 10*time.Second),
+			HTTP:             helixgateway.NewHTTPClient(time.Duration(cfg.HelixTimeoutSecs)*time.Second+10*time.Second, cfg.Concurrency*cfg.DocumentsInFlight),
 			ProvisionerKey:   d.Cfg.Host.GatewayKey,
 			Keyless:          d.Cfg.Host.Local,
 			MaxResponseBytes: graphproxy.MaxResponseBytes,
 		},
 	}
-	t.reviews = newIndexer(d.DB, d.Databases, t.runner.gateway, workerID)
+	t.reviews = newIndexer(d.DB, d.Databases, t.runner.gateway, workerID, reviewLeaseFor(cfg.HelixTimeoutSecs))
 	t.advice = &advisor{
 		db: d.DB, dbs: d.Databases, gateway: t.runner.gateway, ai: resolver, plans: resolver.Plans, local: d.Cfg.Host.Local,
 		models: llm.NewFor, catalog: catalog, cfg: d.Cfg.Foundry.Reviews.Advise, workerID: workerID, now: time.Now,
@@ -473,7 +477,12 @@ func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, jobID 
 // building indexWait after an attempt first found one fails the job. So is
 // one a new database's gateway turned away before any query of it reached
 // the database (attempt.starting), but after startingRetry: it left no write
-// to settle, and the database is taken on within minutes. So is one the
+// to settle, and the database is taken on within minutes. So is one that
+// found no connection to its database and reached nothing (refusals), after
+// unreachableRetry, until the database has refused this worker for
+// unreachableWait: a HelixDB opening its store or restarting, or this host
+// out of local ports, which closed connections free within a minute
+// (hostFailure says so). So is one the
 // agent turned away for being busy (failure.Busy), after busyRetry: its
 // call did nothing, and every call before it in the attempt ended. The agent's
 // internal error is Helix's bug: it is logged as an error, for on-call, and
@@ -481,6 +490,7 @@ func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, jobID 
 func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attempt, err error, stopping bool) model.FoundryGraphJobOutcome {
 	outcome := model.FoundryGraphJobOutcome{IngestDone: a.ingestDone, Report: a.report(), Progress: a.progress, ReindexReviews: a.reindexReviews(),
 		MoveSent: a.moveSent}
+	refusedSince, refused := t.refused.note(a, t.now())
 	if err == nil {
 		outcome.Status = model.FoundryGraphJobSucceeded
 		return outcome
@@ -554,6 +564,12 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 		// goes on, as for a worker stopping.
 		startingRetries.Inc()
 		retryAt := t.now().Add(startingRetry)
+		outcome.RetryAt, outcome.Uncounted, outcome.Error = &retryAt, true, f.Message
+		outcome.IndexesPendingSince = job.IndexesPendingSince
+	case !f.Internal && refused && t.now().Sub(refusedSince) < unreachableWait:
+		// As for a database still starting.
+		unreachableRetries.Inc()
+		retryAt := t.now().Add(unreachableRetry)
 		outcome.RetryAt, outcome.Uncounted, outcome.Error = &retryAt, true, f.Message
 		outcome.IndexesPendingSince = job.IndexesPendingSince
 	case job.Attempts < maxAttempts:

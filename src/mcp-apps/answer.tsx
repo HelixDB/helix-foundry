@@ -12,6 +12,7 @@ import { Button, Tag, cx, formatRelative } from "../web/kit";
 import {
   CANNOT_ANSWER_LABELS,
   answerView,
+  budgetStop,
   type AnswerPart,
 } from "../web/areas/ontology/ask-model";
 import { drawable, placeVisuals } from "../web/areas/ontology/ask-visuals";
@@ -220,17 +221,15 @@ function Body({ card, open }: { card: QuestionCard; open: Open }) {
           {view.error}
         </Note>
       );
-    case "budget_exhausted":
+    case "budget_exhausted": {
+      // The cap its result names, without its value: the card has no budget.
+      const stop = budgetStop(view.result.limit);
       return (
-        <Note
-          icon={Gauge}
-          tone="danger"
-          title="Stopped at this question’s limit"
-        >
-          It used what a question may before it could answer. Ask something
-          narrower.
+        <Note icon={Gauge} tone="danger" title={stop.headline}>
+          {stop.brief}
         </Note>
       );
+    }
     case "cannot_answer": {
       const { result } = view,
         draft = draftLink(card);

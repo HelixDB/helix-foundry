@@ -61,9 +61,20 @@ func (s swagger) resolve(sc *schema) *schema {
 	return sc
 }
 
+// installOnly are the fields an install's directory answers that the WFE's
+// don't: what only a standalone or team install has to say, which the site
+// reads only in a self-hosted build. Each is named by its path as sameShape
+// reports it.
+var installOnly = map[string]bool{
+	// Whether the install emails (local.mail): hosted always does, so its
+	// WFE says nothing of it (src/web/workspaces.ts useSendsEmail).
+	"get /v1/whoami response.sendsEmail": true,
+}
+
 // sameShape reports where ours is not theirs: every property ours has, they
-// have with the same JSON type, format and enum values, all the way down.
-// An enum of ours may have fewer values than theirs.
+// have with the same JSON type, format and enum values, all the way down,
+// but those installOnly names. An enum of ours may have fewer values than
+// theirs.
 func sameShape(path string, ours swagger, o *schema, theirs swagger, w *schema) []string {
 	o, w = ours.resolve(o), theirs.resolve(w)
 	if o == nil || w == nil {
@@ -86,6 +97,9 @@ func sameShape(path string, ours swagger, o *schema, theirs swagger, w *schema) 
 	}
 	for name, p := range o.Properties {
 		wp, ok := w.Properties[name]
+		if !ok && installOnly[path+"."+name] {
+			continue
+		}
 		if !ok {
 			diffs = append(diffs, path+"."+name+": not in the WFE's")
 			continue
@@ -99,7 +113,7 @@ func sameShape(path string, ours swagger, o *schema, theirs swagger, w *schema) 
 // JSON: testdata/wfe.swagger.json is those routes of the site's
 // contract/wfe.swagger.json. Each of the directory's operations is the WFE's
 // path and verb, takes the WFE's parameters, and answers with a subset of the
-// WFE's fields, each of the same shape.
+// WFE's fields, each of the same shape, and the install's own installOnly.
 func TestServesTheWFEsRoutes(t *testing.T) {
 	ours := readSwagger(t, "../../pb/gen/openapiv2/helix/foundry/directory/v1/directory.swagger.json")
 	theirs := readSwagger(t, "testdata/wfe.swagger.json")
@@ -136,13 +150,20 @@ func TestServesTheWFEsRoutes(t *testing.T) {
 			}
 		}
 	}
-	if ops != 18 {
-		t.Errorf("the directory has %d operations, want 18", ops)
+	for field := range installOnly {
+		route, _, _ := strings.Cut(field, " response.")
+		verb, path, _ := strings.Cut(route, " ")
+		if _, ok := ours.Paths[path][verb]; !ok {
+			t.Errorf("installOnly names %s, which the directory doesn't serve", field)
+		}
+	}
+	if ops != 19 {
+		t.Errorf("the directory has %d operations, want 19", ops)
 	}
 
 	// And it has what the site reads of each answer.
 	for route, fields := range map[[2]string][]string{
-		{"/v1/whoami", "get"}:                {"user.id", "user.email", "user.displayName", "workspaces[].workspaceId", "workspaces[].role", "workspaces[].user.id"},
+		{"/v1/whoami", "get"}:                {"user.id", "user.email", "user.displayName", "workspaces[].workspaceId", "workspaces[].role", "workspaces[].user.id", "sendsEmail"},
 		{"/v1/workspaces", "get"}:            {"workspaces[].id", "workspaces[].slug", "workspaces[].displayName", "workspaces[].region", "workspaces[].status", "nextPageToken"},
 		{"/v1/workspaces", "post"}:           {"id", "slug", "displayName", "status", "timestamps.createdAt"},
 		{"/v1/workspaces/{id}", "get"}:       {"id", "slug", "displayName", "status"},

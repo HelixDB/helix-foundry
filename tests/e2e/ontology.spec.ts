@@ -46,20 +46,26 @@ test("shows the current version's graph and a newer draft to review", async ({
   await expect(
     page.getByRole("heading", { level: 1, name: "Customer contracts" }),
   ).toBeVisible();
-  await expect(page.getByText("Version 3 is ready to review")).toBeVisible();
+  // The sidebar's page previews keep pages rendered, hidden: read the page's own.
+  await expect(
+    page.getByRole("main").getByText("Version 3 is ready to review"),
+  ).toBeVisible();
   await expect(
     page.getByRole("heading", { level: 2, name: "Version 1" }),
   ).toBeVisible();
   // The schema draws every type as a card and every link as a pill.
-  await expect(page.getByText(/^4 types · /)).toBeVisible();
+  await expect(page.getByRole("main").getByText(/^4 types · /)).toBeVisible();
   const types = page
+    .getByRole("main")
     .getByRole("list")
     .filter({ has: page.locator(".so-node") });
   await expect(types.locator(".so-node")).toHaveCount(4);
   await expect(
     page.getByRole("button", { name: "Charge pays Invoice" }),
   ).toBeVisible();
-  await expect(page.getByText("4 tables from 1 source")).toBeVisible();
+  await expect(
+    page.getByRole("main").getByText("4 tables from 1 source"),
+  ).toBeVisible();
   // A card opens its type on the version page.
   await page.getByRole("link", { name: "Invoice" }).click();
   await expect(page).toHaveURL(

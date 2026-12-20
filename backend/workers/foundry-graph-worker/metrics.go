@@ -22,6 +22,13 @@ var startingRetries = promauto.NewCounter(prometheus.CounterOpts{
 		"(tenant_not_provisioned or rate_limit_unavailable) and none of their queries reached it.",
 })
 
+var unreachableRetries = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "helix_foundry_graph_unreachable_retries_total",
+	Help: "Graph job attempts tried again soon, uncounted, because no connection to their database could be made " +
+		"(refused, or its name didn't resolve: a HelixDB opening its store or restarting; or this host had no local port or file free for it) " +
+		"and none of their queries reached it.",
+})
+
 var busyRetries = promauto.NewCounter(prometheus.CounterOpts{
 	Name: "helix_foundry_graph_busy_retries_total",
 	Help: "Graph job attempts tried again soon, uncounted, because the ontology agent turned their call away before any event: " +

@@ -537,6 +537,15 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         only the last 37 months; Foundry keeps the days it has read after that.
         Remove the system user, or its token, to revoke Foundry’s access.
       </li>
+      <li>
+        For catalog ads (Advantage+ catalog ads), tick{" "}
+        <strong>Catalog product insights</strong> to also sync each ad’s daily
+        results by product ID, with its attribution setting and each attribution
+        window, for this month and the one before, read again once a day. If
+        Meta returns its most products for one ad on a day, that table keeps
+        what it held rather than store an incomplete day, and the other tables
+        still sync.
+      </li>
     </ol>
   ),
   attio: () => (
@@ -726,6 +735,56 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  apollo: () => (
+    <ol>
+      <li>
+        Only an Apollo admin can make the key. In Apollo, open{" "}
+        <External href="https://developer.apollo.io/#/keys">
+          Settings → Integrations → API Keys
+        </External>{" "}
+        and click <strong>Create new key</strong> (
+        <External href="https://docs.apollo.io/docs/create-api-key">
+          Apollo’s guide
+        </External>
+        ). Name it “Helix Foundry”, choose the <strong>Private</strong>{" "}
+        integration type and leave <strong>Set as master key</strong> off: a
+        master key can do anything your Apollo account can.
+      </li>
+      <li>
+        Select exactly these endpoints, each of which spends no credits:{" "}
+        <code>api/v1/users/api_profile</code>,{" "}
+        <code>api/v1/contacts/search</code>, <code>api/v1/accounts/search</code>
+        , <code>deals/api/v1/opportunities/search</code>,{" "}
+        <code>deals/api/v1/opportunity_stages/index</code>,{" "}
+        <code>api/v1/contact_stages/index</code>,{" "}
+        <code>api/v1/account_stages/index</code>,{" "}
+        <code>api/v1/labels/index</code>, <code>api/v1/users/search</code>,{" "}
+        <code>api/v1/emailer_campaigns/search</code>,{" "}
+        <code>api/v1/emailer_messages/search</code>,{" "}
+        <code>api/v1/tasks/search</code> and{" "}
+        <code>api/v1/typed_custom_fields/index</code>. Tables whose endpoint the
+        key lacks aren’t read.
+      </li>
+      <li>
+        Click <strong>Create API key</strong>, copy it and paste it below.
+        Foundry only reads: contacts, accounts and deals with their stages,
+        lists and who is on each, users, sequences and who is in each, outreach
+        emails (their status, never their text), tasks and custom fields. It
+        never enriches a record or searches Apollo’s database, so it spends no
+        credits.
+      </li>
+      <li>
+        Apollo limits each endpoint’s requests per team by the minute, hour and
+        day (on the Free plan 50, 200 and 600), shared with your other Apollo
+        apps, so Foundry syncs once a day. Its API shows at most 50,000 records
+        in one search, and Foundry reads 100 a request: a team with more
+        contacts, accounts, deals, emails or tasks than that, or than an hour’s
+        requests can read, can’t sync that table. Apollo lists no deletes: a
+        deleted record leaves Foundry at the daily full read. Delete the key in
+        Apollo to revoke Foundry’s access.
+      </li>
+    </ol>
+  ),
   sevdesk: () => (
     <ol>
       <li>
@@ -748,16 +807,63 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         and phone entries and DATEV accounts, invoices, credit notes, orders and
         vouchers with their positions, bank accounts and their transactions,
         which documents each transaction was booked against, the booking
-        accounts, parts and tags. It syncs at most hourly and keeps its requests
-        that fail to a minimum, since sevdesk may block a token that causes
-        errors. Changed contacts, invoices, orders and vouchers are read at each
-        sync; deletions show at the daily full read.
+        accounts, sevdesk’s tax rules, parts and tags. It syncs at most hourly
+        and keeps its requests that fail to a minimum, since sevdesk may block a
+        token that causes errors. Changed contacts, invoices, orders and
+        vouchers are read at each sync; deletions show at the daily full read.
+      </li>
+      <li>
+        Choose the tables to sync before you test, such as only vouchers and
+        voucher positions: the test and syncs ask sevdesk for nothing else.
+      </li>
+      <li>
+        Tax rules holds every rule sevdesk has, by its id, whether or not a
+        document uses it. A voucher, invoice, credit note or order names its
+        rule by that id (tax_rule_id), so a voucher position reaches its rule
+        through its voucher, never by the rule’s name, which may change. sevdesk
+        accounts still on bookkeeping system 1.0 have no tax rules.
       </li>
       <li>
         sevdesk’s API has no BWA, SuSa or EÜR. Foundry never runs its DATEV
         export, the API’s only route to account-level bookings (manual entries,
         depreciation), so derive a BWA in your ontology from voucher and invoice
         positions by booking account, which leaves those out.
+      </li>
+    </ol>
+  ),
+  dealhub: () => (
+    <ol>
+      <li>
+        As a DealHub CPQ administrator, open{" "}
+        <strong>Control Panel → System Settings → API Settings</strong> and add
+        a token. Copy its client ID and client secret as it is made: DealHub
+        shows the secret only once. Make it as an administrator, or a user who
+        sees every quote: DealHub may answer a token only with the quotes its
+        user can see. Test with your{" "}
+        <External href="https://developers.dealhub.io/docs/version-api-overview">
+          sandbox
+        </External>{" "}
+        first if you have one.
+      </li>
+      <li>
+        Choose where your instance runs: US (service-us2.dealhub.io), EU
+        (service-eu2.dealhub.io), api.dealhub.io, or Other for a sandbox’s or
+        another <code>.dealhub.io</code> host. Ask your DealHub admin if you
+        aren’t sure: the token works on its own instance’s host only.
+      </li>
+      <li>
+        Paste the client ID and secret below (a token that is one secret goes in
+        Client secret, with Client ID blank). Foundry only reads: every quote
+        with its line items, playbook answers and approvals, the users, the
+        versions and the active version’s products, and each submitted quote’s
+        PDF (the newest 1,000). Users’ phone numbers and addresses are left out.
+      </li>
+      <li>
+        DealHub lists no changes, so every sync reads everything, one request
+        per quote, at most once a day; Foundry paces its requests to three a
+        second. DealHub’s API lists at most 10,050 quotes: an instance with more
+        can’t be read. Delete the token in API Settings to revoke Foundry’s
+        access.
       </li>
     </ol>
   ),
@@ -1500,14 +1606,16 @@ db.createUser({
       <li>
         Foundry only reads. It keeps the history from the date you choose (two
         years back by default; orders older than two years come from Amazon’s
-        archive), but Amazon serves settlement reports for 90 days and sales and
-        traffic for two years. Amazon builds about one report a minute for an
-        app, so the first sync takes about a minute for each month of orders and
-        returns, and each full read builds them all again, settlement reports of
-        the last 90 days included. In between, each sync reads the orders
-        updated since, the last 30 days of transactions and returns and the last
-        60 days of sales and traffic, whose returns Amazon fills in late. Remove
-        the app’s authorization in Seller Central to revoke Foundry’s access.
+        archive), but Amazon serves settlement reports for 90 days and
+        transactions, payouts and sales and traffic for two years (what earlier
+        syncs read before then is kept). Amazon builds about one report a minute
+        for an app, so the first sync takes about a minute for each month of
+        orders and returns, and each full read builds them all again, settlement
+        reports of the last 90 days included. In between, each sync reads the
+        orders updated since, the last 30 days of transactions and returns and
+        the last 60 days of sales and traffic, whose returns Amazon fills in
+        late. Remove the app’s authorization in Seller Central to revoke
+        Foundry’s access.
       </li>
     </ol>
   ),

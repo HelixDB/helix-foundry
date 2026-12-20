@@ -238,7 +238,7 @@ func (s *Service) ListFoundryAutomations(ctx context.Context, req *foundryv1.Lis
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list agents: %v", err)
 	}
-	out := &foundryv1.ListFoundryAutomationsResponse{CanCreate: !c.view, Email: !s.deps.Cfg.Host.Local,
+	out := &foundryv1.ListFoundryAutomationsResponse{CanCreate: !c.view, Email: s.deps.Cfg.Host.SendsMail(),
 		Automations: make([]*foundryv1.FoundryAutomation, 0, len(list))}
 	ids := make([]string, len(list))
 	for i, a := range list {

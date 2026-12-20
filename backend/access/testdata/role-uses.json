@@ -114,6 +114,12 @@
         "ontologies"
       ]
     },
+    "FoundryService_CancelConnectorSync": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
     "FoundryService_CancelFoundryAgentTurn": {
       "need": "edit",
       "areas": [

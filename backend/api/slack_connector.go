@@ -347,7 +347,10 @@ func (s *Service) createSlackAppConnector(ctx context.Context, catalog *connecto
 //     workspace's Slack changed) binds again, which needs the current
 //     storage notice.
 //
-// Unset, or an empty bot_token, keeps the credential it has.
+// Unset, or an empty bot_token, keeps the credential it has. Back to a
+// token, it leaves out the tables config says (excludedTables, checked
+// against the token's test); through the app, or switching to it, it reads
+// every table, so tables it left out are synced again.
 func (s *Service) updateSlackConnector(ctx context.Context, catalog *connector.Catalog, keyring *secretbox.Keyring, current *model.Connector,
 	req *foundryv1.UpdateConnectorRequest) (*foundryv1.ConnectorResponse, error) {
 	sl := req.GetConfig().GetSlack()
@@ -390,15 +393,29 @@ func (s *Service) updateSlackConnector(ctx context.Context, catalog *connector.C
 		if err != nil {
 			return nil, err
 		}
+		excluded, err := excludedTables(kind, req.GetConfig(), discovery, current.ExcludedTables)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.syncsAgain(ctx, kind, current, excluded); err != nil {
+			return nil, err
+		}
 		if err := idle(); err != nil {
 			return nil, err
 		}
-		update.Config, update.SecretHint = settings, kind.Hint(token)
+		update.Config, update.SecretHint, update.ExcludedTables = settings, kind.Hint(token), &excluded
 		if update.SecretCiphertext, update.SecretKeyID, err = keyring.Seal([]byte(token), connector.SecretContext(current.ID)); err != nil {
 			return nil, status.Errorf(codes.Internal, "seal connector credential: %v", err)
 		}
 		update.Schedule = &model.ConnectorScheduleUpdate{SyncEverySeconds: current.SyncEverySeconds}
 		return s.switchSlackConnector(ctx, current, update, model.SlackAppUnbind{}, &discovery, true)
+	}
+	if len(req.GetConfig().GetExcludedTables().GetTables()) > 0 {
+		return nil, status.Error(codes.InvalidArgument, slackAppReadsEveryTable)
+	}
+	if len(current.ExcludedTables) > 0 {
+		var none []string
+		update.ExcludedTables = &none
 	}
 	if app != nil {
 		if err := slackNotice(ctx, ws, int(app.GetNoticeVersion())); err != nil {
@@ -440,7 +457,7 @@ func (s *Service) updateSlackConnector(ctx context.Context, catalog *connector.C
 	if err != nil {
 		return nil, err
 	}
-	if sameJSON(current.Config, settings) && !rebind {
+	if sameJSON(current.Config, settings) && !rebind && update.ExcludedTables == nil {
 		if update.Name != nil {
 			if err := s.deps.DB.UpdateConnector(ctx, ws, current.ID, update); err != nil {
 				return nil, status.Errorf(codes.Internal, "update connector: %v", err)

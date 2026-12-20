@@ -36,12 +36,12 @@ import {
   type MockRoute,
 } from "../http";
 import {
-  LOCAL_TOKEN,
   config,
   db,
   isReply,
   membership,
   onReset,
+  sendsMail,
   type Membership,
 } from "../state";
 import { foundryPrecondition as refused } from "./ai";
@@ -103,8 +103,11 @@ import { roleLevel } from "./roles";
 //   queues an Assistant turn of kind automation in the run's thread, run by
 //   the mock's scripted agent (./agent.ts queueAutomationTurn), and waits
 //   for it; a condition checks the step before it; a notify step "emails"
-//   (a local build's records that it sent none). A failure stops the steps
-//   after it.
+//   (a local or team install's records that it sent none, unless
+//   `localMail` stands for its owner having set up SMTP: `sendsMail` in
+//   ../state.ts, the backend's `Host.SendsMail`, which the list's `email`
+//   and whoami's `sendsEmail` say too). A failure stops
+//   the steps after it.
 // A failed run holds the next back 5 minutes, doubling; 3 in a row pause
 // an active automation. A workspace keeps 50 automations and starts 200
 // runs a day (`automationRunsPerDay`). `automationClockMs` moves the
@@ -1225,9 +1228,9 @@ function advance(r: StoredRun) {
       }
       case "notify":
         endNode(r, node.id, "succeeded", {
-          summary: LOCAL_TOKEN
-            ? "Not emailed: this install sends no email."
-            : "Emailed its owner.",
+          summary: sendsMail()
+            ? "Emailed its owner."
+            : "Not emailed: this install sends no email.",
         });
         break;
       case "trigger":
@@ -1569,7 +1572,7 @@ export const automationRoutes: MockRoute[] = [
       return ok({
         automations,
         canCreate: !c.view,
-        email: !LOCAL_TOKEN,
+        email: sendsMail(),
         ...(stats && {
           summary: summary(
             within,

@@ -268,8 +268,9 @@ var errSyncsOff = status.Error(codes.PermissionDenied,
 
 // admitSyncs checks a grantee's call to a Syncs method: only a service credential's whose Syncs
 // permission is on is admitted, and only for a connector its grants cover whole
-// (Grants.CoversConnector): the connector it syncs (SyncConnector), or the one whose sync it reads
-// (GetConnectorSync). Any other is NotFound, as a connector or sync it can't see is.
+// (Grants.CoversConnector): the connector it syncs (SyncConnector), or the one whose sync it reads or
+// cancels (GetConnectorSync, CancelConnectorSync). Any other is NotFound, as a connector or sync it
+// can't see is.
 func (s *Service) admitSyncs(ctx context.Context, g access.Grantee, req any) error {
 	if g.Principal.Kind != access.PrincipalServiceCredential {
 		return errNotGranted
@@ -286,9 +287,9 @@ func (s *Service) admitSyncs(ctx context.Context, g access.Grantee, req any) err
 	switch r := req.(type) {
 	case *foundryv1.SyncConnectorRequest:
 		connectorID = r.GetId()
-	case *foundryv1.GetConnectorSyncRequest:
+	case *foundryv1.GetConnectorSyncRequest, *foundryv1.CancelConnectorSyncRequest:
 		notFound = status.Error(codes.NotFound, "sync not found")
-		sync, err := s.deps.DB.GetConnectorSync(ctx, g.WorkspaceID, r.GetId())
+		sync, err := s.deps.DB.GetConnectorSync(ctx, g.WorkspaceID, r.(interface{ GetId() string }).GetId())
 		switch {
 		case errors.Is(err, foundrystore.ErrNotFound):
 			return notFound
@@ -322,7 +323,7 @@ func (s *Service) sendableSources(ctx context.Context, g access.Grantee) (map[st
 	}
 	out := map[string]bool{}
 	for _, c := range list {
-		if c.Kind == foundrymodel.ConnectorKindEvents && grants.CoversTable(access.TableRef{ConnectorID: c.ID, Table: foundrymodel.EventSourceTable}) {
+		if foundrymodel.TakesPieces(c.Kind) && grants.CoversTable(access.TableRef{ConnectorID: c.ID, Table: foundrymodel.EventSourceTable}) {
 			out[c.ID] = true
 		}
 	}

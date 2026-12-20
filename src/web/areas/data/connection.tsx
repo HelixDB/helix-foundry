@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Cable,
   CirclePause,
+  CircleStop,
   Folder,
   KeyRound,
   MoreHorizontal,
@@ -47,11 +48,13 @@ import {
   formatNumber,
   formatRelative,
   plural,
+  useNow,
   type KeyValueItem,
 } from "../../kit";
 import { documentSetQueries } from "../documents/documents-api";
 import { readersText } from "../documents/model";
 import { useOntologyNames } from "../documents/sets";
+import { mapsTablesText } from "../ontology/model";
 import { Callout } from "../ontology/parts";
 import { ProGate } from "../workspace/pro-gate";
 import { ConnectionForm } from "./connection-form";
@@ -65,6 +68,7 @@ import {
   rememberInstall,
 } from "./github-install";
 import {
+  cancelSyncs,
   connectorKindsQuery,
   connectorQuery,
   connectorSyncQuery,
@@ -75,6 +79,7 @@ import {
 import {
   DATABASE_DEFAULTS,
   amazonSummary,
+  CANCEL_SYNC_TEXT,
   cdcLine,
   connectorBadge,
   googleAdsCustomer,
@@ -85,15 +90,19 @@ import {
   isLiveSync,
   keyLabel,
   lastSyncedAt,
+  liveSyncs,
+  manualOnly,
   noTlsLabel,
   pausedReason,
   readsThroughApp,
   sourceSummary,
   syncBadge,
-  syncDuration,
+  syncProgress,
+  syncSummary,
 } from "./model";
 import { SlackNotices, SlackStatusLine } from "./slack-status";
 import { SyncDetailDialog } from "./sync-detail";
+import { useTableMappings } from "./mapped-tables";
 import { useAccessCheck } from "../workspace/access-guard";
 import {
   AccountNotices,
@@ -131,6 +140,8 @@ function details(
             }
           : { label: "Credential", value: c.secretHint, mono: true },
     ];
+  if (manualOnly(c))
+    items.push({ label: "Syncs", value: "Only when you press Sync now" });
   if (c.account && c.kind === "github")
     items.push({
       label: "GitHub App",
@@ -166,6 +177,24 @@ function details(
       },
       { label: "Project", value: p.projectId, mono: true },
       { label: "Event history", value: plural(p.eventDays || 30, "day") },
+    );
+  }
+  if (config && "notion" in config) {
+    const n = config.notion;
+    items.push(
+      {
+        label: "Tables",
+        value: n.tables?.length ? n.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Pages",
+        value:
+          n.pages === "NOTION_PAGES_DATABASE_ROWS"
+            ? n.tables?.length
+              ? "Rows of the chosen databases only"
+              : "Database rows only"
+            : "Every shared page",
+      },
     );
   }
   if (config && "granola" in config)
@@ -217,6 +246,12 @@ function details(
       ...(config.metaAds.historyStart
         ? [{ label: "History from", value: config.metaAds.historyStart }]
         : []),
+      {
+        label: "Catalog products",
+        value: config.metaAds.productInsights
+          ? "Read for this month and the one before; earlier months kept"
+          : "Not read",
+      },
     );
   if (config && "powerbi" in config)
     items.push(
@@ -757,7 +792,10 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     navigate = useNavigate(),
     arrival = (useLocation().state || {}) as SignedInArrival,
     signIn = useSignInStart(),
-    manage = canManage(role);
+    manage = canManage(role),
+    // A stuck sync's poll returns the same sync, which renders nothing:
+    // the clock ages its "Last progress" instead.
+    now = useNow(15_000);
   const connector = useQuery({
       ...connectorQuery(id, connectorId),
       // Through Helix's Slack app, its backfill moves on by itself.
@@ -795,11 +833,35 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       null,
     ),
     [deleting, setDeleting] = useState<"confirm" | "pending" | null>(null),
+    // Cancel sync's confirm is open on the syncs live when it opened.
+    [cancelling, setCancelling] = useState<string[] | null>(null),
     // The sync whose details are open (a Recent syncs row, or the failure's
     // Details), read live from the history or the polled sync.
     [shownSync, setShownSync] = useState<string | null>(null);
+  // Of the syncs the confirm opened on, those still live: it cancels only
+  // these, and closes once none is (a sync that ended meanwhile has nothing
+  // left to cancel), unless its own cancel is under way.
+  const toCancel = cancelling
+    ? liveSyncs(current, syncs.data?.syncs || [])
+        .map((s) => s.id)
+        .filter((s) => cancelling.includes(s))
+    : [];
+  useEffect(() => {
+    if (cancelling && !toCancel.length && !action.pending) setCancelling(null);
+  }, [cancelling, toCancel.length, action.pending]);
   // Who would stop reading through source grants, asked before it goes.
   const access = useAccessCheck();
+  // The ontologies whose current versions map its tables, read once its
+  // delete is asked for: their loads fail until they stop mapping them.
+  const mappedBy = useTableMappings(
+    connectorId,
+    deleting
+      ? (connector.data?.connector.tables || []).flatMap((t) =>
+          t.name ? [t.name] : [],
+        )
+      : [],
+    ontologyName,
+  );
   useEffect(() => {
     if (signIn.error) notify(signIn.error.message, true);
   }, [signIn.error]);
@@ -870,6 +932,8 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     // changes the connection: Sync now would only fail again.
     paused = pausedReason({ ...c, lastSync: current }),
     refreshed = lastSyncedAt(c),
+    // A long sync that reads says so, unlike one that is stuck.
+    progress = current ? syncProgress(current, now) : "",
     tables = c.tables || [],
     own = (sets.data || []).filter((s) => s.connector?.connectorId === c.id),
     kind = kinds.data?.kinds?.find((k) => k.kind === c.kind),
@@ -920,6 +984,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
             <StatusBadge status={badge.status} label={badge.label} />
             <SlackStatusLine connector={c} />
             {cdc && <span title={cdc.detail || undefined}>{cdc.label}</span>}
+            {progress && <span>{progress}</span>}
             {refreshed && <span>Synced {formatRelative(refreshed)}</span>}
             {current?.status === "CONNECTOR_SYNC_STATUS_FAILED" &&
               current.finishedAt && (
@@ -992,6 +1057,26 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                     }
                   >
                     Sync now
+                  </MenuItem>
+                )}
+                {/* A sync someone doesn't want to wait for: it ends at
+                    once, with a follow-up waiting behind it, after a
+                    confirm that says what it keeps. A gateway's syncs,
+                    like Slack's through the app, merge what it pushed:
+                    the WFE refuses to cancel them. */}
+                {live && !pushed && !isGatewaySource(c.kind) && (
+                  <MenuItem
+                    icon={CircleStop}
+                    disabled={action.pending}
+                    onSelect={() =>
+                      setCancelling(
+                        liveSyncs(current, syncs.data?.syncs || []).map(
+                          (s) => s.id,
+                        ),
+                      )
+                    }
+                  >
+                    Cancel sync
                   </MenuItem>
                 )}
                 {/* Signed in: anyone who manages it may sign it in again
@@ -1157,15 +1242,8 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                 width: COL,
                 sortable: false,
                 render: (r) => {
-                  const text =
-                    r.error ||
-                    [
-                      r.finishedAt && `Took ${syncDuration(r)}`,
-                      (r.attempts || 0) > 1 && `${r.attempts} attempts`,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ") ||
-                    "—";
+                  const shown = r.id === current?.id ? current : r;
+                  const text = syncProgress(shown, now) || syncSummary(shown);
                   return (
                     <span className="dc-clip" title={text}>
                       {text}
@@ -1337,10 +1415,27 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       {shown && (
         <SyncDetailDialog sync={shown} onClose={() => setShownSync(null)} />
       )}
+      {cancelling && (toCancel.length > 0 || action.pending) && (
+        <ConfirmDialog
+          title="Cancel this sync?"
+          description={CANCEL_SYNC_TEXT}
+          confirmLabel="Cancel sync"
+          cancelLabel="Keep syncing"
+          pending={action.pending}
+          onCancel={() => setCancelling(null)}
+          onConfirm={async () => {
+            await action.run(
+              () => cancelSyncs(id, c.kind || "", toCancel),
+              "Sync cancelled",
+            );
+            setCancelling(null);
+          }}
+        />
+      )}
       {deleting && (
         <ConfirmDialog
           title={`Delete ${name}?`}
-          description={`Foundry stops syncing it, and its tables${own.length ? " and documents" : ""} leave this workspace’s data. The source itself is not changed.`}
+          description={`Foundry stops syncing it, and its tables${own.length ? " and documents" : ""} leave this workspace’s data. The source itself is not changed.${mappedBy.length ? ` ${mapsTablesText(mappedBy)}: ${mappedBy.length === 1 ? "its" : "their"} loads and automatic refreshes then fail, naming the tables, until ${mappedBy.length === 1 ? "the version is" : "the versions are"} revised to stop mapping them; the current load serves on meanwhile.` : ""}`}
           confirmLabel="Delete connection"
           tone="danger"
           pending={deleting === "pending"}

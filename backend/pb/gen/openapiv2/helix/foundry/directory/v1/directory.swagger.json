@@ -317,6 +317,35 @@
         "tags": [
           "DirectoryService"
         ]
+      },
+      "delete": {
+        "summary": "Deletes a workspace of a standalone install, as a hosted control plane's\nroute of the same path does: the owner's alone, never an agent's key,\nand refused on a team install, which has one workspace. It leaves the\ninstall's other workspaces as they are. The answer is the workspace,\ndeleted.",
+        "operationId": "DirectoryService_DeleteWorkspace",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1Workspace"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "DirectoryService"
+        ]
       }
     },
     "/v1/workspaces/{workspaceId}/invitations": {
@@ -1104,6 +1133,10 @@
             "type": "object",
             "$ref": "#/definitions/v1WorkspaceMember"
           }
+        },
+        "sendsEmail": {
+          "type": "boolean",
+          "description": "Whether this install emails: its owner set up SMTP (local.mail), the\nvalue its notify worker runs on (config.Host.SendsMail). The site says\nwhat is emailed only when it does."
         }
       }
     },

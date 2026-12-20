@@ -14,6 +14,8 @@ import type {
   WorkspaceRole,
 } from "../../src/shared/wfe";
 import { fail, id, now, ok, type MockReply, type MockRoute } from "../http";
+import { invited } from "../invited";
+import { randomToken } from "../tokens";
 import {
   LOCAL_TOKEN,
   TEAM_MODE,
@@ -52,11 +54,13 @@ export type MockInvitation = {
   updatedAt?: string;
   expiresAt?: string;
   state: "pending" | "accepted" | "revoked";
+  // The token its email's link carries to the WFE's /invited (mock/invited.ts).
+  token?: string;
 };
 // Every invitation, newest last.
 export const invitations: MockInvitation[] = [];
 /** "pending", "accepted", "revoked" or "expired": WorkOS's state now. */
-const stateOf = (i: MockInvitation) =>
+export const stateOf = (i: MockInvitation) =>
   i.state === "pending" && i.expiresAt && Date.parse(i.expiresAt) <= Date.now()
     ? "expired"
     : i.state;
@@ -422,7 +426,9 @@ export const workspaceRoutes: MockRoute[] = [
         createdAt: at,
         expiresAt: new Date(Date.parse(at) + INVITATION_TTL_MS).toISOString(),
         state: "pending",
+        token: randomToken(),
       });
+      invited(email);
       return ok({});
     },
   },

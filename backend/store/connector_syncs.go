@@ -14,7 +14,7 @@ import (
 )
 
 const connectorSyncColumns = `id, connector_id, workspace_id, status, lease_owner, lease_until, attempts,
-       next_attempt_at, error, rows_synced, requested_by_user_id, created_at, started_at, finished_at, origin, mode`
+       next_attempt_at, error, rows_synced, requested_by_user_id, created_at, started_at, finished_at, last_progress_at, origin, mode`
 
 // EnqueueConnectorSync queues a sync. ErrConflict means the connector already
 // has a live one; GetActiveConnectorSync returns it.
@@ -287,7 +287,12 @@ FROM connector_syncs c WHERE c.id=? AND `+connectorSyncDue+` FOR UPDATE SKIP LOC
 			return sync, sync.ID, nil
 		}
 		return nil, "", ErrNotFound
-	}, func(_ *sql.Tx, sync *model.ConnectorSync, now, leaseUntil time.Time) error {
+	}, func(tx *sql.Tx, sync *model.ConnectorSync, now, leaseUntil time.Time) error {
+		// A new attempt has read nothing yet, whatever the one before it did.
+		if _, err := tx.ExecContext(ctx, `UPDATE connector_syncs SET last_progress_at=NULL WHERE id=?`, sync.ID); err != nil {
+			return fmt.Errorf("claim connector sync %s: %w", sync.ID, err)
+		}
+		sync.LastProgressAt = nil
 		sync.Error = retryErrorCleared(sync.Status == model.ConnectorSyncQueued, sync.Error)
 		sync.Status, sync.LeaseOwner, sync.LeaseUntil = model.ConnectorSyncRunning, &workerID, &leaseUntil
 		sync.Attempts++
@@ -304,6 +309,15 @@ func (s *mysqlDB) RenewConnectorSyncLease(ctx context.Context, id, workerID stri
 WHERE id=? AND status='running' AND lease_owner=?`, time.Now().UTC().Add(lease), id, workerID)
 }
 
+// MarkConnectorSyncProgress records that workerID's running attempt read
+// rows from the source just now. The syncer calls it at most every
+// syncer.progressEvery, so a fast read writes it once. ErrNotFound means
+// workerID no longer holds the sync.
+func (s *mysqlDB) MarkConnectorSyncProgress(ctx context.Context, id, workerID string) error {
+	return execOrNotFound(ctx, s.db, `UPDATE connector_syncs SET last_progress_at=NOW(6)
+WHERE id=? AND status='running' AND lease_owner=?`, id, workerID)
+}
+
 // RequeueConnectorSync gives back workerID's attempt of a sync it stopped
 // before the attempt ended, because the worker is stopping: queued again,
 // due when it was, and its attempt not counted, so a deploy never brings a
@@ -311,7 +325,7 @@ WHERE id=? AND status='running' AND lease_owner=?`, time.Now().UTC().Add(lease),
 // it.
 func (s *mysqlDB) RequeueConnectorSync(ctx context.Context, id, workerID string) error {
 	return execOrNotFound(ctx, s.db, `UPDATE connector_syncs
-SET status='queued', attempts=GREATEST(attempts - 1, 0), lease_owner=NULL, lease_until=NULL
+SET status='queued', attempts=GREATEST(attempts - 1, 0), lease_owner=NULL, lease_until=NULL, last_progress_at=NULL
 WHERE id=? AND status='running' AND lease_owner=?`, id, workerID)
 }
 
@@ -335,7 +349,7 @@ WHERE id=? AND status='running' AND lease_owner=?`, id, workerID)
 func (s *mysqlDB) FinishConnectorSync(ctx context.Context, id, workerID string, outcome model.ConnectorSyncOutcome) error {
 	if outcome.RetryAt != nil {
 		return execOrNotFound(ctx, s.db, `UPDATE connector_syncs
-SET status='queued', next_attempt_at=?, error=NULLIF(?, ''), lease_owner=NULL, lease_until=NULL
+SET status='queued', next_attempt_at=?, error=NULLIF(?, ''), lease_owner=NULL, lease_until=NULL, last_progress_at=NULL
 WHERE id=? AND status='running' AND lease_owner=?`, outcome.RetryAt.UTC(), outcome.Error, id, workerID)
 	}
 	if outcome.Status != model.ConnectorSyncSucceeded && outcome.Status != model.ConnectorSyncFailed {
@@ -415,6 +429,131 @@ WHERE connector_id=? AND active_key=2`, connectorID); err != nil {
 		}
 		return nil
 	})
+}
+
+// CancelConnectorSync stops a queued or running sync of the workspace: it
+// ends cancelled, no longer live, with its lease dropped, so its worker's
+// next write, renewal or finish is ErrNotFound and the worker stops (its
+// lease's renewal cancels the attempt). What the sync wrote before then
+// stays, as a failed sync's does: each table it finished keeps the snapshot
+// it wrote, since a later sync and the graph's loads read tables one by one,
+// and the change cursor moves only in the write after every table is in, so
+// a sync cancelled before it keeps the last sync's, and one cancelled after
+// it keeps its own. Nothing is rolled back. A table the sync
+// changed (a change batch of it) owes the ontologies that read it a refresh
+// at once, with refreshEvery the plan's spacing (OweFoundryRefreshes): the
+// sync would have owed them at its end, and the next sync, comparing with
+// the snapshot it wrote, finds nothing new. A deleted connector's owe none.
+// A sync already cancelled is returned as it is; one that succeeded or
+// failed is ErrConflict, and ErrNotFound is no sync of that id in the
+// workspace.
+//
+// Cancelling the live sync makes the connector's follow-up, if it has one,
+// the live sync, due at once, as FinishConnectorSync does; with none, next,
+// when set, is the connector's next scheduled sync, written only while the
+// connector has none (the scheduler cleared it when it queued this sync),
+// isn't paused or broken and is live. Cancelling a follow-up leaves the live
+// sync as it is.
+//
+// The sync's row is locked before the connector, the order FinishConnectorSync
+// takes them in; a deadlock with another writer runs it again.
+func (s *mysqlDB) CancelConnectorSync(ctx context.Context, workspaceID, id string, next *time.Time, refreshEvery time.Duration) (
+	*model.ConnectorSync, error) {
+	var out *model.ConnectorSync
+	attempt := func(txDB Store) error {
+		tx := txDB.(*mysqlDB)
+		sync, err := scanConnectorSync(tx.db.QueryRowContext(ctx, "SELECT "+connectorSyncColumns+`
+FROM connector_syncs WHERE id=? AND workspace_id=? FOR UPDATE`, id, workspaceID))
+		if err != nil {
+			return err
+		}
+		switch sync.Status {
+		case model.ConnectorSyncCancelled:
+			out = sync
+			return nil
+		case model.ConnectorSyncQueued, model.ConnectorSyncRunning:
+		default:
+			return ErrConflict
+		}
+		var activeKey sql.NullInt64
+		if err := tx.db.QueryRowContext(ctx, `SELECT active_key FROM connector_syncs WHERE id=?`, id).Scan(&activeKey); err != nil {
+			return fmt.Errorf("read connector sync %s: %w", id, err)
+		}
+		var connectorLive bool
+		if err := tx.db.QueryRowContext(ctx, `SELECT deleted_at IS NULL FROM connectors WHERE id=? FOR UPDATE`, sync.ConnectorID).
+			Scan(&connectorLive); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("lock connector %s: %w", sync.ConnectorID, err)
+		}
+		if _, err := tx.db.ExecContext(ctx, `UPDATE connector_syncs
+SET status='cancelled', active_key=NULL, lease_owner=NULL, lease_until=NULL, finished_at=NOW(6)
+WHERE id=?`, id); err != nil {
+			return fmt.Errorf("cancel connector sync %s: %w", id, err)
+		}
+		if activeKey.Valid && activeKey.Int64 == 1 {
+			res, err := tx.db.ExecContext(ctx, `UPDATE connector_syncs SET active_key=1, next_attempt_at=NOW(6)
+WHERE connector_id=? AND active_key=2`, sync.ConnectorID)
+			if err != nil {
+				return fmt.Errorf("queue the follow-up of connector sync %s: %w", id, err)
+			}
+			promoted, err := res.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("queue the follow-up of connector sync %s: %w", id, err)
+			}
+			if promoted == 0 && next != nil {
+				if _, err := tx.db.ExecContext(ctx, `UPDATE connectors SET next_sync_at=?
+WHERE id=? AND next_sync_at IS NULL AND schedule_paused IS NULL AND account_broken IS NULL AND deleted_at IS NULL`,
+					next.UTC(), sync.ConnectorID); err != nil {
+					return fmt.Errorf("schedule connector after cancelled sync %s: %w", id, err)
+				}
+			}
+		}
+		if connectorLive {
+			changed, err := syncChangedTables(ctx, tx.db, workspaceID, id)
+			if err != nil {
+				return err
+			}
+			if len(changed) > 0 {
+				if err := tx.OweFoundryRefreshes(ctx, workspaceID, sync.ConnectorID, id, changed, refreshEvery); err != nil {
+					return fmt.Errorf("owe the refreshes of cancelled sync %s: %w", id, err)
+				}
+			}
+		}
+		out, err = tx.GetConnectorSync(ctx, workspaceID, id)
+		return err
+	}
+	var err error
+	for range 3 {
+		if err = s.WithTx(ctx, attempt); !isDeadlock(err) {
+			break
+		}
+	}
+	switch {
+	case errors.Is(err, ErrNotFound), errors.Is(err, ErrConflict):
+		return nil, err
+	case err != nil:
+		return nil, fmt.Errorf("cancel connector sync %s: %w", id, err)
+	}
+	return out, nil
+}
+
+// syncChangedTables are the tables a sync changed: those it wrote a change
+// batch of, but for dropping one, whose ontologies its loads no longer read.
+func syncChangedTables(ctx context.Context, q Executor, workspaceID, syncID string) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT DISTINCT table_name FROM connector_change_batches
+WHERE workspace_id=? AND sync_id=? AND kind<>'drop' ORDER BY table_name`, workspaceID, syncID)
+	if err != nil {
+		return nil, fmt.Errorf("list the tables sync %s changed: %w", syncID, err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var table string
+		if err := rows.Scan(&table); err != nil {
+			return nil, fmt.Errorf("scan a table sync %s changed: %w", syncID, err)
+		}
+		out = append(out, table)
+	}
+	return out, rows.Err()
 }
 
 // UpsertConnectorTable points the table at its newest snapshot, only while
@@ -536,52 +675,92 @@ VALUES (?, ?, ?, ?)`, id.New(), workspaceID, connectorID, key); err != nil {
 // and its snapshot waits for the sweep.
 func (s *mysqlDB) PruneConnectorTables(ctx context.Context, workspaceID, connectorID string, keep []string, syncID, workerID string) ([]string, error) {
 	var removed []string
-	err := s.withConnectorSyncLease(ctx, syncID, workerID, func(tx *sql.Tx) error {
-		if err := shareLiveConnector(ctx, tx, workspaceID, connectorID); err != nil {
-			return err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, table_name, s3_key, change_seq FROM connector_tables
-WHERE connector_id=? AND workspace_id=? FOR UPDATE`, connectorID, workspaceID)
-		if err != nil {
-			return fmt.Errorf("list connector tables: %w", err)
-		}
-		type dropped struct {
-			id, table, key string
-			seq            int64
-		}
-		var drops []dropped
-		for rows.Next() {
-			var d dropped
-			if err := rows.Scan(&d.id, &d.table, &d.key, &d.seq); err != nil {
-				rows.Close()
-				return fmt.Errorf("scan connector table: %w", err)
-			}
-			if !slices.Contains(keep, d.table) {
-				drops = append(drops, d)
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("list connector tables: %w", err)
-		}
-		for _, d := range drops {
-			batch := &model.ConnectorChangeBatch{ID: id.New(), WorkspaceID: workspaceID, ConnectorID: connectorID, TableName: d.table,
-				Seq: d.seq + 1, SyncID: syncID, Kind: model.ConnectorDropBatch}
-			if err := insertChangeBatch(ctx, tx, batch); err != nil {
-				return err
-			}
-			if err := recordReplacedSnapshot(ctx, tx, workspaceID, connectorID, d.key); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM connector_tables WHERE id=?`, d.id); err != nil {
-				return fmt.Errorf("delete connector table %s: %w", d.table, err)
-			}
-			removed = append(removed, d.table)
-		}
-		return nil
+	err := s.withConnectorSyncLease(ctx, syncID, workerID, func(tx *sql.Tx) (err error) {
+		removed, err = dropConnectorTables(ctx, tx, workspaceID, connectorID, syncID, func(table string) bool { return !slices.Contains(keep, table) })
+		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	return removed, nil
+}
+
+// DropExcludedConnectorTables removes the connector's tables named in
+// excluded, the tables it leaves out (model.Connector.ExcludedTables), as
+// PruneConnectorTables removes a table no longer kept, and returns their
+// names. In the same transaction each live ontology with refresh on whose
+// current load reads one owes a refresh due now (OweFoundryRefreshes), as a
+// deleted connector's do: the refresh no longer reads the tables, which
+// takes their rows out of its graph when its version doesn't map them; while
+// it maps one, the refresh fails for good naming it, and the current load
+// serves on until the version is revised or the table is synced again. An
+// ontology with refresh off keeps them until its next load. Like every
+// write of what loads read, it locks the workspace's live ontologies before
+// the connector.
+func (s *mysqlDB) DropExcludedConnectorTables(ctx context.Context, workspaceID, connectorID string, excluded []string, syncID, workerID string) ([]string, error) {
+	var removed []string
+	err := s.withConnectorSyncLease(ctx, syncID, workerID, func(sqlTx *sql.Tx) (err error) {
+		tx := &mysqlDB{db: sqlTx, workspaces: s.workspaces}
+		if _, err := tx.lockLiveFoundryOntologies(ctx, workspaceID); err != nil {
+			return err
+		}
+		removed, err = dropConnectorTables(ctx, sqlTx, workspaceID, connectorID, syncID, func(table string) bool { return slices.Contains(excluded, table) })
+		if err != nil || len(removed) == 0 {
+			return err
+		}
+		return tx.OweFoundryRefreshes(ctx, workspaceID, connectorID, "", removed, 0)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return removed, nil
+}
+
+// dropConnectorTables removes the live connector's tables drop names, in tx,
+// and returns their names: each gets a drop batch, and its snapshot waits
+// for the sweep.
+func dropConnectorTables(ctx context.Context, tx *sql.Tx, workspaceID, connectorID, syncID string, drop func(table string) bool) ([]string, error) {
+	if err := shareLiveConnector(ctx, tx, workspaceID, connectorID); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id, table_name, s3_key, change_seq FROM connector_tables
+WHERE connector_id=? AND workspace_id=? FOR UPDATE`, connectorID, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list connector tables: %w", err)
+	}
+	type dropped struct {
+		id, table, key string
+		seq            int64
+	}
+	var drops []dropped
+	for rows.Next() {
+		var d dropped
+		if err := rows.Scan(&d.id, &d.table, &d.key, &d.seq); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan connector table: %w", err)
+		}
+		if drop(d.table) {
+			drops = append(drops, d)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list connector tables: %w", err)
+	}
+	var removed []string
+	for _, d := range drops {
+		batch := &model.ConnectorChangeBatch{ID: id.New(), WorkspaceID: workspaceID, ConnectorID: connectorID, TableName: d.table,
+			Seq: d.seq + 1, SyncID: syncID, Kind: model.ConnectorDropBatch}
+		if err := insertChangeBatch(ctx, tx, batch); err != nil {
+			return nil, err
+		}
+		if err := recordReplacedSnapshot(ctx, tx, workspaceID, connectorID, d.key); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM connector_tables WHERE id=?`, d.id); err != nil {
+			return nil, fmt.Errorf("delete connector table %s: %w", d.table, err)
+		}
+		removed = append(removed, d.table)
 	}
 	return removed, nil
 }
@@ -761,12 +940,12 @@ func scanConnectorSync(scanner rowScanner) (*model.ConnectorSync, error) {
 	var sync model.ConnectorSync
 	var status string
 	var leaseOwner, errText, requestedBy sql.NullString
-	var leaseUntil, startedAt, finishedAt sql.NullTime
+	var leaseUntil, startedAt, finishedAt, lastProgress sql.NullTime
 	var rowsSynced sql.NullInt64
 	var origin, mode string
 	if err := scanner.Scan(&sync.ID, &sync.ConnectorID, &sync.WorkspaceID, &status, &leaseOwner, &leaseUntil,
 		&sync.Attempts, &sync.NextAttemptAt, &errText, &rowsSynced, &requestedBy, &sync.CreatedAt, &startedAt, &finishedAt,
-		&origin, &mode,
+		&lastProgress, &origin, &mode,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, ErrNotFound
@@ -795,6 +974,9 @@ func scanConnectorSync(scanner rowScanner) (*model.ConnectorSync, error) {
 	}
 	if finishedAt.Valid {
 		sync.FinishedAt = &finishedAt.Time
+	}
+	if lastProgress.Valid {
+		sync.LastProgressAt = &lastProgress.Time
 	}
 	return &sync, nil
 }

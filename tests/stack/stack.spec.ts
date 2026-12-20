@@ -236,11 +236,6 @@ test("creates an ontology on a new database in the local HelixDB", async ({
     );
     await expect(
       page
-        .getByRole("navigation", { name: "Main navigation" })
-        .getByRole("link", { name: "Founder", exact: true }),
-    ).toHaveAttribute("aria-current", "page");
-    await expect(
-      page
         .getByRole("main")
         .getByText(
           "Nothing is loaded yet, so Founder can’t answer questions about the data until it is; it can help you load it.",

@@ -902,6 +902,37 @@ func TestGenerateOntologyEventSources(t *testing.T) {
 			t.Fatalf("tables = %v, want %v", got, want)
 		}
 	})
+	// A Clay source takes pieces as an API source does, so a generation picks
+	// it the same way, in either mode, and never among every connector.
+	t.Run("picks a Clay source as an event source", func(t *testing.T) {
+		clay := func(t *testing.T) (*Service, *generationStore) {
+			s, store := sourced(t, 50)
+			store.rows["ev-1"].Kind = foundrymodel.ConnectorKindClay
+			store.rows["ev-4"].Kind = foundrymodel.ConnectorKindClay
+			store.sets[3].Owner.ConnectorKind = foundrymodel.ConnectorKindClay
+			return s, store
+		}
+		s, store := clay(t)
+		if _, err := s.GenerateOntology(ctx, &foundryv1.GenerateOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := tablesOf(store.generations[0]); !slices.Equal(got, []string{"conn-1/customers@"}) {
+			t.Fatalf("tables = %v, want the Stripe table alone", got)
+		}
+		s, store = clay(t)
+		_, err := s.GenerateOntology(ctx, &foundryv1.GenerateOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", NoConnectors: true,
+			EventSources: []*foundryv1.FoundryEventSourcePick{{ConnectorId: "ev-1", Mode: structured}, {ConnectorId: "ev-4", Mode: extraction}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gen := store.generations[0]
+		if got := tablesOf(gen); !slices.Equal(got, []string{"ev-1/events@sync-ev-1"}) {
+			t.Fatalf("tables = %v, want the Clay source's table", got)
+		}
+		if !slices.Equal(gen.Input.DocumentSetIDs, []string{"set-ev-4"}) {
+			t.Fatalf("sets = %v, want the Clay source's Pieces set", gen.Input.DocumentSetIDs)
+		}
+	})
 	// "Every connector" is the connectors whose tables mean the same to every
 	// ontology; an event source needs a mode, so it is never among them.
 	t.Run("leaves event sources out of every connector", func(t *testing.T) {
@@ -1210,6 +1241,27 @@ func TestGenerateOntologyContinue(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !strings.Contains(string(raw), `"stopped":"ONTOLOGY_GENERATION_STOP_WALL"`) || !strings.Contains(string(raw), `"elapsedSecs":2400`) {
+			t.Fatalf("json = %s", raw)
+		}
+	})
+
+	t.Run("shows a draft waiting for the model, and the call that failed", func(t *testing.T) {
+		s, store := generationService(t, 50)
+		gen := stopped()
+		gen.Status, gen.Continuable = foundrymodel.OntologyGenerationRunning, false
+		gen.Progress.Phase, gen.Progress.Stopped = foundrymodel.GenerationWaiting, ""
+		gen.Progress.FailedCall = "Ollama was unavailable for the last model call (HTTP 500); Helix will retry"
+		store.generations = []*foundrymodel.OntologyGeneration{gen}
+		got, err := s.GetOntologyGeneration(ctx, &foundryv1.GetOntologyGenerationRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: "gen-stopped"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := protojson.Marshal(got.GetGeneration().GetProgress())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), `"phase":"ONTOLOGY_GENERATION_PHASE_WAITING"`) ||
+			!strings.Contains(string(raw), `"failedCall":"Ollama was unavailable for the last model call (HTTP 500); Helix will retry"`) {
 			t.Fatalf("json = %s", raw)
 		}
 	})

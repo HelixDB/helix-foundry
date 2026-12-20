@@ -8,6 +8,7 @@ import type {
   ConnectorTable,
   DatabaseConnectorConfig,
   DatabricksConnectorConfig,
+  ClayConnectorConfig,
   EventsConnectorConfig,
   GitHubConnectorConfig,
   PostHogConnectorConfig,
@@ -22,14 +23,16 @@ import type {
   ClickHouseConnectorConfig,
   MongoDBConnectorConfig,
   ConvexConnectorConfig,
+  NotionConnectorConfig,
   KlaviyoConnectorConfig,
   MetaAdsConnectorConfig,
   GoogleAdsConnectorConfig,
   AmazonSellerConnectorConfig,
+  DealhubConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { columnsOf, textFieldProblem } from "../event-pieces";
+import { columnsOf, takesPieces, textFieldProblem } from "../event-pieces";
 import { textPdf } from "../pdf-text";
 import { PEOPLE, PEOPLE_COLUMNS } from "../fixtures/sales-graph";
 import { config, onReset } from "../state";
@@ -111,11 +114,30 @@ import { layout, type Listed } from "./data-files";
 //   A sevdesk API token is 32 hexadecimal characters, so its trigger
 //   words are hexadecimal too ("bad" rejected as above): one containing
 //   "fee" is on a tariff without API access (the test fails), "decade" an
-//   account on bookkeeping system 1.0 (accounts unavailable, with a
-//   warning), "face" a user who isn't an administrator (the bank accounts,
-//   their transactions and bookings unavailable), and "dead" an account
-//   sevdesk no longer serves the unpublished lists for (transaction_bookings
-//   and accounting_types unavailable).
+//   account on bookkeeping system 1.0 (accounts and tax_rules unavailable,
+//   with a warning), "face" a user who isn't an administrator (the bank
+//   accounts, their transactions and bookings unavailable), and "dead" an
+//   account sevdesk no longer serves the unpublished lists for
+//   (transaction_bookings, accounting_types and tax_rules unavailable).
+//   A DealHub instance (dealhub.go) answers on its host, a name under
+//   dealhub.io. A client secret containing "bad" is rejected; one
+//   containing "member" is a token DealHub doesn't let read users or
+//   versions (users, versions and products unavailable), "noversion" an
+//   instance with no active version (products unavailable) and "nothing"
+//   one that reads no quote, user or version (the test fails). A host
+//   containing "toomany" has more quotes than DealHub's API lists: a test
+//   passes and every sync fails, retried. Submitted and won quotes have a
+//   PDF each, in Quote documents.
+//   An Apollo key (apollo.go) is any 12 to 200 printable ASCII characters
+//   without a space; one containing "bad" is rejected, "deactivated" is
+//   of a workspace Apollo turned off (the test fails), "noplan" a team
+//   whose plan Apollo serves no sequences or emails through its API (both
+//   unavailable),
+//   "noscope" a key that lacks the tasks and outreach emails endpoints
+//   (tasks and emails unavailable, naming each), "big" a team with more
+//   contacts than one search shows (contacts, contact_lists and
+//   sequence_contacts unavailable), and "lowbudget" one with 40 of the
+//   day's 600 requests left (the test warns).
 //   A Salesforce org is its My Domain (https://<name>.my.salesforce.com,
 //   as salesforce.go takes it), read with an External Client App's
 //   consumer key and secret. A secret containing "bad" is rejected, as is
@@ -291,6 +313,9 @@ export const kinds: MockKind[] = [
     requiresPro: false,
   },
   { name: "sevdesk", displayName: "sevdesk", requiresPro: false },
+  { name: "dealhub", displayName: "DealHub", requiresPro: false },
+  { name: "apollo", displayName: "Apollo", requiresPro: false },
+  { name: "clay", displayName: "Clay", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
     name: "sharepoint_server",
@@ -300,6 +325,8 @@ export const kinds: MockKind[] = [
 ];
 /** An API source's description, in characters. */
 export const MAX_EVENT_DESCRIPTION = 1000;
+/** The longest key column a Clay source stores, in characters. */
+const MAX_CLAY_KEY_COLUMN = 100;
 
 const invalid = (message: string): SourceError => ({
   code: "INVALID_ARGUMENT",
@@ -1887,6 +1914,41 @@ const notionStream: MockStream = {
     "Each Notion page shared with the integration, database rows included, as Markdown: its title and " +
     "page id, then the page's content as Notion exports it.",
   mediaType: "text/markdown",
+};
+// The same set under database rows only, as notion.go's notionRowsStream.
+const notionRowsStream: MockStream = {
+  ...notionStream,
+  description:
+    "Each row of the Notion databases the connection syncs, as Markdown: its title and page id, then the " +
+    "row's page content as Notion exports it. Pages outside those databases are not read.",
+};
+// Whether a Notion connection reads only its databases' rows.
+const notionRowsOnly = (n: NotionConnectorConfig) =>
+  n.pages === "NOTION_PAGES_DATABASE_ROWS";
+// The databases whose rows a Notion connection's pages hold under database
+// rows only: the chosen ones, else every shared one.
+const notionRowTables = (n: NotionConnectorConfig) =>
+  notionTables.filter(
+    (t) =>
+      t.name !== "users" &&
+      t.name !== "pages" &&
+      (!n.tables?.length || n.tables.includes(t.name)),
+  );
+// A database's rows as pages: the first as its preview names them, the rest
+// numbered, each with notionRow's id and url.
+const notionRowPages = (t: NotionTable) => {
+  const first = t.name === "projects" ? 101 : 1;
+  return Array.from({ length: t.rows }, (_, i) => {
+    const title = String(t.preview[i]?.name ?? `${t.name} ${i + 1}`),
+      row = notionRow(first + i, title, {});
+    return {
+      id: row.page_id,
+      title,
+      url: row.url,
+      editedAt: new Date(row.last_edited_at).toISOString(),
+      owner: PEOPLE_AT_WORK[i % PEOPLE_AT_WORK.length]!,
+    };
+  });
 };
 const googleStream: MockStream = {
   name: "docs",
@@ -3762,39 +3824,47 @@ export function documentStreams(
   if ("notion" in s)
     return [
       {
-        stream: notionStream,
-        documents: notionPages.map((p) => ({
-          externalId: p.id,
-          // notion.go's version: "2|", the page's last edit in RFC 3339
-          // (Go's, no trailing zeros) and the week of its weekly re-read,
-          // offset by its id so pages aren't all read again in one sync. A
-          // page read again unchanged is updated in place.
-          version: `2|${p.editedAt.replace(/\.?0+Z$/, "Z")}|${Math.floor(
-            (Math.floor(Date.parse(syncedAt) / 1000) +
-              Number(
-                createHash("sha256").update(p.id).digest().readBigUInt64BE() %
-                  BigInt(NOTION_REREAD),
-              )) /
-              NOTION_REREAD,
-          )}`,
-          at: p.editedAt,
-          title: p.title,
-          url: p.url,
-          // Its title and id, then its body; its last edit is its time.
-          text: [
-            `# ${p.title}`,
-            "",
-            `Page id: ${p.id}`,
-            "",
-            "## Overview",
-            "",
-            `${p.owner} keeps this page up to date.`,
-            "",
-            "- Status: in use",
-            `- Owner: ${p.owner}`,
-            "",
-          ].join("\n"),
-        })),
+        stream: notionRowsOnly(s.notion) ? notionRowsStream : notionStream,
+        // A choice without the pages table syncs no stream of it, so the
+        // syncer's prune empties its set.
+        documents:
+          (s.notion.tables?.length && !s.notion.tables.includes("pages")
+            ? null
+            : notionRowsOnly(s.notion)
+              ? notionRowTables(s.notion).flatMap(notionRowPages)
+              : notionPages
+          )?.map((p) => ({
+            externalId: p.id,
+            // notion.go's version: "2|", the page's last edit in RFC 3339
+            // (Go's, no trailing zeros) and the week of its weekly re-read,
+            // offset by its id so pages aren't all read again in one sync. A
+            // page read again unchanged is updated in place.
+            version: `2|${p.editedAt.replace(/\.?0+Z$/, "Z")}|${Math.floor(
+              (Math.floor(Date.parse(syncedAt) / 1000) +
+                Number(
+                  createHash("sha256").update(p.id).digest().readBigUInt64BE() %
+                    BigInt(NOTION_REREAD),
+                )) /
+                NOTION_REREAD,
+            )}`,
+            at: p.editedAt,
+            title: p.title,
+            url: p.url,
+            // Its title and id, then its body; its last edit is its time.
+            text: [
+              `# ${p.title}`,
+              "",
+              `Page id: ${p.id}`,
+              "",
+              "## Overview",
+              "",
+              `${p.owner} keeps this page up to date.`,
+              "",
+              "- Status: in use",
+              `- Owner: ${p.owner}`,
+              "",
+            ].join("\n"),
+          })) ?? null,
       },
     ];
   if ("google" in s) {
@@ -3890,6 +3960,31 @@ export function documentStreams(
       },
     ];
   }
+  if ("dealhub" in s)
+    return [
+      {
+        stream: dealhubStream,
+        // dealhub.go's dealhubDocOf: a submitted or won quote's PDF, at its
+        // win, else its submission, versioned by "1|" and 32 hex digits of
+        // a hash of its status and both times.
+        documents: dealhubQuotes
+          .filter((q) => q.status === "Submitted" || q.status === "Won")
+          .map((q) => ({
+            externalId: q.id,
+            version: `1|${sha(`${q.status}\0${q.submitted}\0${q.won}`, 32)}`,
+            at: q.won || q.submitted,
+            title: `${q.name} (${q.number})`,
+            url: `https://${s.dealhub.host}/quote/${q.id}`,
+            text: textPdf([
+              [
+                `Quote ${q.number}: ${q.name}`,
+                `Status: ${q.status}`,
+                `Total: USD ${q.total.toLocaleString("en-US")}`,
+              ],
+            ]),
+          })),
+      },
+    ];
   if ("attio" in s) {
     const held = attioScopes(src.secret);
     return [
@@ -8162,8 +8257,18 @@ function discoverKlaviyo(
 // token: the ad accounts it is assigned (act_1234567890, Acme Shop, and
 // act_2345678901, Acme EU), their campaigns, ad sets, ads and creatives,
 // and each ad's daily insights, also by age and gender, country and
-// placement, and its actions by type.
+// placement, its actions by type, and, when the connection chooses them
+// (productInsights), by catalog product.
 const META_ADS_ACCOUNTS = ["1234567890", "2345678901"];
+// meta_ads.go's metaAdsFromActions, in its order: a product row carries
+// each, then each by attribution window.
+const META_ADS_PRODUCT_ACTIONS = [
+  "purchases",
+  "purchase_value",
+  "add_to_cart",
+  "initiate_checkout",
+  "landing_page_views",
+];
 // Who and which day every insights row is, as meta_ads.go's
 // metaAdsIDColumns: account_month is the account and the day's month.
 const META_ADS_ID_COLUMNS = [
@@ -8362,6 +8467,32 @@ const metaAdsObjects = [
     ],
     88_060,
   ),
+  // meta_ads.go's catalog product report: the metrics of a breakdown, the
+  // ad set's attribution setting, and each action metric by window.
+  object(
+    "ad_insights_product_daily",
+    ["ad_id", "date", "product_id"],
+    [
+      ...META_ADS_ID_COLUMNS,
+      "product_id",
+      "attribution_setting",
+      "account_currency",
+      "impressions",
+      "clicks",
+      "inline_link_clicks",
+      "spend",
+      "cpm",
+      "cpc",
+      "ctr",
+      ...META_ADS_PRODUCT_ACTIONS,
+      ...META_ADS_PRODUCT_ACTIONS.flatMap((m) =>
+        ["1d_click", "7d_click", "28d_click", "1d_view"].map(
+          (w) => `${m}_${w}`,
+        ),
+      ),
+    ],
+    61_240,
+  ),
 ];
 const metaAdsForeignKeys: Record<string, ConnectorForeignKey[]> = {
   campaigns: [fk("account_id", "ad_accounts")],
@@ -8412,8 +8543,9 @@ function metaAdsServedFrom(today: Date): string {
 
 // meta_ads.go's Prepare: a token of 32 to 512 letters and digits, ad
 // account ids as act_<digits> or <digits>, stored as digits, sorted and
-// once each, and a history start from 2010-01-01 to today, two years back
-// when left empty.
+// once each, a history start from 2010-01-01 to today, two years back
+// when left empty, and the choice of catalog product insights, kept only
+// when made.
 function prepareMetaAds(
   raw: MetaAdsConnectorConfig,
   workspaceId: string,
@@ -8454,7 +8586,11 @@ function prepareMetaAds(
   return {
     kind: "meta_ads",
     settings: {
-      metaAds: { ...(ids.length ? { adAccountIds: ids } : {}), historyStart },
+      metaAds: {
+        ...(ids.length ? { adAccountIds: ids } : {}),
+        historyStart,
+        ...(raw.productInsights ? { productInsights: true } : {}),
+      },
     },
     secret: token,
     workspaceId,
@@ -8465,10 +8601,14 @@ function prepareMetaAds(
 // ads_read, one containing "noaccount" is assigned no ad account (when
 // none is named), and a named account the mock lacks can't be read. A
 // history start before what Meta serves, and a token containing "devtier"
-// (an app on the development access tier), warn.
+// (an app on the development access tier), warn. Catalog product insights
+// are listed only when chosen; a test (not a sync's discovery, as the
+// backend probes them only in a test) of a token containing "noproducts"
+// then answers Meta's refusal of the product report.
 function discoverMetaAds(
   s: MetaAdsConnectorConfig,
   secret: string,
+  forSync: boolean,
 ): ConnectorDiscovery | SourceError {
   if (secret.includes("noperm"))
     return refused(
@@ -8480,6 +8620,10 @@ function discoverMetaAds(
       "the system user is assigned no ad account; assign one in Business settings › Accounts › Ad accounts",
     );
   const lost = named.find((id) => !META_ADS_ACCOUNTS.includes(id));
+  if (!lost && !forSync && s.productInsights && secret.includes("noproducts"))
+    return refused(
+      `Meta refused reading the catalog product insights of ad account act_${named[0] || META_ADS_ACCOUNTS[0]}: (#100) Param breakdowns[0] must be one of {age, gender, country, publisher_platform, platform_position}; turn off Catalog product insights to read the rest without them`,
+    );
   if (lost)
     return refused(
       `the system user can't read ad account act_${lost}; assign it the account with View performance or Full control in Business settings › Accounts › Ad accounts`,
@@ -8497,7 +8641,13 @@ function discoverMetaAds(
           ]
         : []),
     ];
-  const d = apiDiscovery(metaAdsObjects, metaAdsForeignKeys, () => true);
+  const d = apiDiscovery(
+    metaAdsObjects.filter(
+      (o) => s.productInsights || o.name !== "ad_insights_product_daily",
+    ),
+    metaAdsForeignKeys,
+    () => true,
+  );
   return warnings.length ? { ...d, warnings } : d;
 }
 
@@ -8507,7 +8657,9 @@ const GOOGLE_ADS_METRICS =
   "impressions clicks interactions cost_micros conversions conversions_value all_conversions all_conversions_value view_through_conversions";
 
 // google_ads.go's tables: each keyed as the backend keys it, with
-// customer_id first and a daily table's date and month after it.
+// customer_id first and a daily table's date and month after it. A link
+// of two columns to one table (an ad's or a keyword's days) is its key to
+// that table's two-column key.
 const googleAdsTables: {
   name: string;
   key: string[];
@@ -8542,6 +8694,14 @@ const googleAdsTables: {
       41,
     ],
     [
+      "asset_groups",
+      ["asset_group_id"],
+      "asset_group_id campaign_id name status primary_status ad_strength final_urls",
+      { campaign_id: "campaigns" },
+      false,
+      7,
+    ],
+    [
       "ads",
       ["ad_group_id", "ad_id"],
       "ad_group_id ad_id campaign_id type name status ad_strength approval_status final_urls headlines descriptions",
@@ -8566,6 +8726,46 @@ const googleAdsTables: {
       6,
     ],
     [
+      "labels",
+      ["label_id"],
+      "label_id name status description background_color",
+      {},
+      false,
+      5,
+    ],
+    [
+      "campaign_labels",
+      ["campaign_id", "label_id"],
+      "campaign_id label_id",
+      { campaign_id: "campaigns", label_id: "labels" },
+      false,
+      9,
+    ],
+    [
+      "ad_group_labels",
+      ["ad_group_id", "label_id"],
+      "ad_group_id label_id",
+      { ad_group_id: "ad_groups", label_id: "labels" },
+      false,
+      17,
+    ],
+    [
+      "ad_labels",
+      ["ad_group_id", "ad_id", "label_id"],
+      "ad_group_id ad_id label_id",
+      { ad_group_id: "ads", ad_id: "ads", label_id: "labels" },
+      false,
+      22,
+    ],
+    [
+      "keyword_labels",
+      ["ad_group_id", "criterion_id", "label_id"],
+      "ad_group_id criterion_id label_id",
+      { ad_group_id: "keywords", criterion_id: "keywords", label_id: "labels" },
+      false,
+      40,
+    ],
+    [
       "campaign_daily",
       ["campaign_id", "date"],
       `campaign_id ${GOOGLE_ADS_METRICS}`,
@@ -8580,6 +8780,22 @@ const googleAdsTables: {
       { ad_group_id: "ad_groups" },
       true,
       14965,
+    ],
+    [
+      "ad_daily",
+      ["ad_group_id", "ad_id", "date"],
+      `ad_group_id ad_id campaign_id ${GOOGLE_ADS_METRICS}`,
+      { ad_group_id: "ads", ad_id: "ads" },
+      true,
+      31208,
+    ],
+    [
+      "keyword_daily",
+      ["ad_group_id", "criterion_id", "date"],
+      `ad_group_id criterion_id campaign_id ${GOOGLE_ADS_METRICS}`,
+      { ad_group_id: "keywords", criterion_id: "keywords" },
+      true,
+      87344,
     ],
     [
       "search_terms_daily",
@@ -8602,6 +8818,14 @@ const googleAdsTables: {
       { campaign_id: "campaigns" },
       true,
       9022,
+    ],
+    [
+      "shopping_product_daily",
+      ["campaign_id", "ad_group_id", "product_item_id", "date"],
+      "campaign_id ad_group_id product_item_id impressions clicks cost_micros conversions conversions_value",
+      { campaign_id: "campaigns", ad_group_id: "ad_groups" },
+      true,
+      26530,
     ],
     [
       "conversions_daily",
@@ -9184,10 +9408,13 @@ function discoverAmazonSeller(
     warnings: string[] = [];
   if (
     start < yearsBack(utcMidnight(now), 2) &&
-    (ok.has("sales_traffic_daily") || ok.has("settlement_lines"))
+    (ok.has("transactions") ||
+      ok.has("financial_event_groups") ||
+      ok.has("sales_traffic_daily") ||
+      ok.has("settlement_lines"))
   )
     warnings.push(
-      "Amazon serves sales and traffic for the last 2 years and settlement reports for the last 90 days, whatever the history start; orders older than 2 years come from Amazon's archived-orders report",
+      "Amazon serves transactions, payouts and sales and traffic for the last 2 years and settlement reports for the last 90 days, whatever the history start; what earlier syncs read before then is kept, and orders older than 2 years come from Amazon's archived-orders report",
     );
   // amazonFirstReadWarning: a report a window of each windowed report
   // table, one a marketplace for listings and catalog items, seven for
@@ -9308,6 +9535,7 @@ const sevdeskObjects: ApiObject[] = [
       "sum_gross",
       "booking_category",
       "ref_src_invoice_id",
+      "tax_rule_id",
     ],
     37,
   ),
@@ -9337,6 +9565,7 @@ const sevdeskObjects: ApiObject[] = [
       "order_date",
       "sum_net",
       "sum_gross",
+      "tax_rule_id",
       "created_at",
       "updated_at",
     ],
@@ -9459,6 +9688,21 @@ const sevdeskObjects: ApiObject[] = [
     ["id", "name", "skr03", "skr04", "parent_id", "translation_code"],
     312,
   ),
+  // sevdesk's own tax rules, the same for every account of a country.
+  object(
+    "tax_rules",
+    "id",
+    [
+      "id",
+      "name",
+      "description",
+      "code",
+      "country_client_id",
+      "country_contact_type",
+      "additional_information",
+    ],
+    20,
+  ),
   object(
     "parts",
     "id",
@@ -9490,7 +9734,10 @@ const sevdeskForeignKeys: Record<string, ConnectorForeignKey[]> = {
   contact_addresses: [fk("contact_id", "contacts", "id")],
   communication_ways: [fk("contact_id", "contacts", "id")],
   accounting_contacts: [fk("contact_id", "contacts", "id")],
-  invoices: [fk("contact_id", "contacts", "id")],
+  invoices: [
+    fk("contact_id", "contacts", "id"),
+    fk("tax_rule_id", "tax_rules", "id"),
+  ],
   invoice_positions: [
     fk("invoice_id", "invoices", "id"),
     fk("part_id", "parts", "id"),
@@ -9498,17 +9745,24 @@ const sevdeskForeignKeys: Record<string, ConnectorForeignKey[]> = {
   credit_notes: [
     fk("contact_id", "contacts", "id"),
     fk("ref_src_invoice_id", "invoices", "id"),
+    fk("tax_rule_id", "tax_rules", "id"),
   ],
   credit_note_positions: [
     fk("credit_note_id", "credit_notes", "id"),
     fk("part_id", "parts", "id"),
   ],
-  orders: [fk("contact_id", "contacts", "id")],
+  orders: [
+    fk("contact_id", "contacts", "id"),
+    fk("tax_rule_id", "tax_rules", "id"),
+  ],
   order_positions: [
     fk("order_id", "orders", "id"),
     fk("part_id", "parts", "id"),
   ],
-  vouchers: [fk("supplier_id", "contacts", "id")],
+  vouchers: [
+    fk("supplier_id", "contacts", "id"),
+    fk("tax_rule_id", "tax_rules", "id"),
+  ],
   voucher_positions: [
     fk("voucher_id", "vouchers", "id"),
     fk("account_datev_id", "accounts", "account_datev_id"),
@@ -9528,36 +9782,51 @@ const sevdeskForeignKeys: Record<string, ConnectorForeignKey[]> = {
 const sevdeskUnpublished: Record<string, string> = {
   transaction_bookings: "/CheckAccountTransactionLog",
   accounting_types: "/AccountingType",
+  tax_rules: "/TaxRule",
+};
+// The lists of bookkeeping system 2.0 alone, with why each is unavailable on 1.0.
+const sevdeskSystem2: Record<string, string> = {
+  accounts:
+    "sevdesk serves booking accounts this way only on bookkeeping system 2.0",
+  tax_rules:
+    "sevdesk has tax rules only on bookkeeping system 2.0; documents of 1.0 name a tax type instead",
 };
 
 // sevdesk.go's Discover, in its words. A token is 32 hexadecimal
 // characters, so its trigger words are hexadecimal too: one containing
 // "fee" is on a tariff below Buchhaltung Pro (no API access: the test
-// fails), "decade" an account still on bookkeeping system 1.0 (accounts
-// unavailable, with a warning), "face" a user who isn't an administrator
-// and may not read the bank accounts (check_accounts,
+// fails), "decade" an account still on bookkeeping system 1.0 (accounts and
+// tax_rules unavailable, with a warning), "face" a user who isn't an
+// administrator and may not read the bank accounts (check_accounts,
 // check_account_transactions and transaction_bookings unavailable), and
 // "dead" one whose account sevdesk no longer serves the unpublished lists
-// for (transaction_bookings and accounting_types unavailable).
-function discoverSevdesk(secret: string): ConnectorDiscovery | SourceError {
+// for (transaction_bookings, accounting_types and tax_rules unavailable). With tables
+// chosen, only their lists are asked, so only they can be unreadable.
+function discoverSevdesk(
+  secret: string,
+  chosen: string[] = [],
+): ConnectorDiscovery | SourceError {
   if (secret.includes("fee"))
     return refused(
       "sevdesk refused API access; the API needs the Buchhaltung Pro tariff or higher",
     );
   const legacy = secret.includes("decade"),
+    asked = (name: string) => !chosen.length || chosen.includes(name),
     why = (name: string) =>
-      legacy && name === "accounts"
-        ? "sevdesk serves booking accounts this way only on bookkeeping system 2.0"
-        : secret.includes("face") &&
-            [
-              "check_accounts",
-              "check_account_transactions",
-              "transaction_bookings",
-            ].includes(name)
-          ? `the sevdesk user this token belongs to may not read ${name.replaceAll("_", " ")}; use an administrator's API token`
-          : secret.includes("dead") && sevdeskUnpublished[name]
-            ? `sevdesk no longer serves ${sevdeskUnpublished[name]}, which is not part of its published API`
-            : "";
+      legacy && sevdeskSystem2[name]
+        ? sevdeskSystem2[name]
+        : !asked(name)
+          ? ""
+          : secret.includes("face") &&
+              [
+                "check_accounts",
+                "check_account_transactions",
+                "transaction_bookings",
+              ].includes(name)
+            ? `the sevdesk user this token belongs to may not read ${name.replaceAll("_", " ")}; use an administrator's API token`
+            : secret.includes("dead") && sevdeskUnpublished[name]
+              ? `sevdesk no longer serves ${sevdeskUnpublished[name]}, which is not part of its published API`
+              : "";
   const d = apiDiscovery(
     sevdeskObjects,
     sevdeskForeignKeys,
@@ -9569,6 +9838,338 @@ function discoverSevdesk(secret: string): ConnectorDiscovery | SourceError {
         ...d,
         warnings: [
           "this account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types",
+        ],
+      }
+    : d;
+}
+
+// ---------------------------------------------------------------- DealHub
+
+// A DealHub instance's quotes (dealhub.go): every 6th quote from the 1st
+// is a draft and from the 5th archived, the rest submitted, every 3rd won.
+const dealhubQuotes = Array.from({ length: 48 }, (_, i) => {
+  const n = i + 1,
+    status =
+      n % 6 === 1
+        ? "Draft"
+        : n % 6 === 5
+          ? "Archived"
+          : n % 3 === 0
+            ? "Won"
+            : "Submitted",
+    submitted =
+      status === "Draft"
+        ? ""
+        : new Date(Date.UTC(2026, 8, 1) + n * 86_400_000).toISOString(),
+    won =
+      status === "Won"
+        ? new Date(Date.UTC(2026, 8, 4) + n * 86_400_000).toISOString()
+        : "";
+  return {
+    id: `dq_${String(n).padStart(4, "0")}`,
+    number: `Q-${1000 + n}`,
+    name: `${["Acme", "Globex", "Initech", "Umbrella"][n % 4]} renewal ${n}`,
+    status,
+    submitted,
+    won,
+    total: 4_800 + n * 350,
+  };
+});
+const dealhubObjects: ApiObject[] = [
+  object(
+    "quotes",
+    "dealhub_quote_id",
+    [
+      "dealhub_quote_id",
+      "status",
+      "dealhub_quote_number",
+      "dealhub_quote_name",
+      "account_name",
+      "contact_email",
+      "external_opportunity_id",
+      "version_id",
+      "currency",
+      "total_net_price",
+      "creation_date",
+      "submission_date",
+      "won_date",
+      "deal_room_url",
+    ],
+    dealhubQuotes.length,
+  ),
+  object(
+    "quote_line_items",
+    ["dealhub_quote_id", "id"],
+    ["dealhub_quote_id", "id", "sku", "name", "list_price", "net_price"],
+    176,
+  ),
+  object(
+    "quote_answers",
+    ["dealhub_quote_id", "position"],
+    ["dealhub_quote_id", "position", "group_name", "question", "answer"],
+    288,
+  ),
+  object(
+    "quote_approvals",
+    ["dealhub_quote_id", "position"],
+    ["dealhub_quote_id", "position", "reviewer", "step", "status"],
+    23,
+  ),
+  object(
+    "users",
+    "id",
+    ["id", "login", "email", "name", "position", "country", "is_active"],
+    14,
+  ),
+  object("versions", "version_id", ["version_id", "name", "status"], 3),
+  object(
+    "products",
+    ["version_id", "sku"],
+    ["version_id", "sku", "name", "type", "price"],
+    86,
+  ),
+];
+const dealhubForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  quotes: [fk("version_id", "versions")],
+  quote_line_items: [fk("dealhub_quote_id", "quotes")],
+  quote_answers: [fk("dealhub_quote_id", "quotes")],
+  quote_approvals: [fk("dealhub_quote_id", "quotes")],
+  products: [fk("version_id", "versions")],
+};
+const dealhubStream: MockStream = {
+  name: "quote_documents",
+  table: "quotes",
+  title: "Quote documents",
+  description:
+    "The PDF of each quote submitted in DealHub (never a draft), as DealHub generates it from the quote's " +
+    "template, one document each: the newest 1,000 by when they were won, else submitted. Its text is read once, " +
+    "as an uploaded PDF's is. The quotes table names each one's opportunity, account, contact, totals and status; " +
+    "a quote generated as Word or Excel only has none.",
+  mediaType: "application/pdf",
+  keepNewest: 1000,
+};
+
+// dealhub.go's Discover and SyncPass, in their words: see the trigger
+// words at the top. DealHub's 403 says "Access denied".
+function discoverDealhub(
+  d: DealhubConnectorConfig,
+  secret: string,
+  forSync: boolean,
+): ConnectorDiscovery | SourceError {
+  const host = d.host || "";
+  if (secret.includes("bad"))
+    return {
+      ...refused(
+        `DealHub rejected the API token on ${host}; check the host is your instance's and that the client ID and secret are current (Control Panel › System Settings › API Settings)`,
+      ),
+      rejected: true,
+    };
+  if (secret.includes("nothing"))
+    return refused(
+      `this DealHub token reads no quotes, users or versions on ${host}; use a token an administrator made on your instance's host`,
+    );
+  if (forSync && host.includes("toomany"))
+    return refused(
+      "this DealHub instance has more quotes than DealHub's API lists (at most 10050), so Helix can't read every quote and reads none rather than part of them",
+    );
+  const member = secret.includes("member"),
+    denied = (what: string) =>
+      `DealHub doesn't let this token read ${what} (Access denied); use a token an administrator made`,
+    why = (name: string) =>
+      member && (name === "versions" || name === "products")
+        ? denied("versions")
+        : member && name === "users"
+          ? denied("users")
+          : secret.includes("noversion") && name === "products"
+            ? "DealHub has no active version, so it has no product catalog to read; activate a version in DealHub"
+            : "";
+  return apiDiscovery(
+    dealhubObjects,
+    dealhubForeignKeys,
+    (name) => !why(name),
+    why,
+  );
+}
+
+// ---------------------------------------------------------------- Apollo
+
+// An Apollo team (apollo.go): its tables in apolloTables' order, with the
+// columns its rows carry.
+const apolloObjects: ApiObject[] = [
+  object(
+    "contacts",
+    "id",
+    [
+      "id",
+      "name",
+      "title",
+      "email",
+      "account_id",
+      "owner_id",
+      "contact_stage_id",
+      "updated_at",
+    ],
+    1840,
+  ),
+  object(
+    "accounts",
+    "id",
+    ["id", "name", "domain", "account_stage_id", "owner_id", "created_at"],
+    312,
+  ),
+  object(
+    "deals",
+    "id",
+    [
+      "id",
+      "name",
+      "account_id",
+      "opportunity_stage_id",
+      "amount",
+      "currency",
+      "is_won",
+      "created_at",
+    ],
+    96,
+  ),
+  object(
+    "deal_stages",
+    "id",
+    ["id", "name", "display_order", "is_won", "is_closed", "probability"],
+    7,
+  ),
+  object("contact_stages", "id", ["id", "name", "display_name", "category"], 9),
+  object("account_stages", "id", ["id", "name", "display_name", "category"], 6),
+  object("lists", "id", ["id", "name", "modality", "cached_count"], 14),
+  object(
+    "contact_lists",
+    ["contact_id", "list_id"],
+    ["contact_id", "list_id"],
+    2210,
+  ),
+  object(
+    "account_lists",
+    ["account_id", "list_id"],
+    ["account_id", "list_id"],
+    280,
+  ),
+  object("users", "id", ["id", "name", "email", "title", "deleted"], 8),
+  object(
+    "sequences",
+    "id",
+    ["id", "name", "active", "archived", "num_steps", "unique_replied"],
+    11,
+  ),
+  object(
+    "sequence_contacts",
+    ["contact_id", "sequence_id"],
+    ["contact_id", "sequence_id", "status", "added_at", "finished_at"],
+    930,
+  ),
+  object(
+    "emails",
+    "id",
+    [
+      "id",
+      "contact_id",
+      "emailer_campaign_id",
+      "status",
+      "subject",
+      "completed_at",
+    ],
+    4120,
+  ),
+  object(
+    "tasks",
+    "id",
+    ["id", "type", "status", "priority", "contact_id", "due_at"],
+    205,
+  ),
+  object("custom_fields", "id", ["id", "name", "modality", "type"], 5),
+];
+// apolloForeignKeys: the references whose both ends are tables.
+const apolloForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  contacts: [
+    fk("account_id", "accounts", "id"),
+    fk("owner_id", "users", "id"),
+    fk("contact_stage_id", "contact_stages", "id"),
+  ],
+  accounts: [
+    fk("parent_account_id", "accounts", "id"),
+    fk("owner_id", "users", "id"),
+    fk("account_stage_id", "account_stages", "id"),
+  ],
+  deals: [
+    fk("account_id", "accounts", "id"),
+    fk("owner_id", "users", "id"),
+    fk("opportunity_stage_id", "deal_stages", "id"),
+  ],
+  lists: [fk("user_id", "users", "id")],
+  contact_lists: [
+    fk("contact_id", "contacts", "id"),
+    fk("list_id", "lists", "id"),
+  ],
+  account_lists: [
+    fk("account_id", "accounts", "id"),
+    fk("list_id", "lists", "id"),
+  ],
+  sequences: [fk("user_id", "users", "id")],
+  sequence_contacts: [
+    fk("contact_id", "contacts", "id"),
+    fk("sequence_id", "sequences", "id"),
+  ],
+  emails: [
+    fk("contact_id", "contacts", "id"),
+    fk("account_id", "accounts", "id"),
+    fk("user_id", "users", "id"),
+    fk("emailer_campaign_id", "sequences", "id"),
+  ],
+  tasks: [
+    fk("contact_id", "contacts", "id"),
+    fk("account_id", "accounts", "id"),
+    fk("opportunity_id", "deals", "id"),
+    fk("emailer_campaign_id", "sequences", "id"),
+    fk("user_id", "users", "id"),
+  ],
+};
+// Each table's endpoint, as a scoped key's permission names it.
+const apolloScopes: Record<string, string> = {
+  sequences: "api/v1/emailer_campaigns/search",
+  emails: "api/v1/emailer_messages/search",
+  tasks: "api/v1/tasks/search",
+};
+
+// apollo.go's Discover, in its words. A key containing "deactivated" is of
+// a workspace Apollo turned off (the test fails), "noplan" a team whose
+// plan Apollo serves no sequences or emails through its API, "noscope" a key that
+// lacks the tasks and outreach emails endpoints, "big" a team with more
+// contacts than one search shows, and "lowbudget" one with 40 of the day's
+// 600 requests left.
+function discoverApollo(secret: string): ConnectorDiscovery | SourceError {
+  if (secret.includes("deactivated"))
+    return invalid(
+      "Apollo turned off API access because this Apollo workspace is no longer active; reactivate it in Apollo, then test the connection again",
+    );
+  const why = (name: string) =>
+    secret.includes("noplan") && (name === "sequences" || name === "emails")
+      ? `Apollo serves ${apolloScopes[name]} through its API only to some Apollo plans, and not to this team's`
+      : secret.includes("noscope") && (name === "tasks" || name === "emails")
+        ? `the API key may not call ${apolloScopes[name]}; tick it for the key in Apollo › Settings › Integrations › API Keys`
+        : secret.includes("big") &&
+            ["contacts", "contact_lists", "sequence_contacts"].includes(name)
+          ? "Apollo's API shows at most 50000 contacts in one search and this team has 61234, so Helix can't read them all; bring the team's contacts under 50000 in Apollo to sync them"
+          : "";
+  const d = apiDiscovery(
+    apolloObjects,
+    apolloForeignKeys,
+    (name) => !why(name),
+    why,
+  );
+  return secret.includes("lowbudget")
+    ? {
+        ...d,
+        warnings: [
+          "Apollo allows this team 40 more requests to api/v1/contacts/search today, shared with its other Apollo apps; a full read of its contacts takes about 19",
         ],
       }
     : d;
@@ -9873,11 +10474,45 @@ export function prepare(
       };
     }
     case "notion": {
-      if (signIn) return signedIn(kind, { notion: {} }, workspaceId);
+      // notion.go's Prepare: its tables, each once (none: every table), and
+      // which pages it reads; database rows only keeps the pages table to
+      // the chosen databases' rows, so it needs that table and a
+      // database's.
+      const tables = [
+          ...new Set(
+            ((raw.tables || []) as unknown[]).map((t) => String(t).trim()),
+          ),
+        ].filter(Boolean),
+        pages = raw.pages ?? "NOTION_PAGES_UNSPECIFIED";
+      if (
+        pages !== "NOTION_PAGES_UNSPECIFIED" &&
+        pages !== "NOTION_PAGES_DATABASE_ROWS"
+      )
+        return invalid(
+          "read every shared page, or only the rows of the chosen databases",
+        );
+      const rowsOnly = pages === "NOTION_PAGES_DATABASE_ROWS";
+      if (rowsOnly && tables.length && !tables.includes("pages"))
+        return invalid(
+          "database rows only keeps the pages table to the chosen databases' rows: choose the pages table too",
+        );
+      if (
+        rowsOnly &&
+        tables.length &&
+        !tables.some((t) => t !== "users" && t !== "pages")
+      )
+        return invalid(
+          "database rows only keeps the pages table to the chosen databases' rows: choose a database's table too",
+        );
+      const notion: NotionConnectorConfig = {
+        ...(tables.length ? { tables } : {}),
+        ...(rowsOnly ? { pages } : {}),
+      };
+      if (signIn) return signedIn(kind, { notion }, workspaceId);
       const token = String(raw.token || "").trim();
       if (!/^(ntn|secret)_[A-Za-z0-9]+$/.test(token))
         return invalid("enter a Notion integration secret (ntn_…)");
-      return { kind, settings: { notion: {} }, secret: token, workspaceId };
+      return { kind, settings: { notion }, secret: token, workspaceId };
     }
     case "google": {
       // Drive folders, as google.go's googleFolderIDs takes them: set, even
@@ -10321,13 +10956,80 @@ export function prepare(
     case "amazon_seller":
       return prepareAmazonSeller(raw, workspaceId);
     case "sevdesk": {
-      // sevdesk.go's check: 32 hexadecimal characters.
+      // sevdesk.go's checks: 32 hexadecimal characters, and tables it has,
+      // kept in its tables' order.
       const token = String(raw.apiKey || "").trim();
       if (!/^[0-9a-fA-F]{32}$/.test(token))
         return invalid(
           "a sevdesk API token is 32 hexadecimal characters; copy it from Erweiterungen › API",
         );
-      return { kind, settings: { sevdesk: {} }, secret: token, workspaceId };
+      const chosen = (raw.tables || [])
+        .map((t: string) => t.trim())
+        .filter(Boolean);
+      const unknown = chosen.find(
+        (t: string) => !sevdeskObjects.some((o) => o.name === t),
+      );
+      if (unknown)
+        return invalid(
+          `sevdesk has no table "${unknown}"; test the connection and choose among its tables`,
+        );
+      const tables = sevdeskObjects
+        .map((o) => o.name)
+        .filter((n) => chosen.includes(n));
+      return {
+        kind,
+        settings: { sevdesk: tables.length ? { tables } : {} },
+        secret: token,
+        workspaceId,
+      };
+    }
+    case "dealhub": {
+      // dealhub.go's Prepare: a secret with no space, a client ID with no
+      // space or dot, and a host under dealhub.io, typed as a host or an
+      // https URL on it.
+      const secret = String(raw.clientSecret || "").trim(),
+        clientId = String(raw.clientId || "").trim();
+      if (!secret || secret.length > 1024 || /[\s\p{Cc}]/u.test(secret))
+        return invalid(
+          "enter the client secret of a DealHub API token, made in Control Panel › System Settings › API Settings",
+        );
+      let typed = String(raw.host || "")
+        .trim()
+        .toLowerCase();
+      if (typed && !typed.includes("://")) typed = "https://" + typed;
+      let host = "";
+      try {
+        const u = new URL(typed);
+        // A typed port, even 443, which URL drops, is refused.
+        const ported = /^[^:]*:\/\/[^/?#]*:\d*(?:[/?#]|$)/.test(typed);
+        if (u.protocol === "https:" && !u.username && !u.port && !ported)
+          host = u.hostname;
+      } catch {
+        // Not a URL: refused below.
+      }
+      if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.dealhub\.io$/.test(host))
+        return invalid(
+          "choose your DealHub instance's host: service-us2.dealhub.io (US), service-eu2.dealhub.io (EU), api.dealhub.io, or another <name>.dealhub.io host, such as a sandbox's",
+        );
+      if (clientId.length > 256 || /[\s\p{Cc}.]/u.test(clientId))
+        return invalid(
+          "a DealHub client ID has no spaces or dots; copy it from Control Panel › System Settings › API Settings",
+        );
+      return {
+        kind,
+        settings: { dealhub: { host, ...(clientId && { clientId }) } },
+        secret,
+        workspaceId,
+      };
+    }
+    case "apollo": {
+      // apollo.go's check: printable ASCII, no space, of a sane length.
+      const key = String(raw.apiKey || "").trim();
+      if (key.length < 12 || key.length > 200 || !/^[!-~]+$/.test(key))
+        return invalid(
+          "enter an Apollo API key, from Settings › Integrations › API Keys in Apollo",
+        );
+      return { kind, settings: { apollo: {} }, secret: key, workspaceId };
     }
     case "atlassian":
       return prepareAtlassian(raw, workspaceId);
@@ -10505,6 +11207,39 @@ export function prepare(
       }
       return { kind, settings: { events }, secret: "", workspaceId };
     }
+    case "clay": {
+      // An API source's settings and Clay's key column, as the backend's
+      // eventsKind with clay set prepares them.
+      const clay: ClayConnectorConfig = {};
+      if (raw.apiKey) return invalid("a Clay source takes no key");
+      if (raw.description != null) {
+        clay.description = String(raw.description).trim();
+        const n = [...clay.description].length;
+        if (n > MAX_EVENT_DESCRIPTION)
+          return invalid(
+            `a description holds at most ${MAX_EVENT_DESCRIPTION} characters; this one holds ${n}`,
+          );
+      }
+      if (raw.keyColumn != null) {
+        clay.keyColumn = String(raw.keyColumn).trim();
+        const n = [...clay.keyColumn].length;
+        if (n > MAX_CLAY_KEY_COLUMN)
+          return invalid(
+            `a key column's name holds at most ${MAX_CLAY_KEY_COLUMN} characters; this one holds ${n}`,
+          );
+        // eslint-disable-next-line no-control-regex
+        if (/[\u0000-\u001f\u007f-\u009f]/.test(clay.keyColumn))
+          return invalid(
+            "a key column's name is one line of text: Clay's name for the column",
+          );
+      }
+      if (raw.textField != null) {
+        clay.textField = String(raw.textField);
+        const problem = clay.textField && textFieldProblem(clay.textField);
+        if (problem) return invalid(problem);
+      }
+      return { kind, settings: { clay }, secret: "", workspaceId };
+    }
     case "sharepoint_server": {
       // A description alone: its Helix Gateway pushes with send tokens.
       if (raw.apiKey !== undefined)
@@ -10541,7 +11276,7 @@ export function discover(
   if ("s3" in s) return discoverS3(src, s.s3);
   // Nothing to dial: one table, events, keyed by the pieces' ids, whose
   // fields come with the first pieces.
-  if ("events" in s)
+  if ("events" in s || "clay" in s)
     return {
       discovery: {
         tables: [
@@ -10634,6 +11369,10 @@ export function discover(
     const d = discoverAtlassian(src, s.atlassian);
     return "code" in d ? d : { discovery: d, settings: s };
   }
+  if ("dealhub" in s) {
+    const d = discoverDealhub(s.dealhub, src.secret, forSync);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
   if (src.secret.includes("bad"))
     return {
       ...refused(
@@ -10661,6 +11400,8 @@ export function discover(
               "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again",
             sevdesk:
               "sevdesk rejected the API token; copy the current one from Erweiterungen › API",
+            apollo:
+              "Apollo rejected the API key; make a new one in Settings › Integrations › API Keys and enter it",
             salesforce:
               "Salesforce rejected the consumer key or secret (invalid client credentials); copy both from the External Client App again",
             microsoft365:
@@ -10883,7 +11624,11 @@ export function discover(
   if ("hubspot" in s)
     return { discovery: discoverHubSpot(src.secret), settings: s };
   if ("sevdesk" in s) {
-    const d = discoverSevdesk(src.secret);
+    const d = discoverSevdesk(src.secret, s.sevdesk.tables);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("apollo" in s) {
+    const d = discoverApollo(src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   if ("salesforce" in s) {
@@ -10955,7 +11700,7 @@ export function discover(
   }
   if ("klaviyo" in s) return discoverKlaviyo(s.klaviyo, src.secret);
   if ("metaAds" in s) {
-    const d = discoverMetaAds(s.metaAds, src.secret);
+    const d = discoverMetaAds(s.metaAds, src.secret, forSync);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   if ("databuddy" in s) {
@@ -10992,7 +11737,7 @@ export function discover(
 }
 
 export function hint(src: Source) {
-  if (src.kind === "events" || src.kind === "sharepoint_server") return "";
+  if (takesPieces(src.kind) || src.kind === "sharepoint_server") return "";
   // The key's service account and its key id's last four characters.
   if (src.kind === "google" || src.kind === "bigquery") {
     const k = serviceAccount(src.secret);
@@ -11008,7 +11753,9 @@ export function hint(src: Source) {
     src.kind === "attio" ||
     src.kind === "hubspot" ||
     src.kind === "meta_ads" ||
-    src.kind === "sevdesk"
+    src.kind === "sevdesk" ||
+    src.kind === "dealhub" ||
+    src.kind === "apollo"
   )
     return keyHint(src.secret, 0);
   // A token's type (dapi, dose) and its last four characters.
@@ -11143,6 +11890,8 @@ export function syncTables(
           "mongodb",
           "convex",
           "powerbi",
+          "notion",
+          "sevdesk",
         ] as const
       )
         .map((k) => (s as Partial<Record<typeof k, { tables?: string[] }>>)[k])
@@ -11173,7 +11922,16 @@ export function syncTables(
           calcom: calcomObjects,
           granola: granolaObjects,
           slack: slackObjects,
-          notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
+          notion: notionTables.map((t) =>
+            object(
+              t.name,
+              [],
+              [],
+              t.name === "pages" && "notion" in s && notionRowsOnly(s.notion)
+                ? notionRowTables(s.notion).reduce((n, d) => n + d.rows, 0)
+                : t.rows,
+            ),
+          ),
           google: googleObjects,
           databuddy: databuddyObjects,
           klaviyo: klaviyoObjects,
@@ -11198,6 +11956,8 @@ export function syncTables(
           powerbi: powerbiObjects(),
           hubspot: hubspotTables(),
           sevdesk: sevdeskObjects,
+          dealhub: dealhubObjects,
+          apollo: apolloObjects,
           mongodb: mongoShop.map((c) =>
             object(`shop.${c.name}`, "_id", [], c.rows),
           ),

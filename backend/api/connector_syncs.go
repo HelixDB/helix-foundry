@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/connector"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
+	foundryplan "github.com/helixdb/helix-foundry/backend/plan"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 )
@@ -62,8 +64,8 @@ func (s *Service) SyncConnector(ctx context.Context, req *foundryv1.SyncConnecto
 	}
 	origin := foundrymodel.ConnectorSyncManual
 	if req.GetFollowUp() {
-		if c.Kind == foundrymodel.ConnectorKindEvents {
-			return nil, status.Error(codes.FailedPrecondition, "an API source syncs when pieces arrive; it takes no follow-up sync")
+		if foundrymodel.TakesPieces(c.Kind) {
+			return nil, status.Error(codes.FailedPrecondition, "this source syncs when pieces arrive; it takes no follow-up sync")
 		}
 		sync := &foundrymodel.ConnectorSync{ID: id.New(), ConnectorID: c.ID, WorkspaceID: c.WorkspaceID, Origin: origin, Mode: mode}
 		if userID := actor(ctx).UserID; userID != "" {
@@ -78,13 +80,13 @@ func (s *Service) SyncConnector(ctx context.Context, req *foundryv1.SyncConnecto
 		}
 		return &foundryv1.ConnectorSyncResponse{Sync: syncToProto(stored)}, nil
 	}
-	if c.Kind == foundrymodel.ConnectorKindEvents {
+	if foundrymodel.TakesPieces(c.Kind) {
 		list, err := s.deps.DB.ListFoundryEventBatches(ctx, c.WorkspaceID, c.ID, 1)
 		if err != nil {
 			return nil, eventSourceError("list the API source's batches", c.ID, err)
 		}
 		if len(list.Batches) == 0 {
-			return nil, status.Error(codes.FailedPrecondition, "an API source syncs when pieces arrive; send some first")
+			return nil, status.Error(codes.FailedPrecondition, "this source syncs when pieces arrive; send some first")
 		}
 		origin = foundrymodel.ConnectorSyncEvents
 	}
@@ -131,6 +133,86 @@ func (s *Service) GetConnectorSync(ctx context.Context, req *foundryv1.GetConnec
 		return nil, err
 	}
 	return &foundryv1.ConnectorSyncResponse{Sync: out}, nil
+}
+
+// CancelConnectorSync stops a queued or running sync (store's
+// CancelConnectorSync): it ends cancelled at once, and a running one's worker
+// stops at its next lease renewal, writing nothing more. The tables it
+// finished before then keep what it wrote, as a failed sync's do, and owe
+// the ontologies that read them a refresh by the plan's spacing. A
+// follow-up waiting behind it runs next; else a scheduled connector's next
+// sync is one interval from now, as after a sync that ended. A second cancel
+// returns the sync; one that ended otherwise is FailedPrecondition, and so
+// is a pushed connector's (an API source, a SharePoint Server connection, a
+// Slack connection read through Helix's app), which syncs as its data
+// arrives.
+func (s *Service) CancelConnectorSync(ctx context.Context, req *foundryv1.CancelConnectorSyncRequest) (*foundryv1.ConnectorSyncResponse, error) {
+	if req.GetWorkspaceId() == "" || req.GetId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "workspace_id and id are required")
+	}
+	sync, err := s.deps.DB.GetConnectorSync(ctx, req.GetWorkspaceId(), req.GetId())
+	if errors.Is(err, foundrystore.ErrNotFound) {
+		return nil, status.Error(codes.NotFound, "sync not found")
+	}
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get connector sync: %v", err)
+	}
+	var next *time.Time
+	var refreshEvery time.Duration
+	c, err := s.deps.DB.GetConnector(ctx, sync.WorkspaceID, sync.ConnectorID)
+	switch {
+	case errors.Is(err, foundrystore.ErrNotFound):
+		// A deleted connector's sync ends with nothing to schedule.
+	case err != nil:
+		return nil, status.Errorf(codes.Internal, "get connector: %v", err)
+	case c.Pushed:
+		// An API source's syncs merge the pieces sent, a SharePoint Server
+		// connection's the documents its gateway pushed, and a Slack
+		// connection read through Helix's app reads its backlog sync after
+		// sync: none waits on a schedule that would bring it back.
+		return nil, status.Error(codes.FailedPrecondition, "this connection syncs as its data arrives; its syncs can't be cancelled")
+	default:
+		plan := s.planOrFree(ctx, c.WorkspaceID)
+		next, refreshEvery = s.nextScheduledSync(ctx, c, plan), plan.Sync.RefreshEvery
+	}
+	cancelled, err := s.deps.DB.CancelConnectorSync(ctx, sync.WorkspaceID, sync.ID, next, refreshEvery)
+	switch {
+	case errors.Is(err, foundrystore.ErrNotFound):
+		return nil, status.Error(codes.NotFound, "sync not found")
+	case errors.Is(err, foundrystore.ErrConflict):
+		return nil, status.Error(codes.FailedPrecondition, "the sync has already ended")
+	case err != nil:
+		return nil, status.Errorf(codes.Internal, "cancel connector sync: %v", err)
+	}
+	out, err := s.syncWithChanges(ctx, cancelled)
+	if err != nil {
+		return nil, err
+	}
+	return &foundryv1.ConnectorSyncResponse{Sync: out}, nil
+}
+
+// nextScheduledSync is when a connector's schedule syncs it next, counted
+// from now, by the interval the sync worker schedules by
+// (foundryplan.SyncRules.Interval): the owner's, never below the plan's
+// shortest or the kind's own floor, else the plan's; nil for a connector
+// that syncs only when asked. A plan that can't be read counts as Free,
+// whose interval is the longest. It isn't stretched as the worker's is: a
+// cancel is one person's, at one time, so nothing lines up with it.
+func (s *Service) nextScheduledSync(ctx context.Context, c *foundrymodel.Connector, plan *foundryplan.Plan) *time.Time {
+	var floor time.Duration
+	if catalog := s.deps.ConnectorCatalog; catalog != nil {
+		if kind, err := catalog.KindFor(c.Kind, c.Config); err == nil {
+			if f, ok := kind.(connector.IntervalFloor); ok {
+				floor = f.MinInterval(connector.Source{Settings: c.Config, WorkspaceID: c.WorkspaceID, ConnectorID: c.ID})
+			}
+		}
+	}
+	every, ok := plan.Sync.Interval(c.SyncEverySeconds, floor)
+	if !ok {
+		return nil
+	}
+	next := time.Now().Add(every)
+	return &next
 }
 
 func (s *Service) ListConnectorSyncs(ctx context.Context, req *foundryv1.ListConnectorSyncsRequest) (*foundryv1.ListConnectorSyncsResponse, error) {
@@ -185,13 +267,20 @@ var syncStatusToProto = map[foundrymodel.ConnectorSyncStatus]foundryv1.Connector
 	foundrymodel.ConnectorSyncRunning:   foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_RUNNING,
 	foundrymodel.ConnectorSyncSucceeded: foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_SUCCEEDED,
 	foundrymodel.ConnectorSyncFailed:    foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_FAILED,
+	foundrymodel.ConnectorSyncCancelled: foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_CANCELLED,
 }
 
 func syncToProto(sync *foundrymodel.ConnectorSync) *foundryv1.ConnectorSync {
 	out := &foundryv1.ConnectorSync{
 		Id: sync.ID, ConnectorId: sync.ConnectorID, Status: syncStatusToProto[sync.Status], Attempts: int32(sync.Attempts),
-		CreatedAt: timestamppb.New(sync.CreatedAt), NextAttemptAt: timestamppb.New(sync.NextAttemptAt),
-		Origin: string(sync.Origin), Mode: string(sync.Mode),
+		CreatedAt: timestamppb.New(sync.CreatedAt), Origin: string(sync.Origin), Mode: string(sync.Mode),
+	}
+	// A running attempt's due time is past and says nothing of the attempt.
+	if sync.Status != foundrymodel.ConnectorSyncRunning {
+		out.NextAttemptAt = timestamppb.New(sync.NextAttemptAt)
+	}
+	if sync.LastProgressAt != nil {
+		out.LastProgressAt = timestamppb.New(*sync.LastProgressAt)
 	}
 	if sync.Error != nil {
 		out.Error = *sync.Error

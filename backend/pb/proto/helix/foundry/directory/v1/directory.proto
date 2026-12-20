@@ -32,6 +32,14 @@ service DirectoryService {
   rpc GetWorkspace(GetWorkspaceRequest) returns (Workspace) {
     option (google.api.http) = {get: "/v1/workspaces/{id}"};
   }
+  // Deletes a workspace of a standalone install, as a hosted control plane's
+  // route of the same path does: the owner's alone, never an agent's key,
+  // and refused on a team install, which has one workspace. It leaves the
+  // install's other workspaces as they are. The answer is the workspace,
+  // deleted.
+  rpc DeleteWorkspace(DeleteWorkspaceRequest) returns (Workspace) {
+    option (google.api.http) = {delete: "/v1/workspaces/{id}"};
+  }
   // A workspace's live projects, newest first.
   rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse) {
     option (google.api.http) = {get: "/v1/projects"};
@@ -186,6 +194,10 @@ message WhoamiRequest {}
 message WhoamiResponse {
   User user = 1;
   repeated WorkspaceMember workspaces = 2;
+  // Whether this install emails: its owner set up SMTP (local.mail), the
+  // value its notify worker runs on (config.Host.SendsMail). The site says
+  // what is emailed only when it does.
+  bool sends_email = 3;
 }
 
 message ListWorkspacesRequest {
@@ -204,6 +216,10 @@ message CreateWorkspaceRequest {
 }
 
 message GetWorkspaceRequest {
+  string id = 1;
+}
+
+message DeleteWorkspaceRequest {
   string id = 1;
 }
 

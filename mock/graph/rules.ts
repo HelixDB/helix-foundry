@@ -12,7 +12,12 @@ import {
   type Severity,
 } from "../../src/shared/foundry-read";
 import { contractErrors } from "../agent-contract";
-import type { QueryBucket, QueryExpr } from "../../src/shared/wfe";
+import type {
+  QueryBucket,
+  QueryExpr,
+  QueryPeriods,
+} from "../../src/shared/wfe";
+import { WEEKDAYS, cycleOf, cyclePlace } from "../../src/shared/query-buckets";
 import { normName } from "./extract";
 import {
   HelixDateTime,
@@ -1338,19 +1343,62 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
     const t = typeOf(at, prop);
     return t === "date" || t === "datetime" ? t : undefined;
   };
-  const unbucketed = (pointer: string, prop: string) =>
-    bad(
-      pointer,
-      `\`${prop}\` is not a date or datetime: only those group by a \`bucket\``,
-    );
+  // A group's bucket and zone, checked as the engine's planner checks them
+  // (bucketed): the zone first, then the prop's type, then a cyclic
+  // bucket's limit, which keeps its whole cycle (contract 4.46.0).
+  const bucketRefusal = (
+    g: { at: number; prop: string } & QueryPeriods,
+    pointer: string,
+    limit: number,
+    limitAt: string,
+  ) => {
+    const { bucket, time_zone } = g as {
+      bucket?: QueryBucket;
+      time_zone?: string;
+    };
+    if (time_zone !== undefined && !ianaZone(time_zone))
+      return bad(
+        `${pointer}/time_zone`,
+        `\`${time_zone}\` is not an IANA time zone, such as \`Europe/Berlin\` or \`UTC\``,
+      );
+    if (time_zone !== undefined && !bucket)
+      return bad(
+        `${pointer}/time_zone`,
+        "a `time_zone` reads a `bucket`: give one",
+      );
+    if (!bucket) return undefined;
+    const t = timeTypeOf(g.at, g.prop);
+    if (!t)
+      return bad(
+        `${pointer}/bucket`,
+        `\`${g.prop}\` is not a date or datetime: only those group by a \`bucket\``,
+      );
+    if (bucket === "hour_of_day" && t === "date")
+      return bad(
+        `${pointer}/bucket`,
+        `\`${g.prop}\` is a date, which has no hour: \`hour_of_day\` groups a datetime`,
+      );
+    const cycle = cycleOf(bucket);
+    if (cycle !== undefined && limit < cycle)
+      return bad(
+        limitAt,
+        `\`${bucket}\` has ${cycle} groups, which a limit keeps whole: give at least ${cycle}`,
+      );
+    return undefined;
+  };
   if ("group_count" in ret) {
-    const { at, prop, bucket, limit = 50 } = ret.group_count;
+    const { at, prop, limit = 50 } = ret.group_count;
     const refused = groupLimit("/return/group_count/limit", limit);
     if (refused) return refused;
     if (at > last || !known(at, prop))
       return bad("/return/group_count/prop", `\`${prop}\` is no property`);
-    if (bucket && !timeTypeOf(at, prop))
-      return unbucketed("/return/group_count/bucket", prop);
+    const unbucketed = bucketRefusal(
+      ret.group_count,
+      "/return/group_count",
+      limit,
+      "/return/group_count/limit",
+    );
+    if (unbucketed) return unbucketed;
   }
   // An expression's two props, each one the type has (never `name`).
   const knownExpr = (at: number, e: QueryExpr) =>
@@ -1373,8 +1421,15 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
       );
     if (group_by && (group_by.at > last || !known(group_by.at, group_by.prop)))
       return bad("/return/aggregate/group_by", "no such group");
-    if (group_by?.bucket && !timeTypeOf(group_by.at, group_by.prop))
-      return unbucketed("/return/aggregate/group_by/bucket", group_by.prop);
+    const unbucketed =
+      group_by &&
+      bucketRefusal(
+        group_by,
+        "/return/aggregate/group_by",
+        limit,
+        "/return/aggregate/limit",
+      );
+    if (unbucketed) return unbucketed;
   }
   if ("rows" in ret) {
     const { columns, order_by = null, limit = 50, offset = 0 } = ret.rows;
@@ -1703,26 +1758,91 @@ type GroupValue = string | number | boolean | null;
 const DAY = 86_400_000;
 
 /**
- * The calendar period (contract 4.38.0) a held date or datetime is in by
- * `bucket`, named as the engine names it (Bucket::period): a datetime by its
- * UTC day, an ISO week by the year of its Thursday, and a date to the month
- * or year its own period, or the bucket's that holds it. Null for anything
- * else.
+ * Whether `zone` is one the engine's chrono-tz names: an IANA id in its own
+ * shape (segments of letters, digits, `_`, `+` and `-`, each starting with a
+ * capital: never an offset such as `+02:00`, which Intl takes since ES2024),
+ * that Intl takes, and in its own case when canonical (chrono-tz's names are
+ * case-sensitive; Intl's aren't). An alias Intl resolves to another id
+ * (`US/Eastern`) is taken as written; one in the wrong case whose segments
+ * still start with capitals (`Us/Eastern`) is taken too, which the engine
+ * refuses: Intl gives no alias's own case.
+ *
+ * @example
+ * ianaZone("Europe/Berlin"); // true
+ * ianaZone("US/Eastern"); // true
+ * ianaZone("europe/berlin"); // false
+ * ianaZone("us/eastern"); // false
+ * ianaZone("+02:00"); // false
+ * ianaZone("Mars/Olympus"); // false
  */
-function periodOf(held: Value | undefined, bucket: QueryBucket): string | null {
+export function ianaZone(zone: string): boolean {
+  if (!/^[A-Z][A-Za-z0-9_+-]*(\/[A-Z][A-Za-z0-9_+-]*)*$/.test(zone))
+    return false;
+  let resolved: string;
+  try {
+    resolved = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+    }).resolvedOptions().timeZone;
+  } catch {
+    return false;
+  }
+  return (
+    zone === resolved ||
+    zone === "UTC" ||
+    resolved.toLowerCase() !== zone.toLowerCase()
+  );
+}
+
+/** An instant's local year, month, day, hour and ISO weekday (0 Monday) in `zone`. */
+function localParts(ms: number, zone: string) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      weekday: "short",
+    })
+      .formatToParts(new Date(ms))
+      .map((p) => [p.type, p.value]),
+  );
+  return {
+    day: new Date(Date.UTC(+parts.year!, +parts.month! - 1, +parts.day!)),
+    hour: +parts.hour! % 24,
+  };
+}
+
+/**
+ * The period (contract 4.38.0, 4.46.0) a held date or datetime is in by
+ * `bucket`, named as the engine names it (Periods::period): a datetime by
+ * its local day in `time_zone` (UTC when left out), an ISO week by the year
+ * of its Thursday, a date to the month or year its own period, or the
+ * bucket's that holds it; a datetime's local hour ("09:00"), and a date's or
+ * datetime's day of week ("Mon"). Null for anything else: a date's hour, a
+ * coarser date's day of week, a value that is no time.
+ */
+function periodOf(
+  held: Value | undefined,
+  { bucket, time_zone = "UTC" }: { bucket: QueryBucket; time_zone?: string },
+): string | null {
   if (typeof held === "string" && /^\d{4}(?:-\d{2})?$/.test(held))
-    return bucket === "year"
-      ? held.slice(0, 4)
-      : bucket === "quarter" && held.length === 7
-        ? `${held.slice(0, 4)}-Q${Math.floor((+held.slice(5) - 1) / 3) + 1}`
-        : held;
-  const day =
+    return bucket === "hour_of_day" || bucket === "day_of_week"
+      ? null
+      : bucket === "year"
+        ? held.slice(0, 4)
+        : bucket === "quarter" && held.length === 7
+          ? `${held.slice(0, 4)}-Q${Math.floor((+held.slice(5) - 1) / 3) + 1}`
+          : held;
+  const local =
     held instanceof HelixDateTime
-      ? new Date(held.ms)
+      ? localParts(held.ms, time_zone)
       : typeof held === "string" && /^\d{4}-\d{2}-\d{2}$/.test(held)
-        ? new Date(`${held}T00:00:00Z`)
+        ? { day: new Date(`${held}T00:00:00Z`), hour: undefined }
         : undefined;
-  if (!day || Number.isNaN(day.getTime())) return null;
+  if (!local || Number.isNaN(local.day.getTime())) return null;
+  const { day, hour } = local;
   const iso = day.toISOString();
   switch (bucket) {
     case "day":
@@ -1739,6 +1859,10 @@ function periodOf(held: Value | undefined, bucket: QueryBucket): string | null {
         week = Math.floor((thursday - Date.UTC(year, 0, 1)) / (7 * DAY)) + 1;
       return `${year}-W${String(week).padStart(2, "0")}`;
     }
+    case "hour_of_day":
+      return hour === undefined ? null : `${String(hour).padStart(2, "0")}:00`;
+    case "day_of_week":
+      return WEEKDAYS[(day.getUTCDay() + 6) % 7]!;
   }
 }
 
@@ -1760,16 +1884,16 @@ function begins(period: string): number {
 
 /**
  * A prop's value at a node, as the engine groups by it (`name` its name),
- * or, by a `bucket`, its period (periodOf).
+ * or, by a `bucket` in its zone, its period (periodOf).
  */
 const propOf = (
   m: Model,
   id: number,
   prop: string,
-  bucket?: QueryBucket,
+  periods: QueryPeriods = {},
 ): GroupValue => {
   const held = m.g.node(id)!.props[prop];
-  if (bucket) return periodOf(held, bucket);
+  if (periods.bucket) return periodOf(held, periods);
   const v = engineValue(held);
   return typeof v === "object" && v !== null ? JSON.stringify(v) : v;
 };
@@ -1787,7 +1911,10 @@ const groupValue = (v: GroupValue) =>
  * a date's text or a datetime's instant), greatest first, then by value,
  * the absent last; by a `bucket`, their periods in time order (time_order:
  * by the day each begins, a coarser one first, then as text), absent last,
- * the latest `limit` kept, then the absent if there is room.
+ * the latest `limit` kept, then the absent if there is room; by a cyclic
+ * one, in its cycle's order (cycle_order: "00:00" to "23:00", "Mon" to
+ * "Sun"), absent last, the first `limit` kept (the cycle whole, as the
+ * limit is at least it).
  */
 function ordered<G extends { value: GroupValue }>(
   groups: G[],
@@ -1795,6 +1922,19 @@ function ordered<G extends { value: GroupValue }>(
   limit: number,
   bucket?: QueryBucket,
 ): G[] {
+  if (cycleOf(bucket) !== undefined)
+    return groups
+      .sort((a, b) =>
+        a.value === null || b.value === null
+          ? a.value === b.value
+            ? 0
+            : a.value === null
+              ? 1
+              : -1
+          : (cyclePlace(String(a.value)) ?? 0) -
+            (cyclePlace(String(b.value)) ?? 0),
+      )
+      .slice(0, limit);
   if (bucket) {
     const timed = groups.sort((a, b) => {
       if (a.value === null || b.value === null)
@@ -1833,13 +1973,14 @@ function groupCount(
   {
     at,
     prop,
-    bucket,
     limit = 50,
-  }: { at: number; prop: string; bucket?: QueryBucket; limit?: number },
+    ...periods
+  }: { at: number; prop: string; limit?: number } & QueryPeriods,
 ) {
+  const { bucket } = periods;
   const counts = new Map<GroupValue, number>();
   for (const id of new Set(paths.map((p) => p.nodes[at]!))) {
-    const v = propOf(m, id, prop, bucket);
+    const v = propOf(m, id, prop, periods);
     counts.set(v, (counts.get(v) || 0) + 1);
   }
   const groups = ordered(
@@ -1871,7 +2012,7 @@ function aggregateOf(
   aggregate: {
     fn: "sum" | "avg" | "min" | "max";
     at: number;
-    group_by?: { at: number; prop: string; bucket?: QueryBucket } | null;
+    group_by?: ({ at: number; prop: string } & QueryPeriods) | null;
     limit?: number;
   } & ({ prop: string; expr?: never } | { expr: QueryExpr; prop?: never }),
   time?: "date" | "datetime",
@@ -1942,7 +2083,7 @@ function aggregateOf(
   }
   const members = new Map<GroupValue, Set<number>>();
   for (const p of paths) {
-    const v = propOf(m, p.nodes[group_by.at]!, group_by.prop, group_by.bucket);
+    const v = propOf(m, p.nodes[group_by.at]!, group_by.prop, group_by);
     members.set(v, (members.get(v) || new Set()).add(p.nodes[at]!));
   }
   const groups = ordered(

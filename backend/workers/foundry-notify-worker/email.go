@@ -28,8 +28,21 @@ type paragraph struct {
 	Link string
 }
 
-// signature closes every email, a line each.
-var signature = []string{"Xav", "Helix Foundry"}
+// hostedSignature closes every email Helix sends, a line each; a person's,
+// as the sample's follow-up and the reminders invite a reply to it.
+var hostedSignature = []string{"Xav", "Helix Foundry"}
+
+// selfHostedSignature closes a self-hosted install's emails: they come from
+// its owner's server, so no one at Helix signs them or is replied to.
+var selfHostedSignature = []string{"Foundry"}
+
+// signature is the one t's emails close with.
+func (t *Task) signature() []string {
+	if t.selfHosted {
+		return selfHostedSignature
+	}
+	return hostedSignature
+}
 
 // site builds the links the emails take people to, on the site's origin
 // (foundry.notify.site_url). Every id is escaped.
@@ -120,8 +133,8 @@ var emailHTML = template.Must(template.New("email").Parse(`<!DOCTYPE html>
 `))
 
 // render writes m to a person whose first name is firstName ("" greets no
-// one by name), as text and as HTML.
-func render(firstName string, m message) (ports.Email, error) {
+// one by name), as text and as HTML, closed by signature.
+func render(firstName string, m message, signature []string) (ports.Email, error) {
 	greeting := "Hi,"
 	if name := strings.TrimSpace(firstName); name != "" {
 		greeting = "Hi " + name + ","

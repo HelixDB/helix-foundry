@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -109,6 +110,39 @@ func TestMetaAdsChanges(t *testing.T) {
 		}
 		if !slices.Equal(w.resets, []string{"ad_actions_daily", "ads"}) || len(f.reports("")) != 2 {
 			t.Fatalf("resets %v, reports %v", w.resets, f.reports(""))
+		}
+	})
+	// The daily reconcile reads catalog product insights' whole window again:
+	// a change read reading them too would read Meta's heaviest report twice.
+	t.Run("never reads catalog product insights, but resets them while the cursor lacks them", func(t *testing.T) {
+		f, k := setup(t)
+		f.accounts = f.accounts[:1]
+		f.insights = append(f.insights, metaProduct("2026-11-20", "a1", "p1", nil), metaProduct("2026-12-14", "a1", "p2", nil))
+		on := metaSource(`{"history_start":"2025-01-01","product_insights":true}`)
+		both := []Table{{Name: "ad_insights_daily"}, {Name: "ad_insights_product_daily"}}
+		c := func(since string, tables ...string) json.RawMessage {
+			b, _ := json.Marshal(metaAdsCursor{Accounts: []string{"1"}, HistoryStart: "2025-01-01", Since: since, Tables: tables})
+			return b
+		}
+		for _, since := range []string{"2026-12-13", "2026-12-14", "2026-08-01"} {
+			f.mu.Lock()
+			f.runs = nil
+			f.mu.Unlock()
+			var w metaChanges
+			next, err := k.Changes(ctx, on, both, c(since, "ad_insights_daily", "ad_insights_product_daily"), &w)
+			if err != nil || len(f.reports("product_id")) != 0 || len(f.reports("")) == 0 || w.resets != nil ||
+				slices.ContainsFunc(w.ops, func(op string) bool { return strings.Contains(op, "ad_insights_product_daily") }) {
+				t.Fatalf("since %s: err %v, reports %v, resets %v, ops %v", since, err, f.runs, w.resets, w.ops)
+			}
+			if string(next) != string(c("2026-12-14", "ad_insights_daily", "ad_insights_product_daily")) {
+				t.Fatalf("since %s: next = %s", since, next)
+			}
+		}
+		// Chosen since the last sync: the cursor doesn't follow it, so it is read in full.
+		var w metaChanges
+		if _, err := k.Changes(ctx, on, both, c("2026-12-13", "ad_insights_daily"), &w); err != nil ||
+			!slices.Equal(w.resets, []string{"ad_insights_product_daily"}) {
+			t.Fatalf("err %v, resets %v", err, w.resets)
 		}
 	})
 	for name, c := range map[string]json.RawMessage{

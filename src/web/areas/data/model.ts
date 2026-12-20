@@ -4,6 +4,7 @@ import type {
   ClickHouseConnectorConfig,
   Connector,
   ConnectorConfig,
+  CreateConnectorRequest,
   ConnectorForeignKey,
   ConnectorKindName,
   ConnectorSync,
@@ -13,6 +14,7 @@ import type {
   DatabaseConnectorConfig,
   DatabricksConnectorConfig,
   DatabuddyConnectorConfig,
+  DealhubConnectorConfig,
   DocumentSetConnector,
   EventSourceCapacity,
   EventSourceField,
@@ -24,6 +26,7 @@ import type {
   Microsoft365ConnectorConfig,
   MetaAdsConnectorConfig,
   MongoDBConnectorConfig,
+  NotionConnectorConfig,
   GranolaConnectorConfig,
   KlaviyoConnectorConfig,
   ListFoundryEventBatchesResponse,
@@ -42,6 +45,7 @@ import type {
   SalesforceConnectorConfig,
   PowerBIConnectorConfig,
   ShopifyConnectorConfig,
+  ClayConnectorConfig,
 } from "../../../shared/wfe";
 import type { Status } from "../../kit";
 import {
@@ -97,13 +101,17 @@ export const KINDS: readonly ConnectorKindName[] = [
   "google_ads",
   "amazon_seller",
   "sevdesk",
+  "dealhub",
+  "apollo",
+  "clay",
   "events",
   "sharepoint_server",
 ];
 /**
  * A kind connected through a credential form (connection-form.tsx): every
- * kind but events, an API source, and sharepoint_server, whose gateway
- * pushes: neither has a credential.
+ * kind but the event sources (`isEventSource`: events, an API source, and
+ * clay, a Clay source) and sharepoint_server, whose gateway pushes: none
+ * has a credential.
  */
 export type CredentialKind = ConnectionForm["kind"];
 export const isKnownKind = (kind: string): kind is ConnectorKindName =>
@@ -155,12 +163,20 @@ export const tlsHint = (
     : undefined;
 
 /**
- * An API source (kind events): people and their agents send it pieces of
- * data, which it keeps in one table, `events`. It has no credential, test or
+ * An event source: a source people push pieces of data to, which keeps them
+ * in one table, `events`. An API source (kind events) takes them from
+ * people and their agents, a Clay source (kind clay) from a Clay table's
+ * HTTP API column; both share the same send tokens, sends, syncs and Pieces
+ * set (the backend's model.TakesPieces). It has no credential, test or
  * schedule: it syncs when pieces arrive.
+ *
+ * @example
+ * isEventSource("events"); // true
+ * isEventSource("clay"); // true
+ * isEventSource("stripe"); // false
  */
-export const isEventSource = (kind: string): kind is "events" =>
-  kind === "events";
+export const isEventSource = (kind: string): kind is "events" | "clay" =>
+  kind === "events" || kind === "clay";
 /**
  * A SharePoint Server connection (kind sharepoint_server): the customer's
  * Helix Gateway pushes its document libraries through the foundry-events
@@ -556,6 +572,7 @@ export function providerHints(
 
 const TABLE_CHOICE_KINDS = [
   "s3",
+  "notion",
   "snowflake",
   "oracle",
   "redshift",
@@ -566,16 +583,181 @@ const TABLE_CHOICE_KINDS = [
   "mongodb",
   "convex",
   "powerbi",
+  "sevdesk",
 ] as const;
 /**
  * Kinds whose test lists tables to choose from: the databases, S3, the
- * warehouses, MongoDB's collections, Convex's tables and Power BI's
- * semantic models.
+ * warehouses, MongoDB's collections, Convex's tables, Power BI's semantic
+ * models, Notion's databases and sevdesk's lists.
  */
 export const hasTableChoice = (
   kind: string,
 ): kind is DatabaseKind | (typeof TABLE_CHOICE_KINDS)[number] =>
   isDatabase(kind) || (TABLE_CHOICE_KINDS as readonly string[]).includes(kind);
+/**
+ * Kinds whose connections may leave tables out (ConnectorConfig.excludedTables):
+ * every kind Helix reads whose settings don't choose tables. An API or Clay
+ * source and a SharePoint Server connection are sent their rows; Slack through
+ * Helix's app reads every table (the form leaves it out).
+ *
+ * @example
+ * canLeaveTablesOut("klaviyo"); // true
+ * canLeaveTablesOut("postgres"); // false: it chooses its tables
+ * canLeaveTablesOut("events"); // false
+ * canLeaveTablesOut("clay"); // false
+ * canLeaveTablesOut("apollo"); // true
+ */
+export const canLeaveTablesOut = (kind: string) =>
+  isKnownKind(kind) &&
+  !hasTableChoice(kind) &&
+  !isEventSource(kind) &&
+  kind !== "sharepoint_server";
+
+/**
+ * The tables a connection leaves out, sorted.
+ *
+ * @example
+ * leftOutTables({ klaviyo: {}, excludedTables: { tables: ["profiles", "list_members"] } }); // ["list_members", "profiles"]
+ * leftOutTables(undefined); // []
+ */
+export const leftOutTables = (config: ConnectorConfig | null | undefined) =>
+  [...(config?.excludedTables?.tables || [])].sort();
+
+/**
+ * The tables to tick or leave out, sorted and each once: a test's (`tested`),
+ * else, before one, those the connection's syncs hold; with those it leaves
+ * out already either way, which a test may no longer list.
+ *
+ * @example
+ * exclusionChoices(["orders", "customers"], ["orders"], ["profiles"]); // ["customers", "orders", "profiles"]
+ * exclusionChoices(null, ["orders"], ["profiles"]); // ["orders", "profiles"]
+ */
+export function exclusionChoices(
+  tested: readonly string[] | null,
+  synced: readonly string[],
+  leftOut: readonly string[],
+): string[] {
+  return [...new Set([...(tested ?? synced), ...leftOut])].sort();
+}
+
+/**
+ * Why tables left out can't be saved, as the WFE refuses them: every table
+ * the test lists left out; "" when they can.
+ *
+ * @example
+ * exclusionProblem(["orders", "profiles"], new Set(["orders", "profiles"])); // "Keep at least one table syncing."
+ * exclusionProblem(["orders", "profiles"], new Set(["profiles"])); // ""
+ * exclusionProblem([], new Set()); // ""
+ */
+export function exclusionProblem(
+  tested: readonly string[],
+  leftOut: ReadonlySet<string>,
+): string {
+  return tested.length && tested.every((t) => leftOut.has(t))
+    ? "Keep at least one table syncing."
+    : "";
+}
+
+/**
+ * config with the tables it leaves out, sorted: set even when empty, so an
+ * edit that ticks every table again syncs them all.
+ *
+ * @example
+ * withLeftOut({ klaviyo: {} }, new Set(["profiles"])); // { klaviyo: {}, excludedTables: { tables: ["profiles"] } }
+ */
+export function withLeftOut<C extends ConnectorConfig>(
+  config: C,
+  leftOut: ReadonlySet<string>,
+): C {
+  return { ...config, excludedTables: { tables: [...leftOut].sort() } };
+}
+
+/**
+ * sevdesk's tables, in sevdesk.go's sevdeskTables order. They never change,
+ * so the form offers them before a test, which then asks sevdesk for the
+ * chosen lists alone.
+ */
+export const SEVDESK_TABLES = [
+  "contacts",
+  "contact_addresses",
+  "communication_ways",
+  "accounting_contacts",
+  "invoices",
+  "invoice_positions",
+  "credit_notes",
+  "credit_note_positions",
+  "orders",
+  "order_positions",
+  "vouchers",
+  "voucher_positions",
+  "check_accounts",
+  "check_account_transactions",
+  "transaction_bookings",
+  "accounts",
+  "accounting_types",
+  "tax_rules",
+  "parts",
+  "tags",
+  "tag_relations",
+] as const;
+/**
+ * The tables a kind's form offers before a test: sevdesk's, which are
+ * fixed; none for a kind whose test finds its tables.
+ */
+export const fixedTables = (kind: string): readonly string[] | undefined =>
+  kind === "sevdesk" ? SEVDESK_TABLES : undefined;
+/**
+ * The tables a test sends: a kind with fixed tables tests the chosen ones
+ * alone (every one: [], none: "none", which isn't tested); any other kind
+ * tests every table, to list them.
+ */
+export function testTables(
+  kind: string,
+  chosen: ReadonlySet<string>,
+): string[] | "none" {
+  const fixed = fixedTables(kind);
+  return fixed ? tableSelection([...fixed], chosen) : [];
+}
+/**
+ * A Notion form's tables and pages, as its config sends them: the pages
+ * always, so an edit says what it chose rather than keeping the stored
+ * choice.
+ */
+function notionChoice(
+  form: Extract<ConnectionForm, { kind: "notion" }>,
+  tables: string[],
+): NotionConnectorConfig {
+  return {
+    ...(tables.length ? { tables } : {}),
+    pages: form.rowsOnly
+      ? "NOTION_PAGES_DATABASE_ROWS"
+      : "NOTION_PAGES_UNSPECIFIED",
+  };
+}
+
+/**
+ * Why a Notion choice can't be saved under Database rows only, as the
+ * WFE refuses it: the chosen tables (empty is every table) must hold the
+ * pages table and a database's; "" when it can.
+ *
+ * @example
+ * notionRowsProblem(true, ["accounts"]); // "Database rows only keeps the pages table: choose it too."
+ * notionRowsProblem(true, ["users", "pages"]); // "Database rows only keeps the rows of the chosen databases: choose a database’s table too."
+ * notionRowsProblem(true, []); // ""
+ * notionRowsProblem(false, ["accounts"]); // ""
+ */
+export function notionRowsProblem(
+  rowsOnly: boolean,
+  tables: readonly string[],
+): string {
+  if (!rowsOnly || !tables.length) return "";
+  if (!tables.includes("pages"))
+    return "Database rows only keeps the pages table: choose it too.";
+  if (!tables.some((t) => t !== "users" && t !== "pages"))
+    return "Database rows only keeps the rows of the chosen databases: choose a database’s table too.";
+  return "";
+}
+
 /** Oracle's listener port unless the form names another. */
 export const ORACLE_PORT = "1521";
 /** SAP HANA Cloud's SQL port, the SAP HANA form's default. */
@@ -595,6 +777,24 @@ export const isHanaCloudHost = (host: string) =>
 export const isLiveSync = (s?: ConnectorSync | null) =>
   s?.status === "CONNECTOR_SYNC_STATUS_QUEUED" ||
   s?.status === "CONNECTOR_SYNC_STATUS_RUNNING";
+
+/**
+ * A connection's live syncs, newest first, each once: its last sync (the
+ * polled copy, which is newer) and those of its history. Cancel sync stops
+ * them in this order, so a follow-up waiting behind the running sync goes
+ * first and stopping the running one queues nothing next.
+ *
+ * @example
+ * liveSyncs(running, [followUp, running, done]); // [followUp, running]
+ */
+export const liveSyncs = (
+  current: ConnectorSync | null | undefined,
+  history: ConnectorSync[],
+): ConnectorSync[] =>
+  [...(current ? [current] : []), ...history]
+    .filter((s, i, all) => all.findIndex((x) => x.id === s.id) === i)
+    .filter(isLiveSync)
+    .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
 
 /**
  * How long a finished sync ran, from when it started (else was queued) to
@@ -619,6 +819,82 @@ export function syncDuration(
 }
 
 /**
+ * What a running sync has read lately, since one reading millions of rows
+ * can run for hours and look no different from a stuck one: when its
+ * attempt last read rows (written at most every 30 seconds while it
+ * reads), or that it has read none yet; "" for a sync that isn't running.
+ *
+ * @example
+ * syncProgress({ id: "s", status: "CONNECTOR_SYNC_STATUS_RUNNING", lastProgressAt: "2026-12-01T10:00:00Z" }, Date.parse("2026-12-01T10:02:00Z")); // "Last progress 2m ago"
+ * syncProgress({ id: "s", status: "CONNECTOR_SYNC_STATUS_RUNNING" }); // "No rows read yet"
+ * syncProgress({ id: "s", status: "CONNECTOR_SYNC_STATUS_SUCCEEDED" }); // ""
+ */
+export function syncProgress(
+  s: Pick<ConnectorSync, "status" | "lastProgressAt">,
+  now = Date.now(),
+) {
+  if (s.status !== "CONNECTOR_SYNC_STATUS_RUNNING") return "";
+  const ago = s.lastProgressAt ? formatRelative(s.lastProgressAt, now) : "";
+  return ago ? `Last progress ${ago}` : "No rows read yet";
+}
+
+/**
+ * What Cancel sync does, said in its confirm: a cancelled sync ends as a
+ * failed one does, nothing rolled back (the backend's CancelConnectorSync).
+ */
+export const CANCEL_SYNC_TEXT =
+  "It stops now. Tables it has already read keep their new data, as after a failed sync; the rest keep what they had.";
+
+/** What a cancelled sync that ran kept, in its details and its row. */
+export const CANCELLED_SYNC_NOTE = "Tables it finished keep their new data";
+
+/** What a sync cancelled while queued, before any attempt ran, kept. */
+export const CANCELLED_UNRUN_NOTE = "Cancelled before it ran; no table changed";
+
+/**
+ * What a sync kept, said once it was cancelled: tables an attempt of it
+ * finished keep their new data, unless none started (`startedAt` is its
+ * first attempt's, kept across retries); undefined for any other sync.
+ *
+ * @example
+ * cancelledNote({ id: "s", status: "CONNECTOR_SYNC_STATUS_CANCELLED" }); // "Cancelled before it ran; no table changed"
+ * cancelledNote({ id: "s", status: "CONNECTOR_SYNC_STATUS_FAILED" }); // undefined
+ */
+export const cancelledNote = (
+  s: Pick<ConnectorSync, "status" | "startedAt">,
+) =>
+  s.status !== "CONNECTOR_SYNC_STATUS_CANCELLED"
+    ? undefined
+    : s.startedAt
+      ? CANCELLED_SYNC_NOTE
+      : CANCELLED_UNRUN_NOTE;
+
+/**
+ * A sync's Recent syncs details: a cancelled one says what it kept (an
+ * earlier attempt's error is in its details; one that never ran only
+ * that), any other why its last attempt failed, else how long it took and
+ * its attempts; "—" for none.
+ *
+ * @example
+ * syncSummary({ id: "s", status: "CONNECTOR_SYNC_STATUS_CANCELLED", startedAt: "2026-12-01T10:00:00Z" }); // "Tables it finished keep their new data"
+ * syncSummary({ id: "s", error: "bad key" }); // "bad key"
+ */
+export function syncSummary(s: ConnectorSync) {
+  const cancelled = cancelledNote(s);
+  if (s.error && !cancelled) return s.error;
+  if (cancelled === CANCELLED_UNRUN_NOTE) return cancelled;
+  return (
+    [
+      cancelled,
+      s.finishedAt && `Took ${syncDuration(s)}`,
+      (s.attempts || 0) > 1 && `${s.attempts} attempts`,
+    ]
+      .filter(Boolean)
+      .join(" · ") || "—"
+  );
+}
+
+/**
  * A sync as a status badge. A queued sync that has already run and waits
  * for its next attempt is retrying; a connector with no sync is not synced.
  *
@@ -640,6 +916,8 @@ export function syncBadge(
       return { status: "succeeded", label: "Synced" };
     case "CONNECTOR_SYNC_STATUS_FAILED":
       return { status: "failed", label: "Failed" };
+    case "CONNECTOR_SYNC_STATUS_CANCELLED":
+      return { status: "canceled", label: "Cancelled" };
     default:
       return { status: "draft", label: "Not synced" };
   }
@@ -656,6 +934,18 @@ export function syncBadge(
  */
 export const pausedReason = (c: Pick<Connector, "schedule" | "lastSync">) =>
   isLiveSync(c.lastSync) ? "" : c.schedule?.pausedReason || "";
+
+/**
+ * Whether a connector is manual only (its schedule's `everySeconds` "-1"):
+ * nothing reads its source until someone presses Sync now, so nothing
+ * Foundry does on its own (GitHub's install return included) syncs it.
+ *
+ * @example
+ * manualOnly({ schedule: { everySeconds: "-1" } }); // true
+ * manualOnly({ schedule: { everySeconds: "0" } }); // false
+ */
+export const manualOnly = (c: Pick<Connector, "schedule">) =>
+  c.schedule?.everySeconds === "-1";
 
 /**
  * A connector as a status badge: its newest sync's (syncBadge), unless its
@@ -869,16 +1159,23 @@ export const rowTotal = (c: Connector) =>
 // ---------------------------------------------------------------- API sources
 
 /**
- * An API source's settings as the WFE returns them: its description, and
- * the fields its pieces have carried, each with the JSON type it keeps.
- * Empty for any other kind, or a config the WFE left out.
+ * An event source's settings as the WFE returns them (an API source's
+ * `events` or a Clay source's `clay`): its description, text field, a Clay
+ * source's key column, and the fields its pieces have carried, each with
+ * the JSON type it keeps. Empty for any other kind, or a config the WFE
+ * left out.
  *
  * @example
  * eventsConfig({ id: "c", kind: "events", config: { events: { description: "Orders" } } });
  * // { description: "Orders" }
+ * eventsConfig({ id: "c", kind: "clay", config: { clay: { keyColumn: "Domain" } } });
+ * // { keyColumn: "Domain" }
  */
-export const eventsConfig = (c: Connector): EventsConnectorConfig =>
-  (c.config && "events" in c.config && c.config.events) || {};
+export const eventsConfig = (c: Connector): ClayConnectorConfig =>
+  (c.config &&
+    (("events" in c.config && c.config.events) ||
+      ("clay" in c.config && c.config.clay))) ||
+  {};
 
 /** An API source's one table, `events`, once a sync has written it. */
 export const eventsTable = (c: Connector): SyncedTable | undefined =>
@@ -1285,9 +1582,10 @@ export const connectorCategory = (kind: string): ConnectorCategory =>
 /**
  * Every kind a connection can be made of, enterprise systems first, then
  * databases (the hosted PostgreSQL and MySQL services after the engines),
- * applications and, last, API sources: the order of the new-connector page
- * and of the tiles of kinds to add. Microsoft Teams follows Microsoft 365,
- * whose form it opens with Teams on. The API
+ * applications (Clay, an event source a Clay table sends rows to, among
+ * them) and, last, API sources: the order of the new-connector page and of
+ * the tiles of kinds to add. Microsoft Teams follows Microsoft 365, whose
+ * form it opens with Teams on. The API
  * source's description is the one for a stamp that takes pieces over the
  * Helix MCP only; `catalogDescription` words it for one that takes HTTP
  * too.
@@ -1400,6 +1698,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "apollo",
+    "Apollo",
+    "Sales engagement: contacts, accounts, deals, lists, sequences, outreach emails and tasks",
+    "applications",
+  ],
+  [
     "shopify",
     "Shopify",
     "Store orders, customers, products, inventory and payouts",
@@ -1433,6 +1737,18 @@ export const CATALOG: readonly CatalogEntry[] = [
     "sevdesk",
     "sevdesk",
     "Bookkeeping: contacts, invoices, vouchers, bank transactions and accounts",
+    "applications",
+  ],
+  [
+    "dealhub",
+    "DealHub",
+    "CPQ: quotes with their line items, answers and approvals, the product catalog and quote PDFs",
+    "applications",
+  ],
+  [
+    "clay",
+    "Clay",
+    "Rows of your Clay tables, sent by an HTTP API column as they’re enriched",
     "applications",
   ],
   [
@@ -1494,6 +1810,7 @@ export const catalogSlug = (entry: CatalogEntry) =>
  *
  * @example
  * catalogEntry("teams")?.kind; // "microsoft365"
+ * catalogEntry("clay")?.kind; // "clay"
  * catalogEntry("nope"); // undefined
  */
 export const catalogEntry = (slug: string) =>
@@ -1528,6 +1845,7 @@ export const catalogTitle = (slug: string) => catalogEntry(slug)?.title;
  * // "Send pieces of data from your app or agent, over HTTP or the Helix MCP. Foundry keeps every piece."
  */
 export const catalogDescription = (entry: CatalogEntry, overHttp: boolean) =>
+  // events-only: a Clay source's tile says Clay sends it, never HTTP.
   entry.kind === "events" && overHttp
     ? "Send pieces of data from your app or agent, over HTTP or the Helix MCP. Foundry keeps every piece."
     : entry.description;
@@ -1541,7 +1859,8 @@ export type Addable = CatalogEntry & { available: boolean };
  * workspace's plan includes each (`available: false` opens the Pro gate).
  * A hosted database is offered while either of its engines is, as the
  * first of them offered, and available while either is. SharePoint Server
- * needs the stamp's foundry-events door (`gateway`); a kind the catalog
+ * needs the stamp's foundry-events door (`gateway`), and Clay a build that
+ * offers it (`clay`, deployment.ts CLAY); a kind the catalog
  * doesn't hold is left out. `category` keeps one
  * Connectors page's kinds; a search `term` (any case) keeps those whose
  * title or description holds it.
@@ -1554,6 +1873,10 @@ export type Addable = CatalogEntry & { available: boolean };
  * // [["snowflake", false], ["stripe", true]]
  * addableKinds([{ kind: "mysql" }], { gateway: false }).map(catalogSlug);
  * // ["mysql", "rds", "cloudsql", "azure", "planetscale"]
+ * addableKinds([{ kind: "events" }, { kind: "clay" }], { gateway: true, overHttp: true, clay: true }).map(catalogSlug);
+ * // ["clay", "events"]
+ * addableKinds([{ kind: "events" }, { kind: "clay" }], { gateway: true, overHttp: true }).map(catalogSlug);
+ * // ["events"]
  */
 export function addableKinds(
   offered: readonly { kind: string; available?: boolean }[],
@@ -1562,11 +1885,13 @@ export function addableKinds(
     category,
     term = "",
     overHttp = false,
+    clay = false,
   }: {
     gateway: boolean;
     category?: ConnectorCategory;
     term?: string;
     overHttp?: boolean;
+    clay?: boolean;
   },
 ): Addable[] {
   const kinds = new Map(offered.map((k) => [k.kind, k])),
@@ -1577,6 +1902,7 @@ export function addableKinds(
     ).flatMap((kind) => kinds.get(kind) ?? []);
     const first = engines[0];
     if (!first || (isGatewaySource(entry.kind) && !gateway)) return [];
+    if (entry.kind === "clay" && !clay) return [];
     if (category && connectorCategory(entry.kind) !== category) return [];
     if (
       wanted &&
@@ -1969,7 +2295,8 @@ export type ConnectionForm =
         | "calcom"
         | "attio"
         | "hubspot"
-        | "sevdesk";
+        | "sevdesk"
+        | "apollo";
       apiKey: string;
     }
   | {
@@ -1994,6 +2321,9 @@ export type ConnectionForm =
   | {
       kind: "notion";
       token: string;
+      // The pages table holds the chosen databases' rows alone, and no
+      // other page is read (NOTION_PAGES_DATABASE_ROWS).
+      rowsOnly: boolean;
     }
   | {
       kind: "google";
@@ -2040,6 +2370,8 @@ export type ConnectionForm =
       adAccountIds: string;
       // YYYY-MM-DD; blank is two years before the connection is made.
       historyStart: string;
+      // Read catalog product insights too.
+      productInsights: boolean;
     }
   | {
       kind: "github";
@@ -2076,6 +2408,16 @@ export type ConnectionForm =
       // MySQL's replica server id, set only through the API; 0 derives one.
       // Kept so an edit doesn't change it.
       serverId: number;
+    }
+  | {
+      kind: "dealhub";
+      // The instance's datacenter, or "other" for a host typed in `host`
+      // (a sandbox's); "" until chosen: Foundry assumes none.
+      instance: DealhubInstance | "";
+      host: string;
+      // Empty for a token that is one secret.
+      clientId: string;
+      clientSecret: string;
     }
   | {
       kind: "atlassian";
@@ -2318,6 +2660,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "attio":
     case "hubspot":
     case "sevdesk":
+    case "apollo":
       return { kind, apiKey: "" };
     case "granola":
       return { kind, apiKey: "", transcripts: false };
@@ -2330,7 +2673,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         noticeVersion: 0,
       };
     case "notion":
-      return { kind, token: "" };
+      return { kind, token: "", rowsOnly: false };
     case "google":
       return {
         kind,
@@ -2354,7 +2697,13 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         predictiveAnalytics: false,
       };
     case "meta_ads":
-      return { kind, apiKey: "", adAccountIds: "", historyStart: "" };
+      return {
+        kind,
+        apiKey: "",
+        adAccountIds: "",
+        historyStart: "",
+        productInsights: false,
+      };
     case "posthog":
       return {
         kind,
@@ -2480,6 +2829,8 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         customerIds: "",
         historyStart: "",
       };
+    case "dealhub":
+      return { kind, instance: "", host: "", clientId: "", clientSecret: "" };
     case "atlassian":
       return {
         kind,
@@ -2645,6 +2996,13 @@ export function formFromConfig(
         eventDays: String(p.eventDays || 30),
       };
     }
+    case "notion":
+      return {
+        ...form,
+        rowsOnly:
+          (config as { notion: NotionConnectorConfig }).notion.pages ===
+          "NOTION_PAGES_DATABASE_ROWS",
+      };
     case "github": {
       const g = (config as { github: GitHubConnectorConfig }).github;
       return {
@@ -2678,6 +3036,7 @@ export function formFromConfig(
         ...form,
         adAccountIds: (m.adAccountIds || []).join("\n"),
         historyStart: m.historyStart || "",
+        productInsights: !!m.productInsights,
       };
     }
     case "granola":
@@ -2902,6 +3261,16 @@ export function formFromConfig(
         ...form,
         myDomain: sf.myDomain || "",
         consumerKey: sf.consumerKey || "",
+      };
+    }
+    case "dealhub": {
+      const d = (config as { dealhub: DealhubConnectorConfig }).dealhub,
+        instance = dealhubInstanceOf(d.host || "");
+      return {
+        ...form,
+        instance,
+        host: instance === "other" ? d.host || "" : "",
+        clientId: d.clientId || "",
       };
     }
     case "atlassian": {
@@ -3245,6 +3614,59 @@ export function shopifyStore(text: string): string {
   return /^[a-z0-9][a-z0-9-]{0,61}$/.test(name) ? name : "";
 }
 
+/** DealHub's datacenters' hosts, as its support names them. */
+export const DEALHUB_HOSTS = {
+  us: "service-us2.dealhub.io",
+  eu: "service-eu2.dealhub.io",
+  api: "api.dealhub.io",
+} as const;
+export type DealhubInstance = keyof typeof DEALHUB_HOSTS | "other";
+
+/**
+ * A DealHub host, from what a person typed: a <name>.dealhub.io host or
+ * any https URL on it, a bare name taken as one under dealhub.io; "" for
+ * anything else. The WFE checks it again (dealhub.go's dealhubHost).
+ *
+ * @example
+ * dealhubHost("https://Acme-Sandbox.dealhub.io/quotes"); // "acme-sandbox.dealhub.io"
+ * dealhubHost("dealhub.example.com"); // ""
+ * dealhubHost("api.dealhub.io:443"); // ""
+ */
+export function dealhubHost(text: string): string {
+  let typed = text.trim().toLowerCase();
+  if (!typed) return "";
+  if (!typed.includes("://")) typed = "https://" + typed;
+  // A typed port, even https's own 443, which URL drops, as dealhub.go refuses it.
+  if (/^[^:]*:\/\/[^/?#]*:\d*(?:[/?#]|$)/.test(typed)) return "";
+  try {
+    const u = new URL(typed);
+    return u.protocol === "https:" &&
+      !u.username &&
+      !u.port &&
+      /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.dealhub\.io$/.test(u.hostname)
+      ? u.hostname
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The instance a stored host is: one of DealHub's datacenters, else
+ * "other".
+ *
+ * @example
+ * dealhubInstanceOf("service-eu2.dealhub.io"); // "eu"
+ * dealhubInstanceOf("acme-sandbox.dealhub.io"); // "other"
+ */
+export function dealhubInstanceOf(host: string): DealhubInstance {
+  return (
+    (Object.keys(DEALHUB_HOSTS) as (keyof typeof DEALHUB_HOSTS)[]).find(
+      (k) => DEALHUB_HOSTS[k] === host,
+    ) ?? "other"
+  );
+}
+
 /**
  * An Atlassian site's name, from what a person typed: its bare name, its
  * host, or any URL on it; "" for anything that is no Cloud site. The WFE
@@ -3262,6 +3684,25 @@ export function atlassianSite(text: string): string {
     /^([a-z0-9][a-z0-9-]{0,62})(?:\.atlassian\.net)?$/.exec(host)?.[1] || ""
   );
 }
+
+/**
+ * A new connection's create request. Off `automatic`, it is manual only from
+ * the start (sync_every_seconds -1): no scheduled sync comes before someone
+ * presses Sync now, and the form starts none.
+ *
+ * @example
+ * newConnection("Billing", { stripe: { apiKey: "sk_test_1" } }, false);
+ * // { name: "Billing", config: { stripe: … }, syncEverySeconds: "-1" }
+ */
+export const newConnection = (
+  name: string,
+  config: ConnectorConfig,
+  automatic: boolean,
+): CreateConnectorRequest => ({
+  name,
+  config,
+  ...(automatic ? {} : { syncEverySeconds: "-1" }),
+});
 
 /**
  * The config a form sends to test, create or update a connector. `tables`
@@ -3308,7 +3749,27 @@ export function toConfig(
         },
       };
     case "sevdesk":
-      return { sevdesk: { apiKey: form.apiKey.trim() } };
+      return {
+        sevdesk: {
+          apiKey: form.apiKey.trim(),
+          ...(tables.length ? { tables } : {}),
+        },
+      };
+    case "dealhub":
+      return {
+        dealhub: {
+          host:
+            form.instance === "other"
+              ? form.host.trim()
+              : form.instance
+                ? DEALHUB_HOSTS[form.instance]
+                : "",
+          clientId: form.clientId.trim(),
+          clientSecret: form.clientSecret.trim(),
+        },
+      };
+    case "apollo":
+      return { apollo: { apiKey: form.apiKey.trim() } };
     case "granola":
       return {
         granola: {
@@ -3330,7 +3791,9 @@ export function toConfig(
           : { slack: { historyDays } };
     }
     case "notion":
-      return { notion: { token: form.token.trim() } };
+      return {
+        notion: { token: form.token.trim(), ...notionChoice(form, tables) },
+      };
     case "google":
       return {
         google: {
@@ -3372,6 +3835,7 @@ export function toConfig(
           apiKey: form.apiKey.trim(),
           adAccountIds: form.adAccountIds.split(/[\s,]+/).filter(Boolean),
           ...(historyStart ? { historyStart } : {}),
+          ...(form.productInsights ? { productInsights: true } : {}),
         },
       };
     }
@@ -3694,15 +4158,16 @@ export function toConfig(
  * Slack's history, PostHog's project and event history (US Cloud only: EU
  * Cloud and self-hosted keep their key), Google's event history and Drive
  * folders (it reads as the person who signs in, with no service account or
- * subject); nothing for
- * Linear, Notion, Cal.com, Stripe, Attio and HubSpot. Undefined for a kind
- * that can't.
+ * subject); Notion's tables (`tables`, empty for every one) and pages;
+ * nothing for Linear, Cal.com, Stripe, Attio and HubSpot. Undefined for a
+ * kind that can't.
  *
  * @example
  * signInConfig({ kind: "slack", credential: "token", botToken: "", historyDays: "30", noticeVersion: 0 }); // { slack: { historyDays: 30 } }
  */
 export function signInConfig(
   form: ConnectionForm,
+  tables: string[] = [],
 ): ConnectorConfig | undefined {
   switch (form.kind) {
     case "github":
@@ -3737,7 +4202,7 @@ export function signInConfig(
     case "linear":
       return { linear: {} };
     case "notion":
-      return { notion: {} };
+      return { notion: notionChoice(form, tables) };
     case "calcom":
       return { calcom: {} };
     case "stripe":
@@ -3775,6 +4240,8 @@ export function credentialName(form: ConnectionForm): string {
       return "the secret access key";
     case "convex":
       return "the deploy key";
+    case "notion":
+      return "the integration secret";
     case "shopify":
       return form.clientId.trim() ? "the client secret" : "the access token";
     case "google_ads":
@@ -3839,6 +4306,8 @@ export function hasCredential(form: ConnectionForm) {
       return !!form.clientSecret.trim() && !!form.refreshToken.trim();
     case "atlassian":
       return !!form.apiToken.trim();
+    case "dealhub":
+      return !!form.clientSecret.trim();
     case "microsoft365":
     case "powerbi":
       return !!form.clientSecret.trim();
@@ -3910,6 +4379,14 @@ export function suggestedName(
     }
     case "sevdesk":
       return "sevdesk";
+    case "dealhub": {
+      const host = form.instance === "other" ? dealhubHost(form.host) : "";
+      return host
+        ? `DealHub (${host.replace(/\.dealhub\.io$/, "")})`
+        : "DealHub";
+    }
+    case "apollo":
+      return "Apollo";
     case "slack":
       return "Slack";
     case "notion":
@@ -4142,12 +4619,14 @@ export function sourceSummary(c: Connector): string {
         ? `${accounts.length} ad accounts`
         : accounts.map((id) => `act_${id}`).join(", ") || "Every ad account",
       config.metaAds.historyStart && `from ${config.metaAds.historyStart}`,
+      config.metaAds.productInsights && "by product",
     ]
       .filter(Boolean)
       .join(" · ");
   }
   if ("salesforce" in config)
     return (config.salesforce.myDomain || "").replace(/^https:\/\//, "");
+  if ("dealhub" in config) return config.dealhub.host || "";
   if ("atlassian" in config) {
     const a = config.atlassian,
       keys = (list: string[] | undefined, one: string, every: string) =>

@@ -23,7 +23,12 @@ import type {
   TestConnectorResponse,
   UpdateConnectorRequest,
 } from "../../../shared/wfe";
-import { jobSeen, jobStarted, type SyncFrom } from "../../analytics";
+import {
+  jobSeen,
+  jobStarted,
+  trackEvent,
+  type SyncFrom,
+} from "../../analytics";
 import { api } from "../../api";
 import {
   eventSourceWaiting,
@@ -202,20 +207,25 @@ export const updateConnector = (
   );
 
 /**
- * Sets an API source's text field (owners and admins), or clears it with
- * "". It sends the text field alone, so its description and name stay. A
- * change queues one full sync, which re-renders its newest pieces as
- * documents (none once cleared); the WFE refuses it while a sync of the
- * source is live (FAILED_PRECONDITION), and a field its pieces hold as
- * another type, as their sends are refused.
+ * Sets an event source's text field (owners and admins), or clears it with
+ * "". It sends the text field alone, under the source's own kind (an API
+ * source's `events`, a Clay source's `clay`: the WFE refuses a config of
+ * another kind), so its description, key column and name stay. A change
+ * queues one full sync, which re-renders its newest pieces as documents
+ * (none once cleared); the WFE refuses it while a sync of the source is live
+ * (FAILED_PRECONDITION), and a field its pieces hold as another type, as
+ * their sends are refused.
  */
 export const setEventTextField = (
   workspaceId: string,
-  connectorId: string,
+  source: Pick<Connector, "id" | "kind">,
   textField: string,
 ) =>
-  updateConnector(workspaceId, connectorId, {
-    config: { events: { textField } },
+  updateConnector(workspaceId, source.id, {
+    config:
+      source.kind === "clay"
+        ? { clay: { textField } }
+        : { events: { textField } },
   });
 
 export const deleteConnector = (workspaceId: string, connectorId: string) =>
@@ -233,6 +243,31 @@ export const syncConnector = async (
   );
   jobStarted({ job: "sync", from }, r.sync.id);
   return r;
+};
+
+/**
+ * Stops a connection's live syncs (owners and admins), in the order given
+ * (`liveSyncs`: newest first). Each ends cancelled at once, and the tables
+ * a running one finished keep what it wrote. A second cancel returns the
+ * sync; the WFE refuses one that ended otherwise meanwhile, and a pushed
+ * connection's (FAILED_PRECONDITION). None given calls nothing and
+ * reports nothing.
+ */
+export const cancelSyncs = async (
+  workspaceId: string,
+  kind: string,
+  syncIds: string[],
+) => {
+  // Nothing to cancel is no cancel to report.
+  if (!syncIds.length) return;
+  for (const syncId of syncIds)
+    await api<ConnectorSyncResponse>(
+      `${foundry(workspaceId)}/connector-syncs/${enc(syncId)}:cancel`,
+      {},
+    );
+  trackEvent("connector_sync_cancelled", {
+    kind: isKnownKind(kind) ? kind : "other",
+  });
 };
 
 // Connecting by signing in at the provider (GitHub, Linear): a sign-in is

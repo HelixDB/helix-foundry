@@ -2,8 +2,6 @@ package ontologyagent
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -261,12 +259,10 @@ type AskTurn struct {
 	Answer   string `json:"answer"`
 }
 
-// TableSourceID is the id the agent knows a connector table by: the first 8
-// bytes of SHA-256 of the connector id, NUL and the table, so every turn and
-// question names one connector table alike.
+// TableSourceID is the id the agent knows a connector table by
+// (model.TableSourceID).
 func TableSourceID(connectorID, table string) string {
-	sum := sha256.Sum256([]byte(connectorID + "\x00" + table))
-	return "src_" + hex.EncodeToString(sum[:8])
+	return model.TableSourceID(connectorID, table)
 }
 
 // TableDisplayName is what the user calls a connector table, as a
@@ -382,6 +378,32 @@ const (
 	AskFailed          AskStatus = "failed"
 )
 
+// AskLimit is the cap that ended a budget_exhausted question (contract
+// 4.41.0). Of caps reached at once the agent names the wall time, then the
+// spend, then the steps.
+type AskLimit string
+
+const (
+	// AskLimitUnnamed is a budget_exhausted result stored before contract
+	// 4.41.0, which names no cap: any of them may have ended it.
+	AskLimitUnnamed AskLimit = ""
+	// AskLimitSpend is the spend cap, max_usd: what was left wouldn't pay
+	// for another model call.
+	AskLimitSpend AskLimit = "spend"
+	// AskLimitSteps is the step cap, max_steps: every model call it allows
+	// was made.
+	AskLimitSteps AskLimit = "steps"
+	// AskLimitWallTime is the wall-time cap, max_wall_secs: the time left
+	// ran out, or wouldn't fit another call.
+	AskLimitWallTime AskLimit = "wall_time"
+	// AskLimitContext is the model's context window: the conversation
+	// outgrew it, or the question was too long for the model to begin with.
+	AskLimitContext AskLimit = "context"
+)
+
+// AskLimitsNamed are every cap a result may name.
+var AskLimitsNamed = []AskLimit{AskLimitSpend, AskLimitSteps, AskLimitWallTime, AskLimitContext}
+
 // AskFailure is why a question failed, a failed result's reason. A model
 // call's failure is its ModelFailure prefixed model_ (ModelFailure reads it),
 // but for unavailable, which is model_failed, and a question too long for
@@ -451,6 +473,10 @@ type AskResult struct {
 	Gap    string
 	// Failure is why a failed question failed.
 	Failure AskFailure
+	// Limit is the cap that ended a budget_exhausted question;
+	// AskLimitUnnamed for one stored before contract 4.41.0, and for every
+	// other status.
+	Limit AskLimit
 	// Queries are the typed queries the agent ran, by their results' evidence.
 	Queries []AskQuery
 	Usage   Usage
@@ -614,7 +640,9 @@ type AskQuery struct {
 // DecodeAskResult reads a result, refusing a status this contract doesn't
 // name, a missing status, usage or queries, and what a status lacks: an
 // answer with its blocks and citations, a cannot_answer's reason and gap, a
-// failure's known reason. It refuses an answer on another status, a block
+// failure's known reason, a budget stop's limit when it names one (a result
+// stored before contract 4.41.0 names none). It refuses an answer or a limit
+// on another status, a limit this contract doesn't name, a block
 // that is not exactly a paragraph or a list, a citation without its marker,
 // evidence or exactly one whole target (a row with a key, but a People
 // enrichment row without one; a version with its transaction, its time and
@@ -629,6 +657,7 @@ func DecodeAskResult(data []byte) (AskResult, error) {
 		Citations *[]AskCitation  `json:"citations"`
 		Reason    json.RawMessage `json:"reason"`
 		Gap       *string         `json:"gap"`
+		Limit     json.RawMessage `json:"limit"`
 		Queries   *[]AskQuery     `json:"queries"`
 		Usage     *Usage          `json:"usage"`
 	}
@@ -642,6 +671,8 @@ func DecodeAskResult(data []byte) (AskResult, error) {
 		return AskResult{}, fmt.Errorf("ask result has no queries or usage")
 	case *raw.Status != AskAnswered && raw.Answer != nil:
 		return AskResult{}, fmt.Errorf("ask result is %s with an answer", *raw.Status)
+	case *raw.Status != AskBudgetExhausted && !isNull(raw.Limit):
+		return AskResult{}, fmt.Errorf("ask result is %s with a limit", *raw.Status)
 	}
 	r := AskResult{Status: *raw.Status, Queries: *raw.Queries, Usage: *raw.Usage}
 	switch r.Status {
@@ -660,6 +691,9 @@ func DecodeAskResult(data []byte) (AskResult, error) {
 			return AskResult{}, fmt.Errorf("ask result failed with an unknown reason %s", raw.Reason)
 		}
 	case AskBudgetExhausted:
+		if !isNull(raw.Limit) && (json.Unmarshal(raw.Limit, &r.Limit) != nil || !slices.Contains(AskLimitsNamed, r.Limit)) {
+			return AskResult{}, fmt.Errorf("ask result is budget_exhausted with an unknown limit %s", raw.Limit)
+		}
 	default:
 		return AskResult{}, fmt.Errorf("unknown ask status %q", r.Status)
 	}

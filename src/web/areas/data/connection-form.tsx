@@ -5,6 +5,7 @@ import { SELF_HOSTED } from "../../../shared/deployment";
 import type {
   Connector,
   ConnectorDiscovery,
+  ConnectorTable,
   S3ConnectorSetup,
   SlackConnectorSetup,
 } from "../../../shared/wfe";
@@ -34,15 +35,23 @@ import {
   AMAZON_REGIONS,
   type AmazonRegion,
   DATABASE_DEFAULTS,
+  DEALHUB_HOSTS,
+  type DealhubInstance,
   ORACLE_PORT,
   DATABASE_PROVIDERS,
   SLACK_APP_HISTORY_DAYS,
+  canLeaveTablesOut,
   cdcMethod,
   convexHost,
+  exclusionChoices,
+  exclusionProblem,
+  leftOutTables,
+  withLeftOut,
   shopifyStore,
   detectProvider,
   driveFolders,
   emptyForm,
+  fixedTables,
   formFromConfig,
   formatBytes,
   credentialName,
@@ -50,12 +59,14 @@ import {
   hasTableChoice,
   isDatabase,
   noTlsLabel,
+  notionRowsProblem,
   isHanaCloudHost,
   SAP_HANA_PORT,
   providerHints,
   providerPlaceholders,
   tlsHint,
   keySummary,
+  newConnection,
   relatedTables,
   signInConfig,
   slackAppStep,
@@ -63,6 +74,7 @@ import {
   suggestedName,
   tableRows,
   tableSelection,
+  testTables,
   toConfig,
   type ConnectionForm as Form,
   type CredentialKind,
@@ -70,11 +82,16 @@ import {
   type DatabaseProvider,
   type SlackCredential,
 } from "./model";
+import { useOntologyNames } from "../documents/sets";
+import { mapsTablesText } from "../ontology/model";
+import { useTableMappings } from "./mapped-tables";
 import { useSignInStart } from "./sign-in";
+import { SyncChoice } from "./sync-choice";
 import {
   accountLine,
   isSignInKind,
   keyInstead,
+  leftOutRefusal,
   providerName,
   widenRefusal,
   widensReach,
@@ -144,7 +161,8 @@ const keyFields: Record<
   | "granola"
   | "attio"
   | "hubspot"
-  | "sevdesk",
+  | "sevdesk"
+  | "apollo",
   [label: string, placeholder: string]
 > = {
   stripe: ["Restricted API key", "rk_live_…"],
@@ -155,6 +173,7 @@ const keyFields: Record<
   attio: ["Access token", "64 characters"],
   hubspot: ["Service key or access token", "pat-na1-…"],
   sevdesk: ["API token", "32 hexadecimal characters"],
+  apollo: ["API key", "A scoped key, not a master key"],
 };
 
 type Field = { key: string; label: string; placeholder?: string };
@@ -238,7 +257,10 @@ export function ConnectionForm({
         : undefined) || [],
     storedKey = !!stored && "s3" in stored && "keys" in stored.s3,
     storedPassword =
-      !!stored && "redshift" in stored && "password" in stored.redshift;
+      !!stored && "redshift" in stored && "password" in stored.redshift,
+    // A kind whose tables are fixed (sevdesk's) chooses them before a test,
+    // which asks the source for the chosen ones alone.
+    fixed = fixedTables(kind);
   const roleOff = !setup?.principalArn;
   const [form, setForm] = useState<Form>(() => {
       // An edit keeps the stored access, so a stored role stays one.
@@ -253,9 +275,15 @@ export function ConnectionForm({
       return f.kind === "s3" && roleOff ? { ...f, access: "keys" } : f;
     }),
     [name, setName] = useState(connector?.name || ""),
+    // The tables it leaves out (excludedTables): unticked in its list.
+    [leftOut, setLeftOut] = useState<Set<string>>(
+      () => new Set(leftOutTables(stored)),
+    ),
     [dirty, setDirty] = useState(false),
     [discovered, setDiscovered] = useState<ConnectorDiscovery | null>(null),
-    [chosen, setChosen] = useState<Set<string>>(new Set()),
+    [chosen, setChosen] = useState<Set<string>>(
+      () => new Set(fixed ? (storedTables.length ? storedTables : fixed) : []),
+    ),
     // What is in flight: a test or a save.
     [pending, setPending] = useState<"test" | "save" | null>(null),
     [error, setError] = useState<Error | null>(null),
@@ -263,7 +291,10 @@ export function ConnectionForm({
     // waits for another test, and the form says so.
     [retest, setRetest] = useState(false),
     // A kind that signs in: its credential's form instead.
-    [useKey, setUseKey] = useState(false);
+    [useKey, setUseKey] = useState(false),
+    // A new connection's syncs: automatic unless the person asks for manual
+    // only (SyncChoice), with its create or a sign-in's finish.
+    [automatic, setAutomatic] = useState(true);
   // One sign-in per form (its client token): a retry after a refusal finds
   // it again, until the name or a setting changes (renew).
   const start = useSignInStart(),
@@ -357,7 +388,8 @@ export function ConnectionForm({
     setForm((f) => ({ ...f, ...patch }) as Form);
     setDirty(true);
     setDiscovered(null);
-    setChosen(new Set());
+    // Fixed tables stay chosen; others are a test's to list again.
+    if (!fixed) setChosen(new Set());
     renew();
   };
   const update = (key: string, v: string) => change({ [key]: v });
@@ -372,7 +404,8 @@ export function ConnectionForm({
       setPending(null);
     }
   };
-  const tables = discovered?.tables || [],
+  const tables: ConnectorTable[] =
+      discovered?.tables || (fixed || []).map((name) => ({ name })),
     names = tables.map((t) => t.name),
     related = relatedTables(tables, chosen),
     unavailable = discovered?.unavailable || [],
@@ -388,24 +421,84 @@ export function ConnectionForm({
       </ul>
     </div>
   );
-  const selection = choice
-    ? discovered
-      ? tableSelection(names, chosen)
-      : storedTables
-    : [];
+  // A kind that doesn't choose its tables may leave some out: those its
+  // test lists, else, before one, those its syncs hold; Slack through
+  // Helix's app reads them all.
+  const excludable = canLeaveTablesOut(kind) && !slackApp,
+    storedLeftOut = leftOutTables(stored),
+    leftOutChoices = excludable
+      ? exclusionChoices(
+          discovered ? names : null,
+          (connector?.tables || []).map((t) => t.name),
+          storedLeftOut,
+        )
+      : [],
+    leftOutProblem = excludable ? exclusionProblem(names, leftOut) : "",
+    // Signed in, only the account's member syncs a table it leaves out again.
+    syncsAgain =
+      !!account &&
+      account.userId !== user.id &&
+      storedLeftOut.some((t) => !leftOut.has(t));
+  // The ontologies whose current versions map a table it leaves out: their
+  // loads and automatic refreshes fail until that changes.
+  const leftOutMapped = useTableMappings(
+    connector?.id || "",
+    connector && excludable ? [...leftOut] : [],
+    useOntologyNames(),
+  );
+  const toggleLeftOut = (table: string, synced: boolean) => {
+    setLeftOut((s) => {
+      const next = new Set(s);
+      if (synced) next.delete(table);
+      else next.add(table);
+      return next;
+    });
+    setDirty(true);
+  };
+  // A signed-in Notion connection is never tested here (its token never
+  // reaches the browser): its tables are chosen from those its syncs read,
+  // which narrows it; every table (none chosen) and a table newly shared
+  // take its member clearing the choice.
+  const syncedNames =
+      account && form.kind === "notion" && !discovered
+        ? (connector?.tables || []).map((t) => t.name)
+        : [],
+    pickSynced = syncedNames.length > 0;
+  const [syncedChosen, setSyncedChosen] = useState<Set<string>>(
+    () => new Set(storedTables.length ? storedTables : syncedNames),
+  );
+  const selection: string[] | "none" = pickSynced
+    ? !syncedChosen.size
+      ? "none"
+      : !storedTables.length && syncedChosen.size === syncedNames.length
+        ? []
+        : syncedNames.filter((t) => syncedChosen.has(t))
+    : choice
+      ? discovered || fixed
+        ? tableSelection(names, chosen)
+        : storedTables
+      : [];
+  // Database rows only needs pages and a database's table among the chosen.
+  const rowsProblem =
+    form.kind === "notion" && selection !== "none"
+      ? notionRowsProblem(form.rowsOnly, selection)
+      : "";
   // File sources cap the stored bytes a connection syncs.
   const maxBytes = Number(discovered?.maxBytes || 0),
     chosenBytes = tables
       .filter((t) => chosen.has(t.name))
       .reduce((n, t) => n + Number(t.bytes || 0), 0),
     overLimit = maxBytes > 0 && chosenBytes > maxBytes;
+  // Fixed tables test the chosen ones alone; none chosen isn't tested.
+  const testing = testTables(kind, chosen);
   const test = () =>
     run("test", async () => {
+      if (testing === "none") return;
       setRetest(false);
       const at = edits.current;
       // A test of settings changed since reports nothing, pass or fail: its
       // tables and its error describe the old ones.
-      const result = await testConnector(id, toConfig(form, [])).catch(
+      const result = await testConnector(id, toConfig(form, testing)).catch(
         (e: unknown) => {
           if (edits.current !== at) return;
           trackEvent("connector_test_failed", { kind: form.kind });
@@ -430,6 +523,8 @@ export function ConnectionForm({
             : f,
       );
       setDiscovered(found);
+      // Fixed tables keep the choice the test was asked for.
+      if (fixed) return;
       const all = (found.tables || []).map((t) => t.name);
       // A new connection syncs every table until some are cleared; an edit
       // keeps its stored choice.
@@ -445,8 +540,10 @@ export function ConnectionForm({
     run("save", async () => {
       if (selection === "none") return;
       // A signed-in connector's settings go without a credential.
-      const config =
-        (account && signInConfig(form)) || toConfig(form, selection);
+      const base =
+          (account && signInConfig(form, selection)) ||
+          toConfig(form, selection),
+        config = excludable ? withLeftOut(base, leftOut) : base;
       if (connector) {
         const renamed = name.trim() !== connector.name,
           reconfigured = dirty || !!discovered;
@@ -462,10 +559,14 @@ export function ConnectionForm({
         );
         return;
       }
-      const created = await createConnector(id, {
-        name: name.trim() || suggestedName(form, service),
-        config,
-      });
+      const created = await createConnector(
+        id,
+        newConnection(
+          name.trim() || suggestedName(form, service),
+          config,
+          slackApp || automatic,
+        ),
+      );
       trackEvent("connector_created", { kind: form.kind });
       // Through the app, Slack sends its messages and the app reads the
       // history: there is no first sync to start.
@@ -473,6 +574,14 @@ export function ConnectionForm({
         await onDone(
           created.connector,
           "Connected. Helix Foundry is reading the channels’ history",
+        );
+        return;
+      }
+      // Manual only, nothing syncs until someone presses Sync now.
+      if (!automatic) {
+        await onDone(
+          created.connector,
+          "Connected. Nothing syncs until you press Sync now",
         );
         return;
       }
@@ -487,7 +596,7 @@ export function ConnectionForm({
   // WFE's widensReach decides: a GitHub repository it didn't name or
   // clearing the list, PostHog's project, a Drive folder it didn't name or
   // turning Only these Drive folders off.
-  const settings = signInConfig(form),
+  const settings = signInConfig(form, selection === "none" ? [] : selection),
     widened =
       !!account &&
       !!settings &&
@@ -501,13 +610,18 @@ export function ConnectionForm({
       config: settings,
       clientToken: start.clientToken,
       returnPath,
+      // Carried to the callback, which makes it manual only.
+      manual: !automatic,
     });
   const renamedOnly =
     editing && !dirty && !discovered && name.trim() !== connector!.name;
   const canSubmit =
     selection !== "none" &&
+    !rowsProblem &&
     !overLimit &&
     !widened &&
+    !leftOutProblem &&
+    !syncsAgain &&
     (slackApp
       ? // Through the app there is nothing to test; a rename alone sends no
         // settings.
@@ -653,7 +767,8 @@ export function ConnectionForm({
           form.kind === "granola" ||
           form.kind === "attio" ||
           form.kind === "hubspot" ||
-          form.kind === "sevdesk") &&
+          form.kind === "sevdesk" ||
+          form.kind === "apollo") &&
           !noKey && (
             <label className="span2">
               {keyFields[form.kind][0]}
@@ -792,6 +907,9 @@ export function ConnectionForm({
                 {editing &&
                   !storedApp &&
                   " Your token keeps syncing until Helix Foundry has read the history."}
+                {/* The app reads every table: none stays left out. */}
+                {!!storedLeftOut.length &&
+                  ` It reads every table, so ${storedLeftOut.join(", ")} will sync again.`}
               </p>
             )}
             {(!slackApp || step?.kind === "ready") && (
@@ -852,6 +970,28 @@ export function ConnectionForm({
               value={form.token}
               onChange={(e) => update("token", e.target.value)}
             />
+          </label>
+        )}
+        {form.kind === "notion" && (
+          <label className="span2 checkbox">
+            <input
+              type="checkbox"
+              checked={form.rowsOnly}
+              // Which pages it reads changes no test: the tables listed stay.
+              onChange={(e) => {
+                setForm((f) => ({ ...f, rowsOnly: e.target.checked }) as Form);
+                setDirty(true);
+                renew();
+              }}
+            />
+            <span>
+              Database rows only
+              <small>
+                The pages table and its documents hold only the rows of the
+                databases that sync (every shared database’s while every table
+                syncs). Pages outside a database aren’t read.
+              </small>
+            </span>
           </label>
         )}
         {form.kind === "google" && (
@@ -1134,6 +1274,27 @@ export function ConnectionForm({
                 Meta stops serving it.
               </small>
             </label>
+            <div className="span2 selection-row">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.productInsights}
+                  onChange={(e) => {
+                    const productInsights = e.target.checked;
+                    setForm((f) => ({ ...f, productInsights }) as Form);
+                    setDirty(true);
+                  }}
+                />
+                <span>
+                  Catalog product insights
+                  <small>
+                    Each catalog ad’s daily results by product, for this month
+                    and the one before; older months are kept as read. Meta
+                    builds one report a day for these, so syncs take longer.
+                  </small>
+                </span>
+              </label>
+            </div>
           </>
         )}
         {form.kind === "salesforce" && (
@@ -1178,6 +1339,70 @@ export function ConnectionForm({
             </label>
           </>
         )}
+        {form.kind === "dealhub" && (
+          <>
+            <label className="span2">
+              Instance
+              <Select<DealhubInstance>
+                label="Instance"
+                value={form.instance as DealhubInstance}
+                placeholder="Choose where your DealHub instance runs…"
+                onChange={(instance) => change({ instance } as Partial<Form>)}
+                options={[
+                  { value: "us", label: "US", hint: DEALHUB_HOSTS.us },
+                  { value: "eu", label: "EU", hint: DEALHUB_HOSTS.eu },
+                  {
+                    value: "api",
+                    label: "api.dealhub.io",
+                    hint: DEALHUB_HOSTS.api,
+                  },
+                  { value: "other", label: "Other", hint: "a sandbox’s host" },
+                ]}
+              />
+            </label>
+            {form.instance === "other" && (
+              <label className="span2">
+                Host
+                <input
+                  required
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="acme-sandbox.dealhub.io"
+                  value={form.host}
+                  onChange={(e) => update("host", e.target.value)}
+                />
+              </label>
+            )}
+            <label>
+              Client ID
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                value={form.clientId}
+                onChange={(e) => update("clientId", e.target.value)}
+              />
+            </label>
+            <label>
+              Client secret
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint ? `Leave blank to keep ${secretHint}` : ""
+                }
+                value={form.clientSecret}
+                onChange={(e) => update("clientSecret", e.target.value)}
+              />
+            </label>
+            <p className="span2 muted small">
+              Leave Client ID blank for a token that is one secret. Use a token
+              an administrator made, which sees every quote.
+            </p>
+          </>
+        )}
         {form.kind === "amazon_seller" && (
           <>
             <label>
@@ -1207,9 +1432,9 @@ export function ConnectionForm({
               Left blank, Foundry reads the last two years. Orders go back as
               far as you choose (those older than two years from Amazon’s
               archive), but Amazon keeps settlement reports for 90 days and
-              sales and traffic for two years, whatever this says. A longer
-              history takes Amazon’s report quota for longer: about a minute for
-              each month of orders.
+              transactions, payouts and sales and traffic for two years,
+              whatever this says. A longer history takes Amazon’s report quota
+              for longer: about a minute for each month of orders.
             </p>
             <fieldset className="span2 plain-fieldset">
               <legend>Marketplaces (optional)</legend>
@@ -2768,24 +2993,69 @@ export function ConnectionForm({
             </div>
           </details>
         )}
-        {editing && choice && !discovered && (
+        {pickSynced && (
+          <fieldset className="span2 plain-fieldset">
+            <legend>Choose tables to sync</legend>
+            <div className="table-selection">
+              {syncedNames.map((t) => (
+                <div className="selection-row" key={t}>
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={syncedChosen.has(t)}
+                      onChange={(e) => {
+                        setSyncedChosen((s) => {
+                          const next = new Set(s);
+                          if (e.target.checked) next.add(t);
+                          else next.delete(t);
+                          return next;
+                        });
+                        setDirty(true);
+                      }}
+                    />
+                    <span>{t}</span>
+                  </label>
+                </div>
+              ))}
+            </div>
+            <p className="muted small">
+              {storedTables.length
+                ? "The tables it syncs now. Only the person who connected it can add tables."
+                : "The tables its last sync read. Choosing some stops the rest syncing; only the person who connected it can sync every table again."}
+            </p>
+          </fieldset>
+        )}
+        {rowsProblem && (
+          <p className="span2 small error-text" role="alert">
+            {rowsProblem}
+          </p>
+        )}
+        {editing && choice && !discovered && !pickSynced && !fixed && (
           <p className="span2 muted small">
             {storedTables.length
               ? `Syncs ${storedTables.join(", ")}.`
-              : "Syncs every table."}{" "}
-            To change which tables sync,{" "}
-            {form.kind === "s3" && form.access === "role"
-              ? untestable
-                ? "use an access key and test the connection."
-                : "test the connection."
-              : form.kind === "redshift" && form.access === "role"
+              : "Syncs every table."}
+            {/* Signed in, its tables are chosen once a sync has read them. */}
+            {account
+              ? " Its tables can be chosen once a sync has read them."
+              : " To change which tables sync, "}
+            {account
+              ? null
+              : form.kind === "s3" && form.access === "role"
                 ? untestable
-                  ? "use a database user and test the connection."
+                  ? "use an access key and test the connection."
                   : "test the connection."
-                : form.kind === "mongodb"
-                  ? "enter the password, or leave it blank for a server without sign-in, and test the connection."
-                  : `enter ${credentialName(form)} and test the connection.`}
+                : form.kind === "redshift" && form.access === "role"
+                  ? untestable
+                    ? "use a database user and test the connection."
+                    : "test the connection."
+                  : form.kind === "mongodb"
+                    ? "enter the password, or leave it blank for a server without sign-in, and test the connection."
+                    : `enter ${credentialName(form)} and test the connection.`}
           </p>
+        )}
+        {signingIn && (
+          <SyncChoice automatic={automatic} onChange={setAutomatic} />
         )}
         {signingIn && (
           <div className="span2 dc-sign-in">
@@ -2836,7 +3106,7 @@ export function ConnectionForm({
               type={discovered ? "button" : "submit"}
               formNoValidate
               data-action="test"
-              disabled={!!pending}
+              disabled={!!pending || testing === "none"}
               onClick={discovered ? () => void test() : undefined}
             >
               {pending === "test" ? "Testing connection…" : "Test connection"}
@@ -2849,7 +3119,7 @@ export function ConnectionForm({
             )}
           </div>
         )}
-        {discovered && choice && (
+        {(discovered || fixed) && choice && (
           <fieldset className="span2 plain-fieldset">
             <legend>Choose tables to sync</legend>
             {form.kind === "s3" && form.region && (
@@ -2861,7 +3131,10 @@ export function ConnectionForm({
                   type="button"
                   className="text-button"
                   disabled={chosen.size === names.length}
-                  onClick={() => setChosen(new Set(names))}
+                  onClick={() => {
+                    setChosen(new Set(names));
+                    setDirty(true);
+                  }}
                 >
                   Select all
                 </button>
@@ -2869,7 +3142,10 @@ export function ConnectionForm({
                   type="button"
                   className="text-button"
                   disabled={chosen.size === 0}
-                  onClick={() => setChosen(new Set())}
+                  onClick={() => {
+                    setChosen(new Set());
+                    setDirty(true);
+                  }}
                 >
                   Clear
                 </button>
@@ -2879,7 +3155,7 @@ export function ConnectionForm({
               {tables.map((t) => {
                 // A database's own estimate, a hint: the sync's row limit
                 // is what holds.
-                const rows = tableRows(t, discovered.maxRows);
+                const rows = discovered && tableRows(t, discovered.maxRows);
                 return (
                   <div
                     className={
@@ -2893,14 +3169,15 @@ export function ConnectionForm({
                       <input
                         type="checkbox"
                         checked={chosen.has(t.name)}
-                        onChange={(e) =>
+                        onChange={(e) => {
                           setChosen((s) => {
                             const next = new Set(s);
                             if (e.target.checked) next.add(t.name);
                             else next.delete(t.name);
                             return next;
-                          })
-                        }
+                          });
+                          setDirty(true);
+                        }}
                       />
                       <span>
                         {t.name}
@@ -2909,12 +3186,16 @@ export function ConnectionForm({
                             {t.format.toUpperCase()}
                           </Tag>
                         )}
-                        <small>
-                          {t.format ? fileSummary(t) : keySummary(t)}
-                          {rows && !rows.over && ` · ${rows.text}`}
-                          {related.has(t.name) &&
-                            " · Related to your selection"}
-                        </small>
+                        {/* Fixed tables are offered before a test finds
+                            their keys. */}
+                        {discovered && (
+                          <small>
+                            {t.format ? fileSummary(t) : keySummary(t)}
+                            {rows && !rows.over && ` · ${rows.text}`}
+                            {related.has(t.name) &&
+                              " · Related to your selection"}
+                          </small>
+                        )}
                         {t.problem && (
                           <small className="dc-problem">
                             {t.problem}. The sync will fail until this is fixed.
@@ -2941,23 +3222,88 @@ export function ConnectionForm({
                 role="status"
               >
                 Selected {formatBytes(String(chosenBytes))} of{" "}
-                {formatBytes(discovered.maxBytes)}
+                {formatBytes(String(maxBytes))}
                 {overLimit &&
                   ". Choose fewer tables or a narrower folder to connect"}
                 .
               </p>
             )}
             <p className="muted small">
-              {names.length
-                ? "Only selected tables are synced. Selecting every table also syncs tables added later."
-                : form.kind === "mongodb"
-                  ? "No collections found. Check the databases and the user’s read role."
-                  : "No tables found. Check the schema and the user’s read permissions."}
+              {fixed
+                ? `Only selected tables are tested and synced: Helix asks ${label} for no other list. Selecting every table also syncs tables added later.`
+                : names.length
+                  ? "Only selected tables are synced. Selecting every table also syncs tables added later."
+                  : form.kind === "mongodb"
+                    ? "No collections found. Check the databases and the user’s read role."
+                    : "No tables found. Check the schema and the user’s read permissions."}
             </p>
             {!!unavailable.length && cantRead}
           </fieldset>
         )}
-        {discovered && !choice && (
+        {excludable && (discovered || leftOutChoices.length > 0) && (
+          <fieldset className="span2 plain-fieldset">
+            <legend>{label} tables to sync</legend>
+            <div className="table-selection">
+              {leftOutChoices.map((name) => {
+                const t = tables.find((t) => t.name === name),
+                  held = connector?.tables?.find((t) => t.name === name);
+                return (
+                  <div
+                    className={
+                      "selection-row" +
+                      (t?.preview?.length ? " dc-file-row" : "")
+                    }
+                    key={name}
+                  >
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={!leftOut.has(name)}
+                        onChange={(e) => toggleLeftOut(name, e.target.checked)}
+                      />
+                      <span>
+                        {name}
+                        <small>
+                          {t
+                            ? keySummary(t)
+                            : held
+                              ? `${Number(held.rowCount || 0).toLocaleString()} rows stored`
+                              : "Left out"}
+                        </small>
+                      </span>
+                    </label>
+                    {!!t?.preview?.length && <FileTableDetails table={t} />}
+                  </div>
+                );
+              })}
+            </div>
+            <p
+              className={"small " + (leftOutProblem ? "error-text" : "muted")}
+              role={leftOutProblem ? "alert" : undefined}
+            >
+              {leftOutProblem ||
+                "Untick a table to leave it out: Helix never reads or stores it. The next sync removes what it holds, with any documents written from it, and ontologies that refresh automatically drop its records then, and other ontologies at their next load, unless a version maps the table: its loads then fail, naming it, and the current load serves on until the version is revised, or the table is ticked and synced again. Only whole tables can be left out, not columns."}
+              {!discovered &&
+                !leftOutProblem &&
+                " Test the connection to see tables added since."}
+              {!!unavailable.length &&
+                !reasons &&
+                ` This key cannot read: ${unavailable.join(", ")}.`}
+            </p>
+            {!leftOutProblem && leftOutMapped.length > 0 && (
+              <p className="small error-text" role="status">
+                {`${mapsTablesText(leftOutMapped)}: ${leftOutMapped.length === 1 ? "its" : "their"} loads and automatic refreshes fail, naming the tables, until ${leftOutMapped.length === 1 ? "the version is" : "the versions are"} revised to stop mapping them, or they are ticked and synced again.`}
+              </p>
+            )}
+            {reasons && cantRead}
+          </fieldset>
+        )}
+        {syncsAgain && (
+          <p className="span2 small error-text" role="alert">
+            {leftOutRefusal(connector!)}
+          </p>
+        )}
+        {discovered && !choice && !excludable && (
           <fieldset className="span2 plain-fieldset">
             <legend>{label} objects this key can read</legend>
             <div className="table-selection" role="list">
@@ -2997,13 +3343,16 @@ export function ConnectionForm({
             ))}
           </ul>
         )}
+        {!editing && !slackApp && discovered && (
+          <SyncChoice automatic={automatic} onChange={setAutomatic} />
+        )}
         {(editing || discovered || (slackApp && step?.kind === "ready")) && (
           <button className="button primary" disabled={!!pending || !canSubmit}>
             {pending === "save"
               ? "Saving connection…"
               : editing
                 ? "Save changes"
-                : slackApp
+                : slackApp || !automatic
                   ? "Connect"
                   : choice
                     ? `Connect and sync ${

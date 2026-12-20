@@ -665,8 +665,11 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
           h: Math.min(frameMax(el), Math.ceil(size.h * k + 2 * PAD)),
         },
         last = lastPort.current;
+      // The same size changes nothing: a page preview measures it again each
+      // time it shows the page (../../shell/page-preview.tsx).
+      if (last && last.w === next.w && last.h === next.h) return;
       // A frame of another size fits the schema again, moved or not.
-      if (last && (last.w !== next.w || last.h !== next.h)) setMoved(null);
+      if (last) setMoved(null);
       lastPort.current = next;
       setPort(next);
     };

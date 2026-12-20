@@ -33,6 +33,7 @@ import {
   uploadDocument,
 } from "../documents/documents-api";
 import { sentence } from "../../api";
+import { useSendsEmail } from "../../workspaces";
 import { fileRead } from "../documents/model";
 import { AiGate, useAiConfigured } from "../workspace/ai-gate";
 import { AgentSetup } from "./agent-setup";
@@ -267,6 +268,7 @@ let walking = Promise.resolve();
 
 export function SampleTour() {
   const { id, role, name: workspace } = useWorkspace(),
+    mailed = useSendsEmail(),
     qc = useQueryClient(),
     aiReady = useAiConfigured(),
     sample = useSampleOntology();
@@ -341,7 +343,11 @@ export function SampleTour() {
                   config: await sampleDatabaseConfig(),
                 })
               ).connector;
-            if (!connector.lastSync)
+            // Never synced, or its sync was cancelled: sync it now.
+            if (
+              !connector.lastSync ||
+              connector.lastSync.status === "CONNECTOR_SYNC_STATUS_CANCELLED"
+            )
               await syncConnector(id, connector.id, "sample");
             since = connector.createdAt ?? undefined;
             setMade((m) => ({ ...m, connectorId: connector.id }));
@@ -355,6 +361,8 @@ export function SampleTour() {
                   throw new Error(
                     c.lastSync.error || "Acme Corp’s database didn’t sync",
                   );
+                if (c?.lastSync?.status === "CONNECTOR_SYNC_STATUS_CANCELLED")
+                  throw new Error("Acme Corp’s database sync was cancelled");
                 return SAMPLE.database.tables.every((t) =>
                   c?.tables?.some((s) => s.name === t),
                 )
@@ -998,8 +1006,10 @@ export function SampleTour() {
         >
           <p className="on-muted">
             Choose your sources and describe the questions you want to answer.
-            Foundry’s agent drafts the ontology, loads it, and emails you when
-            it’s ready to ask, in a few minutes.
+            Foundry’s agent drafts the ontology and loads it
+            {mailed
+              ? ", and emails you when it’s ready to ask, in a few minutes."
+              : ", ready to ask in a few minutes."}
           </p>
           <span className="on-card-actions">
             <ButtonLink

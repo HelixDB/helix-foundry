@@ -110,6 +110,15 @@ func TestValidateRoles(t *testing.T) {
 			"foundry.graph.agent.addr"},
 		"the heal worker's timeout": {func(c *Config) { c.Foundry.Heal.Enabled, c.Foundry.Graph.HelixTimeoutSecs = true, 0 }, Roles{HealWorker: true},
 			"helix_timeout_secs"},
+		// Each names the value to raise, and hosted no .env variable.
+		"the graph worker's lease": {func(c *Config) { c.Foundry.Graph.HelixTimeoutSecs, c.Foundry.Graph.RetryBackoff = 90, 3*time.Minute }, Roles{GraphWorker: true},
+			"foundry.graph.lease is 2m0s, under twice helix_timeout_secs (90s): raise the lease to at least 3m0s, or lower the timeout"},
+		"the graph worker's backoff": {func(c *Config) { c.Foundry.Graph.HelixTimeoutSecs, c.Foundry.Graph.Lease = 90, 3*time.Minute }, Roles{GraphWorker: true},
+			"foundry.graph.retry_backoff is 2m0s, under twice helix_timeout_secs (90s): raise the backoff to at least 3m0s, or lower the timeout"},
+		// A timeout both are under names both at once.
+		"the graph worker's lease and backoff": {func(c *Config) { c.Foundry.Graph.HelixTimeoutSecs = 180 }, Roles{GraphWorker: true},
+			"foundry.graph.lease is 2m0s and foundry.graph.retry_backoff is 2m0s, under twice helix_timeout_secs (180s): " +
+				"raise the lease and the backoff to at least 6m0s, or lower the timeout"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := valid()
@@ -153,6 +162,10 @@ func TestValidateLocal(t *testing.T) {
 		"a plan sold":        {func(c *Config) { c.Billing.Plans[0].AutumnPlanID = "pro" }, "sells no plan"},
 		"two plans":          {func(c *Config) { c.Billing.Plans = DefaultPlans() }, "sells no plan"},
 		"a kind left out":    {func(c *Config) { c.Billing.Plans[0].Kinds = []string{"stripe"} }, "lacks"},
+		// Clay sends through the door alone, which an install hasn't.
+		"no Clay": {func(c *Config) {
+			c.Billing.Plans[0].Kinds = slices.DeleteFunc(slices.Clone(c.Billing.Plans[0].Kinds), func(k string) bool { return k == "clay" })
+		}, ""},
 		"a load rate limit": {func(c *Config) { c.Foundry.Graph.LoadRateLimit = GraphLoadRateLimit{RequestsPerSecond: 1, Burst: 1} },
 			"no gateway to rate limit"},
 		"a door":          {func(c *Config) { c.Foundry.Events.Endpoint.PublicURL = "https://ingest.example.com" }, "no API sources HTTP door"},
@@ -1461,5 +1474,17 @@ func TestCompanyResearchDefaults(t *testing.T) {
 		if err := r.validate(); err == nil {
 			t.Fatalf("monthly_usd %v passed", usd)
 		}
+	}
+}
+
+// Every event source's kind spends the API sources' allowance: an API
+// source's Pieces set and a Clay source's draw on the same caps.
+func TestSetAllowances(t *testing.T) {
+	f := Defaults().Foundry
+	got := f.SetAllowances()
+	want := model.FoundrySetAllowance{SetMicros: int64(f.Events.MaxSystemUSDPerSourceMonth * 1e6),
+		WorkspaceMicros: int64(f.Events.MaxSystemUSDPerWorkspaceMonth * 1e6)}
+	if len(got) != 2 || got[model.ConnectorKindEvents] != want || got[model.ConnectorKindClay] != want || want.SetMicros == 0 {
+		t.Fatalf("SetAllowances = %+v", got)
 	}
 }

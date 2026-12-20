@@ -273,6 +273,8 @@ test("data: each connector's form", async ({ page }) => {
       { "LWA client identifier": "amzn1.application-oa2-client.DocsExample" },
     ],
     ["sevdesk", { "API token": "DocsExample" }],
+    ["DealHub", { "Client ID": "DocsExampleId" }],
+    ["Apollo", { "API key": "DocsExample" }],
     [
       "Atlassian",
       {

@@ -65,6 +65,12 @@ type Service struct {
 	// team is set on a team install (EnableTeam): its members and their
 	// roles, and its one workspace's name; nil on a standalone install.
 	team *teamService
+	// sendsEmail is whether the install emails (EnableMail), which Whoami
+	// says.
+	sendsEmail bool
+	// data is Foundry's side of deleting a workspace (EnableDeletes); nil
+	// refuses DeleteWorkspace.
+	data WorkspaceData
 }
 
 // teamService is what a team install's directory serves by.
@@ -80,6 +86,10 @@ type teamService struct {
 func (s *Service) EnableTeam(policy TeamPolicy, workspaceName string) {
 	s.team = &teamService{policy: policy, workspaceName: strings.TrimSpace(workspaceName)}
 }
+
+// EnableMail has Whoami say the install emails: its owner set up SMTP
+// (local.mail, config.Host.SendsMail).
+func (s *Service) EnableMail() { s.sendsEmail = true }
 
 var _ directoryv1.DirectoryServiceServer = (*Service)(nil)
 
@@ -122,7 +132,7 @@ func (s *Service) Whoami(ctx context.Context, _ *directoryv1.WhoamiRequest) (*di
 		role = roleProto(u.Role)
 	}
 	user := userProto(u)
-	out := &directoryv1.WhoamiResponse{User: user}
+	out := &directoryv1.WhoamiResponse{User: user, SendsEmail: s.sendsEmail}
 	for after := ""; ; {
 		page, err := s.store.ListWorkspaces(ctx, after, maxPage)
 		if err != nil {
@@ -248,6 +258,114 @@ func (s *Service) GetWorkspace(ctx context.Context, req *directoryv1.GetWorkspac
 		return nil, status.Errorf(codes.Internal, "get workspace: %v", err)
 	}
 	return workspaceProto(w), nil
+}
+
+// WorkspaceData is what deleting a workspace asks of Foundry's data (package
+// local's FoundryWorkspaces).
+type WorkspaceData interface {
+	// Holds and Stop run in the transactions that mark the workspace
+	// deleting and deleted (StartDeletingWorkspace,
+	// FinishDeletingWorkspace).
+	DeleteGuard
+	// Empty deletes the workspace's connectors with what their syncs wrote:
+	// ErrSyncLive while a sync of one is live.
+	Empty(ctx context.Context, workspaceID string) error
+	// Release retries what failed of deleting the data of the deleted
+	// ontologies still holding the workspace's databases (tenants), once
+	// Holds refused for them: nothing retries it by itself.
+	Release(ctx context.Context, tenants []string) error
+}
+
+// ErrSyncLive is WorkspaceData.Empty's while a sync of one of the
+// workspace's connectors is queued or running.
+var ErrSyncLive = errors.New("directory: a sync of the workspace's connectors is live")
+
+// EnableDeletes serves DeleteWorkspace, with data as Foundry's side of it.
+func (s *Service) EnableDeletes(data WorkspaceData) { s.data = data }
+
+// emptyTries and emptyWait bound how long DeleteWorkspace waits for a sync
+// that started as the workspace was marked deleting: it fails at its start
+// (syncer.Run), and then ends.
+var (
+	emptyTries = 5
+	emptyWait  = 2 * time.Second
+)
+
+// DeleteWorkspace deletes a standalone install's workspace, in the steps a
+// hosted control plane's delete takes, each safe to repeat:
+//  1. Under its row's lock, refuse while it holds what must go first
+//     (WorkspaceData.Holds), else stop Foundry's work for it (Stop) and mark
+//     it deleting: Foundry, and every call naming it, treat it as gone
+//     from then on.
+//  2. Delete its connectors with the tables and documents their syncs wrote,
+//     which the sync worker's sweep removes from storage.
+//  3. Under its row's lock, check again that nothing holds it, and mark it,
+//     its projects and its databases deleted, giving their slugs back.
+//
+// A delete that stops after step 1 (a sync still running) leaves it being
+// deleted, and the next delete checks it again and goes on from step 2. A
+// refusal at step 1 or 3 leaves it live, so what holds it can be deleted.
+// The front end lets only the owner call it: an agent's key is refused
+// before it gets here. A team install has one workspace, which it never
+// deletes.
+func (s *Service) DeleteWorkspace(ctx context.Context, req *directoryv1.DeleteWorkspaceRequest) (*directoryv1.Workspace, error) {
+	if s.team != nil {
+		return nil, status.Error(codes.FailedPrecondition, "this install has one workspace")
+	}
+	if s.data == nil {
+		return nil, status.Error(codes.Unimplemented, "this install doesn't delete workspaces")
+	}
+	id := req.GetId()
+	if id == "" {
+		return nil, status.Error(codes.InvalidArgument, "id is required")
+	}
+	tenants, err := s.store.StartDeletingWorkspace(ctx, id, s.data)
+	if err != nil {
+		return nil, s.deleteRefusal(ctx, err, tenants)
+	}
+	for try := 1; ; try++ {
+		err = s.data.Empty(ctx, id)
+		if !errors.Is(err, ErrSyncLive) || try == emptyTries {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, status.FromContextError(ctx.Err()).Err()
+		case <-time.After(emptyWait):
+		}
+	}
+	switch {
+	case errors.Is(err, ErrSyncLive):
+		return nil, status.Error(codes.Aborted,
+			"the workspace is being deleted, but a sync of one of its connectors is still running: delete it again once the sync ends")
+	case err != nil:
+		return nil, status.Errorf(codes.Internal, "delete the workspace's connectors: %v", err)
+	}
+	w, tenants, err := s.store.FinishDeletingWorkspace(ctx, id, s.data)
+	if err != nil {
+		return nil, s.deleteRefusal(ctx, err, tenants)
+	}
+	return workspaceProto(w), nil
+}
+
+// deleteRefusal is DeleteWorkspace's answer to err, a delete step's: a
+// refusal (Holds' or Stop's) is the caller's, once what failed of the
+// deleted ontologies' deletes holding the workspace's databases (tenants)
+// is retried.
+func (s *Service) deleteRefusal(ctx context.Context, err error, tenants []string) error {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return status.Error(codes.NotFound, "workspace not found")
+	case errors.Is(err, ErrWorkspaceDeleted):
+		return status.Error(codes.FailedPrecondition, "the workspace is already deleted")
+	case refused(err):
+		if released := s.data.Release(ctx, tenants); released != nil {
+			return status.Errorf(codes.Internal, "retry deleting the workspace's deleted ontologies: %v", released)
+		}
+		return err
+	default:
+		return status.Errorf(codes.Internal, "delete workspace: %v", err)
+	}
 }
 
 func (s *Service) ListProjects(ctx context.Context, req *directoryv1.ListProjectsRequest) (*directoryv1.ListProjectsResponse, error) {

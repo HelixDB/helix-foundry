@@ -205,7 +205,7 @@ func TestApplyChangeFiles(t *testing.T) {
 		h.agent.ingest = func(req string, stream agentv1.Agent_IngestServer) error {
 			var changes ontologyagent.ChangeFile
 			if err := json.Unmarshal(sentAccess(t, req, source)["changes"], &changes); err == nil {
-				body, _ := os.ReadFile(filepath.Join(h.workDir, changes.Path))
+				body, _ := os.ReadFile(filepath.Join(h.workDir, filepath.FromSlash(changes.Path)))
 				staged = string(body)
 			}
 			return ingestApplied(req, stream)
@@ -226,7 +226,7 @@ func TestApplyChangeFiles(t *testing.T) {
 		if staged != want {
 			t.Fatalf("staged change file =\n%s", staged)
 		}
-		if _, err := os.Stat(filepath.Join(h.workDir, changes.Path)); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(h.workDir, filepath.FromSlash(changes.Path))); !os.IsNotExist(err) {
 			t.Fatalf("the change file outlived the attempt: %v", err)
 		}
 	})

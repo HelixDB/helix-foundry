@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import { compileTemplate, matchTemplate } from "@/shared/route-template";
 import type { Connector, ConnectorSync } from "@/shared/wfe";
+import { SEVDESK_TABLES, testTables, toConfig } from "@/web/areas/data/model";
 import type { MockReply } from "../../mock/http";
 import { setFoundryPlan } from "../../mock/routes/billing";
 import { dataRoutes } from "../../mock/routes/data";
@@ -166,6 +167,9 @@ describe("connector kinds", () => {
       "google_ads:true",
       "amazon_seller:true",
       "sevdesk:true",
+      "dealhub:true",
+      "apollo:true",
+      "clay:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -206,6 +210,9 @@ describe("connector kinds", () => {
       "google_ads:true",
       "amazon_seller:true",
       "sevdesk:true",
+      "dealhub:true",
+      "apollo:true",
+      "clay:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -1313,14 +1320,22 @@ describe("testing and creating", () => {
       "transaction_bookings",
       "accounts",
       "accounting_types",
+      "tax_rules",
       "parts",
       "tags",
       "tag_relations",
     ]);
+    // The form offers the same tables before a test.
+    expect(Object.keys(keys(all))).toEqual([...SEVDESK_TABLES]);
     expect(keys(all)).toMatchObject({
       contacts: "id",
       accounts: "account_datev_id",
+      tax_rules: "id",
     });
+    // Each document names its tax rule by id; a position reaches it through
+    // its document.
+    for (const name of ["invoices", "orders", "vouchers"])
+      expect(links(all, name)).toContain("tax_rule_id>tax_rules.id");
     expect(links(all, "voucher_positions")).toEqual([
       "voucher_id>vouchers.id",
       "account_datev_id>accounts.account_datev_id",
@@ -1329,13 +1344,16 @@ describe("testing and creating", () => {
     expect(links(all, "credit_notes")).toEqual([
       "contact_id>contacts.id",
       "ref_src_invoice_id>invoices.id",
+      "tax_rule_id>tax_rules.id",
     ]);
 
-    // Bookkeeping system 1.0: no accounts, so no link to them.
+    // Bookkeeping system 1.0: no accounts or tax rules, so no link to them.
     const legacy = tested({ sevdesk: { apiKey: token("decade") } });
     expect(legacy.discovery.unavailable).toEqual([
       "accounts: sevdesk serves booking accounts this way only on bookkeeping system 2.0",
+      "tax_rules: sevdesk has tax rules only on bookkeeping system 2.0; documents of 1.0 name a tax type instead",
     ]);
+    expect(links(legacy, "vouchers")).toEqual(["supplier_id>contacts.id"]);
     expect(legacy.discovery.warnings).toEqual([
       "this account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types",
     ]);
@@ -1355,6 +1373,7 @@ describe("testing and creating", () => {
     ).toEqual([
       "transaction_bookings: sevdesk no longer serves /CheckAccountTransactionLog, which is not part of its published API",
       "accounting_types: sevdesk no longer serves /AccountingType, which is not part of its published API",
+      "tax_rules: sevdesk no longer serves /TaxRule, which is not part of its published API",
     ]);
 
     const key = token();
@@ -1373,6 +1392,342 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(key);
+
+    // A choice of tables, kept in sevdesk's order, is all a sync reads, and
+    // only its lists can be unreadable.
+    expect(
+      test({ sevdesk: { apiKey: key, tables: ["vouchers", "Vouchers"] } }),
+    ).toEqual({
+      status: 400,
+      message:
+        'sevdesk has no table "Vouchers"; test the connection and choose among its tables',
+    });
+    const pair = tested({
+      sevdesk: {
+        apiKey: token("face"),
+        tables: ["voucher_positions", " vouchers"],
+      },
+    });
+    // The form's test sends the choice: the rest are listed, not asked.
+    const asked = tested(
+      toConfig(
+        { kind: "sevdesk", apiKey: token("face") },
+        testTables(
+          "sevdesk",
+          new Set(["vouchers", "voucher_positions"]),
+        ) as string[],
+      ),
+    );
+    expect(asked.config).toEqual(pair.config);
+    expect(asked.discovery.unavailable).toEqual([]);
+    expect(
+      asked.discovery.tables!.map((t: { name: string }) => t.name),
+    ).toEqual([...SEVDESK_TABLES]);
+    expect(pair.config).toEqual({
+      sevdesk: { apiKey: "", tables: ["vouchers", "voucher_positions"] },
+    });
+    expect(pair.discovery.unavailable).toEqual([]);
+    expect(
+      tested({
+        sevdesk: {
+          apiKey: token("face"),
+          tables: ["vouchers", "check_accounts"],
+        },
+      }).discovery.unavailable,
+    ).toEqual([
+      "check_accounts: the sevdesk user this token belongs to may not read check accounts; use an administrator's API token",
+    ]);
+    const chosen = create({
+      sevdesk: { apiKey: key, tables: ["vouchers", "voucher_positions"] },
+    });
+    expect(chosen.config).toEqual({
+      sevdesk: { apiKey: "", tables: ["vouchers", "voucher_positions"] },
+    });
+    syncOf(chosen.id);
+    vi.advanceTimersByTime(3000);
+    expect(
+      ok<{ connector: Connector }>(
+        call("GET", `${base()}/connectors/${chosen.id}`),
+      ).connector.tables!.map((t) => t.name),
+    ).toEqual(["voucher_positions", "vouchers"]);
+  });
+
+  it("checks a DealHub host and token, lists its quotes, and says what a token can't read", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // A token's parts, built here: no vendor's pattern.
+    const secret = (word = "") => word + "s9".repeat(8) + "7d2e";
+    const dh = (extra: object = {}) => ({
+      dealhub: {
+        host: "service-us2.dealhub.io",
+        clientId: "cid777",
+        clientSecret: secret(),
+        ...extra,
+      },
+    });
+    for (const host of [
+      "",
+      "dealhub.example.com",
+      "http://service-us2.dealhub.io",
+      "https://service-us2.dealhub.io:8443",
+      "https://service-us2.dealhub.io:443",
+      "service-us2.dealhub.io:443",
+      "https://ada@service-us2.dealhub.io",
+      "dealhub.io",
+    ])
+      expect(test(dh({ host }))).toEqual({
+        status: 400,
+        message:
+          "choose your DealHub instance's host: service-us2.dealhub.io (US), service-eu2.dealhub.io (EU), api.dealhub.io, or another <name>.dealhub.io host, such as a sandbox's",
+      });
+    for (const clientSecret of ["", "  ", "has space", "x".repeat(1025)])
+      expect(test(dh({ clientSecret }))).toEqual({
+        status: 400,
+        message:
+          "enter the client secret of a DealHub API token, made in Control Panel › System Settings › API Settings",
+      });
+    for (const clientId of ["a.b", "a b", "c".repeat(257)])
+      expect(test(dh({ clientId }))).toEqual({
+        status: 400,
+        message:
+          "a DealHub client ID has no spaces or dots; copy it from Control Panel › System Settings › API Settings",
+      });
+    expect(test(dh({ clientSecret: secret("bad") }))).toEqual({
+      status: 400,
+      message:
+        "DealHub rejected the API token on service-us2.dealhub.io; check the host is your instance's and that the client ID and secret are current (Control Panel › System Settings › API Settings)",
+    });
+    expect(test(dh({ clientSecret: secret("nothing") }))).toEqual({
+      status: 400,
+      message:
+        "this DealHub token reads no quotes, users or versions on service-us2.dealhub.io; use a token an administrator made on your instance's host",
+    });
+
+    // A URL on a sandbox's host is that host; the secret is trimmed and
+    // never comes back.
+    const all = tested(
+      dh({
+        host: " https://Acme-Sandbox.dealhub.io/quotes ",
+        clientSecret: ` ${secret()}\n`,
+      }),
+    );
+    expect(all.config).toEqual({
+      dealhub: {
+        host: "acme-sandbox.dealhub.io",
+        clientId: "cid777",
+        clientSecret: "",
+      },
+    });
+    expect(all.discovery.unavailable).toEqual([]);
+    expect(keys(all)).toEqual({
+      quotes: "dealhub_quote_id",
+      quote_line_items: "dealhub_quote_id+id",
+      quote_answers: "dealhub_quote_id+position",
+      quote_approvals: "dealhub_quote_id+position",
+      users: "id",
+      versions: "version_id",
+      products: "version_id+sku",
+    });
+    expect(links(all, "quotes")).toEqual(["version_id>versions.version_id"]);
+    expect(links(all, "quote_answers")).toEqual([
+      "dealhub_quote_id>quotes.dealhub_quote_id",
+    ]);
+    // A legacy token is one secret, with no client ID.
+    expect(tested(dh({ clientId: "" })).config.dealhub.clientId).toBe("");
+
+    // A user's token: no users, versions or products, and no link to
+    // versions.
+    const member = tested(dh({ clientSecret: secret("member") }));
+    expect(member.discovery.unavailable).toEqual([
+      "users: DealHub doesn't let this token read users (Access denied); use a token an administrator made",
+      "versions: DealHub doesn't let this token read versions (Access denied); use a token an administrator made",
+      "products: DealHub doesn't let this token read versions (Access denied); use a token an administrator made",
+    ]);
+    expect(links(member, "quotes")).toEqual([]);
+    expect(
+      tested(dh({ clientSecret: secret("noversion") })).discovery.unavailable,
+    ).toEqual([
+      "products: DealHub has no active version, so it has no product catalog to read; activate a version in DealHub",
+    ]);
+
+    // More quotes than DealHub lists: the test passes, every sync fails
+    // and is retried.
+    expect(
+      tested(dh({ host: "toomany.dealhub.io" })).discovery.unavailable,
+    ).toEqual([]);
+    expect(
+      syncTables({
+        kind: "dealhub",
+        settings: { dealhub: { host: "toomany.dealhub.io" } },
+        secret: secret(),
+        workspaceId: ACME,
+      }),
+    ).toEqual({
+      error:
+        "this DealHub instance has more quotes than DealHub's API lists (at most 10050), so Helix can't read every quote and reads none rather than part of them",
+      permanent: false,
+    });
+
+    const c = create(dh());
+    expect(c.secretHint).toBe("…7d2e");
+    expect(c.config).toEqual({
+      dealhub: {
+        host: "service-us2.dealhub.io",
+        clientId: "cid777",
+        clientSecret: "",
+      },
+    });
+    // A blank secret keeps the stored one on the same host, whatever the
+    // client ID; another host needs it again.
+    const update = (config: unknown) =>
+      call("PATCH", `${base()}/connectors/${c.id}`, { config });
+    ok(update(dh({ clientId: "cid888", clientSecret: "" })));
+    expect(
+      refusal(update(dh({ host: "service-eu2.dealhub.io", clientSecret: "" })))
+        .message,
+    ).toBe(
+      "these settings connect to a different server; enter the credential again",
+    );
+    // Its first sync, queued as it was made, and the one the new client ID
+    // queued.
+    vi.advanceTimersByTime(6000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.find((t) => t.name === "quotes")).toMatchObject({
+      rowCount: "48",
+      primaryKey: ["dealhub_quote_id"],
+    });
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain(secret());
+  });
+
+  it("checks an Apollo key, lists its team's tables, and says what a key or plan can't read", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // A key of no vendor's shape, a trigger word in it.
+    const key = (word = "") => `${word}Zq7Zq7Zq7Zq74f2a`;
+    for (const apiKey of ["", "short", key("has space "), "é".repeat(20)])
+      expect(test({ apollo: { apiKey } })).toEqual({
+        status: 400,
+        message:
+          "enter an Apollo API key, from Settings › Integrations › API Keys in Apollo",
+      });
+    expect(test({ apollo: { apiKey: key("bad") } })).toEqual({
+      status: 400,
+      message:
+        "Apollo rejected the API key; make a new one in Settings › Integrations › API Keys and enter it",
+    });
+    expect(test({ apollo: { apiKey: key("deactivated") } })).toEqual({
+      status: 400,
+      message:
+        "Apollo turned off API access because this Apollo workspace is no longer active; reactivate it in Apollo, then test the connection again",
+    });
+
+    const all = tested({ apollo: { apiKey: ` ${key()}\n` } });
+    expect(all.config).toEqual({ apollo: { apiKey: "" } });
+    expect(all.discovery.unavailable).toEqual([]);
+    expect(all.discovery.warnings ?? []).toEqual([]);
+    expect(Object.keys(keys(all))).toEqual([
+      "contacts",
+      "accounts",
+      "deals",
+      "deal_stages",
+      "contact_stages",
+      "account_stages",
+      "lists",
+      "contact_lists",
+      "account_lists",
+      "users",
+      "sequences",
+      "sequence_contacts",
+      "emails",
+      "tasks",
+      "custom_fields",
+    ]);
+    expect(links(all, "sequence_contacts")).toEqual([
+      "contact_id>contacts.id",
+      "sequence_id>sequences.id",
+    ]);
+
+    expect(
+      tested({ apollo: { apiKey: key("noplan") } }).discovery.unavailable,
+    ).toEqual([
+      "sequences: Apollo serves api/v1/emailer_campaigns/search through its API only to some Apollo plans, and not to this team's",
+      "emails: Apollo serves api/v1/emailer_messages/search through its API only to some Apollo plans, and not to this team's",
+    ]);
+    const noscope = tested({ apollo: { apiKey: key("noscope") } });
+    expect(noscope.discovery.unavailable).toEqual([
+      "emails: the API key may not call api/v1/emailer_messages/search; tick it for the key in Apollo › Settings › Integrations › API Keys",
+      "tasks: the API key may not call api/v1/tasks/search; tick it for the key in Apollo › Settings › Integrations › API Keys",
+    ]);
+    expect(
+      tested({ apollo: { apiKey: key("big") } }).discovery.unavailable.map(
+        (u: string) => u.split(":")[0],
+      ),
+    ).toEqual(["contacts", "contact_lists", "sequence_contacts"]);
+    expect(
+      tested({ apollo: { apiKey: key("lowbudget") } }).discovery.warnings,
+    ).toEqual([
+      "Apollo allows this team 40 more requests to api/v1/contacts/search today, shared with its other Apollo apps; a full read of its contacts takes about 19",
+    ]);
+
+    const c = create({ apollo: { apiKey: key() } });
+    expect(c.secretHint).toBe("…4f2a");
+    expect(c.config).toEqual({ apollo: { apiKey: "" } });
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.find((t) => t.name === "contacts")).toMatchObject({
+      rowCount: "1840",
+      primaryKey: ["id"],
+    });
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain(key());
+  });
+
+  it("offers a PDF of each submitted or won DealHub quote, at its win, else its submission", () => {
+    const [stream] = documentStreams(
+      {
+        kind: "dealhub",
+        settings: { dealhub: { host: "service-eu2.dealhub.io" } },
+        secret: "s9".repeat(8),
+        workspaceId: ACME,
+      },
+      "2026-12-17T09:00:00.000Z",
+    );
+    expect(stream!.stream).toMatchObject({
+      name: "quote_documents",
+      table: "quotes",
+      title: "Quote documents",
+      mediaType: "application/pdf",
+      keepNewest: 1000,
+    });
+    const docs = stream!.documents!;
+    // Of 48 quotes, 8 drafts and 8 archived have none.
+    expect(docs).toHaveLength(32);
+    expect(docs.map((d) => d.externalId)).not.toContain("dq_0001");
+    expect(docs.map((d) => d.externalId)).not.toContain("dq_0005");
+    const won = docs.find((d) => d.externalId === "dq_0003")!;
+    expect(won).toMatchObject({
+      title: "Umbrella renewal 3 (Q-1003)",
+      at: "2026-09-07T00:00:00.000Z",
+      url: "https://service-eu2.dealhub.io/quote/dq_0003",
+    });
+    expect(won.version).toMatch(/^1\|[0-9a-f]{32}$/);
+    expect(docs.find((d) => d.externalId === "dq_0002")!.at).toBe(
+      "2026-09-03T00:00:00.000Z",
+    );
+    for (const d of docs)
+      expect((d.text as Buffer).subarray(0, 5).toString()).toBe("%PDF-");
   });
 
   it("checks a Convex deployment and deploy key, lists its tables, and follows a change page with a truncate and a delete", () => {
@@ -1774,7 +2129,12 @@ describe("testing and creating", () => {
       metaAds: { apiKey: ` ${token()}\n`, adAccountIds: [] },
     });
     expect(fresh.config).toEqual({
-      metaAds: { apiKey: "", adAccountIds: [], historyStart: "2024-10-18" },
+      metaAds: {
+        apiKey: "",
+        adAccountIds: [],
+        historyStart: "2024-10-18",
+        productInsights: false,
+      },
     });
     expect(fresh.discovery.warnings).toEqual([]);
     expect(keys(fresh)).toEqual({
@@ -1816,6 +2176,7 @@ describe("testing and creating", () => {
         apiKey: "",
         adAccountIds: ["1234567890", "2345678901"],
         historyStart: "2022-06-01",
+        productInsights: false,
       },
     });
     expect(old.discovery.warnings).toEqual([
@@ -1842,6 +2203,7 @@ describe("testing and creating", () => {
         apiKey: "",
         adAccountIds: ["1234567890"],
         historyStart: "2023-01-01",
+        productInsights: false,
       },
     });
     syncOf(c.id, GLOBEX);
@@ -1869,6 +2231,87 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base(GLOBEX)}/connectors`).body),
     ).not.toContain(key);
+  });
+
+  it("lists and syncs Meta Ads catalog product insights only when chosen", () => {
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    const token = (word = "") =>
+      "metaTest" + word + "0".repeat(28 - word.length) + "4f2a";
+    const off = tested({ metaAds: { apiKey: token(), adAccountIds: [] } });
+    expect(keys(off)).not.toHaveProperty("ad_insights_product_daily");
+    const on = tested({
+      metaAds: { apiKey: token(), adAccountIds: [], productInsights: true },
+    });
+    expect(on.config.metaAds.productInsights).toBe(true);
+    expect(keys(on).ad_insights_product_daily).toBe("ad_id+date+product_id");
+    // product_id joins nothing: the same links as every insights table.
+    expect(links(on, "ad_insights_product_daily")).toEqual([
+      "ad_id>ads.ad_id",
+      "ad_set_id>ad_sets.ad_set_id",
+      "campaign_id>campaigns.campaign_id",
+      "account_id>ad_accounts.account_id",
+    ]);
+    expect(
+      refusal(
+        call("POST", `${base()}/connectors:test`, {
+          config: {
+            metaAds: {
+              apiKey: token("noproducts"),
+              adAccountIds: [],
+              productInsights: true,
+            },
+          },
+        }),
+      ).message,
+    ).toBe(
+      "Meta refused reading the catalog product insights of ad account act_1234567890: (#100) Param breakdowns[0] must be one of {age, gender, country, publisher_platform, platform_position}; turn off Catalog product insights to read the rest without them",
+    );
+    // Without the choice, the same token tests clean.
+    expect(
+      tested({ metaAds: { apiKey: token("noproducts"), adAccountIds: [] } })
+        .discovery.tables.length,
+    ).toBe(10);
+
+    const c = create(
+      { metaAds: { apiKey: token(), productInsights: true } },
+      "Meta Ads products",
+    );
+    expect(c.config).toMatchObject({ metaAds: { productInsights: true } });
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    const products = read.tables!.find(
+      (t) => t.name === "ad_insights_product_daily",
+    )!;
+    expect(products).toMatchObject({
+      rowCount: "61240",
+      primaryKey: ["ad_id", "date", "product_id"],
+    });
+    expect(products.columns!.map((col) => col.name)).toEqual(
+      expect.arrayContaining([
+        "product_id",
+        "attribution_setting",
+        "purchases_7d_click",
+        "purchase_value_1d_view",
+      ]),
+    );
+    // meta_ads.go's order: each action metric, then each by window.
+    const names = products.columns!.map((col) => col.name);
+    expect(
+      names.slice(names.indexOf("purchases"), names.indexOf("purchases") + 7),
+    ).toEqual([
+      "purchases",
+      "purchase_value",
+      "add_to_cart",
+      "initiate_checkout",
+      "landing_page_views",
+      "purchases_1d_click",
+      "purchases_7d_click",
+    ]);
+    expect(names.at(-1)).toBe("landing_page_views_1d_view");
   });
 
   it("checks a Google Ads credential, settles its accounts as google_ads.go does, and syncs its tables", () => {
@@ -1997,11 +2440,38 @@ describe("testing and creating", () => {
     expect(keys(direct)).toMatchObject({
       customers: "customer_id",
       ads: "ad_group_id+ad_id",
+      asset_groups: "asset_group_id",
+      labels: "label_id",
+      campaign_labels: "campaign_id+label_id",
+      ad_labels: "ad_group_id+ad_id+label_id",
       campaign_daily: "campaign_id+date",
+      ad_daily: "ad_group_id+ad_id+date",
+      keyword_daily: "ad_group_id+criterion_id+date",
       search_terms_daily:
         "ad_group_id+keyword_criterion_id+search_term+match_type+date",
       pmax_search_terms_daily: "campaign_id+search_term+date",
+      shopping_product_daily: "campaign_id+ad_group_id+product_item_id+date",
     });
+    expect(links(direct, "ad_daily")).toEqual([
+      "customer_id>customers.customer_id",
+      "ad_group_id>ads.ad_group_id",
+      "ad_id>ads.ad_id",
+    ]);
+    expect(links(direct, "keyword_daily")).toEqual([
+      "customer_id>customers.customer_id",
+      "ad_group_id>keywords.ad_group_id",
+      "criterion_id>keywords.criterion_id",
+    ]);
+    expect(links(direct, "asset_groups")).toEqual([
+      "customer_id>customers.customer_id",
+      "campaign_id>campaigns.campaign_id",
+    ]);
+    expect(links(direct, "keyword_labels")).toEqual([
+      "customer_id>customers.customer_id",
+      "ad_group_id>keywords.ad_group_id",
+      "criterion_id>keywords.criterion_id",
+      "label_id>labels.label_id",
+    ]);
     expect(links(direct, "conversions_daily")).toEqual([
       "customer_id>customers.customer_id",
       "campaign_id>campaigns.campaign_id",
@@ -2028,17 +2498,26 @@ describe("testing and creating", () => {
       call("GET", `${base(GLOBEX)}/connectors/${c.id}`),
     ).connector;
     expect(read.tables!.map((t) => t.name).sort()).toEqual([
+      "ad_daily",
       "ad_group_daily",
+      "ad_group_labels",
       "ad_groups",
+      "ad_labels",
       "ads",
+      "asset_groups",
       "campaign_daily",
+      "campaign_labels",
       "campaigns",
       "conversion_actions",
       "conversions_daily",
       "customers",
+      "keyword_daily",
+      "keyword_labels",
       "keywords",
+      "labels",
       "pmax_search_terms_daily",
       "search_terms_daily",
+      "shopping_product_daily",
     ]);
     expect(
       JSON.stringify(call("GET", `${base(GLOBEX)}/connectors`).body),
@@ -2158,7 +2637,7 @@ describe("testing and creating", () => {
       "settlement_lines: the app lacks the Finance and Accounting role: add it to the app in Seller Central, authorize the app again and enter the new refresh token",
     ]);
     expect(lacking.discovery.warnings).toEqual([
-      "Amazon serves sales and traffic for the last 2 years and settlement reports for the last 90 days, whatever the history start; orders older than 2 years come from Amazon's archived-orders report",
+      "Amazon serves transactions, payouts and sales and traffic for the last 2 years and settlement reports for the last 90 days, whatever the history start; what earlier syncs read before then is kept, and orders older than 2 years come from Amazon's archived-orders report",
       "a full read asks Amazon for about 137 reports, which takes about 2.2 hours at Amazon's pace of one a minute: longer than one 2-hour sync attempt, so it may never finish. Choose a later history start, or on a local install raise foundry.sync.timeout",
     ]);
 
@@ -2854,7 +3333,9 @@ describe("testing and creating", () => {
         }),
       );
     const all = tested("ntn_team1234");
-    expect(all.config).toEqual({ notion: { token: "" } });
+    expect(all.config).toEqual({
+      notion: { token: "", pages: "NOTION_PAGES_UNSPECIFIED" },
+    });
     expect(keys(all)).toEqual({
       users: "user_id",
       pages: "page_id",
@@ -3072,6 +3553,88 @@ describe("testing and creating", () => {
     const listed = JSON.stringify(call("GET", `${base()}/connectors`).body);
     for (const credential of [slackToken, notionToken, key, "PRIVATE KEY"])
       expect(listed).not.toContain(credential);
+  });
+
+  it("syncs a Notion choice of tables, and only the chosen databases' rows under database rows only", () => {
+    const token = "ntn_" + "r".repeat(12) + "ROWS";
+    const prepared = (notion: object) =>
+      call("POST", `${base()}/connectors:test`, {
+        config: { notion: { token, ...notion } },
+      });
+    const rowsOnly = "NOTION_PAGES_DATABASE_ROWS";
+    // notion.go's rules: a known mode, and under database rows only the
+    // pages table and a database's beside any choice.
+    expect(refusal(prepared({ pages: "NOTION_PAGES_ALL" }))).toEqual({
+      status: 400,
+      message:
+        "read every shared page, or only the rows of the chosen databases",
+    });
+    expect(
+      refusal(prepared({ tables: ["customer_accounts"], pages: rowsOnly }))
+        .message,
+    ).toBe(
+      "database rows only keeps the pages table to the chosen databases' rows: choose the pages table too",
+    );
+    expect(
+      refusal(prepared({ tables: ["users", "pages"], pages: rowsOnly }))
+        .message,
+    ).toBe(
+      "database rows only keeps the pages table to the chosen databases' rows: choose a database's table too",
+    );
+    const rows = (id: string) =>
+      Object.fromEntries(
+        ok<{ connector: Connector }>(
+          call("GET", `${base()}/connectors/${id}`),
+        ).connector.tables!.map((t) => [t.name, Number(t.rowCount)]),
+      );
+    const chosen = create({
+      notion: {
+        token,
+        tables: [" pages", "customer_accounts", "pages"],
+        pages: rowsOnly,
+      },
+    });
+    expect(chosen.config).toEqual({
+      notion: {
+        token: "",
+        tables: ["pages", "customer_accounts"],
+        pages: rowsOnly,
+      },
+    });
+    // Every shared database's rows while every table syncs.
+    const every = create({ notion: { token, pages: rowsOnly } });
+    syncOf(chosen.id);
+    syncOf(every.id);
+    vi.advanceTimersByTime(3000);
+    expect(rows(chosen.id)).toEqual({ customer_accounts: 38, pages: 38 });
+    expect(rows(every.id)).toEqual({
+      customer_accounts: 38,
+      pages: 38 + 21,
+      projects: 21,
+      users: 12,
+    });
+    // An update that leaves the mode out keeps it, as the WFE does.
+    const kept = ok<{ connector: Connector }>(
+      call("PATCH", `${base()}/connectors/${chosen.id}`, {
+        config: { notion: { token: "", tables: ["pages", "projects"] } },
+      }),
+    ).connector;
+    expect(kept.config).toEqual({
+      notion: { token: "", tables: ["pages", "projects"], pages: rowsOnly },
+    });
+    // Its full sync ends before the next change.
+    vi.advanceTimersByTime(3000);
+    expect(rows(chosen.id)).toEqual({ pages: 21, projects: 21 });
+    const back = ok<{ connector: Connector }>(
+      call("PATCH", `${base()}/connectors/${chosen.id}`, {
+        config: {
+          notion: { token: "", tables: [], pages: "NOTION_PAGES_UNSPECIFIED" },
+        },
+      }),
+    ).connector;
+    expect(back.config).toEqual({
+      notion: { token: "", pages: "NOTION_PAGES_UNSPECIFIED" },
+    });
   });
 
   it("keeps a key's type and last four characters, never more of it", () => {
@@ -4646,6 +5209,69 @@ describe("testing and creating", () => {
   });
 });
 
+describe("a create's schedule", () => {
+  const stripe = { stripe: { apiKey: stripeKey } };
+  const createWith = (syncEverySeconds: string, config: unknown = stripe) =>
+    call("POST", `${base()}/connectors`, {
+      name: "Billing",
+      config,
+      syncEverySeconds,
+    });
+  it("creates a connection manual only, with no sync until one is asked for", () => {
+    const { connector } = ok<{ connector: Connector }>(createWith("-1"));
+    expect(connector.schedule).toMatchObject({
+      everySeconds: "-1",
+      effectiveEverySeconds: "0",
+      nextSyncAt: null,
+    });
+    expect(connector.lastSync).toBeNull();
+    vi.advanceTimersByTime(60_000);
+    expect(
+      ok<{ connector: Connector }>(
+        call("GET", `${base()}/connectors/${connector.id}`),
+      ).connector.lastSync,
+    ).toBeNull();
+    expect(syncOf(connector.id).status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
+  });
+  it("reads a create without one as the plan's interval", () => {
+    const { connector } = ok<{ connector: Connector }>(
+      call("POST", `${base()}/connectors`, { name: "Billing", config: stripe }),
+    );
+    expect(connector.schedule?.everySeconds).toBe("0");
+  });
+  it("keeps the plan's interval or a longer one", () => {
+    expect(
+      ok<{ connector: Connector }>(createWith("0")).connector.schedule
+        ?.everySeconds,
+    ).toBe("0");
+    expect(
+      ok<{ connector: Connector }>(createWith("7200")).connector.schedule
+        ?.everySeconds,
+    ).toBe("7200");
+  });
+  it("refuses an interval the backend refuses, storing nothing", () => {
+    expect(refusal(createWith("900"))).toEqual({
+      status: 400,
+      message: "Foundry Pro syncs at most every 1h0m0s",
+    });
+    expect(refusal(createWith("-2")).status).toBe(400);
+    expect(refusal(createWith("soon")).status).toBe(400);
+    expect(refusal(createWith(String(31 * 86400))).status).toBe(400);
+    expect(
+      refusal(createWith("-1", { events: { description: "Notes" } })),
+    ).toEqual({
+      status: 400,
+      message:
+        "this connection syncs as its source sends data: it has no sync interval to set",
+    });
+    expect(
+      ok<{ connectors: Connector[] }>(
+        call("GET", `${base()}/connectors`),
+      ).connectors.filter((c) => c.name === "Billing"),
+    ).toEqual([]);
+  });
+});
+
 describe("syncs", () => {
   it("queues, runs and writes each table's newest snapshot", () => {
     const c = create(pg({ tables: ["orders", "users"] }));
@@ -4657,7 +5283,9 @@ describe("syncs", () => {
       finishedAt: null,
       rowsSynced: "0",
       error: "",
+      lastProgressAt: null,
     });
+    expect(queued.nextAttemptAt).toBeTruthy();
     expect(
       refusal(call("POST", `${base()}/connectors/${c.id}:sync`, {})),
     ).toEqual({
@@ -4672,9 +5300,14 @@ describe("syncs", () => {
     expect(get()).toMatchObject({
       status: "CONNECTOR_SYNC_STATUS_RUNNING",
       attempts: 1,
+      // A running attempt read its first rows as it started, and has no
+      // next attempt, whose time would only be past.
+      nextAttemptAt: null,
     });
     expect(get().startedAt).toBeTruthy();
+    expect(get().lastProgressAt).toBe(get().startedAt);
     vi.advanceTimersByTime(2000);
+    expect(get().lastProgressAt).toBe(get().startedAt);
     expect(get()).toMatchObject({
       status: "CONNECTOR_SYNC_STATUS_SUCCEEDED",
       rowsSynced: String(9604 + 2318),
@@ -4752,6 +5385,47 @@ describe("syncs", () => {
         call("GET", `${base()}/connectors/${c.id}/syncs`),
       ).syncs.map((s) => s.id),
     ).toEqual([third.id, next.id, first.id]);
+  });
+
+  // The backend's CancelConnectorSync: a live sync ends cancelled at once,
+  // writing nothing, and the connector syncs again.
+  it("cancels a live sync before it writes, and a follow-up behind it runs next", () => {
+    const c = create(pg({ tables: ["orders"] }));
+    const cancel = (id: string, userId?: string) =>
+      call("POST", `${base()}/connector-syncs/${id}:cancel`, {}, userId);
+    const get = (id: string) =>
+      ok<{ sync: ConnectorSync }>(
+        call("GET", `${base()}/connector-syncs/${id}`),
+      ).sync;
+    const first = syncOf(c.id);
+    vi.advanceTimersByTime(1000);
+    expect(get(first.id).status).toBe("CONNECTOR_SYNC_STATUS_RUNNING");
+    const followUp = ok<{ sync: ConnectorSync }>(
+      call("POST", `${base()}/connectors/${c.id}:sync`, { followUp: true }),
+    ).sync;
+    // A member can't; an owner can, and a second cancel returns it.
+    expect(refusal(cancel(first.id, "usr_alan")).status).toBe(403);
+    const cancelled = ok<{ sync: ConnectorSync }>(cancel(first.id)).sync;
+    expect(cancelled.status).toBe("CONNECTOR_SYNC_STATUS_CANCELLED");
+    expect(cancelled.finishedAt).toBeTruthy();
+    expect(ok<{ sync: ConnectorSync }>(cancel(first.id)).sync.status).toBe(
+      "CONNECTOR_SYNC_STATUS_CANCELLED",
+    );
+    // Past its own clock it stays cancelled, having written no table, and
+    // the follow-up, whose clock started at the cancel, syncs.
+    vi.advanceTimersByTime(3000);
+    expect(get(first.id).status).toBe("CONNECTOR_SYNC_STATUS_CANCELLED");
+    expect(get(followUp.id).status).toBe("CONNECTOR_SYNC_STATUS_SUCCEEDED");
+    const tables = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector.tables;
+    expect(tables?.map((t) => t.syncId)).toEqual([followUp.id]);
+    // One that ended otherwise, or none, is refused.
+    expect(refusal(cancel(followUp.id))).toEqual({
+      status: 400,
+      message: "the sync has already ended",
+    });
+    expect(refusal(cancel("sync_none")).status).toBe(404);
   });
 
   it("gives API tables the column names found in their rows", () => {

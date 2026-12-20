@@ -54,6 +54,21 @@ func TestConnectLinksForms(t *testing.T) {
 		assert.Equal(t, "https://foundry.example/data?add=events&workspace=workspace-1", got["url"])
 		assert.Contains(t, got["next"], "it takes no credential, and the create_event_source operation makes one without the browser")
 	})
+	// A Clay source is made in its form, which gives Clay's steps; a host without the door has none.
+	t.Run("links the Clay form where the host has the door", func(t *testing.T) {
+		for _, door := range []bool{true, false} {
+			s, b := formHost(door)
+			b.kinds = append(b.kinds, &foundryv1.ConnectorKind{Kind: "clay", DisplayName: "Clay", Available: true})
+			got, errText := call(t, connect(t, s, manager()), toolFoundryConnect, map[string]any{"workspace_id": "workspace-1", "kind": "clay"})
+			if !door {
+				assert.Equal(t, `invalid_arguments: Foundry has no "clay" connector; it offers stripe, postgres`, errText)
+				continue
+			}
+			require.Empty(t, errText)
+			assert.Equal(t, "https://foundry.example/data?add=clay&workspace=workspace-1", got["url"])
+			assert.Contains(t, got["next"], "add an HTTP API column to their Clay table")
+		}
+	})
 	// A host without API sources neither names nor links one, though its catalog lists it.
 	t.Run("has no API source on a host without them", func(t *testing.T) {
 		s, _ := formHost(false)

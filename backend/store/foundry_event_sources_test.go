@@ -1782,3 +1782,67 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id26("ES-SYNC-"+tag), c.ID, c.WorkspaceID, str
 		assert.Equal(t, []string{id26("ES-SYNC-new")}, storedSyncs(t))
 	})
 }
+
+// A Clay source is an event source under its own kind: it shares API
+// sources' names and cap, takes their tokens and sends, and edits its key
+// column as the description is edited.
+func TestClaySources(t *testing.T) {
+	workspaceID := id26("ES-CLAY-WS")
+	clay := func(tag string) *model.Connector {
+		c := newEventSource(workspaceID, tag)
+		c.Kind, c.Config = model.ConnectorKindClay, json.RawMessage(`{"description":"Leads","key_column":"Domain"}`)
+		return c
+	}
+
+	t.Run("shares names and the cap with API sources", func(t *testing.T) {
+		ctx := context.Background()
+		db := newTestStore(t)
+		orders := eventSource(t, db, workspaceID, "orders")
+		taken := clay("taken")
+		taken.Name = orders.Name
+		var clash *store.EventSourceNameTakenError
+		require.ErrorAs(t, db.CreateEventSource(ctx, taken, 20), &clash)
+		assert.Equal(t, orders.ID, clash.ConnectorID)
+		require.NoError(t, db.CreateEventSource(ctx, clay("leads"), 2))
+		assert.ErrorIs(t, db.CreateEventSource(ctx, clay("third"), 2), store.ErrLimitExceeded)
+		again := newEventSource(workspaceID, "again")
+		again.Name = "Source leads"
+		require.ErrorAs(t, db.CreateEventSource(ctx, again, 20), &clash)
+	})
+
+	t.Run("takes a token and a send, and reads its state", func(t *testing.T) {
+		ctx := context.Background()
+		db := newTestStore(t)
+		eventWorkspace(t, db, workspaceID)
+		c := clay("send")
+		require.NoError(t, db.CreateEventSource(ctx, c, 20))
+		tok := &model.FoundryEventSourceToken{ID: id26("ET-clay"), WorkspaceID: workspaceID, ConnectorID: c.ID,
+			Hash: fmt.Sprintf("%064x", []byte("clay")), Prefix: "hx_ev_0a1b2c", CreatedBy: id26("USER")}
+		require.NoError(t, db.CreateFoundryEventSourceToken(ctx, tok, 10))
+		live, err := db.ValidateFoundryEventSourceToken(ctx, tok.Hash)
+		require.NoError(t, err)
+		assert.Equal(t, c.ID, live.ConnectorID)
+		out := sent(t, db, eventSend(t, c, "acme.com", `{"Domain":"acme.com","Employees":120}`))
+		assert.Equal(t, 1, out.Batch.Pieces)
+		state, err := db.EventSendState(ctx, workspaceID, c.ID)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), state.PendingPieces)
+		assert.Equal(t, c.ID, state.Connector.ID)
+	})
+
+	t.Run("edits its key column and nothing sends wrote", func(t *testing.T) {
+		ctx := context.Background()
+		db := newTestStore(t)
+		eventWorkspace(t, db, workspaceID)
+		c := clay("edit")
+		require.NoError(t, db.CreateEventSource(ctx, c, 20))
+		sent(t, db, eventSend(t, c, "o", `{"Domain":"acme.com"}`))
+		before, _, _, _ := storedEventSource(t, c)
+		column := "Website"
+		require.NoError(t, db.UpdateEventSource(ctx, workspaceID, c.ID, model.EventSourceUpdate{KeyColumn: &column}))
+		after, _, _, _ := storedEventSource(t, c)
+		assert.Equal(t, "Website", after["key_column"])
+		assert.Equal(t, before["schema"], after["schema"])
+		assert.Equal(t, "Leads", after["description"])
+	})
+}

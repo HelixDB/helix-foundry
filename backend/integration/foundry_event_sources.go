@@ -100,7 +100,7 @@ type FoundryEventSourceOutput struct {
 	PendingPieces  int64                        `json:"pending_pieces" jsonschema:"Pieces no sync has read yet."`
 	Capacity       EventSourceCapacityOutput    `json:"capacity"`
 	TokenURL       string                       `json:"token_url,omitempty" jsonschema:"The source's page in Foundry, where a person makes a send token (hx_ev_) for a sender that isn't them; no tool returns one."`
-	SendURL        string                       `json:"send_url,omitempty" jsonschema:"An app without an MCP client can POST the same pieces here, data as a JSON object, with a send token as its bearer and a client_token on every send; absent on a stamp without the HTTP endpoint."`
+	SendURL        string                       `json:"send_url,omitempty" jsonschema:"An app without an MCP client can POST the same pieces here, data as a JSON object, with a send token as its bearer and, to make a retry safe, a client_token (left out, Foundry takes the body for the send within a minute); absent on a stamp without the HTTP endpoint."`
 	PiecesSetID    string                       `json:"pieces_set_id,omitempty" jsonschema:"The source's own document set: its newest pieces as Markdown documents, which generate_ontology reads with event_sources mode extraction (document_set_ids never names it). Absent without a text field, and until a sync has made a document of a piece."`
 	Extraction     *EventSourceExtractionOutput `json:"extraction,omitempty" jsonschema:"The source's set as entity extraction reads it; present exactly when pieces_set_id is."`
 }
@@ -224,9 +224,27 @@ type ListFoundrySendSourcesOutput struct {
 	Sources      []FoundrySendSourceOutput `json:"sources"`
 }
 
-// ListFoundrySendSources lists the API sources of the Workspace the caller may send to: every one
-// for a person who may sync its connectors, and for a partner app's install (SourceSend) those its
-// grants cover, which Foundry narrows the list to.
+// EventSourceConfig is what an event source's config says of it, an API
+// source's (EventsConnectorConfig) or a Clay source's (ClayConnectorConfig)
+// alike: its description, its text field and the fields its sends learned.
+type EventSourceConfig interface {
+	GetDescription() string
+	GetTextField() string
+	GetFields() []*foundryv1.EventSourceField
+}
+
+// EventSourceConfigOf is c's event source config, of whichever kind it is,
+// or an empty one (every getter "" or nil) for any other connector's.
+func EventSourceConfigOf(c *foundryv1.ConnectorConfig) EventSourceConfig {
+	if clay := c.GetClay(); clay != nil {
+		return clay
+	}
+	return c.GetEvents()
+}
+
+// ListFoundrySendSources lists the event sources (API and Clay sources) of the Workspace the
+// caller may send to: every one for a person who may sync its connectors, and for a partner app's
+// install (SourceSend) those its grants cover, which Foundry narrows the list to.
 func (s *Service) ListFoundrySendSources(
 	ctx context.Context, identity *Identity, call *Call, input FoundryWorkspaceInput,
 ) (ListFoundrySendSourcesOutput, int, error) {
@@ -248,10 +266,10 @@ func (s *Service) ListFoundrySendSources(
 	}
 	out := ListFoundrySendSourcesOutput{ContentTrust: contentTrustUntrusted, Sources: []FoundrySendSourceOutput{}}
 	for _, c := range response.GetConnectors() {
-		if c.GetKind() != foundrymodel.ConnectorKindEvents {
+		if !foundrymodel.TakesPieces(c.GetKind()) {
 			continue
 		}
-		config := c.GetConfig().GetEvents()
+		config := EventSourceConfigOf(c.GetConfig())
 		out.Sources = append(out.Sources, FoundrySendSourceOutput{
 			ID: c.GetId(), Name: c.GetName(), Description: config.GetDescription(), TextField: config.GetTextField(), Fields: EventSourceFields(config.GetFields()),
 		})
@@ -261,7 +279,7 @@ func (s *Service) ListFoundrySendSources(
 
 type RecallInput struct {
 	WorkspaceID   string `json:"workspace_id,omitempty" jsonschema:"Helix workspace identifier. May be empty when the caller has only one workspace."`
-	EventSourceID string `json:"event_source_id" jsonschema:"The API source: a connector of kind events that has a text field."`
+	EventSourceID string `json:"event_source_id" jsonschema:"The API source: a connector of kind events or clay that has a text field."`
 	Query         string `json:"query,omitempty" jsonschema:"Words to find, separated by spaces: only the notes whose id, fields or text hold every one as a substring, whatever its case, are returned; a field is read as the note shows it, which cuts a long value. At most 200 bytes and 10 words. Leave it out for the newest notes."`
 	Limit         int32  `json:"limit,omitempty" jsonschema:"The most notes to return: at most 50, and 20 when left out."`
 }
@@ -343,7 +361,7 @@ func (s *Service) FoundryEventSource(ctx context.Context, workspaceID string, c 
 	if err != nil {
 		return nil, err
 	}
-	config := c.GetConfig().GetEvents()
+	config := EventSourceConfigOf(c.GetConfig())
 	out := &FoundryEventSourceOutput{
 		Description: config.GetDescription(), TextField: config.GetTextField(), Fields: EventSourceFields(config.GetFields()),
 		PendingPieces: batches.GetPendingPieces(), Capacity: EventSourceCapacity(batches.GetCapacity()), TokenURL: s.EventSourceTokenURL(workspaceID, c.GetId()),
@@ -358,7 +376,7 @@ func (s *Service) FoundryEventSource(ctx context.Context, workspaceID string, c 
 	}
 	i := slices.IndexFunc(sets, func(set *foundryv1.FoundryDocumentSet) bool {
 		owner := set.GetConnector()
-		return owner.GetConnectorKind() == foundrymodel.ConnectorKindEvents && owner.GetConnectorId() == c.GetId()
+		return foundrymodel.TakesPieces(owner.GetConnectorKind()) && owner.GetConnectorId() == c.GetId()
 	})
 	if i < 0 {
 		return out, nil
@@ -448,7 +466,7 @@ func (s *Service) EventSourceIDs(
 			return EventSourceRefs{}, err
 		}
 		for _, c := range connectors.GetConnectors() {
-			if c.GetKind() == foundrymodel.ConnectorKindEvents {
+			if foundrymodel.TakesPieces(c.GetKind()) {
 				sources.connectors[c.GetId()] = true
 			}
 		}
@@ -460,7 +478,7 @@ func (s *Service) EventSourceIDs(
 		}
 	}
 	for _, set := range listed.GetSets() {
-		if owner := set.GetConnector(); owner.GetConnectorKind() == foundrymodel.ConnectorKindEvents {
+		if owner := set.GetConnector(); foundrymodel.TakesPieces(owner.GetConnectorKind()) {
 			sources.sets[set.GetId()] = owner.GetConnectorId()
 		}
 	}
@@ -493,7 +511,7 @@ type CreateEventSourceResult struct {
 	// TokenURL is where a person makes the source a send token; empty on a stamp that doesn't name
 	// the website.
 	TokenURL string `json:"token_url"`
-	SendURL  string `json:"send_url,omitempty" jsonschema:"An app without an MCP client can POST the same pieces here, data as a JSON object, with a send token as its bearer and a client_token on every send; absent on a stamp without the HTTP endpoint."`
+	SendURL  string `json:"send_url,omitempty" jsonschema:"An app without an MCP client can POST the same pieces here, data as a JSON object, with a send token as its bearer and, to make a retry safe, a client_token (left out, Foundry takes the body for the send within a minute); absent on a stamp without the HTTP endpoint."`
 	SendTool string `json:"send_tool"`
 }
 
@@ -508,7 +526,7 @@ func (o CreateEventSourceOperation) Execute(ctx context.Context, s *Service, _ *
 		return nil, err
 	}
 	c := response.GetConnector()
-	config := c.GetConfig().GetEvents()
+	config := EventSourceConfigOf(c.GetConfig())
 	return CreateEventSourceResult{
 		EventSource: EventSourceOutput{
 			ID: c.GetId(), Name: c.GetName(), Description: config.GetDescription(), TextField: config.GetTextField(), Fields: EventSourceFields(config.GetFields()),

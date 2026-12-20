@@ -156,6 +156,70 @@ test("says why a sign-in was declined, and tries the same one again", async ({
   );
 });
 
+/** Picks manual only on a new connection's form: automatic is the default. */
+async function chooseManual(page: Page) {
+  const syncs = addData(page).getByRole("radiogroup", { name: "How it syncs" });
+  await expect(
+    syncs.getByRole("radio", { name: "Sync automatically" }),
+  ).toHaveAttribute("aria-checked", "true");
+  await syncs
+    .getByRole("radio", { name: "Only when I press Sync now" })
+    .click();
+}
+
+/** The connection a sign-in just opened is manual only, with no sync. */
+async function expectManualOnly(page: Page) {
+  await expect(page).toHaveURL(/\/data\/connections\/conn_\w+$/);
+  const id = new URL(page.url()).pathname.split("/").pop()!;
+  await expect(
+    page.getByText(/Connected .+\. Nothing syncs until you press Sync now/),
+  ).toBeVisible();
+  await expect(page.locator(".hf-kv")).toContainText(
+    "Only when you press Sync now",
+  );
+  const { connector } = await (
+    await page.request.get(
+      `/papi/v1/workspaces/ws_acme/foundry/connectors/${id}`,
+    )
+  ).json();
+  expect(connector.schedule.everySeconds).toBe("-1");
+  expect(connector.lastSync).toBeFalsy();
+  const calls = (await mock.stats()).requests;
+  expect(calls.filter((r) => r.includes(":finish"))).toHaveLength(1);
+  expect(calls.filter((r) => r.includes(":sync"))).toHaveLength(0);
+  return id;
+}
+
+test("makes a connection signed in from Data manual only when asked", async ({
+  page,
+}) => {
+  await signIn(page);
+  await openForm(page, "Linear");
+  await chooseManual(page);
+  await addData(page)
+    .getByRole("button", { name: "Connect with Linear" })
+    .click();
+  await consent(page, "Authorize");
+  await expectManualOnly(page);
+});
+
+test("makes an agent's sign-in connection manual only when asked", async ({
+  page,
+}) => {
+  await signIn(page);
+  const s = await agentSignIn(page, "ws_acme", { kind: "linear" });
+  await page.goto(`/data?add=linear&sign_in=${s.id}&workspace=ws_acme`);
+  await expect(addData(page)).toContainText(
+    "Your agent asked to connect Linear to Acme.",
+  );
+  await chooseManual(page);
+  await addData(page)
+    .getByRole("button", { name: "Connect with Linear" })
+    .click();
+  await consent(page, "Authorize");
+  await expectManualOnly(page);
+});
+
 /** The client tokens of the sign-ins this page starts, in order. */
 function startTokens(page: Page) {
   const tokens: string[] = [];
@@ -508,7 +572,7 @@ test("lets another admin narrow a connector that reads every repository", async 
   await alan.getByRole("button", { name: "Connection actions" }).click();
   await alan.getByRole("menuitem", { name: "Edit connection" }).click();
   const edit = addData(alan);
-  await edit.getByLabel("Repositories").fill("acme/api");
+  await edit.getByRole("textbox", { name: /^Repositories/ }).fill("acme/api");
   await expect(edit.getByRole("alert")).toHaveCount(0);
   const save = alan.waitForResponse(
     (r) => r.request().method() === "PATCH" && r.url().includes(id),
@@ -872,6 +936,34 @@ test("installs Helix Foundry on GitHub where a new connection reads nothing, and
   expect(
     (await mock.stats()).requests.filter((r) => r.includes(":sync")),
   ).toHaveLength(syncs);
+});
+
+test("installs Helix Foundry on GitHub for a manual-only connection without syncing it", async ({
+  page,
+}) => {
+  await signIn(page);
+  await mock.configure({ githubInstalled: false });
+  await openForm(page, "GitHub");
+  await chooseManual(page);
+  await addData(page)
+    .getByRole("button", { name: "Connect with GitHub" })
+    .click();
+  await consent(page, "Authorize");
+  const id = await expectManualOnly(page);
+  const step = page.getByRole("status").filter({
+    hasText: "Install Helix Foundry on GitHub",
+  });
+  await installOnGitHub(page, step);
+  await expect(page).toHaveURL(new RegExp(`/data/connections/${id}$`));
+  await expect(
+    page.getByText(
+      "Helix Foundry is installed on GitHub. Press Sync now to read its repositories",
+    ),
+  ).toBeVisible();
+  expect(
+    (await mock.stats()).requests.filter((r) => r.includes(":sync")),
+  ).toHaveLength(0);
+  expect(await lastSync(page, id)).toBeUndefined();
 });
 
 test("stops a sign-in from the wizard at GitHub's install step, and comes back to the wizard with it chosen", async ({

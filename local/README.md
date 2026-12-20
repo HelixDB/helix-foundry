@@ -29,6 +29,7 @@ It opens in your first workspace, **My workspace**, made as the install first st
 | `storage`        | S3-compatible store (SeaweedFS) for synced tables and documents, on 127.0.0.1:8333 for uploads. |
 | `mysql`          | Foundry's database.                                                                             |
 | `helix`          | HelixDB (the public helix-db image): one database every ontology's loads share.                 |
+| `helix-ready`    | Waits, each start, until HelixDB answers ready, then exits; `foundry` starts after it.          |
 | `acme-db`        | PostgreSQL holding Acme Corp, the made-up sample company Use the sample connects to; no volume. |
 | `ollama`         | Ollama, and `ollama-pull`, which downloads its model: with the `ollama` profile only.           |
 | `init-secrets`   | Writes the install's secrets into the `secrets` volume once, then exits, before the rest start. |
@@ -101,6 +102,20 @@ A read stopped at a cap fails its step, which says which cap and its value, and 
 
 To change one, set its variable in `local/.env` (`local/.env.example` lists them) and run `docker compose up -d` again. A read's wall time past the Helix timeout helps only a read of several requests, so change both together. The question's lease, `FOUNDRY_ASK_LEASE` (5 minutes), must stay at least twice the Helix timeout, or foundry won't start: past 150 s, raise it too. More matches take more memory, and the answer to one Helix request is at most 32 MiB. These caps need `foundry` 0.1.2 and `ontology-agent` 0.1.1 or newer: older images read every question with the agent's own caps.
 
+## Loads
+
+Each request a load sends HelixDB ends at `FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS` (60 s). On a large load, or a machine where HelixDB answers slowly, a request can run past it; the attempt then stops and Helix retries it, and the load's error says which part timed out:
+
+| The load says                                                                                                                       | What timed out                                                                                                                                                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `the rows were written, but the constraint sweep after the write timed out (the store did not answer within 60s); Helix will retry` | The check of the version's rules over the entities the load created, which reads them and records their rule breaks, after the rows landed: it didn't finish. See below for which fix applies. |
+| `the rows were written, but the constraint sweep after the write could not reach the database; Helix will retry`                    | The same check, failing otherwise (a connection refused or reset, an error answer): a longer timeout doesn't help.                                                                             |
+| `a write may not have landed; Helix will retry once the database settles`                                                           | A write itself: the retry waits until it has landed or not.                                                                                                                                    |
+
+A timeout has two fixes. Loads at once share one HelixDB, which writes one at a time, and each request's deadline: if the attempt that timed out ran beside other loads, set `FOUNDRY_LOADS_AT_ONCE=1` first ([Limits](#limits)) and let Helix retry it alone. If a load times out running alone, give each request longer.
+
+To give each request longer, set `FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS` in `local/.env` and raise `FOUNDRY_GRAPH_LEASE` and `FOUNDRY_GRAPH_RETRY_BACKOFF` (2 minutes each) to at least twice it, then run `docker compose up -d` again. Under twice the timeout, foundry won't start, and `docker compose logs foundry` says which to raise and to what: the lease is how long a load's attempt stays its own without a renewal (an attempt stops writing a timeout before it could lapse), and the backoff the first retry's wait, doubling after (a write that timed out has landed or not before the retry reads). The same timeout bounds each Helix request of a revision (the ontology worker's) and of a self-healing audit (the heal worker's), so a longer one lets those wait longer too. The review cards index reads through the same timeout, and holds a claim of the documents it reads for twice it once that is over 2 minutes, so a slow read still stores its cards.
+
 ## Limits
 
 What an install spends and how much it runs at once are set in `local/.env` (`local/.env.example` lists each with its default); run `docker compose up -d` again after a change.
@@ -111,7 +126,7 @@ What an install spends and how much it runs at once are set in `local/.env` (`lo
 
 | Variable                         | Default | What it is                                                                                                                                                                                                                                                      |
 | -------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FOUNDRY_LOADS_AT_ONCE`          | 3       | Loads at once, each of another ontology: a second load of one ontology waits for the first.                                                                                                                                                                     |
+| `FOUNDRY_LOADS_AT_ONCE`          | 3       | Loads at once, each of another ontology: a second load of one ontology waits for the first. They share one HelixDB and its deadline for each request: on a load timeout, see [Loads](#loads) for when to set it to 1.                                           |
 | `FOUNDRY_LOAD_DOCUMENTS_AT_ONCE` | 12      | Documents one load reads at once. On a model server taking one call at a time (Ollama), lower it and loads.                                                                                                                                                     |
 | `FOUNDRY_AGENT_TURNS`            | 8       | The ontology agent's drafting turns and load calls at once: at least loads at once plus 4, for two drafts at once, a revision and an enrichment measure.                                                                                                        |
 | `FOUNDRY_SYNCS_AT_ONCE`          | 3       | Syncs at once, all of them of the one workspace if need be.                                                                                                                                                                                                     |
@@ -208,6 +223,26 @@ The bundled HelixDB tells Helix how its queries run: each query's shape with eve
 
 To turn both off, set `FOUNDRY_TELEMETRY=off` (or `DO_NOT_TRACK=1`) in `local/.env` and run `docker compose up -d`. A browser with Do Not Track or Global Privacy Control on sends nothing from the site either way.
 
+## Email
+
+Foundry sends no email until you give it an SMTP server. Then it emails you only what you asked for: that an ontology's first draft is loaded and ready to ask (or waits on its agent's questions), and what an agent's email step found, or that the agent paused. It never sends Helix's own follow-ups or reminders, and its emails are signed Foundry. Nothing goes to Helix.
+
+Set these in `local/.env` and run `docker compose up -d`:
+
+```sh
+FOUNDRY_SMTP_HOST=smtp.example.com
+FOUNDRY_SMTP_USERNAME=foundry@example.com
+FOUNDRY_SMTP_PASSWORD=your-app-password
+FOUNDRY_SMTP_FROM="Foundry <foundry@example.com>"
+FOUNDRY_SMTP_TO=you@example.com
+```
+
+- **`FOUNDRY_SMTP_TO`** is required: this install's owner has no email address of its own (Foundry calls it `owner@localhost`). Every email goes there.
+- **`FOUNDRY_SMTP_TLS`** is `starttls` (the default, port 587), `tls` (TLS from the first byte, port 465) or `none`. Foundry refuses a server that doesn't offer STARTTLS rather than send in the clear, and checks its certificate. `none` is for a relay you trust on your own network (port 25), and takes no username or password. `FOUNDRY_SMTP_PORT` sets another port.
+- **The password** never reaches Foundry's environment: the first service writes it into the `secrets` volume (`smtp-password`), replaces it when you change it (`docker compose up -d` runs it again; Foundry reads the file at every send, so it uses the new one without a restart), and keeps it when you remove the line. Use an app password where your provider has them (Gmail, Microsoft 365, Fastmail).
+
+Foundry won't start with a setting it can't use (a sender or address that isn't one, a username without a password, a password over `none`), and says why in `docker compose logs foundry`. As it starts it checks it can sign in to the server and logs whether it could; it starts either way. Links in the emails open this install's site, `http://localhost:3000`, so they work on this computer. To turn email off, unset `FOUNDRY_SMTP_HOST`.
+
 ## Slack (through Helix)
 
 Founder answers in Slack through Helix's own Slack app, Helix Foundry. Slack can't reach a computer behind your router, so Helix holds the app's install and relays between Slack and this install. It needs a Helix account that owns or administers a Helix workspace, and `foundry` 0.1.5 and `foundry-site` 0.1.6 or newer. It is off until you link: unlinked, Foundry only checks its own database for a link, and nothing reaches Helix. `FOUNDRY_TELEMETRY` doesn't control it.
@@ -273,6 +308,42 @@ done
 ```
 
 A sync whose attempt failed stays `CONNECTOR_SYNC_STATUS_QUEUED` and retries by itself (its `attempts`, `error` and `nextAttemptAt` say why and when); `FAILED` is final. `"full":true` reads every table in full; without it, a sync reads only what changed where the connection can tell. Without `followUp`, a request while a sync is queued or running is refused with 409 (`ALREADY_EXISTS`). The key may start a sync of a connection its grants hold in full (a `KIND_CONNECTOR` or `KIND_WORKSPACE` target, on a connection that doesn't limit its items to their readers, as Slack does) and read that connection's syncs; any other connection's sync is 404, and the list of syncs is refused. The owner token may do the same without a key.
+
+## Delete a workspace
+
+A workspace made to try a connector can be deleted with what it connected, leaving the install's other workspaces as they are. Only the owner token deletes one; an agent's key is refused with 403, whichever workspace it belongs to. With the owner token loaded as in [Connect your agent](#connect-your-agent), and the ID from `GET /v1/workspaces`:
+
+```sh
+curl --fail-with-body -X DELETE http://localhost:8081/v1/workspaces/WORKSPACE_ID \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN"
+```
+
+It answers the workspace with `"status":"RESOURCE_STATUS_DELETED"`. From then on the workspace is gone from every list and page, every call that names it is refused with 403 (its connectors' syncs too), and its agents' keys sign in no more. Its connectors are deleted with their tables and the documents their syncs wrote, whose files the sync worker removes from the store; its agents are paused, its own AI keys and public dashboard links dropped, and its Slack ended (the Helix Foundry app added through Helix answers for it no more, and its link to Helix is revoked: unlink it in Connectors › Slack first to tell Helix too). Its projects and databases are deleted with it. Its slug, and its databases' slugs, are free for new ones. Nothing else is deleted: documents uploaded to it stay in the store, out of reach.
+
+The delete is refused (400, `FAILED_PRECONDITION`, saying why) and changes nothing while:
+
+- the workspace has ontologies: delete each first (its page's Delete, or `DELETE /v1/workspaces/WORKSPACE_ID/foundry/ontologies/ONTOLOGY_ID`), which deletes what its loads wrote to the database, then delete the workspace once that is done (it is refused until then, and each refusal tries again what failed of those deletes);
+- a sync of one of its connectors is queued or running: delete it again once the sync ends.
+
+A sync that started just as the delete began is waited for a few seconds; if it is still running the call answers 409 (`ABORTED`), the workspace stays out of the lists, every call that names it is refused and none of its connectors syncs again, and the same request finishes the delete once the sync ends. A delete refused once it had begun (an ontology made just as it began) leaves the workspace as it was, so the ontology can be deleted first. A team install has one workspace and refuses the call.
+
+## Hold an ontology's refreshes
+
+An ontology refreshes by itself (`autoRefresh`, on by default): when a sync changes a table its current load reads, it loads the current version again. To change a connection without that reaching the current load (say, drop a table and generate a version that no longer maps it), turn one ontology's refresh off first, with the owner token loaded as in [Connect your agent](#connect-your-agent) and the IDs from `GET /v1/workspaces` and `GET /v1/workspaces/WORKSPACE_ID/foundry/ontologies`:
+
+```sh
+curl --fail-with-body -X PATCH http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/ontologies/ONTOLOGY_ID \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"autoRefresh":false}'
+```
+
+Its `autoRefresh` then reads `false` and a refresh it owed is forgotten (`refreshDueAt` is unset); later syncs owe it none, while other ontologies refresh as before. A refresh already queued or running still runs: once due, a refresh is queued within moments of the sync that owed it, so turn refresh off before the sync. To stop one that is still being written, cancel its load (the Loads page's Cancel load, or the call below with its id from `GET .../loads`): what it wrote is deleted and the current load keeps serving. Loads you start yourself still run, and so does the one full reload a release may owe every current load at its first start. `{"autoRefresh":true}` turns it back on: the next sync that changes a table it reads owes a refresh again. An agent's key may not change it.
+
+```sh
+curl --fail-with-body -X POST http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/ontologies/ONTOLOGY_ID/loads/LOAD_ID:cancel \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN"
+```
 
 ## Ports
 
@@ -360,7 +431,7 @@ curl --fail-with-body -X PUT http://localhost:8081/v1/workspaces/WORKSPACE_ID/fo
   -d '{"principal":{"kind":"KIND_SERVICE_CREDENTIAL","id":"CREDENTIAL_ID"},"targets":[{"kind":"KIND_DOCUMENT_SET","documentSetId":"DOCUMENT_SET_ID"}],"workflows":false}'
 ```
 
-This replaces the credential's source grants; list every set it should retain. Set `workflows:false` for a read-and-ask-only agent; otherwise the workspace's Usage default applies (on for a new credential). A `KIND_WORKSPACE` target grants all sources in this workspace, including future ones. Source restrictions apply to graph reads, questions and document text, including reads by a known document ID. Ontology reads require a current load that the grants cover; restricted credentials cannot browse the owner's workspaces or create or upload documents.
+This replaces the credential's source grants; list every set it should retain. Set `workflows:false` for a read-and-ask-only agent; otherwise the workspace's Usage default applies (on for a new credential). A `KIND_WORKSPACE` target grants all sources in this workspace, including future ones. Source restrictions apply to graph reads, questions and document text, including reads by a known document ID. Ontology reads require a current load that the grants cover; restricted credentials cannot browse the owner's workspaces or create or upload documents. Listing ontologies (`helix_foundry_list_ontologies`, `GET /v1/ontologies`) gives such a credential no `documents` count, even when its grants cover the whole load: absent means unknown, not none. Where it is given, it counts the documents in the sets the ontology's version reads, not those a load extracted.
 
 List credentials with `GET /v1/workspaces/WORKSPACE_ID/service-credentials`. Revoke one with `DELETE /v1/workspaces/WORKSPACE_ID/service-credentials/CREDENTIAL_ID`, using the owner's bearer. Revocation, expiration and source-grant changes are checked on subsequent calls; removing every grant does not restore owner access. No restart is needed.
 

@@ -17,6 +17,9 @@ import (
 	"time"
 	_ "time/tzdata" // the accounts' time zones, wherever Helix runs
 
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/time/rate"
 )
@@ -24,11 +27,11 @@ import (
 // The klaviyo kind reads a Klaviyo account with a private API key (pk_…):
 // its account, profiles, lists and their members, segments and the members
 // of chosen ones, campaigns (their audiences, messages and variations),
-// flows (their actions and messages), metrics, the events of chosen
-// metrics (Placed Order by default), and four reports by day or by
-// message from a history start: campaign message statistics, flow message
-// statistics by day, segment membership by day and every metric's count,
-// value and uniques by day.
+// flows, live and archived (their actions and messages), metrics, the
+// events of chosen metrics (Placed Order by default), and four reports by
+// day or by message from a history start: campaign message statistics,
+// flow message statistics by day, segment membership by day and every
+// metric's count, value and uniques by day. A report is read page by page.
 //
 // Objects are followed by their last change (klaviyo_changes.go). Klaviyo
 // lists no deletes, so a deleted profile, campaign or flow, and a profile
@@ -880,52 +883,98 @@ func (r klaviyoRead) campaignMessages(ctx context.Context, filter string, change
 // have flow messages.
 var klaviyoSendActions = []string{"send-email", "send-sms", "send-mobile-push", "send-webhook", "send-internal-alert", "send-whatsapp"}
 
-// flows writes the flows filter names (empty: all of them), their actions
-// (included with them) and their send actions' messages (one listing an
-// action, only when r writes flow_messages); changed replaces each flow's
-// actions and messages in a change read.
+// flows writes the flows filter names (empty: all of them), live and
+// archived (Klaviyo lists archived flows only when asked for them), their
+// actions and their send actions' messages (one listing an action, only
+// when r writes flow_messages); changed replaces each flow's actions and
+// messages in a change read. A flow's actions come included with it; one
+// whose actions aren't all included has them listed on their own.
 func (r klaviyoRead) flows(ctx context.Context, filter string, changed bool) error {
-	query := url.Values{"include": {"flow-actions"}, "page[size]": {fmt.Sprint(min(50, klaviyoPageCap))}}
-	if filter != "" {
-		// Klaviyo refuses a date filter on flows unless the sort is by the
-		// same field ("sort field must also match or be omitted", though
-		// omitting it is refused too).
-		query.Set("filter", filter)
-		query.Set("sort", "updated")
-	}
 	type send struct{ action, flow string }
 	var sends []send
-	err := r.c.list(ctx, "/api/flows", query, func(p klaviyoPage) error {
-		actions := p.included("flow-action")
-		for _, flow := range p.Data {
-			if err := r.put("flows", klaviyoFlowRow(flow)); err != nil {
+	// writeActions writes a flow's actions and keeps its sends.
+	writeActions := func(flow string, actions []klaviyoResource) error {
+		for _, a := range actions {
+			row := klaviyoActionRow(flow, a)
+			if err := r.put("flow_actions", row); err != nil {
 				return err
 			}
-			if changed {
-				for _, table := range []string{"flow_actions", "flow_messages"} {
-					if err := r.deleteWhere(table, "flow_id", flow.ID); err != nil {
-						return err
-					}
-				}
-			}
-			for _, id := range flow.many("flow-actions") {
-				a, ok := actions[id]
-				if !ok {
-					continue
-				}
-				row := klaviyoActionRow(flow.ID, a)
-				if err := r.put("flow_actions", row); err != nil {
-					return err
-				}
-				if slices.Contains(klaviyoSendActions, klaviyoText(row["action_type"])) {
-					sends = append(sends, send{a.ID, flow.ID})
-				}
+			if slices.Contains(klaviyoSendActions, klaviyoText(row["action_type"])) {
+				sends = append(sends, send{a.ID, flow})
 			}
 		}
 		return nil
-	})
-	if err != nil || r.write["flow_messages"] == nil {
-		return err
+	}
+	for _, archived := range []bool{false, true} {
+		query := url.Values{"include": {"flow-actions"}, "page[size]": {fmt.Sprint(min(50, klaviyoPageCap))}}
+		var terms []string
+		if archived {
+			terms = append(terms, "equals(archived,true)")
+		}
+		if filter != "" {
+			// Klaviyo refuses a date filter on flows unless the sort is by
+			// the same field ("sort field must also match or be omitted",
+			// though omitting it is refused too).
+			terms = append(terms, filter)
+			query.Set("sort", "updated")
+		}
+		if len(terms) > 0 {
+			query.Set("filter", strings.Join(terms, ","))
+		}
+		var partial []string
+		err := r.c.list(ctx, "/api/flows", query, func(p klaviyoPage) error {
+			included := p.included("flow-action")
+			for _, flow := range p.Data {
+				if err := r.put("flows", klaviyoFlowRow(flow)); err != nil {
+					return err
+				}
+				if changed {
+					for _, table := range []string{"flow_actions", "flow_messages"} {
+						if err := r.deleteWhere(table, "flow_id", flow.ID); err != nil {
+							return err
+						}
+					}
+				}
+				ids := flow.many("flow-actions")
+				actions := make([]klaviyoResource, 0, len(ids))
+				for _, id := range ids {
+					if a, ok := included[id]; ok {
+						actions = append(actions, a)
+					}
+				}
+				if len(actions) < len(ids) {
+					partial = append(partial, flow.ID)
+					continue
+				}
+				if err := writeActions(flow.ID, actions); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		for _, flow := range partial {
+			var actions []klaviyoResource
+			err := r.c.list(ctx, "/api/flows/"+url.PathEscape(flow)+"/flow-actions",
+				url.Values{"page[size]": {fmt.Sprint(min(50, klaviyoPageCap))}}, func(p klaviyoPage) error {
+					actions = append(actions, p.Data...)
+					return nil
+				})
+			if errors.Is(err, errKlaviyoNotFound) {
+				continue // the flow was deleted since it was listed
+			}
+			if err != nil {
+				return err
+			}
+			if err := writeActions(flow, actions); err != nil {
+				return err
+			}
+		}
+	}
+	if r.write["flow_messages"] == nil {
+		return nil
 	}
 	for _, s := range sends {
 		err := r.c.list(ctx, "/api/flow-actions/"+url.PathEscape(s.action)+"/flow-messages",
@@ -1139,8 +1188,9 @@ func klaviyoFill(row map[string]any, names []string, value func(string) any) boo
 	return kept
 }
 
-// klaviyoReport is a report's answer: each group's statistics (a value, or
-// a series by date_times) and the series' dates.
+// klaviyoReport is one page of a report's answer: each group's statistics
+// (a value, or a series by date_times), the series' dates, and the next
+// page's link.
 type klaviyoReport struct {
 	Data struct {
 		Attributes struct {
@@ -1151,13 +1201,79 @@ type klaviyoReport struct {
 			DateTimes []string `json:"date_times"`
 		} `json:"attributes"`
 	} `json:"data"`
+	Links klaviyoLinks `json:"links"`
+}
+
+// klaviyoMessagesUndated counts the campaign messages a read left out of
+// campaign_message_stats for want of a send time it reads (campaignStats).
+var klaviyoMessagesUndated = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "foundry_connector_klaviyo_messages_undated_total",
+	Help: "Klaviyo campaign messages sent or being sent that a read left out of campaign_message_stats because Klaviyo gave no send time Helix reads.",
+})
+
+// klaviyoSentStatuses are the statuses of campaign messages that may have
+// reached recipients: one cancelled while it was sent did too.
+var klaviyoSentStatuses = []string{"sent", "sending", "cancelled"}
+
+// klaviyoDating is how klaviyoSentAt dates a campaign message.
+type klaviyoDating int
+
+const (
+	// klaviyoDated is a message dated by a send time.
+	klaviyoDated klaviyoDating = iota
+	// klaviyoNeverSent is a cancelled message with no send time, cancelled
+	// before it was scheduled.
+	klaviyoNeverSent
+	// klaviyoUndated is any other message without a send time Helix reads.
+	klaviyoUndated
+)
+
+// klaviyoSentAt is when a campaign message was sent: its send time, else
+// the first of its variations' send times (send_times, keyed by variation
+// id, each a time or a send-time object's datetime: an A/B send-time test
+// or send-time optimization has no one send time). A message with neither
+// is never dated by a guess that would leave its sends out of its report:
+// a cancelled one is klaviyoNeverSent, any other klaviyoUndated, with why.
+func klaviyoSentAt(m klaviyoResource) (at time.Time, dating klaviyoDating, why string) {
+	if sent, err := time.Parse(time.RFC3339, klaviyoString(m.Attributes, "definition", "send_options", "send_time")); err == nil {
+		return sent, klaviyoDated, ""
+	}
+	times, _ := klaviyoValue(m.Attributes, "definition", "send_options", "send_times").(map[string]any)
+	for _, v := range times {
+		if v == nil { // a variation not scheduled
+			continue
+		}
+		text := klaviyoText(v)
+		if object, isObject := v.(map[string]any); isObject {
+			text = klaviyoText(object["datetime"])
+		}
+		t, err := time.Parse(time.RFC3339, text)
+		if err != nil {
+			return time.Time{}, klaviyoUndated, fmt.Sprintf("a send time Helix can't read (%v)", v)
+		}
+		if at.IsZero() || t.Before(at) {
+			at = t
+		}
+	}
+	switch {
+	case !at.IsZero():
+		return at, klaviyoDated, ""
+	case klaviyoString(m.Attributes, "definition", "status") == "cancelled":
+		return time.Time{}, klaviyoNeverSent, ""
+	}
+	return time.Time{}, klaviyoUndated, "no send time"
 }
 
 // campaignStats writes each campaign message's statistics by channel, of
-// messages sent from from's day. Messages are read in batches of up to 100
-// sent within klaviyoBatchSpan days, each batch one report whose year
-// starts the day before its first send, so every message is in exactly one
-// report however Klaviyo dates its sends.
+// messages sent, being sent or cancelled from from's day to the report's
+// end (klaviyoSentAt). A message Helix can't date (klaviyoUndated) is in
+// no report: it is left out of the table alone, logged and counted
+// (klaviyoMessagesUndated), so one shape Helix doesn't read never stops
+// the rest of the account's sync.
+// Messages are read in batches of up to 100 sent within klaviyoBatchSpan
+// days, each batch one report whose year starts the day before its first
+// send, so every message is in exactly one report however Klaviyo dates
+// its sends.
 func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 	first, end := r.days(from)
 	type sent struct {
@@ -1165,18 +1281,37 @@ func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 		at time.Time
 	}
 	var messages []sent
-	query := url.Values{"filter": {`equals(status,"sent")`}, "page[size]": {fmt.Sprint(min(100, klaviyoPageCap))}}
-	err := r.c.list(ctx, "/api/campaign-messages", query, func(p klaviyoPage) error {
-		for _, m := range p.Data {
-			at, err := time.Parse(time.RFC3339, klaviyoString(m.Attributes, "definition", "send_options", "send_time"))
-			if err == nil && !at.Before(first) {
-				messages = append(messages, sent{m.ID, at})
+	seen := map[string]bool{} // a message whose status moved mid-read is listed twice
+	var undated []string
+	for _, status := range klaviyoSentStatuses {
+		query := url.Values{"filter": {`equals(status,"` + status + `")`}, "page[size]": {fmt.Sprint(min(100, klaviyoPageCap))}}
+		err := r.c.list(ctx, "/api/campaign-messages", query, func(p klaviyoPage) error {
+			for _, m := range p.Data {
+				if seen[m.ID] {
+					continue
+				}
+				at, dating, why := klaviyoSentAt(m)
+				switch {
+				case dating == klaviyoUndated:
+					seen[m.ID] = true
+					undated = append(undated, m.ID+": "+why)
+				// A message dated past the report's end, a cancelled one
+				// that was scheduled ahead, has no statistics yet.
+				case dating == klaviyoDated && !at.Before(first) && !at.After(end):
+					seen[m.ID] = true
+					messages = append(messages, sent{m.ID, at})
+				}
 			}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
-		return nil
-	})
-	if err != nil {
-		return err
+	}
+	if len(undated) > 0 {
+		klaviyoMessagesUndated.Add(float64(len(undated)))
+		log.From(ctx).Warn("klaviyo: campaign messages without a send time Helix reads are left out of campaign_message_stats",
+			"skipped", len(undated), "messages", undated[:min(len(undated), 10)])
 	}
 	slices.SortFunc(messages, func(a, b sent) int { return cmp.Or(a.at.Compare(b.at), strings.Compare(a.id, b.id)) })
 	for len(messages) > 0 {
@@ -1189,21 +1324,23 @@ func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 			ids[i] = messages[i].id
 		}
 		start := messages[0].at.UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)
-		var out klaviyoReport
 		attributes := map[string]any{"statistics": append(slices.Clone(klaviyoStatistics), klaviyoTextStatistics...),
 			"timeframe":            map[string]string{"start": klaviyoDay(start), "end": klaviyoDay(klaviyoEarlier(start.AddDate(0, 0, 364), end))},
 			"conversion_metric_id": r.s.ConversionMetricID,
 			"filter":               "contains-any(campaign_message_id," + string(encodeJSON(ids)) + ")"}
-		if err := r.c.post(ctx, "/api/campaign-values-reports", "campaign-values-report", attributes, &out); err != nil {
-			return err
-		}
-		for _, result := range out.Data.Attributes.Results {
-			row := map[string]any{"campaign_message_id": klaviyoText(result.Groupings["campaign_message_id"]),
-				"send_channel": klaviyoText(result.Groupings["send_channel"]), "campaign_id": klaviyoNull(result.Groupings["campaign_id"])}
-			klaviyoFill(row, append(slices.Clone(klaviyoStatistics), klaviyoTextStatistics...), func(name string) any { return result.Statistics[name] })
-			if err := r.put("campaign_message_stats", row); err != nil {
-				return err
+		err := r.c.report(ctx, "/api/campaign-values-reports", "campaign-values-report", attributes, func(out klaviyoReport) error {
+			for _, result := range out.Data.Attributes.Results {
+				row := map[string]any{"campaign_message_id": klaviyoText(result.Groupings["campaign_message_id"]),
+					"send_channel": klaviyoText(result.Groupings["send_channel"]), "campaign_id": klaviyoNull(result.Groupings["campaign_id"])}
+				klaviyoFill(row, append(slices.Clone(klaviyoStatistics), klaviyoTextStatistics...), func(name string) any { return result.Statistics[name] })
+				if err := r.put("campaign_message_stats", row); err != nil {
+					return err
+				}
 			}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
 		messages = messages[n:]
 	}
@@ -1216,29 +1353,31 @@ func (r klaviyoRead) flowDaily(ctx context.Context, from time.Time) error {
 	first, end := r.days(from)
 	for day := first; day.Before(end); day = day.AddDate(0, 0, klaviyoSeriesDays) {
 		last := klaviyoEarlier(day.AddDate(0, 0, klaviyoSeriesDays), end)
-		var out klaviyoReport
 		attributes := map[string]any{"statistics": klaviyoStatistics, "interval": "daily",
 			"timeframe":            map[string]string{"start": klaviyoDay(day), "end": klaviyoDay(last)},
 			"conversion_metric_id": r.s.ConversionMetricID}
-		if err := r.c.post(ctx, "/api/flow-series-reports", "flow-series-report", attributes, &out); err != nil {
-			return err
-		}
-		for _, result := range out.Data.Attributes.Results {
-			for i, at := range out.Data.Attributes.DateTimes {
-				date, ok := klaviyoDate(at, day, last)
-				if !ok {
-					continue
-				}
-				row := map[string]any{"flow_message_id": klaviyoText(result.Groupings["flow_message_id"]),
-					"send_channel": klaviyoText(result.Groupings["send_channel"]), "date": date,
-					"flow_id": klaviyoNull(result.Groupings["flow_id"])}
-				if !klaviyoFill(row, klaviyoStatistics, func(name string) any { return klaviyoAt(klaviyoSeries(result.Statistics[name]), i) }) {
-					continue
-				}
-				if err := r.put("flow_message_daily", row); err != nil {
-					return err
+		err := r.c.report(ctx, "/api/flow-series-reports", "flow-series-report", attributes, func(out klaviyoReport) error {
+			for _, result := range out.Data.Attributes.Results {
+				for i, at := range out.Data.Attributes.DateTimes {
+					date, ok := klaviyoDate(at, day, last)
+					if !ok {
+						continue
+					}
+					row := map[string]any{"flow_message_id": klaviyoText(result.Groupings["flow_message_id"]),
+						"send_channel": klaviyoText(result.Groupings["send_channel"]), "date": date,
+						"flow_id": klaviyoNull(result.Groupings["flow_id"])}
+					if !klaviyoFill(row, klaviyoStatistics, func(name string) any { return klaviyoAt(klaviyoSeries(result.Statistics[name]), i) }) {
+						continue
+					}
+					if err := r.put("flow_message_daily", row); err != nil {
+						return err
+					}
 				}
 			}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
 	}
 	return nil
@@ -1263,27 +1402,29 @@ func (r klaviyoRead) segmentDaily(ctx context.Context, from time.Time) error {
 	for chunk := range slices.Chunk(segments, klaviyoMaxSegments) {
 		for day := first; day.Before(end); day = day.AddDate(0, 0, klaviyoSeriesDays) {
 			last := klaviyoEarlier(day.AddDate(0, 0, klaviyoSeriesDays), end)
-			var out klaviyoReport
 			attributes := map[string]any{"statistics": klaviyoSegmentStatistics, "interval": "daily",
 				"timeframe": map[string]string{"start": klaviyoDay(day), "end": klaviyoDay(last)},
 				"filter":    "any(segment_id," + string(encodeJSON(chunk)) + ")"}
-			if err := r.c.post(ctx, "/api/segment-series-reports", "segment-series-report", attributes, &out); err != nil {
-				return err
-			}
-			for _, result := range out.Data.Attributes.Results {
-				for i, at := range out.Data.Attributes.DateTimes {
-					date, ok := klaviyoDate(at, day, last)
-					if !ok {
-						continue
-					}
-					row := map[string]any{"segment_id": klaviyoText(result.Groupings["segment_id"]), "date": date}
-					if !klaviyoFill(row, klaviyoSegmentStatistics, func(name string) any { return klaviyoAt(klaviyoSeries(result.Statistics[name]), i) }) {
-						continue
-					}
-					if err := r.put("segment_daily", row); err != nil {
-						return err
+			err := r.c.report(ctx, "/api/segment-series-reports", "segment-series-report", attributes, func(out klaviyoReport) error {
+				for _, result := range out.Data.Attributes.Results {
+					for i, at := range out.Data.Attributes.DateTimes {
+						date, ok := klaviyoDate(at, day, last)
+						if !ok {
+							continue
+						}
+						row := map[string]any{"segment_id": klaviyoText(result.Groupings["segment_id"]), "date": date}
+						if !klaviyoFill(row, klaviyoSegmentStatistics, func(name string) any { return klaviyoAt(klaviyoSeries(result.Statistics[name]), i) }) {
+							continue
+						}
+						if err := r.put("segment_daily", row); err != nil {
+							return err
+						}
 					}
 				}
+				return nil
+			})
+			if err != nil {
+				return err
 			}
 		}
 	}
@@ -1434,13 +1575,16 @@ func (r klaviyoResource) many(name string) []string {
 	return ids
 }
 
+// klaviyoLinks are an answer's links: the next page's, "" on the last.
+type klaviyoLinks struct {
+	Next string `json:"next"`
+}
+
 // klaviyoPage is one page of a listing.
 type klaviyoPage struct {
 	Data     []klaviyoResource `json:"data"`
 	Included []klaviyoResource `json:"included"`
-	Links    struct {
-		Next string `json:"next"`
-	} `json:"links"`
+	Links    klaviyoLinks      `json:"links"`
 }
 
 // included are the page's included resources of type typ, by id.
@@ -1477,10 +1621,6 @@ func (c *klaviyoClient) list(ctx context.Context, path string, query url.Values,
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
-	base, err := url.Parse(c.k.base)
-	if err != nil {
-		return err
-	}
 	for target != "" {
 		p, err := c.page(ctx, target)
 		if err != nil {
@@ -1489,26 +1629,82 @@ func (c *klaviyoClient) list(ctx context.Context, path string, query url.Values,
 		if err := each(p); err != nil {
 			return err
 		}
-		target = ""
-		if p.Links.Next != "" {
-			next, err := url.Parse(p.Links.Next)
-			if err != nil || next.Scheme != base.Scheme || next.Host != base.Host {
-				return refused(nil, "Klaviyo sent a page link to another host")
-			}
-			target = next.RequestURI()
+		if target, err = c.next(p.Links.Next); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// post reads one report or aggregate of path into out.
+// next is the target of a next page's link, "" after the last page: only
+// a link to Klaviyo's own host, so the key never goes elsewhere.
+func (c *klaviyoClient) next(link string) (string, error) {
+	if link == "" {
+		return "", nil
+	}
+	base, err := url.Parse(c.k.base)
+	if err != nil {
+		return "", err
+	}
+	next, err := url.Parse(link)
+	if err != nil || next.Scheme != base.Scheme || next.Host != base.Host {
+		return "", refused(nil, "Klaviyo sent a page link to another host")
+	}
+	return next.RequestURI(), nil
+}
+
+// report reads every page of a Reporting API report of path, handing each
+// to each: a page with a next link is followed by the same request to it
+// (its page_cursor), which spends the report's pace and the account's
+// daily reports as the first page does. A page without date_times shares
+// the series dates of the page before it.
+func (c *klaviyoClient) report(ctx context.Context, path, typ string, attributes map[string]any, each func(klaviyoReport) error) error {
+	body := map[string]any{"data": map[string]any{"type": typ, "attributes": attributes}}
+	var dates []string
+	for target := path; target != ""; {
+		raw, err := c.do(ctx, http.MethodPost, target, body)
+		if err != nil {
+			return err
+		}
+		var page klaviyoReport
+		if err := json.Unmarshal(raw, &page); err != nil {
+			return fmt.Errorf("decode klaviyo %s: %w", path, err)
+		}
+		if len(page.Data.Attributes.DateTimes) == 0 {
+			page.Data.Attributes.DateTimes = dates
+		}
+		dates = page.Data.Attributes.DateTimes
+		if err := each(page); err != nil {
+			return err
+		}
+		if target, err = c.next(page.Links.Next); err != nil {
+			return err
+		}
+		if next, _, _ := strings.Cut(target, "?"); target != "" && strings.TrimSuffix(next, "/") != path {
+			return refused(nil, "Klaviyo sent a page link of %s to another report", path)
+		}
+	}
+	return nil
+}
+
+// post reads one metric aggregate of path into out. An aggregate is one
+// page; an answer with a next page is refused rather than read in part.
 func (c *klaviyoClient) post(ctx context.Context, path, typ string, attributes map[string]any, out any) error {
 	raw, err := c.do(ctx, http.MethodPost, path, map[string]any{"data": map[string]any{"type": typ, "attributes": attributes}})
 	if err != nil {
 		return err
 	}
+	var paged struct {
+		Links klaviyoLinks `json:"links"`
+	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return fmt.Errorf("decode klaviyo %s: %w", path, err)
+	}
+	if err := json.Unmarshal(raw, &paged); err != nil {
+		return fmt.Errorf("decode klaviyo %s: %w", path, err)
+	}
+	if paged.Links.Next != "" {
+		return refused(nil, "Klaviyo answered %s in more than one page, which Helix doesn't read; nothing of it was written", path)
 	}
 	return nil
 }

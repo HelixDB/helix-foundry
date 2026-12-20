@@ -16,12 +16,14 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -37,6 +39,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/document"
 	"github.com/helixdb/helix-foundry/backend/enrichment"
+	"github.com/helixdb/helix-foundry/backend/graphproxy"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent/contracttest"
 	agentv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/ontology_agent/v1"
@@ -217,11 +220,32 @@ func writeThroughProxy(request string) error {
 	if err != nil {
 		return err
 	}
-	_ = resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("proxy answered %d", resp.StatusCode)
+		body, _ := io.ReadAll(resp.Body)
+		return &proxyAnswer{status: resp.StatusCode, body: strings.TrimSpace(string(body))}
 	}
 	return nil
+}
+
+// proxyAnswer is a write the proxy answered other than 200, with its text,
+// which the engine's store error carries (its Helix client's remote error).
+type proxyAnswer struct {
+	status int
+	body   string
+}
+
+func (e *proxyAnswer) Error() string { return fmt.Sprintf("proxy answered %d", e.status) }
+
+// storeFailed is the agent's store_failed result for a write the proxy
+// answered with err: the engine's words, which keep the answer's text.
+func storeFailed(err error) string {
+	words := err.Error()
+	if answer, ok := errors.AsType[*proxyAnswer](err); ok {
+		words = "helix: remote error: " + answer.body
+	}
+	encoded, _ := json.Marshal(words)
+	return `{"status":"store_failed","error":` + string(encoded) + `}`
 }
 
 const (
@@ -1049,6 +1073,11 @@ type gateway struct {
 	asks    []string
 	// askStatus, when set, is the status every such read answers.
 	askStatus int
+	// unconnected is how many of the next writes find no connection, as a
+	// HelixDB opening its store refuses them, with dialErr, else
+	// ECONNREFUSED.
+	unconnected int
+	dialErr     error
 }
 
 func (g *gateway) Query(_ context.Context, _, tenantID string, body []byte, extra http.Header) (helixgateway.Response, error) {
@@ -1064,6 +1093,11 @@ func (g *gateway) Query(_ context.Context, _, tenantID string, body []byte, extr
 	defer g.mu.Unlock()
 	g.tenants = append(g.tenants, tenantID)
 	g.writer = append(g.writer, extra.Get("X-Helix-Require-Writer"))
+	if g.unconnected > 0 {
+		g.unconnected--
+		return helixgateway.Response{}, &url.Error{Op: "Post", URL: "http://helix:8080/v2/query",
+			Err: &net.OpError{Op: "dial", Net: "tcp", Err: cmp.Or[error](g.dialErr, syscall.ECONNREFUSED)}}
+	}
 	if len(g.answers) > 0 {
 		answer := g.answers[0]
 		g.answers = g.answers[1:]
@@ -1970,6 +2004,34 @@ func TestLoadOutcomes(t *testing.T) {
 		"a write in doubt": {func(h *harness) {
 			h.agent.ingest = ingestResult(`{"status":"outcome_unknown","mapping":"m","pass":"create","chunk":0,"error":"t"}`)
 		}, retried, "settles"},
+		// The sweep after the writes names no mapping: its rows landed.
+		"a sweep that timed out": {func(h *harness) {
+			h.agent.ingest = ingestResult(`{"status":"outcome_unknown","mapping":"","pass":"create","chunk":0,` +
+				`"error":"sweeping the created entities: the store did not answer within 60s"}`)
+		}, retried, "the rows were written, but the constraint sweep after the write timed out (the store did not answer within 60s); Helix will retry"},
+		// One that failed otherwise says nothing of what the store said, nor of the timeout.
+		"a sweep that couldn't reach the database": {func(h *harness) {
+			h.agent.ingest = ingestResult(`{"status":"outcome_unknown","mapping":"","pass":"create","chunk":0,` +
+				`"error":"sweeping the created entities: helix: error sending request for url (http://gateway.internal/v1/query)"}`)
+		}, retried, "the rows were written, but the constraint sweep after the write could not reach the database; Helix will retry"},
+		// The engine whose sweep resumes names the page, and ends a page's
+		// reads that timed out store_failed: the same words.
+		"a resumed sweep's read that timed out": {func(h *harness) {
+			h.agent.ingest = ingestResult(`{"status":"store_failed","error":"sweeping the changed entities, page 2 of 5 ` +
+				`(1000 entities; an earlier run swept 1000): reading 16 of its entities: the store did not answer within 60s"}`)
+		}, retried, "the rows were written, but the constraint sweep after the write timed out (the store did not answer within 60s); Helix will retry"},
+		"a resumed sweep's records left unanswered": {func(h *harness) {
+			h.agent.ingest = ingestResult(`{"status":"outcome_unknown","mapping":"","pass":"create","chunk":0,` +
+				`"error":"sweeping the created entities, page 2 of 5 (1000 entities): recording its violations: connection reset"}`)
+		}, retried, "the rows were written, but the constraint sweep after the write could not reach the database; Helix will retry"},
+		"a sweep the store refused": {func(h *harness) {
+			h.agent.ingest = ingestResult(`{"status":"store_failed","error":"sweeping the created entities, page 1 of 1 (3 entities): ` +
+				`reading 3 of its entities: too large"}`)
+		}, retried, "the rows were written, but the database refused the constraint sweep after the write; Helix will retry"},
+		// A write that isn't a chunk's names none either, and may not have landed.
+		"an unnamed write in doubt": {func(h *harness) {
+			h.agent.ingest = ingestResult(`{"status":"outcome_unknown","mapping":"","pass":"create","chunk":0,"error":"store: timed out"}`)
+		}, retried, "a write may not have landed"},
 		"a cancelled load":         {func(h *harness) { h.agent.ingest = ingestResult(`{"status":"cancelled","report":{}}`) }, retried, "stopped"},
 		"a store that refused":     {func(h *harness) { h.agent.ingest = ingestResult(`{"status":"store_failed","error":"no"}`) }, retried, "refused"},
 		"an unreadable result":     {func(h *harness) { h.agent.ingest = ingestResult(`{"status":"exploded"}`) }, failed, "can't read"},
@@ -2055,6 +2117,10 @@ func TestLoadOutcomes(t *testing.T) {
 			}
 			if !strings.Contains(outcome.Error, tc.says) {
 				t.Fatalf("error %q does not say %q", outcome.Error, tc.says)
+			}
+			// What the store said of a request it never answered stays in the logs.
+			if strings.Contains(outcome.Error, "gateway.internal") {
+				t.Fatalf("error %q names the gateway", outcome.Error)
 			}
 		})
 	}
@@ -2524,6 +2590,157 @@ func TestLoadOutcomes(t *testing.T) {
 				outcome.Error != "the database refused a write; Helix will retry" {
 				t.Fatalf("%s: outcome = %+v, want a retry at %v, uncounted %v", name, outcome, want, uncounted)
 			}
+		}
+	})
+
+	// A HelixDB opening its store, or restarting, refuses connections. An
+	// attempt that found no connection to it, with none of its queries
+	// reaching it, left no write to settle: it is tried again in seconds, and
+	// given back, even its last, until the database has refused this worker
+	// for unreachableWait. An attempt that reached it ends the streak.
+	t.Run("retries soon a database it can't connect to that nothing reached", func(t *testing.T) {
+		h := newHarness(t)
+		// attempt runs, at at, an attempt of a job on its last attempt whose
+		// one write finds no connection when unconnected, else the gateway's
+		// next answer.
+		attempt := func(at time.Time, unconnected bool) (model.FoundryGraphJobOutcome, *model.FoundryGraphJob) {
+			t.Helper()
+			h.task.now = func() time.Time { return at }
+			if unconnected {
+				h.gateway.unconnected = 1
+			}
+			h.agent.ingest = func(req string, stream agentv1.Agent_IngestServer) error {
+				if err := writeThroughProxy(req); err != nil {
+					return ingestEvents(stream, nil, `{"status":"store_failed","error":"`+err.Error()+`"}`)
+				}
+				return ingestDone(req, stream)
+			}
+			job := loadJob()
+			job.Attempts = h.task.cfg.MaxAttempts - 1
+			return h.run(t, job), job
+		}
+		retried := func(name string, at time.Time, unconnected, soon bool) {
+			t.Helper()
+			outcome, job := attempt(at, unconnected)
+			want := at.Add(h.task.cfg.RetryBackoff << (job.Attempts - 1))
+			if soon {
+				want = at.Add(unreachableRetry)
+			}
+			if outcome.RetryAt == nil || !outcome.RetryAt.Equal(want) || outcome.Uncounted != soon ||
+				outcome.Error != "the database refused a write; Helix will retry" {
+				t.Fatalf("%s: outcome = %+v, want a retry at %v, uncounted %v", name, outcome, want, soon)
+			}
+		}
+		start := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+		retried("refused", start, true, true)
+		retried("refused within the wait", start.Add(unreachableWait-time.Second), true, true)
+		past := start.Add(unreachableWait)
+		retried("refused past the wait", past, true, false)
+
+		// An attempt that reached it ends the streak, so the next refusal starts another.
+		if outcome, _ := attempt(past, false); outcome.Status != model.FoundryGraphJobSucceeded {
+			t.Fatalf("an attempt that reached it: outcome = %+v", outcome)
+		}
+		retried("refused after an attempt reached it", past, true, true)
+		// So does one it refused after its write may have run.
+		h.gateway.answers = []helixgateway.Response{{StatusCode: 503, ContentType: "application/json",
+			Body: []byte(`{"error":"backend_unavailable","msg":"Backend unavailable"}`)}}
+		retried("a write it refused", past.Add(time.Minute), false, false)
+		retried("refused after a write it refused", past.Add(unreachableWait), true, true)
+	})
+
+	// This host out of local ports (closed connections hold them for a
+	// minute) fails the dial itself: the job says so, not that the database
+	// refused a write. An attempt that reached nothing is tried again soon
+	// and given back, as for a database it can't connect to; one that
+	// reached the database first is counted. Only the failure the agent
+	// reports is worded so: an earlier query the host had no port for says
+	// nothing of a later failure.
+	t.Run("says this host had no port to connect with", func(t *testing.T) {
+		h := newHarness(t)
+		h.gateway.dialErr = os.NewSyscallError("connect", syscall.EADDRNOTAVAIL)
+		const local = "Foundry's host ran out of connections to the database (no local port or file free); Helix will retry"
+		unconnected := func() {
+			h.gateway.mu.Lock()
+			h.gateway.unconnected = 1
+			h.gateway.mu.Unlock()
+		}
+		at := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+		h.task.now = func() time.Time { return at }
+		for name, tc := range map[string]struct {
+			writes int
+			soon   bool
+		}{
+			"before any write reached it": {1, true},
+			"after a write reached it":    {2, false},
+		} {
+			h.agent.ingest = func(req string, stream agentv1.Agent_IngestServer) error {
+				for i := range tc.writes {
+					if i == tc.writes-1 {
+						unconnected()
+					}
+					if err := writeThroughProxy(req); err != nil {
+						return ingestEvents(stream, nil, storeFailed(err))
+					}
+				}
+				return ingestDone(req, stream)
+			}
+			job := loadJob()
+			job.Attempts = h.task.cfg.MaxAttempts - 1
+			outcome := h.run(t, job)
+			want := at.Add(h.task.cfg.RetryBackoff << (job.Attempts - 1))
+			if tc.soon {
+				want = at.Add(unreachableRetry)
+			}
+			if outcome.RetryAt == nil || !outcome.RetryAt.Equal(want) || outcome.Uncounted != tc.soon || outcome.Error != local {
+				t.Fatalf("%s: outcome = %+v, want a retry at %v, uncounted %v", name, outcome, want, tc.soon)
+			}
+			at = at.Add(time.Hour)
+		}
+
+		// A query the host had no port for, then another failure: the job
+		// keeps that failure's words.
+		for name, tc := range map[string]struct {
+			then string
+			want string
+		}{
+			"the database refusing a write": {"refused", "the database refused a write; Helix will retry"},
+			"a table the agent can't read": {`{"status":"source_unavailable","source":"src_1"}`,
+				"the ontology agent could not read a synced table; Helix will retry"},
+			"a failure no retry helps": {`{"status":"invalid_mappings","errors":["no such table"]}`,
+				"the version's mappings don't fit its tables: no such table"},
+		} {
+			if tc.then == "refused" {
+				h.gateway.mu.Lock()
+				h.gateway.answers = []helixgateway.Response{{StatusCode: 500, ContentType: "text/plain", Body: []byte("refused")}}
+				h.gateway.mu.Unlock()
+			}
+			h.agent.ingest = func(req string, stream agentv1.Agent_IngestServer) error {
+				unconnected()
+				if err := writeThroughProxy(req); err == nil {
+					t.Errorf("%s: a write with no port went through", name)
+				}
+				if tc.then != "refused" {
+					return ingestEvents(stream, nil, tc.then)
+				}
+				err := writeThroughProxy(req)
+				if err == nil {
+					t.Errorf("%s: the refused write went through", name)
+				}
+				return ingestEvents(stream, nil, storeFailed(err))
+			}
+			if outcome := h.run(t, loadJob()); outcome.Error != tc.want {
+				t.Fatalf("%s: outcome = %+v, want %q", name, outcome, tc.want)
+			}
+			at = at.Add(time.Hour)
+		}
+
+		// A document's write says so too.
+		h.agent.ingest = ingestDone
+		h.agent.extract = extractResult(`{"status":"store_failed","error":"helix: remote error: ` + graphproxy.LocalFailureText +
+			` (connect: cannot assign requested address); the database was not reached"}`)
+		if outcome := h.run(t, loadJob()); outcome.RetryAt == nil || outcome.Error != local {
+			t.Fatalf("an Extract: outcome = %+v", outcome)
 		}
 	})
 
@@ -4236,6 +4453,82 @@ func TestExtractReviewDecisionFailures(t *testing.T) {
 	}
 }
 
+func TestLoadUnsyncedTable(t *testing.T) {
+	// withOrders gives the version's generation a second table, orders,
+	// synced unless gone, under a version whose mappings read mapped.
+	withOrders := func(t *testing.T, gone bool, mapped ...string) *harness {
+		t.Helper()
+		h := newHarness(t)
+		h.store.pending = nil
+		var mappings strings.Builder
+		for _, table := range mapped {
+			fmt.Fprintf(&mappings, "[mappings.%s]\nsource = %q\n", table, ontologyagent.TableSourceID("conn-1", table))
+		}
+		def, _ := json.Marshal(ontologyagent.Definition{
+			Format: "agent_bundle", Status: ontologyagent.StatusDone, OntologyTOML: "version = \"draft\"\n", MappingsTOML: mappings.String(),
+			Draft: json.RawMessage(`{}`), Questions: json.RawMessage(`[]`),
+		})
+		h.store.version.Definition = def
+		h.store.generation.Input.Tables = append(h.store.generation.Input.Tables, model.OntologyGenerationTable{ConnectorID: "conn-1", Table: "orders"})
+		if !gone {
+			orders := firstPin
+			orders.Table, orders.S3Key = "orders", "ws/ws-1/connectors/conn-1/orders/s1.jsonl.gz"
+			h.store.tables = append(h.store.tables, &model.ConnectorTable{ConnectorID: "conn-1", TableName: "orders", S3Key: orders.S3Key,
+				SyncID: orders.SyncID, SyncedAt: orders.SyncedAt, ChangeSeq: orders.ChangeSeq})
+			h.bucket.objects[orders.S3Key] = gz(t, `{"id":"ord_1"}`+"\n")
+		}
+		return h
+	}
+	refreshJob := func() *model.FoundryGraphJob {
+		job := loadJob()
+		job.Origin = model.FoundryLoadByRefresh
+		return job
+	}
+
+	// A table the version maps that is no longer synced fails a load, a
+	// refresh load and an apply alike for good, naming it, before anything
+	// is pinned or sent: the current load an apply or refresh was for stays
+	// as it was.
+	t.Run("fails for good when a table the version maps is no longer synced", func(t *testing.T) {
+		for name, job := range map[string]func() *model.FoundryGraphJob{"load": loadJob, "refresh": refreshJob, "apply": applyJob} {
+			h := withOrders(t, true, "customers", "orders")
+			outcome := h.run(t, job())
+			ingests, extracts := h.agent.calls()
+			if outcome.Status != model.FoundryGraphJobFailed || outcome.RetryAt != nil || outcome.IngestDone || len(ingests)+len(extracts) != 0 ||
+				!strings.Contains(outcome.Error, `the table "Stripe / orders" this version maps is no longer synced; revise the version to stop mapping it, or sync it again`) {
+				t.Fatalf("%s: outcome = %+v after %d ingests", name, outcome, len(ingests))
+			}
+			if len(h.store.pins) != 0 {
+				t.Fatalf("%s: pinned %+v", name, h.store.pins)
+			}
+		}
+	})
+
+	// A table the generation read that the version doesn't map is left out.
+	t.Run("leaves out an unsynced table the version doesn't map", func(t *testing.T) {
+		h := withOrders(t, true, "customers")
+		if outcome := h.run(t, refreshJob()); outcome.Status != model.FoundryGraphJobSucceeded {
+			t.Fatalf("outcome = %+v", outcome)
+		}
+		if pins := h.store.pins["job-1"]; len(pins) != 1 || pins[0] != firstPin {
+			t.Fatalf("pins = %+v", pins)
+		}
+	})
+
+	// Every mapped table synced, the load reads them all, as before.
+	t.Run("reads every mapped table that is synced", func(t *testing.T) {
+		for name, job := range map[string]func() *model.FoundryGraphJob{"load": loadJob, "refresh": refreshJob} {
+			h := withOrders(t, false, "customers", "orders")
+			if outcome := h.run(t, job()); outcome.Status != model.FoundryGraphJobSucceeded {
+				t.Fatalf("%s: outcome = %+v", name, outcome)
+			}
+			if pins := h.store.pins["job-1"]; len(pins) != 2 || pins[0] != firstPin || pins[1].Table != "orders" {
+				t.Fatalf("%s: pins = %+v", name, pins)
+			}
+		}
+	})
+}
+
 func TestLoadTableFiles(t *testing.T) {
 	// withFiles records two of the set's table files on the version's
 	// generation: a CSV read to rows, and a JSON document kept as it is.
@@ -4733,4 +5026,57 @@ func sampleDocument(t *testing.T) (string, []byte) {
 		t.Fatal("no extraction is shipped for the sample's document")
 	}
 	return hex.EncodeToString(sum[:]), shipped
+}
+
+// An Ingest left in doubt says what was in doubt: a sweep's timeout comes
+// after the rows landed, and a standalone install is told which setting gives
+// it longer; any other is a write that may not have landed.
+func TestInDoubt(t *testing.T) {
+	sweep := ontologyagent.IngestResult{Status: ontologyagent.IngestOutcomeUnknown, Pass: "create",
+		Error: "sweeping the created entities: the store did not answer within 60s"}
+	chunk := ontologyagent.IngestResult{Status: ontologyagent.IngestOutcomeUnknown, Mapping: "customers", Pass: "create", Chunk: 2,
+		Error: "the store did not answer within 60s"}
+	for name, tc := range map[string]struct {
+		result ontologyagent.IngestResult
+		local  bool
+		want   string
+	}{
+		"a hosted sweep": {sweep, false, "the rows were written, but the constraint sweep after the write timed out " +
+			"(the store did not answer within 60s); Helix will retry: sweeping the created entities: the store did not answer within 60s"},
+		"a local sweep": {sweep, true, "the rows were written, but the constraint sweep after the write timed out " +
+			"(the store did not answer within 60s); Helix will retry " +
+			"(raising FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS, with FOUNDRY_GRAPH_LEASE and FOUNDRY_GRAPH_RETRY_BACKOFF at least twice it, gives it longer): " +
+			"sweeping the created entities: the store did not answer within 60s"},
+		// Any other sweep failure: no store text, which may name the gateway, and no hint.
+		"a sweep that couldn't connect": {ontologyagent.IngestResult{Status: ontologyagent.IngestOutcomeUnknown, Pass: "create",
+			Error: "sweeping the created entities: helix: error sending request for url (http://gateway.internal/v1/query)"}, true,
+			"the rows were written, but the constraint sweep after the write could not reach the database; Helix will retry: " +
+				"sweeping the created entities: helix: error sending request for url (http://gateway.internal/v1/query)"},
+		"a resumed sweep's page": {ontologyagent.IngestResult{Status: ontologyagent.IngestStoreFailed,
+			Error: "sweeping the created entities, page 2 of 5 (1000 entities): reading 16 of its entities: the store did not answer within 60s"}, true,
+			"the rows were written, but the constraint sweep after the write timed out (the store did not answer within 60s); Helix will retry " +
+				"(raising FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS"},
+		"a chunk's write": {chunk, true, "a write may not have landed; Helix will retry once the database settles: " +
+			"mapping customers pass create chunk 2: the store did not answer within 60s"},
+		// A write this host had no port for never left it: it says so, and
+		// a sweep's still says the rows were written.
+		"a chunk's write with no port": {ontologyagent.IngestResult{Status: ontologyagent.IngestOutcomeUnknown, Mapping: "customers", Pass: "create",
+			Error: "helix: remote error: " + graphproxy.LocalFailureText + " (connect: cannot assign requested address)"}, false,
+			"Foundry's host ran out of connections to the database (no local port or file free); Helix will retry: helix: remote error: " +
+				graphproxy.LocalFailureText},
+		"a sweep with no port": {ontologyagent.IngestResult{Status: ontologyagent.IngestStoreFailed,
+			Error: "sweeping the created entities: helix: remote error: " + graphproxy.LocalFailureText + " (too many open files)"}, true,
+			"the rows were written, but Foundry's host ran out of connections to the database for the constraint sweep after the write " +
+				"(no local port or file free); Helix will retry: sweeping"},
+		// A sweep's words inside a chunk's error are the chunk's.
+		"a chunk named like a sweep": {ontologyagent.IngestResult{Mapping: "m", Pass: "create", Error: sweep.Error}, true,
+			"a write may not have landed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var f *failure
+			if err := inDoubt(tc.result, tc.local); !errors.As(err, &f) || f.Permanent || !strings.HasPrefix(err.Error(), tc.want) {
+				t.Fatalf("inDoubt = %v, want a retry saying %q", err, tc.want)
+			}
+		})
+	}
 }

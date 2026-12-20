@@ -61,7 +61,8 @@ message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
   // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
-  // meta_ads, google_ads, amazon_seller, sevdesk or events.
+  // meta_ads, google_ads, amazon_seller, sevdesk, dealhub, apollo, clay or
+  // events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -268,6 +269,24 @@ message SlackAppCredential {
 message NotionConnectorConfig {
   // Internal integration secret (ntn_… or secret_…); write-only.
   string token = 1;
+  // Tables to sync, as a test names them (users, pages and a table per
+  // shared data source); empty means every table.
+  repeated string tables = 2;
+  // Which pages the pages table and its Pages documents hold. An update
+  // that leaves it unset keeps the stored choice; a create or a test that
+  // does reads every shared page. A response always sets it.
+  optional NotionPages pages = 3;
+}
+
+// NotionPages is which pages a Notion connection's pages table holds.
+enum NotionPages {
+  // Every page shared with the integration: every shared data source's
+  // rows, chosen or not, and every other page Notion's search lists.
+  NOTION_PAGES_UNSPECIFIED = 0;
+  // Only the rows of the chosen data sources (of every shared one when no
+  // table is chosen); no other page is read. With tables chosen, they must
+  // include pages and a data source's table.
+  NOTION_PAGES_DATABASE_ROWS = 1;
 }
 
 // GoogleWorkspaceConnectorConfig reads Drive, Calendar and the Directory
@@ -660,6 +679,30 @@ message EventsConnectorConfig {
   optional string text_field = 3;
 }
 
+// ClayConnectorConfig is a Clay source: the rows of a Clay table, which an
+// HTTP API column POSTs to Foundry one at a time, each as a piece keyed by
+// one of the row's columns. It is pushed as an API source
+// (EventsConnectorConfig) is, with the same send tokens, pieces, text field
+// and limits, and fields 1 to 3 mean what they mean there. It has no
+// credential.
+message ClayConnectorConfig {
+  // What each row is, for people and Foundry's agent; at most 1000
+  // characters. Absent on update leaves it unchanged.
+  optional string description = 1;
+  // Output only: the top-level fields its pieces have carried, by name, each
+  // with the JSON type it holds. Ignored on create and update.
+  repeated EventSourceField fields = 2;
+  // The top-level field holding each piece's text, as
+  // EventsConnectorConfig.text_field. Absent on update leaves it unchanged;
+  // "" clears it.
+  optional string text_field = 3;
+  // The Clay column whose value is each row's piece id (such as Domain), as
+  // the source's send steps write it into the body Clay sends: at most 100
+  // characters, one line. Foundry reads the id from the piece, never this
+  // name. Absent on update leaves it unchanged; "" clears it.
+  optional string key_column = 4;
+}
+
 message EventSourceField {
   string name = 1;
   // string, number, boolean, object or array; null while it has only been null.
@@ -792,9 +835,9 @@ message KlaviyoConnectorConfig {
 // accounts, their campaigns, ad sets, ads and the ads' creatives, and daily
 // ad-level insights from history_start on (archived and deleted ads
 // included), also by age and gender, by country and by placement, and the
-// ads' actions by type. Values follow each ad set's attribution setting, as
-// Ads Manager shows them. Every sync reads the last 30 days of insights
-// again: Meta updates them for 28 days.
+// ads' actions by type, and, when chosen, by catalog product. Values follow
+// each ad set's attribution setting, as Ads Manager shows them. Every sync
+// reads the last 30 days of insights again: Meta updates them for 28 days.
 message MetaAdsConnectorConfig {
   // System user access token with the ads_read permission, made in Business
   // settings › Users › System users with expiry Never; write-only.
@@ -806,6 +849,13 @@ message MetaAdsConnectorConfig {
   // the connector was made. Meta serves only the last 37 months: earlier
   // days are never read, and days that age past them are kept as read.
   string history_start = 3;
+  // Also read catalog product insights (ad_insights_product_daily): each
+  // ad's day by product_id, as Meta writes it, with the ad set's
+  // attribution setting and the actions by window, for this month and the
+  // one before (older months are kept as read). A day where Meta returns
+  // its most products for an ad fails that table alone rather than store it
+  // as whole.
+  bool product_insights = 4;
 }
 
 // GoogleAdsConnectorConfig reads Google Ads accounts through the Google Ads
@@ -869,10 +919,41 @@ message AmazonSellerConnectorConfig {
 // their addresses, email and phone entries and DATEV debitor and creditor
 // numbers, invoices, credit notes, orders and vouchers (Belege) with their
 // positions, check accounts and their transactions, which document each
-// transaction was booked to, booking accounts (SKR03/SKR04), parts and tags.
+// transaction was booked to, booking accounts (SKR03/SKR04), the tax rules
+// documents name by id, parts and tags.
 message SevdeskConnectorConfig {
   // sevdesk API token (32 hexadecimal characters) of an administrator,
   // shown under Erweiterungen › API; write-only.
+  string api_key = 1;
+  // Tables to sync, such as vouchers and voucher_positions; empty means
+  // every table. A test and every sync ask sevdesk for these lists alone.
+  repeated string tables = 2;
+}
+
+// DealhubConnectorConfig reads a DealHub CPQ instance: quotes with their line
+// items, playbook answers and approvals, users, versions, the active
+// version's products, and submitted quotes' PDFs.
+message DealhubConnectorConfig {
+  // The DealHub host the instance's API answers on: service-us2.dealhub.io
+  // (US), service-eu2.dealhub.io (EU), api.dealhub.io, or another
+  // <name>.dealhub.io host, such as a sandbox's.
+  string host = 1;
+  // The client ID of the API token made in Control Panel › System Settings ›
+  // API Settings; empty for a token that is one secret alone.
+  string client_id = 2;
+  // The token's client secret (or the whole token, without a client ID);
+  // write-only.
+  string client_secret = 3;
+}
+
+// ApolloConnectorConfig reads an Apollo.io team's CRM and engagement data:
+// contacts, accounts and deals with their stages, lists and who is on each,
+// users, sequences and who is in each, outreach emails (no bodies), tasks
+// and custom field definitions. It calls only endpoints that spend no
+// credits, never enrichment or Apollo's people database.
+message ApolloConnectorConfig {
+  // Apollo API key, a scoped (non-master) key made in Settings ›
+  // Integrations › API Keys; write-only.
   string api_key = 1;
 }
 
@@ -918,7 +999,29 @@ message ConnectorConfig {
     GoogleAdsConnectorConfig google_ads = 38;
     AmazonSellerConnectorConfig amazon_seller = 39;
     SevdeskConnectorConfig sevdesk = 40;
+    DealhubConnectorConfig dealhub = 42;
+    ApolloConnectorConfig apollo = 43;
+    ClayConnectorConfig clay = 44;
   }
+  // Tables the connector leaves out, for a kind whose settings don't choose
+  // tables (one with `tables` chooses them there) and that Helix reads (not
+  // an API source, a Clay source or a SharePoint Server connection, nor
+  // Slack through Helix's Slack app): never read nor stored, and the next
+  // sync drops what a table held, with the documents written from it, and
+  // owes a refresh due now of each ontology with refresh on whose current
+  // load reads it, which takes its records out; one with refresh off keeps
+  // them until its next load. Each name is one the connection's test lists, readable or not, or
+  // one it leaves out already; at least one listed table stays. Tables only:
+  // a table's columns can't be left out. On an update, unset keeps what is
+  // stored; set, even empty, replaces it, and a Slack connection's switch to
+  // Helix's Slack app clears it. A sign-in's start refuses it: leave tables
+  // out once it is connected.
+  ConnectorExcludedTables excluded_tables = 41;
+}
+
+// ConnectorExcludedTables is the tables a connector leaves out.
+message ConnectorExcludedTables {
+  repeated string tables = 1;
 }
 
 message Connector {
@@ -1124,6 +1227,12 @@ enum ConnectorSyncStatus {
   CONNECTOR_SYNC_STATUS_RUNNING = 2;
   CONNECTOR_SYNC_STATUS_SUCCEEDED = 3;
   CONNECTOR_SYNC_STATUS_FAILED = 4;
+  // Stopped by CancelConnectorSync before it ended. Nothing is rolled back,
+  // as after a failed sync: the tables it finished writing before then keep
+  // what it wrote, and the ontologies that read one it changed are owed a
+  // refresh; the change cursor, stored only once every table is in, stays
+  // the last sync's, or this sync's when the cancel landed after it.
+  CONNECTOR_SYNC_STATUS_CANCELLED = 5;
 }
 
 // ConnectorSync is one run copying a connector's tables into snapshots.
@@ -1141,6 +1250,7 @@ message ConnectorSync {
   google.protobuf.Timestamp started_at = 8;
   google.protobuf.Timestamp finished_at = 9;
   // When a queued sync runs next; later than now while a retry waits.
+  // Unset while it runs: the time its attempt was due says nothing then.
   google.protobuf.Timestamp next_attempt_at = 10;
   // manual, schedule or settings.
   string origin = 11;
@@ -1148,6 +1258,10 @@ message ConnectorSync {
   string mode = 12;
   // What it changed, per table.
   repeated ConnectorTableChange tables = 13;
+  // When its latest attempt last read rows from the source, written at most
+  // every 30 seconds while it reads: unset until the attempt reads a row,
+  // and while it is queued. A running sync with a recent one is reading.
+  google.protobuf.Timestamp last_progress_at = 14;
 }
 
 // ConnectorTableChange is one sync's change to one table.
@@ -1208,6 +1322,9 @@ message ConnectorTable {
   // be well off; unset when the database keeps none, such as a PostgreSQL
   // table never analyzed.
   optional int64 estimated_rows = 10;
+  // Set in a discovery when the connector leaves the table out
+  // (ConnectorConfig.excluded_tables): it is never read nor stored.
+  bool excluded = 11;
 }
 
 // ConnectorDiscovery is what a source exposes to the connector's credential.
@@ -1584,6 +1701,12 @@ message OntologyGenerationProgress {
   // finished. A stopped draft lists what it left out in its definition.
   OntologyGenerationStop stopped = 13;
   google.protobuf.Timestamp updated_at = 14;
+  // The turn's last model call that failed, as Helix words the agent's
+  // warning of it: the provider, what went wrong and its HTTP status, never
+  // what the provider wrote, and whether Helix retries. Empty while none has
+  // failed and once the model has answered since; a new attempt keeps the
+  // one before's until its model answers.
+  string failed_call = 15;
 }
 
 // OntologyGenerationPhase is what the agent is doing, from its last tool.
@@ -1606,6 +1729,9 @@ enum OntologyGenerationPhase {
   // Checking the whole draft.
   ONTOLOGY_GENERATION_PHASE_CHECKING = 8;
   ONTOLOGY_GENERATION_PHASE_FINISHING = 9;
+  // The agent's turn has started and waits for the model's first answer,
+  // before any tool says more.
+  ONTOLOGY_GENERATION_PHASE_WAITING = 10;
 }
 
 // OntologyGenerationStop is why a draft stopped early.
@@ -1929,7 +2055,7 @@ message FoundryDocumentSetConnector {
   int32 max_documents = 3;
   // The connector's name when the set was read.
   string connector_name = 4;
-  // The connector's kind (granola, events); it never changes.
+  // The connector's kind (granola, events, clay); it never changes.
   string connector_kind = 5;
   // What work no person started (refreshes, and extracts no one asked for)
   // has spent extracting the set's documents in the current UTC month, in
@@ -2429,8 +2555,8 @@ enum FoundryUsageTask {
   // checks.
   FOUNDRY_USAGE_TASK_LOADS = 1;
   // What work no person started (refreshes, and extracts no one asked for)
-  // spent extracting the workspace's API sources' pieces this month, its
-  // deleted sources' included. Capped by
+  // spent extracting the workspace's API sources' and Clay sources' pieces
+  // this month, its deleted sources' included. Capped by
   // foundry.events.max_system_usd_per_workspace_month. Part of LOADS' spend,
   // so FoundryUsage.total_usd_micros counts it once, there.
   FOUNDRY_USAGE_TASK_API_SOURCES = 2;
@@ -2534,7 +2660,8 @@ message FoundryLimits {
   // Syncs of the workspace that run at once, in each of two classes: API
   // sources', and the rest (foundry.sync.max_running_per_workspace).
   int32 syncs_running = 13;
-  // Live API sources a workspace has, and live send tokens a source has
+  // Live API sources a workspace has, its Clay sources counted among them,
+  // and live send tokens a source has
   // (foundry.events.max_sources_per_workspace, max_tokens_per_source).
   int32 api_sources = 14;
   int32 api_source_tokens = 15;

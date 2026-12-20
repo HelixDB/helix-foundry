@@ -46,7 +46,20 @@ for mode in local team; do
   has "$work/$mode.yaml" 'HELIX_FOUNDRY__GRAPH__AGENT__MAX_WORK_BYTES, value: "3221225472"' "$mode caps a load's work"
   has "$work/$mode.yaml" 'HELIX_FOUNDRY__ONTOLOGY__AGENT__CACHE_KEEP_BYTES, value: "4294967296"' "$mode caps the draft cache"
   has "$work/$mode.yaml" 'sizeLimit: 32Gi' "$mode's work volume holds them"
+  has "$work/$mode.yaml" 'HELIX_FOUNDRY__GRAPH__HELIX_TIMEOUT_SECS, value: "60"' "$mode sets each Helix request's time of a load"
+  has "$work/$mode.yaml" 'HELIX_FOUNDRY__GRAPH__LEASE, value: "2m"' "$mode sets a load's lease"
+  has "$work/$mode.yaml" 'HELIX_FOUNDRY__GRAPH__RETRY_BACKOFF, value: "2m"' "$mode sets a load's retry wait"
+  # foundry claims no load before HelixDB has opened its store.
+  has "$work/$mode.yaml" 'httpGet: \{ path: /readyz, port: 8080 \}' "$mode reads HelixDB ready from its /readyz"
+  has "$work/$mode.yaml" 'until curl -fs -o /dev/null --max-time 5 http://t-foundry-helix:8080/readyz; do sleep 2; done' "$mode starts foundry once HelixDB is ready"
 done
+
+# A longer Helix timeout of a load renders with its lease and retry wait.
+helm template t "$chart" -f "$chart/ci/team-values.yaml" \
+  --set graph.helixTimeoutSecs=180 --set graph.lease=6m --set graph.retryBackoff=6m >"$work/graph.yaml"
+has "$work/graph.yaml" 'HELIX_FOUNDRY__GRAPH__HELIX_TIMEOUT_SECS, value: "180"' "graph.helixTimeoutSecs renders"
+has "$work/graph.yaml" 'HELIX_FOUNDRY__GRAPH__LEASE, value: "6m"' "graph.lease renders"
+has "$work/graph.yaml" 'HELIX_FOUNDRY__GRAPH__RETRY_BACKOFF, value: "6m"' "graph.retryBackoff renders"
 
 # Team mode: RDS, S3, the team site, a Route, and nothing for Helix.
 team=$work/team.yaml
@@ -79,6 +92,32 @@ has "$ingress" 'cert-manager.io/cluster-issuer: "external-issuer"' "the Ingress 
 has "$ingress" 'host: "foundry\.acme\.example"' "the Ingress host is site.origin's"
 has "$ingress" 'secretName: "t-foundry-tls"' "the Ingress has a TLS secret"
 
+# Email: off by default; on, each mode's password comes from its own place.
+lacks "$local" 'HELIX_LOCAL__MAIL__' "local sends no email by default"
+lacks "$team" 'HELIX_LOCAL__MAIL__' "team sends no email by default"
+mail=$work/mail-local.yaml
+helm template t "$chart" -f "$chart/ci/local-values.yaml" --set mail.host=smtp.acme.example \
+  --set mail.username=foundry --set 'mail.from=Foundry <foundry@acme.example>' \
+  --set mail.to=ada@acme.example --set mail.passwordSecret.name=smtp >"$mail"
+has "$mail" 'HELIX_LOCAL__MAIL__HOST, value: "smtp\.acme\.example"' "local names the SMTP server"
+has "$mail" 'HELIX_LOCAL__MAIL__TO, value: "ada@acme\.example"' "local emails its owner"
+lacks "$mail" 'HELIX_LOCAL__MAIL__PASSWORD' "local puts no password in the environment"
+has "$mail" '^          projected:$' "local projects the password into the secrets volume"
+has "$mail" 'name: "smtp"$' "the Secret is the one named"
+has "$mail" '\{ key: "password", path: smtp-password \}' "as the secrets directory's smtp-password"
+lacks "$local" '^          projected:$' "local without mail keeps the plain secrets volume"
+lacks "$mail" 'HELIX_LOCAL__AWS_SECRETS__SMTP_PASSWORD' "local reads no AWS secret"
+mail=$work/mail-team.yaml
+# shellcheck disable=SC2086
+helm template t "$chart" -f "$chart/ci/team-values.yaml" --set mail.host=smtp.acme.example \
+  --set mail.port=465 --set mail.tls=tls --set mail.username=foundry \
+  --set 'mail.from=Foundry <foundry@acme.example>' \
+  --set aws.secrets.smtpPassword=foundry/acme/smtp-password >"$mail"
+has "$mail" 'HELIX_LOCAL__MAIL__PORT, value: "465"' "team sets the SMTP port"
+has "$mail" 'HELIX_LOCAL__MAIL__TLS, value: "tls"' "team sets the TLS mode"
+has "$mail" 'HELIX_LOCAL__AWS_SECRETS__SMTP_PASSWORD, value: "foundry/acme/smtp-password"' "team reads the password from Secrets Manager"
+lacks "$mail" 'HELIX_LOCAL__MAIL__(TO|PASSWORD)' "team names no owner address or password"
+
 # What each mode refuses.
 refuses() {
   what=$1
@@ -102,6 +141,16 @@ refuses "team without RDS" $team_args --set mysql.external.host=
 refuses "team without the database secret" $team_args --set aws.secrets.db=
 # shellcheck disable=SC2086
 refuses "team without a bucket" $team_args --set storage.s3.bucket=
+# shellcheck disable=SC2086
+refuses "team mail to one address" $team_args --set mail.host=smtp.acme.example --set mail.from=f@acme.example --set mail.to=ada@acme.example
+# shellcheck disable=SC2086
+refuses "team mail without its password" $team_args --set mail.host=smtp.acme.example --set mail.from=f@acme.example --set mail.username=foundry
+refuses "local mail without an owner address" --set mail.host=smtp.acme.example --set mail.from=f@acme.example
+refuses "local mail without its password" --set mail.host=smtp.acme.example --set mail.from=f@acme.example --set mail.to=a@acme.example --set mail.username=foundry
+refuses "mail without a sender" --set mail.host=smtp.acme.example --set mail.to=a@acme.example
+refuses "a password in the clear" --set mail.host=smtp.acme.example --set mail.from=f@acme.example --set mail.to=a@acme.example --set mail.tls=none --set mail.username=foundry --set mail.passwordSecret.name=smtp
+refuses "an unknown TLS mode" --set mail.host=smtp.acme.example --set mail.from=f@acme.example --set mail.to=a@acme.example --set mail.tls=ssl
+refuses "mail links to an address" --set mail.host=smtp.acme.example --set mail.from=f@acme.example --set mail.to=a@acme.example --set site.origin=http://127.0.0.1:3000
 refuses "local exposed" --set route.enabled=true
 refuses "local on a shared origin" --set site.origin=https://foundry.acme.example
 refuses "an unknown mode" --set mode=hosted

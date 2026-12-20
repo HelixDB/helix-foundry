@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "@/web/api";
 import { founderAsked, jobSeen, jobStarted, trackEvent } from "@/web/analytics";
-import { connectorsQuery, syncConnector } from "@/web/areas/data/data-api";
+import {
+  cancelSyncs,
+  connectorsQuery,
+  syncConnector,
+} from "@/web/areas/data/data-api";
 import {
   documentQueries,
   moveDocument,
@@ -131,6 +135,11 @@ const cases: [string, () => Promise<unknown>, unknown[]][] = [
     () => deleteReviewDecision("ws", "o", "d1"),
     ["review_decision_removed"],
   ],
+  [
+    "a cancelled sync",
+    () => cancelSyncs("ws", "stripe", ["s1"]),
+    ["connector_sync_cancelled", { kind: "stripe" }],
+  ],
   ["a cancelled plan", () => cancelPlan("ws"), ["plan_cancelled"]],
   ["a resumed plan", () => resumePlan("ws"), ["plan_resumed"]],
 ];
@@ -144,6 +153,14 @@ describe("custom events of API calls", () => {
   it.each(cases)("reports nothing when %s is refused", async (_, run) => {
     call.mockRejectedValueOnce(new Error("refused"));
     await expect(run()).rejects.toThrow("refused");
+    expect(trackEvent).not.toHaveBeenCalled();
+  });
+
+  // A confirm whose syncs all ended has nothing to cancel: no call, and no
+  // cancel reported.
+  it("cancels nothing and reports nothing without a live sync", async () => {
+    await cancelSyncs("ws", "stripe", []);
+    expect(call).not.toHaveBeenCalled();
     expect(trackEvent).not.toHaveBeenCalled();
   });
 

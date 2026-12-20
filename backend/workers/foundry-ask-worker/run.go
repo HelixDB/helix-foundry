@@ -639,25 +639,46 @@ func (r *runner) ask(ctx context.Context, q *model.FoundryQuestion, request []by
 			USDMicros: int64(math.Round(u.USD * 1e6)), InputTokens: int64(u.Input + u.CacheRead + u.CacheWrite), OutputTokens: int64(u.Output),
 		},
 	}
-	cfg := r.cfg.Foundry.Ask
 	switch result.Status {
 	case ontologyagent.AskAnswered:
 		a.outcome.Status = model.FoundryQuestionAnswered
 	case ontologyagent.AskCannotAnswer:
 		a.outcome.Status = model.FoundryQuestionCannotAnswer
 	case ontologyagent.AskBudgetExhausted:
-		// The engine doesn't say which cap ended it: the error names those that
-		// apply, a dollar cap only on a priced model.
-		limits := fmt.Sprintf("$%.2f, %d steps or %d seconds", float64(q.MaxUSDMicros)/1e6, cfg.MaxSteps, cfg.MaxWallSecs)
-		if free {
-			limits = fmt.Sprintf("%d steps or %d seconds, or the model's context window,", cfg.MaxSteps, cfg.MaxWallSecs)
-		}
-		a.outcome.Status, a.outcome.Error = model.FoundryQuestionFailed,
-			"the question reached its limit of "+limits+" before an answer; ask something narrower"
+		a.outcome.Status, a.outcome.Error = model.FoundryQuestionFailed, budgetMessage(result.Limit, q.MaxUSDMicros, r.cfg.Foundry.Ask, free)
 	default:
 		a.outcome.Status, a.outcome.Error = model.FoundryQuestionFailed, failureMessage(ctx, resolved, result.Failure)
 	}
 	return nil
+}
+
+// budgetMessage words, for the user, the cap that ended a budget_exhausted
+// question: its spend (maxUSDMicros, the question's own), its steps or its
+// wall time (cfg's, as the request sent them), or the model's context
+// window. A result that names none (AskLimitUnnamed) lists every cap. Wall
+// time may be the model's or the database's latency rather than the
+// question's size, so it says so.
+func budgetMessage(limit ontologyagent.AskLimit, maxUSDMicros int64, cfg config.AskConfig, free bool) string {
+	const narrower = " before an answer; ask something narrower"
+	switch limit {
+	case ontologyagent.AskLimitSpend:
+		return fmt.Sprintf("the question reached its spending limit of $%.2f", float64(maxUSDMicros)/1e6) + narrower
+	case ontologyagent.AskLimitSteps:
+		return fmt.Sprintf("the question used its %d steps", cfg.MaxSteps) + narrower
+	case ontologyagent.AskLimitWallTime:
+		return fmt.Sprintf("the question ran past its %d-second limit before an answer; "+
+			"the model or the database may have been slow, so ask again or ask something narrower", cfg.MaxWallSecs)
+	case ontologyagent.AskLimitContext:
+		return "the question grew too long for the model's context window" + narrower
+	default:
+		// A result from before the engine named its cap: the caps that apply, a
+		// dollar cap only on a priced model.
+		if free {
+			return fmt.Sprintf("the question reached its limit of %d steps or %d seconds, or the model's context window,", cfg.MaxSteps, cfg.MaxWallSecs) + narrower
+		}
+		return fmt.Sprintf("the question reached its limit of $%.2f, %d steps or %d seconds",
+			float64(maxUSDMicros)/1e6, cfg.MaxSteps, cfg.MaxWallSecs) + narrower
+	}
 }
 
 // failureMessage words, for the user, why a question failed: a model call's

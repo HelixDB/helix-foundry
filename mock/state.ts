@@ -19,6 +19,8 @@ export type MockUser = {
   emailUnverified?: true;
   // Set by a password sign-up or reset; Ada's is PASSWORD.
   password?: string;
+  // Made by WorkOS for an invitation and never signed in (mock/invited.ts).
+  neverSignedIn?: true;
 };
 export type Membership = {
   id: string;
@@ -35,8 +37,11 @@ export type PendingLogin = {
   state: string;
   redirectUri: string;
   provider: string;
-  // AUTH_PROVIDER_SSO's email, which chose the company's IdP.
+  // AUTH_PROVIDER_SSO's email, which chose the company's IdP, or the
+  // email an invitation's sign-in is for (mock/invited.ts).
   email?: string;
+  // The invitation the sign-in carries: the exchange takes it.
+  invitationId?: string;
   code?: string;
   userId?: string;
 };
@@ -96,7 +101,18 @@ export const config = {
   // workspace", with nothing in it, in place of Acme (applyConfig), as the
   // local API seeds it. A reset brings Acme back.
   freshInstall: false,
+  // A local or team install whose owner set up SMTP (local.mail): it emails
+  // as hosted does (sendsMail).
+  localMail: false,
 };
+
+/**
+ * Whether this Foundry sends email, as the backend's `Host.SendsMail`:
+ * hosted always, a local or team install only with SMTP set up
+ * (`localMail`). Whoami's `sendsEmail` and the automations list's `email`
+ * say it, and a notify step emails by it.
+ */
+export const sendsMail = () => !LOCAL_TOKEN || config.localMail;
 
 const resets: (() => void)[] = [];
 /** Registers an area's reset; it runs on every reset, after the seed. */
@@ -142,6 +158,7 @@ export function resetState() {
   config.checkoutCardOnFile = false;
   config.allowedEmails = [];
   config.freshInstall = false;
+  config.localMail = false;
   const ada: MockUser = {
     id: "usr_ada",
     workosId: "user_01ADA",

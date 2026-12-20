@@ -52,11 +52,34 @@ spec:
         - name: work
           emptyDir: { sizeLimit: {{ .Values.persistence.work }} }
         - name: secrets
+          {{- if and (not $team) .Values.mail.host .Values.mail.passwordSecret.name }}
+          # The install's secrets and, as smtp-password beside them, the SMTP
+          # password from the Secret mail.passwordSecret names: foundry reads
+          # it from the directory at every send, so a change to that Secret
+          # is used once the kubelet updates the volume, with no restart.
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: {{ include "foundry.secretName" . }}
+              - secret:
+                  name: {{ .Values.mail.passwordSecret.name | quote }}
+                  items:
+                    - { key: {{ .Values.mail.passwordSecret.key | quote }}, path: smtp-password }
+          {{- else }}
           secret:
             secretName: {{ include "foundry.secretName" . }}
             defaultMode: 0440
-      {{- if not $team }}
+          {{- end }}
       initContainers:
+        # HelixDB answers /readyz once its store is open and migrated: until
+        # then foundry would claim loads it can't write.
+        - name: wait-for-helix
+          image: {{ include "foundry.image" .Values.images.foundry | quote }}
+          command: [/bin/bash, -c]
+          args:
+            - until curl -fs -o /dev/null --max-time 5 http://{{ $fullname }}-helix:8080/readyz; do sleep 2; done
+      {{- if not $team }}
         - name: wait-for-mysql
           image: {{ include "foundry.image" .Values.images.foundry | quote }}
           command: [/bin/bash, -c]
@@ -129,6 +152,29 @@ spec:
             - { name: HELIX_LOCAL__S3__ENDPOINT, value: "http://localhost:8333" }
             - { name: HELIX_LOCAL__S3__ACCESS_KEY_ID, value: foundry }
             {{- end }}
+            {{- with .Values.mail }}
+            {{- if .host }}
+            # Email over SMTP (local.mail): its password from Secrets Manager
+            # in team mode, else the secrets volume's smtp-password, from the
+            # Secret passwordSecret names (never an environment variable).
+            - { name: HELIX_LOCAL__MAIL__HOST, value: {{ .host | quote }} }
+            {{- if .port }}
+            - { name: HELIX_LOCAL__MAIL__PORT, value: {{ .port | toString | quote }} }
+            {{- end }}
+            - { name: HELIX_LOCAL__MAIL__TLS, value: {{ .tls | quote }} }
+            - { name: HELIX_LOCAL__MAIL__FROM, value: {{ .from | quote }} }
+            {{- if .username }}
+            - { name: HELIX_LOCAL__MAIL__USERNAME, value: {{ .username | quote }} }
+            {{- end }}
+            {{- if $team }}
+            {{- if $.Values.aws.secrets.smtpPassword }}
+            - { name: HELIX_LOCAL__AWS_SECRETS__SMTP_PASSWORD, value: {{ $.Values.aws.secrets.smtpPassword | quote }} }
+            {{- end }}
+            {{- else }}
+            - { name: HELIX_LOCAL__MAIL__TO, value: {{ .to | quote }} }
+            {{- end }}
+            {{- end }}
+            {{- end }}
             # What one load or draft unpacks into /work, and what the
             # snapshot caches keep there between them: persistence.work holds
             # the 7 attempts at once times agentWork.maxJobBytes, plus
@@ -137,6 +183,11 @@ spec:
             - { name: HELIX_FOUNDRY__ONTOLOGY__AGENT__MAX_WORK_BYTES, value: {{ .Values.agentWork.maxJobBytes | int64 | quote }} }
             - { name: HELIX_FOUNDRY__GRAPH__AGENT__CACHE_KEEP_BYTES, value: {{ .Values.agentWork.keepBytes | int64 | quote }} }
             - { name: HELIX_FOUNDRY__ONTOLOGY__AGENT__CACHE_KEEP_BYTES, value: {{ .Values.agentWork.keepBytes | int64 | quote }} }
+            # Each Helix request of a load, a revision and an audit, and a
+            # load's lease and first retry's wait, each at least twice it.
+            - { name: HELIX_FOUNDRY__GRAPH__HELIX_TIMEOUT_SECS, value: {{ .Values.graph.helixTimeoutSecs | int64 | quote }} }
+            - { name: HELIX_FOUNDRY__GRAPH__LEASE, value: {{ .Values.graph.lease | quote }} }
+            - { name: HELIX_FOUNDRY__GRAPH__RETRY_BACKOFF, value: {{ .Values.graph.retryBackoff | quote }} }
             - { name: HELIX_FOUNDRY__AI__DEFAULT__PROVIDER, value: {{ .Values.ai.provider | quote }} }
             {{- if .Values.ai.baseUrl }}
             - { name: HELIX_FOUNDRY__AI__DEFAULT__BASE_URL, value: {{ .Values.ai.baseUrl | quote }} }

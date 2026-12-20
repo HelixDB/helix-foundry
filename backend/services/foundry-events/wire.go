@@ -1,6 +1,8 @@
 package foundryevents
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -84,13 +86,28 @@ func validClientToken(token string) bool {
 	return len(token) >= 16 && len(token) <= 64 && strings.IndexFunc(token, func(r rune) bool { return r < 0x21 || r > 0x7E }) < 0
 }
 
+// doorTokenPrefix starts every client token the door makes, so one never meets a sender's own.
+const doorTokenPrefix = "door-"
+
+// doorClientToken is the client token of a send without one: random, so every such send is a
+// send of its own. A sender that can make no value per send (a Clay HTTP API column, a webhook)
+// sends none, and its retry stores the same pieces again, which changes nothing, as pieces are
+// merged by id. A token taken from the body would answer a row sent as A, then B, then A again as
+// a replay of its first send, and the source would keep B.
+func doorClientToken() string {
+	var b [32]byte
+	_, _ = rand.Read(b[:])
+	return doorTokenPrefix + base64.RawURLEncoding.EncodeToString(b[:])
+}
+
 // sendRequest checks b as the backend's stateless rules do, under limits, and makes the request
 // forwarding it to the backend as sender's source: each piece's data compacted, so the request
 // holds no more than max_send_bytes of data, and its time parsed. A refusal of one piece names it.
+// b's client_token is given (and checked) or already the door's (doorClientToken).
 func sendRequest(b body, workspaceID, connectorID string, limits events.Limits) (*foundryv1.SendFoundryEventsRequest, *failure) {
 	if !validClientToken(b.ClientToken) {
-		return nil, invalid("client_token is required: 16 to 64 printable ASCII characters with no spaces, " +
-			"a new random value (such as a UUID) for each send, and the same one to retry it")
+		return nil, invalid("client_token must be 16 to 64 printable ASCII characters with no spaces: a new random value " +
+			"(such as a UUID) for each send, and the same one to retry it; leave it out and every call is a send of its own")
 	}
 	pieces := make([]events.Piece, len(b.Pieces))
 	for i, p := range b.Pieces {

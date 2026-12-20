@@ -80,6 +80,7 @@ import {
   onReset,
 } from "../state";
 import { answerWords, checkAnswers } from "../agent-questions";
+import { takesPieces } from "../event-pieces";
 import { guarded, restrictedMember } from "./access";
 import {
   agentModels,
@@ -1669,7 +1670,7 @@ function generatePlan(
   goal?: string,
 ): Plan {
   const connectors = workspaceConnectors(a.ws).filter(
-      (c) => c.kind !== "events",
+      (c) => !takesPieces(c.kind),
     ),
     chosen = connectors.filter(
       (c) => says(a.text, c.name || "") || says(a.text, c.kind),
@@ -2251,7 +2252,7 @@ function operationOf(
         ...prepare((): Plan | string => {
           const c = workspaceConnectors(a.ws).find(
             (x) =>
-              x.kind !== "events" &&
+              !takesPieces(x.kind) &&
               (says(a.text, x.name || "") || says(a.text, x.kind)),
           );
           if (!c)
@@ -2481,6 +2482,7 @@ function connect(a: Ask): Step[] {
   const offered = kinds(a.ws, a.userId),
     k = offered.find(
       (x) =>
+        // events-only: create_event_source makes an API source; a Clay source's form is linked.
         x.kind !== "events" &&
         (new RegExp(`\\b${x.kind}\\b`, "i").test(a.text) ||
           says(a.text, x.displayName || "")),
@@ -2490,6 +2492,7 @@ function connect(a: Ask): Step[] {
       said(
         () =>
           `Which kind of data? Foundry connects ${offered
+            // events-only: as above.
             .filter((x) => x.kind !== "events")
             .map((x) => x.displayName)
             .join(", ")}.`,
@@ -3653,7 +3656,7 @@ const ZONE_HEADER = "Time zone";
 function automationCreate(a: Ask, chosen?: string): Step[] {
   const zone = chosen || a.page?.timeZone || "";
   const text = a.text,
-    connectors = workspaceConnectors(a.ws).filter((c) => c.kind !== "events"),
+    connectors = workspaceConnectors(a.ws).filter((c) => !takesPieces(c.kind)),
     connector =
       connectors.find((c) => says(text, c.name || c.kind)) ??
       (/\bsync\b/i.test(text) ? connectors[0] : undefined);

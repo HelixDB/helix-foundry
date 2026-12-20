@@ -132,6 +132,22 @@ export type SignUpWithPasswordRequest = {
   application: AuthApplication;
 };
 /**
+ * v1CompleteInvitationSignUpRequest: POST
+ * /v1/auth/password:complete-invitation. Sets the first password of an
+ * invited account that has never signed in, with the `password_setup`
+ * session the WFE's /invited landing handed the site, then signs in as
+ * SignInWithPassword does. A session that ran out or was used is
+ * FAILED_PRECONDITION or UNAUTHENTICATED, a password WorkOS refuses
+ * INVALID_ARGUMENT with its reasons.
+ */
+export type CompleteInvitationSignUpRequest = {
+  session: string;
+  password: string;
+  firstName?: string;
+  lastName?: string;
+  application: AuthApplication;
+};
+/**
  * v1PasswordAuthResponse, both password calls' answer: tokens, or none and
  * one of an exchange's two detours. emailVerificationRequired comes with the
  * `sessionId` VerifyEmail takes the emailed code under.
@@ -224,10 +240,17 @@ export type WorkspaceMember = {
   directoryRole?: boolean;
 };
 
-/** v1WhoamiResponse: GET /v1/whoami. `workspaces` are the user's memberships. */
+/**
+ * v1WhoamiResponse: GET /v1/whoami. `workspaces` are the user's memberships.
+ * `sendsEmail` is a standalone or team install's directory's alone
+ * (contract/directory.swagger.json): whether it emails (local.mail, the
+ * backend's `Host.SendsMail`). Hosted's WFE sends none, as hosted always
+ * emails.
+ */
 export type WhoamiResponse = {
   user: User;
   workspaces?: WorkspaceMember[];
+  sendsEmail?: boolean;
 };
 
 // ---------------------------------------------------------------- Workspaces
@@ -877,7 +900,8 @@ export type FoundryAuditAction =
   | "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED"
   | "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED"
   | "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED"
-  | "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET";
+  | "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET"
+  | "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED";
 
 /**
  * A system actor's id: its worker's key (foundry.proto's FoundryAuditWorker,
@@ -1113,7 +1137,10 @@ export type ConnectorKindName =
   | "meta_ads"
   | "google_ads"
   | "amazon_seller"
-  | "sevdesk";
+  | "sevdesk"
+  | "dealhub"
+  | "apollo"
+  | "clay";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -1241,11 +1268,28 @@ export type SlackConnectorConfig = {
     }
   | { helixApp: SlackAppCredential; botToken?: never }
 );
-/** v1NotionConnectorConfig: an internal integration's secret (ntn_… or secret_…). */
+/**
+ * v1NotionConnectorConfig: an internal integration's secret (ntn_… or
+ * secret_…), the tables it syncs and which pages it reads.
+ */
 export type NotionConnectorConfig = {
   // Write-only.
   token?: string;
+  // As a test names them (users, pages and a table per shared data
+  // source); empty means every table.
+  tables?: string[];
+  // Which pages the pages table and its documents hold. An update that
+  // leaves it out keeps the stored choice; a response always sets it.
+  pages?: NotionPages;
 };
+/**
+ * v1NotionPages: every page shared with the integration, or the chosen
+ * databases' rows alone (every database's when no table is chosen), with
+ * pages and a database's table among the chosen tables.
+ */
+export type NotionPages =
+  | "NOTION_PAGES_UNSPECIFIED"
+  | "NOTION_PAGES_DATABASE_ROWS";
 /**
  * v1GoogleWorkspaceConnectorConfig: Drive, Calendar and the Directory, read
  * as one Workspace user through a service account with domain-wide
@@ -1295,10 +1339,39 @@ export type HubSpotConnectorConfig = {
 /**
  * v1SevdeskConnectorConfig: a sevdesk account's bookkeeping, read with an
  * API token (32 hexadecimal characters, from Erweiterungen › API); the
- * connector reads everything the token's user may read.
+ * connector reads the chosen tables (empty is every table) the token's
+ * user may read, and asks sevdesk for no other list.
  */
 export type SevdeskConnectorConfig = {
   // Write-only.
+  apiKey?: string;
+  tables?: string[];
+};
+/**
+ * v1DealhubConnectorConfig: a DealHub CPQ instance: quotes with their line
+ * items, playbook answers and approvals, users, versions, the active
+ * version's products, and submitted quotes' PDFs.
+ */
+export type DealhubConnectorConfig = {
+  // The host its API answers on: service-us2.dealhub.io (US),
+  // service-eu2.dealhub.io (EU), api.dealhub.io, or another
+  // <name>.dealhub.io host, such as a sandbox's.
+  host?: string;
+  // The API token's client ID; empty for a token that is one secret.
+  clientId?: string;
+  // The token's client secret (or the whole token, without a client ID).
+  // Write-only.
+  clientSecret?: string;
+};
+/**
+ * v1ApolloConnectorConfig: an Apollo.io team's CRM and engagement data:
+ * contacts, accounts and deals with their stages, lists and who is on
+ * each, users, sequences and who is in each, outreach emails (no bodies),
+ * tasks and custom field definitions. It calls only endpoints that spend
+ * no credits, never enrichment or Apollo's people database.
+ */
+export type ApolloConnectorConfig = {
+  // Write-only: a scoped (non-master) key from Settings › Integrations › API Keys.
   apiKey?: string;
 };
 /**
@@ -1614,9 +1687,9 @@ export type KlaviyoConnectorConfig = {
  * through the Marketing API with a system user's access token: the
  * accounts, campaigns, ad sets, ads and creatives, and daily ad-level
  * insights from historyStart on (archived and deleted ads included), also
- * by age and gender, country and placement, and the ads' actions by type.
- * Values follow each ad set's attribution setting; every sync reads the
- * last 30 days again.
+ * by age and gender, country and placement, the ads' actions by type, and,
+ * when chosen, by catalog product. Values follow each ad set's attribution
+ * setting; every sync reads the last 30 days again.
  */
 export type MetaAdsConnectorConfig = {
   // Write-only: a system user access token with ads_read.
@@ -1628,6 +1701,9 @@ export type MetaAdsConnectorConfig = {
   // the connector was made. Meta serves only the last 37 months: earlier
   // days are never read, and days that age past them are kept as read.
   historyStart?: string;
+  // Also read catalog product insights (ad_insights_product_daily): each
+  // ad's day by product_id, for this month and the one before.
+  productInsights?: boolean;
 };
 /**
  * v1GoogleAdsConnectorConfig: Google Ads accounts read through the Google
@@ -1753,6 +1829,20 @@ export type EventsConnectorConfig = {
   textField?: string;
 };
 /**
+ * v1ClayConnectorConfig: a Clay source (kind clay), an event source a Clay
+ * table's HTTP API column sends each row to as a piece, keyed by one of its
+ * columns. It shares an API source's machinery: send tokens, the
+ * foundry-events door, its one table `events` and, with a text field, its
+ * Pieces set. It has no credential.
+ */
+export type ClayConnectorConfig = EventsConnectorConfig & {
+  // The Clay column whose value is each row's piece id, as the source's send
+  // steps write it into the body Clay sends; at most 100 characters. Foundry
+  // reads a piece's id from the piece, never by this name. Left out of an
+  // update, it stays; "" clears it.
+  keyColumn?: string;
+};
+/**
  * v1PowerBIConnectorConfig: Power BI semantic models, read as the customer's
  * own Entra app registration (a service principal) from the workspaces it
  * was added to.
@@ -1792,10 +1882,18 @@ export type EventSourceCapacity = {
   maxBytes?: string;
 };
 /**
- * v1ConnectorConfig: a proto oneof, so exactly one kind is set. Responses
- * rebuild it from stored settings, so write-only fields come back empty.
+ * v1ConnectorExcludedTables: the tables a connector leaves out, never read
+ * nor stored, for a kind whose settings don't choose tables (not an API
+ * source, a SharePoint Server connection or Slack through Helix's app). On
+ * an update, left out keeps what is stored; set, even empty, replaces it.
  */
-export type ConnectorConfig =
+export type ConnectorExcludedTables = { tables?: string[] };
+/**
+ * v1ConnectorConfig: a proto oneof, so exactly one kind is set, beside the
+ * tables it leaves out. Responses rebuild it from stored settings, so
+ * write-only fields come back empty.
+ */
+export type ConnectorConfig = (
   | { stripe: StripeConnectorConfig }
   | { workos: WorkOSConnectorConfig }
   | { posthog: PostHogConnectorConfig }
@@ -1833,7 +1931,11 @@ export type ConnectorConfig =
   | { metaAds: MetaAdsConnectorConfig }
   | { googleAds: GoogleAdsConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }
-  | { sevdesk: SevdeskConnectorConfig };
+  | { sevdesk: SevdeskConnectorConfig }
+  | { dealhub: DealhubConnectorConfig }
+  | { apollo: ApolloConnectorConfig }
+  | { clay: ClayConnectorConfig }
+) & { excludedTables?: ConnectorExcludedTables };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {
@@ -1866,6 +1968,8 @@ export type ConnectorTable = {
   // int64, database tests only: the database's own estimate of the table's
   // rows, a hint that may be well off; missing when it keeps none.
   estimatedRows?: string;
+  // The connector leaves it out (ConnectorConfig.excludedTables).
+  excluded?: boolean;
 };
 /** v1ConnectorDiscovery: what a source exposes to the credential. */
 export type ConnectorDiscovery = {
@@ -1899,7 +2003,11 @@ export type ConnectorSyncStatus =
   | "CONNECTOR_SYNC_STATUS_QUEUED"
   | "CONNECTOR_SYNC_STATUS_RUNNING"
   | "CONNECTOR_SYNC_STATUS_SUCCEEDED"
-  | "CONNECTOR_SYNC_STATUS_FAILED";
+  | "CONNECTOR_SYNC_STATUS_FAILED"
+  // Stopped by CancelConnectorSync before it ended. Nothing is rolled back,
+  // as after a failed sync: the tables it finished keep what it wrote, and
+  // a change cursor it stored stays.
+  | "CONNECTOR_SYNC_STATUS_CANCELLED";
 
 /** v1ConnectorSync: one run copying a connector's tables into snapshots. */
 export type ConnectorSync = {
@@ -1918,7 +2026,12 @@ export type ConnectorSync = {
   startedAt?: string | null;
   finishedAt?: string | null;
   // When a queued sync runs next; later than now while a retry waits.
+  // Unset while it runs.
   nextAttemptAt?: string | null;
+  // When its latest attempt last read rows from the source, written at
+  // most every 30 seconds while it reads: unset until the attempt reads a
+  // row, and while it is queued.
+  lastProgressAt?: string | null;
 };
 
 /** v1ConnectorAccountState */
@@ -2093,8 +2206,18 @@ export type TestConnectorResponse = {
   discovery?: ConnectorDiscovery | null;
   config?: ConnectorConfig | null;
 };
-/** v1WfeServiceCreateConnectorBody: POST .../foundry/connectors (tests first). */
-export type CreateConnectorRequest = { name: string; config: ConnectorConfig };
+/**
+ * v1WfeServiceCreateConnectorBody: POST .../foundry/connectors (tests
+ * first). `syncEverySeconds` (int64) is set with the connector: "-1"
+ * manual only, so nothing syncs until someone asks; unset, "0" (the plan's
+ * interval) or a positive interval first syncs at the scheduler's next
+ * tick. A connector its source pushes to refuses it.
+ */
+export type CreateConnectorRequest = {
+  name: string;
+  config: ConnectorConfig;
+  syncEverySeconds?: string;
+};
 /**
  * v1WfeServiceUpdateConnectorBody: PATCH .../foundry/connectors/{id}. A
  * config replaces settings and credential together, tested first; a blank
@@ -2272,11 +2395,15 @@ export type AuthorizeConnectorSignInResponse = { url: string };
  * FoundryServiceFinishConnectorSignInBody: POST .../sign-ins/{id}:finish,
  * from the callback: its `connectCode`, or its `error` when it came back
  * without one (access_denied: declined). A repeat returns the sign-in as it
- * stands.
+ * stands. `syncEverySeconds` (int64) is the new connector's schedule, as
+ * CreateConnectorRequest's ("-1" manual only, so nothing syncs until
+ * someone asks), checked before the code is spent; a sign-in that signs a
+ * connector in again refuses it.
  */
-export type FinishConnectorSignInRequest =
+export type FinishConnectorSignInRequest = (
   | { connectCode: string }
-  | { error: string };
+  | { error: string }
+) & { syncEverySeconds?: string };
 
 // ---------------------------------------------------------------- Ontology: versions and generations
 
@@ -2511,7 +2638,9 @@ export type OntologyGenerationPhase =
   | "ONTOLOGY_GENERATION_PHASE_PREVIEWING"
   | "ONTOLOGY_GENERATION_PHASE_EVALUATING"
   | "ONTOLOGY_GENERATION_PHASE_CHECKING"
-  | "ONTOLOGY_GENERATION_PHASE_FINISHING";
+  | "ONTOLOGY_GENERATION_PHASE_FINISHING"
+  // The agent's turn has started and waits for the model's first answer.
+  | "ONTOLOGY_GENERATION_PHASE_WAITING";
 
 /** v1OntologyGenerationStop: why a draft stopped early. */
 export type OntologyGenerationStop =
@@ -2563,6 +2692,11 @@ export type OntologyGenerationProgress = {
   // finished. A stopped draft lists what it left out in its definition.
   stopped?: OntologyGenerationStop;
   updatedAt?: string | null;
+  // The turn's last model call that failed, in Helix's words (the provider,
+  // what went wrong and its HTTP status, never what it wrote; whether Helix
+  // retries); "" while none has and once the model has answered since. A
+  // new attempt keeps the one before's until its model answers.
+  failedCall?: string;
 };
 
 /**
@@ -3943,11 +4077,33 @@ export type QueryExpr =
   | { ratio: [string, string] };
 
 /**
- * A calendar period a date or datetime groups by (contract 4.38.0), in UTC,
- * named as its groups' values are: "2026-03-14", "2026-W11", "2026-03",
- * "2026-Q1", "2026". A date coarser than the bucket keeps its own period.
+ * A calendar period a date or datetime groups by (contract 4.38.0), named as
+ * its groups' values are: "2026-03-14", "2026-W11", "2026-03", "2026-Q1",
+ * "2026". A date coarser than the bucket keeps its own period. Or, cyclic
+ * (contract 4.46.0), whatever the date: a datetime's hour of day ("00:00" to
+ * "23:00"; a date has none) or a date's or datetime's day of week ("Mon" to
+ * "Sun"; a date to the month or year has none), every group kept in that
+ * order. UTC unless a `time_zone` says otherwise (QueryPeriods).
  */
-export type QueryBucket = "day" | "week" | "month" | "quarter" | "year";
+export type QueryBucket =
+  | "day"
+  | "week"
+  | "month"
+  | "quarter"
+  | "year"
+  | "hour_of_day"
+  | "day_of_week";
+
+/**
+ * What a `group_count` or a `group_by` groups a date or datetime by: no
+ * bucket (its values), or a bucket read in an IANA `time_zone`
+ * ("Europe/Berlin"; UTC when left out), never a zone without a bucket
+ * (contract 4.46.0). A date is its own day in any zone; `where` and `today`
+ * stay UTC.
+ */
+export type QueryPeriods =
+  | { bucket?: never; time_zone?: never }
+  | { bucket: QueryBucket; time_zone?: string };
 
 /**
  * What a column, an order or an aggregate reads of each entity: one prop,
@@ -4008,15 +4164,14 @@ export type OntologyQuery = {
         group_count: {
           at: number;
           prop: string;
-          bucket?: QueryBucket;
           limit?: number;
-        };
+        } & QueryPeriods;
       }
     | {
         aggregate: {
           fn: "sum" | "avg" | "min" | "max";
           at: number;
-          group_by?: { at: number; prop: string; bucket?: QueryBucket } | null;
+          group_by?: ({ at: number; prop: string } & QueryPeriods) | null;
           limit?: number;
         } & QueryMeasure;
       };
@@ -4190,6 +4345,14 @@ export type AskUsage = {
   usd: number;
 };
 
+/**
+ * The cap that ended a budget_exhausted question (contract 4.41.0): its
+ * spend (`max_usd`), its steps (`max_steps`), its wall time
+ * (`max_wall_secs`) or the model's context window. Of caps reached at once
+ * the engine names the wall time, then the spend, then the steps.
+ */
+export type AskLimit = "spend" | "steps" | "wall_time" | "context";
+
 /** Contract 4.7.0's classification of why a question cannot be answered. */
 export type CannotAnswerKind =
   | "uncovered"
@@ -4217,7 +4380,11 @@ export type AskResult = (
       gap: string;
       kind?: CannotAnswerKind;
     }
-  | { status: "budget_exhausted" }
+  | {
+      status: "budget_exhausted";
+      // Absent in a result stored before contract 4.41.0.
+      limit?: AskLimit;
+    }
   | { status: "failed"; reason: AskFailure }
 ) & {
   // Every query it ran, by the evidence id of its result, with its output
@@ -5744,7 +5911,8 @@ export type AutomationRunSummary = {
 export type ListAutomationsResponse = {
   automations?: FoundryAutomation[];
   canCreate?: boolean;
-  // Whether a notify step emails here (false on a local build).
+  // Whether a notify step emails here: false on a standalone or team install
+  // without SMTP (the backend's Host.SendsMail, whoami's sendsEmail too).
   email?: boolean;
   summary?: AutomationRunSummary | null;
 };

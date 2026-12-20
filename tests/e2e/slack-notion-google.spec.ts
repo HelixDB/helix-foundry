@@ -35,7 +35,10 @@ const detail = (page: Page, label: string) =>
     .locator("dd");
 // The objects a test lists, not what it can't read below them.
 const listed = (objects: Locator) =>
-  objects.locator(".table-selection > [role=listitem]");
+  objects.locator(".table-selection > .selection-row");
+// The tables a test lists to choose from.
+const choices = (tables: Locator) =>
+  tables.locator(".table-selection > .selection-row");
 const runTest = (page: Page) =>
   addData(page).getByRole("button", { name: "Test connection" }).click();
 
@@ -117,10 +120,15 @@ test("connects Slack, says which scope its token lacks, and keeps a document per
   await tokenField.fill("xoxb-1234-noscope");
   await runTest(page);
   const objects = addData(page).getByRole("group", {
-    name: "Slack objects this key can read",
+    name: "Slack tables to sync",
   });
   await expect(listed(objects)).toHaveCount(3);
-  await expect(listed(objects).last()).toContainText("channel_members");
+  // Listed by name: what the key reads, channel_members among them.
+  await expect(listed(objects)).toContainText([
+    "channel_members",
+    "channels",
+    "users",
+  ]);
   const unreadable = addData(page).locator(".dc-unavailable li");
   await expect(unreadable).toHaveText(
     ["messages", "channel_days"].map(
@@ -219,21 +227,21 @@ test("connects Notion, shows its databases' first rows, and keeps its pages as d
     "nothing is shared with this integration yet: in Notion, add it to a page or database from its ••• menu › Connections, then test again",
   );
   const objects = addData(page).getByRole("group", {
-    name: "Notion objects this key can read",
+    name: "Choose tables to sync",
   });
   await secretField.fill("ntn_nousersSecret");
   await runTest(page);
-  await expect(listed(objects)).toHaveCount(3);
+  await expect(choices(objects)).toHaveCount(3);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
     "users: choose User information with email addresses on the connection's Configuration tab",
   ]);
 
   await secretField.fill(secret);
   await runTest(page);
-  await expect(listed(objects)).toHaveCount(4);
+  await expect(choices(objects)).toHaveCount(4);
   await expect(addData(page).locator(".dc-unavailable")).toHaveCount(0);
   // A shared database is a table of its own: its columns and first rows.
-  const accounts = listed(objects).filter({ hasText: "customer_accounts" });
+  const accounts = choices(objects).filter({ hasText: "customer_accounts" });
   await accounts.getByText("Columns and preview").click();
   await expect(
     accounts.getByRole("list", { name: "customer_accounts columns" }),
@@ -243,7 +251,9 @@ test("connects Notion, shows its databases' first rows, and keeps its pages as d
   });
   await expect(preview.locator("tbody tr")).toHaveCount(5);
   await expect(preview.locator("tbody tr").first()).toContainText("Globex");
-  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
+  await addData(page)
+    .getByRole("button", { name: "Connect and sync every table" })
+    .click();
 
   await expect(
     page.getByRole("heading", { level: 1, name: "Notion" }),
@@ -276,6 +286,88 @@ test("connects Notion, shows its databases' first rows, and keeps its pages as d
   );
   for (const body of bodies) expect(body).not.toContain(secret);
   expect(await page.content()).not.toContain(secret);
+});
+
+test("syncs the Notion tables chosen, keeps Pages to their databases' rows, and reads every page again once that's off", async ({
+  page,
+}) => {
+  const patches: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "PATCH" && /\/connectors\/conn_\w+$/.test(r.url()))
+      patches.push(r.postData() || "");
+  });
+  await signIn(page);
+  await page.goto("/data?add=notion");
+  await chooseKeyForm(addData(page));
+  await addData(page)
+    .getByLabel("Integration secret")
+    .fill("ntn_e2eRowsSecret0123456789ROWS");
+  await runTest(page);
+  const tables = addData(page).getByRole("group", {
+    name: "Choose tables to sync",
+  });
+  await expect(choices(tables)).toHaveCount(4);
+  const pick = (name: string) =>
+    tables.getByRole("checkbox", { name: new RegExp(`^${name}\\b`) });
+  await pick("users").uncheck();
+  await pick("projects").uncheck();
+  const rowsOnly = addData(page).getByRole("checkbox", {
+    name: /^Database rows only/,
+  });
+  await rowsOnly.check();
+  // Database rows only keeps the pages table: without it, nothing to save.
+  await pick("pages").uncheck();
+  await expect(addData(page).getByRole("alert")).toHaveText(
+    "Database rows only keeps the pages table: choose it too.",
+  );
+  const connect = addData(page).getByRole("button", {
+    name: "Connect and sync 1 table",
+  });
+  await expect(connect).toBeDisabled();
+  await pick("pages").check();
+  await addData(page)
+    .getByRole("button", { name: "Connect and sync 2 tables" })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Notion" }),
+  ).toBeVisible();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
+  ).toHaveCount(2);
+  await expect(detail(page, "Tables")).toHaveText("pages, customer_accounts");
+  await expect(detail(page, "Pages")).toHaveText(
+    "Rows of the chosen databases only",
+  );
+  // Customer Accounts' 38 rows, and no page outside a database.
+  await expect(set(page, "Pages")).toContainText("38 documents");
+
+  // Every shared page again: the edit syncs in full, and keeps the tables.
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit Notion" });
+  await expect(edit.getByText("Syncs pages, customer_accounts.")).toBeVisible();
+  const editRows = edit.getByRole("checkbox", { name: /^Database rows only/ });
+  await expect(editRows).toBeChecked();
+  await editRows.uncheck();
+  await edit.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(detail(page, "Pages")).toHaveText("Every shared page");
+  await expect(set(page, "Pages")).toContainText("60 documents", SYNCED);
+  expect(patches.map((p) => JSON.parse(p))).toEqual([
+    {
+      config: {
+        notion: {
+          token: "",
+          tables: ["pages", "customer_accounts"],
+          pages: "NOTION_PAGES_UNSPECIFIED",
+        },
+      },
+    },
+  ]);
 });
 
 test("connects Google Workspace, keeps its stored key on an edit, and keeps its Docs and transcripts as documents", async ({
@@ -331,7 +423,7 @@ test("connects Google Workspace, keeps its stored key on an edit, and keeps its 
   await subject.fill("alan.member@example.com");
   await runTest(page);
   const objects = addData(page).getByRole("group", {
-    name: "Google Workspace objects this key can read",
+    name: "Google Workspace tables to sync",
   });
   await expect(listed(objects)).toHaveCount(1);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
@@ -389,6 +481,7 @@ test("connects Google Workspace, keeps its stored key on an edit, and keeps its 
           subject: "ada@example.com",
           eventDays: 30,
         },
+        excludedTables: { tables: [] },
       },
     },
   ]);

@@ -751,10 +751,12 @@ describe("heldCounts", () => {
           { id: "c1", kind: "granola" },
           { id: "c2", kind: "events" },
           { id: "c3", kind: "events" },
+          // A Clay source counts toward the API sources' cap.
+          { id: "c4", kind: "clay" },
         ],
         now,
       ),
-    ).toEqual({ uploadedDocuments: 3, documentSets: 3, apiSources: 2 });
+    ).toEqual({ uploadedDocuments: 3, documentSets: 3, apiSources: 3 });
   });
 
   it("keeps each list's count unset until it is read, and null when it couldn't be", () => {

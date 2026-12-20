@@ -102,7 +102,7 @@ func (d *fakeDrafter) Draft(_ context.Context, _ string, providers []string) (Dr
 	}
 	return Draft{Models: houseTurn(), Key: NewModelKey(testKey), Failure: func(_ context.Context, f ModelFailure) error {
 		return &ontologygen.Failure{Message: "the model failed: " + string(f), Permanent: f == ModelRefused}
-	}}, nil
+	}, CallFailure: func(c FailedCall) string { return fmt.Sprintf("the call failed: %s %d", c.Failure, c.HTTPStatus) }}, nil
 }
 
 // send sends events, then the result unless it is empty.
@@ -1484,7 +1484,7 @@ func TestPinnedObserved(t *testing.T) {
 	t.Run("pins each table's sync and says it", func(t *testing.T) {
 		cache := newCache(t)
 		var recorded []model.FoundryLoadSource
-		sources, pins, err := cache.Pinned(ctx, "ws-1", tables, files, nil, func(p []model.FoundryLoadSource) error {
+		sources, pins, err := cache.Pinned(ctx, "ws-1", tables, files, nil, nil, func(p []model.FoundryLoadSource) error {
 			recorded = p
 			return nil
 		})
@@ -1511,13 +1511,13 @@ func TestPinnedObserved(t *testing.T) {
 
 	t.Run("a retry says the pinned sync after another sync", func(t *testing.T) {
 		cache := newCache(t)
-		_, pins, err := cache.Pinned(ctx, "ws-1", tables, files, nil, func([]model.FoundryLoadSource) error { return nil })
+		_, pins, err := cache.Pinned(ctx, "ws-1", tables, files, nil, nil, func([]model.FoundryLoadSource) error { return nil })
 		if err != nil {
 			t.Fatal(err)
 		}
 		cache.DB.(*memStore).tables[0] = &model.ConnectorTable{ConnectorID: "conn-1", TableName: "customers", S3Key: "s2-customers.jsonl.gz",
 			SyncID: "sync-2", SyncedAt: synced.Add(time.Hour), ChangeSeq: 43}
-		sources, again, err := cache.Pinned(ctx, "ws-1", tables, files, pins, nil)
+		sources, again, err := cache.Pinned(ctx, "ws-1", tables, files, nil, pins, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1531,7 +1531,7 @@ func TestPinnedObserved(t *testing.T) {
 	t.Run("a pin without its sync says nothing", func(t *testing.T) {
 		cache := newCache(t)
 		old := []model.FoundryLoadSource{{ConnectorID: "conn-1", Table: "customers", S3Key: "s1-customers.jsonl.gz"}}
-		sources, _, err := cache.Pinned(ctx, "ws-1", tables[:1], files, old, nil)
+		sources, _, err := cache.Pinned(ctx, "ws-1", tables[:1], files, nil, old, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1540,12 +1540,63 @@ func TestPinnedObserved(t *testing.T) {
 		}
 	})
 
+	// A table a load's mappings read that is no longer synced fails it for
+	// good before anything is pinned, naming each such table; one the
+	// mappings don't read is left out, as a generation leaves out every one.
+	t.Run("a mapped table no longer synced fails for good, naming it", func(t *testing.T) {
+		mapped := []string{TableSourceID("conn-1", "customers"), TableSourceID("conn-1", "refunds"), TableSourceID("conn-9", "orders")}
+		for name, c := range map[string]struct {
+			tables []model.OntologyGenerationTable
+			synced func(*memStore)
+			pins   []model.FoundryLoadSource
+			want   string
+		}{
+			"one of two": {tables: tables, synced: func(s *memStore) { s.tables = s.tables[:1] },
+				want: `the table "Stripe / refunds" this version maps is no longer synced; revise the version to stop mapping it, or sync it again, then load again`},
+			"both": {tables: tables, synced: func(s *memStore) { s.tables = nil },
+				want: `the tables "Stripe / customers" and "Stripe / refunds" this version maps are no longer synced; revise the version to stop mapping them, or sync them again`},
+			"its connection deleted": {tables: append(slices.Clone(tables), model.OntologyGenerationTable{ConnectorID: "conn-9", Table: "orders"}),
+				want: `the table "orders" (its connection was deleted) this version maps is no longer synced`},
+			// A retry reads its pins alone: a table they leave out wasn't synced when the load began.
+			"left out of the pins": {tables: tables, pins: []model.FoundryLoadSource{
+				{ConnectorID: "conn-1", Table: "customers", S3Key: "s1-customers.jsonl.gz", SyncID: "sync-1", SyncedAt: synced.UTC(), ChangeSeq: 42}},
+				want: `the table "Stripe / refunds" this version maps is no longer synced`},
+		} {
+			cache := newCache(t)
+			if c.synced != nil {
+				c.synced(cache.DB.(*memStore))
+			}
+			recorded := false
+			_, _, err := cache.Pinned(ctx, "ws-1", c.tables, files, mapped, c.pins, func([]model.FoundryLoadSource) error {
+				recorded = true
+				return nil
+			})
+			var f *ontologygen.Failure
+			if !errors.As(err, &f) || !f.Permanent || !strings.HasPrefix(f.Message, c.want) || recorded {
+				t.Fatalf("%s: err %v, recorded %v; want a permanent %q", name, err, recorded, c.want)
+			}
+		}
+		// The generation's tables are what the version may map: a table the
+		// mappings don't read is left out and the load goes on, as with every
+		// table synced.
+		cache := newCache(t)
+		cache.DB.(*memStore).tables = cache.DB.(*memStore).tables[:1]
+		sources, pins, err := cache.Pinned(ctx, "ws-1", tables, files, mapped[:1], nil, func([]model.FoundryLoadSource) error { return nil })
+		if err != nil || len(sources) != 2 || sources[0].ID != TableSourceID("conn-1", "customers") || len(pins) != 1 {
+			t.Fatalf("sources %+v, pins %+v, err %v", sources, pins, err)
+		}
+		sources, pins, err = newCache(t).Pinned(ctx, "ws-1", tables, files, mapped, nil, func([]model.FoundryLoadSource) error { return nil })
+		if err != nil || len(sources) != 3 || len(pins) != 2 {
+			t.Fatalf("all synced: sources %+v, pins %+v, err %v", sources, pins, err)
+		}
+	})
+
 	// A table file without its upload time says nothing rather than a zero time.
 	t.Run("a table file without its upload time says nothing", func(t *testing.T) {
 		cache := newCache(t)
 		unstamped := *files[0].Document
 		unstamped.UploadedAt = nil
-		sources, _, err := cache.Pinned(ctx, "ws-1", tables, []DocumentTable{{SetName: "Exports", Document: &unstamped}}, nil,
+		sources, _, err := cache.Pinned(ctx, "ws-1", tables, []DocumentTable{{SetName: "Exports", Document: &unstamped}}, nil, nil,
 			func([]model.FoundryLoadSource) error { return nil })
 		if err != nil {
 			t.Fatal(err)
@@ -1565,7 +1616,7 @@ func TestPinnedObserved(t *testing.T) {
 	// Every source of an Ingest is one the agent takes, observed or not.
 	t.Run("an ingest of them is one the agent takes", func(t *testing.T) {
 		cache := newCache(t)
-		sources, _, err := cache.Pinned(ctx, "ws-1", tables, files, nil, func([]model.FoundryLoadSource) error { return nil })
+		sources, _, err := cache.Pinned(ctx, "ws-1", tables, files, nil, nil, func([]model.FoundryLoadSource) error { return nil })
 		if err != nil {
 			t.Fatal(err)
 		}

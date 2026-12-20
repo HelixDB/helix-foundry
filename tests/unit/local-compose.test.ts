@@ -407,6 +407,7 @@ describe.skipIf(!compose)("local/compose.yaml's secrets", () => {
       "acme-db",
       "foundry",
       "helix",
+      "helix-ready",
       "init-secrets",
       "mysql",
       "ontology-agent",
@@ -451,6 +452,7 @@ describe.skipIf(!compose)("local/compose.yaml's secrets", () => {
       FOUNDRY_S3_SECRET: "",
       FOUNDRY_MYSQL_PASSWORD: "",
       FOUNDRY_CONNECTOR_KEY: "",
+      FOUNDRY_SMTP_PASSWORD: "",
     });
     for (const [name, service] of Object.entries(services)) {
       if (name === "init-secrets") continue;
@@ -460,13 +462,75 @@ describe.skipIf(!compose)("local/compose.yaml's secrets", () => {
     }
   });
 
+  // HelixDB's image has no shell or curl to check itself: foundry starts
+  // once the foundry image's curl finds it ready, so no load is claimed
+  // while it opens its store and refuses connections.
+  it("starts foundry once HelixDB answers ready", () => {
+    const { services } = composed({});
+    const ready = services["helix-ready"];
+    expect(ready.image).toBe(services.foundry.image);
+    expect(ready.entrypoint[0]).toBe("curl");
+    expect(ready.entrypoint).toContain("--retry-all-errors");
+    expect(ready.entrypoint.at(-1)).toBe("http://helix:8080/readyz");
+    expect(
+      ready.entrypoint[ready.entrypoint.indexOf("--retry-max-time") + 1],
+    ).toBe("1800");
+    expect(ready.network_mode).toBeUndefined();
+    expect(ready.restart).toBe("no");
+    expect(ready.healthcheck.disable).toBe(true);
+    expect(ready.depends_on.helix.condition).toBe("service_started");
+    expect(services.foundry.depends_on["helix-ready"].condition).toBe(
+      "service_completed_successfully",
+    );
+    expect(services.foundry.depends_on).not.toHaveProperty("helix");
+  });
+
   it("adopts an old install's secrets from its .env", () => {
     expect(composed(SECRETS).services["init-secrets"].environment).toEqual({
       FOUNDRY_LOCAL_TOKEN: "t",
       FOUNDRY_S3_SECRET: "s",
       FOUNDRY_MYSQL_PASSWORD: "m",
       FOUNDRY_CONNECTOR_KEY: "c",
+      FOUNDRY_SMTP_PASSWORD: "",
     });
+  });
+
+  // The SMTP server's password is the owner's to give: init-secrets writes
+  // it into the volume, and foundry never sees it in its environment.
+  it("passes SMTP from FOUNDRY_SMTP_*, its password to init-secrets alone", () => {
+    const { services } = composed({
+      FOUNDRY_SMTP_HOST: "smtp.example.com",
+      FOUNDRY_SMTP_PORT: "465",
+      FOUNDRY_SMTP_TLS: "tls",
+      FOUNDRY_SMTP_USERNAME: "foundry@example.com",
+      FOUNDRY_SMTP_PASSWORD: "app-password",
+      FOUNDRY_SMTP_FROM: "Foundry <foundry@example.com>",
+      FOUNDRY_SMTP_TO: "ada@example.com",
+    });
+    expect(services["init-secrets"].environment.FOUNDRY_SMTP_PASSWORD).toBe(
+      "app-password",
+    );
+    expect(services.foundry.environment).toMatchObject({
+      HELIX_LOCAL__MAIL__HOST: "smtp.example.com",
+      HELIX_LOCAL__MAIL__PORT: "465",
+      HELIX_LOCAL__MAIL__TLS: "tls",
+      HELIX_LOCAL__MAIL__USERNAME: "foundry@example.com",
+      HELIX_LOCAL__MAIL__FROM: "Foundry <foundry@example.com>",
+      HELIX_LOCAL__MAIL__TO: "ada@example.com",
+    });
+    for (const [name, service] of Object.entries(services)) {
+      if (name === "init-secrets") continue;
+      expect(
+        JSON.stringify(service.environment ?? {}),
+        `${name} sees the password`,
+      ).not.toContain("app-password");
+    }
+    // Unset, every one is empty: foundry sends no email.
+    const off = composed({}).services.foundry.environment;
+    for (const key of Object.keys(off).filter((k) =>
+      k.startsWith("HELIX_LOCAL__MAIL__"),
+    ))
+      expect(off[key], key).toBe("");
   });
 
   it("gives each service its own, from the volume, read-only", () => {
@@ -548,7 +612,7 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
     expect(services.helix.image).toBe("helix-foundry/helix:local");
   });
 
-  it("passes the secrets directory, the store, the API keys, the AI default and its extras, review advice, the question caps and the limits, nothing else", () => {
+  it("passes the secrets directory, the store, the API keys, the AI default and its extras, review advice, the question caps, the limits and email, nothing else", () => {
     const { services } = composed(SECRETS);
     const foundry = services.foundry;
     const environment = foundry.environment as Record<string, string>;
@@ -578,8 +642,11 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
       "HELIX_FOUNDRY__GRAPH__AGENT__MAX_WORK_BYTES",
       "HELIX_FOUNDRY__GRAPH__CONCURRENCY",
       "HELIX_FOUNDRY__GRAPH__DOCUMENTS_IN_FLIGHT",
+      "HELIX_FOUNDRY__GRAPH__HELIX_TIMEOUT_SECS",
+      "HELIX_FOUNDRY__GRAPH__LEASE",
       "HELIX_FOUNDRY__GRAPH__MAX_JOB_USD",
       "HELIX_FOUNDRY__GRAPH__MONTHLY_USD",
+      "HELIX_FOUNDRY__GRAPH__RETRY_BACKOFF",
       "HELIX_FOUNDRY__GRAPH__TIMEOUT",
       "HELIX_FOUNDRY__ONTOLOGY__AGENT__CACHE_KEEP_BYTES",
       "HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_USD",
@@ -589,6 +656,12 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
       "HELIX_FOUNDRY__SYNC__MAX_RUNNING_PER_WORKSPACE",
       "HELIX_FOUNDRY__SYNC__MAX_TABLE_BYTES",
       "HELIX_FOUNDRY__SYNC__TIMEOUT",
+      "HELIX_LOCAL__MAIL__FROM",
+      "HELIX_LOCAL__MAIL__HOST",
+      "HELIX_LOCAL__MAIL__PORT",
+      "HELIX_LOCAL__MAIL__TLS",
+      "HELIX_LOCAL__MAIL__TO",
+      "HELIX_LOCAL__MAIL__USERNAME",
       "HELIX_LOCAL__MCP_PORT",
       "HELIX_LOCAL__S3__ACCESS_KEY_ID",
       "HELIX_LOCAL__S3__ENDPOINT",

@@ -1240,6 +1240,15 @@ func TestAQuestionIsMarkedBeforeItsWait(t *testing.T) {
 	}()
 	_, _ = h.runner.Run(ctx, message("Who renewed?"))
 	require.Len(t, h.backend.asked, 1)
+	// The cancelled call returns before the tool's handler does, which marks
+	// the question on a context the turn's end doesn't cancel: wait for it.
+	require.Eventually(t, func() bool {
+		h.db.mu.Lock()
+		defer h.db.mu.Unlock()
+		return len(h.db.origins) > 0
+	}, 5*time.Second, 5*time.Millisecond)
+	h.db.mu.Lock()
+	defer h.db.mu.Unlock()
 	assert.Equal(t, map[string]model.FoundryQuestionOrigin{"ws1/ont1/q1": model.FoundryQuestionOriginFounder}, h.db.origins)
 }
 

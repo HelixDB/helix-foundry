@@ -23,6 +23,12 @@
 // limits.json, in the meantime more often than not. A proxy whose attempt
 // was turned away so, with nothing of it reaching the database, says so
 // (Proxy.Starting): a new database's gateway takes it on within minutes.
+// A query whose connection was never made (refused, or a name that doesn't
+// resolve: a HelixDB still opening its store, or restarting) was never sent
+// either, and a proxy that met only that says so too (Proxy.Unreachable).
+// So was one this host could not open a connection for, having no local
+// port or file free (localDial): it counts the same, but is relayed in
+// LocalFailureText, as this host's failure, not the database's.
 //
 // ReadProxy (readonly.go) is the read-only mode foundry-read and the
 // foundry-ask-worker serve: one per pod, a token per read call (a read, or a
@@ -46,6 +52,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -171,6 +178,9 @@ type Proxy struct {
 	// not taken the database on (tenant_not_provisioned or
 	// rate_limit_unavailable).
 	unknownTenant atomic.Bool
+	// unconnected is set once a query's connection to the database was never
+	// made (unsent).
+	unconnected atomic.Bool
 }
 
 // Starting reports whether the gateway turned a query away because it has
@@ -181,6 +191,16 @@ type Proxy struct {
 // settle: it can be tried again as soon as the database may take queries,
 // without the retry backoff's floor, which lets a write in doubt land first.
 func (p *Proxy) Starting() bool { return p.unknownTenant.Load() && !p.reached.Load() }
+
+// Unreachable reports whether a query found no connection to the database
+// (unsent: refused, or a name that doesn't resolve), as a HelixDB opening its
+// store or restarting answers, while no query reached the database. Such an
+// attempt, too, left nothing in flight to settle.
+func (p *Proxy) Unreachable() bool { return p.unconnected.Load() && !p.reached.Load() }
+
+// Reached reports whether a query may have reached the database: the gateway
+// answered it other than by turning it away, or its answer never came.
+func (p *Proxy) Reached() bool { return p.reached.Load() }
 
 // Serve starts a proxy for binding on a fresh loopback port with a fresh token.
 // Once ctx ends, every request is refused and those in flight are cancelled.
@@ -246,6 +266,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.reached.Store(true)
 	case refusal == tenantNotProvisioned || refusal == rateLimitUnavailable:
 		p.unknownTenant.Store(true)
+	case refusal == unconnected:
+		p.unconnected.Store(true)
 	}
 }
 
@@ -314,9 +336,9 @@ type forwarder struct {
 // the gateway turned away before running it is sent again with backoff until
 // admissionWait has passed; stillBound, when set, is checked before each
 // resend, and its refusal ends the query. It returns the admission refusal
-// relayed (admissionRefusal; "" for any other answer), and whether the query
-// may have reached the database: the gateway answered otherwise, or never
-// answered.
+// relayed (admissionRefusal, or unconnected for a query never sent; "" for
+// any other answer), and whether the query may have reached the database:
+// the gateway answered otherwise, or never answered.
 func (f forwarder) forward(ctx context.Context, w http.ResponseWriter, refuse func(int, string), binding Binding, body []byte, extra http.Header,
 	stillBound func(context.Context) error) (refusal string, reached bool) {
 	start := f.now()
@@ -348,6 +370,15 @@ func (f forwarder) forward(ctx context.Context, w http.ResponseWriter, refuse fu
 			"waited", f.now().Sub(start).Round(time.Millisecond), "err", err)
 		http.Error(w, "the query was cancelled", http.StatusBadGateway)
 		return "", true
+	case err != nil && unsent(err):
+		if errno, ok := localDial(err); ok {
+			log.From(ctx).Warn("graph proxy: this host could not open a connection to the database", "ontology", binding.OntologyID, "err", err)
+			http.Error(w, LocalFailureText+" ("+errno.Error()+"); the database was not reached", http.StatusBadGateway)
+			return unconnected, false
+		}
+		log.From(ctx).Warn("graph proxy: no connection to the database", "ontology", binding.OntologyID, "err", err)
+		http.Error(w, "the database could not be reached", http.StatusBadGateway)
+		return unconnected, false
 	case err != nil:
 		log.From(ctx).Warn("graph proxy: gateway request failed", "ontology", binding.OntologyID, "err", err)
 		http.Error(w, "the database could not be reached", http.StatusBadGateway)
@@ -370,6 +401,42 @@ const (
 	tenantNotProvisioned = "tenant_not_provisioned"
 	rateLimitUnavailable = "rate_limit_unavailable"
 )
+
+// unconnected is forward's refusal for a query never sent (unsent).
+const unconnected = "unconnected"
+
+// LocalFailureText opens what the proxy answers for a query this host had no
+// local port or file to open a connection for (localDial), which an agent's
+// store error then carries: a worker tells by it that the write it reports
+// failed on this host, not at the database.
+const LocalFailureText = "Foundry's host could not open a connection to the database"
+
+// unsent reports whether err is a failure to connect, before any byte of the
+// request was written: a dial refused, timed out or whose name didn't
+// resolve. net/http sends a POST again only when nothing of it was written,
+// so a dial error it returns is never one of a query that left.
+func unsent(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
+}
+
+// localDial reports the error of a dial (unsent) this host failed for want
+// of its own resources: no local port free (EADDRNOTAVAIL: every one held by
+// a connection, or closed ones still in TIME_WAIT), or no file for the
+// socket (EMFILE, ENFILE). Nothing was sent, as for any dial error, so the
+// attempt is tried again as one that found its database unreachable: the
+// ports a closed connection holds are free within a minute.
+func localDial(err error) (syscall.Errno, bool) {
+	if !unsent(err) {
+		return 0, false
+	}
+	for _, errno := range []syscall.Errno{syscall.EADDRNOTAVAIL, syscall.EMFILE, syscall.ENFILE} {
+		if errors.Is(err, errno) {
+			return errno, true
+		}
+	}
+	return 0, false
+}
 
 // admissionRefusal names why the gateway turned a query away before running
 // it: rate_limited, tenant_not_provisioned, or rate_limit_unavailable. It is

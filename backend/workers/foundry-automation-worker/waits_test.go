@@ -107,6 +107,7 @@ func TestFailedWorkFailsItsStepAndTheRun(t *testing.T) {
 		"a sync that failed":            {nil, "sync", "The sync failed: The connector's password was refused."},
 		"a sync that failed, no reason": {nil, "sync", "The sync failed."},
 		"a sync gone":                   {nil, "sync", "Its sync is gone."},
+		"a sync cancelled":              {nil, "sync", "Its sync was cancelled."},
 	} {
 		f := publishing(t)
 		run := f.queue(refresh)
@@ -118,6 +119,8 @@ func TestFailedWorkFailsItsStepAndTheRun(t *testing.T) {
 			c.end(f)
 		case name == "a sync gone":
 			delete(f.db.syncs, "sync1")
+		case name == "a sync cancelled":
+			f.db.syncs["sync1"].Status = model.ConnectorSyncCancelled
 		default:
 			f.db.syncs["sync1"].Status = model.ConnectorSyncFailed
 			if name == "a sync that failed" {

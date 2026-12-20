@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type {
   Connector,
@@ -12,16 +13,25 @@ import {
   EVENT_SET_DEFAULTS,
   KINDS,
   MAX_NAME_BYTES,
+  canLeaveTablesOut,
   configKind,
   configKey,
+  exclusionChoices,
+  exclusionProblem,
+  leftOutTables,
+  withLeftOut,
   connectorBadge,
   atlassianSite,
   databuddyWebsites,
+  dealhubHost,
+  dealhubInstanceOf,
   driveFolderIds,
   driveFolders,
   cdcLine,
   cdcMethod,
   emptyForm,
+  manualOnly,
+  newConnection,
   eventCapacity,
   eventSourceLine,
   eventSourceState,
@@ -35,12 +45,16 @@ import {
   credentialName,
   hasCredential,
   hasTableChoice,
+  fixedTables,
+  SEVDESK_TABLES,
+  testTables,
   isDatabase,
   isEventSource,
   isGatewaySource,
   isHanaCloudHost,
   isKnownKind,
   isLiveSync,
+  liveSyncs,
   keyLabel,
   keySummary,
   kindFolders,
@@ -75,7 +89,13 @@ import {
   splitRedshiftEndpoint,
   suggestedName,
   signInConfig,
+  notionRowsProblem,
   syncBadge,
+  syncProgress,
+  syncSummary,
+  cancelledNote,
+  CANCELLED_SYNC_NOTE,
+  CANCELLED_UNRUN_NOTE,
   tableRows,
   tableSelection,
   textFieldChoices,
@@ -138,6 +158,9 @@ describe("kinds and roles", () => {
       "google_ads",
       "amazon_seller",
       "sevdesk",
+      "dealhub",
+      "apollo",
+      "clay",
       "events",
       "sharepoint_server",
     ]);
@@ -186,6 +209,10 @@ describe("kinds and roles", () => {
     expect(isDatabase("amazon_seller")).toBe(false);
     expect(isKnownKind("sevdesk")).toBe(true);
     expect(isDatabase("sevdesk")).toBe(false);
+    expect(isKnownKind("dealhub")).toBe(true);
+    expect(isDatabase("dealhub")).toBe(false);
+    expect(isKnownKind("apollo")).toBe(true);
+    expect(isDatabase("apollo")).toBe(false);
     expect(isKnownKind("pipedrive")).toBe(false);
     expect(isDatabase("mysql")).toBe(true);
     expect(isDatabase("postgres")).toBe(true);
@@ -195,6 +222,7 @@ describe("kinds and roles", () => {
     expect(isDatabase("clickhouse")).toBe(false);
     expect(isDatabase("mongodb")).toBe(false);
     expect(KINDS.filter(hasTableChoice)).toEqual([
+      "notion",
       "postgres",
       "mysql",
       "s3",
@@ -209,6 +237,7 @@ describe("kinds and roles", () => {
       "sap_hana",
       "powerbi",
       "convex",
+      "sevdesk",
     ]);
   });
 
@@ -244,8 +273,8 @@ describe("kinds and roles", () => {
     expect(gatewaySettings("", "c").host).toBe("");
   });
 
-  it("knows an API source by its kind alone", () => {
-    expect(KINDS.filter(isEventSource)).toEqual(["events"]);
+  it("knows an event source (an API or Clay source) by its kind alone", () => {
+    expect(KINDS.filter(isEventSource)).toEqual(["clay", "events"]);
     expect(isEventSource("event")).toBe(false);
     expect(isEventSource("Events")).toBe(false);
     expect(isEventSource("")).toBe(false);
@@ -268,8 +297,123 @@ describe("syncs", () => {
     expect(isLiveSync(sync({ status: "CONNECTOR_SYNC_STATUS_FAILED" }))).toBe(
       false,
     );
+    expect(
+      isLiveSync(sync({ status: "CONNECTOR_SYNC_STATUS_CANCELLED" })),
+    ).toBe(false);
     expect(isLiveSync(null)).toBe(false);
     expect(isLiveSync(undefined)).toBe(false);
+  });
+
+  // Cancel sync stops them newest first: the follow-up before the sync it
+  // waits behind, each once, the polled copy over the history's.
+  it("lists a connection's live syncs, newest first", () => {
+    const running = sync({
+        id: "s1",
+        status: "CONNECTOR_SYNC_STATUS_RUNNING",
+        createdAt: "2026-10-18T12:00:00Z",
+      }),
+      followUp = sync({
+        id: "s2",
+        status: "CONNECTOR_SYNC_STATUS_QUEUED",
+        createdAt: "2026-10-18T12:01:00Z",
+      }),
+      done = sync({
+        id: "s0",
+        status: "CONNECTOR_SYNC_STATUS_SUCCEEDED",
+        createdAt: "2026-10-18T11:00:00Z",
+      }),
+      cancelled = sync({
+        id: "s3",
+        status: "CONNECTOR_SYNC_STATUS_CANCELLED",
+        createdAt: "2026-10-18T12:02:00Z",
+      });
+    expect(
+      liveSyncs(running, [cancelled, followUp, running, done]).map((s) => s.id),
+    ).toEqual(["s2", "s1"]);
+    expect(liveSyncs(followUp, [running, done]).map((s) => s.id)).toEqual([
+      "s2",
+      "s1",
+    ]);
+    // The polled copy says it ended: the history's stale copy isn't live.
+    expect(
+      liveSyncs({ ...running, status: "CONNECTOR_SYNC_STATUS_SUCCEEDED" }, [
+        running,
+      ]),
+    ).toEqual([]);
+    expect(liveSyncs(null, [])).toEqual([]);
+    expect(liveSyncs(undefined, [done, cancelled])).toEqual([]);
+  });
+
+  // A cancelled sync is rolled back no more than a failed one: its row says
+  // the tables it finished keep their new data, never an earlier attempt's
+  // error, which its details show.
+  it("sums a sync up for its Recent syncs row", () => {
+    const at = {
+      startedAt: "2026-10-18T12:00:00Z",
+      finishedAt: "2026-10-18T12:00:04Z",
+    };
+    expect(
+      syncSummary(sync({ status: "CONNECTOR_SYNC_STATUS_CANCELLED", ...at })),
+    ).toBe(`${CANCELLED_SYNC_NOTE} · Took 4s`);
+    expect(
+      syncSummary(
+        sync({
+          status: "CONNECTOR_SYNC_STATUS_CANCELLED",
+          error: "Stripe timed out",
+          attempts: 2,
+          ...at,
+        }),
+      ),
+    ).toBe(`${CANCELLED_SYNC_NOTE} · Took 4s · 2 attempts`);
+    // Cancelled while queued, before any attempt ran: it changed nothing,
+    // and how long it waited isn't how long it ran.
+    expect(
+      syncSummary(sync({ status: "CONNECTOR_SYNC_STATUS_CANCELLED" })),
+    ).toBe("Cancelled before it ran; no table changed");
+    expect(
+      syncSummary(
+        sync({
+          status: "CONNECTOR_SYNC_STATUS_CANCELLED",
+          finishedAt: "2026-10-18T12:00:01Z",
+        }),
+      ),
+    ).toBe(CANCELLED_UNRUN_NOTE);
+    expect(
+      syncSummary(
+        sync({
+          status: "CONNECTOR_SYNC_STATUS_FAILED",
+          error: "bad key",
+          attempts: 3,
+          ...at,
+        }),
+      ),
+    ).toBe("bad key");
+    expect(
+      syncSummary(
+        sync({ status: "CONNECTOR_SYNC_STATUS_SUCCEEDED", attempts: 1, ...at }),
+      ),
+    ).toBe("Took 4s");
+    expect(syncSummary(sync({ status: "CONNECTOR_SYNC_STATUS_QUEUED" }))).toBe(
+      "—",
+    );
+  });
+
+  // A cancelled sync that ran keeps the tables it finished (startedAt is its
+  // first attempt's, kept while it retries); one that never ran kept
+  // nothing; no other sync has a note.
+  it("says what a cancelled sync kept", () => {
+    const cancelled = "CONNECTOR_SYNC_STATUS_CANCELLED" as const;
+    expect(
+      cancelledNote({ status: cancelled, startedAt: "2026-10-18T12:00:00Z" }),
+    ).toBe(CANCELLED_SYNC_NOTE);
+    expect(cancelledNote({ status: cancelled })).toBe(CANCELLED_UNRUN_NOTE);
+    expect(
+      cancelledNote({
+        status: "CONNECTOR_SYNC_STATUS_FAILED",
+        startedAt: "2026-10-18T12:00:00Z",
+      }),
+    ).toBeUndefined();
+    expect(cancelledNote({})).toBeUndefined();
   });
 
   it("badges every state", () => {
@@ -293,6 +437,41 @@ describe("syncs", () => {
     expect(syncBadge(sync({ status: "CONNECTOR_SYNC_STATUS_FAILED" }))).toEqual(
       { status: "failed", label: "Failed" },
     );
+    expect(
+      syncBadge(sync({ status: "CONNECTOR_SYNC_STATUS_CANCELLED" })),
+    ).toEqual({ status: "canceled", label: "Cancelled" });
+  });
+
+  it("says when a running sync last read rows, and only a running one", () => {
+    const running = sync({
+      status: "CONNECTOR_SYNC_STATUS_RUNNING",
+      lastProgressAt: "2026-10-18T11:58:00Z",
+    });
+    expect(syncProgress(running, now)).toBe("Last progress 2m ago");
+    expect(
+      syncProgress({ ...running, lastProgressAt: "2026-10-18T11:59:50Z" }, now),
+    ).toBe("Last progress just now");
+    expect(
+      syncProgress({ ...running, lastProgressAt: "2026-10-18T09:00:00Z" }, now),
+    ).toBe("Last progress 3h ago");
+    // Its attempt hasn't read a row yet, or the time doesn't read.
+    // The same sync ages with the clock: a stalled attempt's poll returns
+    // nothing new, so the page passes its own clock (useNow).
+    const later = now + 10 * 60_000;
+    expect(syncProgress(running, later)).toBe("Last progress 12m ago");
+    expect(syncProgress({ ...running, lastProgressAt: null }, now)).toBe(
+      "No rows read yet",
+    );
+    expect(syncProgress({ ...running, lastProgressAt: "soon" }, now)).toBe(
+      "No rows read yet",
+    );
+    for (const status of [
+      "CONNECTOR_SYNC_STATUS_QUEUED",
+      "CONNECTOR_SYNC_STATUS_SUCCEEDED",
+      "CONNECTOR_SYNC_STATUS_FAILED",
+    ] as const)
+      expect(syncProgress({ ...running, status }, now)).toBe("");
+    expect(syncProgress(sync({}), now)).toBe("");
   });
 
   it("calls a queued sync that already ran and waits for later a retry", () => {
@@ -1340,7 +1519,11 @@ describe("credential forms", () => {
       historyDays: "90",
       noticeVersion: 0,
     });
-    expect(emptyForm("notion")).toEqual({ kind: "notion", token: "" });
+    expect(emptyForm("notion")).toEqual({
+      kind: "notion",
+      token: "",
+      rowsOnly: false,
+    });
     expect(emptyForm("google")).toEqual({
       kind: "google",
       serviceAccountKey: "",
@@ -1369,8 +1552,10 @@ describe("credential forms", () => {
         historyDays: "",
       } as ConnectionForm),
     ).toEqual({ slack: { botToken: "xoxb-1", historyDays: 0 } });
-    expect(toConfig({ kind: "notion", token: "\tntn_1 " })).toEqual({
-      notion: { token: "ntn_1" },
+    expect(
+      toConfig({ kind: "notion", token: "\tntn_1 ", rowsOnly: false }),
+    ).toEqual({
+      notion: { token: "ntn_1", pages: "NOTION_PAGES_UNSPECIFIED" },
     });
     const key = '{"type": "service_account", "client_email": "sa@p.iam"}';
     expect(
@@ -1425,7 +1610,7 @@ describe("credential forms", () => {
     ).toEqual({ slack: { botToken: "", historyDays: 60 } });
     expect(
       toConfig(formFromConfig("notion", { notion: { token: "" } })),
-    ).toEqual({ notion: { token: "" } });
+    ).toEqual({ notion: { token: "", pages: "NOTION_PAGES_UNSPECIFIED" } });
     expect(
       toConfig({
         ...formFromConfig("google", {
@@ -2481,6 +2666,7 @@ describe("credential forms", () => {
       apiKey: "",
       adAccountIds: "",
       historyStart: "",
+      productInsights: false,
     });
     const form = {
       ...emptyForm("meta_ads"),
@@ -2541,6 +2727,29 @@ describe("credential forms", () => {
       sourceSummary(connector({ kind: "meta_ads", config: { metaAds: {} } })),
     ).toBe("Every ad account");
     expect(configKind(stored)).toBe("meta_ads");
+  });
+
+  // Catalog product insights are sent only when ticked, and come back ticked.
+  it("sends a Meta Ads connection's choice of catalog product insights", () => {
+    const form = {
+      ...emptyForm("meta_ads"),
+      apiKey: "metaToken",
+      productInsights: true,
+    } as ConnectionForm;
+    expect(toConfig(form)).toEqual({
+      metaAds: { apiKey: "metaToken", adAccountIds: [], productInsights: true },
+    });
+    const stored = {
+      metaAds: { historyStart: "2026-01-01", productInsights: true },
+    };
+    expect(formFromConfig("meta_ads", stored)).toEqual({
+      ...emptyForm("meta_ads"),
+      historyStart: "2026-01-01",
+      productInsights: true,
+    });
+    expect(sourceSummary(connector({ kind: "meta_ads", config: stored }))).toBe(
+      "Every ad account · from 2026-01-01 · by product",
+    );
   });
 
   // Google Ads' form sends a JSON key as pasted, or builds authorized-user
@@ -3227,20 +3436,70 @@ describe("credential forms", () => {
     ).toBe("…wxyz");
   });
 
-  it("sends a sevdesk API token, trimmed, and nothing else", () => {
+  it("offers sevdesk's fixed tables before a test, which sends the choice alone", () => {
+    // The backend's list, in its order (sevdesk.go's sevdeskTables).
+    const source = readFileSync("backend/connector/sevdesk.go", "utf8");
+    const block = source.slice(
+      source.indexOf("var sevdeskTables = []sevdeskTable{"),
+      source.indexOf("\n}\n", source.indexOf("var sevdeskTables")),
+    );
+    expect(
+      [...block.matchAll(/\{name: "([a-z_]+)"/g)].map((m) => m[1]),
+    ).toEqual([...SEVDESK_TABLES]);
+    expect(fixedTables("sevdesk")).toBe(SEVDESK_TABLES);
+    // Any other kind's test lists its tables, so it asks for every one.
+    expect(fixedTables("postgres")).toBeUndefined();
+    expect(testTables("postgres", new Set(["orders"]))).toEqual([]);
+    // sevdesk tests the chosen lists alone, in its order; every table is
+    // none named, and none chosen isn't tested.
+    const token = "0a1b".repeat(8);
+    const sent = testTables(
+      "sevdesk",
+      new Set(["voucher_positions", "vouchers"]),
+    );
+    expect(sent).toEqual(["vouchers", "voucher_positions"]);
+    expect(
+      toConfig({ kind: "sevdesk", apiKey: token }, sent as string[]),
+    ).toEqual({
+      sevdesk: { apiKey: token, tables: ["vouchers", "voucher_positions"] },
+    });
+    expect(testTables("sevdesk", new Set(SEVDESK_TABLES))).toEqual([]);
+    expect(testTables("sevdesk", new Set())).toBe("none");
+    // A name sevdesk has no table for is never sent.
+    expect(testTables("sevdesk", new Set(["vouchers", "Vouchers"]))).toEqual([
+      "vouchers",
+    ]);
+  });
+
+  it("sends a sevdesk API token, trimmed, and the tables chosen", () => {
     const token = "0a1b".repeat(8);
     expect(emptyForm("sevdesk")).toEqual({ kind: "sevdesk", apiKey: "" });
     expect(toConfig({ kind: "sevdesk", apiKey: ` ${token}\n` })).toEqual({
       sevdesk: { apiKey: token },
     });
+    // A test lists its tables to choose from; none chosen is every table.
+    expect(hasTableChoice("sevdesk")).toBe(true);
+    expect(
+      toConfig({ kind: "sevdesk", apiKey: token }, [
+        "vouchers",
+        "voucher_positions",
+      ]),
+    ).toEqual({
+      sevdesk: { apiKey: token, tables: ["vouchers", "voucher_positions"] },
+    });
     // A blank token on an edit keeps the stored one.
     expect(toConfig(emptyForm("sevdesk"))).toEqual({
       sevdesk: { apiKey: "" },
     });
-    // The token never comes back, and sevdesk has no other setting.
+    // The token never comes back; the form reads the stored tables itself.
     expect(formFromConfig("sevdesk", { sevdesk: { apiKey: "" } })).toEqual(
       emptyForm("sevdesk"),
     );
+    expect(
+      formFromConfig("sevdesk", {
+        sevdesk: { apiKey: "", tables: ["vouchers"] },
+      }),
+    ).toEqual(emptyForm("sevdesk"));
     expect(hasCredential(emptyForm("sevdesk"))).toBe(false);
     expect(hasCredential({ kind: "sevdesk", apiKey: token })).toBe(true);
     expect(suggestedName({ kind: "sevdesk", apiKey: token })).toBe("sevdesk");
@@ -3256,6 +3515,138 @@ describe("credential forms", () => {
         }),
       ),
     ).toBe("…0a1b");
+  });
+
+  it("sends a DealHub host from its instance, a client ID and secret, trimmed", () => {
+    const secret = "s9".repeat(16);
+    const empty = emptyForm("dealhub") as Extract<
+      ConnectionForm,
+      { kind: "dealhub" }
+    >;
+    expect(empty).toEqual({
+      kind: "dealhub",
+      instance: "",
+      host: "",
+      clientId: "",
+      clientSecret: "",
+    });
+    // No instance chosen sends no host: the WFE says to choose one.
+    expect(toConfig(empty)).toEqual({
+      dealhub: { host: "", clientId: "", clientSecret: "" },
+    });
+    for (const [instance, host] of [
+      ["us", "service-us2.dealhub.io"],
+      ["eu", "service-eu2.dealhub.io"],
+      ["api", "api.dealhub.io"],
+    ] as const)
+      expect(
+        toConfig({
+          ...empty,
+          instance,
+          // A host typed before choosing a datacenter is not sent.
+          host: "acme-sandbox.dealhub.io",
+          clientId: " cid7 ",
+          clientSecret: ` ${secret}\n`,
+        }),
+      ).toEqual({ dealhub: { host, clientId: "cid7", clientSecret: secret } });
+    const other = {
+      ...empty,
+      instance: "other" as const,
+      host: " acme-sandbox.dealhub.io ",
+      clientSecret: secret,
+    };
+    expect(toConfig(other)).toEqual({
+      dealhub: {
+        host: "acme-sandbox.dealhub.io",
+        clientId: "",
+        clientSecret: secret,
+      },
+    });
+    // The secret never comes back; the host names its instance.
+    expect(
+      formFromConfig("dealhub", {
+        dealhub: { host: "service-eu2.dealhub.io", clientId: "cid7" },
+      }),
+    ).toEqual({ ...empty, instance: "eu", clientId: "cid7" });
+    expect(
+      formFromConfig("dealhub", {
+        dealhub: { host: "acme-sandbox.dealhub.io", clientSecret: "" },
+      }),
+    ).toEqual({ ...empty, instance: "other", host: "acme-sandbox.dealhub.io" });
+    expect(hasCredential(empty)).toBe(false);
+    expect(hasCredential({ ...empty, clientSecret: "  " })).toBe(false);
+    expect(hasCredential(other)).toBe(true);
+    expect(suggestedName({ ...empty, instance: "us" })).toBe("DealHub");
+    expect(suggestedName(other)).toBe("DealHub (acme-sandbox)");
+    expect(suggestedName({ ...other, host: "example.com" })).toBe("DealHub");
+    expect(signInConfig(other)).toBeUndefined();
+    expect(configKind({ dealhub: {} })).toBe("dealhub");
+    expect(
+      sourceSummary(
+        connector({
+          kind: "dealhub",
+          config: { dealhub: { host: "service-us2.dealhub.io" } },
+          secretHint: "…s9s9",
+        }),
+      ),
+    ).toBe("service-us2.dealhub.io");
+  });
+
+  it("reads a DealHub host as dealhub.go does, and names its instance", () => {
+    expect(dealhubHost("https://Acme-Sandbox.dealhub.io/quotes")).toBe(
+      "acme-sandbox.dealhub.io",
+    );
+    expect(dealhubHost(" service-us2.dealhub.io ")).toBe(
+      "service-us2.dealhub.io",
+    );
+    for (const typed of [
+      "",
+      "dealhub.example.com",
+      "dealhub.io",
+      "http://api.dealhub.io",
+      "https://api.dealhub.io:8443",
+      "https://api.dealhub.io:443",
+      "api.dealhub.io:443/quotes",
+      "api.dealhub.io:",
+      "https://ada@api.dealhub.io",
+      "https://-bad.dealhub.io",
+      "https://[::1]",
+    ])
+      expect(dealhubHost(typed), typed).toBe("");
+    expect(dealhubInstanceOf("service-us2.dealhub.io")).toBe("us");
+    expect(dealhubInstanceOf("service-eu2.dealhub.io")).toBe("eu");
+    expect(dealhubInstanceOf("api.dealhub.io")).toBe("api");
+    expect(dealhubInstanceOf("acme-sandbox.dealhub.io")).toBe("other");
+    expect(dealhubInstanceOf("")).toBe("other");
+  });
+
+  it("sends an Apollo API key, trimmed, and nothing else", () => {
+    const key = "Zq7".repeat(6) + "4f2a";
+    expect(emptyForm("apollo")).toEqual({ kind: "apollo", apiKey: "" });
+    expect(toConfig({ kind: "apollo", apiKey: ` ${key}\n` })).toEqual({
+      apollo: { apiKey: key },
+    });
+    // A blank key on an edit keeps the stored one.
+    expect(toConfig(emptyForm("apollo"))).toEqual({ apollo: { apiKey: "" } });
+    // The key never comes back, and Apollo has no other setting.
+    expect(formFromConfig("apollo", { apollo: { apiKey: "" } })).toEqual(
+      emptyForm("apollo"),
+    );
+    expect(hasCredential(emptyForm("apollo"))).toBe(false);
+    expect(hasCredential({ kind: "apollo", apiKey: key })).toBe(true);
+    expect(suggestedName({ kind: "apollo", apiKey: key })).toBe("Apollo");
+    // No sign-in: Apollo routes integrations that act for others to its partner OAuth.
+    expect(signInConfig({ kind: "apollo", apiKey: key })).toBeUndefined();
+    expect(configKind({ apollo: {} })).toBe("apollo");
+    expect(
+      sourceSummary(
+        connector({
+          kind: "apollo",
+          config: { apollo: {} },
+          secretHint: "…4f2a",
+        }),
+      ),
+    ).toBe("…4f2a");
   });
 
   it("sends an Atlassian site, account and token with the products on and their keys", () => {
@@ -3551,8 +3942,12 @@ describe("credential forms", () => {
         botToken: "xoxb-1",
       } as ConnectionForm),
     ).toBe(true);
-    expect(hasCredential({ kind: "notion", token: " " })).toBe(false);
-    expect(hasCredential({ kind: "notion", token: "ntn_1" })).toBe(true);
+    expect(hasCredential({ kind: "notion", token: " ", rowsOnly: false })).toBe(
+      false,
+    );
+    expect(
+      hasCredential({ kind: "notion", token: "ntn_1", rowsOnly: false }),
+    ).toBe(true);
     // An edit's Google form holds the subject, never the key.
     expect(
       hasCredential({
@@ -4565,6 +4960,40 @@ describe("S3", () => {
   });
 });
 
+describe("Notion's table choice", () => {
+  it("sends its tables and which pages it reads, and reads them back", () => {
+    const rowsOnly = {
+      notion: {
+        token: "",
+        tables: ["pages", "customer_accounts"],
+        pages: "NOTION_PAGES_DATABASE_ROWS" as const,
+      },
+    };
+    const form = formFromConfig("notion", rowsOnly);
+    expect(form).toEqual({ kind: "notion", token: "", rowsOnly: true });
+    expect(toConfig(form, ["pages", "customer_accounts"])).toEqual(rowsOnly);
+    // No choice is every table; every page is said outright, so an edit
+    // never keeps a stored mode it didn't show.
+    expect(
+      toConfig({ kind: "notion", token: "ntn_1", rowsOnly: false }, []),
+    ).toEqual({
+      notion: { token: "ntn_1", pages: "NOTION_PAGES_UNSPECIFIED" },
+    });
+  });
+
+  it("says why database rows only can't be saved, as the WFE refuses it", () => {
+    expect(notionRowsProblem(true, ["customer_accounts"])).toBe(
+      "Database rows only keeps the pages table: choose it too.",
+    );
+    expect(notionRowsProblem(true, ["users", "pages"])).toBe(
+      "Database rows only keeps the rows of the chosen databases: choose a database’s table too.",
+    );
+    expect(notionRowsProblem(true, ["pages", "projects"])).toBe("");
+    expect(notionRowsProblem(true, [])).toBe("");
+    expect(notionRowsProblem(false, ["customer_accounts"])).toBe("");
+  });
+});
+
 describe("signInConfig", () => {
   it("sends each kind's settings without its credential", () => {
     expect(
@@ -4619,8 +5048,20 @@ describe("signInConfig", () => {
       "hubspot",
     ] as const)
       expect(signInConfig({ kind, apiKey: "secret" })).toEqual({ [kind]: {} });
-    expect(signInConfig({ kind: "notion", token: "ntn_1" })).toEqual({
-      notion: {},
+    expect(
+      signInConfig({ kind: "notion", token: "ntn_1", rowsOnly: false }),
+    ).toEqual({ notion: { pages: "NOTION_PAGES_UNSPECIFIED" } });
+    // Its tables and pages go with it.
+    expect(
+      signInConfig({ kind: "notion", token: "", rowsOnly: true }, [
+        "pages",
+        "projects",
+      ]),
+    ).toEqual({
+      notion: {
+        tables: ["pages", "projects"],
+        pages: "NOTION_PAGES_DATABASE_ROWS",
+      },
     });
   });
 
@@ -4827,5 +5268,111 @@ describe("change data capture", () => {
       detail:
         "Reading from shop/-@MySQL56/x:1-9\nLast read in full: table orders was read in full: a statement changed it",
     });
+  });
+});
+
+describe("tables a connection leaves out", () => {
+  it("is offered to kinds whose settings don't choose tables, and none Helix is sent", () => {
+    for (const kind of ["klaviyo", "hubspot", "github", "slack"])
+      expect(canLeaveTablesOut(kind), kind).toBe(true);
+    for (const kind of [
+      "postgres",
+      "mysql",
+      "sqlserver",
+      "snowflake",
+      "notion",
+      "s3",
+      "powerbi",
+      "sevdesk",
+      "events",
+      "sharepoint_server",
+      "nope",
+    ])
+      expect(canLeaveTablesOut(kind), kind).toBe(false);
+  });
+
+  it("reads them sorted, none when unset", () => {
+    expect(
+      leftOutTables({
+        klaviyo: {},
+        excludedTables: { tables: ["profiles", "list_members"] },
+      }),
+    ).toEqual(["list_members", "profiles"]);
+    expect(leftOutTables({ klaviyo: {} })).toEqual([]);
+    expect(leftOutTables({ klaviyo: {}, excludedTables: {} })).toEqual([]);
+    expect(leftOutTables(null)).toEqual([]);
+    expect(leftOutTables(undefined)).toEqual([]);
+  });
+
+  it("lists a test's tables, else the synced ones, with those left out already", () => {
+    expect(
+      exclusionChoices(["orders", "customers"], ["refunds"], ["profiles"]),
+    ).toEqual(["customers", "orders", "profiles"]);
+    // A tested table that is also left out shows once.
+    expect(exclusionChoices(["orders"], [], ["orders"])).toEqual(["orders"]);
+    expect(exclusionChoices(null, ["orders"], ["profiles"])).toEqual([
+      "orders",
+      "profiles",
+    ]);
+    expect(exclusionChoices(null, [], [])).toEqual([]);
+  });
+
+  it("refuses leaving out every table the test lists, as the WFE does", () => {
+    expect(
+      exclusionProblem(["orders", "profiles"], new Set(["orders", "profiles"])),
+    ).toBe("Keep at least one table syncing.");
+    expect(
+      exclusionProblem(
+        ["orders", "profiles"],
+        new Set(["orders", "profiles", "gone"]),
+      ),
+    ).toBe("Keep at least one table syncing.");
+    expect(
+      exclusionProblem(["orders", "profiles"], new Set(["profiles"])),
+    ).toBe("");
+    // Before a test there is nothing to check against.
+    expect(exclusionProblem([], new Set(["orders"]))).toBe("");
+  });
+
+  it("sends them sorted, and an empty list to sync every table again", () => {
+    expect(
+      withLeftOut({ klaviyo: {} }, new Set(["profiles", "events"])),
+    ).toEqual({
+      klaviyo: {},
+      excludedTables: { tables: ["events", "profiles"] },
+    });
+    expect(withLeftOut({ klaviyo: {} }, new Set())).toEqual({
+      klaviyo: {},
+      excludedTables: { tables: [] },
+    });
+  });
+});
+
+describe("newConnection", () => {
+  const config = { stripe: { apiKey: "sk_test_1" } };
+  it("leaves the schedule to the WFE's default when syncing automatically", () => {
+    expect(newConnection("Billing", config, true)).toEqual({
+      name: "Billing",
+      config,
+    });
+  });
+  it("creates a manual-only connection in the same call", () => {
+    expect(newConnection("Billing", config, false)).toEqual({
+      name: "Billing",
+      config,
+      syncEverySeconds: "-1",
+    });
+  });
+});
+
+describe("manualOnly", () => {
+  it("is a schedule of -1 alone", () => {
+    expect(manualOnly({ schedule: { everySeconds: "-1" } })).toBe(true);
+    expect(manualOnly({ schedule: { everySeconds: "0" } })).toBe(false);
+    expect(manualOnly({ schedule: { everySeconds: "7200" } })).toBe(false);
+    // A pushed source, or a WFE that leaves the default out, has none.
+    expect(manualOnly({ schedule: {} })).toBe(false);
+    expect(manualOnly({ schedule: null })).toBe(false);
+    expect(manualOnly({})).toBe(false);
   });
 });

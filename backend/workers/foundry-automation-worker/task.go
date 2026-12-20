@@ -151,8 +151,8 @@ type Task struct {
 	sessions integration.SessionHost
 	// assistant is whether the Assistant runs turns here (foundry.agent.enabled).
 	assistant bool
-	// email is whether a notify step emails: the host sends mail (hosted),
-	// not a standalone install.
+	// email is whether a notify step emails (Host.SendsMail): hosted, or a
+	// standalone install with local.mail.
 	email bool
 	// assess is whether a run's end queues its workflow runs' assessments
 	// (foundry.workflows.assess.enabled).
@@ -166,7 +166,7 @@ type Task struct {
 
 func New(d Deps) (*Task, error) {
 	cfg := d.Cfg.Foundry.Automations
-	t := &Task{deps: d, cfg: cfg, sessions: d.Sessions, assistant: d.Cfg.Foundry.Agent.Enabled, email: !d.Cfg.Host.Local,
+	t := &Task{deps: d, cfg: cfg, sessions: d.Sessions, assistant: d.Cfg.Foundry.Agent.Enabled, email: d.Cfg.Host.SendsMail(),
 		assess: d.Cfg.Foundry.Workflows.Assess.Enabled, workerID: id.NewWorkerID(), now: time.Now}
 	if !cfg.Enabled {
 		return t, nil
@@ -904,6 +904,8 @@ func (t *Task) waitJob(ctx context.Context, st *runState, nodeID, jobID string) 
 				why = "The sync failed: " + sentence(*sync.Error)
 			}
 			return 0, t.fail(ctx, st, nodeID, why)
+		case model.ConnectorSyncCancelled:
+			return 0, t.fail(ctx, st, nodeID, "Its sync was cancelled.")
 		}
 		return pending("sync", sync.CreatedAt, syncWait, "an hour")
 	case automation.CreateLoad:
@@ -1097,7 +1099,7 @@ func (t *Task) await(ctx context.Context, st *runState, nodeID string, job model
 
 // notify emails the owner what the run did, where the host sends mail: the
 // email (store foundry_notifications) is queued with the step's end, once.
-// A standalone install sends none, and says so.
+// A standalone install without local.mail sends none, and says so.
 func (t *Task) notify(ctx context.Context, st *runState, nodeID string) error {
 	if !t.email {
 		return t.endWith(ctx, st, nodeID, automation.Output{Summary: "Not emailed: this install sends no email."}, 0)

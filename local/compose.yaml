@@ -67,6 +67,11 @@ services:
       FOUNDRY_S3_SECRET: ${FOUNDRY_S3_SECRET:-}
       FOUNDRY_MYSQL_PASSWORD: ${FOUNDRY_MYSQL_PASSWORD:-}
       FOUNDRY_CONNECTOR_KEY: ${FOUNDRY_CONNECTOR_KEY:-}
+      # The SMTP server's password (local/README.md, Email), the owner's to
+      # give: written while it is set, replaced when it changes, and never
+      # made up. foundry reads it from the volume, never from its own
+      # environment.
+      FOUNDRY_SMTP_PASSWORD: ${FOUNDRY_SMTP_PASSWORD:-}
     volumes: ["secrets:/secrets"]
     network_mode: none
     healthcheck: { disable: true }
@@ -129,6 +134,19 @@ services:
       # The port pod publishes foundry's REST listener on here: the
       # Assistant's helper's pair command names it.
       HELIX_LOCAL__MCP_PORT: ${FOUNDRY_MCP_PORT:-8081}
+      # Email (local/README.md, Email), off until FOUNDRY_SMTP_HOST names an
+      # SMTP server: then foundry emails the owner, at FOUNDRY_SMTP_TO, what
+      # they asked for (a first draft loaded, an agent's run or pause), from
+      # FOUNDRY_SMTP_FROM, over STARTTLS (FOUNDRY_SMTP_TLS: starttls, tls,
+      # or none for a server it may reach in the clear, with no password).
+      # Its password is FOUNDRY_SMTP_PASSWORD, which init-secrets writes into
+      # the volume. foundry won't start with a setting it can't use.
+      HELIX_LOCAL__MAIL__HOST: ${FOUNDRY_SMTP_HOST:-}
+      HELIX_LOCAL__MAIL__PORT: ${FOUNDRY_SMTP_PORT:-}
+      HELIX_LOCAL__MAIL__USERNAME: ${FOUNDRY_SMTP_USERNAME:-}
+      HELIX_LOCAL__MAIL__FROM: ${FOUNDRY_SMTP_FROM:-}
+      HELIX_LOCAL__MAIL__TO: ${FOUNDRY_SMTP_TO:-}
+      HELIX_LOCAL__MAIL__TLS: ${FOUNDRY_SMTP_TLS:-}
       # The install's AI provider, when FOUNDRY_AI_PROVIDER names one (in
       # this shell or local/.env; local/.env.example): drafts, document reads
       # and questions run on it until an owner chooses another in Settings ›
@@ -195,7 +213,10 @@ services:
       # volume; syncs, all of them of the one workspace if need be, how long
       # one attempt of a sync may run, and one table's rows and bytes (at
       # most 4 GiB); each read of a question: its time, its matches, each
-      # Helix request's time, and the question's lease, at least twice that.
+      # Helix request's time, and the question's lease, at least twice that;
+      # each Helix request of a load, a revision and an audit, and a load's
+      # lease and first retry's wait, each at least twice that. Unset, the
+      # three graph values are Foundry's own (60, 2m, 2m).
       HELIX_FOUNDRY__GRAPH__CONCURRENCY: ${FOUNDRY_LOADS_AT_ONCE:-3}
       HELIX_FOUNDRY__GRAPH__DOCUMENTS_IN_FLIGHT: ${FOUNDRY_LOAD_DOCUMENTS_AT_ONCE:-12}
       HELIX_FOUNDRY__GRAPH__TIMEOUT: ${FOUNDRY_LOAD_TIMEOUT:-6h}
@@ -212,6 +233,9 @@ services:
       HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES: ${FOUNDRY_ASK_READ_SCAN_ENTITIES:-1000000}
       HELIX_FOUNDRY__ASK__HELIX_TIMEOUT_SECS: ${FOUNDRY_ASK_HELIX_TIMEOUT_SECS:-150}
       HELIX_FOUNDRY__ASK__LEASE: ${FOUNDRY_ASK_LEASE:-5m}
+      HELIX_FOUNDRY__GRAPH__HELIX_TIMEOUT_SECS: ${FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS:-60}
+      HELIX_FOUNDRY__GRAPH__LEASE: ${FOUNDRY_GRAPH_LEASE:-2m}
+      HELIX_FOUNDRY__GRAPH__RETRY_BACKOFF: ${FOUNDRY_GRAPH_RETRY_BACKOFF:-2m}
     volumes: ["work:/work", "secrets:/secrets:ro"]
     # As the chart's pods: time for a load or question in flight to finish or
     # be handed back uncounted (the graph worker waits up to about 115 s).
@@ -220,7 +244,7 @@ services:
       <<: *secrets-first
       mysql: { condition: service_healthy }
       storage: { condition: service_healthy }
-      helix: { condition: service_started }
+      helix-ready: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8083/readyz"]
       interval: 5s
@@ -374,6 +398,38 @@ services:
     volumes: ["helix:/var/lib/helix"]
     depends_on: *secrets-first
     restart: unless-stopped
+
+  # Once each start (up or start), before foundry: waits until HelixDB
+  # answers its /readyz, which it serves once its store is open and its
+  # migrations ran (a large store takes a minute or more), so no load is
+  # claimed while it refuses connections. HelixDB's image has no shell or
+  # curl for a health check of its own; this asks with the foundry image's
+  # curl. It gives up after 30 minutes, and then `docker compose logs helix`
+  # says why. Docker restarting the stack by itself (after a reboot) runs
+  # no such wait: foundry then tries a load HelixDB refused again in
+  # seconds, without counting the attempt, for up to 15 minutes.
+  helix-ready:
+    image: *foundry-image
+    entrypoint:
+      - curl
+      - -fsS
+      - -o
+      - /dev/null
+      - --max-time
+      - "5"
+      - --retry
+      - "1800"
+      - --retry-delay
+      - "1"
+      - --retry-max-time
+      - "1800"
+      - --retry-all-errors
+      - http://helix:8080/readyz
+    healthcheck: { disable: true }
+    depends_on:
+      <<: *secrets-first
+      helix: { condition: service_started }
+    restart: "no"
 
   # Ollama, with the ollama profile (docker compose --profile ollama up -d,
   # or COMPOSE_PROFILES=ollama). In the pod's network namespace and

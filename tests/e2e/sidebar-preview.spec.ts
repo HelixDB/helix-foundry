@@ -10,8 +10,12 @@ import { expect, signIn, signInToNewWorkspace, test } from "./support/mock";
 
 const sidebar = (page: Page) => page.locator("aside.hf-sidebar");
 const card = (page: Page) => page.getByTestId("page-preview");
-/** The page in the card, in miniature. */
-const miniature = (page: Page) => card(page).locator(".hf-preview-frame");
+/**
+ * The page in the card, in miniature: the one it shows (it keeps each
+ * section's page, hidden, once rendered).
+ */
+const miniature = (page: Page) =>
+  card(page).locator(".hf-preview-frame:visible");
 
 /** What a preview must leave as it was. */
 async function traces(page: Page) {

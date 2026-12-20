@@ -3,6 +3,7 @@ import type {
   AskCitation,
   AskEvent,
   AskFailure,
+  AskLimit,
   AskResult,
   AskVisual,
   CannotAnswerKind,
@@ -14,6 +15,7 @@ import type {
   QuestionBudget,
   QuestionStatus,
   QueryBucket,
+  QueryPeriods,
   QueryExpr,
   QueryMeasure,
   QueryOutput,
@@ -21,9 +23,11 @@ import type {
   VersionOf,
   VisualKind,
 } from "../../../shared/wfe";
-import { cannotAnswerKind } from "../../../shared/foundry-ask";
+import { askLimit, cannotAnswerKind } from "../../../shared/foundry-ask";
+import { zoneCity } from "../../../shared/time-zone";
 import { entityRef, type EntityRef } from "../../../shared/foundry-read";
 import { formatDate, plural } from "../../kit/util";
+import { formatUsd } from "../documents/model";
 import { sentence } from "../../api";
 import { entityId } from "../explore/model";
 import {
@@ -358,7 +362,27 @@ const BUCKETS = new Set<QueryBucket>([
   "month",
   "quarter",
   "year",
+  "hour_of_day",
+  "day_of_week",
 ]);
+
+/**
+ * A group's bucket and its zone as a query holds them (contract 4.38.0,
+ * 4.46.0): a bucket the engine names, with its `time_zone` when it is text;
+ * nothing for no bucket, or one the engine doesn't name, whose zone means
+ * nothing without it.
+ *
+ * @example
+ * periodsOf({ bucket: "hour_of_day", time_zone: "Europe/Berlin" }); // { bucket: "hour_of_day", time_zone: "Europe/Berlin" }
+ * periodsOf({ time_zone: "Europe/Berlin" }); // {}
+ */
+export function periodsOf(g: Record<string, unknown>): QueryPeriods {
+  if (!BUCKETS.has(g.bucket as QueryBucket)) return {};
+  return {
+    bucket: g.bucket as QueryBucket,
+    ...(str(g.time_zone) ? { time_zone: g.time_zone as string } : {}),
+  };
+}
 
 function parseReturn(x: unknown): OntologyQuery["return"] | undefined {
   if (!isRecord(x)) return undefined;
@@ -398,11 +422,6 @@ function parseReturn(x: unknown): OntologyQuery["return"] | undefined {
       : position(x.count.distinct_at) !== undefined
         ? { count: { distinct_at: x.count.distinct_at as number } }
         : undefined;
-  // A bucket (contract 4.38.0) is kept when it is one the engine names.
-  const bucket = (g: Record<string, unknown>) =>
-    BUCKETS.has(g.bucket as QueryBucket)
-      ? { bucket: g.bucket as QueryBucket }
-      : {};
   if (
     isRecord(x.group_count) &&
     position(x.group_count.at) !== undefined &&
@@ -412,7 +431,7 @@ function parseReturn(x: unknown): OntologyQuery["return"] | undefined {
       group_count: {
         at: x.group_count.at as number,
         prop: x.group_count.prop as string,
-        ...bucket(x.group_count),
+        ...periodsOf(x.group_count),
         ...(num(x.group_count.limit) !== undefined
           ? { limit: x.group_count.limit as number }
           : {}),
@@ -434,7 +453,7 @@ function parseReturn(x: unknown): OntologyQuery["return"] | undefined {
         ...measure,
         group_by:
           isRecord(g) && position(g.at) !== undefined && str(g.prop)
-            ? { at: g.at as number, prop: g.prop as string, ...bucket(g) }
+            ? { at: g.at as number, prop: g.prop as string, ...periodsOf(g) }
             : null,
         ...(num(a.limit) !== undefined ? { limit: a.limit as number } : {}),
       },
@@ -762,8 +781,14 @@ export function parseAskResult(resultJson: string): AskResult | undefined {
         ...common,
       };
     }
-    case "budget_exhausted":
-      return { status: "budget_exhausted", ...common };
+    case "budget_exhausted": {
+      const limit = askLimit(x.limit);
+      return {
+        status: "budget_exhausted",
+        ...(limit ? { limit } : {}),
+        ...common,
+      };
+    }
     case "failed":
       return FAILURES.has(x.reason as AskFailure)
         ? { status: "failed", reason: x.reason as AskFailure, ...common }
@@ -821,6 +846,68 @@ export const FAILURE_TEXT: Record<AskFailure, string> = {
   load_mismatch: "The load holds another version than the one asked about.",
   store_failed: "The graph couldn’t be read.",
 };
+
+/**
+ * What a question stopped at one of its caps says: the cap its result names
+ * (contract 4.41.0), with that cap's value from the questions budget (the
+ * WFE's defaults until it is read), and what to do; a result stored before
+ * then names none, so it lists every cap. `brief` says the same without the
+ * cap's value, for a view that has no budget (the MCP answer card).
+ *
+ * The engine stops at spend once what is left can't pay for another step,
+ * so a question may stop there having spent less than the cap. A question
+ * that ran out of time may have waited on a slow model or database rather
+ * than asked too much, so that one says to ask again too.
+ *
+ * @example
+ * budgetStop("steps", { maxSteps: 20 }).headline; // "Stopped at its step limit"
+ */
+export function budgetStop(
+  limit: AskLimit | undefined,
+  budget?: QuestionBudget | null,
+): { headline: string; text: string; brief: string } {
+  const usd = formatUsd(budget?.questionUsdMicros || 500_000),
+    steps = budget?.maxSteps ?? 20,
+    secs = budget?.maxWallSecs ?? 240,
+    wall =
+      secs % 60 === 0 ? plural(secs / 60, "minute") : plural(secs, "second"),
+    narrower = "Ask something narrower.",
+    stop = (headline: string, stopped: string, advice = narrower) => ({
+      headline,
+      text: `${stopped} ${advice}`,
+      brief: `It stopped before it could answer. ${advice}`,
+    });
+  switch (limit) {
+    case "spend":
+      return stop(
+        "Stopped at its spending limit",
+        `What was left of the ${usd} a question may spend couldn’t pay for another step before it could answer.`,
+      );
+    case "steps":
+      return stop(
+        "Stopped at its step limit",
+        `It took the ${plural(steps, "step")} a question may before it could answer.`,
+      );
+    case "wall_time":
+      return stop(
+        "Stopped at its time limit",
+        `It ran past the ${wall} a question may take before it could answer.`,
+        "The model or the database may have been slow: ask again, or ask something narrower.",
+      );
+    case "context":
+      return stop(
+        "Stopped at the model’s context window",
+        "Its work grew past what the model can read at once before it could answer.",
+      );
+    case undefined:
+      // A result from before the engine named its cap: every cap that
+      // applies, no dollars on a model priced free.
+      return stop(
+        "Stopped at its limit",
+        `It used what a question may (${budget?.unmetered ? "" : `${usd}, `}${plural(steps, "step")} or ${wall}${budget?.unmetered ? ", or the model’s context window" : ""}) before it could answer.`,
+      );
+  }
+}
 
 // ---------------------------------------------------------------- the stream
 
@@ -1596,15 +1683,31 @@ export const AGGREGATE_FN = {
 } as const;
 
 /**
- * The words a bucketed group (contract 4.38.0) puts before what it groups
- * by: "month of " for a group by month; nothing without a bucket.
+ * A bucket in words, and its zone's city when it isn't UTC (contract
+ * 4.38.0, 4.46.0): "month", "hour of day (Berlin)"; empty without a bucket.
  *
  * @example
- * periodOf("month"); // "month of "
- * periodOf(undefined); // ""
+ * bucketWords({ bucket: "hour_of_day", time_zone: "Europe/Berlin" }); // "hour of day (Berlin)"
+ * bucketWords({ bucket: "month", time_zone: "UTC" }); // "month"
+ * bucketWords({}); // ""
  */
-const periodOf = (bucket: QueryBucket | undefined) =>
-  bucket ? `${bucket} of ` : "";
+export const bucketWords = (p: QueryPeriods) =>
+  p.bucket
+    ? p.bucket.replaceAll("_", " ") +
+      (p.time_zone && p.time_zone !== "UTC"
+        ? ` (${zoneCity(p.time_zone)})`
+        : "")
+    : "";
+
+/**
+ * The words a bucketed group puts before what it groups by: "month of "
+ * for a group by month; nothing without a bucket.
+ *
+ * @example
+ * periodOf({ bucket: "month" }); // "month of "
+ * periodOf({}); // ""
+ */
+const periodOf = (p: QueryPeriods) => (p.bucket ? `${bucketWords(p)} of ` : "");
 
 /**
  * A typed query as a readable path, with its filters and what it returns,
@@ -1660,13 +1763,13 @@ export function queryText(q: OntologyQuery): QueryText {
       : "count" in r
         ? `Count of distinct ${at(r.count.distinct_at ?? last)}`
         : "group_count" in r
-          ? `Count by ${periodOf(r.group_count.bucket)}${at(r.group_count.at)}.${r.group_count.prop}` +
+          ? `Count by ${periodOf(r.group_count)}${at(r.group_count.at)}.${r.group_count.prop}` +
             (r.group_count.limit !== undefined
               ? ` · top ${r.group_count.limit}`
               : "")
           : `${AGGREGATE_FN[r.aggregate.fn]} of ${col(r.aggregate)}` +
             (r.aggregate.group_by
-              ? ` by ${periodOf(r.aggregate.group_by.bucket)}${col(r.aggregate.group_by)}`
+              ? ` by ${periodOf(r.aggregate.group_by)}${col(r.aggregate.group_by)}`
               : "");
   return { path, filters, returns };
 }

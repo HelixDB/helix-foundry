@@ -8,6 +8,7 @@ import {
   History,
   Mail,
   Play,
+  Timer,
   RotateCcw,
   TriangleAlert,
 } from "lucide-react";
@@ -29,6 +30,7 @@ import {
 } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
+import { useSendsEmail } from "../../workspaces";
 import { connectorsQuery } from "../data/data-api";
 import { documentSetQueries } from "../documents/documents-api";
 import { andList } from "../documents/model";
@@ -40,7 +42,12 @@ import {
   readAgentBundle,
   splitSourceText,
 } from "./model";
-import { agentStats, draftStage, stoppedText } from "./progress";
+import {
+  agentStats,
+  draftStage,
+  failedCallNote,
+  stoppedText,
+} from "./progress";
 import { RevisionEvidence } from "./version-edit";
 import { ProgressBar, useGenerationProgress } from "./job-progress";
 import { DataFeed, type FeedItem, type FeedStep } from "./ontology-scene";
@@ -98,7 +105,8 @@ const tick = (live: boolean) => (live ? 1000 : 30_000);
 export function GenerationPage({ generationId }: { generationId: string }) {
   const { id, role } = useWorkspace(),
     { id: o, ontology } = useOntology(),
-    qc = useQueryClient();
+    qc = useQueryClient(),
+    mailed = useSendsEmail();
   const query = useQuery(ontologyQueries.generation(id, o, generationId));
   const g = query.data?.generation;
   const now = useNow(tick(isLive(g))),
@@ -237,6 +245,7 @@ export function GenerationPage({ generationId }: { generationId: string }) {
   });
   const running = g.status === "ONTOLOGY_GENERATION_STATUS_RUNNING",
     retrying = isRetrying(g),
+    failedCall = failedCallNote(g),
     p = g.progress,
     continued = !!g.continuedFromGenerationId || !!p?.continues,
     waiting =
@@ -422,6 +431,14 @@ export function GenerationPage({ generationId }: { generationId: string }) {
             text={retryText(g, now)}
           />
         )}
+        {failedCall && (
+          // Helix's copy may say where an owner fixes it.
+          <Callout
+            icon={TriangleAlert}
+            title="The last model call failed"
+            text={<SettingsLinked text={sentence(failedCall)} />}
+          />
+        )}
         {failed && (
           <Callout
             icon={TriangleAlert}
@@ -513,10 +530,14 @@ export function GenerationPage({ generationId }: { generationId: string }) {
         )}
         {isUnderWay(g) && g.loadWhenReady && (
           <Callout
-            icon={Mail}
+            icon={mailed ? Mail : Timer}
             tone="muted"
             title="Foundry loads it when it’s drafted"
-            text="Once the draft is ready, Foundry makes it current and loads it, then emails you when you can ask it questions. You can leave this page."
+            text={
+              mailed
+                ? "Once the draft is ready, Foundry makes it current and loads it, then emails you when you can ask it questions. You can leave this page."
+                : "Once the draft is ready, Foundry makes it current and loads it. You can leave this page and come back to ask it questions."
+            }
           />
         )}
         {loading &&
@@ -561,7 +582,11 @@ export function GenerationPage({ generationId }: { generationId: string }) {
             icon={CircleCheck}
             tone="muted"
             title={`Drafted version ${result.data?.version?.version ?? ""}, now current`}
-            text="Foundry is loading it into its database, and emails you when you can ask it questions."
+            text={
+              mailed
+                ? "Foundry is loading it into its database, and emails you when you can ask it questions."
+                : "Foundry is loading it into its database. Ask it questions once it’s loaded."
+            }
           />
         ) : (
           succeeded && (

@@ -603,5 +603,10 @@
     "key": "role_permissions_set",
     "area": "access",
     "label": "Changed what roles can do"
+  },
+  {
+    "key": "connector_sync_cancelled",
+    "area": "connectors",
+    "label": "Cancelled a sync"
   }
 ]
