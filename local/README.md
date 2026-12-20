@@ -102,6 +102,8 @@ A read stopped at a cap fails its step, which says which cap and its value, and 
 
 To change one, set its variable in `local/.env` (`local/.env.example` lists them) and run `docker compose up -d` again. A read's wall time past the Helix timeout helps only a read of several requests, so change both together. The question's lease, `FOUNDRY_ASK_LEASE` (5 minutes), must stay at least twice the Helix timeout, or foundry won't start: past 150 s, raise it too. More matches take more memory, and the answer to one Helix request is at most 32 MiB. These caps need `foundry` 0.1.2 and `ontology-agent` 0.1.1 or newer: older images read every question with the agent's own caps.
 
+The same caps bound every other read of a load: a typed read through the MCP's `helix_foundry_read_graph` or HTTP read, a dashboard's tile and the site's pages (Records, an entity's page), each Helix request of one ending at the read's wall time or `FOUNDRY_ASK_HELIX_TIMEOUT_SECS`, whichever is sooner. Images before this change read those with the agent's own 5 s and 20,000.
+
 ## Loads
 
 Each request a load sends HelixDB ends at `FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS` (60 s). On a large load, or a machine where HelixDB answers slowly, a request can run past it; the attempt then stops and Helix retries it, and the load's error says which part timed out:

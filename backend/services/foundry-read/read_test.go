@@ -458,6 +458,55 @@ func TestRead(t *testing.T) {
 	})
 }
 
+// A read's caps are the caps a question's reads run under: the agent's own
+// hosted, and the local install's longer ones, each Helix request then
+// allowed as long as the read, up to helix_timeout_secs.
+func TestReadBudget(t *testing.T) {
+	defaults := config.Defaults()
+	budget := func(wall, scan uint64) ontologyagent.ReadBudget {
+		b := ontologyagent.DefaultReadBudget
+		b.WallMS, b.ScanEntities = wall, scan
+		return b
+	}
+	for name, tc := range map[string]struct {
+		ask    config.AskConfig
+		budget ontologyagent.ReadBudget
+		secs   uint64
+	}{
+		"the defaults send the agent's own":    {defaults.Foundry.Ask, ontologyagent.DefaultReadBudget, helixTimeoutSecs},
+		"none set keeps the agent's own":       {config.AskConfig{}, ontologyagent.DefaultReadBudget, helixTimeoutSecs},
+		"a local install's":                    {config.AskConfig{ReadWallMS: 150_000, ReadScanEntities: 1_000_000, HelixTimeoutSecs: 150}, budget(150_000, 1_000_000), 150},
+		"a request as long as the read":        {config.AskConfig{ReadWallMS: 12_500, ReadScanEntities: 20_000, HelixTimeoutSecs: 300}, budget(12_500, 20_000), 13},
+		"a request at most helix_timeout_secs": {config.AskConfig{ReadWallMS: 60_000, ReadScanEntities: 20_000, HelixTimeoutSecs: 20}, budget(60_000, 20_000), 20},
+		"never under the read's own":           {config.AskConfig{ReadWallMS: 30_000, ReadScanEntities: 20_000, HelixTimeoutSecs: 5}, budget(30_000, 20_000), helixTimeoutSecs},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, secs := readBudget(tc.ask)
+			if got != tc.budget || secs != tc.secs {
+				t.Fatalf("readBudget = %+v, %d s; want %+v, %d s", got, secs, tc.budget, tc.secs)
+			}
+		})
+	}
+
+	// The call sends them, and outlives the budget's wall time no further
+	// than readTail.
+	t.Run("a read sends the configured caps", func(t *testing.T) {
+		h := newHarness(t)
+		h.reader.cfg.Foundry.Ask.ReadWallMS, h.reader.cfg.Foundry.Ask.ReadScanEntities = 150_000, 1_000_000
+		h.reader.cfg.Foundry.Ask.HelixTimeoutSecs = 150
+		if _, err := h.reader.Read(context.Background(), request("ws-1", "ont-1")); err != nil {
+			t.Fatal(err)
+		}
+		requests, _ := h.agent.calls()
+		if len(requests) != 1 || requests[0].Budget != budget(150_000, 1_000_000) || requests[0].Helix.TimeoutSecs != 150 {
+			t.Fatalf("requests = %+v", requests)
+		}
+		if err := contracttest.Validate(t, contracttest.Schema(t, "read_request.json"), []byte(h.agent.bodies[0])); err != nil {
+			t.Fatalf("the request does not match read_request.json: %v", err)
+		}
+	})
+}
+
 func TestWorkspaceLimit(t *testing.T) {
 	l := newWorkspaceLimit(1)
 	release, ok := l.acquire("ws-1")
