@@ -466,6 +466,30 @@ describe("holdCopy", () => {
     ).toBe("sales can’t start yet!");
   });
 
+  it("makes any other refusal a sentence, as the backend writes Go's lowercase errors", () => {
+    expect(
+      holdCopy(
+        holding("refused", {
+          holdDetail:
+            "this ontology isn't split into subgraphs yet: split it on the version's Subgraphs tab first",
+        }),
+      )!.text,
+    ).toBe(
+      "This ontology isn't split into subgraphs yet: split it on the version's Subgraphs tab first.",
+    );
+    expect(
+      holdCopy(
+        holding("refused", {
+          holdDetail: 'the file "a.csv" of sales hasn\'t been read as a table',
+        }),
+      )!.text,
+    ).toBe('The file "a.csv" of sales hasn\'t been read as a table.');
+    // A name a detail only starts with isn't the subgraph's.
+    expect(
+      holdCopy(holding("refused", { holdDetail: "salesforce is down" }))!.text,
+    ).toBe("Salesforce is down.");
+  });
+
   it("says an ontology is too large, with nothing to do but cancel", () => {
     expect(holdCopy(holding("too_large"))).toMatchObject({
       text: "This ontology is too large to draft one more subgraph in a step.",

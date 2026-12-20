@@ -1,4 +1,4 @@
-import { ApiError } from "../../api";
+import { ApiError, sentence } from "../../api";
 import { plural } from "../../kit/util";
 import { isRecord } from "../../../shared/json";
 import type * as wfe from "../../../shared/wfe";
@@ -361,12 +361,21 @@ export function holdCopy(plan: wfe.OntologyPlan): HoldCopy | null {
         [{ kind: "continue" }],
       );
     case "refused": {
-      // The backend's words as written: they may lead with a subgraph's
-      // name, which a capital would change. Only the final period is added.
+      // The backend's words as a sentence, but one that leads with a
+      // subgraph's name ("sales reads…") keeps its name as written: a
+      // capital would change it. Only the final period is added then.
       const detail = plan.holdDetail;
+      if (!detail)
+        return copy(`${name} can’t start.`, [{ kind: "retry" }], true);
+      const named = (plan.plan?.entries ?? []).some(
+        (e) =>
+          !!e.name &&
+          detail.startsWith(e.name) &&
+          !/[A-Za-z0-9_]/.test(detail.charAt(e.name.length)),
+      );
       return copy(
-        !detail
-          ? `${name} can’t start.`
+        !named
+          ? sentence(detail)
           : /[.!?]$/.test(detail)
             ? detail
             : `${detail}.`,
