@@ -1207,6 +1207,29 @@ export function formatUsd(micros: number | string | undefined) {
   return usd === 0 ? "$0" : usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`;
 }
 
+/**
+ * A deep read's cost in words, from its estimate and its worst case: one
+ * figure when both would read the same, else both.
+ *
+ * @example
+ * deepReadCost("1160", "4456"); // "Costs under $0.01"
+ * deepReadCost("6000", "30000"); // "Usually under $0.01, at most $0.03"
+ * deepReadCost("50000", "120000"); // "About $0.05, at most $0.12"
+ */
+export function deepReadCost(
+  estimate: string | undefined,
+  max: string | undefined,
+) {
+  const about = formatUsd(estimate),
+    most = formatUsd(max),
+    under = about.startsWith("<");
+  if (about === most)
+    return under ? `Costs under ${about.slice(1)}` : `Costs about ${about}`;
+  return under
+    ? `Usually under ${about.slice(1)}, at most ${most}`
+    : `About ${about}, at most ${most}`;
+}
+
 /** What a scanned PDF's page says of reading it with AI: `deepReadOffer`. */
 export type DeepReadOffer =
   | { kind: "offer"; text: string; again: boolean }
@@ -1224,7 +1247,7 @@ export type DeepReadOffer =
  *
  * @example
  * deepReadOffer({ available: true, pages: 3, model: "claude-haiku-5-5", estimateUsdMicros: "6000", maxUsdMicros: "30000", monthLeftUsdMicros: "10000000" }, true);
- * // { kind: "offer", again: false, text: "claude-haiku-5-5 reads its 3 pages as pictures: about <$0.01, at most $0.03, of this month’s $10.00 left for reading PDFs with AI." }
+ * // { kind: "offer", again: false, text: "claude-haiku-5-5 reads its 3 pages as pictures. Usually under $0.01, at most $0.03; this month has $10.00 left for reading PDFs with AI." }
  * deepReadOffer({ unavailable: "FOUNDRY_DEEP_READ_UNAVAILABLE_DISABLED" }, true); // { kind: "none" }
  */
 export function deepReadOffer(
@@ -1269,7 +1292,7 @@ export function deepReadOffer(
         again: quote.existing === "FOUNDRY_FILE_READ_STATE_FAILED",
         text: `${quote.model || "The workspace’s model"} reads ${
           quote.pages ? `its ${plural(quote.pages, "page")}` : "each page"
-        } as pictures: about ${formatUsd(quote.estimateUsdMicros)}, at most ${formatUsd(quote.maxUsdMicros)}, of this month’s ${formatUsd(quote.monthLeftUsdMicros)} left for reading PDFs with AI.`,
+        } as pictures. ${deepReadCost(quote.estimateUsdMicros, quote.maxUsdMicros)}; this month has ${formatUsd(quote.monthLeftUsdMicros)} left for reading PDFs with AI.`,
       };
   }
 }

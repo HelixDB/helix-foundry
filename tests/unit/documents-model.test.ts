@@ -22,6 +22,7 @@ import {
   fileRead,
   fileReadLabel,
   deepReadOffer,
+  deepReadCost,
   formatOf,
   formatOfName,
   isPdf,
@@ -1642,7 +1643,7 @@ describe("deep reads", () => {
     expect(deepReadOffer(quote, true)).toEqual({
       kind: "offer",
       again: false,
-      text: "claude-haiku-5-5 reads its 3 pages as pictures: about <$0.01, at most $0.03, of this month’s $10.00 left for reading PDFs with AI.",
+      text: "claude-haiku-5-5 reads its 3 pages as pictures. Usually under $0.01, at most $0.03; this month has $10.00 left for reading PDFs with AI.",
     });
     expect(
       deepReadOffer(
@@ -1665,6 +1666,21 @@ describe("deep reads", () => {
       kind: "refused",
       settings: false,
       text: "An owner or admin can have Foundry read it with AI, a page at a time.",
+    });
+  });
+
+  it("says a cost once when its estimate and worst case read the same", () => {
+    expect(deepReadCost("1160", "4456")).toBe("Costs under $0.01");
+    expect(deepReadCost("6000", "30000")).toBe(
+      "Usually under $0.01, at most $0.03",
+    );
+    expect(deepReadCost("50000", "120000")).toBe("About $0.05, at most $0.12");
+    expect(deepReadCost("50000", "52000")).toBe("Costs about $0.05");
+    expect(deepReadCost(undefined, undefined)).toBe("Costs about $0");
+    expect(
+      deepReadOffer({ ...quote, estimateUsdMicros: "1160", maxUsdMicros: "4456" }, true),
+    ).toMatchObject({
+      text: "claude-haiku-5-5 reads its 3 pages as pictures. Costs under $0.01; this month has $10.00 left for reading PDFs with AI.",
     });
   });
 
