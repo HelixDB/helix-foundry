@@ -2256,13 +2256,17 @@ export function askQuestion(req: MockRequest): MockReply {
   // Holding part of it, it is told of the subgraphs its subgraph grants
   // give now, as the worker reads them at each attempt; told of none, it
   // asks the version whole (toldOntology), so nothing routes or says where.
+  // Told of some, its visibility says which, and the engine names no other:
+  // where what it holds shows another, it asks the version whole too.
   const told = partial
     ? req.grantee!.subgraphs(s.o.id).filter((n) => split.includes(n))
     : undefined;
   const view =
     partial && req.grantee
       ? viewOf(
-          req.grantee.visibility(s.o.id),
+          told?.length
+            ? { ...req.grantee.visibility(s.o.id), subgraphs: told }
+            : req.grantee.visibility(s.o.id),
           toldOntology(String(def.ontology_toml || ""), told || []),
           String(def.mappings_toml || ""),
         )

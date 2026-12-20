@@ -117,19 +117,24 @@ missing = "create"
 // engine is sent its ontology.toml with no subgraph in it and no scope,
 // whatever it was sent, so no route, scope record,
 // event or prompt names one. Holding a subgraph's grant, or all of the
-// load, it asks the version split, as stored.
+// load, it asks the version split, as stored, told (holding part of it) of
+// the subgraphs its grants give, so the engine names no other.
 func TestSourceGranteeAsksWhole(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		grant func(h *harness, q *model.FoundryQuestion)
 		whole bool
 		scope string
+		// told are the subgraphs its visibility tells it of: the engine
+		// names no other, and reads the version whole where what it holds
+		// shows another.
+		told []string
 	}{
 		{name: "source grants alone", whole: true, scope: "", grant: func(h *harness, q *model.FoundryQuestion) {
 			h.store.subgraphGrants = nil
 			h.store.grants = []model.FoundryAccessGrant{{WorkspaceID: "ws-1", Principal: *q.Grantee, Target: access.TableTarget("conn-1", "customers")}}
 		}},
-		{name: "a subgraph's grant", scope: `{"all":{}}`, grant: func(*harness, *model.FoundryQuestion) {}},
+		{name: "a subgraph's grant", scope: `{"all":{}}`, told: []string{"billing"}, grant: func(*harness, *model.FoundryQuestion) {}},
 		// A load of Stripe's customers alone, which a workspace grant holds whole.
 		{name: "all of the load", scope: `{"all":{}}`, grant: func(h *harness, q *model.FoundryQuestion) {
 			h.store.subgraphGrants = nil
@@ -161,6 +166,9 @@ func TestSourceGranteeAsksWhole(t *testing.T) {
 			}
 			if got := askedScope(t, h); got != tc.scope {
 				t.Fatalf("scope %s, want %s", got, tc.scope)
+			}
+			if req.Visibility == nil || !slices.Equal(req.Visibility.Subgraphs, tc.told) {
+				t.Fatalf("visibility %+v, want told of %v", req.Visibility, tc.told)
 			}
 		})
 	}

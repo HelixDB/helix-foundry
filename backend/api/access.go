@@ -417,13 +417,19 @@ func (s *Service) granteePart(ctx context.Context, g access.Grantee, loadID stri
 }
 
 // granteeVisibility is what a grantee's call sends the agent of a load it holds
-// only some of, as JSON.
-func (s *Service) granteeVisibility(ctx context.Context, g access.Grantee, loadID string) (string, error) {
+// only some of, as JSON, told of told, the subgraphs of the load's version it
+// is told of (granteeOntologyTOML): the agent names no other.
+func (s *Service) granteeVisibility(ctx context.Context, g access.Grantee, loadID string,
+	told []foundrymodel.OntologyVersionSubgraph) (string, error) {
 	part, err := s.granteePart(ctx, g, loadID)
 	if err != nil {
 		return "", err
 	}
-	raw, err := json.Marshal(ontologyagent.VisibilityOf(part))
+	visibility := ontologyagent.VisibilityOf(part)
+	for _, sg := range told {
+		visibility.Subgraphs = append(visibility.Subgraphs, sg.Name)
+	}
+	raw, err := json.Marshal(visibility)
 	if err != nil {
 		return "", status.Errorf(codes.Internal, "encode visibility: %v", err)
 	}

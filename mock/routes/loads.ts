@@ -3686,13 +3686,15 @@ export function readLoad(req: MockRequest, readsJson: unknown): MockReply {
   // fill (../graph/view.ts).
   const def = (ontologyVersion(l.ontologyId, l.versionId)?.definition ||
     {}) as Definition;
+  // Told of the subgraphs its subgraph grants give: none, it reads the
+  // version whole; some, the engine names no other.
+  const told = req.grantee?.load?.partial ? req.grantee.subgraphs(s.o.id) : [];
   const view = req.grantee?.load?.partial
     ? viewOf(
-        req.grantee.visibility(s.o.id),
-        toldOntology(
-          String(def.ontology_toml || ""),
-          req.grantee.subgraphs(s.o.id),
-        ),
+        told.length
+          ? { ...req.grantee.visibility(s.o.id), subgraphs: told }
+          : req.grantee.visibility(s.o.id),
+        toldOntology(String(def.ontology_toml || ""), told),
         String(def.mappings_toml || ""),
       )
     : undefined;

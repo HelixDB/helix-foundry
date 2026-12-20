@@ -228,7 +228,10 @@ func (s *Service) granteeVersionSubgraphs(ctx context.Context, ontologyID string
 // taken out (ontologyagent.WithoutSubgraphs), as the ask worker asks it: no
 // read, view or answer of the agent then names one, the projected
 // ontology.toml included, since a subgraph's name and description may be of
-// what is withheld.
+// what is withheld. Told of some, the call's visibility names them
+// (granteeVisibility), and the agent names no other: holding what shows
+// another (core's tables, through grants of their sources), it reads the
+// version whole for that grantee.
 func (s *Service) granteeOntologyTOML(ctx context.Context, ontologyID string, v *foundrymodel.OntologyVersion,
 	ontologyTOML string) (string, []foundrymodel.OntologyVersionSubgraph, error) {
 	told, err := s.granteeVersionSubgraphs(ctx, ontologyID, v.Subgraphs)

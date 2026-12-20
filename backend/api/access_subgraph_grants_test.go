@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -630,7 +631,7 @@ missing = "create"
 // that doesn't exist (D21).
 func TestSubgraphGranteeIsToldItsSubgraphs(t *testing.T) {
 	s, store := sgService(t)
-	s.deps.FoundryRead = &fakeFoundryRead{result: `{"asked_at":"2026-10-30","results":[{"ok":{"kind":"view","ontology_toml":"projected","mappings_toml":"","partial":["Account"]}}]}`}
+	s.deps.FoundryRead = &fakeFoundryRead{result: `{"asked_at":"2026-10-30","results":[{"ok":{"kind":"view","ontology_toml":"[subgraphs.billing]\n[subgraphs.usage]\n","mappings_toml":"","partial":["Account"]}}]}`}
 	store.restricted["ws-1"] = []string{"user-7"}
 	store.holdings = map[string]access.Holdings{"load-1": {Tables: sgTables}}
 	store.subgraphGrants = []foundrymodel.FoundryAccessSubgraphGrant{
@@ -707,7 +708,9 @@ func TestSubgraphGranteeIsToldItsSubgraphs(t *testing.T) {
 // read's answer can name one. Told of one, it reads the version as stored.
 func TestSourceGranteeReadsTheVersionWhole(t *testing.T) {
 	s, store := sgService(t)
-	read := &fakeFoundryRead{result: `{"asked_at":"2026-10-30","results":[{"ok":{"kind":"view","ontology_toml":"projected","mappings_toml":"","partial":["Invoice"]}}]}`}
+	// The agent's projection, whatever it was sent.
+	const projected = "[types.Invoice]\n"
+	read := &fakeFoundryRead{result: `{"asked_at":"2026-10-30","results":[{"ok":{"kind":"view","ontology_toml":` + strconv.Quote(projected) + `,"mappings_toml":"","partial":["Invoice"]}}]}`}
 	s.deps.FoundryRead = read
 	store.restricted["ws-1"] = []string{"user-7"}
 	store.holdings = map[string]access.Holdings{"load-1": {Tables: sgTables}}
@@ -729,7 +732,7 @@ func TestSourceGranteeReadsTheVersionWhole(t *testing.T) {
 		t.Helper()
 		version, err := client.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: "ver-sg-a"})
 		require.NoError(t, err)
-		assert.Equal(t, "projected", version.GetVersion().GetDefinition().GetFields()["ontology_toml"].GetStringValue())
+		assert.Equal(t, projected, version.GetVersion().GetDefinition().GetFields()["ontology_toml"].GetStringValue())
 		_, err = client.ReadFoundryGraph(ctx, &foundryv1.ReadFoundryGraphRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", LoadId: "load-1",
 			ReadsJson: `[{"entity":{"type":"Invoice","id":"i-1"}}]`})
 		require.NoError(t, err)
@@ -757,6 +760,76 @@ func TestSourceGranteeReadsTheVersionWhole(t *testing.T) {
 	store.subgraphGrants = []foundrymodel.FoundryAccessSubgraphGrant{
 		{ID: "sg-1", WorkspaceID: "ws-1", Principal: user7, Ref: foundrymodel.SubgraphRef{OntologyID: "ont-1", Subgraph: "billing"}}}
 	assert.Equal(t, []string{stored.OntologyTOML, stored.OntologyTOML}, sent(t))
+}
+
+// A grantee told of billing alone (its grant) that also holds core's table
+// through a grant of that source is sent with every read, its version's view
+// and its own, the subgraphs it is told of (Visibility.Subgraphs, contract
+// 4.50.0): the agent then names no other, reading the version whole where
+// what it holds shows core. Its version answer lists billing alone, and
+// none once the view is whole.
+// Told of none, no read is sent a list: it is sent the version whole.
+func TestSubgraphGranteeReadsAreToldItsSubgraphs(t *testing.T) {
+	s, store := sgService(t)
+	view := func(ontologyTOML string) string {
+		return `{"asked_at":"2026-10-30","results":[{"ok":{"kind":"view","ontology_toml":` + strconv.Quote(ontologyTOML) + `,"mappings_toml":"","partial":["Invoice"]}}]}`
+	}
+	split := "[subgraphs.billing]\ndescription = \"Invoices.\"\n[types.Invoice]\nsubgraph = \"billing\"\n"
+	read := &fakeFoundryRead{result: view(split)}
+	s.deps.FoundryRead = read
+	store.restricted["ws-1"] = []string{"user-7"}
+	store.holdings = map[string]access.Holdings{"load-1": {Tables: sgTables}}
+	store.grants = append(store.grants, foundrymodel.FoundryAccessGrant{ID: "g-7", WorkspaceID: "ws-1", Principal: user7,
+		Target: access.TableTarget("conn-1", "customers")})
+	conn, as := served(t, s)
+	client := foundryv1.NewFoundryServiceClient(conn)
+	ctx := as(ports.Actor{Source: ports.SourceUser, UserID: "user-7", WorkspaceID: "ws-1"})
+	// told is the subgraphs every read the agent was sent since the last was
+	// told of, and the version answer's subgraphs.
+	told := func(t *testing.T) ([][]string, []string) {
+		t.Helper()
+		version, err := client.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: "ver-sg-a"})
+		require.NoError(t, err)
+		_, err = client.ReadFoundryGraph(ctx, &foundryv1.ReadFoundryGraphRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", LoadId: "load-1",
+			ReadsJson: `[{"entity":{"type":"Invoice","id":"i-1"}}]`})
+		require.NoError(t, err)
+		var out [][]string
+		for _, r := range read.requests {
+			var v map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal([]byte(r.GetVisibilityJson()), &v))
+			var names []string
+			if raw, ok := v["subgraphs"]; ok {
+				require.NoError(t, json.Unmarshal(raw, &names))
+				require.NotEmpty(t, names, "never sent empty")
+			}
+			out = append(out, names)
+		}
+		read.requests = nil
+		var listed []string
+		for _, sg := range version.GetVersion().GetSubgraphs() {
+			listed = append(listed, sg.GetName())
+		}
+		return out, listed
+	}
+
+	store.subgraphGrants = []foundrymodel.FoundryAccessSubgraphGrant{
+		{ID: "sg-1", WorkspaceID: "ws-1", Principal: user7, Ref: foundrymodel.SubgraphRef{OntologyID: "ont-1", Subgraph: "billing"}}}
+	reads, listed := told(t)
+	assert.Equal(t, [][]string{{"billing"}, {"billing"}}, reads, "the version's view, then the read")
+	assert.Equal(t, []string{"billing"}, listed)
+
+	// What it holds showed core too, so the agent viewed the version whole:
+	// the answer names no subgraph, nor offers billing to pick.
+	read.result = view("[types.Invoice]\n[types.Contract]\n")
+	reads, listed = told(t)
+	assert.Equal(t, [][]string{{"billing"}, {"billing"}}, reads)
+	assert.Empty(t, listed)
+
+	read.result = view(split)
+	store.subgraphGrants = nil
+	reads, listed = told(t)
+	assert.Equal(t, [][]string{nil, nil}, reads)
+	assert.Empty(t, listed)
 }
 
 // A save's audit event says the subgraph grants changed when the save

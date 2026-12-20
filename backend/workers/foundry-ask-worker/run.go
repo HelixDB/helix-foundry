@@ -470,6 +470,16 @@ func (r *runner) request(ctx context.Context, q *model.FoundryQuestion, held hel
 		}
 		split = nil
 	}
+	// Told of some, it is told of no other: the engine names only those, and
+	// reads the version whole where what it holds (core's tables, through
+	// grants of their sources) would show another.
+	if held.part != nil && len(split) > 0 {
+		for _, name := range split {
+			if held.subgraphs.Has(name) {
+				req.Visibility.Subgraphs = append(req.Visibility.Subgraphs, name)
+			}
+		}
+	}
 	flagOn := r.cfg.Foundry.Ontology.SplitSubgraphs
 	var thread []model.ThreadScopeRow
 	if len(split) > 0 && flagOn && q.Scope == nil {

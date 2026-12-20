@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+
+	"github.com/BurntSushi/toml"
 
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 
@@ -148,9 +151,11 @@ func (s *Service) GetOntologyVersion(ctx context.Context, req *foundryv1.GetOnto
 // format and status and nothing else, the draft and questions and the sets it
 // reads saying what the rest of its sources are. Its subgraphs are those its
 // subgraph grants give anything of (granteeSubgraphs), as the ontology's
-// answer tells them, so none it holds nothing of is named; the projected
-// ontology.toml is the agent's, of the version whole while it is told of
-// none (granteeOntologyTOML).
+// answer tells them, less any the projected ontology.toml doesn't declare, so
+// none it holds nothing of is named. That file is the agent's, told of those
+// (Visibility.Subgraphs), so it names no other: of the version whole while it
+// is told of none (granteeOntologyTOML), or while what it holds shows one it
+// isn't told of.
 func (s *Service) projectVersion(ctx context.Context, o *foundrymodel.FoundryOntology, granted foundrymodel.FoundryLoadInputs,
 	v *foundrymodel.OntologyVersion, out *foundryv1.OntologyVersion) error {
 	if s.deps.FoundryRead == nil {
@@ -160,18 +165,18 @@ func (s *Service) projectVersion(ctx context.Context, o *foundrymodel.FoundryOnt
 	if err := json.Unmarshal(v.Definition, &def); err != nil || v.Format != foundrymodel.OntologyFormatAgentBundle {
 		return status.Errorf(codes.Internal, "the load's version %s is not an ontology agent draft", v.ID)
 	}
+	ontologyTOML, told, err := s.granteeOntologyTOML(ctx, o.ID, v, def.OntologyTOML)
+	if err != nil {
+		return err
+	}
 	g, _ := access.GranteeFrom(ctx)
-	visibility, err := s.granteeVisibility(ctx, g, granted.LoadID)
+	visibility, err := s.granteeVisibility(ctx, g, granted.LoadID, told)
 	if err != nil {
 		return err
 	}
 	load, err := s.deps.DB.GetFoundryLoad(ctx, o.ID, granted.LoadID)
 	if err != nil {
 		return status.Errorf(codes.Internal, "get load: %v", err)
-	}
-	ontologyTOML, told, err := s.granteeOntologyTOML(ctx, o.ID, v, def.OntologyTOML)
-	if err != nil {
-		return err
 	}
 	read, err := s.deps.FoundryRead.Read(ctx, &foundryreadv1.ReadRequest{
 		WorkspaceId: o.WorkspaceID, OntologyId: o.ID, LoadId: granted.LoadID, OntologyVersion: string(load.OntologyVersion()),
@@ -194,7 +199,18 @@ func (s *Service) projectVersion(ctx context.Context, o *foundrymodel.FoundryOnt
 	fields["mappings_toml"] = structpb.NewStringValue(view.MappingsTOML)
 	out.GenerationId = ""
 	out.DocumentSetIds = nil
-	out.Subgraphs = ontologySubgraphsToProto(told)
+	// Only those the view still declares: a view of the version whole names
+	// none, so nothing offers a pick its reads would ignore.
+	var declared struct {
+		Subgraphs map[string]any `toml:"subgraphs"`
+	}
+	if _, err := toml.Decode(view.OntologyTOML, &declared); len(told) > 0 && err != nil {
+		return status.Errorf(codes.Internal, "read the version's view: %v", err)
+	}
+	out.Subgraphs = ontologySubgraphsToProto(slices.DeleteFunc(slices.Clone(told), func(sg foundrymodel.OntologyVersionSubgraph) bool {
+		_, ok := declared.Subgraphs[sg.Name]
+		return !ok
+	}))
 	return nil
 }
 

@@ -1004,6 +1004,17 @@
           },
           "uniqueItems": true
         },
+        "subgraphs": {
+          "description": "The subgraphs of a split version the reader is told of (contract 4.50.0, request only):\nits view names no other. Where what it holds shows a subgraph not among them, its view is\nof the version whole, naming no subgraph, since a split file can't leave one out and keep\nwhat it homes. Left out, every subgraph what it holds shows is named.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
         "withheld": {
           "description": "Properties someone decided from documents it doesn't hold.",
           "type": "array",

@@ -105,13 +105,14 @@ func (s *Service) readLoad(ctx context.Context, o *foundrymodel.FoundryOntology,
 	}
 	if granted, ok := granteeLoad(ctx); ok && granted.Partial {
 		g, _ := access.GranteeFrom(ctx)
-		if read.VisibilityJson, err = s.granteeVisibility(ctx, g, load.ID); err != nil {
+		var told []foundrymodel.OntologyVersionSubgraph
+		if read.OntologyToml, told, err = s.granteeOntologyTOML(ctx, o.ID, v, def.OntologyTOML); err != nil {
+			return nil, nil, err
+		}
+		if read.VisibilityJson, err = s.granteeVisibility(ctx, g, load.ID, told); err != nil {
 			return nil, nil, err
 		}
 		read.MappingsToml = def.MappingsTOML
-		if read.OntologyToml, _, err = s.granteeOntologyTOML(ctx, o.ID, v, def.OntologyTOML); err != nil {
-			return nil, nil, err
-		}
 	}
 	out, err := s.deps.FoundryRead.Read(ctx, read)
 	return load, out, err

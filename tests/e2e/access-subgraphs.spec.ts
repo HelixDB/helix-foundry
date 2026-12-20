@@ -320,7 +320,7 @@ test("moving the load to the current version checks access first", async ({
   );
 });
 
-test("a subgraph grantee asks only the subgraph it picks, and its thread keeps the pick", async ({
+test("a subgraph grantee whose sources show another is named only its own, and asks the version whole", async ({
   page,
   browser,
 }) => {
@@ -331,6 +331,9 @@ test("a subgraph grantee asks only the subgraph it picks, and its thread keeps t
   });
   await signIn(page);
   await page.goto("/");
+  // Billing's grant tells Eve of billing alone; General, which the Contract
+  // route reads, shows core's Contract too. A split file can't leave core
+  // out and keep Contract, so the agent views the version whole for her.
   await putGrants(page, EVE, [GENERAL], ["billing"]);
 
   const context = await browser.newContext({
@@ -338,45 +341,46 @@ test("a subgraph grantee asks only the subgraph it picks, and its thread keeps t
   });
   const eve = await context.newPage();
   await signIn(eve, "eve@example.com");
-  await eve.goto(`/ask/${AREAS}?new=1`);
-  const control = eve.getByRole("button", { name: /^Subgraphs: / });
-  await expect(control).toHaveAccessibleName("Subgraphs: Auto");
-  await control.click();
-  const menu = eve.getByRole("menu", { name: "Subgraphs: Auto" });
-  // Told only of the subgraph its grant gives.
-  await expect(menu.getByRole("menuitemradio")).toHaveText([
-    "Auto",
-    "All subgraphs",
-    "billing",
-  ]);
-  await menu.getByRole("menuitemradio", { name: "billing" }).click();
-  await expect(control).toHaveAccessibleName("Subgraphs: Only billing");
+  const types = await typesOf(eve);
+  await expect(types.getByRole("button", { name: /^Invoice/ })).toBeVisible();
+  await expect(types.getByRole("button", { name: /^Contract/ })).toBeVisible();
+  for (const name of ["billing", "core"])
+    await expect(types.getByRole("heading", { name })).toHaveCount(0);
+  await expect(
+    eve.getByRole("note").filter({ hasText: "You read:" }),
+  ).toHaveText("You read: billing");
 
+  // No pick to offer: the version it reads names no subgraph.
+  await eve.goto(`/ask/${AREAS}?new=1`);
+  const form = eve.getByRole("form", { name: /^Ask a (question|follow-up)$/ });
+  await expect(form).toBeVisible();
+  await expect(eve.getByRole("button", { name: /^Subgraphs: / })).toHaveCount(
+    0,
+  );
   const question = "Which invoices are overdue?";
   const sent = eve.waitForRequest(
     (r) =>
       r.method() === "POST" &&
       /\/foundry\/ontologies\/[^/]+\/questions$/.test(r.url()),
   );
-  const form = eve.getByRole("form", { name: /^Ask a (question|follow-up)$/ });
   await form.getByRole("textbox", { name: /^Question/ }).fill(question);
   await form.getByRole("button", { name: "Ask", exact: true }).click();
-  expect((await sent).postDataJSON().scope).toEqual({
-    pick: { subgraphs: ["billing"] },
+  expect((await sent).postDataJSON().scope).toBeUndefined();
+  const article = eve.getByRole("article", { name: `Question: ${question}` });
+  await expect(article.getByRole("region", { name: "Answer" })).toBeVisible({
+    timeout: 20_000,
   });
+  // Its answer has no Tags: they would name core.
   await expect(
-    eve
-      .getByRole("article", { name: `Question: ${question}` })
-      .getByRole("region", { name: "Answer" }),
-  ).toBeVisible({ timeout: 20_000 });
-  // Its follow-up keeps the pick, as the worker sends it again: only.
-  await expect(control).toHaveAccessibleName("Subgraphs: Only billing");
+    article.getByRole("list", { name: "Subgraphs read" }),
+  ).toHaveCount(0);
   const { questions } = await (
     await eve.request.get(`/papi${WS}/ontologies/${AREAS}/questions`)
   ).json();
   const asked = (questions as { question: string; resultJson?: string }[]).find(
     (q) => q.question === question,
   );
-  expect(JSON.parse(asked?.resultJson || "{}").scope?.mode).toBe("only");
+  expect(JSON.parse(asked?.resultJson || "{}").scope).toBeUndefined();
+  expect(asked?.resultJson).not.toMatch(/\bcore\b/);
   await context.close();
 });

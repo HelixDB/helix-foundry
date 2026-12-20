@@ -2073,9 +2073,11 @@ describe("a grantee of part of an ontology split into subgraphs", () => {
     expect(v.splitAvailable).toBe(false);
   });
 
-  it("is shown a subgraph it is told of without the exports it can't read", async () => {
-    // Billing's grant: Invoice. Of core it keeps Contract and not Customer,
-    // which core no longer exports to it.
+  it("is named no subgraph it isn't told of, where what it holds shows one", async () => {
+    // Billing's grant tells it of billing alone, while what it holds (the
+    // load's documents, which the Contract route reads) shows core too: a
+    // split file can't leave core out and keep Contract, so the agent views
+    // the version whole for it, and nothing it reads names a subgraph.
     await call("PUT", `${A}/grants`, {
       principal: user("usr_eve"),
       targets: [],
@@ -2083,13 +2085,50 @@ describe("a grantee of part of an ontology split into subgraphs", () => {
         refs: [{ ontologyId: "ont_acme_areas", subgraph: "billing" }],
       },
     });
+    const o = (await eve("GET", AREAS)).body.ontology as wfe.FoundryOntology;
+    expect(o.subgraphs?.map((s) => s.name)).toEqual(["billing"]);
     const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
       .version as wfe.OntologyVersion;
-    expect(v.subgraphs?.map((s) => s.name)).toEqual(["billing"]);
+    expect(v.subgraphs).toEqual([]);
     const toml = String(v.definition?.ontology_toml);
-    expect(toml).toContain('exports = [ "Contract" ]');
-    expect(toml).not.toContain("[types.Customer]");
-    expect(toml).toContain('uses = [ "core" ]');
+    for (const kept of ["[types.Contract]", "[types.Invoice]"])
+      expect(toml).toContain(kept);
+    expect(toml).not.toMatch(/subgraph|\bbilling\b|\bcore\b/);
+    const read = await eve("POST", `${AREAS}/loads/${o.currentLoad!.id}:read`, {
+      readsJson: JSON.stringify([{ view: {} }]),
+    });
+    expect(read.status).toBe(200);
+    expect(
+      JSON.parse((read.body as wfe.ReadFoundryGraphResponse).resultJson ?? "")
+        .results[0].ok?.ontology_toml,
+    ).toBe(toml);
+    // Asked of all, or of billing picked, it reads the version whole: no
+    // scope record, and no event names a subgraph.
+    const Q = `${AREAS}/questions`;
+    for (const [token, scope] of [
+      ["t1", undefined],
+      ["t2", { pick: { subgraphs: ["billing"] } }],
+    ] as const) {
+      const q = (
+        await eve("POST", Q, {
+          question: "Which invoices?",
+          clientToken: token,
+          ...(scope ? { scope } : {}),
+        })
+      ).body.question as wfe.FoundryQuestion;
+      later(60_000);
+      const done = (await eve("GET", `${Q}/${q.id}`)).body
+        .question as wfe.FoundryQuestion;
+      expect(done.status).toBe("answered");
+      const result = JSON.parse(done.resultJson!);
+      expect(contractErrors("ask_result", result)).toEqual([]);
+      expect(result.scope).toBeUndefined();
+      const events = JSON.stringify(
+        (await eve("GET", `${Q}/${q.id}/events`)).body,
+      );
+      expect(events).not.toMatch(/\bcore\b/);
+      expect(done.resultJson).not.toMatch(/\bcore\b/);
+    }
   });
 
   it("is told nothing of the subgraphs on its ontology", async () => {
@@ -2781,9 +2820,12 @@ describe("subgraph grants", () => {
     const o = (await eve("GET", AREAS)).body.ontology as wfe.FoundryOntology;
     expect(o.partialAccess).toBe(true);
     expect(o.subgraphs!.map((s) => s.name)).toEqual(["billing"]);
+    // Its version lists none: what it holds shows core too (the load holds
+    // no document, so every one is hers, and the Contract route reads them),
+    // so its view of the version is whole.
     const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
       .version as wfe.OntologyVersion;
-    expect(v.subgraphs!.map((s) => s.name)).toEqual(["billing"]);
+    expect(v.subgraphs).toEqual([]);
     const Q = `${AREAS}/questions`;
     const pick = (subgraphs: string[], clientToken: string) =>
       eve("POST", Q, {
