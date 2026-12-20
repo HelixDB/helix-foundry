@@ -820,7 +820,9 @@ type AskConfig struct {
 	// answers in a few reads rather than reading around it.
 	MaxReads int `koanf:"max_reads"`
 	// ReadWallMS and ReadScanEntities cap each read of the graph a question
-	// makes (the agent's limits.read: wall_ms and scan_entities): its wall
+	// makes (the agent's limits.read: wall_ms and scan_entities), and each
+	// read foundry-read serves (ReadFoundryGraph: the MCP's read_graph,
+	// dashboards, the site; its budget's wall_ms and scan_entities): its wall
 	// time, in milliseconds, at most MaxWallSecs; and the matches a query may
 	// read into memory before it is too broad. A read stopped at one fails
 	// its step with an error naming the field and its value, and the agent
