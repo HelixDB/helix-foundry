@@ -1,12 +1,15 @@
 import type { Browser, Locator, Page } from "@playwright/test";
 import {
+  CONTRACT,
   csrfToken,
   expect,
+  file,
   mock,
   postToWfe,
   signIn,
   splitAndLoad,
   test,
+  uploadInData,
 } from "./support/mock";
 
 // Granting by subgraph (the L6 contract) in Settings › Access, against the
@@ -320,6 +323,69 @@ test("moving the load to the current version checks access first", async ({
   );
 });
 
+test("a subgraph grantee asks only the subgraph it picks, and its thread keeps the pick", async ({
+  page,
+  browser,
+}) => {
+  await mock.configure({
+    agentEnabled: false,
+    askStepMs: 100,
+    subgraphFixture: true,
+  });
+  await signIn(page);
+  await page.goto("/");
+  // The load holds no document, so General gives Eve no source of core:
+  // her view stays split, told of billing alone, as the backend's is.
+  await putGrants(page, EVE, [GENERAL], ["billing"]);
+
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+  });
+  const eve = await context.newPage();
+  await signIn(eve, "eve@example.com");
+  await eve.goto(`/ask/${AREAS}?new=1`);
+  const control = eve.getByRole("button", { name: /^Subgraphs: / });
+  await expect(control).toHaveAccessibleName("Subgraphs: Auto");
+  await control.click();
+  const menu = eve.getByRole("menu", { name: "Subgraphs: Auto" });
+  // Told only of the subgraph its grant gives.
+  await expect(menu.getByRole("menuitemradio")).toHaveText([
+    "Auto",
+    "All subgraphs",
+    "billing",
+  ]);
+  await menu.getByRole("menuitemradio", { name: "billing" }).click();
+  await expect(control).toHaveAccessibleName("Subgraphs: Only billing");
+
+  const question = "Which invoices are overdue?";
+  const sent = eve.waitForRequest(
+    (r) =>
+      r.method() === "POST" &&
+      /\/foundry\/ontologies\/[^/]+\/questions$/.test(r.url()),
+  );
+  const form = eve.getByRole("form", { name: /^Ask a (question|follow-up)$/ });
+  await form.getByRole("textbox", { name: /^Question/ }).fill(question);
+  await form.getByRole("button", { name: "Ask", exact: true }).click();
+  expect((await sent).postDataJSON().scope).toEqual({
+    pick: { subgraphs: ["billing"] },
+  });
+  await expect(
+    eve
+      .getByRole("article", { name: `Question: ${question}` })
+      .getByRole("region", { name: "Answer" }),
+  ).toBeVisible({ timeout: 20_000 });
+  // Its follow-up keeps the pick, as the worker sends it again: only.
+  await expect(control).toHaveAccessibleName("Subgraphs: Only billing");
+  const { questions } = await (
+    await eve.request.get(`/papi${WS}/ontologies/${AREAS}/questions`)
+  ).json();
+  const asked = (questions as { question: string; resultJson?: string }[]).find(
+    (q) => q.question === question,
+  );
+  expect(JSON.parse(asked?.resultJson || "{}").scope?.mode).toBe("only");
+  await context.close();
+});
+
 test("a subgraph grantee whose sources show another is named only its own, and asks the version whole", async ({
   page,
   browser,
@@ -331,9 +397,12 @@ test("a subgraph grantee whose sources show another is named only its own, and a
   });
   await signIn(page);
   await page.goto("/");
-  // Billing's grant tells Eve of billing alone; General, which the Contract
-  // route reads, shows core's Contract too. A split file can't leave core
-  // out and keep Contract, so the agent views the version whole for her.
+  // Billing's grant tells Eve of billing alone; General, whose contract
+  // (uploaded here: the fixture's load holds no document) the Contract route
+  // reads, shows core's Contract too. A split file can't leave core out and
+  // keep Contract, so the agent views the version whole for her.
+  await mock.configure({ loadStepMs: 100 });
+  await uploadInData(page, [file("contract.md", CONTRACT)]);
   await putGrants(page, EVE, [GENERAL], ["billing"]);
 
   const context = await browser.newContext({

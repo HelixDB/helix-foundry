@@ -1344,7 +1344,9 @@ function visibilityOf(ontologyId: string, r: Reader): Visibility {
   const documents = load ? loadDocumentIds(load.loadId) : [];
   const held = documents.filter((d) => readsDocument(r, d)),
     files = (drafted?.documents || []).filter((d) => readsDocument(r, d));
-  const all = held.length === documents.length;
+  // As Grants.Part: all only while the load holds a document and every one
+  // is the reader's; a load of none gives `{only: []}`.
+  const all = documents.length > 0 && held.length === documents.length;
   const tables = (drafted?.tables || []).map((t) => {
     const x = { connectorId: t.connectorId || "", table: t.table || "" };
     return { source: sourceId(x.connectorId, x.table), hold: tableHold(r, x) };

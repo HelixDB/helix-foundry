@@ -9,7 +9,7 @@ import type * as wfe from "@/shared/wfe";
 import type { MockReply } from "../../mock/http";
 import { contractErrors } from "../../mock/agent-contract";
 import { routes } from "../../mock/routes";
-import { WORKFLOWS_OFF } from "../../mock/routes/access";
+import { guarded, WORKFLOWS_OFF } from "../../mock/routes/access";
 import { connectorAudiences } from "../../mock/routes/data";
 import { handleDocumentUpload } from "../../mock/routes/documents";
 import { pushGateway } from "../../mock/routes/gateway";
@@ -2052,14 +2052,23 @@ describe("a grantee of part of an ontology split into subgraphs", () => {
     Object.assign(config, { subgraphFixture: true });
     applyConfig();
   });
+  // The fixture's load holds no document: one uploaded into General joins it
+  // (the WFE's fan-out), for the Contract route to read.
+  const withContract = async () => {
+    Object.assign(config, { loadStepMs: 50 });
+    const doc = await uploadContract();
+    later(10_000);
+    return doc;
+  };
 
   it("is shown its version whole as its sources fill it, told of no subgraph", async () => {
-    // Core's table: Customer, and the Contract documents state. Of billing
-    // it keeps no type, only the rule that reads core's link. Source grants
-    // alone tell it of no subgraph (D10): a subgraph's name and description
-    // may be of what is withheld, so the agent reads the version whole for
-    // it, and its projected file names none.
-    await grant(user("usr_eve"), [customers]);
+    // Core's table: Customer, and General: the Contract its document states.
+    // Of billing it keeps no type, only the rule that reads core's link.
+    // Source grants alone tell it of no subgraph (D10): a subgraph's name and
+    // description may be of what is withheld, so the agent reads the version
+    // whole for it, and its projected file names none.
+    await withContract();
+    await grant(user("usr_eve"), [customers, general]);
     const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
       .version as wfe.OntologyVersion;
     expect(v.subgraphs).toEqual([]);
@@ -2073,14 +2082,78 @@ describe("a grantee of part of an ontology split into subgraphs", () => {
     expect(v.splitAvailable).toBe(false);
   });
 
-  it("is named no subgraph it isn't told of, where what it holds shows one", async () => {
-    // Billing's grant tells it of billing alone, while what it holds (the
-    // load's documents, which the Contract route reads) shows core too: a
-    // split file can't leave core out and keep Contract, so the agent views
-    // the version whole for it, and nothing it reads names a subgraph.
+  it("holds none of a load that holds no document, as Grants.Part reads it", async () => {
+    // The fixture's load holds no document. The backend's Part says
+    // AllDocuments only while the load holds one and the reader reads every
+    // one, so a reader of General is sent `{only: []}`, never "all", and the
+    // Contract route, which reads General, holds nothing of core for it.
+    await call("PUT", `${A}/grants`, {
+      principal: user("usr_eve"),
+      targets: [general],
+      subgraphGrants: {
+        refs: [{ ontologyId: "ont_acme_areas", subgraph: "billing" }],
+      },
+    });
+    const path = "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}";
+    const seen = guarded({
+      method: "GET",
+      path,
+      handle: (req) => ({
+        status: 200,
+        body: req.grantee?.visibility(req.params.ontologyId),
+      }),
+    });
+    const ask = async () =>
+      (
+        await seen.handle({
+          method: "GET",
+          path: `${F}/ontologies/ont_acme_areas`,
+          params: { workspaceId: "ws_acme", ontologyId: "ont_acme_areas" },
+          query: new URLSearchParams(),
+          body: undefined,
+          principal: { user: db.users.get("usr_eve")!, sessionId: "s" },
+        })
+      ).body;
+    expect(await ask()).toMatchObject({ documents: { only: [] }, sets: [] });
+    // Once the load holds one, and General gives it, it holds them all.
+    await withContract();
+    expect(await ask()).toMatchObject({
+      documents: "all",
+      sets: ["set_acme_general"],
+    });
+  });
+
+  it("is shown only the subgraph it is told of while it holds none of core", async () => {
+    // Billing's grant: Invoice. The load holds no document, so it holds
+    // nothing of core (Grants.Part's `{only: []}`): its view stays split,
+    // billing alone, using and naming nothing of core.
     await call("PUT", `${A}/grants`, {
       principal: user("usr_eve"),
       targets: [],
+      subgraphGrants: {
+        refs: [{ ontologyId: "ont_acme_areas", subgraph: "billing" }],
+      },
+    });
+    const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
+      .version as wfe.OntologyVersion;
+    expect(v.subgraphs?.map((s) => s.name)).toEqual(["billing"]);
+    const toml = String(v.definition?.ontology_toml);
+    expect(toml).toContain("[subgraphs.billing]");
+    expect(toml).toContain("[types.Invoice]");
+    for (const gone of ["[types.Customer]", "[types.Contract]", "uses"])
+      expect(toml).not.toContain(gone);
+    expect(toml).not.toMatch(/\bcore\b/);
+  });
+
+  it("is named no subgraph it isn't told of, where what it holds shows one", async () => {
+    // Billing's grant tells it of billing alone, while what it holds (General,
+    // whose document the Contract route reads) shows core's Contract too: a
+    // split file can't leave core out and keep Contract, so the agent views
+    // the version whole for it, and nothing it reads names a subgraph.
+    await withContract();
+    await call("PUT", `${A}/grants`, {
+      principal: user("usr_eve"),
+      targets: [general],
       subgraphGrants: {
         refs: [{ ontologyId: "ont_acme_areas", subgraph: "billing" }],
       },
@@ -2820,12 +2893,9 @@ describe("subgraph grants", () => {
     const o = (await eve("GET", AREAS)).body.ontology as wfe.FoundryOntology;
     expect(o.partialAccess).toBe(true);
     expect(o.subgraphs!.map((s) => s.name)).toEqual(["billing"]);
-    // Its version lists none: what it holds shows core too (the load holds
-    // no document, so every one is hers, and the Contract route reads them),
-    // so its view of the version is whole.
     const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
       .version as wfe.OntologyVersion;
-    expect(v.subgraphs).toEqual([]);
+    expect(v.subgraphs!.map((s) => s.name)).toEqual(["billing"]);
     const Q = `${AREAS}/questions`;
     const pick = (subgraphs: string[], clientToken: string) =>
       eve("POST", Q, {
