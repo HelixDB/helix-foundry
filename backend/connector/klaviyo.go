@@ -1273,7 +1273,9 @@ func klaviyoSentAt(m klaviyoResource) (at time.Time, dating klaviyoDating, why s
 // Messages are read in batches of up to 100 sent within klaviyoBatchSpan
 // days, each batch one report whose year starts the day before its first
 // send, so every message is in exactly one report however Klaviyo dates
-// its sends.
+// its sends. A row's campaign_id is its message's campaign relationship,
+// null when the message has none: a report filtered by message gives the
+// message's id as its campaign_id grouping too.
 func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 	first, end := r.days(from)
 	type sent struct {
@@ -1281,7 +1283,9 @@ func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 		at time.Time
 	}
 	var messages []sent
-	campaignByMessage := map[string]string{} // a message whose status moved mid-read is listed twice
+	// campaignByMessage is each message listed and its campaign ("" for
+	// none); a message whose status moved mid-read is listed twice.
+	campaignByMessage := map[string]string{}
 	var undated []string
 	for _, status := range klaviyoSentStatuses {
 		query := url.Values{"filter": {`equals(status,"` + status + `")`}, "page[size]": {fmt.Sprint(min(100, klaviyoPageCap))}}
