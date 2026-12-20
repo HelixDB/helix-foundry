@@ -912,6 +912,8 @@ func (p FoundryGraphJobPhase) RunsIngest() bool {
 
 // FoundryGraphJobProgress is how far a job got.
 type FoundryGraphJobProgress struct {
+	// ChunksDone is the chunks of rows an Ingest wrote; for a delete, the
+	// load's nodes and edges removed by every attempt so far.
 	ChunksDone     int
 	DocumentsDone  int
 	DocumentsTotal int

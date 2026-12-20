@@ -250,3 +250,53 @@ func TestFoundryRefreshAging(t *testing.T) {
 		assert.Equal(t, "foundry_load_jobs_claim_idx", explainedKey(t, store.FoundryGraphJobClaim, store.FoundryRefreshAging.Microseconds()))
 	})
 }
+
+// A running delete gives its slot to a job only once one has waited for a
+// slot: a job other than a delete, due in the claim's order for at least
+// the wait and still queued. A refresh is due in that order only once it
+// has aged (store.FoundryRefreshAging).
+func TestFoundryGraphJobWaiting(t *testing.T) {
+	ctx := context.Background()
+	const wait = 30 * time.Second
+	waiting := func(t *testing.T, db store.Store) bool {
+		t.Helper()
+		w, err := db.FoundryGraphJobWaiting(ctx, wait)
+		require.NoError(t, err)
+		return w
+	}
+
+	t.Run("a user's job due long enough waits", func(t *testing.T) {
+		f := newFoundryFixture(t, "WT")
+		assert.False(t, waiting(t, f.db), "no job is queued")
+		job := f.load(t, "WT1")
+		assert.False(t, waiting(t, f.db), "a job just due may yet be claimed")
+		backdate(t, "next_attempt_at", job, time.Minute)
+		assert.True(t, waiting(t, f.db))
+		claimed := f.claimedBy(t, "w", model.FoundryGraphJobLoad)
+		assert.False(t, waiting(t, f.db), "a claimed job waits for no slot")
+		backdate(t, "next_attempt_at", claimed.ID, time.Minute)
+		assert.False(t, waiting(t, f.db), "nor does a running one")
+	})
+
+	t.Run("a delete never waits", func(t *testing.T) {
+		f := newFoundryFixture(t, "WD")
+		job := f.load(t, "WD1")
+		_, err := testDB.Exec(`UPDATE foundry_load_jobs SET kind='delete', phase='deleting' WHERE id=?`, job)
+		require.NoError(t, err)
+		backdate(t, "next_attempt_at", job, time.Minute)
+		assert.False(t, waiting(t, f.db))
+	})
+
+	t.Run("a refresh waits only once it has aged", func(t *testing.T) {
+		a, connectorID, _ := refreshFixture(t, "WR")
+		require.NoError(t, a.db.OweFoundryRefreshes(ctx, a.ontology.WorkspaceID, connectorID, "", []string{"customers"}, time.Millisecond))
+		job := refreshJob("w1")
+		queued, err := a.db.QueueFoundryRefresh(ctx, a.ontology.WorkspaceID, a.ontology.ID, job)
+		require.NoError(t, err)
+		require.True(t, queued)
+		backdate(t, "next_attempt_at", job.ID, time.Minute)
+		assert.False(t, waiting(t, a.db), "a fresh refresh gives way, so it waits for no one's slot")
+		backdate(t, "created_at", job.ID, store.FoundryRefreshAging+time.Minute)
+		assert.True(t, waiting(t, a.db))
+	})
+}

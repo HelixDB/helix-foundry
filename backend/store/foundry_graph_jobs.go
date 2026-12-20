@@ -137,11 +137,28 @@ const foundryRefreshAging = 15 * time.Minute
 const foundryGraphJobClaim = "SELECT " + foundryGraphJobColumns + `
 FROM foundry_load_jobs j
 WHERE (status='queued' AND next_attempt_at <= NOW(6)) OR (status='running' AND lease_until < NOW(6))
-ORDER BY IF(j.kind = 'apply'
-      OR j.kind = 'load' AND EXISTS (SELECT 1 FROM foundry_loads l WHERE l.id = j.load_id AND l.origin = 'refresh'),
-    GREATEST(j.next_attempt_at, j.created_at + INTERVAL ? MICROSECOND), j.next_attempt_at),
-  j.id
+ORDER BY ` + foundryGraphJobRank + `, j.id
 LIMIT 1 FOR UPDATE SKIP LOCKED`
+
+// foundryGraphJobRank is when the claim takes a job j to be due, given
+// foundryRefreshAging in microseconds (foundryGraphJobClaim).
+const foundryGraphJobRank = `IF(j.kind = 'apply'
+      OR j.kind = 'load' AND EXISTS (SELECT 1 FROM foundry_loads l WHERE l.id = j.load_id AND l.origin = 'refresh'),
+    GREATEST(j.next_attempt_at, j.created_at + INTERVAL ? MICROSECOND), j.next_attempt_at)`
+
+// FoundryGraphJobWaiting reports whether a queued job other than a delete
+// has been due, in the claim's order (foundryGraphJobRank), for at least
+// waited and is still unclaimed: every worker's slots were taken meanwhile,
+// so a running delete gives its slot to it. The claim's index reads only
+// the queued jobs already due.
+func (s *mysqlDB) FoundryGraphJobWaiting(ctx context.Context, waited time.Duration) (bool, error) {
+	var waiting bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM foundry_load_jobs j
+WHERE j.status='queued' AND j.next_attempt_at <= NOW(6) - INTERVAL ? MICROSECOND AND j.kind <> 'delete'
+  AND `+foundryGraphJobRank+` <= NOW(6) - INTERVAL ? MICROSECOND)`,
+		waited.Microseconds(), foundryRefreshAging.Microseconds(), waited.Microseconds()).Scan(&waiting)
+	return waiting, err
+}
 
 // ClaimFoundryGraphJob leases the first due job (foundryGraphJobClaim) to
 // workerID: a queued one whose retry time has come, or a running one whose
