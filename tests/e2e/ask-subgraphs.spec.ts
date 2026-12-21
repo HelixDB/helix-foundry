@@ -118,14 +118,15 @@ test("routes a question, tags where it read, and offers the rest it left", async
     }),
   ).toBeVisible();
 
-  // Its follow-up starts where it left off: in billing.
+  // Its follow-up doesn't start from what the question's words opened:
+  // its own words route again, to core alone, and it offers the rest.
   await askFrom(page, CUSTOMERS);
-  await expect(tagsOf(page, CUSTOMERS)).toHaveText(["billing", "core"], {
+  await expect(tagsOf(page, CUSTOMERS)).toHaveText(["core"], {
     timeout: 20_000,
   });
   await expect(
     asked(page, CUSTOMERS).getByRole("button", { name: "Search the rest" }),
-  ).toHaveCount(0);
+  ).toBeVisible();
 
   // A customer question of a new thread reads core alone, and offers the
   // rest beside its Tags.
