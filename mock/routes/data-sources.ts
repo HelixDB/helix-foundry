@@ -124,9 +124,10 @@ import { layout, type Listed } from "./data-files";
 //   "fee" is on a tariff without API access (the test fails), "decade" an
 //   account on bookkeeping system 1.0 (accounts and tax_rules unavailable,
 //   with a warning), "face" a user who isn't an administrator (the bank
-//   accounts, their transactions and bookings unavailable), and "dead" an
-//   account sevdesk no longer serves the unpublished lists for
-//   (transaction_bookings, accounting_types and tax_rules unavailable).
+//   accounts, their balances, transactions and bookings unavailable), and
+//   "dead" an account sevdesk no longer serves the unpublished lists for
+//   (transaction_bookings, accounting_types, tax_rules, documents,
+//   datev_accounts, categories and tenant unavailable).
 //   A DealHub instance (dealhub.go) answers on its host, a name under
 //   dealhub.io. A client secret containing "bad" is rejected; one
 //   containing "member" is a token DealHub doesn't let read users or
@@ -10033,11 +10034,40 @@ const sevdeskObjects: ApiObject[] = [
     ["id", "contact_id", "type", "value", "key_id", "main"],
     655,
   ),
+  // What each communication way's key_id means.
+  object("communication_way_keys", "id", ["id", "name", "translation_code"], 8),
   object(
     "accounting_contacts",
     "id",
     ["id", "contact_id", "debitor_number", "creditor_number"],
     398,
+  ),
+  object(
+    "contact_custom_field_settings",
+    "id",
+    ["id", "name", "identifier", "description"],
+    3,
+  ),
+  object(
+    "contact_custom_fields",
+    "id",
+    ["id", "contact_id", "contact_custom_field_setting_id", "value"],
+    140,
+  ),
+  // sevdesk's categories of contacts, addresses, documents and tasks.
+  object(
+    "categories",
+    "id",
+    [
+      "id",
+      "name",
+      "object_type",
+      "type",
+      "code",
+      "priority",
+      "translation_code",
+    ],
+    27,
   ),
   object(
     "invoices",
@@ -10179,6 +10209,26 @@ const sevdeskObjects: ApiObject[] = [
     ],
     3120,
   ),
+  // The documents' files (never their bytes): a receipt names its voucher.
+  object(
+    "documents",
+    "id",
+    [
+      "id",
+      "base_object_id",
+      "base_object_type",
+      "object_id",
+      "object_type",
+      "folder_id",
+      "filename",
+      "extension",
+      "mime_type",
+      "filesize",
+      "status",
+      "created_at",
+    ],
+    2180,
+  ),
   object(
     "check_accounts",
     "id",
@@ -10195,6 +10245,13 @@ const sevdeskObjects: ApiObject[] = [
       "last_sync",
     ],
     4,
+  ),
+  // Each check account's balance at each month's end from its first transaction's.
+  object(
+    "check_account_balances",
+    ["check_account_id", "day"],
+    ["check_account_id", "day", "balance", "currency"],
+    96,
   ),
   object(
     "check_account_transactions",
@@ -10231,6 +10288,12 @@ const sevdeskObjects: ApiObject[] = [
     4033,
   ),
   object(
+    "private_transaction_rules",
+    "id",
+    ["id", "check_account_id", "payment_purpose", "counterpart_name"],
+    2,
+  ),
+  object(
     "accounts",
     "account_datev_id",
     [
@@ -10241,6 +10304,25 @@ const sevdeskObjects: ApiObject[] = [
       "allowed_receipt_types",
     ],
     1208,
+  ),
+  // sevdesk's hundred DATEV accounts, and those voucher positions name beyond them.
+  object(
+    "datev_accounts",
+    "id",
+    [
+      "id",
+      "number",
+      "name",
+      "tax_rate",
+      "expense_account",
+      "revenue_account",
+      "asset_account",
+      "account_datev_category_id",
+      "account_category_id",
+      "balance_side",
+      "deactivated",
+    ],
+    131,
   ),
   object(
     "accounting_types",
@@ -10287,13 +10369,45 @@ const sevdeskObjects: ApiObject[] = [
     ["id", "tag_id", "object_id", "object_type"],
     240,
   ),
+  // The account itself: default_currency is every sum_*_accounting's.
+  object(
+    "tenant",
+    "id",
+    [
+      "id",
+      "name",
+      "default_currency",
+      "chart_of_accounts",
+      "accounting_system_id",
+      "type",
+      "created_at",
+    ],
+    1,
+  ),
 ];
 // sevdeskForeignKeys: the references whose both ends are tables.
 const sevdeskForeignKeys: Record<string, ConnectorForeignKey[]> = {
-  contacts: [fk("parent_id", "contacts", "id")],
-  contact_addresses: [fk("contact_id", "contacts", "id")],
-  communication_ways: [fk("contact_id", "contacts", "id")],
+  contacts: [
+    fk("parent_id", "contacts", "id"),
+    fk("category_id", "categories", "id"),
+  ],
+  contact_addresses: [
+    fk("contact_id", "contacts", "id"),
+    fk("category_id", "categories", "id"),
+  ],
+  communication_ways: [
+    fk("contact_id", "contacts", "id"),
+    fk("key_id", "communication_way_keys", "id"),
+  ],
   accounting_contacts: [fk("contact_id", "contacts", "id")],
+  contact_custom_fields: [
+    fk("contact_id", "contacts", "id"),
+    fk(
+      "contact_custom_field_setting_id",
+      "contact_custom_field_settings",
+      "id",
+    ),
+  ],
   invoices: [
     fk("contact_id", "contacts", "id"),
     fk("tax_rule_id", "tax_rules", "id"),
@@ -10333,6 +10447,7 @@ const sevdeskForeignKeys: Record<string, ConnectorForeignKey[]> = {
     fk("source_transaction_id", "check_account_transactions", "id"),
     fk("target_transaction_id", "check_account_transactions", "id"),
   ],
+  check_account_balances: [fk("check_account_id", "check_accounts", "id")],
   transaction_bookings: [
     fk("check_account_transaction_id", "check_account_transactions", "id"),
   ],
@@ -10340,9 +10455,13 @@ const sevdeskForeignKeys: Record<string, ConnectorForeignKey[]> = {
 };
 // The lists outside sevdesk's published API, by their paths.
 const sevdeskUnpublished: Record<string, string> = {
+  categories: "/Category",
+  documents: "/Document",
   transaction_bookings: "/CheckAccountTransactionLog",
+  datev_accounts: "/AccountDatev",
   accounting_types: "/AccountingType",
   tax_rules: "/TaxRule",
+  tenant: "/SevClient",
 };
 // The lists of bookkeeping system 2.0 alone, with why each is unavailable on 1.0.
 const sevdeskSystem2: Record<string, string> = {
@@ -10358,9 +10477,10 @@ const sevdeskSystem2: Record<string, string> = {
 // fails), "decade" an account still on bookkeeping system 1.0 (accounts and
 // tax_rules unavailable, with a warning), "face" a user who isn't an
 // administrator and may not read the bank accounts (check_accounts,
-// check_account_transactions and transaction_bookings unavailable), and
-// "dead" one whose account sevdesk no longer serves the unpublished lists
-// for (transaction_bookings, accounting_types and tax_rules unavailable). With tables
+// check_account_balances, check_account_transactions and
+// transaction_bookings unavailable), and "dead" one whose account sevdesk
+// no longer serves the unpublished lists for (sevdeskUnpublished's tables
+// unavailable). With tables
 // chosen, only their lists are asked, so only they can be unreadable.
 function discoverSevdesk(
   secret: string,
@@ -10380,6 +10500,7 @@ function discoverSevdesk(
           : secret.includes("face") &&
               [
                 "check_accounts",
+                "check_account_balances",
                 "check_account_transactions",
                 "transaction_bookings",
               ].includes(name)

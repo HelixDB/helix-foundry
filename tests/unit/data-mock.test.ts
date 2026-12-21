@@ -1315,7 +1315,11 @@ describe("testing and creating", () => {
       "contacts",
       "contact_addresses",
       "communication_ways",
+      "communication_way_keys",
       "accounting_contacts",
+      "contact_custom_field_settings",
+      "contact_custom_fields",
+      "categories",
       "invoices",
       "invoice_positions",
       "credit_notes",
@@ -1324,15 +1328,20 @@ describe("testing and creating", () => {
       "order_positions",
       "vouchers",
       "voucher_positions",
+      "documents",
       "check_accounts",
+      "check_account_balances",
       "check_account_transactions",
       "transaction_bookings",
+      "private_transaction_rules",
       "accounts",
+      "datev_accounts",
       "accounting_types",
       "tax_rules",
       "parts",
       "tags",
       "tag_relations",
+      "tenant",
     ]);
     // The form offers the same tables before a test.
     expect(Object.keys(keys(all))).toEqual([...SEVDESK_TABLES]);
@@ -1340,7 +1349,17 @@ describe("testing and creating", () => {
       contacts: "id",
       accounts: "account_datev_id",
       tax_rules: "id",
+      check_account_balances: "check_account_id+day",
+      datev_accounts: "id",
+      tenant: "id",
     });
+    expect(links(all, "communication_ways")).toEqual([
+      "contact_id>contacts.id",
+      "key_id>communication_way_keys.id",
+    ]);
+    expect(links(all, "check_account_balances")).toEqual([
+      "check_account_id>check_accounts.id",
+    ]);
     // Each document names its tax rule by id; a position reaches it through
     // its document.
     for (const name of ["invoices", "orders", "vouchers"])
@@ -1374,15 +1393,20 @@ describe("testing and creating", () => {
       tested({ sevdesk: { apiKey: token("face") } }).discovery.unavailable,
     ).toEqual([
       "check_accounts: the sevdesk user this token belongs to may not read check accounts; use an administrator's API token",
+      "check_account_balances: the sevdesk user this token belongs to may not read check account balances; use an administrator's API token",
       "check_account_transactions: the sevdesk user this token belongs to may not read check account transactions; use an administrator's API token",
       "transaction_bookings: the sevdesk user this token belongs to may not read transaction bookings; use an administrator's API token",
     ]);
     expect(
       tested({ sevdesk: { apiKey: token("dead") } }).discovery.unavailable,
     ).toEqual([
+      "categories: sevdesk no longer serves /Category, which is not part of its published API",
+      "documents: sevdesk no longer serves /Document, which is not part of its published API",
       "transaction_bookings: sevdesk no longer serves /CheckAccountTransactionLog, which is not part of its published API",
+      "datev_accounts: sevdesk no longer serves /AccountDatev, which is not part of its published API",
       "accounting_types: sevdesk no longer serves /AccountingType, which is not part of its published API",
       "tax_rules: sevdesk no longer serves /TaxRule, which is not part of its published API",
+      "tenant: sevdesk no longer serves /SevClient, which is not part of its published API",
     ]);
 
     const key = token();

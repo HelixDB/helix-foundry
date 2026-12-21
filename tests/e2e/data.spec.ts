@@ -889,12 +889,12 @@ test("connects sevdesk with an API token and says what a token can't read", asyn
     name: "Choose tables to sync",
   });
   const listed = objects.getByRole("checkbox");
-  await expect(listed).toHaveCount(21);
+  await expect(listed).toHaveCount(30);
   // An account on bookkeeping system 1.0 reads the rest, warning why its
   // booking accounts are accounting types.
   await keyField.fill(token("decade"));
   await test();
-  await expect(listed).toHaveCount(19);
+  await expect(listed).toHaveCount(28);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
     "accounts: sevdesk serves booking accounts this way only on bookkeeping system 2.0",
     "tax_rules: sevdesk has tax rules only on bookkeeping system 2.0; documents of 1.0 name a tax type instead",
@@ -907,12 +907,15 @@ test("connects sevdesk with an API token and says what a token can't read", asyn
   ]);
   await keyField.fill(key);
   await test();
-  await expect(listed).toHaveCount(21);
+  await expect(listed).toHaveCount(30);
   for (const name of [
     "invoices",
     "voucher_positions",
     "transaction_bookings",
     "tax_rules",
+    "check_account_balances",
+    "datev_accounts",
+    "tenant",
   ])
     await expect(objects).toContainText(name);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveCount(0);
@@ -927,7 +930,7 @@ test("connects sevdesk with an API token and says what a token can't read", asyn
   );
   await expect(
     page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
-  ).toHaveCount(21);
+  ).toHaveCount(30);
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
