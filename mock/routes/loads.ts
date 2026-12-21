@@ -2695,7 +2695,9 @@ function loadConnectors(
           : {}),
         problem,
         nextSyncAt: c.schedule?.nextSyncAt ?? null,
-        syncEverySeconds: pushed ? "0" : c.schedule?.effectiveEverySeconds || "0",
+        syncEverySeconds: pushed
+          ? "0"
+          : c.schedule?.effectiveEverySeconds || "0",
         pushed,
       },
     ];

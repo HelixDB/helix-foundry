@@ -191,7 +191,11 @@ function SourceFreshness({
                 : "not synced yet"}
             </span>
             {badge && (
-              <StatusBadge size="sm" status={badge.status} label={badge.label} />
+              <StatusBadge
+                size="sm"
+                status={badge.status}
+                label={badge.label}
+              />
             )}
           </li>
         );

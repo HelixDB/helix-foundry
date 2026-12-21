@@ -413,6 +413,39 @@ describe("mock source grants", () => {
       }),
     ]);
     expect((await eve("GET", `${O}/loads/other`)).status).toBe(404);
+    // How fresh the connectors behind it are: only those of the tables it
+    // reads, with no settings or a sync's own words.
+    const alone = (await eve("GET", `${O}/loads/${load}`)).body
+      .load as wfe.FoundryLoad;
+    expect(alone.sources!.map((s) => s.connectorId)).toEqual(
+      alone.sources!.map(() => "conn_acme_stripe"),
+    );
+    expect(alone.connectors).toEqual([
+      expect.objectContaining({
+        connectorId: "conn_acme_stripe",
+        kind: "stripe",
+        problem: "",
+      }),
+    ]);
+    const allowed = [
+      "connectorId",
+      "name",
+      "kind",
+      "syncedAt",
+      "lastSyncId",
+      "lastSyncStatus",
+      "lastSyncFinishedAt",
+      "problem",
+      "nextSyncAt",
+      "syncEverySeconds",
+      "pushed",
+    ];
+    expect(
+      Object.keys(alone.connectors![0]!).filter((k) => !allowed.includes(k)),
+    ).toEqual([]);
+    expect(JSON.stringify(alone.connectors)).not.toMatch(
+      /config|secret|error/i,
+    );
     expect((await eve("GET", `${O}/versions/ver_seed_3`)).status).toBe(200);
     expect((await eve("GET", `${O}/versions/ver_seed_1`)).status).toBe(404);
     expect(
