@@ -2872,17 +2872,16 @@ describe("testing and creating", () => {
       '"orders" is no table this connector can add: choose transaction_breakdowns, fba_fee_estimates, storage_fees, long_term_storage_fees, storage_overage_fees, reimbursements, removal_orders, removal_shipments, stranded_inventory, replacements, seller_feedback or seller_performance',
     );
     expect(
-      test(seller({ extraTables: ["storage_fees"], reportMonths: 19 }))
-        .message,
+      test(seller({ extraTables: ["storage_fees"], reportMonths: 19 })).message,
     ).toBe("the report streams read 1 to 18 months back");
     const chosen = tested(
       seller(
         {
           extraTables: [
-          "seller_performance",
-          "transaction_breakdowns",
-          "replacements",
-          "storage_fees",
+            "seller_performance",
+            "transaction_breakdowns",
+            "replacements",
+            "storage_fees",
           ],
           reportMonths: 6,
         },
@@ -2912,8 +2911,8 @@ describe("testing and creating", () => {
         .config.amazonSeller,
     ).not.toHaveProperty("reportMonths");
     expect(
-      tested(seller({ extraTables: ["storage_fees"], reportMonths: 3 }))
-        .config.amazonSeller,
+      tested(seller({ extraTables: ["storage_fees"], reportMonths: 3 })).config
+        .amazonSeller,
     ).not.toHaveProperty("reportMonths");
     // Each stream's reports count toward a long first read: 18 months of
     // every dated stream from two years back.

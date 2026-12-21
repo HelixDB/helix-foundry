@@ -9821,13 +9821,16 @@ function prepareAmazonSeller(
   const months = Number(raw.reportMonths) || 0;
   if (
     months &&
-    !(Number.isInteger(months) && months >= 1 && months <= AMAZON_MAX_REPORT_MONTHS)
+    !(
+      Number.isInteger(months) &&
+      months >= 1 &&
+      months <= AMAZON_MAX_REPORT_MONTHS
+    )
   )
     return invalid(
       `the report streams read 1 to ${AMAZON_MAX_REPORT_MONTHS} months back`,
     );
-  const reportMonths =
-    dated && months !== AMAZON_REPORT_MONTHS ? months : 0;
+  const reportMonths = dated && months !== AMAZON_REPORT_MONTHS ? months : 0;
   const today = utcMidnight(new Date());
   let historyStart = String(raw.historyStart || "").trim();
   if (!historyStart) historyStart = isoDay(yearsBack(today, 2));

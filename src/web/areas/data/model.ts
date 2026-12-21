@@ -3622,7 +3622,12 @@ export const AMAZON_OPTIONAL_TABLES = [
     "Each SKU's estimated referral and fulfilment fees",
     "snapshot",
   ],
-  ["storage_fees", "Storage fees", "Monthly storage fees by FNSKU and fulfilment centre", "dated"],
+  [
+    "storage_fees",
+    "Storage fees",
+    "Monthly storage fees by FNSKU and fulfilment centre",
+    "dated",
+  ],
   [
     "long_term_storage_fees",
     "Long-term storage fees",
@@ -3635,17 +3640,42 @@ export const AMAZON_OPTIONAL_TABLES = [
     "Fees for storage over the account's limit",
     "dated",
   ],
-  ["reimbursements", "Reimbursements", "Lost, damaged and refunded inventory Amazon paid for", "dated"],
-  ["removal_orders", "Removal orders", "Removal and disposal orders, by SKU", "dated"],
-  ["removal_shipments", "Removal shipments", "What removal orders shipped, with tracking", "dated"],
-  ["stranded_inventory", "Stranded inventory", "Inventory without an active offer", "snapshot"],
+  [
+    "reimbursements",
+    "Reimbursements",
+    "Lost, damaged and refunded inventory Amazon paid for",
+    "dated",
+  ],
+  [
+    "removal_orders",
+    "Removal orders",
+    "Removal and disposal orders, by SKU",
+    "dated",
+  ],
+  [
+    "removal_shipments",
+    "Removal shipments",
+    "What removal orders shipped, with tracking",
+    "dated",
+  ],
+  [
+    "stranded_inventory",
+    "Stranded inventory",
+    "Inventory without an active offer",
+    "snapshot",
+  ],
   [
     "replacements",
     "Replacements",
     "Replacement shipments (North America and India only)",
     "dated",
   ],
-  ["seller_feedback", "Seller feedback", "Buyers' ratings and comments", "dated"],
+  [
+    "seller_feedback",
+    "Seller feedback",
+    "Buyers' ratings and comments",
+    "dated",
+  ],
   [
     "seller_performance",
     "Seller performance",
@@ -3663,7 +3693,9 @@ export const AMAZON_OPTIONAL_TABLES = [
  * amazonDated("seller_performance"); // false
  */
 export function amazonDated(table: string): boolean {
-  return AMAZON_OPTIONAL_TABLES.some(([t, , , span]) => t === table && span === "dated");
+  return AMAZON_OPTIONAL_TABLES.some(
+    ([t, , , span]) => t === table && span === "dated",
+  );
 }
 
 /**

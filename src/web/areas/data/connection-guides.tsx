@@ -1600,8 +1600,8 @@ db.createUser({
         brand owner, <strong>Brand Analytics</strong> (daily sales and traffic).
         For the optional seller feedback and seller performance tables, add{" "}
         <strong>Selling Partner Insights</strong>. Tables whose role the app
-        lacks aren’t read. Foundry needs no restricted
-        role: it never reads a buyer’s name, address, city or postal code.
+        lacks aren’t read. Foundry needs no restricted role: it never reads a
+        buyer’s name, address, city or postal code.
       </li>
       <li>
         Under <strong>LWA credentials</strong>, choose <strong>View</strong> and
