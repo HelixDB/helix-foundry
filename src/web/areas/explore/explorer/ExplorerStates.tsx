@@ -169,8 +169,8 @@ export function BillingPausedState({
       detail={<FailureDetail failure={failure} />}
     >
       {noPlan
-        ? "Helix runs a database’s queries only while its workspace has a plan. Choose one in the Helix dashboard, then reload the explorer."
-        : "The workspace’s Helix plan has paused this database’s queries. Add credit or change the plan, then reload the explorer."}
+        ? "Helix runs a database’s queries only while its workspace has a plan. Choose one in the Helix dashboard, then reload the Explorer."
+        : "The workspace’s Helix plan has paused this database’s queries. Add credit or change the plan, then reload the Explorer."}
     </StateCard>
   );
 }
@@ -230,9 +230,9 @@ export function LoadFailedState({
         detail={<FailureDetail failure={failure} />}
       >
         {timeout
-          ? "Even counting labels timed out, and that request is small, so the database is likely overloaded or unavailable. The explorer stopped instead of adding load. Try again in a minute."
+          ? "Even counting labels timed out, and that request is small, so the database is likely overloaded or unavailable. The Explorer stopped instead of adding load. Try again in a minute."
           : (description.hint ??
-            "The explorer stopped instead of retrying. Try again in a minute.")}
+            "The Explorer stopped instead of retrying. Try again in a minute.")}
       </StateCard>
     );
   }

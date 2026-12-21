@@ -31,7 +31,7 @@ import {
   plural,
   useStoredState,
 } from "../../kit";
-import { sentence } from "../../api";
+import { sentence, errorText } from "../../api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { connectorsQuery } from "../data/data-api";
@@ -594,9 +594,7 @@ export function SetupFlow({
                               >
                                 {!!error && (
                                   <p className="hf-form-error" role="alert">
-                                    <SettingsLinked
-                                      text={sentence((error as Error).message)}
-                                    />
+                                    <SettingsLinked text={errorText(error)} />
                                   </p>
                                 )}
                               </AiRefusal>

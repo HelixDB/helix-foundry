@@ -15,6 +15,7 @@ import { RefreshFailed, useWorkspace } from "../../ui";
 import { automationsUnavailable, here, usdText } from "./model";
 import { automationPaths as paths } from "./paths";
 import { automationQueries } from "./queries";
+import { errorText } from "../../api";
 
 // The workspace's agent runs of the last 7 or 30 days, for Settings ›
 // Observability: how many succeeded, failed or wait for someone, what they
@@ -90,7 +91,7 @@ export function AgentRunsOverview() {
           <EmptyState
             icon={Zap}
             title="Couldn’t read the runs"
-            text={query.error?.message}
+            text={errorText(query.error)}
             action={<Button onClick={() => void query.refetch()}>Retry</Button>}
           />
         )}

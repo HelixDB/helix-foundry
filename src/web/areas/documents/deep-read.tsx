@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ScanText, TriangleAlert } from "lucide-react";
 import type { FoundryDocument } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { refusalOf } from "../../api";
+import { errorText, refusalOf } from "../../api";
 import { Button } from "../../kit";
 import { canManage, useWorkspace } from "../../ui";
 import { Callout } from "../ontology/parts";
@@ -49,7 +49,7 @@ export function DeepReadCallout({
     },
     onError: (e) => {
       trackEvent("document_deep_read_refused", { reason: refusalOf(e) });
-      setRefusal((e as Error).message);
+      setRefusal(errorText(e));
       void qc.invalidateQueries({
         queryKey: [ws, "documents", d.id, "deep-read"],
       });

@@ -14,7 +14,7 @@ import {
 import type { FoundryAgentAction } from "../../../shared/wfe";
 import { SELF_HOSTED } from "../../../shared/deployment";
 import { isRecord } from "../../../shared/json";
-import { ApiError, sentence } from "../../api";
+import { ApiError, errorText, sentence } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -200,7 +200,7 @@ function PreparedCard({
       } else if (which === "refresh") await refreshAgentAction(ws, action.id);
       else await dismissAgentAction(ws, action);
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       // The card as the WFE now holds it: ran, refreshed, or why it wasn't.
       await settle();
@@ -424,7 +424,7 @@ function AutoCard({
       if (pathname === dashboardPaths.dashboard(made))
         navigate(dashboardPaths.dashboards(), { replace: true });
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(false);
     }

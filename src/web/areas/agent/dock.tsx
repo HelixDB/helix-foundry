@@ -40,7 +40,7 @@ import type {
   FoundryAgentTurn,
   FoundryAi,
 } from "../../../shared/wfe";
-import { ApiError, sentence } from "../../api";
+import { ApiError, sentence, errorText } from "../../api";
 import {
   Button,
   ConfirmDialog,
@@ -326,8 +326,9 @@ export function AgentDock({
         <ConfirmDialog
           title="Delete this thread?"
           description="Its messages and the actions it prepared go with it. An answer still being written stops."
-          confirmLabel="Delete"
+          confirmLabel="Delete thread"
           tone="danger"
+          permanent
           onCancel={() => setDeleting(false)}
           onConfirm={async () => {
             await deleteAgentThread(ws, threadId);
@@ -408,7 +409,7 @@ export function RuntimeLine({
       );
       notify(`New Founder threads run on ${RUNTIMES.api.on}.`);
     } catch (e) {
-      notify(sentence((e as Error).message), true);
+      notify(errorText(e), true);
     } finally {
       setMoving(false);
     }
@@ -444,14 +445,14 @@ export function RuntimeLine({
         </span>
       </p>
       {state === "outdated" && (
-        <Command text={CODEX_UPDATE} label="update command" />
+        <Command text={CODEX_UPDATE} label="Update command" />
       )}
       {state === "unstarted" && (
-        <Command text="codex --version" label="check command" />
+        <Command text="codex --version" label="Check command" />
       )}
       {state === "stopped" && (
         <>
-          <Command text={HELPER_COMMANDS.run} label="run command" />
+          <Command text={HELPER_COMMANDS.run} label="Run command" />
           <p className="ag-runtime-line">
             To keep it running at every login, use install in place of run.
           </p>
@@ -1428,7 +1429,7 @@ function AskedBlock({
                   )
                 ) : (
                   <SettingsLinked
-                    text={sentence((error as Error).message)}
+                    text={errorText(error)}
                     onNavigate={onNavigate}
                   />
                 )}
@@ -2009,7 +2010,7 @@ function FounderComposer({
             {agentRefusal(error) === "FOUNDRY_AGENT_QUEUE_FULL" ? (
               `Up to ${MAX_QUEUED} messages can wait; remove one or wait for Founder.`
             ) : agentRefusal(error) !== "FOUNDRY_AGENT_HOST_OFFLINE" ? (
-              sentence((error as Error).message)
+              errorText(error)
             ) : hostState === "unpaired" ? (
               <SettingsLinked
                 text="No helper is paired to run it: pair one in Settings › AI models, start it, then send again."

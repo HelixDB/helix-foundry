@@ -30,6 +30,13 @@
   --hf-text-xl: 20px;
   --hf-text-2xl: 26px;
   --hf-text-3xl: 34px;
+  /* The overline: small uppercase meta text over a group (a section's or a
+     menu's label, a table's head). Written in Sentence case and uppercased
+     here only; kit.css's .hf-overline, and any rule that draws one, reads
+     these. */
+  --hf-overline-font: var(--hf-font-mono);
+  --hf-overline-weight: 500;
+  --hf-overline-tracking: 0.05em;
 
   --hf-space-05: 4px;
   --hf-space-1: 8px;
@@ -631,16 +638,6 @@ textarea {
 :where(.hf-app) .badge.red {
   background: var(--hf-danger-soft);
   color: var(--hf-danger-text);
-}
-:where(.hf-app) .tabs {
-  border-color: var(--hf-border);
-}
-:where(.hf-app) .tabs button {
-  color: var(--hf-muted);
-}
-:where(.hf-app) .tabs button.active {
-  color: var(--hf-text);
-  border-color: var(--hf-accent);
 }
 :where(.hf-app) .panel-title {
   border-color: var(--hf-border);

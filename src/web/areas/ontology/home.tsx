@@ -53,6 +53,7 @@ import { ontologyName, useOntology, useOntologySetup } from "./scope";
 import { ReadyToReview, SetupFlow } from "./setup";
 import { useSources } from "./sources";
 import { VersionsSection } from "./versions";
+import { errorText } from "../../api";
 
 // /ontology/:ontologyId: one ontology's current version drawn as a graph, as
 // helix-foundry's Ontology page draws the published one, with what is
@@ -142,7 +143,7 @@ function SharedOntologyHome() {
         <EmptyState
           icon={Shapes}
           title="Couldn’t load the ontology"
-          text={failed.message}
+          text={errorText(failed)}
           action={
             <Button
               onClick={() =>
@@ -354,7 +355,7 @@ function OntologyOverview() {
           <EmptyState
             icon={Shapes}
             title="Couldn’t load the ontology"
-            text={current.error?.message}
+            text={errorText(current.error)}
             action={
               <Button onClick={() => void current.refetch()}>Retry</Button>
             }

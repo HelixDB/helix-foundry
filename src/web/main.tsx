@@ -29,7 +29,7 @@ import {
   trackEvent,
   workspaceOpened,
 } from "./analytics";
-import { ApiError } from "./api";
+import { ApiError, errorText } from "./api";
 import { Button, SkeletonText, Toaster, useToasts } from "./kit";
 import { Shell } from "./shell/Shell";
 import { ChromeBoundary, RouteErrorBoundary } from "./shell/ErrorBoundary";
@@ -347,7 +347,7 @@ function Authenticated() {
     SELF_HOSTED
   )
     return (
-      <GateError text={me.error.message} retry={() => void me.refetch()} />
+      <GateError text={errorText(me.error)} retry={() => void me.refetch()} />
     );
   if (me.error instanceof ApiError && me.error.status === 401)
     return (

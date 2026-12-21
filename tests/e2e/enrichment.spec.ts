@@ -488,7 +488,7 @@ test("shows the agent's suggestion with its confidence, and who the last load co
   await page.getByRole("button", { name: "Stage item", exact: true }).click();
   await expect(
     page.getByRole("alert").filter({
-      hasText: "EnrichmentClueKind: email must be an email identifier.",
+      hasText: "Email must be an email identifier.",
     }),
   ).toBeVisible();
   await expect(
@@ -940,7 +940,7 @@ test("says when the setting can't be read, and saves no cap without reading it",
   await expect(
     page
       .getByRole("alert")
-      .filter({ hasText: "Couldn’t read the setting. Settings unavailable" }),
+      .filter({ hasText: "Couldn’t load the setting. Settings unavailable." }),
   ).toBeVisible();
   // The load dialog says so too.
   const dialog = await loadDialog(page);

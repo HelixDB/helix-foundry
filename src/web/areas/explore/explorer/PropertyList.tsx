@@ -179,7 +179,7 @@ function VectorValue({ value }: { value: number[] }) {
   return (
     <div className="ex-vector">
       <span className="ex-value-chip">
-        vector · {value.length.toLocaleString("en-US")} dims
+        Vector · {value.length.toLocaleString("en-US")} dims
       </span>
       <span className={cn(MONO, "ex-dim ex-truncate")}>[{preview}, …]</span>
       <button

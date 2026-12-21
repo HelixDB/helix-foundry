@@ -18,6 +18,7 @@ import {
   readsBytes,
   renderedLabel,
 } from "./model";
+import { errorText } from "../../api";
 
 // What an uploaded document holds, shown by its media type
 // (documentViewer): its text from :content, or its bytes from :bytes for a
@@ -228,7 +229,7 @@ export function DocumentView({
   if (read.error)
     return (
       <p role="alert" className="on-error-text">
-        Couldn’t read it: {read.error.message}{" "}
+        Couldn’t read it. {errorText(read.error)}{" "}
         <Button size="sm" variant="ghost" onClick={() => void read.refetch()}>
           Retry
         </Button>

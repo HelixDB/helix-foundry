@@ -37,6 +37,7 @@ import {
   suggestion,
   type Suggestion,
 } from "./model";
+import { errorText } from "../../api";
 
 // How many examples a card shows before "Show all".
 const SHOWN_EXAMPLES = 3;
@@ -107,7 +108,7 @@ export function OntologySuggestions() {
     } catch (e) {
       // Not dismissed: it is back where it stood (unless the refreshed list
       // drops it, as superseded), and focus with it.
-      setFailed((e as Error).message);
+      setFailed(errorText(e));
       setFocusNext(fingerprint);
     }
     hide(fingerprint, false);
@@ -132,7 +133,7 @@ export function OntologySuggestions() {
       <EmptyState
         icon={Lightbulb}
         title="Couldn’t load the suggestions"
-        text={list.error?.message}
+        text={errorText(list.error)}
         action={<Button onClick={() => void list.refetch()}>Retry</Button>}
       />
     );
@@ -225,7 +226,7 @@ function SuggestionCard({
         fillFinding: s.fingerprint,
       });
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setPending(false);
       void qc.invalidateQueries({ queryKey: [ws, "ontology", o] });

@@ -981,7 +981,7 @@ test("the Live switch approves a waiting agent and pauses it; spaces are no chan
   await page.getByRole("button", { name: "Delete agent" }).click();
   await page
     .getByRole("dialog", { name: "Delete “Invoice count”?" })
-    .getByRole("button", { name: "Delete" })
+    .getByRole("button", { name: "Delete agent" })
     .click();
   await expect(page).toHaveURL(/\/agents\/new$/);
   await expect(page.getByRole("navigation", { name: "Agents" })).toContainText(

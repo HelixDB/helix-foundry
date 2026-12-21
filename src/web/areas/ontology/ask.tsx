@@ -50,7 +50,7 @@ import {
   useMedia,
   useTitle,
 } from "../../kit";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { AnswerRating } from "./answer-rating";
@@ -530,7 +530,7 @@ export function ThreadView({
               title={
                 list.isError ? "Couldn’t read this thread" : "No such thread"
               }
-              text={list.error?.message}
+              text={errorText(list.error)}
               action={
                 <Button onClick={onBack}>
                   {readOnly ? "Back to Founder" : "New thread"}
@@ -935,7 +935,7 @@ export function QuestionCard({
         queryKey: [ws, "ontology", o, "questions"],
       });
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setCancelling(false);
     }
@@ -1838,7 +1838,7 @@ function AskComposer({
       <AiRefusal action="Asking questions" error={error} ready={aiReady}>
         {!!error && (
           <p className="ag-status is-error" role="alert">
-            <SettingsLinked text={sentence((error as Error).message)} />
+            <SettingsLinked text={errorText(error)} />
           </p>
         )}
       </AiRefusal>

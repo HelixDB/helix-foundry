@@ -25,6 +25,7 @@ import { loadVersion } from "./model";
 import { lastLoadBadge } from "./parts";
 import { ontologyQueries } from "./queries";
 import { ontologyName } from "./scope";
+import { errorText } from "../../api";
 
 // The workspace's ontologies, newest first, each with its database and how
 // its last load went; the open one's row (aria-current) holds its pages,
@@ -160,7 +161,7 @@ export function OntologiesPanel({ onNavigate }: { onNavigate?: () => void }) {
       ) : !list.data ? (
         <p className="on-panel-note">
           <span role="alert">
-            Couldn’t load the ontologies: {list.error?.message}
+            Couldn’t load the ontologies. {errorText(list.error)}
           </span>{" "}
           <Button size="sm" variant="ghost" onClick={() => void list.refetch()}>
             Retry

@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Cable, MessageSquarePlus, Plus, SearchX, Upload } from "lucide-react";
 import type { Connector } from "../../../shared/wfe";
-import { number } from "../../api";
+import { number, errorText } from "../../api";
 import { paths } from "../../paths";
 import { RefreshFailed, canManage, useWorkspace } from "../../ui";
 import {
@@ -186,7 +186,7 @@ export function ConnectorsPage({ category }: { category?: ListedCategory }) {
           <EmptyState
             icon={Cable}
             title="Couldn’t load your connections"
-            text={connectors.error?.message}
+            text={errorText(connectors.error)}
             action={
               <Button onClick={() => void connectors.refetch()}>Retry</Button>
             }

@@ -25,7 +25,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import type { FoundryDocument } from "../../../shared/wfe";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import {
@@ -726,7 +726,7 @@ export function DocumentPage({ documentId }: { documentId: string }) {
               ? "This document doesn’t exist in this workspace"
               : "Couldn’t load this document"
           }
-          text={doc.error?.message}
+          text={errorText(doc.error)}
           action={
             <ButtonLink to={paths.ontologyConnections(o)}>
               Connections
@@ -894,7 +894,7 @@ export function DocumentPage({ documentId }: { documentId: string }) {
               <SkeletonText lines={8} />
             ) : read && graph.error ? (
               <p role="alert" className="on-error-text">
-                Couldn’t read it from the database: {graph.error.message}{" "}
+                Couldn’t read it from the database. {errorText(graph.error)}{" "}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -949,7 +949,7 @@ export function DocumentPage({ documentId }: { documentId: string }) {
                 <ul className="dc-doc-list" aria-label="Facts">
                   {facts.error && (
                     <li role="alert" className="on-error-text">
-                      Couldn’t read the facts: {facts.error.message}
+                      Couldn’t read the facts. {errorText(facts.error)}
                     </li>
                   )}
                   {factList.map((f) => {

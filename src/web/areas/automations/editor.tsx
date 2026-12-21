@@ -31,7 +31,7 @@ import type {
   FoundryAutomation,
   FoundryAutomationRun,
 } from "../../../shared/wfe";
-import { ApiError, sentence as asSentence } from "../../api";
+import { ApiError, sentence as asSentence, errorText } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -161,7 +161,7 @@ export function AutomationPage() {
                   ? "This agent is gone"
                   : "Couldn’t load the agent"
               }
-              text={query.error?.message}
+              text={errorText(query.error)}
               action={
                 <ButtonLink to={paths.newAutomation()}>New agent</ButtonLink>
               }
@@ -525,9 +525,7 @@ function Editor({
         (e: unknown) => {
           if (!mounted.current) return;
           setLayout(undefined);
-          setError(
-            `Couldn’t save where its steps are: ${asSentence((e as Error).message)}`,
-          );
+          setError(`Couldn’t save where its steps are. ${errorText(e)}`);
         },
       );
   };

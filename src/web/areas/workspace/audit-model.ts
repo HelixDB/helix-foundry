@@ -79,8 +79,8 @@ export const AREA_LABELS: Record<FoundryAuditArea, string> = {
   FOUNDRY_AUDIT_AREA_ANALYST: "Analyst",
   FOUNDRY_AUDIT_AREA_FOUNDER: "Founder",
   FOUNDRY_AUDIT_AREA_DASHBOARDS: "Dashboards",
-  FOUNDRY_AUDIT_AREA_AUTOMATIONS: "Automations",
-  FOUNDRY_AUDIT_AREA_WORKFLOWS: "Workflows",
+  FOUNDRY_AUDIT_AREA_AUTOMATIONS: "Agents",
+  FOUNDRY_AUDIT_AREA_WORKFLOWS: "Use cases",
   FOUNDRY_AUDIT_AREA_ACCESS: "Access",
   FOUNDRY_AUDIT_AREA_SLACK: "Slack",
   FOUNDRY_AUDIT_AREA_SETTINGS: "Settings",
@@ -95,7 +95,7 @@ export const SOURCE_LABELS: Record<FoundryAuditSource, string> = {
   FOUNDRY_AUDIT_SOURCE_FOUNDER: "Founder",
   FOUNDRY_AUDIT_SOURCE_SLACK: "Slack",
   FOUNDRY_AUDIT_SOURCE_API: "API",
-  FOUNDRY_AUDIT_SOURCE_AUTOMATION: "Automation",
+  FOUNDRY_AUDIT_SOURCE_AUTOMATION: "Foundry agent",
   FOUNDRY_AUDIT_SOURCE_WORKER: "Foundry worker",
 };
 
@@ -103,7 +103,7 @@ export const ACTOR_KIND_LABELS: Record<FoundryAuditActorKind, string> = {
   FOUNDRY_AUDIT_ACTOR_KIND_UNSPECIFIED: "Unknown",
   FOUNDRY_AUDIT_ACTOR_KIND_USER: "Member",
   FOUNDRY_AUDIT_ACTOR_KIND_AGENT_KEY: "Agent key",
-  FOUNDRY_AUDIT_ACTOR_KIND_AUTOMATION: "Automation",
+  FOUNDRY_AUDIT_ACTOR_KIND_AUTOMATION: "Foundry agent",
   FOUNDRY_AUDIT_ACTOR_KIND_SYSTEM: "System",
 };
 
@@ -126,15 +126,15 @@ export const RESOURCE_LABELS: Record<FoundryAuditResourceType, string> = {
   FOUNDRY_AUDIT_RESOURCE_TYPE_REVIEW_DECISION: "Review decision",
   FOUNDRY_AUDIT_RESOURCE_TYPE_REVIEW_LABEL: "Review label",
   FOUNDRY_AUDIT_RESOURCE_TYPE_HEAL_FINDING: "Finding",
-  FOUNDRY_AUDIT_RESOURCE_TYPE_WORKFLOW: "Workflow",
-  FOUNDRY_AUDIT_RESOURCE_TYPE_WORKFLOW_RUN: "Workflow run",
+  FOUNDRY_AUDIT_RESOURCE_TYPE_WORKFLOW: "Use case",
+  FOUNDRY_AUDIT_RESOURCE_TYPE_WORKFLOW_RUN: "Use case run",
   FOUNDRY_AUDIT_RESOURCE_TYPE_QUESTION: "Question",
   FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_THREAD: "Founder thread",
   FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_TURN: "Founder turn",
   FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_ACTION: "Founder action",
   FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_HOST: "Founder helper",
   FOUNDRY_AUDIT_RESOURCE_TYPE_DASHBOARD: "Dashboard",
-  FOUNDRY_AUDIT_RESOURCE_TYPE_AUTOMATION: "Automation",
+  FOUNDRY_AUDIT_RESOURCE_TYPE_AUTOMATION: "Foundry agent",
   FOUNDRY_AUDIT_RESOURCE_TYPE_PRINCIPAL: "Grantee",
   FOUNDRY_AUDIT_RESOURCE_TYPE_MEMBER: "Member",
   FOUNDRY_AUDIT_RESOURCE_TYPE_TEAM: "Team",
@@ -152,7 +152,7 @@ export const WORKER_LABELS: Record<FoundryAuditWorker, string> = {
   accounts: "Accounts",
   graph: "Graph",
   ontology: "Ontology",
-  automations: "Automations",
+  automations: "Agents",
   slack: "Slack",
   agent_hosts: "Founder helpers",
 };
@@ -317,23 +317,23 @@ export const ACTION_LABELS: Record<
     area: "FOUNDRY_AUDIT_AREA_REVIEWS",
   },
   FOUNDRY_AUDIT_ACTION_WORKFLOW_CREATED: {
-    label: "Created a workflow",
+    label: "Created a use case",
     area: "FOUNDRY_AUDIT_AREA_WORKFLOWS",
   },
   FOUNDRY_AUDIT_ACTION_WORKFLOW_DELETED: {
-    label: "Deleted a workflow",
+    label: "Deleted a use case",
     area: "FOUNDRY_AUDIT_AREA_WORKFLOWS",
   },
   FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_STARTED: {
-    label: "Started a workflow run",
+    label: "Started a use case run",
     area: "FOUNDRY_AUDIT_AREA_WORKFLOWS",
   },
   FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_FINISHED: {
-    label: "Finished a workflow run",
+    label: "Finished a use case run",
     area: "FOUNDRY_AUDIT_AREA_WORKFLOWS",
   },
   FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_ASSESSED: {
-    label: "Assessed a workflow run",
+    label: "Assessed a use case run",
     area: "FOUNDRY_AUDIT_AREA_WORKFLOWS",
   },
   FOUNDRY_AUDIT_ACTION_LOAD_STARTED: {
@@ -441,35 +441,35 @@ export const ACTION_LABELS: Record<
     area: "FOUNDRY_AUDIT_AREA_SETTINGS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_CREATED: {
-    label: "Created an automation",
+    label: "Created an agent",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_UPDATED: {
-    label: "Updated an automation",
+    label: "Updated an agent",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_DELETED: {
-    label: "Deleted an automation",
+    label: "Deleted an agent",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_APPROVED: {
-    label: "Approved an automation",
+    label: "Approved an agent",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_PAUSED: {
-    label: "Paused an automation",
+    label: "Paused an agent",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_RESUMED: {
-    label: "Resumed an automation",
+    label: "Resumed an agent",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_STARTED: {
-    label: "Ran an automation",
+    label: "Ran an agent",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_CANCELLED: {
-    label: "Cancelled an automation run",
+    label: "Cancelled an agent run",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_ENRICHMENT_UPDATED: {
@@ -633,11 +633,11 @@ export const ACTION_LABELS: Record<
     area: "FOUNDRY_AUDIT_AREA_ONTOLOGY",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_TRIGGERED: {
-    label: "Triggered an automation run",
+    label: "Triggered an agent run",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT: {
-    label: "Paused automations whose owner left",
+    label: "Paused agents whose owner left",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED: {
@@ -941,10 +941,10 @@ export function actorDisplay(
     case "FOUNDRY_AUDIT_ACTOR_KIND_AUTOMATION":
       return {
         name:
-          names.automations.get(id) || `Deleted automation (${shortId(id)})`,
+          names.automations.get(id) || `Deleted Foundry agent (${shortId(id)})`,
         detail: owner
-          ? `Automation for ${personName(names, owner)}`
-          : "Automation",
+          ? `Foundry agent for ${personName(names, owner)}`
+          : "Foundry agent",
       };
     case "FOUNDRY_AUDIT_ACTOR_KIND_SYSTEM":
       return {
@@ -1022,7 +1022,7 @@ export function actorOptions(
     ...[...names.automations].map(([id, n]) => ({
       value: value("FOUNDRY_AUDIT_ACTOR_KIND_AUTOMATION", id),
       label: n,
-      hint: "Automation",
+      hint: "Foundry agent",
     })),
     ...WORKERS.map((w) => ({
       value: value("FOUNDRY_AUDIT_ACTOR_KIND_SYSTEM", w),

@@ -4,16 +4,11 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import {
-  Button,
-  ConfirmDialog,
-  Panel,
-  SkeletonText,
-  formatDate,
-} from "../../kit";
-import { useWorkspace } from "../../ui";
+import { ConfirmDialog, Panel, SkeletonText, formatDate } from "../../kit";
+import { useWorkspace, LoadFailed } from "../../ui";
 import { dashboardQueries, setPublicLinks } from "../dashboards/queries";
 import { membersQuery } from "./members";
+import { errorText } from "../../api";
 
 // Settings › Security's public links: whether the workspace's dashboards may be published at
 // public links. Owners turn them off for the whole workspace: every public
@@ -43,12 +38,11 @@ export function SharingTab() {
   if (!s)
     return (
       <Panel title={title}>
-        <p role="alert" className="hf-form-error">
-          Couldn’t read the setting. {query.error?.message}
-        </p>
-        <Button size="sm" onClick={() => void query.refetch()}>
-          Retry
-        </Button>
+        <LoadFailed
+          what="the setting"
+          error={query.error}
+          retry={query.refetch}
+        />
       </Panel>
     );
   const by = members.data?.pages
@@ -72,7 +66,7 @@ export function SharingTab() {
       notify(on ? "Public links are on" : "Public links are off");
       setConfirmOff(false);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setPending(false);
     }

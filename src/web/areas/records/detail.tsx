@@ -45,6 +45,7 @@ import { ENRICHMENT_SOURCE } from "../ontology/enrichment-fields";
 import { useOntology } from "../ontology/scope";
 import { useSources } from "../ontology/sources";
 import { detailProps, fieldName } from "./model";
+import { errorText } from "../../api";
 
 // One record of the ontology's database, in a drawer over Records: its
 // properties, its links out and in by link name with the other ends'
@@ -135,7 +136,7 @@ export function RecordDetail({
           {!identity
             ? "That isn’t a record’s address: the link may be cut short."
             : query.error
-              ? `Couldn’t read it: ${query.error.message}`
+              ? `Couldn’t read it. ${errorText(query.error)}`
               : "It isn’t in the ontology’s database: nothing loaded holds it, or the database changed outside Foundry."}
         </p>
         {query.error && (
@@ -281,7 +282,7 @@ export function RecordDetail({
                   evidence.error && (
                     <p role="alert" className="on-error-text">
                       Couldn’t read what states these links:{" "}
-                      {evidence.error.message}
+                      {errorText(evidence.error)}
                     </p>
                   )
                 )}

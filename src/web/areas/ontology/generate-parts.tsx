@@ -94,6 +94,7 @@ import {
   setSourcesText,
 } from "./model";
 import { isSampleConnector, isSampleSet } from "./sample";
+import { errorText } from "../../api";
 
 // What a generation is asked for, shared by Generate (./generate.tsx), the
 // new-ontology wizard (./new-ontology.tsx) and an unfinished ontology's
@@ -328,7 +329,7 @@ export function ConnectorPicker({
       await syncConnector(id, c.id, "setup");
       await qc.invalidateQueries({ queryKey: [id, "connectors"] });
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setSyncing("");
     }
@@ -497,7 +498,7 @@ export function ConnectorPicker({
         </div>
       ) : !connectors.data ? (
         <p className="on-pad hf-form-error" role="alert">
-          {connectors.error?.message}
+          {errorText(connectors.error)}
         </p>
       ) : !list.length ? (
         <EmptyState
@@ -769,7 +770,7 @@ export function EventSourcePicker({
         </div>
       ) : !connectors.data ? (
         <p className="on-pad hf-form-error" role="alert">
-          {connectors.error?.message}
+          {errorText(connectors.error)}
         </p>
       ) : !list.length ? (
         <EmptyState
@@ -1073,7 +1074,7 @@ export function SetPicker({
     >
       {error ? (
         <p className="on-pad hf-form-error" role="alert">
-          Couldn’t load the document sets: {error.message}{" "}
+          Couldn’t load the document sets. {errorText(error)}{" "}
           <Button
             size="sm"
             variant="ghost"

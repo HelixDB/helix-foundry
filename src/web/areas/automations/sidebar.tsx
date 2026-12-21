@@ -15,6 +15,7 @@ import { automationPaths as paths, openAutomation } from "./paths";
 import { automationsUnavailable } from "./model";
 import { automationQueries } from "./queries";
 import { automationStatus } from "./parts";
+import { errorText } from "../../api";
 
 // The Agents section's list, in the shell's sidebar under the sections on
 // every /agents page (shell.ts), above the threads: its head, "Agents" with
@@ -81,7 +82,7 @@ export function AutomationList({ onNavigate }: { onNavigate?: () => void }) {
           <p className="au-note">Agents aren’t available here.</p>
         ) : list.isError ? (
           <p className="au-note" role="alert">
-            Couldn’t read the agents: {list.error.message}{" "}
+            Couldn’t read the agents. {errorText(list.error)}{" "}
             <button
               type="button"
               className="au-retry"

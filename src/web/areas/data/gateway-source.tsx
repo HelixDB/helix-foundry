@@ -11,6 +11,7 @@ import { External } from "./connection-guides";
 import { createConnector, updateConnector } from "./data-api";
 import { EventSourceTokens } from "./event-source-tokens";
 import { gatewaySettings, sharepointConfig } from "./model";
+import { errorText } from "../../api";
 
 // A SharePoint Server connection (kind sharepoint_server): the customer's
 // Helix Gateway, beside their farm, pushes its document libraries to
@@ -141,7 +142,7 @@ export function GatewaySourceForm({
           <ProGate feature="SharePoint Server connections" />
         ) : (
           <p role="alert" className="error-box">
-            {error.message}
+            {errorText(error)}
           </p>
         ))}
     </div>

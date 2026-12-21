@@ -14,7 +14,7 @@ import type {
   FoundryDashboard,
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import {
   CopyButton,
   Button,
@@ -97,7 +97,7 @@ function publishError(e: unknown): string {
     case "FOUNDRY_DASHBOARD_CHANGED":
       return "The dashboard changed since you opened it. Check it, then publish again.";
     case "FOUNDRY_DASHBOARD_TOO_LARGE":
-      return `The snapshot would be too large: ${(e as Error).message}.`;
+      return `The snapshot would be too large. ${errorText(e)}`;
     case "FOUNDRY_DASHBOARD_PUBLIC_UNAVAILABLE":
       return "Public links aren’t available here.";
     case "FOUNDRY_DASHBOARD_PUBLIC_OFF":
@@ -109,7 +109,7 @@ function publishError(e: unknown): string {
     case "FOUNDRY_DASHBOARD_NOT_LOADED":
     case "FOUNDRY_DASHBOARD_TILE_FAILED":
     default:
-      return sentence((e as Error).message);
+      return errorText(e);
   }
 }
 
@@ -270,7 +270,7 @@ export function ShareDialog({
       );
       onClose();
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(null);
     }

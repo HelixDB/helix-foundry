@@ -13,7 +13,7 @@ import {
   SkeletonText,
   usePreview,
 } from "../../kit";
-import { capitalised } from "../../api";
+import { errorText } from "../../api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { readAccess } from "../workspace/access-model";
@@ -89,7 +89,7 @@ export function OpenOntology({
         <EmptyState
           icon={Shapes}
           title="Couldn’t load the ontologies"
-          text={list.error.message}
+          text={errorText(list.error)}
           action={<Button onClick={() => void list.refetch()}>Retry</Button>}
         />
       ) : (
@@ -131,7 +131,7 @@ export function DeleteOntology() {
       await qc.invalidateQueries({ queryKey: [id, "ontologies"] });
       qc.removeQueries({ queryKey: [id, "ontology", o] });
     } catch (e) {
-      notify(capitalised((e as Error).message), true);
+      notify(errorText(e), true);
       setConfirming(false);
     } finally {
       setPending(false);
@@ -146,9 +146,10 @@ export function DeleteOntology() {
       />
       {confirming && (
         <ConfirmDialog
-          title={`Delete ${ontologyName(ontology)}?`}
+          title={`Delete “${ontologyName(ontology)}”?`}
           description={`Deletes this ontology, its versions, generations and loads, and the data its loads wrote to ${ontology.databaseName || "its database"}. Edges attached to those nodes are also deleted. The database, your other data and documents in Connectors are kept.`}
           confirmLabel="Delete ontology"
+          permanent
           tone="danger"
           pending={pending}
           onConfirm={run}

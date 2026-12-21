@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { SELF_HOSTED } from "../../../shared/deployment";
 import type { Connector, ConnectorSync } from "../../../shared/wfe";
-import { ApiError, sentence } from "../../api";
+import { ApiError, sentence, errorText } from "../../api";
 import { paths } from "../../paths";
 import {
   Loading,
@@ -897,7 +897,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     ontologyName,
   );
   useEffect(() => {
-    if (signIn.error) notify(signIn.error.message, true);
+    if (signIn.error) notify(errorText(signIn.error), true);
   }, [signIn.error]);
   // Leaves the page before the deleted connection is refetched as missing.
   const remove = async () => {
@@ -917,7 +917,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       notify("Connection deleted");
     } catch (e) {
       setDeleting("confirm");
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     }
   };
   if (connector.isPending)
@@ -940,14 +940,14 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
           <EmptyState
             icon={Cable}
             title="This connection no longer exists"
-            text={connector.error.message}
+            text={errorText(connector.error)}
             action={<ButtonLink to={paths.data()}>All data</ButtonLink>}
           />
         ) : (
           <EmptyState
             icon={Cable}
             title="Couldn’t load this connection"
-            text={connector.error?.message}
+            text={errorText(connector.error)}
             action={
               <Button onClick={() => void connector.refetch()}>Retry</Button>
             }
@@ -1447,7 +1447,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                 />
               ) : kinds.error ? (
                 <p role="alert" className="error-box">
-                  {kinds.error.message}
+                  {errorText(kinds.error)}
                 </p>
               ) : (
                 <Loading />
@@ -1477,9 +1477,10 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${name}?`}
+          title={`Delete “${name}”?`}
           description={`Foundry stops syncing it, and its tables${own.length ? " and documents" : ""} leave this workspace’s data. The source itself is not changed.${mappedBy.length ? ` ${mapsTablesText(mappedBy)}: ${mappedBy.length === 1 ? "its" : "their"} loads and automatic refreshes then fail, naming the tables, until ${mappedBy.length === 1 ? "the version is" : "the versions are"} revised to stop mapping them; the current load serves on meanwhile.` : ""}`}
           confirmLabel="Delete connection"
+          permanent
           tone="danger"
           pending={deleting === "pending"}
           onCancel={() => setDeleting(null)}

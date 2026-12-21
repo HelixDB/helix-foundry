@@ -15,6 +15,7 @@ import {
 } from "../feedback";
 import { Button, Dialog, Segmented, formatNumber } from "../kit";
 import { useWorkspace } from "../ui";
+import { errorText } from "../api";
 
 // The sidebar's Feedback button, at its foot on every page (onboarding
 // too), a row as the sections' links are (its name hidden in the rail, its
@@ -83,7 +84,7 @@ function FeedbackDialog({ onClose }: { onClose: () => void }) {
               notify("Thanks. Your feedback is with the Helix team");
             onClose();
           } catch (err) {
-            setError((err as Error).message);
+            setError(errorText(err));
           } finally {
             setPending(false);
           }

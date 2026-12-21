@@ -49,7 +49,7 @@ export function CanvasChip({
             className={TEXT_BUTTON}
             title="Show everything you hid"
           >
-            {formatCount(hidden)} hidden · show
+            {formatCount(hidden)} hidden · Show
           </button>
         </>
       )}

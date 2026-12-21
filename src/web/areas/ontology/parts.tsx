@@ -30,7 +30,7 @@ import {
   useNow,
   type Status,
 } from "../../kit";
-import { capitalised, sentence } from "../../api";
+import { sentence, errorText } from "../../api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { SettingsLinked } from "../workspace/ai-gate";
@@ -404,9 +404,10 @@ export function MakeCurrent({
   const run = async () => {
     setPending(true);
     if (
-      !(await access.check({
-        loadVersion: { ontologyId: o, versionId: version.id },
-      }))
+      !(await access.check(
+        { loadVersion: { ontologyId: o, versionId: version.id } },
+        `Make v${version.version} current`,
+      ))
     ) {
       setPending(false);
       setConfirming(false);
@@ -421,7 +422,7 @@ export function MakeCurrent({
       setConfirming(false);
     } catch (e) {
       // A stale pointer (someone moved it) says so; the reload shows why.
-      notify(capitalised((e as Error).message), true);
+      notify(errorText(e), true);
       setConfirming(false);
     } finally {
       setPending(false);

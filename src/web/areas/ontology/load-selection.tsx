@@ -5,6 +5,7 @@ import { DatabaseZap, History, ListChecks, LoaderCircle } from "lucide-react";
 import type { FoundryLoad } from "../../../shared/wfe";
 import { Button, ButtonLink, EmptyState, FilterSelect } from "../../kit";
 import { paths } from "../../paths";
+import { errorText } from "../../api";
 import { canManage, useWorkspace } from "../../ui";
 import { useReadAccess } from "../explore/graph-reader";
 import type { Scope } from "../explore/load-scope";
@@ -203,7 +204,7 @@ export function LoadNotice({ selection }: { selection: LoadSelection }) {
       <EmptyState
         icon={DatabaseZap}
         title="Couldn’t load the loads"
-        text={failed.message}
+        text={errorText(failed)}
         action={<Button onClick={selection.retry}>Retry</Button>}
       />
     );

@@ -47,6 +47,7 @@ import {
   statementLine,
 } from "./review-card";
 import { SettleReview } from "./settle";
+import { errorText } from "../../api";
 
 /** How many re-checks the page offers at once. */
 const RECHECKS_SHOWN = 5;
@@ -129,7 +130,7 @@ export function SpotChecks({
     asked.current = load.id;
     drawSpotChecks(ws, o, load.id).then(
       (r) => qc.setQueryData(spotKey, r),
-      (e: Error) => setDrawError(e.message),
+      (e: Error) => setDrawError(errorText(e)),
     );
   }, [load.id, q.indexing]);
   const spot = q.spot.data?.loadId === load.id ? q.spot.data : undefined;
@@ -283,7 +284,7 @@ export function SpotChecks({
       {!spot ? (
         q.spot.error ? (
           <p className="on-muted">
-            Couldn’t read the spot checks: {q.spot.error.message}
+            Couldn’t read the spot checks. {errorText(q.spot.error)}
           </p>
         ) : (
           <SkeletonText lines={3} />
@@ -362,7 +363,7 @@ export function SpotChecks({
                   ) : (
                     <p className="on-muted">
                       {quotes.error
-                        ? `Couldn’t read this draw: ${quotes.error.message}`
+                        ? `Couldn’t read this draw. ${errorText(quotes.error)}`
                         : "The load no longer holds this claim at its place."}
                     </p>
                   )}
@@ -422,7 +423,7 @@ function LabelButtons({
       await settleLabel(ws, o, request(verdict));
       onLabelled();
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setPending(false);
     }
@@ -653,7 +654,7 @@ function RecheckButtons({ item }: { item: Recheck }) {
       );
       setSaid(verdict);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setPending(false);
     }

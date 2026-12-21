@@ -13,7 +13,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import type { OntologyGeneration } from "../../../shared/wfe";
-import { ApiError, sentence } from "../../api";
+import { ApiError, sentence, errorText } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -169,7 +169,7 @@ export function GenerationPage({ generationId }: { generationId: string }) {
               ? "This generation doesn’t exist in this ontology"
               : "Couldn’t load this generation"
           }
-          text={query.error?.message}
+          text={errorText(query.error)}
           action={<ButtonLink to={paths.versions(o)}>All versions</ButtonLink>}
         />
       </Page>
@@ -510,11 +510,7 @@ export function GenerationPage({ generationId }: { generationId: string }) {
             icon={TriangleAlert}
             tone="danger"
             title="Couldn’t continue the draft"
-            text={
-              continueError instanceof Error
-                ? sentence(continueError.message)
-                : "Try again."
-            }
+            text={errorText(continueError) || "Try again."}
           />
         )}
         {needsInput && <GenerationQuestions generation={g} />}

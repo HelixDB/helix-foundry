@@ -15,24 +15,35 @@ import { membersQuery } from "./members";
 // ontology, or keeps only part of it, and choose to go on. Hosted, and only
 // once the workspace grants anything: a workspace without grants loses nothing.
 
+// What the dialog's title asks and its button does, when the caller names
+// none: the change's own words.
+const ACTION = {
+  loadVersion: "Load this version",
+  deleteConnector: "Delete connection",
+  moveDocument: "Move document",
+} as const;
+
 /**
- * `check(change)` resolves true to go on: nothing would be lost, or there
+ * `check(change, action)` resolves true to go on: nothing would be lost, or there
  * is nothing to ask (a local build, someone who can't make the change, a
  * workspace without grants, a preview that couldn't be read: the warning
  * is advice, never a gate); else it shows `dialog` and resolves with the
- * choice. Render `dialog` where the action is.
+ * choice. `action` is what the button that asked does ("Make v3 current",
+ * "Delete connection"): the dialog's title asks it and its button repeats it.
+ * Render `dialog` where the action is.
  */
 export function useAccessCheck(): {
-  check: (change: FoundryAccessChange) => Promise<boolean>;
+  check: (change: FoundryAccessChange, action?: string) => Promise<boolean>;
   dialog: ReactNode;
 } {
   const { id, role } = useWorkspace(),
     qc = useQueryClient();
   const [asking, setAsking] = useState<{
+    action: string;
     lines: string[];
     answer: (go: boolean) => void;
   } | null>(null);
-  const check = async (change: FoundryAccessChange) => {
+  const check = async (change: FoundryAccessChange, action?: string) => {
     if (SELF_HOSTED || !canManage(role)) return true;
     let lines: string[];
     try {
@@ -80,6 +91,15 @@ export function useAccessCheck(): {
     }
     return new Promise<boolean>((resolve) =>
       setAsking({
+        action:
+          action ||
+          ACTION[
+            "loadVersion" in change
+              ? "loadVersion"
+              : "deleteConnector" in change
+                ? "deleteConnector"
+                : "moveDocument"
+          ],
         lines,
         answer: (go) => {
           setAsking(null);
@@ -90,9 +110,9 @@ export function useAccessCheck(): {
   };
   const dialog = asking && (
     <ConfirmDialog
-      title="Some people will stop reading"
-      description="Their sources won’t cover everything these ontologies read after this, so these agents, people and teams lose them, or keep only the part their sources hold:"
-      confirmLabel="Continue"
+      title={`${asking.action}? Some people stop reading`}
+      description="Their sources won’t cover what these ontologies read after this. They lose them, or keep only the part their sources hold:"
+      confirmLabel={asking.action}
       onConfirm={() => asking.answer(true)}
       onCancel={() => asking.answer(false)}
     >

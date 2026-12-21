@@ -27,7 +27,7 @@ import {
   Upload,
 } from "lucide-react";
 import type { FoundryDocument, FoundryDocumentSet } from "../../../shared/wfe";
-import { number } from "../../api";
+import { errorText, number } from "../../api";
 import { paths } from "../../paths";
 import { RefreshFailed, canManage, useAction, useWorkspace } from "../../ui";
 import {
@@ -328,8 +328,8 @@ export function DocumentsTree({ onNavigate }: { onNavigate?: () => void }) {
       ) : failed ? (
         <p className="dt-note">
           <span role="alert">
-            Couldn’t load the documents:{" "}
-            {(sets.error || documents.error)?.message}
+            Couldn’t load the documents.{" "}
+            {errorText(sets.error ?? documents.error)}
           </span>{" "}
           <Button
             size="sm"
@@ -564,9 +564,10 @@ function SetItem({
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${label}?`}
+          title={`Delete “${label}”?`}
           description="It holds no documents. Versions that read it read nothing more from it."
-          confirmLabel="Delete"
+          confirmLabel="Delete set"
+          permanent
           tone="danger"
           pending={action.pending}
           onConfirm={async () => {
@@ -612,7 +613,7 @@ function ConnectorDocuments({
       ) : documents.isError && !shown.length ? (
         <Note>
           <span role="alert">
-            Couldn’t load its documents: {documents.error.message}
+            Couldn’t load its documents. {errorText(documents.error)}
           </span>{" "}
           <Button
             size="sm"

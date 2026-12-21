@@ -36,7 +36,7 @@ import type {
   FoundryWorkflowRun,
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import {
   CopyButton,
   Button,
@@ -265,7 +265,7 @@ export function WorkflowsPage() {
         <EmptyState
           icon={Workflow}
           title="Couldn’t load the use cases"
-          text={list.error?.message}
+          text={errorText(list.error)}
           action={<Button onClick={() => void list.refetch()}>Retry</Button>}
         />
         {dialog}
@@ -512,7 +512,7 @@ function NewWorkflowDialog({
             });
             onCreated(workflow);
           } catch (err) {
-            setError((err as Error).message);
+            setError(errorText(err));
           } finally {
             setPending(false);
           }
@@ -620,7 +620,7 @@ export function WorkflowPage() {
         <EmptyState
           icon={Workflow}
           title="Couldn’t load the use case"
-          text={workflow.error?.message}
+          text={errorText(workflow.error)}
           action={
             <Button onClick={() => void workflow.refetch()}>Retry</Button>
           }
@@ -735,9 +735,10 @@ export function WorkflowPage() {
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${w.name}?`}
+          title={`Delete “${w.name}”?`}
           description="Its runs and what they recorded go with it. An agent still using its ID can’t start runs any more."
           confirmLabel="Delete use case"
+          permanent
           tone="danger"
           pending={pending}
           onCancel={() => setDeleting(false)}
@@ -755,7 +756,7 @@ export function WorkflowPage() {
               });
               navigate(paths.workflows(o));
             } catch (err) {
-              setDeleteError((err as Error).message);
+              setDeleteError(errorText(err));
               setPending(false);
             }
           }}
@@ -887,7 +888,7 @@ function WorkflowRuns({
           icon={Workflow}
           title={runs.error ? "Couldn’t load the runs" : "No runs yet"}
           text={
-            runs.error?.message ||
+            errorText(runs.error) ||
             (automation
               ? "Once a run of the agent uses this ontology, it shows here."
               : "Once the agent starts a run with this use case’s ID, it shows here.")
@@ -1112,7 +1113,7 @@ export function WorkflowRunPage() {
         <EmptyState
           icon={Workflow}
           title="Couldn’t load the run"
-          text={run.error?.message}
+          text={errorText(run.error)}
           action={<Button onClick={() => void run.refetch()}>Retry</Button>}
         />
       </Page>
@@ -1158,7 +1159,7 @@ export function WorkflowRunPage() {
                   : "Nothing recorded"
               }
               text={
-                accesses.error?.message ||
+                errorText(accesses.error) ||
                 (r.status === "open"
                   ? "Calls the agent makes with this run’s ID show here as it makes them."
                   : "The agent made no Foundry call with this run’s ID.")
@@ -1317,7 +1318,7 @@ function AssessmentPanel({
             done,
           );
         } catch (err) {
-          setError((err as Error).message);
+          setError(errorText(err));
         } finally {
           setPending(false);
         }

@@ -540,9 +540,10 @@ function CancelButton({
 export function ConfirmDialog({
   title,
   description,
-  confirmLabel = "Confirm",
+  confirmLabel,
   cancelLabel = "Cancel",
   tone = "default",
+  permanent,
   pending,
   requireText,
   replayBlock,
@@ -553,10 +554,14 @@ export function ConfirmDialog({
 }: {
   title: string;
   description?: ReactNode;
-  confirmLabel?: string;
+  // What confirming does, the title's verb and its thing ("Delete thread"),
+  // never "Confirm" or "OK".
+  confirmLabel: string;
   cancelLabel?: string;
   // "danger" styles the confirm button red, for destructive actions.
   tone?: "default" | "danger";
+  // Ends the description with "You can’t undo this.", on a line of its own.
+  permanent?: boolean;
   pending?: boolean;
   // When set, the user must type this text before confirming.
   requireText?: string;
@@ -573,7 +578,16 @@ export function ConfirmDialog({
   return (
     <Dialog
       title={title}
-      description={description}
+      description={
+        permanent ? (
+          <>
+            {description}
+            <span className="hf-dialog-permanent">You can’t undo this.</span>
+          </>
+        ) : (
+          description
+        )
+      }
       onClose={onCancel}
       size="sm"
       replayBlock={replayBlock}

@@ -215,8 +215,9 @@
   max-width: 60%;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .fd-card-topic > svg {

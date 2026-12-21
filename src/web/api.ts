@@ -245,6 +245,40 @@ export const capitalised = (message: string) =>
 export const sentence = (message: string) =>
   /[.!?]$/.test(message) ? message : capitalised(message) + ".";
 
+// What a browser's fetch throws when the request never reached the site.
+const UNREACHED =
+  /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|fetch failed|Network request failed)$/i;
+
+/**
+ * A failure as a sentence for the screen, never the code's own words: a
+ * request that never reached Foundry says to check the connection; an
+ * answer with nothing to say, or an error of the page's own code (a
+ * TypeError and the like), says to try again; any other is the message as a
+ * sentence (the WFE's and the site's own say what happened). Nothing, as
+ * when a query hasn't failed, is "".
+ *
+ * @example
+ * errorText(new ApiError("permission denied", 403)); // "Permission denied."
+ * errorText(new TypeError("Failed to fetch")); // "Couldn’t reach Helix Foundry. Check your connection and try again."
+ * errorText(new ApiError("Request failed", 502)); // "Helix Foundry hit a problem. Try again in a moment."
+ * errorText(new TypeError("x is undefined")); // "Helix Foundry hit a problem. Try again in a moment."
+ * errorText(null); // ""
+ */
+export function errorText(e: unknown): string {
+  if (e == null) return "";
+  if (e instanceof TypeError && UNREACHED.test(e.message))
+    return "Couldn’t reach Helix Foundry. Check your connection and try again.";
+  const message = e instanceof Error ? e.message.trim() : "";
+  return !message ||
+    message === "Request failed" ||
+    (!(e instanceof ApiError) &&
+      /^(TypeError|RangeError|ReferenceError|SyntaxError)$/.test(
+        (e as Error).name,
+      ))
+    ? "Helix Foundry hit a problem. Try again in a moment."
+    : sentence(message);
+}
+
 /** Ends the session here and at WorkOS, then lands on the sign-in page. */
 export async function signOut() {
   signingOut = true;

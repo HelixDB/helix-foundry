@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
 import type { FoundryLoad, FoundryReviewDecision } from "../../../shared/wfe";
+import { errorText } from "../../api";
 import { Button, ButtonLink, ConfirmDialog, plural } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
@@ -177,7 +178,7 @@ function ApproveAll({
       );
       const failed = answers.flatMap((a) =>
         a.status === "rejected"
-          ? [(a.reason as Error).message]
+          ? [errorText(a.reason).replace(/\.$/, "")]
           : !a.value.decision && refusalReason(a.value.refused) !== "DECIDED"
             ? [a.value.refused?.message || "refused"]
             : [],

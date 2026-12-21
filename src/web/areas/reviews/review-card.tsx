@@ -7,6 +7,7 @@
 import { useId, type ReactNode, type Ref } from "react";
 import { Link } from "react-router-dom";
 import type { DecisionApplied } from "../../../shared/wfe";
+import { sentence } from "../../api";
 import {
   ArrowLeft,
   ArrowRight,
@@ -258,7 +259,7 @@ function OutcomeLine({
     case "refused":
       return (
         <p role="alert" className="hf-form-error">
-          Couldn’t save it: {outcome.message}
+          Couldn’t save it. {sentence(outcome.message)}
           {outcome.retry ? " Choose again." : ""}
         </p>
       );

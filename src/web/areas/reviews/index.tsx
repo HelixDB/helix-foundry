@@ -53,6 +53,7 @@ import {
 import { asBand } from "./queue";
 import { walkOrder, type AdviceFilter, type WalkOrder } from "./walk";
 import { ReviewWalkthrough, useWalk } from "./walkthrough";
+import { errorText } from "../../api";
 
 const KINDS: readonly CardKind[] = ["name", "claim", "value"];
 
@@ -395,7 +396,7 @@ export function FactsReview({ queue: q }: { queue: ReviewCards }) {
       <EmptyState
         icon={ListChecks}
         title="Couldn’t read the loads"
-        text={loads.error?.message}
+        text={errorText(loads.error)}
         action={<Button onClick={() => void loads.refetch()}>Retry</Button>}
       />
     );
@@ -425,7 +426,7 @@ export function FactsReview({ queue: q }: { queue: ReviewCards }) {
       <EmptyState
         icon={ListChecks}
         title="Couldn’t read the reviews"
-        text={failed.message}
+        text={errorText(failed)}
         action={<Button onClick={retry}>Retry</Button>}
       />
     ) : (
@@ -435,8 +436,8 @@ export function FactsReview({ queue: q }: { queue: ReviewCards }) {
     <>
       {failed && (
         <p role="status" className="hf-refresh-failed">
-          Couldn’t read the latest reviews ({failed.message}): this is the last
-          read.{" "}
+          Couldn’t read the latest reviews, so this is the last read.{" "}
+          {errorText(failed)}{" "}
           <Button size="sm" variant="ghost" onClick={retry}>
             Retry
           </Button>

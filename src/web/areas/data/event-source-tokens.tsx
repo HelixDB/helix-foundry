@@ -25,6 +25,7 @@ import {
   eventTokensQuery,
   revokeEventToken,
 } from "./data-api";
+import { errorText } from "../../api";
 
 // An API source's send tokens, after helix-foundry's Ingestion API token
 // (connection-form.tsx): owners and admins make one, shown once in a
@@ -92,7 +93,7 @@ export function EventSourceTokens({
       setMade(await createEventToken(id, source.id));
       await refresh();
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setCreating(false);
     }
@@ -107,7 +108,7 @@ export function EventSourceTokens({
       notify("Send token revoked");
       setRevoking(undefined);
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setRevokePending(false);
     }
@@ -207,7 +208,7 @@ export function EventSourceTokens({
         maxHeight={260}
         emptyText={
           tokens.error
-            ? `Couldn’t load the send tokens: ${tokens.error.message}`
+            ? `Couldn’t load the send tokens. ${errorText(tokens.error)}`
             : "No send tokens yet."
         }
         columns={[
@@ -267,8 +268,9 @@ export function EventSourceTokens({
       {revoking && (
         <ConfirmDialog
           title={`Revoke ${revoking.prefix}…?`}
-          description="Anything using this token is refused immediately. This can’t be undone."
+          description="Anything using this token is refused immediately."
           confirmLabel="Revoke token"
+          permanent
           tone="danger"
           pending={revokePending}
           onCancel={() => setRevoking(undefined)}

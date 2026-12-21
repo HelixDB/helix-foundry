@@ -82,6 +82,7 @@ import {
   type RecordsView,
 } from "./model";
 import { recordQueries } from "./queries";
+import { errorText } from "../../api";
 
 // The grid's kind for a version's prop type: its icon, width and alignment.
 const KIND: Record<string, string> = {
@@ -108,7 +109,7 @@ function failureText(error: unknown) {
   }
   return {
     title: "Couldn’t read the records",
-    text: error instanceof Error ? error.message : undefined,
+    text: errorText(error) || undefined,
   };
 }
 
@@ -304,7 +305,7 @@ export function RecordsPage() {
       <EmptyState
         icon={CircleAlert}
         title="Couldn’t read the load’s version"
-        text={versionError.message}
+        text={errorText(versionError)}
         action={<Button onClick={refetch}>Retry</Button>}
       />,
     );
@@ -652,7 +653,27 @@ export function RecordsPage() {
               }
             />
           ) : searching ? (
-            <EmptyState size="sm" icon={SearchX} title="No records match." />
+            <EmptyState
+              size="sm"
+              icon={SearchX}
+              title={
+                view.search.trim()
+                  ? `No ${type.name} records match “${view.search.trim()}”`
+                  : `No ${type.name} records match this filter`
+              }
+              action={
+                <Button
+                  size="sm"
+                  onClick={() => update({ search: "", filter: null, page: 0 })}
+                >
+                  {!view.search.trim()
+                    ? "Clear filter"
+                    : applied
+                      ? "Clear search and filter"
+                      : "Clear search"}
+                </Button>
+              }
+            />
           ) : (
             <EmptyState
               size="sm"

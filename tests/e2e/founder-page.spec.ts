@@ -658,7 +658,7 @@ test("on a phone, says why Founder's threads couldn't be read, in the drawer", a
     .getByRole("dialog", { name: "Navigation" })
     .getByRole("navigation", { name: "Threads" });
   await expect(threads.getByRole("alert")).toContainText(
-    "Couldn’t read the threads: the threads are unavailable",
+    "Couldn’t read the threads. The threads are unavailable.",
     { timeout: 15_000 },
   );
   // Read again, there are none to list.
@@ -905,12 +905,14 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
   // new chat.
   await row(/^What ontologies do I have/).click({ button: "right" });
   await menu.getByRole("menuitem", { name: "Delete" }).click();
-  const confirm = page.getByRole("dialog", { name: "Delete this thread?" });
+  const confirm = page.getByRole("dialog", {
+    name: /^Delete “What ontologies do I have/,
+  });
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(row(/^What ontologies do I have/)).toBeVisible();
   await row(/^What ontologies do I have/).click({ button: "right" });
   await menu.getByRole("menuitem", { name: "Delete" }).click();
-  await confirm.getByRole("button", { name: "Delete" }).click();
+  await confirm.getByRole("button", { name: "Delete thread" }).click();
   await expect(row(/^What ontologies do I have/)).toHaveCount(0);
   await expect(page).toHaveURL(/\/ask\/ont_acme_contracts\?new=1$/);
   await expect(

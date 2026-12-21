@@ -256,7 +256,7 @@ test("makes an API source in the onboarding wizard and drafts from its pieces", 
   await expect(
     form
       .getByRole("region", { name: "Send over HTTP" })
-      .getByRole("figure", { name: "curl command" })
+      .getByRole("figure", { name: "Curl command" })
       .locator("pre"),
   ).toHaveText(curl);
 
@@ -382,7 +382,7 @@ test("shows how to send over HTTP: the picker, the palette, and a source's curl 
   expect(curl).toContain(`${EVENTS_URL}/v1/sources/${source}/pieces`);
   expect(curl).toContain('"$HELIX_EVENT_TOKEN"');
   await expect(
-    http.getByRole("figure", { name: "curl command" }).locator("pre"),
+    http.getByRole("figure", { name: "Curl command" }).locator("pre"),
   ).toHaveText(curl);
   await http.getByRole("button", { name: "Copy curl command" }).click();
   await expect(
@@ -405,7 +405,7 @@ test("shows how to send over HTTP: the picker, the palette, and a source's curl 
     page
       .getByRole("dialog", { name: "Send pieces to Order lines" })
       .getByRole("region", { name: "Send over HTTP" })
-      .getByRole("figure", { name: "curl command" })
+      .getByRole("figure", { name: "Curl command" })
       .locator("pre"),
   ).toHaveText(curl);
 });
@@ -800,7 +800,7 @@ test("manages an API source in the Data area: fields, refusals, tokens and delet
   await page.getByRole("button", { name: "API source actions" }).click();
   await page.getByRole("menuitem", { name: "Delete API source" }).click();
   await page
-    .getByRole("dialog", { name: "Delete Order lines?" })
+    .getByRole("dialog", { name: "Delete “Order lines”?" })
     .getByRole("button", { name: "Delete API source" })
     .click();
   await expect(page).toHaveURL(/\/data$/);
@@ -1045,7 +1045,7 @@ test("chooses an API source's text field on its page: its Pieces, this month's s
     .getByRole("button", { name: "Save text field" })
     .click();
   await expect(docs.getByRole("alert")).toHaveText(
-    "a sync of this API source is running; change its text field in a minute",
+    "A sync of this API source is running; change its text field in a minute.",
   );
   await page.reload();
   await expect(detail(page, "Text field")).toHaveText("reply");

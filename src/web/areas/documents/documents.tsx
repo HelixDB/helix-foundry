@@ -27,6 +27,7 @@ import { POLL_MS, ontologyQueries } from "../ontology/queries";
 import { useOntology } from "../ontology/scope";
 import { documentQueries, documentSetQueries } from "./documents-api";
 import { documentBadge, formatBytes, liveRead } from "./model";
+import { errorText } from "../../api";
 
 // The Documents section of an ontology's Connections page
 // (/ontology/:ontologyId/connections, ?status= filters it): what the
@@ -142,7 +143,7 @@ export function OntologyDocuments() {
           <EmptyState
             icon={FileText}
             title="Couldn’t load the documents"
-            text={documents.error.message}
+            text={errorText(documents.error)}
             action={
               <Button onClick={() => void documents.refetch()}>Retry</Button>
             }

@@ -1261,7 +1261,7 @@ function LabelInspector({
                     title="Large values are left out of routine loads; open a node and load it in full to see them"
                     className="ex-value-chip"
                   >
-                    large
+                    Large
                   </span>
                 )}
                 <span className="ex-push ex-dim">{kindLabel(property)}</span>

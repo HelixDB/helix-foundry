@@ -5,7 +5,7 @@ import type {
   AgentThreadResponse,
   AgentTurnResponse,
 } from "../../../shared/wfe";
-import { ApiError, sentence } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { Button, IconButton, cx } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { MAX_MESSAGE, agentRefusal, type QueuedMessage } from "./model";
@@ -124,7 +124,7 @@ export function MessageQueue({
                       notify(
                         e instanceof ApiError && e.code === 9
                           ? STARTED
-                          : sentence((e as Error).message),
+                          : errorText(e),
                         !(e instanceof ApiError && e.code === 9),
                       );
                     }
@@ -168,7 +168,7 @@ function QueueEditor({
     try {
       await onSave(draft.trim());
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
       setSaving(false);
     }
   };
