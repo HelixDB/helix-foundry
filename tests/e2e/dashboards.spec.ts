@@ -266,8 +266,11 @@ test("publishes a snapshot that a fresh browser opens, until it is unpublished",
   const link = await dialog.getByLabel("Link", { exact: true }).inputValue();
   expect(link).toMatch(/\/share\/hxd_[A-Za-z0-9_-]{43}$/);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await dialog.getByRole("button", { name: "Copy link" }).click();
-  await expect(page.getByText("Public link copied.")).toBeVisible();
+  const copyLink = dialog.getByRole("button", { name: "Copy link" });
+  await copyLink.click();
+  // The button confirms in place (kit/CopyButton.tsx).
+  await expect(copyLink).toHaveAttribute("data-copied", "");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link);
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(
     page.getByRole("main").getByText("Public link", { exact: true }),

@@ -46,7 +46,7 @@ const lane = (page: Page, name: "Decide" | "FYI" | "Covered") =>
     .getByRole("radiogroup", { name: "Lane" })
     .getByRole("radio", { name: new RegExp(`^${name}`) });
 const toast = (page: Page, text: string) =>
-  page.locator(".rv-toast").filter({ hasText: text });
+  page.locator(".hf-toast").filter({ hasText: text });
 // A card's own settle (the FYI lane, spot checks), and the walk's: through
 // its outbox, a batch of the choices made while one was in flight.
 const isSettle = (r: Request) =>

@@ -24,7 +24,7 @@ import {
 } from "../database-query";
 import { holds, type Scope } from "../load-scope";
 import { PanelContent, usePanelSlot, useShell } from "../../../shell/context";
-import { usePreview } from "../../../kit";
+import { readTime, usePreview } from "../../../kit";
 import { useCurrentTheme } from "../../../shell/theme";
 import { trackEvent } from "../../../analytics";
 import { cn } from "./ui";
@@ -168,7 +168,6 @@ const RAIL_BOUNDS = { min: 208, max: 400 };
 const INSPECTOR_BOUNDS = { min: 300, max: 520 };
 const LAPTOP_INSPECTOR_WIDTH = 320;
 const DEGREE_DELAY_MS = 180;
-const FLASH_MS = 6000;
 const DEEP_LINK_SETTLE_MS = 1200;
 
 type MobileSheet = "labels" | "inspector" | null;
@@ -352,7 +351,11 @@ export function DatabaseExplorer({
         ]);
         window.setTimeout(
           () => setFlashes((list) => list.filter((flash) => flash.id !== id)),
-          FLASH_MS,
+          // Long enough to read, as the kit's toasts are.
+          readTime(
+            `${event.title} ${description ?? ""}`,
+            event.tone === "error" ? "error" : "info",
+          ),
         );
       }
     },

@@ -2,18 +2,18 @@ import "./audit.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Copy, Download, FileJson, FileSpreadsheet, X } from "lucide-react";
+import { Download, FileJson, FileSpreadsheet, X } from "lucide-react";
 import { LOCAL, SELF_HOSTED } from "../../../shared/deployment";
 import type { FoundryAuditEvent } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
 import {
+  CopyButton,
   Button,
   DataGrid,
   Dialog,
   DropdownMenu,
   FilterBar,
   FilterSelect,
-  IconButton,
   KeyValue,
   MenuItem,
   Panel,
@@ -537,20 +537,16 @@ function AuditLog() {
 // An id in the event's dialog, with a button that copies it, named by what
 // it copies ("Copy event ID").
 function CopyableId({ value, name }: { value: string; name: string }) {
-  const { notify } = useWorkspace();
   return (
     <span className="wk-audit-id">
       <span>{value}</span>
-      <IconButton
+      <CopyButton
         size="sm"
-        icon={Copy}
-        label={`Copy ${name}`}
-        onClick={() =>
-          void navigator.clipboard
-            .writeText(value)
-            .then(() => notify("Copied"))
-            .catch(() => notify("Couldn’t copy", true))
-        }
+        variant="ghost"
+        text={value}
+        what={`the ${name}`}
+        aria-label={`Copy ${name}`}
+        title={`Copy ${name}`}
       />
     </span>
   );

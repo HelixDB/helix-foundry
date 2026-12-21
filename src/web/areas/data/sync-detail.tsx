@@ -1,7 +1,6 @@
-import { Copy } from "lucide-react";
 import type { ConnectorSync } from "../../../shared/wfe";
-import { useWorkspace } from "../../ui";
 import {
+  CopyButton,
   Button,
   Dialog,
   KeyValue,
@@ -26,8 +25,7 @@ export function SyncDetailDialog({
   sync: ConnectorSync;
   onClose: () => void;
 }) {
-  const { notify } = useWorkspace(),
-    badge = syncBadge(s),
+  const badge = syncBadge(s),
     // A time, and how long ago where that says more than its date.
     at = (iso?: string | null) => {
       if (!iso) return "—";
@@ -91,19 +89,14 @@ export function SyncDetailDialog({
                 ? "Why it failed"
                 : "Last attempt’s error"}
             </strong>
-            <Button
+            <CopyButton
               size="sm"
               variant="ghost"
-              icon={Copy}
-              onClick={() =>
-                void navigator.clipboard.writeText(s.error!).then(
-                  () => notify("Error copied"),
-                  () => notify("Couldn’t copy the error.", true),
-                )
-              }
+              text={s.error}
+              what="the error"
             >
               Copy
-            </Button>
+            </CopyButton>
           </div>
           <pre aria-labelledby="dc-sync-error-label" tabIndex={0}>
             {s.error}

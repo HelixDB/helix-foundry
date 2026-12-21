@@ -835,7 +835,7 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
   ).toHaveAttribute("href", `/ask/ont_acme_contracts?chat=${first}`);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await menu.getByRole("menuitem", { name: "Copy link" }).click();
-  await expect(page.getByText("Copied the link.")).toBeVisible();
+  await expect(page.getByText("Copied the link")).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     `${new URL(page.url()).origin}/ask/ont_acme_contracts?chat=${first}`,
   );
@@ -1007,7 +1007,9 @@ test("says a queued message already started when it starts while it is edited", 
       .getByRole("list", { name: "Queued messages" })
       .getByRole("listitem"),
     field = composer.getByRole("textbox", { name: "Queued message" }),
-    toast = page.getByRole("status").filter({ hasText: "already started" });
+    toast = page
+      .locator(".hf-toast:not([aria-hidden])")
+      .filter({ hasText: "already started" });
   for (const text of ["And Globex?", "And Initech?"]) {
     await box.fill(text);
     await box.press("Enter");

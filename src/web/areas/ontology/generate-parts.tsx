@@ -250,7 +250,12 @@ export function GoalPanel({
           "Copied the prompt: paste it into your agent, then paste its goal here.",
         ),
       )
-      .catch(() => notify("Couldn’t copy the prompt.", true));
+      .catch(() =>
+        notify(
+          "Couldn’t copy the prompt: allow this site to use the clipboard, then try again.",
+          true,
+        ),
+      );
   return (
     <Panel
       title="What do you want to understand?"

@@ -342,7 +342,9 @@ test("connects Cal.com, syncs it and edits it keeping the stored key", async ({
   await expect(
     page.getByRole("heading", { level: 1, name: "Cal.com bookings" }),
   ).toBeVisible();
-  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection saved" }),
+  ).toBeVisible();
   await expect(header(page)).toContainText("cal_live…4f2a");
   expect(patches.map((p) => JSON.parse(p))).toEqual([
     {
@@ -3286,9 +3288,12 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
     .getByRole("dialog", { name: "Delete PostHog?" })
     .getByRole("button", { name: "Delete connection" })
     .click();
-  await expect(page.locator(".hf-toast.is-error")).toContainText(
-    "a sync of this connector is queued or running; delete it once the sync ends",
-  );
+  await expect(
+    page.locator(".hf-toast.is-error").filter({
+      hasText:
+        "a sync of this connector is queued or running; delete it once the sync ends",
+    }),
+  ).toBeVisible();
   await page
     .getByRole("dialog", { name: "Delete PostHog?" })
     .getByRole("button", { name: "Cancel" })
@@ -3309,7 +3314,9 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
     .getByRole("button", { name: "Delete connection" })
     .click();
   await expect(page).toHaveURL(/\/data$/);
-  await expect(page.locator(".hf-toast")).toContainText("Connection deleted");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection deleted" }),
+  ).toBeVisible();
   await expect(row(page, "PostHog")).toHaveCount(0);
   await expect(row(page, "Stripe")).toBeVisible();
 });
@@ -3366,7 +3373,9 @@ test("warns of a table past the row limit, syncs the rest and edits it out", asy
   await edit.getByRole("checkbox", { name: /^accounts/ }).check();
   await edit.getByRole("checkbox", { name: /^users/ }).check();
   await edit.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection saved" }),
+  ).toBeVisible();
 
   // Leaving orders out syncs the rest cleanly.
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
@@ -3402,7 +3411,9 @@ test("pauses a connection whose key the provider rejects until a new key is save
   await mock.configure({ rejectStoredKeys: false });
   await key.fill("rk_test_51E2eAnotherKeyQ7r2");
   await edit.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection saved" }),
+  ).toBeVisible();
   await expect(
     page.getByRole("alert").filter({
       hasText: "Automatic syncs are paused until this is fixed",
@@ -3433,7 +3444,9 @@ test("edits a connection and keeps its stored credential", async ({ page }) => {
   await expect(
     page.getByRole("heading", { level: 1, name: "Shop (primary)" }),
   ).toBeVisible();
-  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection saved" }),
+  ).toBeVisible();
   // New settings point elsewhere, so the WFE queued a sync of them, which
   // the stored password still opens.
   await expect(header(page)).toContainText(
@@ -3751,9 +3764,10 @@ test("connects Amazon S3 with an IAM role, syncs the chosen tables and opens one
   });
   await form.getByRole("button", { name: "Copy trust policy" }).click();
   await expect.poll(clipboard).toBe(await trust.textContent());
-  await expect(page.locator(".hf-toast")).toContainText(
-    "Copied the trust policy.",
-  );
+  // The button says so in place.
+  await expect(
+    form.getByRole("button", { name: "Copy trust policy" }),
+  ).toHaveAttribute("data-copied", "");
 
   // A pasted s3:// URI fills bucket and folder, and the permissions follow.
   const permissions = form.getByRole("figure", {
@@ -3976,7 +3990,9 @@ test("connects Amazon S3 with an access key once S3 accepts it, and edits it kee
   await expect(edit.getByLabel("Access key ID")).toHaveValue("AKIAE2EEXAMPLE");
   await edit.getByLabel("Folder (optional)").fill("e2e");
   await edit.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection saved" }),
+  ).toBeVisible();
   await expect(header(page)).toContainText("s3://acme-exports/e2e/");
   await expect(page.locator(".hf-kv")).toContainText("secret …Zq8w");
   // The new folder queued a sync, which the stored key opens.
@@ -4053,7 +4069,9 @@ test("keeps a stored S3 role when role access or the kinds are missing, and rena
   await edit.getByLabel("Connection name").fill("Exports (role)");
   await edit.getByRole("button", { name: "Save changes" }).click();
   expect((await patched).postDataJSON()).toEqual({ name: "Exports (role)" });
-  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection saved" }),
+  ).toBeVisible();
   await expect(
     page.getByRole("heading", { level: 1, name: "Exports (role)" }),
   ).toBeVisible();
@@ -4184,9 +4202,11 @@ test("opens a connector's form from a link to its workspace", async ({
   // A workspace the user isn't in switches nothing, and a kind Foundry
   // doesn't offer opens the picker.
   await page.goto("/data?add=foxpro&workspace=ws_globex");
-  await expect(page.locator(".hf-toast")).toContainText(
-    "That link is for a workspace you aren’t a member of.",
-  );
+  await expect(
+    page.locator(".hf-toast").filter({
+      hasText: "That link is for a workspace you aren’t a member of.",
+    }),
+  ).toBeVisible();
   await expect(
     page.getByRole("heading", { level: 1, name: "New connector" }),
   ).toBeVisible();

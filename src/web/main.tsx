@@ -19,7 +19,6 @@ import {
   QueryClientProvider,
   useQuery,
 } from "@tanstack/react-query";
-import { X } from "lucide-react";
 import { LOCAL, SELF_HOSTED, TEAM } from "../shared/deployment";
 import type { WhoamiResponse } from "../shared/wfe";
 import { signInPath } from "../shared/return-path";
@@ -31,7 +30,7 @@ import {
   workspaceOpened,
 } from "./analytics";
 import { ApiError } from "./api";
-import { Button, SkeletonText } from "./kit";
+import { Button, SkeletonText, Toaster, useToasts } from "./kit";
 import { Shell } from "./shell/Shell";
 import { ChromeBoundary, RouteErrorBoundary } from "./shell/ErrorBoundary";
 import { StarPrompt } from "./shell/star-prompt";
@@ -224,14 +223,7 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
     navigate = useNavigate();
   const list = useQuery(workspacesQuery);
   const [chosen, setChosen] = useState(chosenWorkspace);
-  const [toast, setToast] = useState<{ text: string; error: boolean } | null>(
-    null,
-  );
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 6000);
-    return () => clearTimeout(timer);
-  }, [toast]);
+  const toasts = useToasts();
   // A link may name its workspace (?workspace=<id>, as the Helix MCP's
   // connector links do, or its slug, as an emailed invitation does). One the
   // user belongs to opens and is remembered; the parameter then leaves the
@@ -260,9 +252,8 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
       chooseWorkspace(found.id);
       setChosen(found.id);
     } else
-      setToast({
-        text: "That link is for a workspace you aren’t a member of.",
-        error: true,
+      toasts.notify("That link is for a workspace you aren’t a member of.", {
+        tone: "error",
       });
     const params = new URLSearchParams(location.search);
     params.delete("workspace");
@@ -276,7 +267,7 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
       },
       { replace: true, state: location.state },
     );
-  }, [linked, list.data, me, location, navigate]);
+  }, [linked, list.data, me, location, navigate, toasts]);
   if (list.isPending)
     return (
       <Centered>
@@ -321,19 +312,10 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
         current={selected}
         user={user}
         onSwitch={choose}
-        notify={(text, error = false) => setToast({ text, error })}
+        notify={(text, error = false) =>
+          toasts.notify(text, { tone: error ? "error" : "info" })
+        }
       />
-      {toast && (
-        <div
-          role={toast.error ? "alert" : "status"}
-          className={"hf-toast" + (toast.error ? " is-error" : "")}
-        >
-          <span>{toast.text}</span>
-          <button aria-label="Dismiss" onClick={() => setToast(null)}>
-            <X size={15} />
-          </button>
-        </div>
-      )}
       <StarPrompt />
     </div>
   );
@@ -400,74 +382,77 @@ export default function FoundryApp() {
     <StrictMode>
       <QueryClientProvider client={client}>
         <BrowserRouter>
-          <Routes>
-            <Route
-              path="/login"
-              element={
-                LOCAL ? (
-                  <Navigate to="/" replace />
-                ) : TEAM ? (
-                  <TeamSignInPage />
-                ) : (
-                  <SignInPage />
-                )
-              }
-            />
-            {/* A team build signs in with its company's identity provider
+          {/* Notifications, for every page (kit/Toaster.tsx). */}
+          <Toaster>
+            <Routes>
+              <Route
+                path="/login"
+                element={
+                  LOCAL ? (
+                    <Navigate to="/" replace />
+                  ) : TEAM ? (
+                    <TeamSignInPage />
+                  ) : (
+                    <SignInPage />
+                  )
+                }
+              />
+              {/* A team build signs in with its company's identity provider
                 only: no email codes, accounts or passwords of its own. */}
-            <Route
-              path="/login/verify"
-              element={
-                SELF_HOSTED ? (
-                  <Navigate to={LOCAL ? "/" : "/login"} replace />
-                ) : (
-                  <VerifyEmailPage />
-                )
-              }
-            />
-            {/* An emailed invitation sent from Foundry (./invited.tsx). */}
-            <Route
-              path="/login/invited"
-              element={
-                SELF_HOSTED ? (
-                  <Navigate to={LOCAL ? "/" : "/login"} replace />
-                ) : (
-                  <InvitedPage />
-                )
-              }
-            />
-            <Route
-              path="/login/sign-up"
-              element={
-                SELF_HOSTED ? (
-                  <Navigate to={LOCAL ? "/" : "/login"} replace />
-                ) : (
-                  <SignUpPage />
-                )
-              }
-            />
-            <Route
-              path="/login/forgot"
-              element={
-                SELF_HOSTED ? (
-                  <Navigate to={LOCAL ? "/" : "/login"} replace />
-                ) : (
-                  <ForgotPasswordPage />
-                )
-              }
-            />
-            <Route
-              path="/login/reset"
-              element={
-                SELF_HOSTED ? (
-                  <Navigate to={LOCAL ? "/" : "/login"} replace />
-                ) : (
-                  <ResetPasswordPage />
-                )
-              }
-            />
-            <Route path="*" element={<Authenticated />} />
-          </Routes>
+              <Route
+                path="/login/verify"
+                element={
+                  SELF_HOSTED ? (
+                    <Navigate to={LOCAL ? "/" : "/login"} replace />
+                  ) : (
+                    <VerifyEmailPage />
+                  )
+                }
+              />
+              {/* An emailed invitation sent from Foundry (./invited.tsx). */}
+              <Route
+                path="/login/invited"
+                element={
+                  SELF_HOSTED ? (
+                    <Navigate to={LOCAL ? "/" : "/login"} replace />
+                  ) : (
+                    <InvitedPage />
+                  )
+                }
+              />
+              <Route
+                path="/login/sign-up"
+                element={
+                  SELF_HOSTED ? (
+                    <Navigate to={LOCAL ? "/" : "/login"} replace />
+                  ) : (
+                    <SignUpPage />
+                  )
+                }
+              />
+              <Route
+                path="/login/forgot"
+                element={
+                  SELF_HOSTED ? (
+                    <Navigate to={LOCAL ? "/" : "/login"} replace />
+                  ) : (
+                    <ForgotPasswordPage />
+                  )
+                }
+              />
+              <Route
+                path="/login/reset"
+                element={
+                  SELF_HOSTED ? (
+                    <Navigate to={LOCAL ? "/" : "/login"} replace />
+                  ) : (
+                    <ResetPasswordPage />
+                  )
+                }
+              />
+              <Route path="*" element={<Authenticated />} />
+            </Routes>
+          </Toaster>
         </BrowserRouter>
       </QueryClientProvider>
     </StrictMode>

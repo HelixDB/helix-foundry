@@ -177,7 +177,9 @@ test("manages sets in the Data tree, and uploads into them by button or drop", a
   await page.getByLabel("Name for q4.md").fill("Q4/minutes.md");
   await page.getByLabel("Name for q4.md").press("Enter");
   await expect(
-    page.getByRole("alert").filter({ hasText: "can’t have a slash" }),
+    page
+      .locator(".hf-toast.is-error")
+      .filter({ hasText: "can’t have a slash" }),
   ).toBeVisible();
   await minutes.getByRole("button", { name: "Rename q4.md" }).click();
   await page.getByLabel("Name for q4.md").fill("Q4 minutes.md");

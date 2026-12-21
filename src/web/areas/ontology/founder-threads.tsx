@@ -29,6 +29,7 @@ import {
 import type { FoundryAgentThreadGroup } from "../../../shared/wfe";
 import { FOUNDER } from "../../../shared/deployment";
 import {
+  useCopy,
   ConfirmDialog,
   ContextMenu,
   DropdownMenu,
@@ -127,6 +128,7 @@ const DRAG_TYPE = "application/x-foundry-thread";
 
 export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
   const { id: ws, notify } = useWorkspace(),
+    copyText = useCopy(),
     qc = useQueryClient(),
     navigate = useNavigate(),
     { pathname } = useLocation(),
@@ -211,10 +213,7 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
       ),
     );
   const copy = (id: string) =>
-    void navigator.clipboard
-      .writeText(`${window.location.origin}${alone(id)}`)
-      .then(() => notify("Copied the link."))
-      .catch(() => notify("Couldn’t copy the link.", true));
+    void copyText(`${window.location.origin}${alone(id)}`, "the link");
   const remove = async (id: string) => {
     try {
       await deleteAgentThread(ws, id);

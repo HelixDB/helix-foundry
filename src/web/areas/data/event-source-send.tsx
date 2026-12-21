@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Copy, Terminal } from "lucide-react";
 import type { Connector } from "../../../shared/wfe";
 import { ApiError } from "../../api";
-import { Button, Dialog, SkeletonText } from "../../kit";
+import { CopyButton, Button, Dialog, SkeletonText } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { Callout } from "../ontology/parts";
 import { ClayGuide } from "./clay-guide";
@@ -100,7 +100,12 @@ function EventSourcePrompt({ source }: { source: Connector }) {
         }),
       )
       .then(() => notify("Copied the prompt: paste it into your agent."))
-      .catch(() => notify("Couldn’t copy the prompt.", true));
+      .catch(() =>
+        notify(
+          "Couldn’t copy the prompt: allow this site to use the clipboard, then try again.",
+          true,
+        ),
+      );
   return (
     <Callout
       icon={Bot}
@@ -121,13 +126,7 @@ function EventSourcePrompt({ source }: { source: Connector }) {
 // curl reads the token from HELIX_EVENT_TOKEN, so neither holds one. Only
 // where the stamp has the endpoint (EVENTS_URL).
 function EventSourceHttp({ sourceId }: { sourceId: string }) {
-  const { notify } = useWorkspace(),
-    curl = eventSourceCurl({ eventsUrl: EVENTS_URL, sourceId });
-  const copy = () =>
-    navigator.clipboard
-      .writeText(curl)
-      .then(() => notify("Copied the curl command."))
-      .catch(() => notify("Couldn’t copy the curl command.", true));
+  const curl = eventSourceCurl({ eventsUrl: EVENTS_URL, sourceId });
   return (
     <section className="dc-event-http" aria-label="Send over HTTP">
       <Callout
@@ -144,15 +143,15 @@ function EventSourceHttp({ sourceId }: { sourceId: string }) {
       />
       <figure className="dc-policy" aria-label="curl command">
         <pre>{curl}</pre>
-        <Button
+        <CopyButton
           size="sm"
           variant="ghost"
-          icon={Copy}
+          text={curl}
+          what="the curl command"
           aria-label="Copy curl command"
-          onClick={() => void copy()}
         >
           Copy
-        </Button>
+        </CopyButton>
       </figure>
       <p className="muted small">
         It sends <code>pieces.json</code>, a file to fill in with real pieces: a

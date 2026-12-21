@@ -4,13 +4,14 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Copy, KeyRound } from "lucide-react";
+import { KeyRound } from "lucide-react";
 import type {
   Connector,
   CreateFoundryEventSourceTokenResponse,
   FoundryEventSourceToken,
 } from "../../../shared/wfe";
 import {
+  CopyButton,
   Button,
   ConfirmDialog,
   DataGrid,
@@ -112,11 +113,6 @@ export function EventSourceTokens({
       setRevokePending(false);
     }
   };
-  const copy = (secret: string) =>
-    navigator.clipboard
-      .writeText(secret)
-      .then(() => notify("Copied the send token."))
-      .catch(() => notify("Couldn’t copy the send token.", true));
   return (
     <div className="dc-event-tokens" ref={root}>
       <p>
@@ -181,15 +177,15 @@ export function EventSourceTokens({
               className="hf-mono"
               value={made.secret}
             />
-            <Button
+            <CopyButton
               size="sm"
               variant="ghost"
-              icon={Copy}
               aria-label="Copy send token"
-              onClick={() => void copy(made.secret)}
+              text={made.secret}
+              what="the send token"
             >
               Copy
-            </Button>
+            </CopyButton>
           </div>
           <small className="muted">
             {gateway

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  Copy,
   ExternalLink,
   Globe,
   Link2,
@@ -17,6 +16,7 @@ import type {
 import { trackEvent } from "../../analytics";
 import { sentence } from "../../api";
 import {
+  CopyButton,
   Button,
   ButtonAnchor,
   Dialog,
@@ -81,7 +81,11 @@ export function useCopyLink() {
             `Link copied. Anyone in ${name} who can read its data can open it.`,
           );
         },
-        () => notify("Couldn’t copy the link.", true),
+        () =>
+          notify(
+            "Couldn’t copy the link: allow this site to use the clipboard, then try again.",
+            true,
+          ),
       );
 }
 
@@ -344,21 +348,14 @@ export function ShareDialog({
             </p>
             {expiryField}
             <div className="db-share-actions">
-              <Button
-                icon={Copy}
+              <CopyButton
                 disabled={!url}
-                onClick={() =>
-                  void navigator.clipboard.writeText(url).then(
-                    () => {
-                      trackEvent("dashboard_link_copied");
-                      notify("Public link copied.");
-                    },
-                    () => notify("Couldn’t copy the link.", true),
-                  )
-                }
+                text={url}
+                what="the public link"
+                onCopied={() => trackEvent("dashboard_link_copied")}
               >
                 Copy link
-              </Button>
+              </CopyButton>
               <ButtonAnchor
                 href={url}
                 target="_blank"

@@ -35,6 +35,7 @@ import {
   cx,
   formatNumber,
   plural,
+  useToasts,
 } from "../../kit";
 import { ApiError } from "../../api";
 import { sizeBucket, trackEvent } from "../../analytics";
@@ -89,8 +90,6 @@ import { WalkDone } from "./walk-done";
 const PER_REQUEST = 25;
 /** gRPC's FAILED_PRECONDITION: the load changed since the cards were read. */
 const FAILED_PRECONDITION = 9;
-/** How long a toast shows. */
-const TOAST_MS = 6000;
 /** How many cards the rail lists: two before the one shown, and the rest after. */
 const RAIL = 12;
 /** What the Suggestion filter calls each choice of Founder's suggestion (`advice`). */
@@ -832,20 +831,24 @@ export function ReviewWalkthrough({
       }
     | null
   >(null);
-  const toasts = useRef(0);
-  const [toast, setToast] = useState<{
-    text: string;
-    undo: boolean;
-    error: boolean;
-    n: number;
-  } | null>(null);
-  const say = (text: string, undo: boolean, error = false) =>
-    setToast({ text, undo, error, n: (toasts.current += 1) });
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), TOAST_MS);
-    return () => clearTimeout(t);
-  }, [toast?.n]);
+  // The walk's one toast (kit/Toaster.tsx), updated in place as it moves:
+  // what was just done, with Undo (or Z) while it can be taken back. It
+  // goes with the walk, so its Undo never reaches a walk no longer shown.
+  const toasts = useToasts(),
+    undoLatest = useRef<() => Promise<void>>(async () => {});
+  const say = (text: string, undoable: boolean, error = false) =>
+    toasts.notify(text, {
+      id: "review-walk",
+      tone: error ? "error" : "info",
+      action: undoable
+        ? {
+            label: "Undo",
+            shortcut: "Z",
+            onClick: () => void undoLatest.current(),
+          }
+        : undefined,
+    });
+  useEffect(() => () => toasts.dismiss("review-walk"), [toasts]);
   // Focus goes to the card shown after the person moves the walk, so a
   // screen reader reads the next question; the progress line says how far.
   // A move made from a dialog (a batch) waits for it to close: the page is
@@ -864,6 +867,7 @@ export function ReviewWalkthrough({
     moved.current = true;
     say(r.text, false, r.error);
   };
+  undoLatest.current = undo;
   const decide = (choice: FoundryReviewChoice, how: "accepted" | "chosen") => {
     if (!card || !manage || !open) return;
     const covers = choice.resolve?.entityKey ? siblings : [];
@@ -1316,23 +1320,6 @@ export function ReviewWalkthrough({
               />
             )}
           </div>
-        </div>
-      )}
-      {toast && (
-        <div
-          role="status"
-          className={cx("hf-toast", "rv-toast", toast.error && "is-error")}
-        >
-          <span>{toast.text}</span>
-          {toast.undo && w.undo.length > 0 && (
-            <button
-              type="button"
-              className="rv-undo"
-              onClick={() => void undo()}
-            >
-              Undo <kbd aria-hidden>Z</kbd>
-            </button>
-          )}
         </div>
       )}
       {dialog?.kind === "batch" && (
