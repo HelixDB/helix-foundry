@@ -602,10 +602,17 @@ test("a public dashboard's wide table scrolls inside its tile, never the page", 
   await table.evaluate((el) => el.scrollTo({ left: el.scrollWidth }));
   await expect(wrap).toHaveClass(/is-scrolled-left/);
   await expect(wrap).not.toHaveClass(/is-scrolled-right/);
-  // A header cut short shows whole on hover; numbers sit right.
-  await expect(
-    table.getByRole("columnheader").last().getByRole("button"),
-  ).toHaveAttribute("title", /amount_due|Amount due/i);
+  // A header shows whole on hover only when it is cut short; numbers sit
+  // right.
+  const label = table.getByRole("columnheader").last().locator(".hf-grid-text");
+  await label.hover();
+  expect(
+    await label.evaluate((el) =>
+      el.scrollWidth > el.clientWidth
+        ? el.getAttribute("title") === el.textContent
+        : !el.hasAttribute("title"),
+    ),
+  ).toBe(true);
   await expect(table.getByRole("columnheader").last()).toHaveClass(/is-right/);
 
   // On a desktop it fits or scrolls the same way, the page never sideways.

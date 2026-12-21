@@ -24,6 +24,7 @@ import {
   plural,
   useNow,
   type GridColumn,
+  NoValue,
 } from "../../kit";
 import { canManage, useWorkspace } from "../../ui";
 import { automationQueries } from "../automations/queries";
@@ -197,11 +198,12 @@ function AuditLog() {
       type: "string",
       width: 100,
       sortable: false,
-      render: (e) => (
-        <span title={e.time && formatDate(e.time)}>
-          {e.time ? formatRelative(e.time, now) : "—"}
-        </span>
-      ),
+      render: (e) =>
+        e.time ? (
+          <span title={formatDate(e.time)}>{formatRelative(e.time, now)}</span>
+        ) : (
+          <NoValue />
+        ),
     },
     {
       key: "actor",
@@ -224,8 +226,9 @@ function AuditLog() {
       label: "Action",
       type: "string",
       width: 240,
+      grow: true,
       sortable: false,
-      render: (e) => <span title={actionLabel(e)}>{actionLabel(e)}</span>,
+      render: (e) => actionLabel(e),
     },
     {
       key: "resource",
@@ -239,11 +242,9 @@ function AuditLog() {
         return (
           <span className="wk-audit-cell" title={label}>
             {to ? (
-              <Link to={to} onClick={(ev) => ev.stopPropagation()}>
-                {label}
-              </Link>
+              <Link to={to}>{label}</Link>
             ) : (
-              <span>{label || "—"}</span>
+              <span>{label || <NoValue />}</span>
             )}
             <small>
               {
@@ -484,6 +485,7 @@ function AuditLog() {
               columns={columns}
               getRowKey={(e) => e.id}
               onRowClick={setOpen}
+              typeIcons={false}
               rowHeight={48}
               maxHeight={640}
               loading={list.isPending}

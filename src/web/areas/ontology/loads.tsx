@@ -47,6 +47,7 @@ import {
   formatRelative,
   plural,
   useNow,
+  NoValue,
 } from "../../kit";
 import { paths } from "../../paths";
 import { RefreshFailed, canManage, useWorkspace } from "../../ui";
@@ -808,7 +809,7 @@ function CountCell({
   const counts = useLoadCounts(load, version);
   const n = counts.data?.[what];
   if (load.status === "deleting" || load.status === "delete_failed")
-    return <span className="on-muted">—</span>;
+    return <NoValue />;
   if (startingOf(counts.error ?? counts.failureReason))
     return (
       <span
@@ -844,7 +845,7 @@ function jobsText(
   const jobs = l.jobs || [];
   const live = jobs.find(isLiveJob),
     shown = live || jobs[0];
-  if (!shown) return "—";
+  if (!shown) return "";
   const p = shown.progress || {};
   const total = jobTotals(l);
   const retry = loadRetry(shown, ontologyCreatedAt, now)?.kind;
@@ -1115,6 +1116,7 @@ export function LoadsSection() {
               rowHeight={48}
               maxHeight={640}
               onRowClick={(l) => navigate(paths.load(o, l.id))}
+              typeIcons={false}
               columns={[
                 {
                   key: "version",
@@ -1124,11 +1126,7 @@ export function LoadsSection() {
                   sortValue: (l) => Number(loadVersion(l).slice(1)) || 0,
                   render: (l) => (
                     <span className="on-load-version">
-                      <Link
-                        to={paths.load(o, l.id)}
-                        className="on-row-link"
-                        onClick={(e) => e.stopPropagation()}
-                      >
+                      <Link to={paths.load(o, l.id)} className="on-row-link">
                         {loadVersion(l)}
                       </Link>
                       {l.current && (
@@ -1194,7 +1192,7 @@ export function LoadsSection() {
                         {formatRelative(l.finishedAt, now)}
                       </span>
                     ) : (
-                      <span className="on-muted">—</span>
+                      <NoValue />
                     ),
                 },
                 {
@@ -1221,15 +1219,10 @@ export function LoadsSection() {
                   key: "jobs",
                   label: "Jobs",
                   width: 280,
+                  grow: true,
                   sortable: false,
-                  render: (l) => (
-                    <span
-                      className="on-cell-text"
-                      title={jobsText(l, ontology.createdAt, now)}
-                    >
-                      {jobsText(l, ontology.createdAt, now)}
-                    </span>
-                  ),
+                  render: (l) =>
+                    jobsText(l, ontology.createdAt, now) || <NoValue />,
                 },
                 {
                   key: "retention",
@@ -1264,15 +1257,8 @@ export function LoadsSection() {
                       review =
                         isStaged &&
                         (l.status === "ready" || l.status === "partial");
-                    // Their clicks and keys (Enter opens the row) stay theirs.
-                    const stop = (e: { stopPropagation: () => void }) =>
-                      e.stopPropagation();
                     return (
-                      <span
-                        className="on-row-actions"
-                        onClick={stop}
-                        onKeyDown={stop}
-                      >
+                      <span className="on-row-actions">
                         {!gone && (
                           <ButtonLink size="sm" variant="ghost" to={explore(l)}>
                             Open
@@ -1961,6 +1947,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
             rows={l.jobs || []}
             getRowKey={(x) => x.id}
             rowHeight={40}
+            typeIcons={false}
             columns={[
               {
                 key: "kind",
@@ -2042,7 +2029,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
                       {x.error}
                     </span>
                   ) : (
-                    <span className="on-muted">—</span>
+                    <NoValue />
                   );
                 },
               },

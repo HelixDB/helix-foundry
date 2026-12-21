@@ -50,6 +50,7 @@ import {
   plural,
   useNow,
   type KeyValueItem,
+  NoValue,
 } from "../../kit";
 import { documentSetQueries } from "../documents/documents-api";
 import { readersText } from "../documents/model";
@@ -116,9 +117,7 @@ import {
 import { accountLine, needsSignIn } from "./sign-ins";
 
 const crumbs = [{ label: "Connectors", to: paths.data() }];
-// The kit's grid widens every column to its widest one, so the sync history
-// gives all four the same width: together they fill the panel at 1440px,
-// beside the Connectors panel.
+// The sync history's columns; Details takes what the panel has left.
 const COL = 120;
 
 // What a connector's settings say, never its credential: one connected by
@@ -1228,6 +1227,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
             onRowClick={(r) => setShownSync(r.id)}
             maxHeight={360}
             emptyText="No syncs yet."
+            typeIcons={false}
             columns={[
               {
                 key: "status",
@@ -1246,11 +1246,14 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                 label: "Started",
                 type: "timestamp",
                 width: COL,
-                render: (r) => (
-                  <span className="dc-clip" title={formatDate(r.createdAt)}>
-                    {r.createdAt ? formatRelative(r.createdAt) : "—"}
-                  </span>
-                ),
+                render: (r) =>
+                  r.createdAt ? (
+                    <span title={formatDate(r.createdAt)}>
+                      {formatRelative(r.createdAt)}
+                    </span>
+                  ) : (
+                    <NoValue />
+                  ),
               },
               // rowsSynced is the rows the tables held once the sync
               // ended, the snapshot's size, not the rows it changed: a
@@ -1266,22 +1269,21 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                       {formatNumber(r.rowsSynced)}
                     </span>
                   ) : (
-                    "—"
+                    <NoValue />
                   ),
               },
               {
                 key: "error",
                 label: "Details",
                 width: COL,
+                grow: true,
+                // On a phone a sync's row opens its details.
+                hideBelow: 480,
                 sortable: false,
                 render: (r) => {
                   const shown = r.id === current?.id ? current : r;
                   const text = syncProgress(shown, now) || syncSummary(shown);
-                  return (
-                    <span className="dc-clip" title={text}>
-                      {text}
-                    </span>
-                  );
+                  return text;
                 },
               },
             ]}

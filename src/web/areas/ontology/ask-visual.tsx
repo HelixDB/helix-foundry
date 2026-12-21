@@ -19,6 +19,7 @@ import {
   formatNumber,
   plural,
   type GridColumn,
+  NoValue,
 } from "../../kit";
 import type {
   OntologyQuery,
@@ -60,26 +61,26 @@ function Cell({ cell, href }: { cell: VisualCell; href: Href }) {
     case "entity": {
       const to = href(cell.ref);
       return to ? (
-        <Link to={to} className="ak-visual-entity" title={cell.name}>
+        <Link to={to} className="ak-visual-entity hf-grid-text">
           {cell.name}
         </Link>
       ) : (
-        <span title={cell.name}>{cell.name}</span>
+        <span className="hf-grid-text">{cell.name}</span>
       );
     }
     case "number":
-      return <>{formatNumber(cell.value)}</>;
+      return <span className="hf-grid-text">{formatNumber(cell.value)}</span>;
     case "text":
-      return (
-        <span
-          className={cell.untrusted ? "ak-untrusted" : undefined}
-          title={cell.untrusted ? `From a document: ${cell.text}` : cell.text}
-        >
+      // A document's value says so on hover, cut or not.
+      return cell.untrusted ? (
+        <span className="ak-untrusted" title={`From a document: ${cell.text}`}>
           {cell.text}
         </span>
+      ) : (
+        <span className="hf-grid-text">{cell.text}</span>
       );
     case "none":
-      return <span className="hf-null">—</span>;
+      return <NoValue />;
   }
 }
 
@@ -106,22 +107,24 @@ function ResultTable({
       ),
     [table],
   );
-  const columns = useMemo(
-    () =>
-      table.columns.map(
-        (c, i): GridColumn<Row> => ({
-          key: `c${i}`,
-          label: c.label,
-          type: c.numeric ? "number" : "string",
-          // Narrower than the grid's defaults, so a tile's table shows more
-          // columns before it scrolls sideways.
-          width: c.numeric ? 110 : 150,
-          sortValue: (r) => sortValue(r[`c${i}`]),
-          render: (r) => <Cell cell={r[`c${i}`]!} href={href} />,
-        }),
-      ),
-    [table, href],
-  );
+  const columns = useMemo(() => {
+    // The first text column (the name) takes what the frame has left, so
+    // "Customer | Customer currency" isn't split down the middle.
+    const name = table.columns.findIndex((c) => !c.numeric);
+    return table.columns.map(
+      (c, i): GridColumn<Row> => ({
+        key: `c${i}`,
+        label: c.label,
+        type: c.numeric ? "number" : "string",
+        // Narrower than the grid's defaults, so a tile's table shows more
+        // columns before it scrolls sideways.
+        width: c.numeric ? 110 : 150,
+        grow: i === name,
+        sortValue: (r) => sortValue(r[`c${i}`]),
+        render: (r) => <Cell cell={r[`c${i}`]!} href={href} />,
+      }),
+    );
+  }, [table, href]);
   const more = rows.length > PREVIEW;
   return (
     <DataGrid

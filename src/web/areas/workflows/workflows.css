@@ -454,9 +454,6 @@ button.wf-card:hover {
   border: 0;
   border-radius: 0 0 var(--hf-radius-lg) var(--hf-radius-lg);
 }
-.wf-grid .hf-grid-type {
-  display: none;
-}
 .wf-row-name {
   display: grid;
   width: 100%;

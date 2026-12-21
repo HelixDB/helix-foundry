@@ -66,9 +66,6 @@
   font-family: var(--hf-font-mono);
   font-size: var(--hf-text-xs);
 }
-.rx-blank {
-  color: var(--hf-faint);
-}
 .rx-value {
   width: 180px;
   height: 30px;

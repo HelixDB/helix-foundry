@@ -21,6 +21,7 @@ import {
   formatDate,
   formatRelative,
   plural,
+  NoValue,
 } from "../../kit";
 import {
   documentQueries,
@@ -285,26 +286,29 @@ export function ConnectionsGrid({
       rowHeight={44}
       maxHeight={520}
       onRowClick={onOpen}
+      typeIcons={false}
+      // On a phone the name stays put while the rest scroll under it, and
+      // the columns it can do without (Kind, Tables, Created) give way.
+      pinFirst
       columns={[
         {
           key: "nameText",
           label: "Name",
           width: 190,
+          grow: true,
           render: (c) => (
             <span className="dt-grid-name">
               <SourceLogo source={c.kind} size={24} />
               <Link
                 to={paths.connection(c.id)}
-                className="on-row-link dc-clip"
-                title={c.nameText}
-                onClick={(e) => e.stopPropagation()}
+                className="on-row-link hf-grid-text"
               >
                 {c.nameText}
               </Link>
             </span>
           ),
         },
-        { key: "kindText", label: "Kind", width: 120 },
+        { key: "kindText", label: "Kind", width: 120, hideBelow: 720 },
         {
           key: "statusText",
           label: "Status",
@@ -324,7 +328,13 @@ export function ConnectionsGrid({
             );
           },
         },
-        { key: "tableCount", label: "Tables", width: 90, type: "integer" },
+        {
+          key: "tableCount",
+          label: "Tables",
+          width: 90,
+          type: "integer",
+          hideBelow: 560,
+        },
         {
           key: "records",
           label: "Records",
@@ -343,7 +353,7 @@ export function ConnectionsGrid({
                 {formatRelative(c.syncedAt)}
               </span>
             ) : (
-              "—"
+              <NoValue />
             ),
         },
         {
@@ -351,13 +361,14 @@ export function ConnectionsGrid({
           label: "Created",
           width: 110,
           type: "timestamp",
+          hideBelow: 800,
           render: (c) =>
             c.createdAt ? (
               <span title={formatDate(c.createdAt)}>
                 {formatRelative(c.createdAt)}
               </span>
             ) : (
-              "—"
+              <NoValue />
             ),
         },
       ]}

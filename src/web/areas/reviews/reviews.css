@@ -543,10 +543,6 @@
   background: var(--hf-surface);
   border-radius: var(--hf-radius);
 }
-/* The batch's list: no type icons in its heads. */
-.hf-grid-th.rv-plain .hf-grid-type {
-  display: none;
-}
 .rv-failed {
   margin: 0;
   padding-left: 18px;

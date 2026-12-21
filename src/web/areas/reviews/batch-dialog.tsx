@@ -173,15 +173,14 @@ export function BatchDialog({
             rows={rows}
             getRowKey={(r) => r.key}
             maxHeight={360}
+            typeIcons={false}
             columns={[
-              // A short list, read in the walk's order: no sorting, and no
-              // type icons in the heads.
+              // A short list, read in the walk's order: no sorting.
               {
                 key: "tick",
                 label: "Include",
                 width: 84,
                 sortable: false,
-                className: "rv-plain",
                 render: (r) => (
                   <input
                     type="checkbox"
@@ -201,14 +200,12 @@ export function BatchDialog({
                 label: "Card",
                 width: 360,
                 sortable: false,
-                className: "rv-plain",
               },
               {
                 key: "document",
                 label: "Document",
                 width: 220,
                 sortable: false,
-                className: "rv-plain",
               },
             ]}
           />

@@ -21,6 +21,7 @@ import {
   formatDate,
   formatRelative,
   type Status,
+  NoValue,
 } from "../../kit";
 import { Callout } from "../ontology/parts";
 import { POLL_MS, ontologyQueries } from "../ontology/queries";
@@ -196,18 +197,19 @@ export function OntologyDocuments() {
               rowHeight={44}
               onRowClick={(d) => navigate(paths.document(o, d.id))}
               emptyText="No documents match."
+              typeIcons={false}
               columns={[
                 {
                   key: "name",
                   label: "Name",
                   width: 175,
+                  grow: true,
                   render: (d) => (
                     <span className="dc-doc-name">
                       <SourceLogo source="upload" size={18} />
                       <Link
                         to={paths.document(o, d.id)}
                         className="on-row-link on-cell-text"
-                        onClick={(e) => e.stopPropagation()}
                       >
                         {d.name}
                       </Link>
@@ -219,11 +221,7 @@ export function OntologyDocuments() {
                   label: "Set",
                   width: 140,
                   sortValue: (d) => setName(d.setId),
-                  render: (d) => (
-                    <span className="on-cell-text">
-                      {setName(d.setId) || "—"}
-                    </span>
-                  ),
+                  render: (d) => setName(d.setId) || <NoValue />,
                 },
                 {
                   key: "status",
@@ -245,7 +243,7 @@ export function OntologyDocuments() {
                   width: 100,
                   sortValue: (d) => d.extraction?.entities ?? -1,
                   render: (d) =>
-                    d.extraction ? d.extraction.entities || 0 : "—",
+                    d.extraction ? d.extraction.entities || 0 : <NoValue />,
                 },
                 {
                   key: "facts",
@@ -253,7 +251,8 @@ export function OntologyDocuments() {
                   type: "integer",
                   width: 90,
                   sortValue: (d) => d.extraction?.facts ?? -1,
-                  render: (d) => (d.extraction ? d.extraction.facts || 0 : "—"),
+                  render: (d) =>
+                    d.extraction ? d.extraction.facts || 0 : <NoValue />,
                 },
                 {
                   // Property values it stated that were written as evidence.
@@ -263,7 +262,7 @@ export function OntologyDocuments() {
                   width: 90,
                   sortValue: (d) => d.extraction?.attributes ?? -1,
                   render: (d) =>
-                    d.extraction ? d.extraction.attributes || 0 : "—",
+                    d.extraction ? d.extraction.attributes || 0 : <NoValue />,
                 },
                 {
                   key: "sizeBytes",

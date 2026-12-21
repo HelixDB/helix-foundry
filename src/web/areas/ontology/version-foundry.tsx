@@ -1,5 +1,5 @@
 import { ArrowRight, Copy, KeyRound, ListChecks } from "lucide-react";
-import { Button, DataGrid, EmptyState, Tag } from "../../kit";
+import { Button, DataGrid, EmptyState, Tag, NoValue } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { foundryGraph, type FoundryView } from "./model";
 import type { Sources } from "./sources";
@@ -88,7 +88,7 @@ export function FoundryRelationships({ view }: { view: FoundryView }) {
                 {r.from}.{r.from_property} = {r.to}.{r.to_property}
               </span>
             ) : (
-              "—"
+              <NoValue />
             ),
         },
         {
@@ -96,7 +96,7 @@ export function FoundryRelationships({ view }: { view: FoundryView }) {
           label: "Cardinality",
           width: 140,
           render: (r) =>
-            cardinality[r.cardinality || ""] || r.cardinality || "—",
+            cardinality[r.cardinality || ""] || r.cardinality || <NoValue />,
         },
       ]}
     />
@@ -171,7 +171,7 @@ export function FoundryConstraints({ view }: { view: FoundryView }) {
           width: 200,
           render: (r) => (
             <span className="hf-mono on-cell-text">
-              {r.properties.join(", ") || "—"}
+              {r.properties.join(", ") || <NoValue />}
             </span>
           ),
         },
@@ -185,7 +185,7 @@ export function FoundryConstraints({ view }: { view: FoundryView }) {
                 {r.expression}
               </span>
             ) : (
-              "—"
+              <NoValue />
             ),
         },
       ]}
