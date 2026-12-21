@@ -505,8 +505,9 @@ var klaviyoProbes = map[klaviyoScope]string{
 	klaviyoEvents:    "/api/events",
 	klaviyoCoupons:   "/api/coupons",
 	// Klaviyo lists codes only of coupons or profiles named: a coupon that
-	// can't exist proves the scope with an empty page.
-	klaviyoCouponCodes: "/api/coupon-codes?" + url.Values{"filter": {`any(coupon.id,["helix-probe"])`}}.Encode(),
+	// can't exist (a word: Klaviyo refuses an id that isn't one) proves the
+	// scope with an empty page.
+	klaviyoCouponCodes: "/api/coupon-codes?" + url.Values{"filter": {`any(coupon.id,["HelixProbe"])`}}.Encode(),
 }
 
 // klaviyoPreviewOf builds a probed scope's table preview from its first
