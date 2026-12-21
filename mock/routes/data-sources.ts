@@ -8692,7 +8692,10 @@ const metaAdsForeignKeys: Record<string, ConnectorForeignKey[]> = {
   product_items: [fk("catalog_id", "product_catalogs")],
   ...Object.fromEntries(
     metaAdsObjects
-      .filter((o) => o.name.startsWith("ad_insights_") || o.name === "ad_actions_daily")
+      .filter(
+        (o) =>
+          o.name.startsWith("ad_insights_") || o.name === "ad_actions_daily",
+      )
       .map((o) => [
         o.name,
         [
@@ -8779,11 +8782,15 @@ function prepareMetaAds(
     return invalid(
       `${JSON.stringify(unknown)} is no breakdown this connector reads: choose region, device_platform, impression_device or hourly`,
     );
-  const breakdowns = META_ADS_BREAKDOWN_OPTIONS.map(([option]) => option).filter(
-    (option) => chosen.includes(option),
-  );
+  const breakdowns = META_ADS_BREAKDOWN_OPTIONS.map(
+    ([option]) => option,
+  ).filter((option) => chosen.includes(option));
   const months = raw.productInsights ? Number(raw.productMonths) || 0 : 0;
-  if (months && months !== 2 && !(months > 2 && months <= 37 && Number.isInteger(months)))
+  if (
+    months &&
+    months !== 2 &&
+    !(months > 2 && months <= 37 && Number.isInteger(months))
+  )
     return invalid("catalog product insights read 2 to 37 months");
   const catalogs: string[] = [];
   for (const id of (raw.catalogIds || []).map((id) => String(id).trim())) {
@@ -8897,7 +8904,9 @@ function discoverMetaAds(
     },
     (name) => !pixels || !META_ADS_PIXEL_TABLES.includes(name),
     (name) =>
-      name === "ads_pixel_stats" ? `it reads the ads pixels: ${reason}` : reason,
+      name === "ads_pixel_stats"
+        ? `it reads the ads pixels: ${reason}`
+        : reason,
   );
   return warnings.length ? { ...d, warnings } : d;
 }

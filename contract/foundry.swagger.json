@@ -18760,6 +18760,25 @@
         "productInsights": {
           "type": "boolean",
           "description": "Also read catalog product insights (ad_insights_product_daily): each\nad's day by product_id, as Meta writes it, with the ad set's\nattribution setting and the actions by window, for this month and the\none before (older months are kept as read). A day where Meta returns\nits most products for an ad fails that table alone rather than store it\nas whole."
+        },
+        "productMonths": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Months of catalog product insights to read, 2 to 37 (0 is 2: this\nmonth and the one before); each day of them is one report, which every\ndaily full read builds again. Taken only with product_insights."
+        },
+        "breakdowns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "More insights breakdowns to read, each a table of its own: region\n(ad_insights_region_daily), device_platform\n(ad_insights_device_platform_daily), impression_device\n(ad_insights_impression_device_daily) and hourly (ad_insights_hourly,\nby the hour of the account's time zone)."
+        },
+        "catalogIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Product catalog ids (digits) to read into product_catalogs and\nproduct_items, whose retailer_id is the shop's own id of an item. The\ntoken needs catalog_management and the system user the catalog."
         }
       },
       "description": "MetaAdsConnectorConfig reads Meta (Facebook and Instagram) ad accounts\nthrough the Marketing API with a system user's access token: the\naccounts, their campaigns, ad sets, ads and the ads' creatives, and daily\nad-level insights from history_start on (archived and deleted ads\nincluded), also by age and gender, by country and by placement, and the\nads' actions by type, and, when chosen, by catalog product. Values follow\neach ad set's attribution setting, as Ads Manager shows them. Every sync\nreads the last 30 days of insights again: Meta updates them for 28 days."

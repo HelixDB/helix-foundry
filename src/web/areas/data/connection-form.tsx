@@ -1335,10 +1335,14 @@ export function ConnectionForm({
                               ({
                                 ...f,
                                 breakdowns: on
-                                  ? [...(f as { breakdowns: string[] }).breakdowns, b.value]
-                                  : (f as { breakdowns: string[] }).breakdowns.filter(
-                                      (x) => x !== b.value,
-                                    ),
+                                  ? [
+                                      ...(f as { breakdowns: string[] })
+                                        .breakdowns,
+                                      b.value,
+                                    ]
+                                  : (
+                                      f as { breakdowns: string[] }
+                                    ).breakdowns.filter((x) => x !== b.value),
                               }) as Form,
                           );
                           setDirty(true);
@@ -1365,8 +1369,7 @@ export function ConnectionForm({
                 One catalog id per line, from Commerce Manager › Settings. Each
                 catalog’s items land in product_items, whose retailer_id is your
                 shop’s own id of the item. The token needs the
-                catalog_management permission, and the system user the
-                catalog.
+                catalog_management permission, and the system user the catalog.
               </small>
             </label>
           </>

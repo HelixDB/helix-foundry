@@ -2300,9 +2300,8 @@ describe("testing and creating", () => {
       "product_item_id>product_items.product_id",
     );
     expect(
-      refusal(
-        test({ metaAds: { apiKey: token(), catalogIds: ["5502"] } }),
-      ).message,
+      refusal(test({ metaAds: { apiKey: token(), catalogIds: ["5502"] } }))
+        .message,
     ).toBe(
       "the system user can't read product catalog 5502; assign it the catalog in Business settings › Data sources › Catalogs and generate its token with the catalog_management permission, or remove the catalog from this connector",
     );

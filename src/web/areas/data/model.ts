@@ -4664,8 +4664,9 @@ export function sourceSummary(c: Connector): string {
         `by ${config.metaAds.breakdowns
           .map(
             (b) =>
-              META_ADS_BREAKDOWNS.find((o) => o.value === b)?.label.toLowerCase() ||
-              b,
+              META_ADS_BREAKDOWNS.find(
+                (o) => o.value === b,
+              )?.label.toLowerCase() || b,
           )
           .join(", ")}`,
       config.metaAds.catalogIds?.length &&
