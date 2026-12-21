@@ -2,6 +2,7 @@ import {
   StrictMode,
   Suspense,
   lazy,
+  useContext,
   useEffect,
   useState,
   type ReactNode,
@@ -11,6 +12,7 @@ import {
   Navigate,
   Route,
   Routes,
+  UNSAFE_LocationContext as LocationContext,
   useLocation,
   useNavigate,
 } from "react-router-dom";
@@ -60,6 +62,7 @@ import {
   shellUser,
   shellWorkspaces,
   whoamiQuery,
+  workspacesBesideWhoami,
   workspacesQuery,
 } from "./workspaces";
 
@@ -138,9 +141,15 @@ type WorkspaceAppProps = {
 
 // Switching workspaces keeps the shell: the one left stays on screen, its
 // page dimmed and busy, until the one chosen is read, then gives way. Only
-// the first workspace of a visit opens on the shell's skeleton.
+// the first workspace of a visit opens on the shell's skeleton. The one left
+// keeps the URL it was on: the switch goes to the new workspace's home at
+// once, and the old workspace's routes must not follow it there (they would
+// redirect it to their own last ontology, or onboarding, and report a page
+// view of it). The router's location context is always provided here, the
+// router's own while ready, so the shell never remounts across a switch.
 function WorkspaceApp(props: WorkspaceAppProps) {
   const { current } = props;
+  const routed = useContext(LocationContext);
   const list = useQuery(ontologyQueries.list(current.id)),
     access = useQuery({ ...myAccessQuery(current.id), enabled: !LOCAL }),
     roles = useQuery({ ...rolesQuery(current.id), enabled: !LOCAL });
@@ -148,11 +157,19 @@ function WorkspaceApp(props: WorkspaceAppProps) {
     list.isPending ||
     (!LOCAL && (access.isPending || roles.isPending))
   );
-  const [kept, setKept] = useState<ShellWorkspace | null>(null);
-  if (ready && kept?.id !== current.id) setKept(current);
-  if (ready) return <WorkspaceView {...props} />;
-  if (!kept) return <ShellSkeleton />;
-  return <WorkspaceView {...props} current={kept} switching />;
+  const [kept, setKept] = useState<{
+    workspace: ShellWorkspace;
+    routed: typeof routed;
+  } | null>(null);
+  if (ready && (kept?.workspace !== current || kept.routed !== routed))
+    setKept({ workspace: current, routed });
+  const shown = ready ? { workspace: current, routed } : kept;
+  if (!shown) return <ShellSkeleton />;
+  return (
+    <LocationContext.Provider value={shown.routed}>
+      <WorkspaceView {...props} current={shown.workspace} switching={!ready} />
+    </LocationContext.Provider>
+  );
 }
 
 function WorkspaceView({
@@ -354,10 +371,11 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
 // decides.
 function Authenticated() {
   const location = useLocation();
-  const me = useQuery(whoamiQuery);
+  const me = useQuery(whoamiQuery),
+    qc = useQueryClient();
   // The workspaces are read beside the session, not after it: SignedIn
-  // takes them from the cache. This one only starts the read.
-  useQuery({ ...workspacesQuery, notifyOnChangeProps: [] });
+  // takes them from the cache (and reads them again if this failed).
+  useEffect(() => void qc.prefetchQuery(workspacesBesideWhoami), [qc]);
   if (me.isPending)
     return (
       <div className="hf-app">
