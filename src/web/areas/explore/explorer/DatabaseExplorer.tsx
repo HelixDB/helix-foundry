@@ -25,7 +25,7 @@ import {
 } from "../database-query";
 import { holds, type Scope } from "../load-scope";
 import { PanelContent, usePanelSlot, useShell } from "../../../shell/context";
-import { Splitter, readTime, usePreview } from "../../../kit";
+import { Sheet, Splitter, readTime, usePreview } from "../../../kit";
 import { useCurrentTheme } from "../../../shell/theme";
 import { singleKeysOn } from "../../../shell/single-keys";
 import { trackEvent } from "../../../analytics";
@@ -44,6 +44,7 @@ import {
   type CanvasNotice,
 } from "./CanvasOverlays";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
+import { Flyout } from "./Flyout";
 import { ExplorerBar, ExplorerTools } from "./ExplorerBar";
 import { ExplorerSearch } from "./ExplorerSearch";
 import {
@@ -962,7 +963,12 @@ export function DatabaseExplorer({
       menuTarget: Selection | null,
       point: { clientX: number; clientY: number },
     ) => {
-      setMenu({ target: menuTarget, x: point.clientX, y: point.clientY });
+      setMenu((current) => ({
+        target: menuTarget,
+        x: point.clientX,
+        y: point.clientY,
+        id: (current?.id ?? 0) + 1,
+      }));
       if (menuTarget?.kind !== "node") return;
       // The probe reads no edges and says enough to mark a large node "1,000+", but it counts
       // every edge: while Foundry's internals are hidden, the menu reads the degree, which
@@ -1463,10 +1469,10 @@ export function DatabaseExplorer({
         className={cn("ex-overlay is-bottom", mobile ? "is-right" : "is-left")}
       />
 
-      {viewport === "tablet" && inspectorOverlay && (
-        <aside aria-label="Inspector" className="ex-flyout is-right">
+      {viewport === "tablet" && (
+        <Flyout open={inspectorOverlay} side="right" label="Inspector">
           {renderInspector(() => setInspectorOverlay(false), "close")}
-        </aside>
+        </Flyout>
       )}
     </div>
   );
@@ -1613,55 +1619,36 @@ export function DatabaseExplorer({
           )
         ))}
 
-      {!docked && !fatal && viewport === "laptop" && railFlyout && (
-        <>
-          <button
-            type="button"
-            aria-label="Close labels"
-            tabIndex={-1}
-            onClick={() => setRailFlyout(false)}
-            className="ex-scrim is-clear is-after-strip"
-          />
-          <aside
-            aria-label="Labels"
-            className="ex-flyout is-left is-after-strip"
+      {!docked &&
+        !fatal &&
+        (viewport === "laptop" || viewport === "tablet") && (
+          <Flyout
+            key={viewport}
+            open={railFlyout}
+            side="left"
+            label="Labels"
+            scrim={viewport === "laptop" ? "clear" : "dim"}
+            afterStrip={viewport === "laptop"}
+            closeLabel="Close labels"
+            onClose={() => setRailFlyout(false)}
           >
             {renderRail(() => setRailFlyout(false), "close")}
-          </aside>
-        </>
-      )}
-      {!docked && !fatal && viewport === "tablet" && railFlyout && (
-        <>
-          <button
-            type="button"
-            aria-label="Close labels"
-            tabIndex={-1}
-            onClick={() => setRailFlyout(false)}
-            className="ex-scrim"
-          />
-          <aside aria-label="Labels" className="ex-flyout is-left">
-            {renderRail(() => setRailFlyout(false), "close")}
-          </aside>
-        </>
-      )}
-      {!fatal && mobile && mobileSheet && (
-        <>
-          <button
-            type="button"
-            aria-label="Close panel"
-            tabIndex={-1}
-            onClick={() => setMobileSheet(null)}
-            className="ex-scrim"
-          />
-          <aside
-            aria-label={mobileSheet === "labels" ? "Labels" : "Inspector"}
-            className="ex-sheet"
-          >
-            {mobileSheet === "labels"
-              ? renderRail(() => setMobileSheet(null), "close")
-              : renderInspector(() => setMobileSheet(null), "close")}
-          </aside>
-        </>
+          </Flyout>
+        )}
+      {!fatal && mobile && (
+        <Sheet
+          open={mobileSheet !== null}
+          label={mobileSheet === "labels" ? "Labels" : "Inspector"}
+          closeLabel="Close panel"
+          resizeLabel="Resize panel"
+          handle=".ex-panel-head"
+          className="ex-sheet"
+          onClose={() => setMobileSheet(null)}
+        >
+          {mobileSheet === "labels"
+            ? renderRail(() => setMobileSheet(null), "close")
+            : renderInspector(() => setMobileSheet(null), "close")}
+        </Sheet>
       )}
     </div>
   );
@@ -1797,6 +1784,7 @@ export function DatabaseExplorer({
 
       {menu && (
         <ContextMenu
+          key={menu.id}
           menu={menu}
           node={menuNode}
           edge={menuEdge}

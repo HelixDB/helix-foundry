@@ -153,6 +153,23 @@ describe("DataGrid", () => {
       '<span role="status" class="hf-sr-only"></span>',
     );
   });
+  it("is busy while it refreshes, keeping its rows", () => {
+    const refreshing = render({ refreshing: true });
+    expect(refreshing).toContain('aria-busy="true"');
+    expect(refreshing).toContain("Globex");
+    // The line waits 300 ms, so a quick refresh never shows it.
+    expect(refreshing).not.toContain("hf-grid-progress");
+    expect(render()).not.toContain("aria-busy");
+  });
+  it("draws placeholders for the eye only, in the columns' alignment", () => {
+    const loading = render({ loading: true });
+    expect(loading).toContain('aria-busy="true"');
+    expect(
+      loading.match(/class="hf-grid-row" aria-hidden="true"/g),
+    ).toHaveLength(6);
+    expect(loading).toContain('class="hf-grid-td is-right"');
+    expect(loading).not.toContain("width:70%");
+  });
 });
 
 // A filter shows its label on a phone unless its value names itself.

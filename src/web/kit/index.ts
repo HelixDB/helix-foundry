@@ -36,6 +36,7 @@ export {
   Segmented,
 } from "./Toolbar";
 export { Dialog, ConfirmDialog, useDialogDismiss } from "./Dialog";
+export { Sheet, sheetStop, SHEET_RESTS } from "./Sheet";
 export { rememberFocus } from "./focus";
 export { Toaster, useToasts } from "./Toaster";
 export type { Toasts, ToastOptions, UndoOptions } from "./Toaster";

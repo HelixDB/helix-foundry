@@ -699,6 +699,7 @@ export function RecordsPage() {
               })
             }
             loading={page.isPending || (page.isPlaceholderData && !rows.length)}
+            refreshing={page.isPlaceholderData && page.isFetching}
             maxHeight={620}
             rowHeight={40}
             pinFirst
