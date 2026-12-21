@@ -369,8 +369,8 @@ export function ImpactCards({
 
 /**
  * The chosen metric by day, in a panel. Runs a day show as bars; a rate as a
- * line, a dot while only one day has a value (a line needs two), dashed
- * across days with no value. A new window or metric moves the marks from
+ * line, a dot on a day with a value but none beside it (a line needs two),
+ * dashed across days with no value. A new window or rate moves the marks from
  * where they are (days matched by date), the axis holding while the data
  * still fits it; the labels are dates every window shares. The keyboard
  * scrubs the chart (recharts' layer), and a table under it says the same.
@@ -562,7 +562,11 @@ export function TrendPanel({
   }
   const color =
     m.better === "down" ? "var(--hf-verdict-misleading)" : "var(--hf-chart-1)";
-  const points = series.filter((d) => d.value !== undefined).length;
+  // A day with a value and none either side has no segment of its own.
+  const alone = (i: number) =>
+    series[i]?.value !== undefined &&
+    series[i - 1]?.value === undefined &&
+    series[i + 1]?.value === undefined;
   const y = m.share
     ? undefined
     : scale(Math.max(0, ...series.map((d) => d.value ?? 0)));
@@ -656,7 +660,11 @@ export function TrendPanel({
               fill={color}
               fillOpacity={0.1}
               connectNulls={false}
-              dot={points < 2 ? { r: 4, fill: color, stroke: color } : false}
+              dot={({ index, cx, cy }) =>
+                alone(index) && cx !== undefined && cy !== undefined ? (
+                  <circle cx={cx} cy={cy} r={4} fill={color} stroke={color} />
+                ) : null
+              }
               activeDot={{ r: 4 }}
               {...motion.series}
               animationMatchBy={match}
