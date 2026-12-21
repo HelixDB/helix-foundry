@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -413,6 +414,17 @@ export function Shell({
     dockOpen =
       assistant && (dockDrawer ? dockDrawerOpen : dockStored === "open"),
     dockColumn = dockOpen && !dockDrawer;
+  // The dock's width lives on the root, not the shell: toasts and the star
+  // prompt, outside the shell (in <body> or the top dialog), sit left of the
+  // column by it. Set before paint, and gone with the column.
+  useLayoutEffect(() => {
+    if (!dockColumn) return;
+    const root = document.documentElement.style;
+    root.setProperty("--hf-dock-width", `${dockWidth}px`);
+    return () => {
+      root.removeProperty("--hf-dock-width");
+    };
+  }, [dockColumn, dockWidth]);
   // While the dock is a column, the sidebar widens only as far as leaves it
   // its room: its edge stops there rather than turn the dock into a drawer.
   const handle = (
@@ -596,7 +608,6 @@ export function Shell({
             style={
               {
                 "--hf-sidebar-width": `${width}px`,
-                "--hf-dock-width": `${dockWidth}px`,
               } as CSSProperties
             }
           >
@@ -701,7 +712,12 @@ export function Shell({
                   defaultValue={DOCK_WIDTH}
                   controls={dockId}
                   valueText={(w) => `Founder ${w} pixels`}
-                  onPreview={(w) => setShellVar("--hf-dock-width", w)}
+                  onPreview={(w) =>
+                    document.documentElement.style.setProperty(
+                      "--hf-dock-width",
+                      `${w}px`,
+                    )
+                  }
                   onCommit={(w) =>
                     setDockWidthStored(w === DOCK_WIDTH ? "" : String(w))
                   }

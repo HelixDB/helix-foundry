@@ -736,7 +736,8 @@ html {
 
 /* Founder's dock (areas/agent): a column right of the page, in view as
    it scrolls, as wide as this browser chose by its left edge (Shell.tsx
-   sets --hf-dock-width); where the page would keep too little beside it, a
+   sets --hf-dock-width on the root, which the toasts outside the shell read
+   too); where the page would keep too little beside it, a
    drawer from the right. */
 .hf-assistant {
   position: sticky;
