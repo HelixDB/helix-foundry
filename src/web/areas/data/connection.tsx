@@ -19,6 +19,7 @@ import type {
   Connector,
   ConnectorResponse,
   ConnectorSync,
+  ConnectorSyncResponse,
   ListConnectorSyncsResponse,
 } from "../../../shared/wfe";
 import { ApiError, sentence, errorText } from "../../api";
@@ -854,27 +855,40 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
   const current: ConnectorSync | null | undefined =
     polled.data && polled.data.sync.id === last?.id ? polled.data.sync : last;
   const live = isLiveSync(current);
-  // Sync now answers in its own frame: the queued sync it was given goes
-  // into the connection and its history at once, so "Syncing…" shows
-  // without waiting for them to be read again.
+  // A sync as the WFE just answered it goes into the connection (as its
+  // last sync, when it is that one or `latest`), its history and its own
+  // read at once, so Sync now and Cancel sync show without waiting for
+  // those to be read again.
+  const showSync = (sync: ConnectorSync, latest: boolean) => {
+    qc.setQueryData<ConnectorResponse>(
+      connectorQuery(id, connectorId).queryKey,
+      (d) =>
+        d && (latest || d.connector.lastSync?.id === sync.id)
+          ? { ...d, connector: { ...d.connector, lastSync: sync } }
+          : d,
+    );
+    qc.setQueryData<ListConnectorSyncsResponse>(
+      connectorSyncsQuery(id, connectorId).queryKey,
+      (d) => {
+        if (!d) return d;
+        const syncs = d.syncs || [];
+        return {
+          ...d,
+          syncs: syncs.some((x) => x.id === sync.id)
+            ? syncs.map((x) => (x.id === sync.id ? sync : x))
+            : [sync, ...syncs],
+        };
+      },
+    );
+    qc.setQueryData<ConnectorSyncResponse>(
+      connectorSyncQuery(id, sync.id).queryKey,
+      { sync },
+    );
+  };
   const syncNow = () =>
     action.run(async () => {
       const r = await syncConnector(id, connectorId, "connection");
-      qc.setQueryData<ConnectorResponse>(
-        connectorQuery(id, connectorId).queryKey,
-        (d) => d && { ...d, connector: { ...d.connector, lastSync: r.sync } },
-      );
-      qc.setQueryData<ListConnectorSyncsResponse>(
-        connectorSyncsQuery(id, connectorId).queryKey,
-        (d) =>
-          d && {
-            ...d,
-            syncs: [
-              r.sync,
-              ...(d.syncs || []).filter((x) => x.id !== r.sync.id),
-            ],
-          },
-      );
+      showSync(r.sync, true);
       return r;
     }, "Sync queued");
   // Each polled status change refreshes the history; the end of the sync
@@ -1480,10 +1494,10 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
           pending={action.pending}
           onCancel={() => setCancelling(null)}
           onConfirm={async () => {
-            await action.run(
-              () => cancelSyncs(id, c.kind || "", toCancel),
-              "Sync cancelled",
-            );
+            await action.run(async () => {
+              for (const sync of await cancelSyncs(id, c.kind || "", toCancel))
+                showSync(sync, false);
+            }, "Sync cancelled");
             setCancelling(null);
           }}
         />
