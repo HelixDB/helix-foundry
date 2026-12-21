@@ -2122,3 +2122,68 @@
     scale: 0.9;
   }
 }
+
+/* ProgressLine (Progress.tsx): the fill is the track's width, moved by its
+   transform so its rounded leading edge and glow keep their shape. Finished,
+   the track fades and flattens where it is, keeping its space. */
+.hf-progress {
+  position: relative;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--hf-radius-pill);
+  background: var(--hf-sunken);
+  transition:
+    opacity 320ms cubic-bezier(0.65, 0, 0.25, 1),
+    transform 320ms cubic-bezier(0.65, 0, 0.25, 1);
+}
+.hf-progress.is-finished {
+  opacity: 0;
+  transform: scaleY(0);
+}
+.hf-progress-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--hf-accent);
+  transform: translateX(-100%);
+  will-change: transform;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hf-progress-fill::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    right: -6px;
+    width: 18px;
+    height: 18px;
+    margin-top: -9px;
+    border-radius: 50%;
+    background: radial-gradient(closest-side, var(--hf-accent), transparent);
+    opacity: 0.4;
+    animation: hf-progress-glow 1.2s ease-in-out infinite alternate;
+    transition: opacity 200ms;
+  }
+  .hf-progress[aria-busy] .hf-progress-fill::after {
+    opacity: 1;
+  }
+  .hf-progress:not([aria-busy]) .hf-progress-fill::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+@keyframes hf-progress-glow {
+  from {
+    filter: opacity(0.4);
+  }
+  to {
+    filter: opacity(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hf-progress {
+    transition: opacity 320ms;
+  }
+  .hf-progress.is-finished {
+    transform: none;
+  }
+}

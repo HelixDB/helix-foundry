@@ -21,6 +21,7 @@ import type {
   ConnectorSync,
   ConnectorSyncResponse,
   ListConnectorSyncsResponse,
+  ListConnectorsResponse,
 } from "../../../shared/wfe";
 import { ApiError, sentence, errorText } from "../../api";
 import { paths } from "../../paths";
@@ -82,6 +83,7 @@ import {
   connectorQuery,
   connectorSyncQuery,
   connectorSyncsQuery,
+  connectorsQuery,
   deleteConnector,
   syncConnector,
 } from "./data-api";
@@ -836,8 +838,14 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     // A stuck sync's poll returns the same sync, which renders nothing:
     // the clock ages its "Last progress" instead.
     now = useNow(15_000);
+  // The list that linked here holds this connection already: the page
+  // renders from its row while the GET reads it fresh.
+  const listed = qc
+    .getQueryData<ListConnectorsResponse>(connectorsQuery(id).queryKey)
+    ?.connectors?.find((c) => c.id === connectorId);
   const connector = useQuery({
       ...connectorQuery(id, connectorId),
+      placeholderData: listed && { connector: listed },
       // Through Helix's Slack app, its backfill moves on by itself.
       refetchInterval: (q) =>
         q.state.data?.connector.slackStatus?.backfill ? 15_000 : false,

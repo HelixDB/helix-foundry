@@ -149,19 +149,29 @@ export function OntologyScope() {
   const { id: ws } = useWorkspace();
   const { ontologyId = "" } = useParams(),
     { pathname } = useLocation();
-  const query = useQuery(ontologyQueries.ontology(ws, ontologyId));
+  const qc = useQueryClient();
+  // The Ontologies panel's list holds this ontology already (the workspace
+  // waits for it), so its pages render from that row at once while the GET
+  // reads it fresh behind them. One just created and not yet listed waits.
+  const listed = qc
+    .getQueryData<ListOntologiesResponse>(ontologyQueries.list(ws).queryKey)
+    ?.ontologies?.find((x) => x.id === ontologyId);
+  const query = useQuery({
+    ...ontologyQueries.ontology(ws, ontologyId),
+    placeholderData: listed && { ontology: listed },
+  });
   // The loads list, with every load's jobs, is polled while the ontology has
   // a live job or a load is being written or deleted. The end of each job,
   // even one the next job of a chain follows at once, refreshes every read.
+  // It is read beside the ontology, not after it.
   const activeJob = !!query.data?.ontology.activeJob;
   const loads = useQuery({
     ...ontologyQueries.loads(ws, ontologyId),
-    enabled: !!query.data,
+    enabled: !!ontologyId,
     refetchInterval: (q: { state: { data?: ListLoadsResponse } }) =>
       activeJob || q.state.data?.loads?.some(isBusyLoad) ? POLL_MS : false,
   });
-  const qc = useQueryClient(),
-    seen = useRef<{ ontologyId: string; jobs: JobsSeen } | null>(null);
+  const seen = useRef<{ ontologyId: string; jobs: JobsSeen } | null>(null);
   useEffect(() => {
     if (!loads.data) return;
     const jobs = jobsSeen(loads.data.loads),
@@ -178,7 +188,7 @@ export function OntologyScope() {
   // The Ontologies panel's list isn't polled: each fresh read of this
   // ontology (its last load, name and database) replaces its row there, so
   // the row's status dot follows a load as it ends.
-  const fresh = query.data?.ontology;
+  const fresh = query.isPlaceholderData ? undefined : query.data?.ontology;
   useEffect(() => {
     if (!fresh) return;
     qc.setQueryData<ListOntologiesResponse>(
@@ -199,24 +209,18 @@ export function OntologyScope() {
     if (found && !preview) writeStorage(lastKey(ws), ontologyId);
   }, [found, ws, ontologyId, preview]);
   if (query.isPending) {
-    // An ontology's own pages open on their header, named from the list the
-    // Ontologies panel already read; the Explorer's and Ask's have none.
+    // Only an ontology the list doesn't hold yet (one just created) waits
+    // here, on its page's header: a listed one renders from its row. The
+    // overview is then most likely wide, its subtitle on two lines; the
+    // Explorer's and Ask's pages have no header.
     const base = paths.ontology(ontologyId),
       at = pathname.replace(/\/$/, ""),
-      listed = qc
-        .getQueryData<ListOntologiesResponse>(ontologyQueries.list(ws).queryKey)
-        ?.ontologies?.find((x) => x.id === ontologyId),
-      name = listed ? ontologyName(listed) : undefined;
-    // The overview is wide once a version is current, else narrow (not yet
-    // listed, most likely wide); either way its subtitle wraps to two lines.
-    const overview = at === base,
-      wide = !listed || !!listed.currentVersionId;
+      overview = at === base;
     return (
-      <Page width={overview ? (wide ? "wide" : "narrow") : "default"}>
+      <Page width={overview ? "wide" : "default"}>
         {overview ? (
           <PageHeader
             breadcrumbs={[{ label: "Ontologies", to: paths.ontologies() }]}
-            title={name}
             loading={{ subtitle: 2, meta: true, actions: true }}
           />
         ) : (
@@ -224,7 +228,7 @@ export function OntologyScope() {
             <PageHeader
               breadcrumbs={[
                 { label: "Ontologies", to: paths.ontologies() },
-                { label: name ?? <Skeleton width={96} />, to: base },
+                { label: <Skeleton width={96} />, to: base },
               ]}
               loading
             />

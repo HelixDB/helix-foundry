@@ -878,6 +878,7 @@ export function SampleTour() {
                 progress={
                   progress ?? {
                     fraction: loaded ? 1 : 0,
+                    span: null,
                     remainingMs: null,
                     overdue: false,
                     elapsedMs: 0,
@@ -888,6 +889,7 @@ export function SampleTour() {
                         : "Not started",
                   }
                 }
+                id={job?.id}
                 label="Progress of the sample’s load"
               />
               <DataFeed

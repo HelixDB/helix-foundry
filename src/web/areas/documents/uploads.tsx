@@ -6,7 +6,7 @@ import type { FoundryDocumentSet } from "../../../shared/wfe";
 import { jobStarted, trackEvent } from "../../analytics";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
-import { Button, IconButton, SourceLogo, cx } from "../../kit";
+import { Button, IconButton, ProgressLine, SourceLogo, cx } from "../../kit";
 import { AiGate, SettingsLinked, useAiConfigured } from "../workspace/ai-gate";
 import { documentsChanged, uploadDocument } from "./documents-api";
 import {
@@ -15,6 +15,7 @@ import {
   formatOf,
   kindText,
   readsText,
+  uploadProgress,
   uploadText,
   type UploadStep,
 } from "./model";
@@ -165,17 +166,13 @@ export function UploadCard({
               })}
           </small>
         )}
-        {!done && !failed && (
-          <progress
-            aria-label={`Uploading ${u.file.name}`}
-            max={s.step === "uploading" ? s.total || 1 : 1}
-            value={
-              s.step === "uploading"
-                ? s.loaded
-                : s.step === "completing"
-                  ? 1
-                  : undefined
-            }
+        {/* Kept once done, so the line finishes and fades in its place. */}
+        {!failed && (
+          <ProgressLine
+            {...uploadProgress(s)}
+            className="dc-upload-progress"
+            label={`Uploading ${u.file.name}`}
+            valueText={uploadText(s)}
           />
         )}
       </div>

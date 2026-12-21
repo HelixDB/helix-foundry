@@ -88,3 +88,5 @@ export { RelativeTime } from "./Time";
 export { Kbd } from "./Kbd";
 export { Spinner } from "./Spinner";
 export { ariaKeys, formatKeys, isMac } from "./keys";
+export { ProgressLine } from "./Progress";
+export type { ProgressLineProps } from "./Progress";

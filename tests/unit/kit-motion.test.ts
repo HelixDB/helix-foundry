@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  band,
+  creep,
+  damp,
   glide,
   grownFrom,
   originIn,
   project,
   rubber,
   travel,
+  unband,
   velocity,
   type Box,
 } from "@/web/kit/motion";
@@ -161,5 +165,54 @@ describe("glide", () => {
   it("takes the distance's own time moving away or at rest", () => {
     expect(glide(400, 0).duration).toBe(300);
     expect(glide(400, -800).easing).toBe("cubic-bezier(0.2, -0.12, 0.25, 1)");
+  });
+});
+
+describe("damp", () => {
+  it("settles on its target without passing it", () => {
+    let x = 0,
+      v = 0,
+      max = 0;
+    for (let t = 0; t < 1000; t += 16) {
+      [x, v] = damp(x, v, 1, 16, 14);
+      max = Math.max(max, x);
+    }
+    expect(max).toBeLessThanOrEqual(1);
+    expect(x).toBeCloseTo(1, 3);
+    // About 300 ms in, nearly there.
+    expect(damp(0, 0, 1, 300, 14)[0]).toBeGreaterThan(0.9);
+  });
+  it("stays put at its target", () => {
+    expect(damp(0.4, 0, 0.4, 100, 14)).toEqual([0.4, 0]);
+  });
+});
+
+describe("creep", () => {
+  it("goes half the way left each pace, slowing, never arriving", () => {
+    expect(creep(0, 0.9, 2000, 2000)).toBeCloseTo(0.45);
+    expect(creep(0.45, 0.9, 2000, 2000)).toBeCloseTo(0.675);
+    expect(creep(0, 0.9, 60_000, 2000)).toBeLessThan(0.9);
+  });
+  it("never moves a target already past its cap", () => {
+    expect(creep(0.95, 0.9, 1000, 2000)).toBe(0.95);
+  });
+});
+
+describe("band", () => {
+  it("holds a position between its limits", () => {
+    expect(band(40, 0, 100, 400)).toBe(40);
+  });
+  it("rubber-bands past either limit, less and less, never by the frame's size", () => {
+    expect(band(-50, 0, 100, 400)).toBeCloseTo(-25.73, 1);
+    expect(band(150, 0, 100, 400)).toBeCloseTo(125.73, 1);
+    expect(band(-1e6, 0, 100, 400)).toBeGreaterThan(-400);
+  });
+});
+
+describe("unband", () => {
+  it("undoes band past either limit, and leaves a position within them", () => {
+    for (const x of [-300, -50, -1, 150, 900])
+      expect(unband(band(x, 0, 100, 400), 0, 100, 400)).toBeCloseTo(x, 6);
+    expect(unband(40, 0, 100, 400)).toBe(40);
   });
 });

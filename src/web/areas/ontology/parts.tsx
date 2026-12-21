@@ -44,7 +44,7 @@ import {
 } from "./queries";
 import { GenerationQuestions } from "./questions";
 import { versionFormat } from "./format";
-import { ProgressBar, useGenerationProgress } from "./job-progress";
+import { ProgressBar, useGenerationProgress, useHeldJob } from "./job-progress";
 import { failedCallNote } from "./progress";
 import {
   generationTitle,
@@ -280,24 +280,37 @@ export function LiveGeneration() {
     { id: o, ontology } = useOntology(),
     qc = useQueryClient();
   const list = useQuery(ontologyQueries.generations(id, o));
-  const live = list.data?.generations?.find(isUnderWay);
+  const running = list.data?.generations?.find(isUnderWay),
+    held = useHeldJob(running?.id),
+    // A generation seen live that succeeded stays until its bar has
+    // finished, drawn as it was running.
+    ended = running
+      ? undefined
+      : list.data?.generations?.find(
+          (g) =>
+            g.id === held.id &&
+            g.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
+        ),
+    live = running ?? ended;
   const now = useNow();
   // When it ends, its version (or its failure) shows up on this page.
   const seen = useRef("");
   useEffect(() => {
-    if (live) seen.current = live.id;
+    if (running) seen.current = running.id;
     else if (seen.current) {
       seen.current = "";
       void qc.invalidateQueries({ queryKey: [id, "ontology", o] });
     }
-  }, [live?.id]);
+  }, [running?.id]);
   const progress = useGenerationProgress(id, o, live);
   if (!live) return null;
   if (isWaiting(live)) return <GenerationQuestions generation={live} />;
   const bar = progress && (
     <ProgressBar
       progress={progress}
+      id={live.id}
       label={`Progress of ${ontologyName(ontology)}`}
+      onFinished={held.finish}
     />
   );
   if (live.revision)
@@ -329,7 +342,7 @@ export function LiveGeneration() {
       icon={LoaderCircle}
       live
       title={
-        live.status === "ONTOLOGY_GENERATION_STATUS_RUNNING"
+        ended || live.status === "ONTOLOGY_GENERATION_STATUS_RUNNING"
           ? "Drafting a new ontology"
           : isRetrying(live)
             ? "Retrying a new ontology"
