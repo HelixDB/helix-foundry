@@ -686,8 +686,8 @@ test("connects Klaviyo with a private key, a history start and segments, and say
   await expect(form.getByRole("alert")).toHaveText(
     "Klaviyo rejected this private API key; check it and enter it again",
   );
-  // An account without Placed Order: events and the campaign and flow
-  // statistics wait for metrics chosen in the settings.
+  // An account without Placed Order: events, the channel statistics and the
+  // campaign and flow statistics wait for metrics chosen in the settings.
   await keyField.fill(token("noorders"));
   await test();
   const unavailable = form.locator(".dc-unavailable li");
@@ -696,6 +696,7 @@ test("connects Klaviyo with a private key, a history start and segments, and say
     "campaign_message_stats: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
     "flow_message_daily: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
     "events: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
+    "metric_channel_daily: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
   ]);
   await keyField.fill(key);
   await form.getByLabel("History from (optional)").fill("2022-06-01");

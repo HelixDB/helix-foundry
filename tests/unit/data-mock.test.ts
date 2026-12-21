@@ -1220,7 +1220,15 @@ describe("testing and creating", () => {
       campaign_message_stats: "campaign_message_id+send_channel",
       flow_message_daily: "flow_message_id+send_channel+date",
       metric_daily: "metric_id+date",
+      metric_channel_daily: "metric_id+date+channel",
+      metric_message_monthly: "metric_id+message_id+month",
+      coupons: "id",
+      coupon_codes: "id",
     });
+    expect(links(all, "coupon_codes")).toEqual([
+      "coupon_id>coupons.id",
+      "profile_id>profiles.id",
+    ]);
     expect(links(all, "events")).toEqual([
       "metric_id>metrics.id",
       "profile_id>profiles.id",
@@ -1240,6 +1248,7 @@ describe("testing and creating", () => {
       "campaign_message_stats: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
       "flow_message_daily: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
       "events: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
+      "metric_channel_daily: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
     ]);
     expect(unordered.config.klaviyo.eventMetricIds).toEqual([]);
 

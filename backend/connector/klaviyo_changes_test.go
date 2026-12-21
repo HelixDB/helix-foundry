@@ -161,6 +161,8 @@ func TestKlaviyoChanges(t *testing.T) {
 			"upsert flow_messages FM1",
 			"upsert events E2",
 			"upsert metric_daily MAPI@" + day, "upsert metric_daily MSHOP@" + day, "upsert metric_daily MOPEN@" + day,
+			// The conversion metric by channel, and by message (none named) this month.
+			"upsert metric_channel_daily MSHOP@" + day, "upsert metric_message_monthly /MSHOP",
 			"upsert flow_message_daily F1/FM1@" + day,
 		}
 		if !slices.Equal(w.calls, want) {

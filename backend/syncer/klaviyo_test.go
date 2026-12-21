@@ -98,7 +98,12 @@ func (a *klaviyoAccount) serve(t *testing.T) string {
 			data = []resource{{"event", "E1", map[string]any{"datetime": recent, "metric_id": "MSHOP", "event_properties": map[string]any{"$value": 12.5}},
 				map[string]any{"metric": map[string]any{"data": map[string]string{"type": "metric", "id": "MSHOP"}},
 					"profile": map[string]any{"data": map[string]string{"type": "profile", "id": "P1"}}}}}
-		case "/api/segments", "/api/campaigns", "/api/campaign-messages", "/api/flows":
+		case "/api/coupons":
+			data = []resource{{"coupon", "SPRING", map[string]any{"external_id": "SPRING"}, nil}}
+		case "/api/coupons/SPRING/coupon-codes":
+			data = []resource{{"coupon-code", "ABC-SPRING", map[string]any{"unique_code": "ABC", "status": "USED"},
+				map[string]any{"profile": map[string]any{"data": map[string]string{"type": "profile", "id": "P1"}}}}}
+		case "/api/segments", "/api/campaigns", "/api/campaign-messages", "/api/flows", "/api/coupon-codes":
 		case "/api/metric-aggregates", "/api/flow-series-reports", "/api/campaign-values-reports", "/api/segment-series-reports":
 			a.reports[r.URL.Path]++
 			_, _ = w.Write([]byte(`{"data":{"attributes":{"dates":[],"date_times":[],"data":[],"results":[]}}}`))
@@ -145,8 +150,8 @@ func klaviyoFixture(t *testing.T, code string, account *klaviyoAccount) fixture 
 // klaviyoTableNames are the tables a key that reads everything stores
 // without chosen segments: segment_members waits for them.
 var klaviyoTableNames = []string{"account", "campaign_audiences", "campaign_message_stats", "campaign_messages", "campaign_variations",
-	"campaigns", "events", "flow_actions", "flow_message_daily", "flow_messages", "flows", "list_members", "lists", "metric_daily",
-	"metrics", "profiles", "segment_daily", "segments"}
+	"campaigns", "coupon_codes", "coupons", "events", "flow_actions", "flow_message_daily", "flow_messages", "flows", "list_members", "lists",
+	"metric_channel_daily", "metric_daily", "metric_message_monthly", "metrics", "profiles", "segment_daily", "segments"}
 
 // TestKlaviyoSyncs runs Klaviyo through the syncer on each plan. Free reads
 // every table in full on every sync. Pro reads every table in full first,
@@ -175,6 +180,10 @@ func TestKlaviyoSyncs(t *testing.T) {
 		}
 		if rows := f.snapshotRows(t, "list_members"); fmt.Sprint(rows) != `[{"joined_group_at":"2024-01-01T00:00:00+00:00","list_id":"L1","profile_id":"P1"}]` {
 			t.Fatalf("list members = %v", rows)
+		}
+		if rows := f.snapshotRows(t, "coupon_codes"); len(rows) != 1 || !strings.Contains(rows[0], `"coupon_id":"SPRING"`) ||
+			!strings.Contains(rows[0], `"profile_id":"P1"`) {
+			t.Fatalf("coupon codes = %v", rows)
 		}
 	})
 

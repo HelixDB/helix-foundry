@@ -712,22 +712,26 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       <li>
         Name it “Helix Foundry”, choose <strong>Read-Only Key</strong> and click{" "}
         <strong>Create</strong>. A Custom key works too with Read access to
-        Accounts, Profiles, Lists, Segments, Campaigns, Flows, Metrics and
-        Events (<code>accounts:read</code>, <code>profiles:read</code>,{" "}
-        <code>lists:read</code>, <code>segments:read</code>,{" "}
-        <code>campaigns:read</code>, <code>flows:read</code>,{" "}
-        <code>metrics:read</code>, <code>events:read</code>); tables whose scope
-        it lacks aren’t read.
+        Accounts, Profiles, Lists, Segments, Campaigns, Flows, Metrics, Events,
+        Coupons and Coupon Codes (<code>accounts:read</code>,{" "}
+        <code>profiles:read</code>, <code>lists:read</code>,{" "}
+        <code>segments:read</code>, <code>campaigns:read</code>,{" "}
+        <code>flows:read</code>, <code>metrics:read</code>,{" "}
+        <code>events:read</code>, <code>coupons:read</code>,{" "}
+        <code>coupon-codes:read</code>); tables whose scope it lacks aren’t
+        read.
       </li>
       <li>
         Copy the key (<code>pk_…</code>, shown once) and paste it below. Foundry
         only reads: the account, profiles with their consent, lists and their
         members, segments, campaigns with their audiences, messages and
-        variations, flows with their actions and messages, metrics, and the
-        events of the metrics you choose (Placed Order unless you name others).
-        It also reads daily statistics: each campaign message’s, each flow
-        message’s by day, each metric’s count and value by day, and the chosen
-        segments’ membership by day.
+        variations, flows with their actions and messages, metrics, coupons and
+        their codes, and the events of the metrics you choose (Placed Order
+        unless you name others). It also reads statistics: each campaign
+        message’s, each flow message’s by day, each metric’s count and value by
+        day and by the channel it is attributed to, each message’s email metrics
+        and attributed orders by month, and the chosen segments’ membership by
+        day.
       </li>
       <li>
         History starts two years back unless you pick a date, from 2012 on.

@@ -79,6 +79,50 @@ func TestKlaviyoLive(t *testing.T) {
 			}
 		})
 	}
+	// A month's count of the conversion metric, across every message and
+	// none, is the count of its days: count adds up, as uniques don't.
+	t.Run("the monthly conversions by message add up to the metric's days", func(t *testing.T) {
+		var s KlaviyoSettings
+		if err := json.Unmarshal(settings, &s); err != nil || s.ConversionMetricID == "" {
+			t.Skipf("no conversion metric: %s", settings)
+		}
+		read := func(table string) []map[string]any {
+			sink := &rowSink{}
+			if _, err := k.Sync(ctx, src, Table{Name: table}, sink); err != nil {
+				t.Fatal(err)
+			}
+			return sink.rows
+		}
+		days, months := map[string]float64{}, map[string]float64{}
+		for _, row := range read("metric_daily") {
+			if row["metric_id"] == s.ConversionMetricID {
+				days[klaviyoText(row["date"])[:7]] += row["count"].(float64)
+			}
+		}
+		monthly := read("metric_message_monthly")
+		for _, row := range monthly {
+			if row["metric_id"] == s.ConversionMetricID {
+				if row["grouping"] != "$attributed_message" {
+					t.Fatalf("conversion row = %v", row)
+				}
+				months[klaviyoText(row["month"])] += row["count"].(float64)
+			}
+		}
+		first := klaviyoFirstMonth(s.start()).Format("2006-01")
+		for month, n := range days {
+			if month >= first && months[month] != n {
+				t.Errorf("%s: %v conversions by message, %v by day", month, months[month], n)
+			}
+		}
+		if len(months) == 0 && len(days) > 0 {
+			t.Errorf("no monthly rows of %s, %d days", s.ConversionMetricID, len(days))
+		}
+		for _, row := range read("metric_channel_daily") {
+			if klaviyoText(row["channel"]) == "" {
+				t.Errorf("a channel row of no channel: %v", row)
+			}
+		}
+	})
 	t.Run("follows changes", func(t *testing.T) {
 		var followed []Table
 		for _, table := range d.Tables {
