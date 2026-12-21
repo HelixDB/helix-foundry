@@ -152,7 +152,7 @@ export const WORKER_LABELS: Record<FoundryAuditWorker, string> = {
   accounts: "Accounts",
   graph: "Graph",
   ontology: "Ontology",
-  automations: "Automations",
+  automations: "Agents",
   slack: "Slack",
   agent_hosts: "Founder helpers",
 };
@@ -317,23 +317,23 @@ export const ACTION_LABELS: Record<
     area: "FOUNDRY_AUDIT_AREA_REVIEWS",
   },
   FOUNDRY_AUDIT_ACTION_WORKFLOW_CREATED: {
-    label: "Created a workflow",
+    label: "Created a use case",
     area: "FOUNDRY_AUDIT_AREA_WORKFLOWS",
   },
   FOUNDRY_AUDIT_ACTION_WORKFLOW_DELETED: {
-    label: "Deleted a workflow",
+    label: "Deleted a use case",
     area: "FOUNDRY_AUDIT_AREA_WORKFLOWS",
   },
   FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_STARTED: {
-    label: "Started a workflow run",
+    label: "Started a use case run",
     area: "FOUNDRY_AUDIT_AREA_WORKFLOWS",
   },
   FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_FINISHED: {
-    label: "Finished a workflow run",
+    label: "Finished a use case run",
     area: "FOUNDRY_AUDIT_AREA_WORKFLOWS",
   },
   FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_ASSESSED: {
-    label: "Assessed a workflow run",
+    label: "Assessed a use case run",
     area: "FOUNDRY_AUDIT_AREA_WORKFLOWS",
   },
   FOUNDRY_AUDIT_ACTION_LOAD_STARTED: {
@@ -441,35 +441,35 @@ export const ACTION_LABELS: Record<
     area: "FOUNDRY_AUDIT_AREA_SETTINGS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_CREATED: {
-    label: "Created an automation",
+    label: "Created an agent",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_UPDATED: {
-    label: "Updated an automation",
+    label: "Updated an agent",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_DELETED: {
-    label: "Deleted an automation",
+    label: "Deleted an agent",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_APPROVED: {
-    label: "Approved an automation",
+    label: "Approved an agent",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_PAUSED: {
-    label: "Paused an automation",
+    label: "Paused an agent",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_RESUMED: {
-    label: "Resumed an automation",
+    label: "Resumed an agent",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_STARTED: {
-    label: "Ran an automation",
+    label: "Ran an agent",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_CANCELLED: {
-    label: "Cancelled an automation run",
+    label: "Cancelled an agent run",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_ENRICHMENT_UPDATED: {
@@ -633,11 +633,11 @@ export const ACTION_LABELS: Record<
     area: "FOUNDRY_AUDIT_AREA_ONTOLOGY",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_TRIGGERED: {
-    label: "Triggered an automation run",
+    label: "Triggered an agent run",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT: {
-    label: "Paused automations whose owner left",
+    label: "Paused agents whose owner left",
     area: "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
   },
   FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED: {
