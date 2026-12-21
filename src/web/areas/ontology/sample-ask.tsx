@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { ArrowUp, CornerDownRight, Hourglass } from "lucide-react";
 import { Button, Panel, cx } from "../../kit";
 import { trackEvent } from "../../analytics";
+import { composing } from "../../ui";
 import { PromptInput } from "../agent/prompt-input";
 import { MAX_QUESTION } from "./ask-model";
 import { SAMPLE_LOAD_MINUTES, type SampleLoadWait } from "./sample";
@@ -107,7 +108,11 @@ export function SampleAskWhileLoading({
               placeholder="e.g. Which renewals are at risk, and why?"
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                if (
+                  e.key === "Enter" &&
+                  (e.metaKey || e.ctrlKey) &&
+                  !composing(e)
+                ) {
                   e.preventDefault();
                   e.currentTarget.form?.requestSubmit();
                 }

@@ -49,7 +49,7 @@ import {
   type ContextMenuAt,
 } from "../../kit";
 import { paths } from "../../paths";
-import { useWorkspace } from "../../ui";
+import { composing, useWorkspace } from "../../ui";
 import { WorkMark } from "../agent/dock";
 import { threadKey } from "../agent/model";
 import {
@@ -778,7 +778,7 @@ function GroupName({
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => finish(draft)}
       onKeyDown={(e) => {
-        if (e.key !== "Enter" && e.key !== "Escape") return;
+        if ((e.key !== "Enter" && e.key !== "Escape") || composing(e)) return;
         e.preventDefault();
         e.stopPropagation();
         finish(e.key === "Enter" ? draft : null);

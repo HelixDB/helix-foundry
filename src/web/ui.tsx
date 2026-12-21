@@ -149,3 +149,19 @@ export function RefreshFailed({
     </p>
   );
 }
+
+/**
+ * Whether a key press belongs to an IME composition (a CJK candidate being
+ * confirmed), so Enter mustn't send or go on. WebKit ends the composition
+ * before the keydown of the Enter that confirms it, so that keydown has
+ * isComposing false; its deprecated keyCode 229 is the only sign Safari
+ * gives.
+ *
+ * @example
+ * composing({ nativeEvent: { isComposing: false }, keyCode: 229 }); // true
+ * composing({ nativeEvent: { isComposing: false }, keyCode: 13 }); // false
+ */
+export const composing = (e: {
+  nativeEvent: { isComposing: boolean };
+  keyCode: number;
+}) => e.nativeEvent.isComposing || e.keyCode === 229;

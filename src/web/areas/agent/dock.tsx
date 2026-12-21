@@ -62,7 +62,7 @@ import type { DockSeed } from "../../shell/context";
 import { activeSection } from "../../shell/nav";
 import { recordQuestionAsked } from "../../shell/star-prompt";
 import { useAreaAccess, ViewOnly } from "../workspace/roles-access";
-import { useWorkspace } from "../../ui";
+import { composing, useWorkspace } from "../../ui";
 import { loadVersion } from "../ontology/model";
 import { answeredIn, workedFor } from "../ontology/ask-model";
 import { AnswerFoot } from "../ontology/ask-sources";
@@ -1940,11 +1940,7 @@ function FounderComposer({
             }
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !e.nativeEvent.isComposing
-              ) {
+              if (e.key === "Enter" && !e.shiftKey && !composing(e)) {
                 e.preventDefault();
                 e.currentTarget.form?.requestSubmit();
               }

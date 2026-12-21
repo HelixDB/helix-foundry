@@ -52,7 +52,7 @@ import {
 } from "../../kit";
 import { errorText } from "../../api";
 import { paths } from "../../paths";
-import { canManage, useWorkspace } from "../../ui";
+import { canManage, composing, useWorkspace } from "../../ui";
 import { AnswerRating } from "./answer-rating";
 import { trackEvent } from "../../analytics";
 import { connectorsQuery } from "../data/data-api";
@@ -1805,7 +1805,11 @@ function AskComposer({
           }
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            if (
+              e.key === "Enter" &&
+              (e.metaKey || e.ctrlKey) &&
+              !composing(e)
+            ) {
               e.preventDefault();
               e.currentTarget.form?.requestSubmit();
             }
