@@ -569,6 +569,8 @@
 .hf-grid {
   overflow: auto;
   overscroll-behavior: contain;
+  /* A row focused by a scroll stops clear of the sticky header. */
+  scroll-padding-top: 36px;
 }
 /* The container's width, or the columns' widths (min-width, set inline) when
    wider; the fr tracks share what is left. max-content here would size every
@@ -586,9 +588,15 @@
 .hf-grid-head {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 2;
   height: 36px;
   background: var(--hf-sunken);
+  transition: box-shadow 0.12s var(--hf-ease);
+}
+/* Rows under the header: a soft shadow says the list goes on above. */
+.hf-grid-wrap.is-scrolled-top .hf-grid-head {
+  box-shadow: 0 6px 8px -6px
+    color-mix(in srgb, var(--hf-shadow-color) 28%, transparent);
 }
 .hf-grid-th {
   display: flex;
@@ -618,11 +626,6 @@
 .hf-grid-th button:disabled {
   cursor: default;
 }
-.hf-grid-th button span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .hf-grid-th.is-right button {
   flex-direction: row-reverse;
   justify-content: flex-start;
@@ -630,6 +633,41 @@
 .hf-grid-type {
   flex: none;
   color: var(--hf-muted);
+}
+/* One arrow per sortable header: it says the column sorts on hover, points
+   up ascending and turns over for descending; cleared, it fades out before
+   it turns back. */
+.hf-grid-sort {
+  flex: none;
+  color: var(--hf-text-2);
+  opacity: 0;
+  transition:
+    opacity 0.16s var(--hf-ease),
+    transform 0s 0.16s;
+}
+.hf-grid-th[aria-sort] .hf-grid-sort {
+  opacity: 1;
+  transition:
+    opacity 0.16s var(--hf-ease),
+    transform 0.2s var(--hf-ease);
+}
+.hf-grid-th[aria-sort="descending"] .hf-grid-sort {
+  transform: rotate(180deg);
+}
+.hf-grid-th:not([aria-sort]) button:focus-visible .hf-grid-sort {
+  opacity: 0.4;
+}
+@media (hover: hover) {
+  .hf-grid-th:not([aria-sort]) button:hover .hf-grid-sort {
+    opacity: 0.4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hf-grid-sort,
+  .hf-grid-th[aria-sort] .hf-grid-sort,
+  .hf-grid-head {
+    transition: none;
+  }
 }
 .hf-grid-td {
   display: flex;
@@ -639,6 +677,16 @@
   border-right: 1px solid var(--hf-border);
   color: var(--hf-text);
   font-size: var(--hf-text-base);
+  overflow: hidden;
+  white-space: nowrap;
+}
+/* A cell's content may shrink to its column; its text ends in an ellipsis
+   (a flex cell can't draw one itself). */
+.hf-grid-td > * {
+  min-width: 0;
+}
+.hf-grid-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -669,10 +717,55 @@
 .hf-grid-row:focus-visible {
   outline-offset: -2px;
 }
+/* The first column held at the left edge while the rest scroll under it:
+   opaque in every row state, with an edge only once something is under. */
+.hf-grid-th.is-pinned,
+.hf-grid-td.is-pinned {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  transition: box-shadow 0.12s var(--hf-ease);
+}
+.hf-grid-th.is-pinned {
+  background: var(--hf-sunken);
+}
+.hf-grid-td.is-pinned {
+  background: var(--hf-raised);
+}
+.hf-grid-row.is-clickable:hover > .hf-grid-td.is-pinned {
+  background: var(--hf-hover);
+}
+.hf-grid-row.is-selected > .hf-grid-td.is-pinned {
+  background: var(--hf-accent-soft);
+}
+.hf-grid-wrap.is-scrolled-left :is(.hf-grid-th, .hf-grid-td).is-pinned {
+  box-shadow: 6px 0 8px -6px
+    color-mix(in srgb, var(--hf-shadow-color) 28%, transparent);
+}
+/* The row's focus ring passes over the pinned cell. */
+.hf-grid-row:focus-visible > .hf-grid-td.is-pinned {
+  box-shadow:
+    inset 2px 0 0 var(--hf-focus),
+    inset 0 2px 0 var(--hf-focus),
+    inset 0 -2px 0 var(--hf-focus);
+}
+/* The pinned column is the left edge: no fade over it. */
+.hf-grid-wrap.has-pin > .hf-grid-view::before {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hf-grid-th.is-pinned,
+  .hf-grid-td.is-pinned {
+    transition: none;
+  }
+}
 .hf-null {
   color: var(--hf-muted);
   font-style: italic;
   font-size: var(--hf-text-sm);
+}
+.hf-novalue {
+  color: var(--hf-muted);
 }
 .hf-grid-empty {
   padding: var(--hf-space-4);
@@ -1134,6 +1227,18 @@
   border: 0;
   background: transparent;
   font-size: var(--hf-text-base);
+}
+/* On a phone the value takes the pill: its label is read (the Select's own
+   name) but not shown, so two pickers never shrink to "Ontology C". */
+@media (max-width: 520px) {
+  .hf-filter-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 @media (max-width: 800px) {
