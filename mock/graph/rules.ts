@@ -1170,6 +1170,57 @@ const engineValue = (v: Value | undefined): Value =>
   v instanceof HelixDateTime ? v.toJSON().replace(/\.000Z$/, "Z") : (v ?? null);
 
 /**
+ * The first and last day of a date's month or year (contract 4.46.0), which
+ * a date condition compares by, as the engine's `date_span` does; none for a
+ * day, `today` or text that is no month or year.
+ *
+ * @example
+ * dateSpan("2026-02"); // ["2026-02", "2026-02-28"]
+ * dateSpan("2026"); // ["2026", "2026-12-31"]
+ * dateSpan("2026-03-14"); // undefined
+ */
+export function dateSpan(s: string): [string, string] | undefined {
+  const [, year, month] = /^(\d{4})(?:-(\d{2}))?$/.exec(s) ?? [];
+  if (!year) return undefined;
+  if (!month) return [s, `${year}-12-31`];
+  const m = Number(month);
+  if (m < 1 || m > 12) return undefined;
+  const last = new Date(Date.UTC(Number(year), m, 0)).getUTCDate();
+  return [s, `${year}-${month}-${String(last).padStart(2, "0")}`];
+}
+
+/** Whether `s` is a date condition's value: a real day, a month or year, or today's. */
+const dateForm = (s: string): boolean => {
+  if (dateSpan(s) || /^today(?:[+-]\d+d)?$/.test(s)) return true;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const day = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(s);
+};
+
+/**
+ * A date condition on a month or year as the engine plans it: its span of
+ * days, `=` within it, `<` before its first, `<=` up to its last, `>` past
+ * its last, `>=` from its first (dates are ISO text, ordered as text).
+ */
+const spanned = (c: Where[number]): Where => {
+  const span = typeof c.value === "string" ? dateSpan(c.value) : undefined;
+  if (!span) return [c];
+  const [first, last] = span;
+  switch (c.op) {
+    case "=":
+      return [
+        { prop: c.prop, op: ">=", value: first },
+        { prop: c.prop, op: "<=", value: last },
+      ];
+    case "<=":
+    case ">":
+      return [{ ...c, value: last }];
+    default:
+      return [c];
+  }
+};
+
+/**
  * Whether a node passes every condition, as the engine tests them. A
  * datetime holds Helix's DateTime, and a condition's value (RFC 3339, which
  * typedQuery has checked) is read as one, to the millisecond: they compare
@@ -1318,7 +1369,23 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
           `${pointer}/${k}/value`,
           `\`${c.prop}\` is a datetime: compare it with an RFC 3339 instant, such as 2026-03-14T09:30:00Z`,
         );
+      if (type === "date" && c.op !== "is_null" && c.op !== "not_null") {
+        if (typeof c.value !== "string" || !dateForm(c.value))
+          return bad(
+            `${pointer}/${k}/value`,
+            `${JSON.stringify(c.value ?? null)} is not a date value: send an ISO date ("2026-10-01"), an ISO month or year ("2026-10", "2026") for its days, or "today" or "today-30d"`,
+          );
+        const span = dateSpan(c.value);
+        if (span && c.op === "!=")
+          return bad(
+            `${pointer}/${k}/value`,
+            `\`${c.prop}\` is a date, and outside ${c.value} is two ranges: query < "${span[0]}" and > "${span[1]}" apart`,
+          );
+      }
     }
+  // Each position's conditions with a date's month or year as its days.
+  const within = (at: number, where: Where): Where =>
+    where.flatMap((c) => (typeOf(at, c.prop) === "date" ? spanned(c) : [c]));
   const preds = steps.map((s) =>
     m.program.binary.has(`link:${s.via}`)
       ? `link:${s.via}`
@@ -1465,7 +1532,7 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
       (!ids || ids.includes(refOf(n).id)) &&
       (!keys ||
         keys.some((k) => keyText(m, q.start.type, k) === n.props.entity_key)) &&
-      passes(n, q.start.where || []),
+      passes(n, within(0, q.start.where || [])),
   );
   // A text search's matches, best first, by rank: exact (a name, or the key),
   // then names it begins, then shared words, as the engine ranks them.
@@ -1515,7 +1582,7 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
       return along.flatMap((f) => {
         const [from, to] = out ? f.args : [f.args[1]!, f.args[0]!];
         const n = from === at ? m.g.node(to!) : undefined;
-        return n && n.label === s.to && passes(n, s.where || [])
+        return n && n.label === s.to && passes(n, within(i + 1, s.where || []))
           ? [{ nodes: [...p.nodes, n.id], facts: [...p.facts, f] }]
           : [];
       });
