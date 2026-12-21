@@ -689,7 +689,9 @@ test("an answer that read a subgraph still being read says so", async ({
     .last();
   await expect(
     answer.getByRole("list", { name: "Subgraphs read" }).getByRole("listitem"),
-  ).toHaveText(["billing", "core"], { timeout: 20_000 });
+  ).toHaveText(["billing", "core", "Named in the question"], {
+    timeout: 20_000,
+  });
   await expect(answer).toContainText("billing is partly read");
   await expect(answer).not.toContainText("core is partly read");
 });
