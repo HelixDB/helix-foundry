@@ -68,17 +68,27 @@ describe("pushToast", () => {
     let list = pushToast([], toast("Approved", { id: "walk" }));
     list = pushToast(list, toast("Rejected", { id: "walk" }));
     expect(list).toHaveLength(1);
+    // In place: it takes the old one's spot with no entrance.
     expect(list[0]).toMatchObject({
       text: "Rejected",
       count: 1,
-      repeat: false,
+      repeat: true,
     });
+  });
+
+  it("enters afresh once the toast it would update has gone", () => {
+    const list = pushToast([], toast("Approved", { id: "walk" })).map((t) => ({
+      ...t,
+      leaving: true,
+    }));
+    const next = pushToast(list, toast("Rejected", { id: "walk" }));
+    expect(next[1]).toMatchObject({ text: "Rejected", repeat: false });
   });
 
   it("doesn't count a repeat of another tone", () => {
     let list = pushToast([], toast("Done", { id: "x" }));
     list = pushToast(list, toast("Done", { id: "x", tone: "error" }));
-    expect(list[0]).toMatchObject({ count: 1, repeat: false, tone: "error" });
+    expect(list[0]).toMatchObject({ count: 1, repeat: true, tone: "error" });
   });
 
   it("never merges into a toast that is leaving", () => {
@@ -92,7 +102,7 @@ describe("pushToast", () => {
   });
 
   it("never merges undoable toasts", () => {
-    const undo = { undo: () => {}, commit: () => {}, done: "Restored" };
+    const undo = { undo: () => true, commit: () => true, done: "Restored" };
     let list = pushToast([], toast("Dismissed", { undo }));
     list = pushToast(list, toast("Dismissed", { undo }));
     expect(list).toHaveLength(2);

@@ -14,11 +14,16 @@ export type ToastAction = {
  * An undoable action's two ends: `undo` puts it back, `commit` makes it
  * stick. Exactly one of them runs, once (`settle` in ./Toaster.tsx).
  */
-export type ToastUndo = { undo: () => void; commit: () => void; done: string };
+export type ToastUndo = {
+  // Each says whether it ran: false once the other end (or itself) has.
+  undo: () => boolean;
+  commit: () => boolean;
+  done: string;
+};
 
 export type ToastItem = {
-  // The element's key. A repeat or an update takes a new one, so it is
-  // added to its live region again and read again.
+  // The element's key. A repeat or an update takes a new one, so its clock
+  // starts again and its count pulses.
   key: number;
   // What makes two toasts the same: an explicit id, else tone and text.
   id: string;
@@ -30,7 +35,8 @@ export type ToastItem = {
   count: number;
   // ms its clock runs for, while it is the front toast and can be read.
   duration: number;
-  // Shown again with the same text: no entrance, a pulse of its count.
+  // Takes the place of one that showed (same id): no entrance, so it
+  // changes where it stands; a pulse of its count when it says the same.
   repeat: boolean;
   leaving: boolean;
 };
@@ -66,13 +72,13 @@ export function pushToast(
   const same = next.undo
     ? undefined
     : list.find((t) => t.id === next.id && !t.leaving && !t.undo);
-  const repeat = !!same && same.text === next.text && same.tone === next.tone;
+  const again = !!same && same.text === next.text && same.tone === next.tone;
   return [
     ...list.filter((t) => t !== same),
     {
       ...next,
-      count: repeat ? same.count + 1 : 1,
-      repeat,
+      count: again ? same.count + 1 : 1,
+      repeat: !!same,
       leaving: false,
     },
   ];
