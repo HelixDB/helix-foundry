@@ -14,6 +14,7 @@ import type { Naming } from "../explore/naming";
 import {
   Button,
   DataGrid,
+  RollingNumber,
   Segmented,
   Skeleton,
   formatNumber,
@@ -167,6 +168,7 @@ export function AskVisual({
   untitled,
   actions,
   naming,
+  busy,
 }: {
   output: QueryOutput;
   query: OntologyQuery;
@@ -179,6 +181,8 @@ export function AskVisual({
   untitled?: boolean;
   actions?: ReactNode;
   naming?: Naming;
+  // Drawn from an earlier read while a new one lands (a dashboard's tile).
+  busy?: boolean;
 }) {
   const plan = useMemo(
     () => visualPlan(output, query, hint, naming),
@@ -196,7 +200,11 @@ export function AskVisual({
   const axes = chart ? `${chart.measure} by ${chart.label}` : "";
   const note = [axes, plan.note, cut].filter(Boolean).join(" · ");
   return (
-    <figure className="ak-visual" aria-labelledby={titleId}>
+    <figure
+      className="ak-visual"
+      aria-labelledby={titleId}
+      aria-busy={busy || undefined}
+    >
       <div className="ak-visual-head">
         <div
           id={titleId}
@@ -223,7 +231,14 @@ export function AskVisual({
       </div>
       {plan.kind === "figure" ? (
         <p className="ak-figure">
-          <span className="ak-figure-value">{cellText(plan.value)}</span>
+          {plan.value.kind === "number" ? (
+            <RollingNumber
+              className="ak-figure-value"
+              value={plan.value.value}
+            />
+          ) : (
+            <span className="ak-figure-value">{cellText(plan.value)}</span>
+          )}
           {plan.detail && (
             <span className="ak-figure-detail">{plan.detail}</span>
           )}

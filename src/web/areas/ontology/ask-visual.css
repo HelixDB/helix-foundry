@@ -171,25 +171,3 @@
 .ak-viz .recharts-surface:focus:not(:focus-visible) {
   outline: none;
 }
-/* The tooltip: the exact value first, then what it is. */
-.ak-viz-tip {
-  display: grid;
-  gap: 1px;
-  max-width: 280px;
-  padding: 6px 9px;
-  border-radius: var(--hf-radius-sm);
-  background: var(--hf-tooltip);
-  box-shadow: var(--hf-shadow-2);
-  color: var(--hf-on-tooltip-2);
-  font-size: var(--hf-text-sm);
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-.ak-viz-tip-value {
-  color: var(--hf-on-tooltip);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.ak-viz-tip-hint {
-  color: var(--hf-on-tooltip-muted);
-}

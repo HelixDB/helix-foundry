@@ -8,8 +8,10 @@ import {
   Tooltip,
   XAxis,
   YAxis,
+  matchByDataKey,
   type RectangleProps,
 } from "recharts";
+import { ChartTip, useChartMotion } from "../../kit";
 import { formatUsd } from "../documents/model";
 import {
   CAP_ROW,
@@ -34,35 +36,12 @@ import {
 
 const BAR = 20;
 
-/** The tooltip's box: a title, then a row per value. */
-function Tip({
-  title,
-  rows,
-}: {
-  title: string;
-  rows: { key: string; label: string; value: string; swatch?: string }[];
-}) {
-  return (
-    <div className="wk-usage-tip">
-      <span className="wk-usage-tip-title">{title}</span>
-      {rows.map((r) => (
-        <span key={r.key} className="wk-usage-tip-row">
-          {r.swatch && (
-            <i className={`wk-usage-swatch ${r.swatch}`} aria-hidden />
-          )}
-          <span>{r.label}</span>
-          <strong>{r.value}</strong>
-        </span>
-      ))}
-    </div>
-  );
-}
-
 /**
  * This month's spend per UTC day, stacked by task (DAY_TASKS, bottom
  * first): the top segment of a day carries the rounded end.
  */
 export function DailySpendChart({ days }: { days: UsageDay[] }) {
+  const motion = useChartMotion();
   // The topmost task a day spent on, whose segment is rounded.
   const top = (d: UsageDay) => DAY_TASKS.findLast((t) => d[t.key] > 0)?.key;
   return (
@@ -89,21 +68,22 @@ export function DailySpendChart({ days }: { days: UsageDay[] }) {
             tickLine={false}
           />
           <Tooltip
-            isAnimationActive={false}
+            {...motion.tip}
+            position={{ y: 0 }}
             cursor={{ className: "wk-usage-cursor" }}
             content={(p) => {
               const d = p.active
                 ? (p.payload?.[0]?.payload as UsageDay | undefined)
                 : undefined;
               return d ? (
-                <Tip
+                <ChartTip
                   title={d.label}
                   rows={[
                     ...DAY_TASKS.map((t, i) => ({
                       key: t.key,
                       label: t.label,
                       value: formatUsd(d[t.key]),
-                      swatch: `is-series-${i + 1}`,
+                      swatch: `var(--hf-chart-${i + 1})`,
                     })),
                     { key: "total", label: "Total", value: formatUsd(d.total) },
                   ]}
@@ -119,7 +99,8 @@ export function DailySpendChart({ days }: { days: UsageDay[] }) {
               stackId="day"
               className={`wk-usage-bar-series is-series-${i + 1}`}
               maxBarSize={BAR}
-              isAnimationActive={false}
+              {...motion.series}
+              animationMatchBy={matchByDataKey("day")}
               shape={(props: RectangleProps & { payload?: UsageDay }) => (
                 <Rectangle
                   {...props}
@@ -145,6 +126,7 @@ export function DailySpendChart({ days }: { days: UsageDay[] }) {
  * its row.
  */
 export function CapChart({ bars }: { bars: CapBar[] }) {
+  const motion = useChartMotion();
   const byTask = new Map(bars.map((b) => [b.task, b]));
   return (
     <div className="wk-usage-chart">
@@ -205,14 +187,14 @@ export function CapChart({ bars }: { bars: CapBar[] }) {
             }}
           />
           <Tooltip
-            isAnimationActive={false}
+            {...motion.tip}
             cursor={{ className: "wk-usage-cursor" }}
             content={(p) => {
               const b = p.active
                 ? (p.payload?.[0]?.payload as CapBar | undefined)
                 : undefined;
               return b ? (
-                <Tip
+                <ChartTip
                   title={b.within ? `${b.label}, part of Loads` : b.label}
                   rows={[
                     { key: "spent", label: "Spent", value: formatUsd(b.spent) },
@@ -242,7 +224,8 @@ export function CapChart({ bars }: { bars: CapBar[] }) {
             className="wk-usage-cap-bar"
             maxBarSize={14}
             background={{ className: "wk-usage-track", radius: 4 }}
-            isAnimationActive={false}
+            {...motion.series}
+            animationMatchBy={matchByDataKey("task")}
             // Its end is rounded unless what running work holds follows it.
             shape={(props: RectangleProps & { payload?: CapBar }) => (
               <Rectangle
@@ -261,7 +244,8 @@ export function CapChart({ bars }: { bars: CapBar[] }) {
             className="wk-usage-cap-bar is-held"
             maxBarSize={14}
             radius={[0, 4, 4, 0]}
-            isAnimationActive={false}
+            {...motion.series}
+            animationMatchBy={matchByDataKey("task")}
           >
             {bars.map((b) => (
               <Cell key={b.task} className={`is-${b.level}`} />

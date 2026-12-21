@@ -104,7 +104,7 @@ test("Settings › Usage draws its charts once the month replaces the dashes, an
     .locator(".wk-usage-bar-series .recharts-rectangle")
     .first()
     .hover();
-  await expect(usage.locator(".wk-usage-tip")).toContainText("Total$0.17");
+  await expect(usage.locator(".hf-chart-tip")).toContainText("$0.17Total");
   // Each chart is named and in the accessibility tree, so the keyboard's
   // focus never lands on something hidden from screen readers.
   for (const name of [
