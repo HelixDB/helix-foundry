@@ -163,10 +163,9 @@ test("widens on a miss, and says so", async ({ page }) => {
   await ready(page, { askScopeWiden: true });
   await page.goto(`${AREAS}?new=1`);
   await askFrom(page, BILLS);
-  await expect(tagsOf(page, BILLS)).toHaveText(
-    ["billing", "core", "Widened"],
-    { timeout: 20_000 },
-  );
+  await expect(tagsOf(page, BILLS)).toHaveText(["billing", "core", "Widened"], {
+    timeout: 20_000,
+  });
   await asked(page, BILLS)
     .getByRole("button", { name: "Show the steps" })
     .click();

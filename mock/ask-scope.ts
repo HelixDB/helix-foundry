@@ -376,8 +376,7 @@ export class Router {
       for (const [s, how] of holders)
         scores.set(
           s,
-          (scores.get(s) ?? 0) +
-            Math.floor((how * UNIT) / holders.size / base),
+          (scores.get(s) ?? 0) + Math.floor((how * UNIT) / holders.size / base),
         );
     }
     let ranked = [...scores].sort(

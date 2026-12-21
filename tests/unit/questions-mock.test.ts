@@ -1543,9 +1543,7 @@ describe("the engine's routing of a split question", () => {
       unopened: [],
       ignored: [],
     });
-    expect(contractErrors("ask_result#/$defs/ScopeRecord", record)).toEqual(
-      [],
-    );
+    expect(contractErrors("ask_result#/$defs/ScopeRecord", record)).toEqual([]);
     // Bills are no name of billing's, and customers are the base's: the
     // model routes those, from the index.
     expect(routed("Which bills are overdue?").start()).toBeUndefined();
