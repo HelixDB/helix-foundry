@@ -2,9 +2,11 @@ import {
   Suspense,
   lazy,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import {
@@ -39,6 +41,7 @@ import {
   EmptyState,
   SkeletonText,
   Segmented,
+  Splitter,
   Tabs,
   cx,
   formatNumber,
@@ -133,6 +136,23 @@ const AutomationCanvas = lazy(() => import("./canvas"));
 const TABS = ["editor", "runs", "settings"] as const;
 type Tab = (typeof TABS)[number];
 const INSPECTOR = "foundry.automations.inspector";
+// The inspector's and the runs list's widths, as this browser chose by
+// their edges, and what the canvas keeps beside them.
+const SIDE = {
+    key: "foundry.automations.inspector.width",
+    of: 360,
+    min: 320,
+    max: 560,
+  },
+  RUNS = { key: "foundry.automations.runs.width", of: 300, min: 240, max: 420 },
+  STAGE_MIN = 360;
+/** A stored width within its bounds; anything else is its default. */
+const widthOf = (stored: string, w: typeof SIDE) => {
+  const n = Number(stored);
+  return stored.trim() && Number.isFinite(n)
+    ? Math.round(Math.min(w.max, Math.max(w.min, n)))
+    : w.of;
+};
 /** A draft kept to undo or redo to (history.ts). */
 type Kept = KeptAs<Draft, FoundryAutomation>;
 /** How soon after the last key typing goes on as one change, in ms. */
@@ -582,6 +602,15 @@ function Editor({
     setSelected(undefined);
   }, [tab, runId]);
   const [shown, setShown] = useStoredState(INSPECTOR, "shown"),
+    [sideStored, setSideStored] = useStoredState(SIDE.key, ""),
+    [runsStored, setRunsStored] = useStoredState(RUNS.key, ""),
+    sideWidth = widthOf(sideStored, SIDE),
+    runsWidth = widthOf(runsStored, RUNS),
+    bodyRef = useRef<HTMLDivElement>(null),
+    sideRef = useRef<HTMLElement>(null),
+    runsRef = useRef<HTMLElement>(null),
+    sideId = useId(),
+    runsId = useId(),
     [sheet, setSheet] = useState(false),
     [listed, setListed] = useState(false);
   // On a phone the steps are edited as a list, since the canvas there only
@@ -1155,16 +1184,53 @@ function Editor({
     <div className="au-page">
       <header className="au-top">{bar}</header>
       {notes}
-      <div className="au-body">
+      <div
+        ref={bodyRef}
+        className="au-body"
+        style={
+          {
+            "--au-side-width": `${sideWidth}px`,
+            "--au-runs-width": `${runsWidth}px`,
+          } as CSSProperties
+        }
+      >
         {tab === "runs" && a && (
-          <aside className="au-runs" aria-label="Its runs">
-            <RunsList
-              automation={a}
-              runs={runs}
-              open={runId}
-              view={timeline ? "timeline" : undefined}
-              trigger={saved ? triggerOf(saved.spec).config : undefined}
-              names={lists.names}
+          <aside
+            ref={runsRef}
+            id={runsId}
+            className="au-runs"
+            aria-label="Its runs"
+          >
+            <div className="au-runs-scroll">
+              <RunsList
+                automation={a}
+                runs={runs}
+                open={runId}
+                view={timeline ? "timeline" : undefined}
+                trigger={saved ? triggerOf(saved.spec).config : undefined}
+                names={lists.names}
+              />
+            </div>
+            <Splitter
+              side="right"
+              label="Resize runs"
+              value={runsWidth}
+              min={RUNS.min}
+              max={() =>
+                Math.min(
+                  RUNS.max,
+                  (bodyRef.current?.clientWidth ?? Infinity) -
+                    (sideRef.current?.offsetWidth ?? 0) -
+                    STAGE_MIN,
+                )
+              }
+              defaultValue={RUNS.of}
+              controls={runsId}
+              valueText={(w) => `Runs ${w} pixels`}
+              onPreview={(w) =>
+                bodyRef.current?.style.setProperty("--au-runs-width", `${w}px`)
+              }
+              onCommit={(w) => setRunsStored(w === RUNS.of ? "" : String(w))}
             />
           </aside>
         )}
@@ -1199,8 +1265,35 @@ function Editor({
           )}
         </div>
         {!phone && inspectorOpen && (
-          <aside className="au-side" aria-label="Inspector">
-            {inspector}
+          <aside
+            ref={sideRef}
+            id={sideId}
+            className="au-side"
+            aria-label="Inspector"
+          >
+            <Splitter
+              side="left"
+              reverse
+              label="Resize inspector"
+              value={sideWidth}
+              min={SIDE.min}
+              max={() =>
+                Math.min(
+                  SIDE.max,
+                  (bodyRef.current?.clientWidth ?? Infinity) -
+                    (runsRef.current?.offsetWidth ?? 0) -
+                    STAGE_MIN,
+                )
+              }
+              defaultValue={SIDE.of}
+              controls={sideId}
+              valueText={(w) => `Inspector ${w} pixels`}
+              onPreview={(w) =>
+                bodyRef.current?.style.setProperty("--au-side-width", `${w}px`)
+              }
+              onCommit={(w) => setSideStored(w === SIDE.of ? "" : String(w))}
+            />
+            <div className="au-side-scroll">{inspector}</div>
           </aside>
         )}
       </div>

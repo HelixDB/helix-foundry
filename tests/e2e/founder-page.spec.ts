@@ -1135,3 +1135,68 @@ test("picks the model and effort a message runs on: the thread keeps it, its con
     "Model: claude-opus-5-5, High effort. Choose the model Founder runs on",
   );
 });
+
+test("sizes the side chat by the line between the two, each chat keeping its least width", async ({
+  page,
+}) => {
+  await mock.configure({ agentStepMs: 100, agentDeltaMs: 10 });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page);
+  const first = await startFounderThread(page, "What ontologies do I have?");
+  const second = await startFounderThread(page, "Which loads are current?");
+  // A share kept wider than this window allows holds only where it fits:
+  // the main pane keeps its 360px.
+  await page.evaluate(() =>
+    localStorage.setItem("foundry.founder.side.share", "90"),
+  );
+  await page.goto(`/ask/ont_acme_contracts?chat=${first}&side=${second}`);
+  const side = page.getByRole("region", { name: "Side chat" }),
+    main = page.locator(".fd-split > :first-child"),
+    line = side.getByRole("separator", { name: "Resize side chat" }),
+    widthOf = async (pane: typeof side) => (await pane.boundingBox())!.width,
+    now = async () => Number(await line.getAttribute("aria-valuenow"));
+  await expect(side).toBeVisible();
+  expect(await widthOf(main)).toBeGreaterThanOrEqual(359);
+  // Reached, it reads the share that shows, within the room measured now.
+  await line.focus();
+  const max = Number(await line.getAttribute("aria-valuemax"));
+  expect(max).toBeLessThan(90);
+  expect(await now()).toBe(max);
+
+  // Home leaves the side chat its least width; End the main pane its own.
+  await page.keyboard.press("Home");
+  await expect
+    .poll(async () => Math.round(await widthOf(side)))
+    .toBeGreaterThanOrEqual(359);
+  expect(Math.round(await widthOf(side))).toBeLessThanOrEqual(362);
+  await page.keyboard.press("End");
+  await expect.poll(now).toBe(max);
+  expect(await widthOf(main)).toBeGreaterThanOrEqual(359);
+
+  // A double-click puts it back at half; a drag follows the pointer, and
+  // Escape puts it back.
+  await line.dblclick();
+  await expect(line).toHaveAttribute("aria-valuenow", "50");
+  const box = (await line.boundingBox())!,
+    x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 100, y, { steps: 2 });
+  await expect.poll(now).toBeGreaterThan(50);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(line).toHaveAttribute("aria-valuenow", "50");
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 100, y, { steps: 2 });
+  await page.mouse.up();
+  await expect.poll(now).toBeLessThan(50);
+  const kept = await now();
+
+  // This browser keeps it.
+  await page.reload();
+  await expect(side).toBeVisible();
+  await line.focus();
+  await expect(line).toHaveAttribute("aria-valuenow", String(kept));
+});

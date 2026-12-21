@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -24,7 +25,7 @@ import {
 } from "../database-query";
 import { holds, type Scope } from "../load-scope";
 import { PanelContent, usePanelSlot, useShell } from "../../../shell/context";
-import { readTime, usePreview } from "../../../kit";
+import { Splitter, readTime, usePreview } from "../../../kit";
 import { useCurrentTheme } from "../../../shell/theme";
 import { trackEvent } from "../../../analytics";
 import { cn } from "./ui";
@@ -89,9 +90,12 @@ import {
   type ExpandOptions,
 } from "./useExplorerGraph";
 import {
+  CANVAS_MIN,
+  INSPECTOR_BOUNDS,
+  RAIL_BOUNDS,
+  inspectorOver,
   useCoarsePointer,
   usePane,
-  useSplitter,
   useViewportMode,
   type ViewportMode,
 } from "./useExplorerLayout";
@@ -164,8 +168,8 @@ export interface DatabaseExplorerProps {
 // The canvas only redraws for its own props; parent renders (search, inspector) shouldn't reach it.
 const MemoGraphCanvas = memo(GraphCanvas);
 
-const RAIL_BOUNDS = { min: 208, max: 400 };
-const INSPECTOR_BOUNDS = { min: 300, max: 520 };
+const RAIL_DEFAULT = 256,
+  INSPECTOR_DEFAULT = 360;
 const LAPTOP_INSPECTOR_WIDTH = 320;
 const DEGREE_DELAY_MS = 180;
 const DEEP_LINK_SETTLE_MS = 1200;
@@ -659,12 +663,12 @@ export function DatabaseExplorer({
 
   const rail = usePane(
     `${storageKey}.rail`,
-    { open: true, width: 256 },
+    { open: true, width: RAIL_DEFAULT },
     RAIL_BOUNDS,
   );
   const inspectorPane = usePane(
     `${storageKey}.inspector`,
-    { open: true, width: 360 },
+    { open: true, width: INSPECTOR_DEFAULT },
     INSPECTOR_BOUNDS,
   );
   const [railFlyout, setRailFlyout] = useState(false);
@@ -743,18 +747,37 @@ export function DatabaseExplorer({
     if (viewport === "tablet" && selected) setInspectorOverlay(true);
   }, [selected, viewport]);
 
-  const railSplitter = useSplitter({
-    width: rail.width,
-    ...RAIL_BOUNDS,
-    edge: "right",
-    onResize: rail.setWidth,
-  });
-  const inspectorSplitter = useSplitter({
-    width: inspectorPane.width,
-    ...INSPECTOR_BOUNDS,
-    edge: "left",
-    onResize: inspectorPane.setWidth,
-  });
+  // The body's columns: the labels, the canvas and the inspector. The
+  // inspector and labels give way to the canvas's least width (CSS shrinks
+  // them toward their minimum); with no room even then, the inspector lies
+  // over the canvas. The widths each keep are the reader's, for when there
+  // is room again.
+  const bodyRef = useRef<HTMLDivElement>(null),
+    railRef = useRef<HTMLElement>(null),
+    inspectorRef = useRef<HTMLElement>(null),
+    railId = useId(),
+    inspectorId = useId(),
+    [cramped, setCramped] = useState(false);
+  const railColumn = !docked && viewport === "desktop" && rail.open,
+    inspectorColumn =
+      (viewport === "desktop" || viewport === "laptop") && inspectorPane.open;
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body || !inspectorColumn) return;
+    const measure = () =>
+      setCramped(inspectorOver(body.clientWidth, railColumn));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [inspectorColumn, railColumn]);
+  // How wide one column may be, read as a drag or a key starts: what the
+  // body has left beside the canvas and the other column.
+  const roomFor = (other: HTMLElement | null) =>
+    (bodyRef.current?.clientWidth ?? Infinity) -
+    (other?.offsetWidth ?? 0) -
+    CANVAS_MIN;
 
   const toggleRail = useCallback(() => {
     if (docked) togglePanel();
@@ -1500,24 +1523,37 @@ export function DatabaseExplorer({
     );
   }
   const body = (
-    <div className="ex-body">
+    <div ref={bodyRef} className="ex-body">
       {!docked &&
         !fatal &&
         viewport === "desktop" &&
         (rail.open ? (
           <aside
+            ref={railRef}
+            id={railId}
             aria-label="Labels"
             className="ex-side is-left"
             style={{ width: rail.width }}
           >
             {renderRail(() => rail.setOpen(false), "panel")}
-            <div
-              {...railSplitter.props}
-              aria-label="Resize labels panel"
-              className={cn(
-                "ex-splitter is-right",
-                railSplitter.dragging && "is-dragging",
-              )}
+            <Splitter
+              side="right"
+              label="Resize labels panel"
+              value={rail.width}
+              min={RAIL_BOUNDS.min}
+              max={() =>
+                Math.min(
+                  RAIL_BOUNDS.max,
+                  roomFor(cramped ? null : inspectorRef.current),
+                )
+              }
+              defaultValue={RAIL_DEFAULT}
+              controls={railId}
+              valueText={(w) => `Labels ${w} pixels`}
+              onPreview={(w) => {
+                if (railRef.current) railRef.current.style.width = `${w}px`;
+              }}
+              onCommit={rail.setWidth}
             />
           </aside>
         ) : (
@@ -1536,8 +1572,10 @@ export function DatabaseExplorer({
         (viewport === "desktop" || viewport === "laptop") &&
         (inspectorPane.open ? (
           <aside
+            ref={inspectorRef}
+            id={inspectorId}
             aria-label="Inspector"
-            className="ex-side is-right"
+            className={cn("ex-side is-right", cramped && "is-over")}
             style={{
               width:
                 viewport === "desktop"
@@ -1546,13 +1584,28 @@ export function DatabaseExplorer({
             }}
           >
             {viewport === "desktop" && (
-              <div
-                {...inspectorSplitter.props}
-                aria-label="Resize inspector"
-                className={cn(
-                  "ex-splitter is-left",
-                  inspectorSplitter.dragging && "is-dragging",
-                )}
+              <Splitter
+                side="left"
+                reverse
+                label="Resize inspector"
+                value={inspectorPane.width}
+                min={INSPECTOR_BOUNDS.min}
+                max={() =>
+                  Math.min(
+                    INSPECTOR_BOUNDS.max,
+                    cramped
+                      ? (bodyRef.current?.clientWidth ?? Infinity) - 48
+                      : roomFor(railRef.current),
+                  )
+                }
+                defaultValue={INSPECTOR_DEFAULT}
+                controls={inspectorId}
+                valueText={(w) => `Inspector ${w} pixels`}
+                onPreview={(w) => {
+                  if (inspectorRef.current)
+                    inspectorRef.current.style.width = `${w}px`;
+                }}
+                onCommit={inspectorPane.setWidth}
               />
             )}
             {/* As the page's sidebar, the bar's toggle hides it. */}

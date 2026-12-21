@@ -46,6 +46,32 @@ export function founderView(params: URLSearchParams): FounderView {
 /** Where Founder's page shows a thread to the side of its own. */
 export const SIDE_BY_SIDE = "(min-width: 1100px)";
 
+// The side chat's share of the two, in percent, as this browser chose by
+// the line between them (the main pane takes the rest), and the least
+// width either chat keeps.
+export const SIDE_SHARE_KEY = "foundry.founder.side.share",
+  SIDE_SHARE_DEFAULT = 50,
+  CHAT_MIN_WIDTH = 360;
+
+/**
+ * The side chat's share, in percent, that leaves each chat its least width
+ * in `width` pixels; with no room for both, half each.
+ *
+ * @example sideShareBounds(1000) // [36, 64]
+ */
+export function sideShareBounds(width: number): [number, number] {
+  const least = width > 0 ? Math.min(50, (CHAT_MIN_WIDTH / width) * 100) : 50;
+  return [Math.round(least * 10) / 10, Math.round((100 - least) * 10) / 10];
+}
+
+/** What localStorage holds: a share between 10 and 90, else the default. */
+export function storedSideShare(stored: string) {
+  const share = Number(stored);
+  return stored.trim() && Number.isFinite(share)
+    ? Math.min(90, Math.max(10, share))
+    : SIDE_SHARE_DEFAULT;
+}
+
 /**
  * The thread open to the side of the main pane (`?side=`), unless it is the
  * main pane's own chat.

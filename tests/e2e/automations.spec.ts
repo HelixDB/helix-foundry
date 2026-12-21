@@ -1949,3 +1949,62 @@ test("the Timeline lays a run out by branch, and the Workbench shows a Founder s
     inspector(page).getByRole("list", { name: "What it works on" }),
   ).toContainText("Customer contracts");
 });
+
+test("sizes the inspector and the runs list by their edges, keeps them, and leaves the canvas its least width", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page);
+  const id = await make(page, "Widths", [
+    manual,
+    step("tell", "notify", { message: "Hi" }, 150),
+  ]);
+  await page.goto(`/agents/${id}?tab=runs`);
+  const runsList = page.getByRole("complementary", { name: "Its runs" }),
+    side = inspector(page).getByRole("separator", {
+      name: "Resize inspector",
+    }),
+    runs = runsList.getByRole("separator", { name: "Resize runs" }),
+    stage = async () => (await page.locator(".au-stage").boundingBox())!.width,
+    now = async (handle: typeof side) =>
+      Number(await handle.getAttribute("aria-valuenow"));
+  await expect(side).toHaveAttribute("aria-valuenow", "360");
+  await expect(runs).toHaveAttribute("aria-valuenow", "300");
+  await expect(runs).toHaveAttribute("aria-valuetext", "Runs 300 pixels");
+
+  // Each widens to its bound or until the canvas keeps 360px, whichever
+  // comes first: the runs list to its 420, then the inspector short of 560.
+  await runs.focus();
+  await page.keyboard.press("End");
+  await expect(runs).toHaveAttribute("aria-valuenow", "420");
+  await side.focus();
+  await page.keyboard.press("End");
+  await expect.poll(() => now(side)).toBeGreaterThan(360);
+  expect(await now(side)).toBeLessThan(560);
+  expect(await stage()).toBeGreaterThanOrEqual(359);
+
+  // A drag of the runs list's edge follows the pointer; Escape puts it back.
+  const box = (await runs.boundingBox())!,
+    x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 80, y, { steps: 2 });
+  await expect(runs).toHaveAttribute("aria-valuenow", "340");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(runs).toHaveAttribute("aria-valuenow", "420");
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 120, y, { steps: 2 });
+  await page.mouse.up();
+  await expect(runs).toHaveAttribute("aria-valuenow", "300");
+
+  // This browser keeps both; a double-click takes one back to its default.
+  const kept = await now(side);
+  await page.reload();
+  await expect(runs).toHaveAttribute("aria-valuenow", "300");
+  await expect(side).toHaveAttribute("aria-valuenow", String(kept));
+  await side.dblclick();
+  await expect(side).toHaveAttribute("aria-valuenow", "360");
+});

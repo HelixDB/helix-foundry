@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  CHAT_MIN_WIDTH,
+  SIDE_SHARE_DEFAULT,
   THREADS_POLL_MS,
   founderParams,
   founderSide,
   founderThreads,
   founderView,
+  sideShareBounds,
+  storedSideShare,
   threadsPollMs,
 } from "@/web/areas/ontology/founder-model";
 
@@ -207,5 +211,28 @@ describe("how often the sidebar reads Founder's threads", () => {
       THREADS_POLL_MS.idle,
     );
     expect(threadsPollMs([])).toBe(THREADS_POLL_MS.idle);
+  });
+});
+
+describe("the side chat's share of the two", () => {
+  it("leaves each chat its least width", () => {
+    expect(sideShareBounds(1000)).toEqual([36, 64]);
+    const [lo, hi] = sideShareBounds(900);
+    expect((lo / 100) * 900).toBeCloseTo(CHAT_MIN_WIDTH, 0);
+    expect(((100 - hi) / 100) * 900).toBeCloseTo(CHAT_MIN_WIDTH, 0);
+  });
+
+  it("is half each with no room for both, or nothing measured", () => {
+    expect(sideShareBounds(700)).toEqual([50, 50]);
+    expect(sideShareBounds(0)).toEqual([50, 50]);
+  });
+
+  it("reads what this browser kept, between 10 and 90, else half", () => {
+    expect(storedSideShare("")).toBe(SIDE_SHARE_DEFAULT);
+    expect(storedSideShare("62.5")).toBe(62.5);
+    expect(storedSideShare("3")).toBe(10);
+    expect(storedSideShare("400")).toBe(90);
+    for (const bad of [" ", "half", "50%", "NaN"])
+      expect(storedSideShare(bad)).toBe(SIDE_SHARE_DEFAULT);
   });
 });
