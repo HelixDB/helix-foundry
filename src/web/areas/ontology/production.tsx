@@ -18,6 +18,7 @@ import {
   cx,
   readStorage,
   writeStorage,
+  RollingNumber,
 } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
@@ -147,7 +148,9 @@ export function ProductionCard() {
         >
           <Rocket size={14} className="pd-card-icon" aria-hidden />
           <span className="pd-card-title">{TITLE}</span>
-          <span className="pd-card-count">{progress.done} of 2</span>
+          <span className="pd-card-count">
+            <RollingNumber value={progress.done} /> of 2
+          </span>
           <ChevronDown size={16} className="pd-card-chevron" aria-hidden />
         </button>
         {open && (

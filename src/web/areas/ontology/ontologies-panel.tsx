@@ -14,6 +14,7 @@ import {
   cx,
   formatNumber,
   plural,
+  RollingNumber,
 } from "../../kit";
 import { paths } from "../../paths";
 import { childActive } from "../../shell/nav";
@@ -254,7 +255,14 @@ export function OntologiesPanel({ onNavigate }: { onNavigate?: () => void }) {
                             <span className="hf-nav-badge" aria-hidden>
                               {/* Facts' count always leads, 0 too, so
                               the suggestions' never reads as cards. */}
-                              {`${formatNumber(factsOpen ?? 0)}${more ? "+" : ""}${suggestionsOpen ? ` · ${formatNumber(suggestionsOpen)}` : ""}`}
+                              <RollingNumber value={factsOpen ?? 0} />
+                              {more && "+"}
+                              {suggestionsOpen ? (
+                                <>
+                                  {" · "}
+                                  <RollingNumber value={suggestionsOpen} />
+                                </>
+                              ) : null}
                             </span>
                           )}
                         </Link>
