@@ -77,6 +77,13 @@ export const dashboardQueries = {
     },
     retry: false,
     staleTime: 30_000,
+    // A new current load, or a tile edited or added, is a new read of the
+    // same ontology's tiles: they keep drawing what they showed until it
+    // lands, then move to it, rather than each going back to a skeleton.
+    placeholderData: (
+      previous: Map<string, TileDraw> | undefined,
+      prior: { queryKey: readonly unknown[] } | undefined,
+    ) => (prior?.queryKey[2] === read.ontologyId ? previous : undefined),
   }),
 };
 

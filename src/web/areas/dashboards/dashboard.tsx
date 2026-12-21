@@ -156,6 +156,10 @@ function useTileStates(spec: DashboardSpec | undefined) {
     const read = reads[i],
       result = results[i];
     if (!read || !result || result.isPending) return { kind: "waiting" };
+    // While a new read lands, a tile keeps what it drew; one new to the
+    // read, or that failed, has nothing of its own to show meanwhile.
+    if (result.isPlaceholderData && result.data.get(t.id)?.kind !== "drawn")
+      return { kind: "waiting" };
     if (result.isError)
       return {
         kind: "failed",
@@ -172,6 +176,7 @@ function useTileStates(spec: DashboardSpec | undefined) {
       unfilled: drawn.unfilled,
       ontologyId: read.ontologyId,
       loadId: read.loadId,
+      reading: result.isPlaceholderData,
     };
   };
 }
