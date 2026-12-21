@@ -628,7 +628,27 @@ export function RecordsPage() {
               }
             />
           ) : searching ? (
-            <EmptyState size="sm" icon={SearchX} title="No records match." />
+            <EmptyState
+              size="sm"
+              icon={SearchX}
+              title={
+                view.search.trim()
+                  ? `No ${type.name} records match “${view.search.trim()}”`
+                  : `No ${type.name} records match this filter`
+              }
+              action={
+                <Button
+                  size="sm"
+                  onClick={() => update({ search: "", filter: null, page: 0 })}
+                >
+                  {!view.search.trim()
+                    ? "Clear filter"
+                    : applied
+                      ? "Clear search and filter"
+                      : "Clear search"}
+                </Button>
+              }
+            />
           ) : (
             <EmptyState
               size="sm"
