@@ -6,6 +6,7 @@ import {
   ReceiptText,
   Rocket,
   Sheet,
+  Store,
   Workflow,
   type LucideIcon,
   Waypoints,
@@ -102,6 +103,7 @@ const labels: Record<string, string> = {
   sevdesk: "sevdesk",
   dealhub: "DealHub",
   apollo: "Apollo",
+  ebay: "eBay",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
@@ -135,6 +137,9 @@ const generic: Record<string, LucideIcon> = {
   dealhub: ReceiptText,
   // Apollo licenses no logo file: a generic rocket stands for it.
   apollo: Rocket,
+  // eBay allows its logo only under a written licence
+  // (public/connectors/README.md): a generic storefront stands for it.
+  ebay: Store,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",

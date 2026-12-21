@@ -1,5 +1,6 @@
 import type {
   AmazonSellerConnectorConfig,
+  EbayConnectorConfig,
   AtlassianConnectorConfig,
   ClickHouseConnectorConfig,
   Connector,
@@ -104,6 +105,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "dealhub",
   "apollo",
   "clay",
+  "ebay",
   "events",
   "sharepoint_server",
 ];
@@ -1734,6 +1736,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "ebay",
+    "eBay",
+    "Orders, finances, payouts, disputes, returns, cancellations and feedback",
+    "applications",
+  ],
+  [
     "sevdesk",
     "sevdesk",
     "Bookkeeping: contacts, invoices, vouchers, bank transactions and accounts",
@@ -2620,6 +2628,21 @@ export type ConnectionForm =
       historyStart: string;
     }
   | {
+      kind: "ebay";
+      // The keyset's App ID (Client ID).
+      clientId: string;
+      // The Cert ID and the refresh token are entered together, or both
+      // left blank to keep the stored pair.
+      clientSecret: string;
+      refreshToken: string;
+      // A Key Management signing key's private key and JWE, together or
+      // neither; only EU and UK sellers' Finances need them.
+      signingKey: string;
+      signingJwe: string;
+      // YYYY-MM-DD; blank is two years back.
+      historyStart: string;
+    }
+  | {
       kind: "salesforce";
       // The org's My Domain URL, or its host.
       myDomain: string;
@@ -2877,6 +2900,16 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         clientId: "",
         clientSecret: "",
         refreshToken: "",
+        historyStart: "",
+      };
+    case "ebay":
+      return {
+        kind,
+        clientId: "",
+        clientSecret: "",
+        refreshToken: "",
+        signingKey: "",
+        signingJwe: "",
         historyStart: "",
       };
     case "microsoft365":
@@ -3252,6 +3285,14 @@ export function formFromConfig(
         marketplaces: a.marketplaceIds || [],
         clientId: a.clientId || "",
         historyStart: a.historyStart || "",
+      };
+    }
+    case "ebay": {
+      const e = (config as { ebay: EbayConnectorConfig }).ebay;
+      return {
+        ...form,
+        clientId: e.clientId || "",
+        historyStart: e.historyStart || "",
       };
     }
     case "salesforce": {
@@ -4119,6 +4160,17 @@ export function toConfig(
           historyStart: form.historyStart.trim(),
         },
       };
+    case "ebay":
+      return {
+        ebay: {
+          clientId: form.clientId.trim(),
+          clientSecret: form.clientSecret.trim(),
+          refreshToken: form.refreshToken.trim(),
+          signingPrivateKey: form.signingKey.trim(),
+          signingJwe: form.signingJwe.trim(),
+          historyStart: form.historyStart.trim(),
+        },
+      };
     case "salesforce":
       return {
         salesforce: {
@@ -4250,6 +4302,8 @@ export function credentialName(form: ConnectionForm): string {
         : "the JSON key";
     case "amazon_seller":
       return "the client secret and the refresh token";
+    case "ebay":
+      return "the Cert ID and the refresh token";
     default:
       return "the password";
   }
@@ -4303,6 +4357,7 @@ export function hasCredential(form: ConnectionForm) {
     case "salesforce":
       return !!form.consumerSecret.trim();
     case "amazon_seller":
+    case "ebay":
       return !!form.clientSecret.trim() && !!form.refreshToken.trim();
     case "atlassian":
       return !!form.apiToken.trim();
@@ -4481,6 +4536,8 @@ export function suggestedName(
       return "Salesforce";
     case "amazon_seller":
       return `Amazon Seller Central (${form.region.toUpperCase()})`;
+    case "ebay":
+      return "eBay";
     case "microsoft365":
       return "Microsoft 365";
     case "powerbi":
@@ -4534,6 +4591,8 @@ export function sourceSummary(c: Connector): string {
       .join(" · ");
   }
   if ("amazonSeller" in config) return amazonSummary(config.amazonSeller);
+  if ("ebay" in config)
+    return config.ebay.historyStart ? `From ${config.ebay.historyStart}` : "";
   if ("databricks" in config) {
     const d = config.databricks;
     return [

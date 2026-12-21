@@ -641,6 +641,13 @@ function details(
       { label: "History from", value: a.historyStart || "" },
     );
   }
+  if (config && "ebay" in config) {
+    const e = config.ebay;
+    items.push(
+      { label: "App ID", value: e.clientId || "", mono: true },
+      { label: "History from", value: e.historyStart || "" },
+    );
+  }
   if (config && "sapHana" in config) {
     const h = config.sapHana,
       cursors = Object.entries(h.cursorColumns || {});

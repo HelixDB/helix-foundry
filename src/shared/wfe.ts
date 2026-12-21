@@ -1144,7 +1144,8 @@ export type ConnectorKindName =
   | "sevdesk"
   | "dealhub"
   | "apollo"
-  | "clay";
+  | "clay"
+  | "ebay";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -1754,6 +1755,33 @@ export type AmazonSellerConnectorConfig = {
   // the connection was made when left empty).
   historyStart?: string;
 };
+/**
+ * v1EbayConnectorConfig: an eBay seller account read through the seller's
+ * own production keyset: orders with their line items and shipping
+ * fulfillments, payment disputes, Finances transactions with their fees,
+ * payouts, the seller's funds, returns, cancellations and item-not-received
+ * inquiries with their line items, and the feedback the seller received. No
+ * buyer's name, address, email or username is stored.
+ */
+export type EbayConnectorConfig = {
+  // The keyset's App ID (Client ID), a production one (no -SBX-).
+  clientId?: string;
+  // Write-only: the keyset's Cert ID (Client Secret). Sent with
+  // refreshToken, or neither to keep the stored pair.
+  clientSecret?: string;
+  // Write-only: the user refresh token the seller's consent gave the
+  // keyset (v^1.1#…). It lasts 18 months.
+  refreshToken?: string;
+  // Write-only: a Key Management API signing key's private key, for
+  // Finances of sellers in the EU or the UK. Sent with signingJwe, or
+  // neither.
+  signingPrivateKey?: string;
+  // Write-only: the signing key's JWE.
+  signingJwe?: string;
+  // YYYY-MM-DD, the first day read; comes back filled (two years before
+  // the connection was made when left empty).
+  historyStart?: string;
+};
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -1939,6 +1967,7 @@ export type ConnectorConfig = (
   | { dealhub: DealhubConnectorConfig }
   | { apollo: ApolloConnectorConfig }
   | { clay: ClayConnectorConfig }
+  | { ebay: EbayConnectorConfig }
 ) & { excludedTables?: ConnectorExcludedTables };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */

@@ -205,3 +205,7 @@ Used to name the integration (nominative use); the mark belongs to its owner.
 Apollo has no logo file: Apollo publishes no licence for its mark, so its tiles draw Lucide's generic Rocket icon (`generic` in `src/web/kit/SourceLogo.tsx`).
 
 Clay (kind `clay`, a Clay source) has no logo file: Clay grants no licence to use its logo in others' products, so its tile, its connections and its page draw Lucide's generic Sheet icon (`generic` in `src/web/kit/SourceLogo.tsx`).
+
+eBay has no logo file: eBay allows its name and logo only under a written licence, and its API License Agreement limits developers to the logos its API Logo Usage guidelines name, for apps it approved, so its tiles draw Lucide's generic Store icon (`generic` in `src/web/kit/SourceLogo.tsx`).
+Brand guidelines: https://brandpermission.ebay.com/guidelines
+API License Agreement: https://developer.ebay.com/develop/api-license-agreement
