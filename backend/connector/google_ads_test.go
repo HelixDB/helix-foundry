@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -666,9 +667,47 @@ func TestGoogleAdsSync(t *testing.T) {
 		if !slices.Contains(f.took(), "2222222222 1111111111: "+q) {
 			t.Fatal("no query of the last quarter's product days")
 		}
-		f.results["2222222222"]["shopping_performance_view"] = []string{`{"campaign":{"id":"9003"},"segments":{"date":"2026-12-01"}}`}
-		if _, err := sync(t, f, "shopping_product_daily"); err == nil || !strings.Contains(err.Error(), "a row has no segments.product_item_id") {
-			t.Fatalf("a row without its item: %v", err)
+	})
+
+	// A row Google attributes to no product keys apart from every product's,
+	// so the products and it add up to what Google served, and a product
+	// named like no other keeps its own row.
+	t.Run("a Shopping row of no product is kept under its own key, and the day's totals add up", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.results["2222222222"]["shopping_performance_view"] = []string{
+			`{"campaign":{"id":"9003"},"adGroup":{"resourceName":"customers/2222222222/adGroups/502"},"segments":{"date":"2026-12-01","productItemId":"sku-red-9"},"metrics":{"impressions":"80","clicks":"4","costMicros":"920000","conversions":1,"conversionsValue":59.9}}`,
+			`{"campaign":{"id":"9003"},"adGroup":{"resourceName":"customers/2222222222/adGroups/502"},"segments":{"date":"2026-12-01"},"metrics":{"impressions":"15","clicks":"1","costMicros":"250000"}}`,
+			`{"campaign":{"id":"9004"},"segments":{"date":"2026-12-01"},"metrics":{"impressions":"300","clicks":"9","costMicros":"2100000"}}`,
+			`{"campaign":{"id":"9004"},"segments":{"date":"2026-12-01","productItemId":"sku-red-9"},"metrics":{"impressions":"5","clicks":"2","costMicros":"40000"}}`,
+		}
+		sink, err := sync(t, f, "shopping_product_daily")
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys := map[string]bool{}
+		var clicks, cost int64
+		for _, r := range sink.rows {
+			key := fmt.Sprint(r["campaign_id"], "/", r["ad_group_id"], "/", r["product_item_id"], "/", r["date"])
+			if keys[key] {
+				t.Fatalf("two rows keyed %s", key)
+			}
+			keys[key] = true
+			clicks, cost = clicks+r["clicks"].(int64), cost+r["cost_micros"].(int64)
+		}
+		want := map[string]bool{"9003/502/sku-red-9/2026-12-01": true, "9003/502//2026-12-01": true, "9004///2026-12-01": true, "9004//sku-red-9/2026-12-01": true}
+		if !maps.Equal(keys, want) || clicks != 16 || cost != 3310000 {
+			t.Fatalf("keys = %v, clicks = %d, cost = %d", keys, clicks, cost)
+		}
+	})
+
+	t.Run("a row Helix can't read fails its table alone, naming it and the account", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.results["2222222222"]["shopping_performance_view"] = []string{`{"segments":{"date":"2026-12-01","productItemId":"sku-red-9"},"metrics":{"clicks":"1"}}`}
+		_, err := sync(t, f, "shopping_product_daily")
+		var limit *TableLimitError
+		if !errors.As(err, &limit) || limit.Message != "table shopping_product_daily keeps what it held: Google Ads returned a row of account "+
+			"222-222-2222 that Helix can't read (a row has no campaign.id); it is read again at the next full read" {
+			t.Fatalf("err = %v", err)
 		}
 	})
 
