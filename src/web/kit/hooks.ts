@@ -81,3 +81,30 @@ export function useNow(ms = 30000) {
   }, [ms]);
   return now;
 }
+
+/**
+ * How a recharts chart moves (.agents/skills/chart-motion), to spread on its
+ * series and its Tooltip. A series stays still on first paint (bars and
+ * lines are there, never drawn in) and afterwards moves from what is on
+ * screen to the new data in `duration` ms, eased at both ends (360 for a
+ * sparkline); the tooltip glides after the pointer in 160ms. Nothing moves
+ * under reduced motion, which recharts' own check doesn't cover once
+ * animation is asked for by name.
+ */
+export function useChartMotion(duration = 480) {
+  const reduce = useMedia("(prefers-reduced-motion: reduce)");
+  const [painted, setPainted] = useState(false);
+  useEffect(() => setPainted(true), []);
+  return {
+    series: {
+      isAnimationActive: painted && !reduce,
+      animationDuration: duration,
+      animationEasing: "cubic-bezier(0.65,0,0.25,1)" as const,
+    },
+    tip: {
+      isAnimationActive: !reduce,
+      animationDuration: 160,
+      animationEasing: "cubic-bezier(0.2,0,0,1)" as const,
+    },
+  };
+}

@@ -74,9 +74,13 @@ export {
   useTitle,
   useNow,
   useMedia,
+  useChartMotion,
   usePreview,
   PageVisitContext,
   PreviewContext,
 } from "./hooks";
 export type { ColumnKind, DateFormat } from "./util";
 export { RelativeTime } from "./Time";
+export { RollingNumber } from "./RollingNumber";
+export { ChartTip } from "./ChartTip";
+export type { ChartTipRow } from "./ChartTip";

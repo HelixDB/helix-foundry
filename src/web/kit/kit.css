@@ -1958,3 +1958,86 @@
     transition: opacity 120ms linear;
   }
 }
+
+/* A chart's tooltip (ChartTip): a muted header, then a row per value, the
+   value first in tabular figures, its series' name after it and a 10x2
+   line key in the series' colour. */
+.hf-chart-tip {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  row-gap: 2px;
+  max-width: 280px;
+  padding: 6px 10px 7px;
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-tooltip);
+  box-shadow: var(--hf-shadow-2);
+  color: var(--hf-on-tooltip-2);
+  font-size: var(--hf-text-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.hf-chart-tip-title,
+.hf-chart-tip-note {
+  grid-column: 1 / -1;
+  color: var(--hf-on-tooltip-muted);
+}
+.hf-chart-tip-title {
+  margin-bottom: 1px;
+  font-size: var(--hf-text-xs);
+}
+.hf-chart-tip-row {
+  display: contents;
+}
+.hf-chart-tip-key {
+  width: 0;
+  height: 2px;
+  border-radius: 1px;
+}
+.hf-chart-tip-key[style] {
+  width: 10px;
+  margin-right: 6px;
+}
+.hf-chart-tip-row strong {
+  margin-right: 8px;
+  color: var(--hf-on-tooltip);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+/* A rolling number (RollingNumber): each glyph in its slot, a digit as a
+   strip of 0-9 twice that moves under a window one line tall. The glyphs
+   are CSS content, so the text is read once, from the hidden copy. */
+.hf-roll {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hf-roll-glyphs {
+  white-space: pre;
+}
+.hf-roll-digit,
+.hf-roll-char {
+  position: relative;
+  display: inline-block;
+  clip-path: inset(0);
+}
+.hf-roll-digit::before {
+  content: attr(data-d);
+  visibility: hidden;
+}
+.hf-roll-char::before {
+  content: attr(data-c);
+}
+.hf-roll-strip {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  text-align: center;
+  white-space: pre;
+}
+.hf-roll-strip::before {
+  content: "0\A 1\A 2\A 3\A 4\A 5\A 6\A 7\A 8\A 9\A 0\A 1\A 2\A 3\A 4\A 5\A 6\A 7\A 8\A 9";
+}
