@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, LoaderCircle } from "lucide-react";
 import type { ResourceScope } from "../shared/wfe";
 import { Button } from "./kit";
+import { errorText } from "./api";
 
 // The open workspace and the signed-in user, for every page in the shell.
 export type WorkspaceRole = "owner" | "admin" | "member";
@@ -61,14 +62,22 @@ export const WorkspaceContext = createContext<WorkspaceValue>({
 });
 export const useWorkspace = () => useContext(WorkspaceContext);
 
-// Runs a change, refreshes every query and reports the outcome in a toast.
+/**
+ * Runs a change, refreshes every query and reports the outcome in a toast:
+ * `message` once it's done, else what failed (`failed`, "Couldn’t save the
+ * setting") and why, in words (`errorText`).
+ */
 export function useAction() {
   const qc = useQueryClient(),
     { notify } = useWorkspace(),
     [pending, setPending] = useState(false);
   return {
     pending,
-    run: async <T,>(fn: () => Promise<T>, message?: string) => {
+    run: async <T,>(
+      fn: () => Promise<T>,
+      message?: string,
+      failed?: string,
+    ) => {
       setPending(true);
       try {
         const result = await fn();
@@ -76,13 +85,40 @@ export function useAction() {
         if (message) notify(message);
         return result;
       } catch (e) {
-        notify((e as Error).message, true);
+        notify(failed ? `${failed}. ${errorText(e)}` : errorText(e), true);
         return undefined;
       } finally {
         setPending(false);
       }
     },
   };
+}
+
+/**
+ * A read that failed with nothing to show in its place: "Couldn’t load
+ * `what`." and why, in words, then Retry where it can be asked again.
+ */
+export function LoadFailed({
+  what,
+  error,
+  retry,
+}: {
+  what: string;
+  error: unknown;
+  retry?: () => unknown;
+}) {
+  return (
+    <>
+      <p role="alert" className="hf-form-error">
+        Couldn’t load {what}. {errorText(error)}
+      </p>
+      {retry && (
+        <Button size="sm" onClick={() => void retry()}>
+          Retry
+        </Button>
+      )}
+    </>
+  );
 }
 
 export function Loading() {

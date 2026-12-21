@@ -19,7 +19,7 @@ import type {
   FoundryOntology,
   ListOntologiesResponse,
 } from "../../../shared/wfe";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import {
@@ -162,7 +162,7 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
               ? "This document doesn’t exist in this workspace"
               : "Couldn’t load this document"
           }
-          text={doc.error?.message}
+          text={errorText(doc.error)}
           action={
             <ButtonLink to={paths.dataDocuments()}>
               Back to Documents
@@ -214,7 +214,7 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
       notify(`Deleted ${d.name}.`);
       navigate(paths.dataDocuments());
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
       setDeleting(false);
     } finally {
       setPending(false);

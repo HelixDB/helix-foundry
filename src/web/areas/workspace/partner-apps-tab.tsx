@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BadgeCheck, Plug } from "lucide-react";
 import type { PartnerAppInstall } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { sentence } from "../../api";
+import { sentence, errorText } from "../../api";
 import {
   Button,
   ConfirmDialog,
@@ -82,7 +82,7 @@ function Installs() {
       notify(`Revoked ${i.app?.name || "the app"}.`);
       setRevoking(undefined);
     } catch (e) {
-      notify(sentence((e as Error).message), true);
+      notify(errorText(e), true);
     } finally {
       setPending(false);
     }
@@ -248,7 +248,7 @@ function AppSourcesDialog({
       notify(`Saved what ${title} can read.`);
       onClose();
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
       setPending(false);
     }
   };

@@ -11,7 +11,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DatabaseZap, UserSearch } from "lucide-react";
 import * as toml from "smol-toml";
 import type * as wfe from "../../../shared/wfe";
-import { capitalised, sentence } from "../../api";
+import { sentence, errorText } from "../../api";
 import { Button, ButtonLink, Select, Tag } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
@@ -23,11 +23,7 @@ import {
   type ProfileField,
 } from "./enrichment-fields";
 import { cluesText, isProbeRoute, type AgentBundle } from "./model";
-import {
-  CardFields,
-  EnrichmentNotes,
-  EvidenceWithheld,
-} from "./version-parts";
+import { CardFields, EnrichmentNotes, EvidenceWithheld } from "./version-parts";
 import {
   HAND_EDITED,
   batchEnrichmentRefusal,
@@ -291,7 +287,7 @@ export function AgentEdit({
         queryKey: ontologyQueries.versions(ws, o).queryKey,
       });
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
       if (save) setRun(null);
     } finally {
       setPending(false);
@@ -495,7 +491,7 @@ export function AgentEdit({
       {dirty && <p>Stage this item before previewing.</p>}
       {(error || query.error) && (
         <p role="alert" className="hf-form-error">
-          {error || query.error?.message}
+          {error || errorText(query.error)}
         </p>
       )}
       <div className="hf-form-actions">
@@ -628,7 +624,7 @@ function SavedVersion({ versionId }: { versionId: string }) {
       // The new version's page opens its load dialog.
       navigate(paths.version(o, versionId), { state: { openLoad: true } });
     } catch (e) {
-      notify(capitalised((e as Error).message), true);
+      notify(errorText(e), true);
       await qc.invalidateQueries({ queryKey: [ws, "ontology", o] });
     } finally {
       setPending(false);
@@ -763,7 +759,9 @@ export function EnrichPeople({
   const save = () => {
     if (form.on) {
       if (!form.clues.email && !form.clues.linkedinUrl)
-        return setError("Choose the field that holds an email or LinkedIn URL.");
+        return setError(
+          "Choose the field that holds an email or LinkedIn URL.",
+        );
       const props = form.fields.map((f) => f.prop);
       if (new Set(props).size !== props.length)
         return setError("Give each profile field a field of its own.");

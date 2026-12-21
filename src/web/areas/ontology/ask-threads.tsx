@@ -9,6 +9,7 @@ import { askOntologyId, askView, threadsOf } from "./ask-model";
 import { withLoad } from "./model";
 import { readAccess } from "../workspace/access-model";
 import { ontologyQueries, questionQueries } from "./queries";
+import { errorText } from "../../api";
 
 // Ask's threads, in the shell's sidebar under the sections (and, on a narrow
 // screen, as the Ask page itself until a thread is chosen): a "Threads" head
@@ -80,7 +81,7 @@ function Threads({
           <p className="ak-threads-note">Not shared with you.</p>
         ) : !ontology && read.isError ? (
           <p className="ak-threads-note" role="alert">
-            Couldn’t read the threads: {read.error.message}{" "}
+            Couldn’t read the threads. {errorText(read.error)}{" "}
             <button
               type="button"
               className="ak-retry"
@@ -95,7 +96,7 @@ function Threads({
           </div>
         ) : list.isError ? (
           <p className="ak-threads-note" role="alert">
-            Couldn’t read the threads: {list.error.message}{" "}
+            Couldn’t read the threads. {errorText(list.error)}{" "}
             <button
               type="button"
               className="ak-retry"

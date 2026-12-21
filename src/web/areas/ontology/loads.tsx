@@ -24,7 +24,7 @@ import type {
   GraphJob,
   OntologyVersion,
 } from "../../../shared/wfe";
-import { ApiError, capitalised, sentence } from "../../api";
+import { ApiError, sentence, errorText } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -333,7 +333,7 @@ export function LoadButton({
       setOpen(false);
       navigate(paths.load(o, load.id));
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(false);
     }
@@ -445,7 +445,7 @@ export function LoadButton({
                   {settings.data
                     ? enrichmentLoadText(settings.data)
                     : settings.error
-                      ? `Couldn’t read the workspace’s setting. ${settings.error.message}`
+                      ? `Couldn’t read the workspace’s setting. ${errorText(settings.error)}`
                       : "Reading the workspace’s setting…"}
                 </span>
               </li>
@@ -705,7 +705,7 @@ function CancelLoadDialog({
           await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
           onClose();
         } catch (e) {
-          setError(sentence((e as Error).message));
+          setError(errorText(e));
         } finally {
           setBusy(false);
         }
@@ -821,7 +821,7 @@ function CountCell({
     );
   if (counts.error)
     return (
-      <span className="on-muted" title={counts.error.message}>
+      <span className="on-muted" title={errorText(counts.error)}>
         ?
       </span>
     );
@@ -922,7 +922,7 @@ export function PromoteStagedDialog({
     try {
       await setCurrentLoad(id, o, load.id, true);
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
       setBusy(false);
       return;
     }
@@ -936,7 +936,7 @@ export function PromoteStagedDialog({
         notify(`${v} is the current load and version`);
       } catch (e) {
         notify(
-          `${v} is the current load, but its version couldn’t be made current: ${sentence((e as Error).message)} Make it current from the version’s page.`,
+          `${v} is the current load, but its version couldn’t be made current: ${errorText(e)} Make it current from the version’s page.`,
           true,
         );
       }
@@ -1074,7 +1074,7 @@ export function LoadsSection() {
       await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
       setPending(null);
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setBusy("");
     }
@@ -1099,7 +1099,7 @@ export function LoadsSection() {
           <EmptyState
             icon={DatabaseZap}
             title="Couldn’t load the loads"
-            text={loads.error?.message}
+            text={errorText(loads.error)}
             action={<Button onClick={() => void loads.refetch()}>Retry</Button>}
           />
         ) : (
@@ -1522,7 +1522,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
               ? "This load was deleted, or isn’t this ontology’s"
               : "Couldn’t load this load"
           }
-          text={query.error?.message}
+          text={errorText(query.error)}
           action={<ButtonLink to={paths.loads(o)}>All loads</ButtonLink>}
         />
       </Page>
@@ -1541,7 +1541,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
       notify("Stopping the lookups");
       await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
     } catch (err) {
-      notify(capitalised((err as Error).message), true);
+      notify(errorText(err), true);
     } finally {
       setStopping(false);
     }

@@ -78,6 +78,7 @@ import {
   type RecordsView,
 } from "./model";
 import { recordQueries } from "./queries";
+import { errorText } from "../../api";
 
 // The grid's kind for a version's prop type: its icon, width and alignment.
 const KIND: Record<string, string> = {
@@ -104,7 +105,7 @@ function failureText(error: unknown) {
   }
   return {
     title: "Couldn’t read the records",
-    text: error instanceof Error ? error.message : undefined,
+    text: errorText(error) || undefined,
   };
 }
 
@@ -300,7 +301,7 @@ export function RecordsPage() {
       <EmptyState
         icon={CircleAlert}
         title="Couldn’t read the load’s version"
-        text={versionError.message}
+        text={errorText(versionError)}
         action={<Button onClick={refetch}>Retry</Button>}
       />,
     );

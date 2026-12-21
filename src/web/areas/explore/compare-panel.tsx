@@ -19,6 +19,7 @@ import { loadCountsQuery } from "./load-counts";
 import { readOptions, runRead, startingOf } from "./reads";
 import { DatabaseStarting } from "./starting";
 import { useTenantReads } from "./tenant-reads";
+import { errorText } from "../../api";
 
 // The diff under the two canvases of a compare: each type's and link's
 // count in both loads (bitmap counts), the ones only one version names
@@ -184,7 +185,7 @@ export function DiffPanel({
           <DatabaseStarting inline queryKey={starting.queryKey} />
         ) : error ? (
           <p role="alert" className="on-error-text">
-            Couldn’t count the loads: {error.message}
+            Couldn’t count the loads. {errorText(error)}
           </p>
         ) : !rows ? (
           <SkeletonText lines={4} />

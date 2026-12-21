@@ -18,6 +18,7 @@ import { generationTitle, versionRows } from "./model";
 import { GenerationBadge, MakeCurrent, sourceLabel } from "./parts";
 import { ontologyQueries } from "./queries";
 import { useOntology } from "./scope";
+import { errorText } from "../../api";
 
 // The overview's Schema versions section (#versions): every version, newest
 // first, named by the generation that drafted it, among the generations that
@@ -83,7 +84,7 @@ export function VersionsSection() {
           <EmptyState
             icon={History}
             title="Couldn’t load the versions"
-            text={versions.error?.message}
+            text={errorText(versions.error)}
             action={
               <Button onClick={() => void versions.refetch()}>Retry</Button>
             }

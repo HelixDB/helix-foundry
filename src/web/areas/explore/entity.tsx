@@ -85,6 +85,7 @@ import { pausedOf, readQueries, startingOf } from "./reads";
 import { DatabasePaused, DatabaseStarting } from "./starting";
 import { TYPED_LIMITS } from "./typed-reads";
 import { useNaming } from "./use-naming";
+import { errorText } from "../../api";
 
 // /explore/:ontologyId/entities/:entityId: one entity of the ontology's
 // database, read from it with the user's session: its properties, each
@@ -456,7 +457,7 @@ function Entity({
           text={
             page
               ? "The load doesn’t hold it: pick another load, or it was changed outside Foundry."
-              : query.error?.message
+              : errorText(query.error)
           }
           action={
             <span className="on-card-actions">
@@ -763,7 +764,7 @@ function Entity({
               evidence.error && (
                 <p role="alert" className="on-error-text">
                   Couldn’t read what states these facts:{" "}
-                  {evidence.error.message}
+                  {errorText(evidence.error)}
                 </p>
               )
             )}
@@ -875,7 +876,7 @@ function Entity({
               size="sm"
               icon={Sparkles}
               title="Couldn’t work out what the rules derive"
-              text={derived.error.message}
+              text={errorText(derived.error)}
               action={
                 <Button onClick={() => void derived.refetch()}>Retry</Button>
               }
@@ -885,7 +886,7 @@ function Entity({
               size="sm"
               icon={Sparkles}
               title={readFailureText(derived.data.error)}
-              text={derived.data.error.message}
+              text={errorText(derived.data.error)}
             />
           ) : (
             <DerivedFacts
@@ -979,7 +980,7 @@ function Entity({
           <div role="alert" className="on-stack">
             <p className="on-error-text">
               Couldn’t read which names hold its held claims:{" "}
-              {nameLinks.error.message}
+              {errorText(nameLinks.error)}
             </p>
             <p className="on-muted">
               They show once that’s read.{" "}

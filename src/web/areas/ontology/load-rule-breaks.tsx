@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, ShieldAlert } from "lucide-react";
 import type { Severity } from "../../../shared/foundry-read";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -137,7 +137,7 @@ export function LoadRuleBreaksPage({ loadId }: { loadId: string }) {
               ? "This load was deleted, or isn’t this ontology’s"
               : "Couldn’t load this load"
           }
-          text={load.error?.message}
+          text={errorText(load.error)}
           action={<ButtonLink to={paths.loads(o)}>All loads</ButtonLink>}
         />
       </Page>
@@ -208,7 +208,7 @@ export function LoadRuleBreaksPage({ loadId }: { loadId: string }) {
             ) : (
               counts.error && (
                 <p role="alert" className="on-error-text">
-                  Couldn’t count the rule breaks: {counts.error.message}
+                  Couldn’t count the rule breaks. {errorText(counts.error)}
                 </p>
               )
             )}
@@ -385,7 +385,7 @@ function BreakList({
         <SkeletonText lines={4} />
       ) : page.error ? (
         <p role="alert" className="on-error-text">
-          Couldn’t read the breaks: {page.error.message}{" "}
+          Couldn’t read the breaks. {errorText(page.error)}{" "}
           <Button size="sm" onClick={() => void page.refetch()}>
             Retry
           </Button>

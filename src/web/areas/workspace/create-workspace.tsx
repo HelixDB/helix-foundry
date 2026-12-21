@@ -4,6 +4,7 @@ import { LOCAL } from "../../../shared/deployment";
 import { Button, Dialog } from "../../kit";
 import { firstTouch, trackEvent } from "../../analytics";
 import { createWorkspace, slugify } from "../../workspaces";
+import { errorText } from "../../api";
 
 // Creates a workspace in the stamp's default region and opens it.
 export function CreateWorkspaceDialog({
@@ -41,7 +42,7 @@ export function CreateWorkspaceDialog({
             await qc.invalidateQueries({ queryKey: ["workspaces"] });
             onCreated(w.id);
           } catch (err) {
-            setError((err as Error).message);
+            setError(errorText(err));
           } finally {
             setPending(false);
           }

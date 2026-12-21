@@ -8,6 +8,7 @@ import { canManage, useWorkspace } from "../../ui";
 import { needsSignInQuery } from "./data-api";
 import { useSignInStart } from "./sign-in";
 import { breakKey, brokenNotice, needsSignIn } from "./sign-ins";
+import { errorText } from "../../api";
 
 // The shell's notice of connectors that stopped syncing because their
 // account needs signing in again (the member who connected one left, or the
@@ -127,7 +128,7 @@ export function AccountBreaks() {
           </span>
           {start.error && (
             <p role="alert" className="dc-account-banner-error">
-              {start.error.message}
+              {errorText(start.error)}
             </p>
           )}
         </div>

@@ -17,7 +17,7 @@ import type {
   FoundryCompanyResearch,
   FoundryEventSourceMode,
 } from "../../../shared/wfe";
-import { ApiError, refusalOf, sentence } from "../../api";
+import { ApiError, refusalOf, sentence, errorText } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -1353,7 +1353,7 @@ function DatabasePanel({
         </div>
       ) : !databases.data ? (
         <p className="on-pad hf-form-error" role="alert">
-          Couldn’t load your databases. {databases.error?.message}
+          Couldn’t load your databases. {errorText(databases.error)}
         </p>
       ) : shown === "existing" ? (
         choices.length ? (

@@ -526,7 +526,9 @@ describe("refusals as people read them", () => {
       "A link can't change.",
     );
     expect(
-      edit.refusalText("EnrichmentClueKind: email must be an email identifier."),
+      edit.refusalText(
+        "EnrichmentClueKind: email must be an email identifier.",
+      ),
     ).toBe("Email must be an email identifier.");
     // A prop or table that starts it keeps its case.
     expect(

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleHelp, X } from "lucide-react";
 import type { OntologyGeneration } from "../../../shared/wfe";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import {
   Button,
   ConfirmDialog,
@@ -130,9 +130,7 @@ export function GenerationQuestions({
             error={
               !!answerError && (
                 <p className="hf-form-error" role="alert">
-                  <SettingsLinked
-                    text={sentence((answerError as Error).message)}
-                  />
+                  <SettingsLinked text={errorText(answerError)} />
                 </p>
               )
             }
@@ -173,7 +171,7 @@ export function GenerationQuestions({
         >
           {!!cancelError && (
             <p className="hf-form-error" role="alert">
-              {sentence((cancelError as Error).message)}
+              {errorText(cancelError)}
             </p>
           )}
         </ConfirmDialog>

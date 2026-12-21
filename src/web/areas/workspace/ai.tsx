@@ -27,9 +27,9 @@ import {
   useNow,
 } from "../../kit";
 import { trackEvent } from "../../analytics";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import { paths } from "../../paths";
-import { useWorkspace } from "../../ui";
+import { useWorkspace, LoadFailed } from "../../ui";
 import { AssistantRuntimePanel } from "../agent/runtime-settings";
 import * as AI from "./ai-api";
 import { OwnKeyGate } from "./ai-gate";
@@ -167,12 +167,11 @@ export function AiTab() {
     return (
       <Panel title="AI models" padded={false}>
         <div className="wk-pad">
-          <p role="alert" className="hf-form-error">
-            Couldn’t read the AI settings. {query.error?.message}
-          </p>
-          <Button size="sm" onClick={() => void query.refetch()}>
-            Retry
-          </Button>
+          <LoadFailed
+            what="the AI settings"
+            error={query.error}
+            retry={query.refetch}
+          />
         </div>
       </Panel>
     );
@@ -639,7 +638,7 @@ function OwnerForm({
       <OwnKeyGate />
     ) : (
       <p role="alert" className="hf-form-error">
-        {sentence((error as Error).message)}
+        {errorText(error)}
       </p>
     )
   ) : null;

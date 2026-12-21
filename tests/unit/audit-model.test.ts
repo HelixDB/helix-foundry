@@ -281,7 +281,10 @@ describe("actors", () => {
         onBehalfOfUserId: "u_ada",
         automationRunId: "run_1",
       }),
-    ).toEqual({ name: "Weekly digest", detail: "Foundry agent for Ada Lovelace" });
+    ).toEqual({
+      name: "Weekly digest",
+      detail: "Foundry agent for Ada Lovelace",
+    });
     expect(
       actor({ kind: "FOUNDRY_AUDIT_ACTOR_KIND_AUTOMATION", id: "au_x" }),
     ).toEqual({

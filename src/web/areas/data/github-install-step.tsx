@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { LoaderCircle, PlugZap } from "lucide-react";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import {
   Button,
   ButtonAnchor,
@@ -131,7 +131,7 @@ export function ConnectGitHubPage() {
         } catch (e) {
           // A sync already queued or running reads the install all the same.
           if (!(e instanceof ApiError && e.status === 409))
-            notify((e as Error).message, true);
+            notify(errorText(e), true);
         }
         await qc.invalidateQueries({
           queryKey: [install.workspaceId, "connectors"],

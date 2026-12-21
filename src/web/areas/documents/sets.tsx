@@ -22,6 +22,7 @@ import {
   setNameProblem,
 } from "./model";
 import { useAccessCheck } from "../workspace/access-guard";
+import { errorText } from "../../api";
 
 // Document sets are the workspace's folders of documents: each document is
 // in one, a version reads the sets of its scope (picked when it was
@@ -84,7 +85,7 @@ export function SetDialog({
             notify(set ? `Saved ${body.name}.` : `Created ${body.name}.`);
             onClose();
           } catch (err) {
-            setError((err as Error).message);
+            setError(errorText(err));
           } finally {
             setPending(false);
           }
@@ -197,7 +198,7 @@ export function MoveDialog({
             );
             onClose();
           } catch (err) {
-            setError((err as Error).message);
+            setError(errorText(err));
           } finally {
             setPending(false);
           }

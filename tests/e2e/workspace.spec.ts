@@ -880,7 +880,9 @@ test("says in the confirm why a removal was refused, then reads the list again",
   await expect(confirm).toHaveAttribute("data-replay-block", "true");
   await confirm.getByRole("button", { name: "Remove member" }).click();
   await expect(confirm.getByRole("alert")).toHaveText("Membership not found.");
-  await expect(confirm.getByRole("button", { name: "Remove member" })).toBeEnabled();
+  await expect(
+    confirm.getByRole("button", { name: "Remove member" }),
+  ).toBeEnabled();
   await expect(members.getByRole("listitem")).toHaveCount(3);
   // Closing it reads the list again, without her.
   await confirm.getByRole("button", { name: "Cancel" }).click();

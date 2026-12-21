@@ -41,7 +41,7 @@ import {
   formatRelative,
   useNow,
 } from "../../kit";
-import { ApiError, sentence } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { RefreshFailed, useWorkspace } from "../../ui";
 import { ontologyPaths } from "../ontology/paths";
 import { ontologyQueries } from "../ontology/queries";
@@ -145,7 +145,7 @@ function useTileStates(spec: DashboardSpec | undefined) {
       return ontologies.isError
         ? {
             kind: "failed",
-            message: ontologies.error.message,
+            message: errorText(ontologies.error),
             retry: () => void ontologies.refetch(),
           }
         : { kind: "waiting" };
@@ -158,7 +158,7 @@ function useTileStates(spec: DashboardSpec | undefined) {
     if (result.isError)
       return {
         kind: "failed",
-        message: result.error.message,
+        message: errorText(result.error),
         retry: () => void result.refetch(),
       };
     const drawn = result.data.get(t.id);
@@ -214,7 +214,7 @@ export function DashboardPage() {
               ? "There’s no such dashboard"
               : "Couldn’t open the dashboard"
           }
-          text={read.error?.message}
+          text={errorText(read.error)}
           action={
             <>
               <Button onClick={() => void read.refetch()}>Retry</Button>
@@ -292,7 +292,7 @@ export function DashboardPage() {
       if (dashboardRefusal(e) === "FOUNDRY_DASHBOARD_CHANGED") {
         setChanged(true);
         void read.refetch();
-      } else setError(sentence((e as Error).message));
+      } else setError(errorText(e));
     } finally {
       setSaving(false);
     }
@@ -317,7 +317,7 @@ export function DashboardPage() {
           "Someone changed this dashboard since you opened it. Look it over, then try again.",
           true,
         );
-      } else notify(sentence((e as Error).message), true);
+      } else notify(errorText(e), true);
     } finally {
       setBusy(false);
     }
@@ -520,7 +520,7 @@ export function DashboardPage() {
               notify(`Deleted ${d.name}.`);
               navigate(paths.dashboards());
             } catch (e) {
-              notify((e as Error).message, true);
+              notify(errorText(e), true);
               setDeleting(false);
             } finally {
               setBusy(false);

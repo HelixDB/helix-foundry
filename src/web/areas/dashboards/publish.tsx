@@ -15,7 +15,7 @@ import type {
   FoundryDashboard,
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import {
   Button,
   ButtonAnchor,
@@ -105,7 +105,7 @@ function publishError(e: unknown): string {
     case "FOUNDRY_DASHBOARD_NOT_LOADED":
     case "FOUNDRY_DASHBOARD_TILE_FAILED":
     default:
-      return sentence((e as Error).message);
+      return errorText(e);
   }
 }
 
@@ -266,7 +266,7 @@ export function ShareDialog({
       );
       onClose();
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(null);
     }

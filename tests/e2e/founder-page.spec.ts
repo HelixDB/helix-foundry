@@ -658,7 +658,7 @@ test("on a phone, says why Founder's threads couldn't be read, in the drawer", a
     .getByRole("dialog", { name: "Navigation" })
     .getByRole("navigation", { name: "Threads" });
   await expect(threads.getByRole("alert")).toContainText(
-    "Couldn’t read the threads: the threads are unavailable",
+    "Couldn’t read the threads. The threads are unavailable.",
     { timeout: 15_000 },
   );
   // Read again, there are none to list.

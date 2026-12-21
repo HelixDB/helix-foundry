@@ -1132,7 +1132,7 @@ test("the Analyst's threads say why they can't be read, with a retry", async ({
   // The earlier questions are under Settled, which shows while they fail.
   await threads.getByRole("button", { name: /^Settled/ }).click();
   await expect(threads.getByRole("alert")).toContainText(
-    "Couldn’t read the earlier questions: the questions couldn't be read",
+    "Couldn’t read the earlier questions. The questions couldn't be read.",
     { timeout: 15_000 },
   );
   refuse = false;
@@ -1273,7 +1273,7 @@ test("a member who reads databases is given no sources, on their own or by a tea
     .getByRole("button", { name: "Save and restrict" })
     .click();
   await expect(sources.getByRole("alert")).toContainText(
-    "a member of this team can write a project",
+    "A member of this team can write a project",
   );
 });
 

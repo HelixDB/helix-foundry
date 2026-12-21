@@ -73,6 +73,7 @@ import {
   type InsightMetric,
   type Verdict,
 } from "./model";
+import { errorText } from "../../api";
 
 const METRICS = Object.keys(INSIGHT_METRICS) as InsightMetric[];
 // The issues a list shows before Show all.
@@ -197,7 +198,7 @@ export function InsightsPending({ state }: { state: InsightsState }) {
       size="sm"
       icon={Sparkles}
       title="Couldn’t read what the runs came to"
-      text={query.error?.message}
+      text={errorText(query.error)}
       action={<Button onClick={() => void query.refetch()}>Retry</Button>}
     />
   );

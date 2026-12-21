@@ -1041,7 +1041,7 @@ test("chooses an API source's text field on its page: its Pieces, this month's s
     .getByRole("button", { name: "Save text field" })
     .click();
   await expect(docs.getByRole("alert")).toHaveText(
-    "a sync of this API source is running; change its text field in a minute",
+    "A sync of this API source is running; change its text field in a minute.",
   );
   await page.reload();
   await expect(detail(page, "Text field")).toHaveText("reply");

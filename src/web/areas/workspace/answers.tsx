@@ -16,7 +16,7 @@ import type {
   UpdateAnswerSettingsRequest,
 } from "../../../shared/wfe";
 import { SELF_HOSTED } from "../../../shared/deployment";
-import { api } from "../../api";
+import { api, errorText } from "../../api";
 import {
   Button,
   KeyValue,
@@ -27,7 +27,7 @@ import {
   formatDate,
 } from "../../kit";
 import { formatNumber } from "../../kit/util";
-import { useWorkspace } from "../../ui";
+import { useWorkspace, LoadFailed } from "../../ui";
 
 // Settings › Threads' Answers: how the workspace's answers read, in every build. The
 // ontology agent writes every answer (the Analyst's, Founder's and agents'
@@ -101,12 +101,11 @@ export function AnswersTab() {
   if (!s)
     return (
       <Panel title={title} subtitle={subtitle}>
-        <p role="alert" className="hf-form-error">
-          Couldn’t read the setting. {query.error?.message}
-        </p>
-        <Button size="sm" onClick={() => void query.refetch()}>
-          Retry
-        </Button>
+        <LoadFailed
+          what="the setting"
+          error={query.error}
+          retry={query.refetch}
+        />
       </Panel>
     );
   return (
@@ -185,7 +184,7 @@ function AnswersForm({ settings: s }: { settings: FoundryAnswerSettings }) {
       );
       notify("Answer settings saved");
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setPending(false);
     }

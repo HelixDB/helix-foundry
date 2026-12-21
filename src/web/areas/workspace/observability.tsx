@@ -23,6 +23,7 @@ import { lastLoadBadge } from "../ontology/parts";
 import { ontologyQueries } from "../ontology/queries";
 import { ontologyName } from "../ontology/scope";
 import { usageQuery, usageView } from "./usage";
+import { errorText } from "../../api";
 
 /** One figure: what it counts, its number, and more in words. */
 function Stat({
@@ -146,7 +147,7 @@ export function ObservabilityPage() {
             </div>
           ) : !ontologies ? (
             <p role="alert" className="wk-pad hf-form-error">
-              Couldn’t load the ontologies. {list.error?.message}{" "}
+              Couldn’t load the ontologies. {errorText(list.error)}{" "}
               <Button
                 size="sm"
                 variant="ghost"

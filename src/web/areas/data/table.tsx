@@ -18,6 +18,7 @@ import {
 } from "../../kit";
 import { connectorQuery } from "./data-api";
 import { hasTableChoice, referencesTo } from "./model";
+import { errorText } from "../../api";
 
 // /data/connections/:connectorId/tables/:table: one synced table's newest
 // snapshot: its columns with types, its primary key, the foreign keys it
@@ -55,7 +56,7 @@ export function SyncedTablePage({
           icon={Table2}
           title="This table is not synced"
           text={
-            connector.error?.message ||
+            errorText(connector.error) ||
             "It may have been removed from the connection’s tables, or its first sync has not finished."
           }
         />

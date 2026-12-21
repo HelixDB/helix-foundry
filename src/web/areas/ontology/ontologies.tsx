@@ -13,7 +13,7 @@ import {
   SkeletonText,
   usePreview,
 } from "../../kit";
-import { capitalised } from "../../api";
+import { errorText } from "../../api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { readAccess } from "../workspace/access-model";
@@ -88,7 +88,7 @@ export function OpenOntology({
         <EmptyState
           icon={Shapes}
           title="Couldn’t load the ontologies"
-          text={list.error.message}
+          text={errorText(list.error)}
           action={<Button onClick={() => void list.refetch()}>Retry</Button>}
         />
       ) : (
@@ -130,7 +130,7 @@ export function DeleteOntology() {
       await qc.invalidateQueries({ queryKey: [id, "ontologies"] });
       qc.removeQueries({ queryKey: [id, "ontology", o] });
     } catch (e) {
-      notify(capitalised((e as Error).message), true);
+      notify(errorText(e), true);
       setConfirming(false);
     } finally {
       setPending(false);

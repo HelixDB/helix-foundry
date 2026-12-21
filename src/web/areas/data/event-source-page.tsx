@@ -72,6 +72,7 @@ import {
   textFieldProblem,
 } from "./model";
 import { useAccessCheck } from "../workspace/access-guard";
+import { errorText } from "../../api";
 
 // Set per stamp in next.config.ts: empty where API sources take pieces only
 // over the Helix MCP (prod, local mode).
@@ -166,7 +167,7 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
       notify(`${noun} deleted`);
     } catch (e) {
       setDeleting("confirm");
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     }
   };
   return (
@@ -241,7 +242,7 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
             maxHeight={360}
             emptyText={
               sends.error && !sends.data
-                ? `Couldn’t load its sends: ${sends.error.message}`
+                ? `Couldn’t load its sends. ${errorText(sends.error)}`
                 : "Nothing sent yet."
             }
             columns={[
@@ -573,7 +574,7 @@ export function EventSourceTextField({
       onSaved?.(saved.connector);
     } catch (e) {
       setConfirming(null);
-      setError((e as Error).message);
+      setError(errorText(e));
     }
   };
   return (

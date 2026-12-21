@@ -15,7 +15,7 @@ import type {
   ConnectorSignIn,
 } from "../../../shared/wfe";
 import { trackBeforeLeavingAt, trackEvent } from "../../analytics";
-import { refusalOf, sentence } from "../../api";
+import { refusalOf, sentence, errorText } from "../../api";
 import { Button, ButtonAnchor, KeyValue, formatDate, plural } from "../../kit";
 import { paths } from "../../paths";
 import { Loading, canManage, useWorkspace } from "../../ui";
@@ -275,7 +275,8 @@ export function AgentSignIn({
     return (
       <div className="connect-data">
         <p role="alert" className="error-box">
-          Couldn’t read the sign-in your agent started: {signIn.error?.message}
+          Couldn’t read the sign-in your agent started.{" "}
+          {errorText(signIn.error)}
         </p>
         <button type="button" className="text-button" onClick={onUnbind}>
           Connect here instead
@@ -386,7 +387,7 @@ export function AgentSignIn({
       )}
       {start.error && (
         <p role="alert" className="error-box">
-          {start.error.message}
+          {errorText(start.error)}
         </p>
       )}
     </div>
@@ -409,7 +410,7 @@ export function SignInAgainButton({
   const start = useSignInStart(),
     { notify } = useWorkspace();
   useEffect(() => {
-    if (start.error) notify(start.error.message, true);
+    if (start.error) notify(errorText(start.error), true);
   }, [start.error]);
   return (
     <Button

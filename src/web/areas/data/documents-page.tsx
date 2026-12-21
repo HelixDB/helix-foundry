@@ -14,6 +14,7 @@ import {
   plural,
 } from "../../kit";
 import { paths } from "../../paths";
+import { errorText } from "../../api";
 import {
   documentQueries,
   documentSetQueries,
@@ -95,7 +96,7 @@ export function DocumentsPage() {
           <EmptyState
             icon={FileText}
             title="Couldn’t load the documents"
-            text={(sets.error || documents.error)?.message}
+            text={errorText(sets.error ?? documents.error)}
             action={
               <Button
                 onClick={() => {

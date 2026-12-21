@@ -16,6 +16,7 @@ import {
   usageQuery,
   usageView,
 } from "./usage";
+import { errorText } from "../../api";
 
 // The charts, with recharts, load with the page's first chart.
 const DailySpendChart = lazy(() =>
@@ -55,7 +56,7 @@ export function UsagePage() {
     <>
       {!usage.data && usage.isError && (
         <p role="alert" className="hf-form-error">
-          Couldn’t load this month’s usage. {usage.error.message}{" "}
+          Couldn’t load this month’s usage. {errorText(usage.error)}{" "}
           <Button
             size="sm"
             variant="ghost"

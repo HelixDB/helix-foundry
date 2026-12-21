@@ -25,7 +25,7 @@ import {
   useNow,
   type GridColumn,
 } from "../../kit";
-import { canManage, useWorkspace } from "../../ui";
+import { canManage, useWorkspace, LoadFailed } from "../../ui";
 import { automationQueries } from "../automations/queries";
 import { keysQuery } from "./access-api";
 import { auditQuery, exportAudit } from "./audit-api";
@@ -65,6 +65,7 @@ import {
 } from "./audit-model";
 import { membersQuery } from "./members";
 import { ProGate, isProRequired } from "./pro-gate";
+import { errorText } from "../../api";
 
 // Settings › Security's audit log: who changed what in the workspace, newest first,
 // owners' and admins' only. Its filters live in the URL (audit-model.ts
@@ -469,12 +470,11 @@ function AuditLog() {
       >
         {list.error ? (
           <div className="wk-pad">
-            <p role="alert" className="hf-form-error">
-              Couldn’t load the audit log. {list.error.message}
-            </p>
-            <Button size="sm" onClick={() => void list.refetch()}>
-              Retry
-            </Button>
+            <LoadFailed
+              what="the audit log"
+              error={list.error}
+              retry={list.refetch}
+            />
           </div>
         ) : (
           <div data-replay-block>
@@ -794,7 +794,7 @@ function ExportDialog({
       .catch((e: unknown) => {
         if (stop.signal.aborted) return;
         if (isProRequired(e)) done.current(true);
-        else setError((e as Error).message);
+        else setError(errorText(e));
       });
     return () => stop.abort();
     // One export per dialog: what it was opened with.

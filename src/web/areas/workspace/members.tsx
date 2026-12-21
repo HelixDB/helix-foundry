@@ -19,7 +19,7 @@ import type {
   WorkspaceRole as WfeRole,
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { api, sentence } from "../../api";
+import { api, errorText } from "../../api";
 import {
   Button,
   ConfirmDialog,
@@ -212,7 +212,7 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
             notify(COPY.sent(to, role));
             onClose();
           } catch (err) {
-            setError(sentence((err as Error).message));
+            setError(errorText(err));
           } finally {
             setPending(false);
           }
@@ -311,7 +311,7 @@ function MemberRow({
       setConfirm(null);
       notify(done);
     } catch (err) {
-      const why = sentence((err as Error).message);
+      const why = errorText(err);
       if (confirm) setError(why);
       else {
         notify(why, true);
@@ -499,7 +499,7 @@ function InvitationRow({ invitation }: { invitation: WorkspaceInvitation }) {
       setRevoking(false);
       notify(done);
     } catch (err) {
-      const why = sentence((err as Error).message);
+      const why = errorText(err);
       if (kind === "revoke") setError(why);
       else {
         notify(why, true);
@@ -623,7 +623,7 @@ function Invitations() {
       ) : invitations.error ? (
         <div className="wk-pad">
           <p role="alert" className="hf-form-error">
-            {sentence(invitations.error.message)}
+            {errorText(invitations.error)}
           </p>
           <Button size="sm" onClick={() => void invitations.refetch()}>
             Retry
@@ -693,7 +693,7 @@ export function MembersTab() {
         ) : members.error ? (
           <div className="wk-pad">
             <p role="alert" className="hf-form-error">
-              {sentence(members.error.message)}
+              {errorText(members.error)}
             </p>
             <Button size="sm" onClick={() => void members.refetch()}>
               Retry

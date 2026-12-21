@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Copy, Terminal } from "lucide-react";
 import type { Connector } from "../../../shared/wfe";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { Button, Dialog, SkeletonText } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { Callout } from "../ontology/parts";
@@ -199,7 +199,7 @@ export function EventSourceSendDialog({
         <EventSourceSend source={c} focusCreate />
       ) : connector.error ? (
         <p role="alert" className="error-box">
-          {connector.error.message}
+          {errorText(connector.error)}
         </p>
       ) : (
         <SkeletonText lines={3} />

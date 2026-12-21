@@ -101,6 +101,7 @@ import { partnerApps } from "./partner-apps";
 import { installsQuery } from "./partner-apps-api";
 import { appCredentialIds } from "./partner-apps-model";
 import { slackQuery } from "./slack-api";
+import { errorText } from "../../api";
 
 // Settings › Access (hosted, owners and admins): what agents, people and
 // teams may read through source grants. A grant gives a connection (its
@@ -477,7 +478,7 @@ export function GrantsDialog({
       await qc.invalidateQueries({ queryKey: accessQuery(id).queryKey });
       notify(`Saved what ${name} can read.`);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setConfirming(false);
       setPending(false);
@@ -769,7 +770,7 @@ function NewKeyDialog({ onClose }: { onClose: () => void }) {
               setMade(await createKey(id, name.trim()));
               await qc.invalidateQueries({ queryKey: keysQuery(id).queryKey });
             } catch (err) {
-              setError((err as Error).message);
+              setError(errorText(err));
             } finally {
               setPending(false);
             }
@@ -863,7 +864,7 @@ function AgentsPanel({
       notify(`Revoked ${k.name || "the key"}.`);
       setRevoking(undefined);
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setPending(false);
     }
@@ -896,7 +897,7 @@ function AgentsPanel({
         ) : keys.error ? (
           <div className="wk-pad">
             <p role="alert" className="hf-form-error">
-              {keys.error.message}
+              {errorText(keys.error)}
             </p>
             <Button size="sm" onClick={() => void keys.refetch()}>
               Retry
@@ -1051,7 +1052,7 @@ function RestrictSwitch({
       );
     } catch (e) {
       setShown(restricted);
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setPending(false);
     }
@@ -1086,7 +1087,7 @@ function LiftButton({ member }: { member: WorkspaceMember }) {
       await qc.invalidateQueries({ queryKey: accessQuery(id).queryKey });
       notify(`${name} sees everything again.`);
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setPending(false);
     }
@@ -1150,7 +1151,7 @@ function PeoplePanel({ data }: { data: AccessData }) {
         ) : data.members.error ? (
           <div className="wk-pad">
             <p role="alert" className="hf-form-error">
-              {data.members.error.message}
+              {errorText(data.members.error)}
             </p>
             <Button size="sm" onClick={() => void data.members.refetch()}>
               Retry
@@ -1307,7 +1308,7 @@ function TeamDialog({
       notify(team ? `Saved ${body.name}.` : `Made ${body.name}.`);
       onClose();
     } catch (err) {
-      setError((err as Error).message);
+      setError(errorText(err));
     } finally {
       setConfirming(false);
       setPending(false);
@@ -1420,7 +1421,7 @@ function TeamsPanel({ data }: { data: AccessData }) {
       notify(`Deleted ${t.name}.`);
       setDeleting(undefined);
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setPending(false);
     }
@@ -1657,7 +1658,7 @@ function SourcesPanel({ data }: { data: AccessData }) {
       ) : sources.error ? (
         <div className="wk-pad">
           <p role="alert" className="hf-form-error">
-            {sources.error.message}
+            {errorText(sources.error)}
           </p>
           <Button size="sm" onClick={() => void sources.refetch()}>
             Retry
@@ -1754,7 +1755,7 @@ function AccessTabs() {
         ) : data.failed ? (
           <div className="wk-pad">
             <p role="alert" className="hf-form-error">
-              Couldn’t load who reads what. {data.failed.message}
+              Couldn’t load who reads what. {errorText(data.failed)}
             </p>
             <Button size="sm" onClick={data.retry}>
               Retry

@@ -85,6 +85,7 @@ import {
   type ThreadChange,
   type ThreadPlace,
 } from "./thread-organize";
+import { errorText } from "../../api";
 
 // Ask's threads in the shell's sidebar, under the sections (on a phone, in
 // its drawer). Where the build has Founder: a "Threads" head whose + offers
@@ -219,7 +220,7 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
     try {
       await deleteAgentThread(ws, id);
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
       return;
     } finally {
       setDeleting(null);
@@ -232,7 +233,7 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
   };
   const change = (c: ThreadChange) =>
     void changeThreads(qc, ws, c).catch((e: unknown) =>
-      notify((e as Error).message, true),
+      notify(errorText(e), true),
     );
   const patch = (id: string, p: Parameters<typeof moveTo>[1]) => {
     const t = list?.find((x) => x.id === id);
@@ -257,7 +258,7 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
       const g = await createThreadGroup(qc, ws, value.trim());
       if (n.move) patch(n.move, { kind: "group", id: g.id });
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     }
   };
   const newGroup = (move?: string) =>
@@ -352,7 +353,7 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
           </div>
         ) : threads.isError ? (
           <p className="ak-threads-note" role="alert">
-            Couldn’t read the threads: {threads.error.message}{" "}
+            Couldn’t read the threads. {errorText(threads.error)}{" "}
             <button
               type="button"
               className="ak-retry"
@@ -838,7 +839,7 @@ function EarlierQuestions({
   if (earlier.error)
     return (
       <p className="ak-threads-note" role="alert">
-        Couldn’t read the earlier questions: {earlier.error.message}{" "}
+        Couldn’t read the earlier questions. {errorText(earlier.error)}{" "}
         <button type="button" className="ak-retry" onClick={earlier.refetch}>
           Retry
         </button>

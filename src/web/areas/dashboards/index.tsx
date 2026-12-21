@@ -29,6 +29,7 @@ import {
   type LibraryFilter,
 } from "./model";
 import { dashboardQueries } from "./queries";
+import { errorText } from "../../api";
 
 export function DashboardsRoutes() {
   return (
@@ -106,7 +107,7 @@ function DashboardsPage() {
         <EmptyState
           icon={LayoutDashboard}
           title="Couldn’t load the dashboards"
-          text={list.error?.message}
+          text={errorText(list.error)}
           action={<Button onClick={() => void list.refetch()}>Retry</Button>}
         />
       </Page>

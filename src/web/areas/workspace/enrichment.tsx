@@ -15,7 +15,7 @@ import {
   formatNumber,
   plural,
 } from "../../kit";
-import { useWorkspace } from "../../ui";
+import { useWorkspace, LoadFailed } from "../../ui";
 import {
   CAP_MAX,
   DEFAULT_CAP,
@@ -31,6 +31,7 @@ import {
 import { membersQuery } from "./members";
 import { PLAN_PRICE } from "./plan";
 import { ProGate } from "./pro-gate";
+import { errorText } from "../../api";
 
 // Settings › General's People enrichment (hosted): the owner allows
 // Helix to look up the public work profiles of the people in the
@@ -55,12 +56,11 @@ export function EnrichmentTab() {
   if (!e)
     return (
       <Panel title="People enrichment">
-        <p role="alert" className="hf-form-error">
-          Couldn’t read the setting. {query.error?.message}
-        </p>
-        <Button size="sm" onClick={() => void query.refetch()}>
-          Retry
-        </Button>
+        <LoadFailed
+          what="the setting"
+          error={query.error}
+          retry={query.refetch}
+        />
       </Panel>
     );
   const allowedBy = members.data?.pages
@@ -191,7 +191,7 @@ function OwnerForm({
       );
       setConfirmOff(false);
     } catch (err) {
-      setError((err as Error).message);
+      setError(errorText(err));
     } finally {
       setPending(false);
     }

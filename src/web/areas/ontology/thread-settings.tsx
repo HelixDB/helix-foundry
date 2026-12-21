@@ -6,6 +6,7 @@ import { Button, Panel, Segmented, SkeletonText } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { agentQueries, changeThreads } from "../agent/queries";
 import { AUTO_SETTLE_CHOICES, autoSettleOf } from "./thread-organize";
+import { errorText } from "../../api";
 
 // Settings › Threads (mounted by the Settings area at /settings/threads):
 // how long one of your Founder threads that isn't working stays unchanged
@@ -37,7 +38,7 @@ export function ThreadSettings() {
   if (threads.isError)
     return panel(
       <p className="wk-note" role="alert">
-        Couldn’t read the setting: {threads.error.message}{" "}
+        Couldn’t read the setting. {errorText(threads.error)}{" "}
         <Button size="sm" onClick={() => void threads.refetch()}>
           Retry
         </Button>
@@ -55,7 +56,7 @@ export function ThreadSettings() {
           autoSettle: choice.value,
         })
           .then(() => notify("Saved."))
-          .catch((e: unknown) => notify((e as Error).message, true));
+          .catch((e: unknown) => notify(errorText(e), true));
       }}
       options={[...AUTO_SETTLE_CHOICES]}
     />,

@@ -7,6 +7,7 @@ import { ProGate, isProRequired } from "../workspace/pro-gate";
 import { createConnector, updateConnector } from "./data-api";
 import { EventSourceSend } from "./event-source-send";
 import { eventsConfig } from "./model";
+import { errorText } from "../../api";
 
 // A new event source, in the connection form's style (connection-form.tsx):
 // an API source's name and what each piece is, a Clay source's also with
@@ -211,7 +212,7 @@ export function EventSourceForm({
           <ProGate feature={clay ? "Clay sources" : "API sources"} />
         ) : (
           <p role="alert" className="error-box">
-            {error.message}
+            {errorText(error)}
           </p>
         ))}
     </div>

@@ -41,6 +41,7 @@ import {
 } from "./model";
 import { RequestConnectorDialog } from "./request-connector";
 import { AgentSignIn, SignInReturn } from "./sign-in";
+import { errorText } from "../../api";
 
 // Adding data: the kinds the WFE's catalog offers as tiles (KindTile), the
 // new-connector picker of them (ConnectorPicker: a search, then the kinds by
@@ -228,7 +229,7 @@ export function ConnectorPicker({
         <Loading />
       ) : query.error ? (
         <p role="alert" className="error-box">
-          {query.error.message}
+          {errorText(query.error)}
         </p>
       ) : !groups.length ? (
         <EmptyState
@@ -345,7 +346,7 @@ export function KindForm({
   if (kinds.error)
     return (
       <p role="alert" className="error-box">
-        {kinds.error.message}
+        {errorText(kinds.error)}
       </p>
     );
   if (!chosen || (isGatewaySource(kind) && !GATEWAY_URL))

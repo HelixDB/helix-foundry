@@ -10,7 +10,7 @@ import type {
   FoundryAgentRuntime,
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import {
   Button,
   ConfirmDialog,
@@ -138,7 +138,7 @@ export function AssistantRuntimePanel() {
       );
       notify(`New Founder threads run on ${RUNTIMES[next].on}.`);
     } catch (e) {
-      notify(sentence((e as Error).message), true);
+      notify(errorText(e), true);
     } finally {
       setChoosing(undefined);
     }
@@ -186,7 +186,7 @@ export function AssistantRuntimePanel() {
         <div className="wk-pad">
           <p role="alert" className="hf-form-error">
             Couldn’t read where Founder runs.{" "}
-            {query.error && sentence(query.error.message)}
+            {query.error && errorText(query.error)}
           </p>
           <Button size="sm" onClick={() => void query.refetch()}>
             Retry
@@ -217,7 +217,7 @@ export function AssistantRuntimePanel() {
       const made = await pairAgentHelper(ws);
       setPairing({ kind: "code", ...made, before: hosts.map((h) => h.id) });
     } catch (e) {
-      notify(sentence((e as Error).message), true);
+      notify(errorText(e), true);
     }
   };
   return (
@@ -673,7 +673,7 @@ function HelperRow({ host, min }: { host: FoundryAgentHost; min?: string }) {
               notify(`Revoked ${name}.`);
               setRevoking(false);
             } catch (e) {
-              notify(sentence((e as Error).message), true);
+              notify(errorText(e), true);
             } finally {
               setPending(false);
             }

@@ -287,7 +287,7 @@ test("connects Cal.com, syncs it and edits it keeping the stored key", async ({
   await keyField.fill("lin_api_notcalcom");
   await addData(page).getByRole("button", { name: "Test connection" }).click();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "enter a Cal.com API key (cal_live_… or cal_…)",
+    "Enter a Cal.com API key (cal_live_… or cal_…).",
   );
   // A key whose user administers none of its teams connects, with a warning.
   await keyField.fill("cal_live_member0123456789");
@@ -378,7 +378,7 @@ test("connects Granola and says what its key can't read", async ({ page }) => {
   await keyField.fill("grn_badE2eGranolaKey");
   await addData(page).getByRole("button", { name: "Test connection" }).click();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "Granola rejected this key; check it and enter it again",
+    "Granola rejected this key; check it and enter it again.",
   );
   await expect(
     addData(page).getByRole("button", { name: "Connect and sync" }),
@@ -456,7 +456,7 @@ test("connects Databuddy with the websites chosen and its days of history", asyn
   await keyField.fill("dbdy_badE2eKey");
   await addData(page).getByRole("button", { name: "Test connection" }).click();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "Databuddy rejected this key; check it and enter it again",
+    "Databuddy rejected this key; check it and enter it again.",
   );
   // A key without website permission can't read custom events or profiles.
   await keyField.fill("dbdy_nocustomE2eKey");
@@ -532,12 +532,12 @@ test("connects Attio with an access token and says which scopes a token lacks", 
   await keyField.fill("too-short");
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "enter an Attio access token (64 characters)",
+    "Enter an Attio access token (64 characters).",
   );
   await keyField.fill(token("bad"));
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "Attio rejected this token; check it and enter it again",
+    "Attio rejected this token; check it and enter it again.",
   );
   // A token without the notes and tasks scopes reads the rest, and says
   // which scope each table it can't read needs.
@@ -609,12 +609,12 @@ test("connects HubSpot with a service key and says which scopes a token lacks", 
   await keyField.fill("too-short");
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "enter a HubSpot service key or private app access token (pat-…)",
+    "Enter a HubSpot service key or private app access token (pat-…).",
   );
   await keyField.fill(token("bad"));
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "HubSpot rejected this token; check it and enter it again",
+    "HubSpot rejected this token; check it and enter it again.",
   );
   // A token without the tickets, emails and custom schemas scopes reads the
   // rest, and says which scope each table it can't read needs.
@@ -679,12 +679,12 @@ test("connects Klaviyo with a private key, a history start and segments, and say
   await keyField.fill("pk_short");
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "enter a Klaviyo private API key (pk_…)",
+    "Enter a Klaviyo private API key (pk_…).",
   );
   await keyField.fill(token("bad"));
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "Klaviyo rejected this private API key; check it and enter it again",
+    "Klaviyo rejected this private API key; check it and enter it again.",
   );
   // An account without Placed Order: events, the channel statistics and the
   // campaign and flow statistics wait for metrics chosen in the settings.
@@ -744,17 +744,17 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
   await keyField.fill("too-short");
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "enter a Meta system user access token",
+    "Enter a Meta system user access token.",
   );
   await keyField.fill(token("bad"));
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again",
+    "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again.",
   );
   await keyField.fill(token("noaccount"));
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "the system user is assigned no ad account; assign one in Business settings › Accounts › Ad accounts",
+    "The system user is assigned no ad account; assign one in Business settings › Accounts › Ad accounts.",
   );
   // Named accounts, and a start older than Meta serves, which warns.
   await keyField.fill(key);
@@ -813,7 +813,7 @@ test("connects Meta Ads with catalog product insights, and Meta's refusal of the
   await keyField.fill(token("noproducts"));
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "Meta refused reading the catalog product insights of ad account act_1234567890: (#100) Param breakdowns[0] must be one of {age, gender, country, publisher_platform, platform_position}; turn off Catalog product insights to read the rest without them",
+    "Meta refused reading the catalog product insights of ad account act_1234567890: (#100) Param breakdowns[0] must be one of {age, gender, country, publisher_platform, platform_position}; turn off Catalog product insights to read the rest without them.",
   );
   await keyField.fill(key);
   await test();
@@ -877,12 +877,12 @@ test("connects sevdesk with an API token and says what a token can't read", asyn
   await keyField.fill("too-short");
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "a sevdesk API token is 32 hexadecimal characters; copy it from Erweiterungen › API",
+    "A sevdesk API token is 32 hexadecimal characters; copy it from Erweiterungen › API.",
   );
   await keyField.fill(token("bad"));
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "sevdesk rejected the API token; copy the current one from Erweiterungen › API",
+    "Sevdesk rejected the API token; copy the current one from Erweiterungen › API.",
   );
   // sevdesk's tables are fixed: the form offers every one before a test.
   const objects = addData(page).getByRole("group", {
@@ -1007,7 +1007,7 @@ test("connects DealHub on its instance's host with a client ID and secret, and s
   // No instance chosen: the WFE says to choose one.
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "choose your DealHub instance's host: service-us2.dealhub.io (US), service-eu2.dealhub.io (EU), api.dealhub.io, or another <name>.dealhub.io host, such as a sandbox's",
+    "Choose your DealHub instance's host: service-us2.dealhub.io (US), service-eu2.dealhub.io (EU), api.dealhub.io, or another <name>.dealhub.io host, such as a sandbox's.",
   );
   // Other asks for the host.
   await form.getByRole("combobox", { name: "Instance" }).click();
@@ -1018,7 +1018,7 @@ test("connects DealHub on its instance's host with a client ID and secret, and s
   await secretField.fill(secret("bad"));
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "DealHub rejected the API token on acme-sandbox.dealhub.io; check the host is your instance's and that the client ID and secret are current (Control Panel › System Settings › API Settings)",
+    "DealHub rejected the API token on acme-sandbox.dealhub.io; check the host is your instance's and that the client ID and secret are current (Control Panel › System Settings › API Settings).",
   );
   await form.getByRole("combobox", { name: "Instance" }).click();
   await page.getByRole("option", { name: /^EU/ }).click();
@@ -1086,12 +1086,12 @@ test("connects Apollo with a scoped API key and says what the key or plan can't 
   await keyField.fill("too-short");
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "enter an Apollo API key, from Settings › Integrations › API Keys in Apollo",
+    "Enter an Apollo API key, from Settings › Integrations › API Keys in Apollo.",
   );
   await keyField.fill(keyOf("bad"));
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "Apollo rejected the API key; make a new one in Settings › Integrations › API Keys and enter it",
+    "Apollo rejected the API key; make a new one in Settings › Integrations › API Keys and enter it.",
   );
   // A Free team reads the rest; sequences and outreach emails need a paid plan.
   await keyField.fill(keyOf("noplan"));
@@ -1165,7 +1165,7 @@ test("connects Atlassian's Jira and Confluence with an API token, and says what 
   await tokenField.fill("ATATT3x-bad-token-WXYZ");
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "Atlassian rejected this email and API token for https://acme.atlassian.net; check both and enter the token again",
+    "Atlassian rejected this email and API token for https://acme.atlassian.net; check both and enter the token again.",
   );
   // An account without Browse users and groups, naming a project the site
   // lacks, reads the rest and says why it can't read those.
@@ -1249,12 +1249,12 @@ test("connects Microsoft 365 with an app registration and says which permission 
   await secretField.fill("short");
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
+    "Paste the client secret's value (not its ID) from the app registration's Certificates & secrets.",
   );
   await secretField.fill(secret("bad"));
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "Microsoft rejected this client secret; check it and paste it again",
+    "Microsoft rejected this client secret; check it and paste it again.",
   );
   // A secret without User.Read.All reads the rest, and says what users need.
   await secretField.fill(secret("nousers"));
@@ -1326,12 +1326,12 @@ test("connects Power BI with a service principal, the tables chosen and why it c
   await secretField.fill("short");
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
+    "Paste the client secret's value (not its ID) from the app registration's Certificates & secrets.",
   );
   await secretField.fill(secret("bad"));
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "Microsoft rejected this client secret; check it and paste it again",
+    "Microsoft rejected this client secret; check it and paste it again.",
   );
   await secretField.fill(secret("nosp"));
   await test();
@@ -1444,7 +1444,7 @@ test("connects Microsoft Teams through a Microsoft 365 app's Teams package", asy
   await secretField.fill(secret("noteams"));
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "reading Teams needs the Team.ReadBasic.All application permission, to list the teams; grant it with admin consent, or turn Teams off",
+    "Reading Teams needs the Team.ReadBasic.All application permission, to list the teams; grant it with admin consent, or turn Teams off.",
   );
   // A package missing from a team and a private channel is a warning.
   await secretField.fill(secret("noinstall"));
@@ -1708,7 +1708,7 @@ test("connects a SQL Server database, saying what a login can't read", async ({
     form.getByRole("button", { name: "Test connection" }).click();
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "SQL Server refused the login; check the user and password, then test again",
+    "SQL Server refused the login; check the user and password, then test again.",
   );
   // The login may see orders but not read it: the test says so.
   await form.getByLabel("Password", { exact: true }).fill(password);
@@ -1994,7 +1994,7 @@ test("connects Amazon Redshift through an IAM role, with its trust, permissions 
     form.getByRole("button", { name: "Test connection" }).click();
   await test();
   await expect(form.getByRole("alert")).toContainText(
-    "the role may not get database credentials; allow redshift-serverless:GetCredentials",
+    "The role may not get database credentials; allow redshift-serverless:GetCredentials",
   );
   // A custom domain can't take a role, and says so before any test.
   await form.getByLabel("Endpoint", { exact: true }).fill("warehouse.acme.com");
@@ -2530,7 +2530,7 @@ test("connects Google Ads with an OAuth client, its manager account and its hist
   await manager.fill("777-777-7777");
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "777-777-7777 is not an account this credential is a user of; use the manager account it was added to",
+    "777-777-7777 is not an account this credential is a user of; use the manager account it was added to.",
   );
   await manager.fill("111-111-1111");
   const history = form.getByLabel("First day of history (optional)");
@@ -2657,12 +2657,12 @@ test("shows the WFE's reasons for bad credentials and unreachable hosts", async 
     .fill("pk_test_publishable");
   await addData(page).getByRole("button", { name: "Test connection" }).click();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "enter a Stripe secret or restricted key (sk_… or rk_…)",
+    "Enter a Stripe secret or restricted key (sk_… or rk_…).",
   );
   await addData(page).getByLabel("Restricted API key").fill("sk_test_badkey42");
   await addData(page).getByRole("button", { name: "Test connection" }).click();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "Stripe rejected this key; check it and test again",
+    "Stripe rejected this key; check it and test again.",
   );
   // No objects were discovered, so there is nothing to connect.
   await expect(
@@ -2683,12 +2683,12 @@ test("shows the WFE's reasons for bad credentials and unreachable hosts", async 
   await form.getByLabel("Password", { exact: true }).fill("wrong");
   await form.getByRole("button", { name: "Test connection" }).click();
   await expect(form.getByRole("alert")).toHaveText(
-    "that host is not on the public internet; Helix can only reach public database hosts",
+    "That host is not on the public internet; Helix can only reach public database hosts.",
   );
   await form.getByLabel("Host", { exact: true }).fill("mysql.example.com");
   await form.getByRole("button", { name: "Test connection" }).click();
   await expect(form.getByRole("alert")).toHaveText(
-    "authentication failed; check the username, password and read permissions, then test again",
+    "Authentication failed; check the username, password and read permissions, then test again.",
   );
   // A database without a certificate Helix can verify: the form says where
   // No TLS is, and with it the test goes through.
@@ -2785,7 +2785,7 @@ test("connects a hosted database from its tile, with its service's guide", async
   // The test can only say it couldn't connect; the hint says why.
   await form.getByRole("button", { name: "Test connection" }).click();
   await expect(form.getByRole("alert")).toHaveText(
-    "could not connect; check the host, port and connection settings, then test again",
+    "Could not connect; check the host, port and connection settings, then test again.",
   );
   await form.getByLabel("Port", { exact: true }).fill("5432");
   await form
@@ -3287,7 +3287,7 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
     .getByRole("button", { name: "Delete connection" })
     .click();
   await expect(page.locator(".hf-toast.is-error")).toContainText(
-    "a sync of this connector is queued or running; delete it once the sync ends",
+    "A sync of this connector is queued or running; delete it once the sync ends.",
   );
   await page
     .getByRole("dialog", { name: "Delete “PostHog”?" })
@@ -3894,7 +3894,7 @@ test("takes an S3 role connection's region when the test asks for it", async ({
   await region.fill("eu-west");
   await form.getByRole("button", { name: "Test connection" }).click();
   await expect(form.getByRole("alert")).toHaveText(
-    "enter the bucket's region, like eu-west-2",
+    "Enter the bucket's region, like eu-west-2.",
   );
   expect((await tested).postDataJSON().config.s3).toEqual({
     bucket: "acme-exports",
@@ -3933,7 +3933,7 @@ test("connects Amazon S3 with an access key once S3 accepts it, and edits it kee
   await form.getByLabel("Secret access key").fill("bad-secret");
   await form.getByRole("button", { name: "Test connection" }).click();
   await expect(form.getByRole("alert")).toHaveText(
-    "S3 rejected the access key; check the key ID and secret",
+    "S3 rejected the access key; check the key ID and secret.",
   );
   await expect(
     form.getByRole("button", { name: /^Connect and sync/ }),
@@ -4022,7 +4022,7 @@ test("keeps a stored S3 role when role access or the kinds are missing, and rena
   );
   await openEdit();
   await expect(edit.getByRole("alert")).toHaveText(
-    "the connector kinds are unavailable",
+    "The connector kinds are unavailable.",
   );
   await expect(edit.getByRole("button", { name: "Save changes" })).toHaveCount(
     0,

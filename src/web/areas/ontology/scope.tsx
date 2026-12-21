@@ -13,7 +13,7 @@ import type {
   ListLoadsResponse,
   ListOntologiesResponse,
 } from "../../../shared/wfe";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -214,7 +214,7 @@ export function OntologyScope() {
           text={
             query.error instanceof ApiError && query.error.status === 404
               ? "It may have been deleted, or it belongs to another workspace."
-              : query.error?.message
+              : errorText(query.error)
           }
           action={
             <span className="on-card-actions">

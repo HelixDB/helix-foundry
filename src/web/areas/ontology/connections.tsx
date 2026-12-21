@@ -33,6 +33,7 @@ import {
 import { ontologyQueries } from "./queries";
 import { ontologyName, useOntology } from "./scope";
 import { useSources } from "./sources";
+import { errorText } from "../../api";
 
 // /ontology/:ontologyId/connections (?status= filters its documents): what
 // the ontology reads, read only. First the connections its current version
@@ -113,7 +114,7 @@ export function ConnectionsPage() {
             <EmptyState
               icon={Cable}
               title="Couldn’t load its connections"
-              text={(version.error || sources.error)?.message}
+              text={errorText(version.error ?? sources.error)}
               action={
                 <Button
                   onClick={() => {
@@ -170,7 +171,7 @@ export function ConnectionsPage() {
           ) : !sets.data ? (
             <p className="dt-note">
               <span role="alert">
-                Couldn’t load the document sets: {sets.error?.message}
+                Couldn’t load the document sets. {errorText(sets.error)}
               </span>{" "}
               <Button
                 size="sm"

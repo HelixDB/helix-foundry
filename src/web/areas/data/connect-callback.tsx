@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { KeyRound, LoaderCircle, TriangleAlert } from "lucide-react";
 import type { ConnectorKindName, ConnectorSignIn } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { ApiError, sentence } from "../../api";
+import { ApiError, errorText } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -142,7 +142,7 @@ export function ConnectCallbackPage() {
             )
           : await settled(entry);
       } catch (e) {
-        setPhase({ kind: "refused", message: sentence((e as Error).message) });
+        setPhase({ kind: "refused", message: errorText(e) });
         return;
       }
       if (s.status === "CONNECTOR_SIGN_IN_STATUS_FINISHING")
@@ -297,7 +297,7 @@ export function ConnectCallbackPage() {
               icon={TriangleAlert}
               tone="danger"
               title={f.title}
-              text={retry.error ? retry.error.message : f.text}
+              text={retry.error ? errorText(retry.error) : f.text}
               action={
                 f.retry === "again" ? (
                   <Button
