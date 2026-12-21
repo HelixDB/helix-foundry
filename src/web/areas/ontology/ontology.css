@@ -1453,6 +1453,11 @@ button.on-stepper-button:hover {
 .on-start-card > .on-card-text {
   min-width: 0;
 }
+/* Each path's drawing heads its card, on the text's left edge. */
+.on-start-card .on-start-art {
+  align-self: flex-start;
+  margin: 2px 0 4px;
+}
 .on-card.on-start-card > .hf-btn {
   align-self: flex-start;
   margin-top: auto;
@@ -1460,6 +1465,10 @@ button.on-stepper-button:hover {
 @media (max-width: 640px) {
   .on-start-cards {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* Both buttons stay above the fold. */
+  .on-start-card .on-start-art {
+    height: 56px;
   }
 }
 .on-start-sample {

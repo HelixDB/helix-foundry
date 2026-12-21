@@ -1872,6 +1872,9 @@
   background: var(--hf-sunken);
   color: var(--hf-text-2);
 }
+.ex-state-art {
+  margin: 0 auto 14px;
+}
 .ex-state.is-red .ex-state-icon {
   background: var(--hf-danger-soft);
   color: var(--hf-danger-text);

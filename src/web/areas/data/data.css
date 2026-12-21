@@ -484,6 +484,11 @@
   color: var(--hf-muted);
   font-size: var(--hf-text-sm);
 }
+/* Over the empty page, the drawing's arrow and page come up to full ink. */
+.hf-empty.is-over .hf-illustration {
+  --hf-ill-primary: 1;
+  --hf-ill-secondary: 0.6;
+}
 :is(.dt-sets, .dt-sets li, .hf-empty).is-over {
   background: var(--hf-accent-soft);
   outline: 1.5px dashed var(--hf-accent);

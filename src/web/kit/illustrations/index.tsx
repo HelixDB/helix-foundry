@@ -24,7 +24,7 @@ export function Illustration({
   className,
 }: {
   name: IllustrationName;
-  // Its height in px; the width follows its drawing.
+  // Its height in px (CSS may set another); the width follows its drawing.
   height?: number;
   className?: string;
 }) {
@@ -38,7 +38,7 @@ export function Illustration({
       focusable="false"
       viewBox={g.viewBox}
       className={cx("hf-illustration", animate && "is-animated", className)}
-      style={{ height }}
+      style={{ "--hf-ill-h": `${height}px` } as CSSProperties}
       fill="none"
       stroke="currentColor"
       strokeWidth={1}

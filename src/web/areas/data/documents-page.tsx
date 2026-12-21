@@ -109,7 +109,7 @@ export function DocumentsPage() {
           />
         ) : !setList.length ? (
           <EmptyState
-            icon={FileText}
+            illustration="no-documents"
             title="No documents yet"
             text={
               manage

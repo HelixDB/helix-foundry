@@ -101,7 +101,7 @@ export function AgentRunsOverview() {
       <section className="au-overview" aria-label="Agent runs">
         {head}
         <EmptyState
-          icon={Zap}
+          illustration="agents"
           title="No agents yet"
           text="Their runs show here: how many succeeded, failed or wait for someone, and what they spent."
           action={

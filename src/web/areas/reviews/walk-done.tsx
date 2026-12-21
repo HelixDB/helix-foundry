@@ -11,7 +11,13 @@
 import { useState, type ReactNode, type Ref } from "react";
 import { Link } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
-import { Button, ButtonLink, formatNumber, plural } from "../../kit";
+import {
+  Button,
+  ButtonLink,
+  Illustration,
+  formatNumber,
+  plural,
+} from "../../kit";
 import { paths } from "../../paths";
 import { useSendsEmail } from "../../workspaces";
 import { useOntology } from "../ontology/scope";
@@ -73,8 +79,19 @@ export function WalkDone({
     return !x || x.kind === "refused" || x.kind === "unconfirmed";
   });
   const covered = of(["covered"]).length;
+  // Only where the walk truly ends (caught up, or nothing to decide) or
+  // waits for cards still being sorted: never over what is left to do.
+  const art =
+    left.length || more
+      ? undefined
+      : indexing
+        ? "cards-sorting"
+        : empty || !skipped.length
+          ? "caught-up"
+          : undefined;
   return (
     <section className="rv-done" aria-labelledby="rv-done-title">
+      {art && <Illustration name={art} height={88} className="rv-done-art" />}
       <div className="rv-done-head">
         <h2 id="rv-done-title" ref={headingRef} tabIndex={-1}>
           {left.length

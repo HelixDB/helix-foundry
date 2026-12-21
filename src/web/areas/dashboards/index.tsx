@@ -117,7 +117,8 @@ function DashboardsPage() {
       <RefreshFailed query={list} />
       {!dashboards.length ? (
         <EmptyState
-          icon={LayoutDashboard}
+          illustration="dashboards"
+          size="lg"
           title="No dashboards yet"
           text={
             canCreate

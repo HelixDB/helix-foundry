@@ -417,6 +417,7 @@
 .hf-illustration {
   display: block;
   flex: none;
+  height: var(--hf-ill-h);
   width: auto;
   max-width: 100%;
   color: var(--hf-illustration);
