@@ -21,7 +21,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useWorkspace, type ShellWorkspace } from "../ui";
-import { cx, useMedia } from "../kit";
+import { cx, rememberFocus, useMedia } from "../kit";
 import { paths } from "../paths";
 import { useShell } from "./context";
 import { linkedSections, paletteSources } from "./nav";
@@ -91,7 +91,7 @@ export function CommandPalette({
   const recents = useMemo(() => readRecents(id), [id]);
   useEffect(() => {
     const el = dialog.current!,
-      previous = document.activeElement as HTMLElement | null;
+      back = rememberFocus(el);
     el.showModal();
     const cancel = (e: Event) => {
       e.preventDefault();
@@ -101,7 +101,7 @@ export function CommandPalette({
     return () => {
       el.removeEventListener("cancel", cancel);
       el.close();
-      previous?.focus();
+      back.restore();
     };
     // Mount-only: the dialog opens once per palette instance.
   }, []);

@@ -13,7 +13,13 @@ import {
 import { Link, useLocation } from "react-router-dom";
 import { PanelRight, SquarePen, X } from "lucide-react";
 import { FOUNDER } from "../../shared/deployment";
-import { SkeletonText, cx, useMedia, useStoredState } from "../kit";
+import {
+  SkeletonText,
+  cx,
+  useDialogDismiss,
+  useMedia,
+  useStoredState,
+} from "../kit";
 import {
   canManage,
   useWorkspace,
@@ -536,6 +542,8 @@ export function Sidebar({
       previewsOn && hovers && !onClose && !onboarding,
       grantee ? sections : [...sections, ...settings],
     );
+  // In the phone's drawer: it closes as the drawer's own controls do.
+  const dismiss = useDialogDismiss();
   const close = onClose && (
     <button
       type="button"
@@ -543,7 +551,7 @@ export function Sidebar({
       aria-label="Close navigation"
       title="Close navigation"
       data-autofocus
-      onClick={onClose}
+      onClick={dismiss ?? onClose}
     >
       <X size={18} aria-hidden />
     </button>

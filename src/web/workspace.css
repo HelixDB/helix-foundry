@@ -404,6 +404,98 @@ textarea {
     transform: none;
   }
 }
+/* Surfaces (kit Menu, Dialog, the command palette). A menu grows from its
+   trigger at .96, never from 0, opaque by 60% of the move; nothing a trigger
+   opened fades from the middle. --hf-ease-spring is the critically damped
+   spring kit/motion.ts opens on, as a linear() curve where it is supported. */
+:root {
+  --hf-ease-spring: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@supports (animation-timing-function: linear(0, 1)) {
+  :root {
+    --hf-ease-spring: linear(
+      0,
+      0.0106,
+      0.0384,
+      0.0783,
+      0.1263,
+      0.1793,
+      0.2348,
+      0.2912,
+      0.347,
+      0.4012,
+      0.4533,
+      0.5026,
+      0.549,
+      0.5922,
+      0.6322,
+      0.6691,
+      0.703,
+      0.7339,
+      0.762,
+      0.7875,
+      0.8106,
+      0.8314,
+      0.8501,
+      0.8669,
+      0.882,
+      0.8954,
+      0.9074,
+      0.9182,
+      0.9277,
+      0.9362,
+      0.9437,
+      0.9504,
+      0.9563,
+      0.9615,
+      0.9662,
+      0.9703,
+      0.9739,
+      0.9771,
+      0.9799,
+      0.9823,
+      0.9845,
+      0.9864,
+      0.9881,
+      0.9896,
+      0.9909,
+      0.992,
+      0.993,
+      0.9939,
+      0.9947,
+      0.9954,
+      0.9959,
+      0.9965,
+      0.9969,
+      0.9973,
+      0.9976,
+      0.9979,
+      0.9982,
+      0.9984,
+      0.9986,
+      0.9988,
+      1
+    );
+  }
+}
+@keyframes hf-surface-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+  60% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+@keyframes hf-fade {
+  from {
+    opacity: 0;
+  }
+}
 .hf-spin {
   animation: hf-spin 0.9s linear infinite;
 }

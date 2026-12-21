@@ -686,6 +686,7 @@ export function Shell({
                 title="Navigation"
                 hideTitle
                 variant="drawer"
+                side="left"
                 className={cx("hf-nav-drawer", panel && "has-panel")}
                 onClose={closeDrawer}
               >
