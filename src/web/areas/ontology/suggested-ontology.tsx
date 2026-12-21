@@ -687,7 +687,12 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
     drawn.current = v;
     const s = stage.current,
       f = frame.current;
-    if (s) s.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.k})`;
+    // Whole device pixels: a stage at a fractional offset draws its cards'
+    // text between pixels, soft wherever the browser composites them.
+    const px = (n: number) =>
+      Math.round(n * devicePixelRatio) / devicePixelRatio;
+    if (s)
+      s.style.transform = `translate(${px(v.x)}px, ${px(v.y)}px) scale(${v.k})`;
     if (f) {
       f.style.backgroundPosition = `${v.x}px ${v.y}px`;
       f.style.backgroundSize = `${20 * v.k}px ${20 * v.k}px`;
