@@ -33,6 +33,7 @@ import {
   ConfirmDialog,
   ContextMenu,
   DropdownMenu,
+  IconButton,
   MenuItem,
   MenuLabel,
   MenuSeparator,
@@ -301,6 +302,7 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
       side={t.id === side}
       onNavigate={onNavigate}
       edit={edit}
+      menuOpen={menu?.id === t.id}
       onMenu={(at) => setMenu({ id: t.id, title: t.title, at })}
       onDrag={(e) => {
         if (!e) return void (setDragging(null), setOver(null));
@@ -598,13 +600,20 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
-/** One of Founder's threads in the sidebar: a link, dragged to move it. */
+/**
+ * One of Founder's threads in the sidebar: a link, dragged to move it, with
+ * its menu on a right-click, the ContextMenu key or Shift+F10, its More
+ * button (shown while the row is hovered or focused, and always on a touch
+ * screen) and, on a touch screen, a long press: iOS fires no contextmenu on
+ * a held link (it previews the link instead), and drags nothing to drop.
+ */
 function ThreadRow({
   t,
   to,
   open,
   side,
   edit,
+  menuOpen,
   onNavigate,
   onMenu,
   onDrag,
@@ -615,16 +624,35 @@ function ThreadRow({
   side: boolean;
   // Founder at Edit: the row drags to move it.
   edit: boolean;
+  // Its menu is open.
+  menuOpen: boolean;
   onNavigate?: () => void;
   onMenu: (at: ContextMenuAt) => void;
   // A drag starting (its event), or ending (null).
   onDrag: (e: DragEvent | null) => void;
 }) {
+  const touch = useMedia("(hover: none)");
+  // A finger held still for LONG_PRESS opens the menu where it is; the
+  // click its lift then sends doesn't open the thread.
+  const press = useRef<{ x: number; y: number; timer: number } | null>(null),
+    pressed = useRef(false);
+  const release = () => {
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = null;
+  };
+  useEffect(() => release, []);
   return (
-    <li>
+    <li className="ak-thread-row">
       <Link
         to={to}
-        onClick={onNavigate}
+        onClick={(e) => {
+          if (pressed.current) {
+            pressed.current = false;
+            e.preventDefault();
+            return;
+          }
+          onNavigate?.();
+        }}
         className={cx(
           "ak-thread",
           "ak-thread--line",
@@ -633,9 +661,34 @@ function ThreadRow({
         )}
         aria-current={open ? "page" : undefined}
         title={t.title}
-        draggable={edit}
+        draggable={edit && !touch}
         onDragStart={onDrag}
         onDragEnd={() => onDrag(null)}
+        onPointerDown={(e) => {
+          pressed.current = false;
+          if (e.pointerType !== "touch") return;
+          const el = e.currentTarget,
+            x = e.clientX,
+            y = e.clientY;
+          release();
+          press.current = {
+            x,
+            y,
+            timer: window.setTimeout(() => {
+              press.current = null;
+              pressed.current = true;
+              navigator.vibrate?.(10);
+              onMenu({ x, y, from: el });
+            }, LONG_PRESS),
+          };
+        }}
+        onPointerMove={(e) => {
+          const p = press.current;
+          // A scroll of the list, not a press.
+          if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8) release();
+        }}
+        onPointerUp={release}
+        onPointerCancel={release}
         {...contextMenuTrigger(onMenu)}
       >
         <span className="ak-thread-title">{t.title}</span>
@@ -648,9 +701,27 @@ function ThreadRow({
           <RelativeTime value={t.last} compact className="ak-thread-when" />
         )}
       </Link>
+      {/* A sibling of the link: a button can't sit inside it. */}
+      <IconButton
+        size="sm"
+        icon={MoreHorizontal}
+        label={`More actions for ${t.title}`}
+        className="ak-thread-more"
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onClick={(e) => {
+          // Its press closed the open menu already.
+          if (menuOpen) return;
+          const r = e.currentTarget.getBoundingClientRect();
+          onMenu({ x: r.left, y: r.bottom + 4, from: e.currentTarget });
+        }}
+      />
     </li>
   );
 }
+
+// How long a finger rests on a thread before its menu opens.
+const LONG_PRESS = 500;
 
 /** A group's folder row: open or close it, and its menu (Rename, Delete group). */
 function GroupHead({

@@ -124,6 +124,52 @@
   font-size: var(--hf-text-xs);
   font-variant-numeric: tabular-nums;
 }
+/* A thread's More button, beside its link (a button can't sit in it): over
+   its time while the row is hovered or focused, or its menu open; always
+   there on a touch screen, which has no hover, past the time. A held
+   finger opens the menu, not iOS's link preview or a text selection. */
+.ak-thread-row {
+  position: relative;
+}
+.ak-thread-more {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  translate: 0 -50%;
+  opacity: 0;
+}
+.ak-thread-row:hover .ak-thread-more,
+.ak-thread-row:focus-within .ak-thread-more,
+.ak-thread-more[aria-expanded="true"] {
+  opacity: 1;
+}
+.ak-thread-row:is(:hover, :focus-within, :has([aria-expanded="true"]))
+  .ak-thread--line {
+  padding-right: 36px;
+}
+.ak-thread-row:is(:hover, :focus-within, :has([aria-expanded="true"]))
+  .ak-thread--line
+  > :not(.ak-thread-title) {
+  display: none;
+}
+@media (hover: none) {
+  .ak-thread--line {
+    -webkit-touch-callout: none;
+    user-select: none;
+  }
+  .ak-thread-more {
+    opacity: 1;
+  }
+  .ak-thread-row .ak-thread--line {
+    padding-right: 40px;
+  }
+  .ak-thread-row .ak-thread--line > :not(.ak-thread-title) {
+    display: revert-layer;
+  }
+  .ak-folder-more {
+    opacity: 1;
+  }
+}
 .ak-thread.is-side {
   background: color-mix(in srgb, var(--hf-selected) 50%, transparent);
   color: var(--hf-text);
