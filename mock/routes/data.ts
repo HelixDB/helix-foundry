@@ -48,6 +48,7 @@ import {
   MAX_ROWS_PER_TABLE,
   addSlackFeedMessage,
   amazonSecretPair,
+  ebaySecretParts,
   discover,
   documentStreams,
   hint,
@@ -976,6 +977,17 @@ function responseConfig(
         ...settings.amazonSeller,
         clientSecret: "",
         refreshToken: "",
+      },
+    };
+  if ("ebay" in settings)
+    return {
+      ebay: {
+        clientId: settings.ebay.clientId || "",
+        clientSecret: "",
+        refreshToken: "",
+        signingPrivateKey: "",
+        signingJwe: "",
+        historyStart: settings.ebay.historyStart || "",
       },
     };
   if ("salesforce" in settings)
@@ -2127,6 +2139,15 @@ export const dataRoutes: MockRoute[] = [
             // Both blank keep the stored pair; one alone is refused.
             kept = !part.clientSecret && !part.refreshToken;
             if (kept) Object.assign(part, amazonSecretPair(c.source.secret));
+          } else if (c.kind === "ebay") {
+            // Every secret blank keeps the stored one; any typed replaces
+            // it whole, as EbaySecret seals them together.
+            kept =
+              !part.clientSecret &&
+              !part.refreshToken &&
+              !part.signingPrivateKey &&
+              !part.signingJwe;
+            if (kept) Object.assign(part, ebaySecretParts(c.source.secret));
           } else if (c.kind === "databricks") {
             // The secret sits in the auth the request chose: an OAuth
             // secret or a token.
