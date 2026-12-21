@@ -80,9 +80,9 @@ const DROPDOWN_MIN_WIDTH = 320;
 const VIEWPORT_GUTTER = 8;
 
 const VIA_LABEL: Record<SearchHit["via"], string> = {
-  id: "id",
-  text: "text index",
-  contains: "contains",
+  id: "ID",
+  text: "Text index",
+  contains: "Contains",
 };
 
 export function ExplorerSearch({
@@ -448,7 +448,7 @@ export function ExplorerSearch({
                     </span>
                     {item.kind === "hit" && (
                       <span className="ex-value-chip">
-                        {isLoaded(node.id) ? "loaded" : VIA_LABEL[item.hit.via]}
+                        {isLoaded(node.id) ? "Loaded" : VIA_LABEL[item.hit.via]}
                       </span>
                     )}
                   </div>
