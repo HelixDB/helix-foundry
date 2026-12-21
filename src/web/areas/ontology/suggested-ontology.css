@@ -128,8 +128,10 @@
   cursor: grab;
   /* A finger moves the schema only along an axis it can move on (the frame
      sets is-pan-x and is-pan-y from its view); along any other the page
-     scrolls. A pinch is always the frame's: no value here lets the browser
-     zoom. Read as each touch starts, so it holds before any script runs. */
+     scrolls. Read as each touch starts, so it holds before any script
+     runs. No value here lets the browser zoom, but a pinch whose centre
+     drifts could still read as a pan: the frame cancels a second finger's
+     touches itself (SchemaFrame), so a pinch is the frame's. */
   touch-action: pan-x pan-y;
   user-select: none;
 }

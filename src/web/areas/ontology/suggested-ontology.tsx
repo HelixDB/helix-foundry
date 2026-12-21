@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import { Link } from "react-router-dom";
@@ -711,8 +710,9 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
     setMoved(v);
     if (port) paint(v ? clamp(v, size, port) : fit(size, port));
   };
-  // Runs `step` each frame (it says whether to go on), then rests at `rest`.
-  const animate = (step: (dt: number) => boolean, rest: View | null) => {
+  // Runs `step` each frame (it says whether to go on), then rests where
+  // `rest` says once it has stopped.
+  const animate = (step: (dt: number) => boolean, rest: () => View | null) => {
     stop();
     owned.current = true;
     let last = performance.now();
@@ -720,7 +720,7 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
       const dt = Math.min(64, now - last);
       last = now;
       if (step(dt)) motion.current = requestAnimationFrame(tick);
-      else settle(rest);
+      else settle(rest());
     };
     motion.current = requestAnimationFrame(tick);
   };
@@ -746,15 +746,18 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
     setMoved(rest);
     const at = { ...from },
       speed = { x: 0, y: 0, k: 0 };
-    animate((dt) => {
-      for (const p of ["x", "y", "k"] as const)
-        [at[p], speed[p]] = damp(at[p], speed[p], to[p], dt, OMEGA);
-      paint(at);
-      return (
-        Math.abs(at.x - to.x) + Math.abs(at.y - to.y) > 0.3 ||
-        Math.abs(at.k - to.k) > 0.0005
-      );
-    }, rest);
+    animate(
+      (dt) => {
+        for (const p of ["x", "y", "k"] as const)
+          [at[p], speed[p]] = damp(at[p], speed[p], to[p], dt, OMEGA);
+        paint(at);
+        return (
+          Math.abs(at.x - to.x) + Math.abs(at.y - to.y) > 0.3 ||
+          Math.abs(at.k - to.k) > 0.0005
+        );
+      },
+      () => rest,
+    );
   };
   // Where a glide in flight is going, else where the schema rests: a
   // second press goes on from the first.
@@ -782,6 +785,16 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
     const at = { ...from },
       speed = { x: v[0], y: v[1] },
       lim = limits(from.k, size, port);
+    // Where its momentum carries it, inside its limits: what a key or a
+    // button pressed mid-glide goes on from (aim).
+    const carry = -1 / Math.log(RATE) / 1000;
+    setMoved(
+      clamp(
+        { x: from.x + v[0] * carry, y: from.y + v[1] * carry, k: from.k },
+        size,
+        port,
+      ),
+    );
     animate(
       (dt) => {
         let going = false;
@@ -805,7 +818,8 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
         paint(at);
         return going;
       },
-      clamp(at, size, port),
+      // Where it came to rest, read once it has.
+      () => clamp(at, size, port),
     );
   };
   useEffect(() => () => cancelAnimationFrame(motion.current), []);
@@ -849,9 +863,10 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
     if (!el) return;
     const wheel = (e: WheelEvent) => {
       const { port } = live.current,
-        // A scroll catches a glide where it is.
-        view = (motion.current && drawn.current) || live.current.view;
-      if (!view || !port || gesture.current) return;
+        // A scroll catches a glide, or a press that caught one, where it is.
+        view = (owned.current && drawn.current) || live.current.view;
+      // A drag holds the schema; a press that hasn't moved yet doesn't.
+      if (!view || !port || gesture.current?.moved) return;
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? port.h : 1;
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
@@ -863,6 +878,8 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
             e.clientY - box.top,
           ]),
         );
+        // A press still held drags on from here.
+        if (gesture.current) begin();
         return;
       }
       const next = clamp(
@@ -873,9 +890,21 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
       if (next.x === view.x && next.y === view.y) return;
       e.preventDefault();
       settle(next);
+      if (gesture.current) begin();
+    };
+    // A second finger's touches are the frame's pinch: the browser takes
+    // none of them for a pan, whichever ways one finger may scroll the page.
+    const touch = (e: TouchEvent) => {
+      if (e.touches.length > 1 && e.cancelable) e.preventDefault();
     };
     el.addEventListener("wheel", wheel, { passive: false });
-    return () => el.removeEventListener("wheel", wheel);
+    el.addEventListener("touchstart", touch, { passive: false });
+    el.addEventListener("touchmove", touch, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", wheel);
+      el.removeEventListener("touchstart", touch);
+      el.removeEventListener("touchmove", touch);
+    };
   }, [size.w, size.h]);
 
   // One pointer drags, two pinch; a drag past 4px swallows the click it
@@ -934,7 +963,9 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
       samples: ps.length > 1 ? [] : [[performance.now(), ...from]],
     };
   };
-  const end = (e: ReactPointerEvent) => {
+  // A pointer lifts, is cancelled, or loses its capture (then like a
+  // cancel: no momentum, and back inside the limits).
+  const end = (e: { pointerId: number; type: string }) => {
     if (!pointers.current.delete(e.pointerId)) return;
     const g = gesture.current;
     dragged.current = !!g?.moved;
@@ -956,7 +987,7 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
           return r.x !== shown.x || r.y !== shown.y;
         })(),
       v: Point =
-        e.type === "pointercancel" || past || g.samples.length < 2
+        e.type !== "pointerup" || past || g.samples.length < 2
           ? [0, 0]
           : [
               velocity(
@@ -970,6 +1001,19 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
             ];
     release(shown, v);
   };
+  // A press let go outside the frame before it became a drag (nothing has
+  // captured it yet) ends there too, so no gesture is left held.
+  useEffect(() => {
+    const up = (e: PointerEvent) => {
+      if (pointers.current.has(e.pointerId)) end(e);
+    };
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => {
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+  }, [size.w, size.h]);
   // Which ways a finger moves the schema: along any other, the page scrolls
   // (touch-action, read as a touch starts).
   const can = view && port ? pans(view.k, size, port) : null;
@@ -1047,6 +1091,11 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
       }}
       onPointerUp={end}
       onPointerCancel={end}
+      // The frame's own capture only: a touch's implicit capture by the
+      // card it pressed is lost as the frame takes it.
+      onLostPointerCapture={(e) => {
+        if (e.target === e.currentTarget) end(e);
+      }}
       onClickCapture={(e) => {
         if (!dragged.current) return;
         dragged.current = false;
