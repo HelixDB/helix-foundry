@@ -76,6 +76,16 @@ func (s *reloadStore) ListFoundryLoadSubgraphs(_ context.Context, _ *foundrymode
 	return s.rows, s.rowsErr
 }
 
+// A grantee here holds no grants, and no load records its tables'
+// snapshots: GetFoundryLoad reads both for a grantee's load.
+func (s *reloadStore) ListFoundryAccessGrants(context.Context, string, []access.Principal) ([]foundrymodel.FoundryAccessGrant, error) {
+	return nil, nil
+}
+
+func (s *reloadStore) ListFoundryLoadSources(context.Context, []string) (map[string][]foundrymodel.FoundryLoadSource, error) {
+	return nil, nil
+}
+
 // reloadOntologyTOML declares core (Customer) and billing (Invoice): both
 // read the customers table, billing the invoices table too.
 const reloadOntologyTOML = `
