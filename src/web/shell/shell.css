@@ -1124,6 +1124,11 @@ main.hf-main:focus {
   height: 100%;
   padding: 0;
 }
+/* Its lists scroll up and down; a flick sideways closes it (kit Dialog). */
+:is(.hf-nav-drawer, .hf-assistant-drawer)
+  :is(.hf-sidebar-inner, .hf-nav, .hf-sidebar-section, .hf-side-body, .ag-log) {
+  touch-action: pan-y pinch-zoom;
+}
 /* With a section's panel: the rail and the panel side by side. */
 .hf-nav-drawer.has-panel.hf-dialog--drawer {
   width: min(340px, 92vw);

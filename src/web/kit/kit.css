@@ -884,14 +884,19 @@
 .hf-dialog::backdrop {
   background: var(--hf-overlay);
 }
-/* A dialog's exit, after it left the top layer (Dialog.tsx): still drawn where
-   it was, over the page, with its backdrop's tint, taking no pointer. */
+/* A dialog's exit, after it left the modal top layer (Dialog.tsx): still drawn
+   where it was, over the page (a popover's top layer, else a z-index), with
+   its backdrop's tint, taking no pointer. A popover's own backdrop stays
+   clear: the tint fades with the card. */
 .hf-dialog[data-closing] {
   display: block;
   position: fixed;
   inset: 0;
   z-index: 1000;
   pointer-events: none;
+}
+.hf-dialog[data-closing]::backdrop {
+  background: none;
 }
 .hf-dialog[data-closing]::before {
   content: "";
@@ -966,13 +971,18 @@
   margin: 0 auto 0 0;
 }
 /* A drawer's card follows a finger sideways (Dialog.tsx); the browser keeps
-   the vertical pan, so what is inside still scrolls. */
+   the vertical pan and pinch zoom, so what is inside still scrolls. A
+   touch's action is settled at the nearest scroller, so a drawer's content
+   that scrolls up and down says so too (the shell's drawers name theirs);
+   one that scrolls sideways keeps its own pan. */
+.hf-dialog--drawer :is(.hf-dialog-card, .hf-dialog-body) {
+  touch-action: pan-y pinch-zoom;
+}
 .hf-dialog--drawer .hf-dialog-card {
   height: 100%;
   max-height: none;
   border-radius: 0;
   border-width: 0 0 0 1px;
-  touch-action: pan-y;
 }
 .hf-dialog--drawer[data-side="left"] .hf-dialog-card {
   border-width: 0 1px 0 0;

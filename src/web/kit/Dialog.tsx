@@ -115,15 +115,27 @@ export function Dialog({
     // Where the last press began: a text selection that starts in a field
     // and ends over the backdrop keeps the dialog (and what was typed).
     pressed = useRef<EventTarget | null>(null),
-    // Runs the exit, then onClose; a second call closes at once.
+    // Runs the exit, then onClose; a second call hurries the exit.
     leave = useRef<(release?: Release) => void>(() => close.current()),
+    // The dialog's own moves (its enter, a drag's settle, its exit, and the
+    // backdrop's), never what its content animates (a spinner, a skeleton).
+    motion = useRef<Animation[]>([]),
     drag = useRef<Drag | null>(null),
     // A drag past a few pixels isn't a click on what it started on.
     dragged = useRef(false);
   close.current = onClose;
   fallback.current = returnFocus;
   const drawer = variant === "drawer",
-    sign = side === "left" ? -1 : 1;
+    sign = side === "left" ? -1 : 1,
+    moving = () =>
+      motion.current.filter(
+        (a) => a.playState === "running" || a.playState === "paused",
+      ),
+    moved = (...a: (Animation | undefined)[]) =>
+      void (motion.current = [
+        ...moving(),
+        ...a.filter((m): m is Animation => !!m),
+      ]);
   useLayoutEffect(() => {
     if (preview) return;
     const el = ref.current!,
@@ -190,34 +202,53 @@ export function Dialog({
               { opacity: 1, offset: 0.6 },
               { scale: 1 },
             ];
-    card.animate(frames, { duration: D, easing });
-    fadeBackdrop(el, [0, 1], D, easing);
+    const enter = card.animate(frames, { duration: D, easing });
+    moved(enter, fadeBackdrop(el, [0, 1], D, easing));
 
-    let leaving = false;
+    // Unmounted (the caller closed it, or a new one replaced it): an exit
+    // still landing calls no onClose.
+    let leaving = false,
+      gone = false;
+    const hurry = () => moving().forEach((a) => a.finish());
     const now = (e: KeyboardEvent) => {
-      if (e.key === "Escape")
-        el.getAnimations({ subtree: true }).forEach((a) => a.finish());
+      if (e.key === "Escape") hurry();
     };
     leave.current = (release) => {
-      if (leaving) return close.current();
+      if (leaving) return hurry();
       leaving = true;
       const behind = getComputedStyle(el, "::backdrop").opacity,
         shade = behind ? +behind : 1,
-        // A drawer caught mid-enter leaves from where it is.
+        // Caught mid-enter, it turns back from where it is, the way it came.
+        entering = !release && enter.playState === "running",
+        // A drawer caught mid-settle leaves from where it is.
         pos =
           release?.pos ??
           (card.getBoundingClientRect().left -
             el.getBoundingClientRect().left) *
             sign;
-      el.getAnimations({ subtree: true }).forEach((a) => a.cancel());
-      if (drawer && pos) card.style.translate = `${pos * sign}px 0`;
-      // Out of the top layer, so the page wakes and focus goes back now;
-      // the closing dialog stays drawn (kit.css: [data-closing]) and takes
-      // neither focus nor a click.
+      moving().forEach((a) => a !== enter && a.cancel());
+      if (!entering) enter.cancel();
+      // Where it is now: content that loaded, or an error shown, since it
+      // opened changed its height.
+      const T = boxOf(card),
+        r = T.r ?? 0;
+      if (drawer && pos && !entering)
+        card.style.translate = `${pos * sign}px 0`;
+      // Out of the modal top layer, so the page wakes and focus goes back
+      // now. It stays in the top layer as a manual popover, so a nested
+      // dialog leaves over the one under it (without the Popover API,
+      // kit.css's [data-closing] keeps it over the page), and takes neither
+      // focus nor a click.
       el.dataset.closing = "";
       el.inert = true;
       el.setAttribute("aria-hidden", "true");
       el.close();
+      try {
+        el.popover = "manual";
+        el.showPopover();
+      } catch {
+        /* no Popover API */
+      }
       back.restore();
       const to = back.trigger && boxOf(back.trigger),
         into = !drawer && !!to && onScreen(to),
@@ -234,7 +265,13 @@ export function Dialog({
               : 140,
         thrown =
           drawer && release && !red && glide(T.width - release.pos, release.v),
-        timing = thrown || { duration: D, easing: red ? "linear" : RETURN },
+        // Turning back takes 0.7 of the time it had run.
+        timing = entering
+          ? {
+              duration: Math.round(Number(enter.currentTime) * 0.7),
+              easing: "linear",
+            }
+          : thrown || { duration: D, easing: red ? "linear" : RETURN },
         exit: Keyframe[] = red
           ? [{ opacity: 1 }, { opacity: 0 }]
           : drawer
@@ -256,19 +293,25 @@ export function Dialog({
                   { opacity: 1, offset: 0.6 },
                   { ...grownFrom(to, T), transformOrigin: "0 0", opacity: 0 },
                 ]
-              : [{}, { scale: 0.96, opacity: 0 }],
-        out = [
-          card.animate(exit, { ...timing, fill: "forwards" }),
-          el.animate([{ opacity: shade }, { opacity: 0 }], {
-            ...timing,
-            fill: "forwards",
-            pseudoElement: "::before",
-          }),
-        ];
+              : [{}, { scale: 0.96, opacity: 0 }];
+      if (entering) {
+        // Held at its start once back there, until it unmounts.
+        enter.effect?.updateTiming({ fill: "both" });
+        enter.updatePlaybackRate(-1 / 0.7);
+      }
+      const out = [
+        entering ? enter : card.animate(exit, { ...timing, fill: "forwards" }),
+        el.animate([{ opacity: shade }, { opacity: 0 }], {
+          ...timing,
+          fill: "forwards",
+          pseudoElement: "::before",
+        }),
+      ];
+      moved(...out);
       document.addEventListener("keydown", now);
       void Promise.allSettled(out.map((a) => a.finished)).then(() => {
         document.removeEventListener("keydown", now);
-        close.current();
+        if (!gone) close.current();
       });
     };
     const cancel = (e: Event) => {
@@ -277,6 +320,7 @@ export function Dialog({
     };
     el.addEventListener("cancel", cancel);
     return () => {
+      gone = true;
       el.removeEventListener("cancel", cancel);
       document.removeEventListener("keydown", now);
       if (!leaving) {
@@ -319,12 +363,12 @@ export function Dialog({
       )
         return;
     const el = ref.current!,
-      moving = el.getAnimations({ subtree: true }),
+      flying = moving(),
       start =
         (card.getBoundingClientRect().left - el.getBoundingClientRect().left) *
         sign;
     // Caught mid-flight: it stops where it is and follows from there.
-    moving.forEach((a) => a.cancel());
+    flying.forEach((a) => a.cancel());
     card.style.translate = start ? `${start * sign}px 0` : "";
     drag.current = {
       id: e.pointerId,
@@ -333,10 +377,10 @@ export function Dialog({
       start,
       w: card.offsetWidth,
       pos: start,
-      live: moving.length > 0,
+      live: flying.length > 0,
       samples: [[e.timeStamp, e.clientX * sign]],
     };
-    if (moving.length) follow(card, drag.current);
+    if (flying.length) follow(card, drag.current);
   };
   const follow = (card: HTMLElement, g: Drag) => {
     g.live = true;
@@ -344,6 +388,7 @@ export function Dialog({
     card.dataset.dragging = "";
     g.backdrop = fadeBackdrop(ref.current!, [1, 0], 1000, "linear");
     g.backdrop?.pause();
+    moved(g.backdrop);
   };
   const move = (e: PointerEvent<HTMLDivElement>) => {
     const g = drag.current;
@@ -381,12 +426,14 @@ export function Dialog({
       ? { duration: 0, easing: "linear" }
       : glide(-g.pos, v);
     card.style.translate = "";
-    card.animate({ translate: [`${g.pos * sign}px 0`, "0 0"] }, back);
-    fadeBackdrop(
-      ref.current!,
-      [1 - Math.min(1, Math.max(0, g.pos / g.w)), 1],
-      back.duration,
-      back.easing,
+    moved(
+      card.animate({ translate: [`${g.pos * sign}px 0`, "0 0"] }, back),
+      fadeBackdrop(
+        ref.current!,
+        [1 - Math.min(1, Math.max(0, g.pos / g.w)), 1],
+        back.duration,
+        back.easing,
+      ),
     );
   };
 
