@@ -8,6 +8,7 @@ import {
   shownRows,
   type GridColumn,
 } from "@/web/kit/DataGrid";
+import { FilterSelect } from "@/web/kit/Toolbar";
 
 // The kit's grid: one growing column or a shared slack, the row a key moves
 // to (never past either end), the rows drawn with the focused one kept, and
@@ -151,5 +152,26 @@ describe("DataGrid", () => {
     expect(render()).toContain(
       '<span role="status" class="hf-sr-only"></span>',
     );
+  });
+});
+
+// A filter shows its label on a phone unless its value names itself.
+describe("FilterSelect", () => {
+  const html = (compactLabel?: boolean) =>
+    renderToStaticMarkup(
+      createElement(FilterSelect, {
+        label: "Kind",
+        value: "",
+        onChange: () => {},
+        options: [{ value: "", label: "Any" }],
+        compactLabel,
+      }),
+    );
+  it("keeps the label for a value such as Any", () => {
+    expect(html()).not.toContain("is-compact-label");
+    expect(html()).toContain('class="hf-filter-label">Kind<');
+  });
+  it("lets a self-naming value take the pill when asked", () => {
+    expect(html(true)).toContain("hf-filter-select is-compact-label");
   });
 });

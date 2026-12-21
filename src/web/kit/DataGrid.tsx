@@ -168,6 +168,18 @@ const CONTROL =
 // What a row's Tab order holds.
 const FOCUSABLE =
   "a[href],button,input,select,textarea,summary,[tabindex]:not([data-row])";
+// Only the active row's own controls are in the Tab order: Tab goes from
+// the row into them, then on out of the grid.
+const rove = (root: HTMLElement) =>
+  root.querySelectorAll<HTMLElement>("[data-row]").forEach((row) => {
+    const open = row.tabIndex === 0;
+    row.querySelectorAll<HTMLElement>(FOCUSABLE).forEach((c) => {
+      const own = (c.dataset.gridTab ??= c.getAttribute("tabindex") ?? "");
+      if (!open) c.tabIndex = -1;
+      else if (own) c.setAttribute("tabindex", own);
+      else c.removeAttribute("tabindex");
+    });
+  });
 // Where arrow keys belong to the control (a caret, a list).
 const OWN_ARROWS =
   "input:not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable],[role=combobox],[role=listbox],[role=menu],[role=slider]";
@@ -404,27 +416,52 @@ export function DataGrid<Row extends Record<string, any>>({
     pending.current = { index: i, col };
     setFocused({ key: keyOf(sorted[i], i), index: i });
   };
+  // Whether the focus is in the grid (or a portal a row opened, as its
+  // menu): when the row holding it goes (deleted, filtered out, a refetch),
+  // the row that took its place takes the focus rather than the page.
+  const within = useRef(false);
+  const watch = useRef<MutationObserver | null>(null);
   useLayoutEffect(() => {
-    // Only the active row's own controls are in the Tab order: Tab goes
-    // from the row into them, then on out of the grid.
-    scroller.current
-      ?.querySelectorAll<HTMLElement>("[data-row]")
-      .forEach((row) => {
-        const open = row.tabIndex === 0;
-        row.querySelectorAll<HTMLElement>(FOCUSABLE).forEach((c) => {
-          const own = (c.dataset.gridTab ??= c.getAttribute("tabindex") ?? "");
-          if (!open) c.tabIndex = -1;
-          else if (own) c.setAttribute("tabindex", own);
-          else c.removeAttribute("tabindex");
-        });
-      });
+    const el = scroller.current;
+    if (!el) return;
+    rove(el);
+    // Its own changes aren't news to the observer below.
+    watch.current?.takeRecords();
     const want = pending.current,
       row = want && rowEl(want.index);
     if (row) {
       pending.current = null;
       focusIn(row, want.col);
-    }
+    } else if (
+      within.current &&
+      active >= 0 &&
+      !loading &&
+      (!document.activeElement || document.activeElement === document.body)
+    )
+      moveTo(active);
   });
+  // A cell that draws a control of its own accord (a Retry, a lazy menu)
+  // keeps the rule too, without waiting for the grid to render again.
+  useEffect(() => {
+    const el = inner.current;
+    if (!el) return;
+    const observer = new MutationObserver(() => {
+      if (!scroller.current) return;
+      rove(scroller.current);
+      observer.takeRecords();
+    });
+    observer.observe(el, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["tabindex", "href"],
+    });
+    watch.current = observer;
+    return () => {
+      observer.disconnect();
+      watch.current = null;
+    };
+  }, []);
 
   // The sort buttons are one more Tab stop: Left and Right move between
   // them, Down goes to the rows, and Up from the first row comes back.
@@ -463,7 +500,13 @@ export function DataGrid<Row extends Record<string, any>>({
     if (!row.contains(target) || e.defaultPrevented) return;
     const plain = !e.altKey && !e.ctrlKey && !e.metaKey;
     if (target !== row) {
-      if (e.key === "Escape") return row.focus();
+      if (e.key === "Escape") {
+        // Stepping out of a cell is all Escape does: a second one reaches
+        // the dialog or panel around the grid.
+        e.preventDefault();
+        e.stopPropagation();
+        return row.focus();
+      }
       if (!plain || target.closest(OWN_ARROWS)) return;
       // Arrows from a row's control go to the same column's control in the
       // next row (a checkbox list, a column of Open buttons).
@@ -645,6 +688,19 @@ export function DataGrid<Row extends Record<string, any>>({
           }
           onScroll={onScroll}
           onPointerOver={tip}
+          onFocus={() => (within.current = true)}
+          onBlur={(e) => {
+            const gone = e.target;
+            if (e.relatedTarget && scroller.current?.contains(e.relatedTarget))
+              return;
+            // A row's own focus that leaves with it (unmounted) stays ours;
+            // a click on the page, a Tab out or a dialog don't.
+            if (e.relatedTarget) within.current = false;
+            else
+              queueMicrotask(
+                () => gone.isConnected && (within.current = false),
+              );
+          }}
         >
           <div ref={inner} className="hf-grid-inner" style={{ minWidth }}>
             <div
