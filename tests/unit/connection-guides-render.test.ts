@@ -448,6 +448,31 @@ describe("SaaS guides", () => {
     expect(text(markup)).toContain("at most 50,000 records in one search");
   });
 
+  it("eBay lists the scopes its token needs, and the signing key EU and UK sellers need", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("ebay"));
+    expect(hrefs(markup)).toEqual([
+      "https://developer.ebay.com/my/keys",
+      "https://developer.ebay.com/api-docs/static/oauth-tokens.html",
+      "https://developer.ebay.com/api-docs/developer/key-management/overview.html",
+    ]);
+    for (const scope of [
+      "commerce.identity.readonly",
+      "sell.fulfillment.readonly",
+      "sell.payment.dispute",
+      "sell.finances",
+      "commerce.feedback.readonly",
+      "sell.return.read",
+      "sell.cancellation.read",
+      "sell.inquiry.read",
+    ])
+      expect(text(markup)).toContain(scope);
+    expect(text(markup)).toContain("Production");
+    expect(text(markup)).toContain("User Tokens");
+    expect(text(markup)).toContain("the EU or the UK");
+    expect(text(markup)).toContain("18 months");
+  });
+
   it("Granola offers a workspace key first, linking both keys' pages", async () => {
     const t = await load();
     const markup = t.guide(t.form("granola"));

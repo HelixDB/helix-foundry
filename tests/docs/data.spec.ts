@@ -272,6 +272,7 @@ test("data: each connector's form", async ({ page }) => {
       "Amazon Seller Central",
       { "LWA client identifier": "amzn1.application-oa2-client.DocsExample" },
     ],
+    ["eBay", { "App ID (Client ID)": "DocsExample-PRD-0a1b2c3d" }],
     ["sevdesk", { "API token": "DocsExample" }],
     ["DealHub", { "Client ID": "DocsExampleId" }],
     ["Apollo", { "API key": "DocsExample" }],
