@@ -222,7 +222,11 @@ function GenerationCard({
       ending={handoff && !fresh ? null : generationEnding(g, o)}
     >
       {progress && (
-        <ProgressBar progress={progress} label={`Progress of ${name}`} />
+        <ProgressBar
+          progress={progress}
+          id={job.id}
+          label={`Progress of ${name}`}
+        />
       )}
     </Card>
   );
@@ -283,7 +287,11 @@ function LoadCard({
       ending={loadEnding(l, o, summary?.loadId === l.id ? summary : undefined)}
     >
       {progress && (
-        <ProgressBar progress={progress} label={`Progress of ${name}’s load`} />
+        <ProgressBar
+          progress={progress}
+          id={live?.id}
+          label={`Progress of ${name}’s load`}
+        />
       )}
     </Card>
   );

@@ -659,6 +659,7 @@ export function LiveLoad() {
       {progress && !starting && !indexing && !paused && (
         <ProgressBar
           progress={progress}
+          id={job.id}
           label={`Progress of ${ontologyName(ontology)}’s load`}
         />
       )}
@@ -1461,8 +1462,16 @@ export function LoadPage({ loadId }: { loadId: string }) {
     ...documentSetQueries.list(id),
     enabled: !!l?.documentSets?.some((s) => (s.notRead || 0) > 0),
   });
+  // A job this page saw running keeps its bar once it succeeds, so the bar
+  // finishes before it fades.
+  const ran = useRef("");
+  if (j && isLiveJob(j)) ran.current = j.id;
   const now = useNow(tick(isLiveJob(j))),
-    progress = useLoadJobProgress(isLiveJob(j) ? j : undefined);
+    progress = useLoadJobProgress(
+      j && (isLiveJob(j) || (j.status === "succeeded" && ran.current === j.id))
+        ? j
+        : undefined,
+    );
   const version = useQuery({
     ...ontologyQueries.version(id, o, l?.versionId || ""),
     enabled: !!l?.versionId,
@@ -1848,6 +1857,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
           <ProgressBar
             className="on-progress--page"
             progress={progress}
+            id={j?.id}
             label={`Progress of ${loadVersion(l)}`}
           />
         )}

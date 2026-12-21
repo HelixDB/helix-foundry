@@ -297,6 +297,7 @@ export function LiveGeneration() {
   const bar = progress && (
     <ProgressBar
       progress={progress}
+      id={live.id}
       label={`Progress of ${ontologyName(ontology)}`}
     />
   );

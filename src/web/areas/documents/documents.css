@@ -60,10 +60,9 @@
   margin-top: 4px;
   font-size: var(--hf-text-sm);
 }
-.dc-upload progress {
-  width: 100%;
+.dc-upload-progress {
   height: 4px;
-  accent-color: var(--hf-accent);
+  margin-top: 4px;
 }
 .dc-doc-name {
   display: flex;

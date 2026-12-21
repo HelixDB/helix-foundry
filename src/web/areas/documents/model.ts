@@ -474,6 +474,36 @@ export type UploadStep =
   // `retry`: false when the file itself can't be uploaded.
   | { step: "failed"; error: string; retry: boolean };
 
+/**
+ * How far an upload has got, as one line for every step: checking the file
+ * holds 0–5%, sending its bytes 5–85% (measured), completing 85–100%. A
+ * step with nothing to measure has no value and creeps through its stretch.
+ *
+ * @example
+ * uploadProgress({ step: "uploading", loaded: 50, total: 100 })
+ * // { value: 0.45, span: [0.05, 0.85] }
+ */
+export function uploadProgress(s: UploadStep): {
+  value: number | null;
+  span: readonly [number, number] | null;
+} {
+  switch (s.step) {
+    case "checking":
+      return { value: null, span: [0, 0.05] };
+    case "uploading":
+      return {
+        value: 0.05 + 0.8 * (s.total ? Math.min(1, s.loaded / s.total) : 0),
+        span: [0.05, 0.85],
+      };
+    case "completing":
+      return { value: null, span: [0.85, 1] };
+    case "done":
+      return { value: 1, span: null };
+    case "failed":
+      return { value: null, span: null };
+  }
+}
+
 /** The step in a few words, for its card. */
 export function uploadText(s: UploadStep): string {
   switch (s.step) {

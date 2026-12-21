@@ -80,3 +80,5 @@ export {
 } from "./hooks";
 export type { ColumnKind, DateFormat } from "./util";
 export { RelativeTime } from "./Time";
+export { ProgressLine } from "./Progress";
+export type { ProgressLineProps } from "./Progress";

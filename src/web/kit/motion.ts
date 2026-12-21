@@ -174,3 +174,49 @@ export const onScreen = (b: Box) =>
   b.left + b.width > 0 &&
   b.top < innerHeight &&
   b.left < innerWidth;
+
+/**
+ * One step of a critically damped spring toward `target`, exactly: where it
+ * is (`x`) and how fast it moves (`v`, per second) after `dt` ms, at a pace of
+ * `omega` per second (14 settles in about 300 ms). It never oscillates.
+ *
+ * @example
+ * damp(0, 0, 1, 1000, 14) // [≈1, ≈0]
+ */
+export function damp(
+  x: number,
+  v: number,
+  target: number,
+  dt: number,
+  omega: number,
+): [number, number] {
+  const t = dt / 1000,
+    d = x - target,
+    e = Math.exp(-omega * t),
+    c = v + omega * d;
+  return [target + (d + c * t) * e, (v - omega * c * t) * e];
+}
+
+/**
+ * Where a progress line's target creeps to while no news comes: half the
+ * way left to `cap` every `pace` ms, so it slows down and never arrives.
+ *
+ * @example
+ * creep(0, 0.9, 2000, 2000) // 0.45
+ */
+export const creep = (target: number, cap: number, dt: number, pace: number) =>
+  target < cap ? cap - (cap - target) * 2 ** (-dt / pace) : target;
+
+/**
+ * A position held between `min` and `max`, rubber-banded past either: what
+ * a drag shows where a rest would clamp it (`dim` is the frame's size).
+ *
+ * @example
+ * band(-50, 0, 100, 400) // ≈ −25.7: about half the pull, less the further
+ */
+export const band = (x: number, min: number, max: number, dim: number) =>
+  x < min
+    ? min + rubber(x - min, dim)
+    : x > max
+      ? max + rubber(x - max, dim)
+      : x;

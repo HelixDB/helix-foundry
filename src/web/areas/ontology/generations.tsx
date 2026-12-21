@@ -109,8 +109,21 @@ export function GenerationPage({ generationId }: { generationId: string }) {
     mailed = useSendsEmail();
   const query = useQuery(ontologyQueries.generation(id, o, generationId));
   const g = query.data?.generation;
+  // A generation this page saw running keeps its bar once it succeeds, so
+  // the bar finishes before it fades.
+  const ran = useRef("");
+  if (g && isLive(g)) ran.current = g.id;
   const now = useNow(tick(isLive(g))),
-    progress = useGenerationProgress(id, o, isLive(g) ? g : undefined);
+    progress = useGenerationProgress(
+      id,
+      o,
+      g &&
+        (isLive(g) ||
+          (g.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" &&
+            ran.current === g.id))
+        ? g
+        : undefined,
+    );
   const sources = useSources(g?.tables),
     // Try again tells API sources from connectors by their kind, and their
     // own sets from other sets.
@@ -596,6 +609,7 @@ export function GenerationPage({ generationId }: { generationId: string }) {
           <ProgressBar
             className="on-progress--page"
             progress={progress}
+            id={g.id}
             label={`Progress of ${title}`}
           />
         )}

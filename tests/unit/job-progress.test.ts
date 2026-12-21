@@ -57,6 +57,7 @@ describe("a load job's bar", () => {
   it("waits at the start while queued, and is full once it succeeded", () => {
     expect(loadProgress(job({ status: "queued" }), undefined, T0)).toEqual({
       fraction: 0,
+      span: null,
       remainingMs: null,
       overdue: false,
       elapsedMs: 0,
@@ -88,6 +89,15 @@ describe("a load job's bar", () => {
       remainingMs: null,
       step: "Loading tables",
     });
+    // Its bar creeps through the tables' share instead: never back to the
+    // provisioning phase's 5%, never into the documents' stretch.
+    expect(tables.span?.[0]).toBeCloseTo(0.05);
+    expect(tables.span?.[1]).toBeCloseTo(0.35);
+    // Each phase's stretch starts where the one before ended.
+    expect(loadProgress(job({}), undefined, T0).span).toEqual([0, 0.05]);
+    expect(
+      loadProgress(job({ phase: "finishing" }), undefined, T0).span?.[1],
+    ).toBeCloseTo(0.95);
     // Never full before it succeeded.
     expect(
       loadProgress(job({ phase: "finishing" }), undefined, T0).fraction,
@@ -112,6 +122,7 @@ describe("a load job's bar", () => {
     // 10 documents read in the minute since first seen: 20 left, 2 minutes.
     expect(loadProgress(reading, { at: T0, done: 10 }, T0 + MIN)).toEqual({
       fraction: expect.closeTo(0.35 + 0.55 / 2),
+      span: [0.35, 0.9],
       remainingMs: 2 * MIN,
       overdue: false,
       elapsedMs: MIN,
@@ -215,6 +226,7 @@ describe("a generation's bar", () => {
   it("runs against its expected time, and says when it runs past it", () => {
     expect(generationProgress(gen({}), 15 * MIN, T0 + 5 * MIN)).toEqual({
       fraction: 1 / 3,
+      span: null,
       remainingMs: 10 * MIN,
       overdue: false,
       elapsedMs: 5 * MIN,
@@ -311,6 +323,7 @@ describe("a draft's agent", () => {
       // The bar still runs against the usual time: the caps say nothing of
       // when a draft is done.
       fraction: 1 / 3,
+      span: null,
       remainingMs: 10 * MIN,
       overdue: false,
       elapsedMs: 5 * MIN,
@@ -525,7 +538,13 @@ describe("the time in words", () => {
   });
 
   it("puts the time left first, then that it's late, then the time so far", () => {
-    const base = { fraction: 0.5, overdue: false, elapsedMs: 0, step: "" };
+    const base = {
+      fraction: 0.5,
+      span: null,
+      overdue: false,
+      elapsedMs: 0,
+      step: "",
+    };
     expect(progressLine({ ...base, remainingMs: 2 * MIN })).toBe(
       "About 2 min left",
     );

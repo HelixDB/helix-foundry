@@ -1644,30 +1644,6 @@ button.on-stepper-button:hover {
   gap: 6px;
   margin-top: 8px;
 }
-.on-progress-track {
-  position: relative;
-  height: 6px;
-  overflow: hidden;
-  border-radius: var(--hf-radius-pill);
-  background: var(--hf-sunken);
-}
-.on-progress-fill {
-  height: 100%;
-  border-radius: inherit;
-  background: var(--hf-accent);
-  transition: width 0.6s ease;
-}
-.on-progress-fill.is-indeterminate {
-  width: 100%;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    var(--hf-accent) 50%,
-    transparent 100%
-  );
-  background-size: 200% 100%;
-  animation: hf-shimmer 1.6s linear infinite;
-}
 .on-progress-line {
   display: flex;
   flex-wrap: wrap;

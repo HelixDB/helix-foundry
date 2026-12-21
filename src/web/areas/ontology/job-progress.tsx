@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { SELF_HOSTED } from "../../../shared/deployment";
 import type { GraphJob, OntologyGeneration } from "../../../shared/wfe";
-import { cx, useNow } from "../../kit";
+import { ProgressLine, cx, useNow } from "../../kit";
 import { ontologyQueries } from "./queries";
 import {
   expectedDuration,
@@ -63,43 +63,37 @@ export function useGenerationProgress(
     : null;
 }
 
-/** The bar: its step, then the time left or so far. */
+/**
+ * The bar: its step, then the time left or so far. `id` names the job, so
+ * the bar never shows less than it has for it (a retry queued again, the
+ * dock's card and the page drawing the same job), and finishes before it
+ * fades once the job is done.
+ */
 export function ProgressBar({
   progress,
+  id,
   label,
   className,
 }: {
   progress: JobProgress;
+  id?: string;
   // What is in progress, for screen readers ("Drafting Sales graph").
   label: string;
   className?: string;
 }) {
-  const pct =
-      progress.fraction === null
-        ? undefined
-        : Math.round(progress.fraction * 100),
-    line = progressLine(progress);
+  const line = progressLine(progress);
   return (
     <div className={cx("on-progress", className)}>
-      <div
-        className="on-progress-track"
-        role="progressbar"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={pct}
-        aria-valuetext={[progress.step, line].filter(Boolean).join(". ")}
-      >
-        <div
-          className={cx(
-            "on-progress-fill",
-            pct === undefined && "is-indeterminate",
-          )}
-          style={
-            pct === undefined ? undefined : { width: `${Math.max(pct, 2)}%` }
-          }
-        />
-      </div>
+      <ProgressLine
+        id={id}
+        value={progress.fraction}
+        span={progress.span}
+        // A load's phases take minutes: its creep goes half the way left
+        // every 20 s.
+        pace={20_000}
+        label={label}
+        valueText={[progress.step, line].filter(Boolean).join(". ")}
+      />
       <p className="on-progress-line">
         <span>{progress.step}</span>
         {line && <span className="on-progress-time">{line}</span>}
