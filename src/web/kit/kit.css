@@ -588,8 +588,8 @@
 }
 
 /* Skeleton: one soft band of light sweeps every bone in step (its
-   background is fixed to the viewport, and each bone starts at the same
-   point of the cycle, --hf-sheen-at). A bone fades in only past 300 ms, so
+   background is fixed to the viewport, and Skeleton pins every sweep to the
+   document's clock). A bone fades in only past 300 ms, so
    a fast load never flashes one. A line bone is one line box tall, its bar
    centred in it, so lines of bones are exactly the text's height. */
 .hf-skeleton {
@@ -628,11 +628,10 @@
   .hf-skeleton:not(.is-line) {
     animation:
       hf-skeleton-in 200ms 300ms both,
-      hf-sheen 1.6s cubic-bezier(0.4, 0, 0.6, 1) var(--hf-sheen-at, 0s) infinite;
+      hf-sheen 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
   }
   .hf-skeleton.is-line::before {
-    animation: hf-sheen 1.6s cubic-bezier(0.4, 0, 0.6, 1) var(--hf-sheen-at, 0s)
-      infinite;
+    animation: hf-sheen 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
   }
 }
 @media (prefers-reduced-motion: reduce) {

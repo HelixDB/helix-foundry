@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Inbox, type LucideIcon } from "lucide-react";
 import { Illustration, type IllustrationName } from "./illustrations";
 import { cx } from "./util";
@@ -173,9 +173,6 @@ export function Skeleton({
   radius?: number;
   className?: string;
 }) {
-  // Every bone starts its sweep at the same point of the cycle, however late
-  // it mounts, so the band crosses them all as one.
-  const [at] = useState(() => `${-Math.round(performance.now() % 1600)}ms`);
   return (
     <span
       aria-hidden
@@ -184,18 +181,19 @@ export function Skeleton({
         height === undefined && "is-line",
         className,
       )}
-      style={
-        {
-          width,
-          height,
-          borderRadius: radius,
-          "--hf-sheen-at": at,
-        } as CSSProperties
-      }
+      style={{ width, height, borderRadius: radius }}
+      // Every sweep, however late its bone mounts or restarts (a line made a
+      // box, a change of motion setting), is pinned to the document's clock,
+      // so the band crosses them all as one. Its first frame can be out of
+      // step, unseen: a bone is still fading in.
+      onAnimationStart={(e) => {
+        if (e.animationName !== "hf-sheen") return;
+        for (const a of e.currentTarget.getAnimations({ subtree: true }))
+          if ((a as CSSAnimation).animationName === "hf-sheen") a.startTime = 0;
+      }}
     />
   );
 }
-// Lines of text loading: N lines are N line heights, the last one shorter.
 export function SkeletonText({ lines = 3 }: { lines?: number }) {
   return (
     <div className="hf-skeleton-text" role="status" aria-label="Loading">
