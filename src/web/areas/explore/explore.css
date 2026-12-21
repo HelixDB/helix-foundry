@@ -734,7 +734,7 @@
 .ex-side.is-right {
   border-left: 1px solid var(--hf-border);
 }
-/* The canvas keeps its least width (CANVAS_MIN in DatabaseExplorer.tsx)
+/* The canvas keeps its least width (CANVAS_MIN in useExplorerLayout.ts)
    beside docked columns, which give way toward their own minimum first;
    where even that doesn't fit, the inspector lies over the canvas. */
 .ex-body:has(> .ex-side:not(.is-over)) > .ex-main {

@@ -90,6 +90,10 @@ import {
   type ExpandOptions,
 } from "./useExplorerGraph";
 import {
+  CANVAS_MIN,
+  INSPECTOR_BOUNDS,
+  RAIL_BOUNDS,
+  inspectorOver,
   useCoarsePointer,
   usePane,
   useViewportMode,
@@ -164,14 +168,9 @@ export interface DatabaseExplorerProps {
 // The canvas only redraws for its own props; parent renders (search, inspector) shouldn't reach it.
 const MemoGraphCanvas = memo(GraphCanvas);
 
-const RAIL_BOUNDS = { min: 208, max: 400 },
-  RAIL_DEFAULT = 256;
-const INSPECTOR_BOUNDS = { min: 300, max: 520 },
+const RAIL_DEFAULT = 256,
   INSPECTOR_DEFAULT = 360;
 const LAPTOP_INSPECTOR_WIDTH = 320;
-// What the canvas always keeps beside the inspector and labels: where it
-// can't, the inspector lies over it instead (as on a tablet).
-const CANVAS_MIN = 360;
 const DEGREE_DELAY_MS = 180;
 const DEEP_LINK_SETTLE_MS = 1200;
 
@@ -766,15 +765,11 @@ export function DatabaseExplorer({
     const body = bodyRef.current;
     if (!body || !inspectorColumn) return;
     const measure = () =>
-      setCramped(
-        body.clientWidth - (railRef.current?.offsetWidth ?? 0) - CANVAS_MIN <
-          INSPECTOR_BOUNDS.min,
-      );
+      setCramped(inspectorOver(body.clientWidth, railColumn));
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(body);
-    if (railRef.current) observer.observe(railRef.current);
     return () => observer.disconnect();
   }, [inspectorColumn, railColumn]);
   // How wide one column may be, read as a drag or a key starts: what the

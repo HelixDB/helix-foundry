@@ -2,7 +2,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Splitter } from "@/web/kit/Splitter";
-import { usePane } from "@/web/areas/explore/explorer/useExplorerLayout";
+import {
+  inspectorOver,
+  usePane,
+} from "@/web/areas/explore/explorer/useExplorerLayout";
 
 // The kit's Splitter as a screen reader meets it, and the Explorer's panes
 // restored from storage in their first render (no flash of the defaults).
@@ -88,5 +91,16 @@ describe("usePane", () => {
     expect(renderToStaticMarkup(createElement(Width, { id: "bad" }))).toBe(
       "<i>true 360</i>",
     );
+  });
+});
+
+describe("inspectorOver", () => {
+  it("lies over the canvas only where the labels' least width leaves no room", () => {
+    // 208 labels + 360 canvas + 300 inspector.
+    expect(inspectorOver(868, true)).toBe(false);
+    expect(inspectorOver(867, true)).toBe(true);
+    // Without the labels column, the canvas and inspector alone.
+    expect(inspectorOver(660, false)).toBe(false);
+    expect(inspectorOver(659, false)).toBe(true);
   });
 });

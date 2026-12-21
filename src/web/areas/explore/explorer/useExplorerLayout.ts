@@ -58,6 +58,26 @@ export function useCoarsePointer(): boolean {
   );
 }
 
+/** The labels' and the inspector's widths, as a drag or a key may set them. */
+export const RAIL_BOUNDS = { min: 208, max: 400 },
+  INSPECTOR_BOUNDS = { min: 300, max: 520 },
+  // What the canvas always keeps beside the inspector and labels: where it
+  // can't, the inspector lies over it instead (as on a tablet).
+  CANVAS_MIN = 360;
+
+/**
+ * Whether the inspector lies over the canvas in a body this wide: where
+ * even the labels' least width (CSS shrinks them so far, whatever width
+ * they keep) leaves the inspector less than its own beside the canvas's.
+ * Measured against that least width, not the labels' rendered one, which
+ * grows back once the inspector is over: so it docks again where it left.
+ *
+ * @example inspectorOver(867, true) // true
+ * @example inspectorOver(868, true) // false
+ */
+export const inspectorOver = (body: number, labels: boolean) =>
+  body - (labels ? RAIL_BOUNDS.min : 0) - CANVAS_MIN < INSPECTOR_BOUNDS.min;
+
 export interface PaneState extends StoredPane {
   setOpen: (open: boolean | ((open: boolean) => boolean)) => void;
   setWidth: (width: number) => void;
