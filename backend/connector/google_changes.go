@@ -219,6 +219,15 @@ var errFilesReset = errors.New("google: the files table is read in full")
 // renamed or moved within the scope keeps its row, and a folder changed
 // outside the scope stays out of it.
 //
+// Each row's folder_path names the folders that hold the file
+// (googlePaths), looked up as the read meets them, each once: past
+// googleFolderLookups the files table is reset. Drive reports a folder
+// renamed or moved, and not the files under it, whose folder_path then
+// changes: so any folder a change shows, with or without a scope, has what
+// it holds listed again (walk), each file and folder under it as a change,
+// at most once a read. That costs a page per 1,000 of them and per 25
+// folders among them, no more than a full read lists of them.
+//
 // The files table is reset, and read in full, when there is no cursor; when
 // the shared drives the user can read changed (one joined has no token; one
 // left, or whose feed is refused now, takes its files out of the full read's
@@ -232,13 +241,18 @@ var errFilesReset = errors.New("google: the files table is read in full")
 // refused, one the user can't read, keeps none and asks again at each read:
 // still refused, it changes nothing.
 func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor, w ChangeWriter) (*googleFilesCursor, error) {
+	// kept are the folders the scope keeps; nil without a folder scope.
+	var kept map[string]bool
+	var in func(string) bool
+	if c.settings.Folders != nil {
+		in = func(id string) bool { return kept[id] }
+	}
+	c.paths = newGooglePaths(c.lookFolder, in)
 	drives, err := c.drives(ctx)
 	if err != nil {
 		return nil, err
 	}
 	reset := ""
-	// kept are the folders the scope keeps; nil without a folder scope.
-	var kept map[string]bool
 	switch {
 	case prev == nil || prev.User == "":
 		reset = "the table has no change cursor yet"
@@ -263,10 +277,23 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 	// pending are the documents to offer, by id, as last shown: a file's
 	// own, and the removal of what another stream holds of it.
 	pending := map[string][]googleDoc{}
+	// rewalked are the folders whose files this read listed again, and every
+	// folder under them.
+	rewalked := map[string]bool{}
 	// upsert writes the row of file id, f as Drive shows it, not in the trash.
 	upsert := func(id string, f map[string]any) error {
 		delete(pending, id)
-		row, doc, err := googleFile(id, f)
+		c.paths.note(id, f)
+		parent, _ := firstOf(f["parents"]).(string)
+		path, err := c.paths.of(ctx, parent)
+		if errors.Is(err, errGoogleFolderLookups) {
+			reset = fmt.Sprintf("more than %d folders would be looked up for the files' folder paths", googleFolderLookups)
+			return errFilesReset
+		}
+		if err != nil {
+			return err
+		}
+		row, doc, err := googleFile(id, f, path)
 		if err != nil {
 			return err
 		}
@@ -302,26 +329,43 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 			was := kept[id] // a folder's, never a file's
 			parent, _ := firstOf(f["parents"]).(string)
 			in = in && (kept[parent] || folder && slices.Contains(c.settings.Folders.IDs, id))
-			switch {
-			case was && !in:
+			if was && !in {
 				reset = "folder " + id + " left the Drive folders read"
 				return errFilesReset
-			case folder && !was && in:
-				kept[id] = true
-				drive, _ := f["driveId"].(string)
-				err := c.walk(ctx, drive, []string{id}, kept, false, upsert)
-				switch {
-				case errors.Is(err, errNoAccess):
-					reset = "folder " + id + " joined the Drive folders read"
-					return errFilesReset
-				case err != nil:
-					return err
-				}
 			}
 		}
 		if !in {
 			delete(pending, id)
 			return w.Delete("files", map[string]any{"file_id": id})
+		}
+		if folder && !rewalked[id] {
+			// What it holds is listed again: a folder new to the scope adds
+			// its files, and one renamed or moved changes their folder_path.
+			joined := kept != nil && !kept[id]
+			if kept != nil {
+				kept[id] = true
+			}
+			rewalked[id] = true
+			c.paths.note(id, f)
+			drive, _ := f["driveId"].(string)
+			err := c.walk(ctx, drive, []string{id}, rewalked, false, func(id string, f map[string]any) error {
+				if kept != nil && f["mimeType"] == googleFolderType {
+					kept[id] = true
+				}
+				return upsert(id, f)
+			})
+			switch {
+			case errors.Is(err, errFilesReset):
+				return err
+			case errors.Is(err, errNoAccess) && joined:
+				reset = "folder " + id + " joined the Drive folders read"
+				return errFilesReset
+			case errors.Is(err, errNoAccess):
+				reset = "Drive refused to list what folder " + id + " holds"
+				return errFilesReset
+			case err != nil:
+				return err
+			}
 		}
 		return upsert(id, f)
 	}
