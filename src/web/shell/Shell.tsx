@@ -3,6 +3,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -39,6 +40,15 @@ import {
   sectionPanels,
 } from "./nav";
 import { recordRecent } from "./recents";
+import { focusVisit } from "../kit/focus";
+import {
+  SPOTS_KEY,
+  arrival,
+  keepSpot,
+  readSpots,
+  type Followed,
+  type Spot,
+} from "./route-memory";
 import {
   EMPTY_TRAIL,
   backFrom,
@@ -87,33 +97,205 @@ const dockFailed = (
   </p>
 );
 
-// Says where a navigation landed. When the old page took focus with it, focus
-// moves to the new page's heading so keyboard users continue from there.
-function RouteAnnouncer() {
-  const { pathname } = useLocation(),
+// What a URL change does to scroll and focus (route-memory.ts): a new page
+// starts at the top (or its #hash) and focus lands on its heading, for the
+// visit, its title said politely 100 ms later; Back and Forward put the page
+// where it was left, focus on the control that was followed; a change of the
+// query alone (a tab, a filter) moves neither. Focus moves only from where
+// the navigation left it (<body>, the old page, the sidebar, a menu, the
+// palette): never out of Founder's dock, a section sidebar's tree, a dialog
+// the new page opened or what the new page focused itself.
+function RouteFocus() {
+  const location = useLocation(),
+    type = useNavigationType(),
     [text, setText] = useState(""),
-    first = useRef(true);
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    // Lazy pages render a moment later.
-    const timer = setTimeout(() => {
-      const heading = document.querySelector<HTMLElement>("#main h1");
-      setText(
-        heading?.textContent?.trim() ||
-          document.title.replace(/ · Helix Foundry$/, ""),
+    prev = useRef(location),
+    // The current entry's scroll offset, as last scrolled: by the time a new
+    // page renders, the document may have clamped it.
+    y = useRef(0),
+    // The control the current page was last pressed on, to find on Back.
+    followed = useRef<Followed | undefined>(undefined);
+  const save = useCallback((key: string) => {
+    try {
+      const spots = readSpots(sessionStorage.getItem(SPOTS_KEY));
+      sessionStorage.setItem(
+        SPOTS_KEY,
+        JSON.stringify(
+          keepSpot(spots, key, {
+            y: y.current,
+            ...(followed.current && { followed: followed.current }),
+          }),
+        ),
       );
-      const active = document.activeElement;
-      if (heading && (!active || active === document.body)) {
-        if (!heading.hasAttribute("tabindex"))
-          heading.setAttribute("tabindex", "-1");
-        heading.focus({ preventScroll: true });
-      }
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [pathname]);
+    } catch {
+      // Storage blocked: Back starts at the top.
+    }
+  }, []);
+  useEffect(() => {
+    const manual = "scrollRestoration" in history;
+    if (manual) history.scrollRestoration = "manual";
+    const scrolled = () => (y.current = window.scrollY);
+    const press = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key !== "Enter" && e.key !== " ")
+        return;
+      const el = e.target instanceof Element ? e.target : null;
+      if (!el?.closest("#main, .hf-section-panel")) return;
+      const keyed = el.closest<HTMLElement>("[data-focus-key]"),
+        link = el.closest("a[href]"),
+        id = el.closest("[id]")?.id;
+      followed.current = keyed?.dataset.focusKey
+        ? { by: "key", value: keyed.dataset.focusKey }
+        : link
+          ? { by: "href", value: link.getAttribute("href")! }
+          : id && id !== "main"
+            ? { by: "id", value: id }
+            : undefined;
+    };
+    const left = () => save(prev.current.key);
+    window.addEventListener("scroll", scrolled, { passive: true });
+    document.addEventListener("pointerdown", press, true);
+    document.addEventListener("keydown", press, true);
+    window.addEventListener("pagehide", left);
+    return () => {
+      if (manual) history.scrollRestoration = "auto";
+      window.removeEventListener("scroll", scrolled);
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("keydown", press, true);
+      window.removeEventListener("pagehide", left);
+    };
+  }, [save]);
+  useLayoutEffect(() => {
+    const from = prev.current;
+    if (from.key === location.key) return;
+    prev.current = location;
+    save(from.key);
+    followed.current = undefined;
+    let spots: Record<string, Spot> = {};
+    try {
+      spots = readSpots(sessionStorage.getItem(SPOTS_KEY));
+    } catch {
+      // Storage blocked: nothing to restore.
+    }
+    const next = arrival(from, location, type, spots);
+    if (next.kind === "same") return;
+    const before = document.activeElement,
+      start = performance.now(),
+      wanted = next.kind === "back" ? next.spot?.followed : undefined;
+    let frame = 0,
+      timer: ReturnType<typeof setTimeout> | undefined,
+      done = false,
+      // Stops the restore once the reader scrolls themselves.
+      reader = false;
+    // Where the page starts: the top, its #hash, or, on Back, where it was
+    // left, once the page is tall enough to hold it (its rows may arrive a
+    // few frames later).
+    if (next.kind === "new") {
+      window.scrollTo(0, 0);
+      y.current = 0;
+    } else {
+      const target = next.spot?.y ?? 0;
+      const place = (n: number) => {
+        if (reader) return;
+        const room = document.documentElement.scrollHeight - window.innerHeight;
+        if (room >= target || n >= 180) {
+          window.scrollTo(0, Math.min(target, Math.max(room, 0)));
+          y.current = window.scrollY;
+        } else frame = requestAnimationFrame(() => place(n + 1));
+      };
+      place(0);
+    }
+    const stop = () => (reader = true);
+    window.addEventListener("wheel", stop, { passive: true, once: true });
+    window.addEventListener("touchstart", stop, { passive: true, once: true });
+    const main = document.getElementById("main");
+    const find = () => {
+      if (next.kind === "new" && next.hash && !reader)
+        document.getElementById(next.hash)?.scrollIntoView();
+      const heading = [
+          ...(main?.querySelectorAll<HTMLElement>("h1") ?? []),
+        ].find((h) => h.textContent?.trim()),
+        by = (f: Followed) =>
+          f.by === "id"
+            ? document.getElementById(f.value)
+            : document.querySelector<HTMLElement>(
+                `:is(#main, .hf-section-panel) ${
+                  f.by === "key"
+                    ? `[data-focus-key="${CSS.escape(f.value)}"]`
+                    : `a[href="${CSS.escape(f.value)}"]`
+                }`,
+              ),
+        back = wanted && by(wanted),
+        waited = performance.now() - start;
+      // On Back, the control followed, if it shows within a moment; else
+      // the heading; else, after a while, the page itself.
+      return back?.getClientRects().length
+        ? back
+        : (!wanted || waited > 600) && heading
+          ? heading
+          : waited > 3000
+            ? main
+            : null;
+    };
+    const land = () => {
+      const target = find();
+      if (!target) return false;
+      done = true;
+      observer.disconnect();
+      clearTimeout(timer);
+      const active = document.activeElement,
+        // The new page, or the reader, focused something of its own.
+        moved =
+          active instanceof HTMLElement &&
+          active !== before &&
+          active !== document.body &&
+          active.isConnected &&
+          !!main?.contains(active),
+        kept =
+          moved ||
+          // A tree in a section's sidebar (the documents) is browsed from
+          // the keyboard: Enter opens a row's page and the row keeps focus.
+          !!active?.closest(
+            ".hf-assistant, .hf-assistant-drawer, .hf-section-panel [role=tree]",
+          ) ||
+          !!document.querySelector(
+            "dialog:modal:not(.hf-palette, .hf-nav-drawer)",
+          );
+      if (!kept) focusVisit(target);
+      timer = setTimeout(
+        () =>
+          setText(
+            [...(main?.querySelectorAll("h1") ?? [])]
+              .map((h) => h.textContent?.trim())
+              .find(Boolean) || document.title.replace(/ · Helix Foundry$/, ""),
+          ),
+        100,
+      );
+      return true;
+    };
+    // After the frame, so a palette or menu that closed with the navigation
+    // has put its focus back first.
+    const observer = new MutationObserver(() => land());
+    frame = requestAnimationFrame(() => {
+      if (land()) return;
+      if (main)
+        observer.observe(main, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+        });
+      const tick = () => {
+        if (!done && !land()) timer = setTimeout(tick, 300);
+      };
+      timer = setTimeout(tick, 300);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      observer.disconnect();
+      window.removeEventListener("wheel", stop);
+      window.removeEventListener("touchstart", stop);
+    };
+  }, [location, type, save]);
   return (
     <div className="hf-sr-only" aria-live="polite" aria-atomic="true">
       {text}
@@ -537,7 +719,23 @@ export function Shell({
     <ShellContext.Provider value={shell}>
       <PanelSlotContext.Provider value={slot}>
         <PageVisitContext.Provider value={visit}>
-          <a className="hf-skip" href="#main">
+          {/* Lands on the page's heading (the main box only when it has
+              none), with no #main left in the URL. */}
+          <a
+            className="hf-skip"
+            href="#main"
+            onClick={(e) => {
+              e.preventDefault();
+              const main = document.getElementById("main");
+              const target =
+                [...(main?.querySelectorAll<HTMLElement>("h1") ?? [])].find(
+                  (h) => h.textContent?.trim(),
+                ) ?? main;
+              if (!target) return;
+              focusVisit(target);
+              target.scrollIntoView({ block: "nearest" });
+            }}
+          >
             Skip to content
           </a>
           {ShellBanner && (
@@ -663,7 +861,7 @@ export function Shell({
                 </ChromeBoundary>
               </Dialog>
             )}
-            <RouteAnnouncer />
+            <RouteFocus />
             {palette && (
               <ChromeBoundary
                 name="Command palette"
