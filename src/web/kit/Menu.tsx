@@ -268,7 +268,7 @@ export function DropdownMenu({
           id={id}
           role="menu"
           popover="manual"
-          aria-label={label}
+          aria-label={open ? label : undefined}
           className={cx("hf-menu-popover", `is-${align}`, `is-${side}`)}
           onKeyDown={onKey}
         >
@@ -573,7 +573,8 @@ export function Select<V extends string>({
   className,
   align = "start",
 }: {
-  // Accessible name of the trigger and the list.
+  // Accessible name of the trigger and the open list (a list leaving after
+  // it closed has none, so the name finds the trigger alone).
   label: string;
   value: V;
   onChange: (value: V) => void;
@@ -682,7 +683,7 @@ export function Select<V extends string>({
           id={id}
           role="listbox"
           popover="manual"
-          aria-label={label}
+          aria-label={open ? label : undefined}
           className={cx(
             "hf-menu-popover",
             "hf-select-popover",

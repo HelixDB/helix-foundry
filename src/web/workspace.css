@@ -366,6 +366,12 @@ html {
   letter-spacing: var(--hf-tracking);
   font-variation-settings: "wdth" var(--hf-width);
 }
+/* A page that fills the viewport (a chat, the Explorer's graph, an agent's
+   canvas) scrolls inside itself, never the document: no room to keep, so
+   it reaches the window's edge where scrollbars take room. */
+html:has(.hf-main :is(.ak-chat, .ex-view.is-graph, .au-page)) {
+  scrollbar-gutter: auto;
+}
 /* The helixfoundry wordmark keeps the release's width, whatever the text's. */
 .hf-brand-name {
   font-variation-settings: "wdth" 100;

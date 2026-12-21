@@ -61,9 +61,10 @@ type Drag = {
 // "heading" for one that is there to read). A dialog a press opened grows out
 // of the control pressed; one nothing opened scales in at the centre; a
 // drawer slides in from its edge and closes on a flick toward it. Its own
-// closes (Escape, the backdrop, Close, a flick, ConfirmDialog's Cancel) run an
-// exit back into where it came from, then call onClose; focus goes back to
-// what opened it as the exit starts (rememberFocus: the next row's control
+// closes (Escape, the backdrop, Close, a flick, ConfirmDialog's Cancel) call
+// onClose at once and run an exit back into where it came from, on a copy, so
+// it can open again before that lands; focus goes back to what opened it as
+// the exit starts (rememberFocus: the next row's control
 // when the row went, `returnFocus` when the caller knows better). A close
 // the caller makes (a save) unmounts it at once. Under reduced motion every
 // move is a fade.
@@ -115,7 +116,7 @@ export function Dialog({
     // Where the last press began: a text selection that starts in a field
     // and ends over the backdrop keeps the dialog (and what was typed).
     pressed = useRef<EventTarget | null>(null),
-    // Runs the exit, then onClose; a second call hurries the exit.
+    // Calls onClose and runs the exit; a second call hurries the exit.
     leave = useRef<(release?: Release) => void>(() => close.current()),
     // The dialog's own moves (its enter, a drag's settle, its exit, and the
     // backdrop's), never what its content animates (a spinner, a skeleton).
@@ -205,10 +206,7 @@ export function Dialog({
     const enter = card.animate(frames, { duration: D, easing });
     moved(enter, fadeBackdrop(el, [0, 1], D, easing));
 
-    // Unmounted (the caller closed it, or a new one replaced it): an exit
-    // still landing calls no onClose.
-    let leaving = false,
-      gone = false;
+    let leaving = false;
     const hurry = () => moving().forEach((a) => a.finish());
     const now = (e: KeyboardEvent) => {
       if (e.key === "Escape") hurry();
@@ -235,17 +233,25 @@ export function Dialog({
       if (drawer && pos && !entering)
         card.style.translate = `${pos * sign}px 0`;
       // Out of the modal top layer, so the page wakes and focus goes back
-      // now. It stays in the top layer as a manual popover, so a nested
-      // dialog leaves over the one under it (without the Popover API,
-      // kit.css's [data-closing] keeps it over the page), and takes neither
-      // focus nor a click.
-      el.dataset.closing = "";
-      el.inert = true;
-      el.setAttribute("aria-hidden", "true");
+      // now, and onClose runs now, so the caller can open it again while it
+      // leaves. The exit plays on a copy of the card, in the top layer as a
+      // manual popover, so a nested dialog leaves over the one under it
+      // (without the Popover API, kit.css's [data-closing] keeps it over the
+      // page), taking neither focus nor a click. Hidden, it has no name
+      // either, so nothing finds a field by a label the leaving dialog's
+      // title contains.
       el.close();
+      const ghost = el.cloneNode() as HTMLDialogElement,
+        shadow = card.cloneNode(true) as HTMLElement;
+      ghost.append(shadow);
+      ghost.dataset.closing = "";
+      ghost.inert = true;
+      ghost.setAttribute("aria-hidden", "true");
+      ghost.removeAttribute("aria-label");
+      document.body.append(ghost);
       try {
-        el.popover = "manual";
-        el.showPopover();
+        ghost.popover = "manual";
+        ghost.showPopover();
       } catch {
         /* no Popover API */
       }
@@ -294,14 +300,22 @@ export function Dialog({
                   { ...grownFrom(to, T), transformOrigin: "0 0", opacity: 0 },
                 ]
               : [{}, { scale: 0.96, opacity: 0 }];
-      if (entering) {
-        // Held at its start once back there, until it unmounts.
-        enter.effect?.updateTiming({ fill: "both" });
-        enter.updatePlaybackRate(-1 / 0.7);
+      // Turning back, the copy runs the enter backward from where it was,
+      // held at its start once back there.
+      const turn = entering
+        ? shadow.animate(frames, {
+            ...enter.effect?.getTiming(),
+            fill: "both",
+          })
+        : null;
+      if (turn) {
+        turn.currentTime = enter.currentTime;
+        turn.playbackRate = -1 / 0.7;
+        enter.cancel();
       }
       const out = [
-        entering ? enter : card.animate(exit, { ...timing, fill: "forwards" }),
-        el.animate([{ opacity: shade }, { opacity: 0 }], {
+        turn ?? shadow.animate(exit, { ...timing, fill: "forwards" }),
+        ghost.animate([{ opacity: shade }, { opacity: 0 }], {
           ...timing,
           fill: "forwards",
           pseudoElement: "::before",
@@ -311,8 +325,9 @@ export function Dialog({
       document.addEventListener("keydown", now);
       void Promise.allSettled(out.map((a) => a.finished)).then(() => {
         document.removeEventListener("keydown", now);
-        if (!gone) close.current();
+        ghost.remove();
       });
+      close.current();
     };
     const cancel = (e: Event) => {
       e.preventDefault();
@@ -320,9 +335,7 @@ export function Dialog({
     };
     el.addEventListener("cancel", cancel);
     return () => {
-      gone = true;
       el.removeEventListener("cancel", cancel);
-      document.removeEventListener("keydown", now);
       if (!leaving) {
         el.close();
         back.restore();

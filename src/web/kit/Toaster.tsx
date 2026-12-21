@@ -530,13 +530,15 @@ export function Toaster({ children }: { children: ReactNode }) {
       el.style.setProperty("--hf-toast-lift", `${Math.round(lift)}px`);
       if (expanded) return;
       // From where the stack settles, not its box: its height and lift may
-      // still be moving there.
-      document.documentElement.style.setProperty(
-        "--hf-toast-clear",
-        shown.length
-          ? `calc(${Math.round(listHeight + lift + 12)}px + var(--hf-toast-edge))`
-          : "0px",
-      );
+      // still be moving there. With no toast it is gone (the readers fall
+      // back to 0px), leaving <html> no style of its own.
+      const root = document.documentElement.style;
+      if (!shown.length) root.removeProperty("--hf-toast-clear");
+      else
+        root.setProperty(
+          "--hf-toast-clear",
+          `calc(${Math.round(listHeight + lift + 12)}px + var(--hf-toast-edge))`,
+        );
     };
     measure();
     const watch =
