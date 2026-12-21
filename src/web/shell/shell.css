@@ -819,7 +819,7 @@ html {
   background: var(--hf-surface);
 }
 /* Toasts and the star prompt sit left of the column, off its composer. */
-:root:has(.hf-assistant) :is(.hf-toast, .hf-star-prompt) {
+:root:has(.hf-assistant) :is(.hf-toaster, .hf-star-prompt) {
   right: calc(400px + 20px);
 }
 .hf-assistant-drawer.hf-dialog--drawer {
@@ -1011,49 +1011,12 @@ main.hf-main:focus {
   margin: 0;
 }
 
-/* Toast */
-.hf-toast {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
-  z-index: 90;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  max-width: min(440px, calc(100vw - 32px));
-  padding: 11px 12px 11px 16px;
-  border-radius: var(--hf-radius-lg);
-  background: var(--hf-ink);
-  color: var(--hf-on-ink);
-  box-shadow: var(--hf-shadow-3);
-  font-size: var(--hf-text-base);
-  animation: hf-pop 160ms var(--hf-ease);
-}
-.hf-toast.is-error {
-  background: var(--hf-danger);
-  color: var(--hf-on-danger);
-}
-.hf-toast button {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border: 0;
-  border-radius: var(--hf-radius-sm);
-  background: transparent;
-  color: inherit;
-  opacity: 0.75;
-  cursor: pointer;
-}
-.hf-toast button:hover {
-  opacity: 1;
-}
-
-/* GitHub star prompt (star-prompt.tsx): a card where toasts show, under them. */
+/* GitHub star prompt (star-prompt.tsx): a card where toasts show, above
+   them: the Toaster says where its stack ends (--hf-toast-clear). */
 .hf-star-prompt {
   position: fixed;
   right: 20px;
-  bottom: 20px;
+  bottom: max(20px, var(--hf-toast-clear, 0px));
   z-index: 89;
   display: grid;
   grid-template-columns: auto 1fr;
@@ -1066,6 +1029,7 @@ main.hf-main:focus {
   color: var(--hf-text);
   box-shadow: var(--hf-shadow-3);
   font-size: var(--hf-text-base);
+  transition: bottom 300ms var(--hf-ease);
   animation: hf-pop 160ms var(--hf-ease);
 }
 .hf-star-prompt-icon {
@@ -1180,11 +1144,10 @@ main.hf-main:focus {
   .hf-palette-subtitle {
     display: none;
   }
-  .hf-toast,
   .hf-star-prompt {
     right: 12px;
     left: 12px;
-    bottom: 12px;
+    bottom: max(12px, var(--hf-toast-clear, 0px));
   }
   .hf-star-prompt {
     width: auto;

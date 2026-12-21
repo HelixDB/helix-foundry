@@ -25,11 +25,3 @@
 .sg-run {
   margin: 0;
 }
-
-/* The Undo of a dismissal's toast: text, unlike the toast's close icon. */
-.sg-toast .sg-undo {
-  width: auto;
-  padding: 0 8px;
-  font-weight: 600;
-  opacity: 1;
-}

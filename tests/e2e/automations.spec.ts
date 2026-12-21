@@ -1241,7 +1241,9 @@ test("emails when reviews wait in the current load: once, again after the count 
     .getByRole("button", { name: "Reject" })
     .first()
     .click();
-  await expect(page.locator(".rv-toast")).toContainText("Rejected.");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Rejected." }),
+  ).toBeVisible();
   await page.goto(`/agents/${id}?tab=runs`);
   await expect(fired).toHaveCount(1);
   await uploadInData(page, [

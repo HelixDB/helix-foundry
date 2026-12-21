@@ -1745,6 +1745,7 @@ function AskComposer({
   return (
     <form
       className="ag-composer"
+      data-toast-avoid
       aria-label={thread ? "Ask a follow-up" : "Ask a question"}
       aria-busy={pending || undefined}
       onSubmit={(e) => {

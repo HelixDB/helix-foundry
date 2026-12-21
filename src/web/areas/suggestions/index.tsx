@@ -21,6 +21,7 @@ import {
   SkeletonText,
   Tag,
   plural,
+  useToasts,
 } from "../../kit";
 import { paths } from "../../paths";
 import { RefreshFailed, canManage, useWorkspace } from "../../ui";
@@ -39,9 +40,6 @@ import {
 
 // How many examples a card shows before "Show all".
 const SHOWN_EXAMPLES = 3;
-// How long a dismissal waits behind its toast, for Undo, before it is sent.
-const UNDO_MS = 5000;
-
 // How often the page asks again while the current load isn't audited
 // whole, or an audit of it runs.
 const POLL_MS = 15_000;
@@ -49,14 +47,11 @@ const POLL_MS = 15_000;
 // asks no model, so it ends in seconds.
 const MOVE_POLL_MS = 2_000;
 
-// The dismissal behind the Undo toast: its finding, and the timer that
-// sends it.
-type Held = { fingerprint: string; timer: number };
-
 export function OntologySuggestions() {
   const { id: ws } = useWorkspace(),
     { id: o, ontology } = useOntology();
-  const qc = useQueryClient();
+  const qc = useQueryClient(),
+    toasts = useToasts();
   const listKey = suggestionQueries.list(ws, o).queryKey;
   const current = ontology.currentLoad?.id;
   const list = useQuery({
@@ -81,11 +76,10 @@ export function OntologySuggestions() {
   // Every dismissal not done yet stays hidden, whatever the list says:
   // the one behind the Undo toast, and those being sent. Then the last one
   // that failed.
-  const [held, setHeld] = useState<Held | null>(null),
-    [hidden, setHidden] = useState<ReadonlySet<string>>(new Set()),
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set()),
     [failed, setFailed] = useState(""),
-    heldRef = useRef<Held | null>(null);
-  heldRef.current = held;
+    // The dismissal behind the Undo toast: commit() sends it now.
+    held = useRef<{ commit: () => void } | null>(null);
   const hide = (fingerprint: string, on: boolean) =>
     setHidden((now) => {
       const next = new Set(now);
@@ -119,17 +113,9 @@ export function OntologySuggestions() {
     hide(fingerprint, false);
     void qc.invalidateQueries({ queryKey: listKey });
   };
-  // A dismissal waiting when the page goes is sent at once. A tab closed
-  // within its toast's few seconds keeps the suggestion open.
-  useEffect(
-    () => () => {
-      const h = heldRef.current;
-      if (!h) return;
-      clearTimeout(h.timer);
-      void dismissSuggestion(ws, o, h.fingerprint);
-    },
-    [ws, o],
-  );
+  // A dismissal waiting when the page goes is sent at once: its Undo
+  // would have nothing to put back.
+  useEffect(() => () => held.current?.commit(), [ws, o]);
   useEffect(() => {
     if (focusNext === null) return;
     const card =
@@ -154,31 +140,24 @@ export function OntologySuggestions() {
     current,
     shown: shown.length > 0,
   });
-  // A card goes at once, and its dismissal waits behind the toast for
-  // UNDO_MS, then is sent; one already waiting is sent now.
+  // A card goes at once, and its dismissal waits behind its Undo toast,
+  // sent when the toast leaves (kit/Toaster.tsx); one already waiting is
+  // sent now.
   const dismiss = (fingerprint: string) => {
     const at = shown.findIndex((s) => s.fingerprint === fingerprint),
       next = shown[at + 1] || shown[at - 1];
-    if (held) {
-      clearTimeout(held.timer);
-      void send(held.fingerprint);
-    }
+    held.current?.commit();
     setFailed("");
     hide(fingerprint, true);
-    const h: Held = { fingerprint, timer: 0 };
-    h.timer = window.setTimeout(() => {
-      setHeld((now) => (now === h ? null : now));
-      void send(fingerprint);
-    }, UNDO_MS);
-    setHeld(h);
+    held.current = toasts.undoable("Suggestion dismissed.", {
+      undo: () => {
+        hide(fingerprint, false);
+        setFocusNext(fingerprint);
+      },
+      commit: () => void send(fingerprint),
+      done: "Suggestion restored",
+    });
     setFocusNext(next ? next.fingerprint : "");
-  };
-  const undo = () => {
-    if (!held) return;
-    clearTimeout(held.timer);
-    setHeld(null);
-    hide(held.fingerprint, false);
-    setFocusNext(held.fingerprint);
   };
   return (
     <>
@@ -213,14 +192,6 @@ export function OntologySuggestions() {
           </ul>
         )}
       </div>
-      {held && (
-        <div role="status" className="hf-toast sg-toast">
-          <span>Suggestion dismissed.</span>
-          <button type="button" className="sg-undo" onClick={undo}>
-            Undo
-          </button>
-        </div>
-      )}
     </>
   );
 }

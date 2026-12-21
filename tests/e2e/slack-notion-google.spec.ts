@@ -354,7 +354,9 @@ test("syncs the Notion tables chosen, keeps Pages to their databases' rows, and 
   await expect(editRows).toBeChecked();
   await editRows.uncheck();
   await edit.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection saved" }),
+  ).toBeVisible();
   await expect(detail(page, "Pages")).toHaveText("Every shared page");
   await expect(set(page, "Pages")).toContainText("60 documents", SYNCED);
   expect(patches.map((p) => JSON.parse(p))).toEqual([
@@ -470,7 +472,9 @@ test("connects Google Workspace, keeps its stored key on an edit, and keeps its 
   await expect(edit.getByLabel("Acts as")).toHaveValue("ada@example.com");
   await edit.getByLabel("Days of past events").fill("30");
   await edit.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection saved" }),
+  ).toBeVisible();
   await expect(detail(page, "Event history")).toHaveText("30 days");
   await expect(header(page)).toContainText(hint);
   expect(patches.map((p) => JSON.parse(p))).toEqual([

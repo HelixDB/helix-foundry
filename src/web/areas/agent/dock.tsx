@@ -1900,6 +1900,7 @@ function FounderComposer({
   return (
     <form
       className="ag-composer"
+      data-toast-avoid
       aria-label="Message Founder"
       aria-busy={pending || undefined}
       onSubmit={(e) => {

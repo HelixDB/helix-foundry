@@ -552,18 +552,3 @@
   padding-left: 18px;
   font-size: var(--hf-text-sm);
 }
-.rv-toast .rv-undo {
-  display: inline-flex;
-  gap: 6px;
-  width: auto;
-  padding: 0 8px;
-  font-weight: 600;
-  opacity: 1;
-}
-.rv-toast kbd {
-  padding: 0 4px;
-  border: 1px solid currentColor;
-  border-radius: var(--hf-radius-sm);
-  font-family: var(--hf-font-mono);
-  font-size: var(--hf-text-xs);
-}

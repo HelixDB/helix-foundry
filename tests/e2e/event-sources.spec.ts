@@ -385,7 +385,9 @@ test("shows how to send over HTTP: the picker, the palette, and a source's curl 
     http.getByRole("figure", { name: "curl command" }).locator("pre"),
   ).toHaveText(curl);
   await http.getByRole("button", { name: "Copy curl command" }).click();
-  await expect(page.getByText("Copied the curl command.")).toBeVisible();
+  await expect(
+    http.getByRole("button", { name: "Copy curl command" }),
+  ).toHaveAttribute("data-copied", "");
   await expect.poll(clipboard).toBe(curl);
   expect(await clipboard()).not.toContain("hx_ev_");
   // pieces.json, a file to fill in: data as an object, and a client_token.
@@ -695,7 +697,9 @@ test("manages an API source in the Data area: fields, refusals, tokens and delet
   const source: string = (await (await created).json()).connector.id;
   await form.getByRole("button", { name: "Done" }).click();
   // Its page takes the form's, and says it's made.
-  await expect(page.locator(".hf-toast")).toContainText("API source created");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "API source created" }),
+  ).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/data/connections/${source}$`));
   await expect(
     page.getByRole("heading", { level: 1, name: "Order lines" }),
