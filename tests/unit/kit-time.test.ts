@@ -60,6 +60,32 @@ describe("formatDate", () => {
     expect(text).toMatch(/8:30:07/);
   });
 
+  it("shows the milliseconds when asked", () => {
+    expect(
+      formatDate("2026-03-14T08:30:07.123Z", true, {
+        now,
+        zone: "UTC",
+        seconds: "ms",
+      }),
+    ).toMatch(/8:30:07\.123/);
+  });
+
+  it("shows a time in another zone, unnamed", () => {
+    const text = formatDate("2026-12-22T14:00:00Z", true, {
+      now,
+      in: "America/New_York",
+    });
+    expect(text).toMatch(/9:00/);
+    expect(text).not.toMatch(/GMT|UTC/);
+    // The year is that zone's: New Year's Eve in New York is still 2026.
+    expect(
+      formatDate("2027-01-01T03:00:00Z", false, {
+        now,
+        in: "America/New_York",
+      }),
+    ).not.toMatch(/2027|2026/);
+  });
+
   it("gives back what it can't read", () => {
     expect(formatDate("not a date")).toBe("not a date");
   });

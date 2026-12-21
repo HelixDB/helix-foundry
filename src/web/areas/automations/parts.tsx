@@ -21,7 +21,8 @@ import type {
   AutomationSpec,
   FoundryAutomation,
 } from "../../../shared/wfe";
-import { SourceLogo, type Status } from "../../kit";
+import { RelativeTime, SourceLogo, formatDate, type Status } from "../../kit";
+import { zoneTime } from "../../../shared/time-zone";
 import { LOCAL } from "../../../shared/deployment";
 import { useWorkspace } from "../../ui";
 import { useSendsEmail } from "../../workspaces";
@@ -29,6 +30,7 @@ import { membersQuery } from "../workspace/members";
 import {
   actionText,
   edgesOutOf,
+  here,
   longText,
   nodeText,
   parseSpec,
@@ -336,4 +338,37 @@ export function useOwners() {
   );
   return (id?: string) =>
     !id || id === user.id ? "You" : names.get(id) || "Another member";
+}
+
+/**
+ * When a schedule next runs, as its owner checks it: the weekday, day and
+ * time, then how far off it is. A schedule kept in another zone says its
+ * own wall time first, then the reader's: "Mon, Dec 22, 9:00 AM New York
+ * time (2:00 PM your time) · in 14h", the reader's with its weekday when
+ * it falls on another day.
+ */
+export function NextRun({ at, zone }: { at: string; zone?: string }) {
+  const theirs = zone && zone !== here() ? zone : undefined,
+    yours = new Date(at);
+  const sameDay =
+    !!theirs &&
+    formatDate(at, false, { in: theirs, year: "always" }) ===
+      formatDate(at, false, { year: "always" });
+  return (
+    <>
+      <time dateTime={at}>
+        {theirs
+          ? `${formatDate(at, true, { weekday: true, in: theirs })} ${zoneTime(theirs)} (${yours.toLocaleString(
+              undefined,
+              {
+                ...(!sameDay && { weekday: "short" }),
+                hour: "numeric",
+                minute: "2-digit",
+              },
+            )} your time)`
+          : formatDate(at, true, { weekday: true })}
+      </time>
+      <RelativeTime value={at} prefix=" · " />
+    </>
+  );
 }

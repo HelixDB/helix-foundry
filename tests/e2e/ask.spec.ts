@@ -847,28 +847,31 @@ test("asks a thread as of a date, its follow-ups as of the same day", async ({
   await uploadAndLoadContract(page);
   await page.getByRole("link", { name: "New chat" }).click();
   await page.getByLabel("Answer as of").fill("2026-03-01");
+  // The day is said with its month as a word ("Mar 1"), never as ISO.
+  const asOf = /As of (Mar 1|1 Mar)\b/,
+    caption = /as of (Mar 1|1 Mar)\b/;
   const form = page.getByRole("form", { name: "Ask a question" });
-  await expect(form).toContainText("as of 2026-03-01");
+  await expect(form).toContainText(caption);
   const first = "Who signed the services agreement?";
   await form.getByRole("textbox", { name: /^Question/ }).fill(first);
   await form.getByRole("button", { name: "Ask", exact: true }).click();
   const asked = page.getByRole("article", { name: `Question: ${first}` });
-  await expect(asked).toContainText("As of 2026-03-01");
+  await expect(asked).toContainText(asOf);
   await expect(asked.getByRole("region", { name: "Answer" })).toContainText(
-    "As of 2026-03-01",
+    asOf,
     { timeout: 20_000 },
   );
-  await expect(page.locator(".ak-bar .hf-tag")).toHaveText("As of 2026-03-01");
+  await expect(page.locator(".ak-bar .hf-tag")).toHaveText(asOf);
 
   const followUp = page.getByRole("form", { name: "Ask a follow-up" });
-  await expect(followUp).toContainText("as of 2026-03-01");
+  await expect(followUp).toContainText(caption);
   const second = "And when did it start?";
   await followUp.getByRole("textbox", { name: /^Question/ }).fill(second);
   await followUp.getByRole("button", { name: "Ask", exact: true }).click();
   const next = page.getByRole("article", { name: `Question: ${second}` });
-  await expect(next).toContainText("As of 2026-03-01");
+  await expect(next).toContainText(asOf);
   await expect(next.getByRole("region", { name: "Answer" })).toContainText(
-    "As of 2026-03-01",
+    asOf,
     { timeout: 20_000 },
   );
 });

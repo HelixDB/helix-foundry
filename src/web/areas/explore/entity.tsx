@@ -84,6 +84,7 @@ import { PartNote } from "./part-note";
 import { pausedOf, readQueries, startingOf } from "./reads";
 import { DatabasePaused, DatabaseStarting } from "./starting";
 import { TYPED_LIMITS } from "./typed-reads";
+import { PropValue } from "./prop-value";
 import { useNaming } from "./use-naming";
 
 // /explore/:ontologyId/entities/:entityId: one entity of the ontology's
@@ -713,7 +714,14 @@ function Entity({
                   v.value === undefined ? (
                     <span className="on-muted">No value</span>
                   ) : (
-                    valueText(v.value)
+                    <PropValue
+                      value={v.value}
+                      type={
+                        naming.types
+                          .get(e.type)
+                          ?.props.find((p) => p.name === v.prop)?.type
+                      }
+                    />
                   ),
                 hint: (
                   <Provenance

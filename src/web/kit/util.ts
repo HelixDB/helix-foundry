@@ -98,8 +98,14 @@ export type DateFormat = {
    * ("GMT−5"), "UTC" to show the time in UTC, named so.
    */
   zone?: true | "UTC";
+  /**
+   * An IANA zone to show the time in, unnamed: the caller says whose time
+   * it is ("9:00 AM New York time").
+   */
+  in?: string;
   weekday?: boolean;
-  seconds?: boolean;
+  /** Show the seconds, or with "ms" the milliseconds too. */
+  seconds?: boolean | "ms";
   /** What "this year" is read against. */
   now?: number;
 };
@@ -114,14 +120,24 @@ export type DateFormat = {
 export function formatDate(
   value: unknown,
   withTime = true,
-  { year = "auto", zone, weekday, seconds, now = Date.now() }: DateFormat = {},
+  {
+    year = "auto",
+    zone,
+    in: timeZone,
+    weekday,
+    seconds,
+    now = Date.now(),
+  }: DateFormat = {},
 ) {
   const day = plainDay(value),
     d = dateOf(value);
   if (Number.isNaN(d.getTime())) return String(value);
-  const utc = zone === "UTC" && !day,
+  const tz = day ? undefined : zone === "UTC" ? "UTC" : timeZone,
     time = withTime && !day,
-    yearOf = (x: Date) => (utc ? x.getUTCFullYear() : x.getFullYear());
+    yearOf = (x: Date) =>
+      tz
+        ? x.toLocaleString("en-US", { year: "numeric", timeZone: tz })
+        : x.getFullYear();
   return d
     .toLocaleString(undefined, {
       ...(weekday && { weekday: "short" }),
@@ -134,9 +150,12 @@ export function formatDate(
         hour: "numeric",
         minute: "2-digit",
         ...(seconds && { second: "2-digit" }),
-        ...(zone && { timeZoneName: utc ? "short" : "shortOffset" }),
+        ...(seconds === "ms" && { fractionalSecondDigits: 3 as const }),
+        ...(zone && {
+          timeZoneName: zone === "UTC" ? "short" : "shortOffset",
+        }),
       }),
-      ...(utc && { timeZone: "UTC" }),
+      ...(tz && { timeZone: tz }),
     })
     .replace(/GMT-(?=\d)/, "GMT\u2212");
 }

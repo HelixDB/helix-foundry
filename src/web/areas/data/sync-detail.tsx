@@ -5,6 +5,7 @@ import {
   Button,
   Dialog,
   KeyValue,
+  RelativeTime,
   StatusBadge,
   formatDate,
   formatNumber,
@@ -28,13 +29,22 @@ export function SyncDetailDialog({
 }) {
   const { notify } = useWorkspace(),
     badge = syncBadge(s),
-    // A time, and how long ago where that says more than its date.
-    at = (iso?: string | null) => {
-      if (!iso) return "—";
-      const when = formatDate(iso),
-        ago = formatRelative(iso);
-      return when.startsWith(ago) ? when : `${when} · ${ago}`;
-    },
+    // A time to the second with its zone (it is pasted into support
+    // threads), and how long ago or how far off where that says more than
+    // its date.
+    at = (iso?: string | null) =>
+      iso ? (
+        <>
+          <time dateTime={iso}>
+            {formatDate(iso, true, { zone: true, seconds: true })}
+          </time>
+          {formatRelative(iso) !== formatDate(iso, false) && (
+            <RelativeTime value={iso} prefix=" · " />
+          )}
+        </>
+      ) : (
+        "—"
+      ),
     // A queued sync's next attempt, while it is ahead.
     next =
       s.status === "CONNECTOR_SYNC_STATUS_QUEUED" &&
