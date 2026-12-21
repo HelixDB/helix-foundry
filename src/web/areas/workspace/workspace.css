@@ -247,6 +247,31 @@
   align-items: center;
   gap: var(--hf-space-1);
 }
+/* A member's row (members.tsx): Joined, the role and Remove each in a
+   slot of its own width, so they form columns whatever a row holds. */
+.wk-member.is-person .wk-member-joined {
+  width: 10.5rem;
+}
+.wk-member-slots {
+  display: grid;
+  grid-template-columns: 8rem 5rem;
+}
+.wk-member-role {
+  display: flex;
+  min-width: 0;
+}
+.wk-member-role .hf-select {
+  flex: 1;
+  min-width: 0;
+}
+.wk-member-remove {
+  justify-self: end;
+}
+@media (max-width: 640px) {
+  .wk-member-slots {
+    grid-template-columns: auto auto;
+  }
+}
 .wk-member-text small.wk-member-why {
   white-space: normal;
 }

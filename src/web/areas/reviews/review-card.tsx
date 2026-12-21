@@ -4,7 +4,14 @@
 // line and the verifier's score. A walkthrough card asks one question, says
 // what Founder suggests and what a choice does, then offers the choices, each
 // a button that also has a key (./keys.ts). Members read it, settling nothing.
-import { useId, type ReactNode, type Ref } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from "react";
 import { Link } from "react-router-dom";
 import type { DecisionApplied } from "../../../shared/wfe";
 import { sentence } from "../../api";
@@ -43,6 +50,7 @@ import {
 import { BAND_TEXT, bandOf, scoreText } from "./queue";
 import { ClaimWritten } from "./settle";
 import { FounderSuggestion, effectText } from "./suggestion";
+import { rubber, springAt, swipeOutcome, velocity, type Sample } from "./swipe";
 import type { Outcome } from "./walk";
 
 export function CardHead({
@@ -294,6 +302,170 @@ function OutcomeLine({
   }
 }
 
+// Where a touch on the card isn't a swipe: its controls and links, and a
+// text selection's handles.
+const NOT_A_SWIPE = "a,button,input,select,textarea,label,[role=button]";
+
+/**
+ * A finger moves the card sideways (touch only; the CSS gives it
+ * `touch-action: pan-y`, so the page still scrolls): it follows 1:1, its
+ * opacity with the distance. Released, momentum and position decide: past
+ * half its width to the left it leaves at the finger's speed and the walk
+ * skips (`onSkip`); to the right it goes back (`onBack`) while `canBack`,
+ * else it rubber-bands; short of half it springs back. Never a decision:
+ * those stay on buttons and keys. Under reduced motion the card follows the
+ * finger still, and a release dissolves.
+ */
+function useCardSwipe(
+  ref: RefObject<HTMLElement | null>,
+  {
+    canBack,
+    onSkip,
+    onBack,
+  }: {
+    canBack: boolean;
+    onSkip: () => void;
+    onBack: () => void;
+  },
+) {
+  const latest = useRef({ canBack, onSkip, onBack });
+  latest.current = { canBack, onSkip, onBack };
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let drag:
+        | { id: number; x0: number; width: number; samples: Sample[] }
+        | undefined,
+      x = 0,
+      frame = 0,
+      disposed = false,
+      leave: Animation | undefined;
+    const show = (at: number, width: number) => {
+      x = at;
+      el.style.translate = at ? `${at}px 0` : "";
+      el.style.opacity = at ? `${Math.max(0, 1 - Math.abs(at) / width)}` : "";
+    };
+    const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const down = (e: PointerEvent) => {
+      const selection = getSelection();
+      if (
+        e.pointerType !== "touch" ||
+        drag ||
+        (e.target as Element).closest(NOT_A_SWIPE) ||
+        (selection && !selection.isCollapsed)
+      )
+        return;
+      // Caught mid-flight: it goes on from where it is.
+      cancelAnimationFrame(frame);
+      el.getAnimations().forEach((a) => a.cancel());
+      drag = {
+        id: e.pointerId,
+        x0: e.clientX - x,
+        width: el.offsetWidth,
+        samples: [{ x: e.clientX, t: e.timeStamp }],
+      };
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== drag?.id) return;
+      const selection = getSelection();
+      if (selection && !selection.isCollapsed) return end(e, true);
+      if (!el.hasPointerCapture(e.pointerId)) el.setPointerCapture(e.pointerId);
+      drag.samples.push({ x: e.clientX, t: e.timeStamp });
+      const at = e.clientX - drag.x0;
+      show(
+        at > 0 && !latest.current.canBack ? rubber(at, drag.width) : at,
+        drag.width,
+      );
+    };
+    const end = (e: PointerEvent, cancelled = false) => {
+      if (e.pointerId !== drag?.id) return;
+      const { width, samples } = drag;
+      drag = undefined;
+      const v = cancelled ? 0 : velocity(samples, e.timeStamp),
+        { canBack, onSkip, onBack } = latest.current,
+        to = cancelled ? "rest" : swipeOutcome(x, v, width, canBack);
+      // A drag isn't a click: the click its lift may send (in the same task,
+      // if at all) is swallowed, and only that one. A cancelled drag sends
+      // none, nor does a touch that moved on most browsers.
+      if (
+        !cancelled &&
+        Math.abs(samples[samples.length - 1]!.x - samples[0]!.x) > 6
+      ) {
+        const swallow = (c: MouseEvent) => c.stopPropagation();
+        el.addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => el.removeEventListener("click", swallow, true));
+      }
+      if (to === "rest") {
+        if (!x) return;
+        if (still()) {
+          el.animate(
+            { opacity: [getComputedStyle(el).opacity, "0", "1"] },
+            150,
+          );
+          show(0, width);
+          return;
+        }
+        const from = x,
+          start = performance.now();
+        const step = (now: number) => {
+          const t = (now - start) / 1000,
+            at = springAt(from, v, t);
+          if (Math.abs(at) < 0.5 && t > 0.1) return show(0, width);
+          show(at, width);
+          frame = requestAnimationFrame(step);
+        };
+        frame = requestAnimationFrame(step);
+        return;
+      }
+      // It leaves at the finger's speed (at least a brisk one), gone as it
+      // travels its own width; then the walk moves.
+      const sign = to === "skip" ? -1 : 1,
+        speed = Math.max(Math.abs(v), 1200),
+        left = Math.max(0, width - Math.abs(x));
+      // Leaving, it takes no taps; and if the walk moves first (a key, a
+      // read of the cards), it was never the walk's to move.
+      el.inert = true;
+      leave = still()
+        ? el.animate({ opacity: [el.style.opacity || "1", "0"] }, 75)
+        : el.animate(
+            {
+              translate: [`${x}px 0`, `${sign * width}px 0`],
+              opacity: [el.style.opacity || "1", "0"],
+            },
+            { duration: (left / speed) * 1000, easing: "linear" },
+          );
+      const leaving = leave;
+      leaving.onfinish = () => {
+        if (disposed || !el.isConnected) return;
+        el.style.opacity = "0";
+        (to === "skip" ? onSkip : onBack)();
+        // The walk shows another card in its place; if this one stays, it
+        // comes back.
+        requestAnimationFrame(() => {
+          if (disposed || !el.isConnected) return;
+          leaving.cancel();
+          el.inert = false;
+          show(0, width);
+        });
+      };
+    };
+    const cancel = (e: PointerEvent) => end(e, true);
+    el.addEventListener("pointerdown", down);
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", cancel);
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frame);
+      leave?.cancel();
+      el.removeEventListener("pointerdown", down);
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", end);
+      el.removeEventListener("pointercancel", cancel);
+    };
+  }, [ref]);
+}
+
 /** A key's hint beside its button, hidden from screen readers (aria-keyshortcuts says it). */
 const Kbd = ({ children }: { children: ReactNode }) => (
   <kbd aria-hidden>{children}</kbd>
@@ -326,6 +498,8 @@ export function ReviewCard({
   batch,
   founder,
   naming,
+  position,
+  canBack,
   headingRef,
   onCommand,
   onChoose,
@@ -346,6 +520,11 @@ export function ReviewCard({
   batch: number;
   founder: boolean;
   naming: Naming;
+  // Where the card is in the walk ("Card 13 of 400"), said with its
+  // heading when the walk moves the focus to it.
+  position: string;
+  // Whether the walk has a card to go back to (a swipe to the right).
+  canBack: boolean;
   headingRef: Ref<HTMLHeadingElement>;
   onCommand: (c: KeyCommand) => void;
   onChoose: (c: Choice) => void;
@@ -370,18 +549,33 @@ export function ReviewCard({
       ? { title: none, "aria-describedby": noneId }
       : {};
   // A card's key may hold spaces and quotes (a name's is JSON), no IDREF.
-  const headingId = useId();
+  const headingId = useId(),
+    positionId = useId();
+  const article = useRef<HTMLElement>(null);
+  useCardSwipe(article, {
+    canBack,
+    onSkip: () => onCommand({ kind: "skip" }),
+    onBack: () => onCommand({ kind: "back" }),
+  });
   return (
-    <article className="rv-card" aria-labelledby={headingId}>
+    <article ref={article} className="rv-card" aria-labelledby={headingId}>
       <header className="rv-card-head">
         <Tag>{KIND_TEXT[card.kind]}</Tag>
-        <h2 id={headingId} ref={headingRef} tabIndex={-1}>
+        <h2
+          id={headingId}
+          ref={headingRef}
+          tabIndex={-1}
+          aria-describedby={positionId}
+        >
           {card.kind === "name"
             ? `${docName(card.review.documentId)} names “${cardName(card)}”. Which ${settleOf(card).type} is it?`
             : card.kind === "claim"
               ? `Is this right: ${cardLine(card)}?`
               : `Which ${settleOf(card).prop} of ${card.review.candidates[0]?.entity?.name ?? `this ${settleOf(card).type}`} is right?`}
         </h2>
+        <span id={positionId} className="hf-sr-only">
+          {position}
+        </span>
       </header>
       <Evidence at={card.review} quote={card.review.quote} />
       {card.kind === "name" && card.held.length > 0 && (

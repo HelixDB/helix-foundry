@@ -884,7 +884,8 @@
 .hf-grid-td:last-child {
   border-right: 0;
 }
-.hf-grid-th button {
+.hf-grid-th > button,
+.hf-grid-label {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -900,10 +901,11 @@
   text-align: left;
   cursor: pointer;
 }
-.hf-grid-th button:disabled {
+.hf-grid-label {
+  height: 100%;
   cursor: default;
 }
-.hf-grid-th.is-right button {
+.hf-grid-th.is-right > :is(button, .hf-grid-label) {
   flex-direction: row-reverse;
   justify-content: flex-start;
 }
@@ -1663,6 +1665,84 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
+}
+
+/* DateRangeFilter.tsx: a range of days in a filter pill, its panel of
+   presets that end today, From and To, and the range said in words. */
+.hf-date-panel {
+  display: grid;
+  gap: 10px;
+  width: 316px;
+  padding: 10px;
+}
+.hf-date-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.hf-date-preset {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-pill);
+  background: none;
+  color: var(--hf-text-2);
+  font: inherit;
+  font-size: var(--hf-text-sm);
+  cursor: pointer;
+  transition:
+    background var(--hf-duration) var(--hf-ease),
+    border-color var(--hf-duration) var(--hf-ease),
+    color var(--hf-duration) var(--hf-ease);
+}
+@media (hover: hover) {
+  .hf-date-preset:hover {
+    background: var(--hf-hover);
+  }
+}
+.hf-date-preset[aria-pressed="true"] {
+  border-color: var(--hf-border-strong);
+  background: var(--hf-selected);
+  color: var(--hf-text);
+}
+.hf-date-preset:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 1px;
+}
+.hf-date-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.hf-date-fields label {
+  display: grid;
+  gap: 4px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+}
+.hf-date-fields input {
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--hf-border-strong);
+  border-radius: var(--hf-radius);
+  background: var(--hf-field);
+  color: var(--hf-text);
+  font: inherit;
+  font-size: var(--hf-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.hf-date-fields input:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 1px;
+}
+.hf-date-summary {
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--hf-border);
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 800px) {

@@ -713,16 +713,20 @@ function PrecisionTable({
         <thead>
           <tr>
             <th scope="col">Score</th>
-            <th scope="col">Right</th>
-            <th scope="col">Checked</th>
+            <th scope="col" className="is-num">
+              Right
+            </th>
+            <th scope="col" className="is-num">
+              Checked
+            </th>
           </tr>
         </thead>
         <tbody>
           {bands.map((b) => (
             <tr key={b.band}>
               <th scope="row">{BAND_TEXT[b.band]}</th>
-              <td>{formatNumber(b.right)}</td>
-              <td>{formatNumber(b.total)}</td>
+              <td className="is-num">{formatNumber(b.right)}</td>
+              <td className="is-num">{formatNumber(b.total)}</td>
             </tr>
           ))}
         </tbody>

@@ -505,13 +505,17 @@ export function uploadProgress(s: UploadStep): {
   }
 }
 
-/** The step in a few words, for its card. */
+/**
+ * The step in a few words, for its card's live region: it changes a few
+ * times a file, never with each byte sent (the card shows the percent
+ * beside it, and its progress bar the value).
+ */
 export function uploadText(s: UploadStep): string {
   switch (s.step) {
     case "checking":
       return "Preparing…";
     case "uploading":
-      return `Uploading… ${s.total ? Math.floor((100 * s.loaded) / s.total) : 0}%`;
+      return "Uploading…";
     case "completing":
       return "Finishing…";
     case "done":

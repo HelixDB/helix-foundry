@@ -92,6 +92,9 @@ export function InlineName({
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => finish(true, false)}
         onKeyDown={(e) => {
+          // Enter and Escape confirm or cancel an IME's composition, not
+          // the name.
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key !== "Enter" && e.key !== "Escape") return;
           // Focus returns to the pencil before keyup, which would otherwise
           // press it.

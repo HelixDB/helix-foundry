@@ -95,3 +95,6 @@ export type { ProgressLineProps } from "./Progress";
 export { RollingNumber } from "./RollingNumber";
 export { ChartTip } from "./ChartTip";
 export type { ChartTipRow } from "./ChartTip";
+export { DateRangeFilter } from "./DateRangeFilter";
+export { dayOf } from "./date-range";
+export type { DayRange } from "./date-range";

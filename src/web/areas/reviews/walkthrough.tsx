@@ -852,7 +852,8 @@ export function ReviewWalkthrough({
     });
   useEffect(() => () => toasts.dismiss("review-walk"), [toasts]);
   // Focus goes to the card shown after the person moves the walk, so a
-  // screen reader reads the next question; the progress line says how far.
+  // screen reader reads the next question and, as its description, where
+  // it is in the walk.
   // A move made from a dialog (a batch) waits for it to close: the page is
   // inert behind it, and its own focus return names a card gone.
   const heading = useRef<HTMLHeadingElement>(null);
@@ -1177,7 +1178,10 @@ export function ReviewWalkthrough({
             )}
           </div>
         </div>
-        <p role="status" className="rv-progress">
+        {/* Plain text, never a live region: a choice moves the focus to
+            the next card, whose heading says where it is in the walk, so
+            nothing else speaks on every decision. */}
+        <p className="rv-progress">
           <RollingNumber value={p.total - p.left} /> of{" "}
           <RollingNumber value={p.total} />
           {q.hasMore && "+"} · {formatNumber(p.accepted)} accepted ·{" "}
@@ -1294,6 +1298,8 @@ export function ReviewWalkthrough({
                 batch={batch?.items.length ?? 0}
                 founder={shell.assistant.available}
                 naming={naming}
+                position={`Card ${formatNumber(w.at + 1)} of ${formatNumber(w.order.length)}${q.hasMore ? "+" : ""}`}
+                canBack={w.at > 0}
                 headingRef={heading}
                 onCommand={on}
                 onChoose={choose}

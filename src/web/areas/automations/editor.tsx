@@ -332,6 +332,8 @@ function NameInPlace({
         onChange={(e) => setValue(e.target.value)}
         onBlur={() => finish(true)}
         onKeyDown={(e) => {
+          // An IME's Enter and Escape are its composition's.
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === "Enter") finish(true);
           if (e.key === "Escape") finish(false);
         }}

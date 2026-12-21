@@ -869,6 +869,7 @@ function GroupName({
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => finish(draft)}
       onKeyDown={(e) => {
+        // An IME's Enter and Escape are its composition's.
         if ((e.key !== "Enter" && e.key !== "Escape") || composing(e)) return;
         e.preventDefault();
         e.stopPropagation();

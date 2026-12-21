@@ -10,6 +10,8 @@ import {
   CopyButton,
   Button,
   DataGrid,
+  DateRangeFilter,
+  dayOf,
   Dialog,
   DropdownMenu,
   FilterBar,
@@ -414,27 +416,13 @@ function AuditLog() {
             })),
           ]}
         />
-        <label className="hf-filter-select wk-audit-day">
-          <span>From</span>
-          <input
-            type="date"
-            aria-label="From"
-            value={filters.from || ""}
-            min={historyStarts?.slice(0, 10)}
-            max={filters.to}
-            onChange={(e) => update((f) => ({ ...f, from: e.target.value }))}
-          />
-        </label>
-        <label className="hf-filter-select wk-audit-day">
-          <span>To</span>
-          <input
-            type="date"
-            aria-label="To"
-            value={filters.to || ""}
-            min={filters.from}
-            onChange={(e) => update((f) => ({ ...f, to: e.target.value }))}
-          />
-        </label>
+        <DateRangeFilter
+          label="Date"
+          value={{ from: filters.from || "", to: filters.to || "" }}
+          // Free reads from a moment: its day, where the viewer is.
+          min={historyStarts && dayOf(new Date(historyStarts))}
+          onChange={({ from, to }) => update((f) => ({ ...f, from, to }))}
+        />
         {resource?.id && (
           <Button
             size="sm"
