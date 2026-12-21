@@ -329,6 +329,54 @@
       }
     ]
   },
+  "slack": {
+    "view": "iso",
+    "subject": "A chat bubble carrying a channel's hash mark",
+    "parts": [
+      {
+        "line": [
+          [56, 36],
+          [184, 36],
+          [184, 124],
+          [168, 124],
+          [174, 156],
+          [140, 124],
+          [56, 124]
+        ],
+        "closed": true,
+        "r": 8,
+        "h": 10
+      },
+      {
+        "line": [
+          [110, 54],
+          [104, 106]
+        ],
+        "z": 10
+      },
+      {
+        "line": [
+          [136, 54],
+          [130, 106]
+        ],
+        "z": 10
+      },
+      {
+        "line": [
+          [92, 68],
+          [150, 68]
+        ],
+        "z": 10
+      },
+      {
+        "line": [
+          [90, 92],
+          [148, 92]
+        ],
+        "z": 10
+      }
+    ]
+  },
   "dashboards": {
     "view": "iso",
     "subject": "A report card with a rising bar chart",

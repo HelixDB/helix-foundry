@@ -80,13 +80,14 @@ export function WalkDone({
   });
   const covered = of(["covered"]).length;
   // Only where the walk truly ends (caught up, or nothing to decide) or
-  // waits for cards still being sorted: never over what is left to do.
+  // waits for cards still being sorted: never over what is left to do, nor
+  // where its filters ended it, as cards may still wait outside them.
   const art =
     left.length || more
       ? undefined
       : indexing
         ? "cards-sorting"
-        : empty || !skipped.length
+        : !onClearFilters && (empty || !skipped.length)
           ? "caught-up"
           : undefined;
   return (
