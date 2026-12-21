@@ -1700,7 +1700,7 @@ test("pairs a helper and runs new Founder threads on the owner's Claude subscrip
   await row.getByRole("button", { name: "Revoke Ada's Mac" }).click();
   await page
     .getByRole("dialog", { name: "Revoke Ada's Mac?" })
-    .getByRole("button", { name: "Revoke" })
+    .getByRole("button", { name: "Revoke helper" })
     .click();
   await expect(page.getByText("Revoked Ada's Mac.")).toBeVisible();
   await expect(row).toHaveCount(0);

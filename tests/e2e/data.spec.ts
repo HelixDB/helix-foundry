@@ -3283,14 +3283,14 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
   await page.getByRole("button", { name: "Connection actions" }).click();
   await page.getByRole("menuitem", { name: "Delete connection" }).click();
   await page
-    .getByRole("dialog", { name: "Delete PostHog?" })
+    .getByRole("dialog", { name: "Delete “PostHog”?" })
     .getByRole("button", { name: "Delete connection" })
     .click();
   await expect(page.locator(".hf-toast.is-error")).toContainText(
     "a sync of this connector is queued or running; delete it once the sync ends",
   );
   await page
-    .getByRole("dialog", { name: "Delete PostHog?" })
+    .getByRole("dialog", { name: "Delete “PostHog”?" })
     .getByRole("button", { name: "Cancel" })
     .click();
 
@@ -3305,7 +3305,7 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
   await page.getByRole("button", { name: "Connection actions" }).click();
   await page.getByRole("menuitem", { name: "Delete connection" }).click();
   await page
-    .getByRole("dialog", { name: "Delete PostHog?" })
+    .getByRole("dialog", { name: "Delete “PostHog”?" })
     .getByRole("button", { name: "Delete connection" })
     .click();
   await expect(page).toHaveURL(/\/data$/);

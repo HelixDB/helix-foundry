@@ -326,8 +326,9 @@ export function AgentDock({
         <ConfirmDialog
           title="Delete this thread?"
           description="Its messages and the actions it prepared go with it. An answer still being written stops."
-          confirmLabel="Delete"
+          confirmLabel="Delete thread"
           tone="danger"
+          permanent
           onCancel={() => setDeleting(false)}
           onConfirm={async () => {
             await deleteAgentThread(ws, threadId);

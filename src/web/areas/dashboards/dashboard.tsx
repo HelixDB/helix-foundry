@@ -496,13 +496,14 @@ export function DashboardPage() {
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${d.name}?`}
+          title={`Delete “${d.name}”?`}
           description={
             d.share
               ? "Its tiles go for everyone in the workspace, and its public link stops showing anything. The data they read stays."
               : "Its tiles go for everyone in the workspace. The data they read stays."
           }
           confirmLabel="Delete dashboard"
+          permanent
           tone="danger"
           pending={busy}
           onCancel={() => setDeleting(false)}

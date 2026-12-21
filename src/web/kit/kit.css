@@ -934,6 +934,10 @@
   font-size: var(--hf-text-base);
   line-height: 1.5;
 }
+.hf-dialog-permanent {
+  display: block;
+  margin-top: 4px;
+}
 .hf-dialog-body {
   padding: var(--hf-space-2) var(--hf-space-3) var(--hf-space-3);
   overflow: auto;

@@ -428,8 +428,9 @@ export function SettingsPanel({
         <ConfirmDialog
           title={`Delete “${a.name}”?`}
           description="Its runs go with it, and a run still going stops. Nothing it already did is undone."
-          confirmLabel="Delete"
+          confirmLabel="Delete agent"
           tone="danger"
+          permanent
           onCancel={() => setDeleting(false)}
           onConfirm={async () => {
             await deleteAutomation(ws, a.id);

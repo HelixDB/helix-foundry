@@ -452,7 +452,7 @@ export function AllowedPeople() {
         <ConfirmDialog
           title={`Remove ${removing.slackUserId}?`}
           description="Helix Foundry stops answering them in Slack. They can ask again by messaging it."
-          confirmLabel="Remove"
+          confirmLabel="Remove person"
           tone="danger"
           pending={busy === removing.slackUserId}
           onConfirm={() =>

@@ -796,7 +796,7 @@ test("manages an API source in the Data area: fields, refusals, tokens and delet
   await page.getByRole("button", { name: "API source actions" }).click();
   await page.getByRole("menuitem", { name: "Delete API source" }).click();
   await page
-    .getByRole("dialog", { name: "Delete Order lines?" })
+    .getByRole("dialog", { name: "Delete “Order lines”?" })
     .getByRole("button", { name: "Delete API source" })
     .click();
   await expect(page).toHaveURL(/\/data$/);

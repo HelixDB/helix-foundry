@@ -565,9 +565,10 @@ function SetItem({
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${label}?`}
+          title={`Delete “${label}”?`}
           description="It holds no documents. Versions that read it read nothing more from it."
-          confirmLabel="Delete"
+          confirmLabel="Delete set"
+          permanent
           tone="danger"
           pending={action.pending}
           onConfirm={async () => {

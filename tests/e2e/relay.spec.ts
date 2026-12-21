@@ -140,8 +140,10 @@ test("an owner links a Foundry on someone's computer, finishes its Add to Slack,
   await expect(settingsPanel(page, "Slack app")).toContainText("Add to Slack");
 
   await links.getByRole("button", { name: "Revoke Ada’s laptop" }).click();
-  const dialog = page.getByRole("dialog", { name: "Revoke Ada’s laptop?" });
-  await dialog.getByRole("button", { name: "Revoke" }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Revoke “Ada’s laptop”?",
+  });
+  await dialog.getByRole("button", { name: "Revoke install" }).click();
   await expect(dialog).toBeHidden();
   await expect(settingsPanel(page, "Linked Foundry installs")).toContainText(
     "No Foundry install is linked",

@@ -797,7 +797,7 @@ test("an owner changes roles, removes people, and resends and revokes invitation
   await expect(members.getByRole("listitem")).toHaveCount(3);
   await page.getByRole("button", { name: "Remove Eve Adler" }).click();
   confirm = page.getByRole("dialog", { name: "Remove Eve Adler?" });
-  await confirm.getByRole("button", { name: "Remove" }).click();
+  await confirm.getByRole("button", { name: "Remove member" }).click();
   await expect(toast(page, "Eve Adler was removed.")).toBeVisible();
   await expect(members.getByRole("listitem")).toHaveCount(2);
 
@@ -837,7 +837,7 @@ test("an owner changes roles, removes people, and resends and revokes invitation
     .getByRole("dialog", {
       name: "Revoke the invitation to grace@example.com?",
     })
-    .getByRole("button", { name: "Revoke" })
+    .getByRole("button", { name: "Revoke invitation" })
     .click();
   await expect(
     toast(page, "Invitation to grace@example.com revoked"),
@@ -878,9 +878,9 @@ test("says in the confirm why a removal was refused, then reads the list again",
   const confirm = page.getByRole("dialog", { name: "Remove Eve Adler?" });
   // It names a person, so session replay leaves it out.
   await expect(confirm).toHaveAttribute("data-replay-block", "true");
-  await confirm.getByRole("button", { name: "Remove" }).click();
+  await confirm.getByRole("button", { name: "Remove member" }).click();
   await expect(confirm.getByRole("alert")).toHaveText("Membership not found.");
-  await expect(confirm.getByRole("button", { name: "Remove" })).toBeEnabled();
+  await expect(confirm.getByRole("button", { name: "Remove member" })).toBeEnabled();
   await expect(members.getByRole("listitem")).toHaveCount(3);
   // Closing it reads the list again, without her.
   await confirm.getByRole("button", { name: "Cancel" }).click();

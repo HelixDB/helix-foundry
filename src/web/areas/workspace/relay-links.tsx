@@ -113,9 +113,13 @@ export function RelayLinks() {
       )}
       {revoking && (
         <ConfirmDialog
-          title={`Revoke ${revoking.name || "this install"}?`}
+          title={
+            revoking.name
+              ? `Revoke “${revoking.name}”?`
+              : "Revoke this install?"
+          }
           description="Its link stops working, and Helix Foundry leaves the Slack workspaces it serves through it. Its owner can link it again."
-          confirmLabel="Revoke"
+          confirmLabel="Revoke install"
           tone="danger"
           pending={pending}
           onConfirm={revoke}

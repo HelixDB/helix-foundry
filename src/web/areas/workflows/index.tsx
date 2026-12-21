@@ -741,9 +741,10 @@ export function WorkflowPage() {
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${w.name}?`}
+          title={`Delete “${w.name}”?`}
           description="Its runs and what they recorded go with it. An agent still using its ID can’t start runs any more."
           confirmLabel="Delete use case"
+          permanent
           tone="danger"
           pending={pending}
           onCancel={() => setDeleting(false)}

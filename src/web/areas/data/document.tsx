@@ -482,10 +482,11 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
       {moving && <MoveDialog document={d} onClose={() => setMoving(false)} />}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${d.name}?`}
+          title={`Delete “${d.name}”?`}
           description={`It’s removed from Foundry now. What loads read from it stays in their ontologies’ databases.${mappedBy.length ? ` ${mapsText(mappedBy, name)}: the next load of ${mappedBy.length === 1 ? "it" : "each"} fails until the version is revised to stop mapping it, or the file is uploaded again.` : ""}`}
-          confirmLabel="Delete"
+          confirmLabel="Delete document"
           tone="danger"
+          permanent
           pending={pending}
           onConfirm={remove}
           onCancel={() => setDeleting(false)}

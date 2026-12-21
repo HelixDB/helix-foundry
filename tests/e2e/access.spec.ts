@@ -158,8 +158,8 @@ test("an agent's key reads the ontologies its sources cover", async ({
   // Revoked, it goes with its sources.
   await page.getByRole("button", { name: "Revoke Billing bot" }).click();
   await page
-    .getByRole("dialog", { name: "Revoke Billing bot?" })
-    .getByRole("button", { name: "Revoke" })
+    .getByRole("dialog", { name: "Revoke “Billing bot”?" })
+    .getByRole("button", { name: "Revoke key" })
     .click();
   await expect(page.getByRole("listitem", { name: "Billing bot" })).toHaveCount(
     0,

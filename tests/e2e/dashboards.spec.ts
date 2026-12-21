@@ -235,7 +235,7 @@ test("adds an Analyst answer's charts to a dashboard, then edits it", async ({
   await page.getByRole("button", { name: "More actions" }).click();
   await page.getByRole("menuitem", { name: "Delete dashboard" }).click();
   await page
-    .getByRole("dialog", { name: "Delete Invoice health?" })
+    .getByRole("dialog", { name: "Delete “Invoice health”?" })
     .getByRole("button", { name: "Delete dashboard" })
     .click();
   await expect(page).toHaveURL(/\/dashboards$/);

@@ -990,9 +990,12 @@ function AgentsPanel({
       )}
       {revoking && (
         <ConfirmDialog
-          title={`Revoke ${revoking.name || "this key"}?`}
+          title={
+            revoking.name ? `Revoke “${revoking.name}”?` : "Revoke this key?"
+          }
           description="An agent using it stops reaching Helix at once, and its sources go with it."
-          confirmLabel="Revoke"
+          confirmLabel="Revoke key"
+          permanent
           tone="danger"
           pending={pending}
           onConfirm={() => revoke(revoking)}
@@ -1541,9 +1544,10 @@ function TeamsPanel({ data }: { data: AccessData }) {
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${deleting.name}?`}
+          title={`Delete “${deleting.name}”?`}
           description={`Its ${plural(deleting.memberUserIds?.length || 0, "member")} stop reading what it was given. Anyone it restricted stays restricted, reading only what else they hold, until that’s lifted under People.`}
           confirmLabel="Delete team"
+          permanent
           tone="danger"
           pending={pending}
           onConfirm={() => remove(deleting)}

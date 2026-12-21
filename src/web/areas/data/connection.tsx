@@ -1467,9 +1467,10 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${name}?`}
+          title={`Delete “${name}”?`}
           description={`Foundry stops syncing it, and its tables${own.length ? " and documents" : ""} leave this workspace’s data. The source itself is not changed.${mappedBy.length ? ` ${mapsTablesText(mappedBy)}: ${mappedBy.length === 1 ? "its" : "their"} loads and automatic refreshes then fail, naming the tables, until ${mappedBy.length === 1 ? "the version is" : "the versions are"} revised to stop mapping them; the current load serves on meanwhile.` : ""}`}
           confirmLabel="Delete connection"
+          permanent
           tone="danger"
           pending={deleting === "pending"}
           onCancel={() => setDeleting(null)}

@@ -281,8 +281,9 @@ export function EventSourceTokens({
       {revoking && (
         <ConfirmDialog
           title={`Revoke ${revoking.prefix}…?`}
-          description="Anything using this token is refused immediately. This can’t be undone."
+          description="Anything using this token is refused immediately."
           confirmLabel="Revoke token"
+          permanent
           tone="danger"
           pending={revokePending}
           onCancel={() => setRevoking(undefined)}

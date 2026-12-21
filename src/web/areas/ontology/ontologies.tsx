@@ -145,9 +145,10 @@ export function DeleteOntology() {
       />
       {confirming && (
         <ConfirmDialog
-          title={`Delete ${ontologyName(ontology)}?`}
+          title={`Delete “${ontologyName(ontology)}”?`}
           description={`Deletes this ontology, its versions, generations and loads, and the data its loads wrote to ${ontology.databaseName || "its database"}. Edges attached to those nodes are also deleted. The database, your other data and documents in Connectors are kept.`}
           confirmLabel="Delete ontology"
+          permanent
           tone="danger"
           pending={pending}
           onConfirm={run}

@@ -659,7 +659,7 @@ function HelperRow({ host, min }: { host: FoundryAgentHost; min?: string }) {
         <ConfirmDialog
           title={`Revoke ${name}?`}
           description="It stops running Founder’s turns at once, and a turn it is running ends. Next time it reaches Foundry, it deletes the sessions its Claude Code or Codex kept of its threads. To run more, pair it again."
-          confirmLabel="Revoke"
+          confirmLabel="Revoke helper"
           tone="danger"
           pending={pending}
           onCancel={() => setRevoking(false)}

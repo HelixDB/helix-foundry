@@ -193,7 +193,7 @@ function Installs() {
         <ConfirmDialog
           title={`Revoke ${revoking.app?.name || "this app"}?`}
           description={`${revoking.app?.name || "The app"} stops reading ${name} at once, and its sources go with it. Connecting it again takes a new approval.`}
-          confirmLabel="Revoke"
+          confirmLabel="Revoke app"
           tone="danger"
           pending={pending}
           onConfirm={() => revoke(revoking)}

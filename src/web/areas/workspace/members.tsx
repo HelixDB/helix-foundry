@@ -134,6 +134,7 @@ const COPY = TEAM
           : ""),
       revokeTitle: (email: string) => `Revoke ${email}’s role?`,
       revokeText: "They join as a member if they sign in.",
+      revokeAction: "Revoke role",
       revoked: (email: string) => `${email} no longer gets a role.`,
       note: (manager: boolean) =>
         manager
@@ -170,6 +171,7 @@ const COPY = TEAM
           .join(" · "),
       revokeTitle: (email: string) => `Revoke the invitation to ${email}?`,
       revokeText: "The link in their email stops working.",
+      revokeAction: "Revoke invitation",
       revoked: (email: string) => `Invitation to ${email} revoked`,
       note: (manager: boolean) =>
         manager ? "" : "Only owners and admins invite people or change roles.",
@@ -438,7 +440,7 @@ function MemberRow({
           <ConfirmDialog
             title={`Remove ${display}?`}
             description={COPY.removeText}
-            confirmLabel="Remove"
+            confirmLabel="Remove member"
             tone="danger"
             pending={pending}
             replayBlock
@@ -560,7 +562,7 @@ function InvitationRow({ invitation }: { invitation: WorkspaceInvitation }) {
         <ConfirmDialog
           title={COPY.revokeTitle(email)}
           description={COPY.revokeText}
-          confirmLabel="Revoke"
+          confirmLabel={COPY.revokeAction}
           tone="danger"
           pending={pending === "revoke"}
           replayBlock

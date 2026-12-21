@@ -588,9 +588,10 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
       )}
       {deleting && (
         <ConfirmDialog
-          title="Delete this thread?"
-          description={`“${deleting.title}”: its messages and the actions it prepared go with it. An answer still being written stops.`}
-          confirmLabel="Delete"
+          title={`Delete “${deleting.title}”?`}
+          description="Its messages and the actions it prepared go with it. An answer still being written stops."
+          confirmLabel="Delete thread"
+          permanent
           tone="danger"
           onCancel={() => setDeleting(null)}
           onConfirm={() => remove(deleting.id)}

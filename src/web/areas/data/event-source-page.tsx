@@ -491,9 +491,10 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${name}?`}
+          title={`Delete “${name}”?`}
           description="Deletes its pieces and their documents, and revokes its tokens."
           confirmLabel={`Delete ${noun}`}
+          permanent
           tone="danger"
           pending={deleting === "pending"}
           onCancel={() => setDeleting(null)}
