@@ -407,7 +407,7 @@ export function LoadButton({
                   ? "None: this version reads no document sets. A generation that picks some reads them."
                   : !sets.data || !documents.data
                     ? sets.error || documents.error
-                      ? `Couldn’t read the documents: ${(sets.error || documents.error)!.message}`
+                      ? `Couldn’t read the documents. ${errorText(sets.error || documents.error)}`
                       : "Reading the documents…"
                     : !total
                       ? `None in ${scopeText} yet. Documents you upload there later are read as they arrive.`

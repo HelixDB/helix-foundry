@@ -93,7 +93,7 @@ function publishError(e: unknown): string {
     case "FOUNDRY_DASHBOARD_CHANGED":
       return "The dashboard changed since you opened it. Check it, then publish again.";
     case "FOUNDRY_DASHBOARD_TOO_LARGE":
-      return `The snapshot would be too large: ${(e as Error).message}.`;
+      return `The snapshot would be too large. ${errorText(e)}`;
     case "FOUNDRY_DASHBOARD_PUBLIC_UNAVAILABLE":
       return "Public links aren’t available here.";
     case "FOUNDRY_DASHBOARD_PUBLIC_OFF":

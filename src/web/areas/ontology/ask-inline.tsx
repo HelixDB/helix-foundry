@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Copy } from "lucide-react";
-import { ApiError, sentence } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { Button, ButtonLink, SkeletonText } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
@@ -86,7 +86,7 @@ export default function InlineQuestion({
         <p className="ak-inline-note" role="alert">
           {gone
             ? "This question is gone."
-            : `This answer couldn’t be read. ${sentence(failed.message)}`}
+            : `This answer couldn’t be read. ${errorText(failed)}`}
           {!gone && (
             <Button
               size="sm"

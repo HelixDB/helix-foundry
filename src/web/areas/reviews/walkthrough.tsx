@@ -36,7 +36,7 @@ import {
   formatNumber,
   plural,
 } from "../../kit";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { sizeBucket, trackEvent } from "../../analytics";
 import { paths } from "../../paths";
 import { useShell } from "../../shell/context";
@@ -343,7 +343,7 @@ export function useWalk() {
         });
       } catch (e) {
         if (e instanceof Cancelled) return { kind: "cancelled" };
-        const message = (e as Error).message;
+        const message = errorText(e);
         // A request that failed: each of its choices is to retry, unless the
         // API refused it for what it is.
         dispatch({
@@ -520,7 +520,7 @@ export function useWalk() {
         const failed = removed.flatMap((r) => (r.ok ? [] : [r.error]));
         if (failed.length)
           return {
-            text: `Couldn’t take back ${plural(failed.length, "choice")}: ${failed[0]!.message}`,
+            text: `Couldn’t take back ${plural(failed.length, "choice")}. ${errorText(failed[0])}`,
             error: true,
           };
         const [one] = removed;

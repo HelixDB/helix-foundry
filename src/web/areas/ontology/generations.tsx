@@ -512,11 +512,7 @@ export function GenerationPage({ generationId }: { generationId: string }) {
             icon={TriangleAlert}
             tone="danger"
             title="Couldn’t continue the draft"
-            text={
-              continueError instanceof Error
-                ? sentence(continueError.message)
-                : "Try again."
-            }
+            text={errorText(continueError) || "Try again."}
           />
         )}
         {needsInput && <GenerationQuestions generation={g} />}

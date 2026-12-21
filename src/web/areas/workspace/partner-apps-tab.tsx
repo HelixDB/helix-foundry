@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BadgeCheck, Plug } from "lucide-react";
 import type { PartnerAppInstall } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { sentence, errorText } from "../../api";
+import { errorText } from "../../api";
 import {
   Button,
   ConfirmDialog,
@@ -102,7 +102,7 @@ function Installs() {
         ) : installs.error || data.failed ? (
           <div className="wk-pad">
             <p role="alert" className="hf-form-error">
-              {sentence((installs.error || data.failed)!.message)}
+              {errorText(installs.error || data.failed)}
             </p>
             <Button
               size="sm"

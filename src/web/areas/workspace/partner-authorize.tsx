@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { BadgeCheck, Link2Off, Plug } from "lucide-react";
 import type { GetPartnerAppAuthorizationResponse } from "../../../shared/wfe";
 import { trackBeforeLeaving, trackEvent } from "../../analytics";
-import { sentence, errorText } from "../../api";
+import { errorText } from "../../api";
 import {
   Button,
   EmptyState,
@@ -127,7 +127,7 @@ export function PartnerAuthorizePage() {
         title="Couldn’t read your workspaces"
         text={
           me.error || list.error
-            ? sentence((me.error || list.error)!.message)
+            ? errorText(me.error || list.error)
             : "Try again in a moment."
         }
         action={

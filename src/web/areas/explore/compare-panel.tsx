@@ -111,7 +111,7 @@ function TypeDiff({
   if (left.error || right.error)
     return (
       <p role="alert" className="on-error-text">
-        Couldn’t read its keys: {(left.error || right.error)!.message}
+        Couldn’t read its keys. {errorText(left.error || right.error)}
       </p>
     );
   if (!left.data || !right.data) return <SkeletonText lines={3} />;

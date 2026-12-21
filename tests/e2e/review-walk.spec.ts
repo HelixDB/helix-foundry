@@ -601,7 +601,7 @@ test("puts a refused choice back next, saying why, to choose again", async ({
   await page.keyboard.press("s");
   await expect(heading(page)).toContainText(first);
   await expect(card(page).getByRole("alert")).toHaveText(
-    "Couldn’t save it: this claim reads differently now; reload the review and decide on what it says Choose again.",
+    "Couldn’t save it. This claim reads differently now; reload the review and decide on what it says. Choose again.",
   );
   const again = page.waitForResponse((r) => isBatch(r.request()));
   await page.keyboard.press("1");

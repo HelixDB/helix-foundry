@@ -112,7 +112,7 @@ export function DirectoryPanel() {
       directoryNotOffered(q.error.status) ? null : (
       <Panel title="Directory sync">
         <p role="alert" className="hf-form-error">
-          Couldn’t read directory sync. {(q.error as Error).message}
+          Couldn’t read directory sync. {errorText(q.error)}
         </p>
         <Button size="sm" onClick={() => void q.refetch()}>
           Retry

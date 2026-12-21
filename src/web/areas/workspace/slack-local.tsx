@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FoundrySlackLink } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { sentence, errorText } from "../../api";
+import { errorText } from "../../api";
 import {
   Button,
   ConfirmDialog,
@@ -76,7 +76,7 @@ export function RelayPanel() {
               : "This Foundry is linked to Helix",
           );
         },
-        (e: Error) => setError(sentence(e.message)),
+        (e: unknown) => setError(errorText(e)),
       )
       .finally(() => setPending(false));
   }, []);

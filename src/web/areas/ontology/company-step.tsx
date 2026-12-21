@@ -9,7 +9,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import { Button } from "../../kit";
 import { AiRefusal, useAiConfigured } from "../workspace/ai-gate";
 import type { CompanyChoice, ResearchRun } from "./model";
@@ -212,7 +212,7 @@ export function CompanyPanel({
           >
             {!!error && (
               <p className="hf-form-error on-company-error" role="alert">
-                {sentence((error as Error).message || "it couldn’t be read")}{" "}
+                {errorText(error) || "It couldn’t be read."}{" "}
                 <Button size="sm" icon={RotateCcw} onClick={onResearch}>
                   Retry
                 </Button>

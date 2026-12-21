@@ -91,7 +91,7 @@ async function purchase(
   } catch (err) {
     if (checkoutFailure(err) === "refused") throw err;
     rememberCheckout(workspaceId, tier);
-    return { tier, unsure: (err as Error).message };
+    return { tier, unsure: errorText(err) };
   }
 }
 
