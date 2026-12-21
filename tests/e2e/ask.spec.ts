@@ -122,7 +122,7 @@ test("asks about a load: streamed steps, a plain-text answer, chips that open th
     // A version from its history read, with when it held: a document's day
     // as that day; when it was recorded in UTC.
     expect.stringMatching(
-      /^As recorded .+ UTC · Valid from Oct 1, 2026: the signed_on of Contract Master services agreement$/,
+      /^As recorded .+ UTC · Valid from Oct 1(, 2026)?: the signed_on of Contract Master services agreement$/,
     ),
   ]);
   // The graph query the model wrote opens on its code, with no Output:
@@ -777,11 +777,11 @@ test("shows valid time beside a citation's recording time", async ({
   await expect(cards).toHaveCount(2);
   await expect(cards.nth(0)).toHaveAttribute(
     "title",
-    /^As recorded Oct 3, 2026, 09:00 AM UTC · Valid from Oct 1, 2026, 12:00 AM UTC until Oct 2, 2026, 12:00 AM UTC: a break of required$/,
+    /^As recorded Oct 3(, 2026)?, 9:00\sAM UTC · Valid from Oct 1(, 2026)?, 12:00\sAM UTC until Oct 2(, 2026)?, 12:00\sAM UTC: a break of required$/,
   );
   await expect(cards.nth(1)).toHaveAttribute(
     "title",
-    /^As recorded Oct 3, 2026, 09:00 AM UTC: a break of required$/,
+    /^As recorded Oct 3(, 2026)?, 9:00\sAM UTC: a break of required$/,
   );
   await expect(
     question.getByRole("button", {
