@@ -78,6 +78,19 @@ test("Settings › Usage draws its charts once the month replaces the dashes, an
   await expect(usage.locator(".wk-usage-total")).toHaveText("—");
   answer();
   await expect(usage.locator(".wk-usage-total")).toHaveText("$0.17");
+  // A rolling number's strips are windowed for scrolling too, not only for
+  // paint: in a box one line tall, it scrolls nothing.
+  expect(
+    await usage.locator(".wk-usage-total .hf-roll").evaluate((roll) => {
+      const box = document.createElement("div");
+      box.style.cssText = "overflow: auto; height: 40px";
+      box.append(roll.cloneNode(true));
+      document.body.append(box);
+      const past = box.scrollHeight - box.clientHeight;
+      box.remove();
+      return past;
+    }),
+  ).toBe(0);
   // The first day's bar stacks both tasks; a table says it for screen
   // readers.
   const days = page.getByRole("table", {

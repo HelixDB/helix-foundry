@@ -2467,7 +2467,9 @@
 
 /* A rolling number (RollingNumber): each glyph in its slot, a digit as a
    strip of 0-9 twice that moves under a window one line tall. The glyphs
-   are CSS content, so the text is read once, from the hidden copy. */
+   are CSS content, so the text is read once, from the hidden copy. The
+   window is paint containment, not a clip-path: a clip-path only hides the
+   strip, whose twenty lines still count in whatever scrolls around it. */
 .hf-roll {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -2479,7 +2481,7 @@
 .hf-roll-char {
   position: relative;
   display: inline-block;
-  clip-path: inset(0);
+  contain: paint;
 }
 .hf-roll-digit::before {
   content: attr(data-d);
