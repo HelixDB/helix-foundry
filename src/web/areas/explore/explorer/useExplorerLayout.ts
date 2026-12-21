@@ -4,8 +4,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type KeyboardEvent,
-  type PointerEvent,
 } from "react";
 
 import {
@@ -65,133 +63,65 @@ export interface PaneState extends StoredPane {
   setWidth: (width: number) => void;
 }
 
-/** A side panel's open state and width, remembered per database. */
+/**
+ * A side panel's open state and width, remembered per database. The stored
+ * pane is read as the panel first renders, and again when the database
+ * changes, before that render paints: no flash of the defaults.
+ */
 export function usePane(
   storageKey: string,
   defaults: StoredPane,
   bounds: { min: number; max: number },
 ): PaneState {
-  const [pane, setPane] = useState<StoredPane>(defaults);
-  // Which key's stored value has been applied (rendered). State, not a ref: the write below must not
-  // run until the restored value has rendered, or it would store the defaults over it. Under
-  // StrictMode both effects run twice on mount, before any queued update renders.
-  const [loadedKey, setLoadedKey] = useState<string | null>(null);
-  const [fallback] = useState(defaults);
-  const restoredOnce = useRef(false);
-
   const { min, max } = bounds;
+  const read = (key: string) => {
+    const stored = readStored(key, asPane);
+    // A database with nothing remembered starts from the defaults, not the last one's panes.
+    return stored
+      ? { open: stored.open, width: clamp(stored.width, min, max) }
+      : defaults;
+  };
+  const [state, setState] = useState(() => ({
+    key: storageKey,
+    pane: read(storageKey),
+  }));
+  // Another database: its own panes, in this render.
+  let current = state;
+  if (state.key !== storageKey) {
+    current = { key: storageKey, pane: read(storageKey) };
+    setState(current);
+  }
+  // Written once the reader changes it: the state read at mount isn't (under
+  // StrictMode its effect runs twice on that same state).
+  const mounted = useRef(state);
   useEffect(() => {
-    const stored = readStored(storageKey, asPane);
-    if (stored)
-      setPane({ open: stored.open, width: clamp(stored.width, min, max) });
-    // Switching to a database with nothing remembered starts from the defaults, not the last one's panes.
-    else if (restoredOnce.current) setPane(fallback);
-    restoredOnce.current = true;
-    setLoadedKey(storageKey);
-  }, [storageKey, min, max, fallback]);
-
-  useEffect(() => {
-    if (loadedKey !== storageKey) return;
-    writeStored(storageKey, pane);
-  }, [pane, storageKey, loadedKey]);
+    if (state !== mounted.current) writeStored(state.key, state.pane);
+  }, [state]);
 
   const setOpen = useCallback(
     (open: boolean | ((open: boolean) => boolean)) => {
-      setPane((current) => {
-        const next = typeof open === "function" ? open(current.open) : open;
-        return next === current.open ? current : { ...current, open: next };
+      setState((s) => {
+        const next = typeof open === "function" ? open(s.pane.open) : open;
+        return next === s.pane.open
+          ? s
+          : { key: s.key, pane: { ...s.pane, open: next } };
       });
     },
     [],
   );
   const setWidth = useCallback(
     (width: number) =>
-      setPane((current) => ({ ...current, width: clamp(width, min, max) })),
+      setState((s) => {
+        const next = clamp(width, min, max);
+        return next === s.pane.width
+          ? s
+          : { key: s.key, pane: { ...s.pane, width: next } };
+      }),
     [min, max],
   );
-  return { ...pane, setOpen, setWidth };
+  return { ...current.pane, setOpen, setWidth };
 }
 
 function clamp(value: number, min: number, max: number): number {
   return Math.round(Math.min(max, Math.max(min, value)));
-}
-
-const KEY_STEP = 16;
-
-/**
- * Drag and keyboard handlers for a vertical splitter. `edge` is the side of
- * the panel the handle sits on: a handle on a right-hand panel's left edge
- * grows the panel when dragged left.
- */
-export function useSplitter({
-  width,
-  min,
-  max,
-  edge,
-  onResize,
-}: {
-  width: number;
-  min: number;
-  max: number;
-  edge: "left" | "right";
-  onResize: (width: number) => void;
-}) {
-  const drag = useRef<{ startX: number; startWidth: number } | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const sign = edge === "left" ? -1 : 1;
-
-  useEffect(() => {
-    if (!dragging) return;
-    const previous = document.body.style.cursor;
-    document.body.style.cursor = "col-resize";
-    return () => {
-      document.body.style.cursor = previous;
-    };
-  }, [dragging]);
-
-  return {
-    dragging,
-    props: {
-      role: "separator" as const,
-      "aria-orientation": "vertical" as const,
-      "aria-valuemin": min,
-      "aria-valuemax": max,
-      "aria-valuenow": Math.round(width),
-      tabIndex: 0,
-      onPointerDown: (event: PointerEvent<HTMLElement>) => {
-        if (event.button !== 0) return;
-        event.preventDefault();
-        event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { startX: event.clientX, startWidth: width };
-        setDragging(true);
-      },
-      onPointerMove: (event: PointerEvent<HTMLElement>) => {
-        const current = drag.current;
-        if (!current) return;
-        onResize(current.startWidth + sign * (event.clientX - current.startX));
-      },
-      onPointerUp: (event: PointerEvent<HTMLElement>) => {
-        if (!drag.current) return;
-        drag.current = null;
-        setDragging(false);
-        if (event.currentTarget.hasPointerCapture(event.pointerId))
-          event.currentTarget.releasePointerCapture(event.pointerId);
-      },
-      onPointerCancel: () => {
-        drag.current = null;
-        setDragging(false);
-      },
-      onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
-        const step = event.shiftKey ? KEY_STEP * 4 : KEY_STEP;
-        let next: number | null = null;
-        if (event.key === "ArrowLeft") next = width - sign * step;
-        else if (event.key === "ArrowRight") next = width + sign * step;
-        else if (event.key === "Home") next = min;
-        else if (event.key === "End") next = max;
-        if (next === null) return;
-        event.preventDefault();
-        onResize(next);
-      },
-    },
-  };
 }
