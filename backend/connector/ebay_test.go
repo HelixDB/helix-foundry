@@ -522,6 +522,11 @@ func TestEbayDiscover(t *testing.T) {
 	if len(d.Warnings) != 1 || !strings.Contains(d.Warnings[0], "never read") {
 		t.Fatalf("warnings = %v", d.Warnings)
 	}
+	// The default history start, two years before today, is what eBay
+	// serves: no warning.
+	if d, err := k.Discover(context.Background(), ebaySource(t, k, "", "")); err != nil || len(d.Warnings) != 0 {
+		t.Fatalf("Discover with the default history start = %v, %v", d.Warnings, err)
+	}
 
 	t.Run("scopes the token lacks", func(t *testing.T) {
 		f.forbidden["/sell/finances/v1/transaction"], f.forbidden["sellerOrderReturns"] = true, true

@@ -416,7 +416,9 @@ func (k *ebayKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 
 // ebayWarnings are a test's: a history start before what eBay serves.
 func ebayWarnings(r *ebayRead) []string {
-	orders := r.now.AddDate(-ebayOrdersYears, 0, 0)
+	// By the day, as Prepare stores the history start: the default, two
+	// years before the day it was made, is no earlier than eBay serves.
+	orders := r.now.Truncate(24*time.Hour).AddDate(-ebayOrdersYears, 0, 0)
 	if !r.start.Before(orders) {
 		return nil
 	}
