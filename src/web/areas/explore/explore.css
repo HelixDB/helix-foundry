@@ -299,6 +299,35 @@
   .ex-top-lead > * {
     flex: none;
   }
+  .ex-top-lead[data-more="end"] {
+    mask-image: linear-gradient(to left, transparent, var(--hf-text) 28px);
+  }
+  .ex-top-lead[data-more="start"] {
+    mask-image: linear-gradient(to right, transparent, var(--hf-text) 28px);
+  }
+  .ex-top-lead[data-more="start end"] {
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      var(--hf-text) 28px,
+      var(--hf-text) calc(100% - 28px),
+      transparent
+    );
+  }
+  /* The way back is its arrow alone (still named by the ontology), so the
+     view and the load fit beside it. */
+  .ex-top .ex-top-back {
+    justify-content: center;
+    width: 28px;
+    padding: 0;
+  }
+  .ex-top-back > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
   .ex-top-search {
     flex: 1;
     min-width: 0;
