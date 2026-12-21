@@ -127,6 +127,15 @@ export function SelectionToolbar({
       // The selection settles after the event (a double click's word).
       setTimeout(show);
     };
+    // A long press that selects ends here, not in pointerup: the browser
+    // takes the gesture. Its selection shows once it holds still, as a
+    // keyboard's does (its handles may still be moving it).
+    const pointerCancel = () => {
+      if (!down) return;
+      down = false;
+      clearTimeout(idle);
+      idle = window.setTimeout(show, KEYBOARD_IDLE);
+    };
     const selectionChange = () => {
       if (down) return;
       clearTimeout(idle);
@@ -153,6 +162,7 @@ export function SelectionToolbar({
     };
     text.addEventListener("pointerdown", pointerDown);
     document.addEventListener("pointerup", pointerUp);
+    document.addEventListener("pointercancel", pointerCancel);
     document.addEventListener("selectionchange", selectionChange);
     document.addEventListener("keydown", keyDown);
     window.addEventListener("scroll", moved, true);
@@ -162,6 +172,7 @@ export function SelectionToolbar({
       cancelAnimationFrame(frame);
       text.removeEventListener("pointerdown", pointerDown);
       document.removeEventListener("pointerup", pointerUp);
+      document.removeEventListener("pointercancel", pointerCancel);
       document.removeEventListener("selectionchange", selectionChange);
       document.removeEventListener("keydown", keyDown);
       window.removeEventListener("scroll", moved, true);

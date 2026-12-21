@@ -1805,12 +1805,22 @@ function AskComposer({
   const ready = !!load && askable(load.status);
   const length = [...text.trim()].length,
     tooLong = length > MAX_QUESTION;
+  // What the Ask button and the suggestions wait for; ⌘Enter submits the
+  // form whatever the button says, so submit checks it too.
+  const canAsk = ready && !busy && aiReady !== false;
   // The question shows at once (onSending) and the box empties; the WFE's
   // question then joins its thread's list in place, read again behind it.
   // A refusal puts the text back and says why, with the same client token,
   // so asking again is the same question.
   const submit = async (question = text.trim()) => {
-    if (!load || pending) return;
+    if (
+      !load ||
+      !canAsk ||
+      pending ||
+      !question ||
+      [...question].length > MAX_QUESTION
+    )
+      return;
     const typed = question === text.trim();
     setPending(true);
     setError(null);
@@ -1929,14 +1939,7 @@ function AskComposer({
           className="ag-send"
           aria-label="Ask"
           title="Ask"
-          disabled={
-            pending ||
-            !ready ||
-            busy ||
-            !text.trim() ||
-            tooLong ||
-            aiReady === false
-          }
+          disabled={pending || !canAsk || !text.trim() || tooLong}
         >
           {pending ? (
             <LoaderCircle size={17} className="hf-spin" aria-hidden />
@@ -1966,7 +1969,7 @@ function AskComposer({
               key={q}
               type="button"
               className="ak-suggestion"
-              disabled={pending || !ready || busy || aiReady === false}
+              disabled={pending || !canAsk}
               onClick={() => void submit(q)}
             >
               <CornerDownRight size={14} aria-hidden />

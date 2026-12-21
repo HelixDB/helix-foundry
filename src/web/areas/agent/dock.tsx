@@ -1547,7 +1547,9 @@ function AnswersOf({
  * to the last word, is steady while words come and pulses only while it
  * waits for more. `final`: the step's own text, revealed to its end, then
  * `onDone` hands it to PlainText. Under reduced motion, and in a hidden
- * tab, words show as they come, with no blur or pace.
+ * tab, words show as they come, with no blur or pace. It is busy while it
+ * shows, so the log a screen reader follows says the reply once, whole, as
+ * the step's text (or PlainText) takes its place, never word by word.
  */
 function LiveText({
   text,
@@ -1581,6 +1583,7 @@ function LiveText({
   }, [queued, final, still, words.length]);
   return (
     <p
+      aria-busy
       className={cx(
         "ag-text",
         "ag-live",
