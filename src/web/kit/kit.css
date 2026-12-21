@@ -1992,3 +1992,68 @@
     transition: opacity 120ms linear;
   }
 }
+
+/* Sheet: a panel over the bottom of its container (Sheet.tsx moves it). */
+.hf-sheet-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  padding: 0;
+  border: 0;
+  background: var(--hf-overlay);
+  cursor: default;
+}
+.hf-sheet {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  height: 50%;
+  border-top: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-lg) var(--hf-radius-lg) 0 0;
+  background: var(--hf-raised);
+  box-shadow: var(--hf-shadow-3);
+}
+.hf-sheet[data-dragging] {
+  user-select: none;
+}
+/* Pulled past full height, its background goes on below it. */
+.hf-sheet[data-moving]::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 50%;
+  background: inherit;
+}
+.hf-sheet-grab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--hf-radius-lg) var(--hf-radius-lg) 0 0;
+  background: none;
+  cursor: grab;
+  touch-action: none;
+}
+.hf-sheet-grab::before {
+  content: "";
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--hf-border-strong);
+}
+.hf-sheet-grab:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: -2px;
+}
+.hf-sheet[data-dragging] .hf-sheet-grab {
+  cursor: grabbing;
+}

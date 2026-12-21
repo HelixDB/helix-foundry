@@ -843,21 +843,48 @@
 .ex-scrim.is-after-strip {
   left: 44px;
 }
-.ex-sheet {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  height: min(70dvh, 640px);
-  border-top: 1px solid var(--hf-border);
-  border-radius: var(--hf-radius-lg) var(--hf-radius-lg) 0 0;
-  background: var(--hf-raised);
-  box-shadow: var(--hf-shadow-3);
+/* A tablet's flyouts slide in from their edge and the scrim fades in with
+   them; Flyout.tsx plays the way out. A laptop's labels come out from
+   under the strip. */
+.ex-strip.is-left {
+  position: relative;
+  z-index: 31;
+}
+@keyframes ex-flyout-left {
+  from {
+    translate: -100% 0;
+  }
+}
+@keyframes ex-flyout-right {
+  from {
+    translate: 100% 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ex-flyout.is-left {
+    animation: ex-flyout-left 280ms var(--hf-ease-spring);
+  }
+  .ex-flyout.is-right {
+    animation: ex-flyout-right 280ms var(--hf-ease-spring);
+  }
+  .ex-scrim {
+    animation: hf-fade 280ms linear;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ex-flyout,
+  .ex-scrim {
+    animation: hf-fade 150ms linear;
+  }
+}
+/* A phone's panel is a kit Sheet: its head drags it too, and the tab bar
+   stays over it while it slides. */
+.ex-sheet .ex-panel-head {
+  touch-action: none;
 }
 .ex-tabbar {
+  position: relative;
+  z-index: 31;
   display: grid;
   flex: none;
   grid-template-columns: 1fr 1fr;
@@ -1523,6 +1550,16 @@
 }
 .ex-context-menu.is-measuring {
   visibility: hidden;
+}
+/* It grows from the pointer's corner (the submenu from its Expand row), as
+   the kit's menus grow from their trigger; ContextMenu.tsx plays the exit. */
+.ex-context-menu:not(.is-measuring) {
+  animation: hf-surface-in 200ms var(--hf-ease-spring);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ex-context-menu:not(.is-measuring) {
+    animation: hf-fade 150ms linear;
+  }
 }
 .ex-menu-title {
   padding: 6px 10px 4px;
