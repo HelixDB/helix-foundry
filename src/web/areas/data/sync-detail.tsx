@@ -32,14 +32,15 @@ export function SyncDetailDialog({
     // A time to the second with its zone (it is pasted into support
     // threads), and how long ago or how far off where that says more than
     // its date.
-    at = (iso?: string | null) =>
+    at = (iso?: string | null, future = false) =>
       iso ? (
         <>
           <time dateTime={iso}>
             {formatDate(iso, true, { zone: true, seconds: true })}
           </time>
-          {formatRelative(iso) !== formatDate(iso, false) && (
-            <RelativeTime value={iso} prefix=" · " />
+          {formatRelative(iso, Date.now(), { future }) !==
+            formatDate(iso, false) && (
+            <RelativeTime value={iso} prefix=" · " future={future} />
           )}
         </>
       ) : (
@@ -80,7 +81,7 @@ export function SyncDetailDialog({
                 },
               ]
             : []),
-          ...(next ? [{ label: "Next attempt", value: at(next) }] : []),
+          ...(next ? [{ label: "Next attempt", value: at(next, true) }] : []),
           // The rows its tables held once it ended, not the rows it
           // changed (as the connection's Recent syncs says).
           {

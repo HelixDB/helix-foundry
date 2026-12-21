@@ -156,14 +156,15 @@ function StringValue({ value }: { value: string }) {
 }
 
 // The kit's words for a time: the day and time with its zone, then how
-// long ago (kept true as time passes); the raw value as the tooltip.
+// long ago or how far off (kept true as time passes); the raw value as
+// the tooltip.
 function DateTimeValue({ value }: { value: string }) {
   return (
     <span className="ex-value" title={value}>
       <time dateTime={value}>{formatDate(value, true, { zone: true })}</time>
       <span className="ex-dim">
         {" · "}
-        <RelativeTime value={value} />
+        <RelativeTime value={value} future />
       </span>
     </span>
   );

@@ -368,7 +368,7 @@ export function NextRun({ at, zone }: { at: string; zone?: string }) {
             )} your time)`
           : formatDate(at, true, { weekday: true })}
       </time>
-      <RelativeTime value={at} prefix=" · " />
+      <RelativeTime value={at} prefix=" · " future />
     </>
   );
 }

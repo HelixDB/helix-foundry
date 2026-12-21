@@ -8,6 +8,7 @@ const minute = 60_000,
 const now = new Date(2026, 11, 7, 12).getTime();
 const at = (ms: number) => new Date(now + ms).toISOString();
 const rel = (ms: number) => formatRelative(at(ms), now);
+const ahead = (ms: number) => formatRelative(at(ms), now, { future: true });
 
 describe("formatDate", () => {
   it("names the year only when it isn't this one", () => {
@@ -86,6 +87,16 @@ describe("formatDate", () => {
     ).not.toMatch(/2027|2026/);
   });
 
+  it("shows a month as its month and year, a year as itself, never a day", () => {
+    // Read as UTC midnight, "2026-03" would be Feb 28 west of UTC.
+    const month = formatDate("2026-03", true, { now, zone: true });
+    expect(month).toMatch(/Mar/);
+    expect(month).toMatch(/2026/);
+    expect(month).not.toMatch(/\d{1,2},|:|GMT|AM|PM/);
+    expect(formatDate("2026", true, { now })).toBe("2026");
+    expect(formatDate("2025-12", false, { now })).toMatch(/Dec/);
+  });
+
   it("gives back what it can't read", () => {
     expect(formatDate("not a date")).toBe("not a date");
   });
@@ -109,17 +120,21 @@ describe("formatRelative", () => {
     expect(rel(-7 * day)).toBe(formatDate(at(-7 * day), false, { now }));
   });
 
-  it("says how far off a time ahead is", () => {
-    expect(rel(30_000)).toBe("in under a minute");
-    expect(rel(4.5 * minute)).toBe("in 4m");
-    expect(rel(3 * hour + minute)).toBe("in 3h");
-    expect(rel(day)).toBe("tomorrow");
-    expect(rel(5 * day)).toBe("in 5d");
-    expect(rel(30 * day)).toBe(formatDate(at(30 * day), false, { now }));
+  it("says how far off a time meant to be ahead is", () => {
+    expect(ahead(4_000)).toBe("in under a minute");
+    expect(ahead(30_000)).toBe("in under a minute");
+    expect(ahead(4.5 * minute)).toBe("in 4m");
+    expect(ahead(3 * hour + minute)).toBe("in 3h");
+    expect(ahead(day)).toBe("tomorrow");
+    expect(ahead(5 * day)).toBe("in 5d");
+    expect(ahead(30 * day)).toBe(formatDate(at(30 * day), false, { now }));
+    expect(ahead(-5 * minute)).toBe("5m ago");
   });
 
-  it("reads a time a few seconds ahead as the server's clock: just now", () => {
+  it("reads a past event ahead of the clock as just now (the server's clock)", () => {
     expect(rel(4_000)).toBe("just now");
+    expect(rel(2 * minute)).toBe("just now");
+    expect(rel(3 * hour)).toBe("just now");
   });
 
   it("is a few characters in compact form", () => {
@@ -159,22 +174,26 @@ describe("relativeChangesAt", () => {
   });
 
   it("wakes as a time ahead crosses each edge", () => {
+    const ahead = (ms: number) =>
+      relativeChangesAt(at(ms), now, { future: true }) - now;
     // In 4m 30s: "in 4m" until 4m are left.
-    expect(changes(4.5 * minute)).toBe(30_000);
+    expect(ahead(4.5 * minute)).toBe(30_000);
     // 20s ahead: "in under a minute" until it's just now.
-    expect(changes(20_000)).toBe(15_000);
+    expect(ahead(20_000)).toBe(20_000);
+    // A past event ahead of the clock: just now until a minute after it.
+    expect(changes(2 * minute)).toBe(3 * minute);
   });
 
   it("each wake changes the label (the timer fires just after the edge)", () => {
-    for (const ms of [
-      -30_000,
-      -5 * minute,
-      -3 * hour,
-      4.5 * minute,
-      2 * hour,
-    ]) {
+    for (const ms of [-30_000, -5 * minute, -3 * hour, 2 * minute]) {
       const next = relativeChangesAt(at(ms), now);
       expect(formatRelative(at(ms), next + 50)).not.toBe(rel(ms));
+    }
+    for (const ms of [20_000, 4.5 * minute, 2 * hour]) {
+      const next = relativeChangesAt(at(ms), now, { future: true });
+      expect(formatRelative(at(ms), next + 50, { future: true })).not.toBe(
+        ahead(ms),
+      );
     }
   });
 

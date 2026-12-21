@@ -299,6 +299,7 @@ function PreparedCard({
                     value={action.expiresAt}
                     prefix=" Expires "
                     suffix="."
+                    future
                   />
                 )}
               </>

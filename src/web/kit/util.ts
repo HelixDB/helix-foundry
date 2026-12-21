@@ -74,20 +74,28 @@ export function calendarDate(year: number, month: number, day = 1) {
 }
 const MINUTE = 60_000,
   HOUR = 60 * MINUTE,
-  DAY = 24 * HOUR,
-  // A time this little ahead of the clock is the server's clock running
-  // ahead of the browser's: it reads as just now, not "in under a minute".
-  SKEW = 5_000;
-// "2026-09-16" is a calendar day: read it as local midnight, not UTC, and
-// show it as that day in any zone.
-const plainDay = (value: unknown) =>
-  typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
-    ? value.split("-").map(Number)
+  DAY = 24 * HOUR;
+/**
+ * A calendar value as written, with no time and no zone: "2026-09-16" (a
+ * day), "2026-09" (a month) or "2026" (a year), as the engine keeps a date
+ * prop. Read as local midnight of its first day, it shows as that day,
+ * month or year in any zone, never as a day the value doesn't state.
+ */
+export const PLAIN_DATE = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/;
+const plainDate = (value: unknown) => {
+  const m = typeof value === "string" ? PLAIN_DATE.exec(value) : null;
+  return m
+    ? {
+        year: +m[1]!,
+        month: m[2] ? +m[2] : undefined,
+        day: m[3] ? +m[3] : undefined,
+      }
     : undefined;
+};
 const dateOf = (value: unknown) => {
-  const day = plainDay(value);
-  return day
-    ? calendarDate(day[0], day[1], day[2])
+  const plain = plainDate(value);
+  return plain
+    ? calendarDate(plain.year, plain.month ?? 1, plain.day ?? 1)
     : new Date(value as string | number | Date);
 };
 export type DateFormat = {
@@ -111,11 +119,13 @@ export type DateFormat = {
 };
 /**
  * A day, or a day and time, with the month as a word in the viewer's
- * locale: "Dec 14, 2:05 PM", "Mar 3, 2025". A plain day ("2026-09-16") is
- * that calendar day in any zone and never shows a time.
+ * locale: "Dec 14, 2:05 PM", "Mar 3, 2025". A plain date (PLAIN_DATE) is
+ * that calendar value in any zone and never shows a time: a day as that
+ * day, a month as its month and year ("Mar 2026"), a year as itself.
  *
  *     formatDate("2026-12-14T14:05:00Z", true, { zone: "UTC" }); // "Dec 14, 2:05 PM UTC" (in 2026)
  *     formatDate("2025-03-03", false); // "Mar 3, 2025"
+ *     formatDate("2026-03"); // "Mar 2026"
  */
 export function formatDate(
   value: unknown,
@@ -129,11 +139,16 @@ export function formatDate(
     now = Date.now(),
   }: DateFormat = {},
 ) {
-  const day = plainDay(value),
+  const plain = plainDate(value),
     d = dateOf(value);
   if (Number.isNaN(d.getTime())) return String(value);
-  const tz = day ? undefined : zone === "UTC" ? "UTC" : timeZone,
-    time = withTime && !day,
+  if (plain && !plain.day)
+    return d.toLocaleString(undefined, {
+      ...(plain.month && { month: "short" }),
+      year: "numeric",
+    });
+  const tz = plain ? undefined : zone === "UTC" ? "UTC" : timeZone,
+    time = withTime && !plain,
     yearOf = (x: Date) =>
       tz
         ? x.toLocaleString("en-US", { year: "numeric", timeZone: tz })
@@ -167,27 +182,28 @@ const calendarDays = (a: Date, b: Date) =>
       DAY,
   );
 /**
- * How long ago, or how far off, a time is: "just now", "5m ago", "3h ago",
- * "yesterday", "4d ago", then the day ("Dec 3"); ahead of the clock "in
- * under a minute", "in 4m", "in 3h", "tomorrow", "in 5d". Minutes and hours
- * are whole ones passed (a label never runs ahead of its edge), days are
- * calendar days in the viewer's zone. `compact` is a list row's few
- * characters: "now", "5m", "2h", "1d", "3w", then the day, and "now" for a
- * time ahead of the clock. In a page, render <RelativeTime>, which keeps
- * the label true as time passes.
+ * How long ago a time is: "just now", "5m ago", "3h ago", "yesterday",
+ * "4d ago", then the day ("Dec 3"). Minutes and hours are whole ones passed
+ * (a label never runs ahead of its edge), days are calendar days in the
+ * viewer's zone. A time ahead of the clock is a server's clock running
+ * ahead of the browser's, so it reads as just now, unless `future` says the
+ * time is meant to be ahead (an expiry, a next run): then "in under a
+ * minute", "in 4m", "in 3h", "tomorrow", "in 5d". `compact` is a list
+ * row's few characters: "now", "5m", "2h", "1d", "3w", then the day. In a
+ * page, render <RelativeTime>, which keeps the label true as time passes.
  *
  *     formatRelative(Date.now() - 5 * 60_000); // "5m ago"
- *     formatRelative(Date.now() + 4.5 * 60_000); // "in 4m"
+ *     formatRelative(Date.now() + 4.5 * 60_000, Date.now(), { future: true }); // "in 4m"
  */
 export function formatRelative(
   value: string | number | Date,
   now = Date.now(),
-  { compact = false } = {},
+  { compact = false, future = false } = {},
 ) {
   const at = dateOf(value),
     t = at.getTime();
   if (Number.isNaN(t)) return "";
-  const age = now - t;
+  const age = future ? now - t : Math.max(now - t, 0);
   if (compact) {
     if (age < MINUTE) return "now";
     if (age < HOUR) return `${Math.floor(age / MINUTE)}m`;
@@ -197,7 +213,7 @@ export function formatRelative(
     if (days < 28) return `${Math.floor(days / 7)}w`;
     return formatDate(value, false, { now });
   }
-  const ahead = age < -SKEW,
+  const ahead = age < 0,
     a = Math.abs(age),
     say = (n: string) => (ahead ? `in ${n}` : `${n} ago`);
   if (a < MINUTE) return ahead ? "in under a minute" : "just now";
@@ -217,17 +233,19 @@ export function formatRelative(
 export function relativeChangesAt(
   value: string | number | Date,
   now = Date.now(),
+  { future = false } = {},
 ) {
   const t = dateOf(value).getTime();
   if (Number.isNaN(t)) return Infinity;
-  const a = Math.abs(now - t),
+  // Without `future`, a time ahead reads as just now until a minute after it.
+  const from = future ? now : Math.max(now, t),
+    a = Math.abs(from - t),
     unit = a < HOUR ? MINUTE : a < DAY ? HOUR : DAY,
     midnight = new Date(now);
   midnight.setHours(24, 0, 0, 0);
   return Math.min(
-    t + (Math.floor((now - t) / unit) + 1) * unit,
+    t + (Math.floor((from - t) / unit) + 1) * unit,
     midnight.getTime(),
-    t - SKEW > now ? t - SKEW : Infinity,
   );
 }
 // Display text for any cell value; null stays null so callers can style it.
