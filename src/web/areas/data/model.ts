@@ -1712,7 +1712,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   [
     "klaviyo",
     "Klaviyo",
-    "Email and SMS marketing: profiles, campaigns, flows, events and their statistics",
+    "Email and SMS marketing: profiles, campaigns, flows, events, coupons and their statistics",
     "applications",
   ],
   [

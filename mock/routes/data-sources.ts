@@ -94,8 +94,8 @@ import { layout, type Listed } from "./data-files";
 //   the test, and segment_members waits for chosen segments. A key
 //   containing "noprofiles" lacks profiles:read (profiles, list_members and
 //   segment_members can't be read); one containing "noorders" is an account
-//   without Placed Order, so events and the campaign and flow statistics
-//   wait for metrics chosen in the settings.
+//   without Placed Order, so events, metric_channel_daily and the campaign
+//   and flow statistics wait for metrics chosen in the settings.
 //   A Meta Ads token is 32 to 512 letters and digits, and is assigned the
 //   ad accounts act_1234567890 and act_2345678901; a named account it
 //   lacks fails the test. One containing "bad" is rejected, "noperm" lacks
@@ -8073,6 +8073,26 @@ const klaviyoObjects = [
     1980,
   ),
   object(
+    "metric_channel_daily",
+    ["metric_id", "date", "channel"],
+    ["metric_id", "date", "channel", "count", "sum_value", "unique"],
+    1240,
+  ),
+  object(
+    "metric_message_monthly",
+    ["metric_id", "message_id", "month"],
+    [
+      "metric_id",
+      "message_id",
+      "month",
+      "grouping",
+      "count",
+      "sum_value",
+      "unique",
+    ],
+    860,
+  ),
+  object(
     "segment_daily",
     ["segment_id", "date"],
     [
@@ -8084,6 +8104,25 @@ const klaviyoObjects = [
       "total_members",
     ],
     1100,
+  ),
+  object(
+    "coupons",
+    "id",
+    [
+      "id",
+      "external_id",
+      "description",
+      "used_assignment",
+      "unused_expired_assignment",
+      "monitor_configuration",
+    ],
+    4,
+  ),
+  object(
+    "coupon_codes",
+    "id",
+    ["id", "coupon_id", "unique_code", "status", "expires_at", "profile_id"],
+    1320,
   ),
 ];
 const klaviyoForeignKeys: Record<string, ConnectorForeignKey[]> = {
@@ -8114,7 +8153,13 @@ const klaviyoForeignKeys: Record<string, ConnectorForeignKey[]> = {
     fk("attributed_flow_message_id", "flow_messages", "id"),
   ],
   metric_daily: [fk("metric_id", "metrics", "id")],
+  metric_channel_daily: [fk("metric_id", "metrics", "id")],
+  metric_message_monthly: [fk("metric_id", "metrics", "id")],
   segment_daily: [fk("segment_id", "segments", "id")],
+  coupon_codes: [
+    fk("coupon_id", "coupons", "id"),
+    fk("profile_id", "profiles", "id"),
+  ],
 };
 
 // klaviyo.go's Prepare: a private key, a history start from 2012-01-01 to
@@ -8235,6 +8280,12 @@ function discoverKlaviyo(
     ...(!filled.eventMetricIds?.length
       ? {
           events:
+            "this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
+        }
+      : {}),
+    ...(!filled.eventMetricIds?.length && !filled.conversionMetricId
+      ? {
+          metric_channel_daily:
             "this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
         }
       : {}),
