@@ -226,8 +226,8 @@ export function DataGrid<Row extends Record<string, any>>({
   // The first column (the name, the key) stays at the left edge while the
   // rest scroll sideways under it, as on a phone.
   pinFirst?: boolean;
-  // A page of a longer list: every row there is, and how many come before
-  // this page, so "row 340 of 2,000" stays true.
+  // A page of a longer list: every row there is (-1 when not known), and
+  // how many come before this page, so "row 340 of 2,000" stays true.
   rowCount?: number;
   rowOffset?: number;
 }) {
@@ -426,6 +426,36 @@ export function DataGrid<Row extends Record<string, any>>({
     }
   });
 
+  // The sort buttons are one more Tab stop: Left and Right move between
+  // them, Down goes to the rows, and Up from the first row comes back.
+  const sortables = cols.filter((c) => c.sortable !== false).map((c) => c.key);
+  const [headKey, setHeadKey] = useState<string>();
+  const head = headKey && sortables.includes(headKey) ? headKey : sortables[0];
+  const headButton = (key = head) =>
+    scroller.current?.querySelector(
+      `[aria-rowindex="1"] [aria-colindex="${cols.findIndex((c) => c.key === key) + 1}"] button`,
+    ) as HTMLElement | null | undefined;
+  const onHeadKey = (e: KeyboardEvent<HTMLElement>, key: string) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const at = sortables.indexOf(key),
+      to =
+        e.key === "ArrowRight"
+          ? Math.min(at + 1, sortables.length - 1)
+          : e.key === "ArrowLeft"
+            ? Math.max(at - 1, 0)
+            : e.key === "Home"
+              ? 0
+              : e.key === "End"
+                ? sortables.length - 1
+                : undefined;
+    if (to !== undefined) {
+      e.preventDefault();
+      headButton(sortables[to])?.focus();
+    } else if (e.key === "ArrowDown" && active >= 0) {
+      e.preventDefault();
+      moveTo(active);
+    }
+  };
   const onKey = (e: KeyboardEvent<HTMLElement>, r: Row, i: number) => {
     const row = e.currentTarget,
       target = e.target as HTMLElement;
@@ -466,14 +496,18 @@ export function DataGrid<Row extends Record<string, any>>({
     if (to === undefined) return;
     e.preventDefault();
     if (to !== i) moveTo(to);
+    else if (!i && (e.key === "ArrowUp" || e.key === "k"))
+      headButton()?.focus();
   };
   // A press that turns into a drag (selecting a value) isn't a click.
   const pressed = useRef<{ x: number; y: number } | null>(null);
   const onClick = (e: MouseEvent<HTMLElement>, r: Row, i: number) => {
     const row = e.currentTarget,
       target = e.target as Element,
-      from = pressed.current,
+      // A screen reader's click comes with no press (detail 0).
+      from = e.detail ? pressed.current : null,
       text = window.getSelection();
+    pressed.current = null;
     if (
       !row.contains(target) ||
       target.closest(CONTROL)?.closest("[data-row]") === row ||
@@ -567,7 +601,8 @@ export function DataGrid<Row extends Record<string, any>>({
       </div>,
     );
   });
-  const after = sorted.length - (shown.length ? shown[shown.length - 1] + 1 : 0);
+  const after =
+    sorted.length - (shown.length ? shown[shown.length - 1] + 1 : 0);
   if (after > 0)
     body.push(
       <div key="gap-end" style={{ height: after * rowHeight }} aria-hidden />,
@@ -598,7 +633,7 @@ export function DataGrid<Row extends Record<string, any>>({
           className="hf-grid"
           role="grid"
           aria-label={label}
-          aria-rowcount={(rowCount ?? sorted.length) + 1}
+          aria-rowcount={rowCount === -1 ? -1 : (rowCount ?? sorted.length) + 1}
           aria-colcount={cols.length}
           aria-busy={loading || undefined}
           style={
@@ -643,6 +678,9 @@ export function DataGrid<Row extends Record<string, any>>({
                     <button
                       type="button"
                       disabled={!sortable}
+                      tabIndex={c.key === head ? 0 : -1}
+                      onFocus={() => setHeadKey(c.key)}
+                      onKeyDown={(e) => onHeadKey(e, c.key)}
                       onClick={(e) =>
                         toggle(c.key, e.currentTarget.textContent || c.key)
                       }
@@ -652,7 +690,11 @@ export function DataGrid<Row extends Record<string, any>>({
                       )}
                       <span className="hf-grid-text">{c.label ?? c.key}</span>
                       {sortable && (
-                        <ArrowUp size={12} className="hf-grid-sort" aria-hidden />
+                        <ArrowUp
+                          size={12}
+                          className="hf-grid-sort"
+                          aria-hidden
+                        />
                       )}
                     </button>
                   </div>
