@@ -34,7 +34,11 @@ import {
 } from "lucide-react";
 import { FOUNDER, SELF_HOSTED } from "../../../shared/deployment";
 import type { EntityRef } from "../../../shared/foundry-read";
-import type { FoundryQuestion, QuestionBudget } from "../../../shared/wfe";
+import type {
+  FoundryQuestion,
+  ListQuestionsResponse,
+  QuestionBudget,
+} from "../../../shared/wfe";
 import {
   Button,
   ButtonLink,
@@ -216,6 +220,9 @@ export function AskPage() {
   // The day a new thread is answered as of; empty for now. Its follow-ups
   // keep it (ThreadView).
   const [asOf, setAsOf] = useState("");
+  // The question being asked, shown at once in the heading's place until
+  // its thread opens.
+  const [sending, setSending] = useState<string | null>(null);
   const selection = useLoadSelection();
   const list = useQuery({
     ...questionQueries.list(ws, o),
@@ -335,16 +342,28 @@ export function AskPage() {
       <div className="ak-scroll">
         <div className="ak-start">
           <LoadNotice selection={selection} />
-          <h1 className="ak-hello">
-            What do you want to know about {ontologyName(ontology)}?
-          </h1>
+          {sending ? (
+            <PendingQuestion
+              question={sending}
+              focus={focus}
+              validAt={(!grantee && asOf) || undefined}
+            />
+          ) : (
+            <h1 className="ak-hello">
+              What do you want to know about {ontologyName(ontology)}?
+            </h1>
+          )}
           <PartNote />
           <Composer
             load={load}
             focus={focus}
             validAt={(!grantee && asOf) || undefined}
-            suggestions={suggestions}
-            onAsked={(q) => setThread(q.threadId || q.id)}
+            suggestions={sending ? [] : suggestions}
+            onSending={setSending}
+            onAsked={(q) => {
+              setSending(null);
+              setThread(q.threadId || q.id);
+            }}
           />
         </div>
       </div>
@@ -485,6 +504,14 @@ export function ThreadView({
     stick = useRef(true),
     top = useRef(0),
     [away, setAway] = useState(false);
+  // A follow-up being asked shows at the end at once, until the list holds
+  // it (its id, once asked).
+  const [sending, setSending] = useState<{
+    question: string;
+    id?: string;
+  } | null>(null);
+  const pending =
+    sending && !questions.some((q) => q.id === sending.id) ? sending : null;
   const toEnd = (smooth = false) =>
     scroller.current?.scrollTo({
       top: scroller.current.scrollHeight,
@@ -576,6 +603,13 @@ export function ThreadView({
           {questions.map((q) => (
             <QuestionCard key={q.id} question={q} budget={budget} />
           ))}
+          {pending && (
+            <PendingQuestion
+              question={pending.question}
+              focus={questionFocus(last)}
+              validAt={validAt}
+            />
+          )}
         </div>
       </div>
       <div className="ak-dock">
@@ -611,8 +645,13 @@ export function ThreadView({
             focus={questionFocus(last)}
             validAt={validAt}
             busy={isLiveQuestion(last)}
-            onAsked={() => {
+            onSending={(question) => {
+              if (question) stick.current = true;
+              setSending(question === null ? null : { question });
+            }}
+            onAsked={(q) => {
               stick.current = true;
+              setSending((s) => s && { ...s, id: q.id });
             }}
           />
         )}
@@ -828,6 +867,56 @@ function useSeen(ref: RefObject<Element | null>) {
     return () => observer.disconnect();
   }, [seen]);
   return seen;
+}
+
+/**
+ * A question just asked, while the WFE takes it: shown at once where its
+ * card will be, as the card looks while queued (what was asked, then the
+ * reply starting), until the list holds the question.
+ */
+function PendingQuestion({
+  question,
+  focus,
+  validAt,
+}: {
+  question: string;
+  focus?: EntityRef;
+  validAt?: string;
+}) {
+  const [at] = useState(() => new Date().toISOString());
+  return (
+    <article className="ak-turn" aria-label={`Question: ${question}`} aria-busy>
+      <h2 className="ak-question">
+        <span className="hf-sr-only">You asked: </span>
+        <span>{question}</span>
+      </h2>
+      <p className="ak-question-meta">
+        {focus && `About ${focus.type} ${focus.id} · `}
+        {validAt && (
+          <>
+            As of <time dateTime={validAt}>{formatDate(validAt, false)}</time>
+            {" · "}
+          </>
+        )}
+        <RelativeTime value={at} />
+      </p>
+      <div className="ak-reply">
+        <Avatar />
+        <div className="ak-reply-body">
+          <section className="ak-trace is-working">
+            <div className="ak-trace-head">
+              <button type="button" className="ak-trace-toggle" disabled>
+                <span className="ak-trace-status" role="status">
+                  <span className="ak-trace-dot" aria-hidden />
+                  Starting…
+                </span>
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </article>
+  );
 }
 
 /**
@@ -1683,6 +1772,7 @@ function AskComposer({
   busy,
   docked,
   suggestions = [],
+  onSending,
   onAsked,
 }: {
   load: Load;
@@ -1694,6 +1784,9 @@ function AskComposer({
   docked?: boolean;
   // Questions under the box that a click asks at once.
   suggestions?: string[];
+  // The question being asked, as it is sent (shown at once, before the
+  // WFE answers), and null once it failed (its text back in the box).
+  onSending?: (question: string | null) => void;
   onAsked?: (q: FoundryQuestion) => void;
 }) {
   const { id: ws } = useWorkspace(),
@@ -1712,10 +1805,17 @@ function AskComposer({
   const ready = !!load && askable(load.status);
   const length = [...text.trim()].length,
     tooLong = length > MAX_QUESTION;
+  // The question shows at once (onSending) and the box empties; the WFE's
+  // question then joins its thread's list in place, read again behind it.
+  // A refusal puts the text back and says why, with the same client token,
+  // so asking again is the same question.
   const submit = async (question = text.trim()) => {
-    if (!load) return;
+    if (!load || pending) return;
+    const typed = question === text.trim();
     setPending(true);
     setError(null);
+    if (typed) setText("");
+    onSending?.(question);
     try {
       const r = await askQuestion(ws, o, {
         loadId: load.id,
@@ -1725,15 +1825,24 @@ function AskComposer({
         ...(validAt ? { validAt } : {}),
         clientToken: token,
       });
-      setText("");
       setToken(crypto.randomUUID());
       void recordQuestionAsked();
-      await qc.invalidateQueries({
+      qc.setQueryData<ListQuestionsResponse>(
+        questionQueries.list(ws, o, r.question.threadId || r.question.id)
+          .queryKey,
+        (was) =>
+          was?.questions?.some((q) => q.id === r.question.id)
+            ? was
+            : { ...was, questions: [...(was?.questions || []), r.question] },
+      );
+      void qc.invalidateQueries({
         queryKey: [ws, "ontology", o, "questions"],
       });
       onAsked?.(r.question);
     } catch (e) {
+      if (typed) setText((now) => now || question);
       setError(e);
+      onSending?.(null);
     } finally {
       setPending(false);
     }
@@ -1890,7 +1999,8 @@ export function AskDrawer({
     { id: o } = useOntology();
   const loads = useQuery(ontologyQueries.loads(ws, o));
   const load = loads.data?.loads?.find((l) => l.id === loadId);
-  const [asked, setAsked] = useState<FoundryQuestion | null>(null);
+  const [asked, setAsked] = useState<FoundryQuestion | null>(null),
+    [sending, setSending] = useState<string | null>(null);
   const live = useQuery({
     ...questionQueries.question(ws, o, asked?.id || ""),
     enabled: !!asked,
@@ -1918,7 +2028,15 @@ export function AskDrawer({
             </ButtonLink>
           </>
         ) : (
-          <Composer load={load} focus={focus} onAsked={setAsked} />
+          <>
+            {sending && <PendingQuestion question={sending} focus={focus} />}
+            <Composer
+              load={load}
+              focus={focus}
+              onSending={setSending}
+              onAsked={setAsked}
+            />
+          </>
         )}
       </div>
     </Dialog>
