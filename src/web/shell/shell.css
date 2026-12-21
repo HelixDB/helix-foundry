@@ -1107,7 +1107,14 @@ main.hf-main[data-pending] {
 }
 /* Its lists scroll up and down; a flick sideways closes it (kit Dialog). */
 :is(.hf-nav-drawer, .hf-assistant-drawer)
-  :is(.hf-sidebar-inner, .hf-nav, .hf-sidebar-section, .hf-side-body, .ag-log) {
+  :is(
+    .hf-sidebar-inner,
+    .hf-nav,
+    .hf-sidebar-section,
+    .hf-side-body,
+    .ag-log,
+    .ex-panel-body
+  ) {
   touch-action: pan-y pinch-zoom;
 }
 /* With a section's panel: the rail and the panel side by side. */

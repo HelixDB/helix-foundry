@@ -16,6 +16,7 @@ import {
   RelativeTime,
   SearchInput,
   Section,
+  Skeleton,
   SourceLogo,
   StatusBadge,
   connectorLabel,
@@ -133,7 +134,10 @@ export function ConnectorsPage({ category }: { category?: ListedCategory }) {
         title={title}
         subtitle={subtitle}
         meta={
-          connectors.data && (
+          // Held while the totals load, so the grid never moves down.
+          !connectors.data ? (
+            <Skeleton width={180} />
+          ) : (
             <>
               <span>{plural(all.length, "connection")}</span>
               <span>
