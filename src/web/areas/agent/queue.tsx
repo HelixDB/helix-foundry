@@ -7,7 +7,7 @@ import type {
 } from "../../../shared/wfe";
 import { ApiError, errorText } from "../../api";
 import { Button, IconButton, cx, useDelayedFlag } from "../../kit";
-import { useWorkspace } from "../../ui";
+import { composing, useWorkspace } from "../../ui";
 import { MAX_MESSAGE, agentRefusal, type QueuedMessage } from "./model";
 import { PromptInput } from "./prompt-input";
 import { editQueuedMessage, removeQueuedMessage } from "./queries";
@@ -188,11 +188,7 @@ function QueueEditor({
             e.preventDefault();
             e.stopPropagation();
             onCancel();
-          } else if (
-            e.key === "Enter" &&
-            !e.shiftKey &&
-            !e.nativeEvent.isComposing
-          ) {
+          } else if (e.key === "Enter" && !e.shiftKey && !composing(e)) {
             e.preventDefault();
             void save();
           }

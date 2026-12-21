@@ -95,6 +95,7 @@
    one segmented row of equal kinds, the chosen one tinted, then that kind's
    cards in two columns. Both stand on the dots on their own ground. */
 .fd-suggest {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--hf-space-1);
@@ -124,11 +125,21 @@
     color var(--hf-duration) var(--hf-ease);
 }
 .fd-kinds .hf-tab > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .fd-kinds .hf-tab > svg {
   flex: none;
+}
+/* Too narrow for four kinds in a row (a phone, a side chat): two by two,
+   so every kind keeps its name, rather than the last cut off at the edge. */
+@container (max-width: 440px) {
+  .fd-kinds {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow: visible;
+  }
 }
 .fd-kinds .hf-tab:hover {
   background: var(--hf-hover);

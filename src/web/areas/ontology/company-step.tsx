@@ -11,6 +11,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../../api";
 import { Button } from "../../kit";
+import { composing } from "../../ui";
 import { AiRefusal, useAiConfigured } from "../workspace/ai-gate";
 import type { CompanyChoice, ResearchRun } from "./model";
 
@@ -299,7 +300,7 @@ export function CompanyPanel({
                 }
                 onKeyDown={(e) => {
                   // Enter goes on; Shift+Enter is a new line.
-                  if (e.key === "Enter" && !e.shiftKey) {
+                  if (e.key === "Enter" && !e.shiftKey && !composing(e)) {
                     e.preventDefault();
                     next();
                   }

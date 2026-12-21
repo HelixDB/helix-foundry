@@ -143,7 +143,9 @@ function ResultTable({
             aria-expanded={all}
             onClick={() => setAll((v) => !v)}
           >
-            {all ? "Show fewer rows" : `Show all ${plural(rows.length, "row")}`}
+            {all
+              ? "Show fewer rows"
+              : `Show ${plural(rows.length - PREVIEW, "more row")}`}
           </Button>
         ) : undefined
       }

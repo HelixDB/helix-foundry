@@ -138,12 +138,36 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-/* The text the model is writing, ending in a caret while it writes: a
-   glyph joined to the last word, so it never wraps alone. */
+/* The text the model is writing (LiveText), word by word: each word fades
+   in from a soft blur. It ends in a caret, a glyph joined to the last word
+   so it never wraps alone: steady while words come, pulsing only while it
+   waits for more, fading once the text is whole. */
+.ag-word {
+  animation: ag-word-in 360ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+@keyframes ag-word-in {
+  from {
+    opacity: 0;
+    filter: blur(0.2em);
+  }
+}
 .ag-live::after {
   content: "\2060\258D";
+  /* No words for a screen reader, where the browser takes alt text. */
+  content: "\2060\258D" / "";
   color: var(--hf-muted);
+  transition: opacity 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+.ag-live.is-waiting::after {
   animation: hf-pulse 1s ease-in-out infinite;
+}
+.ag-live.is-ending::after {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ag-word {
+    animation: none;
+  }
 }
 
 /* What the person asked, their turn's heading: a bubble on the right. */

@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -14,6 +15,7 @@ import {
   CartesianGrid,
   LabelList,
   Tooltip,
+  matchByDataKey,
   XAxis,
   YAxis,
 } from "recharts";
@@ -68,6 +70,36 @@ function useWidth() {
     return () => observer.disconnect();
   }, []);
   return [ref, width] as const;
+}
+
+// How long a change moves (the chart-motion sheet's 480 ms, eased both ways).
+const MOVE = 480;
+
+/**
+ * Whether the chart moves to `values` (a signature of what it draws): only
+ * for a change. The first values drawn are content and stand still; a later
+ * change (a dashboard tile read again, a ranking re-sorted) moves each bar
+ * or point from where it is to where it goes, and only for as long as that
+ * takes, so a resize afterwards redraws at once. Never under reduced motion.
+ */
+function useMoves(values: string) {
+  const [seen, setSeen] = useState(values),
+    [moving, setMoving] = useState<string | null>(null);
+  // Derived in render (React's way to follow a prop), so the render that
+  // draws the new values is the one that animates them.
+  if (values !== seen) {
+    setSeen(values);
+    setMoving(values);
+  }
+  useEffect(() => {
+    if (!moving) return;
+    const t = setTimeout(() => setMoving(null), MOVE + 60);
+    return () => clearTimeout(t);
+  }, [moving]);
+  return (
+    moving === values &&
+    !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+  );
 }
 
 /** `text` in at most `max` characters, the last an ellipsis if cut. */
@@ -201,6 +233,9 @@ export function AskChart({
   };
   const linked = data.some((d) => d.href);
   const values = data.map((d) => d.value);
+  const moves = useMoves(
+    JSON.stringify(data.map((d) => [d.label, d.value, d.at])),
+  );
   // Upright bars turn sideways when their slots are too narrow for labels.
   const across =
     chart.kind === "bar" &&
@@ -255,7 +290,10 @@ export function AskChart({
           strokeWidth={2}
           dot={false}
           activeDot={{ r: 4, strokeWidth: 2, className: "ak-viz-dot" }}
-          isAnimationActive={false}
+          isAnimationActive={moves}
+          animationDuration={MOVE}
+          animationEasing="ease-in-out"
+          animationMatchBy={matchByDataKey("at")}
         />
       </AreaChart>
     );
@@ -328,7 +366,12 @@ export function AskChart({
           dataKey="value"
           className="ak-viz-bar"
           maxBarSize={BAR}
-          isAnimationActive={false}
+          // Each category moves from its current length, and to its new
+          // rank when a re-sort moves it, by its label.
+          isAnimationActive={moves}
+          animationDuration={MOVE}
+          animationEasing="ease-in-out"
+          animationMatchBy={matchByDataKey("label")}
           onClick={(item, _, e) =>
             open(item.payload as Datum | undefined, e, false)
           }

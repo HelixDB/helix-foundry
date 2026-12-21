@@ -137,7 +137,8 @@ export function useWalkKeys(
   useEffect(() => {
     if (!enabled || preview) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing) return;
+      // keyCode 229: WebKit's Enter that ends a composition (ui.tsx composing).
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       const command = keyCommand(
         e,
         placeOf(
