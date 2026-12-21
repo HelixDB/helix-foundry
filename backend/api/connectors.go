@@ -1334,21 +1334,14 @@ func (s *Service) connectorToProto(ctx context.Context, c *foundrymodel.Connecto
 	plan := s.planOrFree(ctx, c.WorkspaceID)
 	src := connector.Source{Settings: c.Config, WorkspaceID: c.WorkspaceID, ConnectorID: c.ID}
 	var reader connector.ChangeReader
-	var floor time.Duration
-	var pushed bool
 	if catalog := s.deps.ConnectorCatalog; catalog != nil {
 		if kind, err := catalog.KindFor(c.Kind, c.Config); err == nil {
 			reader, _ = kind.(connector.ChangeReader)
-			_, pushed = kind.(connector.Pushed)
-			if f, ok := kind.(connector.IntervalFloor); ok {
-				floor = f.MinInterval(src)
-			}
 		}
 	}
-	out.Schedule, out.CdcStatus = scheduleToProto(c, plan, floor), cdcStatusToProto(c.ChangeCursor)
-	if pushed {
-		out.Schedule.EverySeconds, out.Schedule.EffectiveEverySeconds = 0, 0
-	}
+	var pushed bool
+	out.Schedule, pushed = s.connectorSchedule(c, plan)
+	out.CdcStatus = cdcStatusToProto(c.ChangeCursor)
 	if c.Kind == foundrymodel.ConnectorKindSlack {
 		settings, err := slackSettingsOf(c.Config)
 		if err != nil {
@@ -1430,6 +1423,26 @@ func (s *Service) scheduleUpdate(ctx context.Context, workspaceID string, every 
 	seconds := int(every)
 	next = time.Now().Add(time.Duration(every) * time.Second)
 	return &foundrymodel.ConnectorScheduleUpdate{SyncEverySeconds: &seconds, NextSyncAt: &next}, nil
+}
+
+// connectorSchedule is c's schedule on plan, after its kind's floor, and
+// whether its kind is pushed: it syncs as its source sends, with no interval.
+func (s *Service) connectorSchedule(c *foundrymodel.Connector, plan *foundryplan.Plan) (*foundryv1.ConnectorSchedule, bool) {
+	var floor time.Duration
+	var pushed bool
+	if catalog := s.deps.ConnectorCatalog; catalog != nil {
+		if kind, err := catalog.KindFor(c.Kind, c.Config); err == nil {
+			_, pushed = kind.(connector.Pushed)
+			if f, ok := kind.(connector.IntervalFloor); ok {
+				floor = f.MinInterval(connector.Source{Settings: c.Config, WorkspaceID: c.WorkspaceID, ConnectorID: c.ID})
+			}
+		}
+	}
+	out := scheduleToProto(c, plan, floor)
+	if pushed {
+		out.EverySeconds, out.EffectiveEverySeconds = 0, 0
+	}
+	return out, pushed
 }
 
 // scheduleToProto shows the owner's choice as the API encodes it (0 the

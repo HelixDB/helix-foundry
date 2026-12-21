@@ -24,6 +24,8 @@ import type {
   CreateLoadRequest,
   DocumentReadOutcome,
   FoundryLoad,
+  FoundryLoadConnector,
+  FoundryLoadSource,
   FoundryOntology,
   GraphJob,
   JobKind,
@@ -122,7 +124,12 @@ import {
   ontologyOf,
   type StoredOntology,
 } from "./ontologies";
-import { generationsEnded, ontologyVersion, versionScope } from "./ontology";
+import {
+  generationsEnded,
+  ontologyVersion,
+  versionInputs,
+  versionScope,
+} from "./ontology";
 import { sourceId } from "./ontology-agent";
 
 // An ontology's loads, as the backend's foundry-graph-worker runs them. A
@@ -2585,18 +2592,117 @@ const toLoadAlone = (l: StoredLoad): FoundryLoad => {
 };
 
 /**
- * The load a grantee reads, as it may see it: which version it holds and
- * when it was written, without its jobs, their spend, its People
- * enrichment step or what it made of its documents.
+ * The load a grantee reads, as it may see it: which version it holds, when
+ * it was written and the tables it reads of it (`tables`), without its
+ * jobs, their spend, its People enrichment step or what it made of its
+ * documents.
  */
-const granteeLoad = (l: StoredLoad): FoundryLoad => ({
+const granteeLoad = (
+  l: StoredLoad,
+  tables: readonly LoadTable[],
+): FoundryLoad => ({
   ...toLoad(l),
   current: true,
   jobs: [],
   jobCount: 0,
   usdMicros: "0",
   enrichment: null,
+  sources: loadSources(l, tables),
 });
+
+type LoadTable = { connectorId: string; table: string };
+
+/** The tables a load reads: its version's generation's connector tables. */
+const loadTables = (l: StoredLoad): LoadTable[] =>
+  (versionInputs(l.ontologyId, l.versionId)?.tables || []).flatMap((t) =>
+    t.connectorId && t.table
+      ? [{ connectorId: t.connectorId, table: t.table }]
+      : [],
+  );
+
+/**
+ * The snapshot a load holds of each of `tables`: the mock keeps no pins, so
+ * a table's newest snapshot, as its connector lists it, when the load was
+ * written after it (else no sync is recorded).
+ */
+function loadSources(
+  l: StoredLoad,
+  tables: readonly LoadTable[],
+): FoundryLoadSource[] {
+  const synced = new Map(
+    workspaceConnectors(l.workspaceId).flatMap((c) =>
+      (c.tables || []).map((t) => [`${c.id}\u001f${t.name}`, t] as const),
+    ),
+  );
+  return tables.map((t) => {
+    const snapshot = synced.get(`${t.connectorId}\u001f${t.table}`);
+    const held =
+      snapshot?.syncedAt && snapshot.syncedAt <= l.createdAt
+        ? { syncId: snapshot.syncId || "", syncedAt: snapshot.syncedAt }
+        : {};
+    return { connectorId: t.connectorId, table: t.table, ...held };
+  });
+}
+
+/**
+ * How fresh each connector `sources` names is, as GetFoundryLoad answers
+ * (FoundryLoadConnector): the oldest newest-snapshot of the tables named,
+ * its newest sync and what keeps it from syncing (connectorProblem), never
+ * its settings or a sync's own words. A deleted connector has none.
+ */
+function loadConnectors(
+  workspaceId: string,
+  sources: readonly FoundryLoadSource[],
+): FoundryLoadConnector[] {
+  const live = new Map(workspaceConnectors(workspaceId).map((c) => [c.id, c]));
+  const named = [...new Set(sources.map((s) => s.connectorId || ""))];
+  return named.flatMap((id) => {
+    const c = live.get(id);
+    if (!c) return [];
+    const tables = sources.filter((s) => s.connectorId === id);
+    const times = (c.tables || [])
+      .filter((t) => tables.some((s) => s.table === t.name) && t.syncedAt)
+      .map((t) => t.syncedAt!)
+      .sort();
+    const last = c.lastSync;
+    // An API source has no schedule; SharePoint Server and Slack through
+    // Helix's app sync as their sources send.
+    const pushed =
+      !c.schedule || c.kind === "sharepoint_server" || !!c.slackStatus;
+    const problem: FoundryLoadConnector["problem"] = c.account?.broken
+      ? "needs_sign_in"
+      : c.schedule?.pausedReason
+        ? "paused"
+        : last?.status === "CONNECTOR_SYNC_STATUS_FAILED"
+          ? "failed"
+          : last?.status === "CONNECTOR_SYNC_STATUS_QUEUED" &&
+              (last.attempts || 0) > 0 &&
+              last.error
+            ? "retrying"
+            : "";
+    return [
+      {
+        connectorId: c.id,
+        name: c.name,
+        kind: c.kind,
+        syncedAt: times[0] ?? null,
+        ...(last
+          ? {
+              lastSyncId: last.id,
+              lastSyncStatus: last.status,
+              lastSyncFinishedAt: last.finishedAt ?? null,
+            }
+          : {}),
+        problem,
+        nextSyncAt: c.schedule?.nextSyncAt ?? null,
+        syncEverySeconds: pushed
+          ? "0"
+          : c.schedule?.effectiveEverySeconds || "0",
+        pushed,
+      },
+    ];
+  });
+}
 
 const BASE =
   "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads" as const;
@@ -2838,7 +2944,7 @@ export const loadRoutes: MockRoute[] = [
         loads: granted
           ? loadsOf(s.o.id)
               .filter((l) => l.id === granted)
-              .map(granteeLoad)
+              .map((l) => granteeLoad(l, req.grantee!.seen(s.o.id).tables))
           : loadsOf(s.o.id).map(toLoad),
       } satisfies ListLoadsResponse);
     },
@@ -2854,8 +2960,14 @@ export const loadRoutes: MockRoute[] = [
       const l = loadsOf(s.o.id).find((x) => x.id === req.params.id);
       if (!l || (granted && l.id !== granted))
         return fail("NOT_FOUND", "load not found");
+      const load = granted
+        ? granteeLoad(l, req.grantee!.seen(s.o.id).tables)
+        : { ...toLoadAlone(l), sources: loadSources(l, loadTables(l)) };
       return ok({
-        load: granted ? granteeLoad(l) : toLoadAlone(l),
+        load: {
+          ...load,
+          connectors: loadConnectors(s.o.workspaceId, load.sources || []),
+        },
       } satisfies LoadResponse);
     },
   },

@@ -521,6 +521,39 @@ type GetFoundryLoadOutput struct {
 	Documents *FoundryLoadDocumentsOutput `json:"documents,omitempty" jsonschema:"What the load made of the documents it holds. Absent in three cases, which a caller can't tell apart from this result alone: the load holds no documents (its version was given no document sets, or they hold no text document or PDF); the caller reads the load through source grants, in whole or in part; or the load was made before Foundry recorded which documents a load holds. So absence does not say nothing was left unread: when the load's version has document_set_ids, say the counts are unavailable and count from helix_foundry_list_documents."`
 	// Jobs are the load's newest jobs, newest first: at most 20.
 	Jobs []FoundryJobOutput `json:"jobs"`
+	// Sources are how fresh the connectors behind its tables are.
+	Sources []FoundryLoadSourceOutput `json:"sources" jsonschema:"How fresh each connector behind the load's tables is, one entry per connector: when its tables were last synced, its newest sync and its schedule. Read it before stating a figure, to say how current the data is: a load holds the tables as of the syncs it was written from (tables_held_from), and a connector synced since (synced_at later) has data the load doesn't hold yet. Through source grants it names only the connectors of the tables the caller reads. Empty for a load of documents alone, and for one written before Helix recorded its tables' syncs."`
+}
+
+// FoundryLoadSourceOutput is how fresh one connector behind a load's tables is: never its
+// settings, credential or a sync's own words.
+type FoundryLoadSourceOutput struct {
+	ConnectorID string `json:"connector_id"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	// Tables are its tables the load holds, with the sync each snapshot is of.
+	Tables []FoundryLoadTableOutput `json:"tables"`
+	// HeldFrom is the oldest snapshot the load holds of its tables.
+	HeldFrom         string                     `json:"tables_held_from,omitempty" jsonschema:"When the oldest snapshot the load holds of its tables was synced (RFC 3339): the load's data from this connector is at least that fresh."`
+	SyncedAt         string                     `json:"synced_at,omitempty" jsonschema:"When the newest snapshot of each of its tables the load holds was synced, the oldest of them (RFC 3339): what a new load would read. Later than tables_held_from: the connector synced since the load was written, and the load is behind it (a refresh may be on its way). Absent while none of them is synced now."`
+	LastSync         *FoundryLoadLastSyncOutput `json:"last_sync,omitempty" jsonschema:"Its newest sync, whatever started it; absent before its first."`
+	Problem          string                     `json:"problem,omitempty" jsonschema:"What keeps it from syncing as it should; absent for nothing. failed: its newest sync failed, and its next scheduled sync tries again. retrying: an attempt of its newest sync failed and it waits to try again. paused: its automatic syncs stopped until an owner or admin fixes its settings or credential. needs_sign_in: the account it reads with must be signed in again, and nothing syncs it until then. Say so when you report figures from it."`
+	NextSyncAt       string                     `json:"next_sync_at,omitempty" jsonschema:"When its next scheduled sync is due (RFC 3339); absent when none is."`
+	SyncEverySeconds int64                      `json:"sync_every_seconds" jsonschema:"The interval its scheduled syncs run at, in seconds; 0 when it syncs only by hand or as its source sends data (pushed)."`
+	Pushed           bool                       `json:"pushed,omitempty" jsonschema:"It syncs as its source sends data, never on an interval."`
+}
+
+// FoundryLoadTableOutput is one table a load holds, and the sync its snapshot is of.
+type FoundryLoadTableOutput struct {
+	Table    string `json:"table"`
+	SyncedAt string `json:"synced_at,omitempty" jsonschema:"When the sync that wrote the snapshot the load holds finished (RFC 3339); absent when Helix did not record it."`
+}
+
+// FoundryLoadLastSyncOutput is a connector's newest sync, without its own words.
+type FoundryLoadLastSyncOutput struct {
+	ID         string `json:"id"`
+	Status     string `json:"status" jsonschema:"queued, running, succeeded, failed or cancelled."`
+	FinishedAt string `json:"finished_at,omitempty" jsonschema:"When it ended (RFC 3339); absent while it is queued or running."`
 }
 
 // FoundryLoadDocumentsOutput counts what a load made of the documents it holds: the uploaded
@@ -1143,7 +1176,9 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"their values written (values_written: evidence, counted even where documents disagree and the property holds no value; for the current load, helix_foundry_list_documents without set_id says which documents), "+
 				"the reviews they left (left_for_review: counted as each document was written, so not the number still open) and names matched to no one record (names_unresolved, which overlaps the reviews). "+
 				"A job's progress counts a document as done whether or not it was read, so report documents' counts, not progress, when you say what a load read. "+
-				"documents can be absent though the load holds documents: its description says when. With wait, waits up to "+jobWait+" while it runs, then returns it as it stands. "+
+				"documents can be absent though the load holds documents: its description says when. "+
+				"sources says how fresh each connector behind its tables is (when the load's snapshots and the connector's newest were synced, its newest sync and any problem): "+
+				"read it to say how current the data is before stating a figure; through source grants it names only the connectors of the tables the caller reads. With wait, waits up to "+jobWait+" while it runs, then returns it as it stands. "+
 				"A load runs for several minutes, and a new database's first may wait up to 15 more minutes for it to start, so it isn't followed until it ends: an agent that started it gives its url and stops, and checks once, with wait, when asked. "+
 				"A queued job with an error is waiting to try again and the error says why; a job claimed from the queue has none while its attempt runs. A job's phase is the step it is on, described on the field."), schemaFor[GetFoundryLoadInput]()), s.GetFoundryLoad)
 		addFoundryTool(s, server, identity, tool(toolFoundryListDocuments,
@@ -2114,6 +2149,7 @@ func (s *Service) GetFoundryLoad(
 		Documents: FoundryLoadDocuments(load.GetDocumentSets()),
 		Jobs:      make([]FoundryJobOutput, 0, len(load.GetJobs())),
 	}
+	out.Sources = FoundryLoadSources(load)
 	for _, job := range load.GetJobs() {
 		out.Jobs = append(out.Jobs, FoundryJobOutput{
 			ID: job.GetId(), Kind: job.GetKind(), Status: job.GetStatus(), Phase: job.GetPhase(), Progress: FoundryJobProgress(job.GetProgress()),
@@ -2122,6 +2158,39 @@ func (s *Service) GetFoundryLoad(
 		})
 	}
 	return out, 1, nil
+}
+
+// FoundryLoadSources is how fresh each connector load names is, with the tables it holds of
+// each (FoundryLoad.connectors and sources); never nil.
+func FoundryLoadSources(load *foundryv1.FoundryLoad) []FoundryLoadSourceOutput {
+	out := make([]FoundryLoadSourceOutput, 0, len(load.GetConnectors()))
+	for _, c := range load.GetConnectors() {
+		source := FoundryLoadSourceOutput{
+			ConnectorID: c.GetConnectorId(), Name: c.GetName(), Kind: c.GetKind(), Tables: []FoundryLoadTableOutput{},
+			SyncedAt: protoTimestamp(c.GetSyncedAt()), Problem: c.GetProblem(), NextSyncAt: protoTimestamp(c.GetNextSyncAt()),
+			SyncEverySeconds: c.GetSyncEverySeconds(), Pushed: c.GetPushed(),
+		}
+		var held time.Time
+		for _, t := range load.GetSources() {
+			if t.GetConnectorId() != c.GetConnectorId() {
+				continue
+			}
+			source.Tables = append(source.Tables, FoundryLoadTableOutput{Table: t.GetTable(), SyncedAt: protoTimestamp(t.GetSyncedAt())})
+			if at := t.GetSyncedAt(); at != nil && (held.IsZero() || at.AsTime().Before(held)) {
+				held = at.AsTime()
+			}
+		}
+		if !held.IsZero() {
+			source.HeldFrom = held.UTC().Format(time.RFC3339Nano)
+		}
+		if c.GetLastSyncId() != "" {
+			source.LastSync = &FoundryLoadLastSyncOutput{
+				ID: c.GetLastSyncId(), Status: EnumName(c.GetLastSyncStatus().String(), "CONNECTOR_SYNC_STATUS_"), FinishedAt: protoTimestamp(c.GetLastSyncFinishedAt()),
+			}
+		}
+		out = append(out, source)
+	}
+	return out
 }
 
 // FoundryLoadDocuments adds up a load's document sets; nil for a load that names none.

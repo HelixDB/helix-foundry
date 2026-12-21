@@ -1796,3 +1796,53 @@ func TestTheReadGuideSaysEveryBucketAndTheTimeZone(t *testing.T) {
 		assert.Contains(t, readGuideNotes, said)
 	}
 }
+
+// A load says how fresh each connector behind its tables is: when the snapshots it holds and
+// the connector's newest were synced, its newest sync and what keeps it from syncing, so an
+// agent can say how current a figure is. A load of documents alone names none.
+func TestGetLoadSaysHowFreshItsSourcesAre(t *testing.T) {
+	held := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	load := &foundryv1.FoundryLoad{Id: "load-1", Status: "ready", Current: true,
+		Sources: []*foundryv1.FoundryLoadSource{
+			{ConnectorId: "conn-1", Table: "customers", SyncedAt: timestamppb.New(held.Add(time.Hour))},
+			{ConnectorId: "conn-1", Table: "charges", SyncedAt: timestamppb.New(held)},
+			{ConnectorId: "conn-2", Table: "events"},
+		},
+		Connectors: []*foundryv1.FoundryLoadConnector{
+			{ConnectorId: "conn-1", Name: "Stripe", Kind: "stripe", SyncedAt: timestamppb.New(held.Add(5 * time.Hour)),
+				LastSyncId: "sync-9", LastSyncStatus: foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_FAILED,
+				LastSyncFinishedAt: timestamppb.New(held.Add(6 * time.Hour)), Problem: "failed",
+				NextSyncAt: timestamppb.New(held.Add(7 * time.Hour)), SyncEverySeconds: 3600},
+			{ConnectorId: "conn-2", Name: "Orders", Kind: "events", Pushed: true},
+		}}
+	arguments := map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "load_id": "load-1"}
+	out := called(t, &Service{Foundry: &loadBackend{load: load}}, toolFoundryGetLoad, arguments)
+	assert.Equal(t, []any{
+		map[string]any{
+			"connector_id": "conn-1", "name": "Stripe", "kind": "stripe",
+			"tables": []any{
+				map[string]any{"table": "customers", "synced_at": "2026-12-01T10:00:00Z"},
+				map[string]any{"table": "charges", "synced_at": "2026-12-01T09:00:00Z"},
+			},
+			"tables_held_from": "2026-12-01T09:00:00Z", "synced_at": "2026-12-01T14:00:00Z",
+			"last_sync": map[string]any{"id": "sync-9", "status": "failed", "finished_at": "2026-12-01T15:00:00Z"},
+			"problem":   "failed", "next_sync_at": "2026-12-01T16:00:00Z", "sync_every_seconds": 3600.0,
+		},
+		map[string]any{
+			"connector_id": "conn-2", "name": "Orders", "kind": "events", "tables": []any{map[string]any{"table": "events"}},
+			"sync_every_seconds": 0.0, "pushed": true,
+		},
+	}, out["sources"])
+
+	out = called(t, &Service{Foundry: &loadBackend{load: &foundryv1.FoundryLoad{Id: "load-1", Status: "ready"}}}, toolFoundryGetLoad, arguments)
+	assert.Equal(t, []any{}, out["sources"])
+
+	tools, err := connect(t, &Service{}, reader()).ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	for _, tool := range tools.Tools {
+		if tool.Name == toolFoundryGetLoad {
+			assert.Contains(t, tool.Description, "how current the data is")
+			assert.Contains(t, mustJSON(t, tool.OutputSchema), "needs_sign_in")
+		}
+	}
+}

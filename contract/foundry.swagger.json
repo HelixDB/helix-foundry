@@ -14948,6 +14948,14 @@
         "unread": {
           "$ref": "#/definitions/v1FoundryLoadUnread",
           "description": "Its documents the model left unread: unset when the model failed none.\nA ready or partial load with them reads \"ready, N documents not read\n(reason)\"; a failed load whose every document the model failed says so\nin its load job's error."
+        },
+        "connectors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryLoadConnector"
+          },
+          "description": "How fresh each connector behind its sources is, one entry per connector\nin the order its sources first name it. Only GetFoundryLoad fills it,\nas it does document_sets. A grantee's names only the connectors of the\ntables its grants let it read, as its sources name only those tables. A\ndeleted connector has no entry."
         }
       },
       "description": "FoundryLoad is one write of an approved version into an ontology's\ndatabase. Its id is the id of the load job that creates it, and every node\nand edge it writes carries that id as foundry_load, so loads of different\nversions sit side by side. Foundry keeps the current load, one ready or\npartial load to roll back to (at the end of the job that made a new load\ncurrent, the one it replaced; at any other job's end, the newest) and the\nnewest others, five in all, and deletes the rest in the background."
@@ -14979,6 +14987,56 @@
         }
       },
       "description": "FoundryLoadAccessInputs is what a load holds, as far as grants go: a\ngrantee reads it only when its grants cover all of it."
+    },
+    "v1FoundryLoadConnector": {
+      "type": "object",
+      "properties": {
+        "connectorId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "syncedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the newest snapshot of each of its tables the load reads was\nsynced, the oldest of them: every such table holds data at least that\nfresh. A source's synced_at later than the one the load holds says the\nload is behind its connector. Unset while none of them is synced."
+        },
+        "lastSyncId": {
+          "type": "string",
+          "description": "Its newest sync, whatever started it; all three unset before its first."
+        },
+        "lastSyncStatus": {
+          "$ref": "#/definitions/v1ConnectorSyncStatus"
+        },
+        "lastSyncFinishedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it ended; unset while it is queued or running."
+        },
+        "problem": {
+          "type": "string",
+          "description": "What keeps it from syncing as it should, a closed set: empty for\nnothing; failed (its newest sync failed, and its next scheduled sync\ntries again); retrying (an attempt of its newest sync failed and it\nwaits to try again); paused (its automatic syncs stopped until an owner\nor admin fixes its settings or credential); needs_sign_in (the account\nit reads with must be signed in again; nothing syncs it until then)."
+        },
+        "nextSyncAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When its next scheduled sync is due; unset when none is."
+        },
+        "syncEverySeconds": {
+          "type": "string",
+          "format": "int64",
+          "description": "The interval its scheduled syncs run at, after the plan's limits; 0\nwhen it syncs only by hand or as its source sends data (pushed)."
+        },
+        "pushed": {
+          "type": "boolean",
+          "description": "It syncs as its source sends data, never on an interval."
+        }
+      },
+      "description": "FoundryLoadConnector is how fresh one connector behind a load's tables is:\nwhat anyone who reads the load may know of it, a grantee too. Never its\nsettings, credential, account or a sync's own words: a key with the Syncs\npermission reads its newest sync whole with GetConnectorSync."
     },
     "v1FoundryLoadDocumentSet": {
       "type": "object",
