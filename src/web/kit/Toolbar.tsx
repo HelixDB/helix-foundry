@@ -70,8 +70,7 @@ export function SearchInput({
   );
 }
 
-// A labelled Select for filters. On a phone its label is read, not shown,
-// so the value keeps the room.
+// A labelled Select for filters.
 export function FilterSelect<V extends string>({
   label,
   value,
@@ -79,6 +78,7 @@ export function FilterSelect<V extends string>({
   options,
   className,
   align,
+  compactLabel,
 }: {
   label: string;
   value: V;
@@ -87,9 +87,19 @@ export function FilterSelect<V extends string>({
   className?: string;
   // Select's: the edge of the pill its list lines up with.
   align?: "start" | "end";
+  // On a phone the label is read, not shown, so the value keeps the room:
+  // only for a picker whose value names itself (an ontology, a load), never
+  // one that can read "Any".
+  compactLabel?: boolean;
 }) {
   return (
-    <label className={cx("hf-filter-select", className)}>
+    <label
+      className={cx(
+        "hf-filter-select",
+        compactLabel && "is-compact-label",
+        className,
+      )}
+    >
       <span className="hf-filter-label">{label}</span>
       <Select
         label={label}

@@ -157,6 +157,7 @@ export function LoadPicker({
   return (
     <FilterSelect
       label={label}
+      compactLabel
       className="ex-load-picker"
       value={choice.kind === "load" ? choice.load.id : ""}
       onChange={selection.select}

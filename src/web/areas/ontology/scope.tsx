@@ -263,6 +263,7 @@ export function OntologyPicker({
   return (
     <FilterSelect
       label="Ontology"
+      compactLabel
       className={cx("ex-load-picker", className)}
       value={o}
       onChange={(id) => navigate(to(id))}
