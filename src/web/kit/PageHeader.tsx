@@ -49,11 +49,11 @@ export function Breadcrumbs({ items }: { items: Crumb[] }) {
 // While the page's data loads, its header keeps its place: the breadcrumbs
 // and any parts already known stay, the title (unless given, e.g. a name a
 // list already holds) draws as one skeleton line at the heading's height,
-// and with `subtitle`, `meta` or `actions` their lines and row are held too,
-// so nothing moves when the page arrives.
+// and with `subtitle` (the lines it wraps to), `meta` or `actions` their
+// lines and row are held too, so nothing moves when the page arrives.
 export type HeaderLoading =
   | true
-  | { subtitle?: boolean; meta?: boolean; actions?: boolean };
+  | { subtitle?: 1 | 2; meta?: boolean; actions?: boolean };
 
 type HeaderTitle =
   | { title: ReactNode; loading?: false }
@@ -114,6 +114,12 @@ export function PageHeader({
               held?.subtitle && (
                 <p className="hf-page-header-subtitle">
                   <Skeleton width="min(440px, 70vw)" />
+                  {held.subtitle === 2 && (
+                    <>
+                      <br />
+                      <Skeleton width="min(264px, 42vw)" />
+                    </>
+                  )}
                 </p>
               )
             )}

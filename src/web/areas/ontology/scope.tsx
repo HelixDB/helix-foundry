@@ -207,13 +207,17 @@ export function OntologyScope() {
         .getQueryData<ListOntologiesResponse>(ontologyQueries.list(ws).queryKey)
         ?.ontologies?.find((x) => x.id === ontologyId),
       name = listed ? ontologyName(listed) : undefined;
+    // The overview is wide once a version is current, else narrow (not yet
+    // listed, most likely wide); either way its subtitle wraps to two lines.
+    const overview = at === base,
+      wide = !listed || !!listed.currentVersionId;
     return (
-      <Page>
-        {at === base ? (
+      <Page width={overview ? (wide ? "wide" : "narrow") : "default"}>
+        {overview ? (
           <PageHeader
             breadcrumbs={[{ label: "Ontologies", to: paths.ontologies() }]}
             title={name}
-            loading={{ subtitle: true, meta: true, actions: true }}
+            loading={{ subtitle: 2, meta: true, actions: true }}
           />
         ) : (
           at.startsWith(base + "/") && (

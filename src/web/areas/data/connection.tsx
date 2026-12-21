@@ -926,7 +926,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
         <PageHeader
           breadcrumbs={crumbs}
           icon={<Skeleton width={42} height={42} radius={8} />}
-          loading={{ subtitle: true, meta: true, actions: manage }}
+          loading={{ subtitle: 1, meta: true, actions: manage }}
         />
         <SkeletonText lines={4} />
       </Page>

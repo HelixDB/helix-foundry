@@ -21,6 +21,7 @@ import type {
   DashboardSpec,
   DashboardTile,
   FoundryOntology,
+  ListDashboardsResponse,
   VisualKind,
 } from "../../../shared/wfe";
 import {
@@ -34,6 +35,7 @@ import {
   Page,
   PageHeader,
   Select,
+  Skeleton,
   SkeletonText,
   Tag,
   cx,
@@ -196,13 +198,29 @@ export function DashboardPage() {
     [deleting, setDeleting] = useState(false),
     [busy, setBusy] = useState(false);
   const crumbs = [{ label: "Dashboards", to: paths.dashboards() }];
-  if (read.isPending)
+  if (read.isPending) {
+    // Named and described from the list the library already read.
+    const listed = qc
+      .getQueryData<ListDashboardsResponse>(dashboardQueries.list(ws).queryKey)
+      ?.dashboards?.find((x) => x.id === dashboardId);
     return (
       <Page width="wide">
-        <PageHeader breadcrumbs={crumbs} loading={{ actions: true }} />
+        <PageHeader
+          breadcrumbs={[
+            ...crumbs,
+            { label: listed?.name || <Skeleton width={96} /> },
+          ]}
+          title={listed?.name || undefined}
+          loading={{
+            subtitle: listed?.description ? 1 : undefined,
+            meta: true,
+            actions: true,
+          }}
+        />
         <SkeletonText lines={6} />
       </Page>
     );
+  }
   if (!d)
     return (
       <Page width="wide">

@@ -49,7 +49,7 @@ export function SyncedTablePage({
           ]}
           icon={icon}
           title={table}
-          loading={{ subtitle: true, meta: true }}
+          loading={{ subtitle: 1, meta: true }}
         />
         <SkeletonText lines={4} />
       </Page>

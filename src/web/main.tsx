@@ -31,7 +31,7 @@ import {
   workspaceOpened,
 } from "./analytics";
 import { ApiError } from "./api";
-import { Button, PageHeader, SkeletonText } from "./kit";
+import { Button, SkeletonText } from "./kit";
 import { Shell } from "./shell/Shell";
 import { ChromeBoundary, RouteErrorBoundary } from "./shell/ErrorBoundary";
 import { StarPrompt } from "./shell/star-prompt";
@@ -98,7 +98,6 @@ const AccountBreaks = lazy(() =>
 function RouteFallback() {
   return (
     <div className="hf-page hf-page--default" aria-busy="true">
-      <PageHeader loading />
       <SkeletonText lines={5} />
     </div>
   );
