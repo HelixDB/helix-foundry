@@ -80,3 +80,6 @@ export {
 } from "./hooks";
 export type { ColumnKind, DateFormat } from "./util";
 export { RelativeTime } from "./Time";
+export { DateRangeFilter } from "./DateRangeFilter";
+export { dayOf } from "./date-range";
+export type { DayRange } from "./date-range";

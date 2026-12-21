@@ -129,9 +129,27 @@ describe("DataGrid", () => {
       columns: [{ ...COLUMNS[0], sortable: false }, COLUMNS[1]],
     });
     const buttons = html.match(/<button[^>]*>/g)!;
-    expect(buttons).toHaveLength(2);
-    expect(buttons[0]).toContain("disabled");
-    expect(buttons[1]).toContain('tabindex="0"');
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toContain('tabindex="0"');
+  });
+  it("heads a column that doesn't sort with text, which may hold a control", () => {
+    const html = render({
+      columns: [
+        {
+          ...COLUMNS[0],
+          sortable: false,
+          label: createElement("input", {
+            type: "checkbox",
+            "aria-label": "Select all",
+          }),
+        },
+        COLUMNS[1],
+      ],
+    });
+    expect(html).toMatch(
+      /<span class="hf-grid-label">.*<input type="checkbox" aria-label="Select all"/,
+    );
+    expect(html).not.toMatch(/<button[^>]*>[^]*?<input[^]*?<\/button>/);
   });
   it("lays out one growing column", () => {
     expect(render()).toContain("--hf-grid-template:minmax(180px, 1fr) 90px");

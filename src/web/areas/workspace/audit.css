@@ -59,16 +59,3 @@
   overflow: auto;
   list-style: none;
 }
-
-/* From and To: a native date field inside the kit's filter pill, as Ask's
-   As of is. */
-.wk-audit-day input {
-  min-width: 0;
-  height: 30px;
-  padding: 0 4px;
-  border: 0;
-  background: transparent;
-  color: var(--hf-text);
-  font: inherit;
-  font-size: var(--hf-text-base);
-}

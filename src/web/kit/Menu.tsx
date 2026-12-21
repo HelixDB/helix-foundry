@@ -127,8 +127,9 @@ function leave(el: HTMLElement) {
 
 // Whether a menu `open` says is shut is still on screen: it stays mounted
 // until its exit lands, and opening it again meanwhile opens it from where
-// it is, so a double click never flashes.
-function useShown(open: boolean, pop: RefObject<HTMLElement | null>) {
+// it is, so a double click never flashes. Any top-layer surface of the kit
+// opens and leaves with it (DateRangeFilter.tsx).
+export function useShown(open: boolean, pop: RefObject<HTMLElement | null>) {
   const [was, setWas] = useState(open),
     [leaving, setLeaving] = useState(false),
     exit = useRef<Animation | null>(null);

@@ -366,7 +366,7 @@ function MemberRow({
     });
   const manage = actions.kind === "manage" ? actions : null;
   return (
-    <li className="wk-member">
+    <li className="wk-member is-person">
       <span className="hf-avatar" aria-hidden>
         {initials(display)}
       </span>
@@ -378,14 +378,14 @@ function MemberRow({
         {email && email !== display && <small>{email}</small>}
         {manage?.why && <small className="wk-member-why">{manage.why}</small>}
       </div>
-      {joined && (
-        <small className="wk-member-joined">
-          Joined {formatDate(joined, false)}
-        </small>
-      )}
-      {manage && (manage.roles.length > 0 || manage.remove) ? (
-        <div className="wk-member-actions">
-          {manage.roles.length ? (
+      {/* Every row holds the same slots, filled or not, so the dates,
+          roles and Remove line up down the list. */}
+      <small className="wk-member-joined">
+        {joined && `Joined ${formatDate(joined, false)}`}
+      </small>
+      <div className="wk-member-actions wk-member-slots">
+        <span className="wk-member-role">
+          {manage?.roles.length ? (
             <Select
               label={`Role of ${display}`}
               value={role}
@@ -406,7 +406,9 @@ function MemberRow({
               {roleLabel[role]}
             </Tag>
           )}
-          {manage.remove && (
+        </span>
+        <span className="wk-member-remove">
+          {manage?.remove && (
             <Button
               size="sm"
               variant="ghost"
@@ -417,12 +419,8 @@ function MemberRow({
               {self ? "Leave" : "Remove"}
             </Button>
           )}
-        </div>
-      ) : (
-        <Tag tone={role === "member" ? "neutral" : "accent"}>
-          {roleLabel[role]}
-        </Tag>
-      )}
+        </span>
+      </div>
       {confirm?.kind === "remove" &&
         (self ? (
           <ConfirmDialog
