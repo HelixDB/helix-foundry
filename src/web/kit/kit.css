@@ -989,7 +989,15 @@
   color: var(--hf-text);
   box-shadow: var(--hf-shadow-3);
   font-family: var(--hf-font-sans);
-  animation: hf-pop 140ms var(--hf-ease);
+  /* Grows from its trigger: Menu.tsx sets transform-origin where it was
+     placed, and plays the exit. */
+  animation: hf-surface-in 200ms var(--hf-ease-spring);
+}
+/* Under reduced motion a menu only fades: the change still shows. */
+@media (prefers-reduced-motion: reduce) {
+  :root .hf-menu-popover {
+    animation: hf-fade 150ms linear !important;
+  }
 }
 .hf-menu-item {
   display: flex;

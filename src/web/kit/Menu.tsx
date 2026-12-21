@@ -13,6 +13,7 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { Check, ChevronDown, type LucideIcon } from "lucide-react";
+import { originIn, reducedMotion, RETURN } from "./motion";
 import { cx } from "./util";
 
 const MenuClose = createContext<() => void>(() => {});
@@ -21,7 +22,9 @@ const GAP = 6,
   EDGE = 8;
 // Shows `pop` in the top layer at a fixed position next to `anchor`, flipping
 // to the other side when it would leave the viewport, and follows the anchor
-// while the page scrolls or resizes.
+// while the page scrolls or resizes. It grows from the point nearest the
+// anchor's centre (kit.css hf-surface-in), wherever it was placed: from its
+// top edge below the anchor, from its bottom edge flipped above it.
 function usePlacement(
   open: boolean,
   anchor: RefObject<HTMLElement | null>,
@@ -54,9 +57,19 @@ function usePlacement(
       if (side === "bottom" && below + h > vh - EDGE && above >= EDGE)
         top = above;
       if (side === "top" && above < EDGE && below + h <= vh - EDGE) top = below;
-      const left = align === "end" ? r.right - w : r.left;
-      el.style.top = `${Math.max(EDGE, Math.min(top, vh - h - EDGE))}px`;
-      el.style.left = `${Math.max(EDGE, Math.min(left, vw - w - EDGE))}px`;
+      const x = Math.max(
+          EDGE,
+          Math.min(align === "end" ? r.right - w : r.left, vw - w - EDGE),
+        ),
+        y = Math.max(EDGE, Math.min(top, vh - h - EDGE));
+      el.style.top = `${y}px`;
+      el.style.left = `${x}px`;
+      el.style.transformOrigin = originIn(r, {
+        left: x,
+        top: y,
+        width: w,
+        height: h,
+      });
     };
     place();
     window.addEventListener("resize", place);
@@ -71,6 +84,54 @@ function usePlacement(
       }
     };
   }, [open, anchor, pop, align, side]);
+}
+
+// A closing menu's exit, before it unmounts: a fade and a shrink toward .96
+// at its origin, quicker than it opened (a fade alone under reduced motion).
+// While it leaves it takes neither focus nor a click.
+function leave(el: HTMLElement) {
+  const red = reducedMotion();
+  el.inert = true;
+  el.setAttribute("aria-hidden", "true");
+  return el.animate(
+    red ? { opacity: [1, 0] } : { opacity: [1, 0], scale: [1, 0.96] },
+    { duration: red ? 100 : 140, easing: RETURN, fill: "forwards" },
+  );
+}
+
+// Whether a menu `open` says is shut is still on screen: it stays mounted
+// until its exit lands, and opening it again meanwhile turns the exit back
+// from where it is, so a double click never flashes.
+function useShown(open: boolean, pop: RefObject<HTMLElement | null>) {
+  const [was, setWas] = useState(open),
+    [leaving, setLeaving] = useState(false),
+    exit = useRef<Animation | null>(null);
+  if (was !== open) {
+    setWas(open);
+    setLeaving(!open);
+  }
+  useLayoutEffect(() => {
+    const el = pop.current,
+      out = exit.current;
+    if (open && out && el) {
+      exit.current = null;
+      out.onfinish = null;
+      el.inert = false;
+      el.removeAttribute("aria-hidden");
+      out.reverse();
+      out.finished.then(
+        () => out.cancel(),
+        () => {},
+      );
+    } else if (!open && leaving && el && !out) {
+      exit.current = leave(el);
+      exit.current.onfinish = () => {
+        exit.current = null;
+        setLeaving(false);
+      };
+    }
+  }, [open, leaving]);
+  return open || leaving;
 }
 
 // The keys an open list answers, as a menu's do: Escape closes it and gives
@@ -130,7 +191,8 @@ export function DropdownMenu({
       '[role^="menuitem"]:not([aria-disabled="true"])',
     ) || []),
   ];
-  usePlacement(open, button, menu, align, side);
+  const shown = useShown(open, menu);
+  usePlacement(shown, button, menu, align, side);
   useEffect(() => {
     if (!open) return;
     items()[0]?.focus();
@@ -165,7 +227,7 @@ export function DropdownMenu({
       >
         {trigger}
       </button>
-      {open && (
+      {shown && (
         <div
           ref={menu}
           id={id}
@@ -222,10 +284,21 @@ function placeAt(el: HTMLElement, x: number, y: number) {
     vh = window.innerHeight,
     w = el.offsetWidth,
     h = el.offsetHeight;
-  const left = x + w > vw - EDGE ? x - w : x,
-    top = y + h > vh - EDGE ? y - h : y;
-  el.style.left = `${Math.max(EDGE, Math.min(left, vw - w - EDGE))}px`;
-  el.style.top = `${Math.max(EDGE, Math.min(top, vh - h - EDGE))}px`;
+  const left = Math.max(
+      EDGE,
+      Math.min(x + w > vw - EDGE ? x - w : x, vw - w - EDGE),
+    ),
+    top = Math.max(
+      EDGE,
+      Math.min(y + h > vh - EDGE ? y - h : y, vh - h - EDGE),
+    );
+  el.style.left = `${left}px`;
+  el.style.top = `${top}px`;
+  // It grows from the corner at the point, flipped with it.
+  el.style.transformOrigin = originIn(
+    { left: x, top: y, width: 0, height: 0 },
+    { left, top, width: w, height: h },
+  );
 }
 
 /**
@@ -249,18 +322,33 @@ export function ContextMenu({
   onClose: () => void;
   children: ReactNode;
 }) {
-  const menu = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null),
+    exit = useRef<Animation | null>(null);
   const items = () => [
     ...(menu.current?.querySelectorAll<HTMLElement>(
       '[role^="menuitem"]:not([aria-disabled="true"])',
     ) || []),
   ];
+  // Focus goes back as the exit starts; onClose once it has landed.
   const close = (refocus = true) => {
-    onClose();
-    if (refocus) at.from.focus();
+    if (refocus && at.from.isConnected) at.from.focus();
+    if (exit.current) return;
+    exit.current = leave(menu.current!);
+    exit.current.onfinish = onClose;
   };
   useLayoutEffect(() => {
     const el = menu.current!;
+    // Opened somewhere else while it was leaving: it comes back from there.
+    if (exit.current) {
+      exit.current.onfinish = null;
+      exit.current.cancel();
+      exit.current = null;
+      el.inert = false;
+      el.removeAttribute("aria-hidden");
+      el.style.animation = "none";
+      void el.offsetWidth;
+      el.style.animation = "";
+    }
     try {
       el.showPopover?.();
     } catch {
@@ -269,12 +357,12 @@ export function ContextMenu({
     placeAt(el, at.x, at.y);
     items()[0]?.focus();
     const outside = (e: PointerEvent) => {
-      if (!el.contains(e.target as Node)) onClose();
+      if (!el.contains(e.target as Node)) close(false);
     };
     // Only a scroll that moves the element it was opened on.
     const away = (e: Event) => {
       if (e.type === "resize" || (e.target as Node).contains?.(at.from))
-        onClose();
+        close(false);
     };
     document.addEventListener("pointerdown", outside);
     window.addEventListener("resize", away);
@@ -462,7 +550,8 @@ export function Select<V extends string>({
     ) || []),
   ];
   const enabled = options.filter((o) => !o.disabled);
-  usePlacement(open, button, list, align, "bottom");
+  const shown = useShown(open, list);
+  usePlacement(shown, button, list, align, "bottom");
   useEffect(() => {
     if (!open) return;
     (
@@ -535,7 +624,7 @@ export function Select<V extends string>({
         </span>
         <ChevronDown size={15} aria-hidden />
       </button>
-      {open && (
+      {shown && (
         <div
           ref={list}
           id={id}
