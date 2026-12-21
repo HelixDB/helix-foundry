@@ -740,6 +740,7 @@ summary.ag-work-head:focus-visible {
   white-space: nowrap;
 }
 .ag-chip-drop {
+  position: relative;
   display: grid;
   flex: none;
   place-items: center;
@@ -759,6 +760,14 @@ summary.ag-work-head:focus-visible {
 .ag-strip .ag-chip-drop {
   width: 20px;
   height: 20px;
+}
+/* A finger's target: 32px around the 20 to 22px button. */
+@media (pointer: coarse) {
+  .ag-chip-drop::before {
+    content: "";
+    position: absolute;
+    inset: min(0px, calc((100% - 32px) / 2));
+  }
 }
 .ag-chip-drop:focus-visible,
 .ag-send:focus-visible {
@@ -791,7 +800,8 @@ summary.ag-work-head:focus-visible {
 .ag-input:focus,
 .ag-input:focus-visible {
   border: 0;
-  outline: none;
+  /* The composer's box shows the focus; forced colors draw this instead. */
+  outline: 2px solid transparent;
 }
 .ag-input::placeholder {
   color: var(--hf-muted);
@@ -933,7 +943,7 @@ summary.ag-work-head:focus-visible {
 .ag-queued-input:focus,
 .ag-queued-input:focus-visible {
   border: 0;
-  outline: none;
+  outline: 2px solid transparent;
 }
 .ag-queued-foot {
   display: flex;

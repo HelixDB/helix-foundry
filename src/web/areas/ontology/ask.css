@@ -876,6 +876,14 @@ button.ak-card:hover {
   vertical-align: 1px;
   cursor: pointer;
 }
+/* A finger's target: its text clips, so its hit area can't grow past its
+   box; on a touch screen the chip is WCAG's 24px, which the line holds. */
+@media (pointer: coarse) {
+  .ak-chip {
+    height: 24px;
+    padding: 0 8px;
+  }
+}
 .ak-chip:hover,
 .ak-chip:focus-visible,
 .ak-chip[aria-expanded="true"] {
