@@ -273,8 +273,12 @@ test("starts another sign-in when the page comes back from the provider", async 
   await addData(page)
     .getByRole("button", { name: "Connect with GitHub" })
     .click();
+  // Busy: the button keeps its words and its place, and takes no click.
   await expect(
-    addData(page).getByRole("button", { name: "Opening GitHub…" }),
+    addData(page).getByRole("button", { name: "Connect with GitHub" }),
+  ).toHaveAttribute("aria-busy", "true");
+  await expect(
+    addData(page).getByRole("button", { name: "Connect with GitHub" }),
   ).toBeDisabled();
   await page.evaluate(() =>
     window.dispatchEvent(

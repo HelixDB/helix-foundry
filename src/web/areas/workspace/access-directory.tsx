@@ -142,10 +142,10 @@ export function DirectoryPanel() {
               variant="primary"
               size="sm"
               icon={FolderSync}
-              disabled={opening}
+              pending={opening}
               onClick={openPortal}
             >
-              {opening ? "Opening…" : "Connect your directory"}
+              Connect your directory
             </Button>
           )
         }
@@ -176,10 +176,10 @@ export function DirectoryPanel() {
             <Button
               size="sm"
               variant="ghost"
-              disabled={opening}
+              pending={opening}
               onClick={openPortal}
             >
-              {opening ? "Opening…" : "Open setup guide"}
+              Open setup guide
             </Button>
           </>
         )

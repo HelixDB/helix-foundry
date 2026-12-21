@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Connector } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
+import { Button } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { ProGate, isProRequired } from "../workspace/pro-gate";
 import { createConnector, updateConnector } from "./data-api";
@@ -193,18 +194,14 @@ export function EventSourceForm({
             </small>
           </label>
         )}
-        <button
-          className="button primary"
-          disabled={pending || !changed || !name.trim()}
+        <Button
+          type="submit"
+          variant="primary"
+          pending={pending}
+          disabled={!changed || !name.trim()}
         >
-          {pending
-            ? connector
-              ? "Saving…"
-              : "Creating…"
-            : connector
-              ? "Save changes"
-              : `Create ${noun}`}
-        </button>
+          {connector ? "Save changes" : `Create ${noun}`}
+        </Button>
       </form>
       {error &&
         (isProRequired(error) ? (

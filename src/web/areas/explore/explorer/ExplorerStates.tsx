@@ -12,6 +12,7 @@ import {
   WifiOff,
 } from "lucide-react";
 
+import { Button } from "../../../kit";
 import { cn } from "./ui";
 
 import { queriesPaused } from "../database-query";
@@ -369,17 +370,14 @@ export function EmptyCanvasState({
       icon={<Waypoints size={22} />}
       title={`Start exploring ${databaseName}`}
       actions={
-        <button
-          type="button"
+        <Button
+          variant="primary"
+          size="sm"
+          pending={loadingSample}
           onClick={onLoadSample}
-          disabled={loadingSample}
-          className={PRIMARY_BUTTON}
         >
-          {loadingSample && (
-            <Loader2 aria-hidden="true" size={14} className="hf-spin" />
-          )}
           Load a sample
-        </button>
+        </Button>
       }
       detail={
         labels.length > 0 ? (

@@ -1255,8 +1255,11 @@ test("a member who reads databases is given no sources, on their own or by a tea
   await signIn(page);
   await page.goto("/settings/access?tab=people");
   const button = page.getByRole("button", { name: "Sources for Alan Turing" });
+  // Off, it stays focusable and says why, to a keyboard and a reader too.
   await expect(button).toBeDisabled();
-  await expect(button).toHaveAttribute("title", /outside Foundry/);
+  await expect(button).toHaveAccessibleDescription(/outside Foundry/);
+  await button.focus();
+  await expect(button).toBeFocused();
   // Through a team: the grant is refused, with why.
   await page.goto("/settings/access?tab=teams");
   await page.getByRole("button", { name: "New team" }).click();

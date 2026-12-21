@@ -127,18 +127,14 @@ export function GatewaySourceForm({
             What its documents are: Foundry’s agent reads this.
           </small>
         </label>
-        <button
-          className="button primary"
-          disabled={pending || !changed || !name.trim()}
+        <Button
+          type="submit"
+          variant="primary"
+          pending={pending}
+          disabled={!changed || !name.trim()}
         >
-          {pending
-            ? connector
-              ? "Saving…"
-              : "Creating…"
-            : connector
-              ? "Save changes"
-              : "Create connection"}
-        </button>
+          {connector ? "Save changes" : "Create connection"}
+        </Button>
       </form>
       {error &&
         (isProRequired(error) ? (

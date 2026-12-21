@@ -484,7 +484,7 @@
   width: 24px;
   height: 24px;
 }
-.ex-icon-btn:hover:not(:disabled),
+.ex-icon-btn:hover:not(:disabled, [aria-disabled="true"]),
 .ex-icon-btn.is-on {
   background: var(--hf-hover);
   color: var(--hf-text);
@@ -549,11 +549,16 @@
   max-width: 60%;
   text-decoration: none;
 }
-.ex-icon-btn:disabled,
+.ex-icon-btn:is(:disabled, [aria-disabled="true"]:not([aria-busy="true"])),
 .ex-btn:disabled,
 .ex-text-btn:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+/* Busy: still focusable (aria-disabled), so the focus stays put. */
+:is(.ex-icon-btn, .ex-btn, .ex-text-btn)[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.6;
 }
 .ex :is(button, a, input, canvas):focus-visible {
   outline: 2px solid var(--hf-focus);

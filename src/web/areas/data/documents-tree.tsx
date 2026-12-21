@@ -524,14 +524,12 @@ function SetItem({
             <IconButton
               icon={Trash2}
               label={`Delete ${label}`}
-              title={
-                held
-                  ? "Move or delete its documents to delete it"
-                  : `Delete ${label}`
+              disabledReason={
+                held ? "Move or delete its documents to delete it" : undefined
               }
               size="sm"
               variant="ghost"
-              disabled={held > 0 || action.pending}
+              disabled={action.pending}
               onClick={() => setDeleting(true)}
             />
           </span>
@@ -664,10 +662,10 @@ function ConnectorDocuments({
           <Button
             size="sm"
             variant="ghost"
-            disabled={documents.isFetchingNextPage}
+            pending={documents.isFetchingNextPage}
             onClick={() => void documents.fetchNextPage()}
           >
-            {documents.isFetchingNextPage ? "Loading…" : "Show more"}
+            Show more
           </Button>
         </Note>
       )}

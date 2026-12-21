@@ -221,6 +221,7 @@ function pendingLabel(pending: ReadonlyMap<string, string>): string | null {
     return "Counting every relationship…";
   if (ops.includes("connect")) return "Connecting…";
   if (ops.includes("sample")) return "Loading a sample…";
+  if (ops.includes("more")) return "Showing more…";
   if (ops.includes("overview")) return "Counting labels…";
   return null;
 }

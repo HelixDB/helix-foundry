@@ -58,14 +58,17 @@ export function CanvasChip({
           <span aria-hidden="true" className="ex-sep">
             |
           </span>
+          {/* Busy, it keeps its words, place and focus; the activity chip
+              says what it is reading. */}
           <button
             type="button"
-            onClick={more.onShowMore}
-            disabled={more.pending}
+            onClick={more.pending ? undefined : more.onShowMore}
+            aria-disabled={more.pending || undefined}
+            aria-busy={more.pending || undefined}
             className={TEXT_BUTTON}
             title="Read the next ring of neighbors around the outermost nodes"
           >
-            {more.pending ? "Showing more…" : "Show more"}
+            Show more
           </button>
         </>
       )}

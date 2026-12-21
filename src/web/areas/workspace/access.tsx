@@ -1227,8 +1227,12 @@ function PeoplePanel({ data }: { data: AccessData }) {
                           data-track="access-sources"
                           aria-label={`Sources for ${nameOf(m)}`}
                           // One who can't be confined is given none, but can lose what they hold.
-                          disabled={!can.ok && held.length === 0}
-                          title={can.ok ? undefined : can.why}
+                          disabledReason={
+                            !can.ok && held.length === 0 ? can.why : undefined
+                          }
+                          title={
+                            can.ok || held.length === 0 ? undefined : can.why
+                          }
                           onClick={() => setEditing(m)}
                         >
                           Sources

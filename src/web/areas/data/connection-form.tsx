@@ -3206,16 +3206,13 @@ export function ConnectionForm({
         )}
         {signingIn && (
           <div className="span2 dc-sign-in">
-            <button
-              className="button primary"
-              type="button"
-              disabled={start.pending}
+            <Button
+              variant="primary"
+              pending={start.pending}
               onClick={connectWithProvider}
             >
-              {start.pending
-                ? `Opening ${providerName(form.kind)}…`
-                : `Connect with ${providerName(form.kind)}`}
-            </button>
+              {`Connect with ${providerName(form.kind)}`}
+            </Button>
             <button
               type="button"
               className="text-button"

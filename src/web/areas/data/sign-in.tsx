@@ -363,10 +363,9 @@ export function AgentSignIn({
         <SyncChoice automatic={automatic} onChange={setAutomatic} />
       )}
       {s.mine && !ended && last?.retry !== "start" && (
-        <button
-          className="button primary"
-          type="button"
-          disabled={start.pending}
+        <Button
+          variant="primary"
+          pending={start.pending}
           onClick={() =>
             void start.go({
               kind: s.kind || "",
@@ -377,12 +376,10 @@ export function AgentSignIn({
             })
           }
         >
-          {start.pending
-            ? `Opening ${provider}…`
-            : againId
-              ? `Sign in again with ${provider}`
-              : `Connect with ${provider}`}
-        </button>
+          {againId
+            ? `Sign in again with ${provider}`
+            : `Connect with ${provider}`}
+        </Button>
       )}
       {start.error && (
         <p role="alert" className="error-box">

@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 
-import { Select, Skeleton } from "../../../kit";
+import { Button, Select, Skeleton } from "../../../kit";
 import { cn } from "./ui";
 
 import { ReadOnly } from "./ExplorerBar";
@@ -494,17 +494,13 @@ function NodeInspector({
                 "This node’s properties haven’t been loaded yet."
               )}
             </p>
-            <button
-              type="button"
+            <Button
+              size="sm"
+              pending={loadingFull}
               onClick={() => void explorer.loadFullNode(node.id)}
-              disabled={loadingFull}
-              className={OUTLINE_BUTTON}
             >
-              {loadingFull && (
-                <Loader2 aria-hidden="true" size={14} className="hf-spin" />
-              )}
               Load full node
-            </button>
+            </Button>
           </div>
         )}
       </Section>
