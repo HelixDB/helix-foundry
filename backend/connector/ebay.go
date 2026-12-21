@@ -1,0 +1,534 @@
+package connector
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// eBay's own windows: getOrders serves orders up to two years old, the
+// payment dispute summaries 18 months, and Finances five years. Each floor
+// is a day inside eBay's, so a read never asks for a day eBay refuses.
+const (
+	ebayOrdersYears      = 2
+	ebayDisputeMonths    = 18
+	ebayFinancesYears    = 5
+	ebayFulfillmentsDays = 90
+)
+
+// ebayEarliestHistory is the earliest history start a connector takes:
+// Finances, the deepest of eBay's reads, reaches five years back.
+var ebayEarliestHistory = time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// ebayScopePrefix begins each of eBay's OAuth scopes, named here by their
+// last segment.
+const ebayScopePrefix = "https://api.ebay.com/oauth/api_scope/"
+
+// The scopes the refresh token needs, one per group of tables. Finances and
+// payment disputes have no read-only scope.
+const (
+	ebayScopeIdentity     = "commerce.identity.readonly"
+	ebayScopeFulfillment  = "sell.fulfillment.readonly"
+	ebayScopeDisputes     = "sell.payment.dispute"
+	ebayScopeFinances     = "sell.finances"
+	ebayScopeFeedback     = "commerce.feedback.readonly"
+	ebayScopeReturns      = "sell.return.read"
+	ebayScopeCancellation = "sell.cancellation.read"
+	ebayScopeInquiry      = "sell.inquiry.read"
+)
+
+// EbaySettings are an eBay connector's settings: the keyset's App ID and
+// the first day of history, stored as a date.
+type EbaySettings struct {
+	ClientID     string `json:"client_id"`
+	HistoryStart string `json:"history_start"`
+}
+
+// ebaySecret is the sealed credential, as JSON: the keyset's Cert ID, the
+// seller's refresh token and, for sellers Finances asks to sign, a Key
+// Management signing key and its JWE. All write-only.
+type ebaySecret struct {
+	ClientSecret string `json:"client_secret"`
+	RefreshToken string `json:"refresh_token"`
+	SigningKey   string `json:"signing_key,omitempty"`
+	SigningJWE   string `json:"signing_jwe,omitempty"`
+}
+
+// EbaySecret is the sealed credential for the keyset's Cert ID, a refresh
+// token and an optional signing key and JWE: empty when all are blank (an
+// edit that keeps the stored one), else their JSON, which Prepare checks,
+// refusing a part without the one it goes with.
+func EbaySecret(clientSecret, refreshToken, signingKey, signingJWE string) string {
+	c := ebaySecret{ClientSecret: strings.TrimSpace(clientSecret), RefreshToken: strings.TrimSpace(refreshToken),
+		SigningKey: strings.TrimSpace(signingKey), SigningJWE: strings.TrimSpace(signingJWE)}
+	if c == (ebaySecret{}) {
+		return ""
+	}
+	return string(encodeJSON(c))
+}
+
+// ebayGroup is a set of tables one read of eBay fills, with the scope that
+// read needs.
+type ebayGroup string
+
+const (
+	ebayOrders        ebayGroup = "orders"
+	ebayDisputes      ebayGroup = "disputes"
+	ebayTransactions  ebayGroup = "transactions"
+	ebayPayouts       ebayGroup = "payouts"
+	ebayFunds         ebayGroup = "funds"
+	ebayReturns       ebayGroup = "returns"
+	ebayCancellations ebayGroup = "cancellations"
+	ebayInquiries     ebayGroup = "inquiries"
+	ebayFeedback      ebayGroup = "feedback"
+	ebayRatings       ebayGroup = "ratings"
+)
+
+// ebayScopeOf is the scope each group's read needs.
+var ebayScopeOf = map[ebayGroup]string{
+	ebayOrders: ebayScopeFulfillment, ebayDisputes: ebayScopeDisputes, ebayTransactions: ebayScopeFinances,
+	ebayPayouts: ebayScopeFinances, ebayFunds: ebayScopeFinances, ebayReturns: ebayScopeReturns,
+	ebayCancellations: ebayScopeCancellation, ebayInquiries: ebayScopeInquiry, ebayFeedback: ebayScopeFeedback,
+	ebayRatings: ebayScopeFeedback,
+}
+
+// ebayTable is one table: its key and the group that fills it.
+type ebayTable struct {
+	name  string
+	key   []string
+	group ebayGroup
+}
+
+var ebayTables = []ebayTable{
+	{"orders", []string{"order_id"}, ebayOrders},
+	{"order_line_items", []string{"line_item_id"}, ebayOrders},
+	{"shipping_fulfillments", []string{"order_id", "fulfillment_id"}, ebayOrders},
+	{"shipping_fulfillment_line_items", []string{"order_id", "fulfillment_id", "line_item_id"}, ebayOrders},
+	{"payment_disputes", []string{"payment_dispute_id"}, ebayDisputes},
+	{"transactions", []string{"transaction_id", "transaction_type"}, ebayTransactions},
+	{"transaction_fees", []string{"transaction_id", "transaction_type", "line_item_id", "fee_index"}, ebayTransactions},
+	{"payouts", []string{"payout_id"}, ebayPayouts},
+	{"seller_funds", []string{"user_id"}, ebayFunds},
+	{"returns", []string{"return_id"}, ebayReturns},
+	{"return_line_items", []string{"return_line_item_id"}, ebayReturns},
+	{"cancellations", []string{"cancellation_id"}, ebayCancellations},
+	{"cancellation_line_items", []string{"cancellation_line_item_id"}, ebayCancellations},
+	{"inquiries", []string{"inquiry_id"}, ebayInquiries},
+	{"inquiry_line_items", []string{"inquiry_line_item_id"}, ebayInquiries},
+	{"feedback", []string{"feedback_id"}, ebayFeedback},
+	{"feedback_rating_summary", []string{"rating_type", "user_role", "period_days"}, ebayRatings},
+}
+
+var ebayForeignKeys = map[string][]ForeignKey{
+	"order_line_items":                {foreignKey("order_id", "orders", "order_id")},
+	"shipping_fulfillments":           {foreignKey("order_id", "orders", "order_id")},
+	"shipping_fulfillment_line_items": {foreignKey("order_id", "orders", "order_id"), foreignKey("line_item_id", "order_line_items", "line_item_id")},
+	"payment_disputes":                {foreignKey("order_id", "orders", "order_id")},
+	"transactions":                    {foreignKey("order_id", "orders", "order_id"), foreignKey("payout_id", "payouts", "payout_id")},
+	"transaction_fees":                {foreignKey("line_item_id", "order_line_items", "line_item_id")},
+	"returns":                         {foreignKey("order_id", "orders", "order_id")},
+	"return_line_items":               {foreignKey("return_id", "returns", "return_id"), foreignKey("line_item_id", "order_line_items", "line_item_id")},
+	"cancellations":                   {foreignKey("order_id", "orders", "order_id")},
+	"cancellation_line_items":         {foreignKey("cancellation_id", "cancellations", "cancellation_id"), foreignKey("line_item_id", "order_line_items", "line_item_id")},
+	"inquiries":                       {foreignKey("order_id", "orders", "order_id")},
+	"inquiry_line_items":              {foreignKey("inquiry_id", "inquiries", "inquiry_id"), foreignKey("line_item_id", "order_line_items", "line_item_id")},
+	"feedback":                        {foreignKey("line_item_id", "order_line_items", "line_item_id")},
+}
+
+func ebayTableOf(name string) (ebayTable, bool) {
+	i := slices.IndexFunc(ebayTables, func(t ebayTable) bool { return t.name == name })
+	if i < 0 {
+		return ebayTable{}, false
+	}
+	return ebayTables[i], true
+}
+
+// ebayLacks is why a group can't be read: the scope its read needs.
+func ebayLacks(g ebayGroup) string {
+	return "the refresh token lacks the " + ebayScopePrefix + ebayScopeOf[g] + " scope; grant it to the keyset and enter a new refresh token"
+}
+
+// ebayUnsigned is why Finances can't be read for a seller it asks to sign.
+const ebayUnsigned = "eBay requires signed Finances requests for sellers in the EU and the UK; " +
+	"create a signing key with eBay's Key Management API and enter its private key and JWE"
+
+type ebayKind struct {
+	// api is api.ebay.com's root (Fulfillment, Feedback, OAuth), apiz
+	// apiz.ebay.com's (Identity, Finances) and graphql the GraphQL endpoint.
+	api, apiz, graphql string
+	http               *http.Client
+
+	mu       sync.Mutex
+	accounts map[string]*ebayAccount
+}
+
+func newEbayKind(api, apiz, graphql string, saas *http.Client) *ebayKind {
+	return &ebayKind{api: api, apiz: apiz, graphql: graphql, http: saas, accounts: map[string]*ebayAccount{}}
+}
+
+func (k *ebayKind) Name() string        { return "ebay" }
+func (k *ebayKind) DisplayName() string { return "eBay" }
+
+// MinInterval keeps a connector to one scheduled sync an hour: eBay limits
+// each keyset's calls a day, and a full read of a busy seller asks many.
+func (k *ebayKind) MinInterval(Source) time.Duration { return time.Hour }
+
+// Streams are none: eBay's tables hold no documents. It is a PassKind so
+// one read of orders fills its four tables.
+func (k *ebayKind) Streams(Source) []Stream { return nil }
+
+// Prepare checks the settings and the credential without the network, and
+// stores the history start as a date: empty is two years before today.
+func (k *ebayKind) Prepare(src Source) (json.RawMessage, error) {
+	var s EbaySettings
+	decoder := json.NewDecoder(bytes.NewReader(orEmpty(src.Settings)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&s); err != nil {
+		return nil, invalid("this connector takes only its App ID and history start besides its secrets")
+	}
+	s.ClientID = strings.TrimSpace(s.ClientID)
+	switch {
+	case s.ClientID == "":
+		return nil, invalid("enter the keyset's App ID (Client ID), under Application Keys")
+	case strings.Contains(s.ClientID, "-SBX-"):
+		return nil, invalid("that is a Sandbox App ID; enter your Production keyset's App ID")
+	case len(s.ClientID) > 200 || strings.ContainsFunc(s.ClientID, isSpaceOrControl):
+		return nil, invalid("enter the keyset's App ID as eBay shows it, under Application Keys")
+	}
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	switch s.HistoryStart = strings.TrimSpace(s.HistoryStart); {
+	case s.HistoryStart == "":
+		s.HistoryStart = today.AddDate(-ebayOrdersYears, 0, 0).Format(time.DateOnly)
+	default:
+		start, err := time.Parse(time.DateOnly, s.HistoryStart)
+		switch {
+		case err != nil:
+			return nil, invalid("enter the history start as a date, YYYY-MM-DD")
+		case start.After(today):
+			return nil, invalid("the history start can't be in the future")
+		case start.Before(ebayEarliestHistory):
+			return nil, invalid("the history start can't be before %s", ebayEarliestHistory.Format(time.DateOnly))
+		}
+	}
+	if _, err := ebaySecretOf(src.Secret); err != nil {
+		return nil, err
+	}
+	return json.Marshal(s)
+}
+
+func isSpaceOrControl(r rune) bool { return r <= ' ' || r == 0x7f }
+
+// ebaySecretOf decodes and checks the sealed credential.
+func ebaySecretOf(secret string) (ebaySecret, error) {
+	var c ebaySecret
+	decoder := json.NewDecoder(strings.NewReader(secret))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&c) != nil {
+		return c, invalid("enter the keyset's Cert ID and the refresh token")
+	}
+	c.ClientSecret, c.RefreshToken = strings.TrimSpace(c.ClientSecret), strings.TrimSpace(c.RefreshToken)
+	c.SigningKey, c.SigningJWE = strings.TrimSpace(c.SigningKey), strings.TrimSpace(c.SigningJWE)
+	switch {
+	case c.ClientSecret == "" || c.RefreshToken == "":
+		return c, invalid("enter the Cert ID and the refresh token together: a change to any secret needs both")
+	case strings.HasPrefix(c.ClientSecret, "SBX-"):
+		return c, invalid("that is a Sandbox Cert ID; enter your Production keyset's Cert ID")
+	case len(c.ClientSecret) > 200 || strings.ContainsFunc(c.ClientSecret, isSpaceOrControl):
+		return c, invalid("enter the keyset's Cert ID (Client Secret) as eBay shows it")
+	case strings.HasPrefix(c.RefreshToken, "AgAAAA"):
+		return c, invalid("that is an Auth'n'Auth token; enter an OAuth refresh token (v^1.1#…) from the keyset's User Tokens page")
+	case len(c.RefreshToken) < 20 || len(c.RefreshToken) > 8000 || strings.ContainsFunc(c.RefreshToken, isSpaceOrControl):
+		return c, invalid("enter the OAuth refresh token (v^1.1#…) the keyset's User Tokens page gives")
+	case (c.SigningKey == "") != (c.SigningJWE == ""):
+		return c, invalid("enter the signing key's private key and its JWE together")
+	}
+	if c.SigningKey != "" {
+		if _, err := ebaySigner(c.SigningKey); err != nil {
+			return c, err
+		}
+		if strings.Count(c.SigningJWE, ".") != 4 || strings.ContainsFunc(c.SigningJWE, isSpaceOrControl) {
+			return c, invalid("enter the signing key's JWE as the Key Management API returned it (five parts joined by dots)")
+		}
+	}
+	return c, nil
+}
+
+// ebaySigner reads a Key Management private key: PEM, or the base64 of its
+// PKCS #8 DER as the API returns it. It is Ed25519 or RSA.
+func ebaySigner(key string) (any, error) {
+	der := []byte(nil)
+	if block, _ := pem.Decode([]byte(key)); block != nil {
+		der = block.Bytes
+	} else if raw, err := base64.StdEncoding.DecodeString(key); err == nil {
+		der = raw
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(der)
+	if err != nil {
+		return nil, invalid("the signing key isn't a private key eBay's Key Management API made; paste its privateKey as returned")
+	}
+	switch parsed.(type) {
+	case ed25519.PrivateKey, *rsa.PrivateKey:
+		return parsed, nil
+	}
+	return nil, invalid("the signing key must be ED25519 or RSA, as eBay's Key Management API makes them")
+}
+
+// Hint is the refresh token's prefix and last four characters.
+func (k *ebayKind) Hint(secret string) string {
+	c, err := ebaySecretOf(secret)
+	if err != nil || len(c.RefreshToken) < 12 {
+		return "…"
+	}
+	prefix := ""
+	if strings.HasPrefix(c.RefreshToken, "v^1.1#") {
+		prefix = "v^1.1#"
+	}
+	return prefix + "…" + c.RefreshToken[len(c.RefreshToken)-4:]
+}
+
+// Target is the keyset: a kept secret never goes with another App ID.
+func (k *ebayKind) Target(settings json.RawMessage) (string, error) {
+	s, err := ebaySettingsOf(settings)
+	if err != nil {
+		return "", err
+	}
+	return s.ClientID, nil
+}
+
+func ebaySettingsOf(raw json.RawMessage) (EbaySettings, error) {
+	var s EbaySettings
+	if err := json.Unmarshal(orEmpty(raw), &s); err != nil || s.ClientID == "" {
+		return s, invalid("the eBay settings are not valid")
+	}
+	if _, err := time.Parse(time.DateOnly, s.HistoryStart); err != nil {
+		return s, invalid("the eBay settings have no history start")
+	}
+	return s, nil
+}
+
+// ebayRead is one read: its client, the seller, and where each group's
+// history starts.
+type ebayRead struct {
+	client *ebayClient
+	user   ebayUser
+	start  time.Time
+	now    time.Time
+}
+
+func (k *ebayKind) read(ctx context.Context, src Source) (*ebayRead, error) {
+	s, err := ebaySettingsOf(src.Settings)
+	if err != nil {
+		return nil, err
+	}
+	secret, err := ebaySecretOf(src.Secret)
+	if err != nil {
+		return nil, err
+	}
+	c, err := k.client(s, secret)
+	if err != nil {
+		return nil, err
+	}
+	user, err := c.identity(ctx)
+	if err != nil {
+		return nil, err
+	}
+	start, _ := time.Parse(time.DateOnly, s.HistoryStart)
+	return &ebayRead{client: c, user: user, start: start, now: time.Now().UTC()}, nil
+}
+
+// floor is the earliest time a group's read asks for: the history start,
+// or eBay's own window, whichever is later.
+func (r *ebayRead) floor(g ebayGroup) time.Time {
+	var limit time.Time
+	switch g {
+	case ebayOrders, ebayReturns, ebayCancellations, ebayInquiries:
+		limit = r.now.AddDate(-ebayOrdersYears, 0, 1)
+	case ebayDisputes:
+		limit = r.now.AddDate(0, -ebayDisputeMonths, 1)
+	case ebayTransactions, ebayPayouts:
+		limit = r.now.AddDate(-ebayFinancesYears, 0, 1)
+	default:
+		return time.Time{}
+	}
+	return ebayLater(limit, r.start)
+}
+
+// ebayLater is the later of two times.
+func ebayLater(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+// Discover proves the credential by reading the seller's identity, then
+// asks each group's read for one page: a group whose scope the refresh token
+// lacks, or Finances for a seller it asks to sign without a signing key, is
+// unavailable. A test shows the rows those pages hold.
+func (k *ebayKind) Discover(ctx context.Context, src Source) (Discovery, error) {
+	r, err := k.read(ctx, src)
+	if err != nil {
+		return Discovery{}, err
+	}
+	probes, err := r.probe(ctx, !src.ForSync)
+	if err != nil {
+		return Discovery{}, err
+	}
+	var d Discovery
+	readable := func(name string) bool {
+		t, _ := ebayTableOf(name)
+		return probes.why[t.group] == ""
+	}
+	for _, t := range ebayTables {
+		if why := probes.why[t.group]; why != "" {
+			d.Unavailable = append(d.Unavailable, Unavailable{Name: t.name, Reason: why})
+			continue
+		}
+		table := Table{Name: t.name, PrimaryKey: slices.Clone(t.key)}
+		for _, fk := range ebayForeignKeys[t.name] {
+			if readable(fk.ReferencedTable) {
+				table.ForeignKeys = append(table.ForeignKeys, fk)
+			}
+		}
+		if !src.ForSync {
+			for _, row := range probes.preview[t.name] {
+				table.Preview = append(table.Preview, encodeJSON(row))
+			}
+		}
+		d.Tables = append(d.Tables, table)
+	}
+	if !src.ForSync {
+		d.Warnings = ebayWarnings(r)
+	}
+	return d, nil
+}
+
+// ebayWarnings are a test's: a history start before what eBay serves.
+func ebayWarnings(r *ebayRead) []string {
+	orders := r.now.AddDate(-ebayOrdersYears, 0, 0)
+	if !r.start.Before(orders) {
+		return nil
+	}
+	return []string{fmt.Sprintf("eBay serves orders, returns, cancellations and inquiries from the last 2 years and payment disputes from the last 18 months: "+
+		"those before %s are never read, though Finances is read from %s", orders.Format(time.DateOnly), r.start.Format(time.DateOnly))}
+}
+
+func (k *ebayKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
+	return k.SyncDocuments(ctx, src, table, w, noDocuments{})
+}
+
+func (k *ebayKind) SyncDocuments(ctx context.Context, src Source, table Table, rows RowWriter, docs DocumentWriter) (Table, error) {
+	written, err := k.SyncPass(ctx, src, []Table{table}, map[string]RowWriter{table.Name: rows}, docs)
+	return written[0], err
+}
+
+// SyncPass reads each group its tables need once. A group's read starts at
+// its floor: stored rows from before it, which eBay no longer serves, are
+// kept, with their children; every other row the read leaves out was
+// deleted, and goes. Shipping fulfillments, one call per order, are read
+// for the orders of the last 90 days; older orders keep the ones stored.
+func (k *ebayKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
+	r, err := k.read(ctx, src)
+	if err != nil {
+		return tables, err
+	}
+	asked := map[string]bool{}
+	groups := map[ebayGroup]bool{}
+	for _, t := range tables {
+		if rows[t.Name] == nil {
+			continue
+		}
+		et, ok := ebayTableOf(t.Name)
+		if !ok {
+			return tables, fmt.Errorf("ebay: no table %s", t.Name)
+		}
+		asked[t.Name], groups[et.group] = true, true
+	}
+	w := func(table string) RowWriter {
+		if asked[table] {
+			return rows[table]
+		}
+		return nil
+	}
+	write := func(table string, row map[string]any) error {
+		if out := w(table); out != nil {
+			return out.Write(row)
+		}
+		return nil
+	}
+	// Each table says which stored rows it keeps before it writes one; a
+	// parent's before its children's.
+	fulfillments := r.now.AddDate(0, 0, -ebayFulfillmentsDays)
+	keeps := []struct {
+		table string
+		keep  func(RowWriter) error
+	}{
+		{"orders", func(o RowWriter) error { return keepUnwrittenBefore(o, r.floor(ebayOrders), "created_at") }},
+		{"order_line_items", func(o RowWriter) error { return keepUnwrittenOf(o, w("orders"), "order_id") }},
+		{"shipping_fulfillments", func(o RowWriter) error { return keepUnwrittenBefore(o, fulfillments, "order_created_at") }},
+		{"shipping_fulfillment_line_items", func(o RowWriter) error { return keepUnwrittenBefore(o, fulfillments, "order_created_at") }},
+		{"payment_disputes", func(o RowWriter) error { return keepUnwrittenBefore(o, r.floor(ebayDisputes), "open_date") }},
+		{"transactions", func(o RowWriter) error {
+			return keepUnwrittenBefore(o, r.floor(ebayTransactions), "transaction_date")
+		}},
+		{"transaction_fees", func(o RowWriter) error {
+			return keepUnwrittenBefore(o, r.floor(ebayTransactions), "transaction_date")
+		}},
+		{"payouts", func(o RowWriter) error { return keepUnwrittenBefore(o, r.floor(ebayPayouts), "payout_date") }},
+		{"returns", func(o RowWriter) error { return keepUnwrittenBefore(o, r.floor(ebayReturns), "requested_at") }},
+		{"return_line_items", func(o RowWriter) error { return keepUnwrittenOf(o, w("returns"), "return_id") }},
+		{"cancellations", func(o RowWriter) error {
+			return keepUnwrittenBefore(o, r.floor(ebayCancellations), "requested_at")
+		}},
+		{"cancellation_line_items", func(o RowWriter) error { return keepUnwrittenOf(o, w("cancellations"), "cancellation_id") }},
+		{"inquiries", func(o RowWriter) error { return keepUnwrittenBefore(o, r.floor(ebayInquiries), "created_at") }},
+		{"inquiry_line_items", func(o RowWriter) error { return keepUnwrittenOf(o, w("inquiries"), "inquiry_id") }},
+	}
+	for _, keep := range keeps {
+		if out := w(keep.table); out != nil {
+			if err := keep.keep(out); err != nil {
+				return tables, err
+			}
+		}
+	}
+	for _, g := range []ebayGroup{ebayOrders, ebayDisputes, ebayTransactions, ebayPayouts, ebayFunds, ebayReturns,
+		ebayCancellations, ebayInquiries, ebayFeedback, ebayRatings} {
+		if !groups[g] {
+			continue
+		}
+		var err error
+		switch g {
+		case ebayOrders:
+			err = r.orders(ctx, "creationdate", r.floor(g), r.now, asked["shipping_fulfillments"] || asked["shipping_fulfillment_line_items"], fulfillments, write)
+		case ebayDisputes:
+			err = r.disputes(ctx, r.floor(g), r.now, write)
+		case ebayTransactions:
+			err = r.transactions(ctx, r.floor(g), r.now, write)
+		case ebayPayouts:
+			err = r.payouts(ctx, r.floor(g), r.now, write)
+		case ebayFunds:
+			err = r.funds(ctx, write)
+		case ebayReturns, ebayCancellations, ebayInquiries:
+			err = r.postOrder(ctx, ebayGraphOf[g], r.floor(g), r.now, write)
+		case ebayFeedback:
+			err = r.feedback(ctx, 0, write)
+		case ebayRatings:
+			err = r.ratings(ctx, write)
+		}
+		if err != nil {
+			return tables, err
+		}
+	}
+	return tables, nil
+}

@@ -45,6 +45,7 @@ var documentKinds = map[string]struct {
 	"shopify": {},
 	"klaviyo": {},
 	"apollo":  {},
+	"ebay":    {},
 	"hubspot": {settings: json.RawMessage(`{}`), keys: map[string][]string{
 		"contacts": {"id"}, "companies": {"id"}, "deals": {"id"}, "tickets": {"id"}, "tasks": {"id"}, "notes": {"id"},
 		"emails": {"id"}, "calls": {"id"}, "meetings": {"id"}, "products": {"id"}, "line_items": {"id"}, "quotes": {"id"},

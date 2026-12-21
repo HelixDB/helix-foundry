@@ -1,0 +1,920 @@
+package connector
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/time/rate"
+)
+
+// ebayRate paces one seller's calls across every read of the process:
+// eBay's limits are calls a day per app (about 100,000 to Fulfillment and
+// 15,000 to Finances), so a read is kept to a few a second.
+var ebayRate = rate.Limit(4)
+
+const ebayBurst = 4
+
+// ebayAccount is what the process holds for one keyset and refresh token:
+// its access token and its pacing. The kind drops it a day after its last use.
+type ebayAccount struct {
+	mu         sync.Mutex
+	token      string
+	tokenUntil time.Time
+	// exchange is held across one token exchange, so the account's reads
+	// wait for one exchange rather than each making its own.
+	exchange sync.Mutex
+	limit    *rate.Limiter
+	used     atomic.Int64
+}
+
+// ebayClient is one read's calls for a seller.
+type ebayClient struct {
+	k        *ebayKind
+	clientID string
+	secret   ebaySecret
+	signer   any
+	acct     *ebayAccount
+	// marketplace is the seller's, which Finances and GraphQL are asked for.
+	marketplace string
+}
+
+func (k *ebayKind) client(s EbaySettings, secret ebaySecret) (*ebayClient, error) {
+	var signer any
+	if secret.SigningKey != "" {
+		var err error
+		if signer, err = ebaySigner(secret.SigningKey); err != nil {
+			return nil, err
+		}
+	}
+	sum := sha256.Sum256([]byte(s.ClientID + "\x00" + secret.ClientSecret + "\x00" + secret.RefreshToken))
+	key := hex.EncodeToString(sum[:])
+	now := time.Now()
+	k.mu.Lock()
+	maps.DeleteFunc(k.accounts, func(_ string, a *ebayAccount) bool { return now.Sub(time.Unix(0, a.used.Load())) > 24*time.Hour })
+	acct, ok := k.accounts[key]
+	if !ok {
+		acct = &ebayAccount{limit: rate.NewLimiter(ebayRate, ebayBurst)}
+		k.accounts[key] = acct
+	}
+	acct.used.Store(now.UnixNano())
+	k.mu.Unlock()
+	return &ebayClient{k: k, clientID: s.ClientID, secret: secret, signer: signer, acct: acct, marketplace: "EBAY_US"}, nil
+}
+
+// accessToken is the account's access token, exchanged for the refresh token
+// when the last one is within five minutes of expiring.
+func (c *ebayClient) accessToken(ctx context.Context) (string, error) {
+	current := func() string {
+		c.acct.mu.Lock()
+		defer c.acct.mu.Unlock()
+		if time.Now().Before(c.acct.tokenUntil) {
+			return c.acct.token
+		}
+		return ""
+	}
+	if token := current(); token != "" {
+		return token, nil
+	}
+	c.acct.exchange.Lock()
+	defer c.acct.exchange.Unlock()
+	if token := current(); token != "" {
+		return token, nil // another read exchanged it meanwhile
+	}
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {c.secret.RefreshToken}}.Encode()
+	basic := base64.StdEncoding.EncodeToString([]byte(c.clientID + ":" + c.secret.ClientSecret))
+	status, body, err := fetch(ctx, c.k.http, func() (*http.Request, error) {
+		req, err := http.NewRequest(http.MethodPost, c.k.api+"/identity/v1/oauth2/token", strings.NewReader(form))
+		if err == nil {
+			req.Header = http.Header{"Content-Type": {"application/x-www-form-urlencoded"}, "Authorization": {"Basic " + basic}}
+			readOnly(req) // a token exchange changes nothing
+		}
+		return req, err
+	})
+	if err != nil {
+		return "", refused(ebayStripURL(err), "could not reach eBay's sign-in; try again")
+	}
+	var answer struct {
+		AccessToken string `json:"access_token"`
+		ExpiresIn   int    `json:"expires_in"`
+		Error       string `json:"error"`
+	}
+	_ = json.Unmarshal(body, &answer)
+	switch {
+	case status == http.StatusOK && answer.AccessToken != "":
+		c.acct.mu.Lock()
+		c.acct.token = answer.AccessToken
+		c.acct.tokenUntil = time.Now().Add(time.Duration(max(answer.ExpiresIn, 600))*time.Second - 5*time.Minute)
+		c.acct.mu.Unlock()
+		return answer.AccessToken, nil
+	case answer.Error == "invalid_grant":
+		return "", rejectedCredential("eBay", nil, "eBay rejected the refresh token: it lasts 18 months and ends when the seller changes their eBay username or password. "+
+			"Get a new one from the keyset's User Tokens page and enter it with the Cert ID")
+	case answer.Error == "invalid_client" || answer.Error == "unauthorized_client" || status == http.StatusUnauthorized:
+		return "", rejectedCredential("eBay", nil, "eBay rejected the App ID or Cert ID; copy both from the Production keyset under Application Keys")
+	case answer.Error == "invalid_scope":
+		return "", rejectedCredential("eBay", nil, "eBay refused the refresh token's scopes; get a new refresh token with the scopes the guide lists")
+	case status == http.StatusTooManyRequests:
+		return "", refused(&RateLimitError{Until: time.Now().Add(time.Minute)}, "eBay is limiting this keyset's sign-ins; Helix will retry")
+	case status >= 500:
+		return "", refused(nil, "eBay's sign-in failed (HTTP %d); Helix will retry", status)
+	}
+	return "", refused(nil, "eBay's sign-in refused the keyset (%s)", cmp.Or(answer.Error, "HTTP "+strconv.Itoa(status)))
+}
+
+// forget drops the account's access token after eBay rejected it.
+func (c *ebayClient) forget(token string) {
+	c.acct.mu.Lock()
+	defer c.acct.mu.Unlock()
+	if c.acct.token == token {
+		c.acct.token, c.acct.tokenUntil = "", time.Time{}
+	}
+}
+
+// ebayStripURL drops the URL from a transport error.
+func ebayStripURL(err error) error {
+	var u *url.Error
+	if errors.As(err, &u) {
+		return u.Err
+	}
+	return err
+}
+
+// ebayScopeError is eBay refusing a call for want of a scope: the group it
+// reads is unavailable.
+type ebayScopeError struct{ message string }
+
+func (e *ebayScopeError) Error() string { return "eBay refused the call: " + e.message }
+
+// ebaySignatureError is Finances refusing an unsigned, or badly signed, request.
+type ebaySignatureError struct{ id int }
+
+func (e *ebaySignatureError) Error() string {
+	return fmt.Sprintf("eBay refused the request's signature (error %d)", e.id)
+}
+
+// ebayErrors are a REST answer's errors, as eBay writes them.
+type ebayErrors struct {
+	Errors []struct {
+		ErrorID  int    `json:"errorId"`
+		Category string `json:"category"`
+		Message  string `json:"message"`
+	} `json:"errors"`
+}
+
+// ebayMessage is the first error's message of a REST answer, cut short; it
+// never holds the credential, which no request carries in its URL.
+func ebayMessage(body []byte) (int, string) {
+	var e ebayErrors
+	if json.Unmarshal(body, &e) != nil || len(e.Errors) == 0 {
+		return 0, ""
+	}
+	m := e.Errors[0].Message
+	if len(m) > 300 {
+		m = m[:300] + "…"
+	}
+	return e.Errors[0].ErrorID, m
+}
+
+// ebayHost is an API's root: Finances and Identity answer on apiz.
+func (c *ebayClient) base(apiz bool) string {
+	if apiz {
+		return c.k.apiz
+	}
+	return c.k.api
+}
+
+// get sends one GET to path of api (or apiz), signed for Finances when the
+// connector has a signing key, and decodes a 200 into out. A 204 leaves out
+// as it is. It retries rate limits and outages, and an access token eBay
+// rejects once, with a new one.
+func (c *ebayClient) get(ctx context.Context, apiz bool, path string, query url.Values, sign bool, out any) error {
+	target := c.base(apiz) + path
+	if len(query) > 0 {
+		target += "?" + query.Encode()
+	}
+	for retried := false; ; retried = true {
+		token, err := c.accessToken(ctx)
+		if err != nil {
+			return err
+		}
+		if err := c.acct.limit.Wait(ctx); err != nil {
+			return err
+		}
+		status, header, body, err := fetchWithHeader(ctx, c.k.http, func() (*http.Request, error) {
+			req, err := http.NewRequest(http.MethodGet, target, nil)
+			if err != nil {
+				return nil, err
+			}
+			req.Header = http.Header{"Authorization": {"Bearer " + token}, "Accept": {"application/json"},
+				"X-Ebay-C-Marketplace-Id": {c.marketplace}}
+			if sign && c.signer != nil {
+				if err := c.sign(req); err != nil {
+					return nil, err
+				}
+			}
+			return req, nil
+		})
+		if err != nil {
+			return refused(ebayStripURL(err), "could not reach eBay; try again")
+		}
+		id, message := ebayMessage(body)
+		switch {
+		case status == http.StatusOK:
+			if err := json.Unmarshal(body, out); err != nil {
+				return refused(nil, "eBay sent an answer Helix can't read for %s", path)
+			}
+			return nil
+		case status == http.StatusNoContent:
+			return nil
+		case id >= 215000 && id <= 215999:
+			return &ebaySignatureError{id: id}
+		case status == http.StatusUnauthorized && !retried:
+			c.forget(token)
+			continue
+		case status == http.StatusUnauthorized:
+			return rejectedCredential("eBay", nil, "eBay rejected the access token the refresh token gave; get a new refresh token from the keyset's User Tokens page")
+		case status == http.StatusForbidden:
+			return &ebayScopeError{message: cmp.Or(message, "access denied")}
+		case status == http.StatusTooManyRequests:
+			return refused(rateLimitOf(header), "eBay's daily call limit for this keyset is spent; Helix will retry")
+		case status >= 500:
+			return refused(nil, "eBay failed (HTTP %d) on %s; Helix will retry", status, path)
+		}
+		return refused(nil, "eBay refused %s (HTTP %d): %s", path, status, cmp.Or(message, "no reason given"))
+	}
+}
+
+// sign adds the RFC 9421 signature Finances asks EU and UK sellers' requests
+// to carry: the signing key's JWE, the method, path and authority, signed
+// with its Ed25519 or RSA (PKCS #1 v1.5, SHA-256) private key.
+func (c *ebayClient) sign(req *http.Request) error {
+	created := strconv.FormatInt(time.Now().Unix(), 10)
+	params := `("x-ebay-signature-key" "@method" "@path" "@authority");created=` + created
+	base := strings.Join([]string{
+		`"x-ebay-signature-key": ` + c.secret.SigningJWE,
+		`"@method": ` + req.Method,
+		`"@path": ` + req.URL.EscapedPath(),
+		`"@authority": ` + strings.ToLower(req.URL.Host),
+		`"@signature-params": ` + params,
+	}, "\n")
+	signature, err := ebaySignBase(c.signer, []byte(base))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-Ebay-Signature-Key", c.secret.SigningJWE)
+	req.Header.Set("Signature-Input", "sig1="+params)
+	req.Header.Set("Signature", "sig1=:"+base64.StdEncoding.EncodeToString(signature)+":")
+	return nil
+}
+
+func ebaySignBase(signer any, base []byte) ([]byte, error) {
+	switch key := signer.(type) {
+	case ed25519.PrivateKey:
+		return ed25519.Sign(key, base), nil
+	case *rsa.PrivateKey:
+		sum := sha256.Sum256(base)
+		return rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+	}
+	return nil, errors.New("ebay: no signing key")
+}
+
+// ebayUser is the seller, from the Identity API.
+type ebayUser struct {
+	UserID      string `json:"userId"`
+	Username    string `json:"username"`
+	Marketplace string `json:"registrationMarketplaceId"`
+	AccountType string `json:"accountType"`
+}
+
+// identity reads the seller, which proves the credential: without the
+// identity scope nothing else is read.
+func (c *ebayClient) identity(ctx context.Context) (ebayUser, error) {
+	var u ebayUser
+	err := c.get(ctx, true, "/commerce/identity/v1/user/", nil, false, &u)
+	var scope *ebayScopeError
+	switch {
+	case errors.As(err, &scope):
+		return u, refused(nil, "the refresh token lacks the %s scope, which Helix needs to know whose account it reads; get a new refresh token with the scopes the guide lists", ebayScopeIdentity)
+	case err != nil:
+		return u, err
+	case u.UserID == "" || u.Username == "":
+		return u, refused(nil, "eBay didn't say whose account the refresh token reads")
+	}
+	if u.Marketplace != "" {
+		c.marketplace = u.Marketplace
+	}
+	return u, nil
+}
+
+// ebayProbes are what Discover learned: why each group can't be read (empty
+// for one that can) and a test's sample rows.
+type ebayProbes struct {
+	why     map[ebayGroup]string
+	preview map[string][]map[string]any
+}
+
+// probe asks each group's read for one page. Previews are only a test's.
+func (r *ebayRead) probe(ctx context.Context, preview bool) (*ebayProbes, error) {
+	p := &ebayProbes{why: map[ebayGroup]string{}, preview: map[string][]map[string]any{}}
+	limit := 1
+	if preview {
+		limit = 5
+	}
+	sample := func(table string, row map[string]any) error {
+		if preview && len(p.preview[table]) < 5 {
+			p.preview[table] = append(p.preview[table], row)
+		}
+		return nil
+	}
+	since := r.now.AddDate(0, 0, -30)
+	probes := []struct {
+		group ebayGroup
+		read  func() error
+	}{
+		{ebayOrders, func() error {
+			orders, _, err := r.orderList(ctx, "creationdate", since, r.now, limit, 0)
+			if err != nil {
+				return err
+			}
+			return r.writeOrders(ctx, orders, false, time.Time{}, sample)
+		}},
+		{ebayDisputes, func() error { _, err := r.disputePage(ctx, since, r.now, limit, 0, sample); return err }},
+		{ebayTransactions, func() error {
+			rows, _, err := r.transactionList(ctx, since, r.now, limit, 0)
+			for _, row := range rows {
+				if err == nil {
+					err = ebayWriteTransaction(row, sample)
+				}
+			}
+			return err
+		}},
+		{ebayPayouts, func() error {
+			rows, _, err := r.payoutList(ctx, r.now.AddDate(0, -6, 0), r.now, limit, 0)
+			for _, row := range rows {
+				if err == nil {
+					err = ebayWritePayout(row, sample)
+				}
+			}
+			return err
+		}},
+		{ebayFunds, func() error { return r.funds(ctx, sample) }},
+		{ebayReturns, func() error { return r.graphPage(ctx, ebayGraphOf[ebayReturns], since, r.now, limit, sample) }},
+		{ebayCancellations, func() error { return r.graphPage(ctx, ebayGraphOf[ebayCancellations], since, r.now, limit, sample) }},
+		{ebayInquiries, func() error { return r.graphPage(ctx, ebayGraphOf[ebayInquiries], since, r.now, limit, sample) }},
+		{ebayFeedback, func() error { return r.feedback(ctx, max(limit, 25), sample) }},
+		{ebayRatings, func() error { return r.ratings(ctx, sample) }},
+	}
+	for _, probe := range probes {
+		err := probe.read()
+		var (
+			scope *ebayScopeError
+			sig   *ebaySignatureError
+		)
+		switch {
+		case errors.As(err, &scope):
+			p.why[probe.group] = ebayLacks(probe.group)
+		case errors.As(err, &sig) && r.client.signer == nil:
+			p.why[probe.group] = ebayUnsigned
+		case errors.As(err, &sig):
+			return nil, refused(nil, "eBay refused the request's signature (error %d); check the signing key's private key and JWE, made together by the Key Management API", sig.id)
+		case err != nil:
+			return nil, err
+		}
+	}
+	return p, nil
+}
+
+// ebayWindows splits [from, to) into windows of at most days days.
+func ebayWindows(from, to time.Time, days int) [][2]time.Time {
+	var out [][2]time.Time
+	for at := from; at.Before(to); at = at.AddDate(0, 0, days) {
+		end := at.AddDate(0, 0, days)
+		if end.After(to) {
+			end = to
+		}
+		out = append(out, [2]time.Time{at, end})
+	}
+	return out
+}
+
+// ebayTime is a time as eBay's filters take it: UTC with milliseconds.
+func ebayTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+
+// ebayRange is a filter's range of [from, to): eBay's ranges hold both
+// their bounds, so a range ends a millisecond, its precision, before to,
+// and windows that meet never both hold a row.
+func ebayRange(field string, from, to time.Time) string {
+	return field + ":[" + ebayTime(from) + ".." + ebayTime(ebayBefore(to)) + "]"
+}
+
+// ebayBefore is the last millisecond before t.
+func ebayBefore(t time.Time) time.Time { return t.Add(-time.Millisecond) }
+
+// ebayWrite takes one table's row.
+type ebayWrite func(table string, row map[string]any) error
+
+// ebayListCap is the most rows one window's offset paging reads: past it a
+// window is split, so a page never moves under the read for long.
+var ebayListCap = 1000
+
+// orders reads the orders filtered by field (creationdate or
+// lastmodifieddate) in [from, to), in windows of 90 days, each split while
+// it holds more than ebayListCap orders. With fulfillments, it reads the
+// shipping fulfillments of each order created after recent.
+func (r *ebayRead) orders(ctx context.Context, field string, from, to time.Time, fulfillments bool, recent time.Time, write ebayWrite) error {
+	for _, w := range ebayWindows(from, to, 90) {
+		if err := r.orderWindow(ctx, field, w[0], w[1], fulfillments, recent, write); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ebayOrderPage is the most orders getOrders answers at once.
+const ebayOrderPage = 200
+
+func (r *ebayRead) orderWindow(ctx context.Context, field string, from, to time.Time, fulfillments bool, recent time.Time, write ebayWrite) error {
+	page, total, err := r.orderList(ctx, field, from, to, ebayOrderPage, 0)
+	if err != nil {
+		return err
+	}
+	if total > ebayListCap && to.Sub(from) > time.Hour {
+		mid := from.Add(to.Sub(from) / 2)
+		if err := r.orderWindow(ctx, field, from, mid, fulfillments, recent, write); err != nil {
+			return err
+		}
+		return r.orderWindow(ctx, field, mid, to, fulfillments, recent, write)
+	}
+	for offset := 0; ; {
+		if err := r.writeOrders(ctx, page, fulfillments, recent, write); err != nil {
+			return err
+		}
+		if offset += ebayOrderPage; offset >= total || len(page) == 0 {
+			return nil
+		}
+		if page, total, err = r.orderList(ctx, field, from, to, ebayOrderPage, offset); err != nil {
+			return err
+		}
+	}
+}
+
+// orderList is one page of orders and how many the filter holds.
+func (r *ebayRead) orderList(ctx context.Context, field string, from, to time.Time, limit, offset int) ([]map[string]any, int, error) {
+	var page struct {
+		Total  int              `json:"total"`
+		Orders []map[string]any `json:"orders"`
+	}
+	query := url.Values{"filter": {ebayRange(field, from, to)}, "limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
+	err := r.client.get(ctx, false, "/sell/fulfillment/v1/order", query, false, &page)
+	return page.Orders, page.Total, err
+}
+
+// writeOrders writes orders' rows and, with fulfillments, the shipping
+// fulfillments of those created after recent that have any.
+func (r *ebayRead) writeOrders(ctx context.Context, orders []map[string]any, fulfillments bool, recent time.Time, write ebayWrite) error {
+	for _, o := range orders {
+		if err := ebayWriteOrder(o, write); err != nil {
+			return err
+		}
+		created, _ := time.Parse(time.RFC3339, ebayString(o, "creationDate"))
+		if !fulfillments || len(ebayList(o, "fulfillmentHrefs")) == 0 || created.Before(recent) {
+			continue
+		}
+		if err := r.fulfillments(ctx, o, write); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fulfillments reads one order's shipping fulfillments.
+func (r *ebayRead) fulfillments(ctx context.Context, order map[string]any, write ebayWrite) error {
+	id := ebayString(order, "orderId")
+	var page struct {
+		Fulfillments []map[string]any `json:"fulfillments"`
+	}
+	if err := r.client.get(ctx, false, "/sell/fulfillment/v1/order/"+url.PathEscape(id)+"/shipping_fulfillment", nil, false, &page); err != nil {
+		return err
+	}
+	for _, f := range page.Fulfillments {
+		if err := ebayWriteFulfillment(id, ebayString(order, "creationDate"), f, write); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// disputes reads the payment disputes opened in [from, to), in eBay's
+// windows of at most 90 days.
+func (r *ebayRead) disputes(ctx context.Context, from, to time.Time, write ebayWrite) error {
+	for _, w := range ebayWindows(from, to, 89) {
+		for offset := 0; ; offset += 200 {
+			n, err := r.disputePage(ctx, w[0], w[1], 200, offset, write)
+			if err != nil {
+				return err
+			}
+			if offset+200 >= n {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+func (r *ebayRead) disputePage(ctx context.Context, from, to time.Time, limit, offset int, write ebayWrite) (int, error) {
+	var page struct {
+		Total    int              `json:"total"`
+		Disputes []map[string]any `json:"paymentDisputeSummaries"`
+	}
+	query := url.Values{"open_date_from": {ebayTime(from)}, "open_date_to": {ebayTime(ebayBefore(to))},
+		"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
+	if err := r.client.get(ctx, false, "/sell/fulfillment/v1/payment_dispute_summary", query, false, &page); err != nil {
+		return 0, err
+	}
+	for _, d := range page.Disputes {
+		if err := write("payment_disputes", ebayDisputeRow(d)); err != nil {
+			return 0, err
+		}
+	}
+	return page.Total, nil
+}
+
+// ebayFinancesCap is the deepest offset Finances pages to: a window holding
+// more is split.
+var ebayFinancesCap = 5000
+
+// transactions reads Finances' transactions dated in [from, to), in windows
+// of a year (eBay takes 36 months), each split while it holds more than
+// ebayFinancesCap.
+func (r *ebayRead) transactions(ctx context.Context, from, to time.Time, write ebayWrite) error {
+	for _, w := range ebayWindows(from, to, 365) {
+		if err := r.financeWindow(ctx, w[0], w[1], 1000, r.transactionList, ebayWriteTransaction, write); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *ebayRead) payouts(ctx context.Context, from, to time.Time, write ebayWrite) error {
+	for _, w := range ebayWindows(from, to, 365) {
+		if err := r.financeWindow(ctx, w[0], w[1], 200, r.payoutList, ebayWritePayout, write); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ebayPager reads one page of a Finances list: its rows, and how many the
+// filter holds.
+type ebayPager func(ctx context.Context, from, to time.Time, limit, offset int) ([]map[string]any, int, error)
+
+// financeWindow reads a Finances list over [from, to), split while it
+// holds more than ebayFinancesCap, writing each row with each.
+func (r *ebayRead) financeWindow(ctx context.Context, from, to time.Time, limit int, list ebayPager, each func(map[string]any, ebayWrite) error,
+	write ebayWrite) error {
+	page, total, err := list(ctx, from, to, limit, 0)
+	if err != nil {
+		return err
+	}
+	if total > ebayFinancesCap && to.Sub(from) > time.Hour {
+		mid := from.Add(to.Sub(from) / 2)
+		if err := r.financeWindow(ctx, from, mid, limit, list, each, write); err != nil {
+			return err
+		}
+		return r.financeWindow(ctx, mid, to, limit, list, each, write)
+	}
+	for offset := 0; ; {
+		for _, row := range page {
+			if err := each(row, write); err != nil {
+				return err
+			}
+		}
+		if offset += limit; offset >= total || offset >= ebayFinancesCap || len(page) == 0 {
+			return nil
+		}
+		if page, total, err = list(ctx, from, to, limit, offset); err != nil {
+			return err
+		}
+	}
+}
+
+func (r *ebayRead) transactionList(ctx context.Context, from, to time.Time, limit, offset int) ([]map[string]any, int, error) {
+	var page struct {
+		Total        int              `json:"total"`
+		Transactions []map[string]any `json:"transactions"`
+	}
+	query := url.Values{"filter": {ebayRange("transactionDate", from, to)}, "sort": {"transactionDate"},
+		"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
+	err := r.client.get(ctx, true, "/sell/finances/v1/transaction", query, true, &page)
+	return page.Transactions, page.Total, err
+}
+
+func (r *ebayRead) payoutList(ctx context.Context, from, to time.Time, limit, offset int) ([]map[string]any, int, error) {
+	var page struct {
+		Total   int              `json:"total"`
+		Payouts []map[string]any `json:"payouts"`
+	}
+	query := url.Values{"filter": {ebayRange("payoutDate", from, to)}, "sort": {"payoutDate"},
+		"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
+	err := r.client.get(ctx, true, "/sell/finances/v1/payout", query, true, &page)
+	return page.Payouts, page.Total, err
+}
+
+func ebayWritePayout(p map[string]any, write ebayWrite) error {
+	return write("payouts", ebayPayoutRow(p))
+}
+
+// funds reads the seller's funds not yet paid out, one row.
+func (r *ebayRead) funds(ctx context.Context, write ebayWrite) error {
+	var f map[string]any
+	if err := r.client.get(ctx, true, "/sell/finances/v1/seller_funds_summary", nil, true, &f); err != nil {
+		return err
+	}
+	row := map[string]any{"user_id": r.user.UserID, "currency": ebayString(f, "totalFunds", "currency")}
+	for col, field := range map[string]string{"available_funds": "availableFunds", "funds_on_hold": "fundsOnHold",
+		"processing_funds": "processingFunds", "total_funds": "totalFunds"} {
+		row[col] = ebayValue(f, field, "value")
+	}
+	return write("seller_funds", row)
+}
+
+// feedback reads the feedback the seller received, newest first; limit 0
+// reads it all, else one page of limit.
+func (r *ebayRead) feedback(ctx context.Context, limit int, write ebayWrite) error {
+	size := cmp.Or(limit, 200)
+	for offset := 0; ; offset += size {
+		var page struct {
+			Entries    []map[string]any `json:"feedbackEntries"`
+			Pagination struct {
+				Total int `json:"total"`
+			} `json:"pagination"`
+		}
+		query := url.Values{"user_id": {r.user.Username}, "feedback_type": {"FEEDBACK_RECEIVED"}, "sort": {"TIME"},
+			"limit": {strconv.Itoa(size)}, "offset": {strconv.Itoa(offset)}}
+		if err := r.client.get(ctx, false, "/commerce/feedback/v1/feedback", query, false, &page); err != nil {
+			return err
+		}
+		for _, f := range page.Entries {
+			if err := write("feedback", ebayFeedbackRow(f)); err != nil {
+				return err
+			}
+		}
+		if limit > 0 || len(page.Entries) == 0 || offset+size >= page.Pagination.Total {
+			return nil
+		}
+	}
+}
+
+// ebayRatingTypes are the rating summaries eBay keeps.
+var ebayRatingTypes = []string{"OVERALL_EXPERIENCE", "ON_TIME_DELIVERY", "DSR_ITEM_AS_DESCRIBED", "DSR_COMMUNICATION",
+	"DSR_SHIPPING_CHARGES", "DSR_SHIPPING_TIME", "ITEM_RATING"}
+
+// ratings reads the seller's rating summary of each rating type.
+func (r *ebayRead) ratings(ctx context.Context, write ebayWrite) error {
+	for _, kind := range ebayRatingTypes {
+		var page struct {
+			Summaries []map[string]any `json:"feedbackRatingSummary"`
+		}
+		query := url.Values{"user_id": {r.user.Username}, "filter": {"ratingType:" + kind}}
+		if err := r.client.get(ctx, false, "/commerce/feedback/v1/feedback_rating_summary", query, false, &page); err != nil {
+			return err
+		}
+		for _, s := range page.Summaries {
+			for _, by := range ebayList(s, "ratingSummaryByRatingType") {
+				if err := write("feedback_rating_summary", ebayRatingRow(cmp.Or(ebayString(s, "ratingType"), kind), by)); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// ebayGraph is one of the GraphQL post-order searches.
+type ebayGraph struct {
+	group ebayGroup
+	// field is the query's field, list the list in its success, pager the
+	// input field that pages it (pagination for returns, pageInfo else).
+	field, list, pager string
+	// filters are the filter inputs to search, one search each: eBay
+	// filters by status presets, which a search names one of.
+	filters []map[string]any
+	// sort is the search's sort input; selection what each item reads.
+	sort      map[string]any
+	selection string
+	// dateField is the filter's date range field.
+	dateField string
+	write     func(item map[string]any, write ebayWrite) error
+}
+
+var ebayGraphOf = map[ebayGroup]ebayGraph{
+	ebayReturns: {
+		group: ebayReturns, field: "sellerOrderReturns", list: "orderReturns", pager: "pagination", dateField: "dateRange",
+		filters: []map[string]any{{"presets": "AWAITING_ACTION_FROM_BUYER"}, {"presets": "AWAITING_ACTION_FROM_EBAY"},
+			{"presets": "AWAITING_ACTION_FROM_SELLER"}, {"presets": "IN_PROGRESS"}, {"presets": "CLOSED"}},
+		sort: map[string]any{"sortField": "REQUESTED_AT", "sortOrder": "ASC"},
+		selection: `orderReturns { returnId requestedAt closedAt requester status { code displayText }
+      returnFulfillment { fulfillmentStatus { code displayText } rmaDetails { rmaNumber } }
+      returnLineItems { returnLineItemId requestedQuantity returnReason { code displayText }
+        orderLineItem { orderLineItemId orderReference { orderId } } } }`,
+		write: ebayWriteReturn,
+	},
+	ebayCancellations: {
+		group: ebayCancellations, field: "sellerContractCancellations", list: "contractCancellations", pager: "pageInfo", dateField: "createdBetween",
+		filters: []map[string]any{{"statuses": []string{"AWAITING_ACTION_FROM_SELLER", "PENDING", "COMPLETED", "DECLINED"}}},
+		sort:    map[string]any{"sortField": "REQUESTED_AT", "sortOrder": "ASC"},
+		selection: `contractCancellations { __typename cancellationId requestedAt closedAt requester
+      reason { code displayText } status { code displayText }
+      lineItems { cancellationLineItemId requestedQuantity cancelledQuantity
+        ... on OrderCancellationLineItem { orderLineItem { orderLineItemId orderReference { orderId } } } } }`,
+		write: ebayWriteCancellation,
+	},
+	ebayInquiries: {
+		group: ebayInquiries, field: "sellerOrderInquiries", list: "orderInquiries", pager: "pageInfo", dateField: "createdBetween",
+		filters: []map[string]any{{"presets": "AWAITING_ACTION_FROM_SELLER"}, {"presets": "AWAITING_ACTION_FROM_EBAY"}, {"presets": "CLOSED"}},
+		sort:    map[string]any{"sortField": "CREATED_AT", "sortOrder": "ASC"},
+		selection: `orderInquiries { __typename inquiryId createdAt closedAt initiator responder status { code displayText }
+      lineItems { inquiryLineItemId quantity orderLineItem { orderLineItemId orderReference { orderId } } } }`,
+		write: ebayWriteInquiry,
+	},
+}
+
+// ebayGraphPage is how many items a GraphQL page asks for.
+const ebayGraphPage = 50
+
+// postOrder reads one search's items created in [from, to), in windows of
+// 30 days (each search's default), each window once per status filter,
+// writing each item once.
+func (r *ebayRead) postOrder(ctx context.Context, g ebayGraph, from, to time.Time, write ebayWrite) error {
+	seen := map[string]bool{}
+	dedupe := func(table string, row map[string]any) error {
+		key := table + "\x00" + fmt.Sprint(row[ebayKeyOf(table)])
+		if seen[key] {
+			return nil
+		}
+		seen[key] = true
+		return write(table, row)
+	}
+	for _, w := range ebayWindows(from, to, 30) {
+		if err := r.graphSearch(ctx, g, w[0], w[1], 0, dedupe); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ebayKeyOf(table string) string {
+	t, _ := ebayTableOf(table)
+	return t.key[0]
+}
+
+// graphPage reads one page of a search's first filter, for a probe.
+func (r *ebayRead) graphPage(ctx context.Context, g ebayGraph, from, to time.Time, limit int, write ebayWrite) error {
+	g.filters = g.filters[:1]
+	return r.graphSearch(ctx, g, from, to, limit, write)
+}
+
+// graphSearch runs g's search over [from, to) under each filter, following
+// its cursor; limit 0 reads every page, else the first page's first limit.
+func (r *ebayRead) graphSearch(ctx context.Context, g ebayGraph, from, to time.Time, limit int, write ebayWrite) error {
+	query := fmt.Sprintf(`query Search($input: %sInput!) { %s(input: $input) { __typename
+  ... on BusinessError { errorCode errorMessage }
+  ... on %s { %s pagination { nextCursor } } } }`, ebayInputType(g.field), g.field, ebaySuccessType(g.field), g.selection)
+	for _, filter := range g.filters {
+		f := maps.Clone(filter)
+		f[g.dateField] = map[string]any{"startDateTime": ebayTime(from), "endDateTime": ebayTime(ebayBefore(to))}
+		input := map[string]any{"initialPage": map[string]any{"filter": f, "sort": g.sort}}
+		for n := 0; ; n++ {
+			var answer map[string]any
+			if err := r.client.graphql(ctx, query, map[string]any{"input": input}, g.field, &answer); err != nil {
+				return err
+			}
+			if code := ebayString(answer, "errorCode"); code != "" {
+				return refused(nil, "eBay refused the %s search: %s", g.field, cmp.Or(ebayString(answer, "errorMessage"), code))
+			}
+			items := ebayList(answer, g.list)
+			for i, item := range items {
+				if limit > 0 && i >= limit {
+					return nil
+				}
+				m, _ := item.(map[string]any)
+				if err := g.write(m, write); err != nil {
+					return err
+				}
+			}
+			cursor := ebayString(answer, "pagination", "nextCursor")
+			if limit > 0 || cursor == "" || len(items) == 0 || n > 10_000 {
+				break
+			}
+			input = map[string]any{g.pager: map[string]any{"maxPageSize": ebayGraphPage, "pageCursor": cursor}}
+		}
+	}
+	return nil
+}
+
+// ebayInputType and ebaySuccessType name each search's input and success types.
+func ebayInputType(field string) string {
+	return strings.ToUpper(field[:1]) + field[1:]
+}
+
+func ebaySuccessType(field string) string {
+	switch field {
+	case "sellerContractCancellations":
+		return "SellerContractCancellationsSuccess"
+	}
+	return ebayInputType(field)
+}
+
+// graphql sends one query and decodes its field's answer into out. eBay
+// answers GraphQL errors with HTTP 200: an authorization error is a scope
+// the token lacks.
+func (c *ebayClient) graphql(ctx context.Context, query string, variables map[string]any, field string, out *map[string]any) error {
+	payload, err := json.Marshal(map[string]any{"query": query, "variables": variables})
+	if err != nil {
+		return err
+	}
+	for retried := false; ; retried = true {
+		token, err := c.accessToken(ctx)
+		if err != nil {
+			return err
+		}
+		if err := c.acct.limit.Wait(ctx); err != nil {
+			return err
+		}
+		status, header, body, err := fetchWithHeader(ctx, c.k.http, func() (*http.Request, error) {
+			req, err := http.NewRequest(http.MethodPost, c.k.graphql, bytes.NewReader(payload))
+			if err == nil {
+				req.Header = http.Header{"Authorization": {"Bearer " + token}, "Content-Type": {"application/json"},
+					"X-Ebay-C-Marketplace-Id": {c.marketplace}}
+				readOnly(req) // a query changes nothing
+			}
+			return req, err
+		})
+		if err != nil {
+			return refused(ebayStripURL(err), "could not reach eBay's GraphQL API; try again")
+		}
+		var answer struct {
+			Data   map[string]map[string]any `json:"data"`
+			Errors []struct {
+				Message    string `json:"message"`
+				Extensions struct {
+					Code     string `json:"code"`
+					Category string `json:"category"`
+				} `json:"extensions"`
+			} `json:"errors"`
+		}
+		_ = json.Unmarshal(body, &answer)
+		switch {
+		case status == http.StatusUnauthorized && !retried:
+			c.forget(token)
+			continue
+		case status == http.StatusUnauthorized:
+			return rejectedCredential("eBay", nil, "eBay rejected the access token the refresh token gave; get a new refresh token from the keyset's User Tokens page")
+		case status == http.StatusForbidden:
+			return &ebayScopeError{message: "access denied"}
+		case status == http.StatusTooManyRequests:
+			return refused(rateLimitOf(header), "eBay's daily call limit for this keyset is spent; Helix will retry")
+		case status >= 500:
+			return refused(nil, "eBay's GraphQL API failed (HTTP %d); Helix will retry", status)
+		case status != http.StatusOK:
+			return refused(nil, "eBay's GraphQL API refused the %s search (HTTP %d)", field, status)
+		}
+		if len(answer.Errors) > 0 {
+			e := answer.Errors[0]
+			what := strings.ToUpper(e.Extensions.Code + " " + e.Extensions.Category)
+			if strings.Contains(what, "AUTH") || strings.Contains(what, "FORBIDDEN") || strings.Contains(what, "SCOPE") || strings.Contains(what, "PERMISSION") {
+				return &ebayScopeError{message: e.Message}
+			}
+			message := e.Message
+			if len(message) > 300 {
+				message = message[:300] + "…"
+			}
+			return refused(nil, "eBay's GraphQL API refused the %s search: %s", field, cmp.Or(message, e.Extensions.Code))
+		}
+		got, ok := answer.Data[field]
+		if !ok {
+			return refused(nil, "eBay's GraphQL API sent no %s answer", field)
+		}
+		*out = got
+		return nil
+	}
+}

@@ -575,6 +575,12 @@ type Endpoints struct {
 	Dealhub string
 	// Apollo is Apollo.io's API root; the kind adds /api/v1 paths.
 	Apollo string
+	// Ebay is api.ebay.com's root (Fulfillment, Feedback, OAuth), EbayZ
+	// apiz.ebay.com's (Identity, Finances), and EbayGraphQL eBay's GraphQL
+	// endpoint; tests may point all three at one server.
+	Ebay        string
+	EbayZ       string
+	EbayGraphQL string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -610,6 +616,9 @@ func DefaultEndpoints() Endpoints {
 		Sevdesk:        "https://my.sevdesk.de/api/v1",
 		Dealhub:        "https://{host}",
 		Apollo:         "https://api.apollo.io",
+		Ebay:           "https://api.ebay.com",
+		EbayZ:          "https://apiz.ebay.com",
+		EbayGraphQL:    "https://graphqlapi.ebay.com/graphql",
 	}
 }
 
@@ -688,6 +697,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&dealhubKind{base: endpoints.Dealhub,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
 		&apolloKind{base: endpoints.Apollo, http: saas},
+		newEbayKind(endpoints.Ebay, endpoints.EbayZ, endpoints.EbayGraphQL, saas),
 		// Clay's rows arrive as an API source's pieces do, under its own name.
 		&eventsKind{EventsOptions: pushed, clay: true},
 		&eventsKind{EventsOptions: pushed},
