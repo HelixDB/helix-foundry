@@ -79,6 +79,8 @@ import {
 import {
   DATABASE_DEFAULTS,
   amazonSummary,
+  AMAZON_OPTIONAL_TABLES,
+  amazonDated,
   CANCEL_SYNC_TEXT,
   cdcLine,
   connectorBadge,
@@ -657,6 +659,20 @@ function details(
       { label: "Marketplaces", value: amazonSummary(a) },
       { label: "History from", value: a.historyStart || "" },
     );
+    if (a.extraTables?.length)
+      items.push({
+        label: "Optional tables",
+        value: AMAZON_OPTIONAL_TABLES.filter(([t]) =>
+          a.extraTables!.includes(t),
+        )
+          .map(([, label]) => label)
+          .join(", "),
+      });
+    if (a.extraTables?.some((t) => amazonDated(t)))
+      items.push({
+        label: "Monthly reports",
+        value: `Last ${a.reportMonths || 3} months each full read`,
+      });
   }
   if (config && "sapHana" in config) {
     const h = config.sapHana,

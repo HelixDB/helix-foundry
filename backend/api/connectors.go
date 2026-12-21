@@ -949,7 +949,7 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		// Both secrets are one credential: both blank keep the stored one, and one alone is refused by Prepare.
 		name, secret = "amazon_seller", connector.AmazonSellerSecret(a.GetClientSecret(), a.GetRefreshToken())
 		settings = connector.AmazonSellerSettings{Region: a.GetRegion(), MarketplaceIDs: a.GetMarketplaceIds(), ClientID: a.GetClientId(),
-			HistoryStart: a.GetHistoryStart()}
+			HistoryStart: a.GetHistoryStart(), ExtraTables: a.GetExtraTables(), ReportMonths: int(a.GetReportMonths())}
 	case *foundryv1.ConnectorConfig_Sevdesk:
 		name, secret = "sevdesk", strings.TrimSpace(k.Sevdesk.GetApiKey())
 		settings = connector.SevdeskSettings{Tables: k.Sevdesk.GetTables()}
@@ -1280,6 +1280,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_AmazonSeller{AmazonSeller: &foundryv1.AmazonSellerConnectorConfig{
 			Region: a.Region, MarketplaceIds: a.MarketplaceIDs, ClientId: a.ClientID, HistoryStart: a.HistoryStart,
+			ExtraTables: a.ExtraTables, ReportMonths: int32(a.ReportMonths),
 		}}}, nil
 	case "sevdesk":
 		var sv connector.SevdeskSettings

@@ -1769,6 +1769,11 @@ export type AmazonSellerConnectorConfig = {
   // YYYY-MM-DD, the first day read; comes back filled (two years before
   // the connection was made when left empty).
   historyStart?: string;
+  // Optional tables, none by default (transaction_breakdowns and the
+  // report streams); each report stream adds reports to every full read.
+  extraTables?: string[];
+  // Months a dated report stream's full read asks for, 1 to 18 (unset is 3).
+  reportMonths?: number;
 };
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };

@@ -113,9 +113,12 @@ import { layout, type Listed } from "./data-files";
 //   "nofinance" lacks the Finance and Accounting role (transactions,
 //   financial_event_groups and settlement_lines can't be read), one
 //   containing "nobrand" the Brand Analytics role (sales_traffic_daily and
-//   sales_traffic_asin_daily). A history start over two years back, or a
-//   first read longer than a sync attempt, is warned of as the backend
-//   warns.
+//   sales_traffic_asin_daily), one containing "noinsights" the Selling
+//   Partner Insights role (seller_feedback and seller_performance). The
+//   optional tables (extraTables) are listed only once chosen, and
+//   replacements is unavailable outside North America and India. A
+//   history start over two years back, or a first read longer than a sync
+//   attempt, is warned of as the backend warns.
 //   A sevdesk API token is 32 hexadecimal characters, so its trigger
 //   words are hexadecimal too ("bad" rejected as above): one containing
 //   "fee" is on a tariff without API access (the test fails), "decade" an
@@ -9564,16 +9567,19 @@ const AMAZON_FINANCE = "Finance and Accounting",
   AMAZON_FULFILLMENT = "Amazon Fulfillment",
   AMAZON_PRICING = "Pricing",
   AMAZON_LISTING = "Product Listing",
-  AMAZON_BRAND = "Brand Analytics";
+  AMAZON_BRAND = "Brand Analytics",
+  AMAZON_INSIGHTS = "Selling Partner Insights";
 // amazon_seller.go's tables: key, the roles any one of which reads them,
-// the report window a full read asks a report for (days), and rows a
-// marketplace.
+// the report window a full read asks a report for (days), rows a
+// marketplace, and for an optional one how a report stream covers time
+// (dated: a report a month; snapshot: one report; none: no report).
 const amazonTables: {
   name: string;
   key: string[];
   roles: string[];
   windowDays?: number;
   rows: number;
+  optional?: "dated" | "snapshot" | "none";
 }[] = [
   { name: "marketplaces", key: ["marketplace_id"], roles: [], rows: 1 },
   {
@@ -9588,6 +9594,13 @@ const amazonTables: {
     key: ["transaction_id", "line"],
     roles: [AMAZON_FINANCE],
     rows: 3920,
+  },
+  {
+    name: "transaction_breakdowns",
+    key: ["transaction_id", "line", "breakdown"],
+    roles: [AMAZON_FINANCE],
+    rows: 15680,
+    optional: "none",
   },
   {
     name: "financial_event_groups",
@@ -9645,7 +9658,71 @@ const amazonTables: {
     roles: [AMAZON_BRAND],
     rows: 18200,
   },
+  ...(
+    [
+      ["fba_fee_estimates", ["sku", "amazon_store"], "snapshot", 96],
+      ["storage_fees", ["month", "fnsku", "fulfillment_center"], "dated", 240],
+      [
+        "long_term_storage_fees",
+        ["month", "sku", "fnsku", "country", "surcharge_age_tier"],
+        "dated",
+        36,
+      ],
+      [
+        "storage_overage_fees",
+        ["month", "country_code", "storage_type"],
+        "dated",
+        3,
+      ],
+      ["reimbursements", ["reimbursement_id", "sku", "fnsku"], "dated", 18],
+      [
+        "removal_orders",
+        ["order_id", "sku", "fnsku", "disposition"],
+        "dated",
+        9,
+      ],
+      [
+        "removal_shipments",
+        [
+          "order_id",
+          "sku",
+          "fnsku",
+          "disposition",
+          "shipment_date",
+          "tracking_number",
+        ],
+        "dated",
+        7,
+      ],
+      ["stranded_inventory", ["sku", "fnsku"], "snapshot", 4],
+      ["replacements", ["replacement_amazon_order_id", "sku"], "dated", 5],
+    ] as const
+  ).map(([name, key, optional, rows]) => ({
+    name,
+    key: [...key],
+    roles: [AMAZON_FULFILLMENT],
+    rows,
+    optional,
+  })),
+  {
+    name: "seller_feedback",
+    key: ["order_id", "date"],
+    roles: [AMAZON_INSIGHTS],
+    rows: 22,
+    optional: "dated",
+  },
+  {
+    name: "seller_performance",
+    key: ["marketplace_id", "metric", "fulfillment_channel"],
+    roles: [AMAZON_INSIGHTS],
+    rows: 14,
+    optional: "snapshot",
+  },
 ];
+// amazon_seller_streams.go's report months: a dated stream's full read
+// asks for 3 unless chosen, at most 18.
+const AMAZON_REPORT_MONTHS = 3,
+  AMAZON_MAX_REPORT_MONTHS = 18;
 const amazonForeignKeys: Record<string, ConnectorForeignKey[]> = {
   ...Object.fromEntries(
     [
@@ -9655,6 +9732,8 @@ const amazonForeignKeys: Record<string, ConnectorForeignKey[]> = {
       "catalog_items",
       "sales_traffic_daily",
       "sales_traffic_asin_daily",
+      "transaction_breakdowns",
+      "seller_performance",
     ].map((t) => [
       t,
       [
@@ -9728,6 +9807,27 @@ function prepareAmazonSeller(
     ids.push(id);
   }
   const marketplaceIds = [...new Set(ids)].sort();
+  const optional = amazonTables.filter((t) => t.optional).map((t) => t.name);
+  const chosen = (raw.extraTables || []).map((t) => String(t).trim());
+  const unknown = chosen.find((t) => !optional.includes(t));
+  if (unknown !== undefined)
+    return invalid(
+      `${JSON.stringify(unknown)} is no table this connector can add: choose ${optional.slice(0, -1).join(", ")} or ${optional.at(-1)}`,
+    );
+  const extraTables = optional.filter((t) => chosen.includes(t));
+  const dated = amazonTables.some(
+    (t) => t.optional === "dated" && extraTables.includes(t.name),
+  );
+  const months = Number(raw.reportMonths) || 0;
+  if (
+    months &&
+    !(Number.isInteger(months) && months >= 1 && months <= AMAZON_MAX_REPORT_MONTHS)
+  )
+    return invalid(
+      `the report streams read 1 to ${AMAZON_MAX_REPORT_MONTHS} months back`,
+    );
+  const reportMonths =
+    dated && months !== AMAZON_REPORT_MONTHS ? months : 0;
   const today = utcMidnight(new Date());
   let historyStart = String(raw.historyStart || "").trim();
   if (!historyStart) historyStart = isoDay(yearsBack(today, 2));
@@ -9771,6 +9871,8 @@ function prepareAmazonSeller(
         ...(marketplaceIds.length ? { marketplaceIds } : {}),
         clientId,
         historyStart,
+        ...(extraTables.length ? { extraTables } : {}),
+        ...(reportMonths ? { reportMonths } : {}),
       },
     },
     secret: JSON.stringify({
@@ -9828,15 +9930,26 @@ function discoverAmazonSeller(
   const lacks = new Set([
     ...(refreshToken.includes("nofinance") ? [AMAZON_FINANCE] : []),
     ...(refreshToken.includes("nobrand") ? [AMAZON_BRAND] : []),
+    ...(refreshToken.includes("noinsights") ? [AMAZON_INSIGHTS] : []),
   ]);
+  const markets = s.marketplaceIds?.length ? s.marketplaceIds : sells,
+    // amazon_seller_streams.go's replacementsServed.
+    replacements = region === "na" || markets.includes("A21TJRUUN4KGV");
+  const offered = amazonTables.filter(
+    (t) => !t.optional || (s.extraTables || []).includes(t.name),
+  );
   const readable = (t: (typeof amazonTables)[number]) =>
-    !t.roles.length || t.roles.some((r) => !lacks.has(r));
-  const ok = new Set(amazonTables.filter(readable).map((t) => t.name));
+    (t.name !== "replacements" || replacements) &&
+    (!t.roles.length || t.roles.some((r) => !lacks.has(r)));
+  const ok = new Set(offered.filter(readable).map((t) => t.name));
   const d = apiDiscovery(
-    amazonTables.map((t) => object(t.name, t.key, [], t.rows)),
+    offered.map((t) => object(t.name, t.key, [], t.rows)),
     amazonForeignKeys,
     (name) => ok.has(name),
-    (name) => amazonLacks(amazonTables.find((t) => t.name === name)!.roles),
+    (name) =>
+      name === "replacements" && !replacements
+        ? "Amazon reports replacements only in North America and India"
+        : amazonLacks(amazonTables.find((t) => t.name === name)!.roles),
   );
   if (forSync) return d;
   const now = new Date(),
@@ -9854,16 +9967,24 @@ function discoverAmazonSeller(
     );
   // amazonFirstReadWarning: a report a window of each windowed report
   // table, one a marketplace for listings and catalog items, seven for
-  // settlements, at one a minute after a burst of 15.
+  // settlements, a month of its last report months for a dated stream
+  // (none before the history start's month) and one for a snapshot, at
+  // one a minute after a burst of 15.
   const days = Math.floor((now.getTime() - start.getTime()) / 86400000) + 1,
-    markets = (s.marketplaceIds?.length ? s.marketplaceIds : sells).length;
+    monthOf = (d: Date) => d.getUTCFullYear() * 12 + d.getUTCMonth(),
+    streamMonths = Math.min(
+      s.reportMonths || AMAZON_REPORT_MONTHS,
+      monthOf(now) - monthOf(start) + 1,
+    );
   let reports = 0;
   for (const t of amazonTables) {
     if (!ok.has(t.name)) continue;
-    if (t.windowDays) reports += Math.ceil(days / t.windowDays);
+    if (t.optional === "dated") reports += streamMonths;
+    else if (t.optional === "snapshot") reports += 1;
+    else if (t.windowDays) reports += Math.ceil(days / t.windowDays);
     else if (t.name === "listings" || t.name === "catalog_items")
-      reports += markets;
-    else if (t.name === "settlement_lines") reports += 7 * markets;
+      reports += markets.length;
+    else if (t.name === "settlement_lines") reports += 7 * markets.length;
   }
   const minutes = Math.max(reports - 15, 0) + 10;
   if (minutes >= 100)

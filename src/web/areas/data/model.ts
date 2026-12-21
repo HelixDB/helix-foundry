@@ -1730,7 +1730,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   [
     "amazon_seller",
     "Amazon Seller Central",
-    "Orders, finances, inventory, listings, returns and sales and traffic",
+    "Orders, finances and fees, inventory, listings, returns, reimbursements and sales and traffic",
     "applications",
   ],
   [
@@ -2624,6 +2624,10 @@ export type ConnectionForm =
       // Entered together, or both left blank to keep the stored pair.
       clientSecret: string;
       refreshToken: string;
+      // The optional tables chosen (AMAZON_OPTIONAL_TABLES), and how many
+      // months a dated report stream reads ("" is 3).
+      extraTables: string[];
+      reportMonths: string;
       // YYYY-MM-DD; blank is two years back.
       historyStart: string;
     }
@@ -2889,6 +2893,8 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         clientId: "",
         clientSecret: "",
         refreshToken: "",
+        extraTables: [],
+        reportMonths: "",
         historyStart: "",
       };
     case "microsoft365":
@@ -3267,6 +3273,8 @@ export function formFromConfig(
         region: isAmazonRegion(a.region) ? a.region : "na",
         marketplaces: a.marketplaceIds || [],
         clientId: a.clientId || "",
+        extraTables: a.extraTables || [],
+        reportMonths: a.reportMonths ? String(a.reportMonths) : "",
         historyStart: a.historyStart || "",
       };
     }
@@ -3593,6 +3601,69 @@ export function amazonSummary(a: AmazonSellerConnectorConfig): string {
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+/**
+ * The Amazon tables an owner may add (amazon_seller.go's optional tables),
+ * in its order: each its name, its words, and how a report stream covers
+ * time (dated: a report a month of its last report months; snapshot: what
+ * Amazon reports now; none: no report).
+ */
+export const AMAZON_OPTIONAL_TABLES = [
+  [
+    "transaction_breakdowns",
+    "Fee breakdowns",
+    "Each transaction's fees and charges, a row each",
+    "none",
+  ],
+  [
+    "fba_fee_estimates",
+    "FBA fee estimates",
+    "Each SKU's estimated referral and fulfilment fees",
+    "snapshot",
+  ],
+  ["storage_fees", "Storage fees", "Monthly storage fees by FNSKU and fulfilment centre", "dated"],
+  [
+    "long_term_storage_fees",
+    "Long-term storage fees",
+    "Aged inventory surcharges by SKU and month",
+    "dated",
+  ],
+  [
+    "storage_overage_fees",
+    "Storage overage fees",
+    "Fees for storage over the account's limit",
+    "dated",
+  ],
+  ["reimbursements", "Reimbursements", "Lost, damaged and refunded inventory Amazon paid for", "dated"],
+  ["removal_orders", "Removal orders", "Removal and disposal orders, by SKU", "dated"],
+  ["removal_shipments", "Removal shipments", "What removal orders shipped, with tracking", "dated"],
+  ["stranded_inventory", "Stranded inventory", "Inventory without an active offer", "snapshot"],
+  [
+    "replacements",
+    "Replacements",
+    "Replacement shipments (North America and India only)",
+    "dated",
+  ],
+  ["seller_feedback", "Seller feedback", "Buyers' ratings and comments", "dated"],
+  [
+    "seller_performance",
+    "Seller performance",
+    "Order defect, late shipment and cancellation rates, A-to-z claims and chargebacks",
+    "snapshot",
+  ],
+] as const;
+
+/**
+ * Whether an optional Amazon table is a dated report stream, which reads a
+ * report a month.
+ *
+ * @example
+ * amazonDated("storage_fees"); // true
+ * amazonDated("seller_performance"); // false
+ */
+export function amazonDated(table: string): boolean {
+  return AMAZON_OPTIONAL_TABLES.some(([t, , , span]) => t === table && span === "dated");
 }
 
 /**
@@ -4164,6 +4235,17 @@ export function toConfig(
           clientSecret: form.clientSecret.trim(),
           refreshToken: form.refreshToken.trim(),
           historyStart: form.historyStart.trim(),
+          ...(form.extraTables.length
+            ? {
+                extraTables: AMAZON_OPTIONAL_TABLES.map(([t]) => t).filter(
+                  (t) => form.extraTables.includes(t),
+                ),
+              }
+            : {}),
+          ...(Number(form.reportMonths.trim()) &&
+          form.extraTables.some((t) => amazonDated(t))
+            ? { reportMonths: Number(form.reportMonths.trim()) }
+            : {}),
         },
       };
     case "salesforce":
