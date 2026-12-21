@@ -342,12 +342,14 @@ export function WorkflowsPage() {
                 getRowKey={(w) => w.id}
                 onRowClick={(w) => navigate(paths.workflow(o, w.id))}
                 rowHeight={60}
+                typeIcons={false}
                 columns={[
                   {
                     key: "name",
                     label: "Use case",
                     type: "string",
                     width: 220,
+                    grow: true,
                     render: (w) => (
                       <span className="wf-row-name">
                         <Link
@@ -448,7 +450,6 @@ export function WorkflowsPage() {
                         <Link
                           className="wf-alert-link"
                           to={`${paths.workflow(o, w.id)}?verdict=misleading`}
-                          onClick={(e) => e.stopPropagation()}
                         >
                           {formatNumber(n)}
                         </Link>

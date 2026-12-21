@@ -37,6 +37,7 @@ import {
   formatNumber,
   formatRelative,
   plural,
+  NoValue,
 } from "../../kit";
 import {
   documentQueries,
@@ -235,6 +236,7 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
         <Panel title="Recent sends" padded={false}>
           <DataGrid<FoundryEventBatch>
             label="Recent sends"
+            typeIcons={false}
             loading={sends.isPending}
             rows={batches}
             getRowKey={(b) => b.id}
@@ -250,11 +252,14 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
                 label: "Received",
                 type: "timestamp",
                 width: COL,
-                render: (b) => (
-                  <span className="dc-clip" title={formatDate(b.createdAt)}>
-                    {b.createdAt ? formatRelative(b.createdAt) : "—"}
-                  </span>
-                ),
+                render: (b) =>
+                  b.createdAt ? (
+                    <span title={formatDate(b.createdAt)}>
+                      {formatRelative(b.createdAt)}
+                    </span>
+                  ) : (
+                    <NoValue />
+                  ),
               },
               {
                 key: "pieces",

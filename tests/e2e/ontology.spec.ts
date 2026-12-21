@@ -79,10 +79,10 @@ test("reads an agent draft: types, links, mappings, rules, questions and TOML", 
 }) => {
   await signIn(page);
   await page.goto(`${O}#versions`);
-  // The actions column has no header type icon; the others have one each.
+  // A list of versions, not a query's result: no type icons in its heads.
   const head = page.locator(".hf-grid-head");
-  await expect(head.locator(".on-actions .hf-grid-type")).toBeHidden();
-  await expect(head.locator(".hf-grid-type:visible")).toHaveCount(5);
+  await expect(head.getByRole("columnheader")).toHaveCount(6);
+  await expect(head.locator(".hf-grid-type")).toHaveCount(0);
   await page.getByRole("link", { name: "Version 2" }).click();
   await expect(
     page.getByRole("heading", { level: 1, name: "Version 2" }),

@@ -1242,11 +1242,6 @@ button.on-stepper-button:hover {
   }
 }
 
-/* The Versions and Loads grids' actions column: the kit draws every
-   header's type icon, which means nothing over buttons. */
-.on-actions .hf-grid-type {
-  display: none;
-}
 /* A load's version and, beside it, its Current badge. */
 .on-load-version {
   display: inline-flex;

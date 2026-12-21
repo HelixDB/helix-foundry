@@ -323,6 +323,13 @@
   flex: 0 1 auto;
   min-width: 0;
 }
+/* On a phone the pickers take the bar: its tag ("Earlier question", "As of
+   …") is said again under the conversation, so it gives way. */
+@media (max-width: 520px) {
+  .ak-bar > .hf-tag {
+    display: none;
+  }
+}
 /* The as-of date: the label draws the box, as for the pickers. */
 .ak-as-of input {
   min-width: 0;

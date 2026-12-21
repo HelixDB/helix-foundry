@@ -45,6 +45,8 @@ export function PreviewGrid({
         rows={preview.rows}
         columns={columns}
         emptyText="It holds no rows."
+        // The file's own nulls: data, not a missing value.
+        nullText="null"
       />
     </div>
   );

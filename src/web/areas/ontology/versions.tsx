@@ -10,6 +10,7 @@ import {
   Tag,
   formatDate,
   formatRelative,
+  NoValue,
 } from "../../kit";
 import { paths } from "../../paths";
 import { RefreshFailed, useWorkspace } from "../../ui";
@@ -96,6 +97,7 @@ export function VersionsSection() {
             getRowKey={(r) => r.key}
             rowHeight={44}
             onRowClick={(r) => navigate(r.to)}
+            typeIcons={false}
             columns={[
               {
                 key: "number",
@@ -105,15 +107,11 @@ export function VersionsSection() {
                 align: "left",
                 render: (r) =>
                   r.row.kind === "version" ? (
-                    <Link
-                      to={r.to}
-                      className="on-row-link"
-                      onClick={(e) => e.stopPropagation()}
-                    >
+                    <Link to={r.to} className="on-row-link">
                       Version {r.number ?? "?"}
                     </Link>
                   ) : (
-                    <span className="on-muted">—</span>
+                    <NoValue />
                   ),
               },
               {
@@ -126,13 +124,14 @@ export function VersionsSection() {
                   ) : r.isCurrent ? (
                     <StatusBadge status="succeeded" label="Current" size="sm" />
                   ) : (
-                    <span className="on-muted">—</span>
+                    <NoValue />
                   ),
               },
               {
                 key: "titleText",
                 label: "Title",
                 width: 260,
+                grow: true,
                 // A version's link is its number; a failed generation's,
                 // its title, with why it failed.
                 render: (r) =>
@@ -143,7 +142,6 @@ export function VersionsSection() {
                       title={[r.titleText, r.row.generation.error]
                         .filter(Boolean)
                         .join(": ")}
-                      onClick={(e) => e.stopPropagation()}
                     >
                       {r.titleText}
                       {r.row.generation.error && (
@@ -161,11 +159,7 @@ export function VersionsSection() {
                 label: "Format",
                 width: 150,
                 render: (r) =>
-                  r.formatText ? (
-                    <Tag>{r.formatText}</Tag>
-                  ) : (
-                    <span className="on-muted">—</span>
-                  ),
+                  r.formatText ? <Tag>{r.formatText}</Tag> : <NoValue />,
               },
               {
                 key: "createdAt",
@@ -181,21 +175,18 @@ export function VersionsSection() {
               {
                 key: "actions",
                 label: <span className="hf-sr-only">Actions</span>,
-                // No type icon: the column holds buttons, not values.
                 className: "on-actions",
                 width: 185,
                 sortable: false,
                 render: (r) =>
                   r.row.kind === "version" &&
                   versions.isSuccess && (
-                    <span onClick={(e) => e.stopPropagation()}>
-                      <MakeCurrent
-                        version={r.row.version}
-                        currentId={currentId}
-                        variant="secondary"
-                        size="sm"
-                      />
-                    </span>
+                    <MakeCurrent
+                      version={r.row.version}
+                      currentId={currentId}
+                      variant="secondary"
+                      size="sm"
+                    />
                   ),
               },
             ]}

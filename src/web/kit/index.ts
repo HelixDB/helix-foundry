@@ -16,7 +16,7 @@ export {
   SkeletonText,
 } from "./Layout";
 export type { KeyValueItem } from "./Layout";
-export { DataGrid } from "./DataGrid";
+export { DataGrid, NoValue } from "./DataGrid";
 export type { GridColumn, GridSort } from "./DataGrid";
 export {
   SourceLogo,

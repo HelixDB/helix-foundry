@@ -16,6 +16,7 @@ import {
   DataGrid,
   formatDate,
   formatRelative,
+  NoValue,
 } from "../../kit";
 import { canManage, useWorkspace } from "../../ui";
 import { membersQuery } from "../workspace/members";
@@ -204,6 +205,7 @@ export function EventSourceTokens({
       )}
       <DataGrid<FoundryEventSourceToken>
         label="Send tokens"
+        typeIcons={false}
         loading={tokens.isPending}
         rows={list}
         getRowKey={(t) => t.id}
@@ -233,11 +235,14 @@ export function EventSourceTokens({
             label: "Made",
             type: "timestamp",
             width: COL,
-            render: (t) => (
-              <span title={formatDate(t.createdAt)}>
-                {t.createdAt ? formatRelative(t.createdAt) : "—"}
-              </span>
-            ),
+            render: (t) =>
+              t.createdAt ? (
+                <span title={formatDate(t.createdAt)}>
+                  {formatRelative(t.createdAt)}
+                </span>
+              ) : (
+                <NoValue />
+              ),
           },
           {
             key: "lastUsedAt",

@@ -31,6 +31,7 @@ import {
   cx,
   formatNumber,
   type GridColumn,
+  NoValue,
 } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
@@ -656,6 +657,11 @@ export function RecordsPage() {
             loading={page.isPending || (page.isPlaceholderData && !rows.length)}
             maxHeight={620}
             rowHeight={40}
+            pinFirst
+            // A page of the type's records: where it starts, and how many
+            // there are (unknown past a capped count).
+            rowOffset={span.first ? span.first - 1 : 0}
+            rowCount={total === null || data?.matched?.capped ? -1 : total}
             footer={
               (span.prev || span.next || span.deep) && (
                 <div className="rx-pages">
@@ -719,6 +725,7 @@ function gridColumn(t: TypeNaming, c: Column): GridColumn<GridRow> {
       label: "Record",
       type: "string",
       width: 260,
+      grow: true,
       render: (r) => {
         const key = t.key
           .map((k) => r.$row.props[k])
@@ -741,11 +748,7 @@ function gridColumn(t: TypeNaming, c: Column): GridColumn<GridRow> {
       const v = r.$row.props[c.key];
       const text =
         c.role === "key" && v !== undefined ? String(v) : valueText(v);
-      return text ? (
-        <span title={text}>{text}</span>
-      ) : (
-        <span className="rx-blank">—</span>
-      );
+      return text || <NoValue />;
     },
   };
 }

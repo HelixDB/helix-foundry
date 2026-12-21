@@ -246,6 +246,8 @@ function ConnectionsGrid({
       getRowKey={(c) => c.id}
       rowHeight={44}
       onRowClick={(c) => navigate(paths.connection(c.id))}
+      typeIcons={false}
+      pinFirst
       columns={[
         {
           key: "name",
@@ -256,16 +258,14 @@ function ConnectionsGrid({
               <SourceLogo source={c.connector.kind} size={18} />
               <Link
                 to={paths.connection(c.id)}
-                className="on-row-link dc-clip"
-                title={c.name}
-                onClick={(e) => e.stopPropagation()}
+                className="on-row-link hf-grid-text"
               >
                 {c.name}
               </Link>
             </span>
           ),
         },
-        { key: "kind", label: "Kind", width: 130 },
+        { key: "kind", label: "Kind", width: 130, hideBelow: 720 },
         {
           key: "status",
           label: "Status",
@@ -285,11 +285,8 @@ function ConnectionsGrid({
           key: "reads",
           label: "Reads",
           width: 280,
-          render: (c) => (
-            <span className="on-cell-text" title={c.reads}>
-              {c.reads}
-            </span>
-          ),
+          grow: true,
+          render: (c) => c.reads,
         },
       ]}
     />
