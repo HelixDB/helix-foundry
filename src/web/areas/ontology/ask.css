@@ -25,9 +25,9 @@
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
   line-height: 1.4;
-  font-family: var(--hf-font-mono);
-  font-weight: 500;
-  letter-spacing: 0.05em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 /* The + fills its button, so its tooltip shows anywhere on it. */
@@ -61,9 +61,9 @@
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
   line-height: 1.4;
-  font-family: var(--hf-font-mono);
-  font-weight: 500;
-  letter-spacing: 0.05em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .ak-group ul {
@@ -692,8 +692,9 @@ button.ak-call-head:hover {
   margin: 0;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  font-weight: 500;
-  letter-spacing: 0.02em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .ak-call-part > .on-code {

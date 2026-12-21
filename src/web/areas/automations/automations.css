@@ -27,9 +27,9 @@
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
   line-height: 1.4;
-  font-family: var(--hf-font-mono);
-  font-weight: 500;
-  letter-spacing: 0.05em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .au-list {
@@ -702,9 +702,10 @@
 }
 .au-outline-kind {
   color: var(--hf-muted);
-  font-family: var(--hf-font-mono);
   font-size: var(--hf-text-xs);
-  letter-spacing: 0.04em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .au-outline-problem {
@@ -1311,10 +1312,10 @@
 .au-side-section h3 {
   margin: 0;
   color: var(--hf-muted);
-  font-family: inherit;
   font-size: var(--hf-text-xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .au-side-section .au-link {

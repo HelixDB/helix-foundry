@@ -415,9 +415,9 @@
 .ex .ex-section-title {
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  font-family: var(--hf-font-mono);
-  font-weight: 500;
-  letter-spacing: 0.05em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .ex-swatch {
@@ -1081,8 +1081,9 @@
   font-size: var(--hf-text-xs);
 }
 .ex-subject-kind.is-caps {
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .ex-subject-title {

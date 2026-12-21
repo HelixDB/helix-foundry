@@ -182,14 +182,20 @@
   color: var(--hf-text);
   overflow-wrap: anywhere;
 }
+/* The overline: small uppercase meta text, written in Sentence case. Put
+   .hf-overline on a label; a rule that can't (an element the kit draws) reads
+   the same --hf-overline-* tokens. .hf-eyebrow is PageHeader's. */
+.hf-overline,
 .hf-eyebrow {
-  margin-bottom: 6px;
   font-size: var(--hf-text-xs);
   color: var(--hf-muted);
-  font-family: var(--hf-font-mono);
-  font-weight: 500;
-  letter-spacing: 0.05em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
+}
+.hf-eyebrow {
+  margin-bottom: 6px;
 }
 .hf-page-header-subtitle {
   margin: 6px 0 0;
@@ -422,9 +428,9 @@
   margin: 0;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  font-family: var(--hf-font-mono);
-  font-weight: 500;
-  letter-spacing: 0.05em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .hf-section-head p,
@@ -1069,9 +1075,9 @@
   padding: 8px 9px 4px;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  font-family: var(--hf-font-mono);
-  font-weight: 500;
-  letter-spacing: 0.05em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 

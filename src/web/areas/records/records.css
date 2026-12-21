@@ -167,11 +167,11 @@
 }
 .rx-detail-body > section > h3 {
   margin: 0 0 8px;
-  color: var(--hf-text-2);
+  color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  font-family: var(--hf-font-mono);
-  font-weight: 500;
-  letter-spacing: 0.05em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 /* A link group's heading sits under "Links": the entity page's group

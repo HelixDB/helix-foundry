@@ -1161,32 +1161,6 @@ tr:last-child td {
   margin-top: 5px;
   color: var(--hf-muted);
 }
-.tabs {
-  display: flex;
-  align-items: center;
-  gap: 22px;
-  border-bottom: 1px solid var(--border);
-  padding: 0 23px;
-  min-height: 49px;
-}
-.tabs button {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 17px 0;
-  font-size: 11px;
-  color: var(--hf-muted);
-  border-bottom: 2px solid transparent;
-  text-transform: capitalize;
-}
-.tabs button.active {
-  color: var(--hf-accent-text);
-  border-color: var(--hf-focus);
-}
-.tabs.standalone {
-  padding: 0;
-  margin-bottom: 24px;
-}
 .table-name {
   margin-left: auto;
   color: var(--hf-muted);
