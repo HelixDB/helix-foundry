@@ -1181,3 +1181,284 @@
     font-size: 16px;
   }
 }
+
+/* Toaster (./Toaster.tsx): one stack at the bottom right, in the top layer.
+   Every toast's box starts at the stack's foot; where it stands is its
+   transform (set inline), so nothing in the page moves. */
+.hf-toaster {
+  position: fixed;
+  inset: auto 20px calc(20px + var(--hf-toast-lift, 0px)) auto;
+  display: block;
+  width: min(400px, calc(100vw - 32px));
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--hf-on-ink);
+  overflow: visible;
+  font-family: var(--hf-font-sans);
+  font-size: var(--hf-text-base);
+  transition: bottom 300ms var(--hf-ease);
+}
+/* Its hit area: the gaps of a fanned-out stack keep it open. */
+.hf-toast-list {
+  position: relative;
+  transition: height 400ms var(--hf-ease);
+}
+.hf-toast-region {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.hf-toast {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  overflow: hidden;
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-ink);
+  color: var(--hf-on-ink);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent),
+    var(--hf-shadow-3);
+  pointer-events: auto;
+  transform-origin: 50% 0;
+  translate: var(--hf-swipe, 0px) 0;
+  touch-action: pan-y;
+  transition:
+    transform 400ms var(--hf-ease),
+    translate 300ms var(--hf-ease),
+    opacity 200ms var(--hf-ease);
+  /* backwards: once in, its fill would hold translate over a swipe. */
+  animation: hf-toast-in 400ms var(--hf-ease) backwards;
+}
+.hf-toast.is-error {
+  background: var(--hf-danger);
+  color: var(--hf-on-danger);
+}
+.hf-toast:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 2px;
+}
+.hf-toast[data-swiping] {
+  transition: none;
+}
+.hf-toast[data-repeat] {
+  animation: none;
+}
+.hf-toast[data-waiting] {
+  visibility: hidden;
+  animation: none;
+}
+.hf-toast[data-exit] {
+  pointer-events: none;
+  animation: hf-toast-out 200ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+.hf-toast[data-exit="swipe"] {
+  animation-name: hf-toast-swipe;
+}
+.hf-toast-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 16px;
+  transition: opacity 200ms var(--hf-ease);
+}
+/* Behind the front one: its edge says there is more, not its words. */
+.hf-toast[data-behind] .hf-toast-body {
+  opacity: 0;
+}
+.hf-toast-icon {
+  flex: none;
+}
+.hf-toast-text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.hf-toast-count {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--hf-radius-pill);
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
+  vertical-align: 1px;
+}
+.hf-toast[data-repeat] .hf-toast-count {
+  animation: hf-toast-count 300ms var(--hf-ease);
+}
+.hf-toast-action {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--hf-radius-sm);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--hf-duration) var(--hf-ease);
+}
+.hf-toast-action kbd {
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: var(--hf-radius-sm);
+  font-family: var(--hf-font-mono);
+  font-size: var(--hf-text-xs);
+  line-height: 1.4;
+}
+.hf-toast-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--hf-radius-sm);
+  background: transparent;
+  color: inherit;
+  opacity: 0.75;
+  cursor: pointer;
+  transition: opacity var(--hf-duration) var(--hf-ease);
+}
+@media (hover: hover) {
+  .hf-toast-action:hover {
+    background: color-mix(in srgb, currentColor 24%, transparent);
+  }
+  .hf-toast-close:hover {
+    opacity: 1;
+  }
+}
+.hf-toast-action:focus-visible,
+.hf-toast-close:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+  opacity: 1;
+}
+/* An undoable toast's time, draining with its clock (set from script). */
+.hf-toast-ring {
+  flex: none;
+  rotate: -90deg;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+.hf-toast-ring circle:first-child {
+  opacity: 0.3;
+}
+.hf-toast-ring-fill {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+@keyframes hf-toast-in {
+  0% {
+    translate: 0 100%;
+    opacity: 0;
+  }
+  55% {
+    opacity: 1;
+  }
+  100% {
+    translate: 0 0;
+    opacity: 1;
+  }
+}
+@keyframes hf-toast-out {
+  to {
+    translate: 0 60%;
+    scale: 0.97;
+    opacity: 0;
+  }
+}
+@keyframes hf-toast-swipe {
+  to {
+    translate: 110% 0;
+    opacity: 0;
+  }
+}
+@keyframes hf-toast-count {
+  50% {
+    scale: 1.08;
+  }
+}
+@keyframes hf-toast-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes hf-toast-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@media (max-width: 800px) {
+  .hf-toaster {
+    inset: auto 12px
+      calc(12px + env(safe-area-inset-bottom) + var(--hf-toast-lift, 0px)) 12px;
+    width: auto;
+  }
+}
+/* Less motion: toasts only fade, in place; positions change at once. The
+   ring still drains: it is the toast's time, not decoration. */
+@media (prefers-reduced-motion: reduce) {
+  .hf-toaster,
+  .hf-toast-list,
+  .hf-toast {
+    transition: opacity 150ms linear;
+  }
+  .hf-toast {
+    animation: hf-toast-fade 150ms linear backwards;
+  }
+  .hf-toast[data-exit] {
+    animation: hf-toast-fade-out 150ms linear forwards;
+  }
+  .hf-toast[data-repeat],
+  .hf-toast[data-repeat] .hf-toast-count {
+    animation: none;
+  }
+}
+
+/* Copy button (./CopyButton.tsx): its label and "Copied" share one grid
+   cell, so the wider sets the width; the old leaves before the new comes. */
+.hf-copy-swap {
+  display: inline-grid;
+}
+.hf-copy-rest,
+.hf-copy-done {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition:
+    opacity 120ms var(--hf-ease),
+    translate 220ms var(--hf-ease);
+}
+.hf-copy-done {
+  opacity: 0;
+  translate: 0 0.2em;
+}
+.hf-copy[data-copied] .hf-copy-rest {
+  opacity: 0;
+}
+.hf-copy[data-copied] .hf-copy-done {
+  opacity: 1;
+  translate: 0 0;
+  transition-delay: 120ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hf-copy-rest,
+  .hf-copy-done {
+    translate: none;
+    transition: opacity 120ms linear;
+  }
+}
