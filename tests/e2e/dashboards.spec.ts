@@ -771,6 +771,39 @@ test("says why a tile shows nothing: no load, a failed read, a deleted ontology"
   await expect(main.getByRole("figure")).toHaveCount(2);
 });
 
+test("a tile keeps its drawing while its read changes, never a skeleton", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  const id = await makeDashboard(page, "Steady");
+  await page.goto(`/dashboards/${id}`);
+  const main = page.getByRole("main");
+  const figure = main.getByRole("figure", { name: "Invoices by status" });
+  await expect(figure.locator(".recharts-bar-rectangle")).toHaveCount(5);
+
+  // Removing a tile is a new read of the rest; held back by busy slots
+  // (graph-read retries a 429 after 0.5, 1 and 2 s), the tile stays drawn.
+  await mock.configure({ readsBusy: 3 });
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page
+    .getByRole("region", { name: "Tile: Customers" })
+    .getByRole("button", { name: "Arrange Customers" })
+    .click();
+  await page.getByRole("menuitem", { name: "Remove tile" }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Dashboard saved.")).toBeVisible();
+  await expect(figure).toHaveAttribute("aria-busy", "true");
+  await expect(figure.locator(".recharts-bar-rectangle")).toHaveCount(5);
+  await expect(
+    main.getByRole("status", { name: "Reading Invoices by status" }),
+  ).toHaveCount(0);
+  await expect(figure).not.toHaveAttribute("aria-busy", "true", {
+    timeout: 10_000,
+  });
+  await expect(figure.locator(".recharts-bar-rectangle")).toHaveCount(5);
+});
+
 test("the share page says when its link is busy or failed", async ({
   page,
   browser,

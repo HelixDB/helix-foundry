@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -139,6 +139,35 @@ function useTileStates(spec: DashboardSpec | undefined) {
   const results = useQueries({
     queries: reads.map((r) => dashboardQueries.read(ws, r)),
   });
+  // What each tile last drew. A new current load, or a tile edited, added
+  // or removed, is a new read (useQueries gives it an observer of its own,
+  // with no earlier data to hold): until it lands, a tile of the same
+  // ontology keeps its drawing, rather than going back to a skeleton.
+  const lastDrawn = useRef(
+    new Map<string, Extract<TileState, { kind: "drawn" }>>(),
+  );
+  useEffect(() => {
+    const ids = new Set(tiles.map((t) => t.id));
+    for (const id of lastDrawn.current.keys())
+      if (!ids.has(id)) lastDrawn.current.delete(id);
+    reads.forEach((read, i) => {
+      const data = results[i]?.data;
+      if (!data) return;
+      for (const t of read.tiles) {
+        const d = data.get(t.id);
+        if (d?.kind === "drawn")
+          lastDrawn.current.set(t.id, {
+            kind: "drawn",
+            output: d.output,
+            query: d.query,
+            unfilled: d.unfilled,
+            ontologyId: read.ontologyId,
+            loadId: read.loadId,
+            reading: false,
+          });
+      }
+    });
+  });
   return (t: DashboardTile): TileState => {
     // A list that failed before it was ever read (a refetch that fails
     // keeps the last list).
@@ -155,11 +184,12 @@ function useTileStates(spec: DashboardSpec | undefined) {
     const i = reads.findIndex((r) => r.tiles.some((x) => x.id === t.id));
     const read = reads[i],
       result = results[i];
-    if (!read || !result || result.isPending) return { kind: "waiting" };
-    // While a new read lands, a tile keeps what it drew; one new to the
-    // read, or that failed, has nothing of its own to show meanwhile.
-    if (result.isPlaceholderData && result.data.get(t.id)?.kind !== "drawn")
-      return { kind: "waiting" };
+    if (!read || !result || result.isPending) {
+      const kept = lastDrawn.current.get(t.id);
+      return kept?.ontologyId === t.ontology_id
+        ? { ...kept, reading: true }
+        : { kind: "waiting" };
+    }
     if (result.isError)
       return {
         kind: "failed",
@@ -176,7 +206,7 @@ function useTileStates(spec: DashboardSpec | undefined) {
       unfilled: drawn.unfilled,
       ontologyId: read.ontologyId,
       loadId: read.loadId,
-      reading: result.isPlaceholderData,
+      reading: false,
     };
   };
 }
