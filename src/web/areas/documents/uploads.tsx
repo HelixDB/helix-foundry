@@ -131,7 +131,14 @@ export function UploadCard({
 }) {
   const s = u.state,
     done = s.step === "done",
-    failed = s.step === "failed";
+    failed = s.step === "failed",
+    // The bytes sent, as the card shows them beside its step.
+    sent =
+      s.step === "uploading"
+        ? s.total
+          ? Math.floor((100 * s.loaded) / s.total)
+          : 0
+        : null;
   // The document may be the workspace's already, in another set.
   const set = done ? sets.find((x) => x.id === s.document.setId) : undefined,
     where = set?.name || u.setName;
@@ -159,10 +166,10 @@ export function UploadCard({
           </span>
           {/* Shown, never announced: the bar holds the value for a screen
               reader to ask for. */}
-          {s.step === "uploading" && (
+          {sent !== null && (
             <span className="hf-num" aria-hidden>
               {" "}
-              {s.total ? Math.floor((100 * s.loaded) / s.total) : 0}%
+              {sent}%
             </span>
           )}
         </span>
@@ -182,7 +189,7 @@ export function UploadCard({
             {...uploadProgress(s)}
             className="dc-upload-progress"
             label={`Uploading ${u.file.name}`}
-            valueText={uploadText(s)}
+            valueText={sent === null ? uploadText(s) : `${sent}% sent`}
           />
         )}
       </div>
