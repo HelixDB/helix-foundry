@@ -21,6 +21,7 @@ import type {
 import {
   Button,
   ConfirmDialog,
+  Field,
   Panel,
   Select,
   SkeletonText,
@@ -756,8 +757,15 @@ function OwnerForm({
           kind && (
             <>
               {kind === AZURE && (
-                <label className="hf-field">
-                  <span>Endpoint</span>
+                <Field
+                  label="Endpoint"
+                  hint={
+                    AI.azureEndpoint(endpoint)
+                      ? `Foundry calls ${AI.azureEndpoint(endpoint)}.`
+                      : "The resource’s endpoint or a deployment’s Target URI, from the Azure or Foundry portal."
+                  }
+                  error={endpointError ?? ""}
+                >
                   <input
                     type="url"
                     inputMode="url"
@@ -767,16 +775,9 @@ function OwnerForm({
                     disabled={pending}
                     placeholder="https://<resource>.openai.azure.com"
                     value={endpoint}
-                    aria-invalid={!!endpointError}
                     onChange={(e) => editEndpoint(e.target.value)}
                   />
-                  <small>
-                    {endpointError ??
-                      (AI.azureEndpoint(endpoint)
-                        ? `Foundry calls ${AI.azureEndpoint(endpoint)}.`
-                        : "The resource’s endpoint or a deployment’s Target URI, from the Azure or Foundry portal.")}
-                  </small>
-                </label>
+                </Field>
               )}
               {kind === COMPAT && (
                 <CompatServer

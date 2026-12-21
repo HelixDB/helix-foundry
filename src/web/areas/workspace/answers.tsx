@@ -19,6 +19,7 @@ import { SELF_HOSTED } from "../../../shared/deployment";
 import { api } from "../../api";
 import {
   Button,
+  Field,
   KeyValue,
   Panel,
   Segmented,
@@ -206,24 +207,26 @@ function AnswersForm({ settings: s }: { settings: FoundryAnswerSettings }) {
         </small>
       </div>
       {choice === OTHER && (
-        <label className="hf-field">
-          <span>Language tag</span>
+        <Field
+          label="Language tag"
+          hint={
+            typed.trim()
+              ? tagValid && languageLabel(canonicalLanguage(typed)!)
+              : "A BCP 47 tag, such as fr or pt-BR."
+          }
+          error={
+            !!typed.trim() &&
+            !tagValid &&
+            "That isn’t a known language’s tag, such as fr or pt-BR."
+          }
+        >
           <input
             value={typed}
             placeholder="e.g. fr-CA"
             disabled={pending}
-            aria-invalid={!!typed.trim() && !tagValid}
-            aria-describedby="wk-answer-tag-hint"
             onChange={(e) => setTyped(e.target.value)}
           />
-          <small id="wk-answer-tag-hint">
-            {typed.trim() && !tagValid
-              ? "That isn’t a known language’s tag, such as fr or pt-BR."
-              : typed.trim()
-                ? languageLabel(canonicalLanguage(typed)!)
-                : "A BCP 47 tag, such as fr or pt-BR."}
-          </small>
-        </label>
+        </Field>
       )}
       <div className="hf-field">
         <span>Length</span>
@@ -242,25 +245,24 @@ function AnswersForm({ settings: s }: { settings: FoundryAnswerSettings }) {
         </fieldset>
         <small>{LENGTH_HINT[length]}</small>
       </div>
-      <label className="hf-field">
-        <span>Style note</span>
+      <Field
+        label="Style note"
+        hint={`Optional, in your own words. ${formatNumber(MAX_INSTRUCTION - chars)} characters left.`}
+        error={
+          chars > MAX_INSTRUCTION
+            ? `${formatNumber(chars - MAX_INSTRUCTION)} characters too long.`
+            : !!noteRefusal &&
+              "Keep the note to one line, without control characters."
+        }
+      >
         <textarea
           rows={3}
           value={instruction}
           placeholder="e.g. Use our product names, and amounts in euros."
           disabled={pending}
-          aria-invalid={!!noteRefusal}
-          aria-describedby="wk-answer-note-hint"
           onChange={(e) => setInstruction(e.target.value)}
         />
-        <small id="wk-answer-note-hint">
-          {chars > MAX_INSTRUCTION
-            ? `${formatNumber(chars - MAX_INSTRUCTION)} characters too long.`
-            : noteRefusal
-              ? "Keep the note to one line, without control characters."
-              : `Optional, in your own words. ${formatNumber(MAX_INSTRUCTION - chars)} characters left.`}
-        </small>
-      </label>
+      </Field>
       <label className="checkbox">
         <input
           type="checkbox"

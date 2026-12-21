@@ -14,6 +14,7 @@ import {
 
 import { Button } from "../../../kit";
 import { cn } from "./ui";
+import { Illustration, type IllustrationName } from "../../../kit";
 
 import { queriesPaused } from "../database-query";
 import type { QueryFailure } from "./lib/graph-store";
@@ -43,6 +44,7 @@ export function CanvasLoading({
 
 function StateCard({
   icon,
+  illustration,
   tone = "neutral",
   title,
   children,
@@ -51,7 +53,9 @@ function StateCard({
   className,
   status = false,
 }: {
-  icon: ReactNode;
+  icon?: ReactNode;
+  /** A drawing in the icon's place, for a wait (never a failure). */
+  illustration?: IllustrationName;
   tone?: "neutral" | "red" | "amber";
   title: string;
   children?: ReactNode;
@@ -66,9 +70,13 @@ function StateCard({
       role={tone === "red" ? "alert" : status ? "status" : undefined}
       className={cn("ex-state", `is-${tone}`, className)}
     >
-      <span className="ex-state-icon" aria-hidden="true">
-        {icon}
-      </span>
+      {illustration ? (
+        <Illustration name={illustration} className="ex-state-art" />
+      ) : (
+        <span className="ex-state-icon" aria-hidden="true">
+          {icon}
+        </span>
+      )}
       <h2>{title}</h2>
       {children && <div className="ex-state-text">{children}</div>}
       {actions && <div className="ex-state-actions">{actions}</div>}
@@ -282,7 +290,7 @@ export function StartingState({
 }) {
   return (
     <StateCard
-      icon={<Loader2 size={22} className="hf-spin" />}
+      illustration="database-starting"
       title="Your new database is starting"
       status
       actions={

@@ -470,6 +470,9 @@
   display: grid;
   gap: 12px;
 }
+.rv-done-art {
+  justify-self: start;
+}
 .rv-done-head {
   display: flex;
   flex-wrap: wrap;

@@ -23,6 +23,7 @@ import {
   ButtonLink,
   ConfirmDialog,
   EmptyState,
+  Illustration,
   Page,
   PageHeader,
   Panel,
@@ -965,6 +966,7 @@ export function NewOntologyPage() {
               ontology of their own far more often than everyone else. */}
           <div className="on-start-cards">
             <section className="on-card on-start-card">
+              <Illustration name="setup-here" className="on-start-art" />
               <div className="on-card-text">
                 <strong>Set up here</strong>
                 <p>
@@ -988,6 +990,7 @@ export function NewOntologyPage() {
             {/* A team install offers its people no MCP to set up through. */}
             {!TEAM && (
               <section className="on-card on-start-card">
+                <Illustration name="setup-agent" className="on-start-art" />
                 <AgentSetup />
               </section>
             )}

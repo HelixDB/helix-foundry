@@ -410,7 +410,7 @@ export function FactsReview({ queue: q }: { queue: ReviewCards }) {
   if (!load)
     return (
       <EmptyState
-        icon={ListChecks}
+        illustration="not-loaded"
         title="Nothing to review yet"
         text="Load the ontology: its reviews are read from the current load."
         action={

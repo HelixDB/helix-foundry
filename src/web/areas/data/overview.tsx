@@ -193,7 +193,7 @@ export function ConnectorsPage({ category }: { category?: ListedCategory }) {
           />
         ) : connectors.data && !all.length ? (
           <EmptyState
-            icon={Cable}
+            illustration="no-connections"
             title={
               category
                 ? `No ${title.toLowerCase()} connected`

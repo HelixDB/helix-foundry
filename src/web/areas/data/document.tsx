@@ -147,7 +147,16 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
   if (doc.isPending)
     return (
       <Page>
-        <PageHeader breadcrumbs={crumbs} title="Document" />
+        <PageHeader
+          breadcrumbs={crumbs}
+          icon={
+            <span className="dc-table-icon">
+              <FileText size={18} aria-hidden />
+            </span>
+          }
+          eyebrow="Document"
+          loading={{ meta: true, actions: true }}
+        />
         <SkeletonText lines={6} />
       </Page>
     );

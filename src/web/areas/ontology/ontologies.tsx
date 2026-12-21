@@ -80,7 +80,8 @@ export function OpenOntology({
       <PageHeader title={title} />
       {list.data ? (
         <EmptyState
-          icon={Shapes}
+          illustration="shared-with-you"
+          size="lg"
           title="Nothing shared with you yet"
           text="An owner or admin of this workspace chooses what you can read. The ontologies they share with you show here."
         />

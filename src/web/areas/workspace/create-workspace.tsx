@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { LOCAL } from "../../../shared/deployment";
-import { Button, Dialog } from "../../kit";
+import { Button, Dialog, Field } from "../../kit";
 import { firstTouch, trackEvent } from "../../analytics";
 import { createWorkspace, slugify } from "../../workspaces";
 
@@ -47,8 +47,18 @@ export function CreateWorkspaceDialog({
           }
         }}
       >
-        <label className="hf-field">
-          <span>Workspace name</span>
+        <Field
+          label="Workspace name"
+          hint={
+            slug && (
+              <>
+                Its address will be <code>{slug}</code>, with a short suffix if
+                that’s taken.
+              </>
+            )
+          }
+          error={!!name.trim() && !slug && "Use at least one letter or number."}
+        >
           <input
             required
             data-autofocus
@@ -57,19 +67,7 @@ export function CreateWorkspaceDialog({
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
-          {name.trim() && (
-            <small>
-              {slug ? (
-                <>
-                  Its address will be <code>{slug}</code>, with a short suffix
-                  if that’s taken.
-                </>
-              ) : (
-                "Use at least one letter or number."
-              )}
-            </small>
-          )}
-        </label>
+        </Field>
         {error && (
           <p role="alert" className="hf-form-error">
             {error}

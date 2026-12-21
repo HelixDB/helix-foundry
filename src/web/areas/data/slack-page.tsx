@@ -1,6 +1,6 @@
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Cable, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { paths } from "../../paths";
 import { RefreshFailed, canManage, useWorkspace } from "../../ui";
 import {
@@ -73,8 +73,7 @@ export function SlackPage() {
             />
           ) : !rows.length ? (
             <EmptyState
-              size="sm"
-              icon={Cable}
+              illustration="slack"
               title="Slack isn’t connected"
               text={
                 manage

@@ -352,6 +352,10 @@
   gap: 8px;
   flex: none;
 }
+/* A loading header holds the actions row at a button's height. */
+.hf-page-header-actions.is-held {
+  min-height: 34px;
+}
 .hf-page-header-tabs {
   margin-top: var(--hf-space-3);
 }
@@ -511,6 +515,9 @@
   box-shadow: var(--hf-shadow-1);
   color: var(--hf-text-2);
 }
+.hf-empty-art {
+  margin-bottom: var(--hf-space-2);
+}
 .hf-empty--sm .hf-empty-icon {
   width: 36px;
   height: 36px;
@@ -539,6 +546,76 @@
   justify-content: center;
   gap: 8px;
   margin-top: var(--hf-space-2);
+}
+
+/* Line illustrations (illustrations/index.tsx): fine strokes in the
+   illustration ink at three tones; the pen draws them once and their dot
+   grid moves only where motion is welcome. */
+.hf-illustration {
+  display: block;
+  flex: none;
+  height: var(--hf-ill-h);
+  width: auto;
+  max-width: 100%;
+  color: var(--hf-illustration);
+  --hf-ill-primary: 0.6;
+  --hf-ill-secondary: 0.3;
+}
+.hf-ill-primary {
+  opacity: var(--hf-ill-primary);
+}
+.hf-ill-secondary {
+  opacity: var(--hf-ill-secondary);
+}
+.hf-ill-dot {
+  opacity: var(--b);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hf-illustration.is-animated .hf-ill-pen {
+    stroke-dasharray: 1 2;
+    animation: hf-ill-pen var(--d) cubic-bezier(0.4, 0, 0.6, 1) var(--t) both;
+  }
+  .hf-illustration.is-animated .hf-ill-matrix {
+    animation: hf-ill-in 0.4s ease var(--at) both;
+  }
+  .hf-illustration.is-animated .hf-ill-dot {
+    animation: hf-ill-dot var(--T) var(--o) infinite ease-in-out;
+  }
+  .hf-illustration.is-animated .hf-ill-matrix--wave .hf-ill-dot {
+    animation-name: hf-ill-wave;
+  }
+}
+@keyframes hf-ill-pen {
+  from {
+    stroke-dashoffset: 1.05;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes hf-ill-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes hf-ill-dot {
+  0%,
+  100% {
+    opacity: var(--b);
+  }
+  50% {
+    opacity: var(--p);
+  }
+}
+@keyframes hf-ill-wave {
+  0%,
+  40%,
+  100% {
+    opacity: var(--b);
+  }
+  18% {
+    opacity: var(--p);
+  }
 }
 
 /* Section and panel */
@@ -647,23 +724,80 @@
   color: var(--hf-muted);
 }
 
-/* Skeleton */
+/* Skeleton: one soft band of light sweeps every bone in step (its
+   background is fixed to the viewport, and Skeleton pins every sweep to the
+   document's clock). A bone fades in only past 300 ms, so
+   a fast load never flashes one. A line bone is one line box tall, its bar
+   centred in it, so lines of bones are exactly the text's height. */
 .hf-skeleton {
   display: inline-block;
   height: 12px;
   border-radius: var(--hf-radius-sm);
-  background: linear-gradient(
-    90deg,
-    var(--hf-sunken) 25%,
-    var(--hf-hover) 50%,
-    var(--hf-sunken) 75%
+  animation: hf-skeleton-in 200ms 300ms both;
+}
+.hf-skeleton:not(.is-line),
+.hf-skeleton.is-line::before {
+  background-color: var(--hf-bone);
+  background-image: linear-gradient(
+    100deg,
+    transparent 40%,
+    var(--hf-sheen) 50%,
+    transparent 60%
   );
-  background-size: 200% 100%;
-  animation: hf-shimmer 1.4s linear infinite;
+  background-size: 200vw 100%;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+  background-position: -120vw 0;
+}
+.hf-skeleton.is-line {
+  display: inline-flex;
+  align-items: center;
+  height: 1lh;
+  vertical-align: top;
+}
+.hf-skeleton.is-line::before {
+  content: "";
+  flex: 1;
+  height: 0.6em;
+  border-radius: 999px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hf-skeleton:not(.is-line) {
+    animation:
+      hf-skeleton-in 200ms 300ms both,
+      hf-sheen 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+  .hf-skeleton.is-line::before {
+    animation: hf-sheen 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hf-skeleton:not(.is-line),
+  .hf-skeleton.is-line::before {
+    background-image: none;
+  }
+}
+@keyframes hf-sheen {
+  from {
+    background-position: -120vw 0;
+  }
+  to {
+    background-position: 20vw 0;
+  }
+}
+@keyframes hf-skeleton-in {
+  from {
+    opacity: 0;
+  }
 }
 .hf-skeleton-text {
   display: grid;
-  gap: 9px;
+}
+.hf-skeleton-text > .hf-skeleton {
+  width: 100%;
+}
+.hf-skeleton-text > .hf-skeleton:last-child:not(:first-child) {
+  width: 60%;
 }
 
 /* Data grid */
@@ -1122,6 +1256,24 @@
 }
 .hf-field small {
   color: var(--hf-muted);
+}
+/* The caption answers the focus; an invalid control says so in its border
+   and the line under it. Field (Field.tsx) keeps that line while it may
+   show an error, so one appearing moves nothing. */
+.hf-field > :is(span, label):first-child {
+  transition: color 160ms ease;
+}
+.hf-field:focus-within > :is(span, label):first-child {
+  color: var(--hf-text);
+}
+.hf-field :is(input, textarea, .hf-select-trigger)[aria-invalid="true"] {
+  border-color: var(--hf-danger);
+}
+.hf-field-line {
+  min-height: 1lh;
+}
+.hf-field-line.is-error {
+  color: var(--hf-danger-text);
 }
 
 /* Dialog */

@@ -1486,7 +1486,11 @@ export function LoadPage({ loadId }: { loadId: string }) {
   if (query.isPending)
     return (
       <Page>
-        <PageHeader breadcrumbs={crumbs} title="Load" />
+        <PageHeader
+          breadcrumbs={crumbs}
+          eyebrow="Data load"
+          loading={{ meta: true }}
+        />
         <SkeletonText lines={6} />
       </Page>
     );

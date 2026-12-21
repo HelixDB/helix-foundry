@@ -293,7 +293,7 @@ export function WorkflowsPage() {
         <RefreshFailed query={list} />
         {!workflows.length ? (
           <EmptyState
-            icon={Workflow}
+            illustration="use-cases"
             title="No use cases yet"
             text={
               canManage(role)

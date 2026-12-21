@@ -11,6 +11,7 @@ import {
   PageHeader,
   Panel,
   RelativeTime,
+  Skeleton,
   SkeletonText,
   Tag,
   connectorLabel,
@@ -32,9 +33,24 @@ export function SyncedTablePage({
 }) {
   const { id } = useWorkspace();
   const connector = useQuery(connectorQuery(id, connectorId));
+  const icon = (
+    <span className="dc-table-icon">
+      <Table2 size={18} aria-hidden />
+    </span>
+  );
   if (connector.isPending)
     return (
       <Page>
+        <PageHeader
+          breadcrumbs={[
+            { label: "Connectors", to: paths.data() },
+            { label: <Skeleton width={96} /> },
+            { label: table },
+          ]}
+          icon={icon}
+          title={table}
+          loading={{ subtitle: 1, meta: true }}
+        />
         <SkeletonText lines={4} />
       </Page>
     );
@@ -79,11 +95,7 @@ export function SyncedTablePage({
     <Page>
       <PageHeader
         breadcrumbs={crumbs}
-        icon={
-          <span className="dc-table-icon">
-            <Table2 size={18} aria-hidden />
-          </span>
-        }
+        icon={icon}
         title={t.name}
         subtitle={
           name === connectorLabel(c.kind)
