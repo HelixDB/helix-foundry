@@ -21,6 +21,8 @@
   --hf-helix-tracking: var(--hf-user-tracking, -0.01em);
   --hf-tracking: var(--hf-helix-tracking);
   --hf-width: var(--hf-user-width, 96);
+  /* .hf-mono's size: the same face as the text, so the same size. */
+  --hf-mono-size: 1em;
 
   --hf-text-xs: 11px;
   --hf-text-sm: 12px;
@@ -186,6 +188,8 @@
     var(--font-geist-mono), ui-monospace, "SFMono-Regular", Menlo, Consolas,
     monospace;
   --hf-tracking: normal;
+  /* Geist Mono's letters stand taller than Geist's. */
+  --hf-mono-size: 0.92em;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -386,6 +390,30 @@ textarea {
   outline: 2px solid var(--hf-focus);
   outline-offset: 2px;
 }
+/* A text field shows its focus once: its border takes the focus colour,
+   with a soft halo, rather than a second ring around the border. It
+   matches :focus-visible however it was focused (a click, autofocus), so
+   the cue stays calm. :where() keeps it at the rule above's weight, so a
+   field that draws its focus elsewhere (the composer's box) still wins.
+   :root, not .hf-app: dialogs and menus sit outside the app, in <body>. */
+:root
+  :where(
+    input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="color"],
+      [type="file"],
+      [type="button"],
+      [type="submit"],
+      [type="reset"]
+    ),
+    textarea
+  ):focus-visible {
+  border-color: var(--hf-focus);
+  outline: 3px solid color-mix(in srgb, var(--hf-focus) 20%, transparent);
+  outline-offset: 0;
+}
 .hf-sr-only {
   position: absolute;
   width: 1px;
@@ -396,7 +424,7 @@ textarea {
 }
 .hf-mono {
   font-family: var(--hf-font-mono);
-  font-size: 0.92em;
+  font-size: var(--hf-mono-size);
 }
 .hf-num {
   font-variant-numeric: tabular-nums;

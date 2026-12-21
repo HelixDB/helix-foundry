@@ -1,3 +1,4 @@
+import "../explore/explore.css";
 import { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";

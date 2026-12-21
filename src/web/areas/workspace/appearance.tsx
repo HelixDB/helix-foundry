@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type CSSProperties } from "react";
 import {
   LETTER_SPACING,
   TEXT_WIDTH,
@@ -58,6 +58,12 @@ function TextSlider({
         max={setting.max}
         step={setting.step}
         value={value}
+        // How far along the track the value sits, for its filled part.
+        style={
+          {
+            "--wk-fill": `${((value - setting.min) / (setting.max - setting.min)) * 100}%`,
+          } as CSSProperties
+        }
         aria-valuetext={text(value)}
         onChange={(e) => setValue(Number(e.target.value))}
       />

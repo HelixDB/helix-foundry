@@ -273,12 +273,11 @@ html {
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  margin-top: 6px;
   /* A long chat history scrolls here, keeping the footer in view. The
-     gutter leaves room for focus rings. */
-  margin-right: -4px;
-  margin-left: -4px;
-  padding: 0 4px;
+     gutter on every side leaves room for focus rings, which the scroller
+     would otherwise clip (the first row's top edge). */
+  margin: 2px -4px -4px;
+  padding: 4px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -382,6 +381,12 @@ html {
   color: var(--hf-faint);
   font-family: var(--hf-font-sans);
   font-size: var(--hf-text-xs);
+}
+/* A shortcut is a keyboard's: a touch screen has none to press. */
+@media (hover: none) and (pointer: coarse) {
+  .hf-nav-kbd {
+    display: none;
+  }
 }
 .hf-nav-link:hover {
   background: var(--hf-hover);

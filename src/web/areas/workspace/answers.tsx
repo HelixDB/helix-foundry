@@ -192,7 +192,7 @@ function AnswersForm({ settings: s }: { settings: FoundryAnswerSettings }) {
   };
   return (
     <>
-      <div className="hf-field">
+      <div className="hf-field wk-field-first">
         <span>Language</span>
         <Select
           label="Language"

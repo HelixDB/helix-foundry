@@ -23,6 +23,12 @@
   text-underline-offset: 2px;
 }
 
+/* The grid fills the panel under its head: the panel draws the frame. */
+.wk-audit-grid.hf-grid-wrap {
+  border: 0;
+  border-radius: 0 0 var(--hf-radius-lg) var(--hf-radius-lg);
+}
+
 .wk-audit-foot {
   display: inline-flex;
   align-items: center;
@@ -33,12 +39,18 @@
 
 /* An id in the event's dialog, with its copy button. */
 .wk-audit-id {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--hf-space-05);
   min-width: 0;
+  max-width: 100%;
   font-family: var(--hf-font-mono);
   font-size: var(--hf-text-sm);
+}
+/* The copy button sits in the line, so the row keeps its label's height. */
+.wk-audit-id > .hf-btn {
+  flex: none;
+  margin-block: -6px;
 }
 .wk-audit-id > span {
   overflow: hidden;

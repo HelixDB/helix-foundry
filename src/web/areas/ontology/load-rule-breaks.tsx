@@ -19,6 +19,7 @@ import {
 } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
+import "../explore/explore.css";
 import { Why, type RefView } from "../explore/derived";
 import { identityOf, refOf, rulesOf } from "../explore/graph-read";
 import { entityId } from "../explore/model";
@@ -102,7 +103,7 @@ export function LoadRuleBreaksPage({ loadId }: { loadId: string }) {
   const crumbs = [
     { label: "Ontologies", to: paths.ontologies() },
     { label: ontologyName(ontology), to: paths.ontology(o) },
-    { label: "Loads", to: paths.loads(o) },
+    { label: "Data loads", to: paths.loads(o) },
     { label: "Load", to: paths.load(o, loadId) },
   ];
   const header = (title = "Rule breaks") => (

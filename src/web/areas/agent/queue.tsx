@@ -89,19 +89,17 @@ export function MessageQueue({
             key={m.key}
             className={cx("ag-queued", m.kind === "sending" && "is-sending")}
           >
-            <p className="ag-queued-text">
-              <span className="ag-queued-label">
-                {m.kind === "sending" ? (
-                  <>
-                    <SendingMark />
-                    Sending
-                  </>
-                ) : (
-                  `Queued · ${i + 1}`
-                )}
-              </span>{" "}
-              {m.text}
-            </p>
+            <span className="ag-queued-label">
+              {m.kind === "sending" ? (
+                <>
+                  <SendingMark />
+                  Sending
+                </>
+              ) : (
+                `Queued · ${i + 1}`
+              )}
+            </span>{" "}
+            <p className="ag-queued-text">{m.text}</p>
             {m.kind === "held" && (
               <span className="ag-queued-acts">
                 <IconButton

@@ -112,19 +112,31 @@ function ResultTable({
     // The first text column (the name) takes what the frame has left, so
     // "Customer | Customer currency" isn't split down the middle.
     const name = table.columns.findIndex((c) => !c.numeric);
-    return table.columns.map(
-      (c, i): GridColumn<Row> => ({
+    // Each column as wide as its heading or its longest value in the first
+    // rows (a cell's 13px face is about 7.4px a character, padded 10px a
+    // side; a heading's 12px is about 6.8px, with its type mark and sort
+    // arrow), within bounds: a short id column doesn't take a name's room,
+    // and a long heading doesn't cut the names short.
+    const chars = (c: VisualCell | undefined) =>
+      !c || c.kind === "none"
+        ? 1
+        : c.kind === "number"
+          ? formatNumber(c.value).length
+          : [...cellText(c)].length;
+    const sample = table.rows.slice(0, 50);
+    return table.columns.map((c, i): GridColumn<Row> => {
+      const longest = Math.max(0, ...sample.map((r) => chars(r[i]))),
+        need = Math.max(longest * 7.5 + 22, [...c.label].length * 7 + 56);
+      return {
         key: `c${i}`,
         label: c.label,
         type: c.numeric ? "number" : "string",
-        // Narrower than the grid's defaults, so a tile's table shows more
-        // columns before it scrolls sideways.
-        width: c.numeric ? 110 : 150,
+        width: Math.min(c.numeric ? 180 : 240, Math.max(80, Math.ceil(need))),
         grow: i === name,
         sortValue: (r) => sortValue(r[`c${i}`]),
         render: (r) => <Cell cell={r[`c${i}`]!} href={href} />,
-      }),
-    );
+      };
+    });
   }, [table, href]);
   const more = rows.length > PREVIEW;
   return (
@@ -134,7 +146,9 @@ function ResultTable({
       rows={rows}
       columns={columns}
       rowHeight={ROW}
-      maxHeight={more && !all ? HEAD + PREVIEW * ROW + 2 : 440}
+      // The preview ends on its last row, its bottom rule given to the
+      // foot's: no sliver of the next row shows under it.
+      maxHeight={more && !all ? HEAD + PREVIEW * ROW - 1 : 440}
       footer={
         more ? (
           <Button

@@ -1,5 +1,5 @@
 import "./automations.css";
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Zap } from "lucide-react";
 import {
@@ -7,6 +7,7 @@ import {
   ButtonLink,
   EmptyState,
   RollingNumber,
+  Section,
   Segmented,
   SkeletonText,
   useStoredState,
@@ -64,76 +65,69 @@ export function AgentRunsOverview() {
   );
   const days = windowDays === "30" ? 30 : 7;
   const query = useQuery(automationQueries.overview(ws, days, here()));
-  const head = (
-    <div className="au-overview-head">
-      <h2>Agent runs</h2>
-      <Segmented
-        label="Runs of the last"
-        value={String(days)}
-        options={WINDOWS}
-        onChange={setWindowDays}
-      />
-    </div>
+  // The section beside Observability's others: its title, what it counts
+  // and the window, then the body.
+  const section = (body: ReactNode, busy?: boolean) => (
+    <Section
+      id="agent-runs"
+      title="Agent runs"
+      description="Every agent’s runs, by the day each started."
+      actions={
+        <Segmented
+          label="Runs of the last"
+          value={String(days)}
+          options={WINDOWS}
+          onChange={setWindowDays}
+        />
+      }
+    >
+      <div className="au-overview-body" aria-busy={busy || undefined}>
+        {body}
+      </div>
+    </Section>
   );
-  if (query.isPending)
-    return (
-      <section className="au-overview" aria-label="Agent runs">
-        {head}
-        <SkeletonText lines={4} />
-      </section>
-    );
+  if (query.isPending) return section(<SkeletonText lines={4} />);
   if (!query.data)
-    return (
-      <section className="au-overview" aria-label="Agent runs">
-        {head}
-        {automationsUnavailable(query.error) ? (
-          <EmptyState
-            icon={Zap}
-            title="Agents aren’t available here"
-            text="They are off for this Foundry."
-          />
-        ) : (
-          <EmptyState
-            icon={Zap}
-            title="Couldn’t read the runs"
-            text={errorText(query.error)}
-            action={<Button onClick={() => void query.refetch()}>Retry</Button>}
-          />
-        )}
-      </section>
+    return section(
+      automationsUnavailable(query.error) ? (
+        <EmptyState
+          icon={Zap}
+          title="Agents aren’t available here"
+          text="They are off for this Foundry."
+        />
+      ) : (
+        <EmptyState
+          icon={Zap}
+          title="Couldn’t read the runs"
+          text={errorText(query.error)}
+          action={<Button onClick={() => void query.refetch()}>Retry</Button>}
+        />
+      ),
     );
   if (!query.data.automations?.length)
-    return (
-      <section className="au-overview" aria-label="Agent runs">
-        {head}
-        <EmptyState
-          illustration="agents"
-          title="No agents yet"
-          text="Their runs show here: how many succeeded, failed or wait for someone, and what they spent."
-          action={
-            query.data.canCreate && (
-              <ButtonLink
-                to={paths.newAutomation()}
-                variant="primary"
-                icon={Plus}
-              >
-                New agent
-              </ButtonLink>
-            )
-          }
-        />
-      </section>
+    return section(
+      <EmptyState
+        illustration="agents"
+        title="No agents yet"
+        text="Their runs show here: how many succeeded, failed or wait for someone, and what they spent."
+        action={
+          query.data.canCreate && (
+            <ButtonLink
+              to={paths.newAutomation()}
+              variant="primary"
+              icon={Plus}
+            >
+              New agent
+            </ButtonLink>
+          )
+        }
+      />,
     );
   const summary = query.data.summary,
     totals = summary?.totals || {},
     waiting = totals.waiting || 0;
-  return (
-    <section
-      className="au-overview"
-      aria-label="Agent runs"
-      aria-busy={query.isPlaceholderData}
-    >
-      {head}
+  return section(
+    <>
       <RefreshFailed query={query} />
       <dl className="au-stats">
         <Stat
@@ -172,6 +166,7 @@ export function AgentRunsOverview() {
           <RunsChart days={summary.byDay} />
         </Suspense>
       )}
-    </section>
+    </>,
+    query.isPlaceholderData,
   );
 }

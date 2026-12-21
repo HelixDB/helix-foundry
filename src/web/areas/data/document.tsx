@@ -560,8 +560,8 @@ function RowsPanel({
           />
         ) : (
           read.state === "ready" && (
-            <p>
-              <Table2 size={14} aria-hidden />{" "}
+            <p className="dc-rows-read">
+              <Table2 size={14} aria-hidden />
               {read.rows === undefined
                 ? "Its rows were read."
                 : `${read.rows.toLocaleString("en-US")} ${read.rows === 1 ? "row" : "rows"} read.`}

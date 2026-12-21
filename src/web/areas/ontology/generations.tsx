@@ -596,14 +596,23 @@ export function GenerationPage({ generationId }: { generationId: string }) {
             }
           />
         ) : (
-          succeeded && (
+          succeeded &&
+          (g.resultVersionId &&
+          ontology.currentVersionId === g.resultVersionId ? (
+            <Callout
+              icon={CircleCheck}
+              tone="muted"
+              title={`Drafted version ${result.data?.version?.version ?? ""}, now current`}
+              text="Reads and new loads use it."
+            />
+          ) : (
             <Callout
               icon={CircleCheck}
               tone="muted"
               title={`Drafted version ${result.data?.version?.version ?? ""}`}
               text="It isn’t current yet. Review it, then make it current to use it in this workspace."
             />
-          )
+          ))
         )}
         {progress && (
           <ProgressBar

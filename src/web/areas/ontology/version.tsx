@@ -203,7 +203,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
       : [],
   );
   return (
-    <Page>
+    <Page className="on-tabbed">
       <PageHeader
         breadcrumbs={[...crumbs, { label: title }]}
         eyebrow="Ontology version"

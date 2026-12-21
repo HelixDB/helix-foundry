@@ -54,7 +54,9 @@ test("shows the current version's graph and a newer draft to review", async ({
     page.getByRole("heading", { level: 2, name: "Version 1" }),
   ).toBeVisible();
   // The schema draws every type as a card and every link as a pill.
-  await expect(page.getByRole("main").getByText(/^4 types · /)).toBeVisible();
+  await expect(page.getByRole("main").locator(".so-stats")).toContainText(
+    "4 types",
+  );
   const types = page
     .getByRole("main")
     .getByRole("list")

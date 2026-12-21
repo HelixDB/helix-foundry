@@ -15,6 +15,7 @@ import {
   StatusBadge,
   Tag,
   cx,
+  useMedia,
 } from "../../kit";
 import { paths } from "../../paths";
 import { Loading, canManage, useWorkspace } from "../../ui";
@@ -212,7 +213,8 @@ export function ConnectorPicker({
   onPick?: (entry: CatalogEntry) => void;
 }) {
   const [term, setTerm] = useState(""),
-    [requesting, setRequesting] = useState(false);
+    [requesting, setRequesting] = useState(false),
+    fine = useMedia("(pointer: fine)");
   const { query, kinds } = useAddableKinds({ term }),
     count = useKindCounts(),
     groups = catalogGroups(kinds);
@@ -224,7 +226,9 @@ export function ConnectorPicker({
         onChange={setTerm}
         label="Search connectors"
         placeholder="Search connectors"
-        autoFocus
+        // A keyboard starts typing at once; a phone isn't handed its
+        // keyboard over the list it came to browse.
+        autoFocus={fine}
       />
       {query.isPending ? (
         <KindTilesLoading />

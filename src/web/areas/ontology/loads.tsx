@@ -1134,7 +1134,7 @@ export function LoadsSection() {
                   key: "version",
                   label: "Version",
                   // Room for a staged load's badge, open cards and age.
-                  width: staged ? 330 : 150,
+                  width: staged ? 330 : 120,
                   sortValue: (l) => Number(loadVersion(l).slice(1)) || 0,
                   render: (l) => (
                     <span className="on-load-version">
@@ -1173,7 +1173,7 @@ export function LoadsSection() {
                 {
                   key: "statusText",
                   label: "Status",
-                  width: 130,
+                  width: 110,
                   render: (l) => {
                     const b = loadBadge(l);
                     return (
@@ -1188,14 +1188,15 @@ export function LoadsSection() {
                 {
                   key: "createdAt",
                   label: "Created",
-                  width: 120,
+                  width: 100,
                   type: "timestamp",
                   render: (l) => <RelativeTime value={l.createdAt || ""} />,
                 },
                 {
                   key: "finishedAt",
                   label: "Finished",
-                  width: 120,
+                  width: 100,
+                  hideBelow: 860,
                   type: "timestamp",
                   render: (l) =>
                     l.finishedAt ? (
@@ -1207,7 +1208,7 @@ export function LoadsSection() {
                 {
                   key: "nodes",
                   label: "Nodes",
-                  width: 90,
+                  width: 80,
                   type: "integer",
                   sortable: false,
                   render: (l) => (
@@ -1217,7 +1218,7 @@ export function LoadsSection() {
                 {
                   key: "facts",
                   label: "Facts",
-                  width: 90,
+                  width: 80,
                   type: "integer",
                   sortable: false,
                   render: (l) => (
@@ -1227,7 +1228,7 @@ export function LoadsSection() {
                 {
                   key: "jobs",
                   label: "Jobs",
-                  width: 280,
+                  width: 210,
                   grow: true,
                   sortable: false,
                   render: (l) =>
@@ -1236,7 +1237,8 @@ export function LoadsSection() {
                 {
                   key: "retention",
                   label: "Retention",
-                  width: 110,
+                  width: 100,
+                  hideBelow: 760,
                   sortValue: retentionText,
                   render: retentionText,
                 },
@@ -1244,7 +1246,7 @@ export function LoadsSection() {
                   key: "actions",
                   label: <span className="hf-sr-only">Actions</span>,
                   className: "on-actions",
-                  width: 130,
+                  width: 110,
                   sortable: false,
                   render: (l) => {
                     // Open, then a menu of what else applies to the row.

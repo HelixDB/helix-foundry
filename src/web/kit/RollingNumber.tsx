@@ -66,9 +66,11 @@ function draw(box: HTMLElement, was: string | null, text: string) {
   for (const slot of [...slots].reverse()) {
     let el = shown.get(slot.key);
     if (slot.move === "enter" || !el) {
-      if (el) leave(el, delay());
+      // In before the glyph it replaces leaves: without motion that one is
+      // removed at once, so it can't be the place to insert at.
       const fresh = cell(slot.key, slot.char);
       box.insertBefore(fresh, el ?? after);
+      if (el) leave(el, delay());
       if (move) {
         const width = fresh.getBoundingClientRect().width;
         fresh.animate(

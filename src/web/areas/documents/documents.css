@@ -255,6 +255,18 @@
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
 }
+/* A link in a row's line (Generate, Revise, version 3) reads as one. */
+.dc-doc-list small a {
+  color: var(--hf-text-2);
+  text-decoration: underline;
+  text-decoration-color: var(--hf-border-strong);
+  text-underline-offset: 2px;
+  transition: color var(--hf-duration) var(--hf-ease);
+}
+.dc-doc-list small a:hover {
+  color: var(--hf-text);
+  text-decoration-color: currentColor;
+}
 .dc-fact {
   display: flex;
   flex-wrap: wrap;
@@ -357,4 +369,12 @@
   .dc-select-bar {
     transition: none;
   }
+}
+
+/* A scan's callout (deep-read.tsx): what reading it with AI costs, or why
+   it can't, a step under why ontologies can't read it. */
+.on-card-text .dc-deep-note {
+  margin-top: 6px;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-xs);
 }

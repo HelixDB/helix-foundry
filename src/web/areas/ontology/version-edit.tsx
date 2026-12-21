@@ -320,7 +320,7 @@ export function AgentEdit({
     JSON.stringify(edits.filter((e) => ids(editItem(e))));
   return (
     <div className="on-stack">
-      <h2>Edit version</h2>
+      <h2 className="on-tab-title">Edit version</h2>
       <p>
         Change document routes, identifiers, People enrichment, rules and
         constraints. Preview the edits, then create a new version. Ask the agent

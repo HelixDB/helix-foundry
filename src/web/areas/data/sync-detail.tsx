@@ -39,7 +39,11 @@ export function SyncDetailDialog({
           </time>
           {formatRelative(iso, Date.now(), { future }) !==
             formatDate(iso, false) && (
-            <RelativeTime value={iso} prefix=" · " future={future} />
+            // Muted, under the time, so the line never breaks at a
+            // dangling "·" on a phone.
+            <small>
+              <RelativeTime value={iso} future={future} />
+            </small>
           )}
         </>
       ) : (

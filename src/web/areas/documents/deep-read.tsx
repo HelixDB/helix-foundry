@@ -81,9 +81,9 @@ export function DeepReadCallout({
         )
       }
     >
-      {offer.kind === "offer" && <p>{offer.text}</p>}
+      {offer.kind === "offer" && <p className="dc-deep-note">{offer.text}</p>}
       {offer.kind === "refused" && (
-        <p>
+        <p className="dc-deep-note">
           {offer.settings ? <SettingsLinked text={offer.text} /> : offer.text}
         </p>
       )}

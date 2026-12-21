@@ -6,6 +6,21 @@
   padding: 0;
   list-style: none;
 }
+.sg-list > li {
+  min-width: 0;
+}
+/* A card's actions go under its title where they don't fit beside it (a
+   phone), rather than widening the card past the page. */
+.sg-list .hf-panel-head {
+  flex-wrap: wrap;
+}
+.sg-list .hf-panel-head > div:first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.sg-list .hf-panel-actions {
+  flex-wrap: wrap;
+}
 .sg-facts {
   display: flex;
   flex-wrap: wrap;
@@ -13,14 +28,38 @@
   align-items: center;
   margin: 0;
 }
+/* The quotes behind a suggestion, set apart on the sunken ground, each with
+   a quiet link to its document. */
 .sg-examples {
   display: grid;
-  gap: var(--hf-space-05);
+  gap: var(--hf-space-1);
   margin: 0;
-  padding-left: 1.2em;
+  padding: var(--hf-space-15) var(--hf-space-2);
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-sunken);
+  list-style: none;
+}
+.sg-examples li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--hf-space-15);
 }
 .sg-examples q {
-  margin-right: var(--hf-space-1);
+  color: var(--hf-text);
+}
+.sg-examples a {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sg-examples a:hover,
+.sg-examples a:focus-visible {
+  color: var(--hf-text);
+}
+.sg-more {
+  justify-self: start;
 }
 .sg-run {
   margin: 0;

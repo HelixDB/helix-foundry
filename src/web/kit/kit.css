@@ -254,6 +254,10 @@
 .hf-page-header.has-tabs {
   margin-bottom: var(--hf-space-3);
 }
+/* The header's margin already spaces its tabs from their panel. */
+.hf-page-header.has-tabs + .hf-tab-panel {
+  padding-top: 0;
+}
 .hf-breadcrumbs ol {
   display: flex;
   flex-wrap: wrap;
@@ -628,15 +632,31 @@
 .hf-section {
   margin-bottom: var(--hf-space-4);
 }
+/* A head wraps its actions under the title only once the title would
+   shrink past 12rem; on a line of their own they wrap too. */
 .hf-section-head,
 .hf-panel-head {
   display: flex;
-  align-items: flex-end;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: var(--hf-space-2);
+  gap: var(--hf-space-1) var(--hf-space-2);
 }
+.hf-section-head > div:first-child,
+.hf-panel-head > div:first-child {
+  flex: 1 1 0;
+  min-width: min(12rem, 100%);
+}
+/* A section's actions sit on its heading's baseline; a ghost one at the end
+   gives back its padding, so its words meet the content's right edge. */
 .hf-section-head {
+  align-items: baseline;
   margin-bottom: var(--hf-space-15);
+}
+.hf-section-actions > .hf-btn--ghost.hf-btn--sm:last-child {
+  margin-inline-end: -11px;
+}
+.hf-section-actions > .hf-btn--ghost.hf-btn--md:last-child {
+  margin-inline-end: -14px;
 }
 .hf-section-head h2 {
   margin: 0;
@@ -657,9 +677,11 @@
 .hf-section-actions,
 .hf-panel-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .hf-panel {
   min-width: 0;
@@ -708,10 +730,23 @@
 .hf-kv-row {
   display: grid;
   grid-template-columns: minmax(96px, 38%) minmax(0, 1fr);
+  align-items: baseline;
   gap: var(--hf-space-15);
   padding: 9px 0;
   border-bottom: 1px solid var(--hf-border);
   font-size: var(--hf-text-base);
+}
+/* Rules go between rows: the last row (each column's, side by side) leaves
+   the edge to the panel or dialog around it. */
+.hf-kv-row:last-child {
+  border-bottom: 0;
+}
+@media (min-width: 801px) {
+  .hf-kv--2 > .hf-kv-row:nth-child(odd):nth-last-child(-n + 2),
+  .hf-kv--3 > .hf-kv-row:nth-child(3n + 1):nth-last-child(-n + 3),
+  .hf-kv--3 > .hf-kv-row:nth-child(3n + 1):nth-last-child(-n + 3) ~ .hf-kv-row {
+    border-bottom: 0;
+  }
 }
 .hf-kv dt {
   color: var(--hf-muted);
@@ -1410,6 +1445,7 @@
 }
 .hf-dialog-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   padding: 14px var(--hf-space-3);
@@ -1458,8 +1494,9 @@
   cursor: pointer;
 }
 /* A bare trigger; one given a button's classes keeps its border, fill,
-   color and size. */
-.hf-menu-trigger:not(.hf-btn) {
+   color and size. One class's weight, so a caller's triggerClassName (one
+   class, loaded later) restyles it. */
+.hf-menu-trigger:where(:not(.hf-btn)) {
   border: 0;
   background: none;
   color: inherit;
@@ -1784,10 +1821,14 @@
   .hf-dialog--drawer .hf-dialog-card {
     max-height: none;
   }
-  /* iOS zooms into focused fields under 16px. */
+  /* iOS zooms into focused fields under 16px; a Select in a form stands
+     as tall as the fields beside it. */
   .hf-search input,
-  .hf-field :is(input, textarea) {
+  .hf-field :is(input, textarea, .hf-select-trigger) {
     font-size: 16px;
+  }
+  .hf-field :is(input, .hf-select-trigger) {
+    min-height: 42px;
   }
 }
 

@@ -40,6 +40,37 @@
 .on-row-link:focus-visible {
   text-decoration: underline;
 }
+/* A page whose header holds its tabs: the header already spaces them from
+   the panel (as the Review page's .rv-tab). */
+.on-tabbed > .hf-tab-panel {
+  padding-top: 0;
+}
+/* A tab's own heading: it reads under the page's title, not as a second
+   one. */
+.on-tab-title {
+  margin: 0;
+  color: var(--hf-text);
+  font-family: var(--hf-font-sans);
+  font-size: var(--hf-text-lg);
+  font-weight: 600;
+  line-height: 1.4;
+}
+/* A panel whose actions go under its title where they don't fit beside it
+   (a phone), rather than squeezing it or running past the card. */
+.on-wrap-head > .hf-panel-head {
+  flex-wrap: wrap;
+}
+.on-wrap-head > .hf-panel-head > div:first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.on-wrap-head > .hf-panel-head > .hf-panel-actions {
+  flex-wrap: wrap;
+}
+/* A row link in a text column reads at the column's weight. */
+.on-row-link--plain {
+  font-weight: inherit;
+}
 /* Long text in a grid cell truncates instead of widening every column (the
    kit's grid sizes its flexible columns by their widest content). */
 .on-cell-text {
@@ -208,6 +239,11 @@
 .on-setup .on-card:not(.is-danger) .on-card-icon {
   display: none;
 }
+/* Flat in a step, its title reads under the step's own, not over it. */
+.on-setup .on-card:not(.is-danger) .on-card-text strong {
+  font-size: var(--hf-text-base);
+  font-weight: 500;
+}
 
 /* The current version over its graph. */
 .on-current-head {
@@ -232,7 +268,7 @@
   text-decoration: underline;
 }
 
-/* Graph: the schema, under a count of its types and links. */
+/* A file's head: its name or picker, and Copy. */
 .on-graph-bar {
   display: flex;
   flex-wrap: wrap;
@@ -240,10 +276,6 @@
   justify-content: space-between;
   gap: 8px 16px;
   margin-bottom: 12px;
-}
-.on-graph-count {
-  color: var(--hf-muted);
-  font-size: var(--hf-text-sm);
 }
 
 /* The agent's summary, in the suggested ontology's summary type. */
@@ -506,7 +538,9 @@
   border-top: 0;
   min-width: 180px;
 }
-.on-sources thead th small {
+/* The column's mappings or route under its source; a row count inside the
+   source line stays on that line. */
+.on-sources thead th > small {
   display: block;
   margin-top: 2px;
   color: var(--hf-muted);

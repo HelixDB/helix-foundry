@@ -259,6 +259,7 @@ export function GoalPanel({
       );
   return (
     <Panel
+      className="on-wrap-head"
       title="What do you want to understand?"
       subtitle="For help, copy the prompt into your AI agent."
       actions={
@@ -444,6 +445,7 @@ export function ConnectorPicker({
   };
   return (
     <Panel
+      className="on-wrap-head"
       title="Tables"
       subtitle={
         <>
@@ -759,6 +761,7 @@ export function EventSourcePicker({
   );
   return (
     <Panel
+      className="on-wrap-head"
       title="API sources"
       subtitle="Choose sources your agents send pieces of data to, and how each is read: its fields through mappings, or its text by entity extraction."
       padded={false}
@@ -1037,6 +1040,7 @@ export function SetPicker({
   );
   return (
     <Panel
+      className="on-wrap-head"
       title="Documents"
       subtitle={`Choose folders from Connectors: the new version reads their documents, and only theirs. Each table file (CSV, TSV, JSON, JSONL or Parquet) Foundry has read is a table of its own. Of the rest, the agent reads up to ${DOCUMENTS_PER_SET} of the newest in each folder and drafts routes for them, which say what its documents may fill.`}
       padded={false}

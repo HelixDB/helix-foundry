@@ -26,6 +26,9 @@ export function PreviewGrid({
       preview.columns.map((key) => ({
         key,
         type: source === "csv" || source === "tsv" ? "string" : undefined,
+        // A narrow least, so a file of a few columns fits its panel and
+        // only a wide one scrolls; the columns share what is left.
+        width: 100,
       })),
     [preview.columns, source],
   );

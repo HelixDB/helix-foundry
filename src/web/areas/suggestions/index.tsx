@@ -351,6 +351,7 @@ function SuggestionCard({
           <Button
             size="sm"
             variant="ghost"
+            className="sg-more"
             onClick={() => setAll(!all)}
             aria-expanded={all}
             aria-controls={examplesId}

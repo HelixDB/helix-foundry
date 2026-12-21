@@ -306,14 +306,18 @@
   max-width: 720px;
   margin-bottom: var(--hf-space-3);
 }
+/* Its fields, the tile and the read: the tile takes the height a taller
+   neighbour in the row gives, never the fields. */
 .db-tile.is-editing {
+  grid-template-rows: auto 1fr auto;
+  align-content: start;
   padding: 10px;
   border: 1px dashed var(--hf-border-strong);
   border-radius: var(--hf-radius-lg);
 }
 .db-tile-edit {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(14rem, 16rem);
   gap: 8px;
 }
 .db-tile-edit .hf-field {
@@ -374,6 +378,12 @@
 
 /* The Share menu's trigger is a primary button: the kit's menu trigger
    resets a button's fill and colour, so they are set again here. */
+/* The Share menu's headers say who a link reaches: in full, never cut. */
+.db-share-menu .hf-menu-header small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
 .db-share-trigger.hf-btn--primary {
   background: var(--hf-ink);
   color: var(--hf-on-ink);

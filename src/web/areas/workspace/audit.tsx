@@ -197,7 +197,7 @@ function AuditLog() {
       key: "time",
       label: "Time",
       type: "string",
-      width: 100,
+      width: 96,
       sortable: false,
       render: (e) => (e.time ? <RelativeTime value={e.time} /> : <NoValue />),
     },
@@ -221,7 +221,7 @@ function AuditLog() {
       key: "action",
       label: "Action",
       type: "string",
-      width: 240,
+      width: 200,
       grow: true,
       sortable: false,
       render: (e) => actionLabel(e),
@@ -230,7 +230,10 @@ function AuditLog() {
       key: "resource",
       label: "Resource",
       type: "string",
-      width: 190,
+      width: 200,
+      grow: true,
+      // A phone keeps when, who and what; the event's dialog has the rest.
+      hideBelow: 640,
       sortable: false,
       render: (e) => {
         const to = resourcePath(e),
@@ -257,7 +260,8 @@ function AuditLog() {
       key: "area",
       label: "Area",
       type: "string",
-      width: 110,
+      width: 120,
+      hideBelow: 760,
       sortable: false,
       render: (e) => (
         <Tag>{AREA_LABELS[e.area || "FOUNDRY_AUDIT_AREA_UNSPECIFIED"]}</Tag>
@@ -336,10 +340,10 @@ function AuditLog() {
               <DropdownMenu
                 label="Export"
                 align="end"
-                triggerClassName="hf-btn hf-btn--secondary hf-btn--sm"
+                triggerClassName="hf-btn hf-btn--secondary hf-btn--md"
                 trigger={
                   <>
-                    <Download size={14} aria-hidden />
+                    <Download size={15} aria-hidden />
                     Export
                   </>
                 }
@@ -461,6 +465,7 @@ function AuditLog() {
         ) : (
           <div data-replay-block>
             <DataGrid<FoundryAuditEvent>
+              className="wk-audit-grid"
               label="Audit log"
               rows={events}
               columns={columns}
@@ -677,7 +682,9 @@ function EventDialog({
               value: <CopyableId value={e.id} name="event ID" />,
             },
             ...Object.entries(e.fields || {}).map(([k, v]) => ({
-              label: fieldLabel(k),
+              // A label starts as a sentence does (fieldLabel's words are
+              // also read mid-sentence).
+              label: fieldLabel(k).replace(/^./, (c) => c.toUpperCase()),
               value: v,
               mono: true,
             })),

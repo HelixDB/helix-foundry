@@ -326,14 +326,13 @@ export function DocumentsTree({ onNavigate }: { onNavigate?: () => void }) {
           ))}
         </div>
       ) : failed ? (
-        <p className="dt-note">
+        <div className="dt-note dx-failed">
           <span role="alert">
             Couldn’t load the documents.{" "}
             {errorText(sets.error ?? documents.error)}
-          </span>{" "}
+          </span>
           <Button
             size="sm"
-            variant="ghost"
             onClick={() => {
               void sets.refetch();
               void documents.refetch();
@@ -341,7 +340,7 @@ export function DocumentsTree({ onNavigate }: { onNavigate?: () => void }) {
           >
             Retry
           </Button>
-        </p>
+        </div>
       ) : !folders.length ? (
         <p className={cx("dx-none", files.over === "documents" && "is-over")}>
           {term ? (

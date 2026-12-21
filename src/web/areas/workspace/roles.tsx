@@ -126,11 +126,11 @@ function RolesForm({
                   {a.label}
                   <small>{a.covers}</small>
                 </th>
-                <td>
+                <td data-role="Owner">
                   <span className="wk-roles-fixed">Edit</span>
                 </td>
                 {ROLES.map((r) => (
-                  <td key={r.key}>
+                  <td key={r.key} data-role={r.label}>
                     <Select
                       label={`${r.label}s: ${a.label}`}
                       value={draft[r.key][a.key]}

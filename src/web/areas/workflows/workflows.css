@@ -169,9 +169,18 @@ button.wf-card:hover {
 .wf-strip-cell.is-alert .wf-strip-value {
   color: var(--hf-danger-text);
 }
+/* The figure, and beside it how it moved from the window before. */
+.wf-card-figure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--hf-space-1);
+  min-width: 0;
+}
 .wf-change {
-  margin-right: var(--hf-space-1);
+  font-size: var(--hf-text-sm);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .wf-change.is-good {
   color: var(--hf-success-text);

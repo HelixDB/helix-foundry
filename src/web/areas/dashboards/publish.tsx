@@ -136,6 +136,7 @@ export function ShareMenu({
     <DropdownMenu
       label="Share"
       align="end"
+      className="db-share-menu"
       triggerClassName="hf-btn hf-btn--primary hf-btn--md db-share-trigger"
       trigger={
         <>
@@ -158,7 +159,7 @@ export function ShareMenu({
             title="Public link"
             subtitle={
               !state
-                ? "For people outside the workspace, no sign-in"
+                ? "Anyone with the link, no sign-in needed"
                 : !state.live
                   ? // A link that shows nothing says why, never "on".
                     `Off: ${state.detail}`

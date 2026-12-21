@@ -138,7 +138,7 @@ export function VersionsSection() {
                   r.row.kind === "failed" ? (
                     <Link
                       to={r.to}
-                      className="on-row-link on-cell-text"
+                      className="on-row-link on-row-link--plain on-cell-text"
                       title={[r.titleText, r.row.generation.error]
                         .filter(Boolean)
                         .join(": ")}

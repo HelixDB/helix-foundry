@@ -333,8 +333,8 @@ export function ImpactCards({
         const body = (
           <>
             <span className="wf-card-label">{m.label}</span>
-            <span className="wf-card-value">{value.text}</span>
-            <span className="wf-card-detail">
+            <span className="wf-card-figure">
+              <span className="wf-card-value">{value.text}</span>
               {change && change.tone !== "flat" && (
                 <span
                   className={`wf-change is-${change.tone}`}
@@ -343,6 +343,8 @@ export function ImpactCards({
                   {change.text}
                 </span>
               )}
+            </span>
+            <span className="wf-card-detail">
               {metricDetail(key, t, value.few)}
             </span>
           </>
@@ -401,7 +403,7 @@ export function TrendPanel({
   // The plot is the chart less its y axis (60px) and margins.
   const ticks = dayTicks(
     series.map((d) => d.date),
-    width - 46,
+    width - 66,
   );
   const axis = {
     stroke: "var(--hf-border)",
@@ -461,7 +463,7 @@ export function TrendPanel({
             <BarChart
               data={days}
               aria-label="Runs a day by verdict: arrow keys move between days"
-              margin={{ top: 4, right: 4, bottom: 0, left: -18 }}
+              margin={{ top: 4, right: 24, bottom: 0, left: -18 }}
               barCategoryGap={2}
             >
               <CartesianGrid
@@ -585,7 +587,7 @@ export function TrendPanel({
           <AreaChart
             data={series}
             aria-label={`${m.label} by day: arrow keys move between days`}
-            margin={{ top: 4, right: 4, bottom: 0, left: -18 }}
+            margin={{ top: 4, right: 24, bottom: 0, left: -18 }}
           >
             <CartesianGrid
               vertical={false}
@@ -723,8 +725,8 @@ export function StatStrip({ data }: { data: FoundryWorkflowInsights }) {
             className={cx("wf-strip-cell", c.alert && "is-alert")}
           >
             <dt>{c.label}</dt>
-            <dd className="wf-strip-value">{c.value}</dd>
-            <dd className="wf-strip-detail">
+            <dd className="wf-card-figure">
+              <span className="wf-strip-value">{c.value}</span>
               {c.change && c.change.tone !== "flat" && (
                 <span
                   className={`wf-change is-${c.change.tone}`}
@@ -733,8 +735,8 @@ export function StatStrip({ data }: { data: FoundryWorkflowInsights }) {
                   {c.change.text}
                 </span>
               )}
-              {c.detail}
             </dd>
+            <dd className="wf-strip-detail">{c.detail}</dd>
           </div>
         ))}
       </dl>

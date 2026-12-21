@@ -81,7 +81,7 @@ function FeedbackDialog({ onClose }: { onClose: () => void }) {
             );
             trackEvent("feedback_sent", { kind });
             if (how === "sent")
-              notify("Thanks. Your feedback is with the Helix team");
+              notify("Thanks. Your feedback is with the Helix team.");
             onClose();
           } catch (err) {
             setError(errorText(err));

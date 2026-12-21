@@ -122,7 +122,7 @@ export function ObservabilityPage() {
         >
           <Panel>
             <KeyValue
-              columns={3}
+              columns={2}
               items={view.rows.map((r) => ({
                 label: r.label,
                 value: r.spent + (r.cap?.of ? " " + r.cap.of : ""),

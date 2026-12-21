@@ -128,7 +128,7 @@ import { accountLine, needsSignIn } from "./sign-ins";
 
 const crumbs = [{ label: "Connectors", to: paths.data() }];
 // The sync history's columns; Details takes what the panel has left.
-const COL = 120;
+const COL = 108;
 
 // What a connector's settings say, never its credential: one connected by
 // signing in says whose access it reads with instead, and for GitHub where

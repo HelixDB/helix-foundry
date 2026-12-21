@@ -993,31 +993,18 @@
 }
 
 /* The runs' figures and chart (runs-overview.tsx). */
-.au-overview {
+.au-overview-body {
   display: grid;
   gap: var(--hf-space-15);
-  margin-bottom: var(--hf-space-3);
 }
 /* Another window reading: the last one's numbers stay, a little quieter,
    once it takes long enough to notice. */
-.au-overview :is(.au-stats, .au-chart) {
+.au-overview-body :is(.au-stats, .au-chart) {
   transition: opacity 160ms var(--hf-ease);
 }
-.au-overview[aria-busy="true"] :is(.au-stats, .au-chart) {
+.au-overview-body[aria-busy="true"] :is(.au-stats, .au-chart) {
   opacity: 0.6;
   transition-delay: 200ms;
-}
-.au-overview-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--hf-space-1);
-}
-.au-overview-head h2 {
-  margin: 0;
-  font-size: var(--hf-text-md);
-  font-weight: 600;
 }
 .au-stats {
   display: grid;
@@ -1050,11 +1037,10 @@
   line-height: 1.25;
 }
 .au-stat-note {
-  overflow: hidden;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.45;
+  text-wrap: pretty;
 }
 .au-stat.is-failed .au-stat-value {
   color: var(--hf-danger-text);
@@ -1447,6 +1433,11 @@
 .au-side-facts {
   padding-top: var(--hf-space-15);
   border-top: 1px solid var(--hf-border);
+}
+/* The next section draws the line under the facts. */
+.au-side-facts .hf-kv-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 .au-last-runs {
   display: grid;
@@ -2136,6 +2127,7 @@
 }
 .au-wf {
   --au-wf-cols: minmax(0, clamp(150px, 34%, 300px)) minmax(0, 1fr) 52px;
+  container: au-wf / inline-size;
   display: grid;
   padding: 0 var(--hf-space-15);
 }
@@ -2175,6 +2167,12 @@
 }
 .au-wf-mark[data-edge="end"] {
   transform: translate(-100%, -50%);
+}
+/* A narrow track keeps every other mark, so none touch. */
+@container au-wf (max-width: 560px) {
+  .au-wf-mark:nth-child(even) {
+    display: none;
+  }
 }
 .au-wf-grid {
   position: absolute;

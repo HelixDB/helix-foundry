@@ -146,7 +146,7 @@ export function DocumentsPage() {
                   )}
                   <span className="dt-set-text">
                     <strong>{label}</strong>
-                    <span>
+                    <span title={s.description || undefined}>
                       {plural(held, "document")} ·{" "}
                       {readersText(label, readers, name)}
                       {s.description ? ` ${s.description}` : ""}

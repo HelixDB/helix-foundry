@@ -785,10 +785,21 @@ function gridColumn(t: TypeNaming, c: Column): GridColumn<GridRow> {
         );
       },
     };
+  const label = fieldName(c.key),
+    type = KIND[c.type] || "string";
   return {
     key: c.key,
-    label: fieldName(c.key),
-    type: KIND[c.type] || "string",
+    label,
+    type,
+    // A number or a flag is narrow, but its header (name, type icon and
+    // sort arrow) still reads whole; a time reads whole with its seconds
+    // and zone.
+    width:
+      type === "integer" || type === "number" || type === "boolean"
+        ? Math.max(110, label.length * 8 + 56)
+        : type === "timestamp"
+          ? 236
+          : undefined,
     render: (r) => {
       const v = r.$row.props[c.key];
       if (c.role !== "key" && (c.type === "datetime" || c.type === "date") && v)

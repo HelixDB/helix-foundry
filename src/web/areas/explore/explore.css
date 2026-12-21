@@ -1788,6 +1788,21 @@
 .ex-overlay.is-bottom {
   bottom: 12px;
 }
+/* A phone (the explorer's own mobile mode, under 768px: useExplorerLayout):
+   the canvas's count and its actions take the top's whole width (on one
+   line), and what the explorer is reading shows above the toolbar instead
+   of beside them. */
+@media (max-width: 767px) {
+  .ex-overlay.is-top-left {
+    right: 12px;
+  }
+  .ex-overlay.is-top-right {
+    top: auto;
+    right: auto;
+    bottom: 64px;
+    left: 12px;
+  }
+}
 .ex-overlay.is-left {
   left: 12px;
 }
@@ -2208,4 +2223,9 @@
   background: var(--hf-selected);
   color: var(--hf-text);
   font-weight: 550;
+}
+
+/* An entity's page: its header already spaces its tabs from the panel. */
+.ex-tabbed > .hf-tab-panel {
+  padding-top: 0;
 }

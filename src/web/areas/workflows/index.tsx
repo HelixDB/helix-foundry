@@ -421,7 +421,7 @@ export function WorkflowsPage() {
                     label: "Claims grounded",
                     type: "string",
                     align: "right",
-                    width: 120,
+                    width: 160,
                     sortValue: (w) =>
                       INSIGHT_METRICS.backed.value(
                         segments.get(w.id)?.totals,
@@ -434,7 +434,7 @@ export function WorkflowsPage() {
                     label: "Misleading",
                     type: "string",
                     align: "right",
-                    width: 100,
+                    width: 124,
                     sortValue: (w) =>
                       verdictRuns(segments.get(w.id)?.totals, "misleading"),
                     render: (w) => {
@@ -458,7 +458,7 @@ export function WorkflowsPage() {
                     key: "lastRunAt",
                     label: "Last run",
                     type: "string",
-                    width: 100,
+                    width: 110,
                     sortValue: (w) => w.lastRunAt || "",
                     render: (w) => (
                       <span className="on-muted">

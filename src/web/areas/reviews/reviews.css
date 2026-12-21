@@ -468,9 +468,9 @@
 }
 .rv-keys div {
   display: grid;
-  grid-template-columns: 88px 1fr;
-  align-items: center;
-  gap: 8px;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
 }
 .rv-keys dt,
 .rv-keys dd {

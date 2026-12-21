@@ -377,6 +377,20 @@
   .ak-bar > .hf-tag {
     display: none;
   }
+  /* So does its title, cut to a letter or two beside them: the thread's
+     first message heads the conversation. It stays the page's heading for a
+     screen reader. */
+  .ak-bar-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .ak-bar .hf-filter-select {
+    flex: 1 1 auto;
+  }
 }
 /* The as-of date: the label draws the box, as for the pickers. */
 .ak-as-of input {
@@ -388,6 +402,16 @@
   color: var(--hf-text);
   font: inherit;
   font-size: var(--hf-text-base);
+}
+/* The field draws no box of its own: the label around it does, so the label
+   shows the focus as every text field does (its border and a soft halo). */
+.ak-as-of:has(input:focus-visible) {
+  border-color: var(--hf-focus);
+  outline: 3px solid color-mix(in srgb, var(--hf-focus) 20%, transparent);
+  outline-offset: 0;
+}
+.ak-as-of input:focus-visible {
+  outline: none;
 }
 /* Positioned, so absolutely placed descendants (screen reader text) stay
    inside the scroller instead of stretching the page. */
@@ -722,6 +746,29 @@ button.ak-call-head:hover {
   background: var(--hf-accent-soft);
   border-radius: var(--hf-radius-sm);
 }
+/* In a narrow column (Founder's dock, a phone) what a step returned takes a
+   line of its own under what it was asked, so neither is cut to a letter. */
+.ak-calls {
+  container-type: inline-size;
+}
+@container (max-width: 520px) {
+  .ak-call-head {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .ak-call-what {
+    flex-basis: 0;
+  }
+  .ak-call-result {
+    order: 6;
+    flex-basis: 100%;
+    max-width: none;
+    padding-left: 44px;
+  }
+  .ak-call.is-end .ak-call-result {
+    padding-left: 22px;
+  }
+}
 .ak-call-note {
   margin: 0;
   padding: 0 8px 4px 58px;
@@ -811,7 +858,8 @@ button.ak-call-head:hover {
    title (two lines at most); the last, "+N more", shows the rest. */
 .ak-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  /* Two a row in a phone's column, rather than three stacked full width. */
+  grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
   gap: var(--hf-space-1);
   min-width: 0;
   margin: 0;
@@ -911,7 +959,9 @@ button.ak-card:hover {
 .ak-cite {
   vertical-align: 1px;
 }
-.ak-chip {
+/* Scoped under its menu: the kit's bare trigger (.hf-menu-trigger:not(.hf-btn))
+   would otherwise take its border and fill. */
+.ak-cite .ak-chip {
   display: inline-flex;
   align-items: center;
   max-width: 22ch;
@@ -935,23 +985,23 @@ button.ak-card:hover {
 /* A finger's target: its text clips, so its hit area can't grow past its
    box; on a touch screen the chip is WCAG's 24px, which the line holds. */
 @media (pointer: coarse) {
-  .ak-chip {
+  .ak-cite .ak-chip {
     height: 24px;
     padding: 0 8px;
   }
 }
-.ak-chip:hover,
-.ak-chip:focus-visible,
-.ak-chip[aria-expanded="true"] {
+.ak-cite .ak-chip:hover,
+.ak-cite .ak-chip:focus-visible,
+.ak-cite .ak-chip[aria-expanded="true"] {
   border-color: var(--hf-border-strong);
   background: var(--hf-hover);
   color: var(--hf-text);
 }
-.ak-chip:focus-visible {
+.ak-cite .ak-chip:focus-visible {
   outline: 2px solid var(--hf-focus);
   outline-offset: 1px;
 }
-.ak-chip:disabled {
+.ak-cite .ak-chip:disabled {
   cursor: default;
 }
 /* A chip's menu: each source's mark, app and title, and its page at the

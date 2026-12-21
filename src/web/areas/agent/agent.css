@@ -894,10 +894,13 @@ summary.ag-work-head:focus-visible {
   list-style: none;
   overflow: hidden;
 }
+/* Its tag, its text and its actions in columns, so a second line of text
+   starts under the first rather than under the tag. The tag and the first
+   line sit on the 28px actions' centre line. */
 .ag-queued {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
   gap: var(--hf-space-1);
   min-width: 0;
   padding: 5px 6px 5px 12px;
@@ -907,7 +910,7 @@ summary.ag-work-head:focus-visible {
 }
 .ag-queued-text {
   display: -webkit-box;
-  margin: 0;
+  margin: 4px 0;
   overflow: hidden;
   color: var(--hf-text-2);
   font-size: var(--hf-text-sm);
@@ -925,7 +928,7 @@ summary.ag-work-head:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-right: 2px;
+  margin-top: 5px;
   padding: 0 7px;
   border-radius: var(--hf-radius-pill);
   background: var(--hf-sunken);
@@ -937,6 +940,7 @@ summary.ag-work-head:focus-visible {
 }
 .ag-queued-acts {
   display: flex;
+  align-self: center;
   gap: 2px;
 }
 /* A queued message in place: its field, ringed while it has the focus. */

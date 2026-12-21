@@ -51,6 +51,25 @@ const EGRESS_IPS = (process.env.NEXT_PUBLIC_HELIX_EGRESS_IPS || "")
   .map((ip) => ip.trim())
   .filter(Boolean);
 
+// A guide's commands to run, with a Copy button in their corner: copying
+// them whole is what each step asks for.
+function Code({ children }: { children: string }) {
+  return (
+    <div className="dc-code">
+      <pre>{children}</pre>
+      <CopyButton
+        size="sm"
+        variant="ghost"
+        className="dc-code-copy"
+        text={children}
+        what="the commands"
+      >
+        Copy
+      </CopyButton>
+    </div>
+  );
+}
+
 // Helix's outbound addresses (as /32s with `cidr`), ending a sentence with
 // `end` and a Copy button; where the stamp names none, words for them. A
 // local build reaches a hosted database from this computer's own public
@@ -84,6 +103,7 @@ function HelixAddresses({
       <CopyButton
         size="sm"
         variant="ghost"
+        className="dc-inline-copy"
         text={shown.join(", ")}
         what="Helix’s addresses"
       >
@@ -997,13 +1017,13 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
           " (the key’s client_id)"
         )}{" "}
         with these scopes:
-        <pre>
+        <Code>
           {[
             "https://www.googleapis.com/auth/drive.readonly",
             "https://www.googleapis.com/auth/calendar.readonly",
             "https://www.googleapis.com/auth/admin.directory.user.readonly",
           ].join(",")}
-        </pre>
+        </Code>
       </li>
       <li>
         Paste the JSON key below, and an admin’s email as Acts as. Foundry reads
@@ -1077,7 +1097,7 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
             Microsoft’s guide
           </External>
           ):
-          <pre>{m365SiteGrant(form)}</pre>
+          <Code>{m365SiteGrant(form)}</Code>
         </li>
       )}
       <li>
@@ -1185,7 +1205,7 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
   postgres: (form) => (
     <>
       <p>Run this as an administrator, replacing the database and password:</p>
-      <pre>{readOnlyUser(sqlForm(form))}</pre>
+      <Code>{readOnlyUser(sqlForm(form))}</Code>
       {form.kind === "postgres" && form.cdc && (
         <PostgresLog form={sqlForm(form)} />
       )}
@@ -1195,7 +1215,7 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
   mysql: (form) => (
     <>
       <p>Run this as an administrator, replacing the database and password:</p>
-      <pre>{readOnlyUser(sqlForm(form))}</pre>
+      <Code>{readOnlyUser(sqlForm(form))}</Code>
       {form.kind === "mysql" && form.cdc && (
         <p>
           Change data capture also needs the binary log on, with{" "}
@@ -1231,8 +1251,8 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
               </External>
               ):
             </p>
-            <pre>{`CREATE USER foundry_readonly WITH PASSWORD = 'Choose-a-passw0rd';
-GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</pre>
+            <Code>{`CREATE USER foundry_readonly WITH PASSWORD = 'Choose-a-passw0rd';
+GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</Code>
             <p>
               Allow Helix’s addresses under the server’s{" "}
               <strong>Networking</strong> › <strong>Firewall rules</strong> (
@@ -1250,10 +1270,10 @@ GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</pre>
               (on Azure SQL Managed Instance, run <code>CREATE LOGIN</code> in{" "}
               <code>master</code>):
             </p>
-            <pre>{`CREATE LOGIN foundry_readonly WITH PASSWORD = 'choose-a-password';
+            <Code>{`CREATE LOGIN foundry_readonly WITH PASSWORD = 'choose-a-password';
 USE ${sqlForm(form).database};
 CREATE USER foundry_readonly FOR LOGIN foundry_readonly;
-GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</pre>
+GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</Code>
             {mi ? (
               <p>
                 On the Managed Instance’s <strong>Security</strong> ›{" "}
@@ -1374,12 +1394,12 @@ GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</pre>
         </External>
         ):
       </p>
-      <pre>{`use admin
+      <Code>{`use admin
 db.createUser({
   user: "foundry",
   pwd: passwordPrompt(),
   roles: [{ role: "read", db: "app" }]
-})`}</pre>
+})`}</Code>
       <p>
         Paste the connection string here; a password in it is taken out and kept
         apart. Each collection becomes a table keyed by <code>_id</code>, its
@@ -1660,8 +1680,8 @@ db.createUser({
         ) and reads through Snowflake’s SQL API. Make the key pair, without a
         passphrase:
       </p>
-      <pre>{`openssl genrsa 2048 | openssl pkcs8 -topk8 -nocrypt -out foundry_key.p8
-openssl rsa -in foundry_key.p8 -pubout -out foundry_key.pub`}</pre>
+      <Code>{`openssl genrsa 2048 | openssl pkcs8 -topk8 -nocrypt -out foundry_key.p8
+openssl rsa -in foundry_key.p8 -pubout -out foundry_key.pub`}</Code>
       <p>
         Then, as an administrator in a worksheet in{" "}
         <External href="https://app.snowflake.com">Snowsight</External>, make a
@@ -1669,7 +1689,7 @@ openssl rsa -in foundry_key.p8 -pubout -out foundry_key.pub`}</pre>
         pasting the public key without its BEGIN and END lines (dynamic and
         Iceberg tables take grants of their own):
       </p>
-      <pre>{`CREATE WAREHOUSE FOUNDRY_XS WAREHOUSE_SIZE = XSMALL
+      <Code>{`CREATE WAREHOUSE FOUNDRY_XS WAREHOUSE_SIZE = XSMALL
   AUTO_SUSPEND = 60 AUTO_RESUME = TRUE INITIALLY_SUSPENDED = TRUE;
 CREATE ROLE FOUNDRY_READER;
 GRANT USAGE ON WAREHOUSE FOUNDRY_XS TO ROLE FOUNDRY_READER;
@@ -1685,7 +1705,7 @@ GRANT SELECT ON FUTURE ICEBERG TABLES IN DATABASE ANALYTICS TO ROLE FOUNDRY_READ
 CREATE USER FOUNDRY TYPE = SERVICE DEFAULT_ROLE = FOUNDRY_READER
   DEFAULT_SECONDARY_ROLES = () DEFAULT_WAREHOUSE = FOUNDRY_XS
   RSA_PUBLIC_KEY = 'MIIBIjANBgkqh…';
-GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
+GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</Code>
       <p>
         A schema with future grants of its own ignores the database’s: run{" "}
         <code>
@@ -1732,7 +1752,7 @@ GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
         <code>ADMIN</code> in an Autonomous Database, replacing the password and
         the schema:
       </p>
-      <pre>{`CREATE USER foundry IDENTIFIED BY "choose-a-password";
+      <Code>{`CREATE USER foundry IDENTIFIED BY "choose-a-password";
 GRANT CREATE SESSION TO foundry;
 -- 23ai and later: every table of the schema, new ones too
 GRANT READ ANY TABLE ON SCHEMA app TO foundry;
@@ -1742,7 +1762,7 @@ BEGIN
     EXECUTE IMMEDIATE 'GRANT READ ON APP."' || t.table_name || '" TO foundry';
   END LOOP;
 END;
-/`}</pre>
+/`}</Code>
       <p>
         <strong>Autonomous Database</strong> connects with TLS and no wallet. On
         its Details page, under Network: next to{" "}
@@ -1818,10 +1838,10 @@ END;
               needs 8 to 64 characters, with an upper-case letter, a lower-case
               letter and a digit):
             </p>
-            <pre>{`CREATE USER foundry_reader PASSWORD 'Choose-a-passw0rd';
+            <Code>{`CREATE USER foundry_reader PASSWORD 'Choose-a-passw0rd';
 GRANT USAGE ON SCHEMA ${schema} TO foundry_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA ${schema} TO foundry_reader;
-ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO foundry_reader;`}</pre>
+ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO foundry_reader;`}</Code>
           </>
         )}
         <p>
@@ -1945,7 +1965,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO foundry_r
             {sp ? ", naming the service principal by its client ID" : ""}:
           </li>
         </ol>
-        <pre>
+        <Code>
           {(catalogs.length ? catalogs : ["main"])
             .map(
               (c) => `GRANT USE CATALOG ON CATALOG \`${c}\` TO \`${who}\`;
@@ -1953,7 +1973,7 @@ GRANT USE SCHEMA ON CATALOG \`${c}\` TO \`${who}\`;
 GRANT SELECT ON CATALOG \`${c}\` TO \`${who}\`;`,
             )
             .join("\n")}
-        </pre>
+        </Code>
         <p>
           Grants on the catalog cover the schemas and tables made later too (
           <External href="https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/">
@@ -1992,10 +2012,10 @@ GRANT SELECT ON CATALOG \`${c}\` TO \`${who}\`;`,
         as an administrator such as DBADMIN, make a read-only user, replacing
         the schema and password:
       </p>
-      <pre>{`CREATE USER FOUNDRY PASSWORD "Choose-a-password1"
+      <Code>{`CREATE USER FOUNDRY PASSWORD "Choose-a-password1"
   NO FORCE_FIRST_PASSWORD_CHANGE;
 ALTER USER FOUNDRY DISABLE PASSWORD LIFETIME;
-GRANT SELECT ON SCHEMA SALES TO FOUNDRY;`}</pre>
+GRANT SELECT ON SCHEMA SALES TO FOUNDRY;`}</Code>
       <p>
         An HDI container’s schema (a CAP or HANA Cloud app’s) refuses that
         grant: its owner grants it through the container’s API instead, as the
@@ -2005,12 +2025,12 @@ GRANT SELECT ON SCHEMA SALES TO FOUNDRY;`}</pre>
         </External>
         ):
       </p>
-      <pre>{`CREATE LOCAL TEMPORARY COLUMN TABLE #PRIVILEGES LIKE _SYS_DI.TT_SCHEMA_PRIVILEGES;
+      <Code>{`CREATE LOCAL TEMPORARY COLUMN TABLE #PRIVILEGES LIKE _SYS_DI.TT_SCHEMA_PRIVILEGES;
 INSERT INTO #PRIVILEGES (PRIVILEGE_NAME, PRINCIPAL_SCHEMA_NAME, PRINCIPAL_NAME)
   VALUES ('SELECT', '', 'FOUNDRY');
 CALL "<CONTAINER>#DI".GRANT_CONTAINER_SCHEMA_PRIVILEGES(
   #PRIVILEGES, _SYS_DI.T_NO_PARAMETERS, ?, ?, ?);
-DROP TABLE #PRIVILEGES;`}</pre>
+DROP TABLE #PRIVILEGES;`}</Code>
       <p>
         Grant each schema to read, or leave Schemas blank to read every schema
         the user can (never SAP’s own). Helix reads tables, not views. To read a
@@ -2166,9 +2186,9 @@ DROP TABLE #PRIVILEGES;`}</pre>
         (Cloud asks for at least 12 characters, mixing cases, digits and
         symbols):
       </p>
-      <pre>{`CREATE USER foundry_reader IDENTIFIED BY 'choose-a-Long-password-1'
+      <Code>{`CREATE USER foundry_reader IDENTIFIED BY 'choose-a-Long-password-1'
   SETTINGS readonly = 2;
-GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
+GRANT SELECT ON analytics.* TO foundry_reader;`}</Code>
       <p>
         The grant lets it only read. <code>readonly = 2</code> refuses writes
         and lets Helix set how ClickHouse writes its answers, which{" "}
@@ -2824,14 +2844,14 @@ function PostgresLog({
         Change data capture reads the write-ahead log. {wal} Then let the user
         replicate and, as the tables’ owner, publish the tables to sync:
       </p>
-      <pre>
+      <Code>
         {[
           replication,
           `CREATE PUBLICATION ${form.publication} FOR TABLE ${form.schema}.orders, ${form.schema}.customers;`,
         ]
           .filter(Boolean)
           .join("\n")}
-      </pre>
+      </Code>
       <p>
         Cap the log a stopped connection keeps with{" "}
         <code>max_slot_wal_keep_size</code> (such as <code>50GB</code>): if
@@ -2997,7 +3017,7 @@ const providerGuides: Record<
           SQL Editor
         </External>
         , make a read-only role:
-        <pre>{readOnlyUser(form)}</pre>
+        <Code>{readOnlyUser(form)}</Code>
       </li>
       {form.cdc ? (
         <>
@@ -3074,7 +3094,7 @@ const providerGuides: Record<
         the <strong>SQL Editor</strong> and, on the branch and database to
         import, make a read-only role. Neon refuses a password of under 60 bits
         of entropy: use 12 or more mixed characters.
-        <pre>{readOnlyUser(form, "Choose-a-l0ng-Passw0rd")}</pre>
+        <Code>{readOnlyUser(form, "Choose-a-l0ng-Passw0rd")}</Code>
       </li>
       <li>
         Click <strong>Connect</strong> on the project’s dashboard, choose the
@@ -3122,7 +3142,7 @@ const providerGuides: Record<
     <ol>
       <li>
         Connect as the master user and make a read-only user:
-        <pre>{readOnlyUser(form)}</pre>
+        <Code>{readOnlyUser(form)}</Code>
       </li>
       <li>
         In the{" "}
@@ -3168,7 +3188,7 @@ const providerGuides: Record<
           ). Keep <code>binlog_format</code> <code>ROW</code> and{" "}
           <code>binlog_row_image</code> <code>FULL</code>, and keep the log a
           day:
-          <pre>{`CALL mysql.rds_set_configuration('binlog retention hours', 24);`}</pre>
+          <Code>{`CALL mysql.rds_set_configuration('binlog retention hours', 24);`}</Code>
         </li>
       )}
       <li>
@@ -3207,7 +3227,7 @@ const providerGuides: Record<
         Connect as the{" "}
         <code>{form.kind === "postgres" ? "postgres" : "root"}</code> user and
         make a read-only user:
-        <pre>{readOnlyUser(form)}</pre>
+        <Code>{readOnlyUser(form)}</Code>
       </li>
       {form.cdc && form.kind === "postgres" && (
         <li>
@@ -3278,7 +3298,7 @@ const providerGuides: Record<
     <ol>
       <li>
         Connect as the server’s administrator and make a read-only user:
-        <pre>{readOnlyUser(form)}</pre>
+        <Code>{readOnlyUser(form)}</Code>
       </li>
       {form.cdc && form.kind === "postgres" && (
         <li>

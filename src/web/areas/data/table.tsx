@@ -123,7 +123,8 @@ export function SyncedTablePage({
               {
                 key: "name",
                 label: "Column",
-                width: typed ? 226 : 340,
+                width: 180,
+                grow: true,
                 render: (r) => (
                   <span className="dc-clip hf-mono" title={r.name}>
                     {r.name}
@@ -135,7 +136,7 @@ export function SyncedTablePage({
                     {
                       key: "type",
                       label: "Type",
-                      width: 226,
+                      width: 160,
                       render: (r: ConnectorColumn) => {
                         const text =
                           (r.type || "—") + (r.nullable ? " · nullable" : "");
@@ -152,7 +153,7 @@ export function SyncedTablePage({
               {
                 key: "key",
                 label: "Key",
-                width: typed ? 226 : 340,
+                width: 200,
                 sortable: false,
                 render: (r) => {
                   const fk = links.find((l) => l.column === r.name);

@@ -603,7 +603,7 @@ function Entity({
   // Why the rules couldn't say which rules it breaks now, if they couldn't.
   const liveFailed = rulesRead?.errors.find((e) => e.part === "violations");
   return (
-    <Page>
+    <Page className="ex-tabbed">
       <PageHeader
         breadcrumbs={[...crumbs, { label: name }]}
         eyebrow={e.type}

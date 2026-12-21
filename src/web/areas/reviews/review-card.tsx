@@ -4,6 +4,7 @@
 // line and the verifier's score. A walkthrough card asks one question, says
 // what Founder suggests and what a choice does, then offers the choices, each
 // a button that also has a key (./keys.ts). Members read it, settling nothing.
+import "../explore/explore.css";
 import {
   useEffect,
   useId,
