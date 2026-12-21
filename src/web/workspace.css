@@ -348,6 +348,9 @@ body {
   color: var(--hf-text);
 }
 html {
+  /* The page is the scroller: its scrollbar's room is kept from the start,
+     so a page that grows tall enough to scroll never shifts sideways. */
+  scrollbar-gutter: stable;
   letter-spacing: var(--hf-tracking);
   font-variation-settings: "wdth" var(--hf-width);
 }

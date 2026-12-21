@@ -10,6 +10,7 @@ import {
   EmptyState,
   SearchInput,
   Segmented,
+  Skeleton,
   SourceLogo,
   StatusBadge,
   Tag,
@@ -226,7 +227,7 @@ export function ConnectorPicker({
         autoFocus
       />
       {query.isPending ? (
-        <Loading />
+        <KindTilesLoading />
       ) : query.error ? (
         <p role="alert" className="error-box">
           {errorText(query.error)}
@@ -515,5 +516,23 @@ export function ConnectData({
         <ConnectorPicker onPick={setEntry} />
       )}
     </Dialog>
+  );
+}
+
+// The picker's shape while the kinds are read: tiles where tiles will be, so
+// nothing moves when they come and a fresh page never shows a lone spinner.
+function KindTilesLoading() {
+  return (
+    <div className="dc-tiles" role="status" aria-label="Loading connectors">
+      {Array.from({ length: 9 }, (_, i) => (
+        <div key={i} className="dc-tile is-bone" aria-hidden>
+          <Skeleton width={44} height={44} radius={8} />
+          <span className="dc-tile-text">
+            <Skeleton width="55%" height={14} />
+            <Skeleton width="85%" height={12} />
+          </span>
+        </div>
+      ))}
+    </div>
   );
 }

@@ -2084,3 +2084,41 @@
 :root[data-hf-dragging] iframe {
   pointer-events: none;
 }
+
+/* A shortcut's chip (Kbd), named as this computer names it. In a menu it
+   sits where the hint goes. */
+.hf-kbd {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-raised);
+  color: var(--hf-muted);
+  font-family: var(--hf-font-sans);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-align: center;
+  white-space: nowrap;
+}
+.hf-menu-hint .hf-kbd {
+  margin-left: 6px;
+}
+.hf-menu-hint .hf-kbd:first-child {
+  margin-left: 0;
+}
+
+/* A region's spinner (Spinner): it arrives, never pops. */
+.hf-spinner {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  animation: hf-spinner-in 200ms cubic-bezier(0.2, 0, 0, 1) backwards;
+}
+@keyframes hf-spinner-in {
+  from {
+    opacity: 0;
+    scale: 0.9;
+  }
+}

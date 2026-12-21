@@ -97,7 +97,6 @@ export interface InspectorProps {
    * and whether that is outside what the explorer reads.
    */
   provenance?: (node: GraphNode) => { text: string; outside: boolean } | null;
-  primaryModifier: string;
   /** Touch device: tips talk about taps and long-presses. */
   touch?: boolean;
   /** The first view is still loading. */

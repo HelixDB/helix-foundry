@@ -15,7 +15,13 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { SELF_HOSTED } from "../../../shared/deployment";
-import type { Connector, ConnectorSync } from "../../../shared/wfe";
+import type {
+  Connector,
+  ConnectorResponse,
+  ConnectorSync,
+  ConnectorSyncResponse,
+  ListConnectorSyncsResponse,
+} from "../../../shared/wfe";
 import { ApiError, sentence, errorText } from "../../api";
 import { paths } from "../../paths";
 import {
@@ -849,6 +855,42 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
   const current: ConnectorSync | null | undefined =
     polled.data && polled.data.sync.id === last?.id ? polled.data.sync : last;
   const live = isLiveSync(current);
+  // A sync as the WFE just answered it goes into the connection (as its
+  // last sync, when it is that one or `latest`), its history and its own
+  // read at once, so Sync now and Cancel sync show without waiting for
+  // those to be read again.
+  const showSync = (sync: ConnectorSync, latest: boolean) => {
+    qc.setQueryData<ConnectorResponse>(
+      connectorQuery(id, connectorId).queryKey,
+      (d) =>
+        d && (latest || d.connector.lastSync?.id === sync.id)
+          ? { ...d, connector: { ...d.connector, lastSync: sync } }
+          : d,
+    );
+    qc.setQueryData<ListConnectorSyncsResponse>(
+      connectorSyncsQuery(id, connectorId).queryKey,
+      (d) => {
+        if (!d) return d;
+        const syncs = d.syncs || [];
+        return {
+          ...d,
+          syncs: syncs.some((x) => x.id === sync.id)
+            ? syncs.map((x) => (x.id === sync.id ? sync : x))
+            : [sync, ...syncs],
+        };
+      },
+    );
+    qc.setQueryData<ConnectorSyncResponse>(
+      connectorSyncQuery(id, sync.id).queryKey,
+      { sync },
+    );
+  };
+  const syncNow = () =>
+    action.run(async () => {
+      const r = await syncConnector(id, connectorId, "connection");
+      showSync(r.sync, true);
+      return r;
+    }, "Sync queued");
   // Each polled status change refreshes the history; the end of the sync
   // refreshes the connector, its tables and its sets too.
   const polledStatus = polled.data?.sync.status;
@@ -1060,12 +1102,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                         ? "Syncs what the gateway has already sent; it doesn’t make the gateway push"
                         : undefined
                     }
-                    onClick={() =>
-                      action.run(
-                        () => syncConnector(id, c.id, "connection"),
-                        "Sync queued",
-                      )
-                    }
+                    onClick={() => void syncNow()}
                   >
                     {live ? "Syncing…" : "Sync now"}
                   </Button>
@@ -1088,12 +1125,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                   <MenuItem
                     icon={RefreshCw}
                     disabled={action.pending}
-                    onSelect={() =>
-                      action.run(
-                        () => syncConnector(id, c.id, "connection"),
-                        "Sync queued",
-                      )
-                    }
+                    onSelect={() => void syncNow()}
                   >
                     Sync now
                   </MenuItem>
@@ -1194,12 +1226,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                     icon={RefreshCw}
                     pending={action.pending}
                     disabled={live}
-                    onClick={() =>
-                      action.run(
-                        () => syncConnector(id, c.id, "connection"),
-                        "Sync queued",
-                      )
-                    }
+                    onClick={() => void syncNow()}
                   >
                     Sync now
                   </Button>
@@ -1467,10 +1494,10 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
           pending={action.pending}
           onCancel={() => setCancelling(null)}
           onConfirm={async () => {
-            await action.run(
-              () => cancelSyncs(id, c.kind || "", toCancel),
-              "Sync cancelled",
-            );
+            await action.run(async () => {
+              for (const sync of await cancelSyncs(id, c.kind || "", toCancel))
+                showSync(sync, false);
+            }, "Sync cancelled");
             setCancelling(null);
           }}
         />

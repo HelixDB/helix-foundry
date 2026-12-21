@@ -21,6 +21,9 @@ import {
   useDialogDismiss,
   useMedia,
   useStoredState,
+  Kbd,
+  ariaKeys,
+  formatKeys,
 } from "../kit";
 import {
   canManage,
@@ -33,6 +36,7 @@ import { useAreaLevels } from "../areas/workspace/roles-access";
 import { areaOfPath, areaOfSection } from "../areas/workspace/roles-model";
 import { settingsGroups } from "../areas/workspace/settings-pages";
 import { paths } from "../paths";
+import { preloadArea } from "../area-loaders";
 import { useWatchedJobs } from "../areas/ontology/use-watched-jobs";
 import { FeedbackButton } from "./feedback";
 import {
@@ -66,7 +70,6 @@ import {
   maxSectionOffset,
   storedSectionOffset,
 } from "./section-offset";
-import { ariaAssistantShortcut, assistantShortcut } from "./shortcut";
 import type { SectionId, SidebarSection } from "./types";
 
 // The generations and loads this browser started, followed from any page
@@ -322,6 +325,19 @@ function NavLink({
       title={rail && !preview ? n.label : undefined}
       aria-current={current ? "page" : undefined}
       {...preview}
+      // The area's code starts loading on intent, previews on or off.
+      onPointerEnter={(e) => {
+        preview?.onPointerEnter(e);
+        if (e.pointerType !== "touch") preloadArea(n.to);
+      }}
+      onPointerDown={() => {
+        preview?.onPointerDown();
+        preloadArea(n.to);
+      }}
+      onFocus={(e) => {
+        preview?.onFocus(e);
+        preloadArea(n.to);
+      }}
       onClick={() => {
         preview?.onClick();
         onNavigate?.();
@@ -608,9 +624,9 @@ export function Sidebar({
             )}
             aria-label="Founder side chat"
             aria-pressed={shell.assistant.open}
-            aria-keyshortcuts={ariaAssistantShortcut}
+            aria-keyshortcuts={ariaKeys("mod+J")}
             title={
-              rail ? `Founder side chat (${assistantShortcut})` : undefined
+              rail ? `Founder side chat (${formatKeys("mod+J")})` : undefined
             }
             onClick={() => {
               onClose?.();
@@ -619,9 +635,7 @@ export function Sidebar({
           >
             <PanelRight size={17} aria-hidden />
             <span className="hf-nav-text">Side chat</span>
-            <kbd className="hf-nav-kbd" aria-hidden>
-              {assistantShortcut}
-            </kbd>
+            <Kbd combo="mod+J" className="hf-nav-kbd" />
           </button>
         )}
         <FeedbackButton rail={rail} />

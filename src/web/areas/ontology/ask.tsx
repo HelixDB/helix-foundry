@@ -49,6 +49,7 @@ import {
   plural,
   useMedia,
   useTitle,
+  formatKeys,
 } from "../../kit";
 import { errorText } from "../../api";
 import { paths } from "../../paths";
@@ -193,11 +194,6 @@ import { useAreaAccess, ViewOnly } from "../workspace/roles-access";
 const PAGE = FOUNDER ? "Questions" : "Analyst";
 
 const askable = (status?: string) => status === "ready" || status === "partial";
-// How a shortcut is written: "⌘" on Apple devices, "Ctrl+" elsewhere.
-const MOD =
-  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)
-    ? "⌘"
-    : "Ctrl+";
 // How close to the end of the conversation counts as at its newest answer.
 const NEAR = 72;
 
@@ -1752,7 +1748,7 @@ function AskComposer({
         ? `${named!.charAt(0).toUpperCase() + named!.slice(1)} can’t be asked about until it’s written.`
         : busy
           ? "You can ask a follow-up once this answer is ready."
-          : `Answers from ${named}${validAt ? ` as of ${formatDate(validAt, false)}` : ""}${thread ? ", using this thread’s earlier answers" : ""} · ${MOD}Enter to ask`;
+          : `Answers from ${named}${validAt ? ` as of ${formatDate(validAt, false)}` : ""}${thread ? ", using this thread’s earlier answers" : ""} · ${formatKeys("mod+Enter")} to ask`;
   return (
     <form
       className="ag-composer"

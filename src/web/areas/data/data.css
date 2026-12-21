@@ -968,6 +968,12 @@
   border-color: var(--hf-border-strong);
   background: var(--hf-hover);
 }
+.dc-tile.is-bone,
+.dc-tile.is-bone:hover {
+  border-color: var(--hf-border);
+  background: var(--hf-raised);
+  cursor: default;
+}
 .dc-tile:focus-visible {
   outline: 2px solid var(--hf-focus);
   outline-offset: 2px;

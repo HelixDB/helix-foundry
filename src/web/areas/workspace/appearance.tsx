@@ -12,6 +12,7 @@ import {
   type FontPreference,
 } from "../../shell/font";
 import { usePreviewsSetting } from "../../shell/page-preview-setting";
+import { SingleKeysSwitch } from "../../shell/single-keys";
 import {
   themeOptions,
   useTheme,
@@ -165,6 +166,11 @@ export function AppearanceTab() {
               ? "Resting the pointer on a section shows its page in miniature beside it. Off, the sidebar’s icons show their names instead."
               : "This device has no pointer that rests on the sidebar, so it shows no previews."}
           </p>
+        </div>
+      </Panel>
+      <Panel title="Keyboard" padded={false}>
+        <div className="wk-pad">
+          <SingleKeysSwitch />
         </div>
       </Panel>
     </>

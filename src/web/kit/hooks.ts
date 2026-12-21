@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { readStorage, writeStorage } from "./util";
 
 // The kit's React hooks, apart from ./util so its pure helpers import on the
@@ -80,4 +80,66 @@ export function useNow(ms = 30000) {
     };
   }, [ms]);
   return now;
+}
+
+/**
+ * Whether a wait's spinner shows: only once `active` has held for `delay`
+ * ms, and then for at least `min` ms, so a quick answer shows nothing and a
+ * slow one never blinks (.agents/skills/perceived-speed: 300 ms, 500 ms).
+ */
+export function useDelayedFlag(active: boolean, delay = 300, min = 500) {
+  const [shown, setShown] = useState(false),
+    since = useRef(0);
+  useEffect(() => {
+    if (active) {
+      if (shown) return;
+      const t = setTimeout(() => {
+        since.current = Date.now();
+        setShown(true);
+      }, delay);
+      return () => clearTimeout(t);
+    }
+    if (!shown) return;
+    const t = setTimeout(
+      () => setShown(false),
+      Math.max(0, since.current + min - Date.now()),
+    );
+    return () => clearTimeout(t);
+  }, [active, shown, delay, min]);
+  return shown;
+}
+
+/** The browser asks to save data (`Save-Data`): nothing is fetched early. */
+export function savingData(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const c = (navigator as { connection?: { saveData?: boolean } }).connection;
+  return !!c?.saveData;
+}
+
+/**
+ * Starts what a control opens before it is pressed: a pointer resting on it
+ * 65ms (not one passing over), the keyboard's focus, or the press itself
+ * (a touch has no hover, so its press is the first sign). Returns a binder:
+ * spread `intent(prefetch)` on each control, where `prefetch` is cheap to
+ * repeat (a query's `prefetchQuery`, a chunk's import). One list shares one
+ * binder, as one pointer rests on one row at a time.
+ */
+export function useIntentPrefetch() {
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return (prefetch: () => void) => {
+    const go = () => {
+      if (!savingData()) prefetch();
+    };
+    return {
+      onPointerEnter: (e: { pointerType: string }) => {
+        if (e.pointerType === "touch") return;
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(go, 65);
+      },
+      onPointerLeave: () => window.clearTimeout(timer.current),
+      onFocus: go,
+      onPointerDown: go,
+    };
+  };
 }

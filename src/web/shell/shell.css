@@ -5,19 +5,41 @@
   min-height: calc(100dvh - var(--hf-shell-top));
   background: var(--hf-bg);
 }
+/* The skip link: out of sight until the first Tab reaches it, then a solid
+   button in the top-left corner, in from 8px above (out quicker). Hidden by
+   opacity, never display or visibility, so it stays in the Tab order. */
 .hf-skip {
   position: fixed;
   top: 8px;
   left: 8px;
   z-index: 100;
-  padding: 8px 12px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
   border-radius: var(--hf-radius);
   background: var(--hf-ink);
   color: var(--hf-on-ink);
-  transform: translateY(-200%);
+  opacity: 0;
+  pointer-events: none;
+  translate: 0 -8px;
 }
 .hf-skip:focus {
-  transform: none;
+  opacity: 1;
+  pointer-events: auto;
+  translate: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hf-skip {
+    transition:
+      opacity 120ms cubic-bezier(0.4, 0, 1, 1),
+      translate 120ms cubic-bezier(0.4, 0, 1, 1);
+  }
+  .hf-skip:focus {
+    transition:
+      opacity 180ms cubic-bezier(0.2, 0, 0, 1),
+      translate 180ms cubic-bezier(0.2, 0, 0, 1);
+  }
 }
 
 /* An area's banner (AreaShell's): above the sidebar and the page, in view as
@@ -437,6 +459,7 @@ html {
   font-weight: 650;
   line-height: 18px;
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Chat history under Analyst: every chat, newest first. Styled like the
@@ -746,8 +769,34 @@ html {
   flex: none;
   width: var(--hf-dock-width, 400px);
   height: calc(100dvh - var(--hf-shell-top));
+}
+/* The sheet is clipped by a frame inside the column, not by the column, so
+   the Splitter on its left edge keeps the half of its target outside it. */
+.hf-assistant-frame {
+  height: 100%;
+  overflow: clip;
+}
+/* The column is a sheet on the right edge: the page narrows once, and the
+   sheet slides in within the column's box (never over the sidebar), on the
+   kit's opening spring; it goes back out quicker, on the return curve, and
+   the page widens once it has (Shell.tsx keeps it, inert, meanwhile). With
+   less motion asked for, it is simply there and gone (workspace.css). */
+.hf-assistant-sheet {
+  height: 100%;
   border-left: 1px solid var(--hf-border);
   background: var(--hf-surface);
+  translate: 0 0;
+  transition: translate 300ms var(--hf-ease-spring);
+}
+@starting-style {
+  .hf-assistant.is-sliding .hf-assistant-sheet {
+    translate: 100% 0;
+  }
+}
+.hf-assistant.is-closing .hf-assistant-sheet {
+  translate: 100% 0;
+  transition-duration: 210ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
 /* Toasts and the star prompt sit left of the column, off its composer. */
 :root:has(.hf-assistant) :is(.hf-toaster, .hf-star-prompt) {
@@ -778,6 +827,38 @@ main.hf-main {
 }
 main.hf-main:focus {
   outline: none;
+}
+/* A page on its way (route-pending.ts): the one left dims at once, so the
+   click reads as taken, and past 300ms a line creeps along the top. */
+main.hf-main {
+  transition: opacity 120ms var(--hf-ease);
+}
+main.hf-main[data-pending] {
+  opacity: 0.6;
+  transition-delay: 60ms;
+}
+.hf-route-progress {
+  position: sticky;
+  z-index: 30;
+  top: var(--hf-shell-top);
+  height: 0;
+}
+.hf-route-progress::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--hf-accent);
+  transform-origin: left;
+  animation: hf-route-creep 10s cubic-bezier(0.1, 0.7, 0.2, 1) forwards;
+}
+@keyframes hf-route-creep {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(0.92);
+  }
 }
 .hf-mobile-bar {
   display: none;
@@ -1102,9 +1183,15 @@ main.hf-main:focus {
   gap: 12px;
   color: var(--hf-text-2);
 }
-/* Headings that take focus after navigation need no ring. */
-.hf-main h1[tabindex="-1"]:focus {
+/* A heading that takes focus after a navigation or the skip link says
+   "you are here" to the keyboard: a ring with a heading's soft corners, none
+   after a click. */
+.hf-main h1[tabindex="-1"]:focus:not(:focus-visible) {
   outline: none;
+}
+.hf-app .hf-main h1[tabindex="-1"]:focus-visible {
+  border-radius: 6px;
+  outline-offset: 4px;
 }
 .hf-sidebar-fallback {
   display: grid;
@@ -1120,4 +1207,42 @@ main.hf-main:focus {
 }
 .hf-sidebar-fallback a:hover {
   background: var(--hf-hover);
+}
+
+/* The single-key shortcuts switch (single-keys.tsx): Settings › Appearance
+   and the shortcut sheets. */
+.hf-single-keys {
+  display: grid;
+  gap: 4px;
+}
+.hf-single-keys-note {
+  max-width: 60ch;
+  margin: 0;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  line-height: 1.45;
+}
+.hf-dialog-body .hf-single-keys {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hf-border);
+}
+
+/* The shell's shape while it opens (shell-skeleton.tsx). */
+.hf-shell-skeleton-rows {
+  display: grid;
+  gap: 18px;
+  padding: 16px 14px;
+}
+.hf-shell-skeleton-rows > :nth-child(2) {
+  margin-bottom: 8px;
+}
+.hf-shell-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-left: 4px;
+}
+.hf-shell-skeleton .hf-page > .hf-skeleton:first-child {
+  margin-bottom: 20px;
 }

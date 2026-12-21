@@ -77,8 +77,14 @@ export {
   useNow,
   useMedia,
   usePreview,
+  useDelayedFlag,
+  useIntentPrefetch,
+  savingData,
   PageVisitContext,
   PreviewContext,
 } from "./hooks";
 export type { ColumnKind, DateFormat } from "./util";
 export { RelativeTime } from "./Time";
+export { Kbd } from "./Kbd";
+export { Spinner } from "./Spinner";
+export { ariaKeys, formatKeys, isMac } from "./keys";

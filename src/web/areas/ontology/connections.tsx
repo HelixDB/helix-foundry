@@ -2,7 +2,7 @@ import "../data/data.css";
 import "../documents/documents.css";
 import { useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cable, Folder, FolderOpen, Plus, Sparkles } from "lucide-react";
 import {
   Button,
@@ -18,7 +18,10 @@ import {
   Tag,
   connectorLabel,
   plural,
+  useIntentPrefetch,
 } from "../../kit";
+import { preloadArea } from "../../area-loaders";
+import { connectorKindsQuery } from "../data/data-api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { connectorBadge } from "../data/model";
@@ -47,7 +50,9 @@ import { errorText } from "../../api";
 export function ConnectionsPage() {
   const { id, role } = useWorkspace(),
     manage = canManage(role),
-    { id: o, ontology } = useOntology();
+    { id: o, ontology } = useOntology(),
+    qc = useQueryClient(),
+    intent = useIntentPrefetch();
   const versionId = ontology.currentVersionId || "";
   const version = useQuery({
     ...ontologyQueries.version(id, o, versionId),
@@ -140,7 +145,15 @@ export function ConnectionsPage() {
               action={
                 manage && (
                   <>
-                    <ButtonLink icon={Plus} to={paths.newConnector()}>
+                    <ButtonLink
+                      icon={Plus}
+                      to={paths.newConnector()}
+                      // The kinds to add, and the Data area's code.
+                      {...intent(() => {
+                        preloadArea(paths.newConnector());
+                        void qc.prefetchQuery(connectorKindsQuery(id));
+                      })}
+                    >
                       Add data
                     </ButtonLink>
                     <ButtonLink

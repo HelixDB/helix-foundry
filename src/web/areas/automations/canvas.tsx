@@ -57,8 +57,10 @@ import {
   cx,
   plural,
   useNow,
+  formatKeys,
 } from "../../kit";
 import { useCurrentTheme } from "../../shell/theme";
+import { singleKeysOn } from "../../shell/single-keys";
 import { useWorkspace } from "../../ui";
 import { aiQuery, founderChoices } from "../workspace/ai-api";
 import {
@@ -318,10 +320,10 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const NODE_TYPES = { step: StepCard };
 /** Undo's and redo's keys, as this computer names them. */
-const HISTORY_KEYS =
-  typeof navigator !== "undefined" && /Mac|iP/.test(navigator.platform)
-    ? { undo: "⌘Z", redo: "⇧⌘Z" }
-    : { undo: "Ctrl+Z", redo: "Ctrl+Shift+Z" };
+const HISTORY_KEYS = {
+  undo: formatKeys("mod+Z"),
+  redo: formatKeys("shift+mod+Z"),
+};
 
 /** Cuts the join from one step to another; unset while the canvas only shows. */
 const CutJoin = createContext<((from: string, to: string) => void) | undefined>(
@@ -445,6 +447,8 @@ function Toolbar({
       const t = e.target as HTMLElement | null;
       if (
         e.key.toLowerCase() !== "a" ||
+        !singleKeysOn() ||
+        e.isComposing ||
         e.metaKey ||
         e.ctrlKey ||
         e.altKey ||

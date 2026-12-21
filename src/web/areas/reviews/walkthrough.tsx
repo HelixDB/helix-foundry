@@ -41,6 +41,7 @@ import { ApiError, errorText } from "../../api";
 import { sizeBucket, trackEvent } from "../../analytics";
 import { paths } from "../../paths";
 import { useShell } from "../../shell/context";
+import { SingleKeysSwitch } from "../../shell/single-keys";
 import { canManage, useWorkspace } from "../../ui";
 import { useDocumentNames } from "../documents/documents-api";
 import { ontologyQueries } from "../ontology/queries";
@@ -1384,6 +1385,7 @@ export function ReviewWalkthrough({
               </div>
             ))}
           </dl>
+          <SingleKeysSwitch />
         </Dialog>
       )}
     </div>

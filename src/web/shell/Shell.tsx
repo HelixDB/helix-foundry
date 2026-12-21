@@ -21,6 +21,7 @@ import {
   SkeletonText,
   Splitter,
   cx,
+  useDelayedFlag,
   useMedia,
   useStoredState,
 } from "../kit";
@@ -42,6 +43,15 @@ import {
   sectionPanels,
 } from "./nav";
 import { recordRecent } from "./recents";
+import { focusVisit } from "../kit/focus";
+import {
+  SPOTS_KEY,
+  arrival,
+  keepSpot,
+  readSpots,
+  type Followed,
+  type Spot,
+} from "./route-memory";
 import {
   EMPTY_TRAIL,
   backFrom,
@@ -77,6 +87,8 @@ import {
   areaOfSection,
   type AreaKey,
 } from "../areas/workspace/roles-model";
+import { useRoutePending } from "./route-pending";
+import { preloadAreasWhenIdle } from "../area-loaders";
 
 // Founder (areas/agent): in this build (next.config.ts), its dock
 // loaded once opened.
@@ -98,33 +110,272 @@ const dockFailed = (
   </p>
 );
 
-// Says where a navigation landed. When the old page took focus with it, focus
-// moves to the new page's heading so keyboard users continue from there.
-function RouteAnnouncer() {
-  const { pathname } = useLocation(),
+// Scrolls to `target` once the page is tall enough to hold it (a Back's rows
+// may arrive a few frames later), else after about 3 s as far as it goes;
+// never once the reader scrolls themselves. `then` gets where it landed.
+// Returns what stops it.
+function scrollWhenRoom(target: number, then: (y: number) => void) {
+  let frame = 0;
+  const stop = () => {
+    cancelAnimationFrame(frame);
+    window.removeEventListener("wheel", stop);
+    window.removeEventListener("touchstart", stop);
+  };
+  const place = (n: number) => {
+    const room = document.documentElement.scrollHeight - window.innerHeight;
+    if (room >= target || n >= 180) {
+      stop();
+      window.scrollTo(0, Math.min(target, Math.max(room, 0)));
+      then(window.scrollY);
+    } else frame = requestAnimationFrame(() => place(n + 1));
+  };
+  window.addEventListener("wheel", stop, { passive: true });
+  window.addEventListener("touchstart", stop, { passive: true });
+  place(0);
+  return stop;
+}
+
+// A reload, or a return across documents (from Stripe or WorkOS), puts its
+// entry where it was left, once per document: the history's scroll
+// restoration is the shell's (manual), so the browser doesn't.
+let restoredOnLoad = false;
+
+// What a URL change does to scroll and focus (route-memory.ts): a new page
+// starts at the top (or its #hash) and focus lands on its heading, for the
+// visit, its title said politely 100 ms later; Back and Forward put the page
+// where it was left, focus on the control that was followed; a change of the
+// query alone (a tab, a filter), or a redirect straight back to the page
+// left (a section's link on its own page), moves neither. Focus moves only
+// from where the navigation left it (<body>, the old page, the sidebar, a
+// menu, the palette): never out of Founder's dock, a section sidebar's tree,
+// a dialog the new page opened or what the new page focused itself, and
+// never once the reader has pressed a key or the pointer, or moved the focus
+// themselves, while the page was on its way.
+function RouteFocus() {
+  const location = useLocation(),
+    type = useNavigationType(),
     [text, setText] = useState(""),
-    first = useRef(true);
+    prev = useRef(location),
+    // Where a new page's navigation started while it hasn't landed: a
+    // redirect back to it is no new page.
+    leaving = useRef<string | null>(null),
+    // The current entry's scroll offset, as last scrolled: by the time a new
+    // page renders, the document may have clamped it.
+    y = useRef(0),
+    // The control the current page was last pressed on, to find on Back.
+    followed = useRef<Followed | undefined>(undefined);
+  const save = useCallback((key: string) => {
+    try {
+      const spots = readSpots(sessionStorage.getItem(SPOTS_KEY));
+      sessionStorage.setItem(
+        SPOTS_KEY,
+        JSON.stringify(
+          keepSpot(spots, key, {
+            y: y.current,
+            ...(followed.current && { followed: followed.current }),
+          }),
+        ),
+      );
+    } catch {
+      // Storage blocked: Back starts at the top.
+    }
+  }, []);
   useEffect(() => {
-    if (first.current) {
-      first.current = false;
+    const manual = "scrollRestoration" in history;
+    if (manual) history.scrollRestoration = "manual";
+    const scrolled = () => (y.current = window.scrollY);
+    const press = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key !== "Enter" && e.key !== " ")
+        return;
+      const el = e.target instanceof Element ? e.target : null;
+      if (!el?.closest("#main, .hf-section-panel")) return;
+      const keyed = el.closest<HTMLElement>("[data-focus-key]"),
+        link = el.closest("a[href]"),
+        id = el.closest("[id]")?.id;
+      followed.current = keyed?.dataset.focusKey
+        ? { by: "key", value: keyed.dataset.focusKey }
+        : link
+          ? { by: "href", value: link.getAttribute("href")! }
+          : id && id !== "main"
+            ? { by: "id", value: id }
+            : undefined;
+    };
+    const left = () => save(prev.current.key);
+    window.addEventListener("scroll", scrolled, { passive: true });
+    document.addEventListener("pointerdown", press, true);
+    document.addEventListener("keydown", press, true);
+    window.addEventListener("pagehide", left);
+    let stopRestore: (() => void) | undefined;
+    const loaded = performance.getEntriesByType?.("navigation")[0] as
+      | PerformanceNavigationTiming
+      | undefined;
+    if (
+      !restoredOnLoad &&
+      (loaded?.type === "reload" || loaded?.type === "back_forward")
+    ) {
+      let spot: Spot | undefined;
+      try {
+        spot = readSpots(sessionStorage.getItem(SPOTS_KEY))[prev.current.key];
+      } catch {
+        // Storage blocked: it starts at the top.
+      }
+      if (spot?.y)
+        stopRestore = scrollWhenRoom(spot.y, (at) => (y.current = at));
+    }
+    restoredOnLoad = true;
+    return () => {
+      stopRestore?.();
+      if (manual) history.scrollRestoration = "auto";
+      window.removeEventListener("scroll", scrolled);
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("keydown", press, true);
+      window.removeEventListener("pagehide", left);
+    };
+  }, [save]);
+  useLayoutEffect(() => {
+    const from = prev.current;
+    if (from.key === location.key) return;
+    prev.current = location;
+    save(from.key);
+    followed.current = undefined;
+    if (type === "REPLACE" && leaving.current === location.pathname) {
+      leaving.current = null;
       return;
     }
-    // Lazy pages render a moment later.
-    const timer = setTimeout(() => {
-      const heading = document.querySelector<HTMLElement>("#main h1");
-      setText(
-        heading?.textContent?.trim() ||
-          document.title.replace(/ · Helix Foundry$/, ""),
+    let spots: Record<string, Spot> = {};
+    try {
+      spots = readSpots(sessionStorage.getItem(SPOTS_KEY));
+    } catch {
+      // Storage blocked: nothing to restore.
+    }
+    const next = arrival(from, location, type, spots);
+    if (next.kind === "same") return;
+    leaving.current = next.kind === "new" ? from.pathname : null;
+    const before = document.activeElement,
+      start = performance.now(),
+      wanted = next.kind === "back" ? next.spot?.followed : undefined;
+    let frame = 0,
+      timer: ReturnType<typeof setTimeout> | undefined,
+      done = false,
+      // The reader pressed a key or the pointer, or scrolled, while the
+      // page was on its way: focus and the #hash are theirs from then.
+      acted = false,
+      // What had the focus once the navigation's own moves were done.
+      settled: Element | null = null,
+      stopRestore: (() => void) | undefined;
+    // Where the page starts: the top, its #hash, or, on Back, where it was
+    // left.
+    if (next.kind === "new") {
+      window.scrollTo(0, 0);
+      y.current = 0;
+    } else
+      stopRestore = scrollWhenRoom(next.spot?.y ?? 0, (at) => (y.current = at));
+    const act = () => (acted = true);
+    const main = document.getElementById("main");
+    const find = () => {
+      if (next.kind === "new" && next.hash && !acted)
+        document.getElementById(next.hash)?.scrollIntoView();
+      const heading = [
+          ...(main?.querySelectorAll<HTMLElement>("h1") ?? []),
+        ].find((h) => h.textContent?.trim()),
+        by = (f: Followed) =>
+          f.by === "id"
+            ? document.getElementById(f.value)
+            : document.querySelector<HTMLElement>(
+                `:is(#main, .hf-section-panel) ${
+                  f.by === "key"
+                    ? `[data-focus-key="${CSS.escape(f.value)}"]`
+                    : `a[href="${CSS.escape(f.value)}"]`
+                }`,
+              ),
+        back = wanted && by(wanted),
+        waited = performance.now() - start;
+      // On Back, the control followed, if it shows within a moment; else
+      // the heading; else, after a while, the page itself.
+      return back?.getClientRects().length
+        ? back
+        : (!wanted || waited > 600) && heading
+          ? heading
+          : waited > 3000
+            ? main
+            : null;
+    };
+    const land = () => {
+      const target = find();
+      if (!target) return false;
+      done = true;
+      leaving.current = null;
+      observer.disconnect();
+      clearTimeout(timer);
+      const active = document.activeElement,
+        // The new page, or the reader, focused something of its own.
+        moved =
+          active instanceof HTMLElement &&
+          active !== before &&
+          active !== document.body &&
+          active.isConnected &&
+          !!main?.contains(active),
+        kept =
+          acted ||
+          moved ||
+          // Focus moved since the first frame, anywhere but to <body> (where
+          // an old page's control leaves it as it goes).
+          (settled !== null &&
+            active !== settled &&
+            active !== document.body) ||
+          // A tree in a section's sidebar (the documents) is browsed from
+          // the keyboard: Enter opens a row's page and the row keeps focus.
+          !!active?.closest(
+            ".hf-assistant, .hf-assistant-drawer, .hf-section-panel [role=tree]",
+          ) ||
+          !!document.querySelector(
+            "dialog:modal:not(.hf-palette, .hf-nav-drawer)",
+          );
+      if (!kept) focusVisit(target);
+      timer = setTimeout(
+        () =>
+          setText(
+            [...(main?.querySelectorAll("h1") ?? [])]
+              .map((h) => h.textContent?.trim())
+              .find(Boolean) || document.title.replace(/ · Helix Foundry$/, ""),
+          ),
+        100,
       );
-      const active = document.activeElement;
-      if (heading && (!active || active === document.body)) {
-        if (!heading.hasAttribute("tabindex"))
-          heading.setAttribute("tabindex", "-1");
-        heading.focus({ preventScroll: true });
-      }
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [pathname]);
+      return true;
+    };
+    // After the frame, so a palette or menu that closed with the navigation
+    // has put its focus back first; from then, what the reader does is
+    // theirs.
+    const observer = new MutationObserver(() => land());
+    frame = requestAnimationFrame(() => {
+      if (land()) return;
+      settled = document.activeElement;
+      document.addEventListener("keydown", act, true);
+      document.addEventListener("pointerdown", act, true);
+      window.addEventListener("wheel", act, { passive: true });
+      window.addEventListener("touchstart", act, { passive: true });
+      if (main)
+        observer.observe(main, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+        });
+      const tick = () => {
+        if (!done && !land()) timer = setTimeout(tick, 300);
+      };
+      timer = setTimeout(tick, 300);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      stopRestore?.();
+      observer.disconnect();
+      document.removeEventListener("keydown", act, true);
+      document.removeEventListener("pointerdown", act, true);
+      window.removeEventListener("wheel", act);
+      window.removeEventListener("touchstart", act);
+    };
+  }, [location, type, save]);
   return (
     <div className="hf-sr-only" aria-live="polite" aria-atomic="true">
       {text}
@@ -266,12 +517,15 @@ export function Shell({
   current,
   user,
   onSwitch,
+  switching = false,
   children,
 }: {
   workspaces: ShellWorkspace[];
   current: ShellWorkspace;
   user: ShellUser;
   onSwitch: (id: string) => void;
+  // Another workspace was chosen and is being read: this one's page dims.
+  switching?: boolean;
   children: ReactNode;
 }) {
   const { notify, onboarding, grantee } = useWorkspace(),
@@ -280,6 +534,11 @@ export function Shell({
     [drawer, setDrawer] = useState(false);
   const { pathname, search } = useLocation(),
     here = pathname + search;
+  // A click into a page whose code or data is still on its way dims the page
+  // it leaves at once and, past 300ms, runs a line along the top.
+  const routePending = useRoutePending() || switching,
+    slowRoute = useDelayedFlag(routePending, 300, 400);
+  useEffect(() => preloadAreasWhenIdle(), []);
   // The open section's panel, if it has one and it shows on this path. It
   // is the section's sidebar, beside the rail; the Explorer's [
   // (useShell().togglePanel) hides and shows it for the visit, so another
@@ -414,17 +673,32 @@ export function Shell({
     dockOpen =
       assistant && (dockDrawer ? dockDrawerOpen : dockStored === "open"),
     dockColumn = dockOpen && !dockDrawer;
+  // The column slides in from the right edge and back out (shell.css), so
+  // closing keeps it, inert, until it has gone. Reopening mid-slide turns it
+  // back from where it is; becoming the drawer drops it at once.
+  const column = dockColumn,
+    [columnWas, setColumnWas] = useState(column),
+    [dockClosing, setDockClosing] = useState(false),
+    // Kept open from an earlier visit, it is there from the first frame.
+    [dockMoved, setDockMoved] = useState(false);
+  if (columnWas !== column) {
+    setColumnWas(column);
+    setDockClosing(!column && !dockDrawer);
+    setDockMoved(true);
+  }
   // The dock's width lives on the root, not the shell: toasts and the star
   // prompt, outside the shell (in <body> or the top dialog), sit left of the
-  // column by it. Set before paint, and gone with the column.
+  // column by it. Set before paint, and gone once the column has.
+  // Kept while the column slides out, so it leaves at the width it had.
+  const dockShown = column || dockClosing;
   useLayoutEffect(() => {
-    if (!dockColumn) return;
+    if (!dockShown) return;
     const root = document.documentElement.style;
     root.setProperty("--hf-dock-width", `${dockWidth}px`);
     return () => {
       root.removeProperty("--hf-dock-width");
     };
-  }, [dockColumn, dockWidth]);
+  }, [dockShown, dockWidth]);
   // While the dock is a column, the sidebar widens only as far as leaves it
   // its room: its edge stops there rather than turn the dock into a drawer.
   const handle = (
@@ -460,8 +734,14 @@ export function Shell({
     const closed = dockWasOpen.current && !dockOpen;
     dockWasOpen.current = dockOpen;
     if (!closed || dockDrawer) return;
+    // The column closing is inert as it slides out: focus left in it is lost.
     const focused = document.activeElement;
-    if (focused && focused !== document.body) return;
+    if (
+      focused &&
+      focused !== document.body &&
+      !focused.closest(".hf-assistant")
+    )
+      return;
     const back = dockOpener.current?.isConnected
       ? dockOpener.current
       : document.getElementById("main");
@@ -472,6 +752,21 @@ export function Shell({
     setPalette(null);
     setDockDrawerOpen(false);
   }, [pathname, current.id]);
+  const dockSheet = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!dockClosing) return;
+    const done = () => setDockClosing(false),
+      sheet = dockSheet.current,
+      ended = (e: TransitionEvent) => {
+        if (e.target === sheet) done();
+      };
+    sheet?.addEventListener("transitionend", ended);
+    const timer = setTimeout(done, 500);
+    return () => {
+      sheet?.removeEventListener("transitionend", ended);
+      clearTimeout(timer);
+    };
+  }, [dockClosing]);
   const closeDock = useCallback(
     () => (dockDrawer ? setDockDrawerOpen(false) : setDockStored("")),
     [dockDrawer, setDockStored],
@@ -592,7 +887,23 @@ export function Shell({
     <ShellContext.Provider value={shell}>
       <PanelSlotContext.Provider value={slot}>
         <PageVisitContext.Provider value={visit}>
-          <a className="hf-skip" href="#main">
+          {/* Lands on the page's heading (the main box only when it has
+              none), with no #main left in the URL. */}
+          <a
+            className="hf-skip"
+            href="#main"
+            onClick={(e) => {
+              e.preventDefault();
+              const main = document.getElementById("main");
+              const target =
+                [...(main?.querySelectorAll<HTMLElement>("h1") ?? [])].find(
+                  (h) => h.textContent?.trim(),
+                ) ?? main;
+              if (!target) return;
+              focusVisit(target);
+              target.scrollIntoView({ block: "nearest" });
+            }}
+          >
             Skip to content
           </a>
           {ShellBanner && (
@@ -689,48 +1000,72 @@ export function Shell({
                   </button>
                 )}
               </header>
-              <main className="hf-main" id="main" tabIndex={-1}>
+              {slowRoute && <div className="hf-route-progress" aria-hidden />}
+              <main
+                className="hf-main"
+                id="main"
+                tabIndex={-1}
+                aria-busy={routePending || undefined}
+                data-pending={routePending || undefined}
+                // The workspace left takes no clicks while the next is read.
+                inert={switching}
+              >
                 {children}
               </main>
             </div>
-            {dockColumn && (
-              <aside id={dockId} className="hf-assistant" aria-label="Founder">
-                <Splitter
-                  side="left"
-                  reverse
-                  label="Resize Founder"
-                  value={dockWidth}
-                  min={DOCK_WIDTH_MIN}
-                  max={() =>
-                    widestBesideDock(
-                      window.innerWidth,
-                      left,
-                      DOCK_WIDTH_MIN,
-                      DOCK_WIDTH_MAX,
-                    )
-                  }
-                  defaultValue={DOCK_WIDTH}
-                  controls={dockId}
-                  valueText={(w) => `Founder ${w} pixels`}
-                  onPreview={(w) =>
-                    document.documentElement.style.setProperty(
-                      "--hf-dock-width",
-                      `${w}px`,
-                    )
-                  }
-                  onCommit={(w) =>
-                    setDockWidthStored(w === DOCK_WIDTH ? "" : String(w))
-                  }
-                />
-                <ChromeBoundary name="Founder" fallback={dockFailed}>
-                  <Suspense fallback={dockLoading}>
-                    <AgentDock
-                      onClose={closeDock}
-                      seed={dockSeed}
-                      opened={dockAsked ? "asked" : "kept"}
-                    />
-                  </Suspense>
-                </ChromeBoundary>
+            {(column || dockClosing) && (
+              <aside
+                id={dockId}
+                className={cx(
+                  "hf-assistant",
+                  dockMoved && "is-sliding",
+                  !column && "is-closing",
+                )}
+                aria-label="Founder"
+                inert={!column}
+              >
+                {column && (
+                  <Splitter
+                    side="left"
+                    reverse
+                    label="Resize Founder"
+                    value={dockWidth}
+                    min={DOCK_WIDTH_MIN}
+                    max={() =>
+                      widestBesideDock(
+                        window.innerWidth,
+                        left,
+                        DOCK_WIDTH_MIN,
+                        DOCK_WIDTH_MAX,
+                      )
+                    }
+                    defaultValue={DOCK_WIDTH}
+                    controls={dockId}
+                    valueText={(w) => `Founder ${w} pixels`}
+                    onPreview={(w) =>
+                      document.documentElement.style.setProperty(
+                        "--hf-dock-width",
+                        `${w}px`,
+                      )
+                    }
+                    onCommit={(w) =>
+                      setDockWidthStored(w === DOCK_WIDTH ? "" : String(w))
+                    }
+                  />
+                )}
+                <div className="hf-assistant-frame">
+                  <div ref={dockSheet} className="hf-assistant-sheet">
+                    <ChromeBoundary name="Founder" fallback={dockFailed}>
+                      <Suspense fallback={dockLoading}>
+                        <AgentDock
+                          onClose={closeDock}
+                          seed={dockSeed}
+                          opened={dockAsked ? "asked" : "kept"}
+                        />
+                      </Suspense>
+                    </ChromeBoundary>
+                  </div>
+                </div>
               </aside>
             )}
             {dockOpen && dockDrawer && (
@@ -753,7 +1088,7 @@ export function Shell({
                 </ChromeBoundary>
               </Dialog>
             )}
-            <RouteAnnouncer />
+            <RouteFocus />
             {palette && (
               <ChromeBoundary
                 name="Command palette"

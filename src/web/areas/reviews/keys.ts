@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { usePreview } from "../../kit";
+import { singleKeysOn } from "../../shell/single-keys";
 
 // The review walkthrough's keys. A digit saves its choice at once (Z undoes
 // it); Enter accepts Founder's suggestion; nothing is preselected. Keys are
@@ -44,7 +45,9 @@ const LETTERS: Record<string, KeyCommand> = {
  * The command a key press means on a card offering `choices` numbered
  * choices, pressed at `place`; null for none, for every key in a dialog or
  * a field, and for a held key's repeats. ⌘Z or Ctrl+Z is Undo; any other
- * modified key is no command, and so is Shift with anything but `?`.
+ * modified key is no command, and so is Shift with anything but `?`. With
+ * single-key shortcuts off (`single` false, shell/single-keys.tsx), no
+ * letter, digit or `?` is a command; Enter and the arrows still are.
  *
  * @example
  * keyCommand({ key: "2", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, repeat: false }, "page", 3); // { kind: "choose", index: 1 }
@@ -57,11 +60,13 @@ export function keyCommand(
   >,
   place: KeyPlace,
   choices: number,
+  single = true,
 ): KeyCommand | null {
   if (e.repeat || e.altKey || place === "dialog" || place === "field")
     return null;
   if (e.metaKey || e.ctrlKey)
     return e.key.toLowerCase() === "z" && !e.shiftKey ? { kind: "undo" } : null;
+  if (!single && e.key.length === 1) return null;
   if (e.key === "?") return { kind: "help" };
   if (e.shiftKey) return null;
   if (/^[1-9]$/.test(e.key)) {
@@ -140,6 +145,7 @@ export function useWalkKeys(
           !!document.querySelector("dialog[open]"),
         ),
         choices,
+        singleKeysOn(),
       );
       if (!command) return;
       e.preventDefault();

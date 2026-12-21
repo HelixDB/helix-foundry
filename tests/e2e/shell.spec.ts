@@ -150,6 +150,39 @@ test("creates, switches and chooses workspaces", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: "Account and workspace: Initech" }),
   ).toBeVisible();
+
+  // A workspace not read yet opens on its own home: Initech, left on screen
+  // while Acme is read, doesn't take the new URL to its onboarding.
+  await page.reload();
+  await expect(wizard).toBeVisible();
+  await page
+    .getByRole("button", { name: "Account and workspace: Initech" })
+    .click();
+  await page
+    .getByRole("menu", { name: "Account and workspace: Initech" })
+    .getByRole("menuitemradio", { name: "Acme" })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/ask/${CONTRACTS}$`));
+  await expect(ask).toBeVisible();
+});
+
+test("lands on a new page's heading, and Back on the page left", async ({
+  page,
+}) => {
+  await signIn(page);
+  const ask = page.getByRole("heading", { level: 1, name: HELLO });
+  await expect(ask).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("link", { name: "Dashboards" })
+    .click();
+  await expect(page).toHaveURL(/\/dashboards$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Dashboards" }),
+  ).toBeFocused();
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/ask/${CONTRACTS}$`));
+  await expect(ask).toBeFocused();
 });
 
 test("navigates the shell", async ({ page }) => {

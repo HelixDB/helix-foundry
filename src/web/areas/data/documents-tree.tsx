@@ -451,6 +451,7 @@ function SetItem({
 }) {
   const { id } = useWorkspace(),
     action = useAction(),
+    qc = useQueryClient(),
     name = useOntologyNames(),
     kind = useQuery({
       ...connectorsQuery(id),
@@ -498,10 +499,10 @@ function SetItem({
             maxLength={MAX_SET_NAME * 2}
             check={(value) => setNameProblem(value, sets, s.id)}
             save={(value) =>
-              action.run(
-                () => updateDocumentSet(id, s.id, { name: value }),
-                "Set renamed",
-              )
+              action.run(async () => {
+                await updateDocumentSet(id, s.id, { name: value });
+                return true;
+              }, "Set renamed")
             }
           />
         )}
@@ -571,10 +572,15 @@ function SetItem({
           tone="danger"
           pending={action.pending}
           onConfirm={async () => {
-            await action.run(
-              () => deleteDocumentSet(id, s.id),
-              `Deleted ${label}.`,
-            );
+            // Gone from the tree with the toast, before the sets are read
+            // again.
+            await action.run(async () => {
+              await deleteDocumentSet(id, s.id);
+              qc.setQueryData<FoundryDocumentSet[]>(
+                documentSetQueries.list(id).queryKey,
+                (sets) => sets?.filter((x) => x.id !== s.id),
+              );
+            }, `Deleted ${label}.`);
             setDeleting(false);
           }}
           onCancel={() => setDeleting(false)}
@@ -728,10 +734,10 @@ function DocumentItem({
           maxLength={MAX_DOCUMENT_NAME * 2}
           check={documentNameProblem}
           save={(value) =>
-            action.run(
-              () => renameDocument(id, d.id, value),
-              "Document renamed",
-            )
+            action.run(async () => {
+              await renameDocument(id, d.id, value);
+              return true;
+            }, "Document renamed")
           }
         />
         {unfinished && (

@@ -1,9 +1,9 @@
 import "./ui.css";
 import { createContext, useContext, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, LoaderCircle } from "lucide-react";
+import { CircleAlert } from "lucide-react";
 import type { ResourceScope } from "../shared/wfe";
-import { Button } from "./kit";
+import { Button, Spinner, useDelayedFlag } from "./kit";
 import { errorText } from "./api";
 
 // The open workspace and the signed-in user, for every page in the shell.
@@ -63,13 +63,15 @@ export const WorkspaceContext = createContext<WorkspaceValue>({
 export const useWorkspace = () => useContext(WorkspaceContext);
 
 /**
- * Runs a change, refreshes every query and reports the outcome in a toast:
- * `message` once it's done, else what failed (`failed`, "Couldn’t save the
- * setting") and why, in words (`errorText`).
+ * Runs a change and reports the outcome in a toast: `message` once it's
+ * done, else what failed (`failed`, "Couldn’t save the setting") and why, in
+ * words (`errorText`). It settles when its own call does: the queries it
+ * touched (`keys`, prefixes; the workspace's by default) are read again
+ * behind it, not waited for, so the button and the toast answer at once.
  */
 export function useAction() {
   const qc = useQueryClient(),
-    { notify } = useWorkspace(),
+    { id, notify } = useWorkspace(),
     [pending, setPending] = useState(false);
   return {
     pending,
@@ -77,11 +79,12 @@ export function useAction() {
       fn: () => Promise<T>,
       message?: string,
       failed?: string,
+      keys: readonly (readonly unknown[])[] = [[id]],
     ) => {
       setPending(true);
       try {
         const result = await fn();
-        await qc.invalidateQueries();
+        for (const queryKey of keys) void qc.invalidateQueries({ queryKey });
         if (message) notify(message);
         return result;
       } catch (e) {
@@ -121,10 +124,19 @@ export function LoadFailed({
   );
 }
 
+/**
+ * A region still loading, its box held from the start: empty for the first
+ * 300 ms, so a quick answer shows nothing, then a spinner and "Loading…".
+ */
 export function Loading() {
+  const shown = useDelayedFlag(true);
   return (
-    <div className="loading">
-      <LoaderCircle className="spin" size={22} /> Loading…
+    <div className="loading" aria-busy="true">
+      {shown && (
+        <>
+          <Spinner size={22} /> Loading…
+        </>
+      )}
     </div>
   );
 }

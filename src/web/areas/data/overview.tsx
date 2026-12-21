@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cable, MessageSquarePlus, Plus, SearchX, Upload } from "lucide-react";
 import type { Connector } from "../../../shared/wfe";
 import { number, errorText } from "../../api";
@@ -21,13 +21,18 @@ import {
   connectorLabel,
   plural,
   NoValue,
+  useIntentPrefetch,
 } from "../../kit";
 import {
   documentQueries,
   documentSetQueries,
 } from "../documents/documents-api";
 import { KindTile, useAddableKinds, useKindCounts } from "./connect-data";
-import { connectorsQuery } from "./data-api";
+import {
+  connectorQuery,
+  connectorSyncsQuery,
+  connectorsQuery,
+} from "./data-api";
 import {
   catalogSlug,
   catalogTitle,
@@ -276,6 +281,16 @@ export function ConnectionsGrid({
   loading?: boolean;
   onOpen: (c: Connector) => void;
 }) {
+  const { id, grantee } = useWorkspace(),
+    qc = useQueryClient(),
+    // A connection's page and its syncs are read while the pointer rests on
+    // its name (a grantee reads no connection's page).
+    intent = useIntentPrefetch(),
+    prefetch = (c: Connector) => () => {
+      if (grantee) return;
+      void qc.prefetchQuery(connectorQuery(id, c.id));
+      void qc.prefetchQuery(connectorSyncsQuery(id, c.id));
+    };
   return (
     <DataGrid<ConnectionRow>
       label="Connections"
@@ -301,6 +316,7 @@ export function ConnectionsGrid({
               <Link
                 to={paths.connection(c.id)}
                 className="on-row-link hf-grid-text"
+                {...intent(prefetch(c))}
               >
                 {c.nameText}
               </Link>

@@ -96,6 +96,7 @@
   letter-spacing: -0.5px;
   line-height: 1.1;
   overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 .ak-figure-detail {
   color: var(--hf-muted);
