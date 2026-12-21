@@ -143,3 +143,49 @@ export function useIntentPrefetch() {
     };
   };
 }
+
+/**
+ * How a recharts chart moves (.agents/skills/chart-motion), to spread on its
+ * series and its Tooltip. A series stays still for the data it was first
+ * given, however many renders recharts takes to place its marks (it sizes
+ * itself in effects of its own), so bars and lines are there, never drawn
+ * in; once `data` reads otherwise (compared as JSON, so a new array of the
+ * same values is no change) it moves from what is on screen to the new data
+ * in `duration` ms, eased at both ends (360 for a sparkline), and is still
+ * again once there. A chart that
+ * swaps one kind of chart for another remounts with it (a `key`), so the
+ * new one is still too. The tooltip glides after the pointer in 160ms.
+ * Nothing moves under reduced motion, which recharts' own check doesn't
+ * cover once animation is asked for by name.
+ */
+export function useChartMotion(data: unknown, duration = 480) {
+  const reduce = useMedia("(prefers-reduced-motion: reduce)");
+  const shape = JSON.stringify(data);
+  // The data drawn, and the data being moved to while it moves: derived in
+  // render (React's way to follow a prop), so the render that draws new data
+  // is the one that animates it, and only for as long as that takes, so a
+  // resize afterwards redraws at once.
+  const [seen, setSeen] = useState(shape),
+    [moving, setMoving] = useState<string | null>(null);
+  if (shape !== seen) {
+    setSeen(shape);
+    setMoving(shape);
+  }
+  useEffect(() => {
+    if (!moving) return;
+    const t = setTimeout(() => setMoving(null), duration + 60);
+    return () => clearTimeout(t);
+  }, [moving, duration]);
+  return {
+    series: {
+      isAnimationActive: moving === shape && !reduce,
+      animationDuration: duration,
+      animationEasing: "cubic-bezier(0.65,0,0.25,1)" as const,
+    },
+    tip: {
+      isAnimationActive: !reduce,
+      animationDuration: 160,
+      animationEasing: "cubic-bezier(0.2,0,0,1)" as const,
+    },
+  };
+}

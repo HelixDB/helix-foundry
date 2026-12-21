@@ -36,6 +36,7 @@ import {
   formatNumber,
   plural,
   useToasts,
+  RollingNumber,
 } from "../../kit";
 import { ApiError, errorText } from "../../api";
 import { sizeBucket, trackEvent } from "../../analytics";
@@ -1177,7 +1178,8 @@ export function ReviewWalkthrough({
           </div>
         </div>
         <p role="status" className="rv-progress">
-          {formatNumber(p.total - p.left)} of {formatNumber(p.total)}
+          <RollingNumber value={p.total - p.left} /> of{" "}
+          <RollingNumber value={p.total} />
           {q.hasMore && "+"} · {formatNumber(p.accepted)} accepted ·{" "}
           {formatNumber(p.chosen)} changed · {formatNumber(p.skipped)} skipped
           {p.covered > 0 && ` · ${formatNumber(p.covered)} covered`}

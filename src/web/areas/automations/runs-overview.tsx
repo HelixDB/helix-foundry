@@ -6,9 +6,9 @@ import {
   Button,
   ButtonLink,
   EmptyState,
+  RollingNumber,
   Segmented,
   SkeletonText,
-  formatNumber,
   useStoredState,
 } from "../../kit";
 import { RefreshFailed, useWorkspace } from "../../ui";
@@ -30,7 +30,10 @@ const WINDOWS = [
   { value: "30", label: "30 days" },
 ];
 
-/** One figure of the runs: what it counts, its number, and more in words. */
+/**
+ * One figure of the runs: what it counts, its number (rolling to a new
+ * window's or a poll's), and more in words.
+ */
 function Stat({
   label,
   value,
@@ -38,14 +41,16 @@ function Stat({
   tone,
 }: {
   label: string;
-  value: string;
+  value: number | string;
   note?: string;
   tone?: "failed" | "waiting";
 }) {
   return (
     <div className={tone ? `au-stat is-${tone}` : "au-stat"}>
       <dt className="au-stat-label">{label}</dt>
-      <dd className="au-stat-value">{value}</dd>
+      <dd className="au-stat-value">
+        <RollingNumber value={value} />
+      </dd>
       {note && <dd className="au-stat-note">{note}</dd>}
     </div>
   );
@@ -123,18 +128,22 @@ export function AgentRunsOverview() {
     totals = summary?.totals || {},
     waiting = totals.waiting || 0;
   return (
-    <section className="au-overview" aria-label="Agent runs">
+    <section
+      className="au-overview"
+      aria-label="Agent runs"
+      aria-busy={query.isPlaceholderData}
+    >
       {head}
       <RefreshFailed query={query} />
       <dl className="au-stats">
         <Stat
           label="Runs"
-          value={formatNumber(totals.runs || 0)}
+          value={totals.runs || 0}
           note={`in the last ${days} days`}
         />
         <Stat
           label="Succeeded"
-          value={formatNumber(totals.succeeded || 0)}
+          value={totals.succeeded || 0}
           note={
             totals.runs
               ? `${Math.round(((totals.succeeded || 0) / totals.runs) * 100)}% of runs`
@@ -143,12 +152,12 @@ export function AgentRunsOverview() {
         />
         <Stat
           label="Failed"
-          value={formatNumber(totals.failed || 0)}
+          value={totals.failed || 0}
           tone={totals.failed ? "failed" : undefined}
         />
         <Stat
           label="Waiting for someone"
-          value={formatNumber(waiting)}
+          value={waiting}
           note="actions its owner runs or dismisses"
           tone={waiting ? "waiting" : undefined}
         />

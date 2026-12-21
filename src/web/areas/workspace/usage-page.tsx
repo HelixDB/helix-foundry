@@ -1,7 +1,7 @@
 import "./usage.css";
 import { Suspense, lazy } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, ButtonLink, Panel } from "../../kit";
+import { Button, ButtonLink, Panel, RollingNumber } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { formatUsd } from "../documents/model";
@@ -75,7 +75,7 @@ export function UsagePage() {
         }
         actions={
           <strong className="wk-usage-total" aria-busy={usage.isPending}>
-            {view.total}
+            <RollingNumber value={view.total} />
           </strong>
         }
       >

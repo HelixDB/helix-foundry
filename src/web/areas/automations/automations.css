@@ -881,6 +881,15 @@
   gap: var(--hf-space-15);
   margin-bottom: var(--hf-space-3);
 }
+/* Another window reading: the last one's numbers stay, a little quieter,
+   once it takes long enough to notice. */
+.au-overview :is(.au-stats, .au-chart) {
+  transition: opacity 160ms var(--hf-ease);
+}
+.au-overview[aria-busy="true"] :is(.au-stats, .au-chart) {
+  opacity: 0.6;
+  transition-delay: 200ms;
+}
 .au-overview-head {
   display: flex;
   flex-wrap: wrap;
@@ -996,23 +1005,6 @@
 .au-chart .recharts-tooltip-cursor {
   fill: var(--hf-hover);
 }
-.au-chart-tip {
-  display: grid;
-  gap: 1px;
-  padding: 6px 9px;
-  border-radius: var(--hf-radius-sm);
-  background: var(--hf-tooltip);
-  box-shadow: var(--hf-shadow-2);
-  color: var(--hf-on-tooltip-2);
-  font-size: var(--hf-text-sm);
-  line-height: 1.4;
-}
-.au-chart-tip-value {
-  color: var(--hf-on-tooltip);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
 /* An automation's page, as the Explorer's: the slim bar, then what fills
    the viewport under it (the canvas, the runs list, the inspector). */
 .au-page {

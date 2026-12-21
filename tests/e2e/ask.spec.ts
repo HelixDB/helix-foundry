@@ -310,7 +310,7 @@ test("shows query results after the paragraphs that introduce them, as charts an
   await expect(bars).toHaveCount(5);
   // Hovering a bar says its exact value.
   await bars.first().hover();
-  await expect(byStatus.locator(".ak-viz-tip")).toContainText(/^\d+\w+/);
+  await expect(byStatus.locator(".hf-chart-tip")).toContainText(/\d+Count/);
   // The toggle shows its table: every group, sortable.
   await byStatus.getByRole("radio", { name: "Table" }).click();
   const statuses = byStatus.getByRole("grid", { name: "Invoices by status" });
@@ -463,7 +463,7 @@ test("draws counts by day as a line on a time axis, every day there is", async (
   const plot = byDay.locator(".recharts-cartesian-grid");
   await plot.scrollIntoViewIfNeeded();
   const box = (await plot.boundingBox())!;
-  const tip = byDay.locator(".ak-viz-tip");
+  const tip = byDay.locator(".hf-chart-tip");
   await page.mouse.move(box.x + 2, box.y + box.height / 2);
   await expect(tip).toContainText("20");
   await expect(tip).toContainText("Oct 1, 2026");

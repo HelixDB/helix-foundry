@@ -77,6 +77,7 @@ export {
   useTitle,
   useNow,
   useMedia,
+  useChartMotion,
   usePreview,
   useDelayedFlag,
   useIntentPrefetch,
@@ -91,3 +92,6 @@ export { Spinner } from "./Spinner";
 export { ariaKeys, formatKeys, isMac } from "./keys";
 export { ProgressLine } from "./Progress";
 export type { ProgressLineProps } from "./Progress";
+export { RollingNumber } from "./RollingNumber";
+export { ChartTip } from "./ChartTip";
+export type { ChartTipRow } from "./ChartTip";

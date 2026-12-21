@@ -123,7 +123,7 @@ test("Settings › Observability counts the agents' runs of the last days, and t
     "SucceededFailedOther (live, cancelled or skipped)",
   );
   await expect(
-    page.getByRole("img", {
+    page.getByRole("table", {
       name: /^Runs by day, .+: 3 runs, 1 succeeded, 1 failed, 1 other\. The busiest day was .+, with 2\.$/,
     }),
   ).toBeVisible();
