@@ -9,20 +9,13 @@ export const isMac = () =>
   typeof navigator !== "undefined" &&
   /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
 
-const MODIFIERS = ["ctrl", "alt", "shift", "mod"] as const;
+// Only the modifiers Foundry's shortcuts use: Helix Mono has no glyph for
+// Control's or Option's marks (tests/unit/fonts.test.ts), so a shortcut on them
+// needs its names first.
+const MODIFIERS = ["shift", "mod"] as const;
 type Modifier = (typeof MODIFIERS)[number];
-const MAC_GLYPH: Record<Modifier, string> = {
-  ctrl: "⌃",
-  alt: "⌥",
-  shift: "⇧",
-  mod: "⌘",
-};
-const OTHER_NAME: Record<Modifier, string> = {
-  ctrl: "Ctrl",
-  alt: "Alt",
-  shift: "Shift",
-  mod: "Ctrl",
-};
+const MAC_GLYPH: Record<Modifier, string> = { shift: "⇧", mod: "⌘" };
+const OTHER_NAME: Record<Modifier, string> = { shift: "Shift", mod: "Ctrl" };
 // Keys with a glyph on a Mac, and a name everywhere else.
 const MAC_KEY: Record<string, string> = {
   Enter: "↵",
@@ -31,7 +24,6 @@ const MAC_KEY: Record<string, string> = {
   ArrowDown: "↓",
   ArrowLeft: "←",
   ArrowRight: "→",
-  Backspace: "⌫",
 };
 const OTHER_KEY: Record<string, string> = {
   Escape: "Esc",
@@ -62,17 +54,11 @@ function parse(combo: string) {
  */
 export function formatKeys(combo: string, mac = isMac()) {
   const { key, mods } = parse(combo);
-  // Macs order ⌃⌥⇧⌘; elsewhere Ctrl, Alt, Shift.
-  const order: Modifier[] = mac
-    ? ["ctrl", "alt", "shift", "mod"]
-    : ["mod", "ctrl", "alt", "shift"];
-  const named = [
-    ...new Set(
-      order
-        .filter((m) => mods.has(m))
-        .map((m) => (mac ? MAC_GLYPH : OTHER_NAME)[m]),
-    ),
-  ];
+  // Macs write ⇧⌘; elsewhere Ctrl+Shift.
+  const order: Modifier[] = mac ? ["shift", "mod"] : ["mod", "shift"];
+  const named = order
+    .filter((m) => mods.has(m))
+    .map((m) => (mac ? MAC_GLYPH : OTHER_NAME)[m]);
   const shown = (mac ? MAC_KEY : OTHER_KEY)[key] ?? key;
   return mac ? named.join("") + shown : [...named, shown].join("+");
 }
@@ -86,9 +72,7 @@ export function formatKeys(combo: string, mac = isMac()) {
  */
 export function ariaKeys(combo: string) {
   const { key, mods } = parse(combo),
-    rest = (["ctrl", "alt", "shift"] as const)
-      .filter((m) => mods.has(m))
-      .map((m) => ({ ctrl: "Control", alt: "Alt", shift: "Shift" })[m]),
+    rest = mods.has("shift") ? ["Shift"] : [],
     one = (primary?: string) =>
       [...(primary ? [primary] : []), ...rest, key].join("+");
   return mods.has("mod") ? `${one("Meta")} ${one("Control")}` : one();

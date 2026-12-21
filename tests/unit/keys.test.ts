@@ -12,15 +12,14 @@ describe("formatKeys", () => {
     expect(formatKeys("shift+mod+Z", true)).toBe("⇧⌘Z");
     expect(formatKeys("mod+shift+Z", true)).toBe("⇧⌘Z");
     expect(formatKeys("mod+Enter", true)).toBe("⌘↵");
-    expect(formatKeys("alt+ArrowLeft", true)).toBe("⌥←");
+    expect(formatKeys("shift+ArrowLeft", true)).toBe("⇧←");
   });
 
   it("names other computers' keys in words, joined by +", () => {
     expect(formatKeys("mod+K", false)).toBe("Ctrl+K");
     expect(formatKeys("shift+mod+Z", false)).toBe("Ctrl+Shift+Z");
     expect(formatKeys("mod+Enter", false)).toBe("Ctrl+Enter");
-    expect(formatKeys("alt+ArrowLeft", false)).toBe("Alt+←");
-    expect(formatKeys("mod+ctrl+K", false)).toBe("Ctrl+K");
+    expect(formatKeys("shift+ArrowLeft", false)).toBe("Shift+←");
   });
 
   it("writes a single key as itself", () => {
@@ -41,7 +40,7 @@ describe("ariaKeys", () => {
   it("says other combos once", () => {
     expect(ariaKeys("shift+X")).toBe("Shift+X");
     expect(ariaKeys("Enter")).toBe("Enter");
-    expect(ariaKeys("alt+ArrowLeft")).toBe("Alt+ArrowLeft");
+    expect(ariaKeys("shift+ArrowLeft")).toBe("Shift+ArrowLeft");
   });
 });
 

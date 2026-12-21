@@ -15,7 +15,12 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { SELF_HOSTED } from "../../../shared/deployment";
-import type { Connector, ConnectorSync } from "../../../shared/wfe";
+import type {
+  Connector,
+  ConnectorResponse,
+  ConnectorSync,
+  ListConnectorSyncsResponse,
+} from "../../../shared/wfe";
 import { ApiError, sentence, errorText } from "../../api";
 import { paths } from "../../paths";
 import {
@@ -849,6 +854,29 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
   const current: ConnectorSync | null | undefined =
     polled.data && polled.data.sync.id === last?.id ? polled.data.sync : last;
   const live = isLiveSync(current);
+  // Sync now answers in its own frame: the queued sync it was given goes
+  // into the connection and its history at once, so "Syncing…" shows
+  // without waiting for them to be read again.
+  const syncNow = () =>
+    action.run(async () => {
+      const r = await syncConnector(id, connectorId, "connection");
+      qc.setQueryData<ConnectorResponse>(
+        connectorQuery(id, connectorId).queryKey,
+        (d) => d && { ...d, connector: { ...d.connector, lastSync: r.sync } },
+      );
+      qc.setQueryData<ListConnectorSyncsResponse>(
+        connectorSyncsQuery(id, connectorId).queryKey,
+        (d) =>
+          d && {
+            ...d,
+            syncs: [
+              r.sync,
+              ...(d.syncs || []).filter((x) => x.id !== r.sync.id),
+            ],
+          },
+      );
+      return r;
+    }, "Sync queued");
   // Each polled status change refreshes the history; the end of the sync
   // refreshes the connector, its tables and its sets too.
   const polledStatus = polled.data?.sync.status;
@@ -1060,12 +1088,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                         ? "Syncs what the gateway has already sent; it doesn’t make the gateway push"
                         : undefined
                     }
-                    onClick={() =>
-                      action.run(
-                        () => syncConnector(id, c.id, "connection"),
-                        "Sync queued",
-                      )
-                    }
+                    onClick={() => void syncNow()}
                   >
                     {live ? "Syncing…" : "Sync now"}
                   </Button>
@@ -1088,12 +1111,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                   <MenuItem
                     icon={RefreshCw}
                     disabled={action.pending}
-                    onSelect={() =>
-                      action.run(
-                        () => syncConnector(id, c.id, "connection"),
-                        "Sync queued",
-                      )
-                    }
+                    onSelect={() => void syncNow()}
                   >
                     Sync now
                   </MenuItem>
@@ -1194,12 +1212,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                     icon={RefreshCw}
                     pending={action.pending}
                     disabled={live}
-                    onClick={() =>
-                      action.run(
-                        () => syncConnector(id, c.id, "connection"),
-                        "Sync queued",
-                      )
-                    }
+                    onClick={() => void syncNow()}
                   >
                     Sync now
                   </Button>

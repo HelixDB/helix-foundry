@@ -6,7 +6,7 @@ import type {
   AgentTurnResponse,
 } from "../../../shared/wfe";
 import { ApiError, errorText } from "../../api";
-import { Button, IconButton, cx } from "../../kit";
+import { Button, IconButton, cx, useDelayedFlag } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { MAX_MESSAGE, agentRefusal, type QueuedMessage } from "./model";
 import { PromptInput } from "./prompt-input";
@@ -93,7 +93,7 @@ export function MessageQueue({
               <span className="ag-queued-label">
                 {m.kind === "sending" ? (
                   <>
-                    <LoaderCircle size={11} className="hf-spin" aria-hidden />
+                    <SendingMark />
                     Sending
                   </>
                 ) : (
@@ -221,5 +221,19 @@ function QueueEditor({
         </Button>
       </div>
     </li>
+  );
+}
+
+// The word shows at once; its spinner holds its place for 300ms, so a send
+// that lands at once never flashes one.
+function SendingMark() {
+  const shown = useDelayedFlag(true);
+  return (
+    <LoaderCircle
+      size={11}
+      className="hf-spin"
+      aria-hidden
+      style={shown ? undefined : { visibility: "hidden" }}
+    />
   );
 }

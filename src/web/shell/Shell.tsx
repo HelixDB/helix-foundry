@@ -19,6 +19,7 @@ import {
   PageVisitContext,
   SkeletonText,
   cx,
+  useDelayedFlag,
   useMedia,
   useStoredState,
 } from "../kit";
@@ -76,6 +77,8 @@ import {
   type AreaKey,
 } from "../areas/workspace/roles-model";
 import { WidthHandle } from "./width-handle";
+import { useRoutePending } from "./route-pending";
+import { preloadAreasWhenIdle } from "../area-loaders";
 
 // Founder (areas/agent): in this build (next.config.ts), its dock
 // loaded once opened.
@@ -434,12 +437,15 @@ export function Shell({
   current,
   user,
   onSwitch,
+  switching = false,
   children,
 }: {
   workspaces: ShellWorkspace[];
   current: ShellWorkspace;
   user: ShellUser;
   onSwitch: (id: string) => void;
+  // Another workspace was chosen and is being read: this one's page dims.
+  switching?: boolean;
   children: ReactNode;
 }) {
   const { notify, onboarding, grantee } = useWorkspace(),
@@ -448,6 +454,11 @@ export function Shell({
     [drawer, setDrawer] = useState(false);
   const { pathname, search } = useLocation(),
     here = pathname + search;
+  // A click into a page whose code or data is still on its way dims the page
+  // it leaves at once and, past 300ms, runs a line along the top.
+  const routePending = useRoutePending() || switching,
+    slowRoute = useDelayedFlag(routePending, 300, 400);
+  useEffect(() => preloadAreasWhenIdle(), []);
   // The open section's panel, if it has one and it shows on this path. It
   // is the section's sidebar, beside the rail; the Explorer's [
   // (useShell().togglePanel) hides and shows it for the visit, so another
@@ -824,7 +835,16 @@ export function Shell({
                   </button>
                 )}
               </header>
-              <main className="hf-main" id="main" tabIndex={-1}>
+              {slowRoute && <div className="hf-route-progress" aria-hidden />}
+              <main
+                className="hf-main"
+                id="main"
+                tabIndex={-1}
+                aria-busy={routePending || undefined}
+                data-pending={routePending || undefined}
+                // The workspace left takes no clicks while the next is read.
+                inert={switching}
+              >
                 {children}
               </main>
             </div>

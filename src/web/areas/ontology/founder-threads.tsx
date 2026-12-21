@@ -42,6 +42,7 @@ import {
   RelativeTime,
   cx,
   readStorage,
+  useIntentPrefetch,
   useMedia,
   useNow,
   useStoredState,
@@ -130,6 +131,8 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
   const { id: ws, notify } = useWorkspace(),
     copyText = useCopy(),
     qc = useQueryClient(),
+    // A row's thread is read while the pointer rests on it.
+    intent = useIntentPrefetch(),
     navigate = useNavigate(),
     { pathname } = useLocation(),
     [params] = useSearchParams(),
@@ -300,6 +303,9 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
       open={t.id === open}
       side={t.id === side}
       onNavigate={onNavigate}
+      intent={intent(
+        () => void qc.prefetchQuery(agentQueries.thread(ws, t.id)),
+      )}
       edit={edit}
       onMenu={(at) => setMenu({ id: t.id, title: t.title, at })}
       onDrag={(e) => {
@@ -606,10 +612,12 @@ function ThreadRow({
   side,
   edit,
   onNavigate,
+  intent,
   onMenu,
   onDrag,
 }: {
   t: FounderThread;
+  intent: ReturnType<ReturnType<typeof useIntentPrefetch>>;
   to: string;
   open: boolean;
   side: boolean;
@@ -633,6 +641,7 @@ function ThreadRow({
         )}
         aria-current={open ? "page" : undefined}
         title={t.title}
+        {...intent}
         draggable={edit}
         onDragStart={onDrag}
         onDragEnd={() => onDrag(null)}

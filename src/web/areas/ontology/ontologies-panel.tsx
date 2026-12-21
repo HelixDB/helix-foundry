@@ -3,7 +3,7 @@
 import "./ontology.css";
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import {
   Button,
@@ -14,6 +14,7 @@ import {
   cx,
   formatNumber,
   plural,
+  useIntentPrefetch,
 } from "../../kit";
 import { paths } from "../../paths";
 import { childActive } from "../../shell/nav";
@@ -68,7 +69,10 @@ export function NewOntologyAction({ onNavigate }: { onNavigate?: () => void }) {
 
 export function OntologiesPanel({ onNavigate }: { onNavigate?: () => void }) {
   const { id: ws, grantee, partial, workflows } = useWorkspace(),
-    { pathname } = useLocation();
+    { pathname } = useLocation(),
+    qc = useQueryClient(),
+    // A row's ontology is read while the pointer rests on it.
+    intent = useIntentPrefetch();
   const match = ONTOLOGY_PAGE.exec(pathname),
     open = match ? decodeURIComponent(match[1]!) : "";
   const list = useQuery(ontologyQueries.list(ws)),
@@ -179,6 +183,10 @@ export function OntologiesPanel({ onNavigate }: { onNavigate?: () => void }) {
                 <Link
                   to={paths.ontology(o.id)}
                   onClick={onNavigate}
+                  {...intent(
+                    () =>
+                      void qc.prefetchQuery(ontologyQueries.ontology(ws, o.id)),
+                  )}
                   className={cx("on-panel-row", here && "is-active")}
                   aria-current={here ? "true" : undefined}
                 >

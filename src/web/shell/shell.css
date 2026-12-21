@@ -870,6 +870,38 @@ main.hf-main {
 main.hf-main:focus {
   outline: none;
 }
+/* A page on its way (route-pending.ts): the one left dims at once, so the
+   click reads as taken, and past 300ms a line creeps along the top. */
+main.hf-main {
+  transition: opacity 120ms var(--hf-ease);
+}
+main.hf-main[data-pending] {
+  opacity: 0.6;
+  transition-delay: 60ms;
+}
+.hf-route-progress {
+  position: sticky;
+  z-index: 30;
+  top: var(--hf-shell-top);
+  height: 0;
+}
+.hf-route-progress::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--hf-accent);
+  transform-origin: left;
+  animation: hf-route-creep 10s cubic-bezier(0.1, 0.7, 0.2, 1) forwards;
+}
+@keyframes hf-route-creep {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(0.92);
+  }
+}
 .hf-mobile-bar {
   display: none;
 }
@@ -1236,4 +1268,23 @@ main.hf-main:focus {
   margin-top: 16px;
   padding-top: 12px;
   border-top: 1px solid var(--hf-border);
+}
+
+/* The shell's shape while it opens (shell-skeleton.tsx). */
+.hf-shell-skeleton-rows {
+  display: grid;
+  gap: 18px;
+  padding: 16px 14px;
+}
+.hf-shell-skeleton-rows > :nth-child(2) {
+  margin-bottom: 8px;
+}
+.hf-shell-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-left: 4px;
+}
+.hf-shell-skeleton .hf-page > .hf-skeleton:first-child {
+  margin-bottom: 20px;
 }

@@ -34,6 +34,7 @@ import { useAreaLevels } from "../areas/workspace/roles-access";
 import { areaOfPath, areaOfSection } from "../areas/workspace/roles-model";
 import { settingsGroups } from "../areas/workspace/settings-pages";
 import { paths } from "../paths";
+import { preloadArea } from "../area-loaders";
 import { useWatchedJobs } from "../areas/ontology/use-watched-jobs";
 import { FeedbackButton } from "./feedback";
 import {
@@ -321,6 +322,19 @@ function NavLink({
       title={rail && !preview ? n.label : undefined}
       aria-current={current ? "page" : undefined}
       {...preview}
+      // The area's code starts loading on intent, previews on or off.
+      onPointerEnter={(e) => {
+        preview?.onPointerEnter(e);
+        if (e.pointerType !== "touch") preloadArea(n.to);
+      }}
+      onPointerDown={() => {
+        preview?.onPointerDown();
+        preloadArea(n.to);
+      }}
+      onFocus={(e) => {
+        preview?.onFocus(e);
+        preloadArea(n.to);
+      }}
       onClick={() => {
         preview?.onClick();
         onNavigate?.();

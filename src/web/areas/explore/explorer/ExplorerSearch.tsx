@@ -12,6 +12,7 @@ import {
 import { Database, Loader2, Search, X } from "lucide-react";
 
 import { cn } from "./ui";
+import { useDelayedFlag } from "../../../kit";
 
 import {
   matchLoadedNodes,
@@ -122,6 +123,8 @@ export function ExplorerSearch({
   // An id is looked up directly; only text runs the property scan.
   const scanned = parseIdCandidate(trimmed) === null ? scanLabels : [];
   const current = database && database.text === trimmed ? database : null;
+  // The words change at once; the spinner waits, so a quick read never flashes.
+  const reading = useDelayedFlag(current?.status === "loading");
   const items = useMemo<Item[]>(() => {
     if (!trimmed) return [];
     const list: Item[] = matches.map((match) => ({ kind: "canvas", ...match }));
@@ -360,7 +363,7 @@ export function ExplorerSearch({
                     <GroupHeading>In database</GroupHeading>
                     <div {...common} aria-disabled={loading || undefined}>
                       <span className="ex-search-run-icon">
-                        {loading ? (
+                        {reading ? (
                           <Loader2
                             aria-hidden="true"
                             size={14}
