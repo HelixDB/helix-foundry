@@ -327,3 +327,35 @@
 .dc-doc-type + .dc-doc-type {
   margin-top: 14px;
 }
+
+/* The toolbar over a passage selected in a document's text
+   (selection-toolbar.tsx): a menu's surface in the top layer, placed by
+   translate from the viewport's corner, gliding as the selection moves. */
+.dc-select-bar {
+  position: fixed;
+  inset: 0 auto auto 0;
+  margin: 0;
+  padding: 3px;
+  overflow: visible;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-raised);
+  color: var(--hf-text);
+  box-shadow: var(--hf-shadow-3);
+  font-family: var(--hf-font-sans);
+  transition: translate 160ms cubic-bezier(0.65, 0, 0.25, 1);
+}
+/* Shown while open (data-open, set with showPopover, and kept through its
+   fade out); author styles outrank the popover's own display: none. */
+.dc-select-bar[data-open] {
+  display: flex;
+  gap: 2px;
+}
+.dc-select-bar:not([data-open]) {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dc-select-bar {
+    transition: none;
+  }
+}

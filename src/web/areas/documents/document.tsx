@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentProps,
   type CSSProperties,
@@ -73,6 +74,7 @@ import { ReviewGroups } from "../reviews/groups";
 import { SavedDecisions, SettleReview } from "../reviews/settle";
 import { ontologyName, useOntology } from "../ontology/scope";
 import { DocumentView, PageBreak, PdfReadCallout } from "./document-view";
+import { SelectionToolbar } from "./selection-toolbar";
 import type { MarkRun } from "./marks";
 import {
   documentQueries,
@@ -678,6 +680,8 @@ export function DocumentPage({ documentId }: { documentId: string }) {
     [x, pdf, original.data],
   );
   const [tab, setTab] = useTabParam(tabs);
+  // The text, which a selection in asks Founder about (SelectionToolbar).
+  const textHost = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(""),
     [hovered, setHovered] = useState("");
   // A link to a span opens on it; a link to any span marks it too.
@@ -861,26 +865,34 @@ export function DocumentPage({ documentId }: { documentId: string }) {
             {shown && original.isLoading ? (
               <SkeletonText lines={8} />
             ) : shown ? (
-              <DocumentText
-                x={shown}
-                types={types}
-                markdown={viewer.kind === "markdown"}
-                mdx={mdx}
-                pages={pages}
-                active={active}
-                hovered={hovered}
-                target={target}
-                facts={facts.data}
-                entity={(e) => link(paths.entity(o, e))}
-                open={(t) => {
-                  setTab(t.kind === "fact" ? "facts" : "review");
-                  show(
-                    t.kind === "fact"
-                      ? `fact-${t.factKey}`
-                      : `review-${t.review}`,
-                  );
-                }}
-              />
+              <>
+                <div ref={textHost}>
+                  <DocumentText
+                    x={shown}
+                    types={types}
+                    markdown={viewer.kind === "markdown"}
+                    mdx={mdx}
+                    pages={pages}
+                    active={active}
+                    hovered={hovered}
+                    target={target}
+                    facts={facts.data}
+                    entity={(e) => link(paths.entity(o, e))}
+                    open={(t) => {
+                      setTab(t.kind === "fact" ? "facts" : "review");
+                      show(
+                        t.kind === "fact"
+                          ? `fact-${t.factKey}`
+                          : `review-${t.review}`,
+                      );
+                    }}
+                  />
+                </div>
+                <SelectionToolbar
+                  host={textHost}
+                  name={d.name || "this document"}
+                />
+              </>
             ) : read && !ontology.tenantId ? (
               <EmptyState
                 size="sm"
