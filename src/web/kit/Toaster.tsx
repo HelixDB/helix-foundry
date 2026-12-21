@@ -35,7 +35,10 @@ import { cx } from "./util";
 // - Two live regions are there from the first render, polite and assertive
 //   (errors). Each toast's text is added to its tone's as it is asked for,
 //   shown yet or waiting behind three, and so is a repeat (×2): each is read
-//   once. The toasts themselves sit outside them, reached with F8.
+//   once. The toasts themselves sit outside them, reached with F8. A said
+//   text is drawn by CSS (.hf-said, attr(data-say)), not a text node: screen
+//   readers read generated content, while find in page, a selection and a
+//   text query see each toast's words once, in the toast.
 // - Undo instead of asking: undoable() shows the action done, with Undo, a
 //   ring that drains with its time, and ⌘Z / Ctrl+Z outside fields. It
 //   commits when the toast leaves any other way.
@@ -774,7 +777,7 @@ export function Toaster({ children }: { children: ReactNode }) {
           {said
             .filter((s) => s.urgent === urgent)
             .map((s) => (
-              <span key={s.key}>{s.text}</span>
+              <span key={s.key} className="hf-said" data-say={s.text} />
             ))}
         </div>
       ))}

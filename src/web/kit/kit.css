@@ -1856,6 +1856,11 @@
   transition: bottom 300ms var(--hf-ease);
 }
 /* Its hit area: the gaps of a fanned-out stack keep it open. */
+/* A toast's text for screen readers, in its live region: generated content,
+   so the page holds the words once (Toaster.tsx). */
+.hf-said::before {
+  content: attr(data-say);
+}
 .hf-toast-list {
   position: relative;
   transition: height 400ms var(--hf-ease);
