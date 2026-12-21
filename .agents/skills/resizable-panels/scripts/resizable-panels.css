@@ -1,0 +1,104 @@
+/* resizable-panels.css — split panes that read like a desktop app: a 1 px hairline between panels with
+   a 12 px hit area (24 px on touch) that takes the pointer, a 2 px bar that appears after 120 ms of
+   hover and stays while dragging, turns blue on a snap point and for keyboard focus, one-way cursors at
+   a hard limit, panels that clip instead of squeezing, content pinned to the panel's minimum so a
+   collapsing sidebar never rewraps, labels that fade on --rp-open while the icons stay put, and a fill
+   pane that takes the slack. Pair it with resizable-panels.js, which sets the sizes, the separator's
+   ARIA and the state attributes. Use the classes as they are, or copy the rules onto your own
+   components and keep the tokens.
+
+   Markup:
+   <div class="rp-group" data-orientation="horizontal">
+     <aside class="rp-panel" data-id="sidebar" data-size="240" data-min="200" data-max="360" data-collapsible data-collapsed-size="52">
+       <div class="rp-pin"><a class="nav"><svg/><span class="rp-fade">Inbox</span></a>…</div></aside>
+     <div class="rp-handle"></div>
+     <main class="rp-panel" data-id="main" data-fill data-min="360"><div class="rp-group" data-orientation="vertical">…</div></main>
+     <div class="rp-handle"></div>
+     <aside class="rp-panel" data-id="inspector" data-size="300" data-min="260" data-max="440" data-collapsible><div class="rp-pin">…</div></aside>
+   </div> */
+
+/* Tokens. Each reads a shadcn-style project token first (--foreground, --ring, --option-blue,
+   --ease-out), so a design system that has them restyles the handles without touching this file. */
+:root, .light {
+  --rp-ink: var(--foreground, oklch(0.175 0 0));
+  --rp-line: color-mix(in oklab, var(--rp-ink) 8%, transparent);     /* the resting hairline */
+  --rp-active: color-mix(in oklab, var(--rp-ink) 24%, transparent);  /* the bar: hover and drag */
+  --rp-snap: var(--option-blue, oklch(0.56 0.18 258));               /* the bar while it holds a snap point */
+  --rp-focus: var(--option-blue, oklch(0.56 0.18 258));              /* keyboard focus */
+  --rp-hit: 12px;                  /* the hit area, centred on the line */
+  --rp-bar: 2px;                   /* the bar's thickness */
+  --rp-intent: 120ms;              /* hover intent: passing over a handle doesn't flash it */
+  --rp-out: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+.dark, :root.dark {
+  --rp-ink: var(--foreground, oklch(0.985 0 0));
+  --rp-line: color-mix(in oklab, var(--rp-ink) 8%, transparent);
+  --rp-active: color-mix(in oklab, var(--rp-ink) 28%, transparent);
+  --rp-snap: var(--option-blue, oklch(0.64 0.16 258));
+  --rp-focus: var(--option-blue, oklch(0.64 0.16 258));
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(.light, .dark) {
+    --rp-ink: var(--foreground, oklch(0.985 0 0));
+    --rp-line: color-mix(in oklab, var(--rp-ink) 8%, transparent);
+    --rp-active: color-mix(in oklab, var(--rp-ink) 28%, transparent);
+    --rp-snap: var(--option-blue, oklch(0.64 0.16 258)); --rp-focus: var(--option-blue, oklch(0.64 0.16 258));
+  }
+}
+
+/* Groups and panels. Panels are flex items sized by flex-basis (the runtime writes it once per frame);
+   the fill pane takes what is left. Panels clip rather than squeeze: overflow clip, not hidden, so a
+   collapsing panel never becomes a scroll container. */
+.rp-group { display: flex; min-width: 0; min-height: 0; overflow: hidden; }
+.rp-group[data-orientation="vertical"] { flex-direction: column; }
+.rp-panel { position: relative; flex: 0 0 auto; min-width: 0; min-height: 0; overflow: clip; display: flex; }
+.rp-group[data-orientation="vertical"] > .rp-panel { flex-direction: column; }
+.rp-panel[data-rp-anchor="fill"] { flex: 1 1 0; }
+.rp-panel > .rp-group { flex: 1 1 auto; }
+
+/* Content never rewraps while a panel collapses: it is pinned at the panel's minimum and clipped, and
+   it stays attached to the outer edge (the window side), so a sidebar's icons don't move and an
+   inspector slides out under the frame like a drawer. Labels fade on --rp-open (1 at the minimum and
+   above, 0 when collapsed): out in the first half of the travel, so a rail never shows half a word.
+   The pin fills the panel (flex-basis 0), so a pane taller or wider than its content still lays out to
+   the panel, and content that doesn't fit scrolls or clips inside it, never past the panel's edge. */
+.rp-pin { flex: 1 0 0; min-width: var(--rp-min, 0); }
+.rp-group[data-orientation="vertical"] > .rp-panel > .rp-pin { min-width: 0; min-height: var(--rp-min, 0); }
+.rp-panel[data-rp-anchor="end"] { justify-content: flex-end; }
+.rp-fade { opacity: clamp(0, calc(var(--rp-open, 1) * 2 - 1), 1); }
+.rp-panel[data-rp-collapsed] .rp-fade { pointer-events: none; }
+
+/* The handle: a 1 px line in the layout, a 12 px hit area around it (the ::before), and a 2 px bar
+   (the ::after) that fades in after 120 ms of hover and stays while dragging. */
+.rp-handle { position: relative; flex: 0 0 1px; background: var(--rp-line); z-index: 2; touch-action: none; outline: none; }
+.rp-handle::before { content: ""; position: absolute; inset: 0 calc(var(--rp-hit) / -2); }
+.rp-handle::after { content: ""; position: absolute; inset: 0 calc((var(--rp-bar) - 1px) / -2); pointer-events: none; border-radius: var(--rp-bar);
+  background: var(--rp-active); opacity: 0; transition: opacity 150ms var(--rp-out), background-color 150ms var(--rp-out), box-shadow 150ms var(--rp-out); }
+.rp-group[data-orientation="vertical"] > .rp-handle::before { inset: calc(var(--rp-hit) / -2) 0; }
+.rp-group[data-orientation="vertical"] > .rp-handle::after { inset: calc((var(--rp-bar) - 1px) / -2) 0; }
+@media (hover: hover) { .rp-handle:hover::after { opacity: 1; transition-delay: var(--rp-intent); } }
+.rp-handle[data-rp-active]::after { opacity: 1; transition-delay: 0s; }
+.rp-handle[data-rp-snapped]::after { background: var(--rp-snap); }
+.rp-handle:focus-visible::after { opacity: 1; background: var(--rp-focus); box-shadow: 0 0 0 3px color-mix(in oklab, var(--rp-focus) 22%, transparent); transition-delay: 0s; }
+@media (pointer: coarse) { .rp-handle { --rp-hit: 24px; } }
+
+/* Cursors: two-way normally, one-way at a hard limit (the runtime sets data-rp-limit at rest and
+   data-rp-dragging on <html> while a drag is on, so the cursor holds even off the handle). */
+.rp-group[data-orientation="horizontal"] > .rp-handle { cursor: col-resize; }
+.rp-group[data-orientation="vertical"] > .rp-handle { cursor: row-resize; }
+.rp-group[data-orientation="horizontal"] > .rp-handle[data-rp-limit="start"] { cursor: e-resize; }
+.rp-group[data-orientation="horizontal"] > .rp-handle[data-rp-limit="end"] { cursor: w-resize; }
+.rp-group[data-orientation="vertical"] > .rp-handle[data-rp-limit="start"] { cursor: s-resize; }
+.rp-group[data-orientation="vertical"] > .rp-handle[data-rp-limit="end"] { cursor: n-resize; }
+[data-rp-dragging^="col"], [data-rp-dragging^="col"] * { cursor: col-resize !important; }
+[data-rp-dragging^="row"], [data-rp-dragging^="row"] * { cursor: row-resize !important; }
+[data-rp-dragging="col-start"], [data-rp-dragging="col-start"] * { cursor: e-resize !important; }
+[data-rp-dragging="col-end"], [data-rp-dragging="col-end"] * { cursor: w-resize !important; }
+[data-rp-dragging="row-start"], [data-rp-dragging="row-start"] * { cursor: s-resize !important; }
+[data-rp-dragging="row-end"], [data-rp-dragging="row-end"] * { cursor: n-resize !important; }
+/* while dragging, nothing selects and nothing that eats pointer events (iframes, embeds) can steal the drag */
+[data-rp-dragging] { user-select: none; -webkit-user-select: none; }
+[data-rp-dragging] iframe, [data-rp-dragging] webview, [data-rp-dragging] embed, [data-rp-dragging] object { pointer-events: none; }
+
+@media (prefers-reduced-motion: reduce) { .rp-handle::after { transition: none; } }
+@media (forced-colors: active) { .rp-handle { background: CanvasText; } .rp-handle:focus-visible { outline: 2px solid Highlight; } }

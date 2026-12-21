@@ -15,6 +15,9 @@ export default tseslint.config(
       "next-env.d.ts",
       "agent-host/dist/**",
       "integrations/zapier/build/**",
+      // Vendored agent skills (skills-lock.json)
+      ".agents/**",
+      ".claude/skills/**",
     ],
   },
   js.configs.recommended,

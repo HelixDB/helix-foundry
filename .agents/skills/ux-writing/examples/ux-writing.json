@@ -1,0 +1,12 @@
+{
+  "terms": {
+    "sign in": ["log in", "login", "log-in", "logon", "signin"],
+    "sign out": ["log out", "logout", "log-out", "signout"],
+    "signed in": ["logged in"],
+    "email": ["e-mail"],
+    "workspace": ["organization", "org", "tenant"],
+    "member": ["user", "seat holder"]
+  },
+  "names": ["Acme", "Smart Inbox", "Pro", "Design"],
+  "ignore": ["src/legal/**", "**/*.generated.*"]
+}
