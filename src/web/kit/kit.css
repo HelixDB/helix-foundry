@@ -2003,6 +2003,10 @@
   background: var(--hf-overlay);
   cursor: default;
 }
+/* Leaving (Sheet.tsx), a click goes to what is under it. */
+.hf-sheet-scrim[data-leaving] {
+  pointer-events: none;
+}
 .hf-sheet {
   position: absolute;
   right: 0;

@@ -48,6 +48,8 @@ export function Flyout({
     // interrupts one, moves here.
     if (!shown || !el || open !== leaving.current) return;
     leaving.current = !open;
+    // Leaving, its scrim lets a click through to the canvas.
+    veil.current?.toggleAttribute("data-leaving", !open);
     const parts = [el, veil.current].filter((p) => p !== null),
       // Read before its moves stop: a computed style is live.
       now = parts.map((p) => {

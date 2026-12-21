@@ -167,6 +167,8 @@ export function Sheet({
         else settle(to);
       };
     target.current = to;
+    // Leaving, its scrim lets a click through to what is under it.
+    veil.current?.toggleAttribute("data-leaving", to < 0);
     place(from);
     if (reducedMotion()) {
       // It dissolves where it is and appears where it lands.
@@ -229,12 +231,17 @@ export function Sheet({
     [],
   );
 
+  // A sheet already on its way out closes once: its exit runs on as it is.
   const close = (from: number, v: number) => {
+    if (target.current < 0) return;
     go(from, -1, v);
     onClose();
   };
-  const step = (to: -1 | 0 | 1) =>
-    to < 0 ? close(stop(), 0) : go(stop(), to, 0);
+  const step = (to: -1 | 0 | 1) => {
+    if (target.current < 0) return;
+    if (to < 0) close(stop(), 0);
+    else go(stop(), to, 0);
+  };
 
   const down = (e: PointerEvent<HTMLElement>) => {
     dragged.current = false;

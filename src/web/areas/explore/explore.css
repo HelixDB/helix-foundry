@@ -843,6 +843,10 @@
 .ex-scrim.is-after-strip {
   left: 44px;
 }
+/* Leaving (Flyout.tsx), a click goes to the canvas under it. */
+.ex-scrim[data-leaving] {
+  pointer-events: none;
+}
 /* A tablet's flyouts slide in from their edge and the scrim fades in with
    them; Flyout.tsx plays the way out. A laptop's labels come out from
    under the strip. */
