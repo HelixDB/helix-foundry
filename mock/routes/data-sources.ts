@@ -9729,7 +9729,8 @@ const ebayForeignKeys: Record<string, ConnectorForeignKey[]> = {
   ],
   feedback: [ebayFk("line_item_id", "order_line_items")],
 };
-const ebayNoSpace = (v: string) => /[\s\x00-\x1f\x7f]/.test(v);
+// ebay.go's isSpaceOrControl, on any rune.
+const ebayNoSpace = (v: string) => [...v].some((c) => c <= " " || c === "\x7f");
 
 // ebay.go's Prepare and ebaySecretOf, in their words; the secret is stored
 // as their JSON, as EbaySecret seals it.
@@ -9882,7 +9883,7 @@ function discoverEbay(
   };
   const d = apiDiscovery(ebayTables, ebayForeignKeys, (n) => !why(n), why);
   if (forSync) return d;
-  const orders = yearsBack(new Date(), 2);
+  const orders = yearsBack(utcMidnight(new Date()), 2);
   return new Date((s.historyStart || "") + "T00:00:00Z") < orders
     ? {
         ...d,
