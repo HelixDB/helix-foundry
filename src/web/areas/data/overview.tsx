@@ -33,7 +33,7 @@ import {
   catalogTitle,
   connectionsIn,
   connectorBadge,
-  featuredKinds,
+  featuredFirst,
   lastSyncedAt,
   rowTotal,
   type ConnectorCategory,
@@ -241,18 +241,27 @@ export function ConnectorsPage({ category }: { category?: ListedCategory }) {
           title="Add more data sources"
           id="dt-add"
           actions={
-            <ButtonLink variant="ghost" size="sm" to={paths.newConnector()}>
+            <ButtonLink
+              variant="ghost"
+              size="sm"
+              to={paths.newConnector()}
+              aria-label={`Browse all ${plural(kinds.length, "kind")}`}
+            >
               Browse all
               {!category && kinds.length > 8 && (
-                <span className="hf-num"> {kinds.length}</span>
+                <span className="hf-num dt-browse-count"> {kinds.length}</span>
               )}
             </ButtonLink>
           }
         >
-          <div className="dc-tiles dc-tiles--compact" role="list">
-            {/* The overview, a few of them: the catalog is the new-connector
-                page's. A category's page is its catalog, so lists them all. */}
-            {(category ? kinds : featuredKinds(kinds, 8)).map((k) => (
+          <div
+            className={`dc-tiles dc-tiles--compact${category ? "" : " dc-tiles--short"}`}
+            role="list"
+          >
+            {/* Every kind, featured first; a phone shows the first eight of
+                the overview's, Browse all the rest. A category's page is its
+                catalog, so keeps them all. */}
+            {(category ? kinds : featuredFirst(kinds)).map((k) => (
               <div role="listitem" key={catalogSlug(k)}>
                 <KindTile
                   entry={k}

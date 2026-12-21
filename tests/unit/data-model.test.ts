@@ -11,7 +11,7 @@ import {
   AMAZON_MARKETPLACES,
   addableKinds,
   catalogSlug,
-  featuredKinds,
+  featuredFirst,
   EVENT_CAPACITY_WARNING,
   EVENT_SET_DEFAULTS,
   KINDS,
@@ -5507,7 +5507,7 @@ describe("manualOnly", () => {
   });
 });
 
-describe("featuredKinds", () => {
+describe("featuredFirst", () => {
   const offered = [
     "snowflake",
     "oracle",
@@ -5518,19 +5518,28 @@ describe("featuredKinds", () => {
     "notion",
   ].map((kind) => ({ kind }));
   const kinds = addableKinds(offered, { gateway: false });
-  it("puts the featured kinds first, then fills from the catalog", () => {
-    expect(featuredKinds(kinds, 5).map(catalogSlug)).toEqual([
+  it("puts the featured kinds first, then the rest in the catalog's order", () => {
+    expect(featuredFirst(kinds).map(catalogSlug)).toEqual([
       "postgres",
       "stripe",
       "notion",
       "github",
       "snowflake",
+      "oracle",
+      // PostgreSQL's hosted services' tiles, in the catalog where they are.
+      "supabase",
+      "neon",
+      "rds",
+      "cloudsql",
+      "azure",
+      "planetscale",
+      "linear",
     ]);
   });
-  it("never lists one twice, or more than it has", () => {
-    const all = featuredKinds(kinds, 100);
+  it("lists every kind once", () => {
+    const all = featuredFirst(kinds);
     expect(all).toHaveLength(kinds.length);
     expect(new Set(all).size).toBe(all.length);
-    expect(featuredKinds([], 8)).toEqual([]);
+    expect(featuredFirst([])).toEqual([]);
   });
 });

@@ -1930,8 +1930,8 @@ export function addableKinds(
   });
 }
 
-// The kinds most teams start with: the overview's short list of kinds to
-// add, before Browse all.
+// The kinds most teams start with: the overview's first tiles, all a phone
+// shows of them before Browse all.
 const FEATURED = [
   "postgres",
   "stripe",
@@ -1944,23 +1944,21 @@ const FEATURED = [
 ];
 
 /**
- * The Connectors overview's short list of kinds to add (at most `n`): the
- * featured kinds this build offers, in that order, then the catalog's next
- * ones to fill it. A category page lists every kind instead.
+ * The Connectors overview's kinds to add: the featured kinds this build
+ * offers, in that order, then the rest in the catalog's, so the first eight a
+ * phone shows are the ones most teams start with. A category page keeps the
+ * catalog's order.
  *
  * @example
- * featuredKinds(addableKinds([{ kind: "snowflake" }, { kind: "stripe" }], { gateway: false }), 8)
+ * featuredFirst(addableKinds([{ kind: "snowflake" }, { kind: "stripe" }], { gateway: false }))
  *   .map(catalogSlug);
  * // ["stripe", "snowflake"]
  */
-export function featuredKinds(kinds: readonly Addable[], n: number) {
+export function featuredFirst(kinds: readonly Addable[]) {
   const featured = FEATURED.flatMap(
     (slug) => kinds.find((k) => catalogSlug(k) === slug) ?? [],
   );
-  return [...featured, ...kinds.filter((k) => !featured.includes(k))].slice(
-    0,
-    n,
-  );
+  return [...featured, ...kinds.filter((k) => !featured.includes(k))];
 }
 
 /**
