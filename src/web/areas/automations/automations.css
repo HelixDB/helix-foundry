@@ -1221,10 +1221,12 @@
   flex: 1;
   min-height: 0;
 }
+/* The canvas keeps some room: the inspector and runs list give way first
+   (down to their least widths), and dragging them stops at STAGE_MIN. */
 .au-stage {
   position: relative;
   flex: 1;
-  min-width: 0;
+  min-width: 240px;
   background: var(--hf-sunken);
 }
 .au-stage.is-page {
@@ -1233,12 +1235,22 @@
 }
 /* The inspector: the page's right-hand sidebar, scrolling on its own. */
 .au-side {
-  flex: none;
-  width: 360px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  width: var(--au-side-width, 360px);
+  min-width: 280px;
   border-left: 1px solid var(--hf-border);
   background: var(--hf-sidebar);
+}
+/* The inspector and the runs list scroll inside their edge's handle (the
+   kit Splitter on the aside), which stays put. */
+:is(.au-side, .au-runs) > :is(.au-side-scroll, .au-runs-scroll) {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 .au-side-body {
@@ -1371,13 +1383,14 @@
 }
 /* The runs list beside the canvas. */
 .au-runs {
-  flex: none;
-  width: 300px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  width: var(--au-runs-width, 300px);
+  min-width: 220px;
   border-right: 1px solid var(--hf-border);
   background: var(--hf-sidebar);
-  scrollbar-width: thin;
 }
 .au-runs .hf-empty {
   margin: var(--hf-space-2);
@@ -1733,12 +1746,6 @@
   .au-stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .au-side {
-    width: 320px;
-  }
-  .au-runs {
-    width: 260px;
-  }
 }
 @media (max-width: 800px) {
   .au-page {
@@ -1766,12 +1773,18 @@
   }
   .au-runs {
     width: auto;
+    min-width: 0;
     max-height: 38%;
     border-right: 0;
     border-bottom: 1px solid var(--hf-border);
   }
   .au-stage {
+    min-width: 0;
     min-height: 0;
+  }
+  /* Stacked, the runs list's width is the page's. */
+  .au-runs > .hf-splitter {
+    display: none;
   }
 }
 @media (max-width: 640px) {
