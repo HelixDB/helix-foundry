@@ -97,6 +97,16 @@ func (c *googleChanges) UpsertJSON(table string, b []byte) error {
 	return nil
 }
 
+// row is the last row of table upserted with key id; nil for none.
+func (c *googleChanges) row(table, id string) map[string]any {
+	for i := len(c.rows[table]) - 1; i >= 0; i-- {
+		if googleKeyOf(table, c.rows[table][i]) == id {
+			return c.rows[table][i]
+		}
+	}
+	return nil
+}
+
 func (c *googleChanges) Delete(table string, key map[string]any) error {
 	c.log = append(c.log, "delete "+table+" "+googleKeyOf(table, key))
 	return nil
@@ -428,8 +438,8 @@ func TestGoogleChanges(t *testing.T) {
 		// Its row is the full read's.
 		row := got.rows["files"][0]
 		if fmt.Sprint(row) != fmt.Sprint(map[string]any{"file_id": "doc1", "name": "File doc1", "mime_type": googleDocType, "drive_id": nil,
-			"parent_id": nil, "owner_email": "ada@acme.com", "last_modifying_user_email": nil, "created_at": nil, "modified_at": "2026-10-29T08:00:00Z",
-			"size": nil, "web_view_link": "https://docs.google.com/document/d/doc1/edit", "shared": false, "starred": false}) {
+			"parent_id": nil, "folder_path": nil, "owner_email": "ada@acme.com", "last_modifying_user_email": nil, "created_at": nil,
+			"modified_at": "2026-10-29T08:00:00Z", "size": nil, "md5_checksum": nil, "web_view_link": "https://docs.google.com/document/d/doc1/edit", "shared": false, "starred": false}) {
 			t.Fatalf("row = %v", row)
 		}
 		if len(got.puts) != 2 || got.puts[1].ExternalID != "doc1" || !strings.HasPrefix(got.puts[1].Version, "1|2026-10-29T08:00:00Z|43|") ||
@@ -499,7 +509,7 @@ func TestGoogleChanges(t *testing.T) {
 		if err := json.Unmarshal([]byte(withheld("doc2")), &f); err != nil {
 			t.Fatal(err)
 		}
-		_, doc2, err := googleFile("doc2", f)
+		_, doc2, err := googleFile("doc2", f, nil)
 		if err != nil || !doc2.withheld {
 			t.Fatalf("googleFile = (%+v, %v)", doc2, err)
 		}
@@ -728,8 +738,11 @@ func TestGoogleChanges(t *testing.T) {
 		routes := unchanged()
 		routes["/drive/v3/changes"] = googleFeedRoute(t, map[string]map[string]string{
 			"": {"100": `{"changes":[` + folder("fold2", "") + `,` + folder("fold1", `,"trashed":true`) + `],"newStartPageToken":"101"}`}})
-		got, next := changes(t, &googleWorkspace{routes: routes}, []Table{{Name: "files"}}, cursor, nil)
-		if got.resets["files"] != "folder fold1 moved to the trash" || fmt.Sprint(got.log) != "[upsert files fold2]" ||
+		// What fold2 holds is listed again: nothing.
+		routes["/drive/v3/files"] = googleTreeRoute(t, map[string][]string{"user": nil})
+		w := &googleWorkspace{routes: routes}
+		got, next := changes(t, w, []Table{{Name: "files"}}, cursor, nil)
+		if got.resets["files"] != "folder fold1 moved to the trash" || fmt.Sprint(got.log) != "[upsert files fold2]" || len(w.requested("/drive/v3/files?")) != 1 ||
 			next != googleCursorHead+`"files":{"user":"500","drives":{"drv1":"600"}},"events":null}` {
 			t.Fatalf("log = %v, resets = %v, next = %s", got.log, got.resets, next)
 		}
@@ -1110,8 +1123,19 @@ func TestGoogleFolderChanges(t *testing.T) {
 			change("lone", googleFolderType, "", `,"trashed":true`),
 		}, ",")
 		got, _ := read(t, &googleWorkspace{routes: routes(t, user, "")}, cursor, nil)
-		if fmt.Sprint(got.log) != "[upsert files sub upsert files top delete files other delete files lone]" || len(got.resets) != 0 {
+		// What each kept folder holds is listed again, for its folder_path.
+		want := "[upsert files deep upsert files pdfDeep upsert files sub upsert files sub upsert files docTop upsert files top " +
+			"delete files other delete files lone]"
+		if fmt.Sprint(got.log) != want || len(got.resets) != 0 {
 			t.Fatalf("log = %v, resets = %v", got.log, got.resets)
+		}
+		// Up to the chosen folder, never above it, by the names the changes
+		// show (Deep's, listed under Sub before Top's change was read, names
+		// Top as Drive's lookup of it does).
+		for id, path := range map[string]any{"pdfDeep": "Top/File sub/Deep", "sub": "File top", "docTop": "File top", "top": nil} {
+			if row := got.row("files", id); row == nil || row["folder_path"] != path {
+				t.Errorf("%s = %v; want folder_path %v", id, row, path)
+			}
 		}
 	})
 	// Drive reports the folder, not the files under it.

@@ -77,7 +77,14 @@ type googleWorkspace struct {
 	mu        sync.Mutex
 	exchanged []string // the scopes of the token requests
 	asked     []string // the API requests, as path?query
+	// looked are the folders looked up for folder paths that no route
+	// answers: Drive's My Drive folder, "root" (as googleMyDrive), and any
+	// other, which Drive doesn't show the user (404). Neither is in asked.
+	looked []string
 }
+
+// googleMyDrive is My Drive's own folder, as Drive shows it by "root".
+const googleMyDrive = `{"id":"myroot","name":"My Drive"}`
 
 // googleAt serves w and returns the google kind reading from it, unpaced. A
 // status of 0 is no answer: the connection closes.
@@ -114,8 +121,17 @@ func (w *googleWorkspace) serve(t *testing.T, r *http.Request) (int, string) {
 		t.Errorf("%s: Authorization = %q", r.URL.Path, got)
 	}
 	w.mu.Lock()
-	w.asked = append(w.asked, r.URL.Path+"?"+r.URL.RawQuery)
 	handler, ok := w.routes[r.URL.Path]
+	if id, lookup := strings.CutPrefix(r.URL.Path, "/drive/v3/files/"); !ok && lookup && !strings.Contains(id, "/") &&
+		(id == "root" && r.URL.Query().Get("fields") == "id,name" || r.URL.Query().Get("fields") == "id,name,mimeType,parents") {
+		w.looked = append(w.looked, id)
+		w.mu.Unlock()
+		if id == "root" {
+			return http.StatusOK, googleMyDrive
+		}
+		return googleFailure(http.StatusNotFound, "File not found: "+id, "notFound")(r)
+	}
+	w.asked = append(w.asked, r.URL.Path+"?"+r.URL.RawQuery)
 	w.mu.Unlock()
 	if !ok {
 		t.Errorf("unexpected request %s", r.URL)
@@ -656,7 +672,7 @@ var googleFiles = map[string]func(*http.Request) (int, string){
 	{"id":"doc1","name":"Q3  plan","mimeType":"application/vnd.google-apps.document","parents":["fold1"],"owners":[{"emailAddress":"Ada@acme.com"}],
 		"lastModifyingUser":{"emailAddress":"grace@acme.com"},"createdTime":"2026-09-01T10:00:00.000Z","modifiedTime":"2026-10-20T15:30:00.250Z",
 		"webViewLink":"https://docs.google.com/document/d/doc1/edit","shared":true,"starred":false,"version":"42"},
-	{"id":"fold1","name":"Plans","mimeType":"application/vnd.google-apps.folder","owners":[{"emailAddress":"ada@acme.com"}],
+	{"id":"fold1","name":"Plans","mimeType":"application/vnd.google-apps.folder","parents":["myroot"],"owners":[{"emailAddress":"ada@acme.com"}],
 		"createdTime":"2026-09-01T09:00:00Z","modifiedTime":"2026-09-01T09:00:00Z","webViewLink":"https://drive.google.com/drive/folders/fold1",
 		"starred":true,"version":"1"},
 	` + googlePDF + `,
@@ -675,7 +691,7 @@ var googleFiles = map[string]func(*http.Request) (int, string){
 
 const googlePDF = `{"id":"pdf1","name":"contract.pdf","mimeType":"application/pdf","driveId":"drv1","parents":["drv1"],
 		"lastModifyingUser":{"emailAddress":"alan@acme.com"},"createdTime":"2026-08-01T10:00:00+01:00","modifiedTime":"2026-08-02T10:00:00Z",
-		"size":"52341","webViewLink":"https://drive.google.com/file/d/pdf1/view","shared":false,"version":"3"}`
+		"size":"52341","md5Checksum":"5f2b9c1d0e8a7b6c4d3e2f1a0b9c8d7e","webViewLink":"https://drive.google.com/file/d/pdf1/view","shared":false,"version":"3"}`
 
 // googleDrives lists the shared drives the user is in, in two pages.
 var googleDrives = map[string]string{"": `{"drives":[{"id":"drv1","name":"Legal"}],"nextPageToken":"d1"}`, "d1": `{"drives":[{"id":"drv2"}]}`}
@@ -690,8 +706,10 @@ func googleFilesRoute(t *testing.T, files map[string]func(*http.Request) (int, s
 		} else if q.Has("driveId") {
 			t.Errorf("files query = %s", r.URL.RawQuery)
 		}
-		if q.Get("q") != "trashed=false" || q.Get("includeItemsFromAllDrives") != "true" || q.Get("supportsAllDrives") != "true" ||
-			q.Get("pageSize") != "1000" || q.Get("fields") != googleFileFields || files[corpus] == nil {
+		// A read of all of Drive lists its folders first, for their paths (index).
+		index := q.Get("q") == googleFolderIndex && q.Get("fields") == googleFolderIndexFields
+		if !index && (q.Get("q") != "trashed=false" || q.Get("fields") != googleFileFields) || q.Get("includeItemsFromAllDrives") != "true" ||
+			q.Get("supportsAllDrives") != "true" || q.Get("pageSize") != "1000" || files[corpus] == nil {
 			t.Errorf("files query = %s", r.URL.RawQuery)
 			return http.StatusBadRequest, `{}`
 		}
@@ -702,7 +720,7 @@ func googleFilesRoute(t *testing.T, files map[string]func(*http.Request) (int, s
 // googleDrivesRoute serves drives, a page of them by page token.
 func googleDrivesRoute(t *testing.T, drives map[string]string) func(*http.Request) (int, string) {
 	return func(r *http.Request) (int, string) {
-		if q := r.URL.Query(); q.Get("pageSize") != "100" || q.Get("fields") != "nextPageToken,drives(id)" {
+		if q := r.URL.Query(); q.Get("pageSize") != "100" || q.Get("fields") != "nextPageToken,drives(id,name)" {
 			t.Errorf("drives query = %s", r.URL.RawQuery)
 		}
 		return http.StatusOK, drives[r.URL.Query().Get("pageToken")]
@@ -814,33 +832,45 @@ func TestGoogleSync(t *testing.T) {
 	})
 	// My Drive and what is shared with the user, then each shared drive.
 	t.Run("lists every file, folders and shared drives' included, each once", func(t *testing.T) {
+		// Each row's folder_path goes up to its drive: My Drive, or the
+		// shared drive by its name.
 		want := []map[string]any{
 			{"file_id": "doc1", "name": "Q3  plan", "mime_type": "application/vnd.google-apps.document", "drive_id": nil, "parent_id": "fold1",
-				"owner_email": "ada@acme.com", "last_modifying_user_email": "grace@acme.com", "created_at": "2026-09-01T10:00:00Z",
-				"modified_at": "2026-10-20T15:30:00Z", "size": nil, "web_view_link": "https://docs.google.com/document/d/doc1/edit", "shared": true, "starred": false},
-			{"file_id": "fold1", "name": "Plans", "mime_type": "application/vnd.google-apps.folder", "drive_id": nil, "parent_id": nil,
-				"owner_email": "ada@acme.com", "last_modifying_user_email": nil, "created_at": "2026-09-01T09:00:00Z", "modified_at": "2026-09-01T09:00:00Z",
-				"size": nil, "web_view_link": "https://drive.google.com/drive/folders/fold1", "shared": false, "starred": true},
-			// A shared drive's file has no owner.
+				"folder_path": "My Drive/Plans", "owner_email": "ada@acme.com", "last_modifying_user_email": "grace@acme.com",
+				"created_at": "2026-09-01T10:00:00Z", "modified_at": "2026-10-20T15:30:00Z", "size": nil, "md5_checksum": nil,
+				"web_view_link": "https://docs.google.com/document/d/doc1/edit", "shared": true, "starred": false},
+			{"file_id": "fold1", "name": "Plans", "mime_type": "application/vnd.google-apps.folder", "drive_id": nil, "parent_id": "myroot",
+				"folder_path": "My Drive", "owner_email": "ada@acme.com", "last_modifying_user_email": nil, "created_at": "2026-09-01T09:00:00Z",
+				"modified_at": "2026-09-01T09:00:00Z", "size": nil, "md5_checksum": nil, "web_view_link": "https://drive.google.com/drive/folders/fold1",
+				"shared": false, "starred": true},
+			// A shared drive's file has no owner; a file with bytes of its own has Drive's MD5 of them.
 			{"file_id": "pdf1", "name": "contract.pdf", "mime_type": "application/pdf", "drive_id": "drv1", "parent_id": "drv1",
-				"owner_email": nil, "last_modifying_user_email": "alan@acme.com", "created_at": "2026-08-01T09:00:00Z", "modified_at": "2026-08-02T10:00:00Z",
-				"size": "52341", "web_view_link": "https://drive.google.com/file/d/pdf1/view", "shared": false, "starred": false},
+				"folder_path": "Legal", "owner_email": nil, "last_modifying_user_email": "alan@acme.com", "created_at": "2026-08-01T09:00:00Z",
+				"modified_at": "2026-08-02T10:00:00Z", "size": "52341", "md5_checksum": "5f2b9c1d0e8a7b6c4d3e2f1a0b9c8d7e",
+				"web_view_link": "https://drive.google.com/file/d/pdf1/view", "shared": false, "starred": false},
+			// No parent, no folder_path.
 			{"file_id": "sheet1", "name": "Budget", "mime_type": "application/vnd.google-apps.spreadsheet", "drive_id": nil, "parent_id": nil,
-				"owner_email": "ada@acme.com", "last_modifying_user_email": nil, "created_at": "2026-09-02T10:00:00Z", "modified_at": "2026-10-27T10:00:00Z",
-				"size": nil, "web_view_link": "https://docs.google.com/spreadsheets/d/sheet1/edit", "shared": false, "starred": false},
+				"folder_path": nil, "owner_email": "ada@acme.com", "last_modifying_user_email": nil, "created_at": "2026-09-02T10:00:00Z",
+				"modified_at": "2026-10-27T10:00:00Z", "size": nil, "md5_checksum": nil, "web_view_link": "https://docs.google.com/spreadsheets/d/sheet1/edit",
+				"shared": false, "starred": false},
 			// drv1's PDF was listed with the user's files; its deck is drv1's alone.
 			{"file_id": "deck1", "name": "Pitch", "mime_type": "application/vnd.google-apps.presentation", "drive_id": "drv1", "parent_id": "drv1",
-				"owner_email": nil, "last_modifying_user_email": nil, "created_at": "2026-10-01T10:00:00Z", "modified_at": "2026-10-02T10:00:00Z",
-				"size": nil, "web_view_link": "https://docs.google.com/presentation/d/deck1/edit", "shared": false, "starred": false},
+				"folder_path": "Legal", "owner_email": nil, "last_modifying_user_email": nil, "created_at": "2026-10-01T10:00:00Z",
+				"modified_at": "2026-10-02T10:00:00Z", "size": nil, "md5_checksum": nil, "web_view_link": "https://docs.google.com/presentation/d/deck1/edit",
+				"shared": false, "starred": false},
 		}
 		w := &googleWorkspace{routes: googleRoutes(t, 90)}
 		rows, err := read(t, googleAt(t, w), googleSource(), "files")
 		if err != nil || fmt.Sprint(rows) != fmt.Sprint(want) {
 			t.Fatalf("Sync = (%v, %v)", rows, err)
 		}
-		// Never allDrives, which Drive may search only part of.
-		if lists := w.requested("/drive/v3/files?"); len(lists) != 3 || slices.ContainsFunc(lists, func(l string) bool { return strings.Contains(l, "allDrives") }) {
-			t.Fatalf("listed %v", lists)
+		// Never allDrives, which Drive may search only part of. Each corpus's
+		// folders are listed first, and My Drive's own folder looked up once.
+		lists := w.requested("/drive/v3/files?")
+		if len(lists) != 6 || slices.ContainsFunc(lists, func(l string) bool { return strings.Contains(l, "allDrives") }) ||
+			len(slices.DeleteFunc(slices.Clone(lists), func(l string) bool { return !strings.Contains(l, url.QueryEscape(googleFolderIndexFields)) })) != 3 ||
+			!slices.Equal(w.looked, []string{"root"}) {
+			t.Fatalf("listed %v, looked up %v", lists, w.looked)
 		}
 	})
 	t.Run("lists the user's calendars", func(t *testing.T) {
@@ -1548,7 +1578,8 @@ func TestGoogleDocuments(t *testing.T) {
 		if fmt.Sprint(counts) != fmt.Sprint(want) || len(docs.puts) != 3 {
 			t.Fatalf("rows = %v, puts = %v", counts, docs.putNames())
 		}
-		if lists := len(w.requested("/admin/")) + len(w.requested("/drive/v3/files?")) + len(w.requested("/calendar/v3/users/")); lists != 5 {
+		// The files' two pages, after their folders' two (for folder paths).
+		if lists := len(w.requested("/admin/")) + len(w.requested("/drive/v3/files?")) + len(w.requested("/calendar/v3/users/")); lists != 7 {
 			t.Fatalf("listed %v", w.requested("/"))
 		}
 	})
@@ -1871,11 +1902,14 @@ func googleTreeRoute(t *testing.T, files map[string][]string) func(*http.Request
 		}
 		query, fields := q.Get("q"), googleFileFields
 		rest, folders := strings.CutPrefix(query, "mimeType='"+googleFolderType+"' and ")
-		if folders {
+		switch {
+		case query == googleFolderIndex:
+			fields, rest = googleFolderIndexFields, "trashed=false"
+		case folders:
 			fields = "nextPageToken,incompleteSearch,files(id,mimeType)"
 		}
 		parents := googleInParents.FindAllStringSubmatch(rest, -1)
-		if query != "trashed=false" && (!strings.HasPrefix(rest, "trashed=false and (") || len(parents) == 0 || len(parents) > googleParentsPerQuery) ||
+		if rest != "trashed=false" && (!strings.HasPrefix(rest, "trashed=false and (") || len(parents) == 0 || len(parents) > googleParentsPerQuery) ||
 			q.Get("fields") != fields || q.Get("includeItemsFromAllDrives") != "true" || q.Get("supportsAllDrives") != "true" {
 			t.Errorf("files query = %s", r.URL.RawQuery)
 		}
@@ -1888,7 +1922,7 @@ func googleTreeRoute(t *testing.T, files map[string][]string) func(*http.Request
 			if err := json.Unmarshal([]byte(f), &file); err != nil {
 				t.Fatal(err)
 			}
-			if query != "trashed=false" && !slices.ContainsFunc(parents, func(m []string) bool { return slices.Contains(file.Parents, m[1]) }) ||
+			if rest != "trashed=false" && !slices.ContainsFunc(parents, func(m []string) bool { return slices.Contains(file.Parents, m[1]) }) ||
 				folders && file.MimeType != googleFolderType {
 				continue
 			}
@@ -1928,7 +1962,9 @@ func googleScoped(folders ...string) Source {
 // a folder the user can read, file, unless it is one of Drive's answers.
 func googleFolderRoute(t *testing.T, file string) func(*http.Request) (int, string) {
 	return func(r *http.Request) (int, string) {
-		if q := r.URL.Query(); q.Get("supportsAllDrives") != "true" || q.Get("fields") != googleFileFieldList+",trashed" {
+		// A chosen folder, or one a change read looks up for its name.
+		if q := r.URL.Query(); q.Get("supportsAllDrives") != "true" ||
+			q.Get("fields") != googleFileFieldList+",trashed" && q.Get("fields") != "id,name,mimeType,parents" {
 			t.Errorf("folder query = %s", r.URL.RawQuery)
 		}
 		if strings.HasPrefix(file, "{") {
@@ -2197,7 +2233,7 @@ func TestGoogleFolders(t *testing.T) {
 			"/drive/v3/drives": googleDrivesRoute(t, map[string]string{"": `{"drives":[{"id":"drv1"}]}`}),
 		})
 		if len(rows) != len(googleTree["user"])+len(googleTree["drv1"]) ||
-			!slices.Equal(listings(w), []string{"user: trashed=false", "drivedrv1: trashed=false"}) {
+			!slices.Equal(listings(w), []string{"user: " + googleFolderIndex, "drivedrv1: " + googleFolderIndex, "user: trashed=false", "drivedrv1: trashed=false"}) {
 			t.Fatalf("rows = %v, listed %q", rows, listings(w))
 		}
 	})

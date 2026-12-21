@@ -49,7 +49,7 @@ const (
 	// change feed asks for: Drive returns only id, name and mimeType of each
 	// file unless asked.
 	googleFileFieldList = "id,name,mimeType,driveId,parents,owners(emailAddress),lastModifyingUser(emailAddress),createdTime," +
-		"modifiedTime,size,webViewLink,shared,starred,version,capabilities(canDownload)"
+		"modifiedTime,size,md5Checksum,webViewLink,shared,starred,version,capabilities(canDownload)"
 	// googleFileFields are the fields a Drive listing asks for.
 	googleFileFields = "nextPageToken,incompleteSearch,files(" + googleFileFieldList + ")"
 	// googleTokenMargin is how much of a token's life must be left for a
@@ -525,6 +525,8 @@ type googleClient struct {
 	pace   *rate.Limiter
 	// exports is the kind's HTTP client with googleExportTimeout.
 	exports *http.Client
+	// paths are the folders a read of the files table knows; nil until it starts.
+	paths *googlePaths
 }
 
 // googleToken is one scope's access token: exchanged when first used, again
@@ -937,20 +939,28 @@ func googleTranscript(f map[string]any) bool {
 		strings.EqualFold(path.Ext(name), ".vtt") && !strings.HasPrefix(mimeType, "application/vnd.google-apps.")
 }
 
-// googleFile is a listed file's row and, for a Doc, a transcript or a PDF,
-// its document's parts; nil for any other file. One the user may download
-// must be listed with its modifiedTime, which orders its document.
-func googleFile(id string, f map[string]any) (map[string]any, *googleDoc, error) {
+// googleFile is a listed file's row, with the folder_path of its folders
+// (googlePaths), and, for a Doc, a transcript or a PDF, its document's
+// parts; nil for any other file. One the user may download must be listed
+// with its modifiedTime, which orders its document. md5_checksum is Drive's
+// MD5 of the file's bytes, which Drive keeps for files with content of
+// their own (a PDF, an upload): null for a folder or a Google Doc, Sheet
+// or Slides file, so files with the same bytes share it wherever they are.
+func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *googleDoc, error) {
 	owner, _ := firstOf(f["owners"]).(map[string]any)
 	modifier, _ := f["lastModifyingUser"].(map[string]any)
-	var size any // an int64 as a string; Google's own files have none
+	var size, md5 any // an int64 as a string, and hex; Google's own files have neither
 	if s, ok := f["size"].(string); ok {
 		size = s
 	}
+	if s, ok := f["md5Checksum"].(string); ok && s != "" {
+		md5 = s
+	}
 	row := map[string]any{
 		"file_id": id, "name": f["name"], "mime_type": f["mimeType"], "drive_id": f["driveId"], "parent_id": firstOf(f["parents"]),
-		"owner_email": googleEmail(owner["emailAddress"]), "last_modifying_user_email": googleEmail(modifier["emailAddress"]),
-		"created_at": googleTime(f["createdTime"]), "modified_at": googleTime(f["modifiedTime"]), "size": size,
+		"folder_path": folderPath, "owner_email": googleEmail(owner["emailAddress"]),
+		"last_modifying_user_email": googleEmail(modifier["emailAddress"]), "created_at": googleTime(f["createdTime"]),
+		"modified_at": googleTime(f["modifiedTime"]), "size": size, "md5_checksum": md5,
 		"web_view_link": f["webViewLink"], "shared": f["shared"] == true, "starred": f["starred"] == true,
 	}
 	doc := &googleDoc{id: id}
@@ -1004,16 +1014,25 @@ func googleFile(id string, f map[string]any) (map[string]any, *googleDoc, error)
 // whole, it offers each Doc's, transcript's and PDF's document, newest
 // first (googleExporter). A withheld one, or one the scope leaves out, is
 // not offered, so the read, always in full, removes what its stream holds
-// of it.
+// of it. Each row's folder_path comes from the folders the read lists
+// (googlePaths): a scope's walk lists a file's folders before it, and a
+// read without one lists every folder first (index).
 func (c *googleClient) files(ctx context.Context, w RowWriter, docs DocumentWriter) error {
 	var listed []googleDoc
 	seen := map[string]bool{}
+	c.paths = newGooglePaths(nil, nil)
 	write := func(id string, f map[string]any) error {
 		if seen[id] {
 			return nil
 		}
 		seen[id] = true
-		row, doc, err := googleFile(id, f)
+		c.paths.note(id, f)
+		parent, _ := firstOf(f["parents"]).(string)
+		path, err := c.paths.of(ctx, parent)
+		if err != nil {
+			return err
+		}
+		row, doc, err := googleFile(id, f, path)
 		if err := w.Write(row); err != nil {
 			return err
 		}
@@ -1034,11 +1053,14 @@ func (c *googleClient) files(ctx context.Context, w RowWriter, docs DocumentWrit
 			return err
 		}
 	} else {
-		if err := list(url.Values{"corpora": {"user"}}); err != nil {
-			return err
-		}
 		drives, err := c.drives(ctx)
 		if err != nil {
+			return err
+		}
+		if err := c.index(ctx, drives); err != nil {
+			return err
+		}
+		if err := list(url.Values{"corpora": {"user"}}); err != nil {
 			return err
 		}
 		for _, drive := range drives {
@@ -1079,6 +1101,10 @@ func (c *googleClient) scope(ctx context.Context, foldersOnly bool, each func(id
 	byDrive := map[string][]string{}
 	for _, root := range roots {
 		kept[root.id] = true
+		if c.paths != nil {
+			// A shared drive's top folder, listed by no walk, names its paths too.
+			c.paths.note(root.id, root.file)
+		}
 		if _, ok := byDrive[root.drive]; !ok {
 			drives = append(drives, root.drive)
 		}
@@ -1160,12 +1186,18 @@ func (c *googleClient) walk(ctx context.Context, drive string, level []string, k
 	return nil
 }
 
-// drives are the ids of the shared drives the user is a member of.
+// drives are the ids of the shared drives the user is a member of. A read
+// of all of Drive that keeps folder paths keeps each drive's name as its
+// top folder's, which no listing shows.
 func (c *googleClient) drives(ctx context.Context) ([]string, error) {
 	var drives []string
-	_, err := c.pages(ctx, googleDrive, "/drive/v3/drives", url.Values{"pageSize": {"100"}, "fields": {"nextPageToken,drives(id)"}}, "drives",
-		googleOnce(func(id string, _ map[string]any) error {
+	_, err := c.pages(ctx, googleDrive, "/drive/v3/drives", url.Values{"pageSize": {"100"}, "fields": {"nextPageToken,drives(id,name)"}}, "drives",
+		googleOnce(func(id string, d map[string]any) error {
 			drives = append(drives, id)
+			if c.paths != nil && c.settings.Folders == nil {
+				name, _ := d["name"].(string)
+				c.paths.keep(id, googleFolder{name: name})
+			}
 			return nil
 		}))
 	return drives, err

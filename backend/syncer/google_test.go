@@ -255,8 +255,16 @@ func (w *googleTestWorkspace) serve(t *testing.T) string {
 				delete(w.after, drive)
 				after()
 			}
+		case path == "/drive/v3/files/root":
+			// My Drive's own folder, for folder paths.
+			write(`{"id":"myroot","name":"My Drive"}`)
 		case path == "/drive/v3/files":
-			// Discover's probe is no listing.
+			// Discover's probe is no listing, nor is a read's listing of its
+			// folders alone for their paths, which lists none here.
+			if strings.HasPrefix(q.Get("q"), "mimeType=") {
+				write(`{"files":[]}`)
+				return
+			}
 			if q.Has("corpora") {
 				w.asked["files"]++
 			}
