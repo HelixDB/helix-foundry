@@ -99,7 +99,7 @@ button {
   cursor: pointer;
 }
 button:disabled {
-  cursor: not-allowed;
+  cursor: default;
   opacity: 0.5;
 }
 a {

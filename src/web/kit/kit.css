@@ -1,6 +1,13 @@
 /* Workspace UI kit. Every rule reads the --hf-* tokens from workspace.css. */
 
-/* Buttons */
+/* Buttons. Every state answers: hover only where a pointer hovers, a press
+   that sinks in 100 ms and eases back, a busy state that keeps the width,
+   place and focus (aria-busy, with a spinner after 100 ms), and a disabled
+   one that can say why (aria-disabled with data-why). */
+:where(.hf-btn) {
+  /* :where, so a caller placing a button (absolute, sticky) still wins. */
+  position: relative;
+}
 .hf-btn {
   display: inline-flex;
   align-items: center;
@@ -14,11 +21,15 @@
   white-space: nowrap;
   cursor: pointer;
   text-decoration: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
   transition:
     background var(--hf-duration) var(--hf-ease),
     border-color var(--hf-duration) var(--hf-ease),
     color var(--hf-duration) var(--hf-ease),
-    box-shadow var(--hf-duration) var(--hf-ease);
+    box-shadow var(--hf-duration) var(--hf-ease),
+    filter var(--hf-duration) var(--hf-ease),
+    transform 220ms cubic-bezier(0.2, 0, 0, 1);
 }
 .hf-btn--sm {
   height: 28px;
@@ -53,43 +64,186 @@
   color: var(--hf-on-ink);
   box-shadow: var(--hf-shadow-1);
 }
-.hf-btn--primary:hover:not(:disabled) {
-  background: var(--hf-ink-hover);
-}
 .hf-btn--secondary {
   background: var(--hf-raised);
   border-color: var(--hf-border-strong);
   color: var(--hf-text);
   box-shadow: var(--hf-shadow-1);
 }
-.hf-btn--secondary:hover:not(:disabled) {
-  background: var(--hf-hover);
-}
 .hf-btn--ghost {
   background: transparent;
   color: var(--hf-text-2);
-}
-.hf-btn--ghost:hover:not(:disabled) {
-  background: var(--hf-hover);
-  color: var(--hf-text);
 }
 .hf-btn--accent {
   background: var(--hf-accent);
   color: var(--hf-on-accent);
 }
-.hf-btn--accent:hover:not(:disabled) {
-  background: var(--hf-accent-strong);
-}
 .hf-btn--danger {
   background: var(--hf-danger);
   color: var(--hf-on-danger);
 }
-.hf-btn--danger:hover:not(:disabled) {
-  filter: brightness(0.94);
+/* Hover is a pointer's: on a touch screen it would stay after the tap. */
+@media (hover: hover) {
+  .hf-btn--primary:hover:not(:disabled, [aria-disabled="true"]) {
+    background: var(--hf-ink-hover);
+  }
+  .hf-btn--secondary:hover:not(:disabled, [aria-disabled="true"]) {
+    background: var(--hf-hover);
+  }
+  .hf-btn--ghost:hover:not(:disabled, [aria-disabled="true"]) {
+    background: var(--hf-hover);
+    color: var(--hf-text);
+  }
+  .hf-btn--accent:hover:not(:disabled, [aria-disabled="true"]) {
+    background: var(--hf-accent-strong);
+  }
+  .hf-btn--danger:hover:not(:disabled, [aria-disabled="true"]) {
+    filter: brightness(0.94);
+  }
 }
-.hf-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+/* Press: down in 100 ms, back up over the base 220 ms, never past rest.
+   An icon button is small, so it sinks further. */
+.hf-btn:active:not(:disabled, [aria-disabled="true"]) {
+  transform: scale(0.97);
+  transition-duration: 100ms;
+  transition-timing-function: cubic-bezier(0.3, 0.6, 0.3, 1);
+}
+.hf-btn--icon:active:not(:disabled, [aria-disabled="true"]) {
+  transform: scale(0.92);
+}
+.hf-btn--primary:active:not(:disabled, [aria-disabled="true"]) {
+  background: var(--hf-ink-hover);
+}
+.hf-btn--secondary:active:not(:disabled, [aria-disabled="true"]),
+.hf-btn--ghost:active:not(:disabled, [aria-disabled="true"]) {
+  background: var(--hf-selected);
+  color: var(--hf-text);
+}
+.hf-btn--accent:active:not(:disabled, [aria-disabled="true"]) {
+  background: var(--hf-accent-strong);
+}
+.hf-btn--danger:active:not(:disabled, [aria-disabled="true"]) {
+  filter: brightness(0.88);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hf-btn:active:not(:disabled, [aria-disabled="true"]) {
+    transform: none;
+  }
+}
+/* Off: dimmed, no hover or press, and no promise of a click. A filled
+   button goes quiet instead, so an empty form's Sign in doesn't outweigh
+   the buttons that work (half an ink fill reads as a grey slab). */
+.hf-btn:disabled,
+.hf-btn[aria-disabled="true"]:not([aria-busy="true"]) {
+  opacity: 0.45;
+  cursor: default;
+}
+:is(.hf-btn--primary, .hf-btn--accent, .hf-btn--danger):is(
+  :disabled,
+  [aria-disabled="true"]:not([aria-busy="true"])
+) {
+  opacity: 1;
+  border-color: var(--hf-border);
+  background: var(--hf-sunken);
+  color: var(--hf-muted);
+  box-shadow: none;
+  filter: none;
+}
+/* Busy: it keeps its look and its width. The spinner takes the icon's
+   place, or, with no icon, sits over the label, which stays (unseen) to
+   hold the width and name the button. */
+.hf-btn[aria-busy="true"] {
+  cursor: progress;
+}
+.hf-btn > :not(.hf-btn-spinner) {
+  transition: opacity 120ms var(--hf-ease);
+}
+.hf-btn.is-spinning {
+  -webkit-text-fill-color: transparent;
+}
+.hf-btn.is-spinning > :not(.hf-btn-spinner) {
+  opacity: 0;
+}
+.hf-btn-spinner {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  animation: hf-btn-spinner-in 240ms var(--hf-ease);
+}
+.hf-btn-spinner.is-inline {
+  position: static;
+  display: inline-grid;
+}
+@keyframes hf-btn-spinner-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+/* Why it is off: a tooltip after 400 ms of hover, at once on keyboard
+   focus or a press (a tap focuses it). The text is its aria-description;
+   the "/ ''" keeps it out of the button's name. */
+.hf-btn[data-why]::after {
+  content: attr(data-why) / "";
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  z-index: 70;
+  width: max-content;
+  max-width: 260px;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-tooltip);
+  box-shadow: var(--hf-shadow-2);
+  color: var(--hf-on-tooltip);
+  font-size: var(--hf-text-sm);
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, -2px);
+  transition:
+    opacity 120ms var(--hf-ease),
+    transform 120ms var(--hf-ease),
+    visibility 0s linear 120ms;
+}
+.hf-btn[data-why]:is(:focus-visible, :active)::after {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+  transition-delay: 0s;
+}
+@media (hover: hover) {
+  .hf-btn[data-why]:hover::after {
+    opacity: 1;
+    visibility: visible;
+    transform: translate(-50%, 0);
+    transition-delay: 400ms;
+  }
+}
+@media (hover: none) {
+  .hf-btn[data-why]:focus::after {
+    opacity: 1;
+    visibility: visible;
+    transform: translate(-50%, 0);
+    transition-delay: 0s;
+  }
+}
+/* A finger's target: a hit area around a small button, up to 4px each
+   side (sm 36px, md 42px), so buttons 8px apart never take each other's
+   taps. */
+@media (pointer: coarse) {
+  .hf-btn::before {
+    content: "";
+    position: absolute;
+    inset: max(-4px, min(0px, calc((100% - 44px) / 2)));
+  }
 }
 
 /* Page container and header */
@@ -261,7 +415,7 @@
 }
 .hf-tab:disabled {
   opacity: 0.45;
-  cursor: not-allowed;
+  cursor: default;
 }
 .hf-tab-count {
   min-width: 20px;
@@ -789,8 +943,17 @@
   color: var(--hf-muted);
   cursor: pointer;
 }
-.hf-search button:hover {
-  background: var(--hf-hover);
+@media (hover: hover) {
+  .hf-search button:hover {
+    background: var(--hf-hover);
+  }
+}
+@media (pointer: coarse) {
+  .hf-search button::before {
+    content: "";
+    position: absolute;
+    inset: -5px;
+  }
 }
 /* A <label>: the row direction is set, as the global label rule (style.css)
    makes labels columns. */
@@ -815,6 +978,7 @@
   background: var(--hf-sunken);
 }
 .hf-segmented button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -833,6 +997,23 @@
   background: var(--hf-raised);
   color: var(--hf-text);
   box-shadow: var(--hf-shadow-1);
+}
+/* Joined items answer with their fill only: one scaled item breaks the
+   row. A finger's target grows up and down, never into the next item. */
+@media (hover: hover) {
+  .hf-segmented button:hover:not(.is-active, :disabled) {
+    color: var(--hf-text);
+  }
+}
+.hf-segmented button:active:not(.is-active, :disabled) {
+  background: var(--hf-hover);
+}
+@media (pointer: coarse) {
+  .hf-segmented button::before {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
+  }
 }
 .hf-segmented button span {
   color: var(--hf-muted);
@@ -962,11 +1143,15 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  cursor: pointer;
+}
+/* A bare trigger; one given a button's classes keeps its border, fill,
+   color and size. */
+.hf-menu-trigger:not(.hf-btn) {
   border: 0;
   background: none;
   color: inherit;
   font: inherit;
-  cursor: pointer;
 }
 /* Placed from the trigger's rect in the top layer (popover attribute), so a
    scrolling or clipped container (sidebar, table, dialog) never cuts it off. */
@@ -1012,17 +1197,26 @@
   flex: none;
   color: var(--hf-muted);
 }
-.hf-menu-item:hover,
+@media (hover: hover) {
+  .hf-menu-item:hover {
+    background: var(--hf-hover);
+  }
+}
+/* The keyboard's item has a ring as well as the fill, so it never looks
+   like the item under the pointer; the transparent outline is what forced
+   colors draws. */
 .hf-menu-item:focus-visible {
   background: var(--hf-hover);
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--hf-focus);
 }
 .hf-menu-item.is-danger {
   color: var(--hf-danger-text);
 }
 .hf-menu-item[aria-disabled="true"] {
   opacity: 0.5;
-  cursor: not-allowed;
+  cursor: default;
 }
 .hf-menu-label {
   flex: 1;

@@ -415,6 +415,20 @@ textarea {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+  /* A spinner's turn is information, not decoration: stopped, a working
+     button or page looks stuck. */
+  .hf-app .hf-spin,
+  .hf-app .spin {
+    animation-duration: 0.9s !important;
+    animation-iteration-count: infinite !important;
+  }
+}
+/* Windows High Contrast and other forced colors drop backgrounds and
+   shadows: every focus cue is drawn as an outline in the system's color. */
+@media (forced-colors: active) {
+  .hf-app :focus-visible {
+    outline-color: Highlight;
+  }
 }
 
 /* Legacy bridge: pre-overhaul pages (minimal.css) read the tokens inside the
