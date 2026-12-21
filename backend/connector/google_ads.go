@@ -308,8 +308,12 @@ type googleAdsValue int
 const (
 	// googleAdsText is a string, null when absent.
 	googleAdsText googleAdsValue = iota
-	// googleAdsKey is a string that keys the row: absent fails the read.
+	// googleAdsKey is a string that keys the row: absent fails the table's read.
 	googleAdsKey
+	// googleAdsKeyOrNone is a string that keys the row, "" when absent: a
+	// row Google attributes to none (a Shopping row of no product) keys
+	// apart from every named one, so it is kept and no row merges with it.
+	googleAdsKeyOrNone
 	// googleAdsInteger is an int64 (a string in JSON) or int32 (a number), null when absent.
 	googleAdsInteger
 	// googleAdsNumber is a double, null when absent.
@@ -339,7 +343,7 @@ func (c googleAdsColumn) column() Column {
 	switch c.value {
 	case googleAdsText:
 		return Column{Name: c.name, Type: "string", Nullable: true}
-	case googleAdsKey, googleAdsResourceID:
+	case googleAdsKey, googleAdsKeyOrNone, googleAdsResourceID:
 		return Column{Name: c.name, Type: "string"}
 	case googleAdsInteger, googleAdsNumber:
 		return Column{Name: c.name, Type: "number", Nullable: true}
@@ -503,11 +507,15 @@ var googleAdsTables = []googleAdsTable{
 	// so its sums may differ from the campaign's days. A Performance Max
 	// campaign has no ad group: ad_group_id is "" there, read from the ad
 	// group's resource name so its absence keys the row rather than fails it.
+	// A row Google attributes to no product (a click it couldn't tie to an
+	// item) has product_item_id "": it is kept under that key, apart from
+	// every product's, so a campaign's products and its unattributed row add
+	// up to what Google served, and no product's row takes its metrics.
 	{name: "shopping_product_daily", from: "shopping_performance_view",
 		key: []string{"campaign_id", "ad_group_id", "product_item_id", "date"}, daily: true, recent: true,
 		columns: append([]googleAdsColumn{
 			{"campaign_id", "campaign.id", googleAdsKey}, {"ad_group_id", "ad_group.resource_name", googleAdsResourceID},
-			{"product_item_id", "segments.product_item_id", googleAdsKey},
+			{"product_item_id", "segments.product_item_id", googleAdsKeyOrNone},
 		}, googleAdsTermMetrics...)},
 	// Conversions by action, dated by the click; conversions_by_conversion_date
 	// dates them by the conversion.
@@ -630,7 +638,9 @@ func (t googleAdsTable) query(from, to time.Time, limit int) string {
 }
 
 // row is one result as the table stores it, for customer. A key Google
-// left out fails the read: the row can't be told from another.
+// left out, or a value that isn't what its column holds, fails the
+// table's read alone (googleAdsRowError): the row can't be told from
+// another, and reading it again reads it the same.
 func (t googleAdsTable) row(customer string, result map[string]any) (map[string]any, error) {
 	row := map[string]any{}
 	for _, c := range t.stored() {
@@ -642,7 +652,7 @@ func (t googleAdsTable) row(customer string, result map[string]any) (map[string]
 		}
 		v, err := googleAdsCell(c, googleAdsLookup(result, c.field))
 		if err != nil {
-			return nil, fmt.Errorf("google ads %s: %w", t.name, err)
+			return nil, googleAdsRowError(t.name, customer, err)
 		}
 		row[c.name] = v
 	}
@@ -651,6 +661,17 @@ func (t googleAdsTable) row(customer string, result map[string]any) (map[string]
 		row["month"] = row["date"].(string)[:7] // a key: googleAdsCell checked it is a day
 	}
 	return row, nil
+}
+
+// googleAdsRowError is a row of table that Google Ads returned for
+// customer and the kind can't store (err says why). Google answers the
+// same query with the same row, so retrying the sync would fail it again:
+// the table fails alone (TableLimitError), keeping what it held, and the
+// other tables sync. A change read can't fail one table alone, so there
+// the sync fails and is retried.
+func googleAdsRowError(table, customer string, err error) error {
+	return tableLimit(err, "table %s keeps what it held: Google Ads returned a row of account %s "+
+		"that Helix can't read (%v); it is read again at the next full read", table, googleAdsShown(customer), err)
 }
 
 // googleAdsLookup is the value at a GAQL field's path in a result, whose
@@ -690,6 +711,8 @@ func googleAdsCell(c googleAdsColumn, v any) (any, error) {
 			}
 		}
 		return text, nil
+	case googleAdsKeyOrNone:
+		return googleAdsString(v), nil
 	case googleAdsResourceID:
 		text := googleAdsString(v)
 		return text[strings.LastIndexAny(text, "/~")+1:], nil
@@ -1323,9 +1346,12 @@ func (k *googleAdsKind) Discover(ctx context.Context, src Source) (Discovery, er
 	for i, t := range googleAdsTables {
 		preview, err := c.preview(ctx, t, s, today)
 		var e *GoogleAdsError
+		var unread *TableLimitError
 		switch {
 		case errors.As(err, &e) && e.Status == http.StatusBadRequest:
 			d.Tables[i].Problem = "Google Ads refused the table's query: " + e.Message
+		case errors.As(err, &unread):
+			d.Tables[i].Problem = "Google Ads returned a row Helix can't read: " + unread.Err.Error()
 		case err != nil:
 			return Discovery{}, err
 		}

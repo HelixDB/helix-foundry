@@ -33,6 +33,8 @@ type googleAdsAccount struct {
 	full         int
 	keywords     bool
 	keywordFirst string
+	// shopping are the Shopping product rows of every query of them.
+	shopping []string
 }
 
 // googleAdsStart is the first day of history the syncer tests keep.
@@ -77,6 +79,16 @@ func (a *googleAdsAccount) serve(t *testing.T) string {
 			for _, day := range slices.Sorted(maps.Keys(a.clicks)) {
 				if day >= days[1] && day <= days[2] {
 					rows = append(rows, fmt.Sprintf(`{"campaign":{"id":"9001"},"segments":{"date":%q},"metrics":{"clicks":"%d"}}`, day, a.clicks[day]))
+				}
+			}
+		case strings.HasPrefix(from, "shopping_performance_view"):
+			for _, row := range a.shopping {
+				var r struct {
+					Segments struct{ Date string } `json:"segments"`
+				}
+				_ = json.Unmarshal([]byte(row), &r)
+				if r.Segments.Date >= days[1] && r.Segments.Date <= days[2] {
+					rows = append(rows, row)
 				}
 			}
 		case from == "campaign":
@@ -215,6 +227,42 @@ func TestGoogleAdsSyncs(t *testing.T) {
 			t.Fatalf("mode = %s, keyword days = %d", res.Mode, len(f.snapshotRows(t, "keyword_daily")))
 		}
 	})
+}
+
+// TestGoogleAdsShoppingRows syncs Shopping product days with a row Google
+// attributes to no product, which is kept under its own key, then with a
+// row Helix can't read, which fails that table alone: it keeps what it
+// held, every other table syncs, and the sync isn't retried.
+func TestGoogleAdsShoppingRows(t *testing.T) {
+	day := googleAdsDay(3)
+	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{day: 4}, shopping: []string{
+		fmt.Sprintf(`{"campaign":{"id":"9003"},"adGroup":{"resourceName":"customers/2222222222/adGroups/502"},"segments":{"date":%q,"productItemId":"sku-red-9"},"metrics":{"clicks":"3","costMicros":"900000"}}`, day),
+		fmt.Sprintf(`{"campaign":{"id":"9003"},"adGroup":{"resourceName":"customers/2222222222/adGroups/502"},"segments":{"date":%q},"metrics":{"clicks":"1","costMicros":"100000"}}`, day),
+	}}
+	f := googleAdsFixture(t, "free", account)
+	f.run(t, "sync-1")
+	rows := f.snapshotRows(t, "shopping_product_daily")
+	if len(rows) != 2 || !slices.ContainsFunc(rows, func(r string) bool {
+		return strings.Contains(r, `"product_item_id":""`) && strings.Contains(r, `"clicks":1`)
+	}) || !slices.ContainsFunc(rows, func(r string) bool { return strings.Contains(r, `"product_item_id":"sku-red-9"`) }) {
+		t.Fatalf("product days = %v", rows)
+	}
+
+	account.mu.Lock()
+	account.name, account.shopping = "Brand 2026", append(account.shopping, fmt.Sprintf(`{"segments":{"date":%q},"metrics":{"clicks":"1"}}`, day))
+	account.mu.Unlock()
+	_, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+	fl := failure(t, err)
+	if fl.Permanent || !fl.TablesFailed || fl.Message != "table shopping_product_daily keeps what it held: Google Ads returned a row of account "+
+		"222-222-2222 that Helix can't read (a row has no campaign.id); it is read again at the next full read; the other tables synced" {
+		t.Fatalf("failure = %+v", fl)
+	}
+	if products := f.store.tables["shopping_product_daily"]; products.SyncID != "sync-1" || len(f.snapshotRows(t, "shopping_product_daily")) != 2 {
+		t.Fatalf("products = %+v", products)
+	}
+	if rows := f.snapshotRows(t, "campaigns"); f.store.tables["campaigns"].SyncID != "sync-2" || len(rows) != 1 || !strings.Contains(rows[0], `"name":"Brand 2026"`) {
+		t.Fatalf("campaigns = %v", rows)
+	}
 }
 
 // TestGoogleAdsLiveSyncs reads the real account of FOUNDRY_LIVE_GOOGLE_ADS
