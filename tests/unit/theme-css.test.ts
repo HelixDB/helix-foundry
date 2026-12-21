@@ -158,7 +158,15 @@ describe("contrast", () => {
     "danger-text",
     "info-text",
   ];
-  const ui = ["faint", "focus", "accent", "success", "warning", "danger"];
+  const ui = [
+    "faint",
+    "focus",
+    "accent",
+    "success",
+    "warning",
+    "danger",
+    "guide",
+  ];
   const pairs = (tokens: Map<string, string>, fg: string[], bg: string[]) =>
     fg.flatMap((f) =>
       bg.map((b) => ({
@@ -203,6 +211,7 @@ describe("contrast", () => {
         ["on-ink", "ink"],
         ["on-accent", "accent"],
         ["on-danger", "danger"],
+        ["on-guide", "guide"],
         ["accent-text", "accent-soft"],
         ["warning-text", "warning-soft"],
         ["danger-text", "danger-soft"],
