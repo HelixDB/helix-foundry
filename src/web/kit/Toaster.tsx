@@ -30,11 +30,12 @@ import { cx } from "./util";
 //   it, smaller, their text faded; hovering or focusing the stack fans it out.
 // - A toast stays as long as its text takes to read (./toasts.ts readTime).
 //   Only the front toast's clock runs, and it stops while the stack is
-//   hovered, focused or touched and while the tab is hidden; back, at least
-//   a second is left.
+//   hovered, touched or focused from the keyboard and while the tab is
+//   hidden; back, at least a second is left.
 // - Two live regions are there from the first render, polite and assertive
-//   (errors): a toast is added into its tone's, so it is read once, and a
-//   repeat (×2) is added again so it is read again.
+//   (errors). Each toast's text is added to its tone's as it is asked for,
+//   shown yet or waiting behind three, and so is a repeat (×2): each is read
+//   once. The toasts themselves sit outside them, reached with F8.
 // - Undo instead of asking: undoable() shows the action done, with Undo, a
 //   ring that drains with its time, and ⌘Z / Ctrl+Z outside fields. It
 //   commits when the toast leaves any other way.
@@ -42,7 +43,8 @@ import { cx } from "./util";
 //   dismisses the one focused. A touch swipes one away to the right.
 // - It is a popover in the top layer, moved into the topmost modal dialog
 //   while one is open: a modal makes everything outside it inert, so toasts
-//   fired from a dialog (Founder's drawer) show and are read above it.
+//   fired from a dialog (Founder's drawer) show and are read above it. It
+//   moves as one element React never sees change, so nothing in it remounts.
 // - Elements marked data-toast-avoid (a pinned composer) are kept clear:
 //   the stack lifts above any it overlaps.
 
@@ -91,6 +93,8 @@ type Ops = Toasts & {
 
 const PEEK = 14,
   GAP = 10,
+  // How long a said text stays in its live region.
+  SAID_MS = 5000,
   EXIT_MS = 200,
   // A swipe past this share of the toast's width (or this many px) dismisses it.
   SWIPE_SHARE = 0.35,
@@ -132,6 +136,14 @@ const reducedMotion = () =>
 const editable = (el: EventTarget | null) =>
   el instanceof HTMLElement &&
   (el.isContentEditable || !!el.closest("input, textarea, select"));
+// Focus a keyboard gave (or a script after one), not a click's.
+const keyboardFocus = (el: EventTarget) => {
+  try {
+    return (el as Element).matches(":focus-visible");
+  } catch {
+    return true;
+  }
+};
 
 /**
  * The topmost open modal dialog, else <body>: where the stack must live to
@@ -152,8 +164,11 @@ function topHost(): HTMLElement {
 
 export function Toaster({ children }: { children: ReactNode }) {
   const [items, dispatch] = useReducer(reduce, []);
-  const [said, setSaid] = useState<{ key: number; text: string }[]>([]);
-  const [host, setHost] = useState<HTMLElement | null>(null);
+  const [said, setSaid] = useState<
+    { key: number; text: string; urgent: boolean }[]
+  >([]);
+  // The stack's one container, moved between <body> and the topmost modal.
+  const [host] = useState(() => document.createElement("div"));
   const [heights, setHeights] = useState<Record<number, number>>({});
   const [hover, setHover] = useState(false),
     [focused, setFocused] = useState(false),
@@ -164,6 +179,8 @@ export function Toaster({ children }: { children: ReactNode }) {
     itemsRef = useRef(items),
     // Where focus was before F8 brought it here.
     returnTo = useRef<HTMLElement | null>(null),
+    // The toast an undo put in place of a focused one: it takes the focus.
+    refocus = useRef<number | null>(null),
     // A paused toast's time left, by key.
     remaining = useRef(new Map<number, number>()),
     // Where each toast last stood, so one that leaves goes from there.
@@ -206,6 +223,12 @@ export function Toaster({ children }: { children: ReactNode }) {
   );
 
   const ops = useMemo<Ops>(() => {
+    // Adds a text to a live region, read once.
+    const say = (text: string, urgent = false) => {
+      const key = (seq.current += 1);
+      setSaid((s) => [...s, { key, text, urgent }]);
+      setTimeout(() => setSaid((s) => s.filter((x) => x.key !== key)), SAID_MS);
+    };
     // Moves focus off a toast that goes: a keyboard's to the next one, else
     // back where it came from, never to <body>; a click's back where it was.
     const handoff = (key: number) => {
@@ -243,13 +266,23 @@ export function Toaster({ children }: { children: ReactNode }) {
     const undo = (key: number) => {
       const t = itemsRef.current.find((x) => x.key === key);
       if (!t?.undo || t.leaving) return;
-      t.undo.undo();
+      // Committed already (the page was hidden): nothing to put back.
+      if (!t.undo.undo()) return close(key);
+      const next = (seq.current += 1);
+      if (
+        stack.current
+          ?.querySelector(`.hf-toast[data-key="${key}"]`)
+          ?.contains(document.activeElement)
+      )
+        refocus.current = next;
       remaining.current.delete(key);
+      lastY.current.delete(key);
+      say(t.undo.done);
       dispatch({
         type: "replace",
         key,
         toast: {
-          key: (seq.current += 1),
+          key: next,
           id: `done-${key}`,
           text: t.undo.done,
           tone: "success",
@@ -260,6 +293,7 @@ export function Toaster({ children }: { children: ReactNode }) {
     return {
       notify: (text, o = {}) => {
         const tone = o.tone ?? "info";
+        say(text, tone === "error");
         dispatch({
           type: "push",
           toast: {
@@ -275,9 +309,10 @@ export function Toaster({ children }: { children: ReactNode }) {
       undoable: (text, o) => {
         let settled = false;
         const settle = (f: () => void) => () => {
-          if (settled) return;
+          if (settled) return false;
           settled = true;
           f();
+          return true;
         };
         const key = (seq.current += 1),
           held: ToastUndo = {
@@ -296,6 +331,7 @@ export function Toaster({ children }: { children: ReactNode }) {
             duration: o.duration ?? readTime(text, "info", true),
           },
         });
+        say(text);
         return {
           commit: () => {
             held.commit();
@@ -303,11 +339,7 @@ export function Toaster({ children }: { children: ReactNode }) {
           },
         };
       },
-      announce: (text) => {
-        const key = (seq.current += 1);
-        setSaid((s) => [...s, { key, text }]);
-        setTimeout(() => setSaid((s) => s.filter((x) => x.key !== key)), 2000);
-      },
+      announce: (text) => say(text),
       dismiss: (id) => {
         const t = itemsRef.current.find((x) => x.id === id && !x.leaving);
         if (t) close(t.key);
@@ -318,28 +350,32 @@ export function Toaster({ children }: { children: ReactNode }) {
   }, []);
   const { close, undo } = ops;
 
-  // Lives in the topmost modal dialog while one is open, else in <body>.
-  useEffect(() => {
-    const pick = () => setHost(topHost());
-    pick();
-    const watch = new MutationObserver(pick);
+  // Lives in the topmost modal dialog while one is open, else in <body>,
+  // in the top layer above it (a move takes it out: shown again).
+  useLayoutEffect(() => {
+    const place = () => {
+      const to = topHost();
+      if (host.parentNode !== to) to.appendChild(host);
+      const el = stack.current;
+      if (!el?.showPopover || el.matches(":popover-open")) return;
+      try {
+        el.showPopover();
+      } catch {
+        // No popover support: it shows in place.
+      }
+    };
+    place();
+    const watch = new MutationObserver(place);
     watch.observe(document.body, {
       subtree: true,
       childList: true,
       attributes: true,
       attributeFilter: ["open"],
     });
-    return () => watch.disconnect();
-  }, []);
-  // …in the top layer, above the dialog it moved into.
-  useLayoutEffect(() => {
-    const el = stack.current;
-    if (!el?.showPopover || el.matches(":popover-open")) return;
-    try {
-      el.showPopover();
-    } catch {
-      // Not connected yet, or no popover support: it shows in place.
-    }
+    return () => {
+      watch.disconnect();
+      host.remove();
+    };
   }, [host]);
 
   useEffect(() => {
@@ -360,19 +396,47 @@ export function Toaster({ children }: { children: ReactNode }) {
 
   const shown = shownToasts(items),
     front = shown[0];
+  // Nothing left to hold open: the next toast starts folded, its clock on.
+  useEffect(() => {
+    if (!shown.length) setPressed(false);
+  }, [shown.length]);
+  // An undone toast's replacement takes the focus the old one had.
+  useLayoutEffect(() => {
+    const key = refocus.current;
+    if (key === null) return;
+    refocus.current = null;
+    stack.current
+      ?.querySelector<HTMLElement>(`.hf-toast[data-key="${key}"]`)
+      ?.focus();
+  });
+  // Each new toast's height before it paints, so none behind it is drawn
+  // 0px tall while the observer has yet to report.
+  useLayoutEffect(() => {
+    const missing = items.filter((t) => heights[t.key] === undefined);
+    if (!missing.length) return;
+    const read = missing.flatMap((t) => {
+      const body = stack.current?.querySelector<HTMLElement>(
+        `.hf-toast-body[data-key="${t.key}"]`,
+      );
+      return body ? [[t.key, Math.round(body.offsetHeight)] as const] : [];
+    });
+    if (read.length)
+      setHeights((now) => ({ ...now, ...Object.fromEntries(read) }));
+  });
   // A focused toast that went took the focus with it, with no blur.
   useEffect(() => {
     if (focused && !stack.current?.contains(document.activeElement))
       setFocused(false);
   });
-  // An undoable action whose toast never closed still commits: on sign-out
-  // and on leaving the page.
+  // An undoable action whose toast never closed still commits: on sign-out,
+  // and on leaving the page, which closes its toast too, so a page restored
+  // from the back/forward cache offers no Undo it can't keep.
   useEffect(() => {
-    const commitAll = () => itemsRef.current.forEach((t) => t.undo?.commit());
-    window.addEventListener("pagehide", commitAll);
+    const leave = () => itemsRef.current.forEach((t) => t.undo && close(t.key));
+    window.addEventListener("pagehide", leave);
     return () => {
-      window.removeEventListener("pagehide", commitAll);
-      commitAll();
+      window.removeEventListener("pagehide", leave);
+      itemsRef.current.forEach((t) => t.undo?.commit());
     };
   }, []);
 
@@ -440,9 +504,10 @@ export function Toaster({ children }: { children: ReactNode }) {
   // Clear of anything marked data-toast-avoid at the foot of the screen
   // (a pinned composer); tells the star prompt where the stack ends.
   useLayoutEffect(() => {
-    const el = stack.current;
-    if (!el || !host) return;
-    const root = host === document.body ? document : host;
+    const el = stack.current,
+      parent = host.parentElement;
+    if (!el || !parent) return;
+    const root = parent === document.body ? document : parent;
     const avoided = shown.length
       ? [...root.querySelectorAll<HTMLElement>("[data-toast-avoid]")].filter(
           (a) => !a.closest("[inert]"),
@@ -461,10 +526,13 @@ export function Toaster({ children }: { children: ReactNode }) {
       }
       el.style.setProperty("--hf-toast-lift", `${Math.round(lift)}px`);
       if (expanded) return;
-      const top = el.getBoundingClientRect().top;
+      // From where the stack settles, not its box: its height and lift may
+      // still be moving there.
       document.documentElement.style.setProperty(
         "--hf-toast-clear",
-        shown.length ? `${Math.round(foot - top + 12)}px` : "0px",
+        shown.length
+          ? `calc(${Math.round(listHeight + lift + 12)}px + var(--hf-toast-edge))`
+          : "0px",
       );
     };
     measure();
@@ -523,6 +591,7 @@ export function Toaster({ children }: { children: ReactNode }) {
       speed > FLICK
     ) {
       swiped.current.add(s.key);
+      setPressed(false);
       close(s.key);
       return;
     }
@@ -580,7 +649,7 @@ export function Toaster({ children }: { children: ReactNode }) {
         style={{
           transform: `translateY(${stood.y}px) scale(${stood.scale})`,
           zIndex: 10 - (at?.index ?? shown.length),
-          height: behind ? frontH : undefined,
+          height: behind && frontH ? frontH : undefined,
         }}
         onPointerDown={swipeStart(t.key)}
         onPointerMove={swipeMove}
@@ -671,7 +740,7 @@ export function Toaster({ children }: { children: ReactNode }) {
       data-expanded={expanded || undefined}
       onPointerEnter={(e) => e.pointerType === "mouse" && setHover(true)}
       onPointerLeave={(e) => e.pointerType === "mouse" && setHover(false)}
-      onFocus={() => setFocused(true)}
+      onFocus={(e) => setFocused(keyboardFocus(e.target))}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null))
           setFocused(false);
@@ -687,40 +756,35 @@ export function Toaster({ children }: { children: ReactNode }) {
         else (document.activeElement as HTMLElement | null)?.blur();
       }}
     >
+      <div className="hf-toast-list" style={{ height: listHeight }}>
+        {items.map(render)}
+      </div>
       {/* Two live regions, there from the start so what joins them is read:
           errors interrupt, the rest wait their turn. Live by aria-live alone,
           not role=status/alert: they sit in every page (and inside an open
           modal), and the page's own statuses and alerts stay the only ones. */}
-      <div className="hf-toast-list" style={{ height: listHeight }}>
+      {[false, true].map((urgent) => (
         <div
-          className="hf-toast-region"
-          aria-live="polite"
-          aria-relevant="additions text"
+          key={String(urgent)}
+          className="hf-sr-only"
+          aria-live={urgent ? "assertive" : "polite"}
+          aria-relevant="additions"
           aria-atomic="false"
         >
-          {items.filter((t) => t.tone !== "error").map(render)}
-          {said.map((s) => (
-            <span key={s.key} className="hf-sr-only">
-              {s.text}
-            </span>
-          ))}
+          {said
+            .filter((s) => s.urgent === urgent)
+            .map((s) => (
+              <span key={s.key}>{s.text}</span>
+            ))}
         </div>
-        <div
-          className="hf-toast-region"
-          aria-live="assertive"
-          aria-relevant="additions text"
-          aria-atomic="false"
-        >
-          {items.filter((t) => t.tone === "error").map(render)}
-        </div>
-      </div>
+      ))}
     </section>
   );
 
   return (
     <ToastContext.Provider value={ops}>
       {children}
-      {host && createPortal(region, host)}
+      {createPortal(region, host)}
     </ToastContext.Provider>
   );
 }

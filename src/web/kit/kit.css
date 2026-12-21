@@ -1184,10 +1184,14 @@
 
 /* Toaster (./Toaster.tsx): one stack at the bottom right, in the top layer.
    Every toast's box starts at the stack's foot; where it stands is its
-   transform (set inline), so nothing in the page moves. */
+   transform (set inline), so nothing in the page moves. Its edge is the
+   gap to the screen's foot, which the star prompt's clearance adds too. */
+:root {
+  --hf-toast-edge: 20px;
+}
 .hf-toaster {
   position: fixed;
-  inset: auto 20px calc(20px + var(--hf-toast-lift, 0px)) auto;
+  inset: auto 20px calc(var(--hf-toast-edge) + var(--hf-toast-lift, 0px)) auto;
   display: block;
   width: min(400px, calc(100vw - 32px));
   height: auto;
@@ -1205,11 +1209,6 @@
 .hf-toast-list {
   position: relative;
   transition: height 400ms var(--hf-ease);
-}
-.hf-toast-region {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
 }
 .hf-toast {
   position: absolute;
@@ -1401,9 +1400,11 @@
   }
 }
 @media (max-width: 800px) {
+  :root {
+    --hf-toast-edge: calc(12px + env(safe-area-inset-bottom));
+  }
   .hf-toaster {
-    inset: auto 12px
-      calc(12px + env(safe-area-inset-bottom) + var(--hf-toast-lift, 0px)) 12px;
+    inset: auto 12px calc(var(--hf-toast-edge) + var(--hf-toast-lift, 0px)) 12px;
     width: auto;
   }
 }
