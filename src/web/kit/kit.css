@@ -1958,3 +1958,129 @@
     transition: opacity 120ms linear;
   }
 }
+
+/* Splitter (./Splitter.tsx): a divider between two panes, on the pane's own
+   border. Its target is 12px wide (24px on a touch screen), centred on that
+   border and taking no room; its 2px bar shows only once the pointer stays
+   120ms, so sweeping across a layout doesn't flicker it, at once while it is
+   dragged, and in the focus colour for the keyboard. */
+.hf-splitter {
+  --hf-splitter-hit: 12px;
+  position: absolute;
+  z-index: 20;
+  touch-action: none;
+}
+.hf-splitter[aria-orientation="vertical"] {
+  top: 0;
+  bottom: 0;
+  width: var(--hf-splitter-hit);
+  cursor: col-resize;
+}
+.hf-splitter[aria-orientation="horizontal"] {
+  left: 0;
+  right: 0;
+  height: var(--hf-splitter-hit);
+  cursor: row-resize;
+}
+.hf-splitter[data-side="left"] {
+  left: calc(var(--hf-splitter-hit) / -2);
+}
+.hf-splitter[data-side="right"] {
+  right: calc(var(--hf-splitter-hit) / -2);
+}
+.hf-splitter[data-side="top"] {
+  top: calc(var(--hf-splitter-hit) / -2);
+}
+.hf-splitter[data-side="bottom"] {
+  bottom: calc(var(--hf-splitter-hit) / -2);
+}
+.hf-splitter::after {
+  content: "";
+  position: absolute;
+  border-radius: 1px;
+  background: var(--hf-border-strong);
+  opacity: 0;
+  transition:
+    opacity 150ms var(--hf-ease),
+    background-color 150ms var(--hf-ease);
+}
+.hf-splitter[aria-orientation="vertical"]::after {
+  top: 0;
+  bottom: 0;
+  left: calc(50% - 1px);
+  width: 2px;
+}
+.hf-splitter[aria-orientation="horizontal"]::after {
+  left: 0;
+  right: 0;
+  top: calc(50% - 1px);
+  height: 2px;
+}
+.hf-splitter:hover::after {
+  opacity: 1;
+  transition-delay: 120ms;
+}
+.hf-splitter[data-active]::after {
+  opacity: 1;
+  transition-delay: 0s;
+}
+.hf-app .hf-splitter:focus-visible {
+  outline: none;
+}
+.hf-splitter:focus-visible::after {
+  opacity: 1;
+  background: var(--hf-focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--hf-focus) 22%, transparent);
+  transition-delay: 0s;
+}
+@media (pointer: coarse) {
+  .hf-splitter {
+    --hf-splitter-hit: 24px;
+  }
+}
+@media (forced-colors: active) {
+  .hf-app .hf-splitter:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* The bar still waits for the pointer to stay; it just doesn't fade. */
+  .hf-splitter::after {
+    transition-duration: 0s;
+  }
+}
+/* While one is dragged (Splitter sets it on <html>): one cursor everywhere,
+   turned one way once the line can only go back, no text selected, and no
+   frame taking the pointer. */
+:root[data-hf-dragging] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+:root[data-hf-dragging="col"],
+:root[data-hf-dragging="col"] * {
+  cursor: col-resize !important;
+}
+:root[data-hf-dragging="row"],
+:root[data-hf-dragging="row"] * {
+  cursor: row-resize !important;
+}
+:root[data-hf-dragging="col-start"],
+:root[data-hf-dragging="col-start"] * {
+  cursor: e-resize !important;
+}
+:root[data-hf-dragging="col-end"],
+:root[data-hf-dragging="col-end"] * {
+  cursor: w-resize !important;
+}
+:root[data-hf-dragging="row-start"],
+:root[data-hf-dragging="row-start"] * {
+  cursor: s-resize !important;
+}
+:root[data-hf-dragging="row-end"],
+:root[data-hf-dragging="row-end"] * {
+  cursor: n-resize !important;
+}
+:root[data-hf-dragging] iframe {
+  pointer-events: none;
+}

@@ -87,52 +87,6 @@ html {
 .hf-shell.is-resizing .hf-sidebar {
   transition: width var(--hf-sidebar-motion) var(--hf-ease);
 }
-/* The right edge of the sidebar, or of a section's, as a handle
-   (width-handle.tsx): it takes no width of its own, and shows on the border
-   while it's hovered, focused or dragged. */
-.hf-width-handle {
-  position: absolute;
-  top: 0;
-  right: -5px;
-  bottom: 0;
-  z-index: 2;
-  width: 9px;
-  cursor: col-resize;
-  touch-action: none;
-}
-.hf-app .hf-width-handle:focus-visible {
-  outline-offset: -2px;
-}
-.hf-width-handle::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 4px;
-  width: 1px;
-  transition: background var(--hf-duration) var(--hf-ease);
-}
-.hf-width-handle:hover::after,
-.hf-width-handle:focus-visible::after,
-.hf-width-handle.is-dragging::after {
-  background: var(--hf-focus);
-}
-/* While it is dragged, the page under the pointer neither selects text nor
-   changes the cursor. */
-:root:has(.hf-width-handle.is-dragging) {
-  cursor: col-resize;
-  user-select: none;
-}
-/* A finger needs more to hold: the strip widens either side of the border. */
-@media (hover: none) {
-  .hf-width-handle {
-    right: -10px;
-    width: 20px;
-  }
-  .hf-width-handle::after {
-    left: 10px;
-  }
-}
 /* One column of rows in both forms (Sidebar.tsx): each row's icon sits in a
    36px slot whose centre is the rail's (12px of padding each side of 36px
    makes --hf-sidebar-collapsed), its name after it. In the rail the rows
@@ -337,7 +291,16 @@ html {
   display: flex;
   flex: 1;
   flex-direction: column;
-  margin: 4px -12px 0;
+  /* Half the handle's target, so at its top it never covers the sections. */
+  margin: 6px -12px 0;
+}
+/* The handle sits on the section's top border (its pane's top edge). */
+.hf-sidebar-pane {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
 .hf-sidebar-section {
   display: flex;
@@ -356,41 +319,6 @@ html {
 }
 .hf-sidebar-block + .hf-sidebar-block {
   border-top: 1px solid var(--hf-border);
-}
-/* The section's top border is the line this drags: it takes no height of its
-   own, and shows on the border while it's hovered, focused or dragged. */
-.hf-sidebar-handle {
-  position: relative;
-  z-index: 1;
-  flex: none;
-  height: 8px;
-  margin: -4px 0;
-  cursor: row-resize;
-  touch-action: none;
-}
-.hf-app .hf-sidebar-handle:focus-visible {
-  outline-offset: -2px;
-}
-.hf-sidebar-handle::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 0;
-  right: 0;
-  height: 1px;
-  transition: background var(--hf-duration) var(--hf-ease);
-}
-.hf-sidebar-handle:hover::after,
-.hf-sidebar-handle:focus-visible::after,
-.hf-sidebar-handle.is-dragging::after {
-  background: var(--hf-focus);
-}
-/* A finger needs more to hold, within the padding of what's under it. */
-@media (hover: none) {
-  .hf-sidebar-handle {
-    height: 20px;
-    margin: -10px 0;
-  }
 }
 /* A row: New chat, a section's link, Feedback, Founder's dock, settings. */
 .hf-nav-link {
@@ -759,7 +687,7 @@ html {
   align-items: flex-end;
   overflow: hidden;
 }
-.hf-section-panel:is(.is-entering, .is-leaving) > :not(.hf-width-handle) {
+.hf-section-panel:is(.is-entering, .is-leaving) > :not(.hf-splitter) {
   width: calc(var(--hf-sidebar-width) - 1px);
 }
 .hf-section-panel.is-entering {
@@ -807,20 +735,22 @@ html {
 }
 
 /* Founder's dock (areas/agent): a column right of the page, in view as
-   it scrolls; below 1100px, a drawer from the right. */
+   it scrolls, as wide as this browser chose by its left edge (Shell.tsx
+   sets --hf-dock-width); where the page would keep too little beside it, a
+   drawer from the right. */
 .hf-assistant {
   position: sticky;
   top: var(--hf-shell-top);
   z-index: 19;
   flex: none;
-  width: 400px;
+  width: var(--hf-dock-width, 400px);
   height: calc(100dvh - var(--hf-shell-top));
   border-left: 1px solid var(--hf-border);
   background: var(--hf-surface);
 }
 /* Toasts and the star prompt sit left of the column, off its composer. */
 :root:has(.hf-assistant) :is(.hf-toaster, .hf-star-prompt) {
-  right: calc(400px + 20px);
+  right: calc(var(--hf-dock-width, 400px) + 20px);
 }
 .hf-assistant-drawer.hf-dialog--drawer {
   width: min(440px, 100vw);

@@ -3,6 +3,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -17,6 +18,7 @@ import {
   Dialog,
   PageVisitContext,
   SkeletonText,
+  Splitter,
   cx,
   useMedia,
   useStoredState,
@@ -53,10 +55,19 @@ import {
   type SidebarMotion,
 } from "./sidebar-motion";
 import {
+  DOCK_WIDTH,
+  DOCK_WIDTH_KEY,
+  DOCK_WIDTH_MAX,
+  DOCK_WIDTH_MIN,
   RAIL_WIDTH,
+  SIDEBAR_WIDTH_DEFAULT,
   SIDEBAR_WIDTH_KEY,
+  SIDEBAR_WIDTH_MAX,
+  SIDEBAR_WIDTH_MIN,
   dockDrawerBelow,
+  storedDockWidth,
   storedSidebarWidth,
+  widestBesideDock,
 } from "./sidebar-width";
 import type { SectionId, SectionPanel } from "./types";
 import { AreaScope, useAreaLevels } from "../areas/workspace/roles-access";
@@ -65,7 +76,6 @@ import {
   areaOfSection,
   type AreaKey,
 } from "../areas/workspace/roles-model";
-import { WidthHandle } from "./width-handle";
 
 // Founder (areas/agent): in this build (next.config.ts), its dock
 // loaded once opened.
@@ -151,6 +161,7 @@ function PanelAside({
   onNavigate,
   slotRef,
   claimed,
+  id,
   children,
 }: {
   panel: SectionPanel;
@@ -162,6 +173,7 @@ function PanelAside({
   onNavigate?: () => void;
   slotRef: (element: HTMLElement | null) => void;
   claimed: string | null;
+  id?: string;
   // The width handle, beside the page.
   children?: ReactNode;
 }) {
@@ -171,6 +183,7 @@ function PanelAside({
     Actions = panel.actions;
   return (
     <aside
+      id={id}
       className={cx("hf-section-panel", motion && `is-${motion}`)}
       aria-label={(page && claimed) || panel.label}
       aria-hidden={leaving || undefined}
@@ -379,24 +392,54 @@ export function Shell({
   }, [motion]);
   const leaving = !form.beside ? (motion?.leaving ?? null) : null,
     besidePanel = form.beside ? panel : leaving && sectionPanels[leaving];
+  // The sidebar's width and the dock column's, each as this browser chose
+  // by dragging or keying its edge. A drag writes its CSS variable on the
+  // shell each frame and keeps the width once let go, so nothing re-renders
+  // as it moves and whether the dock is a column hangs on kept widths only.
   const [widthStored, setWidthStored] = useStoredState(SIDEBAR_WIDTH_KEY, ""),
     width = storedSidebarWidth(widthStored),
-    handle = (
-      <WidthHandle
-        width={width}
-        onChange={(w) => setWidthStored(String(w))}
-        onReset={() => setWidthStored("")}
-      />
-    );
+    [dockWidthStored, setDockWidthStored] = useStoredState(DOCK_WIDTH_KEY, ""),
+    dockWidth = storedDockWidth(dockWidthStored),
+    left = rail ? RAIL_WIDTH + (panelOpen ? width : 0) : width,
+    sidebarId = useId(),
+    dockId = useId(),
+    setShellVar = (name: string, px: number) =>
+      shellRef.current?.style.setProperty(name, `${px}px`);
   const assistant =
       FOUNDER && section !== "ask" && levels("founder") !== "hidden",
-    dockDrawer = useMedia(
-      `(max-width: ${dockDrawerBelow(rail ? RAIL_WIDTH + (panelOpen ? width : 0) : width)}px)`,
-    ),
+    dockDrawer = useMedia(`(max-width: ${dockDrawerBelow(left, dockWidth)}px)`),
     [dockStored, setDockStored] = useStoredState(DOCK_KEY, ""),
     [dockDrawerOpen, setDockDrawerOpen] = useState(false),
     dockOpen =
-      assistant && (dockDrawer ? dockDrawerOpen : dockStored === "open");
+      assistant && (dockDrawer ? dockDrawerOpen : dockStored === "open"),
+    dockColumn = dockOpen && !dockDrawer;
+  // While the dock is a column, the sidebar widens only as far as leaves it
+  // its room: its edge stops there rather than turn the dock into a drawer.
+  const handle = (
+    <Splitter
+      side="right"
+      label="Resize sidebar"
+      value={width}
+      min={SIDEBAR_WIDTH_MIN}
+      max={() =>
+        dockColumn
+          ? widestBesideDock(
+              window.innerWidth,
+              (rail ? RAIL_WIDTH : 0) + dockWidth,
+              SIDEBAR_WIDTH_MIN,
+              SIDEBAR_WIDTH_MAX,
+            )
+          : SIDEBAR_WIDTH_MAX
+      }
+      defaultValue={SIDEBAR_WIDTH_DEFAULT}
+      controls={sidebarId}
+      valueText={(w) => `Sidebar ${w} pixels`}
+      onPreview={(w) => setShellVar("--hf-sidebar-width", w)}
+      onCommit={(w) =>
+        setWidthStored(w === SIDEBAR_WIDTH_DEFAULT ? "" : String(w))
+      }
+    />
+  );
   // What had the focus when the dock opened, which has it back when the
   // column closes (the drawer, a dialog, gives it back itself).
   const dockOpener = useRef<HTMLElement | null>(null),
@@ -550,9 +593,17 @@ export function Shell({
           <div
             ref={shellRef}
             className={cx("hf-shell", motion?.resize && "is-resizing")}
-            style={{ "--hf-sidebar-width": `${width}px` } as CSSProperties}
+            style={
+              {
+                "--hf-sidebar-width": `${width}px`,
+                "--hf-dock-width": `${dockWidth}px`,
+              } as CSSProperties
+            }
           >
-            <aside className={cx("hf-sidebar", rail && "is-rail")}>
+            <aside
+              id={rail ? undefined : sidebarId}
+              className={cx("hf-sidebar", rail && "is-rail")}
+            >
               <ChromeBoundary name="Sidebar" fallback={<SidebarFallback />}>
                 <Sidebar {...sidebarProps} rail={rail} />
               </ChromeBoundary>
@@ -573,6 +624,7 @@ export function Shell({
                 }
                 slotRef={setPageSlot}
                 claimed={claimed}
+                id={form.beside ? sidebarId : undefined}
               >
                 {form.beside && handle}
               </PanelAside>
@@ -630,8 +682,30 @@ export function Shell({
                 {children}
               </main>
             </div>
-            {dockOpen && !dockDrawer && (
-              <aside className="hf-assistant" aria-label="Founder">
+            {dockColumn && (
+              <aside id={dockId} className="hf-assistant" aria-label="Founder">
+                <Splitter
+                  side="left"
+                  reverse
+                  label="Resize Founder"
+                  value={dockWidth}
+                  min={DOCK_WIDTH_MIN}
+                  max={() =>
+                    widestBesideDock(
+                      window.innerWidth,
+                      left,
+                      DOCK_WIDTH_MIN,
+                      DOCK_WIDTH_MAX,
+                    )
+                  }
+                  defaultValue={DOCK_WIDTH}
+                  controls={dockId}
+                  valueText={(w) => `Founder ${w} pixels`}
+                  onPreview={(w) => setShellVar("--hf-dock-width", w)}
+                  onCommit={(w) =>
+                    setDockWidthStored(w === DOCK_WIDTH ? "" : String(w))
+                  }
+                />
                 <ChromeBoundary name="Founder" fallback={dockFailed}>
                   <Suspense fallback={dockLoading}>
                     <AgentDock

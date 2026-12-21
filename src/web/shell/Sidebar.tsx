@@ -2,6 +2,7 @@ import {
   Suspense,
   lazy,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -15,6 +16,7 @@ import { PanelRight, SquarePen, X } from "lucide-react";
 import { FOUNDER } from "../../shared/deployment";
 import {
   SkeletonText,
+  Splitter,
   cx,
   useDialogDismiss,
   useMedia,
@@ -58,6 +60,7 @@ import { useShell } from "./context";
 import { ChromeBoundary } from "./ErrorBoundary";
 import {
   SECTION_MIN_HEIGHT,
+  SECTION_OFFSET_DEFAULT,
   SECTION_OFFSET_KEY,
   clampSectionOffset,
   maxSectionOffset,
@@ -401,12 +404,10 @@ function SectionSplit({
   children: ReactNode;
 }) {
   const split = useRef<HTMLDivElement>(null),
+    sectionId = useId(),
     [stored, setStored] = useStoredState(SECTION_OFFSET_KEY, ""),
     [room, setRoom] = useState(0),
-    [drag, setDrag] = useState<{ y: number; from: number } | null>(null),
-    max = maxSectionOffset(room),
-    offset = clampSectionOffset(storedSectionOffset(stored), room),
-    move = (to: number) => setStored(String(clampSectionOffset(to, room)));
+    offset = clampSectionOffset(storedSectionOffset(stored), room);
   // The offset is the split's own top padding, so its height doesn't follow it.
   useLayoutEffect(() => {
     const el = split.current!;
@@ -422,44 +423,27 @@ function SectionSplit({
       className="hf-sidebar-split"
       style={{ minHeight: SECTION_MIN_HEIGHT, paddingTop: offset }}
     >
-      <div
-        role="separator"
-        className={cx("hf-sidebar-handle", drag && "is-dragging")}
-        aria-orientation="horizontal"
-        aria-label={`Resize ${label}`}
-        aria-valuemin={0}
-        aria-valuemax={max}
-        aria-valuenow={offset}
-        tabIndex={0}
-        onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          event.preventDefault();
-          event.currentTarget.setPointerCapture(event.pointerId);
-          setDrag({ y: event.clientY, from: offset });
-        }}
-        onPointerMove={(event) => {
-          if (drag) move(drag.from + event.clientY - drag.y);
-        }}
-        onLostPointerCapture={() => setDrag(null)}
-        onDoubleClick={() => setStored("")}
-        onKeyDown={(event) => {
-          const step = event.shiftKey ? 64 : 16,
-            to =
-              event.key === "ArrowUp"
-                ? offset - step
-                : event.key === "ArrowDown"
-                  ? offset + step
-                  : event.key === "Home"
-                    ? 0
-                    : event.key === "End"
-                      ? max
-                      : null;
-          if (to === null) return;
-          event.preventDefault();
-          move(to);
-        }}
-      />
-      <div className="hf-sidebar-section">{children}</div>
+      <div className="hf-sidebar-pane">
+        <Splitter
+          side="top"
+          label={`Resize ${label}`}
+          value={offset}
+          min={0}
+          max={maxSectionOffset(room)}
+          defaultValue={SECTION_OFFSET_DEFAULT}
+          controls={sectionId}
+          valueText={(o) => `${label} start ${o} pixels below the sections`}
+          onPreview={(o) => {
+            if (split.current) split.current.style.paddingTop = `${o}px`;
+          }}
+          onCommit={(o) =>
+            setStored(o === SECTION_OFFSET_DEFAULT ? "" : String(o))
+          }
+        />
+        <div id={sectionId} className="hf-sidebar-section">
+          {children}
+        </div>
+      </div>
     </div>
   );
 }
