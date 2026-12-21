@@ -2143,6 +2143,13 @@ describe("testing and creating", () => {
       ad_sets: "ad_set_id",
       ads: "ad_id",
       ad_creatives: "creative_id",
+      ad_images: "image_id",
+      ad_videos: "account_id+video_id",
+      ads_pixels: "account_id+pixel_id",
+      ads_pixel_stats: "pixel_id+aggregation+start_time+value",
+      ad_labels: "label_id",
+      promoted_pages: "account_id+page_id",
+      instagram_accounts: "account_id+instagram_account_id",
       ad_insights_daily: "ad_id+date",
       ad_insights_age_gender_daily: "ad_id+date+age+gender",
       ad_insights_country_daily: "ad_id+date+country",
@@ -2233,6 +2240,115 @@ describe("testing and creating", () => {
     ).not.toContain(key);
   });
 
+  it("lists Meta Ads breakdowns, catalogs and deeper product months only when chosen", () => {
+    const test = (config: unknown) =>
+      call("POST", `${base()}/connectors:test`, { config });
+    const token = (word = "") =>
+      "metaTest" + word + "0".repeat(28 - word.length) + "4f2a";
+    const plain = ok<any>(test({ metaAds: { apiKey: token() } }));
+    for (const t of [
+      "ad_insights_region_daily",
+      "ad_insights_hourly",
+      "product_catalogs",
+      "product_items",
+    ])
+      expect(keys(plain)).not.toHaveProperty(t);
+
+    // Breakdowns in the backend's order, each its own table.
+    const chosen = ok<any>(
+      test({
+        metaAds: {
+          apiKey: token(),
+          breakdowns: ["hourly", " region", "region"],
+        },
+      }),
+    );
+    expect(chosen.config.metaAds.breakdowns).toEqual(["region", "hourly"]);
+    expect(keys(chosen)).toMatchObject({
+      ad_insights_region_daily: "ad_id+date+region",
+      ad_insights_hourly:
+        "ad_id+date+hourly_stats_aggregated_by_advertiser_time_zone",
+    });
+    expect(keys(chosen)).not.toHaveProperty(
+      "ad_insights_device_platform_daily",
+    );
+    expect(
+      refusal(test({ metaAds: { apiKey: token(), breakdowns: ["dma"] } }))
+        .message,
+    ).toBe(
+      '"dma" is no breakdown this connector reads: choose region, device_platform, impression_device or hourly',
+    );
+
+    // A named catalog lists its items, which the product report joins.
+    const catalog = ok<any>(
+      test({
+        metaAds: {
+          apiKey: token(),
+          productInsights: true,
+          catalogIds: ["4567890123456789"],
+        },
+      }),
+    );
+    expect(keys(catalog)).toMatchObject({
+      product_catalogs: "catalog_id",
+      product_items: "product_id",
+    });
+    expect(links(catalog, "product_items")).toContain(
+      "catalog_id>product_catalogs.catalog_id",
+    );
+    expect(links(catalog, "ad_insights_product_daily")).toContain(
+      "product_item_id>product_items.product_id",
+    );
+    expect(
+      refusal(
+        test({ metaAds: { apiKey: token(), catalogIds: ["5502"] } }),
+      ).message,
+    ).toBe(
+      "the system user can't read product catalog 5502; assign it the catalog in Business settings › Data sources › Catalogs and generate its token with the catalog_management permission, or remove the catalog from this connector",
+    );
+    expect(
+      refusal(test({ metaAds: { apiKey: token(), catalogIds: ["cat"] } }))
+        .message,
+    ).toBe('a product catalog id is its digits: "cat" isn\'t');
+
+    // Product months: kept past 2, refused outside 2 to 37, warned of.
+    const deep = ok<any>(
+      test({
+        metaAds: { apiKey: token(), productInsights: true, productMonths: 6 },
+      }),
+    );
+    expect(deep.config.metaAds.productMonths).toBe(6);
+    expect(deep.discovery.warnings).toEqual([
+      "catalog product insights read 6 months, one report a day: every daily full read builds 171 reports for each ad account again, which can take hours; fewer months read faster",
+    ]);
+    expect(
+      ok<any>(
+        test({
+          metaAds: { apiKey: token(), productInsights: true, productMonths: 2 },
+        }),
+      ).config.metaAds,
+    ).not.toHaveProperty("productMonths");
+    expect(
+      refusal(
+        test({
+          metaAds: {
+            apiKey: token(),
+            productInsights: true,
+            productMonths: 40,
+          },
+        }),
+      ).message,
+    ).toBe("catalog product insights read 2 to 37 months");
+
+    // A token that can't read pixels lists their tables unavailable.
+    const nopixels = ok<any>(test({ metaAds: { apiKey: token("nopixels") } }));
+    expect(keys(nopixels)).not.toHaveProperty("ads_pixels");
+    expect(nopixels.discovery.unavailable).toEqual([
+      "ads_pixels: Meta refused reading the ads pixels of ad account act_1234567890: (#200) Requires business_management permission to manage the object",
+      "ads_pixel_stats: it reads the ads pixels: Meta refused reading the ads pixels of ad account act_1234567890: (#200) Requires business_management permission to manage the object",
+    ]);
+  });
+
   it("lists and syncs Meta Ads catalog product insights only when chosen", () => {
     const tested = (config: unknown) =>
       ok<any>(call("POST", `${base()}/connectors:test`, { config }));
@@ -2271,7 +2387,7 @@ describe("testing and creating", () => {
     expect(
       tested({ metaAds: { apiKey: token("noproducts"), adAccountIds: [] } })
         .discovery.tables.length,
-    ).toBe(10);
+    ).toBe(17);
 
     const c = create(
       { metaAds: { apiKey: token(), productInsights: true } },

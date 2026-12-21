@@ -1041,6 +1041,15 @@ function responseConfig(
         adAccountIds: settings.metaAds.adAccountIds || [],
         historyStart: settings.metaAds.historyStart || "",
         productInsights: !!settings.metaAds.productInsights,
+        ...(settings.metaAds.productMonths
+          ? { productMonths: settings.metaAds.productMonths }
+          : {}),
+        ...(settings.metaAds.breakdowns?.length
+          ? { breakdowns: settings.metaAds.breakdowns }
+          : {}),
+        ...(settings.metaAds.catalogIds?.length
+          ? { catalogIds: settings.metaAds.catalogIds }
+          : {}),
       },
     };
   if ("powerbi" in settings)

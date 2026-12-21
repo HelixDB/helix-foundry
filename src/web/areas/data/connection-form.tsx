@@ -37,6 +37,7 @@ import {
   DATABASE_DEFAULTS,
   DEALHUB_HOSTS,
   type DealhubInstance,
+  META_ADS_BREAKDOWNS,
   ORACLE_PORT,
   DATABASE_PROVIDERS,
   SLACK_APP_HISTORY_DAYS,
@@ -1289,12 +1290,85 @@ export function ConnectionForm({
                   Catalog product insights
                   <small>
                     Each catalog ad’s daily results by product, for this month
-                    and the one before; older months are kept as read. Meta
-                    builds one report a day for these, so syncs take longer.
+                    and the one before unless you choose more months; older
+                    months are kept as read. Meta builds one report a day for
+                    these, so syncs take longer.
                   </small>
                 </span>
               </label>
             </div>
+            {form.productInsights && (
+              <label className="span2">
+                Months of product insights (optional)
+                <input
+                  type="number"
+                  min={2}
+                  max={37}
+                  placeholder="2"
+                  value={form.productMonths}
+                  onChange={(e) => update("productMonths", e.target.value)}
+                />
+                <small className="muted">
+                  2 to 37. Every daily full read builds one report for each day
+                  of them again, for each ad account, so a year takes hours.
+                </small>
+              </label>
+            )}
+            <fieldset className="span2 plain-fieldset">
+              <legend>Breakdowns (optional)</legend>
+              <p className="muted small">
+                Each one you tick is a table of its own, one more report for
+                every 92 days of each ad account. Region and hour of day hold
+                many rows a day.
+              </p>
+              <div className="table-selection">
+                {META_ADS_BREAKDOWNS.map((b) => (
+                  <div className="selection-row" key={b.value}>
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={form.breakdowns.includes(b.value)}
+                        onChange={(e) => {
+                          const on = e.target.checked;
+                          setForm(
+                            (f) =>
+                              ({
+                                ...f,
+                                breakdowns: on
+                                  ? [...(f as { breakdowns: string[] }).breakdowns, b.value]
+                                  : (f as { breakdowns: string[] }).breakdowns.filter(
+                                      (x) => x !== b.value,
+                                    ),
+                              }) as Form,
+                          );
+                          setDirty(true);
+                        }}
+                      />
+                      <span>
+                        {b.label}
+                        <small>{b.table}</small>
+                      </span>
+                    </label>
+                  </div>
+                ))}
+              </div>
+            </fieldset>
+            <label className="span2">
+              Product catalogs (optional)
+              <textarea
+                spellCheck={false}
+                placeholder={"1234567890123456"}
+                value={form.catalogIds}
+                onChange={(e) => update("catalogIds", e.target.value)}
+              />
+              <small className="muted">
+                One catalog id per line, from Commerce Manager › Settings. Each
+                catalog’s items land in product_items, whose retailer_id is your
+                shop’s own id of the item. The token needs the
+                catalog_management permission, and the system user the
+                catalog.
+              </small>
+            </label>
           </>
         )}
         {form.kind === "salesforce" && (

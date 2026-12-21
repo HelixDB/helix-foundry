@@ -2667,6 +2667,9 @@ describe("credential forms", () => {
       adAccountIds: "",
       historyStart: "",
       productInsights: false,
+      productMonths: "",
+      breakdowns: [],
+      catalogIds: "",
     });
     const form = {
       ...emptyForm("meta_ads"),
@@ -2679,10 +2682,11 @@ describe("credential forms", () => {
         apiKey: "metaToken",
         adAccountIds: ["act_1234567890", "2345678901"],
         historyStart: "2022-06-01",
+        catalogIds: [],
       },
     });
     expect(toConfig(emptyForm("meta_ads"))).toEqual({
-      metaAds: { apiKey: "", adAccountIds: [] },
+      metaAds: { apiKey: "", adAccountIds: [], catalogIds: [] },
     });
     const stored = {
       metaAds: {
@@ -2737,7 +2741,12 @@ describe("credential forms", () => {
       productInsights: true,
     } as ConnectionForm;
     expect(toConfig(form)).toEqual({
-      metaAds: { apiKey: "metaToken", adAccountIds: [], productInsights: true },
+      metaAds: {
+        apiKey: "metaToken",
+        adAccountIds: [],
+        productInsights: true,
+        catalogIds: [],
+      },
     });
     const stored = {
       metaAds: { historyStart: "2026-01-01", productInsights: true },
@@ -2749,6 +2758,57 @@ describe("credential forms", () => {
     });
     expect(sourceSummary(connector({ kind: "meta_ads", config: stored }))).toBe(
       "Every ad account · from 2026-01-01 · by product",
+    );
+  });
+
+  // Product months go only with product insights and past 2; breakdowns in
+  // the backend's order; catalogs split as ad accounts are.
+  it("sends a Meta Ads connection's months, breakdowns and catalogs", () => {
+    const form = {
+      ...emptyForm("meta_ads"),
+      apiKey: "metaToken",
+      productInsights: true,
+      productMonths: "12",
+      breakdowns: ["hourly", "region"],
+      catalogIds: "4567890123456789\n 5678901234567890, ",
+    } as ConnectionForm;
+    expect(toConfig(form)).toEqual({
+      metaAds: {
+        apiKey: "metaToken",
+        adAccountIds: [],
+        productInsights: true,
+        productMonths: 12,
+        breakdowns: ["region", "hourly"],
+        catalogIds: ["4567890123456789", "5678901234567890"],
+      },
+    });
+    expect(
+      toConfig({
+        ...form,
+        productInsights: false,
+        productMonths: "12",
+      } as ConnectionForm),
+    ).not.toHaveProperty("metaAds.productMonths");
+    expect(
+      toConfig({ ...form, productMonths: "2" } as ConnectionForm),
+    ).not.toHaveProperty("metaAds.productMonths");
+    const stored = {
+      metaAds: {
+        productInsights: true,
+        productMonths: 12,
+        breakdowns: ["region", "hourly"],
+        catalogIds: ["4567890123456789"],
+      },
+    };
+    expect(formFromConfig("meta_ads", stored)).toEqual({
+      ...emptyForm("meta_ads"),
+      productInsights: true,
+      productMonths: "12",
+      breakdowns: ["region", "hourly"],
+      catalogIds: "4567890123456789",
+    });
+    expect(sourceSummary(connector({ kind: "meta_ads", config: stored }))).toBe(
+      "Every ad account · by product · by region, hour of day · 1 catalog",
     );
   });
 
