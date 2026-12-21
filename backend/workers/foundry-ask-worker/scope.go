@@ -9,10 +9,12 @@ import (
 
 // routeHints are the reasons an earlier question's route opened a subgraph
 // that the next question, sent no scope, starts from: all but base, whose
-// card every question of the version already has.
+// card every question of the version already has, and question, which the
+// engine opened on that question's own words: a guess, which a wrong match
+// would carry to every follow-up, while the next question's own words are
+// routed again at no model cost.
 var routeHints = []ontologyagent.AskOpenedBy{
-	ontologyagent.OpenedStart, ontologyagent.OpenedFocus, ontologyagent.OpenedQuestion, ontologyagent.OpenedRoute,
-	ontologyagent.OpenedWiden,
+	ontologyagent.OpenedStart, ontologyagent.OpenedFocus, ontologyagent.OpenedRoute, ontologyagent.OpenedWiden,
 }
 
 // resolveScope is the scope a question is asked with, at each attempt: what
@@ -39,7 +41,8 @@ var routeHints = []ontologyagent.AskOpenedBy{
 //     offered), AskRoute starting from them;
 //   - 6c, all: AskAll;
 //   - 6d, auto, or none with a recorded route: AskRoute starting from what
-//     that route opened, but its base, that the version has;
+//     that route opened, but its base and what its question's words opened,
+//     that the version has;
 //   - 6e, none with a recorded pick: as 6b, with its pinned names, or, when
 //     it pinned none (a pick of the base, which the engine records as
 //     base), its base names;

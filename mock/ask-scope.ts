@@ -157,7 +157,11 @@ export function resolveScope(
       start: within(
         split,
         record?.mode === "route"
-          ? record.opened.flatMap((o) => (o.by === "base" ? [] : [o.subgraph]))
+          ? record.opened.flatMap((o) =>
+              // The base is always open, and what a question's words opened
+              // was its own guess: the next one's words route again.
+              o.by === "base" || o.by === "question" ? [] : [o.subgraph],
+            )
           : [],
       ),
     },
@@ -213,46 +217,52 @@ const MIN_SCORE = 2;
 const UNIT = 12;
 
 /**
- * A lowercase word in its singular, as far as its ending tells
- * (route::fold).
+ * The singulars a lowercase word may be, as far as its ending tells, the
+ * likelier first: two where the ending reads both ways (route::forms), so a
+ * plural meets its singular whichever side writes it.
  *
  * @example
- * fold("categories"); // "category"
- * fold("invoices"); // "invoice"
- * fold("status"); // "status"
+ * forms("categories"); // ["category", "categorie"]
+ * forms("cookies"); // ["cooky", "cookie"]
+ * forms("sizes"); // ["siz", "size"]
+ * forms("invoices"); // ["invoice"]
+ * forms("status"); // ["status"]
  */
-export function fold(word: string): string {
+export function forms(word: string): string[] {
   const long = [...word].length > 4;
-  if (word.endsWith("ies") && word !== "series" && long)
-    return `${word.slice(0, -3)}y`;
+  const cut = (n: number) => word.slice(0, -n);
+  if (word === "series") return [word];
+  if (long && word.endsWith("ies")) return [`${cut(3)}y`, cut(1)];
   if (long && (word.endsWith("oses") || word.endsWith("yses")))
-    return `${word.slice(0, -2)}is`;
+    return [`${cut(2)}is`, cut(1)];
   if (
     long &&
     ["sses", "xes", "ches", "shes", "zes"].some((e) => word.endsWith(e))
   )
-    return word.slice(0, -2);
+    return [cut(2), cut(1)];
+  if (long && word.endsWith("ses")) return [cut(1), cut(2)];
   return word.endsWith("s") &&
     [...word].length > 3 &&
-    !["ss", "us", "is", "series"].some((k) => word.endsWith(k))
-    ? word.slice(0, -1)
-    : word;
+    !["ss", "us", "is"].some((k) => word.endsWith(k))
+    ? [cut(1)]
+    : [word];
 }
 
 /**
- * `text` as folded lowercase words: runs of letters and digits, split again
- * where a lowercase letter meets an uppercase one (route::words).
+ * `text` as lowercase words: runs of letters and digits, split again where a
+ * lowercase letter meets an uppercase one (route::words). A word is matched
+ * by its forms.
  *
  * @example
  * routeWords("WholesaleOrderLine"); // ["wholesale", "order", "line"]
- * routeWords("Which invoices are overdue?"); // ["which", "invoice", "are", "overdue"]
+ * routeWords("Which invoices are overdue?"); // ["which", "invoices", "are", "overdue"]
  */
 export function routeWords(text: string): string[] {
   const out: string[] = [];
   let word = "",
     lower = false;
   const end = () => {
-    if (word) out.push(fold(word));
+    if (word) out.push(word);
     word = "";
   };
   for (const c of text) {
@@ -269,7 +279,7 @@ export function routeWords(text: string): string[] {
   return out;
 }
 
-/** Words that name nothing of a schema, folded (route::STOP). */
+/** The forms of the words that name nothing of a schema (route::STOP). */
 const STOP = new Set(
   (
     "about after again all also and any anything are been before being between both but can could did does doing " +
@@ -280,16 +290,16 @@ const STOP = new Set(
     "where whether which while who whom whose why will with within without would yet you your"
   )
     .split(" ")
-    .map(fold),
+    .flatMap(forms),
 );
 
-/** Whether a folded word may route a question (route::telling). */
+/** Whether a lowercase word may route a question (route::telling). */
 const telling = (w: string) =>
-  [...w].length >= 3 && !/\d/.test(w) && !STOP.has(w);
+  [...w].length >= 3 && !/\d/.test(w) && !forms(w).some((f) => STOP.has(f));
 
 /**
  * What each subgraph of a split version is called, to route a question by
- * its own words (route::Router::of): each folded telling word by the
+ * its own words (route::Router::of): each form of a telling word by the
  * subgraphs other than the base that hold it, by a name of their own (2) or
  * only in a description (1), and the words the base's own names hold.
  * Names are a subgraph's own, its types' and their props', its links' and
@@ -307,7 +317,8 @@ export class Router {
       const words = held.get(subgraph) ?? new Map<string, 1 | 2>();
       held.set(subgraph, words);
       for (const w of routeWords(text).filter(telling))
-        words.set(w, Math.max(words.get(w) ?? 1, how) as 1 | 2);
+        for (const f of forms(w))
+          words.set(f, Math.max(words.get(f) ?? 1, how) as 1 | 2);
     };
     for (const s of layout.subgraphs) {
       hold(s.name, s.name, 2);
@@ -367,12 +378,17 @@ export class Router {
     const seen = new Set<string>(),
       scores = new Map<string, number>();
     for (const w of routeWords(question).filter(telling)) {
-      if (seen.has(w)) continue;
-      seen.add(w);
-      const holders = this.words.get(w);
-      if (!holders || holders.size > QUESTION_OPENS) continue;
+      const own = forms(w);
+      if (own.some((f) => seen.has(f))) continue;
+      for (const f of own) seen.add(f);
+      // The subgraphs that hold any of its forms, each by its strongest.
+      const holders = new Map<string, 1 | 2>();
+      for (const f of own)
+        for (const [s, how] of this.words.get(f) ?? [])
+          holders.set(s, Math.max(holders.get(s) ?? 1, how) as 1 | 2);
+      if (!holders.size || holders.size > QUESTION_OPENS) continue;
       if ([...holders.keys()].some((s) => open.has(s))) continue;
-      const base = this.base.has(w) ? 2 : 1;
+      const base = own.some((f) => this.base.has(f)) ? 2 : 1;
       for (const [s, how] of holders)
         scores.set(
           s,

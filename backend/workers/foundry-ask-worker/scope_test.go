@@ -40,6 +40,10 @@ const (
 	onlyRecord = `{"mode":"only","opened":[{"subgraph":"core","by":"base"},{"subgraph":"billing","by":"pinned"}],"unopened":["usage"]}`
 	// namedRecord is a route whose start opened billing: the question named it.
 	namedRecord = `{"mode":"route","opened":[{"subgraph":"core","by":"base"},{"subgraph":"billing","by":"question"}],"unopened":["usage"],"ignored":[]}`
+	// namedRoutedRecord is one whose words opened billing and whose model then
+	// opened usage.
+	namedRoutedRecord = `{"mode":"route","opened":[{"subgraph":"core","by":"base"},{"subgraph":"billing","by":"question"},` +
+		`{"subgraph":"usage","by":"route"}],"unopened":[],"ignored":[]}`
 	// baseOnlyRecord is a pick of the base alone: the engine records it as base.
 	baseOnlyRecord = `{"mode":"only","opened":[{"subgraph":"core","by":"base"}],"unopened":["billing","usage"]}`
 	allRecord      = `{"mode":"all","opened":[{"subgraph":"core","by":"base"},{"subgraph":"billing","by":"all"},{"subgraph":"usage","by":"all"}]}`
@@ -121,8 +125,12 @@ func TestResolveScope(t *testing.T) {
 			thread: []model.ThreadScopeRow{both(model.ScopeAuto{}, badRecord)}, want: `{"route":{"start":[]}}`},
 		{name: "6d a recorded route", split: split, thread: []model.ThreadScopeRow{recorded(routeRecord), sent(model.ScopeAll{})},
 			want: `{"route":{"start":["billing","usage"]}}`},
+		// What a question's words opened is that question's guess: the next one
+		// routes by its own words, from what the model opened.
 		{name: "6d a recorded route its question's words opened", split: split, thread: []model.ThreadScopeRow{recorded(namedRecord)},
-			want: `{"route":{"start":["billing"]}}`},
+			want: `{"route":{"start":[]}}`},
+		{name: "6d a recorded route its question's words and the model opened", split: split, thread: []model.ThreadScopeRow{recorded(namedRoutedRecord)},
+			want: `{"route":{"start":["usage"]}}`},
 		// 6e
 		{name: "6e a recorded pick", split: split, thread: []model.ThreadScopeRow{recorded(onlyRecord)}, want: `{"only":["billing"]}`},
 		{name: "6e a recorded pick, holding part of the load", split: split, partial: true, thread: []model.ThreadScopeRow{recorded(onlyRecord)},

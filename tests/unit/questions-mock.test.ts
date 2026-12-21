@@ -24,7 +24,7 @@ import acme from "../../backend/sample/acme.json";
 import contracts from "../../mock/fixtures/agent-bundle-contracts.json";
 import {
   Routing,
-  fold,
+  forms,
   resolveScope,
   routeWords,
   sameScope,
@@ -1526,9 +1526,25 @@ describe("the engine's routing of a split question", () => {
     ]);
     expect(
       ["categories", "boxes", "orders", "status", "diagnoses", "series"].map(
-        fold,
+        (w) => forms(w)[0],
       ),
     ).toEqual(["category", "box", "order", "status", "diagnosis", "series"]);
+    // A plural meets its singular whichever side writes it, as route::forms.
+    for (const [plural, singular] of [
+      ["sizes", "size"],
+      ["cookies", "cookie"],
+      ["caches", "cache"],
+      ["purposes", "purpose"],
+      ["houses", "house"],
+      ["buses", "bus"],
+    ])
+      expect(forms(plural)).toContain(singular);
+    expect(routeWords("Which invoices are overdue?")).toEqual([
+      "which",
+      "invoices",
+      "are",
+      "overdue",
+    ]);
     // An invoice is billing's: its start opens it, by question.
     const invoices = routed("Which invoices are overdue?");
     expect(invoices.start()!.asked).toEqual(["billing"]);
@@ -1682,16 +1698,17 @@ describe("questions of Contracts by area, split into core and billing", () => {
       "core",
       "Named in the question",
     ]);
-    // Asked again in the thread, it starts where that one opened.
+    // Asked again in the thread, its own words open billing again: what the
+    // first one's words opened was that question's guess, no start.
     const next = await asked({ question: INVOICES, threadId: q.id });
     expect(next.steps.slice(0, 3)).toEqual([
       ["load_profile", "Read what the load holds", "e1"],
-      ["open_subgraphs", "Started in billing", "e2"],
+      ["open_subgraphs", "Opened billing: the question names it", "e2"],
       ["toolu_01", "Queried", "e3"],
     ]);
     expect(next.record.opened).toEqual([
       { subgraph: "core", by: "base" },
-      { subgraph: "billing", by: "start" },
+      { subgraph: "billing", by: "question" },
     ]);
   });
 
