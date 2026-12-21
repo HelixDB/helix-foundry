@@ -1351,7 +1351,7 @@ test("connects Power BI with a service principal, the tables chosen and why it c
     .fill("cccccccc-0000-0000-0000-000000000000");
   await test();
   await expect(form.getByRole("alert")).toContainText(
-    "the app isn't in workspace cccccccc-0000-0000-0000-000000000000",
+    "The app isn't in workspace cccccccc-0000-0000-0000-000000000000",
   );
   await form.getByLabel("Workspaces (optional)").fill("");
   await test();
@@ -2153,7 +2153,7 @@ test("connects SAP HANA Cloud from its tile with a cursor column, refusing No TL
     .fill("sales.orders status");
   await test();
   await expect(form.getByRole("alert")).toContainText(
-    "cursor column STATUS of table SALES.ORDERS is NVARCHAR(32)",
+    "Cursor column STATUS of table SALES.ORDERS is NVARCHAR(32)",
   );
   await form
     .getByRole("textbox", { name: /^Cursor columns \(optional\)/ })

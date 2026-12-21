@@ -553,13 +553,14 @@ test("lists Founder's threads by recency, those idle past a day and the Analyst'
   ).toHaveCount(0);
   await settled.click();
   await expect(settled).toHaveAttribute("aria-expanded", "true");
-  // From four weeks, the day it last changed.
+  // From four weeks, the day it last changed, as the kit's formatDate
+  // writes it ("Nov 21", with the year when it isn't this one's).
   await expect(
     threads.getByRole("list", { name: "Settled threads" }).getByRole("link"),
   ).toHaveText([
     /^Which invoices bill no customer under contract\?\dd$/,
-    /^What did Globex sign last year\?\d{1,2} [A-Z][a-z]{2}( \d{4})?$/,
-    /^Untitled\d{1,2} [A-Z][a-z]{2}( \d{4})?$/,
+    /^What did Globex sign last year\?[A-Z][a-z]{2} \d{1,2}(, \d{4})?$/,
+    /^Untitled[A-Z][a-z]{2} \d{1,2}(, \d{4})?$/,
   ]);
   await expect(
     threads.getByRole("list", { name: "Earlier questions" }).getByRole("link"),

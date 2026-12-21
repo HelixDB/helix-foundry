@@ -260,12 +260,9 @@ test("shows a no-load warn cap, then refuses an unmeasured rule and time constra
   await page
     .getByRole("button", { name: "Preview edits", exact: true })
     .click();
-  await expect(
-    page.getByText("No load to compare with", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("region", { name: "Revision result" }),
-  ).toContainText("6 of 6 rules evaluated.");
+  const preview = page.getByRole("region", { name: "Revision result" });
+  await expect(preview).toContainText("· No load to compare with");
+  await expect(preview).toContainText("6 of 6 rules evaluated.");
   await expect(
     page.getByRole("button", { name: "Create version", exact: true }),
   ).toBeEnabled();

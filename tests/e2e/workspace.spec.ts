@@ -770,7 +770,7 @@ test("creates workspaces only in a region the WFE accepts", async ({
   await signIn(page);
   const dialog = await createWorkspace(page, "Initech");
   await expect(dialog.getByRole("alert")).toContainText(
-    'region "us-east-2" is not enabled',
+    'Region "us-east-2" is not enabled.',
   );
 });
 

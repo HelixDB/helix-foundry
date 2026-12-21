@@ -739,7 +739,7 @@ test("says what a load applies without consent or credits", async ({
   await page.reload();
   const spent = await loadDialog(page);
   await expect(spent).toContainText(
-    /0 credits left this month: applies profiles found before\. The cap resets on \w+ \d+\./,
+    /0 credits left this month: applies profiles found before\. The cap resets on \w+ \d+(, \d{4})?\./,
   );
   await spent.getByRole("button", { name: "Load" }).click();
   await loaded(page);
@@ -873,7 +873,7 @@ test("a save the WFE refuses says why, and leaves the setting as it was", async 
     name: "Turn off People enrichment?",
   });
   await dialog.getByRole("button", { name: "Turn off" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText("Settings unavailable");
+  await expect(dialog.getByRole("alert")).toHaveText("Settings unavailable.");
   await expect(
     page.getByRole("alert").filter({ hasText: "Settings unavailable" }),
   ).toHaveCount(1);

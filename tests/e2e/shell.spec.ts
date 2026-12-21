@@ -810,9 +810,9 @@ test("moves the line above Ask's threads by keys and by dragging, and remembers 
   await at(92);
   await page.keyboard.press("Home");
   await at(0);
-  expect((await handle.boundingBox())!.y).toBeGreaterThanOrEqual(
-    await bottomOf(nav),
-  );
+  // The line itself, at the middle of its target, which straddles it.
+  const line = (await handle.boundingBox())!;
+  expect(line.y + line.height / 2).toBeGreaterThanOrEqual(await bottomOf(nav));
   await page.keyboard.press("ArrowUp");
   await at(0);
   await page.keyboard.press("End");
@@ -973,6 +973,12 @@ test("drags and keys Founder's dock column, keeps it, and widens the sidebar onl
     at = (handle: Locator, value: number) =>
       expect(handle).toHaveAttribute("aria-valuenow", String(value)),
     width = async () => Math.round((await column.boundingBox())!.width);
+  // Opened, its composer takes the focus once it loads.
+  await expect(
+    page
+      .getByRole("complementary", { name: "Founder" })
+      .getByRole("textbox", { name: "Message" }),
+  ).toBeFocused();
   // It starts at 400px, a column.
   await at(edge, 400);
   await expect(edge).toHaveAttribute("aria-valuetext", "Founder 400 pixels");
