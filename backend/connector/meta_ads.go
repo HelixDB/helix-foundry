@@ -54,7 +54,9 @@ import (
 // product breakdown is the heaviest report Meta builds, so it reads only
 // this month and the one before (metaAdsProductMonths), keeping the months
 // before as stored as the other reports keep what Meta no longer serves,
-// one day a report. A change read never reads it: the daily reconcile's
+// one day a report; a connector may choose a deeper window, up to the 37
+// months Meta serves (product_months), each day of which every daily full
+// read builds again. A change read never reads it: the daily reconcile's
 // full read reads its whole window again, so it is as fresh as that read.
 // A connector that didn't sync for longer than that window never reads
 // the days between its last sync and the window's first: they stay as
@@ -63,7 +65,23 @@ import (
 // an ad's day whichever way Meta counts it, and a day where an ad reaches
 // it fails the table alone (TableLimitError) rather than store the day as
 // whole: it keeps what it held, and the other tables sync. product_id is
-// no key of any table here: Foundry joins it to nothing.
+// kept as Meta writes it; product_item_id is its leading id, which joins
+// product_items when the connector names its catalogs.
+//
+// More breakdowns are opt-in (breakdowns: region, device_platform,
+// impression_device, hourly), one table each, read and followed as the
+// default ones are: each is one more report per 92 days of every account
+// at every full read, and region and hourly build many more rows a day.
+// Meta restricts which breakdowns combine, so each is a report of its own.
+//
+// The account's own objects (images, videos, pixels with their last 7 days
+// of event stats, labels, promoted pages, Instagram accounts) are small
+// object tables read in full. Each is probed for every account a read
+// covers: one the token may not read is listed as unavailable with Meta's
+// reason, so the rest sync. Product catalogs and their items are read only
+// for the catalogs the connector names (catalog_ids), which need the
+// catalog_management permission and the catalog assigned to the system
+// user.
 var (
 	_ Kind         = (*metaAdsKind)(nil)
 	_ ChangeReader = (*metaAdsKind)(nil)
@@ -105,6 +123,9 @@ const (
 	// back, so the daily full read reads each day again until the end of
 	// the month after it, at least 28 days, as long as Meta updates one.
 	metaAdsProductMonths = 2
+	// metaAdsPixelStatsDays are the days of a pixel's event stats a read
+	// keeps: ads_pixel_stats holds those days, read again at every sync.
+	metaAdsPixelStatsDays = 7
 )
 
 var (
@@ -134,29 +155,59 @@ var (
 
 // MetaAdsSettings are a Meta Ads connector's settings: the ad accounts it
 // reads, by id without act_ (none is every account the system user is
-// assigned), the first day of insights it keeps, YYYY-MM-DD, and whether
-// it reads catalog product insights (ad_insights_product_daily).
+// assigned), the first day of insights it keeps, YYYY-MM-DD, whether it
+// reads catalog product insights (ad_insights_product_daily) and how many
+// months of them (none is metaAdsProductMonths), the more breakdowns it
+// reads (metaAdsBreakdownOptions, in that order), and the product catalogs
+// it reads, by id.
 type MetaAdsSettings struct {
 	AdAccountIDs    []string `json:"ad_account_ids,omitempty"`
 	HistoryStart    string   `json:"history_start"`
 	ProductInsights bool     `json:"product_insights,omitempty"`
+	ProductMonths   int      `json:"product_months,omitempty"`
+	Breakdowns      []string `json:"breakdowns,omitempty"`
+	CatalogIDs      []string `json:"catalog_ids,omitempty"`
 }
 
+// metaAdsBreakdownOptions are the breakdowns a connector may choose, each
+// a report of its own, with the name the form gives it.
+var metaAdsBreakdownOptions = []struct{ option, label string }{
+	{"region", "Region"}, {"device_platform", "Device platform"}, {"impression_device", "Impression device"}, {"hourly", "Hour of day"},
+}
+
+// metaAdsCatalogRE is a product catalog id: digits.
+var metaAdsCatalogRE = regexp.MustCompile(`^[0-9]{1,20}$`)
+
 // metaAdsColumn is a column of an object's table and the Meta field it
-// reads, dotted for a nested one (business.id); typ is "string",
+// reads, dotted for a nested one (business.id), or !account or !catalog
+// for the id of the ad account or catalog that listed it; typ is "string",
 // "number" (Meta's strings of digits too), "money" (a number Meta sends in
 // the currency's minor unit, stored in its major unit as insights' spend
 // is) or "" for JSON as Meta sends it.
 type metaAdsColumn struct{ name, field, typ string }
 
 // metaAdsObject is an object table: the edge of an ad account it lists
-// (none for ad_accounts and ad_creatives), the fields it asks for, the
-// effective statuses it lists (every one Meta lists from an edge: a deleted
-// object is listed by no edge), and its columns, its key first.
+// (none for ad_accounts, ad_creatives, the pixels' stats and the catalogs'
+// tables), the fields it asks for, the effective statuses it lists (every
+// one Meta lists from an edge: a deleted object is listed by no edge; none
+// for an edge that takes no such filter), its columns, its key (its first
+// column when nil), whether a read probes it first (probed: an account
+// whose edge the token may not read makes it unavailable, so the rest
+// sync), and whether it is read only for chosen catalogs (catalog).
 type metaAdsObject struct {
 	name, edge, fields string
 	statuses           []string
 	columns            []metaAdsColumn
+	key                []string
+	probed, catalog    bool
+}
+
+// primaryKey is the object table's key.
+func (o metaAdsObject) primaryKey() []string {
+	if o.key != nil {
+		return o.key
+	}
+	return []string{o.columns[0].name}
 }
 
 var metaAdsObjects = []metaAdsObject{
@@ -201,6 +252,56 @@ var metaAdsObjects = []metaAdsObject{
 			{"image_url", "image_url", "string"}, {"thumbnail_url", "thumbnail_url", "string"}, {"video_id", "video_id", "string"},
 			{"effective_object_story_id", "effective_object_story_id", "string"}, {"instagram_permalink_url", "instagram_permalink_url", "string"},
 			{"status", "status", "string"}, {"object_story_spec", "object_story_spec", ""}, {"asset_feed_spec", "asset_feed_spec", ""}}},
+	// An image's id is its account's and its hash: one hash in two accounts
+	// is two images.
+	{name: "ad_images", edge: "adimages", probed: true,
+		fields: "id,account_id,hash,name,width,height,url_128,permalink_url,status,created_time,updated_time",
+		columns: []metaAdsColumn{{"image_id", "id", "string"}, {"account_id", "account_id", "string"}, {"hash", "hash", "string"},
+			{"name", "name", "string"}, {"width", "width", "number"}, {"height", "height", "number"}, {"url_128", "url_128", "string"},
+			{"permalink_url", "permalink_url", "string"}, {"status", "status", "string"}, {"created_time", "created_time", "string"},
+			{"updated_time", "updated_time", "string"}}},
+	// A video, pixel, page or Instagram account may be shared with several
+	// ad accounts: each lists it, so its rows are keyed by the account too.
+	{name: "ad_videos", edge: "advideos", probed: true, key: []string{"account_id", "video_id"},
+		fields: "id,title,length,status,created_time,updated_time",
+		columns: []metaAdsColumn{{"account_id", "!account", "string"}, {"video_id", "id", "string"}, {"title", "title", "string"},
+			{"length", "length", "number"}, {"video_status", "status.video_status", "string"}, {"created_time", "created_time", "string"},
+			{"updated_time", "updated_time", "string"}}},
+	{name: "ads_pixels", edge: "adspixels", probed: true, key: []string{"account_id", "pixel_id"},
+		fields: "id,name,creation_time,last_fired_time,is_unavailable",
+		columns: []metaAdsColumn{{"account_id", "!account", "string"}, {"pixel_id", "id", "string"}, {"name", "name", "string"},
+			{"creation_time", "creation_time", "string"}, {"last_fired_time", "last_fired_time", "string"},
+			{"is_unavailable", "is_unavailable", ""}}},
+	// A pixel's events by hour over the last metaAdsPixelStatsDays, read
+	// from each pixel's stats edge once, however many accounts list it.
+	{name: "ads_pixel_stats", probed: true, key: []string{"pixel_id", "aggregation", "start_time", "value"},
+		columns: []metaAdsColumn{{"pixel_id", "", "string"}, {"aggregation", "", "string"}, {"start_time", "", "string"},
+			{"value", "", "string"}, {"count", "", "number"}}},
+	{name: "ad_labels", edge: "adlabels", probed: true,
+		fields: "id,name,created_time,updated_time",
+		columns: []metaAdsColumn{{"label_id", "id", "string"}, {"account_id", "!account", "string"}, {"name", "name", "string"},
+			{"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"}}},
+	{name: "promoted_pages", edge: "promote_pages", probed: true, key: []string{"account_id", "page_id"},
+		fields: "id,name,category,is_published,link",
+		columns: []metaAdsColumn{{"account_id", "!account", "string"}, {"page_id", "id", "string"}, {"name", "name", "string"},
+			{"category", "category", "string"}, {"is_published", "is_published", ""}, {"link", "link", "string"}}},
+	{name: "instagram_accounts", edge: "instagram_accounts", probed: true, key: []string{"account_id", "instagram_account_id"},
+		fields: "id,username,is_published,media_count",
+		columns: []metaAdsColumn{{"account_id", "!account", "string"}, {"instagram_account_id", "id", "string"},
+			{"username", "username", "string"}, {"is_published", "is_published", ""}, {"media_count", "media_count", "number"}}},
+	// The chosen catalogs, and each one's items: retailer_id is the
+	// shop's own id of the item (a variant's SKU or id).
+	{name: "product_catalogs", catalog: true,
+		fields: "id,name,vertical,product_count,business{id,name}",
+		columns: []metaAdsColumn{{"catalog_id", "id", "string"}, {"name", "name", "string"}, {"vertical", "vertical", "string"},
+			{"product_count", "product_count", "number"}, {"business_id", "business.id", "string"}, {"business_name", "business.name", "string"}}},
+	{name: "product_items", edge: "products", catalog: true,
+		fields: "id,retailer_id,retailer_product_group_id,name,brand,availability,condition,visibility,currency,price,sale_price,url,image_url",
+		columns: []metaAdsColumn{{"product_id", "id", "string"}, {"catalog_id", "!catalog", "string"}, {"retailer_id", "retailer_id", "string"},
+			{"retailer_product_group_id", "retailer_product_group_id", "string"}, {"name", "name", "string"}, {"brand", "brand", "string"},
+			{"availability", "availability", "string"}, {"condition", "condition", "string"}, {"visibility", "visibility", "string"},
+			{"currency", "currency", "string"}, {"price", "price", "string"}, {"sale_price", "sale_price", "string"},
+			{"url", "url", "string"}, {"image_url", "image_url", "string"}}},
 }
 
 // metaAdsEveryStatus is every ad.effective_status: an insights report
@@ -219,12 +320,26 @@ var metaAdsWindows = []string{"1d_click", "7d_click", "28d_click", "1d_view"}
 // ad_actions_daily's, a row per action type of each ad's day; products is
 // ad_insights_product_daily's, a connector's choice (product_insights),
 // which also carries the ad set's attribution setting and each
-// metaAdsFromActions metric by attribution window.
+// metaAdsFromActions metric by attribution window; option names the
+// breakdowns choice that reads the report, "" for one every connector
+// reads.
 type metaAdsReport struct {
 	name       string
 	breakdowns []string
 	actions    bool
 	products   bool
+	option     string
+}
+
+// chosen says s reads the report.
+func (r metaAdsReport) chosen(s MetaAdsSettings) bool {
+	switch {
+	case r.products:
+		return s.ProductInsights
+	case r.option != "":
+		return slices.Contains(s.Breakdowns, r.option)
+	}
+	return true
 }
 
 // metaAdsFlat are the metrics every report but actions carries, from
@@ -239,11 +354,14 @@ var (
 	}
 	// metaAdsDailyOnly are the metrics only ad_insights_daily carries:
 	// unique counts with a breakdown are limited to 13 months, and video
-	// watches by an action list each.
+	// watches by an action list each (video_avg_time_watched in seconds).
 	metaAdsDailyOnly = []struct{ column, field, actionType string }{
 		{"reach", "reach", ""}, {"frequency", "frequency", ""}, {"outbound_clicks", "outbound_clicks", "outbound_click"},
 		{"video_p25_watched", "video_p25_watched_actions", "video_view"}, {"video_p50_watched", "video_p50_watched_actions", "video_view"},
-		{"video_p75_watched", "video_p75_watched_actions", "video_view"}, {"video_p100_watched", "video_p100_watched_actions", "video_view"},
+		{"video_p75_watched", "video_p75_watched_actions", "video_view"}, {"video_p95_watched", "video_p95_watched_actions", "video_view"},
+		{"video_p100_watched", "video_p100_watched_actions", "video_view"},
+		{"video_thruplay_watched", "video_thruplay_watched_actions", "video_view"},
+		{"video_avg_time_watched", "video_avg_time_watched_actions", "video_view"},
 	}
 	// metaAdsNames are the names ad_insights_daily carries, so a deleted
 	// ad, which no object table lists, still reads by name.
@@ -258,6 +376,12 @@ var metaAdsReports = []metaAdsReport{
 	{name: "ad_insights_placement_daily", breakdowns: []string{"publisher_platform", "platform_position"}},
 	{name: "ad_actions_daily", actions: true},
 	{name: "ad_insights_product_daily", breakdowns: []string{"product_id"}, products: true},
+	{name: "ad_insights_region_daily", breakdowns: []string{"region"}, option: "region"},
+	{name: "ad_insights_device_platform_daily", breakdowns: []string{"device_platform"}, option: "device_platform"},
+	{name: "ad_insights_impression_device_daily", breakdowns: []string{"impression_device"}, option: "impression_device"},
+	// An ad's day by the hour of the account's time zone it was shown in,
+	// as Meta writes it ("09:00:00 - 09:59:59").
+	{name: "ad_insights_hourly", breakdowns: []string{"hourly_stats_aggregated_by_advertiser_time_zone"}, option: "hourly"},
 }
 
 func metaAdsReportOf(name string) (metaAdsReport, bool) {
@@ -301,7 +425,8 @@ func (r metaAdsReport) columns() []Column {
 		columns = append(columns, Column{Name: b, Type: "string"})
 	}
 	if r.products {
-		columns = append(columns, Column{Name: "attribution_setting", Type: "string", Nullable: true})
+		columns = append(columns, Column{Name: "product_item_id", Type: "string", Nullable: true},
+			Column{Name: "attribution_setting", Type: "string", Nullable: true})
 	}
 	if len(r.breakdowns) == 0 {
 		for _, n := range metaAdsNames {
@@ -361,6 +486,9 @@ var metaAdsForeignKeys = func() map[string][]ForeignKey {
 		"ad_sets":      {foreignKey("campaign_id", "campaigns", "campaign_id"), account},
 		"ads":          {foreignKey("ad_set_id", "ad_sets", "ad_set_id"), foreignKey("campaign_id", "campaigns", "campaign_id"), foreignKey("creative_id", "ad_creatives", "creative_id"), account},
 		"ad_creatives": {account},
+		"ad_images":    {account}, "ad_videos": {account}, "ads_pixels": {account}, "ad_labels": {account},
+		"promoted_pages": {account}, "instagram_accounts": {account},
+		"product_items": {foreignKey("catalog_id", "product_catalogs", "catalog_id")},
 	}
 	for _, r := range metaAdsReports {
 		out[r.name] = []ForeignKey{foreignKey("ad_id", "ads", "ad_id"), foreignKey("ad_set_id", "ad_sets", "ad_set_id"),
@@ -379,9 +507,12 @@ func (k *metaAdsKind) DisplayName() string { return "Meta Ads" }
 
 // Prepare takes a system user access token and the settings: ad account
 // ids as act_<digits> or <digits>, stored as digits, sorted and once each,
-// and a history start, YYYY-MM-DD from 2010-01-01 to today (UTC), stored
-// as two years before today when it is left empty, so the history grows
-// from a fixed day.
+// a history start, YYYY-MM-DD from 2010-01-01 to today (UTC), stored as two
+// years before today when it is left empty, so the history grows from a
+// fixed day, the more breakdowns, stored once each in
+// metaAdsBreakdownOptions' order, the catalog product insights' months,
+// 2 to 37 (stored only past 2, and only with product insights), and
+// product catalog ids, stored sorted and once each.
 func (k *metaAdsKind) Prepare(src Source) (json.RawMessage, error) {
 	if !metaAdsTokenRE.MatchString(strings.TrimSpace(src.Secret)) {
 		return nil, invalid("enter a Meta system user access token")
@@ -390,7 +521,8 @@ func (k *metaAdsKind) Prepare(src Source) (json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(orEmpty(src.Settings)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&s); err != nil {
-		return nil, invalid("this connector takes only its token, its ad accounts, its history start and whether it reads catalog product insights")
+		return nil, invalid("this connector takes only its token, its ad accounts, its history start, its breakdowns, " +
+			"whether it reads catalog product insights and how many months, and its product catalogs")
 	}
 	ids := make([]string, 0, len(s.AdAccountIDs))
 	for _, id := range s.AdAccountIDs {
@@ -402,6 +534,35 @@ func (k *metaAdsKind) Prepare(src Source) (json.RawMessage, error) {
 	}
 	slices.Sort(ids)
 	s.AdAccountIDs = slices.Compact(ids)
+	var breakdowns []string
+	for _, b := range s.Breakdowns {
+		b = strings.TrimSpace(b)
+		if !slices.ContainsFunc(metaAdsBreakdownOptions, func(o struct{ option, label string }) bool { return o.option == b }) {
+			return nil, invalid("%q is no breakdown this connector reads: choose region, device_platform, impression_device or hourly", b)
+		}
+		breakdowns = append(breakdowns, b)
+	}
+	s.Breakdowns = nil
+	for _, o := range metaAdsBreakdownOptions {
+		if slices.Contains(breakdowns, o.option) {
+			s.Breakdowns = append(s.Breakdowns, o.option)
+		}
+	}
+	switch {
+	case !s.ProductInsights || s.ProductMonths == metaAdsProductMonths:
+		s.ProductMonths = 0
+	case s.ProductMonths != 0 && (s.ProductMonths < metaAdsProductMonths || s.ProductMonths > metaAdsServedMonths):
+		return nil, invalid("catalog product insights read 2 to 37 months")
+	}
+	catalogs := make([]string, 0, len(s.CatalogIDs))
+	for _, id := range s.CatalogIDs {
+		if id = strings.TrimSpace(id); !metaAdsCatalogRE.MatchString(id) {
+			return nil, invalid("a product catalog id is its digits: %q isn't", id)
+		}
+		catalogs = append(catalogs, id)
+	}
+	slices.Sort(catalogs)
+	s.CatalogIDs = slices.Compact(catalogs)
 	today := metaAdsDay(metaAdsNow())
 	s.HistoryStart = strings.TrimSpace(s.HistoryStart)
 	if s.HistoryStart == "" {
@@ -451,15 +612,17 @@ func metaAdsServedFrom(today time.Time) time.Time {
 
 // servedFrom is the first day of r a read asks Meta for, on today: the
 // first whole month Meta serves (metaAdsServedFrom), and for catalog
-// product insights no earlier than the first of the month before today's
-// (metaAdsProductMonths). Either is a month's first day, so a full read
-// keeps every month before it whole (metaAdsKeptMonths).
-func (r metaAdsReport) servedFrom(today time.Time) time.Time {
+// product insights no earlier than the first of the month s's months
+// (product_months, else metaAdsProductMonths) start with, today's the
+// last. Either is a month's first day, so a full read keeps every month
+// before it whole (metaAdsKeptMonths).
+func (r metaAdsReport) servedFrom(today time.Time, s MetaAdsSettings) time.Time {
 	served := metaAdsServedFrom(today)
 	if !r.products {
 		return served
 	}
-	window := time.Date(today.Year(), today.Month()-(metaAdsProductMonths-1), 1, 0, 0, 0, 0, time.UTC)
+	months := cmp.Or(s.ProductMonths, metaAdsProductMonths)
+	window := time.Date(today.Year(), today.Month()-time.Month(months-1), 1, 0, 0, 0, 0, time.UTC)
 	return slices.MaxFunc([]time.Time{served, window}, time.Time.Compare)
 }
 
@@ -479,8 +642,12 @@ func metaAdsKeptMonths(start, served time.Time) []string {
 // ones, each of which must answer, else every one it is assigned, at least
 // one) and asks each for a day of insights: an account it can't read
 // insights of is refused rather than left out, which would publish its
-// days as gone. Every table needs only ads_read on the account, so none is
-// unavailable. A test shows the first rows of the object tables.
+// days as gone. Each probed object table (an account's images, videos,
+// pixels and their stats, labels, pages and Instagram accounts) is asked
+// for one object of every account, and is unavailable, with Meta's reason,
+// when the token may not read it for one: the rest sync. Each chosen
+// product catalog must answer. A test also asks for a day of each report
+// the connector chose, and shows the first rows of the object tables.
 func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	s, start, err := metaAdsSettingsOf(src.Settings)
 	if err != nil {
@@ -506,49 +673,77 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	if err != nil {
 		return Discovery{}, err
 	}
-	products, _ := metaAdsReportOf("ad_insights_product_daily")
 	for _, a := range accounts {
 		var probe json.RawMessage
 		err := c.get(ctx, "/act_"+a.id+"/insights", url.Values{"date_preset": {"yesterday"}, "limit": {"1"}, "fields": {"impressions"}}, &probe)
 		if err != nil {
 			return Discovery{}, c.accountRefusal(err, a.id, "the insights of ")
 		}
-		// A test also asks for a day of the product report as a sync asks,
+		if src.ForSync {
+			continue
+		}
+		// A test also asks for a day of each chosen report as a sync asks,
 		// so a breakdown or field Meta refuses says so now, not at a sync.
 		// Meta builds a synchronous answer whole before it pages it, so a
-		// large catalog's day may be too much to answer at once: Meta
+		// large account's day may be too much to answer at once: Meta
 		// accepted the breakdown and fields by then, and a sync's
-		// asynchronous one-day reports build it, so that passes.
-		if s.ProductInsights && !src.ForSync {
-			query := products.form()
+		// asynchronous reports build it, so that passes.
+		for _, r := range metaAdsReports {
+			if !r.chosen(s) || !r.products && r.option == "" {
+				continue
+			}
+			query := r.form()
 			query.Set("date_preset", "yesterday")
 			query.Set("limit", "1")
 			if err := c.get(ctx, "/act_"+a.id+"/insights", query, &probe); err != nil && !metaAdsTooMuchAtOnce(err) {
-				return Discovery{}, c.productRefusal(err, a.id)
+				return Discovery{}, c.optionRefusal(err, a.id, r)
 			}
 		}
 	}
-	var d Discovery
+	unavailable, err := c.probe(ctx, accounts)
+	if err != nil {
+		return Discovery{}, err
+	}
+	catalogs, err := c.catalogs(ctx, s)
+	if err != nil {
+		return Discovery{}, err
+	}
+	d := Discovery{Unavailable: unavailable}
 	for _, o := range metaAdsObjects {
-		t := Table{Name: o.name, PrimaryKey: []string{o.columns[0].name}, ForeignKeys: metaAdsForeignKeys[o.name], Dense: true}
+		if o.catalog && len(s.CatalogIDs) == 0 || slices.ContainsFunc(unavailable, func(u Unavailable) bool { return u.Name == o.name }) {
+			continue
+		}
+		key := o.primaryKey()
+		t := Table{Name: o.name, PrimaryKey: key, ForeignKeys: metaAdsForeignKeys[o.name], Dense: true}
 		for _, col := range o.columns {
 			typ := col.typ
 			if typ == "money" {
 				typ = "number"
 			}
-			t.Columns = append(t.Columns, Column{Name: col.name, Type: typ, Nullable: col.name != o.columns[0].name})
+			t.Columns = append(t.Columns, Column{Name: col.name, Type: typ, Nullable: !slices.Contains(key, col.name)})
 		}
 		d.Tables = append(d.Tables, t)
 	}
 	for _, r := range metaAdsReports {
-		if r.products && !s.ProductInsights {
+		if !r.chosen(s) {
 			continue
 		}
-		d.Tables = append(d.Tables, Table{Name: r.name, Columns: r.columns(), PrimaryKey: r.key(), ForeignKeys: metaAdsForeignKeys[r.name], Dense: true})
+		keys := metaAdsForeignKeys[r.name]
+		if r.products && len(s.CatalogIDs) > 0 {
+			keys = append(slices.Clone(keys), foreignKey("product_item_id", "product_items", "product_id"))
+		}
+		d.Tables = append(d.Tables, Table{Name: r.name, Columns: r.columns(), PrimaryKey: r.key(), ForeignKeys: keys, Dense: true})
 	}
-	if served := metaAdsServedFrom(metaAdsDay(metaAdsNow())); start.Before(served) {
+	today := metaAdsDay(metaAdsNow())
+	if served := metaAdsServedFrom(today); start.Before(served) {
 		d.Warnings = append(d.Warnings, fmt.Sprintf("Meta serves insights only from %s on, so Foundry never reads the days before it; "+
 			"each day Foundry reads stays once Meta no longer serves it", served.Format(time.DateOnly)))
+	}
+	if products, _ := metaAdsReportOf("ad_insights_product_daily"); s.ProductInsights && s.ProductMonths > metaAdsProductMonths {
+		from := slices.MaxFunc([]time.Time{start, products.servedFrom(today, s)}, time.Time.Compare)
+		d.Warnings = append(d.Warnings, fmt.Sprintf("catalog product insights read %d months, one report a day: every daily full read "+
+			"builds %d reports for each ad account again, which can take hours; fewer months read faster",
+			s.ProductMonths, int(today.Sub(from).Hours()/24)+1))
 	}
 	if c.tier == "development_access" {
 		d.Warnings = append(d.Warnings, "this app has Meta's development access tier, whose low rate limit makes large accounts sync slowly; "+
@@ -568,11 +763,22 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			return err
 		}
 		switch o := metaAdsObjectOf(t.Name); {
-		case o == nil, o.name == "ad_creatives":
+		case o == nil, o.name == "ad_creatives", o.name == "ads_pixel_stats":
 			continue
 		case o.name == "ad_accounts":
 			for _, a := range accounts {
 				_ = add(metaAdsRow(*o, a.fields, a.fields))
+			}
+		case o.name == "product_catalogs":
+			for _, raw := range catalogs {
+				_ = add(metaAdsRow(*o, raw, nil))
+			}
+		case o.name == "product_items":
+			catalog := map[string]any{"catalog_id": s.CatalogIDs[0]}
+			if err := c.list(ctx, "/"+s.CatalogIDs[0]+"/"+o.edge, o.query(metaAdsPreviewRows), func(raw map[string]any) error {
+				return add(metaAdsRow(*o, raw, catalog))
+			}); err != nil && !errors.Is(err, errMetaAdsEnough) {
+				return Discovery{}, c.catalogRefusal(err, s.CatalogIDs[0])
 			}
 		default:
 			if err := c.list(ctx, "/act_"+accounts[0].id+"/"+o.edge, o.query(metaAdsPreviewRows), func(raw map[string]any) error {
@@ -584,6 +790,87 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		d.Tables[i].Preview = preview
 	}
 	return d, nil
+}
+
+// probe asks every account for one object of each probed edge, and the
+// stats of the first pixel each lists: the tables the token may not read
+// for some account (a permission Meta denies, or an edge or field it
+// refuses), with Meta's reason. The pixels' stats are unavailable with the
+// pixels. A rejected token, a blocked app or any other refusal fails the
+// read.
+func (c *metaAdsClient) probe(ctx context.Context, accounts []metaAdsAccount) ([]Unavailable, error) {
+	var out []Unavailable
+	has := func(name string) bool {
+		return slices.ContainsFunc(out, func(u Unavailable) bool { return u.Name == name })
+	}
+	lacks := func(name, account string, err error) error {
+		var e *metaAdsError
+		what := "the " + strings.ReplaceAll(name, "_", " ") + " of "
+		if !errors.As(err, &e) || e.rejected() || e.Code == 368 || !e.denied() && e.Code != 100 {
+			return c.accountRefusal(err, account, what)
+		}
+		if !has(name) {
+			out = append(out, Unavailable{Name: name, Reason: fmt.Sprintf("Meta refused reading %sad account act_%s: %s", what, account,
+				cmp.Or(e.Message, "no reason given"))})
+		}
+		return nil
+	}
+	now := metaAdsNow().UTC().Truncate(time.Hour)
+	for _, a := range accounts {
+		for _, o := range metaAdsObjects {
+			if !o.probed || o.edge == "" || has(o.name) {
+				continue
+			}
+			var page struct {
+				Data []map[string]any `json:"data"`
+			}
+			if err := c.get(ctx, "/act_"+a.id+"/"+o.edge, o.query(1), &page); err != nil {
+				if err := lacks(o.name, a.id, err); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			if o.name != "ads_pixels" || len(page.Data) == 0 || has("ads_pixel_stats") {
+				continue
+			}
+			var stats json.RawMessage
+			pixel := metaAdsText(page.Data[0]["id"])
+			if err := c.get(ctx, "/"+url.PathEscape(pixel)+"/stats", metaAdsStatsQuery(now.Add(-time.Hour), now), &stats); err != nil {
+				if err := lacks("ads_pixel_stats", a.id, err); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	if i := slices.IndexFunc(out, func(u Unavailable) bool { return u.Name == "ads_pixels" }); i >= 0 && !has("ads_pixel_stats") {
+		out = append(out, Unavailable{Name: "ads_pixel_stats", Reason: "it reads the ads pixels: " + out[i].Reason})
+	}
+	return out, nil
+}
+
+// metaAdsStatsQuery asks a pixel's stats edge for its events by hour from
+// from to to.
+func metaAdsStatsQuery(from, to time.Time) url.Values {
+	return url.Values{"aggregation": {"event"}, "start_time": {strconv.FormatInt(from.Unix(), 10)},
+		"end_time": {strconv.FormatInt(to.Unix(), 10)}}
+}
+
+// catalogs reads each chosen product catalog: one the token can't read is
+// refused, as reading the others alone would publish its items as gone.
+func (c *metaAdsClient) catalogs(ctx context.Context, s MetaAdsSettings) ([]map[string]any, error) {
+	fields := metaAdsObjectOf("product_catalogs").fields
+	out := make([]map[string]any, 0, len(s.CatalogIDs))
+	for _, id := range s.CatalogIDs {
+		var raw map[string]any
+		if err := c.get(ctx, "/"+id, url.Values{"fields": {fields}}, &raw); err != nil {
+			return nil, c.catalogRefusal(err, id)
+		}
+		if got := metaAdsText(raw["id"]); got != id {
+			return nil, fmt.Errorf("meta ads: product catalog %s answered as %q", id, got)
+		}
+		out = append(out, raw)
+	}
+	return out, nil
 }
 
 // errMetaAdsEnough stops a listing once a preview has its rows.
@@ -599,8 +886,12 @@ func metaAdsObjectOf(name string) *metaAdsObject {
 
 // query is an edge's listing: its fields, its statuses and its page.
 func (o metaAdsObject) query(limit int) url.Values {
-	statuses, _ := json.Marshal(o.statuses)
-	return url.Values{"fields": {o.fields}, "effective_status": {string(statuses)}, "limit": {strconv.Itoa(limit)}}
+	query := url.Values{"fields": {o.fields}, "limit": {strconv.Itoa(limit)}}
+	if len(o.statuses) > 0 {
+		statuses, _ := json.Marshal(o.statuses)
+		query.Set("effective_status", string(statuses))
+	}
+	return query
 }
 
 // Sync writes every row of a table: an object's for each account, or a
@@ -619,7 +910,7 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 	}
 	if r, ok := metaAdsReportOf(table.Name); ok {
 		today := metaAdsDay(metaAdsNow())
-		served := r.servedFrom(today)
+		served := r.servedFrom(today, s)
 		for _, a := range accounts {
 			if err := c.report(ctx, a.id, r, slices.MaxFunc([]time.Time{start, served}, time.Time.Compare), today, w.Write); err != nil {
 				return table, err
@@ -633,8 +924,29 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		return table, nil
 	}
 	o := metaAdsObjectOf(table.Name)
-	if o == nil {
+	switch {
+	case o == nil:
 		return table, invalid("Meta Ads has no table %q", table.Name)
+	case o.name == "ads_pixel_stats":
+		return table, c.pixelStats(ctx, accounts, w.Write)
+	case o.name == "product_catalogs":
+		catalogs, err := c.catalogs(ctx, s)
+		for _, raw := range catalogs {
+			if err := w.Write(metaAdsRow(*o, raw, nil)); err != nil {
+				return table, err
+			}
+		}
+		return table, err
+	case o.catalog:
+		for _, id := range s.CatalogIDs {
+			catalog := map[string]any{"catalog_id": id}
+			if err := c.list(ctx, "/"+id+"/"+o.edge, o.query(metaAdsPage), func(raw map[string]any) error {
+				return w.Write(metaAdsRow(*o, raw, catalog))
+			}); err != nil {
+				return table, c.catalogRefusal(err, id)
+			}
+		}
+		return table, nil
 	}
 	for _, a := range accounts {
 		write := func(raw map[string]any) error { return w.Write(metaAdsRow(*o, raw, a.fields)) }
@@ -704,19 +1016,66 @@ func (c *metaAdsClient) creatives(ctx context.Context, account string, write fun
 	}
 }
 
-// metaAdsRow is an object of the ad account whose fields are account as
-// its table stores it.
-func metaAdsRow(o metaAdsObject, raw, account map[string]any) map[string]any {
+// pixelStats writes each pixel's events by hour over the last
+// metaAdsPixelStatsDays, each pixel once however many accounts list it.
+func (c *metaAdsClient) pixelStats(ctx context.Context, accounts []metaAdsAccount, write func(map[string]any) error) error {
+	o := metaAdsObjectOf("ads_pixels")
+	seen := map[string]bool{}
+	var pixels []string
+	for _, a := range accounts {
+		if err := c.list(ctx, "/act_"+a.id+"/"+o.edge, o.query(metaAdsPage), func(raw map[string]any) error {
+			if id := metaAdsText(raw["id"]); id != "" && !seen[id] {
+				seen[id] = true
+				pixels = append(pixels, id)
+			}
+			return nil
+		}); err != nil {
+			return c.accountRefusal(err, a.id, "the ads pixels of ")
+		}
+	}
+	now := metaAdsNow().UTC().Truncate(time.Hour)
+	query := metaAdsStatsQuery(now.AddDate(0, 0, -metaAdsPixelStatsDays), now)
+	for _, pixel := range pixels {
+		err := c.list(ctx, "/"+url.PathEscape(pixel)+"/stats", query, func(raw map[string]any) error {
+			start, aggregation := metaAdsText(raw["start_time"]), metaAdsText(raw["aggregation"])
+			if start == "" {
+				return fmt.Errorf("meta ads: the stats of pixel %s have an hour without its start_time", pixel)
+			}
+			entries, _ := raw["data"].([]any)
+			for _, e := range entries {
+				m := metaAdsMap(e)
+				row := map[string]any{"pixel_id": pixel, "aggregation": cmp.Or(aggregation, "event"), "start_time": start,
+					"value": metaAdsText(m["value"]), "count": metaAdsNumber(m["count"])}
+				if err := write(row); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return c.refusal(err, "the stats of pixel "+pixel)
+		}
+	}
+	return nil
+}
+
+// metaAdsRow is an object listed by the ad account (or catalog) whose
+// fields are of as its table stores it: a !account or !catalog column
+// takes its account_id or catalog_id, money its currency.
+func metaAdsRow(o metaAdsObject, raw, of map[string]any) map[string]any {
 	row := make(map[string]any, len(o.columns))
 	for _, col := range o.columns {
 		v := metaAdsField(raw, col.field)
+		if by, ok := strings.CutPrefix(col.field, "!"); ok {
+			v = of[by+"_id"]
+		}
 		switch col.typ {
 		case "string":
 			row[col.name] = metaAdsTextOrNil(v)
 		case "number":
 			row[col.name] = metaAdsNumber(v)
 		case "money":
-			row[col.name] = metaAdsMoney(v, metaAdsText(account["currency"]))
+			row[col.name] = metaAdsMoney(v, metaAdsText(of["currency"]))
 		default:
 			row[col.name] = v
 		}
@@ -894,8 +1253,8 @@ func (c *metaAdsClient) report(ctx context.Context, account string, r metaAdsRep
 				return metaAdsReportRows(r, raw, job.from, job.to, write)
 			})
 			switch {
-			case err != nil && r.products:
-				return c.productRefusal(err, account)
+			case err != nil && (r.products || r.option != ""):
+				return c.optionRefusal(err, account, r)
 			case err != nil:
 				return c.accountRefusal(err, account, "the insights of ")
 			}
@@ -925,8 +1284,8 @@ func (c *metaAdsClient) retry(r metaAdsReport, job *metaAdsJob, err error, accou
 		return nil, tableLimit(err, "table %s keeps what it held: Meta found ad account act_%s's catalog product insights of %s "+
 			"too large to build; it is read again at the next daily full read, or turn off Catalog product insights to stop reading it",
 			r.name, account, job.from.Format(time.DateOnly))
-	case r.products:
-		return nil, c.productRefusal(err, account)
+	case r.products, r.option != "":
+		return nil, c.optionRefusal(err, account, r)
 	case e.failedJob:
 		return nil, refused(err, "Meta could not build a report of ad account act_%s: %s", account, e.Message)
 	}
@@ -1045,6 +1404,7 @@ func metaAdsReportRows(r metaAdsReport, raw map[string]any, from, to time.Time, 
 		row[b] = metaAdsText(raw[b])
 	}
 	if r.products {
+		row["product_item_id"] = metaAdsProductItem(raw["product_id"])
 		row["attribution_setting"] = metaAdsTextOrNil(raw["attribution_setting"])
 		for _, a := range metaAdsFromActions {
 			for _, w := range metaAdsWindows {
@@ -1105,6 +1465,17 @@ func metaAdsActionRows(ids, raw map[string]any, write func(map[string]any) error
 		}
 	}
 	return nil
+}
+
+// metaAdsProductItem is the catalog item id a product_id breakdown names:
+// its leading digits, whether Meta writes the id alone or the id and the
+// item's name after a comma; nil for anything else.
+func metaAdsProductItem(v any) any {
+	id, _, _ := strings.Cut(metaAdsText(v), ",")
+	if id = strings.TrimSpace(id); !metaAdsCatalogRE.MatchString(id) {
+		return nil
+	}
+	return id
 }
 
 func metaAdsMap(v any) map[string]any {
@@ -1223,6 +1594,35 @@ func (c *metaAdsClient) productRefusal(err error, account string) error {
 	}
 	return refused(err, "Meta refused reading the catalog product insights of ad account act_%s: %s; "+
 		"turn off Catalog product insights to read the rest without them", account, cmp.Or(e.Message, "no reason given"))
+}
+
+// optionRefusal words an error of reading a report the connector chose:
+// catalog product insights as productRefusal words them, a breakdown with
+// the way to read the rest without it.
+func (c *metaAdsClient) optionRefusal(err error, account string, r metaAdsReport) error {
+	if r.products {
+		return c.productRefusal(err, account)
+	}
+	i := slices.IndexFunc(metaAdsBreakdownOptions, func(o struct{ option, label string }) bool { return o.option == r.option })
+	label := metaAdsBreakdownOptions[i].label
+	what := "the insights by " + strings.ToLower(label) + " of ad account act_" + account
+	var e *metaAdsError
+	if !errors.As(err, &e) || e.rejected() || e.Code == 368 {
+		return c.refusal(err, what)
+	}
+	return refused(err, "Meta refused reading %s: %s; untick %s under Breakdowns to read the rest without them", what,
+		cmp.Or(e.Message, "no reason given"), label)
+}
+
+// catalogRefusal words an error of reading a product catalog: one the
+// token may not read says how to give it the catalog.
+func (c *metaAdsClient) catalogRefusal(err error, catalog string) error {
+	var e *metaAdsError
+	if errors.As(err, &e) && e.denied() {
+		return refused(err, "the system user can't read product catalog %s; assign it the catalog in Business settings › Data sources › "+
+			"Catalogs and generate its token with the catalog_management permission, or remove the catalog from this connector", catalog)
+	}
+	return c.refusal(err, "product catalog "+catalog)
 }
 
 // accountRefusal words an error of reading what of an ad account: one it
