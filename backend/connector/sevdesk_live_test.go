@@ -117,7 +117,7 @@ func TestSevdeskLive(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v", table.Name, err)
 			}
-			ids := sevdeskLiveKeys(rows, table.PrimaryKey[0])
+			ids := sevdeskLiveKeys(rows, table.PrimaryKey...)
 			if unique := len(slices.Compact(slices.Clone(ids))); unique != len(rows) || len(rows) < account.Seeded[table.Name] {
 				t.Errorf("%s: %d rows, %d ids, seeded %d", table.Name, len(rows), unique, account.Seeded[table.Name])
 			}
@@ -195,6 +195,94 @@ func TestSevdeskLive(t *testing.T) {
 		}
 	})
 
+	t.Run("balances, documents, the account and the lookups make the books' ids readable", func(t *testing.T) {
+		rows := map[string][]map[string]any{}
+		for _, table := range []string{"check_accounts", "check_account_transactions", "check_account_balances", "tenant", "documents",
+			"vouchers", "voucher_positions", "accounts", "datev_accounts", "contacts", "categories", "communication_ways",
+			"communication_way_keys", "contact_custom_fields", "contact_custom_field_settings", "private_transaction_rules"} {
+			var err error
+			if rows[table], err = read(table); err != nil {
+				t.Fatalf("%s: %v", table, err)
+			}
+		}
+		keys := func(table, column string) map[string]bool {
+			set := map[string]bool{}
+			for _, row := range rows[table] {
+				set[fmt.Sprint(row[column])] = true
+			}
+			return set
+		}
+		// Each account's balance this month is the sum of its transactions
+		// to the month's end, and every month from its first has a row.
+		now := time.Now().In(sevdeskBooks)
+		monthEnd := time.Date(now.Year(), now.Month()+1, 0, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+		sums, first := map[string]float64{}, map[string]string{}
+		for _, tx := range rows["check_account_transactions"] {
+			id, day := fmt.Sprint(tx["check_account_id"]), fmt.Sprint(tx["value_date"])
+			if day <= monthEnd {
+				var amount float64
+				_, _ = fmt.Sscan(fmt.Sprint(tx["amount"]), &amount)
+				sums[id] += amount
+			}
+			if first[id] == "" || day < first[id] {
+				first[id] = day
+			}
+		}
+		months := map[string]int{}
+		for _, b := range rows["check_account_balances"] {
+			id := fmt.Sprint(b["check_account_id"])
+			months[id]++
+			if b["day"] != monthEnd {
+				continue
+			}
+			var balance float64
+			_, _ = fmt.Sscan(fmt.Sprint(b["balance"]), &balance)
+			if diff := balance - sums[id]; diff > 0.005 || diff < -0.005 {
+				t.Errorf("account %s: balance %v at %s, transactions sum to %v", id, b["balance"], monthEnd, sums[id])
+			}
+		}
+		for _, a := range rows["check_accounts"] {
+			id := fmt.Sprint(a["id"])
+			want := 1
+			if f, err := time.Parse(time.DateOnly, first[id]); err == nil {
+				want = (now.Year()-f.Year())*12 + int(now.Month()-f.Month()) + 1
+			}
+			if months[id] != want {
+				t.Errorf("account %s: %d months of balances, want %d from %s", id, months[id], want, first[id])
+			}
+		}
+		if len(rows["tenant"]) != 1 || rows["tenant"][0]["default_currency"] == nil {
+			t.Errorf("tenant = %v", rows["tenant"])
+		}
+		// A voucher's receipt names it; each position's DATEV account, each
+		// way's key and each contact's category is a row.
+		vouchers := keys("vouchers", "id")
+		for _, doc := range rows["documents"] {
+			if doc["base_object_type"] == "Voucher" && !vouchers[fmt.Sprint(doc["base_object_id"])] {
+				t.Errorf("document %v names voucher %v, which vouchers lacks", doc["id"], doc["base_object_id"])
+			}
+		}
+		datev, receipts := keys("datev_accounts", "id"), keys("accounts", "account_datev_id")
+		for _, p := range rows["voucher_positions"] {
+			if id, ok := p["account_datev_id"]; ok && id != nil && !datev[fmt.Sprint(id)] {
+				t.Errorf("voucher position %v names DATEV account %v, which datev_accounts lacks (accounts has it: %v)",
+					p["id"], id, receipts[fmt.Sprint(id)])
+			}
+		}
+		for table, ref := range map[string][2]string{"communication_ways": {"key_id", "communication_way_keys"}, "contacts": {"category_id", "categories"}} {
+			set := keys(ref[1], "id")
+			for _, row := range rows[table] {
+				if id, ok := row[ref[0]]; ok && id != nil && !set[fmt.Sprint(id)] {
+					t.Errorf("%s %v: %s %v is no row of %s", table, row["id"], ref[0], id, ref[1])
+				}
+			}
+		}
+		t.Logf("balances %d, documents %d, DATEV accounts %d, categories %d, keys %d, custom fields %d/%d, private rules %d",
+			len(rows["check_account_balances"]), len(rows["documents"]), len(rows["datev_accounts"]), len(rows["categories"]),
+			len(rows["communication_way_keys"]), len(rows["contact_custom_fields"]), len(rows["contact_custom_field_settings"]),
+			len(rows["private_transaction_rules"]))
+	})
+
 	t.Run("small windows and pages read the same rows", func(t *testing.T) {
 		// The contacts live tests make and delete come and go between reads
 		// (the syncer's live test may run at once): they aren't compared.
@@ -253,11 +341,15 @@ func TestSevdeskLive(t *testing.T) {
 
 var sevdeskLiveDayRE = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 
-// sevdeskLiveKeys are rows' key values, sorted.
-func sevdeskLiveKeys(rows []map[string]any, key string) []string {
+// sevdeskLiveKeys are rows' key values (columns joined by a space), sorted.
+func sevdeskLiveKeys(rows []map[string]any, key ...string) []string {
 	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
-		ids = append(ids, fmt.Sprint(row[key]))
+		values := make([]string, 0, len(key))
+		for _, column := range key {
+			values = append(values, fmt.Sprint(row[column]))
+		}
+		ids = append(ids, strings.Join(values, " "))
 	}
 	slices.Sort(ids)
 	return ids
