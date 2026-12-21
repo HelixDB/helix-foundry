@@ -681,7 +681,11 @@ export const SEVDESK_TABLES = [
   "contacts",
   "contact_addresses",
   "communication_ways",
+  "communication_way_keys",
   "accounting_contacts",
+  "contact_custom_field_settings",
+  "contact_custom_fields",
+  "categories",
   "invoices",
   "invoice_positions",
   "credit_notes",
@@ -690,15 +694,20 @@ export const SEVDESK_TABLES = [
   "order_positions",
   "vouchers",
   "voucher_positions",
+  "documents",
   "check_accounts",
+  "check_account_balances",
   "check_account_transactions",
   "transaction_bookings",
+  "private_transaction_rules",
   "accounts",
+  "datev_accounts",
   "accounting_types",
   "tax_rules",
   "parts",
   "tags",
   "tag_relations",
+  "tenant",
 ] as const;
 /**
  * The tables a kind's form offers before a test: sevdesk's, which are
@@ -1736,7 +1745,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   [
     "sevdesk",
     "sevdesk",
-    "Bookkeeping: contacts, invoices, vouchers, bank transactions and accounts",
+    "Bookkeeping: contacts, invoices, vouchers, bank balances and transactions, and accounts",
     "applications",
   ],
   [

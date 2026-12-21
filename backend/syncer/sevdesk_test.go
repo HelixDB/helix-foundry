@@ -39,7 +39,9 @@ func sevdeskSettings(t *testing.T) string {
 	unreadable := map[string]string{}
 	for _, name := range []string{"contact_addresses", "communication_ways", "accounting_contacts", "credit_notes",
 		"credit_note_positions", "orders", "order_positions", "vouchers", "voucher_positions", "check_accounts",
-		"check_account_transactions", "transaction_bookings", "accounts", "accounting_types", "tax_rules", "parts", "tags", "tag_relations"} {
+		"check_account_transactions", "transaction_bookings", "accounts", "accounting_types", "tax_rules", "parts", "tags", "tag_relations",
+		"communication_way_keys", "contact_custom_field_settings", "contact_custom_fields", "categories", "documents",
+		"check_account_balances", "private_transaction_rules", "datev_accounts", "tenant"} {
 		unreadable[name] = "the sevdesk user this token belongs to may not read it; use an administrator's API token"
 	}
 	raw, err := json.Marshal(connector.SevdeskSettings{Unreadable: unreadable})

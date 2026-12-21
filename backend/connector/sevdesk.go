@@ -29,13 +29,16 @@ import (
 // few: it paces a token to three requests a second, retries a server error
 // at most twice (sevdesk says one may be a missed 400), and asks the lists
 // outside sevdesk's published API (CheckAccountTransactionLog,
-// AccountingType) and the lists a token may not read only when a person
-// tests the connection, recording what it found in the settings, which
-// syncs then follow without asking again (SevdeskSettings); tax rules
-// (TaxRule), which settings recorded before them say nothing of, a sync
-// asks for one row unless a test found them unreadable (sevdeskTable's
-// late). A connector that chooses its tables asks sevdesk for those lists
-// alone.
+// AccountingType, TaxRule, Document, AccountDatev, Category, SevClient) and
+// the lists a token may not read only when a person tests the connection,
+// recording what it found in the settings, which syncs then follow without
+// asking again (SevdeskSettings); the tables added since (tax rules,
+// documents, balances, the lookups and the account itself), which settings
+// recorded before them say nothing of, a sync asks for one row unless a
+// test found them unreadable (sevdeskTable's late). A connector that
+// chooses its tables asks sevdesk for those lists alone, but for
+// check_account_balances, which reads the check accounts and their
+// transactions to know which months to ask.
 //
 // Tax rules (TaxRule, also outside the published API) are sevdesk's own
 // list, the same for every account of a country: each invoice, credit note,
@@ -67,7 +70,11 @@ import (
 // SuSa or EÜR, and the kind never calls the DATEV export, the API's only
 // route to account-level bookings (manual entries, depreciation): an
 // ontology derives a BWA from voucher and invoice positions by account,
-// without those.
+// without those. Nor does it read what sevdesk answers one object at a time
+// where a list holds it already or most accounts hold none: a part's stock
+// (Part/{id}/getStock; parts carry stock), an order's related objects and
+// discounts (Order/{id}/getRelatedObjects, getDiscounts; orders carry their
+// origin), and documents' files (receipts' and invoices' PDFs).
 type sevdeskKind struct {
 	base string
 	http *http.Client
@@ -124,6 +131,9 @@ const (
 	sevdeskWindowed
 	// sevdeskOneAnswer is one answer that holds the whole list.
 	sevdeskOneAnswer
+	// sevdeskBalances asks each check account's balance at each month's
+	// end (sevdeskReader's balances).
+	sevdeskBalances
 )
 
 // sevdeskTable is one table: the list it reads, with the query every read
@@ -148,6 +158,10 @@ type sevdeskTable struct {
 	system2     string
 	fixed       string
 	late        bool
+	// refs is the voucher positions' reference to the list's rows (such as
+	// accountDatev): an id they name that the list leaves out is read on its
+	// own (sevdeskReader's referenced).
+	refs string
 }
 
 var sevdeskTables = []sevdeskTable{
@@ -155,7 +169,14 @@ var sevdeskTables = []sevdeskTable{
 	{name: "contacts", path: "/Contact", query: url.Values{"depth": {"1"}}, key: "id", read: sevdeskWindowed},
 	{name: "contact_addresses", path: "/ContactAddress", key: "id"},
 	{name: "communication_ways", path: "/CommunicationWay", key: "id"},
+	// What each communication way's key (key_id) means: work, private, invoice address.
+	{name: "communication_way_keys", path: "/CommunicationWayKey", key: "id", fixed: "communication way keys", late: true},
 	{name: "accounting_contacts", path: "/AccountingContact", key: "id"},
+	// The account's own contact fields (settings) and each contact's values of them.
+	{name: "contact_custom_field_settings", path: "/ContactCustomFieldSetting", key: "id", late: true},
+	{name: "contact_custom_fields", path: "/ContactCustomField", key: "id", late: true},
+	// sevdesk's categories of contacts (customer, supplier...), addresses, documents and tasks, by object_type.
+	{name: "categories", path: "/Category", key: "id", unpublished: true, fixed: "categories", late: true},
 	// showAll lists dunnings and recurring invoices too, which the list leaves out by default.
 	{name: "invoices", path: "/Invoice", query: url.Values{"showAll": {"true"}}, key: "id", read: sevdeskWindowed},
 	{name: "invoice_positions", path: "/InvoicePos", key: "id"},
@@ -167,31 +188,50 @@ var sevdeskTables = []sevdeskTable{
 	{name: "order_positions", path: "/OrderPos", key: "id"},
 	{name: "vouchers", path: "/Voucher", key: "id", read: sevdeskWindowed},
 	{name: "voucher_positions", path: "/VoucherPos", key: "id"},
+	// The files of the account's documents: a receipt's names its voucher
+	// (base_object_id, base_object_type Voucher), so a voucher no row names
+	// has no receipt file. Their bytes aren't read.
+	{name: "documents", path: "/Document", key: "id", unpublished: true, late: true},
 	{name: "check_accounts", path: "/CheckAccount", key: "id"},
+	// Each check account's balance at the end of each month from its first
+	// transaction's to this one (this month's: so far), as sevdesk sums the
+	// transactions it knows up to that day.
+	{name: "check_account_balances", path: "/CheckAccount", key: "check_account_id,day", read: sevdeskBalances, late: true},
 	{name: "check_account_transactions", path: "/CheckAccountTransaction", key: "id"},
 	// Which document each transaction was booked to, and for how much.
 	{name: "transaction_bookings", path: "/CheckAccountTransactionLog", key: "id", unpublished: true},
+	// The rules that mark transactions private, by purpose or counterpart.
+	{name: "private_transaction_rules", path: "/PrivateTransactionRule", key: "id", late: true},
 	// The booking accounts of the client's chart (SKR03 or SKR04); bookkeeping system 2.0 only.
 	{name: "accounts", path: "/ReceiptGuidance/forAllAccounts", key: "account_datev_id", read: sevdeskOneAnswer, system2: sevdeskLegacyAccounts},
-	// The booking accounts of bookkeeping system 1.0, which older positions name.
-	{name: "accounting_types", path: "/AccountingType", key: "id", unpublished: true},
+	// DATEV accounts by id: sevdesk's list of a hundred, and each account a
+	// voucher position names (account_datev_id) that the list leaves out.
+	{name: "datev_accounts", path: "/AccountDatev", key: "id", unpublished: true, fixed: "DATEV accounts", late: true, refs: "accountDatev"},
+	// The booking accounts of bookkeeping system 1.0, which older positions
+	// name, with each one a voucher position names that the list leaves out.
+	{name: "accounting_types", path: "/AccountingType", key: "id", unpublished: true, refs: "accountingType"},
 	// The tax rules documents name (taxRule), every one sevdesk has, by id.
 	{name: "tax_rules", path: "/TaxRule", key: "id", unpublished: true, system2: sevdeskLegacyTaxRules, fixed: "tax rules", late: true},
 	{name: "parts", path: "/Part", key: "id"},
 	{name: "tags", path: "/Tag", key: "id"},
 	{name: "tag_relations", path: "/TagRelation", key: "id"},
+	// The sevdesk client (account) itself: its name, chart of accounts and
+	// default_currency, the currency of every sum_*_accounting.
+	{name: "tenant", path: "/SevClient", key: "id", unpublished: true, fixed: "account details", late: true},
 }
 
 // sevdeskForeignKeys are the references whose both ends are tables; a
 // reference to an invoice, voucher or credit note by type (an object's
 // object_id and object_type) has none.
 var sevdeskForeignKeys = map[string][]ForeignKey{
-	"contacts":            {foreignKey("parent_id", "contacts", "id")},
-	"contact_addresses":   {foreignKey("contact_id", "contacts", "id")},
-	"communication_ways":  {foreignKey("contact_id", "contacts", "id")},
+	"contacts":            {foreignKey("parent_id", "contacts", "id"), foreignKey("category_id", "categories", "id")},
+	"contact_addresses":   {foreignKey("contact_id", "contacts", "id"), foreignKey("category_id", "categories", "id")},
+	"communication_ways":  {foreignKey("contact_id", "contacts", "id"), foreignKey("key_id", "communication_way_keys", "id")},
 	"accounting_contacts": {foreignKey("contact_id", "contacts", "id")},
-	"invoices":            {foreignKey("contact_id", "contacts", "id"), foreignKey("tax_rule_id", "tax_rules", "id")},
-	"invoice_positions":   {foreignKey("invoice_id", "invoices", "id"), foreignKey("part_id", "parts", "id")},
+	"contact_custom_fields": {foreignKey("contact_id", "contacts", "id"),
+		foreignKey("contact_custom_field_setting_id", "contact_custom_field_settings", "id")},
+	"invoices":          {foreignKey("contact_id", "contacts", "id"), foreignKey("tax_rule_id", "tax_rules", "id")},
+	"invoice_positions": {foreignKey("invoice_id", "invoices", "id"), foreignKey("part_id", "parts", "id")},
 	"credit_notes": {foreignKey("contact_id", "contacts", "id"), foreignKey("ref_src_invoice_id", "invoices", "id"),
 		foreignKey("tax_rule_id", "tax_rules", "id")},
 	"credit_note_positions": {foreignKey("credit_note_id", "credit_notes", "id"), foreignKey("part_id", "parts", "id")},
@@ -203,8 +243,9 @@ var sevdeskForeignKeys = map[string][]ForeignKey{
 	"check_account_transactions": {foreignKey("check_account_id", "check_accounts", "id"),
 		foreignKey("source_transaction_id", "check_account_transactions", "id"),
 		foreignKey("target_transaction_id", "check_account_transactions", "id")},
-	"transaction_bookings": {foreignKey("check_account_transaction_id", "check_account_transactions", "id")},
-	"tag_relations":        {foreignKey("tag_id", "tags", "id")},
+	"check_account_balances": {foreignKey("check_account_id", "check_accounts", "id")},
+	"transaction_bookings":   {foreignKey("check_account_transaction_id", "check_account_transactions", "id")},
+	"tag_relations":          {foreignKey("tag_id", "tags", "id")},
 }
 
 func sevdeskTableNamed(name string) (sevdeskTable, bool) {
@@ -362,6 +403,11 @@ func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	for i, u := range d.Unavailable {
 		d.Unavailable[i].Reason = why(u.Name)
 	}
+	for i := range d.Tables {
+		if t, _ := sevdeskTableNamed(d.Tables[i].Name); strings.Contains(t.key, ",") {
+			d.Tables[i].PrimaryKey = strings.Split(t.key, ",")
+		}
+	}
 	if !src.ForSync {
 		for i := range d.Tables {
 			d.Tables[i].Preview = previews[d.Tables[i].Name]
@@ -381,8 +427,15 @@ func (k *sevdeskKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 	if !ok {
 		return table, invalid("sevdesk has no table %q", table.Name)
 	}
+	settings, err := sevdeskSettingsOf(src.Settings)
+	if err != nil {
+		return table, err
+	}
 	r := k.client(src).reader(t, w.Write)
 	if err := r.all(ctx); err != nil {
+		return table, err
+	}
+	if err := r.referenced(ctx, settings); err != nil {
 		return table, err
 	}
 	// Discover found rows here this sync; none now is a read gone wrong.
@@ -541,6 +594,9 @@ func (c *sevdeskClient) list(ctx context.Context, t sevdeskTable, query url.Valu
 // probe asks t's list for up to limit rows: the rows as the table holds
 // them, or why the token can't read it.
 func (c *sevdeskClient) probe(ctx context.Context, t sevdeskTable, limit int) ([]json.RawMessage, string, error) {
+	if t.read == sevdeskBalances {
+		return c.probeBalance(ctx, t)
+	}
 	query := t.query
 	if t.read != sevdeskOneAnswer {
 		query = sevdeskPageQuery(query, limit, 0)
@@ -643,7 +699,7 @@ func (c *sevdeskClient) account(ctx context.Context, s SevdeskSettings) (string,
 	}
 	for _, name := range names {
 		t, ok := sevdeskTableNamed(name)
-		if _, out := s.Unreadable[name]; !ok || out || t.unpublished || t.read == sevdeskOneAnswer {
+		if _, out := s.Unreadable[name]; !ok || out || t.unpublished || t.fixed != "" || t.read != sevdeskPaged && t.read != sevdeskWindowed {
 			continue
 		}
 		rows, _, err := c.list(ctx, t, sevdeskPageQuery(t.query, 1, 0))
@@ -689,6 +745,8 @@ func (r *sevdeskReader) all(ctx context.Context) error {
 		}
 		_, err = r.emit(rows)
 		return err
+	case sevdeskBalances:
+		return r.balances(ctx)
 	}
 	return fmt.Errorf("sevdesk %s: no way to read it (%d)", r.t.name, r.t.read)
 }
@@ -814,9 +872,192 @@ func (r *sevdeskReader) window(ctx context.Context, query url.Values, lo, hi int
 	return nil
 }
 
+// sevdeskBooks is where sevdesk keeps its accounts' books (Germany and
+// Austria alike): the day a month ends there.
+var sevdeskBooks = func() *time.Location {
+	if l, err := time.LoadLocation("Europe/Berlin"); err == nil {
+		return l
+	}
+	return time.UTC
+}()
+
+// sevdeskNow is the time a read of balances takes as now. Tests replace it.
+var sevdeskNow = time.Now
+
+// balances writes each check account's balance at the end of each month,
+// from the month of its first transaction (the transactions' list, read
+// whole, says which) to this month, whose row is its balance so far. An
+// account without a transaction has this month's row alone. sevdesk's
+// balance at a day is the sum of the transactions it knows up to it, so a
+// day's balance inside a month is its month's start plus that month's
+// transactions to the day; asking every day would cost a request a day an
+// account.
+func (r *sevdeskReader) balances(ctx context.Context) error {
+	accountsTable, _ := sevdeskTableNamed("check_accounts")
+	type account struct {
+		id, first string
+		currency  any
+	}
+	var accounts []*account
+	byID := map[string]*account{}
+	err := r.c.reader(accountsTable, func(row map[string]any) error {
+		a := &account{id: fmt.Sprint(row["id"]), currency: row["currency"]}
+		accounts, byID[a.id] = append(accounts, a), a
+		return nil
+	}).all(ctx)
+	if err != nil || len(accounts) == 0 {
+		return err
+	}
+	transactions, _ := sevdeskTableNamed("check_account_transactions")
+	err = r.c.reader(transactions, func(row map[string]any) error {
+		a, day := byID[fmt.Sprint(row["check_account_id"])], fmt.Sprint(row["value_date"])
+		if a != nil && len(day) == len(time.DateOnly) && (a.first == "" || day < a.first) {
+			a.first = day
+		}
+		return nil
+	}).all(ctx)
+	if err != nil {
+		return err
+	}
+	now := sevdeskNow().In(sevdeskBooks)
+	this := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	for _, a := range accounts {
+		month := this
+		if first, err := time.Parse(time.DateOnly, a.first); err == nil && first.Before(this) {
+			month = time.Date(first.Year(), first.Month(), 1, 0, 0, 0, 0, time.UTC)
+		}
+		for ; !month.After(this); month = month.AddDate(0, 1, 0) {
+			day := month.AddDate(0, 1, -1).Format(time.DateOnly)
+			status, balance, err := r.c.balance(ctx, a.id, day)
+			if err != nil {
+				return err
+			}
+			if status != http.StatusOK {
+				return sevdeskBalanceRefused(r.t, status)
+			}
+			if err := r.write(map[string]any{"check_account_id": a.id, "day": day, "balance": balance, "currency": a.currency}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// balance is check account id's balance at the end of day, exact, with
+// sevdesk's status: another than 200 comes back without a balance.
+func (c *sevdeskClient) balance(ctx context.Context, id, day string) (int, json.Number, error) {
+	path := "/CheckAccount/" + url.PathEscape(id) + "/getBalanceAtDate"
+	status, body, err := c.get(ctx, path, url.Values{"date": {day}})
+	if err != nil || status != http.StatusOK {
+		return status, "", err
+	}
+	var answer struct {
+		Objects json.RawMessage `json:"objects"`
+	}
+	if err := json.Unmarshal(body, &answer); err != nil {
+		return 0, "", fmt.Errorf("decode sevdesk %s: %w", path, err)
+	}
+	balance := strings.Trim(string(answer.Objects), `"`)
+	if !sevdeskDecimalRE.MatchString(balance) {
+		return 0, "", fmt.Errorf("sevdesk %s: balance %.40s is not a number", path, answer.Objects)
+	}
+	return status, json.Number(balance), nil
+}
+
+// sevdeskBalanceRefused is why a balance's answer of status fails its read.
+func sevdeskBalanceRefused(t sevdeskTable, status int) error {
+	if reason := sevdeskUnreadable(t, status); reason != "" {
+		return refused(nil, "%s", reason)
+	}
+	return refused(fmt.Errorf("HTTP %d", status), "sevdesk answered HTTP %d for a check account's balance; try again", status)
+}
+
+// probeBalance reads one check account's balance this month so far: the
+// balances' preview, or why the token can't read them.
+func (c *sevdeskClient) probeBalance(ctx context.Context, t sevdeskTable) ([]json.RawMessage, string, error) {
+	query := sevdeskPageQuery(nil, 1, 0)
+	status, body, err := c.get(ctx, t.path, query)
+	if err != nil {
+		return nil, "", err
+	}
+	if reason := sevdeskUnreadable(t, status); reason != "" {
+		return nil, reason, nil
+	}
+	rows, _, err := sevdeskAnswer(t, query, status, body)
+	if err != nil || len(rows) == 0 {
+		return nil, "", err
+	}
+	now := sevdeskNow().In(sevdeskBooks)
+	day := time.Date(now.Year(), now.Month()+1, 0, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+	id := fmt.Sprint(rows[0]["id"])
+	status, balance, err := c.balance(ctx, id, day)
+	switch {
+	case err != nil:
+		return nil, "", err
+	case sevdeskUnreadable(t, status) != "":
+		return nil, sevdeskUnreadable(t, status), nil
+	case status != http.StatusOK:
+		return nil, "", sevdeskBalanceRefused(t, status)
+	}
+	row := map[string]any{"check_account_id": id, "day": day, "balance": balance, "currency": rows[0]["currency"]}
+	return []json.RawMessage{encodeJSON(row)}, "", nil
+}
+
+// referenced writes, after the list, each row a voucher position names by
+// t's refs that the list left out, read on its own (path/{id}): sevdesk
+// lists a hundred DATEV accounts of the thousands a chart holds, and leaves
+// retired accounting types out of their list. It reads the voucher
+// positions only while the settings sync them and the token can read them,
+// and an id sevdesk no longer has is skipped.
+func (r *sevdeskReader) referenced(ctx context.Context, s SevdeskSettings) error {
+	if r.t.refs == "" || !s.chosen("voucher_positions") {
+		return nil
+	}
+	if _, out := s.Unreadable["voucher_positions"]; out {
+		return nil
+	}
+	positions, _ := sevdeskTableNamed("voucher_positions")
+	column := snakeCase(r.t.refs) + "_id"
+	named := map[uint64]bool{}
+	err := r.c.reader(positions, func(row map[string]any) error {
+		if id, err := strconv.ParseUint(fmt.Sprint(row[column]), 10, 64); err == nil {
+			named[id] = true
+		}
+		return nil
+	}).all(ctx)
+	if err != nil {
+		return err
+	}
+	ids := slices.Sorted(maps.Keys(named))
+	for _, id := range ids {
+		if _, done := r.seen[id]; done {
+			continue
+		}
+		path := r.t.path + "/" + strconv.FormatUint(id, 10)
+		status, body, err := r.c.get(ctx, path, nil)
+		if err != nil {
+			return err
+		}
+		if status == http.StatusNotFound || status == http.StatusBadRequest {
+			continue
+		}
+		if reason := sevdeskUnreadable(r.t, status); reason != "" {
+			return refused(nil, "%s", reason)
+		}
+		rows, _, err := sevdeskAnswer(r.t, nil, status, body)
+		if err != nil {
+			return err
+		}
+		if _, err := r.emit(rows); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // sevdeskPolymorphic are references whose object's type varies: the type
 // is kept beside the id, as <name>_type.
-var sevdeskPolymorphic = map[string]bool{"object": true, "origin": true}
+var sevdeskPolymorphic = map[string]bool{"object": true, "origin": true, "baseObject": true}
 
 var (
 	sevdeskDecimalRE = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)

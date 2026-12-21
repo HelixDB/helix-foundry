@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -37,6 +38,9 @@ type sevdeskAccount struct {
 	ignoresCreate bool
 	// uncounted paths answer no total.
 	uncounted map[string]bool
+	// one answers a path of one row by id (AccountDatev/{id}), which no
+	// list need hold; any other such path is not found.
+	one map[string]map[string]any
 	// limited and failing answer the next requests 429 and 500.
 	limited, failing int
 	// before runs before each list answer, under the lock: a test edits the
@@ -47,7 +51,7 @@ type sevdeskAccount struct {
 
 func newSevdeskAccount(t *testing.T) *sevdeskAccount {
 	return &sevdeskAccount{t: t, version: "2.0", lists: map[string][]map[string]any{}, status: map[string]int{},
-		uncounted: map[string]bool{}}
+		uncounted: map[string]bool{}, one: map[string]map[string]any{}}
 }
 
 // sevdeskAt is a time sevdesk writes, in Berlin's winter offset.
@@ -125,6 +129,31 @@ func (a *sevdeskAccount) serve() string {
 		if a.before != nil {
 			a.before(path, q)
 		}
+		// A balance is the sum of the account's transactions to the day.
+		if m := sevdeskBalancePathRE.FindStringSubmatch(path); m != nil {
+			if q.Get("date") == "" {
+				a.t.Errorf("%s asked without a date", r.URL)
+			}
+			sum := 0.0
+			for _, row := range a.lists["/CheckAccountTransaction"] {
+				ref, _ := row["checkAccount"].(map[string]any)
+				if ref != nil && ref["id"] == m[1] && fmt.Sprint(row["valueDate"])[:10] <= q.Get("date") {
+					f, _ := strconv.ParseFloat(fmt.Sprint(row["amount"]), 64)
+					sum += f
+				}
+			}
+			answer(http.StatusOK, map[string]any{"objects": strconv.FormatFloat(sum, 'f', -1, 64)})
+			return
+		}
+		// One row by id, as AccountDatev/{id} answers.
+		if row, ok := a.one[path]; ok {
+			answer(http.StatusOK, map[string]any{"objects": []any{row}})
+			return
+		}
+		if sevdeskOnePathRE.MatchString(path) {
+			answer(http.StatusNotFound, map[string]any{"error": map[string]any{"message": "not found"}})
+			return
+		}
 		rows, ok := a.lists[path]
 		if !ok {
 			a.t.Errorf("unexpected request %s", r.URL)
@@ -153,6 +182,11 @@ func (a *sevdeskAccount) serve() string {
 	a.t.Cleanup(server.Close)
 	return server.URL + "/api/v1"
 }
+
+var (
+	sevdeskBalancePathRE = regexp.MustCompile(`^/CheckAccount/([0-9]+)/getBalanceAtDate$`)
+	sevdeskOnePathRE     = regexp.MustCompile(`^/[A-Za-z]+/[0-9]+$`)
+)
 
 func atoi(v any) int {
 	n, _ := strconv.Atoi(fmt.Sprint(v))
@@ -227,6 +261,35 @@ func sevdeskEveryList(a *sevdeskAccount) {
 		default:
 			a.put(t.path, sevdeskDoc(strings.TrimPrefix(t.path, "/"), 1, 1_700_000_000, 1_700_000_000, nil))
 		}
+	}
+}
+
+// sevdeskLateAsks checks calls are that many bookkeeping system versions
+// and one row of each late list once (a balance's after its check
+// account's), but those of 2.0 alone on legacy: what a sync of recorded
+// settings asks.
+func sevdeskLateAsks(t *testing.T, calls []string, versions int, legacy bool) {
+	t.Helper()
+	var lists, want []string
+	for _, call := range calls {
+		switch {
+		case strings.HasPrefix(call, "/Tools/bookkeepingSystemVersion"):
+			versions--
+		case !strings.Contains(call, "/getBalanceAtDate?"):
+			lists = append(lists, call)
+		}
+	}
+	for _, t := range sevdeskTables {
+		if t.late && (!legacy || t.system2 == "") {
+			want = append(want, t.path+"?")
+		}
+	}
+	ok := versions == 0 && len(lists) == len(want)
+	for i := 0; ok && i < len(lists); i++ {
+		ok = strings.HasPrefix(lists[i], want[i]) && strings.Contains(lists[i], "limit=1&")
+	}
+	if !ok {
+		t.Fatalf("a sync asked %v, not one row of each of %v", calls, want)
 	}
 }
 
@@ -393,27 +456,28 @@ func TestSevdeskDiscover(t *testing.T) {
 			t.Fatalf("settings = %s", d.Settings)
 		}
 
-		// A sync of those settings asks the version and one tax rule (readable
-		// tax rules are named nowhere in settings), no other list, so none
-		// answers an error; it keeps what the test recorded.
+		// A sync of those settings asks the version and one row of each late
+		// list (readable ones are named nowhere in settings), no other list,
+		// so none answers an error; it keeps what the test recorded.
 		before := len(a.calls)
 		synced, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, ForSync: true, Settings: d.Settings})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if calls := a.calls[before:]; len(calls) != 2 || !strings.HasPrefix(calls[0], "/Tools/bookkeepingSystemVersion") ||
-			!strings.HasPrefix(calls[1], "/TaxRule?") || !strings.Contains(calls[1], "limit=1&") {
-			t.Fatalf("a sync asked %v", calls)
-		}
+		sevdeskLateAsks(t, a.calls[before:], 1, false)
 		if !slices.Equal(synced.Unavailable, want) || string(synced.Settings) != string(d.Settings) || synced.Tables[0].Preview != nil {
 			t.Fatalf("sync discovery = %+v", synced)
 		}
-		// Settings that name tax rules unreadable never ask them.
+		// Settings that name the late lists unreadable never ask them.
 		var recorded SevdeskSettings
 		if err := json.Unmarshal(d.Settings, &recorded); err != nil {
 			t.Fatal(err)
 		}
-		recorded.Unreadable["tax_rules"] = "the sevdesk user this token belongs to may not read tax rules; use an administrator's API token"
+		for _, t := range sevdeskTables {
+			if t.late {
+				recorded.Unreadable[t.name] = "the sevdesk user this token belongs to may not read " + t.name + "; use an administrator's API token"
+			}
+		}
 		before = len(a.calls)
 		if synced, err = k.Discover(ctx, Source{Secret: sevdeskTestToken, ForSync: true, Settings: encodeJSON(recorded)}); err != nil ||
 			len(a.calls)-before != 1 || synced.Settings != nil || !slices.Contains(unavailableNames(synced), "tax_rules") {
@@ -518,8 +582,10 @@ func TestSevdeskDiscover(t *testing.T) {
 				t.Fatalf("a sync of %s: %+v, %v", settings, synced.Unavailable, err)
 			}
 		}
-		if calls := a.calls[before:]; len(calls) != 2 || a.requests("/TaxRule") != 0 {
-			t.Fatalf("a sync asked %v", calls)
+		// The first asks one row of each late list but tax rules, the second none.
+		sevdeskLateAsks(t, a.calls[before:], 2, true)
+		if a.requests("/TaxRule") != 0 {
+			t.Fatalf("a sync asked %v", a.calls[before:])
 		}
 	})
 	t.Run("a wrong token, no API access or an outage fails", func(t *testing.T) {
@@ -747,6 +813,7 @@ func TestSevdeskSync(t *testing.T) {
 			a.put("/Part", sevdeskDoc("Part", i, 1_700_000_000, 1_700_000_000, nil))
 		}
 		a.uncounted["/AccountingType"], a.uncounted["/Part"] = true, true
+		a.lists["/VoucherPos"] = nil
 		k := sevdeskTestKind(t, a.serve())
 		rows, err := sevdeskSyncTable(t, k, "accounting_types")
 		if err != nil || len(rows) != 15 || rows[0]["parent_id"] != "1" || rows[0]["skr03"] != "3400" {
@@ -1050,15 +1117,7 @@ func TestSevdeskTaxRules(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				var calls []string
-				for _, call := range a.calls {
-					if !strings.HasPrefix(call, "/Tools/bookkeepingSystemVersion") {
-						calls = append(calls, call)
-					}
-				}
-				if len(calls) != 1 || !strings.HasPrefix(calls[0], "/TaxRule?") || !strings.Contains(calls[0], "limit=1&") {
-					t.Fatalf("a sync asked %v", calls)
-				}
+				sevdeskLateAsks(t, a.calls, 1, false)
 				want := []Unavailable{{"transaction_bookings", "sevdesk no longer serves /CheckAccountTransactionLog, which is not part of its published API"}}
 				if tc.reason != "" {
 					want = append(want, Unavailable{"tax_rules", tc.reason})
@@ -1078,4 +1137,219 @@ func TestSevdeskTaxRules(t *testing.T) {
 			})
 		}
 	})
+}
+
+// sevdeskAtNow fixes the time a read of balances takes as now.
+func sevdeskAtNow(t *testing.T, now time.Time) {
+	t.Helper()
+	was := sevdeskNow
+	sevdeskNow = func() time.Time { return now }
+	t.Cleanup(func() { sevdeskNow = was })
+}
+
+func TestSevdeskBalances(t *testing.T) {
+	ctx := context.Background()
+	// Two check accounts (EUR, USD), three transactions on two days, and one
+	// account with none; the day after New Year's Eve in UTC is still the
+	// year's last day in Berlin, so its month is December.
+	accounts := func(t *testing.T) *sevdeskAccount {
+		a := newSevdeskAccount(t)
+		a.put("/CheckAccount",
+			sevdeskDoc("CheckAccount", 1, 1_700_000_000, 1_700_000_000, map[string]any{"currency": "EUR", "balance": "0"}),
+			sevdeskDoc("CheckAccount", 2, 1_700_000_000, 1_700_000_000, map[string]any{"currency": "USD", "balance": nil}),
+			sevdeskDoc("CheckAccount", 3, 1_700_000_000, 1_700_000_000, map[string]any{"currency": "EUR"}))
+		tx := func(id int, account, day, amount string) map[string]any {
+			return sevdeskDoc("CheckAccountTransaction", id, 1_700_000_000, 1_700_000_000, map[string]any{
+				"checkAccount": sevdeskRef(account, "CheckAccount"), "valueDate": day + "T00:00:00+01:00", "amount": amount})
+		}
+		a.put("/CheckAccountTransaction",
+			tx(1, "1", "2026-10-30", "100.10"), tx(2, "1", "2026-12-02", "-40.05"), tx(3, "2", "2026-12-02", "7"))
+		return a
+	}
+	sevdeskAtNow(t, time.Date(2026, 12, 31, 23, 30, 0, 0, time.UTC).Add(-time.Hour))
+
+	t.Run("each account's balance at each month's end from its first transaction's", func(t *testing.T) {
+		a := accounts(t)
+		k := sevdeskTestKind(t, a.serve())
+		rows, err := sevdeskSyncTable(t, k, "check_account_balances")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make([]string, 0, len(rows))
+		for _, row := range rows {
+			got = append(got, fmt.Sprintf("%v %v %v %v", row["check_account_id"], row["day"], row["balance"], row["currency"]))
+		}
+		want := []string{
+			"1 2026-10-31 100.1 EUR", "1 2026-11-30 100.1 EUR", "1 2026-12-31 60.05 EUR",
+			"2 2026-12-31 7 USD",
+			"3 2026-12-31 0 EUR",
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Fatalf("balances = %v", got)
+		}
+	})
+
+	t.Run("a test previews this month's balance and keys the table by account and day", func(t *testing.T) {
+		a := accounts(t)
+		sevdeskEveryList(a)
+		k := sevdeskTestKind(t, a.serve())
+		d, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"tables":["check_account_balances"]}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		balances := findTable(t, d, "check_account_balances")
+		if !slices.Equal(balances.PrimaryKey, []string{"check_account_id", "day"}) || len(balances.Preview) != 1 ||
+			string(balances.Preview[0]) != `{"balance":0,"check_account_id":"3","currency":"EUR","day":"2026-12-31"}` {
+			t.Fatalf("check_account_balances = %+v (%s)", balances, balances.Preview)
+		}
+	})
+
+	t.Run("a token that may not read check accounts can't read their balances", func(t *testing.T) {
+		for _, path := range []string{"/CheckAccount", "/CheckAccount/3/getBalanceAtDate"} {
+			a := accounts(t)
+			sevdeskEveryList(a)
+			a.status[path] = http.StatusForbidden
+			k := sevdeskTestKind(t, a.serve())
+			d, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"tables":["check_account_balances"]}`)})
+			want := []Unavailable{{"check_account_balances",
+				"the sevdesk user this token belongs to may not read check account balances; use an administrator's API token"}}
+			if err != nil || !slices.Equal(d.Unavailable, want) {
+				t.Fatalf("%s: %+v, %v", path, d.Unavailable, err)
+			}
+			if path == "/CheckAccount" {
+				continue
+			}
+			if _, err := sevdeskSyncTable(t, k, "check_account_balances"); err == nil || !strings.Contains(err.Error(), "may not read check account balances") {
+				t.Fatalf("a sync: %v", err)
+			}
+		}
+	})
+
+	t.Run("an answer that is no balance fails", func(t *testing.T) {
+		a := accounts(t)
+		a.status["/CheckAccount/1/getBalanceAtDate"] = http.StatusInternalServerError
+		k := sevdeskTestKind(t, a.serve())
+		if _, err := sevdeskSyncTable(t, k, "check_account_balances"); err == nil || !strings.Contains(err.Error(), "failed to answer") {
+			t.Fatalf("a failing balance: %v", err)
+		}
+		a.status["/CheckAccount/1/getBalanceAtDate"] = http.StatusConflict
+		if _, err := sevdeskSyncTable(t, k, "check_account_balances"); err == nil || !strings.Contains(err.Error(), "HTTP 409 for a check account's balance") {
+			t.Fatalf("a refused balance: %v", err)
+		}
+	})
+}
+
+func TestSevdeskReferenced(t *testing.T) {
+	position := func(id int, fields map[string]any) map[string]any {
+		return sevdeskDoc("VoucherPos", id, 1_700_000_000, 1_700_000_000, fields)
+	}
+	account := func(t *testing.T) *sevdeskAccount {
+		a := newSevdeskAccount(t)
+		// The list holds 10; positions name 10, 20 (outside it) and 30, which
+		// sevdesk no longer has, and 1.0's accounting types 5 and 6.
+		a.put("/AccountDatev", sevdeskDoc("AccountDatev", 10, 1_700_000_000, 1_700_000_000, map[string]any{"number": "6300"}))
+		a.one["/AccountDatev/20"] = sevdeskDoc("AccountDatev", 20, 1_700_000_000, 1_700_000_000, map[string]any{"number": "6310"})
+		a.put("/AccountingType", sevdeskDoc("AccountingType", 5, 1_700_000_000, 1_700_000_000, nil))
+		a.put("/VoucherPos",
+			position(1, map[string]any{"accountDatev": sevdeskRef("10", "AccountDatev"), "accountingType": sevdeskRef("5", "AccountingType")}),
+			position(2, map[string]any{"accountDatev": sevdeskRef("20", "AccountDatev"), "accountingType": sevdeskRef("6", "AccountingType")}),
+			position(3, map[string]any{"accountDatev": sevdeskRef("30", "AccountDatev")}),
+			position(4, map[string]any{"accountDatev": sevdeskRef("20", "AccountDatev")}))
+		return a
+	}
+	sync := func(t *testing.T, k *sevdeskKind, table, settings string) ([]map[string]any, error) {
+		sink := &rowSink{}
+		_, err := k.Sync(context.Background(), Source{Secret: sevdeskTestToken, Settings: json.RawMessage(settings)}, Table{Name: table}, sink)
+		return sink.rows, err
+	}
+
+	t.Run("an account a position names outside the list is read on its own", func(t *testing.T) {
+		a := account(t)
+		k := sevdeskTestKind(t, a.serve())
+		rows, err := sync(t, k, "datev_accounts", "")
+		if err != nil || !slices.Equal(sevdeskIDs(rows), []string{"10", "20"}) {
+			t.Fatalf("datev_accounts = %v, %v", rows, err)
+		}
+		if a.requests("/AccountDatev/20") != 1 || a.requests("/AccountDatev/30") != 1 || a.requests("/AccountDatev/10") != 0 {
+			t.Fatalf("asked %v", a.calls)
+		}
+		types, err := sync(t, k, "accounting_types", "")
+		if err != nil || !slices.Equal(sevdeskIDs(types), []string{"5"}) || a.requests("/AccountingType/6") != 1 {
+			t.Fatalf("accounting_types = %v, %v (%v)", types, err, a.calls)
+		}
+	})
+
+	t.Run("positions the settings leave out, or the token can't read, aren't asked", func(t *testing.T) {
+		for _, settings := range []string{
+			`{"tables":["datev_accounts"]}`,
+			`{"unreadable":{"voucher_positions":"the sevdesk user this token belongs to may not read voucher positions"}}`,
+		} {
+			a := account(t)
+			k := sevdeskTestKind(t, a.serve())
+			if rows, err := sync(t, k, "datev_accounts", settings); err != nil || len(rows) != 1 || a.requests("/VoucherPos") != 0 {
+				t.Fatalf("%s: %v, %v (%v)", settings, rows, err, a.calls)
+			}
+		}
+	})
+
+	t.Run("an account the token may not read fails the sync", func(t *testing.T) {
+		a := account(t)
+		a.status["/AccountDatev/20"] = http.StatusForbidden
+		k := sevdeskTestKind(t, a.serve())
+		if _, err := sync(t, k, "datev_accounts", ""); err == nil || !strings.Contains(err.Error(), "may not read datev accounts") {
+			t.Fatalf("a forbidden account: %v", err)
+		}
+	})
+}
+
+// TestSevdeskLookups reads documents, the account and the lookup lists:
+// each row as sevdesk wrote it, references by id (and type, where it varies).
+func TestSevdeskLookups(t *testing.T) {
+	a := newSevdeskAccount(t)
+	a.put("/Document", sevdeskDoc("Document", 9, 1_700_000_000, 1_700_000_000, map[string]any{
+		"baseObject": sevdeskRef("4", "Voucher"), "object": sevdeskRef("8", "Contact"), "folder": sevdeskRef("2", "DocumentFolder"),
+		"filename": "Beleg 4", "extension": "pdf", "mimeType": "application/pdf", "filesize": "100793"}))
+	client := sevdeskDoc("SevClient", 77, 1_700_000_000, 1_700_000_000, map[string]any{"name": "Muster GmbH", "defaultCurrency": "EUR",
+		"chartOfAccounts": "skr04", "accountingSystem": sevdeskRef("2", "AccountingSystem")})
+	delete(client, "sevClient")
+	a.put("/SevClient", client)
+	a.put("/CommunicationWayKey", sevdeskDoc("CommunicationWayKey", 8, 1_700_000_000, 1_700_000_000, map[string]any{"name": "Rechnungsadresse"}))
+	a.put("/Category", sevdeskDoc("Category", 2, 1_700_000_000, 1_700_000_000, map[string]any{"name": "Lieferant", "objectType": "Contact", "type": "S"}))
+	a.put("/ContactCustomFieldSetting", sevdeskDoc("ContactCustomFieldSetting", 3, 1_700_000_000, 1_700_000_000, map[string]any{"name": "Kundennummer alt"}))
+	a.put("/ContactCustomField", sevdeskDoc("ContactCustomField", 4, 1_700_000_000, 1_700_000_000, map[string]any{
+		"contact": sevdeskRef("8", "Contact"), "contactCustomFieldSetting": sevdeskRef("3", "ContactCustomFieldSetting"), "value": "K-17"}))
+	a.put("/PrivateTransactionRule", sevdeskDoc("PrivateTransactionRule", 5, 1_700_000_000, 1_700_000_000, map[string]any{
+		"checkAccount": sevdeskRef("1", "CheckAccount"), "counterpartName": "Finanzamt"}))
+	k := sevdeskTestKind(t, a.serve())
+	for table, want := range map[string]map[string]any{
+		"documents": {"id": "9", "base_object_id": "4", "base_object_type": "Voucher", "object_id": "8", "object_type": "Contact",
+			"folder_id": "2", "filename": "Beleg 4"},
+		"tenant":                        {"id": "77", "name": "Muster GmbH", "default_currency": "EUR", "chart_of_accounts": "skr04", "accounting_system_id": "2"},
+		"communication_way_keys":        {"id": "8", "name": "Rechnungsadresse"},
+		"categories":                    {"id": "2", "name": "Lieferant", "object_type": "Contact", "type": "S"},
+		"contact_custom_field_settings": {"id": "3", "name": "Kundennummer alt"},
+		"contact_custom_fields":         {"id": "4", "contact_id": "8", "contact_custom_field_setting_id": "3", "value": "K-17"},
+		"private_transaction_rules":     {"id": "5", "check_account_id": "1", "counterpart_name": "Finanzamt"},
+	} {
+		rows, err := sevdeskSyncTable(t, k, table)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("%s: %v, %v", table, rows, err)
+		}
+		for column, value := range want {
+			if rows[0][column] != value {
+				t.Fatalf("%s.%s = %v, want %v (%v)", table, column, rows[0][column], value, rows[0])
+			}
+		}
+	}
+	// sevdesk's own lists are never empty: none is a read gone wrong.
+	a.lists["/Category"] = nil
+	if _, err := sevdeskSyncTable(t, k, "categories"); err == nil || !strings.Contains(err.Error(), "sevdesk listed no categories") {
+		t.Fatalf("no categories: %v", err)
+	}
+	// A choice of the account's own lists alone takes the account from none of them.
+	if client, err := k.client(Source{Secret: sevdeskTestToken}).account(context.Background(),
+		SevdeskSettings{Tables: []string{"tenant", "categories", "communication_way_keys", "check_account_balances"}}); err != nil || client != "" {
+		t.Fatalf("account = %q, %v", client, err)
+	}
 }

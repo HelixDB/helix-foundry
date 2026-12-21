@@ -818,13 +818,17 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
       <li>
         Paste it below. Foundry only reads: contacts with their addresses, email
-        and phone entries and DATEV accounts, invoices, credit notes, orders and
-        vouchers with their positions, bank accounts and their transactions,
-        which documents each transaction was booked against, the booking
-        accounts, sevdesk’s tax rules, parts and tags. It syncs at most hourly
-        and keeps its requests that fail to a minimum, since sevdesk may block a
-        token that causes errors. Changed contacts, invoices, orders and
-        vouchers are read at each sync; deletions show at the daily full read.
+        and phone entries, custom fields, categories and DATEV accounts,
+        invoices, credit notes, orders and vouchers with their positions, the
+        documents’ file names (never the files), bank accounts with their
+        balance at each month’s end and their transactions, which documents each
+        transaction was booked against, the rules that mark transactions
+        private, the booking and DATEV accounts, sevdesk’s tax rules, parts,
+        tags and the account’s own details (its default currency is the one
+        every accounting sum is in). It syncs at most hourly and keeps its
+        requests that fail to a minimum, since sevdesk may block a token that
+        causes errors. Changed contacts, invoices, orders and vouchers are read
+        at each sync; deletions show at the daily full read.
       </li>
       <li>
         Choose the tables to sync before you test, such as only vouchers and
