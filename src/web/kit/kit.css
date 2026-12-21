@@ -1958,3 +1958,27 @@
     transition: opacity 120ms linear;
   }
 }
+
+/* A shortcut's chip (Kbd), named as this computer names it. In a menu it
+   sits where the hint goes. */
+.hf-kbd {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-raised);
+  color: var(--hf-muted);
+  font-family: var(--hf-font-sans);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-align: center;
+  white-space: nowrap;
+}
+.hf-menu-hint .hf-kbd {
+  margin-left: 6px;
+}
+.hf-menu-hint .hf-kbd:first-child {
+  margin-left: 0;
+}

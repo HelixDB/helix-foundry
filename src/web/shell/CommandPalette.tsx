@@ -21,7 +21,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useWorkspace, type ShellWorkspace } from "../ui";
-import { cx, rememberFocus, useMedia } from "../kit";
+import { Kbd, cx, rememberFocus, useMedia } from "../kit";
 import { paths } from "../paths";
 import { useShell } from "./context";
 import { linkedSections, paletteSources } from "./nav";
@@ -32,7 +32,6 @@ import {
   areaOfSection,
 } from "../areas/workspace/roles-model";
 import { readRecents, recordRecent, sectionIcon } from "./recents";
-import { shortcutKeys } from "./shortcut";
 import { fontOptions, useFont } from "./font";
 import { themeOptions, useTheme } from "./theme";
 
@@ -359,6 +358,9 @@ export function CommandPalette({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
+              // While an IME composes, its arrows pick a candidate and Enter
+              // settles it: confirming 東京 runs no row.
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setActive((a) => Math.min(a + 1, entries.length - 1));
@@ -436,10 +438,7 @@ export function CommandPalette({
             <kbd>↵</kbd> to open
           </span>
           <span>
-            {shortcutKeys.map((k) => (
-              <kbd key={k}>{k}</kbd>
-            ))}{" "}
-            to toggle
+            <Kbd combo="mod+K" /> to toggle
           </span>
         </div>
       </div>

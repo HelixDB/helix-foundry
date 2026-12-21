@@ -15,6 +15,8 @@ import { Link } from "react-router-dom";
 import { Check, ChevronDown, type LucideIcon } from "lucide-react";
 import { enterEasing, originIn, reducedMotion, RETURN } from "./motion";
 import { cx } from "./util";
+import { Kbd } from "./Kbd";
+import { ariaKeys } from "./keys";
 
 const MenuClose = createContext<() => void>(() => {});
 
@@ -443,11 +445,15 @@ export function MenuItem({
   disabled,
   checked,
   external,
+  keys,
 }: {
   icon?: LucideIcon;
   children: ReactNode;
-  // Trailing text, e.g. a shortcut or role.
+  // Trailing text, e.g. a role.
   hint?: ReactNode;
+  // A shortcut that does the same ("mod+K", kit/keys.ts): shown as a chip
+  // where the hint goes, and said with the item (aria-keyshortcuts).
+  keys?: string;
   // Router path; renders a Link.
   to?: string;
   // Plain URL (docs, downloads).
@@ -472,12 +478,18 @@ export function MenuItem({
       )}
       {Icon && <Icon size={15} aria-hidden />}
       <span className="hf-menu-label">{children}</span>
-      {hint && <span className="hf-menu-hint">{hint}</span>}
+      {(hint || keys) && (
+        <span className="hf-menu-hint">
+          {hint}
+          {keys && <Kbd combo={keys} />}
+        </span>
+      )}
     </>
   );
   const props = {
     role,
     tabIndex: -1,
+    "aria-keyshortcuts": keys ? ariaKeys(keys) : undefined,
     "aria-disabled": disabled || undefined,
     "aria-checked": checked,
     className: cx("hf-menu-item", danger && "is-danger"),

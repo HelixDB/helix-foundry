@@ -19,6 +19,9 @@ import {
   useDialogDismiss,
   useMedia,
   useStoredState,
+  Kbd,
+  ariaKeys,
+  formatKeys,
 } from "../kit";
 import {
   canManage,
@@ -63,7 +66,6 @@ import {
   maxSectionOffset,
   storedSectionOffset,
 } from "./section-offset";
-import { ariaAssistantShortcut, assistantShortcut } from "./shortcut";
 import type { SectionId, SidebarSection } from "./types";
 
 // The generations and loads this browser started, followed from any page
@@ -624,9 +626,9 @@ export function Sidebar({
             )}
             aria-label="Founder side chat"
             aria-pressed={shell.assistant.open}
-            aria-keyshortcuts={ariaAssistantShortcut}
+            aria-keyshortcuts={ariaKeys("mod+J")}
             title={
-              rail ? `Founder side chat (${assistantShortcut})` : undefined
+              rail ? `Founder side chat (${formatKeys("mod+J")})` : undefined
             }
             onClick={() => {
               onClose?.();
@@ -635,9 +637,7 @@ export function Sidebar({
           >
             <PanelRight size={17} aria-hidden />
             <span className="hf-nav-text">Side chat</span>
-            <kbd className="hf-nav-kbd" aria-hidden>
-              {assistantShortcut}
-            </kbd>
+            <Kbd combo="mod+J" className="hf-nav-kbd" />
           </button>
         )}
         <FeedbackButton rail={rail} />

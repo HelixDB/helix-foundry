@@ -245,6 +245,9 @@ export function ExplorerSearch({
   );
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    // While an IME composes, its arrows pick a candidate and Enter or Escape
+    // settles it: the keys are the IME's until the word is in.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (items.length === 0) return;
       event.preventDefault();

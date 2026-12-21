@@ -80,3 +80,5 @@ export {
 } from "./hooks";
 export type { ColumnKind, DateFormat } from "./util";
 export { RelativeTime } from "./Time";
+export { Kbd } from "./Kbd";
+export { ariaKeys, formatKeys, isMac } from "./keys";

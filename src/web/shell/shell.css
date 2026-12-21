@@ -1218,3 +1218,22 @@ main.hf-main:focus {
 .hf-sidebar-fallback a:hover {
   background: var(--hf-hover);
 }
+
+/* The single-key shortcuts switch (single-keys.tsx): Settings › Appearance
+   and the shortcut sheets. */
+.hf-single-keys {
+  display: grid;
+  gap: 4px;
+}
+.hf-single-keys-note {
+  max-width: 60ch;
+  margin: 0;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  line-height: 1.45;
+}
+.hf-dialog-body .hf-single-keys {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hf-border);
+}

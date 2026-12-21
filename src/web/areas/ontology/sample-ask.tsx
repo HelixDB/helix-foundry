@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { ArrowUp, CornerDownRight, Hourglass } from "lucide-react";
-import { Button, Panel, cx } from "../../kit";
+import { Button, Panel, cx, formatKeys } from "../../kit";
 import { trackEvent } from "../../analytics";
 import { PromptInput } from "../agent/prompt-input";
 import { MAX_QUESTION } from "./ask-model";
@@ -10,11 +10,6 @@ import { SAMPLE_LOAD_MINUTES, type SampleLoadWait } from "./sample";
 // or picked from the draft's questions, it is held in this browser and asked
 // the moment the load is ready, and its answer then opens in Ask. One is held
 // at a time; holding another replaces it.
-
-const MOD =
-  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)
-    ? "⌘"
-    : "Ctrl+";
 
 /** The wait in words, against the sample's usual load time. */
 function waitText(wait: SampleLoadWait) {
@@ -126,7 +121,7 @@ export function SampleAskWhileLoading({
           <p className={cx("ag-status", tooLong && "is-error")}>
             {tooLong
               ? `${[...question].length - MAX_QUESTION} characters too long.`
-              : `Held until the load is ready, then asked · ${MOD}Enter`}
+              : `Held until the load is ready, then asked · ${formatKeys("mod+Enter")}`}
           </p>
           {suggestions.length > 0 && (
             <div

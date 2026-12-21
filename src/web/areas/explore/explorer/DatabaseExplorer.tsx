@@ -26,6 +26,7 @@ import { holds, type Scope } from "../load-scope";
 import { PanelContent, usePanelSlot, useShell } from "../../../shell/context";
 import { readTime, usePreview } from "../../../kit";
 import { useCurrentTheme } from "../../../shell/theme";
+import { singleKeysOn } from "../../../shell/single-keys";
 import { trackEvent } from "../../../analytics";
 import { cn } from "./ui";
 import { excludes } from "./lib/exclusion";
@@ -259,13 +260,6 @@ function graphShape(graph: {
   };
 }
 
-/** "⌘" on Apple devices, "Ctrl+" elsewhere: how shortcuts are written. */
-const primaryModifier = () =>
-  typeof navigator !== "undefined" &&
-  /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
-    ? "⌘"
-    : "Ctrl+";
-
 /**
  * The graph explorer for one database: a label rail, the canvas and an
  * inspector, ported from helix-website without its query dock (Foundry only
@@ -307,7 +301,6 @@ export function DatabaseExplorer({
       ? "tablet"
       : windowViewport;
   const coarse = useCoarsePointer();
-  const primary = useMemo(primaryModifier, []);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const setRoot = useCallback((element: HTMLDivElement | null) => {
@@ -1008,6 +1001,8 @@ export function DatabaseExplorer({
       if (event.key === "ArrowLeft" && goBack()) event.preventDefault();
       return;
     }
+    // Every key below is a single key (WCAG 2.1.4): off, none of them acts.
+    if (!singleKeysOn()) return;
     const current = selectedRef.current;
     const nodeId =
       current?.kind === "node" && storeRef.current.nodes.has(current.id)
@@ -1319,7 +1314,6 @@ export function DatabaseExplorer({
           outside: outside.has(node.id),
         }))
       }
-      primaryModifier={primary}
       touch={coarse || viewport === "mobile"}
       booting={booting}
       onCollapse={onClose}
@@ -1798,11 +1792,7 @@ export function DatabaseExplorer({
         </PanelContent>
       )}
 
-      <ShortcutsDialog
-        open={shortcutsOpen}
-        onOpenChange={setShortcutsOpen}
-        primaryModifier={primary}
-      />
+      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     </div>
   );
 }

@@ -47,6 +47,7 @@ import {
   useTitle,
 } from "../../kit";
 import { useWorkspace } from "../../ui";
+import { singleKeysOn } from "../../shell/single-keys";
 import { useSendsEmail } from "../../workspaces";
 import { Inspector, RemoveStep } from "./inspector";
 import {
@@ -598,9 +599,13 @@ function Editor({
       const t = e.target as HTMLElement | null;
       if (
         e.key !== "]" ||
+        !singleKeysOn() ||
+        e.isComposing ||
         e.metaKey ||
         e.ctrlKey ||
-        t?.closest("input, textarea, select, [contenteditable]")
+        e.altKey ||
+        t?.closest("input, textarea, select, [contenteditable], [role=menu]") ||
+        document.querySelector("dialog[open]")
       )
         return;
       e.preventDefault();
