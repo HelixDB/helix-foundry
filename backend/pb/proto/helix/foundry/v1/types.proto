@@ -878,8 +878,10 @@ message MetaAdsConnectorConfig {
 // client (client id, client secret and refresh token). The credential's
 // Google Cloud project needs the Google Ads API with Explorer access or
 // above; no developer token is needed. It reads the accounts, campaigns, ad
-// groups, ads, keywords and conversion actions, and their daily metrics,
-// search terms (Performance Max's too) and conversions from history_start:
+// groups, ads, keywords, assets, audiences, bidding strategies, budgets,
+// recommendations and conversion actions, and their daily metrics (by
+// device, region and audience too), search terms (Performance Max's too),
+// clicks (their GCLIDs hashed), change events and conversions from history_start:
 // Google serves daily data for 37 months, so older days are kept only from
 // earlier syncs. Plans that follow changes read the last 30 days again at
 // every sync, since conversions restate them.
@@ -898,6 +900,11 @@ message GoogleAdsConnectorConfig {
   // The first day of daily data to keep, YYYY-MM-DD; empty is two years
   // before the connection is made.
   string history_start = 4;
+  // The days kept of the detailed daily reports (each ad's, keyword's,
+  // Shopping product's, region's and audience's days, and clicks), 30 to
+  // 1130; 0 is 90. Days Google no longer serves are kept from earlier
+  // syncs; clicks are served for 90 days and change events for 30.
+  int32 recent_days = 5;
 }
 
 // AmazonSellerConnectorConfig reads an Amazon seller account through the

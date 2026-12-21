@@ -2542,7 +2542,7 @@ test("connects Google Ads with an OAuth client, its manager account and its hist
     form
       .getByRole("group", { name: "Google Ads tables to sync" })
       .locator(".table-selection > .selection-row"),
-  ).toHaveCount(20);
+  ).toHaveCount(31);
   await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
     "Google Ads keeps daily data for 37 months",
   );

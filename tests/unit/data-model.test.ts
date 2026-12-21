@@ -2827,8 +2827,22 @@ describe("credential forms", () => {
       loginCustomerId: "",
       customerIds: "",
       historyStart: "",
+      recentDays: "90",
     });
     expect(toConfig(emptyForm("google_ads"))).toEqual({ googleAds: {} });
+    // Days of detailed reports other than 90, the default, are sent.
+    expect(
+      toConfig({
+        ...emptyForm("google_ads"),
+        recentDays: "400",
+      } as ConnectionForm),
+    ).toEqual({ googleAds: { recentDays: 400 } });
+    expect(
+      toConfig({
+        ...emptyForm("google_ads"),
+        recentDays: "",
+      } as ConnectionForm),
+    ).toEqual({ googleAds: {} });
     const key = {
       ...emptyForm("google_ads"),
       credentialsJson: ' {"type": "service_account"}\n',
@@ -2892,6 +2906,7 @@ describe("credential forms", () => {
         loginCustomerId: "1111111111",
         customerIds: ["3333333333", "4444444444", "5555555555"],
         historyStart: "2024-12-14",
+        recentDays: 400,
       },
     };
     const back = formFromConfig("google_ads", stored);
@@ -2900,6 +2915,7 @@ describe("credential forms", () => {
       loginCustomerId: "111-111-1111",
       customerIds: "333-333-3333\n444-444-4444\n555-555-5555",
       historyStart: "2024-12-14",
+      recentDays: "400",
     });
     expect(formFromConfig("google_ads", { googleAds: {} })).toEqual(
       emptyForm("google_ads"),

@@ -2285,6 +2285,16 @@ export function ConnectionForm({
                 onChange={(e) => update("historyStart", e.target.value)}
               />
             </label>
+            <label>
+              Days of detailed reports
+              <input
+                type="number"
+                min={30}
+                max={1130}
+                value={form.recentDays}
+                onChange={(e) => update("recentDays", e.target.value)}
+              />
+            </label>
             <label className="span2">
               Account IDs (optional)
               <textarea
@@ -2298,6 +2308,9 @@ export function ConnectionForm({
             <p className="span2 muted small">
               Blank history starts two years back. Google Ads serves 37 months
               of daily data: Foundry keeps older days only from earlier syncs.
+              Days of detailed reports is how long the days of ads, keywords,
+              products, regions and audiences, and clicks, are kept. Google
+              serves clicks for 90 days and change events for 30.
             </p>
           </>
         )}
