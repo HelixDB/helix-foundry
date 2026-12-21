@@ -86,6 +86,11 @@ func (s *reloadStore) ListFoundryLoadSources(context.Context, []string) (map[str
 	return nil, nil
 }
 
+// Nor any subgraph grant, which a grantee's grants read beside them.
+func (s *reloadStore) ListFoundryAccessSubgraphGrants(context.Context, string, []access.Principal) ([]foundrymodel.FoundryAccessSubgraphGrant, error) {
+	return nil, nil
+}
+
 // reloadOntologyTOML declares core (Customer) and billing (Invoice): both
 // read the customers table, billing the invoices table too.
 const reloadOntologyTOML = `
