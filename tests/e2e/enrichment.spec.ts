@@ -488,7 +488,7 @@ test("shows the agent's suggestion with its confidence, and who the last load co
   await page.getByRole("button", { name: "Stage item", exact: true }).click();
   await expect(
     page.getByRole("alert").filter({
-      hasText: "EnrichmentClueKind: email must be an email identifier.",
+      hasText: "Email must be an email identifier.",
     }),
   ).toBeVisible();
   await expect(

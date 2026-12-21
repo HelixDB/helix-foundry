@@ -11,7 +11,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DatabaseZap, UserSearch } from "lucide-react";
 import * as toml from "smol-toml";
 import type * as wfe from "../../../shared/wfe";
-import { capitalised } from "../../api";
+import { capitalised, sentence } from "../../api";
 import { Button, ButtonLink, Select, Tag } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
@@ -26,7 +26,6 @@ import { cluesText, isProbeRoute, type AgentBundle } from "./model";
 import {
   CardFields,
   EnrichmentNotes,
-  EvidenceFields,
   EvidenceWithheld,
 } from "./version-parts";
 import {
@@ -52,6 +51,9 @@ import {
   stageEnrichment,
   undoEdit,
   validateEdit,
+  refusalText,
+  FINDING_TEXT,
+  VERDICT_TEXT,
   type EditKind,
   type EnrichmentForm,
 } from "./edit-model";
@@ -134,15 +136,18 @@ export function RevisionEvidence({
       {result?.findings.map((finding, i) => (
         <div className="on-item" key={i}>
           <strong>
-            Finding {i + 1}: {finding.code}
+            {finding.item_id && (
+              <span className="hf-mono">{finding.item_id} · </span>
+            )}
+            {FINDING_TEXT[finding.code]}
           </strong>
-          <EvidenceFields value={finding} />
+          {finding.message && <p>{sentence(finding.message)}</p>}
         </div>
       ))}
       {result?.cards.map((card, i) => (
         <div className="on-item" key={i}>
           <strong>
-            {card.item} · {card.verdict}
+            {card.item} · {VERDICT_TEXT[card.verdict]}
           </strong>
           <CardFields card={card.card} />
         </div>
@@ -565,10 +570,7 @@ function SaveStatus({
     <div className="on-stack">
       <p role="alert" className="hf-form-error">
         Couldn’t save:{" "}
-        {(finding?.message || g.error || "the revision failed.").replace(
-          /^[A-Za-z]+: /,
-          "",
-        )}
+        {refusalText(finding?.message || g.error || "the revision failed.")}
       </p>
       <ButtonLink to={paths.generation(o, g.id)} size="sm">
         View revision
@@ -761,16 +763,16 @@ export function EnrichPeople({
   const save = () => {
     if (form.on) {
       if (!form.clues.email && !form.clues.linkedinUrl)
-        return setError("pick the field an email or LinkedIn URL comes from.");
+        return setError("Choose the field that holds an email or LinkedIn URL.");
       const props = form.fields.map((f) => f.prop);
       if (new Set(props).size !== props.length)
-        return setError("each profile field needs a field of its own.");
+        return setError("Give each profile field a field of its own.");
     }
     const batch = stageEnrichment(bundle, edits, type, form, before);
     const problem = batch
       .map((e) => validateEdit(bundle, e, batch))
       .find(Boolean);
-    if (problem) setError(problem.replace(/^[A-Za-z]+: /, ""));
+    if (problem) setError(refusalText(problem));
     else onSave(batch);
   };
   const clueHint = (prop: string | undefined, other: string | undefined) =>
@@ -1118,7 +1120,7 @@ function ItemEditor({
         : sets
           ? routeSetRefusal(edit, sets)
           : "The document sets are still loading. Stage the route again in a moment.");
-    if (problem) setError(problem);
+    if (problem) setError(refusalText(problem));
     else onSave(edit);
   };
   const type = bundle.ontology.ok

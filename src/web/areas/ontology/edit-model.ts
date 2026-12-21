@@ -1,4 +1,5 @@
 import * as toml from "smol-toml";
+import { capitalised } from "../../api";
 import type * as wfe from "../../../shared/wfe";
 import {
   EXPERIENCE_FIELDS,
@@ -404,6 +405,46 @@ export function batchEnrichmentRefusal(
   }
   return undefined;
 }
+
+/**
+ * A refusal of `validateEdit` or `batchEnrichmentRefusal` as people read it:
+ * the engine's code that heads it ("EditNotAllowed: ") left out, the rest
+ * starting with a capital unless it starts with a name such as a prop. The code stays in the return value, which tests
+ * and the agent compare.
+ *
+ * @example
+ * refusalText("EditNotAllowed: a link can't change."); // "A link can't change."
+ * refusalText("UnknownProp: amount."); // "amount isn't a property of this type."
+ * refusalText("EnrichmentSharedOwner: current_title is already filled by contacts."); // "current_title is already filled by contacts."
+ * refusalText("This item does not exist."); // as it is
+ */
+export function refusalText(problem: string): string {
+  const coded = /^([A-Z][A-Za-z]+): (.+)$/s.exec(problem);
+  if (!coded) return problem;
+  const [, code, rest] = coded;
+  if (code === "UnknownProp")
+    return `${rest.replace(/\.$/, "")} isn’t a property of this type.`;
+  return capitalised(rest);
+}
+
+/** What each of the engine's Revise findings is about, in words. */
+export const FINDING_TEXT: Record<wfe.OntologyReviseFinding["code"], string> = {
+  EditNotAllowed: "Edit not allowed",
+  InvalidDefinition: "Doesn’t read as a definition",
+  InvalidEdit: "Edit doesn’t read",
+  Validation: "Fails validation",
+  Evaluation: "Couldn’t be checked on the load",
+  Lint: "Style note",
+  no_comparable_load: "No load to compare with",
+  budget: "Over the measuring budget",
+};
+
+/** What the engine made of a rule or constraint, in words. */
+export const VERDICT_TEXT: Record<wfe.OntologyReviseCard["verdict"], string> = {
+  rule: "Accepted",
+  warn: "Warning only",
+  refused: "Can’t be used",
+};
 
 /**
  * Validate a single item's boundary, within the batch it is saved with

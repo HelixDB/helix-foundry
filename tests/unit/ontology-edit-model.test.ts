@@ -519,3 +519,42 @@ describe("stored revision result", () => {
     ).toBeUndefined();
   });
 });
+
+describe("refusals as people read them", () => {
+  it("leaves the engine's code out and starts with a capital", () => {
+    expect(edit.refusalText("EditNotAllowed: a link can't change.")).toBe(
+      "A link can't change.",
+    );
+    expect(
+      edit.refusalText("EnrichmentClueKind: email must be an email identifier."),
+    ).toBe("Email must be an email identifier.");
+    // A prop or table that starts it keeps its case.
+    expect(
+      edit.refusalText(
+        "EnrichmentSharedOwner: current_title is already filled by contacts.",
+      ),
+    ).toBe("current_title is already filled by contacts.");
+    expect(edit.refusalText("UnknownProp: amount.")).toBe(
+      "amount isn’t a property of this type.",
+    );
+    // Words with no code, or a colon of their own, are as written.
+    expect(edit.refusalText("This item does not exist.")).toBe(
+      "This item does not exist.",
+    );
+    expect(edit.refusalText("Unknown identifier kind: phone.")).toBe(
+      "Unknown identifier kind: phone.",
+    );
+    // What validateEdit returns still has its code, for the tests and agent.
+    expect(
+      edit.validateEdit(bundle, { remove: { itemId: "link.signed_by" } }),
+    ).toBe("EditNotAllowed: a link can't be removed.");
+  });
+
+  it("names every finding and verdict in words", () => {
+    for (const text of [
+      ...Object.values(edit.FINDING_TEXT),
+      ...Object.values(edit.VERDICT_TEXT),
+    ])
+      expect(text).toMatch(/^[A-Z][a-z’ ]+$/);
+  });
+});

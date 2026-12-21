@@ -48,6 +48,7 @@ import {
   type Graph,
   type SourceCell,
 } from "./model";
+import { VERDICT_TEXT } from "./edit-model";
 import { Prose } from "./prose";
 import { useOntology } from "./scope";
 import type { Sources } from "./sources";
@@ -689,6 +690,7 @@ const severityTone = {
   warn: "warning",
   info: "info",
 } as const;
+const SEVERITY_TEXT = { block: "Blocks", warn: "Warns", info: "Informs" };
 /** `evidenceWithheld`: the WFE sent the items without their evidence cards. */
 export function AgentRules({
   bundle,
@@ -720,7 +722,10 @@ export function AgentRules({
               <header>
                 <h3 className="hf-mono">{r.name}</h3>
                 {bundle.items[`rule.${r.name}`]?.verdict && (
-                  <Tag>{bundle.items[`rule.${r.name}`]!.verdict}</Tag>
+                  <Tag>
+                    {VERDICT_TEXT[bundle.items[`rule.${r.name}`]!.verdict!] ??
+                      bundle.items[`rule.${r.name}`]!.verdict}
+                  </Tag>
                 )}
               </header>
               {bundle.items[`rule.${r.name}`]?.card != null && (
@@ -751,9 +756,15 @@ export function AgentRules({
             <section key={c.name} className="on-item">
               <header>
                 <h3 className="hf-mono">{c.name}</h3>
-                <Tag tone={severityTone[c.severity]}>{c.severity}</Tag>
+                <Tag tone={severityTone[c.severity]}>
+                  {SEVERITY_TEXT[c.severity]}
+                </Tag>
                 {bundle.items[`constraint.${c.name}`]?.verdict && (
-                  <Tag>{bundle.items[`constraint.${c.name}`]!.verdict}</Tag>
+                  <Tag>
+                    {VERDICT_TEXT[
+                      bundle.items[`constraint.${c.name}`]!.verdict!
+                    ] ?? bundle.items[`constraint.${c.name}`]!.verdict}
+                  </Tag>
                 )}
               </header>
               {bundle.items[`constraint.${c.name}`]?.card != null && (
