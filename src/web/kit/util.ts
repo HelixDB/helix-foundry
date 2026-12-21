@@ -153,26 +153,30 @@ export function formatDate(
       tz
         ? x.toLocaleString("en-US", { year: "numeric", timeZone: tz })
         : x.getFullYear();
-  return d
-    .toLocaleString(undefined, {
-      ...(weekday && { weekday: "short" }),
-      month: "short",
-      day: "numeric",
-      ...((year === "always" || yearOf(d) !== yearOf(new Date(now))) && {
-        year: "numeric",
-      }),
-      ...(time && {
-        hour: "numeric",
-        minute: "2-digit",
-        ...(seconds && { second: "2-digit" }),
-        ...(seconds === "ms" && { fractionalSecondDigits: 3 as const }),
-        ...(zone && {
-          timeZoneName: zone === "UTC" ? "short" : "shortOffset",
+  return (
+    d
+      .toLocaleString(undefined, {
+        ...(weekday && { weekday: "short" }),
+        month: "short",
+        day: "numeric",
+        ...((year === "always" || yearOf(d) !== yearOf(new Date(now))) && {
+          year: "numeric",
         }),
-      }),
-      ...(tz && { timeZone: tz }),
-    })
-    .replace(/GMT-(?=\d)/, "GMT\u2212");
+        ...(time && {
+          hour: "numeric",
+          minute: "2-digit",
+          ...(seconds && { second: "2-digit" }),
+          ...(seconds === "ms" && { fractionalSecondDigits: 3 as const }),
+          ...(zone && {
+            timeZoneName: zone === "UTC" ? "short" : "shortOffset",
+          }),
+        }),
+        ...(tz && { timeZone: tz }),
+      })
+      // ICU 78 writes a zero offset "GMT+0"; earlier ICU "GMT".
+      .replace(/GMT[+-]0(?!\d|:)/, "GMT")
+      .replace(/GMT-(?=\d)/, "GMT\u2212")
+  );
 }
 // Whole calendar days from b to a in the viewer's zone.
 const calendarDays = (a: Date, b: Date) =>

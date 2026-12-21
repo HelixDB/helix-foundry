@@ -132,7 +132,9 @@ export function zoneText(at: Date, zone: string, locale?: string): string {
     })
       .formatToParts(at)
       .find((p) => p.type === "timeZoneName")
-      ?.value.replace("-", "−") ?? "";
+      // ICU 78 writes a zero offset "GMT+0"; earlier ICU "GMT".
+      ?.value.replace(/^GMT[+-]0$/, "GMT")
+      .replace("-", "−") ?? "";
   const place = zone.includes("/")
     ? zone.slice(zone.lastIndexOf("/") + 1).replaceAll("_", " ")
     : "";
