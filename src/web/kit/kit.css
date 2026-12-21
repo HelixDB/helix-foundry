@@ -1050,6 +1050,40 @@
   text-align: center;
   font-size: var(--hf-text-base);
 }
+/* A refresh (the next page, a sort, a search) keeps the rows and runs a
+   line under the sticky header: DataGrid's `refreshing`. */
+.hf-grid-progress {
+  position: absolute;
+  top: 34px;
+  right: var(--hf-grid-bar-v, 0px);
+  left: 0;
+  z-index: 3;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  animation: hf-fade 120ms var(--hf-ease);
+}
+.hf-grid-progress::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--hf-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hf-grid-progress::before {
+    right: auto;
+    width: 40%;
+    animation: hf-grid-progress 1.1s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+}
+@keyframes hf-grid-progress {
+  from {
+    translate: -100% 0;
+  }
+  to {
+    translate: 250% 0;
+  }
+}
 .hf-grid-foot {
   display: flex;
   align-items: center;

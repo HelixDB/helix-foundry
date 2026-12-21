@@ -205,6 +205,7 @@ export function DataGrid<Row extends Record<string, any>>({
   emptyText = "No rows to display.",
   nullText,
   loading = false,
+  refreshing = false,
   footer,
   className,
   typeIcons = true,
@@ -230,6 +231,9 @@ export function DataGrid<Row extends Record<string, any>>({
   // ("null"), as it is the data.
   nullText?: string;
   loading?: boolean;
+  // The rows shown are the last ones while the next page, sort or search
+  // loads: the grid says it is busy, and a line under the header moves.
+  refreshing?: boolean;
   footer?: ReactNode;
   className?: string;
   // The value type's glyph in every header: for query results and raw
@@ -301,6 +305,22 @@ export function DataGrid<Row extends Record<string, any>>({
         : "Sort cleared",
     );
   };
+
+  // The line under the header shows once a refresh has taken 300 ms, and
+  // stays at least 500 ms, so a quick one never flickers it.
+  const [line, setLine] = useState(false),
+    lineAt = useRef(0);
+  useEffect(() => {
+    if (refreshing === line) return;
+    const t = setTimeout(
+      () => {
+        lineAt.current = performance.now();
+        setLine(refreshing);
+      },
+      refreshing ? 300 : Math.max(0, lineAt.current + 500 - performance.now()),
+    );
+    return () => clearTimeout(t);
+  }, [refreshing, line]);
 
   const scroller = useRef<HTMLDivElement>(null),
     inner = useRef<HTMLDivElement>(null);
@@ -678,7 +698,7 @@ export function DataGrid<Row extends Record<string, any>>({
           aria-label={label}
           aria-rowcount={rowCount === -1 ? -1 : (rowCount ?? sorted.length) + 1}
           aria-colcount={cols.length}
-          aria-busy={loading || undefined}
+          aria-busy={loading || refreshing || undefined}
           style={
             {
               maxHeight,
@@ -758,11 +778,29 @@ export function DataGrid<Row extends Record<string, any>>({
               })}
             </div>
             {loading ? (
+              // Placeholders in the real columns, for the eye only: text
+              // bars of varied but stable lengths, a short one at the right
+              // of a number column.
               Array.from({ length: 6 }, (_, i) => (
-                <div key={i} className="hf-grid-row" role="row">
-                  {cols.map((c) => (
-                    <div key={c.key} className="hf-grid-td" role="gridcell">
-                      <span className="hf-skeleton" style={{ width: "70%" }} />
+                <div key={i} className="hf-grid-row" aria-hidden>
+                  {cols.map((c, ci) => (
+                    <div
+                      key={c.key}
+                      className={cx(
+                        "hf-grid-td",
+                        `is-${c.align}`,
+                        pinFirst && !ci && "is-pinned",
+                      )}
+                    >
+                      <span
+                        className="hf-skeleton"
+                        style={{
+                          width:
+                            c.align === "right"
+                              ? `${[40, 28, 34][(i + ci) % 3]}%`
+                              : `${[72, 48, 60, 84, 54, 66][(i * 2 + ci) % 6]}%`,
+                        }}
+                      />
                     </div>
                   ))}
                 </div>
@@ -776,6 +814,7 @@ export function DataGrid<Row extends Record<string, any>>({
             )}
           </div>
         </div>
+        {line && <div className="hf-grid-progress" aria-hidden />}
       </div>
       <span role="status" className="hf-sr-only">
         {said}
