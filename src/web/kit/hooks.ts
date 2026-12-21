@@ -84,20 +84,26 @@ export function useNow(ms = 30000) {
 
 /**
  * How a recharts chart moves (.agents/skills/chart-motion), to spread on its
- * series and its Tooltip. A series stays still on first paint (bars and
- * lines are there, never drawn in) and afterwards moves from what is on
- * screen to the new data in `duration` ms, eased at both ends (360 for a
- * sparkline); the tooltip glides after the pointer in 160ms. Nothing moves
- * under reduced motion, which recharts' own check doesn't cover once
- * animation is asked for by name.
+ * series and its Tooltip. A series stays still for the data it was first
+ * given, however many renders recharts takes to place its marks (it sizes
+ * itself in effects of its own), so bars and lines are there, never drawn
+ * in; once `data` reads otherwise (compared as JSON, so a new array of the
+ * same values is no change) it moves from what is on screen to the new data
+ * in `duration` ms, eased at both ends (360 for a sparkline). A chart that
+ * swaps one kind of chart for another remounts with it (a `key`), so the
+ * new one is still too. The tooltip glides after the pointer in 160ms.
+ * Nothing moves under reduced motion, which recharts' own check doesn't
+ * cover once animation is asked for by name.
  */
-export function useChartMotion(duration = 480) {
+export function useChartMotion(data: unknown, duration = 480) {
   const reduce = useMedia("(prefers-reduced-motion: reduce)");
-  const [painted, setPainted] = useState(false);
-  useEffect(() => setPainted(true), []);
+  const shape = JSON.stringify(data);
+  // The data first drawn, until it changes; then null for good.
+  const [first, setFirst] = useState<string | null>(shape);
+  if (first !== null && shape !== first) setFirst(null);
   return {
     series: {
-      isAnimationActive: painted && !reduce,
+      isAnimationActive: first === null && !reduce,
       animationDuration: duration,
       animationEasing: "cubic-bezier(0.65,0,0.25,1)" as const,
     },

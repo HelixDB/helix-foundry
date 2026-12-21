@@ -41,7 +41,7 @@ const BAR = 20;
  * first): the top segment of a day carries the rounded end.
  */
 export function DailySpendChart({ days }: { days: UsageDay[] }) {
-  const motion = useChartMotion();
+  const motion = useChartMotion(days);
   // The topmost task a day spent on, whose segment is rounded.
   const top = (d: UsageDay) => DAY_TASKS.findLast((t) => d[t.key] > 0)?.key;
   return (
@@ -126,7 +126,7 @@ export function DailySpendChart({ days }: { days: UsageDay[] }) {
  * its row.
  */
 export function CapChart({ bars }: { bars: CapBar[] }) {
-  const motion = useChartMotion();
+  const motion = useChartMotion(bars);
   const byTask = new Map(bars.map((b) => [b.task, b]));
   return (
     <div className="wk-usage-chart">

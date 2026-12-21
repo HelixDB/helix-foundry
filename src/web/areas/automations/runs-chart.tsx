@@ -83,7 +83,7 @@ const SWATCH = {
 } as const;
 
 export default function RunsChart({ days }: { days: AutomationRunDay[] }) {
-  const motion = useChartMotion();
+  const motion = useChartMotion(days);
   const [width, setWidth] = useState(0);
   const held = useRef<ChartDomain>(undefined);
   // Kept while the read is, so a re-render never restarts a move.

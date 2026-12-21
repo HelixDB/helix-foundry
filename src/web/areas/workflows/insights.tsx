@@ -251,7 +251,7 @@ export function Spark({
   values: (number | undefined)[];
   label: string;
 }) {
-  const motion = useChartMotion(360);
+  const motion = useChartMotion(values, 360);
   const data = values.map((value, i) => ({
     ago: values.length - 1 - i,
     value,
@@ -382,7 +382,6 @@ export function TrendPanel({
   data: FoundryWorkflowInsights;
   metric: InsightMetric;
 }) {
-  const motion = useChartMotion();
   const [width, setWidth] = useState(0);
   const held = useRef<ChartDomain>(undefined);
   const m = INSIGHT_METRICS[metric];
@@ -396,6 +395,9 @@ export function TrendPanel({
     () => (data.series || []).map(verdictDay),
     [data.series],
   );
+  // Runs are bars, a rate a line: a switch between them remounts the panel
+  // (its caller keys it so), so only a change within one kind moves.
+  const motion = useChartMotion(metric === "runs" ? days : series);
   // The plot is the chart less its y axis (60px) and margins.
   const ticks = dayTicks(
     series.map((d) => d.date),

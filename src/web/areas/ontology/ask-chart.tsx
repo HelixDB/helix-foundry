@@ -166,7 +166,7 @@ export function AskChart({
   href: (r: EntityRef) => string | undefined;
 }) {
   const navigate = useNavigate();
-  const motion = useChartMotion();
+  const motion = useChartMotion(chart.points);
   const [box, width] = useWidth();
   const data: Datum[] = chart.points.map((p, i) => ({
     key: String(i),

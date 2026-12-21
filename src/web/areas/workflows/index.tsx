@@ -311,7 +311,11 @@ export function WorkflowsPage() {
               ) : (data.totals?.runs || 0) > 0 ? (
                 <>
                   <ImpactCards state={insights} data={data} />
-                  <TrendPanel data={data} metric={insights.metric} />
+                  <TrendPanel
+                    key={insights.metric === "runs" ? "bars" : "line"}
+                    data={data}
+                    metric={insights.metric}
+                  />
                 </>
               ) : (
                 <EmptyState
