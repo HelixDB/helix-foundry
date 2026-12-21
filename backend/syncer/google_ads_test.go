@@ -73,12 +73,13 @@ func (a *googleAdsAccount) serve(t *testing.T) string {
 		case strings.HasPrefix(from, "customer"):
 			rows = []string{`{"customer":{"id":"2222222222","descriptiveName":"Acme Shoes","status":"ENABLED"}}`}
 		case strings.HasPrefix(from, "campaign WHERE") && strings.Contains(body.Query, "metrics.view_through_conversions"):
-			if days[1] == googleAdsStart() {
+			// A full read of campaign_daily, not of its days by device.
+			if days[1] == googleAdsStart() && !strings.Contains(body.Query, "segments.device") {
 				a.full++
 			}
 			for _, day := range slices.Sorted(maps.Keys(a.clicks)) {
 				if day >= days[1] && day <= days[2] {
-					rows = append(rows, fmt.Sprintf(`{"campaign":{"id":"9001"},"segments":{"date":%q},"metrics":{"clicks":"%d"}}`, day, a.clicks[day]))
+					rows = append(rows, fmt.Sprintf(`{"campaign":{"id":"9001"},"segments":{"date":%q,"device":"DESKTOP"},"metrics":{"clicks":"%d"}}`, day, a.clicks[day]))
 				}
 			}
 		case strings.HasPrefix(from, "shopping_performance_view"):
@@ -127,9 +128,11 @@ func googleAdsFixture(t *testing.T, code string, account *googleAdsAccount) fixt
 	return f
 }
 
-var googleAdsTableNames = []string{"ad_daily", "ad_group_daily", "ad_group_labels", "ad_groups", "ad_labels", "ads", "asset_groups",
-	"campaign_daily", "campaign_labels", "campaigns", "conversion_actions", "conversions_daily", "customers", "keyword_daily",
-	"keyword_labels", "keywords", "labels", "pmax_search_terms_daily", "search_terms_daily", "shopping_product_daily"}
+var googleAdsTableNames = []string{"ad_daily", "ad_group_daily", "ad_group_labels", "ad_groups", "ad_labels", "ads",
+	"asset_groups", "assets", "bidding_strategies", "campaign_assets", "campaign_audience_daily", "campaign_audiences",
+	"campaign_budgets", "campaign_daily", "campaign_device_daily", "campaign_labels", "campaigns", "change_events", "clicks",
+	"conversion_actions", "conversions_daily", "customers", "geographic_daily", "keyword_daily", "keyword_labels", "keywords",
+	"labels", "pmax_search_terms_daily", "recommendations", "search_terms_daily", "shopping_product_daily"}
 
 // googleAdsDay is the UTC day n days before today.
 func googleAdsDay(n int) string { return time.Now().UTC().AddDate(0, 0, -n).Format(time.DateOnly) }

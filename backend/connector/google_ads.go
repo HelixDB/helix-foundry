@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,13 +56,23 @@ import (
 // exist only for days an earlier sync read while Google still served them.
 // Days before history_start are never kept: moving it later drops them.
 //
-// An ad's, a keyword's and a Shopping product's days are rows per entity
-// per day, far more than a campaign's: they hold only the last
-// googleAdsRecentDays days (whatever the history start), so a table of an
+// An ad's, a keyword's, a Shopping product's, a region's and an
+// audience's days, and clicks, are rows per entity per day, far more than
+// a campaign's: they hold only the last recent_days days (90 unless the
+// settings say otherwise, whatever the history start), so a table of an
 // account with thousands of keywords stays under the row limit a sync
 // stores, which a followed table read in full for the first time can't go
 // over without pausing the whole connector. Days leaving that window
 // leave the table at the next full read, as no delete (Table.Windowed).
+//
+// Some reports are served for less than 37 months, and read from their
+// own floor (googleAdsTable.served): clicks (click_view, one day a query,
+// which Google allows no other way) for 90 days, change events
+// (change_event, at most googleAdsEventLimit a query) for 30. Their older
+// days are kept as the daily tables keep theirs. A click's GCLID is
+// stored only as its SHA-256 digest; a change event keeps no user's email
+// and no resource as it was before or after. Budgets (campaign_budgets)
+// are a snapshot a day: each read stores today's, keeping earlier days'.
 //
 // Plans that follow changes read each report table's last
 // googleAdsRestatedDays again at every sync (ChangeReader, a cursor of the
@@ -91,8 +103,14 @@ const (
 	// accounts whose time zones are ahead of UTC.
 	googleAdsFloorMargin = 2
 	// googleAdsRecentDays are the days a recent table holds
-	// (googleAdsTable.recent).
+	// (googleAdsTable.recent) unless the settings' recent_days say otherwise.
 	googleAdsRecentDays = 90
+	// googleAdsMinRecentDays and googleAdsMaxRecentDays bound recent_days:
+	// Google serves 37 months, about 1,130 days.
+	googleAdsMinRecentDays, googleAdsMaxRecentDays = 30, 1130
+	// googleAdsEventFinest is the shortest range of change events a read
+	// splits to: one that still reaches the limit fails its table.
+	googleAdsEventFinest = time.Minute
 	// googleAdsFollowedDays is how old a change cursor may grow before the
 	// change read gives way to a full read.
 	googleAdsFollowedDays = 90
@@ -109,6 +127,11 @@ const (
 	// googleAdsQuotaWait is when a spent quota that names no delay is tried again.
 	googleAdsQuotaWait = 15 * time.Minute
 )
+
+// googleAdsEventLimit is the most change events one query returns:
+// Google's LIMIT for change_event, which a range that reaches it splits.
+// A variable so tests can reach it with few rows.
+var googleAdsEventLimit = 10000
 
 // googleAdsNow is the clock the kind reads its days from; tests pin it.
 var googleAdsNow = time.Now
@@ -129,7 +152,14 @@ type GoogleAdsSettings struct {
 	// HistoryStart is the first day of daily data kept, YYYY-MM-DD; Prepare
 	// stores two years before today (UTC) when it is empty, so it never slides.
 	HistoryStart string `json:"history_start"`
+	// RecentDays are the days a recent table holds, from
+	// googleAdsMinRecentDays to googleAdsMaxRecentDays; 0 is
+	// googleAdsRecentDays.
+	RecentDays int `json:"recent_days,omitempty"`
 }
+
+// recentDays are the days s keeps of a recent table.
+func (s GoogleAdsSettings) recentDays() int { return cmp.Or(s.RecentDays, googleAdsRecentDays) }
 
 type googleAdsKind struct {
 	// base is the Google Ads API's root; tokenURL is Google's token endpoint.
@@ -220,7 +250,7 @@ func (k *googleAdsKind) Prepare(src Source) (json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(orEmpty(src.Settings)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&s); err != nil {
-		return nil, invalid("this connector takes only its credential, its login customer ID, its account IDs and the first day of history to keep")
+		return nil, invalid("this connector takes only its credential, its login customer ID, its account IDs, the first day of history to keep and the days of detailed reports to keep")
 	}
 	var err error
 	if s.LoginCustomerID, err = googleAdsCustomerID(s.LoginCustomerID, true); err != nil {
@@ -249,6 +279,12 @@ func (k *googleAdsKind) Prepare(src Source) (json.RawMessage, error) {
 		return nil, invalid("the first day of history must be between 2000-01-01 and today")
 	default:
 		s.HistoryStart = start.Format(time.DateOnly)
+	}
+	switch {
+	case s.RecentDays == googleAdsRecentDays:
+		s.RecentDays = 0
+	case s.RecentDays != 0 && (s.RecentDays < googleAdsMinRecentDays || s.RecentDays > googleAdsMaxRecentDays):
+		return nil, invalid("keep between %d and %d days of the detailed reports", googleAdsMinRecentDays, googleAdsMaxRecentDays)
 	}
 	if len(s.CustomerIDs) == 0 {
 		s.CustomerIDs = nil
@@ -331,6 +367,17 @@ const (
 	// googleAdsResourceID is the id a resource name ends in (after its
 	// last / and ~), "" when absent.
 	googleAdsResourceID
+	// googleAdsDate is a daily table's day: the field's first ten
+	// characters, which must be one; absent fails the table's read.
+	googleAdsDate
+	// googleAdsName is what a resource name holds after its last /, a key:
+	// absent fails the table's read.
+	googleAdsName
+	// googleAdsDigest is a string's SHA-256, in hex, a key: the string
+	// itself is never stored, and absent fails the table's read.
+	googleAdsDigest
+	// googleAdsFieldMask is a FieldMask's paths, [] when absent.
+	googleAdsFieldMask
 )
 
 // googleAdsColumn is a stored column and the GAQL field it is read from.
@@ -343,7 +390,7 @@ func (c googleAdsColumn) column() Column {
 	switch c.value {
 	case googleAdsText:
 		return Column{Name: c.name, Type: "string", Nullable: true}
-	case googleAdsKey, googleAdsKeyOrNone, googleAdsResourceID:
+	case googleAdsKey, googleAdsKeyOrNone, googleAdsResourceID, googleAdsDate, googleAdsName, googleAdsDigest:
 		return Column{Name: c.name, Type: "string"}
 	case googleAdsInteger, googleAdsNumber:
 		return Column{Name: c.name, Type: "number", Nullable: true}
@@ -358,13 +405,40 @@ func (c googleAdsColumn) column() Column {
 // googleAdsTable is one table: the GAQL resource it reads, a condition
 // every query of it adds, its key and its columns after customer_id (and,
 // for a daily table, date and month, which every daily table has). A
-// recent table is a daily one holding only its last googleAdsRecentDays
-// days.
+// recent table is a daily one holding only its last recent days
+// (GoogleAdsSettings.recentDays).
 type googleAdsTable struct {
 	name, from, where string
 	key               []string
 	columns           []googleAdsColumn
 	daily, recent     bool
+	// dated is the field a daily table's day is read from (its first ten
+	// characters): segments.date when empty.
+	dated string
+	// served are the days Google serves the table back, past which it is
+	// read from no further (0: googleAdsRetainedMonths months).
+	served int
+	// restated are the days a change read reads again (0: googleAdsRestatedDays).
+	restated int
+	// eachDay reads one day a query (click_view takes a single day's filter).
+	eachDay bool
+	// events reads change_event: a range of its times a query, at most
+	// googleAdsEventLimit rows each, split while a range reaches it.
+	events bool
+	// observed is a daily table of entities as they are: its date is the
+	// UTC day a read observed them, and a read keeps the earlier days'.
+	observed bool
+}
+
+// restatedDays are the days a change read of t reads again.
+func (t googleAdsTable) restatedDays() int { return cmp.Or(t.restated, googleAdsRestatedDays) }
+
+// floor is the first day a read of t asks Google for.
+func (t googleAdsTable) floor(today time.Time) time.Time {
+	if t.served > 0 {
+		return today.AddDate(0, 0, -t.served+googleAdsFloorMargin)
+	}
+	return googleAdsFloor(today)
 }
 
 // googleAdsMetrics are the metrics of the campaign, ad group, ad and
@@ -405,6 +479,13 @@ var googleAdsTables = []googleAdsTable{
 		{"start_date_time", "campaign.start_date_time", googleAdsText}, {"end_date_time", "campaign.end_date_time", googleAdsText},
 		{"budget_id", "campaign.campaign_budget", googleAdsResourceID},
 		{"budget_amount_micros", "campaign_budget.amount_micros", googleAdsInteger},
+		// Its portfolio bidding strategy ("" for its own), and its own
+		// strategy's targets.
+		{"bidding_strategy_id", "campaign.bidding_strategy", googleAdsResourceID},
+		{"target_cpa_micros", "campaign.target_cpa.target_cpa_micros", googleAdsInteger},
+		{"target_roas", "campaign.target_roas.target_roas", googleAdsNumber},
+		{"maximize_conversions_target_cpa_micros", "campaign.maximize_conversions.target_cpa_micros", googleAdsInteger},
+		{"maximize_conversion_value_target_roas", "campaign.maximize_conversion_value.target_roas", googleAdsNumber},
 	}},
 	{name: "ad_groups", from: "ad_group", key: []string{"ad_group_id"}, columns: []googleAdsColumn{
 		{"ad_group_id", "ad_group.id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey},
@@ -470,8 +551,90 @@ var googleAdsTables = []googleAdsTable{
 			{"ad_group_id", "ad_group.id", googleAdsKey}, {"criterion_id", "ad_group_criterion.criterion_id", googleAdsKey},
 			{"label_id", "ad_group_criterion_label.label", googleAdsResourceID},
 		}},
+	// The account's assets (texts, images, videos, sitelinks), then each
+	// campaign's, under each field it serves in.
+	{name: "assets", from: "asset", key: []string{"asset_id"}, columns: []googleAdsColumn{
+		{"asset_id", "asset.id", googleAdsKey}, {"name", "asset.name", googleAdsText}, {"type", "asset.type", googleAdsText},
+		{"text", "asset.text_asset.text", googleAdsText}, {"final_urls", "asset.final_urls", googleAdsStrings},
+		{"image_url", "asset.image_asset.full_size.url", googleAdsText},
+		{"youtube_video_id", "asset.youtube_video_asset.youtube_video_id", googleAdsText},
+	}},
+	{name: "campaign_assets", from: "campaign_asset", key: []string{"campaign_id", "asset_id", "field_type"}, columns: []googleAdsColumn{
+		{"campaign_id", "campaign.id", googleAdsKey}, {"asset_id", "campaign_asset.asset", googleAdsResourceID},
+		{"field_type", "campaign_asset.field_type", googleAdsKey}, {"status", "campaign_asset.status", googleAdsText},
+	}},
+	// Portfolio bidding strategies, which campaigns share
+	// (campaigns.bidding_strategy_id), with their targets.
+	{name: "bidding_strategies", from: "bidding_strategy", key: []string{"bidding_strategy_id"}, columns: []googleAdsColumn{
+		{"bidding_strategy_id", "bidding_strategy.id", googleAdsKey}, {"name", "bidding_strategy.name", googleAdsText},
+		{"type", "bidding_strategy.type", googleAdsText}, {"status", "bidding_strategy.status", googleAdsText},
+		{"campaign_count", "bidding_strategy.campaign_count", googleAdsInteger},
+		{"target_cpa_micros", "bidding_strategy.target_cpa.target_cpa_micros", googleAdsInteger},
+		{"target_roas", "bidding_strategy.target_roas.target_roas", googleAdsNumber},
+		{"maximize_conversions_target_cpa_micros", "bidding_strategy.maximize_conversions.target_cpa_micros", googleAdsInteger},
+		{"maximize_conversion_value_target_roas", "bidding_strategy.maximize_conversion_value.target_roas", googleAdsNumber},
+	}},
+	// The audiences campaigns target or exclude (user lists, interests,
+	// custom and combined audiences), whose days campaign_audience_daily holds.
+	{name: "campaign_audiences", from: "campaign_criterion",
+		where: "campaign_criterion.type IN ('USER_LIST', 'USER_INTEREST', 'CUSTOM_AUDIENCE', 'COMBINED_AUDIENCE', 'AUDIENCE')",
+		key:   []string{"campaign_id", "criterion_id"}, columns: []googleAdsColumn{
+			{"campaign_id", "campaign.id", googleAdsKey}, {"criterion_id", "campaign_criterion.criterion_id", googleAdsKey},
+			{"type", "campaign_criterion.type", googleAdsText}, {"display_name", "campaign_criterion.display_name", googleAdsText},
+			{"status", "campaign_criterion.status", googleAdsText}, {"negative", "campaign_criterion.negative", googleAdsBoolean},
+			{"bid_modifier", "campaign_criterion.bid_modifier", googleAdsNumber},
+		}},
+	// Google's recommendations as they stand, with what each is expected
+	// to change.
+	{name: "recommendations", from: "recommendation", key: []string{"recommendation_id"}, columns: []googleAdsColumn{
+		{"recommendation_id", "recommendation.resource_name", googleAdsName}, {"type", "recommendation.type", googleAdsText},
+		{"campaign_id", "recommendation.campaign", googleAdsResourceID}, {"ad_group_id", "recommendation.ad_group", googleAdsResourceID},
+		{"dismissed", "recommendation.dismissed", googleAdsBoolean},
+		{"base_impressions", "recommendation.impact.base_metrics.impressions", googleAdsNumber},
+		{"potential_impressions", "recommendation.impact.potential_metrics.impressions", googleAdsNumber},
+		{"base_clicks", "recommendation.impact.base_metrics.clicks", googleAdsNumber},
+		{"potential_clicks", "recommendation.impact.potential_metrics.clicks", googleAdsNumber},
+		{"base_cost_micros", "recommendation.impact.base_metrics.cost_micros", googleAdsInteger},
+		{"potential_cost_micros", "recommendation.impact.potential_metrics.cost_micros", googleAdsInteger},
+		{"base_conversions", "recommendation.impact.base_metrics.conversions", googleAdsNumber},
+		{"potential_conversions", "recommendation.impact.potential_metrics.conversions", googleAdsNumber},
+		{"base_conversions_value", "recommendation.impact.base_metrics.conversions_value", googleAdsNumber},
+		{"potential_conversions_value", "recommendation.impact.potential_metrics.conversions_value", googleAdsNumber},
+	}},
+	// The budgets as each day's read found them: date is that UTC day, so
+	// a change of a budget shows from the first day a read found it.
+	{name: "campaign_budgets", from: "campaign_budget", key: []string{"budget_id", "date"}, daily: true, observed: true,
+		columns: []googleAdsColumn{
+			{"budget_id", "campaign_budget.id", googleAdsKey}, {"name", "campaign_budget.name", googleAdsText},
+			{"amount_micros", "campaign_budget.amount_micros", googleAdsInteger},
+			{"total_amount_micros", "campaign_budget.total_amount_micros", googleAdsInteger},
+			{"delivery_method", "campaign_budget.delivery_method", googleAdsText}, {"period", "campaign_budget.period", googleAdsText},
+			{"explicitly_shared", "campaign_budget.explicitly_shared", googleAdsBoolean},
+			{"status", "campaign_budget.status", googleAdsText}, {"type", "campaign_budget.type", googleAdsText},
+			{"reference_count", "campaign_budget.reference_count", googleAdsInteger},
+		}},
 	{name: "campaign_daily", from: "campaign", key: []string{"campaign_id", "date"}, daily: true,
 		columns: append([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics...)},
+	// A campaign's days by device: a day's devices add up to the campaign's
+	// day.
+	{name: "campaign_device_daily", from: "campaign", key: []string{"campaign_id", "device", "date"}, daily: true,
+		columns: append([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey}, {"device", "segments.device", googleAdsKey}},
+			googleAdsMetrics...)},
+	// A campaign's days by the country and region of its users, where they
+	// were (LOCATION_OF_PRESENCE) apart from where they showed interest in
+	// (AREA_OF_INTEREST); region "" where Google names none.
+	{name: "geographic_daily", from: "geographic_view",
+		key: []string{"campaign_id", "country_criterion_id", "location_type", "region_criterion_id", "date"}, daily: true, recent: true,
+		columns: append([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey},
+			{"country_criterion_id", "geographic_view.country_criterion_id", googleAdsKey},
+			{"location_type", "geographic_view.location_type", googleAdsKey},
+			{"region_criterion_id", "segments.geo_target_region", googleAdsResourceID}}, googleAdsMetrics...)},
+	// A campaign's days by the audience it targets (campaign_audiences),
+	// counting what reached the audience, never who is in it.
+	{name: "campaign_audience_daily", from: "campaign_audience_view", key: []string{"campaign_id", "criterion_id", "date"},
+		daily: true, recent: true,
+		columns: append([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey},
+			{"criterion_id", "campaign_audience_view.resource_name", googleAdsResourceID}}, googleAdsMetrics...)},
 	{name: "ad_group_daily", from: "ad_group", key: []string{"ad_group_id", "date"}, daily: true,
 		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey}},
 			googleAdsMetrics...)},
@@ -527,6 +690,30 @@ var googleAdsTables = []googleAdsTable{
 			{"all_conversions_value", "metrics.all_conversions_value", googleAdsAmount},
 			{"conversions_by_conversion_date", "metrics.conversions_by_conversion_date", googleAdsAmount},
 		}},
+	// Each click Google tied to a GCLID, by the day it was made, for joining
+	// a storefront's landing-page GCLIDs to campaigns: the GCLID is kept as
+	// its SHA-256 alone (hash the landing page's the same way). Google
+	// serves 90 days, one day a query; clicks don't restate, so a change
+	// read reads its last 3 days again.
+	{name: "clicks", from: "click_view", key: []string{"gclid_sha256", "date"}, daily: true, recent: true, served: 90, restated: 3, eachDay: true,
+		columns: []googleAdsColumn{
+			{"gclid_sha256", "click_view.gclid", googleAdsDigest}, {"campaign_id", "campaign.id", googleAdsKey},
+			{"ad_group_id", "ad_group.resource_name", googleAdsResourceID}, {"ad_id", "click_view.ad_group_ad", googleAdsResourceID},
+			{"keyword_criterion_id", "click_view.keyword", googleAdsResourceID}, {"clicks", "metrics.clicks", googleAdsCount},
+		}},
+	// What changed in the account, when, through what and on which campaign
+	// and ad group, with the fields it changed: never who changed it or the
+	// values. Google serves 30 days, so older ones are kept from earlier
+	// reads; date is the change's day in the account's time zone.
+	{name: "change_events", from: "change_event", key: []string{"event_id", "date"}, daily: true, dated: "change_event.change_date_time",
+		served: 30, restated: 2, events: true, columns: []googleAdsColumn{
+			{"event_id", "change_event.resource_name", googleAdsName}, {"changed_at", "change_event.change_date_time", googleAdsText},
+			{"resource_type", "change_event.change_resource_type", googleAdsText},
+			{"resource_id", "change_event.change_resource_name", googleAdsResourceID},
+			{"operation", "change_event.resource_change_operation", googleAdsText}, {"client_type", "change_event.client_type", googleAdsText},
+			{"campaign_id", "change_event.campaign", googleAdsResourceID}, {"ad_group_id", "change_event.ad_group", googleAdsResourceID},
+			{"changed_fields", "change_event.changed_fields", googleAdsFieldMask},
+		}},
 }
 
 // googleAdsForeignKeys tie every table to its account and its campaign,
@@ -562,6 +749,20 @@ var googleAdsForeignKeys = map[string][]ForeignKey{
 		foreignKey("ad_group_id", "ad_groups", "ad_group_id")},
 	"conversions_daily": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id"),
 		foreignKey("conversion_action_id", "conversion_actions", "conversion_action_id")},
+	"assets": {foreignKey("customer_id", "customers", "customer_id")},
+	"campaign_assets": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id"),
+		foreignKey("asset_id", "assets", "asset_id")},
+	"bidding_strategies": {foreignKey("customer_id", "customers", "customer_id")},
+	"campaign_audiences": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id")},
+	"recommendations":    {foreignKey("customer_id", "customers", "customer_id")},
+	"campaign_budgets":   {foreignKey("customer_id", "customers", "customer_id")},
+	"campaign_device_daily": {foreignKey("customer_id", "customers", "customer_id"),
+		foreignKey("campaign_id", "campaigns", "campaign_id")},
+	"geographic_daily": {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id")},
+	"campaign_audience_daily": append([]ForeignKey{foreignKey("customer_id", "customers", "customer_id")},
+		googleAdsKeyTo("campaign_audiences", "campaign_id", "criterion_id")...),
+	"clicks":        {foreignKey("customer_id", "customers", "customer_id"), foreignKey("campaign_id", "campaigns", "campaign_id")},
+	"change_events": {foreignKey("customer_id", "customers", "customer_id")},
 }
 
 // googleAdsKeyTo is a foreign key over columns to table's columns of the
@@ -587,7 +788,11 @@ func googleAdsTableOf(name string) (googleAdsTable, bool) {
 func (t googleAdsTable) stored() []googleAdsColumn {
 	out := []googleAdsColumn{{"customer_id", "", googleAdsKey}}
 	if t.daily {
-		out = append(out, googleAdsColumn{"date", "segments.date", googleAdsKey}, googleAdsColumn{"month", "", googleAdsKey})
+		dated := cmp.Or(t.dated, "segments.date")
+		if t.observed {
+			dated = "" // the day it was read: filled in by row
+		}
+		out = append(out, googleAdsColumn{"date", dated, googleAdsDate}, googleAdsColumn{"month", "", googleAdsKey})
 	}
 	return append(out, t.columns...)
 }
@@ -603,16 +808,18 @@ func (t googleAdsTable) schema() Table {
 }
 
 // since is the first day of t's history: the history start, or for a
-// recent table the later of it and googleAdsRecentDays before today.
-func (t googleAdsTable) since(start, today time.Time) time.Time {
+// recent table the later of it and recent days before today.
+func (t googleAdsTable) since(start, today time.Time, recent int) time.Time {
 	if !t.recent {
 		return start
 	}
-	return slices.MaxFunc([]time.Time{start, today.AddDate(0, 0, -googleAdsRecentDays)}, time.Time.Compare)
+	return slices.MaxFunc([]time.Time{start, today.AddDate(0, 0, -recent)}, time.Time.Compare)
 }
 
 // query is the table's GAQL, over the days from from to to when it is
-// daily, and at most limit rows when limit is above 0.
+// daily (one day, from's, when it reads each day; for change events the
+// times from from to before to), and at most limit rows when limit is
+// above 0.
 func (t googleAdsTable) query(from, to time.Time, limit int) string {
 	var fields []string
 	for _, c := range t.stored() {
@@ -624,7 +831,16 @@ func (t googleAdsTable) query(from, to time.Time, limit int) string {
 	if t.where != "" {
 		where = append(where, t.where)
 	}
-	if t.daily {
+	switch {
+	case !t.daily || t.observed:
+	case t.eachDay:
+		where = append(where, fmt.Sprintf("segments.date = '%s'", from.Format(time.DateOnly)))
+	case t.events:
+		// from and to are times here (googleAdsClient.events): from from up
+		// to, not including, to.
+		where = append(where, fmt.Sprintf("%s >= '%s' AND %s < '%s'", t.dated, from.Format(time.DateTime), t.dated, to.Format(time.DateTime)))
+		limit = cmp.Or(limit, googleAdsEventLimit)
+	default:
 		where = append(where, fmt.Sprintf("segments.date BETWEEN '%s' AND '%s'", from.Format(time.DateOnly), to.Format(time.DateOnly)))
 	}
 	q := "SELECT " + strings.Join(fields, ", ") + " FROM " + t.from
@@ -657,6 +873,9 @@ func (t googleAdsTable) row(customer string, result map[string]any) (map[string]
 		row[c.name] = v
 	}
 	row["customer_id"] = customer
+	if t.observed {
+		row["date"] = googleAdsDay(googleAdsNow()).Format(time.DateOnly)
+	}
 	if t.daily {
 		row["month"] = row["date"].(string)[:7] // a key: googleAdsCell checked it is a day
 	}
@@ -705,12 +924,34 @@ func googleAdsCell(c googleAdsColumn, v any) (any, error) {
 		if v == nil || text == "" {
 			return nil, fmt.Errorf("a row has no %s", c.field)
 		}
-		if c.name == "date" {
-			if _, err := time.Parse(time.DateOnly, text); err != nil {
-				return nil, fmt.Errorf("a row's %s is not a day: %q", c.field, text)
+		return text, nil
+	case googleAdsDate:
+		text := googleAdsString(v)
+		if v == nil || text == "" {
+			return nil, fmt.Errorf("a row has no %s", c.field)
+		}
+		if _, err := time.Parse(time.DateOnly, text[:min(len(text), 10)]); err != nil {
+			return nil, fmt.Errorf("a row's %s is not a day: %q", c.field, text)
+		}
+		return text[:10], nil
+	case googleAdsName, googleAdsDigest:
+		text := googleAdsString(v)
+		if v == nil || text == "" {
+			return nil, fmt.Errorf("a row has no %s", c.field)
+		}
+		if c.value == googleAdsDigest {
+			sum := sha256.Sum256([]byte(text))
+			return hex.EncodeToString(sum[:]), nil
+		}
+		return text[strings.LastIndex(text, "/")+1:], nil
+	case googleAdsFieldMask:
+		out := []string{}
+		for _, path := range strings.Split(googleAdsString(v), ",") {
+			if path = strings.TrimSpace(path); path != "" {
+				out = append(out, path)
 			}
 		}
-		return text, nil
+		return out, nil
 	case googleAdsKeyOrNone:
 		return googleAdsString(v), nil
 	case googleAdsResourceID:
@@ -1361,11 +1602,19 @@ func (k *googleAdsKind) Discover(ctx context.Context, src Source) (Discovery, er
 }
 
 // preview is up to five rows of t from the first account, a daily table's
-// from its last 30 days.
+// from its last 30 days (or as many as Google serves of it), clicks'
+// from yesterday.
 func (c *googleAdsClient) preview(ctx context.Context, t googleAdsTable, s GoogleAdsSettings, today time.Time) ([]json.RawMessage, error) {
 	var out []json.RawMessage
 	customer := s.CustomerIDs[0]
-	err := c.search(ctx, customer, t.query(today.AddDate(0, 0, -googleAdsRestatedDays), today, 5), func(r map[string]any) error {
+	from, to := slices.MaxFunc([]time.Time{today.AddDate(0, 0, -googleAdsRestatedDays), t.floor(today)}, time.Time.Compare), today
+	switch {
+	case t.eachDay:
+		from = today.AddDate(0, 0, -1)
+	case t.events:
+		to = today.AddDate(0, 0, 1)
+	}
+	err := c.search(ctx, customer, t.query(from, to, 5), func(r map[string]any) error {
 		row, err := t.row(customer, r)
 		if err != nil {
 			return err
@@ -1429,8 +1678,11 @@ func (k *googleAdsKind) Sync(ctx context.Context, src Source, table Table, w Row
 // is written, moves it a day later (that day kept instead), a few times.
 func (c *googleAdsClient) read(ctx context.Context, t googleAdsTable, s GoogleAdsSettings, start time.Time, w RowWriter) error {
 	today := googleAdsDay(googleAdsNow())
-	start = t.since(start, today)
-	from := slices.MaxFunc([]time.Time{start, googleAdsFloor(today)}, time.Time.Compare)
+	if t.observed {
+		return c.observe(ctx, t, s, start, today, w)
+	}
+	start = t.since(start, today, s.recentDays())
+	from := slices.MaxFunc([]time.Time{start, t.floor(today)}, time.Time.Compare)
 	if err := googleAdsKeep(w, start, from); err != nil {
 		return err
 	}
@@ -1469,6 +1721,28 @@ func (c *googleAdsClient) read(ctx context.Context, t googleAdsTable, s GoogleAd
 	return nil
 }
 
+// observe reads an observed table: the stored days from the history
+// start to before today are kept, and every account's entities as they
+// are now are written as today's.
+func (c *googleAdsClient) observe(ctx context.Context, t googleAdsTable, s GoogleAdsSettings, start, today time.Time, w RowWriter) error {
+	if err := googleAdsKeep(w, start, today); err != nil {
+		return err
+	}
+	for _, customer := range s.CustomerIDs {
+		err := c.search(ctx, customer, t.query(time.Time{}, time.Time{}, 0), func(r map[string]any) error {
+			row, err := t.row(customer, r)
+			if err != nil {
+				return err
+			}
+			return w.Write(row)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // googleAdsKeep keeps a daily table's stored days from start to before
 // floor: by month where a whole month lies between them, else by day.
 func googleAdsKeep(w RowWriter, start, floor time.Time) error {
@@ -1490,9 +1764,23 @@ func googleAdsKeep(w RowWriter, start, floor time.Time) error {
 }
 
 // days reads t's rows of customer from from's day to to's, a calendar
-// quarter a query. A query whose answer is over Google's 64 MB splits its
-// days in two, down to one day, which then fails.
+// quarter a query (a day a query for a table read each day; change events
+// by ranges of time, events). A query whose answer is over Google's 64 MB
+// splits its days in two, down to one day, which then fails.
 func (c *googleAdsClient) days(ctx context.Context, t googleAdsTable, customer string, from, to time.Time, each func(map[string]any) error) error {
+	switch {
+	case t.eachDay:
+		// No day after today: Google serves clicks of days it has.
+		to = slices.MinFunc([]time.Time{to, googleAdsDay(googleAdsNow())}, time.Time.Compare)
+		for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
+			if err := c.span(ctx, t, customer, day, day, each); err != nil {
+				return err
+			}
+		}
+		return nil
+	case t.events:
+		return c.events(ctx, t, customer, from, to.AddDate(0, 0, 1), each)
+	}
 	for chunk := from; !chunk.After(to); {
 		quarter := time.Date(chunk.Year(), time.Month((int(chunk.Month())-1)/3*3+1), 1, 0, 0, 0, 0, time.UTC)
 		end := slices.MinFunc([]time.Time{quarter.AddDate(0, 3, -1), to}, time.Time.Compare)
@@ -1500,6 +1788,40 @@ func (c *googleAdsClient) days(ctx context.Context, t googleAdsTable, customer s
 			return err
 		}
 		chunk = end.AddDate(0, 0, 1)
+	}
+	return nil
+}
+
+// events reads t's change events of customer from from up to until. Google
+// returns at most googleAdsEventLimit a query and says nothing of more, so
+// a range that returns that many is read again as its two halves, down to
+// googleAdsEventFinest; one that still does fails the table alone rather
+// than store a range with changes left out. A range's rows are passed on
+// once it is read whole.
+func (c *googleAdsClient) events(ctx context.Context, t googleAdsTable, customer string, from, until time.Time, each func(map[string]any) error) error {
+	var rows []map[string]any
+	err := c.search(ctx, customer, t.query(from, until, 0), func(r map[string]any) error {
+		rows = append(rows, r)
+		return nil
+	})
+	switch {
+	case err != nil:
+		return err
+	case len(rows) >= googleAdsEventLimit && until.Sub(from) <= googleAdsEventFinest:
+		return tableLimit(nil, "table %s keeps what it held: Google Ads account %s made more than %d changes from %s to %s, "+
+			"more than Google returns of one range; it is read again at the next full read",
+			t.name, googleAdsShown(customer), googleAdsEventLimit-1, from.Format(time.DateTime), until.Format(time.DateTime))
+	case len(rows) >= googleAdsEventLimit:
+		mid := from.Add(until.Sub(from) / 2).Truncate(time.Second)
+		if err := c.events(ctx, t, customer, from, mid, each); err != nil {
+			return err
+		}
+		return c.events(ctx, t, customer, mid, until, each)
+	}
+	for _, r := range rows {
+		if err := each(r); err != nil {
+			return err
+		}
 	}
 	return nil
 }

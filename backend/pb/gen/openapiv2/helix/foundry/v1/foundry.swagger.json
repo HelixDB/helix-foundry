@@ -18058,9 +18058,14 @@
         "historyStart": {
           "type": "string",
           "description": "The first day of daily data to keep, YYYY-MM-DD; empty is two years\nbefore the connection is made."
+        },
+        "recentDays": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The days kept of the detailed daily reports (each ad's, keyword's,\nShopping product's, region's and audience's days, and clicks), 30 to\n1130; 0 is 90. Days Google no longer serves are kept from earlier\nsyncs; clicks are served for 90 days and change events for 30."
         }
       },
-      "description": "GoogleAdsConnectorConfig reads Google Ads accounts through the Google Ads\nAPI (REST, GAQL), signed in with the customer's own Google credential: a\nservice account's JSON key, or the authorized-user JSON of their own OAuth\nclient (client id, client secret and refresh token). The credential's\nGoogle Cloud project needs the Google Ads API with Explorer access or\nabove; no developer token is needed. It reads the accounts, campaigns, ad\ngroups, ads, keywords and conversion actions, and their daily metrics,\nsearch terms (Performance Max's too) and conversions from history_start:\nGoogle serves daily data for 37 months, so older days are kept only from\nearlier syncs. Plans that follow changes read the last 30 days again at\nevery sync, since conversions restate them."
+      "description": "GoogleAdsConnectorConfig reads Google Ads accounts through the Google Ads\nAPI (REST, GAQL), signed in with the customer's own Google credential: a\nservice account's JSON key, or the authorized-user JSON of their own OAuth\nclient (client id, client secret and refresh token). The credential's\nGoogle Cloud project needs the Google Ads API with Explorer access or\nabove; no developer token is needed. It reads the accounts, campaigns, ad\ngroups, ads, keywords, assets, audiences, bidding strategies, budgets,\nrecommendations and conversion actions, and their daily metrics (by\ndevice, region and audience too), search terms (Performance Max's too),\nclicks (their GCLIDs hashed), change events and conversions from history_start:\nGoogle serves daily data for 37 months, so older days are kept only from\nearlier syncs. Plans that follow changes read the last 30 days again at\nevery sync, since conversions restate them."
     },
     "v1GoogleDriveFolders": {
       "type": "object",

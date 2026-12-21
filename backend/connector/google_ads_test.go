@@ -2,6 +2,8 @@ package connector
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,6 +64,8 @@ type googleAdsFake struct {
 var googleAdsBetweenRE = regexp.MustCompile(`segments\.date BETWEEN '([0-9-]+)' AND '([0-9-]+)'`)
 var googleAdsFromRE = regexp.MustCompile(` FROM ([a-z_]+)`)
 var googleAdsLimitRE = regexp.MustCompile(` LIMIT (\d+)$`)
+var googleAdsOneDayRE = regexp.MustCompile(`segments\.date = '([0-9-]+)'`)
+var googleAdsChangedRE = regexp.MustCompile(`change_event\.change_date_time >= '([^']+)' AND change_event\.change_date_time < '([^']+)'`)
 
 func (f *googleAdsFake) serve() *googleAdsKind {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -148,15 +152,28 @@ func (f *googleAdsFake) search(customer, query string) string {
 	}
 	var rows []string
 	days := googleAdsBetweenRE.FindStringSubmatch(query)
+	if one := googleAdsOneDayRE.FindStringSubmatch(query); one != nil {
+		days = []string{one[0], one[1], one[1]}
+	}
+	changed := googleAdsChangedRE.FindStringSubmatch(query)
 	for _, raw := range f.results[customer][from[1]] {
 		var r struct {
 			Segments struct {
 				Date string `json:"date"`
 			} `json:"segments"`
+			ChangeEvent struct {
+				ChangeDateTime string `json:"changeDateTime"`
+			} `json:"changeEvent"`
 		}
 		_ = json.Unmarshal([]byte(raw), &r)
-		// A query of days reads rows of those days; any other, entities.
-		if days == nil && r.Segments.Date != "" || days != nil && (r.Segments.Date < days[1] || r.Segments.Date > days[2]) {
+		// A query of days reads rows of those days, one of times the
+		// changes of those times; any other, entities.
+		switch at := r.ChangeEvent.ChangeDateTime; {
+		case changed != nil:
+			if at < changed[1] || at >= changed[2] {
+				continue
+			}
+		case days == nil && r.Segments.Date != "" || days != nil && (r.Segments.Date < days[1] || r.Segments.Date > days[2]):
 			continue
 		}
 		rows = append(rows, raw)
@@ -195,7 +212,7 @@ func googleAdsAgency(t *testing.T) *googleAdsFake {
 			id, name, test)
 	}
 	day := func(date string, clicks int) string {
-		return fmt.Sprintf(`{"campaign":{"id":"9001"},"segments":{"date":%q},"metrics":{"impressions":"100","clicks":"%d","costMicros":"1230000","conversions":1.5}}`,
+		return fmt.Sprintf(`{"campaign":{"id":"9001"},"segments":{"date":%q,"device":"MOBILE"},"metrics":{"impressions":"100","clicks":"%d","costMicros":"1230000","conversions":1.5}}`,
 			date, clicks)
 	}
 	return &googleAdsFake{t: t, accessible: []string{"1111111111"}, results: map[string]map[string][]string{
@@ -228,6 +245,21 @@ func googleAdsAgency(t *testing.T) *googleAdsFake {
 			"ad_group_label":           {`{"adGroup":{"id":"501"},"adGroupLabel":{"label":"customers/2222222222/labels/42"}}`},
 			"ad_group_ad_label":        {`{"adGroup":{"id":"501"},"adGroupAd":{"ad":{"id":"7"}},"adGroupAdLabel":{"label":"customers/2222222222/labels/42"}}`},
 			"ad_group_criterion_label": {`{"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88"},"adGroupCriterionLabel":{"label":"customers/1111111111/labels/43"}}`},
+			"asset": {`{"asset":{"id":"61","type":"SITELINK","name":"Sale","finalUrls":["https://acme.example/sale"]}}`,
+				`{"asset":{"id":"62","type":"TEXT","textAsset":{"text":"Free returns"}}}`},
+			"campaign_asset": {`{"campaign":{"id":"9001"},"campaignAsset":{"asset":"customers/2222222222/assets/61","fieldType":"SITELINK","status":"ENABLED"}}`,
+				`{"campaign":{"id":"9001"},"campaignAsset":{"asset":"customers/2222222222/assets/62","fieldType":"HEADLINE","status":"ENABLED"}}`},
+			"bidding_strategy":       {`{"biddingStrategy":{"id":"808","name":"Shoes tCPA","type":"TARGET_CPA","status":"ENABLED","campaignCount":"2","targetCpa":{"targetCpaMicros":"4000000"}}}`},
+			"campaign_criterion":     {`{"campaign":{"id":"9001"},"campaignCriterion":{"criterionId":"555","type":"USER_LIST","displayName":"Past buyers","status":"ENABLED","bidModifier":1.2}}`},
+			"campaign_audience_view": {`{"campaign":{"id":"9001"},"campaignAudienceView":{"resourceName":"customers/2222222222/campaignAudienceViews/9001~555"},"segments":{"date":"2026-12-01"},"metrics":{"impressions":"30","clicks":"1","costMicros":"400000"}}`},
+			"geographic_view": {
+				`{"campaign":{"id":"9001"},"geographicView":{"countryCriterionId":"2826","locationType":"LOCATION_OF_PRESENCE"},"segments":{"date":"2026-12-01","geoTargetRegion":"geoTargetConstants/20339"},"metrics":{"impressions":"70","clicks":"2","costMicros":"830000"}}`,
+				`{"campaign":{"id":"9001"},"geographicView":{"countryCriterionId":"2826","locationType":"LOCATION_OF_PRESENCE"},"segments":{"date":"2026-12-01"},"metrics":{"impressions":"30","clicks":"1","costMicros":"400000"}}`,
+			},
+			"recommendation":  {`{"recommendation":{"resourceName":"customers/2222222222/recommendations/4091","type":"KEYWORD","campaign":"customers/2222222222/campaigns/9001","impact":{"baseMetrics":{"clicks":10,"costMicros":"1000000"},"potentialMetrics":{"clicks":14,"costMicros":"1500000"}}}}`},
+			"campaign_budget": {`{"campaignBudget":{"id":"77","name":"Brand","amountMicros":"5000000","deliveryMethod":"STANDARD","period":"DAILY","status":"ENABLED","referenceCount":"1"}}`},
+			"click_view":      {`{"campaign":{"id":"9001"},"adGroup":{"resourceName":"customers/2222222222/adGroups/501"},"clickView":{"gclid":"fake-gclid-1","adGroupAd":"customers/2222222222/adGroupAds/501~7","keyword":"customers/2222222222/adGroupCriteria/501~88"},"segments":{"date":"2026-12-01"},"metrics":{"clicks":"1"}}`},
+			"change_event":    {`{"changeEvent":{"resourceName":"customers/2222222222/changeEvents/1764583200000000~0~0","changeDateTime":"2026-12-01 10:00:00.000000","changeResourceType":"CAMPAIGN_BUDGET","changeResourceName":"customers/2222222222/campaignBudgets/77","resourceChangeOperation":"UPDATE","clientType":"GOOGLE_ADS_WEB_CLIENT","campaign":"customers/2222222222/campaigns/9001","changedFields":"amountMicros, deliveryMethod","userEmail":"someone@acme.example","oldResource":{"campaignBudget":{"amountMicros":"4000000"}},"newResource":{"campaignBudget":{"amountMicros":"5000000"}}}}`},
 			"search_term_view": {
 				`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"searchTermView":{"searchTerm":"red shoes sale","status":"NONE"},"segments":{"date":"2026-12-01","searchTermMatchType":"PHRASE","keyword":{"adGroupCriterion":"customers/2222222222/adGroupCriteria/501~88","info":{"text":"red shoes"}}},"metrics":{"clicks":"2"}}`,
 				`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"searchTermView":{"searchTerm":"shoes near me"},"segments":{"date":"2026-12-01","searchTermMatchType":"NEAR_EXACT"},"metrics":{"impressions":"3"}}`,
@@ -259,17 +291,21 @@ func TestGoogleAdsPrepare(t *testing.T) {
 		"authorized-user JSON, ids cleaned, sorted and once each": {user,
 			`{"login_customer_id":" 111-111-1111 ","customer_ids":["333-333-3333","2222222222","333 333 3333"],"history_start":"2022-06-01"}`,
 			`{"login_customer_id":"1111111111","customer_ids":["2222222222","3333333333"],"history_start":"2022-06-01"}`, ""},
-		"history today":                   {user, `{"history_start":"2026-12-14"}`, `{"history_start":"2026-12-14"}`, ""},
-		"not JSON":                        {"not json", `{}`, "", msgGoogleAdsCredential},
-		"a key of another type":           {`{"type":"external_account","audience":"x"}`, `{}`, "", msgGoogleAdsCredential},
-		"no refresh token":                {`{"type":"authorized_user","client_id":"1-x","client_secret":"s"}`, `{}`, "", msgGoogleAdsCredential},
-		"a service account without a key": {`{"type":"service_account","client_email":"a@b","private_key_id":"k"}`, `{}`, "", msgGoogleAdsCredential},
-		"a short customer id":             {user, `{"customer_ids":["123-456"]}`, "", `"123-456" is not one`},
-		"a login that is no id":           {user, `{"login_customer_id":"acme"}`, "", `"acme" is not one`},
-		"an unknown setting":              {user, `{"developer_token":"x"}`, "", "takes only its credential"},
-		"a day that isn't one":            {user, `{"history_start":"2022-13-01"}`, "", "YYYY-MM-DD"},
-		"a day after today":               {user, `{"history_start":"2026-12-15"}`, "", "between 2000-01-01 and today"},
-		"a day before 2000":               {user, `{"history_start":"1999-12-31"}`, "", "between 2000-01-01 and today"},
+		"history today":                            {user, `{"history_start":"2026-12-14"}`, `{"history_start":"2026-12-14"}`, ""},
+		"not JSON":                                 {"not json", `{}`, "", msgGoogleAdsCredential},
+		"a key of another type":                    {`{"type":"external_account","audience":"x"}`, `{}`, "", msgGoogleAdsCredential},
+		"no refresh token":                         {`{"type":"authorized_user","client_id":"1-x","client_secret":"s"}`, `{}`, "", msgGoogleAdsCredential},
+		"a service account without a key":          {`{"type":"service_account","client_email":"a@b","private_key_id":"k"}`, `{}`, "", msgGoogleAdsCredential},
+		"a short customer id":                      {user, `{"customer_ids":["123-456"]}`, "", `"123-456" is not one`},
+		"a login that is no id":                    {user, `{"login_customer_id":"acme"}`, "", `"acme" is not one`},
+		"an unknown setting":                       {user, `{"developer_token":"x"}`, "", "takes only its credential"},
+		"a day that isn't one":                     {user, `{"history_start":"2022-13-01"}`, "", "YYYY-MM-DD"},
+		"a day after today":                        {user, `{"history_start":"2026-12-15"}`, "", "between 2000-01-01 and today"},
+		"a day before 2000":                        {user, `{"history_start":"1999-12-31"}`, "", "between 2000-01-01 and today"},
+		"90 days of detailed reports, the default": {user, `{"history_start":"2026-01-01","recent_days":90}`, `{"history_start":"2026-01-01"}`, ""},
+		"400 days of detailed reports":             {user, `{"history_start":"2026-01-01","recent_days":400}`, `{"history_start":"2026-01-01","recent_days":400}`, ""},
+		"too few days of detailed reports":         {user, `{"recent_days":29}`, "", "keep between 30 and 1130 days"},
+		"more days than Google serves":             {user, `{"recent_days":1131}`, "", "keep between 30 and 1130 days"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := kind.Prepare(Source{Secret: tc.secret, Settings: json.RawMessage(tc.settings)})
@@ -322,9 +358,10 @@ func TestGoogleAdsDiscover(t *testing.T) {
 			t.Fatalf("settings = %s", d.Settings)
 		}
 		want := []string{"customers", "campaigns", "ad_groups", "asset_groups", "ads", "keywords", "conversion_actions",
-			"labels", "campaign_labels", "ad_group_labels", "ad_labels", "keyword_labels", "campaign_daily", "ad_group_daily",
-			"ad_daily", "keyword_daily", "search_terms_daily", "pmax_search_terms_daily", "shopping_product_daily",
-			"conversions_daily"}
+			"labels", "campaign_labels", "ad_group_labels", "ad_labels", "keyword_labels", "assets", "campaign_assets",
+			"bidding_strategies", "campaign_audiences", "recommendations", "campaign_budgets", "campaign_daily",
+			"campaign_device_daily", "geographic_daily", "campaign_audience_daily", "ad_group_daily", "ad_daily", "keyword_daily",
+			"search_terms_daily", "pmax_search_terms_daily", "shopping_product_daily", "conversions_daily", "clicks", "change_events"}
 		if !slices.Equal(tableNames(d), want) || len(d.Unavailable) != 0 || len(d.Warnings) != 0 {
 			t.Fatalf("tables = %v, unavailable = %v, warnings = %v", tableNames(d), d.Unavailable, d.Warnings)
 		}
@@ -337,13 +374,21 @@ func TestGoogleAdsDiscover(t *testing.T) {
 			t.Fatalf("conversions_daily foreign keys = %v", fks)
 		}
 		if p := findTable(t, d, "campaigns").Preview; len(p) != 1 ||
-			string(p[0]) != `{"bidding_strategy_type":null,"budget_amount_micros":5000000,"budget_id":"77","campaign_id":"9001","channel_sub_type":null,"channel_type":"SEARCH","customer_id":"2222222222","end_date_time":null,"name":"Brand","primary_status":null,"serving_status":null,"start_date_time":null,"status":"ENABLED"}` {
+			string(p[0]) != `{"bidding_strategy_id":"","bidding_strategy_type":null,"budget_amount_micros":5000000,"budget_id":"77","campaign_id":"9001","channel_sub_type":null,"channel_type":"SEARCH","customer_id":"2222222222","end_date_time":null,"maximize_conversion_value_target_roas":null,"maximize_conversions_target_cpa_micros":null,"name":"Brand","primary_status":null,"serving_status":null,"start_date_time":null,"status":"ENABLED","target_cpa_micros":null,"target_roas":null}` {
 			t.Fatalf("campaign preview = %s", p)
 		}
 		if p := findTable(t, d, "customers").Preview; len(p) != 1 || !strings.Contains(string(p[0]), `"manager_id":"1111111111"`) {
 			t.Fatalf("customer preview = %s", p)
 		}
 		// A daily preview reads the last 30 days: 2026-11-20 and 2026-12-14, not 2023.
+		for _, table := range d.Tables {
+			if table.Problem != "" {
+				t.Fatalf("%s: %s", table.Name, table.Problem)
+			}
+		}
+		if p := findTable(t, d, "change_events").Preview; len(p) != 1 || !strings.Contains(string(p[0]), `"event_id":"1764583200000000~0~0"`) {
+			t.Fatalf("change events preview = %s", p)
+		}
 		if p := findTable(t, d, "campaign_daily").Preview; len(p) != 2 {
 			t.Fatalf("campaign_daily preview = %s", p)
 		}
@@ -724,6 +769,179 @@ func TestGoogleAdsSync(t *testing.T) {
 		}
 	})
 
+	t.Run("a campaign's days by device add up to its day", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		device := func(name string, clicks, cost int) string {
+			return fmt.Sprintf(`{"campaign":{"id":"9001"},"segments":{"date":"2026-12-01","device":%q},"metrics":{"impressions":"50","clicks":"%d","costMicros":"%d"}}`,
+				name, clicks, cost)
+		}
+		f.results["2222222222"]["campaign"] = append(f.results["2222222222"]["campaign"],
+			device("MOBILE", 3, 700001), device("DESKTOP", 2, 529999))
+		sink, err := sync(t, f, "campaign_device_daily")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var clicks, cost float64
+		devices := map[string]bool{}
+		for _, r := range sink.rows {
+			if r["date"] == "2026-12-01" {
+				clicks, cost = clicks+r["clicks"].(float64), cost+r["cost_micros"].(float64)
+				devices[r["device"].(string)] = true
+			}
+		}
+		// The campaign's day is 5 clicks and 1,230,000 micros.
+		if clicks != 5 || cost != 1230000 || len(devices) != 2 {
+			t.Fatalf("devices %v: %v clicks, %v micros", devices, clicks, cost)
+		}
+		for _, a := range f.took() {
+			if strings.Contains(a, "FROM campaign ") && !strings.Contains(a, "segments.device") {
+				t.Fatalf("query without the device: %s", a)
+			}
+		}
+	})
+
+	t.Run("audiences, regions, assets and bidding strategies by their ids", func(t *testing.T) {
+		for table, want := range map[string]string{
+			"campaign_audiences":      `{"bid_modifier":1.2,"campaign_id":"9001","criterion_id":"555","customer_id":"2222222222","display_name":"Past buyers","negative":false,"status":"ENABLED","type":"USER_LIST"}`,
+			"campaign_audience_daily": `{"all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":1,"conversions":0,"conversions_value":0,"cost_micros":400000,"criterion_id":"555","customer_id":"2222222222","date":"2026-12-01","impressions":30,"interactions":0,"month":"2026-12","view_through_conversions":0}`,
+			"campaign_assets":         `{"asset_id":"61","campaign_id":"9001","customer_id":"2222222222","field_type":"SITELINK","status":"ENABLED"}`,
+			"assets":                  `{"asset_id":"61","customer_id":"2222222222","final_urls":["https://acme.example/sale"],"image_url":null,"name":"Sale","text":null,"type":"SITELINK","youtube_video_id":null}`,
+			"bidding_strategies":      `{"bidding_strategy_id":"808","campaign_count":2,"customer_id":"2222222222","maximize_conversion_value_target_roas":null,"maximize_conversions_target_cpa_micros":null,"name":"Shoes tCPA","status":"ENABLED","target_cpa_micros":4000000,"target_roas":null,"type":"TARGET_CPA"}`,
+			"recommendations":         `{"ad_group_id":"","base_clicks":10,"base_conversions":null,"base_conversions_value":null,"base_cost_micros":1000000,"base_impressions":null,"campaign_id":"9001","customer_id":"2222222222","dismissed":false,"potential_clicks":14,"potential_conversions":null,"potential_conversions_value":null,"potential_cost_micros":1500000,"potential_impressions":null,"recommendation_id":"4091","type":"KEYWORD"}`,
+		} {
+			sink, err := sync(t, googleAdsAgency(t), table)
+			if err != nil || len(sink.rows) == 0 || rowsOf(sink)[0] != want {
+				t.Fatalf("%s = %v, %v", table, rowsOf(sink), err)
+			}
+		}
+		sink, err := sync(t, googleAdsAgency(t), "geographic_daily")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var regions []string
+		for _, r := range sink.rows {
+			regions = append(regions, fmt.Sprint(r["country_criterion_id"], "/", r["region_criterion_id"], " ", r["clicks"]))
+		}
+		// A day Google names no region for is "" apart from the region's.
+		if !slices.Equal(regions, []string{"2826/20339 2", "2826/ 1"}) {
+			t.Fatalf("regions = %v", regions)
+		}
+	})
+
+	t.Run("a click keeps its GCLID as its SHA-256 alone, read a day a query from 90 days back", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		sink, err := sync(t, f, "clicks")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte("fake-gclid-1"))
+		want := `{"ad_group_id":"501","ad_id":"7","campaign_id":"9001","clicks":1,"customer_id":"2222222222","date":"2026-12-01","gclid_sha256":"` +
+			hex.EncodeToString(sum[:]) + `","keyword_criterion_id":"88","month":"2026-12"}`
+		if got := rowsOf(sink); !slices.Equal(got, []string{want}) {
+			t.Fatalf("clicks = %v", got)
+		}
+		var days []string
+		for _, a := range f.took() {
+			if !strings.Contains(a, "FROM click_view") || !strings.HasPrefix(a, "2222222222") {
+				continue
+			}
+			m := googleAdsOneDayRE.FindStringSubmatch(a)
+			if m == nil || strings.Contains(a, "BETWEEN") {
+				t.Fatalf("a click query of more than a day: %s", a)
+			}
+			days = append(days, m[1])
+		}
+		// From 88 days back (90 less the floor's margin) to today, none later.
+		if len(days) != 89 || days[0] != "2026-09-17" || days[88] != "2026-12-14" {
+			t.Fatalf("days = %d: %v ... %v", len(days), days[:1], days[len(days)-1:])
+		}
+		if len(sink.kept) != 2 || sink.kept[0] != "date=2026-09-15" || sink.kept[1] != "date=2026-09-16" {
+			t.Fatalf("kept = %v", sink.kept)
+		}
+	})
+
+	t.Run("change events keep no email or values, and a range Google fills is read again as its halves", func(t *testing.T) {
+		limit := googleAdsEventLimit
+		googleAdsEventLimit = 3
+		t.Cleanup(func() { googleAdsEventLimit = limit })
+		f := googleAdsAgency(t)
+		event := func(i int, at string) string {
+			return fmt.Sprintf(`{"changeEvent":{"resourceName":"customers/2222222222/changeEvents/%d~0~0","changeDateTime":%q,"changeResourceType":"AD","changeResourceName":"customers/2222222222/adGroupAds/501~7","resourceChangeOperation":"UPDATE","changedFields":"status"}}`, i, at)
+		}
+		events := f.results["2222222222"]["change_event"]
+		for i := range 4 {
+			events = append(events, event(i, fmt.Sprintf("2026-12-10 0%d:00:00.000000", i)))
+		}
+		f.results["2222222222"]["change_event"] = events
+		sink, err := sync(t, f, "change_events")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := rowsOf(sink)
+		if len(got) != 5 || got[0] != `{"ad_group_id":"","campaign_id":"9001","changed_at":"2026-12-01 10:00:00.000000","changed_fields":["amountMicros","deliveryMethod"],"client_type":"GOOGLE_ADS_WEB_CLIENT","customer_id":"2222222222","date":"2026-12-01","event_id":"1764583200000000~0~0","month":"2026-12","operation":"UPDATE","resource_id":"77","resource_type":"CAMPAIGN_BUDGET"}` {
+			t.Fatalf("events = %v", got)
+		}
+		ids := map[any]bool{}
+		for _, r := range sink.rows {
+			ids[r["event_id"]] = true
+		}
+		if len(ids) != 5 || strings.Contains(strings.Join(got, ""), "acme.example") || strings.Contains(strings.Join(got, ""), "4000000") {
+			t.Fatalf("events = %v", got)
+		}
+		var ranges int
+		for _, a := range f.took() {
+			if !strings.Contains(a, "FROM change_event") || !strings.HasPrefix(a, "2222222222") {
+				continue
+			}
+			ranges++
+			if !strings.HasSuffix(a, " LIMIT 3") {
+				t.Fatalf("a change query without Google's limit: %s", a)
+			}
+		}
+		if ranges < 3 {
+			t.Fatalf("%d ranges: the full one wasn't split", ranges)
+		}
+		if len(sink.kept) == 0 || sink.kept[len(sink.kept)-1] != "date=2026-11-15" {
+			t.Fatalf("kept = %v", sink.kept)
+		}
+	})
+
+	t.Run("changes past what Google returns of a minute fail their table alone", func(t *testing.T) {
+		limit := googleAdsEventLimit
+		googleAdsEventLimit = 2
+		t.Cleanup(func() { googleAdsEventLimit = limit })
+		f := googleAdsAgency(t)
+		for i := range 2 {
+			f.results["2222222222"]["change_event"] = append(f.results["2222222222"]["change_event"],
+				fmt.Sprintf(`{"changeEvent":{"resourceName":"customers/2222222222/changeEvents/%d~0~0","changeDateTime":"2026-12-10 03:00:00.%06d"}}`, i, i))
+		}
+		_, err := sync(t, f, "change_events")
+		var limited *TableLimitError
+		if !errors.As(err, &limited) || !strings.Contains(err.Error(), "more than 1 changes") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("budgets are today's as they are now, keeping earlier days", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		sink, err := sync(t, f, "campaign_budgets")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := `{"amount_micros":5000000,"budget_id":"77","customer_id":"2222222222","date":"2026-12-14","delivery_method":"STANDARD","explicitly_shared":false,"month":"2026-12","name":"Brand","period":"DAILY","reference_count":1,"status":"ENABLED","total_amount_micros":null,"type":null}`
+		if got := rowsOf(sink); !slices.Equal(got, []string{want}) {
+			t.Fatalf("budgets = %v", got)
+		}
+		for _, a := range f.took() {
+			if strings.Contains(a, "campaign_budget") && strings.Contains(a, "segments.date") {
+				t.Fatalf("a budget query of days: %s", a)
+			}
+		}
+		if last := sink.kept[len(sink.kept)-1]; sink.kept[0] != "date=2023-06-10" || last != "date=2026-12-13" {
+			t.Fatalf("kept = %v", sink.kept)
+		}
+	})
+
 	t.Run("a daily table reads from Google's floor a quarter a query and keeps the days before it", func(t *testing.T) {
 		f := googleAdsAgency(t)
 		sink, err := sync(t, f, "campaign_daily")
@@ -782,7 +1000,7 @@ func TestGoogleAdsSync(t *testing.T) {
 			t.Fatalf("spans = %v", spans)
 		}
 		for _, table := range googleAdsTables {
-			recent := slices.Contains([]string{"ad_daily", "keyword_daily", "shopping_product_daily"}, table.name)
+			recent := slices.Contains([]string{"ad_daily", "keyword_daily", "shopping_product_daily", "geographic_daily", "campaign_audience_daily", "clicks"}, table.name)
 			if table.recent != recent || table.schema().Windowed != recent || WindowedTable("google_ads", table.name) != recent {
 				t.Fatalf("%s: recent %t, windowed %t", table.name, table.recent, table.schema().Windowed)
 			}
@@ -794,8 +1012,8 @@ func TestGoogleAdsSync(t *testing.T) {
 		keyword, _ := googleAdsTableOf("keyword_daily")
 		campaign, _ := googleAdsTableOf("campaign_daily")
 		today, late, early := googleAdsDay(googleAdsToday), time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-		if keyword.since(late, today) != late || keyword.since(early, today) != today.AddDate(0, 0, -googleAdsRecentDays) ||
-			campaign.since(early, today) != early {
+		if keyword.since(late, today, googleAdsRecentDays) != late || keyword.since(early, today, googleAdsRecentDays) != today.AddDate(0, 0, -googleAdsRecentDays) ||
+			keyword.since(early, today, 400) != today.AddDate(0, 0, -400) || campaign.since(early, today, 30) != early {
 			t.Fatal("since doesn't take the later of the history start and the window")
 		}
 	})
@@ -1200,13 +1418,40 @@ func TestGoogleAdsEdges(t *testing.T) {
 	})
 
 	t.Run("a value that isn't what its column holds fails the read", func(t *testing.T) {
-		for column, v := range map[googleAdsColumn]any{
-			{"clicks", "metrics.clicks", googleAdsCount}:            "many",
-			{"conversions", "metrics.conversions", googleAdsAmount}: "lots",
-			{"date", "segments.date", googleAdsKey}:                 "yesterday",
+		for _, tc := range []struct {
+			column googleAdsColumn
+			value  any
+		}{
+			{googleAdsColumn{"clicks", "metrics.clicks", googleAdsCount}, "many"},
+			{googleAdsColumn{"conversions", "metrics.conversions", googleAdsAmount}, "lots"},
+			{googleAdsColumn{"date", "segments.date", googleAdsDate}, "yesterday"},
+			{googleAdsColumn{"date", "segments.date", googleAdsDate}, nil},
+			{googleAdsColumn{"event_id", "change_event.resource_name", googleAdsName}, ""},
+			{googleAdsColumn{"gclid_sha256", "click_view.gclid", googleAdsDigest}, nil},
 		} {
-			if _, err := googleAdsCell(column, v); err == nil {
-				t.Fatalf("%s = %v read", column.name, v)
+			if _, err := googleAdsCell(tc.column, tc.value); err == nil {
+				t.Fatalf("%s = %v read", tc.column.name, tc.value)
+			}
+		}
+	})
+
+	t.Run("a day is its first ten characters, a name after its last slash, a mask its paths", func(t *testing.T) {
+		for _, tc := range []struct {
+			column googleAdsColumn
+			value  any
+			want   string
+		}{
+			{googleAdsColumn{"date", "change_event.change_date_time", googleAdsDate}, "2026-12-01 10:00:00.5", `"2026-12-01"`},
+			{googleAdsColumn{"event_id", "change_event.resource_name", googleAdsName}, "customers/1/changeEvents/9~0~1", `"9~0~1"`},
+			{googleAdsColumn{"changed_fields", "change_event.changed_fields", googleAdsFieldMask}, "a, b.c,,", `["a","b.c"]`},
+			{googleAdsColumn{"changed_fields", "change_event.changed_fields", googleAdsFieldMask}, nil, `[]`},
+			{googleAdsColumn{"gclid_sha256", "click_view.gclid", googleAdsDigest}, "abc",
+				`"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"`},
+		} {
+			got, err := googleAdsCell(tc.column, tc.value)
+			raw, _ := json.Marshal(got)
+			if err != nil || string(raw) != tc.want {
+				t.Fatalf("%s of %v = %s, %v", tc.column.name, tc.value, raw, err)
 			}
 		}
 	})
