@@ -2064,6 +2064,47 @@ func TestAmazonSellerConnectorConfig(t *testing.T) {
 	}
 }
 
+// An eBay connector stores its App ID and history start; the Cert ID,
+// refresh token and signing key are sealed as one credential and never
+// come back, and all of them blank keep the stored one.
+func TestEbayConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	// Built here, so no scanner takes the fixtures for real credentials.
+	cert, token := "PRD-"+strings.Repeat("1b", 10), "v^1.1#i^1#r^1#"+strings.Repeat("Zz09", 6)+"wxyz"
+	cfg := func(cert, token string) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Ebay{Ebay: &foundryv1.EbayConnectorConfig{
+			ClientId: " Helix-Test-PRD-0a0a0a0a ", ClientSecret: cert, RefreshToken: token, HistoryStart: "2025-06-01"}}}
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, cfg(" "+cert+"\n", token+" "))
+	if err != nil || kind.Name() != "ebay" || kind.DisplayName() != "eBay" || secretless {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	if src.Secret != `{"client_secret":"`+cert+`","refresh_token":"`+token+`"}` {
+		t.Fatalf("secret was not sealed as one trimmed credential")
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"client_id":"Helix-Test-PRD-0a0a0a0a","history_start":"2025-06-01"}` || kind.Hint(src.Secret) != "v^1.1#…wxyz" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("ebay", settings)
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Ebay{Ebay: &foundryv1.EbayConnectorConfig{
+		ClientId: "Helix-Test-PRD-0a0a0a0a", HistoryStart: "2025-06-01"}}}
+	if err != nil || !proto.Equal(got, want) || got.GetEbay().GetClientSecret() != "" || got.GetEbay().GetRefreshToken() != "" ||
+		got.GetEbay().GetSigningPrivateKey() != "" || got.GetEbay().GetSigningJwe() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, src, _, _ := sourceFromProto(catalog, cfg("", " ")); src.Secret != "" {
+		t.Fatal("blank secrets did not keep the stored credential")
+	}
+	_, src, _, _ = sourceFromProto(catalog, cfg(cert, ""))
+	if _, err := kind.Prepare(src); err == nil || !strings.Contains(err.Error(), "together") {
+		t.Fatalf("a Cert ID without its refresh token = %v", err)
+	}
+	if _, err := configToProto("ebay", []byte("not json")); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+}
+
 // A SQL Server connector shares the database config: Prepare fills in port
 // 1433 and schema dbo, the password never comes back, and it refuses the
 // log capture it doesn't have and a named instance it can't dial.
