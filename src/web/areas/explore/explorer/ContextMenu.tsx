@@ -200,7 +200,12 @@ export function ContextMenu(props: ContextMenuProps) {
       done = true;
       if (!restoreFocus.current) return;
       const active = document.activeElement;
-      if (active && active !== document.body && !element?.contains(active))
+      if (
+        active &&
+        active !== document.body &&
+        !element?.contains(active) &&
+        !subRef.current?.contains(active)
+      )
         return;
       const back =
         previous &&
@@ -313,7 +318,8 @@ export function ContextMenu(props: ContextMenuProps) {
   })();
 
   // The Expand submenu goes beside the menu where it fits, else over it below the Expand row (phones),
-  // and is clamped to the viewport's height (it scrolls when there are many edge labels).
+  // and is clamped to the viewport's height (it scrolls when there are many edge labels). The menu is
+  // measured from its layout, not its paint: it may still be growing in from .96 when Expand opens.
   useLayoutEffect(() => {
     if (!subOpen) return;
     const sub = subRef.current;
@@ -322,8 +328,19 @@ export function ContextMenu(props: ContextMenuProps) {
     if (!sub || !element || !anchor) return;
     const viewportWidth = window.innerWidth;
     const viewportHeight = window.innerHeight;
-    const menuRect = element.getBoundingClientRect();
-    const anchorRect = anchor.getBoundingClientRect();
+    const menuRect = {
+      left: position.left,
+      top: position.top,
+      right: position.left + element.offsetWidth,
+    };
+    const anchorTop = position.top + element.clientTop + anchor.offsetTop;
+    const anchorRect = {
+      left: position.left + element.clientLeft + anchor.offsetLeft,
+      top: anchorTop,
+      width: anchor.offsetWidth,
+      height: anchor.offsetHeight,
+      bottom: anchorTop + anchor.offsetHeight,
+    };
     const width = sub.offsetWidth;
     const maxHeight = Math.max(0, viewportHeight - GUTTER * 2);
     const height = Math.min(
@@ -537,34 +554,39 @@ export function ContextMenu(props: ContextMenuProps) {
     );
   }
 
+  // The submenu is the menu's sibling, so the menu's scale as it grows or shrinks never moves it (a
+  // transformed ancestor would hold its fixed position).
   return (
-    <div
-      ref={menuRef}
-      role="menu"
-      aria-label={title}
-      onKeyDown={onMenuKeyDown}
-      onContextMenu={(event) => event.preventDefault()}
-      className={cn(
-        MENU_SURFACE,
-        "ex-context-menu",
-        !position.ready && "is-measuring",
-      )}
-      style={{
-        left: position.left,
-        top: position.top,
-        transformOrigin: position.origin,
-      }}
-    >
-      <div className="ex-menu-title ex-truncate" title={title}>
-        {title}
+    <>
+      <div
+        ref={menuRef}
+        role="menu"
+        aria-label={title}
+        onKeyDown={onMenuKeyDown}
+        onContextMenu={(event) => event.preventDefault()}
+        className={cn(
+          MENU_SURFACE,
+          "ex-context-menu",
+          !position.ready && "is-measuring",
+        )}
+        style={{
+          left: position.left,
+          top: position.top,
+          transformOrigin: position.origin,
+        }}
+      >
+        <div className="ex-menu-title ex-truncate" title={title}>
+          {title}
+        </div>
+        {body}
       </div>
-      {body}
       {node && subOpen && (
         <div
           ref={subRef}
           role="menu"
           aria-label="Expand"
           onKeyDown={onSubKeyDown}
+          onContextMenu={(event) => event.preventDefault()}
           className={cn(
             MENU_SURFACE,
             "ex-context-menu is-sub",
@@ -621,7 +643,7 @@ export function ContextMenu(props: ContextMenuProps) {
           ))}
         </div>
       )}
-    </div>
+    </>
   );
 }
 
