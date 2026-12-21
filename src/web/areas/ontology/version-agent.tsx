@@ -4,7 +4,6 @@ import {
   ArrowRight,
   Check,
   CircleHelp,
-  Copy,
   FileText,
   KeyRound,
   ListChecks,
@@ -18,7 +17,7 @@ import type {
   FoundryDocumentSet,
 } from "../../../shared/wfe";
 import {
-  Button,
+  CopyButton,
   ButtonLink,
   DataGrid,
   EmptyState,
@@ -1006,7 +1005,6 @@ export function AgentQuestions({
 
 /** The two files as the agent wrote them. */
 export function AgentToml({ bundle }: { bundle: AgentBundle }) {
-  const { notify } = useWorkspace();
   const [file, setFile] = useState("ontology");
   const source =
       file === "mappings" ? bundle.mappingsToml : bundle.ontologyToml,
@@ -1024,18 +1022,9 @@ export function AgentToml({ bundle }: { bundle: AgentBundle }) {
             { value: "mappings", label: "mappings.toml" },
           ]}
         />
-        <Button
-          size="sm"
-          icon={Copy}
-          onClick={() =>
-            navigator.clipboard
-              .writeText(source)
-              .then(() => notify(`Copied ${name}.`))
-              .catch(() => notify(`Couldn’t copy ${name}.`, true))
-          }
-        >
+        <CopyButton size="sm" text={source} what={name}>
           Copy
-        </Button>
+        </CopyButton>
       </div>
       {!parsed.ok && <ParseProblem file={name} error={parsed.error} raw />}
       <pre className="on-code on-code--file" aria-label={name}>

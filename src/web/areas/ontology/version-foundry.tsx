@@ -1,6 +1,5 @@
-import { ArrowRight, Copy, KeyRound, ListChecks } from "lucide-react";
-import { Button, DataGrid, EmptyState, Tag } from "../../kit";
-import { useWorkspace } from "../../ui";
+import { ArrowRight, KeyRound, ListChecks } from "lucide-react";
+import { CopyButton, DataGrid, EmptyState, Tag } from "../../kit";
 import { foundryGraph, type FoundryView } from "./model";
 import type { Sources } from "./sources";
 import { TypeCards } from "./version-parts";
@@ -199,24 +198,14 @@ export function FoundryJson({
 }: {
   definition: Record<string, unknown>;
 }) {
-  const { notify } = useWorkspace();
   const json = JSON.stringify(definition, null, 2);
   return (
     <div className="on-toml">
       <div className="on-graph-bar">
         <span className="on-muted">definition.json</span>
-        <Button
-          size="sm"
-          icon={Copy}
-          onClick={() =>
-            navigator.clipboard
-              .writeText(json)
-              .then(() => notify("Copied the definition."))
-              .catch(() => notify("Couldn’t copy the definition.", true))
-          }
-        >
+        <CopyButton size="sm" text={json} what="the definition">
           Copy
-        </Button>
+        </CopyButton>
       </div>
       <pre className="on-code on-code--file" aria-label="definition.json">
         <code>{json}</code>

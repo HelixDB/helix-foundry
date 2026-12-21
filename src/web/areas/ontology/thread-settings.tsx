@@ -54,7 +54,13 @@ export function ThreadSettings() {
           kind: "autoSettle",
           autoSettle: choice.value,
         })
-          .then(() => notify("Saved."))
+          .then(() =>
+            notify(
+              choice.label === "Off"
+                ? "Auto-settle turned off"
+                : `Threads now settle after ${choice.label}`,
+            ),
+          )
           .catch((e: unknown) => notify((e as Error).message, true));
       }}
       options={[...AUTO_SETTLE_CHOICES]}

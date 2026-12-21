@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Copy, Server } from "lucide-react";
+import { Server } from "lucide-react";
 import type { Connector } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { Button } from "../../kit";
+import { CopyButton } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { Callout } from "../ontology/parts";
 import { ProGate, isProRequired } from "../workspace/pro-gate";
@@ -160,13 +160,7 @@ export function GatewaySourceForm({
  * (gatewaySettings), each with Copy, then the connection's send tokens.
  */
 export function GatewaySetup({ source }: { source: Connector }) {
-  const { notify } = useWorkspace(),
-    settings = gatewaySettings(GATEWAY_URL, source.id);
-  const copy = (text: string, what: string) =>
-    navigator.clipboard
-      .writeText(text)
-      .then(() => notify(`Copied the gateway’s ${what}.`))
-      .catch(() => notify(`Couldn’t copy the gateway’s ${what}.`, true));
+  const settings = gatewaySettings(GATEWAY_URL, source.id);
   return (
     <section className="dc-event-send" aria-label="Set up your Helix Gateway">
       <Callout
@@ -249,27 +243,27 @@ export function GatewaySetup({ source }: { source: Connector }) {
       </Callout>
       <figure className="dc-policy" aria-label="Gateway config.json">
         <pre>{settings.config}</pre>
-        <Button
+        <CopyButton
           size="sm"
           variant="ghost"
-          icon={Copy}
           aria-label="Copy the gateway’s config.json"
-          onClick={() => void copy(settings.config, "config.json")}
+          text={settings.config}
+          what="the gateway’s config.json"
         >
           Copy
-        </Button>
+        </CopyButton>
       </figure>
       <figure className="dc-policy" aria-label="Gateway secrets.env">
         <pre>{settings.secrets}</pre>
-        <Button
+        <CopyButton
           size="sm"
           variant="ghost"
-          icon={Copy}
           aria-label="Copy the gateway’s secrets.env"
-          onClick={() => void copy(settings.secrets, "secrets.env")}
+          text={settings.secrets}
+          what="the gateway’s secrets.env"
         >
           Copy
-        </Button>
+        </CopyButton>
       </figure>
       <EventSourceTokens source={source} gateway />
     </section>

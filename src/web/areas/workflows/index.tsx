@@ -38,6 +38,7 @@ import type {
 import { trackEvent } from "../../analytics";
 import { ApiError } from "../../api";
 import {
+  CopyButton,
   Button,
   ConfirmDialog,
   DataGrid,
@@ -120,15 +121,6 @@ function useCrumbs(): Crumb[] {
     { label: ontologyName(ontology), to: paths.ontology(o) },
     { label: "Usage", to: paths.workflows(o) },
   ];
-}
-
-function useCopy() {
-  const { notify } = useWorkspace();
-  return (text: string, what: string) =>
-    navigator.clipboard
-      .writeText(text)
-      .then(() => notify(`Copied the ${what}.`))
-      .catch(() => notify(`Couldn’t copy the ${what}.`, true));
 }
 
 /**
@@ -574,8 +566,7 @@ export function WorkflowPage() {
   const own = partial.includes(o);
   const crumbs = useCrumbs(),
     navigate = useNavigate(),
-    qc = useQueryClient(),
-    copy = useCopy();
+    qc = useQueryClient();
   const workflow = useQuery(workflowQueries.workflow(ws, o, workflowId));
   const insights = useInsights(workflowId);
   // A gap or suggestion narrowing the runs to those that named it.
@@ -642,16 +633,14 @@ export function WorkflowPage() {
   const ran = Number(w.runs || 0) > 0;
   const data = insights.query.data;
   const copyPrompt = (
-    <Button
+    <CopyButton
       size="sm"
-      icon={Copy}
-      onClick={() => {
-        trackEvent("workflow_prompt_copied");
-        void copy(prompt, "prompt");
-      }}
+      text={prompt}
+      what="the prompt"
+      onCopied={() => trackEvent("workflow_prompt_copied")}
     >
       Copy prompt
-    </Button>
+    </CopyButton>
   );
   const connection = (
     <>
@@ -662,12 +651,12 @@ export function WorkflowPage() {
             value: (
               <span className="wf-id">
                 <code>{w.id}</code>
-                <Button
+                <CopyButton
                   size="sm"
                   variant="ghost"
-                  icon={Copy}
+                  text={w.id}
+                  what="the use case ID"
                   aria-label="Copy use case ID"
-                  onClick={() => void copy(w.id, "use case ID")}
                 />
               </span>
             ),

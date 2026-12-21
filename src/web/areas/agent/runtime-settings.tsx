@@ -1,7 +1,7 @@
 import "./agent.css";
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Laptop, LoaderCircle, Plus, Sparkles } from "lucide-react";
+import { Laptop, LoaderCircle, Plus, Sparkles } from "lucide-react";
 import type {
   AgentHelperRuntime,
   AgentRuntime,
@@ -12,6 +12,7 @@ import type {
 import { trackEvent } from "../../analytics";
 import { sentence } from "../../api";
 import {
+  CopyButton,
   Button,
   ConfirmDialog,
   Panel,
@@ -561,24 +562,18 @@ function UpdateCodex({
 
 /** A command to copy: never a token. */
 export function Command({ text, label }: { text: string; label: string }) {
-  const { notify } = useWorkspace();
   return (
     <figure className="ag-command" aria-label={label}>
       <pre>{text}</pre>
-      <Button
+      <CopyButton
         size="sm"
         variant="ghost"
-        icon={Copy}
+        text={text}
+        what={`the ${label}`}
         aria-label={`Copy ${label}`}
-        onClick={() =>
-          void navigator.clipboard
-            .writeText(text)
-            .then(() => notify("Copied the command."))
-            .catch(() => notify("Couldn’t copy the command.", true))
-        }
       >
         Copy
-      </Button>
+      </CopyButton>
     </figure>
   );
 }

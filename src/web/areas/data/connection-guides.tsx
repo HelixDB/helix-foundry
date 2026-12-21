@@ -1,8 +1,7 @@
 import type { ReactNode } from "react";
-import { Copy, Download } from "lucide-react";
+import { Download } from "lucide-react";
 import { LOCAL, SELF_HOSTED, TEAM } from "../../../shared/deployment";
-import { Button } from "../../kit";
-import { useWorkspace } from "../../ui";
+import { CopyButton, Button } from "../../kit";
 import {
   DATABASE_DEFAULTS,
   atlassianSite,
@@ -63,7 +62,6 @@ function HelixAddresses({
   cidr?: boolean;
   end?: string;
 }) {
-  const { notify } = useWorkspace();
   if (LOCAL) return <>this computer’s public IP address{end}</>;
   if (TEAM)
     return (
@@ -83,19 +81,14 @@ function HelixAddresses({
         </span>
       ))}
       {end}{" "}
-      <Button
+      <CopyButton
         size="sm"
         variant="ghost"
-        icon={Copy}
-        onClick={() =>
-          navigator.clipboard
-            .writeText(shown.join(", "))
-            .then(() => notify("Copied Helix’s addresses."))
-            .catch(() => notify("Couldn’t copy the addresses.", true))
-        }
+        text={shown.join(", ")}
+        what="Helix’s addresses"
       >
         Copy
-      </Button>
+      </CopyButton>
     </>
   );
 }

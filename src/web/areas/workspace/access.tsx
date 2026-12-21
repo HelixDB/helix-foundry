@@ -5,15 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
-import {
-  Bot,
-  Copy,
-  KeyRound,
-  Plus,
-  Shapes,
-  ShieldCheck,
-  Users,
-} from "lucide-react";
+import { Bot, KeyRound, Plus, Shapes, ShieldCheck, Users } from "lucide-react";
 import { FOUNDER } from "../../../shared/deployment";
 import type {
   CreateServiceCredentialResponse,
@@ -23,6 +15,7 @@ import type {
   WorkspaceMember,
 } from "../../../shared/wfe";
 import {
+  CopyButton,
   Button,
   ButtonLink,
   ConfirmDialog,
@@ -701,17 +694,12 @@ function Row({
 // ---------------------------------------------------------------- agents
 
 function NewKeyDialog({ onClose }: { onClose: () => void }) {
-  const { id, notify } = useWorkspace(),
+  const { id } = useWorkspace(),
     qc = useQueryClient();
   const [name, setName] = useState(""),
     [made, setMade] = useState<CreateServiceCredentialResponse>(),
     [pending, setPending] = useState(false),
     [error, setError] = useState("");
-  const copy = (token: string) =>
-    navigator.clipboard
-      .writeText(token)
-      .then(() => notify("Copied the key."))
-      .catch(() => notify("Couldn’t copy the key.", true));
   return (
     <Dialog
       title={
@@ -738,15 +726,15 @@ function NewKeyDialog({ onClose }: { onClose: () => void }) {
                 aria-label="Agent key"
                 value={made.token || ""}
               />
-              <Button
+              <CopyButton
                 size="sm"
                 variant="ghost"
-                icon={Copy}
+                text={made.token || ""}
+                what="the key"
                 aria-label="Copy agent key"
-                onClick={() => void copy(made.token || "")}
               >
                 Copy
-              </Button>
+              </CopyButton>
             </div>
             <small>
               Put it in your agent’s environment, never in a chat. Then choose

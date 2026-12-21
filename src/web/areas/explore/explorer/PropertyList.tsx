@@ -202,14 +202,26 @@ function VectorValue({ value }: { value: number[] }) {
       <button
         type="button"
         onClick={() => copy("vector", JSON.stringify(value))}
-        className={TEXT_BUTTON}
+        className={cn(TEXT_BUTTON, "hf-copy")}
+        data-copied={copied === "vector" ? "" : undefined}
       >
-        {copied === "vector" ? (
-          <Check aria-hidden="true" size={14} className="ex-ok" />
-        ) : (
-          <Copy aria-hidden="true" size={14} />
-        )}
-        {copied === "vector" ? "Copied" : "Copy"}
+        {/* Both labels hold the width, so nothing beside it moves. */}
+        <span className="hf-copy-swap">
+          <span
+            className="hf-copy-rest"
+            aria-hidden={copied === "vector" || undefined}
+          >
+            <Copy aria-hidden="true" size={14} />
+            Copy
+          </span>
+          <span
+            className="hf-copy-done"
+            aria-hidden={copied !== "vector" || undefined}
+          >
+            <Check aria-hidden="true" size={14} className="ex-ok" />
+            Copied
+          </span>
+        </span>
       </button>
     </div>
   );
