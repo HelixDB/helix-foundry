@@ -1007,7 +1007,9 @@ test("says a queued message already started when it starts while it is edited", 
       .getByRole("list", { name: "Queued messages" })
       .getByRole("listitem"),
     field = composer.getByRole("textbox", { name: "Queued message" }),
-    toast = page.getByRole("status").filter({ hasText: "already started" });
+    toast = page
+      .locator(".hf-toast:not([aria-hidden])")
+      .filter({ hasText: "already started" });
   for (const text of ["And Globex?", "And Initech?"]) {
     await box.fill(text);
     await box.press("Enter");
