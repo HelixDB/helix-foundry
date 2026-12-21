@@ -22,19 +22,19 @@ func TestMetaAdsMorePrepare(t *testing.T) {
 		return string(out), err
 	}
 	for settings, want := range map[string]string{
-		`{"history_start":"2026-01-01","breakdowns":["hourly"," region","hourly"]}`: `{"history_start":"2026-01-01","breakdowns":["region","hourly"]}`,
-		`{"history_start":"2026-01-01","breakdowns":[]}`:                            `{"history_start":"2026-01-01"}`,
+		`{"history_start":"2026-01-01","breakdowns":["hourly"," region","hourly"]}`:  `{"history_start":"2026-01-01","breakdowns":["region","hourly"]}`,
+		`{"history_start":"2026-01-01","breakdowns":[]}`:                             `{"history_start":"2026-01-01"}`,
 		`{"history_start":"2026-01-01","product_insights":true,"product_months":12}`: `{"history_start":"2026-01-01","product_insights":true,"product_months":12}`,
 		`{"history_start":"2026-01-01","product_insights":true,"product_months":2}`:  `{"history_start":"2026-01-01","product_insights":true}`,
 		`{"history_start":"2026-01-01","product_months":12}`:                         `{"history_start":"2026-01-01"}`,
-		`{"history_start":"2026-01-01","catalog_ids":[" 5502","5501","5502"]}`:        `{"history_start":"2026-01-01","catalog_ids":["5501","5502"]}`,
+		`{"history_start":"2026-01-01","catalog_ids":[" 5502","5501","5502"]}`:       `{"history_start":"2026-01-01","catalog_ids":["5501","5502"]}`,
 	} {
 		if got, err := prepare(settings); err != nil || got != want {
 			t.Errorf("%s: got %s, %v, want %s", settings, got, err, want)
 		}
 	}
 	for settings, want := range map[string]string{
-		`{"breakdowns":["dma"]}`: `"dma" is no breakdown this connector reads: choose region, device_platform, impression_device or hourly`,
+		`{"breakdowns":["dma"]}`:                        `"dma" is no breakdown this connector reads: choose region, device_platform, impression_device or hourly`,
 		`{"product_insights":true,"product_months":1}`:  "catalog product insights read 2 to 37 months",
 		`{"product_insights":true,"product_months":38}`: "catalog product insights read 2 to 37 months",
 		`{"catalog_ids":["Shop catalog"]}`:              `a product catalog id is its digits: "Shop catalog" isn't`,
