@@ -1486,11 +1486,14 @@ db.createUser({
         <p>
           Helix reads through the Google Ads API with your own Google
           credential, so it needs no developer token: the accounts, campaigns,
-          ad groups, ads, keywords and conversion actions, and their daily
-          metrics, search terms (Performance Max’s too) and conversions. It
-          syncs at most hourly, and each sync reads the last 30 days again,
-          since conversions arrive late. Google Ads serves 37 months of daily
-          data: days before that are kept only from earlier syncs.
+          ad groups, ads, keywords, conversion actions, assets, bidding
+          strategies, audiences, recommendations and budgets, and their daily
+          metrics (by device, region and audience too), search terms
+          (Performance Max’s too), conversions, clicks (each GCLID kept only as
+          its SHA-256) and the account’s change history. It syncs at most
+          hourly, and each sync reads the last 30 days again, since conversions
+          arrive late. Google Ads serves 37 months of daily data: days before
+          that are kept only from earlier syncs.
         </p>
         <ol>
           <li>

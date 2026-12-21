@@ -8962,7 +8962,7 @@ const googleAdsTables: {
     [
       "campaigns",
       ["campaign_id"],
-      "campaign_id name status serving_status primary_status channel_type channel_sub_type bidding_strategy_type start_date_time end_date_time budget_id budget_amount_micros",
+      "campaign_id name status serving_status primary_status channel_type channel_sub_type bidding_strategy_type start_date_time end_date_time budget_id budget_amount_micros bidding_strategy_id target_cpa_micros target_roas maximize_conversions_target_cpa_micros maximize_conversion_value_target_roas",
       {},
       false,
       14,
@@ -9048,12 +9048,90 @@ const googleAdsTables: {
       40,
     ],
     [
+      "assets",
+      ["asset_id"],
+      "asset_id name type text final_urls image_url youtube_video_id",
+      {},
+      false,
+      64,
+    ],
+    [
+      "campaign_assets",
+      ["campaign_id", "asset_id", "field_type"],
+      "campaign_id asset_id field_type status",
+      { campaign_id: "campaigns", asset_id: "assets" },
+      false,
+      118,
+    ],
+    [
+      "bidding_strategies",
+      ["bidding_strategy_id"],
+      "bidding_strategy_id name type status campaign_count target_cpa_micros target_roas maximize_conversions_target_cpa_micros maximize_conversion_value_target_roas",
+      {},
+      false,
+      3,
+    ],
+    [
+      "campaign_audiences",
+      ["campaign_id", "criterion_id"],
+      "campaign_id criterion_id type display_name status negative bid_modifier",
+      { campaign_id: "campaigns" },
+      false,
+      21,
+    ],
+    [
+      "recommendations",
+      ["recommendation_id"],
+      "recommendation_id type campaign_id ad_group_id dismissed base_impressions potential_impressions base_clicks potential_clicks base_cost_micros potential_cost_micros base_conversions potential_conversions base_conversions_value potential_conversions_value",
+      {},
+      false,
+      12,
+    ],
+    [
+      "campaign_budgets",
+      ["budget_id", "date"],
+      "budget_id name amount_micros total_amount_micros delivery_method period explicitly_shared status type reference_count",
+      {},
+      true,
+      14,
+    ],
+    [
       "campaign_daily",
       ["campaign_id", "date"],
       `campaign_id ${GOOGLE_ADS_METRICS}`,
       { campaign_id: "campaigns" },
       true,
       5110,
+    ],
+    [
+      "campaign_device_daily",
+      ["campaign_id", "device", "date"],
+      `campaign_id device ${GOOGLE_ADS_METRICS}`,
+      { campaign_id: "campaigns" },
+      true,
+      15330,
+    ],
+    [
+      "geographic_daily",
+      [
+        "campaign_id",
+        "country_criterion_id",
+        "location_type",
+        "region_criterion_id",
+        "date",
+      ],
+      `campaign_id country_criterion_id location_type region_criterion_id ${GOOGLE_ADS_METRICS}`,
+      { campaign_id: "campaigns" },
+      true,
+      18640,
+    ],
+    [
+      "campaign_audience_daily",
+      ["campaign_id", "criterion_id", "date"],
+      `campaign_id criterion_id ${GOOGLE_ADS_METRICS}`,
+      { campaign_id: "campaign_audiences", criterion_id: "campaign_audiences" },
+      true,
+      1890,
     ],
     [
       "ad_group_daily",
@@ -9116,6 +9194,22 @@ const googleAdsTables: {
       { campaign_id: "campaigns", conversion_action_id: "conversion_actions" },
       true,
       7402,
+    ],
+    [
+      "clicks",
+      ["gclid_sha256", "date"],
+      "gclid_sha256 campaign_id ad_group_id ad_id keyword_criterion_id clicks",
+      { campaign_id: "campaigns" },
+      true,
+      21470,
+    ],
+    [
+      "change_events",
+      ["event_id", "date"],
+      "event_id changed_at resource_type resource_id operation client_type campaign_id ad_group_id changed_fields",
+      {},
+      true,
+      412,
     ],
   ] as const
 ).map(([name, key, columns, links, daily, rows]) => ({
@@ -9197,11 +9291,19 @@ function prepareGoogleAds(
     "loginCustomerId",
     "customerIds",
     "historyStart",
+    "recentDays",
   ]);
   if (Object.keys(raw).some((k) => !known.has(k)))
     return invalid(
-      "this connector takes only its credential, its login customer ID, its account IDs and the first day of history to keep",
+      "this connector takes only its credential, its login customer ID, its account IDs, the first day of history to keep and the days of detailed reports to keep",
     );
+  // 90, the default, is stored as none.
+  const recentDays = Number(raw.recentDays || 0);
+  if (
+    recentDays &&
+    (!Number.isInteger(recentDays) || recentDays < 30 || recentDays > 1130)
+  )
+    return invalid("keep between 30 and 1130 days of the detailed reports");
   const id = (text: string, blank: boolean): string | SourceError => {
     const typed = String(text).trim(),
       digits = typed.replace(/[- ]/g, "");
@@ -9249,6 +9351,7 @@ function prepareGoogleAds(
         ...(login ? { loginCustomerId: login } : {}),
         ...(customerIds.length ? { customerIds } : {}),
         historyStart,
+        ...(recentDays && recentDays !== 90 ? { recentDays } : {}),
       },
     },
     secret,

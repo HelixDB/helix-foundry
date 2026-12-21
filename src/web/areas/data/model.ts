@@ -1724,7 +1724,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   [
     "google_ads",
     "Google Ads",
-    "Campaigns, ads, keywords and their daily metrics and search terms",
+    "Campaigns, ads, keywords, audiences and their daily metrics, search terms, clicks and changes",
     "applications",
   ],
   [
@@ -2610,6 +2610,8 @@ export type ConnectionForm =
       customerIds: string;
       // YYYY-MM-DD; blank is two years before the connection is made.
       historyStart: string;
+      // Days the detailed reports keep, 30 to 1130 (90 by default).
+      recentDays: string;
     }
   | {
       kind: "amazon_seller";
@@ -2837,6 +2839,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         loginCustomerId: "",
         customerIds: "",
         historyStart: "",
+        recentDays: "90",
       };
     case "dealhub":
       return { kind, instance: "", host: "", clientId: "", clientSecret: "" };
@@ -3239,6 +3242,7 @@ export function formFromConfig(
           : "",
         customerIds: (g.customerIds || []).map(googleAdsCustomer).join("\n"),
         historyStart: g.historyStart || "",
+        recentDays: String(g.recentDays || 90),
       };
     }
     case "s3": {
@@ -4117,13 +4121,16 @@ export function toConfig(
               : "",
         loginCustomerId = form.loginCustomerId.trim(),
         customerIds = form.customerIds.split(/[\s,]+/).filter(Boolean),
-        historyStart = form.historyStart.trim();
+        historyStart = form.historyStart.trim(),
+        // 90 is the WFE's default, sent as none.
+        recentDays = Number(form.recentDays) || 90;
       return {
         googleAds: {
           ...(credentialsJson ? { credentialsJson } : {}),
           ...(loginCustomerId ? { loginCustomerId } : {}),
           ...(customerIds.length ? { customerIds } : {}),
           ...(historyStart ? { historyStart } : {}),
+          ...(recentDays !== 90 ? { recentDays } : {}),
         },
       };
     }

@@ -1721,11 +1721,15 @@ export type MetaAdsConnectorConfig = {
 /**
  * v1GoogleAdsConnectorConfig: Google Ads accounts read through the Google
  * Ads API with the customer's own Google credential (no developer token):
- * the accounts, campaigns, ad groups, ads, keywords and conversion
- * actions, and their daily metrics, search terms and conversions from
- * `historyStart`. Google serves daily data for 37 months, so older days
- * are kept only from earlier syncs; plans that follow changes read the
- * last 30 days again at every sync.
+ * the accounts, campaigns, ad groups, ads, keywords, conversion actions,
+ * assets, bidding strategies, audiences, recommendations and a daily
+ * snapshot of budgets, and their daily metrics (by campaign, device,
+ * region and audience), search terms and conversions from
+ * `historyStart`, with each click's GCLID as its SHA-256 and the
+ * account's change events. Google serves daily data for 37 months, clicks
+ * for 90 days and change events for 30, so older days are kept only from
+ * earlier syncs; plans that follow changes read the last 30 days again at
+ * every sync.
  */
 export type GoogleAdsConnectorConfig = {
   // Write-only: a service account's JSON key, or authorized-user JSON
@@ -1740,6 +1744,9 @@ export type GoogleAdsConnectorConfig = {
   customerIds?: string[];
   // YYYY-MM-DD; empty is two years before the connection is made.
   historyStart?: string;
+  // The days the detailed reports (ads', keywords', products', regions',
+  // audiences' days and clicks) keep, 30 to 1130; unset is 90.
+  recentDays?: number;
 };
 /**
  * v1AmazonSellerConnectorConfig: a seller's Seller Central data in one

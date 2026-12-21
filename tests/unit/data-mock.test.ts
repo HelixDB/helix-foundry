@@ -2478,6 +2478,13 @@ describe("testing and creating", () => {
       expect(test(ads({ historyStart })).message).toBe(
         "the first day of history must be between 2000-01-01 and today",
       );
+    for (const recentDays of [29, 1131, 45.5])
+      expect(test(ads({ recentDays })).message).toBe(
+        "keep between 30 and 1130 days of the detailed reports",
+      );
+    expect(test(ads({ developerToken: "x" })).message).toBe(
+      "this connector takes only its credential, its login customer ID, its account IDs, the first day of history to keep and the days of detailed reports to keep",
+    );
 
     // The credential, by the header's words.
     const rejected = call("POST", `${base()}/connectors:test`, {
@@ -2566,7 +2573,20 @@ describe("testing and creating", () => {
         "ad_group_id+keyword_criterion_id+search_term+match_type+date",
       pmax_search_terms_daily: "campaign_id+search_term+date",
       shopping_product_daily: "campaign_id+ad_group_id+product_item_id+date",
+      campaign_assets: "campaign_id+asset_id+field_type",
+      campaign_budgets: "budget_id+date",
+      campaign_device_daily: "campaign_id+device+date",
+      geographic_daily:
+        "campaign_id+country_criterion_id+location_type+region_criterion_id+date",
+      campaign_audience_daily: "campaign_id+criterion_id+date",
+      clicks: "gclid_sha256+date",
+      change_events: "event_id+date",
     });
+    expect(links(direct, "campaign_audience_daily")).toEqual([
+      "customer_id>customers.customer_id",
+      "campaign_id>campaign_audiences.campaign_id",
+      "criterion_id>campaign_audiences.criterion_id",
+    ]);
     expect(links(direct, "ad_daily")).toEqual([
       "customer_id>customers.customer_id",
       "ad_group_id>ads.ad_group_id",
@@ -2607,6 +2627,13 @@ describe("testing and creating", () => {
     expect(
       create(ads({ credentialsJson: googleKey() }), "Ads key").secretHint,
     ).toBe("foundry@acme-data.iam.gserviceaccount.com…9f3a");
+    // Days of detailed reports are kept, 90 (the default) as none.
+    expect(
+      (create(ads({ recentDays: 400 }), "Ads 400").config as any).googleAds,
+    ).toMatchObject({ recentDays: 400 });
+    expect(
+      (create(ads({ recentDays: 90 }), "Ads 90").config as any).googleAds,
+    ).not.toHaveProperty("recentDays");
     syncOf(c.id, GLOBEX);
     vi.advanceTimersByTime(3000);
     const read = ok<{ connector: Connector }>(
@@ -2620,17 +2647,28 @@ describe("testing and creating", () => {
       "ad_labels",
       "ads",
       "asset_groups",
+      "assets",
+      "bidding_strategies",
+      "campaign_assets",
+      "campaign_audience_daily",
+      "campaign_audiences",
+      "campaign_budgets",
       "campaign_daily",
+      "campaign_device_daily",
       "campaign_labels",
       "campaigns",
+      "change_events",
+      "clicks",
       "conversion_actions",
       "conversions_daily",
       "customers",
+      "geographic_daily",
       "keyword_daily",
       "keyword_labels",
       "keywords",
       "labels",
       "pmax_search_terms_daily",
+      "recommendations",
       "search_terms_daily",
       "shopping_product_daily",
     ]);
