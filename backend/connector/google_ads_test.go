@@ -685,18 +685,18 @@ func TestGoogleAdsSync(t *testing.T) {
 			t.Fatal(err)
 		}
 		keys := map[string]bool{}
-		var clicks, cost int64
+		var clicks, cost float64
 		for _, r := range sink.rows {
 			key := fmt.Sprint(r["campaign_id"], "/", r["ad_group_id"], "/", r["product_item_id"], "/", r["date"])
 			if keys[key] {
 				t.Fatalf("two rows keyed %s", key)
 			}
 			keys[key] = true
-			clicks, cost = clicks+r["clicks"].(int64), cost+r["cost_micros"].(int64)
+			clicks, cost = clicks+r["clicks"].(float64), cost+r["cost_micros"].(float64)
 		}
 		want := map[string]bool{"9003/502/sku-red-9/2026-12-01": true, "9003/502//2026-12-01": true, "9004///2026-12-01": true, "9004//sku-red-9/2026-12-01": true}
 		if !maps.Equal(keys, want) || clicks != 16 || cost != 3310000 {
-			t.Fatalf("keys = %v, clicks = %d, cost = %d", keys, clicks, cost)
+			t.Fatalf("keys = %v, clicks = %v, cost = %v", keys, clicks, cost)
 		}
 	})
 

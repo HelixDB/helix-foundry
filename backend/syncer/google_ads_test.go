@@ -82,7 +82,15 @@ func (a *googleAdsAccount) serve(t *testing.T) string {
 				}
 			}
 		case strings.HasPrefix(from, "shopping_performance_view"):
-			rows = a.shopping
+			for _, row := range a.shopping {
+				var r struct {
+					Segments struct{ Date string } `json:"segments"`
+				}
+				_ = json.Unmarshal([]byte(row), &r)
+				if r.Segments.Date >= days[1] && r.Segments.Date <= days[2] {
+					rows = append(rows, row)
+				}
+			}
 		case from == "campaign":
 			rows = []string{fmt.Sprintf(`{"campaign":{"id":"9001","name":%q,"status":"ENABLED"}}`, a.name)}
 		case strings.HasPrefix(from, "keyword_view") && a.keywords:
