@@ -268,9 +268,19 @@
 .fd-split {
   display: grid;
   /* The side chat's share is the reader's (--fd-side, in percent, set by
-     founder-page.tsx), kept as the window changes; the main pane takes
-     the rest. */
-  grid-template-columns: minmax(0, 1fr) minmax(0, calc(var(--fd-side, 50) * 1%));
+     founder-page.tsx), held only where it leaves each chat its least width
+     (CHAT_MIN_WIDTH in founder-model.ts), half each where nothing can; the
+     main pane takes the rest. */
+  grid-template-columns:
+    minmax(0, 1fr)
+    minmax(
+      0,
+      clamp(
+        min(360px, 50%),
+        calc(var(--fd-side, 50) * 1%),
+        max(50%, 100% - 360px)
+      )
+    );
   min-width: 0;
 }
 .fd-split.is-single {

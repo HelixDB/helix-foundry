@@ -219,10 +219,15 @@ export function Splitter({
       aria-valuetext={valueText(now)}
       tabIndex={0}
       onFocus={(e) => {
-        // Bounds that hang on the room left are read again as it's reached.
-        const [lo, hi] = splitterBounds(min, max);
-        e.currentTarget.setAttribute("aria-valuemin", String(lo));
-        e.currentTarget.setAttribute("aria-valuemax", String(hi));
+        // Bounds that hang on the room left (unmeasured in the first
+        // render) are read again as it's reached, and the value within them.
+        const b = splitterBounds(min, max),
+          at = clampSplit(value, b, precision),
+          el = e.currentTarget;
+        el.setAttribute("aria-valuemin", String(b[0]));
+        el.setAttribute("aria-valuemax", String(b[1]));
+        el.setAttribute("aria-valuenow", String(at));
+        el.setAttribute("aria-valuetext", valueText(at));
       }}
       onPointerDown={(e) => {
         if (e.button !== 0 || drag.current) return;
@@ -274,12 +279,14 @@ export function Splitter({
       }}
       onLostPointerCapture={() => end(true)}
       onDoubleClick={() => {
+        // Against the value kept, not the render's reading of it, whose
+        // bounds may have been measured before there was room to measure.
         const to = clampSplit(
           defaultValue,
           splitterBounds(min, max),
           precision,
         );
-        if (to !== now) onCommit(to);
+        if (to !== value) onCommit(to);
       }}
       onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => {
         if (drag.current) return;
@@ -297,7 +304,7 @@ export function Splitter({
         e.preventDefault();
         e.currentTarget.setAttribute("aria-valuemin", String(b[0]));
         e.currentTarget.setAttribute("aria-valuemax", String(b[1]));
-        if (to !== now) onCommit(to);
+        if (to !== value) onCommit(to);
       }}
     />
   );
