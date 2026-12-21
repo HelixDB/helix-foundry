@@ -11,7 +11,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DatabaseZap, UserSearch } from "lucide-react";
 import * as toml from "smol-toml";
 import type * as wfe from "../../../shared/wfe";
-import { sentence, errorText } from "../../api";
+import { errorText } from "../../api";
 import { Button, ButtonLink, Select, Tag } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
@@ -137,7 +137,7 @@ export function RevisionEvidence({
             )}
             {FINDING_TEXT[finding.code]}
           </strong>
-          {finding.message && <p>{sentence(finding.message)}</p>}
+          {finding.message && <p>{refusalText(finding.message)}</p>}
         </div>
       ))}
       {result?.cards.map((card, i) => (

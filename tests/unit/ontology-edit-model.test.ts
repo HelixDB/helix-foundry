@@ -546,6 +546,13 @@ describe("refusals as people read them", () => {
     expect(edit.refusalText("Unknown identifier kind: phone.")).toBe(
       "Unknown identifier kind: phone.",
     );
+    // Either way it ends as a sentence does.
+    expect(
+      edit.refusalText("TimeInConstraint: today is allowed in rules"),
+    ).toBe("Today is allowed in rules.");
+    expect(edit.refusalText("the revision failed")).toBe(
+      "The revision failed.",
+    );
     // What validateEdit returns still has its code, for the tests and agent.
     expect(
       edit.validateEdit(bundle, { remove: { itemId: "link.signed_by" } }),

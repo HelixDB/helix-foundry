@@ -1,5 +1,5 @@
 import * as toml from "smol-toml";
-import { capitalised } from "../../api";
+import { capitalised, sentence } from "../../api";
 import type * as wfe from "../../../shared/wfe";
 import {
   EXPERIENCE_FIELDS,
@@ -417,14 +417,15 @@ export function batchEnrichmentRefusal(
  * refusalText("UnknownProp: amount."); // "amount isn't a property of this type."
  * refusalText("EnrichmentSharedOwner: current_title is already filled by contacts."); // "current_title is already filled by contacts."
  * refusalText("This item does not exist."); // as it is
+ * refusalText("a link can't change"); // "A link can't change."
  */
 export function refusalText(problem: string): string {
   const coded = /^([A-Z][A-Za-z]+): (.+)$/s.exec(problem);
-  if (!coded) return problem;
+  if (!coded) return sentence(problem);
   const [, code, rest] = coded;
   if (code === "UnknownProp")
     return `${rest.replace(/\.$/, "")} isn’t a property of this type.`;
-  return capitalised(rest);
+  return sentence(capitalised(rest));
 }
 
 /** What each of the engine's Revise findings is about, in words. */

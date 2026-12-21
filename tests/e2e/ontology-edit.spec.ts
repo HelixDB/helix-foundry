@@ -288,7 +288,14 @@ test("shows a no-load warn cap, then refuses an unmeasured rule and time constra
   await page
     .getByRole("button", { name: "Preview edits", exact: true })
     .click();
-  await expect(page.getByText("Validation", { exact: true })).toBeVisible();
+  const result = page.getByRole("region", { name: "Revision result" });
+  await expect(result).toContainText(
+    "constraint.time_check · Fails validation",
+  );
+  await expect(result).toContainText(
+    "Today is allowed in rules, but cannot be reached by a constraint.",
+  );
+  await expect(result).not.toContainText("TimeInConstraint");
   await expect(
     page.getByRole("button", { name: "Create version", exact: true }),
   ).toBeDisabled();
