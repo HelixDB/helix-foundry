@@ -3,18 +3,18 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { FolderOpen, Shapes } from "lucide-react";
 import type { OntologyEdit, OntologyVersion } from "../../../shared/wfe";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import {
   ButtonLink,
   EmptyState,
   Page,
   PageHeader,
+  RelativeTime,
   SkeletonText,
   StatusBadge,
   TabPanel,
   Tabs,
   Tag,
-  formatRelative,
   useTabParam,
   type TabItem,
 } from "../../kit";
@@ -166,7 +166,11 @@ export function VersionPage({ versionId }: { versionId: string }) {
   if (version.isPending)
     return (
       <Page>
-        <PageHeader breadcrumbs={crumbs} title="Version" />
+        <PageHeader
+          breadcrumbs={crumbs}
+          eyebrow="Ontology version"
+          loading={{ meta: true, actions: true }}
+        />
         <SkeletonText lines={6} />
       </Page>
     );
@@ -181,7 +185,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
               ? "This version doesn’t exist in this ontology"
               : "Couldn’t load this version"
           }
-          text={version.error?.message}
+          text={errorText(version.error)}
           action={<ButtonLink to={paths.versions(o)}>All versions</ButtonLink>}
         />
       </Page>
@@ -199,7 +203,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
       : [],
   );
   return (
-    <Page>
+    <Page className="on-tabbed">
       <PageHeader
         breadcrumbs={[...crumbs, { label: title }]}
         eyebrow="Ontology version"
@@ -214,7 +218,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
             <Tag>{formatLabel[r.format]}</Tag>
             <span>
               {sourceLabel(v.source)}{" "}
-              {v.createdAt && formatRelative(v.createdAt)}
+              {v.createdAt && <RelativeTime value={v.createdAt} />}
             </span>
             {sets.data && (
               <Tag icon={FolderOpen}>

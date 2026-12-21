@@ -25,10 +25,10 @@
   padding: 6px 10px 4px;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  font-family: var(--hf-font-mono);
-  font-weight: 500;
   line-height: 1.4;
-  letter-spacing: 0.05em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .wk-side-group ul {
@@ -87,6 +87,25 @@
   color: var(--hf-muted);
   font-size: var(--hf-text-sm);
 }
+/* A form's first field sits on the panel's padding. */
+.wk-field-first {
+  margin-top: 0;
+}
+/* A checkbox in a padded panel sits on the padding, and what it does sits
+   right under its words. */
+.wk-pad > .checkbox {
+  margin: 0;
+}
+.wk-pad > .checkbox + .wk-note,
+.wk-pad > .hf-single-keys .hf-single-keys-note {
+  padding-left: 24px;
+}
+.wk-pad > .hf-single-keys {
+  gap: var(--hf-space-1);
+}
+.wk-pad > .hf-single-keys .checkbox {
+  margin: 0;
+}
 /* A failed test: its line, then what the provider said, which may be a
    long unbroken string. */
 .wk-failed p {
@@ -137,10 +156,76 @@
   color: var(--hf-text-2);
   font-size: var(--hf-text-sm);
 }
+/* A quiet track, filled up to the value, and a raised thumb. */
 .wk-sliders input[type="range"] {
   width: 100%;
+  height: 20px;
+  min-height: 0;
   margin: 0;
-  accent-color: var(--hf-accent);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+}
+.wk-sliders input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--hf-accent) var(--wk-fill, 50%),
+    var(--hf-border-strong) var(--wk-fill, 50%)
+  );
+}
+.wk-sliders input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--hf-border-strong);
+}
+.wk-sliders input[type="range"]::-moz-range-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--hf-accent);
+}
+.wk-sliders input[type="range"]::-webkit-slider-thumb {
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border: 1px solid var(--hf-border-strong);
+  border-radius: 50%;
+  background: var(--hf-raised);
+  box-shadow: var(--hf-shadow-1);
+  appearance: none;
+  transition: transform 120ms var(--hf-ease);
+}
+.wk-sliders input[type="range"]::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--hf-border-strong);
+  border-radius: 50%;
+  background: var(--hf-raised);
+  box-shadow: var(--hf-shadow-1);
+}
+.wk-sliders input[type="range"]:active::-webkit-slider-thumb {
+  transform: scale(1.1);
+}
+.wk-sliders input[type="range"]:focus-visible {
+  outline: none;
+}
+.wk-sliders input[type="range"]:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 2px;
+}
+.wk-sliders input[type="range"]:focus-visible::-moz-range-thumb {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wk-sliders input[type="range"]::-webkit-slider-thumb {
+    transition: none;
+  }
 }
 .wk-sliders output {
   color: var(--hf-muted);
@@ -246,6 +331,31 @@
   flex: none;
   align-items: center;
   gap: var(--hf-space-1);
+}
+/* A member's row (members.tsx): Joined, the role and Remove each in a
+   slot of its own width, so they form columns whatever a row holds. */
+.wk-member.is-person .wk-member-joined {
+  width: 10.5rem;
+}
+.wk-member-slots {
+  display: grid;
+  grid-template-columns: 8rem 5rem;
+}
+.wk-member-role {
+  display: flex;
+  min-width: 0;
+}
+.wk-member-role .hf-select {
+  flex: 1;
+  min-width: 0;
+}
+.wk-member-remove {
+  justify-self: end;
+}
+@media (max-width: 640px) {
+  .wk-member-slots {
+    grid-template-columns: auto auto;
+  }
 }
 .wk-member-text small.wk-member-why {
   white-space: normal;
@@ -624,9 +734,66 @@
   color: var(--hf-muted);
   font-weight: 400;
 }
+.wk-roles {
+  margin-bottom: var(--hf-space-1);
+}
 .wk-roles td {
   min-width: 128px;
 }
+.wk-roles tbody tr:last-child > * {
+  border-bottom: 0;
+}
 .wk-roles-fixed {
-  color: var(--hf-muted);
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-base);
+}
+/* A phone: each area a block, its name over the three roles side by side,
+   each labelled, so nothing hides past the edge. */
+@media (max-width: 640px) {
+  .wk-roles {
+    overflow: visible;
+  }
+  .wk-roles table,
+  .wk-roles tbody {
+    display: block;
+    width: 100%;
+  }
+  .wk-roles thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .wk-roles tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--hf-space-1);
+    padding: var(--hf-space-15);
+    border-bottom: 1px solid var(--hf-border);
+  }
+  .wk-roles tr:last-child {
+    border-bottom: 0;
+  }
+  .wk-roles tr > * {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+  .wk-roles th[scope="row"] {
+    grid-column: 1 / -1;
+  }
+  .wk-roles td::before {
+    content: attr(data-role);
+    display: block;
+    margin-bottom: 4px;
+    color: var(--hf-muted);
+    font-size: var(--hf-text-xs);
+  }
+  .wk-roles-fixed {
+    display: flex;
+    align-items: center;
+    min-height: 36px;
+  }
 }

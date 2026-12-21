@@ -46,6 +46,32 @@ export function founderView(params: URLSearchParams): FounderView {
 /** Where Founder's page shows a thread to the side of its own. */
 export const SIDE_BY_SIDE = "(min-width: 1100px)";
 
+// The side chat's share of the two, in percent, as this browser chose by
+// the line between them (the main pane takes the rest), and the least
+// width either chat keeps.
+export const SIDE_SHARE_KEY = "foundry.founder.side.share",
+  SIDE_SHARE_DEFAULT = 50,
+  CHAT_MIN_WIDTH = 360;
+
+/**
+ * The side chat's share, in percent, that leaves each chat its least width
+ * in `width` pixels; with no room for both, half each.
+ *
+ * @example sideShareBounds(1000) // [36, 64]
+ */
+export function sideShareBounds(width: number): [number, number] {
+  const least = width > 0 ? Math.min(50, (CHAT_MIN_WIDTH / width) * 100) : 50;
+  return [Math.round(least * 10) / 10, Math.round((100 - least) * 10) / 10];
+}
+
+/** What localStorage holds: a share between 10 and 90, else the default. */
+export function storedSideShare(stored: string) {
+  const share = Number(stored);
+  return stored.trim() && Number.isFinite(share)
+    ? Math.min(90, Math.max(10, share))
+    : SIDE_SHARE_DEFAULT;
+}
+
 /**
  * The thread open to the side of the main pane (`?side=`), unless it is the
  * main pane's own chat.
@@ -160,50 +186,6 @@ export const threadsPollMs = (
   threads: readonly FoundryAgentThread[] | undefined,
 ) =>
   threads?.some((t) => t.live) ? THREADS_POLL_MS.live : THREADS_POLL_MS.idle;
-
-const MONTH_DAY = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-});
-const MONTH_DAY_YEAR = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-});
-
-/**
- * How long ago a thread last changed, as its row says it in a few
- * characters: "now" under a minute (and for a time ahead of the clock),
- * then minutes, hours, days and weeks ("5m", "2h", "1d", "3w"), and from
- * four weeks the day ("25 Nov", with its year when it isn't this one's);
- * "" for no time.
- *
- * @example
- * const now = new Date(2026, 11, 7, 12).getTime();
- * shortAgo(new Date(2026, 11, 7, 11, 55).toISOString(), now); // "5m"
- * shortAgo(new Date(2026, 11, 7, 10).toISOString(), now); // "2h"
- * shortAgo(new Date(2026, 10, 16, 12).toISOString(), now); // "3w"
- * shortAgo(new Date(2026, 10, 2, 12).toISOString(), now); // "2 Nov"
- * shortAgo(new Date(2025, 10, 25, 12).toISOString(), now); // "25 Nov 2025"
- */
-export function shortAgo(iso: string, now: number): string {
-  const t = iso ? Date.parse(iso) : NaN;
-  if (!Number.isFinite(t)) return "";
-  const minutes = Math.floor((now - t) / 60_000);
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d`;
-  if (days < 28) return `${Math.floor(days / 7)}w`;
-  const at = new Date(t);
-  return (
-    at.getFullYear() === new Date(now).getFullYear()
-      ? MONTH_DAY
-      : MONTH_DAY_YEAR
-  ).format(at);
-}
 
 // -------------------------------------------------------------- suggestions
 

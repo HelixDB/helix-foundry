@@ -2,9 +2,8 @@ import "./ask.css";
 import { useEffect, useMemo, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Copy } from "lucide-react";
-import { ApiError, sentence } from "../../api";
-import { Button, ButtonLink, SkeletonText } from "../../kit";
+import { ApiError, errorText } from "../../api";
+import { Button, ButtonLink, CopyButton, SkeletonText } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { readAccess } from "../workspace/access-model";
@@ -86,7 +85,7 @@ export default function InlineQuestion({
         <p className="ak-inline-note" role="alert">
           {gone
             ? "This question is gone."
-            : `This answer couldn’t be read. ${sentence(failed.message)}`}
+            : `This answer couldn’t be read. ${errorText(failed)}`}
           {!gone && (
             <Button
               size="sm"
@@ -130,19 +129,9 @@ export default function InlineQuestion({
           Open the full answer
         </ButtonLink>
         {copy && (
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={Copy}
-            onClick={() =>
-              void navigator.clipboard
-                .writeText(copy)
-                .then(() => me.notify("Copied the answer."))
-                .catch(() => me.notify("Couldn’t copy the answer.", true))
-            }
-          >
+          <CopyButton size="sm" variant="ghost" text={copy} what="the answer">
             Copy the answer
-          </Button>
+          </CopyButton>
         )}
       </div>
     </div>

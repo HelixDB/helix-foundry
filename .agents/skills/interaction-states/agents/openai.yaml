@@ -1,0 +1,3 @@
+interface:
+  display_name: "Interaction states"
+  short_description: "Hover, press, focus, loading, success and error states that every control answers with"

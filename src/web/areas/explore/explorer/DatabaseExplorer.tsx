@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -24,8 +25,9 @@ import {
 } from "../database-query";
 import { holds, type Scope } from "../load-scope";
 import { PanelContent, usePanelSlot, useShell } from "../../../shell/context";
-import { usePreview } from "../../../kit";
+import { Sheet, Splitter, readTime, usePreview } from "../../../kit";
 import { useCurrentTheme } from "../../../shell/theme";
+import { singleKeysOn } from "../../../shell/single-keys";
 import { trackEvent } from "../../../analytics";
 import { cn } from "./ui";
 import { excludes } from "./lib/exclusion";
@@ -42,6 +44,7 @@ import {
   type CanvasNotice,
 } from "./CanvasOverlays";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
+import { Flyout } from "./Flyout";
 import { ExplorerBar, ExplorerTools } from "./ExplorerBar";
 import { ExplorerSearch } from "./ExplorerSearch";
 import {
@@ -89,9 +92,12 @@ import {
   type ExpandOptions,
 } from "./useExplorerGraph";
 import {
+  CANVAS_MIN,
+  INSPECTOR_BOUNDS,
+  RAIL_BOUNDS,
+  inspectorOver,
   useCoarsePointer,
   usePane,
-  useSplitter,
   useViewportMode,
   type ViewportMode,
 } from "./useExplorerLayout";
@@ -164,11 +170,10 @@ export interface DatabaseExplorerProps {
 // The canvas only redraws for its own props; parent renders (search, inspector) shouldn't reach it.
 const MemoGraphCanvas = memo(GraphCanvas);
 
-const RAIL_BOUNDS = { min: 208, max: 400 };
-const INSPECTOR_BOUNDS = { min: 300, max: 520 };
+const RAIL_DEFAULT = 256,
+  INSPECTOR_DEFAULT = 360;
 const LAPTOP_INSPECTOR_WIDTH = 320;
 const DEGREE_DELAY_MS = 180;
-const FLASH_MS = 6000;
 const DEEP_LINK_SETTLE_MS = 1200;
 
 type MobileSheet = "labels" | "inspector" | null;
@@ -221,6 +226,7 @@ function pendingLabel(pending: ReadonlyMap<string, string>): string | null {
     return "Counting every relationship…";
   if (ops.includes("connect")) return "Connecting…";
   if (ops.includes("sample")) return "Loading a sample…";
+  if (ops.includes("more")) return "Showing more…";
   if (ops.includes("overview")) return "Counting labels…";
   return null;
 }
@@ -258,13 +264,6 @@ function graphShape(graph: {
     isolated: graph.nodes.filter((n) => !touched.has(n.id)).length,
   };
 }
-
-/** "⌘" on Apple devices, "Ctrl+" elsewhere: how shortcuts are written. */
-const primaryModifier = () =>
-  typeof navigator !== "undefined" &&
-  /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
-    ? "⌘"
-    : "Ctrl+";
 
 /**
  * The graph explorer for one database: a label rail, the canvas and an
@@ -307,7 +306,6 @@ export function DatabaseExplorer({
       ? "tablet"
       : windowViewport;
   const coarse = useCoarsePointer();
-  const primary = useMemo(primaryModifier, []);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const setRoot = useCallback((element: HTMLDivElement | null) => {
@@ -351,7 +349,11 @@ export function DatabaseExplorer({
         ]);
         window.setTimeout(
           () => setFlashes((list) => list.filter((flash) => flash.id !== id)),
-          FLASH_MS,
+          // Long enough to read, as the kit's toasts are.
+          readTime(
+            `${event.title} ${description ?? ""}`,
+            event.tone === "error" ? "error" : "info",
+          ),
         );
       }
     },
@@ -655,12 +657,12 @@ export function DatabaseExplorer({
 
   const rail = usePane(
     `${storageKey}.rail`,
-    { open: true, width: 256 },
+    { open: true, width: RAIL_DEFAULT },
     RAIL_BOUNDS,
   );
   const inspectorPane = usePane(
     `${storageKey}.inspector`,
-    { open: true, width: 360 },
+    { open: true, width: INSPECTOR_DEFAULT },
     INSPECTOR_BOUNDS,
   );
   const [railFlyout, setRailFlyout] = useState(false);
@@ -739,18 +741,37 @@ export function DatabaseExplorer({
     if (viewport === "tablet" && selected) setInspectorOverlay(true);
   }, [selected, viewport]);
 
-  const railSplitter = useSplitter({
-    width: rail.width,
-    ...RAIL_BOUNDS,
-    edge: "right",
-    onResize: rail.setWidth,
-  });
-  const inspectorSplitter = useSplitter({
-    width: inspectorPane.width,
-    ...INSPECTOR_BOUNDS,
-    edge: "left",
-    onResize: inspectorPane.setWidth,
-  });
+  // The body's columns: the labels, the canvas and the inspector. The
+  // inspector and labels give way to the canvas's least width (CSS shrinks
+  // them toward their minimum); with no room even then, the inspector lies
+  // over the canvas. The widths each keep are the reader's, for when there
+  // is room again.
+  const bodyRef = useRef<HTMLDivElement>(null),
+    railRef = useRef<HTMLElement>(null),
+    inspectorRef = useRef<HTMLElement>(null),
+    railId = useId(),
+    inspectorId = useId(),
+    [cramped, setCramped] = useState(false);
+  const railColumn = !docked && viewport === "desktop" && rail.open,
+    inspectorColumn =
+      (viewport === "desktop" || viewport === "laptop") && inspectorPane.open;
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body || !inspectorColumn) return;
+    const measure = () =>
+      setCramped(inspectorOver(body.clientWidth, railColumn));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [inspectorColumn, railColumn]);
+  // How wide one column may be, read as a drag or a key starts: what the
+  // body has left beside the canvas and the other column.
+  const roomFor = (other: HTMLElement | null) =>
+    (bodyRef.current?.clientWidth ?? Infinity) -
+    (other?.offsetWidth ?? 0) -
+    CANVAS_MIN;
 
   const toggleRail = useCallback(() => {
     if (docked) togglePanel();
@@ -942,7 +963,12 @@ export function DatabaseExplorer({
       menuTarget: Selection | null,
       point: { clientX: number; clientY: number },
     ) => {
-      setMenu({ target: menuTarget, x: point.clientX, y: point.clientY });
+      setMenu((current) => ({
+        target: menuTarget,
+        x: point.clientX,
+        y: point.clientY,
+        id: (current?.id ?? 0) + 1,
+      }));
       if (menuTarget?.kind !== "node") return;
       // The probe reads no edges and says enough to mark a large node "1,000+", but it counts
       // every edge: while Foundry's internals are hidden, the menu reads the degree, which
@@ -1004,6 +1030,8 @@ export function DatabaseExplorer({
       if (event.key === "ArrowLeft" && goBack()) event.preventDefault();
       return;
     }
+    // Every key below is a single key (WCAG 2.1.4): off, none of them acts.
+    if (!singleKeysOn()) return;
     const current = selectedRef.current;
     const nodeId =
       current?.kind === "node" && storeRef.current.nodes.has(current.id)
@@ -1315,7 +1343,6 @@ export function DatabaseExplorer({
           outside: outside.has(node.id),
         }))
       }
-      primaryModifier={primary}
       touch={coarse || viewport === "mobile"}
       booting={booting}
       onCollapse={onClose}
@@ -1442,10 +1469,10 @@ export function DatabaseExplorer({
         className={cn("ex-overlay is-bottom", mobile ? "is-right" : "is-left")}
       />
 
-      {viewport === "tablet" && inspectorOverlay && (
-        <aside aria-label="Inspector" className="ex-flyout is-right">
+      {viewport === "tablet" && (
+        <Flyout open={inspectorOverlay} side="right" label="Inspector">
           {renderInspector(() => setInspectorOverlay(false), "close")}
-        </aside>
+        </Flyout>
       )}
     </div>
   );
@@ -1496,24 +1523,37 @@ export function DatabaseExplorer({
     );
   }
   const body = (
-    <div className="ex-body">
+    <div ref={bodyRef} className="ex-body">
       {!docked &&
         !fatal &&
         viewport === "desktop" &&
         (rail.open ? (
           <aside
+            ref={railRef}
+            id={railId}
             aria-label="Labels"
             className="ex-side is-left"
             style={{ width: rail.width }}
           >
             {renderRail(() => rail.setOpen(false), "panel")}
-            <div
-              {...railSplitter.props}
-              aria-label="Resize labels panel"
-              className={cn(
-                "ex-splitter is-right",
-                railSplitter.dragging && "is-dragging",
-              )}
+            <Splitter
+              side="right"
+              label="Resize labels panel"
+              value={rail.width}
+              min={RAIL_BOUNDS.min}
+              max={() =>
+                Math.min(
+                  RAIL_BOUNDS.max,
+                  roomFor(cramped ? null : inspectorRef.current),
+                )
+              }
+              defaultValue={RAIL_DEFAULT}
+              controls={railId}
+              valueText={(w) => `Labels ${w} pixels`}
+              onPreview={(w) => {
+                if (railRef.current) railRef.current.style.width = `${w}px`;
+              }}
+              onCommit={rail.setWidth}
             />
           </aside>
         ) : (
@@ -1532,8 +1572,10 @@ export function DatabaseExplorer({
         (viewport === "desktop" || viewport === "laptop") &&
         (inspectorPane.open ? (
           <aside
+            ref={inspectorRef}
+            id={inspectorId}
             aria-label="Inspector"
-            className="ex-side is-right"
+            className={cn("ex-side is-right", cramped && "is-over")}
             style={{
               width:
                 viewport === "desktop"
@@ -1542,13 +1584,28 @@ export function DatabaseExplorer({
             }}
           >
             {viewport === "desktop" && (
-              <div
-                {...inspectorSplitter.props}
-                aria-label="Resize inspector"
-                className={cn(
-                  "ex-splitter is-left",
-                  inspectorSplitter.dragging && "is-dragging",
-                )}
+              <Splitter
+                side="left"
+                reverse
+                label="Resize inspector"
+                value={inspectorPane.width}
+                min={INSPECTOR_BOUNDS.min}
+                max={() =>
+                  Math.min(
+                    INSPECTOR_BOUNDS.max,
+                    cramped
+                      ? (bodyRef.current?.clientWidth ?? Infinity) - 48
+                      : roomFor(railRef.current),
+                  )
+                }
+                defaultValue={INSPECTOR_DEFAULT}
+                controls={inspectorId}
+                valueText={(w) => `Inspector ${w} pixels`}
+                onPreview={(w) => {
+                  if (inspectorRef.current)
+                    inspectorRef.current.style.width = `${w}px`;
+                }}
+                onCommit={inspectorPane.setWidth}
               />
             )}
             {/* As the page's sidebar, the bar's toggle hides it. */}
@@ -1562,55 +1619,36 @@ export function DatabaseExplorer({
           )
         ))}
 
-      {!docked && !fatal && viewport === "laptop" && railFlyout && (
-        <>
-          <button
-            type="button"
-            aria-label="Close labels"
-            tabIndex={-1}
-            onClick={() => setRailFlyout(false)}
-            className="ex-scrim is-clear is-after-strip"
-          />
-          <aside
-            aria-label="Labels"
-            className="ex-flyout is-left is-after-strip"
+      {!docked &&
+        !fatal &&
+        (viewport === "laptop" || viewport === "tablet") && (
+          <Flyout
+            key={viewport}
+            open={railFlyout}
+            side="left"
+            label="Labels"
+            scrim={viewport === "laptop" ? "clear" : "dim"}
+            afterStrip={viewport === "laptop"}
+            closeLabel="Close labels"
+            onClose={() => setRailFlyout(false)}
           >
             {renderRail(() => setRailFlyout(false), "close")}
-          </aside>
-        </>
-      )}
-      {!docked && !fatal && viewport === "tablet" && railFlyout && (
-        <>
-          <button
-            type="button"
-            aria-label="Close labels"
-            tabIndex={-1}
-            onClick={() => setRailFlyout(false)}
-            className="ex-scrim"
-          />
-          <aside aria-label="Labels" className="ex-flyout is-left">
-            {renderRail(() => setRailFlyout(false), "close")}
-          </aside>
-        </>
-      )}
-      {!fatal && mobile && mobileSheet && (
-        <>
-          <button
-            type="button"
-            aria-label="Close panel"
-            tabIndex={-1}
-            onClick={() => setMobileSheet(null)}
-            className="ex-scrim"
-          />
-          <aside
-            aria-label={mobileSheet === "labels" ? "Labels" : "Inspector"}
-            className="ex-sheet"
-          >
-            {mobileSheet === "labels"
-              ? renderRail(() => setMobileSheet(null), "close")
-              : renderInspector(() => setMobileSheet(null), "close")}
-          </aside>
-        </>
+          </Flyout>
+        )}
+      {!fatal && mobile && (
+        <Sheet
+          open={mobileSheet !== null}
+          label={mobileSheet === "labels" ? "Labels" : "Inspector"}
+          closeLabel="Close panel"
+          resizeLabel="Resize panel"
+          handle=".ex-panel-head"
+          className="ex-sheet"
+          onClose={() => setMobileSheet(null)}
+        >
+          {mobileSheet === "labels"
+            ? renderRail(() => setMobileSheet(null), "close")
+            : renderInspector(() => setMobileSheet(null), "close")}
+        </Sheet>
       )}
     </div>
   );
@@ -1746,6 +1784,7 @@ export function DatabaseExplorer({
 
       {menu && (
         <ContextMenu
+          key={menu.id}
           menu={menu}
           node={menuNode}
           edge={menuEdge}
@@ -1794,11 +1833,7 @@ export function DatabaseExplorer({
         </PanelContent>
       )}
 
-      <ShortcutsDialog
-        open={shortcutsOpen}
-        onOpenChange={setShortcutsOpen}
-        primaryModifier={primary}
-      />
+      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     </div>
   );
 }

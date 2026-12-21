@@ -11,6 +11,7 @@ import {
 } from "../../feedback";
 import { Button, Dialog } from "../../kit";
 import { useWorkspace } from "../../ui";
+import { errorText } from "../../api";
 
 // Request a connector: the tool or database someone wants Foundry to read,
 // and what they'd want from it, sent as feedback of its own kind
@@ -60,7 +61,7 @@ function RequestConnectorForm({
             notify(`Thanks. We’ve passed on your request for ${name.trim()}`);
           onDone();
         } catch (err) {
-          setError((err as Error).message);
+          setError(errorText(err));
         } finally {
           setPending(false);
         }

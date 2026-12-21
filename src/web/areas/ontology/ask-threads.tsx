@@ -2,13 +2,14 @@ import "./ask.css";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { SkeletonText, cx, formatRelative, useMedia, useNow } from "../../kit";
+import { RelativeTime, SkeletonText, cx, useMedia } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { askOntologyId, askView, threadsOf } from "./ask-model";
 import { withLoad } from "./model";
 import { readAccess } from "../workspace/access-model";
 import { ontologyQueries, questionQueries } from "./queries";
+import { errorText } from "../../api";
 
 // Ask's threads, in the shell's sidebar under the sections (and, on a narrow
 // screen, as the Ask page itself until a thread is chosen): a "Threads" head
@@ -39,8 +40,7 @@ function Threads({
   // list. Through grants, the budget is the asker's own.
   const me = useWorkspace(),
     { id: ws } = me,
-    [params] = useSearchParams(),
-    now = useNow(60_000);
+    [params] = useSearchParams();
   const read = useQuery(ontologyQueries.ontology(ws, o)),
     ontology = read.data?.ontology;
   const unread = !!ontology && readAccess(me, ontology) === "none";
@@ -80,7 +80,7 @@ function Threads({
           <p className="ak-threads-note">Not shared with you.</p>
         ) : !ontology && read.isError ? (
           <p className="ak-threads-note" role="alert">
-            Couldn’t read the threads: {read.error.message}{" "}
+            Couldn’t read the threads. {errorText(read.error)}{" "}
             <button
               type="button"
               className="ak-retry"
@@ -95,7 +95,7 @@ function Threads({
           </div>
         ) : list.isError ? (
           <p className="ak-threads-note" role="alert">
-            Couldn’t read the threads: {list.error.message}{" "}
+            Couldn’t read the threads. {errorText(list.error)}{" "}
             <button
               type="button"
               className="ak-retry"
@@ -131,9 +131,14 @@ function Threads({
                         {t.live && (
                           <span className="ak-thread-dot" aria-hidden />
                         )}
-                        {t.live
-                          ? "Answering…"
-                          : `${n > 1 ? `${n} questions · ` : ""}${formatRelative(t.last, now)}`}
+                        {t.live ? (
+                          "Answering…"
+                        ) : (
+                          <RelativeTime
+                            value={t.last}
+                            prefix={n > 1 ? `${n} questions · ` : ""}
+                          />
+                        )}
                       </small>
                     </Link>
                   </li>

@@ -209,16 +209,26 @@ export function shownColumns(
 }
 
 /**
- * A prop's name as a label, as helix-foundry writes field names.
+ * A prop's name as a label in Sentence case: snake_case and camelCase split
+ * into words, each lowercase but an acronym (a run of capitals, or a word
+ * such as id or url), the first capitalized.
  *
  * @example
  * fieldName("company_name"); // "Company name"
- * fieldName("amountDue"); // "Amount Due"
+ * fieldName("amountDue"); // "Amount due"
+ * fieldName("customer_id"); // "Customer ID"
+ * fieldName("HTTPStatus"); // "HTTP status"
  */
 export const fieldName = (s: string) =>
   s
     .replace(/_/g, " ")
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .replace(/([a-z\d])([A-Z])/g, "$1 $2")
+    .replace(/\b[A-Z](?=[a-z])/g, (c) => c.toLowerCase())
+    .replace(
+      /\b(id|url|uuid|api|ip)(s?)\b/gi,
+      (_, w: string, plural: string) => w.toUpperCase() + plural.toLowerCase(),
+    )
     .replace(/^./, (c) => c.toUpperCase());
 
 // A keyed type keeps `<prop>__nn` beside each names prop: what name

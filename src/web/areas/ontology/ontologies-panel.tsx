@@ -3,7 +3,7 @@
 import "./ontology.css";
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import {
   Button,
@@ -14,6 +14,8 @@ import {
   cx,
   formatNumber,
   plural,
+  useIntentPrefetch,
+  RollingNumber,
 } from "../../kit";
 import { paths } from "../../paths";
 import { childActive } from "../../shell/nav";
@@ -25,6 +27,7 @@ import { loadVersion } from "./model";
 import { lastLoadBadge } from "./parts";
 import { ontologyQueries } from "./queries";
 import { ontologyName } from "./scope";
+import { errorText } from "../../api";
 
 // The workspace's ontologies, newest first, each with its database and how
 // its last load went; the open one's row (aria-current) holds its pages,
@@ -67,7 +70,10 @@ export function NewOntologyAction({ onNavigate }: { onNavigate?: () => void }) {
 
 export function OntologiesPanel({ onNavigate }: { onNavigate?: () => void }) {
   const { id: ws, grantee, partial, workflows } = useWorkspace(),
-    { pathname } = useLocation();
+    { pathname } = useLocation(),
+    qc = useQueryClient(),
+    // A row's ontology is read while the pointer rests on it.
+    intent = useIntentPrefetch();
   const match = ONTOLOGY_PAGE.exec(pathname),
     open = match ? decodeURIComponent(match[1]!) : "";
   const list = useQuery(ontologyQueries.list(ws)),
@@ -160,7 +166,7 @@ export function OntologiesPanel({ onNavigate }: { onNavigate?: () => void }) {
       ) : !list.data ? (
         <p className="on-panel-note">
           <span role="alert">
-            Couldn’t load the ontologies: {list.error?.message}
+            Couldn’t load the ontologies. {errorText(list.error)}
           </span>{" "}
           <Button size="sm" variant="ghost" onClick={() => void list.refetch()}>
             Retry
@@ -178,6 +184,10 @@ export function OntologiesPanel({ onNavigate }: { onNavigate?: () => void }) {
                 <Link
                   to={paths.ontology(o.id)}
                   onClick={onNavigate}
+                  {...intent(
+                    () =>
+                      void qc.prefetchQuery(ontologyQueries.ontology(ws, o.id)),
+                  )}
                   className={cx("on-panel-row", here && "is-active")}
                   aria-current={here ? "true" : undefined}
                 >
@@ -253,7 +263,14 @@ export function OntologiesPanel({ onNavigate }: { onNavigate?: () => void }) {
                             <span className="hf-nav-badge" aria-hidden>
                               {/* Facts' count always leads, 0 too, so
                               the suggestions' never reads as cards. */}
-                              {`${formatNumber(factsOpen ?? 0)}${more ? "+" : ""}${suggestionsOpen ? ` · ${formatNumber(suggestionsOpen)}` : ""}`}
+                              <RollingNumber value={factsOpen ?? 0} />
+                              {more && "+"}
+                              {suggestionsOpen ? (
+                                <>
+                                  {" · "}
+                                  <RollingNumber value={suggestionsOpen} />
+                                </>
+                              ) : null}
                             </span>
                           )}
                         </Link>

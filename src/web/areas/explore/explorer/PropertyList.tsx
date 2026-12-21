@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Check, ChevronRight, Copy } from "lucide-react";
 
+import { RelativeTime, formatDate } from "../../../kit";
 import { cn } from "./ui";
 
 import { classifyValue } from "./lib/normalize";
@@ -154,35 +155,17 @@ function StringValue({ value }: { value: string }) {
   );
 }
 
-const DATE_FORMAT = new Intl.DateTimeFormat("en-US", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-const RELATIVE = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" });
-const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
-  ["year", 365 * 24 * 3600],
-  ["month", 30 * 24 * 3600],
-  ["week", 7 * 24 * 3600],
-  ["day", 24 * 3600],
-  ["hour", 3600],
-  ["minute", 60],
-];
-
-export function relativeTime(date: Date, now = Date.now()): string {
-  const seconds = (date.getTime() - now) / 1000;
-  for (const [unit, size] of UNITS) {
-    if (Math.abs(seconds) >= size)
-      return RELATIVE.format(Math.round(seconds / size), unit);
-  }
-  return "just now";
-}
-
+// The kit's words for a time: the day and time with its zone, then how
+// long ago or how far off (kept true as time passes); the raw value as
+// the tooltip.
 function DateTimeValue({ value }: { value: string }) {
-  const date = new Date(value);
   return (
     <span className="ex-value" title={value}>
-      {DATE_FORMAT.format(date)}
-      <span className="ex-dim"> · {relativeTime(date)}</span>
+      <time dateTime={value}>{formatDate(value, true, { zone: true })}</time>
+      <span className="ex-dim">
+        {" · "}
+        <RelativeTime value={value} future />
+      </span>
     </span>
   );
 }
@@ -196,20 +179,32 @@ function VectorValue({ value }: { value: number[] }) {
   return (
     <div className="ex-vector">
       <span className="ex-value-chip">
-        vector · {value.length.toLocaleString("en-US")} dims
+        Vector · {value.length.toLocaleString("en-US")} dims
       </span>
       <span className={cn(MONO, "ex-dim ex-truncate")}>[{preview}, …]</span>
       <button
         type="button"
         onClick={() => copy("vector", JSON.stringify(value))}
-        className={TEXT_BUTTON}
+        className={cn(TEXT_BUTTON, "hf-copy")}
+        data-copied={copied === "vector" ? "" : undefined}
       >
-        {copied === "vector" ? (
-          <Check aria-hidden="true" size={14} className="ex-ok" />
-        ) : (
-          <Copy aria-hidden="true" size={14} />
-        )}
-        {copied === "vector" ? "Copied" : "Copy"}
+        {/* Both labels hold the width, so nothing beside it moves. */}
+        <span className="hf-copy-swap">
+          <span
+            className="hf-copy-rest"
+            aria-hidden={copied === "vector" || undefined}
+          >
+            <Copy aria-hidden="true" size={14} />
+            Copy
+          </span>
+          <span
+            className="hf-copy-done"
+            aria-hidden={copied !== "vector" || undefined}
+          >
+            <Check aria-hidden="true" size={14} className="ex-ok" />
+            Copied
+          </span>
+        </span>
       </button>
     </div>
   );

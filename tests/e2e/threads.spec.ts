@@ -414,7 +414,13 @@ test("Settings › Threads sets how long a thread idles before it settles, and t
   const choose = async (name: string, value: FoundryThreadAutoSettle) => {
     await page.goto("/settings/threads");
     await choices.getByRole("radio", { name, exact: true }).click();
-    await expect(page.getByText("Saved.")).toBeVisible();
+    await expect(
+      page.getByText(
+        name === "Off"
+          ? "Auto-settle turned off"
+          : `Threads now settle after ${name}`,
+      ),
+    ).toBeVisible();
     expect(saved.at(-1)).toEqual({ autoSettle: value });
   };
   await choose("1 hour", "FOUNDRY_THREAD_AUTO_SETTLE_HOUR");
@@ -439,7 +445,7 @@ test("the WFE keeps the auto-settle setting", async ({ page }) => {
   await page.goto("/settings/threads");
   const choices = page.getByRole("radiogroup", { name: "Auto-settle" });
   await choices.getByRole("radio", { name: "3 days" }).click();
-  await expect(page.getByText("Saved.")).toBeVisible();
+  await expect(page.getByText("Threads now settle after 3 days")).toBeVisible();
   await page.reload();
   await expect(choices.getByRole("radio", { name: "3 days" })).toHaveAttribute(
     "aria-checked",

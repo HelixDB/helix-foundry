@@ -34,7 +34,11 @@ import {
 } from "lucide-react";
 import { FOUNDER, SELF_HOSTED } from "../../../shared/deployment";
 import type { EntityRef } from "../../../shared/foundry-read";
-import type { FoundryQuestion, QuestionBudget } from "../../../shared/wfe";
+import type {
+  FoundryQuestion,
+  ListQuestionsResponse,
+  QuestionBudget,
+} from "../../../shared/wfe";
 import {
   Button,
   ButtonLink,
@@ -44,14 +48,16 @@ import {
   SkeletonText,
   Tag,
   cx,
-  formatRelative,
+  formatDate,
+  RelativeTime,
   plural,
   useMedia,
   useTitle,
+  formatKeys,
 } from "../../kit";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import { paths } from "../../paths";
-import { canManage, useWorkspace } from "../../ui";
+import { canManage, composing, useWorkspace } from "../../ui";
 import { AnswerRating } from "./answer-rating";
 import { trackEvent } from "../../analytics";
 import { connectorsQuery } from "../data/data-api";
@@ -192,11 +198,6 @@ import { useAreaAccess, ViewOnly } from "../workspace/roles-access";
 const PAGE = FOUNDER ? "Questions" : "Analyst";
 
 const askable = (status?: string) => status === "ready" || status === "partial";
-// How a shortcut is written: "⌘" on Apple devices, "Ctrl+" elsewhere.
-const MOD =
-  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)
-    ? "⌘"
-    : "Ctrl+";
 // How close to the end of the conversation counts as at its newest answer.
 const NEAR = 72;
 
@@ -215,6 +216,9 @@ export function AskPage() {
   // The day a new thread is answered as of; empty for now. Its follow-ups
   // keep it (ThreadView).
   const [asOf, setAsOf] = useState("");
+  // The question being asked, shown at once in the heading's place until
+  // its thread opens.
+  const [sending, setSending] = useState<string | null>(null);
   const selection = useLoadSelection();
   const list = useQuery({
     ...questionQueries.list(ws, o),
@@ -334,16 +338,28 @@ export function AskPage() {
       <div className="ak-scroll">
         <div className="ak-start">
           <LoadNotice selection={selection} />
-          <h1 className="ak-hello">
-            What do you want to know about {ontologyName(ontology)}?
-          </h1>
+          {sending ? (
+            <PendingQuestion
+              question={sending}
+              focus={focus}
+              validAt={(!grantee && asOf) || undefined}
+            />
+          ) : (
+            <h1 className="ak-hello">
+              What do you want to know about {ontologyName(ontology)}?
+            </h1>
+          )}
           <PartNote />
           <Composer
             load={load}
             focus={focus}
             validAt={(!grantee && asOf) || undefined}
-            suggestions={suggestions}
-            onAsked={(q) => setThread(q.threadId || q.id)}
+            suggestions={sending ? [] : suggestions}
+            onSending={setSending}
+            onAsked={(q) => {
+              setSending(null);
+              setThread(q.threadId || q.id);
+            }}
           />
         </div>
       </div>
@@ -470,7 +486,7 @@ export function ThreadView({
   const tag = readOnly
     ? "Earlier question"
     : validAt
-      ? `As of ${validAt}`
+      ? `As of ${formatDate(validAt, false)}`
       : undefined;
   useTitle(first?.question);
   // A narrow screen's way back to the threads; Founder's page has none (its
@@ -484,6 +500,14 @@ export function ThreadView({
     stick = useRef(true),
     top = useRef(0),
     [away, setAway] = useState(false);
+  // A follow-up being asked shows at the end at once, until the list holds
+  // it (its id, once asked).
+  const [sending, setSending] = useState<{
+    question: string;
+    id?: string;
+  } | null>(null);
+  const pending =
+    sending && !questions.some((q) => q.id === sending.id) ? sending : null;
   const toEnd = (smooth = false) =>
     scroller.current?.scrollTo({
       top: scroller.current.scrollHeight,
@@ -529,7 +553,7 @@ export function ThreadView({
               title={
                 list.isError ? "Couldn’t read this thread" : "No such thread"
               }
-              text={list.error?.message}
+              text={errorText(list.error)}
               action={
                 <Button onClick={onBack}>
                   {readOnly ? "Back to Founder" : "New thread"}
@@ -575,6 +599,13 @@ export function ThreadView({
           {questions.map((q) => (
             <QuestionCard key={q.id} question={q} budget={budget} />
           ))}
+          {pending && (
+            <PendingQuestion
+              question={pending.question}
+              focus={questionFocus(last)}
+              validAt={validAt}
+            />
+          )}
         </div>
       </div>
       <div className="ak-dock">
@@ -610,8 +641,13 @@ export function ThreadView({
             focus={questionFocus(last)}
             validAt={validAt}
             busy={isLiveQuestion(last)}
-            onAsked={() => {
+            onSending={(question) => {
+              if (question) stick.current = true;
+              setSending(question === null ? null : { question });
+            }}
+            onAsked={(q) => {
               stick.current = true;
+              setSending((s) => s && { ...s, id: q.id });
             }}
           />
         )}
@@ -830,6 +866,56 @@ function useSeen(ref: RefObject<Element | null>) {
 }
 
 /**
+ * A question just asked, while the WFE takes it: shown at once where its
+ * card will be, as the card looks while queued (what was asked, then the
+ * reply starting), until the list holds the question.
+ */
+function PendingQuestion({
+  question,
+  focus,
+  validAt,
+}: {
+  question: string;
+  focus?: EntityRef;
+  validAt?: string;
+}) {
+  const [at] = useState(() => new Date().toISOString());
+  return (
+    <article className="ak-turn" aria-label={`Question: ${question}`} aria-busy>
+      <h2 className="ak-question">
+        <span className="hf-sr-only">You asked: </span>
+        <span>{question}</span>
+      </h2>
+      <p className="ak-question-meta">
+        {focus && `About ${focus.type} ${focus.id} · `}
+        {validAt && (
+          <>
+            As of <time dateTime={validAt}>{formatDate(validAt, false)}</time>
+            {" · "}
+          </>
+        )}
+        <RelativeTime value={at} />
+      </p>
+      <div className="ak-reply">
+        <Avatar />
+        <div className="ak-reply-body">
+          <section className="ak-trace is-working">
+            <div className="ak-trace-head">
+              <button type="button" className="ak-trace-toggle" disabled>
+                <span className="ak-trace-status" role="status">
+                  <span className="ak-trace-dot" aria-hidden />
+                  Starting…
+                </span>
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+/**
  * One question as a turn of the conversation: what was asked, then the
  * reply: its steps, then how it ended. An ended question from a list has
  * no outputs: once it is near the view and its answer has visuals, or a
@@ -934,7 +1020,7 @@ export function QuestionCard({
         queryKey: [ws, "ontology", o, "questions"],
       });
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setCancelling(false);
     }
@@ -1234,8 +1320,14 @@ export function QuestionCard({
           </h2>
           <p className="ak-question-meta">
             {focus && `About ${focus.type} ${focus.id} · `}
-            {validAt && `As of ${validAt} · `}
-            {formatRelative(q.createdAt || "")}
+            {validAt && (
+              <>
+                As of{" "}
+                <time dateTime={validAt}>{formatDate(validAt, false)}</time>
+                {" · "}
+              </>
+            )}
+            <RelativeTime value={q.createdAt || ""} />
           </p>
         </>
       )}
@@ -1528,7 +1620,11 @@ function Answer({
       {!compact && cited.length > 0 && (
         <SourceCards sources={cited} onShowStep={showStep} />
       )}
-      {validAt && <p className="ak-answer-asof">As of {validAt}</p>}
+      {validAt && (
+        <p className="ak-answer-asof">
+          As of <time dateTime={validAt}>{formatDate(validAt, false)}</time>
+        </p>
+      )}
       {placed.map((after, i) => (
         <Fragment key={i}>
           {shown.has(i) && block(shown.get(i)!)}
@@ -1672,6 +1768,7 @@ function AskComposer({
   busy,
   docked,
   suggestions = [],
+  onSending,
   onAsked,
 }: {
   load: Load;
@@ -1683,6 +1780,9 @@ function AskComposer({
   docked?: boolean;
   // Questions under the box that a click asks at once.
   suggestions?: string[];
+  // The question being asked, as it is sent (shown at once, before the
+  // WFE answers), and null once it failed (its text back in the box).
+  onSending?: (question: string | null) => void;
   onAsked?: (q: FoundryQuestion) => void;
 }) {
   const { id: ws } = useWorkspace(),
@@ -1701,10 +1801,27 @@ function AskComposer({
   const ready = !!load && askable(load.status);
   const length = [...text.trim()].length,
     tooLong = length > MAX_QUESTION;
+  // What the Ask button and the suggestions wait for; ⌘Enter submits the
+  // form whatever the button says, so submit checks it too.
+  const canAsk = ready && !busy && aiReady !== false;
+  // The question shows at once (onSending) and the box empties; the WFE's
+  // question then joins its thread's list in place, read again behind it.
+  // A refusal puts the text back and says why, with the same client token,
+  // so asking again is the same question.
   const submit = async (question = text.trim()) => {
-    if (!load) return;
+    if (
+      !load ||
+      !canAsk ||
+      pending ||
+      !question ||
+      [...question].length > MAX_QUESTION
+    )
+      return;
+    const typed = question === text.trim();
     setPending(true);
     setError(null);
+    if (typed) setText("");
+    onSending?.(question);
     try {
       const r = await askQuestion(ws, o, {
         loadId: load.id,
@@ -1714,15 +1831,24 @@ function AskComposer({
         ...(validAt ? { validAt } : {}),
         clientToken: token,
       });
-      setText("");
       setToken(crypto.randomUUID());
       void recordQuestionAsked();
-      await qc.invalidateQueries({
+      qc.setQueryData<ListQuestionsResponse>(
+        questionQueries.list(ws, o, r.question.threadId || r.question.id)
+          .queryKey,
+        (was) =>
+          was?.questions?.some((q) => q.id === r.question.id)
+            ? was
+            : { ...was, questions: [...(was?.questions || []), r.question] },
+      );
+      void qc.invalidateQueries({
         queryKey: [ws, "ontology", o, "questions"],
       });
       onAsked?.(r.question);
     } catch (e) {
+      if (typed) setText((now) => now || question);
       setError(e);
+      onSending?.(null);
     } finally {
       setPending(false);
     }
@@ -1741,10 +1867,11 @@ function AskComposer({
         ? `${named!.charAt(0).toUpperCase() + named!.slice(1)} can’t be asked about until it’s written.`
         : busy
           ? "You can ask a follow-up once this answer is ready."
-          : `Answers from ${named}${validAt ? ` as of ${validAt}` : ""}${thread ? ", using this thread’s earlier answers" : ""} · ${MOD}Enter to ask`;
+          : `Answers from ${named}${validAt ? ` as of ${formatDate(validAt, false)}` : ""}${thread ? ", using this thread’s earlier answers" : ""} · ${formatKeys("mod+Enter")} to ask`;
   return (
     <form
       className="ag-composer"
+      data-toast-avoid
       aria-label={thread ? "Ask a follow-up" : "Ask a question"}
       aria-busy={pending || undefined}
       onSubmit={(e) => {
@@ -1793,7 +1920,11 @@ function AskComposer({
           }
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            if (
+              e.key === "Enter" &&
+              (e.metaKey || e.ctrlKey) &&
+              !composing(e)
+            ) {
               e.preventDefault();
               e.currentTarget.form?.requestSubmit();
             }
@@ -1804,14 +1935,7 @@ function AskComposer({
           className="ag-send"
           aria-label="Ask"
           title="Ask"
-          disabled={
-            pending ||
-            !ready ||
-            busy ||
-            !text.trim() ||
-            tooLong ||
-            aiReady === false
-          }
+          disabled={pending || !canAsk || !text.trim() || tooLong}
         >
           {pending ? (
             <LoaderCircle size={17} className="hf-spin" aria-hidden />
@@ -1826,7 +1950,7 @@ function AskComposer({
       <AiRefusal action="Asking questions" error={error} ready={aiReady}>
         {!!error && (
           <p className="ag-status is-error" role="alert">
-            <SettingsLinked text={sentence((error as Error).message)} />
+            <SettingsLinked text={errorText(error)} />
           </p>
         )}
       </AiRefusal>
@@ -1841,7 +1965,7 @@ function AskComposer({
               key={q}
               type="button"
               className="ak-suggestion"
-              disabled={pending || !ready || busy || aiReady === false}
+              disabled={pending || !canAsk}
               onClick={() => void submit(q)}
             >
               <CornerDownRight size={14} aria-hidden />
@@ -1874,7 +1998,8 @@ export function AskDrawer({
     { id: o } = useOntology();
   const loads = useQuery(ontologyQueries.loads(ws, o));
   const load = loads.data?.loads?.find((l) => l.id === loadId);
-  const [asked, setAsked] = useState<FoundryQuestion | null>(null);
+  const [asked, setAsked] = useState<FoundryQuestion | null>(null),
+    [sending, setSending] = useState<string | null>(null);
   const live = useQuery({
     ...questionQueries.question(ws, o, asked?.id || ""),
     enabled: !!asked,
@@ -1902,7 +2027,15 @@ export function AskDrawer({
             </ButtonLink>
           </>
         ) : (
-          <Composer load={load} focus={focus} onAsked={setAsked} />
+          <>
+            {sending && <PendingQuestion question={sending} focus={focus} />}
+            <Composer
+              load={load}
+              focus={focus}
+              onSending={setSending}
+              onAsked={setAsked}
+            />
+          </>
         )}
       </div>
     </Dialog>

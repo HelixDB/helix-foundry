@@ -4,7 +4,7 @@ import { Suspense, lazy, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CornerDownRight, LoaderCircle } from "lucide-react";
 import type { FoundryLoad, FoundryOntology } from "../../../shared/wfe";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import { trackEvent } from "../../analytics";
 import { ButtonLink, SkeletonText } from "../../kit";
 import { paths } from "../../paths";
@@ -150,7 +150,7 @@ export function AskStart({
           >
             {asking.kind === "failed" && (
               <p className="hf-form-error" role="alert">
-                <SettingsLinked text={sentence(asking.error.message)} />
+                <SettingsLinked text={errorText(asking.error)} />
               </p>
             )}
           </AiRefusal>

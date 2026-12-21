@@ -17,6 +17,7 @@ import { refreshSummary, useReviewSummary } from "../reviews/cards-api";
 import {
   ProgressBar,
   useGenerationProgress,
+  useHeldJob,
   useLoadJobProgress,
 } from "./job-progress";
 import { generationTitle } from "./model";
@@ -120,7 +121,7 @@ function Card({
       <div className="on-job-card-text">
         <strong>{ending ? ending.title : title}</strong>
         <span className="on-job-card-name">{name}</span>
-        {!ending && children}
+        {children}
         <span className="on-job-card-links">
           <Link
             className="on-job-card-link"
@@ -185,13 +186,19 @@ function GenerationCard({
     read = useQuery(ontologyQueries.generation(ws, o, job.id)),
     g = read.data?.generation,
     name = useOntologyLabel(ws, o),
-    progress = useGenerationProgress(ws, o, isLive(g) ? g : undefined);
+    held = useHeldJob(g && isLive(g) ? g.id : undefined);
   const succeeded = g?.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
     // A first draft's load was queued as it was stored: its card follows
     // that load, once a read of the loads started after the draft was seen
     // done says (until then it hasn't ended, here or on a page showing it).
     handoff = succeeded && !!g?.loadWhenReady,
-    [fresh, setFresh] = useState(false);
+    [fresh, setFresh] = useState(false),
+    // Its bar finishes beside the ending before it goes.
+    progress = useGenerationProgress(
+      ws,
+      o,
+      g && (isLive(g) || (succeeded && held.id === g.id)) ? g : undefined,
+    );
   const loads = useQuery({
     ...ontologyQueries.loads(ws, o),
     enabled: handoff,
@@ -222,7 +229,12 @@ function GenerationCard({
       ending={handoff && !fresh ? null : generationEnding(g, o)}
     >
       {progress && (
-        <ProgressBar progress={progress} label={`Progress of ${name}`} />
+        <ProgressBar
+          progress={progress}
+          id={job.id}
+          label={`Progress of ${name}`}
+          onFinished={held.finish}
+        />
       )}
     </Card>
   );
@@ -262,7 +274,12 @@ function LoadCard({
     summary = useReviewSummary().get(o),
     live = l?.jobs?.find(isLiveJob),
     name = useOntologyLabel(ws, o),
-    progress = useLoadJobProgress(live);
+    held = useHeldJob(live?.id),
+    // Its bar finishes beside the ending before it goes.
+    bar =
+      live ??
+      l?.jobs?.find((j) => j.id === held.id && j.status === "succeeded"),
+    progress = useLoadJobProgress(bar);
   useEffect(() => {
     if (gone(read.error)) unwatchJob(ws, job.kind, job.id);
   }, [read.error]);
@@ -283,7 +300,12 @@ function LoadCard({
       ending={loadEnding(l, o, summary?.loadId === l.id ? summary : undefined)}
     >
       {progress && (
-        <ProgressBar progress={progress} label={`Progress of ${name}’s load`} />
+        <ProgressBar
+          progress={progress}
+          id={bar?.id}
+          label={`Progress of ${name}’s load`}
+          onFinished={held.finish}
+        />
       )}
     </Card>
   );

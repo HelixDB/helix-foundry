@@ -32,6 +32,7 @@ import {
   EmptyState,
   IconButton,
   Panel,
+  RelativeTime,
   Segmented,
   SkeletonText,
   SourceLogo,
@@ -39,7 +40,6 @@ import {
   connectorLabel,
   cx,
   formatNumber,
-  formatRelative,
   plural,
 } from "../../kit";
 import { canManage, useWorkspace } from "../../ui";
@@ -94,6 +94,7 @@ import {
   setSourcesText,
 } from "./model";
 import { isSampleConnector, isSampleSet } from "./sample";
+import { errorText } from "../../api";
 
 // What a generation is asked for, shared by Generate (./generate.tsx), the
 // new-ontology wizard (./new-ontology.tsx) and an unfinished ontology's
@@ -250,9 +251,15 @@ export function GoalPanel({
           "Copied the prompt: paste it into your agent, then paste its goal here.",
         ),
       )
-      .catch(() => notify("Couldn’t copy the prompt.", true));
+      .catch(() =>
+        notify(
+          "Couldn’t copy the prompt: allow this site to use the clipboard, then try again.",
+          true,
+        ),
+      );
   return (
     <Panel
+      className="on-wrap-head"
       title="What do you want to understand?"
       subtitle="For help, copy the prompt into your AI agent."
       actions={
@@ -323,7 +330,7 @@ export function ConnectorPicker({
       await syncConnector(id, c.id, "setup");
       await qc.invalidateQueries({ queryKey: [id, "connectors"] });
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setSyncing("");
     }
@@ -363,22 +370,29 @@ export function ConnectorPicker({
               <strong>{c.name || label}</strong>
               <small>
                 {label} ·{" "}
-                {ok
-                  ? `${plural(c.tables!.length, "table")}${at ? `, synced ${formatRelative(at)}` : ""}`
-                  : live
-                    ? rows
-                      ? `first sync, ${plural(rows, "row")} so far`
-                      : "first sync under way"
-                    : c.lastSync?.status === "CONNECTOR_SYNC_STATUS_FAILED"
-                      ? c.lastSync.error || "its sync failed"
-                      : c.lastSync?.status === "CONNECTOR_SYNC_STATUS_CANCELLED"
-                        ? "its first sync was cancelled"
-                        : "not synced yet"}
+                {ok ? (
+                  <>
+                    {plural(c.tables!.length, "table")}
+                    {at && <RelativeTime value={at} prefix=", synced " />}
+                  </>
+                ) : live ? (
+                  rows ? (
+                    `first sync, ${plural(rows, "row")} so far`
+                  ) : (
+                    "first sync under way"
+                  )
+                ) : c.lastSync?.status === "CONNECTOR_SYNC_STATUS_FAILED" ? (
+                  c.lastSync.error || "its sync failed"
+                ) : c.lastSync?.status === "CONNECTOR_SYNC_STATUS_CANCELLED" ? (
+                  "its first sync was cancelled"
+                ) : (
+                  "not synced yet"
+                )}
               </small>
               {needsSignIn(c) && (
                 <small className="on-frozen">
                   Needs signing in again: its data is frozen as of its last sync
-                  {at ? `, ${formatRelative(at)}` : ""}.
+                  {at && <RelativeTime value={at} prefix=", " />}.
                 </small>
               )}
             </span>
@@ -431,6 +445,7 @@ export function ConnectorPicker({
   };
   return (
     <Panel
+      className="on-wrap-head"
       title="Tables"
       subtitle={
         <>
@@ -485,7 +500,7 @@ export function ConnectorPicker({
         </div>
       ) : !connectors.data ? (
         <p className="on-pad hf-form-error" role="alert">
-          {connectors.error?.message}
+          {errorText(connectors.error)}
         </p>
       ) : !list.length ? (
         <EmptyState
@@ -746,6 +761,7 @@ export function EventSourcePicker({
   );
   return (
     <Panel
+      className="on-wrap-head"
       title="API sources"
       subtitle="Choose sources your agents send pieces of data to, and how each is read: its fields through mappings, or its text by entity extraction."
       padded={false}
@@ -757,7 +773,7 @@ export function EventSourcePicker({
         </div>
       ) : !connectors.data ? (
         <p className="on-pad hf-form-error" role="alert">
-          {connectors.error?.message}
+          {errorText(connectors.error)}
         </p>
       ) : !list.length ? (
         <EmptyState
@@ -1024,6 +1040,7 @@ export function SetPicker({
   );
   return (
     <Panel
+      className="on-wrap-head"
       title="Documents"
       subtitle={`Choose folders from Connectors: the new version reads their documents, and only theirs. Each table file (CSV, TSV, JSON, JSONL or Parquet) Foundry has read is a table of its own. Of the rest, the agent reads up to ${DOCUMENTS_PER_SET} of the newest in each folder and drafts routes for them, which say what its documents may fill.`}
       padded={false}
@@ -1061,7 +1078,7 @@ export function SetPicker({
     >
       {error ? (
         <p className="on-pad hf-form-error" role="alert">
-          Couldn’t load the document sets: {error.message}{" "}
+          Couldn’t load the document sets. {errorText(error)}{" "}
           <Button
             size="sm"
             variant="ghost"

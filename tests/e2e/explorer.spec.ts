@@ -206,3 +206,60 @@ test("on a phone, keeps the labels in the drawer and the inspector in a sheet", 
     page.getByRole("complementary", { name: "Inspector" }),
   ).toContainText("Node label");
 });
+
+test("widens the inspector by its edge only as far as leaves the canvas its least width", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await signIn(page);
+  await loadContracts(page);
+  // The widest sidebar leaves the body 820px: the inspector may take 460.
+  await page.evaluate(() =>
+    localStorage.setItem("foundry.sidebar.width", "400"),
+  );
+  await page.goto(X);
+  await expect(graph(page)).toBeVisible({ timeout: 15_000 });
+  const inspector = page.getByRole("complementary", { name: "Inspector" }),
+    edge = inspector.getByRole("separator", { name: "Resize inspector" }),
+    canvas = async () => (await page.locator(".ex-main").boundingBox())!.width,
+    now = async () => Number(await edge.getAttribute("aria-valuenow"));
+  await expect(edge).toHaveAttribute("aria-valuenow", "360");
+  await expect(edge).toHaveAttribute(
+    "aria-controls",
+    (await inspector.getAttribute("id"))!,
+  );
+
+  // Dragged far toward the canvas, it stops where the canvas keeps 360px,
+  // short of its own 520.
+  const box = (await edge.boundingBox())!,
+    x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 900, y, { steps: 3 });
+  await page.mouse.up();
+  await expect.poll(now).toBeGreaterThan(360);
+  const widest = await now();
+  expect(widest).toBeLessThan(520);
+  expect(await canvas()).toBeGreaterThanOrEqual(359);
+  // End stops there too, and the canvas is never covered.
+  await edge.focus();
+  await page.keyboard.press("Home");
+  await expect(edge).toHaveAttribute("aria-valuenow", "300");
+  await page.keyboard.press("End");
+  await expect(edge).toHaveAttribute("aria-valuenow", String(widest));
+  await expect(inspector).not.toHaveClass(/is-over/);
+  expect(await canvas()).toBeGreaterThanOrEqual(359);
+
+  // Escape puts a drag back; a double-click takes it to its default.
+  const moved = (await edge.boundingBox())!;
+  await page.mouse.move(moved.x + moved.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(moved.x + moved.width / 2 + 60, y, { steps: 2 });
+  await expect(edge).toHaveAttribute("aria-valuenow", String(widest - 60));
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(edge).toHaveAttribute("aria-valuenow", String(widest));
+  await edge.dblclick();
+  await expect(edge).toHaveAttribute("aria-valuenow", "360");
+});

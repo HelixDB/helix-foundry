@@ -17,20 +17,21 @@ import type {
   FoundryCompanyResearch,
   FoundryEventSourceMode,
 } from "../../../shared/wfe";
-import { ApiError, refusalOf, sentence } from "../../api";
+import { ApiError, refusalOf, errorText } from "../../api";
 import {
   Button,
   ButtonLink,
   ConfirmDialog,
   EmptyState,
+  Illustration,
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
   Segmented,
   Select,
   SkeletonText,
   cx,
-  formatRelative,
 } from "../../kit";
 import { paths } from "../../paths";
 import { trackEvent } from "../../analytics";
@@ -783,7 +784,7 @@ export function NewOntologyPage() {
                 {
                   ...arrival,
                   generateFailed: {
-                    message: (e as Error).message || "it couldn’t start",
+                    message: errorText(e) || "it couldn’t start",
                   },
                 },
               ];
@@ -865,10 +866,8 @@ export function NewOntologyPage() {
               <div className="on-goal-draft">
                 {flow.draft.kind === "failed" && (
                   <p className="hf-form-error" role="alert">
-                    {sentence(
-                      (flow.draft.error as Error).message ||
-                        "the goal couldn’t be written",
-                    )}
+                    {errorText(flow.draft.error) ||
+                      "The goal couldn’t be written."}
                   </p>
                 )}
                 <Button
@@ -944,7 +943,7 @@ export function NewOntologyPage() {
     }
   };
 
-  const message = error instanceof Error ? error.message : "";
+  const message = errorText(error);
   const connecting = adding !== null && (
     <ConnectData
       initialKind={adding}
@@ -965,6 +964,7 @@ export function NewOntologyPage() {
               ontology of their own far more often than everyone else. */}
           <div className="on-start-cards">
             <section className="on-card on-start-card">
+              <Illustration name="setup-here" className="on-start-art" />
               <div className="on-card-text">
                 <strong>Set up here</strong>
                 <p>
@@ -988,6 +988,7 @@ export function NewOntologyPage() {
             {/* A team install offers its people no MCP to set up through. */}
             {!TEAM && (
               <section className="on-card on-start-card">
+                <Illustration name="setup-agent" className="on-start-art" />
                 <AgentSetup />
               </section>
             )}
@@ -1120,11 +1121,8 @@ export function NewOntologyPage() {
                 step.state.kind === "loading" &&
                 readFailed && (
                   <p className="hf-form-error on-review-error" role="alert">
-                    {sentence(
-                      `Couldn’t read this workspace’s databases, which creating it needs: ${
-                        readFailed.message || "try again"
-                      }`,
-                    )}{" "}
+                    Couldn’t read this workspace’s databases, which creating it
+                    needs. {errorText(readFailed)}{" "}
                     <Button
                       size="sm"
                       icon={RotateCcw}
@@ -1160,9 +1158,7 @@ export function NewOntologyPage() {
                   />
                 ) : (
                   <p className="hf-form-error" role="alert">
-                    {message
-                      ? sentence(message)
-                      : "Couldn’t create the ontology."}
+                    {message || "Couldn’t create the ontology."}
                   </p>
                 ))}
               <div className="hf-form-actions">
@@ -1353,7 +1349,7 @@ function DatabasePanel({
         </div>
       ) : !databases.data ? (
         <p className="on-pad hf-form-error" role="alert">
-          Couldn’t load your databases. {databases.error?.message}
+          Couldn’t load your databases. {errorText(databases.error)}
         </p>
       ) : shown === "existing" ? (
         choices.length ? (
@@ -1391,9 +1387,12 @@ function DatabasePanel({
                           ? ` · used by ${c.usedBy}`
                           : c.paused
                             ? ` · queries paused: ${pausedLine(c.paused)}`
-                            : c.createdAt
-                              ? ` · created ${formatRelative(c.createdAt)}`
-                              : ""}
+                            : c.createdAt && (
+                                <RelativeTime
+                                  value={c.createdAt}
+                                  prefix=" · created "
+                                />
+                              )}
                       </small>
                     </span>
                   </label>

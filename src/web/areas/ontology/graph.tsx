@@ -1,5 +1,4 @@
 import { useMemo } from "react";
-import { plural } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { useOntology } from "./scope";
@@ -78,12 +77,6 @@ export function GraphView({
   );
   return (
     <div className="on-graph">
-      <div className="on-graph-bar">
-        <span className="on-graph-count">
-          {plural(graph.nodes.length, "type")} ·{" "}
-          {plural(graph.edges.length, "link")}
-        </span>
-      </div>
       <OntologySchema
         entities={entities}
         links={links}
