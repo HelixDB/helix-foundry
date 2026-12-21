@@ -260,18 +260,27 @@
   --xy-connectionline-stroke-width: 1.5;
   --xy-handle-background-color: var(--hf-surface);
   --xy-attribution-background-color: transparent;
-  /* Translucent: the box drawn while dragging, and the one around the
-     steps it selected, sit over the cards. */
+  /* The box drawn on the pane: a quiet solid edge over a soft fill, over
+     the cards. */
   --xy-selection-background-color: color-mix(
     in srgb,
-    var(--hf-accent) 8%,
+    var(--hf-accent) 10%,
     transparent
   );
-  --xy-selection-border: 1px dashed var(--hf-accent);
+  --xy-selection-border: 1px solid
+    color-mix(in srgb, var(--hf-accent) 55%, transparent);
   position: absolute;
   inset: 0;
   overflow: hidden;
   background: var(--hf-sunken);
+}
+/* Focused by a click on the pane, for its keys; a keyboard focuses its
+   steps instead. */
+.au-flow:focus {
+  outline: none;
+}
+.au-flow .react-flow__selection {
+  border-radius: 3px;
 }
 .au-flow .react-flow__node {
   /* Our cards draw themselves. */
@@ -868,11 +877,119 @@
   );
   color: var(--au-kind, var(--hf-accent));
 }
-/* The steps a drag selected are marked on their own cards; the box around
-   them stays clear so they show through. */
-.au-flow .react-flow__nodesselection-rect {
-  background: transparent;
+/* The steps a box selected are marked on their own cards, and a press on
+   any of them drags them all: React Flow's own box around them would only
+   catch the clicks meant for one. */
+.au-flow .react-flow__nodesselection {
+  display: none;
+}
+
+/* What a dragged or nudged step lines up with (canvas.tsx Guides), in
+   screen space over the canvas: 1 px lines with a × at each aligned point,
+   and equal gaps as a band with their distance in a pill. They fade in
+   quickly and out a little slower, at once with less motion. */
+.au-guides {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms cubic-bezier(0.4, 0, 1, 1);
+}
+.au-guides.is-on {
+  opacity: 1;
+  transition-duration: 80ms;
+  transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+.au-guides line,
+.au-guides path {
+  fill: none;
+  stroke: var(--hf-guide);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.au-guides path {
+  shape-rendering: auto;
+}
+.au-guide-band {
+  fill: color-mix(in srgb, var(--hf-guide) 13%, transparent);
+}
+.au-guide-pill rect {
+  fill: var(--hf-guide);
+}
+.au-guide-pill text {
+  fill: var(--hf-on-guide);
+  font: 600 11px var(--hf-font-sans);
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .au-guides {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .au-guides line,
+  .au-guides path {
+    stroke: Highlight;
+  }
+  .au-guide-pill rect {
+    fill: Highlight;
+  }
+  .au-guide-pill text {
+    fill: HighlightText;
+  }
+}
+
+/* Several steps selected, in the inspector (editor.tsx SelectionPanel). */
+.au-figures {
+  font-variant-numeric: tabular-nums;
+}
+.au-selection {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.au-selection-step {
+  display: flex;
+  gap: var(--hf-space-2);
+  align-items: center;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 var(--hf-space-2);
   border: 0;
+  border-radius: var(--hf-radius-sm);
+  background: none;
+  color: var(--hf-text);
+  font: inherit;
+  font-size: var(--hf-text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.au-selection-step svg {
+  flex: none;
+  color: var(--hf-muted);
+}
+.au-selection-step span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.au-selection-step:hover {
+  background: var(--hf-hover);
+}
+.au-selection-step:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: -2px;
+}
+.au-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--hf-space-2);
 }
 
 /* The runs' figures and chart (runs-overview.tsx). */

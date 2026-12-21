@@ -17,6 +17,7 @@ import {
 } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  BoxSelect,
   Check,
   ChevronRight,
   PanelRightClose,
@@ -24,6 +25,7 @@ import {
   Pencil,
   Play,
   Redo2,
+  Trash2,
   Undo2,
   X,
 } from "lucide-react";
@@ -45,6 +47,7 @@ import {
   Tabs,
   cx,
   formatNumber,
+  plural,
   useMedia,
   useStoredState,
   useTitle,
@@ -63,11 +66,13 @@ import {
   parseSpec,
   placeNodes,
   placesOf,
+  removeSelection,
   removeStep,
   stepStates,
   tidy,
   triggerOf,
   type Kind,
+  type Names,
   type Places,
   type StepState,
   type TemplateId,
@@ -109,6 +114,7 @@ import {
   redo as redoStep,
   undo as undoStep,
   type Kept as KeptAs,
+  type Moved,
   type Where,
 } from "./history";
 import { Problems, RunHead, SettingsPanel, Summary } from "./summary";
@@ -154,8 +160,16 @@ const widthOf = (stored: string, w: typeof SIDE) => {
     ? Math.round(Math.min(w.max, Math.max(w.min, n)))
     : w.of;
 };
-/** A draft kept to undo or redo to (history.ts). */
+/** A draft kept to undo or redo to (history.ts), or where steps moved on the canvas were. */
 type Kept = KeptAs<Draft, FoundryAutomation>;
+type Entry = Kept | Moved<Places>;
+/** A change to every kept draft (a rename, a move, a save), leaving moves be. */
+const keptOnly =
+  (f: (k: Kept) => Kept) =>
+  (k: Entry): Entry =>
+    "places" in k ? k : f(k);
+/** Nothing selected. */
+const NONE: ReadonlySet<string> = new Set();
 /** How soon after the last key typing goes on as one change, in ms. */
 const TYPING_MS = 1000;
 /** Steps moved on the canvas save this long after the last move. */
@@ -411,10 +425,13 @@ function Editor({
   // Undo and redo (history.ts): the draft before each change with the
   // automation it builds on and the tab it was made on. Typing on in one
   // text field of one step is one change (TYPING_MS between keys); the
-  // field's own undo works inside it. A rename or a move, saved at once, is
-  // no change to undo: it goes into every kept draft too, so none brings
-  // back an old name or place. Undoing a change another tab shows says so.
-  const [history, setHistory] = useState(emptyHistory<Kept>);
+  // field's own undo works inside it. A rename, saved at once, is no change
+  // to undo: it goes into every kept draft too, so none brings back an old
+  // name. A move saves at once too and goes into every kept draft, but is
+  // an entry of its own, which puts the steps back (and saves that);
+  // arrow-key nudges of one selection in a row are one move. Undoing a
+  // change another tab shows says so.
+  const [history, setHistory] = useState(emptyHistory<Entry>);
   const typed = useRef<{ field: Element; step?: string; at: number } | null>(
     null,
   );
@@ -424,7 +441,9 @@ function Editor({
     setDraft(k.draft);
     setBase(k.base);
   };
-  const change = (next: Partial<Draft>) => {
+  // `goesOn`: a change that goes on from the last (a nudge of the same
+  // steps), kept as one; else typing on in one field is.
+  const change = (next: Partial<Draft>, goesOn?: boolean) => {
     if (!current) return;
     // With the places moved and not saved yet, which the layout's save
     // would otherwise take back from under it.
@@ -444,21 +463,40 @@ function Editor({
       now = performance.now(),
       was = typed.current,
       merge =
-        !!field &&
-        was?.field === field &&
-        was.step === selected &&
-        now - was.at < TYPING_MS;
+        goesOn ??
+        (!!field &&
+          was?.field === field &&
+          was.step === selected &&
+          now - was.at < TYPING_MS);
     typed.current = field ? { field, step: selected, at: now } : null;
+    if (goesOn === undefined) nudged.current = undefined;
     setHistory((h) => record(h, { draft, base, where }, merge));
     setDraft(to);
     if (a && !base) setBase(a);
   };
   const go = (step: typeof undoStep) => {
-    const done = step(history, { draft, base });
-    if (!done) return undefined;
+    // A move puts its steps back, and keeps where they are now to go
+    // forward to.
+    const to = step === undoStep ? history.past.at(-1) : history.future[0];
+    if (!to) return undefined;
     return () => {
+      const done = step<Entry>(
+        history,
+        "places" in to
+          ? {
+              places: Object.fromEntries(
+                Object.keys(to.places).flatMap((id) => {
+                  const p = placed?.nodes.find((n) => n.id === id)?.position;
+                  return p ? [[id, p]] : [];
+                }),
+              ),
+            }
+          : { draft, base },
+      )!;
       setHistory(done.history);
-      show(done.to);
+      nudged.current = undefined;
+      if ("places" in done.to) move(done.to.places, "undo");
+      else show(done.to);
       if (done.to.where !== where)
         notify(
           step === undoStep
@@ -538,7 +576,10 @@ function Editor({
               b && b.revision === done.onto ? done.automation : b;
             setBase(onto);
             setHistory((h) =>
-              eachKept(h, (k) => ({ ...k, base: onto(k.base) })),
+              eachKept(
+                h,
+                keptOnly((k) => ({ ...k, base: onto(k.base) })),
+              ),
             );
           }
           setLayout("saved");
@@ -569,10 +610,13 @@ function Editor({
       saveMoved();
     };
   }, []);
-  const move = (places: Places) => {
+  // Arrow-key nudges of the same steps, each within TYPING_MS of the last,
+  // are one move to undo.
+  const nudged = useRef<{ ids: string; at: number }>(undefined);
+  // `how`: a drag or Tidy, an arrow key's nudge, or undo and redo putting
+  // steps back (which keep no entry of their own).
+  const move = (places: Places, how: "drag" | "nudge" | "undo" = "drag") => {
     if (!current) return;
-    // A new one is all draft.
-    if (!a) return setSpec(placeNodes(current.spec, places));
     const at = placesOf(shownSpecOf(current.spec, moved)),
       changed = Object.fromEntries(
         Object.entries(places).filter(
@@ -580,10 +624,42 @@ function Editor({
         ),
       );
     if (!Object.keys(changed).length) return;
+    const now = performance.now(),
+      ids = Object.keys(changed).sort().join(" "),
+      was = nudged.current,
+      goesOn = how === "nudge" && was?.ids === ids && now - was.at < TYPING_MS;
+    nudged.current = how === "nudge" ? { ids, at: now } : undefined;
+    // A new one is all draft.
+    if (!a) {
+      if (how === "undo")
+        return setDraft(
+          (d) => d && { ...d, spec: placeNodes(d.spec, changed) },
+        );
+      return change({ spec: placeNodes(current.spec, changed) }, goesOn);
+    }
     const moveIn = (d: Draft | null) =>
       d && { ...d, spec: placeNodes(d.spec, changed) };
     if (draft) setDraft(moveIn);
-    setHistory((h) => eachKept(h, (k) => ({ ...k, draft: moveIn(k.draft) })));
+    setHistory((h) => {
+      const all = eachKept(
+        h,
+        keptOnly((k) => ({ ...k, draft: moveIn(k.draft) })),
+      );
+      if (how === "undo") return all;
+      const last = all.past.at(-1);
+      return goesOn && last && "places" in last
+        ? { ...all, future: [] }
+        : record<Entry>(
+            all,
+            {
+              places: Object.fromEntries(
+                Object.keys(changed).map((id) => [id, at[id]!]),
+              ),
+              where: "steps",
+            },
+            false,
+          );
+    });
     setMoved((m) => ({ ...m, ...changed }));
   };
   // The steps as they stand, where the canvas draws them.
@@ -592,15 +668,19 @@ function Editor({
     [current, moved],
   );
 
-  const [selected, setSelected] = useState<string | undefined>(
-    () => start?.spec.nodes.find((n) => incomplete(n))?.id,
-  );
+  // The steps selected: one shows its settings in the inspector, several
+  // (a box, ⌘/Ctrl-click or ⌘/Ctrl+A on the canvas) how many, to delete.
+  const [selection, setSelection] = useState<ReadonlySet<string>>(() => {
+    const first = start?.spec.nodes.find((n) => incomplete(n))?.id;
+    return first ? new Set([first]) : NONE;
+  });
+  const selected = selection.size === 1 ? [...selection][0] : undefined;
   // Another tab or run shows other steps: nothing is selected there.
   const shownAt = useRef(`${tab}/${runId}`);
   useEffect(() => {
     if (shownAt.current === `${tab}/${runId}`) return;
     shownAt.current = `${tab}/${runId}`;
-    setSelected(undefined);
+    setSelection(NONE);
   }, [tab, runId]);
   const [shown, setShown] = useStoredState(INSPECTOR, "shown"),
     [sideStored, setSideStored] = useStoredState(SIDE.key, ""),
@@ -643,9 +723,17 @@ function Editor({
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
-  const select = (id: string | undefined) => {
-    setSelected(id);
-    if (phone && id) setSheet(true);
+  const select = (id: string | undefined) => selectSteps(id ? [id] : []);
+  const selectSteps = (ids: Iterable<string>) => {
+    const next = new Set(ids);
+    setSelection((was) =>
+      next.size === was.size && [...next].every((id) => was.has(id))
+        ? was
+        : next.size
+          ? next
+          : NONE,
+    );
+    if (phone && next.size === 1) setSheet(true);
   };
 
   const [reviewing, setReviewing] = useState(false),
@@ -704,7 +792,10 @@ function Editor({
         : (saved?.spec ?? current.spec)
       : (placed ?? current.spec);
   const canEditSteps = editable && tab === "editor";
-  const node = shownSpec.nodes.find((n) => n.id === selected);
+  // The steps selected that are still there: one shows its settings,
+  // several show as a group.
+  const several = shownSpec.nodes.filter((n) => selection.has(n.id));
+  const node = several.length === 1 ? several[0] : undefined;
 
   // Before a save: every step complete, the graph one a run can take, a name.
   const named = (id: string) => {
@@ -743,7 +834,7 @@ function Editor({
   ];
   const add = (kind: Exclude<Kind, "trigger">) => {
     const spec = current.spec,
-      at = spec.nodes.find((n) => n.id === selected);
+      at = node && spec.nodes.find((n) => n.id === node.id);
     const after =
       at?.kind === "condition" &&
       spec.edges.filter((e) => e.from === at.id).length >= 2
@@ -772,10 +863,13 @@ function Editor({
       setBase(onto);
       setDraft((d) => d && { ...d, name });
       setHistory((h) =>
-        eachKept(h, (k) =>
-          k.draft
-            ? { ...k, draft: { ...k.draft, name }, base: onto(k.base) }
-            : k,
+        eachKept(
+          h,
+          keptOnly((k) =>
+            k.draft
+              ? { ...k, draft: { ...k.draft, name }, base: onto(k.base) }
+              : k,
+          ),
         ),
       );
     } catch (e) {
@@ -1038,7 +1132,7 @@ function Editor({
       onChange={setSpec}
       onRemove={() => {
         setSpec(removeStep(current.spec, node.id));
-        setSelected(undefined);
+        setSelection(NONE);
       }}
       outcome={
         tab === "runs" && run ? (
@@ -1063,12 +1157,26 @@ function Editor({
           )
         ) : undefined
       }
-      onBack={() => setSelected(undefined)}
+      onBack={() => setSelection(NONE)}
     />
   );
   const inspector =
     step ??
-    (tab === "runs" && a && runId ? (
+    (several.length > 1 ? (
+      <SelectionPanel
+        steps={several}
+        names={lists.names}
+        email={email}
+        onSelect={select}
+        onClear={() => setSelection(NONE)}
+        {...(canEditSteps && {
+          onDelete: (ids: string[]) => {
+            setSpec(removeSelection(current.spec, ids, []));
+            setSelection(NONE);
+          },
+        })}
+      />
+    ) : tab === "runs" && a && runId ? (
       run && ran ? (
         <RunPanel
           automation={a}
@@ -1137,7 +1245,7 @@ function Editor({
           spec={shownSpec}
           names={lists.names}
           email={email}
-          selected={selected}
+          selected={node?.id}
           onSelect={select}
           {...(canEditSteps && { onChange: setSpec })}
         />
@@ -1153,7 +1261,7 @@ function Editor({
           runs={runs.all}
           names={lists.names}
           email={email}
-          selected={selected}
+          selected={node?.id}
           onSelect={select}
         />
       </div>
@@ -1166,8 +1274,8 @@ function Editor({
           email={email}
           states={states}
           {...(states && run && { run })}
-          selected={selected}
-          onSelect={select}
+          selected={selection}
+          onSelect={selectSteps}
           {...(canEditSteps &&
             !phone && {
               onChange: setSpec,
@@ -1324,7 +1432,10 @@ function Editor({
                 b && b.revision === was ? saved : b;
             setBase(saved);
             setHistory((h) =>
-              eachKept(h, (k) => ({ ...k, base: onto(k.base) })),
+              eachKept(
+                h,
+                keptOnly((k) => ({ ...k, base: onto(k.base) })),
+              ),
             );
           }}
           template={template}
@@ -1336,7 +1447,7 @@ function Editor({
             setReviewing(false);
             // Saved: nothing before it to go back to.
             show({ draft: null });
-            setHistory(emptyHistory<Kept>());
+            setHistory(emptyHistory<Entry>());
             if (!a) navigate(paths.automation(saved.id), { replace: true });
           }}
         />
@@ -1361,6 +1472,87 @@ function Editor({
 /** The steps with those moved on the canvas where they were moved to. */
 const shownSpecOf = (spec: AutomationSpec, moved: Places) =>
   Object.keys(moved).length ? placeNodes(spec, moved) : spec;
+
+/**
+ * Several steps selected: how many and which, each opening on its own, with
+ * Delete (never what starts it: every agent has one) and Clear selection.
+ */
+function SelectionPanel({
+  steps,
+  names,
+  email,
+  onSelect,
+  onClear,
+  onDelete,
+}: {
+  steps: AutomationNode[];
+  names: Names;
+  email: boolean;
+  onSelect: (id: string) => void;
+  onClear: () => void;
+  // Unset while the steps only show.
+  onDelete?: (ids: string[]) => void;
+}) {
+  const gone = steps.filter((n) => n.kind !== "trigger").map((n) => n.id);
+  return (
+    <div className="au-side-body">
+      <div className="au-summary-head">
+        <span className="au-summary-icon" aria-hidden>
+          <BoxSelect size={15} />
+        </span>
+        <h2 className="au-figures">{plural(steps.length, "step")} selected</h2>
+      </div>
+      <ul className="au-selection" aria-label="Steps selected">
+        {steps.map((n) => {
+          const Icon = nodeIcon(n);
+          return (
+            <li key={n.id}>
+              <button
+                type="button"
+                className="au-selection-step"
+                onClick={() => onSelect(n.id)}
+              >
+                <Icon size={14} aria-hidden />
+                <span>{stepTitle(n, names, email, "brief")}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="au-selection-actions">
+        {onDelete && (
+          <Button
+            size="sm"
+            variant="danger"
+            icon={Trash2}
+            disabledReason={
+              gone.length ? undefined : "What starts it can’t be deleted"
+            }
+            aria-keyshortcuts="Delete Backspace"
+            onClick={() => onDelete(gone)}
+          >
+            {gone.length === steps.length
+              ? "Delete steps"
+              : `Delete ${plural(gone.length, "step")}`}
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-keyshortcuts="Escape"
+          onClick={onClear}
+        >
+          Clear selection
+        </Button>
+      </div>
+      {onDelete && gone.length < steps.length && (
+        <p className="au-summary-text">
+          What starts it stays: every agent has one.
+        </p>
+      )}
+    </div>
+  );
+}
 
 /** The selected step: its settings (read only unless its owner edits the steps), and in a run, what it did. */
 function StepPanel({

@@ -117,6 +117,10 @@
   --hf-danger-text: #a3271f;
   /* Text on solid danger fills (buttons, error toasts). */
   --hf-on-danger: #ffffff;
+  /* Alignment guides on the Agents canvas, and text on their pills: apart
+     from the accent the selection is drawn in. */
+  --hf-guide: #d11a66;
+  --hf-on-guide: #ffffff;
   --hf-info: #4f82b3;
   --hf-info-soft: #e7eef6;
   --hf-info-text: #36608a;
@@ -223,6 +227,8 @@
     --hf-danger-soft: #361a17;
     --hf-danger-text: #f5a39a;
     --hf-on-danger: #17140f;
+    --hf-guide: #ff5c9d;
+    --hf-on-guide: #17140f;
     --hf-info: #74a6d8;
     --hf-info-soft: #16212e;
     --hf-info-text: #a3c6ea;
@@ -301,6 +307,8 @@
   --hf-danger-soft: #361a17;
   --hf-danger-text: #f5a39a;
   --hf-on-danger: #17140f;
+  --hf-guide: #ff5c9d;
+  --hf-on-guide: #17140f;
   --hf-info: #74a6d8;
   --hf-info-soft: #16212e;
   --hf-info-text: #a3c6ea;
