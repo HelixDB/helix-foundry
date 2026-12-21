@@ -33,6 +33,7 @@ import {
   catalogTitle,
   connectionsIn,
   connectorBadge,
+  featuredKinds,
   lastSyncedAt,
   rowTotal,
   type ConnectorCategory,
@@ -242,11 +243,16 @@ export function ConnectorsPage({ category }: { category?: ListedCategory }) {
           actions={
             <ButtonLink variant="ghost" size="sm" to={paths.newConnector()}>
               Browse all
+              {!category && kinds.length > 8 && (
+                <span className="hf-num"> {kinds.length}</span>
+              )}
             </ButtonLink>
           }
         >
           <div className="dc-tiles dc-tiles--compact" role="list">
-            {kinds.map((k) => (
+            {/* The overview, a few of them: the catalog is the new-connector
+                page's. A category's page is its catalog, so lists them all. */}
+            {(category ? kinds : featuredKinds(kinds, 8)).map((k) => (
               <div role="listitem" key={catalogSlug(k)}>
                 <KindTile
                   entry={k}

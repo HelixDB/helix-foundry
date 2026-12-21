@@ -148,12 +148,22 @@ export function UploadCard({
             u.file.name
           )}
         </strong>
-        <span role={failed ? "alert" : "status"}>
-          {formatBytes(u.file.size)} · <SettingsLinked text={uploadText(s)} />
-          {done &&
-            (s.result.kind === "existing"
-              ? `: it’s in ${where}${s.document.name !== u.file.name.trim() ? ` as ${s.document.name}` : ""}`
-              : ` into ${where}`)}
+        <span>
+          <span role={failed ? "alert" : "status"}>
+            {formatBytes(u.file.size)} · <SettingsLinked text={uploadText(s)} />
+            {done &&
+              (s.result.kind === "existing"
+                ? `: it’s in ${where}${s.document.name !== u.file.name.trim() ? ` as ${s.document.name}` : ""}`
+                : ` into ${where}`)}
+          </span>
+          {/* Shown, never announced: the bar holds the value for a screen
+              reader to ask for. */}
+          {s.step === "uploading" && (
+            <span className="hf-num" aria-hidden>
+              {" "}
+              {s.total ? Math.floor((100 * s.loaded) / s.total) : 0}%
+            </span>
+          )}
         </span>
         {done && s.result.kind === "uploaded" && (
           <small className="dc-upload-reads">

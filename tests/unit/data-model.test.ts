@@ -9,6 +9,9 @@ import type {
 } from "@/shared/wfe";
 import {
   AMAZON_MARKETPLACES,
+  addableKinds,
+  catalogSlug,
+  featuredKinds,
   EVENT_CAPACITY_WARNING,
   EVENT_SET_DEFAULTS,
   KINDS,
@@ -5501,5 +5504,33 @@ describe("manualOnly", () => {
     expect(manualOnly({ schedule: {} })).toBe(false);
     expect(manualOnly({ schedule: null })).toBe(false);
     expect(manualOnly({})).toBe(false);
+  });
+});
+
+describe("featuredKinds", () => {
+  const offered = [
+    "snowflake",
+    "oracle",
+    "stripe",
+    "postgres",
+    "github",
+    "linear",
+    "notion",
+  ].map((kind) => ({ kind }));
+  const kinds = addableKinds(offered, { gateway: false });
+  it("puts the featured kinds first, then fills from the catalog", () => {
+    expect(featuredKinds(kinds, 5).map(catalogSlug)).toEqual([
+      "postgres",
+      "stripe",
+      "notion",
+      "github",
+      "snowflake",
+    ]);
+  });
+  it("never lists one twice, or more than it has", () => {
+    const all = featuredKinds(kinds, 100);
+    expect(all).toHaveLength(kinds.length);
+    expect(new Set(all).size).toBe(all.length);
+    expect(featuredKinds([], 8)).toEqual([]);
   });
 });

@@ -1930,6 +1930,39 @@ export function addableKinds(
   });
 }
 
+// The kinds most teams start with: the overview's short list of kinds to
+// add, before Browse all.
+const FEATURED = [
+  "postgres",
+  "stripe",
+  "hubspot",
+  "salesforce",
+  "slack",
+  "notion",
+  "google",
+  "github",
+];
+
+/**
+ * The Connectors overview's short list of kinds to add (at most `n`): the
+ * featured kinds this build offers, in that order, then the catalog's next
+ * ones to fill it. A category page lists every kind instead.
+ *
+ * @example
+ * featuredKinds(addableKinds([{ kind: "snowflake" }, { kind: "stripe" }], { gateway: false }), 8)
+ *   .map(catalogSlug);
+ * // ["stripe", "snowflake"]
+ */
+export function featuredKinds(kinds: readonly Addable[], n: number) {
+  const featured = FEATURED.flatMap(
+    (slug) => kinds.find((k) => catalogSlug(k) === slug) ?? [],
+  );
+  return [...featured, ...kinds.filter((k) => !featured.includes(k))].slice(
+    0,
+    n,
+  );
+}
+
 /**
  * `kinds` by the new-connector page's groups, in their order, leaving out
  * the groups none falls in.

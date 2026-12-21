@@ -286,10 +286,10 @@ describe("uploads", () => {
   it("says where each upload is", () => {
     expect(uploadText({ step: "checking" })).toBe("Preparing…");
     expect(uploadText({ step: "uploading", loaded: 512, total: 2048 })).toBe(
-      "Uploading… 25%",
+      "Uploading…",
     );
     expect(uploadText({ step: "uploading", loaded: 0, total: 0 })).toBe(
-      "Uploading… 0%",
+      "Uploading…",
     );
     expect(uploadText({ step: "completing" })).toBe("Finishing…");
     const document = { id: "d" };
