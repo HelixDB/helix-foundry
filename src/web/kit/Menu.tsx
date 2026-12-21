@@ -20,13 +20,13 @@ const MenuClose = createContext<() => void>(() => {});
 const GAP = 6,
   EDGE = 8;
 // Shows `pop` in the top layer at a fixed position next to `anchor`, flipping
-// to the other side when it would leave the viewport, and follows the anchor
-// while the page scrolls or resizes.
-function usePlacement(
+// to the other side when it would leave the viewport, kept inside it, and
+// follows the anchor while the page scrolls or resizes.
+export function usePlacement(
   open: boolean,
   anchor: RefObject<HTMLElement | null>,
   pop: RefObject<HTMLElement | null>,
-  align: "start" | "end",
+  align: "start" | "center" | "end",
   side: "bottom" | "top",
 ) {
   useLayoutEffect(() => {
@@ -54,7 +54,12 @@ function usePlacement(
       if (side === "bottom" && below + h > vh - EDGE && above >= EDGE)
         top = above;
       if (side === "top" && above < EDGE && below + h <= vh - EDGE) top = below;
-      const left = align === "end" ? r.right - w : r.left;
+      const left =
+        align === "end"
+          ? r.right - w
+          : align === "center"
+            ? r.left + (r.width - w) / 2
+            : r.left;
       el.style.top = `${Math.max(EDGE, Math.min(top, vh - h - EDGE))}px`;
       el.style.left = `${Math.max(EDGE, Math.min(left, vw - w - EDGE))}px`;
     };

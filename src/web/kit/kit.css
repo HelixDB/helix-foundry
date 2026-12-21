@@ -3,7 +3,7 @@
 /* Buttons. Every state answers: hover only where a pointer hovers, a press
    that sinks in 100 ms and eases back, a busy state that keeps the width,
    place and focus (aria-busy, with a spinner after 100 ms), and a disabled
-   one that can say why (aria-disabled with data-why). */
+   one that can say why (aria-disabled, with a tooltip it is described by). */
 :where(.hf-btn) {
   /* :where, so a caller placing a button (absolute, sticky) still wins. */
   position: relative;
@@ -182,57 +182,40 @@
     transform: scale(0.6);
   }
 }
-/* Why it is off: a tooltip after 400 ms of hover, at once on keyboard
-   focus or a press (a tap focuses it). The text is its aria-description;
-   the "/ ''" keeps it out of the button's name. */
-.hf-btn[data-why]::after {
-  content: attr(data-why) / "";
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 50%;
+/* Why it is off (Button's useWhy): a tooltip in the top layer, placed from
+   the button's rect, so a clipping container or the button's dimming never
+   touches it. Shown while it has .is-open (a popover's own rule hides it
+   otherwise; this one too where there is no Popover API). */
+.hf-btn-why {
+  position: fixed;
+  inset: auto;
   z-index: 70;
+  display: none;
   width: max-content;
-  max-width: 260px;
+  max-width: min(260px, calc(100vw - 16px));
+  margin: 0;
   padding: 6px 9px;
   border: 1px solid transparent;
   border-radius: var(--hf-radius-sm);
   background: var(--hf-tooltip);
   box-shadow: var(--hf-shadow-2);
   color: var(--hf-on-tooltip);
+  font-family: var(--hf-font-sans);
   font-size: var(--hf-text-sm);
   font-weight: 400;
   line-height: 1.4;
   text-align: left;
   white-space: normal;
   pointer-events: none;
-  opacity: 0;
-  visibility: hidden;
-  transform: translate(-50%, -2px);
-  transition:
-    opacity 120ms var(--hf-ease),
-    transform 120ms var(--hf-ease),
-    visibility 0s linear 120ms;
+  animation: hf-btn-why-in 120ms var(--hf-ease);
 }
-.hf-btn[data-why]:is(:focus-visible, :active)::after {
-  opacity: 1;
-  visibility: visible;
-  transform: translate(-50%, 0);
-  transition-delay: 0s;
+.hf-btn-why.is-open {
+  display: block;
 }
-@media (hover: hover) {
-  .hf-btn[data-why]:hover::after {
-    opacity: 1;
-    visibility: visible;
-    transform: translate(-50%, 0);
-    transition-delay: 400ms;
-  }
-}
-@media (hover: none) {
-  .hf-btn[data-why]:focus::after {
-    opacity: 1;
-    visibility: visible;
-    transform: translate(-50%, 0);
-    transition-delay: 0s;
+@keyframes hf-btn-why-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
   }
 }
 /* A finger's target: a hit area around a small button, up to 4px each

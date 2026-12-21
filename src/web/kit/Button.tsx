@@ -1,5 +1,7 @@
 import {
   useEffect,
+  useId,
+  useRef,
   useState,
   type AnchorHTMLAttributes,
   type ButtonHTMLAttributes,
@@ -8,6 +10,7 @@ import {
 } from "react";
 import { Link, type LinkProps } from "react-router-dom";
 import { LoaderCircle, type LucideIcon } from "lucide-react";
+import { usePlacement } from "./Menu";
 import { cx } from "./util";
 
 export type ButtonVariant =
@@ -73,6 +76,82 @@ const inert = (why: boolean) => (e: MouseEvent<HTMLButtonElement>) => {
   if (why) e.currentTarget.focus();
 };
 
+/** How long a pointer rests on an off button before its reason shows. */
+const WHY_HOVER_MS = 400;
+type Own = ButtonHTMLAttributes<HTMLButtonElement>;
+/**
+ * Why a button is off: the props its button takes in place of the caller's
+ * own (`rest`, whose handlers still run) and the tooltip it holds. The
+ * reason is the button's accessible description (`aria-describedby`,
+ * beside any the caller gave) and shows under it after 400 ms of hover and
+ * at once on focus (a tap or a click focuses it), until Escape, blur or
+ * the pointer leaves. The tooltip is in the top layer, placed from the
+ * button's rect, so no clipping container cuts it off and the button's
+ * dimming doesn't fade it; it stays out of the button's name.
+ */
+function useWhy(why: string | undefined, rest: Own) {
+  const id = useId(),
+    anchor = useRef<HTMLButtonElement>(null),
+    pop = useRef<HTMLSpanElement>(null),
+    timer = useRef<ReturnType<typeof setTimeout>>(undefined),
+    [hovered, setHovered] = useState(false),
+    [focused, setFocused] = useState(false),
+    open = !!why && (hovered || focused);
+  usePlacement(open, anchor, pop, "center", "bottom");
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const hide = () => {
+    clearTimeout(timer.current);
+    setHovered(false);
+    setFocused(false);
+  };
+  const props: Own & { ref: typeof anchor } = {
+    ...rest,
+    ref: anchor,
+    "aria-describedby": cx(rest["aria-describedby"], why && id) || undefined,
+    onPointerEnter: (e) => {
+      rest.onPointerEnter?.(e);
+      if (!why || e.pointerType !== "mouse") return;
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setHovered(true), WHY_HOVER_MS);
+    },
+    onPointerLeave: (e) => {
+      rest.onPointerLeave?.(e);
+      clearTimeout(timer.current);
+      setHovered(false);
+    },
+    onFocus: (e) => {
+      rest.onFocus?.(e);
+      if (why) setFocused(true);
+    },
+    onBlur: (e) => {
+      rest.onBlur?.(e);
+      hide();
+    },
+    onKeyDown: (e) => {
+      rest.onKeyDown?.(e);
+      // Escape closes the reason first, not the dialog it sits in.
+      if (e.key !== "Escape" || !open) return;
+      e.preventDefault();
+      e.stopPropagation();
+      hide();
+    },
+  };
+  return {
+    props,
+    tooltip: why && (
+      <span
+        ref={pop}
+        id={id}
+        popover="manual"
+        aria-hidden
+        className={cx("hf-btn-why", open && "is-open")}
+      >
+        {why}
+      </span>
+    ),
+  };
+}
+
 /**
  * A button. `pending` keeps its width, place and focus while its work runs:
  * it is busy and takes no clicks at once, and shows a spinner (over its
@@ -114,10 +193,11 @@ export function Button({
     off = busy || !!disabledReason,
     spinner = (
       <LoaderCircle size={iconSize(size)} className="hf-spin" aria-hidden />
-    );
+    ),
+    why = useWhy(busy ? undefined : disabledReason, rest);
   return (
     <button
-      {...rest}
+      {...why.props}
       type={type}
       className={cx(
         classes(variant, size, className, !children),
@@ -126,8 +206,6 @@ export function Button({
       disabled={(disabled && !off) || undefined}
       aria-disabled={off || undefined}
       aria-busy={busy || undefined}
-      aria-description={busy ? undefined : disabledReason}
-      data-why={busy ? undefined : disabledReason}
       onClick={off ? inert(!busy) : onClick}
     >
       {spinning && Icon ? (
@@ -138,6 +216,7 @@ export function Button({
       {children}
       {IconRight && <IconRight size={iconSize(size)} aria-hidden />}
       {spinning && !Icon && <span className="hf-btn-spinner">{spinner}</span>}
+      {why.tooltip}
     </button>
   );
 }
@@ -197,20 +276,20 @@ export function IconButton({
   size?: ButtonSize;
   disabledReason?: string;
 } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">) {
+  const why = useWhy(disabledReason, rest);
   return (
     <button
-      {...rest}
+      {...why.props}
       type={type}
       aria-label={label}
       title={disabledReason ? undefined : title}
       className={classes(variant, size, className, true)}
       disabled={(disabled && !disabledReason) || undefined}
       aria-disabled={!!disabledReason || undefined}
-      aria-description={disabledReason}
-      data-why={disabledReason}
       onClick={disabledReason ? inert(true) : onClick}
     >
       <Icon size={iconSize(size)} aria-hidden />
+      {why.tooltip}
     </button>
   );
 }
