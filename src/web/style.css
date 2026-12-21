@@ -877,36 +877,6 @@ main {
   font-size: 8px;
   color: var(--hf-muted);
 }
-.quiet-state {
-  text-align: center;
-  display: flex;
-  align-items: center;
-  flex-direction: column;
-  justify-content: center;
-  min-height: 220px;
-  color: var(--hf-muted);
-}
-.quiet-illustration {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px dashed var(--hf-border);
-  width: 61px;
-  height: 61px;
-  border-radius: var(--hf-radius-sm);
-  margin-bottom: 13px;
-  background: var(--hf-field);
-  color: var(--hf-on-ink);
-}
-.quiet-state strong {
-  font-size: 11px;
-  font-weight: 500;
-}
-.quiet-state p {
-  font-size: 9px;
-  margin-top: 7px;
-  color: var(--hf-muted);
-}
 .activity-list {
   padding: 8px 19px;
 }

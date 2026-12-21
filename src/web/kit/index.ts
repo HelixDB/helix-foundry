@@ -2,7 +2,7 @@
 export { Button, ButtonLink, ButtonAnchor, IconButton } from "./Button";
 export type { ButtonVariant, ButtonSize } from "./Button";
 export { Page, PageHeader, Breadcrumbs } from "./PageHeader";
-export type { Crumb, PageWidth } from "./PageHeader";
+export type { Crumb, PageWidth, HeaderLoading } from "./PageHeader";
 export { Tabs, TabPanel, useTabParam } from "./Tabs";
 export type { TabItem } from "./Tabs";
 export { StatusBadge, StatusDot, Tag } from "./StatusBadge";
@@ -16,6 +16,9 @@ export {
   SkeletonText,
 } from "./Layout";
 export type { KeyValueItem } from "./Layout";
+export { Field } from "./Field";
+export { Illustration } from "./illustrations";
+export type { IllustrationName } from "./illustrations";
 export { DataGrid } from "./DataGrid";
 export type { GridColumn, GridSort } from "./DataGrid";
 export {

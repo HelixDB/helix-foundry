@@ -1,9 +1,17 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { Inbox, type LucideIcon } from "lucide-react";
+import { Illustration, type IllustrationName } from "./illustrations";
 import { cx } from "./util";
 
+/**
+ * What a place shows while it holds nothing. A first run, a wait or a
+ * caught-up state may carry an `illustration` (a line drawing of what will
+ * be here) in place of the icon, at `md` and `lg`; `sm` states and every
+ * error keep an icon, so a failure never reads as a fresh start.
+ */
 export function EmptyState({
   icon: Icon = Inbox,
+  illustration,
   title,
   text,
   action,
@@ -11,6 +19,7 @@ export function EmptyState({
   className,
 }: {
   icon?: LucideIcon;
+  illustration?: IllustrationName;
   title: ReactNode;
   text?: ReactNode;
   // Buttons or links; several are laid out in a row.
@@ -20,9 +29,17 @@ export function EmptyState({
 }) {
   return (
     <div className={cx("hf-empty", `hf-empty--${size}`, className)}>
-      <div className="hf-empty-icon" aria-hidden>
-        <Icon size={size === "sm" ? 18 : 22} />
-      </div>
+      {illustration && size !== "sm" ? (
+        <Illustration
+          name={illustration}
+          height={size === "lg" ? 90 : 72}
+          className="hf-empty-art"
+        />
+      ) : (
+        <div className="hf-empty-icon" aria-hidden>
+          <Icon size={size === "sm" ? 18 : 22} />
+        </div>
+      )}
       <h3>{title}</h3>
       {text && <p>{text}</p>}
       {action && <div className="hf-empty-action">{action}</div>}
@@ -140,9 +157,14 @@ export function KeyValue({
   );
 }
 
+/**
+ * A bone of a loading state. Without a height it is one line of text: a
+ * line box of the text's height with a rounded bar in it, so it sits where
+ * the words will. With one, it is a box (a chart, a card, an avatar).
+ */
 export function Skeleton({
   width,
-  height = 12,
+  height,
   radius,
   className,
 }: {
@@ -151,19 +173,34 @@ export function Skeleton({
   radius?: number;
   className?: string;
 }) {
+  // Every bone starts its sweep at the same point of the cycle, however late
+  // it mounts, so the band crosses them all as one.
+  const [at] = useState(() => `${-Math.round(performance.now() % 1600)}ms`);
   return (
     <span
       aria-hidden
-      className={cx("hf-skeleton", className)}
-      style={{ width, height, borderRadius: radius }}
+      className={cx(
+        "hf-skeleton",
+        height === undefined && "is-line",
+        className,
+      )}
+      style={
+        {
+          width,
+          height,
+          borderRadius: radius,
+          "--hf-sheen-at": at,
+        } as CSSProperties
+      }
     />
   );
 }
+// Lines of text loading: N lines are N line heights, the last one shorter.
 export function SkeletonText({ lines = 3 }: { lines?: number }) {
   return (
     <div className="hf-skeleton-text" role="status" aria-label="Loading">
       {Array.from({ length: lines }, (_, i) => (
-        <Skeleton key={i} width={i === lines - 1 ? "60%" : "100%"} />
+        <Skeleton key={i} />
       ))}
     </div>
   );

@@ -81,6 +81,11 @@
   --hf-muted: #685c48;
   /* Icons, borders and decoration only: too light for text. */
   --hf-faint: #a3967d;
+  /* Line illustrations' ink, a step softer than text; their tones dim it. */
+  --hf-illustration: #3a3126;
+  /* Skeleton bones and the soft band of light that sweeps across them. */
+  --hf-bone: rgba(43, 36, 27, 0.07);
+  --hf-sheen: rgba(255, 255, 255, 0.6);
   --hf-ink: #17140f;
   --hf-ink-hover: #3a3125;
   --hf-on-ink: #fdfcf9;
@@ -188,6 +193,9 @@
     --hf-text-2: #cbbd9f;
     --hf-muted: #a59779;
     --hf-faint: #857860;
+    --hf-illustration: #e2d6bd;
+    --hf-bone: rgba(239, 229, 207, 0.07);
+    --hf-sheen: rgba(239, 229, 207, 0.06);
     --hf-ink: #fdfbf0;
     --hf-ink-hover: #ebd9af;
     --hf-on-ink: #171410;
@@ -263,6 +271,9 @@
   --hf-text-2: #cbbd9f;
   --hf-muted: #a59779;
   --hf-faint: #857860;
+  --hf-illustration: #e2d6bd;
+  --hf-bone: rgba(239, 229, 207, 0.07);
+  --hf-sheen: rgba(239, 229, 207, 0.06);
   --hf-ink: #fdfbf0;
   --hf-ink-hover: #ebd9af;
   --hf-on-ink: #171410;
