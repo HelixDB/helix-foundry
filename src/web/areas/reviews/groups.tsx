@@ -3,7 +3,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
 import type { FoundryLoad, FoundryReviewDecision } from "../../../shared/wfe";
 import { errorText } from "../../api";
-import { Button, ButtonLink, ConfirmDialog, plural } from "../../kit";
+import {
+  Button,
+  ButtonLink,
+  ConfirmDialog,
+  plural,
+  useToasts,
+} from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { useOntology } from "../ontology/scope";
@@ -110,6 +116,7 @@ function ApproveAll({
   const [result, setResult] = useState("");
   // The approvals this person saved in the last run, which Undo removes.
   const [mine, setMine] = useState<readonly FoundryReviewDecision[]>([]);
+  const { announce } = useToasts();
   if (!canManage(role)) return null;
   // Saved decisions decide what is already approved, so none is offered
   // until they're read. A link of a version that isn't known holds one
@@ -130,6 +137,9 @@ function ApproveAll({
     setResult("");
     setMine([]);
     setProgress({ done: 0, total: cards.length });
+    // Said once, at the start: the count that follows moves with every
+    // request, and the result says how it ended.
+    announce(`Approving ${plural(cards.length, "claim")}…`);
     const box = createOutbox(
       (items: readonly Extract<Settle, { kind: "release" }>[]) =>
         settleReviews(ws, o, {
@@ -231,8 +241,13 @@ function ApproveAll({
         </div>
       )}
       {progress ? (
-        <p role="status">
-          Approving {progress.done} of {progress.total}…
+        <p>
+          <span className="hf-sr-only">
+            Approving {plural(progress.total, "claim")}…
+          </span>
+          <span className="hf-num" aria-hidden>
+            Approving {progress.done} of {progress.total}…
+          </span>
         </p>
       ) : (
         result && (

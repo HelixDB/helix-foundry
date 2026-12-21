@@ -731,28 +731,44 @@ export function DataGrid<Row extends Record<string, any>>({
                       c.className,
                     )}
                   >
-                    <button
-                      type="button"
-                      disabled={!sortable}
-                      tabIndex={c.key === head ? 0 : -1}
-                      onFocus={() => setHeadKey(c.key)}
-                      onKeyDown={(e) => onHeadKey(e, c.key)}
-                      onClick={(e) =>
-                        toggle(c.key, e.currentTarget.textContent || c.key)
-                      }
-                    >
-                      {typeIcons && (
-                        <Icon size={12} className="hf-grid-type" aria-hidden />
-                      )}
-                      <span className="hf-grid-text">{c.label ?? c.key}</span>
-                      {sortable && (
+                    {sortable ? (
+                      <button
+                        type="button"
+                        tabIndex={c.key === head ? 0 : -1}
+                        onFocus={() => setHeadKey(c.key)}
+                        onKeyDown={(e) => onHeadKey(e, c.key)}
+                        onClick={(e) =>
+                          toggle(c.key, e.currentTarget.textContent || c.key)
+                        }
+                      >
+                        {typeIcons && (
+                          <Icon
+                            size={12}
+                            className="hf-grid-type"
+                            aria-hidden
+                          />
+                        )}
+                        <span className="hf-grid-text">{c.label ?? c.key}</span>
                         <ArrowUp
                           size={12}
                           className="hf-grid-sort"
                           aria-hidden
                         />
-                      )}
-                    </button>
+                      </button>
+                    ) : (
+                      // A column that doesn't sort heads with plain text, so
+                      // its label may hold a control (a select-all box).
+                      <span className="hf-grid-label">
+                        {typeIcons && (
+                          <Icon
+                            size={12}
+                            className="hf-grid-type"
+                            aria-hidden
+                          />
+                        )}
+                        <span className="hf-grid-text">{c.label ?? c.key}</span>
+                      </span>
+                    )}
                   </div>
                 );
               })}

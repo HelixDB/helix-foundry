@@ -884,7 +884,8 @@
 .hf-grid-td:last-child {
   border-right: 0;
 }
-.hf-grid-th button {
+.hf-grid-th > button,
+.hf-grid-label {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -900,10 +901,11 @@
   text-align: left;
   cursor: pointer;
 }
-.hf-grid-th button:disabled {
+.hf-grid-label {
+  height: 100%;
   cursor: default;
 }
-.hf-grid-th.is-right button {
+.hf-grid-th.is-right > :is(button, .hf-grid-label) {
   flex-direction: row-reverse;
   justify-content: flex-start;
 }
