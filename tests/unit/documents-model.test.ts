@@ -2118,9 +2118,10 @@ describe("uploadProgress", () => {
       value: 0.05,
       span: [0.05, 0.85],
     });
+    // Bytes measure it: nothing creeps past them.
     expect(
-      uploadProgress({ step: "uploading", loaded: 100, total: 100 }).value,
-    ).toBeCloseTo(0.85);
+      uploadProgress({ step: "uploading", loaded: 100, total: 100 }),
+    ).toEqual({ value: expect.closeTo(0.85), span: null });
     expect(uploadProgress({ step: "completing" })).toEqual({
       value: null,
       span: [0.85, 1],

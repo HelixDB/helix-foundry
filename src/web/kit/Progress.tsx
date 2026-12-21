@@ -7,7 +7,9 @@ import { cx } from "./util";
 // it springs toward each value it is given and never goes back; with no new
 // value it creeps through the stretch the work is in, slower and slower,
 // never past 90% of it; at 1 it fills, holds, and fades out where it is,
-// keeping its space. A soft glow rides its leading edge while it works.
+// keeping its space, and leaves the accessibility tree (`onFinished` then
+// lets its caller take it away). A soft glow rides its leading edge while
+// it works.
 // Driven by requestAnimationFrame writing the fill's transform: React only
 // renders it when its props change.
 
@@ -15,17 +17,20 @@ import { cx } from "./util";
 const shownBy = new Map<string, number>();
 
 // The spring's pace (settles in ~300 ms), how long a value counts as news,
-// how long a full line holds before it fades.
+// how long a full line holds before it fades, and its fade (kit.css).
 const OMEGA = 14,
   IDLE_MS = 800,
-  HOLD_MS = 200;
+  HOLD_MS = 200,
+  FADE_MS = 320;
 
 export type ProgressLineProps = {
   /** The share done, 0 to 1; null while nothing measures it. 1 finishes. */
   value: number | null;
   /**
    * The stretch of the whole the work is in now: while no new value comes,
-   * the line creeps toward 90% of it. Without one it only moves on news.
+   * the line creeps toward 90% of it. Give one only while `value` doesn't
+   * measure the work within it: a measured value shows as it is. Without
+   * one it only moves on news.
    */
   span?: readonly [number, number] | null;
   /** How long the creep takes to go half the way left, in ms. */
@@ -36,6 +41,8 @@ export type ProgressLineProps = {
   label: string;
   /** The value in words, for screen readers. */
   valueText?: string;
+  /** Called once the line has filled and faded: its caller may drop it. */
+  onFinished?: () => void;
   className?: string;
 };
 
@@ -51,6 +58,7 @@ function Line({
   id,
   label,
   valueText,
+  onFinished,
   className,
 }: ProgressLineProps) {
   const preview = usePreview(),
@@ -67,13 +75,32 @@ function Line({
     news: 0,
     full: 0,
     finished: done && before === undefined,
+    told: false,
+    timer: 0,
   });
+  const finished = useRef(onFinished);
+  finished.current = onFinished;
   const paint = () => {
-    const s = m.current;
+    const s = m.current,
+      t = track.current;
     if (fill.current)
       fill.current.style.transform = `translateX(${((s.x - 1) * 100).toFixed(3)}%)`;
-    track.current?.classList.toggle("is-finished", s.finished);
+    if (t) {
+      t.classList.toggle("is-finished", s.finished);
+      // Faded, it says nothing more to a screen reader.
+      if (s.finished) t.setAttribute("aria-hidden", "true");
+      else t.removeAttribute("aria-hidden");
+    }
+    // Told once, as the fade ends.
+    if (s.finished && !s.told) {
+      s.told = true;
+      s.timer = window.setTimeout(
+        () => finished.current?.(),
+        preview ? 0 : FADE_MS,
+      );
+    }
   };
+  useEffect(() => () => clearTimeout(m.current.timer), []);
   // Each value raises the target, never lowers it; it is news.
   useLayoutEffect(() => {
     const s = m.current;

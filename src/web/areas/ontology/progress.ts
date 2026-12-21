@@ -18,8 +18,10 @@ import { phaseLabel } from "./model";
 //   set), and nothing of when a phase began. Its bar moves by phase, each a
 //   share of the whole (`PHASE_SHARE`), and through the documents phase by
 //   the documents read; while it loads tables, which have no total, it has
-//   no fraction and the bar creeps through that phase's share (`span`). Its time left is the documents left at the rate
-//   they were read since this browser first saw them being read
+//   no fraction and the bar creeps through that phase's share (`span`), as
+//   it does through any phase nothing measures. Its time left is the
+//   documents left at the rate they were read since this browser first saw
+//   them being read
 //   (`DocumentSample`), so it shows once two reads of the job are apart by a
 //   document.
 // - a generation says queued, running and when it started. Its bar is
@@ -101,8 +103,11 @@ export function loadProgress(
       span: null,
       remainingMs: 0,
       overdue: false,
-      elapsedMs,
-      step,
+      elapsedMs: msSince(
+        job.startedAt,
+        Date.parse(job.finishedAt || "") || now,
+      ),
+      step: "Done",
     };
   if (job.status !== "running")
     return {
@@ -138,7 +143,10 @@ export function loadProgress(
     remainingMs = rate ? Math.round(Math.max(0, total - done) / rate) : null;
   return {
     fraction,
-    span: [before, Math.min(MAX_LIVE_FRACTION, before + (shares[phase] || 0))],
+    // Documents read measure their stretch: it shows them as they are.
+    span: reading
+      ? null
+      : [before, Math.min(MAX_LIVE_FRACTION, before + (shares[phase] || 0))],
     remainingMs,
     overdue: false,
     elapsedMs,
@@ -297,10 +305,21 @@ export function timeSoFar(ms: number): string {
     : `${Math.floor(ms / 60_000)} min so far`;
 }
 
-/** The line under a bar: the time left, else that it's late, else the time so far. */
+/**
+ * The line under a bar: once done, the time it took; else the time left,
+ * else that it's late, else the time so far.
+ *
+ * @example
+ * progressLine({ fraction: 1, elapsedMs: 185_000, ... }) // "Took 3 min"
+ */
 export function progressLine(p: JobProgress): string {
-  if (p.remainingMs !== null && p.fraction !== 1)
-    return timeLeft(p.remainingMs);
+  if (p.fraction === 1)
+    return !p.elapsedMs
+      ? ""
+      : p.elapsedMs < 60_000
+        ? "Took under a minute"
+        : `Took ${Math.floor(p.elapsedMs / 60_000)} min`;
+  if (p.remainingMs !== null) return timeLeft(p.remainingMs);
   if (p.overdue) return `Taking longer than usual · ${timeSoFar(p.elapsedMs)}`;
   return p.elapsedMs ? timeSoFar(p.elapsedMs) : "";
 }

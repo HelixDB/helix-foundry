@@ -112,7 +112,7 @@ import {
   withLoad,
 } from "./model";
 import { DataFeed, type FeedItem } from "./ontology-scene";
-import { ProgressBar, useLoadJobProgress } from "./job-progress";
+import { ProgressBar, useHeldJob, useLoadJobProgress } from "./job-progress";
 import { Callout } from "./parts";
 import {
   cancelLoad,
@@ -502,19 +502,26 @@ export function LiveLoad() {
     { id: o, ontology } = useOntology(),
     qc = useQueryClient();
   const loads = useQuery(ontologyQueries.loads(id, o));
-  const live = liveRead(loads.data?.loads);
+  const running = liveRead(loads.data?.loads),
+    held = useHeldJob(running?.job.id);
+  // A job seen live that succeeded stays until its bar has finished.
+  const live =
+    running ??
+    loads.data?.loads
+      ?.flatMap((load) => (load.jobs || []).map((job) => ({ load, job })))
+      .find(({ job }) => job.id === held.id && job.status === "succeeded");
   const [cancelling, setCancelling] = useState(false);
   const now = useNow(),
     progress = useLoadJobProgress(live?.job);
   // When it ends, the ontology, its documents and the database's reads change.
   const seen = useRef("");
   useEffect(() => {
-    if (live) seen.current = live.job.id;
+    if (running) seen.current = running.job.id;
     else if (seen.current) {
       seen.current = "";
       void qc.invalidateQueries({ queryKey: [id, "ontology", o] });
     }
-  }, [live?.job.id, live?.job.status]);
+  }, [running?.job.id, running?.job.status]);
   if (!live) {
     // A staged load that finished waits for a person: its cards to read,
     // then Make current or Discard on the Loads list.
@@ -661,6 +668,7 @@ export function LiveLoad() {
           progress={progress}
           id={job.id}
           label={`Progress of ${ontologyName(ontology)}’s load`}
+          onFinished={held.finish}
         />
       )}
     </Callout>

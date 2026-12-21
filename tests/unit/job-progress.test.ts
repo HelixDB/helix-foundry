@@ -65,7 +65,23 @@ describe("a load job's bar", () => {
     });
     expect(
       loadProgress(job({ status: "succeeded" }), undefined, T0 + MIN),
-    ).toMatchObject({ fraction: 1, remainingMs: 0, elapsedMs: MIN });
+    ).toMatchObject({
+      fraction: 1,
+      remainingMs: 0,
+      elapsedMs: MIN,
+      step: "Done",
+    });
+    // Its time stops where it finished, however long the page stays.
+    expect(
+      loadProgress(
+        job({
+          status: "succeeded",
+          finishedAt: new Date(T0 + 3 * MIN).toISOString(),
+        }),
+        undefined,
+        T0 + 60 * MIN,
+      ).elapsedMs,
+    ).toBe(3 * MIN);
     // Ended any other way, nothing measures it.
     expect(
       loadProgress(
@@ -122,7 +138,8 @@ describe("a load job's bar", () => {
     // 10 documents read in the minute since first seen: 20 left, 2 minutes.
     expect(loadProgress(reading, { at: T0, done: 10 }, T0 + MIN)).toEqual({
       fraction: expect.closeTo(0.35 + 0.55 / 2),
-      span: [0.35, 0.9],
+      // Documents read measure it: nothing creeps past them.
+      span: null,
       remainingMs: 2 * MIN,
       overdue: false,
       elapsedMs: MIN,
@@ -560,9 +577,19 @@ describe("the time in words", () => {
       "Under a minute so far",
     );
     expect(progressLine({ ...base, remainingMs: null })).toBe("");
+    // Done, it says how long it took.
     expect(
       progressLine({ ...base, fraction: 1, remainingMs: 0, elapsedMs: 9000 }),
-    ).toBe("Under a minute so far");
+    ).toBe("Took under a minute");
+    expect(
+      progressLine({
+        ...base,
+        fraction: 1,
+        remainingMs: 0,
+        elapsedMs: 3 * MIN,
+      }),
+    ).toBe("Took 3 min");
+    expect(progressLine({ ...base, fraction: 1, remainingMs: 0 })).toBe("");
   });
 });
 
