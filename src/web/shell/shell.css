@@ -531,6 +531,7 @@ html {
   font-weight: 650;
   line-height: 18px;
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Chat history under Analyst: every chat, newest first. Styled like the
@@ -837,8 +838,29 @@ html {
   flex: none;
   width: 400px;
   height: calc(100dvh - var(--hf-shell-top));
+  overflow: clip;
+}
+/* The column is a sheet on the right edge: the page narrows once, and the
+   sheet slides in within the column's box (never over the sidebar), on the
+   kit's opening spring; it goes back out quicker, on the return curve, and
+   the page widens once it has (Shell.tsx keeps it, inert, meanwhile). With
+   less motion asked for, it is simply there and gone (workspace.css). */
+.hf-assistant-sheet {
+  height: 100%;
   border-left: 1px solid var(--hf-border);
   background: var(--hf-surface);
+  translate: 0 0;
+  transition: translate 300ms var(--hf-ease-spring);
+}
+@starting-style {
+  .hf-assistant.is-sliding .hf-assistant-sheet {
+    translate: 100% 0;
+  }
+}
+.hf-assistant.is-closing .hf-assistant-sheet {
+  translate: 100% 0;
+  transition-duration: 210ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
 /* Toasts and the star prompt sit left of the column, off its composer. */
 :root:has(.hf-assistant) :is(.hf-toaster, .hf-star-prompt) {

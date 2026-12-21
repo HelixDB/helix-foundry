@@ -598,8 +598,14 @@ export function Shell({
     const closed = dockWasOpen.current && !dockOpen;
     dockWasOpen.current = dockOpen;
     if (!closed || dockDrawer) return;
+    // The column closing is inert as it slides out: focus left in it is lost.
     const focused = document.activeElement;
-    if (focused && focused !== document.body) return;
+    if (
+      focused &&
+      focused !== document.body &&
+      !focused.closest(".hf-assistant")
+    )
+      return;
     const back = dockOpener.current?.isConnected
       ? dockOpener.current
       : document.getElementById("main");
@@ -610,6 +616,34 @@ export function Shell({
     setPalette(null);
     setDockDrawerOpen(false);
   }, [pathname, current.id]);
+  // The column slides in from the right edge and back out (shell.css), so
+  // closing keeps it, inert, until it has gone. Reopening mid-slide turns it
+  // back from where it is; becoming the drawer drops it at once.
+  const column = dockOpen && !dockDrawer,
+    [columnWas, setColumnWas] = useState(column),
+    [dockClosing, setDockClosing] = useState(false),
+    // Kept open from an earlier visit, it is there from the first frame.
+    [dockMoved, setDockMoved] = useState(false);
+  if (columnWas !== column) {
+    setColumnWas(column);
+    setDockClosing(!column && !dockDrawer);
+    setDockMoved(true);
+  }
+  const dockSheet = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!dockClosing) return;
+    const done = () => setDockClosing(false),
+      sheet = dockSheet.current,
+      ended = (e: TransitionEvent) => {
+        if (e.target === sheet) done();
+      };
+    sheet?.addEventListener("transitionend", ended);
+    const timer = setTimeout(done, 500);
+    return () => {
+      sheet?.removeEventListener("transitionend", ended);
+      clearTimeout(timer);
+    };
+  }, [dockClosing]);
   const closeDock = useCallback(
     () => (dockDrawer ? setDockDrawerOpen(false) : setDockStored("")),
     [dockDrawer, setDockStored],
@@ -848,17 +882,27 @@ export function Shell({
                 {children}
               </main>
             </div>
-            {dockOpen && !dockDrawer && (
-              <aside className="hf-assistant" aria-label="Founder">
-                <ChromeBoundary name="Founder" fallback={dockFailed}>
-                  <Suspense fallback={dockLoading}>
-                    <AgentDock
-                      onClose={closeDock}
-                      seed={dockSeed}
-                      opened={dockAsked ? "asked" : "kept"}
-                    />
-                  </Suspense>
-                </ChromeBoundary>
+            {(column || dockClosing) && (
+              <aside
+                className={cx(
+                  "hf-assistant",
+                  dockMoved && "is-sliding",
+                  !column && "is-closing",
+                )}
+                aria-label="Founder"
+                inert={!column}
+              >
+                <div ref={dockSheet} className="hf-assistant-sheet">
+                  <ChromeBoundary name="Founder" fallback={dockFailed}>
+                    <Suspense fallback={dockLoading}>
+                      <AgentDock
+                        onClose={closeDock}
+                        seed={dockSeed}
+                        opened={dockAsked ? "asked" : "kept"}
+                      />
+                    </Suspense>
+                  </ChromeBoundary>
+                </div>
               </aside>
             )}
             {dockOpen && dockDrawer && (
