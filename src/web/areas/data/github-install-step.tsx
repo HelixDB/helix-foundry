@@ -154,9 +154,9 @@ export function ConnectGitHubPage() {
           text={
             action === "request"
               ? "Once one of the organization’s owners approves it, sync your GitHub connection to read its repositories."
-              : "Sync your GitHub connection to read the repositories you chose: Sync now on its page in Data, or ask your agent to sync it."
+              : "Sync your GitHub connection to read the repositories you chose: Sync now on its page in Connectors, or ask your agent to sync it."
           }
-          action={<ButtonLink to={paths.data()}>Open Data</ButtonLink>}
+          action={<ButtonLink to={paths.data()}>Open Connectors</ButtonLink>}
         />
       ) : (
         <Callout icon={LoaderCircle} live title="Back from GitHub…" />

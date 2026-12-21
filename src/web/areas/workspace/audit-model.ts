@@ -79,8 +79,8 @@ export const AREA_LABELS: Record<FoundryAuditArea, string> = {
   FOUNDRY_AUDIT_AREA_ANALYST: "Analyst",
   FOUNDRY_AUDIT_AREA_FOUNDER: "Founder",
   FOUNDRY_AUDIT_AREA_DASHBOARDS: "Dashboards",
-  FOUNDRY_AUDIT_AREA_AUTOMATIONS: "Automations",
-  FOUNDRY_AUDIT_AREA_WORKFLOWS: "Workflows",
+  FOUNDRY_AUDIT_AREA_AUTOMATIONS: "Agents",
+  FOUNDRY_AUDIT_AREA_WORKFLOWS: "Use cases",
   FOUNDRY_AUDIT_AREA_ACCESS: "Access",
   FOUNDRY_AUDIT_AREA_SLACK: "Slack",
   FOUNDRY_AUDIT_AREA_SETTINGS: "Settings",
@@ -95,7 +95,7 @@ export const SOURCE_LABELS: Record<FoundryAuditSource, string> = {
   FOUNDRY_AUDIT_SOURCE_FOUNDER: "Founder",
   FOUNDRY_AUDIT_SOURCE_SLACK: "Slack",
   FOUNDRY_AUDIT_SOURCE_API: "API",
-  FOUNDRY_AUDIT_SOURCE_AUTOMATION: "Automation",
+  FOUNDRY_AUDIT_SOURCE_AUTOMATION: "Foundry agent",
   FOUNDRY_AUDIT_SOURCE_WORKER: "Foundry worker",
 };
 
@@ -103,7 +103,7 @@ export const ACTOR_KIND_LABELS: Record<FoundryAuditActorKind, string> = {
   FOUNDRY_AUDIT_ACTOR_KIND_UNSPECIFIED: "Unknown",
   FOUNDRY_AUDIT_ACTOR_KIND_USER: "Member",
   FOUNDRY_AUDIT_ACTOR_KIND_AGENT_KEY: "Agent key",
-  FOUNDRY_AUDIT_ACTOR_KIND_AUTOMATION: "Automation",
+  FOUNDRY_AUDIT_ACTOR_KIND_AUTOMATION: "Foundry agent",
   FOUNDRY_AUDIT_ACTOR_KIND_SYSTEM: "System",
 };
 
@@ -126,15 +126,15 @@ export const RESOURCE_LABELS: Record<FoundryAuditResourceType, string> = {
   FOUNDRY_AUDIT_RESOURCE_TYPE_REVIEW_DECISION: "Review decision",
   FOUNDRY_AUDIT_RESOURCE_TYPE_REVIEW_LABEL: "Review label",
   FOUNDRY_AUDIT_RESOURCE_TYPE_HEAL_FINDING: "Finding",
-  FOUNDRY_AUDIT_RESOURCE_TYPE_WORKFLOW: "Workflow",
-  FOUNDRY_AUDIT_RESOURCE_TYPE_WORKFLOW_RUN: "Workflow run",
+  FOUNDRY_AUDIT_RESOURCE_TYPE_WORKFLOW: "Use case",
+  FOUNDRY_AUDIT_RESOURCE_TYPE_WORKFLOW_RUN: "Use case run",
   FOUNDRY_AUDIT_RESOURCE_TYPE_QUESTION: "Question",
   FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_THREAD: "Founder thread",
   FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_TURN: "Founder turn",
   FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_ACTION: "Founder action",
   FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_HOST: "Founder helper",
   FOUNDRY_AUDIT_RESOURCE_TYPE_DASHBOARD: "Dashboard",
-  FOUNDRY_AUDIT_RESOURCE_TYPE_AUTOMATION: "Automation",
+  FOUNDRY_AUDIT_RESOURCE_TYPE_AUTOMATION: "Foundry agent",
   FOUNDRY_AUDIT_RESOURCE_TYPE_PRINCIPAL: "Grantee",
   FOUNDRY_AUDIT_RESOURCE_TYPE_MEMBER: "Member",
   FOUNDRY_AUDIT_RESOURCE_TYPE_TEAM: "Team",
@@ -941,10 +941,10 @@ export function actorDisplay(
     case "FOUNDRY_AUDIT_ACTOR_KIND_AUTOMATION":
       return {
         name:
-          names.automations.get(id) || `Deleted automation (${shortId(id)})`,
+          names.automations.get(id) || `Deleted Foundry agent (${shortId(id)})`,
         detail: owner
-          ? `Automation for ${personName(names, owner)}`
-          : "Automation",
+          ? `Foundry agent for ${personName(names, owner)}`
+          : "Foundry agent",
       };
     case "FOUNDRY_AUDIT_ACTOR_KIND_SYSTEM":
       return {
@@ -1022,7 +1022,7 @@ export function actorOptions(
     ...[...names.automations].map(([id, n]) => ({
       value: value("FOUNDRY_AUDIT_ACTOR_KIND_AUTOMATION", id),
       label: n,
-      hint: "Automation",
+      hint: "Foundry agent",
     })),
     ...WORKERS.map((w) => ({
       value: value("FOUNDRY_AUDIT_ACTOR_KIND_SYSTEM", w),

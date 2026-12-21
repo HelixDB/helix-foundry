@@ -98,7 +98,7 @@ export function AccountBreaks() {
         to={paths.data()}
         onClick={markSeen}
       >
-        Open Data
+        Open Connectors
       </ButtonLink>
     );
   return (
@@ -148,7 +148,7 @@ export function AccountBreaks() {
           <p className="dc-account-dialog-note">
             {one
               ? "Signing in again resumes it with one sync, reading with your account."
-              : "Data lists each one; signing one in again resumes it with one sync."}
+              : "Connectors lists each one; signing one in again resumes it with one sync."}
           </p>
         </Dialog>
       )}

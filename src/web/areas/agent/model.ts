@@ -2161,7 +2161,7 @@ const VIEWS: {
       { label: "Description", value: d.description || "None" },
       { label: "For", value: nameOf(d.ontology) },
     ],
-    does: "Makes an empty set of documents in the workspace. Upload documents into it from Data; the agent reads its description when it drafts.",
+    does: "Makes an empty set of documents in the workspace. Upload documents into it from Connectors; the agent reads its description when it drafts.",
     run: "Create set",
     target: nameOf(d.ontology),
   }),

@@ -206,7 +206,7 @@ export function readsLine(data: AccessData, principal: Principal) {
 // with everything in the workspace, only what no source gives.
 const restrictionCost = (grants: readonly Grant[]) =>
   holdsEverything(grants)
-    ? "They keep every connection and document set, now and later, but lose People enrichment unless it’s chosen, and Data, Settings and making ontologies, and taking these sources away later doesn’t bring those back: that takes lifting the restriction under People."
+    ? "They keep every connection and document set, now and later, but lose People enrichment unless it’s chosen, and Connectors, Settings and making ontologies, and taking these sources away later doesn’t bring those back: that takes lifting the restriction under People."
     : "They lose the rest of each ontology’s schema, other connections and other documents, and taking these sources away later doesn’t bring those back: that takes lifting the restriction under People.";
 
 /** One source of the editor: its box, and what it is. */

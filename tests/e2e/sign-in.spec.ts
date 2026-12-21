@@ -932,7 +932,7 @@ test("installs Helix Foundry on GitHub where a new connection reads nothing, and
   await expect(
     page.getByRole("heading", { name: "Helix Foundry is installed on GitHub" }),
   ).toBeVisible();
-  await expect(page.getByRole("link", { name: "Open Data" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open Connectors" })).toBeVisible();
   expect(
     (await mock.stats()).requests.filter((r) => r.includes(":sync")),
   ).toHaveLength(syncs);

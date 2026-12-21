@@ -251,8 +251,8 @@ export function ConnectCallbackPage() {
         <EmptyState
           icon={KeyRound}
           title="This tab didn’t start a sign-in"
-          text="Open the link in the tab that started it, or start again from Data."
-          action={<ButtonLink to={paths.data()}>Open Data</ButtonLink>}
+          text="Open the link in the tab that started it, or start again from Connectors."
+          action={<ButtonLink to={paths.data()}>Open Connectors</ButtonLink>}
         />
       </Page>
     );

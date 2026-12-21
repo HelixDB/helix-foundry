@@ -649,7 +649,7 @@ function EventDialog({
             ...(e.actor?.automationRunId
               ? [
                   {
-                    label: "Automation run",
+                    label: "Agent run",
                     value: run ? (
                       <Link to={run}>Open the run</Link>
                     ) : (
