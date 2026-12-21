@@ -142,7 +142,7 @@ function EventSourceHttp({ sourceId }: { sourceId: string }) {
           </>
         }
       />
-      <figure className="dc-policy" aria-label="curl command">
+      <figure className="dc-policy" aria-label="Curl command">
         <pre>{curl}</pre>
         <Button
           size="sm"

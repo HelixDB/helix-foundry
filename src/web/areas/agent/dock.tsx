@@ -444,14 +444,14 @@ export function RuntimeLine({
         </span>
       </p>
       {state === "outdated" && (
-        <Command text={CODEX_UPDATE} label="update command" />
+        <Command text={CODEX_UPDATE} label="Update command" />
       )}
       {state === "unstarted" && (
-        <Command text="codex --version" label="check command" />
+        <Command text="codex --version" label="Check command" />
       )}
       {state === "stopped" && (
         <>
-          <Command text={HELPER_COMMANDS.run} label="run command" />
+          <Command text={HELPER_COMMANDS.run} label="Run command" />
           <p className="ag-runtime-line">
             To keep it running at every login, use install in place of run.
           </p>

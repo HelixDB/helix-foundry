@@ -256,7 +256,7 @@ test("makes an API source in the onboarding wizard and drafts from its pieces", 
   await expect(
     form
       .getByRole("region", { name: "Send over HTTP" })
-      .getByRole("figure", { name: "curl command" })
+      .getByRole("figure", { name: "Curl command" })
       .locator("pre"),
   ).toHaveText(curl);
 
@@ -382,7 +382,7 @@ test("shows how to send over HTTP: the picker, the palette, and a source's curl 
   expect(curl).toContain(`${EVENTS_URL}/v1/sources/${source}/pieces`);
   expect(curl).toContain('"$HELIX_EVENT_TOKEN"');
   await expect(
-    http.getByRole("figure", { name: "curl command" }).locator("pre"),
+    http.getByRole("figure", { name: "Curl command" }).locator("pre"),
   ).toHaveText(curl);
   await http.getByRole("button", { name: "Copy curl command" }).click();
   await expect(page.getByText("Copied the curl command.")).toBeVisible();
@@ -403,7 +403,7 @@ test("shows how to send over HTTP: the picker, the palette, and a source's curl 
     page
       .getByRole("dialog", { name: "Send pieces to Order lines" })
       .getByRole("region", { name: "Send over HTTP" })
-      .getByRole("figure", { name: "curl command" })
+      .getByRole("figure", { name: "Curl command" })
       .locator("pre"),
   ).toHaveText(curl);
 });
