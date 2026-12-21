@@ -13,7 +13,7 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { Check, ChevronDown, type LucideIcon } from "lucide-react";
-import { originIn, reducedMotion, RETURN } from "./motion";
+import { enterEasing, originIn, reducedMotion, RETURN } from "./motion";
 import { cx } from "./util";
 
 const MenuClose = createContext<() => void>(() => {});
@@ -86,22 +86,45 @@ function usePlacement(
   }, [open, anchor, pop, align, side]);
 }
 
+// Stops a menu's own moves where they are on screen: its opacity and scale,
+// and how far open that is (by its scale, by its opacity under reduced
+// motion), so a move that interrupts another starts from there.
+function stop(el: HTMLElement, red: boolean) {
+  const now = getComputedStyle(el),
+    opacity = +now.opacity,
+    scale = parseFloat(now.scale) || 1;
+  el.getAnimations().forEach((a) => a.cancel());
+  return {
+    opacity,
+    scale,
+    open: Math.min(1, Math.max(0, red ? opacity : (scale - 0.96) / 0.04)),
+  };
+}
+
 // A closing menu's exit, before it unmounts: a fade and a shrink toward .96
-// at its origin, quicker than it opened (a fade alone under reduced motion).
-// While it leaves it takes neither focus nor a click.
+// at its origin, quicker than it opened (a fade alone under reduced motion),
+// from where it is, in the share of the time it had opened (at least a
+// fifth). While it leaves it takes neither focus nor a click.
 function leave(el: HTMLElement) {
-  const red = reducedMotion();
+  const red = reducedMotion(),
+    { opacity, scale, open } = stop(el, red);
   el.inert = true;
   el.setAttribute("aria-hidden", "true");
   return el.animate(
-    red ? { opacity: [1, 0] } : { opacity: [1, 0], scale: [1, 0.96] },
-    { duration: red ? 100 : 140, easing: RETURN, fill: "forwards" },
+    red
+      ? { opacity: [opacity, 0] }
+      : { opacity: [opacity, 0], scale: [scale, 0.96] },
+    {
+      duration: (red ? 100 : 140) * Math.max(0.2, open),
+      easing: RETURN,
+      fill: "forwards",
+    },
   );
 }
 
 // Whether a menu `open` says is shut is still on screen: it stays mounted
-// until its exit lands, and opening it again meanwhile turns the exit back
-// from where it is, so a double click never flashes.
+// until its exit lands, and opening it again meanwhile opens it from where
+// it is, so a double click never flashes.
 function useShown(open: boolean, pop: RefObject<HTMLElement | null>) {
   const [was, setWas] = useState(open),
     [leaving, setLeaving] = useState(false),
@@ -118,10 +141,16 @@ function useShown(open: boolean, pop: RefObject<HTMLElement | null>) {
       out.onfinish = null;
       el.inert = false;
       el.removeAttribute("aria-hidden");
-      out.reverse();
-      out.finished.then(
-        () => out.cancel(),
-        () => {},
+      const red = reducedMotion(),
+        at = stop(el, red);
+      el.animate(
+        red
+          ? { opacity: [at.opacity, 1] }
+          : { opacity: [at.opacity, 1], scale: [at.scale, 1] },
+        {
+          duration: (red ? 150 : 200) * Math.max(0.2, 1 - at.open),
+          easing: red ? "linear" : enterEasing(),
+        },
       );
     } else if (!open && leaving && el && !out) {
       exit.current = leave(el);
@@ -329,13 +358,20 @@ export function ContextMenu({
       '[role^="menuitem"]:not([aria-disabled="true"])',
     ) || []),
   ];
-  // Focus goes back as the exit starts; onClose once it has landed.
+  // Focus goes back as the exit starts; onClose once it has landed, unless
+  // it unmounted first. Leaving, it closes once.
   const close = (refocus = true) => {
-    if (refocus && at.from.isConnected) at.from.focus();
     if (exit.current) return;
+    if (refocus && at.from.isConnected) at.from.focus();
     exit.current = leave(menu.current!);
     exit.current.onfinish = onClose;
   };
+  useEffect(
+    () => () => {
+      if (exit.current) exit.current.onfinish = null;
+    },
+    [],
+  );
   useLayoutEffect(() => {
     const el = menu.current!;
     // Opened somewhere else while it was leaving: it comes back from there.
