@@ -9,6 +9,7 @@ import {
   project,
   rubber,
   travel,
+  unband,
   velocity,
   type Box,
 } from "@/web/kit/motion";
@@ -205,5 +206,13 @@ describe("band", () => {
     expect(band(-50, 0, 100, 400)).toBeCloseTo(-25.73, 1);
     expect(band(150, 0, 100, 400)).toBeCloseTo(125.73, 1);
     expect(band(-1e6, 0, 100, 400)).toBeGreaterThan(-400);
+  });
+});
+
+describe("unband", () => {
+  it("undoes band past either limit, and leaves a position within them", () => {
+    for (const x of [-300, -50, -1, 150, 900])
+      expect(unband(band(x, 0, 100, 400), 0, 100, 400)).toBeCloseTo(x, 6);
+    expect(unband(40, 0, 100, 400)).toBe(40);
   });
 });

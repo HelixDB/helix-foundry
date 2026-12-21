@@ -220,3 +220,18 @@ export const band = (x: number, min: number, max: number, dim: number) =>
     : x > max
       ? max + rubber(x - max, dim)
       : x;
+
+/**
+ * The position band() shows at `y`, undone: where a drag grabbed while past
+ * a limit (a snap back caught mid-flight) starts, so nothing jumps.
+ *
+ * @example
+ * unband(band(-50, 0, 100, 400), 0, 100, 400) // ≈ −50
+ */
+export function unband(y: number, min: number, max: number, dim: number) {
+  const out = y < min ? min - y : y > max ? y - max : 0;
+  if (!out) return y;
+  // rubber's inverse, held short of the frame's size it never reaches.
+  const over = (dim / 0.55) * (1 / (1 - Math.min(out, dim * 0.999) / dim) - 1);
+  return y < min ? min - over : max + over;
+}

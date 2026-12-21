@@ -126,8 +126,21 @@
   );
   background-size: 20px 20px;
   cursor: grab;
-  touch-action: none;
+  /* A finger moves the schema only along an axis it can move on (the frame
+     sets is-pan-x and is-pan-y from its view); along any other the page
+     scrolls. A pinch is always the frame's: no value here lets the browser
+     zoom. Read as each touch starts, so it holds before any script runs. */
+  touch-action: pan-x pan-y;
   user-select: none;
+}
+.so-frame.is-pan-x {
+  touch-action: pan-y;
+}
+.so-frame.is-pan-y {
+  touch-action: pan-x;
+}
+.so-frame.is-pan-x.is-pan-y {
+  touch-action: none;
 }
 .so-frame:focus-visible {
   outline: 2px solid var(--hf-focus);
@@ -146,9 +159,6 @@
   top: 0;
   left: 0;
   transform-origin: 0 0;
-}
-.so-stage.is-gliding {
-  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .so-toolbar {
   position: absolute;

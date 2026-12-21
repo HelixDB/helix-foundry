@@ -1573,7 +1573,8 @@ button.on-stepper-button:hover {
    its frame, as wide as this box. The sample's nine types draw 638px tall
    at 810px wide, or as wide as the frame's inside (its width less a 1px
    border and 24px padding a side) up to 1080px, scaled to fit that inside;
-   the frame is at most the window less 200px (frameMax), within 320px and
+   the frame is that and 2 × 24px of padding and the zoom toolbar's 44px
+   strip, at most the window less 200px (frameMax), within 320px and
    900px. So the inside is 0.788 as tall as it is wide below 810px, 638px
    up to 1080px, then 0.591 as tall. Until the schema arrives, a box the
    frame's size holds the place, saying what comes. */
@@ -1586,7 +1587,7 @@ button.on-stepper-button:hover {
   min-height: calc(
     min(
         clamp(320px, var(--hf-viewport-height) - 200px, 900px),
-        max(min((100cqi - 50px) * 0.788, 638px), (100cqi - 50px) * 0.591) + 48px
+        max(min((100cqi - 50px) * 0.788, 638px), (100cqi - 50px) * 0.591) + 92px
       ) +
       31px
   );
