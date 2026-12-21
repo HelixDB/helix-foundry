@@ -92,10 +92,20 @@ func TestMetaAdsLive(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := []string{"ad_accounts", "campaigns", "ad_sets", "ads", "ad_creatives", "ad_insights_daily", "ad_insights_age_gender_daily",
+		// The account's own objects are listed, or unavailable with Meta's
+		// reason where this token may not read them.
+		got := tableNames(d)
+		for _, u := range d.Unavailable {
+			if o := metaAdsObjectOf(u.Name); o == nil || !o.probed || u.Reason == "" {
+				t.Errorf("unavailable %+v", u)
+			}
+			got = append(got, u.Name)
+		}
+		want := []string{"ad_accounts", "campaigns", "ad_sets", "ads", "ad_creatives", "ad_images", "ad_videos", "ads_pixels", "ads_pixel_stats",
+			"ad_labels", "promoted_pages", "instagram_accounts", "ad_insights_daily", "ad_insights_age_gender_daily",
 			"ad_insights_country_daily", "ad_insights_placement_daily", "ad_actions_daily"}
-		if got := tableNames(d); !slices.Equal(got, want) || len(d.Unavailable) != 0 {
-			t.Fatalf("tables %v, unavailable %v", got, d.Unavailable)
+		if slices.Sort(got); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+			t.Fatalf("tables %v, unavailable %v", tableNames(d), d.Unavailable)
 		}
 		if len(findTable(t, d, "ad_accounts").Preview) == 0 {
 			t.Fatal("no account in the preview")
@@ -191,6 +201,38 @@ func TestMetaAdsLive(t *testing.T) {
 		}
 		if rows[i]["count"] == nil || rows[i]["count_7d_click"] == nil && rows[i]["count_1d_view"] == nil {
 			t.Fatalf("a purchase without its windows: %v", rows[i])
+		}
+	})
+
+	t.Run("more breakdowns, when chosen, each row once", func(t *testing.T) {
+		var settings MetaAdsSettings
+		_ = json.Unmarshal(src.Settings, &settings)
+		settings.Breakdowns = []string{"region", "device_platform", "impression_device", "hourly"}
+		raw, _ := json.Marshal(settings)
+		prepared, err := k.Prepare(Source{Settings: raw, Secret: a.Token})
+		if err != nil {
+			t.Fatal(err)
+		}
+		more := Source{Settings: prepared, Secret: a.Token}
+		if _, err := k.Discover(Interactive(ctx), more); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range metaAdsReports {
+			if r.option == "" {
+				continue
+			}
+			keys := map[string]bool{}
+			for _, row := range metaAdsLiveRows(t, k, more, r.name) {
+				var key []string
+				for _, column := range r.key() {
+					key = append(key, fmt.Sprint(row[column]))
+				}
+				if k := strings.Join(key, " "); keys[k] {
+					t.Fatalf("%s: %s is written twice", r.name, k)
+				} else {
+					keys[k] = true
+				}
+			}
 		}
 	})
 
