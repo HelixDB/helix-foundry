@@ -1718,7 +1718,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   [
     "meta_ads",
     "Meta Ads",
-    "Facebook and Instagram ads: campaigns, spend and daily results",
+    "Facebook and Instagram ads: campaigns, creatives, spend and daily results by region, device, hour and catalog product",
     "applications",
   ],
   [
@@ -2370,8 +2370,14 @@ export type ConnectionForm =
       adAccountIds: string;
       // YYYY-MM-DD; blank is two years before the connection is made.
       historyStart: string;
-      // Read catalog product insights too.
+      // Read catalog product insights too, and how many months of them
+      // (blank is 2).
       productInsights: boolean;
+      productMonths: string;
+      // More breakdowns, of META_ADS_BREAKDOWNS.
+      breakdowns: string[];
+      // Product catalog ids, one per line or comma-separated.
+      catalogIds: string;
     }
   | {
       kind: "github";
@@ -2703,6 +2709,9 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         adAccountIds: "",
         historyStart: "",
         productInsights: false,
+        productMonths: "",
+        breakdowns: [],
+        catalogIds: "",
       };
     case "posthog":
       return {
@@ -3037,6 +3046,9 @@ export function formFromConfig(
         adAccountIds: (m.adAccountIds || []).join("\n"),
         historyStart: m.historyStart || "",
         productInsights: !!m.productInsights,
+        productMonths: m.productMonths ? String(m.productMonths) : "",
+        breakdowns: m.breakdowns || [],
+        catalogIds: (m.catalogIds || []).join("\n"),
       };
     }
     case "granola":
@@ -3488,6 +3500,23 @@ export function mongodbHost(text: string): string {
 }
 
 /** Amazon's selling regions, as the Selling Partner API names them. */
+// META_ADS_BREAKDOWNS are the more insights breakdowns a Meta Ads
+// connection may read, each a table of its own, in the backend's order.
+export const META_ADS_BREAKDOWNS = [
+  { value: "region", label: "Region", table: "ad_insights_region_daily" },
+  {
+    value: "device_platform",
+    label: "Device platform",
+    table: "ad_insights_device_platform_daily",
+  },
+  {
+    value: "impression_device",
+    label: "Impression device",
+    table: "ad_insights_impression_device_daily",
+  },
+  { value: "hourly", label: "Hour of day", table: "ad_insights_hourly" },
+] as const;
+
 export const AMAZON_REGIONS = {
   na: "North America and Brazil",
   eu: "Europe, Middle East, India and Africa",
@@ -3836,6 +3865,17 @@ export function toConfig(
           adAccountIds: form.adAccountIds.split(/[\s,]+/).filter(Boolean),
           ...(historyStart ? { historyStart } : {}),
           ...(form.productInsights ? { productInsights: true } : {}),
+          ...(form.productInsights && Number(form.productMonths) > 2
+            ? { productMonths: Number(form.productMonths) }
+            : {}),
+          ...(form.breakdowns.length
+            ? {
+                breakdowns: META_ADS_BREAKDOWNS.map((b) => b.value).filter(
+                  (b) => form.breakdowns.includes(b),
+                ),
+              }
+            : {}),
+          catalogIds: form.catalogIds.split(/[\s,]+/).filter(Boolean),
         },
       };
     }
@@ -4620,6 +4660,19 @@ export function sourceSummary(c: Connector): string {
         : accounts.map((id) => `act_${id}`).join(", ") || "Every ad account",
       config.metaAds.historyStart && `from ${config.metaAds.historyStart}`,
       config.metaAds.productInsights && "by product",
+      config.metaAds.breakdowns?.length &&
+        `by ${config.metaAds.breakdowns
+          .map(
+            (b) =>
+              META_ADS_BREAKDOWNS.find(
+                (o) => o.value === b,
+              )?.label.toLowerCase() || b,
+          )
+          .join(", ")}`,
+      config.metaAds.catalogIds?.length &&
+        (config.metaAds.catalogIds.length === 1
+          ? "1 catalog"
+          : `${config.metaAds.catalogIds.length} catalogs`),
     ]
       .filter(Boolean)
       .join(" · ");

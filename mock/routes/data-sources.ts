@@ -101,7 +101,10 @@ import { layout, type Listed } from "./data-files";
 //   lacks fails the test. One containing "bad" is rejected, "noperm" lacks
 //   ads_read, "noaccount" is assigned no ad account (when none is named),
 //   and "devtier" warns of the development access tier; a history start
-//   before the first whole month Meta still serves (37 months) warns.
+//   before the first whole month Meta still serves (37 months) warns. One
+//   containing "nopixels" may not read the accounts' pixels (ads_pixels
+//   and ads_pixel_stats unavailable), and a chosen product catalog other
+//   than 4567890123456789 fails the test.
 //   An Amazon seller (amazon_seller.go) sells in the US and Canada (na),
 //   the UK, Germany, France, Italy and Spain (eu) and Japan (fe); a chosen
 //   marketplace of the region it doesn't sell in fails the test. A refresh
@@ -8262,8 +8265,41 @@ function discoverKlaviyo(
 // act_2345678901, Acme EU), their campaigns, ad sets, ads and creatives,
 // and each ad's daily insights, also by age and gender, country and
 // placement, its actions by type, and, when the connection chooses them
-// (productInsights), by catalog product.
+// (productInsights), by catalog product, and by region, device platform,
+// impression device and hour (breakdowns); the accounts' images, videos,
+// pixels and their stats, labels, pages and Instagram accounts; and the
+// product catalog 4567890123456789 with its items, when named.
 const META_ADS_ACCOUNTS = ["1234567890", "2345678901"];
+const META_ADS_CATALOGS = ["4567890123456789"];
+// meta_ads.go's metaAdsBreakdownOptions: each breakdown a connection may
+// choose, its table and its words.
+const META_ADS_BREAKDOWN_OPTIONS = [
+  ["region", "ad_insights_region_daily", ["region"], "Region", 412_900],
+  [
+    "device_platform",
+    "ad_insights_device_platform_daily",
+    ["device_platform"],
+    "Device platform",
+    41_270,
+  ],
+  [
+    "impression_device",
+    "ad_insights_impression_device_daily",
+    ["impression_device"],
+    "Impression device",
+    73_480,
+  ],
+  [
+    "hourly",
+    "ad_insights_hourly",
+    ["hourly_stats_aggregated_by_advertiser_time_zone"],
+    "Hour of day",
+    398_610,
+  ],
+] as const;
+// meta_ads.go's probed object tables: those a token containing "nopixels"
+// may not read.
+const META_ADS_PIXEL_TABLES = ["ads_pixels", "ads_pixel_stats"];
 // meta_ads.go's metaAdsFromActions, in its order: a product row carries
 // each, then each by attribution window.
 const META_ADS_PRODUCT_ACTIONS = [
@@ -8397,6 +8433,117 @@ const metaAdsObjects = [
     ],
     97,
   ),
+  // meta_ads.go's account objects: a video, pixel, page or Instagram
+  // account several ad accounts share is keyed by the account too.
+  object(
+    "ad_images",
+    "image_id",
+    [
+      "image_id",
+      "account_id",
+      "hash",
+      "name",
+      "width",
+      "height",
+      "url_128",
+      "permalink_url",
+      "status",
+      "created_time",
+      "updated_time",
+    ],
+    214,
+  ),
+  object(
+    "ad_videos",
+    ["account_id", "video_id"],
+    [
+      "account_id",
+      "video_id",
+      "title",
+      "length",
+      "video_status",
+      "created_time",
+      "updated_time",
+    ],
+    38,
+  ),
+  object(
+    "ads_pixels",
+    ["account_id", "pixel_id"],
+    [
+      "account_id",
+      "pixel_id",
+      "name",
+      "creation_time",
+      "last_fired_time",
+      "is_unavailable",
+    ],
+    2,
+  ),
+  object(
+    "ads_pixel_stats",
+    ["pixel_id", "aggregation", "start_time", "value"],
+    ["pixel_id", "aggregation", "start_time", "value", "count"],
+    1_176,
+  ),
+  object(
+    "ad_labels",
+    "label_id",
+    ["label_id", "account_id", "name", "created_time", "updated_time"],
+    9,
+  ),
+  object(
+    "promoted_pages",
+    ["account_id", "page_id"],
+    ["account_id", "page_id", "name", "category", "is_published", "link"],
+    2,
+  ),
+  object(
+    "instagram_accounts",
+    ["account_id", "instagram_account_id"],
+    [
+      "account_id",
+      "instagram_account_id",
+      "username",
+      "is_published",
+      "media_count",
+    ],
+    2,
+  ),
+  object(
+    "product_catalogs",
+    "catalog_id",
+    [
+      "catalog_id",
+      "name",
+      "vertical",
+      "product_count",
+      "business_id",
+      "business_name",
+    ],
+    1,
+  ),
+  object(
+    "product_items",
+    "product_id",
+    [
+      "product_id",
+      "catalog_id",
+      "retailer_id",
+      "retailer_product_group_id",
+      "name",
+      "brand",
+      "availability",
+      "condition",
+      "visibility",
+      "currency",
+      "price",
+      "sale_price",
+      "url",
+      "image_url",
+    ],
+    1_840,
+  ),
   ...(
     [
       ["ad_insights_daily", [], 18_420],
@@ -8449,7 +8596,10 @@ const metaAdsObjects = [
               "video_p25_watched",
               "video_p50_watched",
               "video_p75_watched",
+              "video_p95_watched",
               "video_p100_watched",
+              "video_thruplay_watched",
+              "video_avg_time_watched",
             ]),
       ],
       rows,
@@ -8479,6 +8629,7 @@ const metaAdsObjects = [
     [
       ...META_ADS_ID_COLUMNS,
       "product_id",
+      "product_item_id",
       "attribution_setting",
       "account_currency",
       "impressions",
@@ -8497,6 +8648,28 @@ const metaAdsObjects = [
     ],
     61_240,
   ),
+  // meta_ads.go's more breakdowns, each a report of its own, as the
+  // default breakdowns' tables.
+  ...META_ADS_BREAKDOWN_OPTIONS.map(([, name, breakdowns, , rows]) =>
+    object(
+      name,
+      ["ad_id", "date", ...breakdowns],
+      [
+        ...META_ADS_ID_COLUMNS,
+        ...breakdowns,
+        "account_currency",
+        "impressions",
+        "clicks",
+        "inline_link_clicks",
+        "spend",
+        "cpm",
+        "cpc",
+        "ctr",
+        ...META_ADS_PRODUCT_ACTIONS,
+      ],
+      rows,
+    ),
+  ),
 ];
 const metaAdsForeignKeys: Record<string, ConnectorForeignKey[]> = {
   campaigns: [fk("account_id", "ad_accounts")],
@@ -8509,8 +8682,22 @@ const metaAdsForeignKeys: Record<string, ConnectorForeignKey[]> = {
   ],
   ad_creatives: [fk("account_id", "ad_accounts")],
   ...Object.fromEntries(
+    [
+      "ad_images",
+      "ad_videos",
+      "ads_pixels",
+      "ad_labels",
+      "promoted_pages",
+      "instagram_accounts",
+    ].map((name) => [name, [fk("account_id", "ad_accounts")]]),
+  ),
+  product_items: [fk("catalog_id", "product_catalogs")],
+  ...Object.fromEntries(
     metaAdsObjects
-      .slice(5)
+      .filter(
+        (o) =>
+          o.name.startsWith("ad_insights_") || o.name === "ad_actions_daily",
+      )
       .map((o) => [
         o.name,
         [
@@ -8548,8 +8735,10 @@ function metaAdsServedFrom(today: Date): string {
 // meta_ads.go's Prepare: a token of 32 to 512 letters and digits, ad
 // account ids as act_<digits> or <digits>, stored as digits, sorted and
 // once each, a history start from 2010-01-01 to today, two years back
-// when left empty, and the choice of catalog product insights, kept only
-// when made.
+// when left empty, the choice of catalog product insights, kept only when
+// made, with its months (2 to 37, kept only past 2), the more breakdowns,
+// once each in the backend's order, and product catalog ids, sorted and
+// once each.
 function prepareMetaAds(
   raw: MetaAdsConnectorConfig,
   workspaceId: string,
@@ -8587,6 +8776,33 @@ function prepareMetaAds(
     return invalid("the history start is a date, YYYY-MM-DD");
   if (historyStart < "2010-01-01" || historyStart > today)
     return invalid("the history start is a day from 2010-01-01 to today");
+  const chosen = (raw.breakdowns || []).map((b) => String(b).trim());
+  const unknown = chosen.find(
+    (b) => !META_ADS_BREAKDOWN_OPTIONS.some(([option]) => option === b),
+  );
+  if (unknown !== undefined)
+    return invalid(
+      `${JSON.stringify(unknown)} is no breakdown this connector reads: choose region, device_platform, impression_device or hourly`,
+    );
+  const breakdowns = META_ADS_BREAKDOWN_OPTIONS.map(
+    ([option]) => option,
+  ).filter((option) => chosen.includes(option));
+  const months = raw.productInsights ? Number(raw.productMonths) || 0 : 0;
+  if (
+    months &&
+    months !== 2 &&
+    !(months > 2 && months <= 37 && Number.isInteger(months))
+  )
+    return invalid("catalog product insights read 2 to 37 months");
+  const catalogs: string[] = [];
+  for (const id of (raw.catalogIds || []).map((id) => String(id).trim())) {
+    if (!/^[0-9]{1,20}$/.test(id))
+      return invalid(
+        `a product catalog id is its digits: ${JSON.stringify(id)} isn't`,
+      );
+    if (!catalogs.includes(id)) catalogs.push(id);
+  }
+  catalogs.sort();
   return {
     kind: "meta_ads",
     settings: {
@@ -8594,6 +8810,9 @@ function prepareMetaAds(
         ...(ids.length ? { adAccountIds: ids } : {}),
         historyStart,
         ...(raw.productInsights ? { productInsights: true } : {}),
+        ...(months > 2 ? { productMonths: months } : {}),
+        ...(breakdowns.length ? { breakdowns } : {}),
+        ...(catalogs.length ? { catalogIds: catalogs } : {}),
       },
     },
     secret: token,
@@ -8608,7 +8827,10 @@ function prepareMetaAds(
 // (an app on the development access tier), warn. Catalog product insights
 // are listed only when chosen; a test (not a sync's discovery, as the
 // backend probes them only in a test) of a token containing "noproducts"
-// then answers Meta's refusal of the product report.
+// then answers Meta's refusal of the product report. The more breakdowns
+// are listed when chosen; a token containing "nopixels" may not read the
+// pixels (unavailable with Meta's reason), and a chosen catalog the mock
+// lacks fails the test, as the backend reads each.
 function discoverMetaAds(
   s: MetaAdsConnectorConfig,
   secret: string,
@@ -8632,6 +8854,12 @@ function discoverMetaAds(
     return refused(
       `the system user can't read ad account act_${lost}; assign it the account with View performance or Full control in Business settings › Accounts › Ad accounts`,
     );
+  const catalogs = s.catalogIds || [];
+  const missing = catalogs.find((id) => !META_ADS_CATALOGS.includes(id));
+  if (missing)
+    return refused(
+      `the system user can't read product catalog ${missing}; assign it the catalog in Business settings › Data sources › Catalogs and generate its token with the catalog_management permission, or remove the catalog from this connector`,
+    );
   const served = metaAdsServedFrom(new Date()),
     warnings = [
       ...((s.historyStart || "") < served
@@ -8639,20 +8867,70 @@ function discoverMetaAds(
             `Meta serves insights only from ${served} on, so Foundry never reads the days before it; each day Foundry reads stays once Meta no longer serves it`,
           ]
         : []),
+      ...(s.productInsights && (s.productMonths || 0) > 2
+        ? [metaAdsProductMonthsWarning(s)]
+        : []),
       ...(secret.includes("devtier")
         ? [
             "this app has Meta's development access tier, whose low rate limit makes large accounts sync slowly; ask for standard access in the app's Marketing API settings",
           ]
         : []),
     ];
+  const breakdowns = s.breakdowns || [];
+  const listed = metaAdsObjects.filter(
+    (o) =>
+      (s.productInsights || o.name !== "ad_insights_product_daily") &&
+      (catalogs.length ||
+        !["product_catalogs", "product_items"].includes(o.name)) &&
+      META_ADS_BREAKDOWN_OPTIONS.every(
+        ([option, table]) => table !== o.name || breakdowns.includes(option),
+      ),
+  );
+  const pixels = secret.includes("nopixels"),
+    reason =
+      "Meta refused reading the ads pixels of ad account act_" +
+      (named[0] || META_ADS_ACCOUNTS[0]) +
+      ": (#200) Requires business_management permission to manage the object";
   const d = apiDiscovery(
-    metaAdsObjects.filter(
-      (o) => s.productInsights || o.name !== "ad_insights_product_daily",
-    ),
-    metaAdsForeignKeys,
-    () => true,
+    listed,
+    {
+      ...metaAdsForeignKeys,
+      ...(catalogs.length
+        ? {
+            ad_insights_product_daily: [
+              ...metaAdsForeignKeys.ad_insights_product_daily!,
+              fk("product_item_id", "product_items", "product_id"),
+            ],
+          }
+        : {}),
+    },
+    (name) => !pixels || !META_ADS_PIXEL_TABLES.includes(name),
+    (name) =>
+      name === "ads_pixel_stats"
+        ? `it reads the ads pixels: ${reason}`
+        : reason,
   );
   return warnings.length ? { ...d, warnings } : d;
+}
+
+// meta_ads.go's warning of a deeper catalog product window: the reports
+// each daily full read builds, one a day from its first month's first.
+function metaAdsProductMonthsWarning(s: MetaAdsConnectorConfig): string {
+  const now = new Date(),
+    months = s.productMonths || 2,
+    first = utcDay(
+      new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (months - 1), 1),
+      ),
+    ),
+    from = [first, s.historyStart || "", metaAdsServedFrom(now)].sort()[2]!,
+    days =
+      Math.round(
+        (Date.parse(utcDay(now) + "T00:00:00Z") -
+          Date.parse(from + "T00:00:00Z")) /
+          86_400_000,
+      ) + 1;
+  return `catalog product insights read ${months} months, one report a day: every daily full read builds ${days} reports for each ad account again, which can take hours; fewer months read faster`;
 }
 
 // ---------------------------------------------------------------- Google Ads

@@ -92,6 +92,7 @@ import {
   lastSyncedAt,
   liveSyncs,
   manualOnly,
+  META_ADS_BREAKDOWNS,
   noTlsLabel,
   pausedReason,
   readsThroughApp,
@@ -248,9 +249,25 @@ function details(
         : []),
       {
         label: "Catalog products",
-        value: config.metaAds.productInsights
-          ? "Read for this month and the one before; earlier months kept"
-          : "Not read",
+        value: !config.metaAds.productInsights
+          ? "Not read"
+          : (config.metaAds.productMonths ?? 0) > 2
+            ? `Read for the last ${config.metaAds.productMonths} months; earlier months kept`
+            : "Read for this month and the one before; earlier months kept",
+      },
+      {
+        label: "Breakdowns",
+        value:
+          (config.metaAds.breakdowns || [])
+            .map(
+              (b) => META_ADS_BREAKDOWNS.find((o) => o.value === b)?.label || b,
+            )
+            .join(", ") || "None",
+      },
+      {
+        label: "Product catalogs",
+        value: (config.metaAds.catalogIds || []).join(", ") || "None",
+        mono: !!config.metaAds.catalogIds?.length,
       },
     );
   if (config && "powerbi" in config)

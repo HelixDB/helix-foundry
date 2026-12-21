@@ -529,22 +529,32 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
       <li>
         Foundry only reads: each ad account, its campaigns, ad sets, ads and
-        creatives, and each ad’s daily results (spend, impressions, clicks,
-        reach and purchases, also by age and gender, country and placement, and
-        every action by type), archived and deleted ads included, as Ads Manager
-        shows them under each ad set’s attribution setting. Every sync reads the
-        last 30 days again, since Meta revises them for 28 days. Meta serves
-        only the last 37 months; Foundry keeps the days it has read after that.
-        Remove the system user, or its token, to revoke Foundry’s access.
+        creatives, its images, videos, pixels, labels, Pages and Instagram
+        accounts, and each ad’s daily results (spend, impressions, clicks,
+        reach, purchases and video watch depth, also by age and gender, country
+        and placement, and every action by type), archived and deleted ads
+        included, as Ads Manager shows them under each ad set’s attribution
+        setting. Every sync reads the last 30 days again, since Meta revises
+        them for 28 days. Meta serves only the last 37 months; Foundry keeps the
+        days it has read after that. Remove the system user, or its token, to
+        revoke Foundry’s access.
       </li>
       <li>
         For catalog ads (Advantage+ catalog ads), tick{" "}
         <strong>Catalog product insights</strong> to also sync each ad’s daily
         results by product ID, with its attribution setting and each attribution
-        window, for this month and the one before, read again once a day. If
-        Meta returns its most products for one ad on a day, that table keeps
-        what it held rather than store an incomplete day, and the other tables
-        still sync.
+        window, for this month and the one before (or up to 37 months), read
+        again once a day. If Meta returns its most products for one ad on a day,
+        that table keeps what it held rather than store an incomplete day, and
+        the other tables still sync. To map product IDs to your catalog’s items,
+        assign the system user the catalog under{" "}
+        <strong>Data sources › Catalogs</strong>, generate its token with{" "}
+        <code>catalog_management</code> too, and enter the catalog’s ID below.
+      </li>
+      <li>
+        Under <strong>Breakdowns</strong>, tick region, device or hour of day to
+        sync each ad’s daily results by it too. Meta builds one report for each,
+        so each one ticked makes syncs take longer.
       </li>
     </ol>
   ),

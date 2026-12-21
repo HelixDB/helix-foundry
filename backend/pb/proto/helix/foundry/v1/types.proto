@@ -856,6 +856,20 @@ message MetaAdsConnectorConfig {
   // its most products for an ad fails that table alone rather than store it
   // as whole.
   bool product_insights = 4;
+  // Months of catalog product insights to read, 2 to 37 (0 is 2: this
+  // month and the one before); each day of them is one report, which every
+  // daily full read builds again. Taken only with product_insights.
+  int32 product_months = 5;
+  // More insights breakdowns to read, each a table of its own: region
+  // (ad_insights_region_daily), device_platform
+  // (ad_insights_device_platform_daily), impression_device
+  // (ad_insights_impression_device_daily) and hourly (ad_insights_hourly,
+  // by the hour of the account's time zone).
+  repeated string breakdowns = 6;
+  // Product catalog ids (digits) to read into product_catalogs and
+  // product_items, whose retailer_id is the shop's own id of an item. The
+  // token needs catalog_management and the system user the catalog.
+  repeated string catalog_ids = 7;
 }
 
 // GoogleAdsConnectorConfig reads Google Ads accounts through the Google Ads

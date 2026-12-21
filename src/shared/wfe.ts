@@ -1708,6 +1708,15 @@ export type MetaAdsConnectorConfig = {
   // Also read catalog product insights (ad_insights_product_daily): each
   // ad's day by product_id, for this month and the one before.
   productInsights?: boolean;
+  // Months of catalog product insights to read, 2 to 37; 0 or absent is 2.
+  // Each day is one report every daily full read builds again.
+  productMonths?: number;
+  // More breakdowns, each a table of its own: region, device_platform,
+  // impression_device and hourly (by the hour of the account's time zone).
+  breakdowns?: string[];
+  // Product catalog ids (digits), read into product_catalogs and
+  // product_items; needs catalog_management.
+  catalogIds?: string[];
 };
 /**
  * v1GoogleAdsConnectorConfig: Google Ads accounts read through the Google
