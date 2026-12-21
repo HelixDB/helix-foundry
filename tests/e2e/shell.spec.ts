@@ -922,3 +922,92 @@ test("drags and keys the sidebar's width, keeps it per browser, and gives a sect
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(handle).toBeHidden();
 });
+
+test("drags and keys Founder's dock column, keeps it, and widens the sidebar only as far as leaves the dock its room", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await signIn(page);
+  await page.goto("/dashboards");
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
+  const column = page.locator(".hf-assistant"),
+    edge = page
+      .getByRole("complementary", { name: "Founder" })
+      .getByRole("separator", { name: "Resize Founder" }),
+    sidebar = page.getByRole("separator", { name: "Resize sidebar" }),
+    at = (handle: Locator, value: number) =>
+      expect(handle).toHaveAttribute("aria-valuenow", String(value)),
+    width = async () => Math.round((await column.boundingBox())!.width);
+  // It starts at 400px, a column.
+  await at(edge, 400);
+  await expect(edge).toHaveAttribute("aria-valuetext", "Founder 400 pixels");
+  expect(await width()).toBe(400);
+
+  // Its left edge widens it leftward; End stops where the page keeps its
+  // least width beside it (1280 - 288 - 464 - 1), so it stays a column.
+  await edge.focus();
+  await page.keyboard.press("ArrowLeft");
+  await at(edge, 416);
+  await page.keyboard.press("ArrowRight");
+  await at(edge, 400);
+  await page.keyboard.press("Home");
+  await at(edge, 360);
+  await page.keyboard.press("End");
+  await at(edge, 527);
+  expect(await width()).toBe(527);
+  await expect(column).toBeVisible();
+  // The root holds its width, which the toasts outside the shell sit by.
+  expect(
+    await page.evaluate(() =>
+      document.documentElement.style.getPropertyValue("--hf-dock-width"),
+    ),
+  ).toBe("527px");
+
+  // Beside it the sidebar widens only as far as leaves it its room.
+  await sidebar.focus();
+  await page.keyboard.press("Home");
+  await at(sidebar, 240);
+  await page.keyboard.press("End");
+  await at(sidebar, 288);
+  await page.keyboard.press("ArrowRight");
+  await at(sidebar, 288);
+  await expect(column).toBeVisible();
+
+  // The drawer's threshold moves with it: at 1200px a 527px dock is a
+  // drawer, a 400px one a column.
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await expect(column).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(column).toBeVisible();
+  await edge.dblclick();
+  await at(edge, 400);
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await expect(column).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  // A drag follows the pointer; Escape puts it back, even before letting go.
+  const box = (await edge.boundingBox())!,
+    x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 60, y, { steps: 2 });
+  await at(edge, 460);
+  await page.keyboard.press("Escape");
+  await at(edge, 400);
+  await page.mouse.up();
+  await at(edge, 400);
+  expect(await width()).toBe(400);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 40, y, { steps: 2 });
+  await page.mouse.up();
+  await at(edge, 440);
+
+  // This browser keeps it.
+  await page.reload();
+  await at(edge, 440);
+  expect(await width()).toBe(440);
+});
