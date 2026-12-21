@@ -5,6 +5,7 @@ import {
   memo,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -655,21 +656,15 @@ const ARROWS: Record<string, [number, number]> = {
 const OWN_KEYS =
   "input, textarea, select, [contenteditable], [role=menu], [role=listbox]";
 // The product's words for React Flow's descriptions: steps and joins
-// (it reads the keyboardDisabled one while keys work).
-const STEP_KEYS =
-  "Press Enter or Space to select a step, then the arrow keys to move it. Delete removes it.";
+// (it reads the keyboardDisabled one while keys work). What starts an
+// agent can't be removed, so its own description (TRIGGER_KEYS) leaves
+// Delete out.
+const TRIGGER_KEYS =
+  "Press Enter or Space to select a step, then the arrow keys to move it.";
+const STEP_KEYS = `${TRIGGER_KEYS} Delete removes it.`;
 const ARIA_LABELS = {
   "node.a11yDescription.default": STEP_KEYS,
   "node.a11yDescription.keyboardDisabled": STEP_KEYS,
-  "node.a11yDescription.ariaLiveMessage": ({
-    direction,
-    x,
-    y,
-  }: {
-    direction: string;
-    x: number;
-    y: number;
-  }) => `Moved the step ${direction}, to ${x}, ${y}.`,
   "edge.a11yDescription.default":
     "Press Enter or Space to select a join. Delete cuts it.",
 };
@@ -677,11 +672,15 @@ const READ_ONLY_LABELS = {
   "node.a11yDescription.default": "Press Enter or Space to select a step.",
   "node.a11yDescription.keyboardDisabled":
     "Press Enter or Space to select a step.",
+  "edge.a11yDescription.default": "A join from one step to the next.",
 };
 /** How long a nudge shows what it now lines up with, in ms. */
 const NUDGE_GUIDES_MS = 700;
-/** How long the selection settles before its count is said, in ms. */
-const SAY_SELECTION_MS = 400;
+/**
+ * How long the selection, or a run of arrow-key nudges, settles before it
+ * is said, in ms: once, never per step.
+ */
+const SAY_SETTLED_MS = 400;
 
 // A drag of steps: their places when it began and their box, the
 // neighbours in view they may snap to, what the pointer last put them at
@@ -739,6 +738,7 @@ function Canvas({
   // changes.
   const [picked, setPicked] = useState<ReadonlySet<string>>(NONE);
   const { names } = lists;
+  const triggerKeys = `${useId()}-trigger-keys`;
   const derived = useMemo<StepNode[]>(
     () =>
       spec.nodes.map((n) => {
@@ -750,6 +750,12 @@ function Canvas({
           selected: selected.has(n.id),
           deletable: editable && n.kind !== "trigger",
           ariaLabel: `${KIND_HEADS[n.kind]}: ${stepTitle(n, names, email, "brief")}`,
+          // A step, not React Flow's "node" (spread over its own).
+          domAttributes: {
+            "aria-roledescription": "step",
+            ...(editable &&
+              n.kind === "trigger" && { "aria-describedby": triggerKeys }),
+          },
           data: {
             node: n,
             ...cardWords(n, names, email),
@@ -767,7 +773,7 @@ function Canvas({
           },
         };
       }),
-    [spec, lists, names, email, states, run, selected, editable],
+    [spec, lists, names, email, states, run, selected, editable, triggerKeys],
   );
   // Dragging moves the canvas's own copy, snapped (snap.ts); the spec takes
   // the place it ends at. A spec that comes in mid-drag (a save of an
@@ -775,14 +781,24 @@ function Canvas({
   // never jumps back; so does one mid-box.
   const [nodes, setNodes] = useState<StepNode[]>(derived);
   const drag = useRef<Gesture>(undefined),
-    boxing = useRef<Boxing>(undefined);
+    boxing = useRef<Boxing>(undefined),
+    // Set for the turn of a Shift or ⌘/Ctrl click on the pane, whose
+    // clearing React Flow does after: what is selected stays.
+    keepPicks = useRef(false);
   useEffect(() => {
     if (!drag.current && !boxing.current) setNodes(derived);
   }, [derived]);
   // What a drag, or a nudge for a moment, lines up with.
   const [lineup, setLineup] = useState<Lineup>();
-  const nudgeShown = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(nudgeShown.current), []);
+  const nudgeShown = useRef<ReturnType<typeof setTimeout>>(undefined),
+    nudgeSaid = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(
+    () => () => {
+      clearTimeout(nudgeShown.current);
+      clearTimeout(nudgeSaid.current);
+    },
+    [],
+  );
   // Each edge by the sides its steps face, where the canvas has them now (a
   // drag redraws them as it goes).
   const boxes = useMemo(
@@ -799,6 +815,11 @@ function Canvas({
       ),
     [nodes],
   );
+  /** A step's name, as its card's brief line says it. */
+  const nameOf = (id: string) => {
+    const n = spec.nodes.find((x) => x.id === id);
+    return n ? stepTitle(n, names, email, "brief") : "a step";
+  };
   // Rounded elbows in a quiet stroke; the selected step's, and the way a
   // run took, in the accent.
   const one = selected.size === 1 ? [...selected][0] : undefined;
@@ -829,6 +850,9 @@ function Canvas({
               targetHandle: sides.target,
             }),
             type: "join",
+            // A join between named steps, not React Flow's "edge" by ids.
+            ariaLabel: `Join from ${nameOf(e.from)} to ${nameOf(e.to)}`,
+            domAttributes: { "aria-roledescription": "join" },
             pathOptions: { borderRadius: 12, offset: 16 },
             deletable: editable,
             selectable: editable,
@@ -853,7 +877,8 @@ function Canvas({
             }),
           };
         }),
-    [spec, states, editable, boxes, one, picked],
+    // nameOf reads spec, names and email.
+    [spec, names, email, states, editable, boxes, one, picked],
   );
   const outSides = useMemo(
     () =>
@@ -893,11 +918,6 @@ function Canvas({
   const endDragNow = useRef(endDrag);
   endDragNow.current = endDrag;
 
-  /** A step's name, as its card's brief line says it. */
-  const nameOf = (id: string) => {
-    const n = spec.nodes.find((x) => x.id === id);
-    return n ? stepTitle(n, names, email, "brief") : "a step";
-  };
   /** Where steps landed, in words: one sentence for a drop or a nudge. */
   const landedText = (placed: ReadonlyMap<string, Place>, l?: Lineup) => {
     const [id, at] = [...placed][0]!,
@@ -1060,25 +1080,14 @@ function Canvas({
             : c,
         );
       }
-    } else if (onMove) {
-      // A move React Flow made itself (a key it handled): saved as one.
-      const moved = changes.filter(
-        (c): c is NodePositionChange =>
-          c.type === "position" && !!c.position && !c.dragging,
-      );
-      if (moved.length)
-        onMove(
-          Object.fromEntries(
-            moved.map((c) => [
-              c.id,
-              { x: Math.round(c.position!.x), y: Math.round(c.position!.y) },
-            ]),
-          ),
-          "nudge",
-        );
-    }
+    } else
+      // Outside a drag a move is none of the person's: React Flow putting
+      // back an earlier drag's places as it gives up on a press (a second
+      // finger). Only a drag's end and a nudge save, so it is dropped.
+      out = changes.filter((c) => c.type !== "position");
     const picks = out.filter((c) => c.type === "select");
-    if (boxing.current) out = out.filter((c) => c.type !== "select");
+    if (boxing.current || keepPicks.current)
+      out = out.filter((c) => c.type !== "select");
     else if (picks.length) {
       const next = new Set(told.current);
       for (const c of picks)
@@ -1175,30 +1184,33 @@ function Canvas({
             ? `${plural(selected.size, "step")} selected`
             : "Selection cleared",
         ),
-      SAY_SELECTION_MS,
+      SAY_SETTLED_MS,
     );
     return () => clearTimeout(t);
   }, [selected, announce]);
 
-  // An arrow key moves the steps selected 1 px (10 with Shift), exactly:
-  // no snapping, then shows for a moment what they now line up with.
+  // An arrow key, on a step or on the canvas (after a box or ⌘/Ctrl+A),
+  // moves the steps selected 1 px (10 with Shift), exactly: no snapping,
+  // then shows for a moment what they now line up with, and says where
+  // they landed once the keys stop.
   const nudge = (e: ReactKeyboardEvent) => {
     const step = ARROWS[e.key],
-      id = (e.target as HTMLElement)
-        .closest(".react-flow__node")
-        ?.getAttribute("data-id");
-    if (
-      !onMove ||
-      !step ||
-      !id ||
-      !selected.has(id) ||
-      e.metaKey ||
-      e.ctrlKey ||
-      e.altKey
-    )
-      return;
+      node = (e.target as HTMLElement).closest(".react-flow__node"),
+      id = node?.getAttribute("data-id");
+    if (!onMove || !step || (!node && e.target !== root.current)) return;
+    if (!node && !selected.size) return;
+    // Never on to React Flow's own arrow keys, which move 5 px (with Alt
+    // or ⌘/Ctrl too): these are the moves.
     e.preventDefault();
     e.stopPropagation();
+    if (
+      e.metaKey ||
+      e.ctrlKey ||
+      e.altKey ||
+      !selected.size ||
+      (id && !selected.has(id))
+    )
+      return;
     const by = e.shiftKey ? 10 : 1,
       placed = new Map(
         spec.nodes
@@ -1227,7 +1239,9 @@ function Canvas({
       () => setLineup(undefined),
       NUDGE_GUIDES_MS,
     );
-    announce(landedText(placed, l));
+    const text = landedText(placed, l);
+    clearTimeout(nudgeSaid.current);
+    nudgeSaid.current = setTimeout(() => announce(text), SAY_SETTLED_MS);
   };
 
   const select = mode === "select";
@@ -1241,7 +1255,39 @@ function Canvas({
       // Focused by a click on the pane, so ⌘/Ctrl+A and Escape are its.
       tabIndex={-1}
       onKeyDownCapture={nudge}
+      // A press on a step with ⌘/Ctrl held only frees its drag from
+      // snapping: until the pointer is up, React Flow doesn't read the key
+      // as adding or taking the step away, which it would as the drag
+      // starts. A click (no drag) still does, as the key is back by then.
+      onPointerDownCapture={(e) => {
+        if (
+          !editable ||
+          !modKey(e) ||
+          !(e.target as HTMLElement).closest(".react-flow__node")
+        )
+          return;
+        store.setState({ multiSelectionActive: false });
+        const done = new AbortController(),
+          up = (u: PointerEvent) => {
+            if (u.pointerId !== e.pointerId) return;
+            done.abort();
+            store.setState({ multiSelectionActive: modKey(u) });
+          };
+        window.addEventListener("pointerup", up, {
+          capture: true,
+          signal: done.signal,
+        });
+        window.addEventListener("pointercancel", up, {
+          capture: true,
+          signal: done.signal,
+        });
+      }}
     >
+      {editable && (
+        <p id={triggerKeys} className="hf-sr-only">
+          {TRIGGER_KEYS}
+        </p>
+      )}
       <OutSides.Provider value={outSides}>
         <CutJoin.Provider
           value={
@@ -1285,7 +1331,10 @@ function Canvas({
             // nothing selects more than one step.
             panOnDrag={select ? [1, 2] : true}
             selectionOnDrag={editable && select}
-            selectionKeyCode={editable ? "Shift" : null}
+            // No key turns a press into a box: Shift held on a step locks
+            // its drag's axis, and on the pane adds the box to what is
+            // selected (boxFrame reads the keys).
+            selectionKeyCode={null}
             multiSelectionKeyCode={
               editable ? (IS_MAC ? "Meta" : "Control") : null
             }
@@ -1296,7 +1345,7 @@ function Canvas({
             deleteKeyCode={editable ? ["Backspace", "Delete"] : null}
             onNodesChange={onNodesChange}
             onEdgesChange={(changes) => {
-              if (boxing.current) return;
+              if (boxing.current || keepPicks.current) return;
               setPicked((was) =>
                 changes.reduce((now, c) => {
                   if (c.type !== "select") return now;
@@ -1307,9 +1356,22 @@ function Canvas({
                 }, was),
               );
             }}
-            onPaneClick={() => {
+            // A click on the pane clears what is selected, but with Shift
+            // or ⌘/Ctrl, which add to it, it changes nothing.
+            onPaneClick={(e) => {
               root.current?.focus({ preventScroll: true });
-              report([]);
+              if (e.shiftKey || modKey(e)) {
+                keepPicks.current = true;
+                queueMicrotask(() => (keepPicks.current = false));
+              } else report([]);
+            }}
+            // A click on one of several steps selected picks it alone,
+            // which React Flow leaves as it is (it never calls this after
+            // a drag, so a drag of them keeps them all).
+            onNodeClick={(e, n) => {
+              if (modKey(e) || selected.size < 2) return;
+              setPicked(NONE);
+              report([n.id]);
             }}
             onSelectionStart={(e) => {
               held.shift = e.shiftKey;
@@ -1347,17 +1409,28 @@ function Canvas({
                 touch: COARSE,
                 cancelled: false,
               };
-              // A drag React Flow gives up on ends with no stop: once the
-              // pointer is up, whatever is left of it ends here.
-              const gesture = drag.current;
-              window.addEventListener(
-                "pointerup",
-                () =>
+              // A drag React Flow gives up on (a second finger) ends with
+              // no stop: once the first pointer is up or cancelled, whatever
+              // is left of it is put back here.
+              const gesture = drag.current,
+                done = new AbortController(),
+                up = (u: PointerEvent) => {
+                  if (!u.isPrimary) return;
+                  done.abort();
                   setTimeout(() => {
-                    if (drag.current === gesture) endDragNow.current();
-                  }, 50),
-                { once: true, capture: true },
-              );
+                    if (drag.current !== gesture) return;
+                    gesture.cancelled = true;
+                    endDragNow.current();
+                  }, 50);
+                };
+              window.addEventListener("pointerup", up, {
+                capture: true,
+                signal: done.signal,
+              });
+              window.addEventListener("pointercancel", up, {
+                capture: true,
+                signal: done.signal,
+              });
             }}
             onNodeDragStop={endDrag}
             onConnect={(c) => onChange?.(connect(spec, c.source, c.target))}
