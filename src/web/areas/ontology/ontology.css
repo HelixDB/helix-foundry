@@ -1315,6 +1315,13 @@ button.on-stepper-button:hover {
 .on-overview-head .hf-page-header-title {
   flex: 1 1 360px;
 }
+/* At 800px and below the kit stacks the row into a column, where that basis
+   would be a 360px height: an empty block under the title. */
+@media (max-width: 800px) {
+  .on-overview-head .hf-page-header-title {
+    flex: none;
+  }
+}
 .on-overview-head h1 {
   overflow-wrap: break-word;
 }
