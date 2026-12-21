@@ -1,5 +1,6 @@
 import "./agent.css";
 import {
+  Fragment,
   Suspense,
   lazy,
   useCallback,
@@ -131,6 +132,8 @@ import {
   type AgentBlock,
   type RailItem,
   type TurnStream,
+  streamWords,
+  wordPace,
 } from "./model";
 import {
   EVENTS_POLL_MS,
@@ -774,6 +777,26 @@ function TurnView({
     stream.ended && stream.ended.status === "done"
       ? STOP_TEXT[stream.ended.reason]
       : null;
+  // The step whose text the model is writing, and where its text will
+  // show: once the step's text arrives (the turn's last block) it goes on
+  // being revealed there to its end, rather than landing at once, then
+  // shows as plain text with its links. Followed by state in render, so
+  // the render that drops the deltas is the one that keeps revealing.
+  const [writing, setWriting] = useState<{ step: number; at: number } | null>(
+    null,
+  );
+  if (
+    stream.live &&
+    (writing?.step !== stream.live.step || writing.at !== stream.blocks.length)
+  )
+    setWriting({ step: stream.live.step, at: stream.blocks.length });
+  const ending =
+    !stream.live &&
+    writing &&
+    stream.blocks.length === writing.at + 1 &&
+    stream.blocks[writing.at]?.kind === "text"
+      ? (stream.blocks[writing.at] as { text: string }).text
+      : undefined;
   // An Analyst question shows once, under the last step that returned it.
   const answers = useMemo(() => answerBlocks(stream.blocks), [stream.blocks]);
   // The steps, on the turn's rail; asking its person shows as its
@@ -908,7 +931,8 @@ function TurnView({
             )
           )}
           {stream.blocks.map((b, i) =>
-            b.kind === "asked" ? (
+            ending !== undefined && i === writing?.at ? null : b.kind ===
+              "asked" ? (
               <AskedBlock
                 key={i}
                 block={b}
@@ -931,8 +955,17 @@ function TurnView({
             ),
           )}
         </TurnTraceContext.Provider>
-        {stream.live && (
+        {stream.live ? (
           <LiveText key={stream.live.step} text={stream.live.text} />
+        ) : (
+          ending !== undefined && (
+            <LiveText
+              key={writing!.step}
+              text={ending}
+              final
+              onDone={() => setWriting(null)}
+            />
+          )
         )}
         {turn.status === "cancelled" && <p className="ag-note">Stopped.</p>}
         {failed && (
@@ -1506,38 +1539,68 @@ function AnswersOf({
 }
 
 /**
- * Text the model is writing: each poll's deltas flow in over the next
- * poll's time, a few characters a frame, rather than in jumps (at once for
- * reduced motion). Plain, with no links until the step's text replaces it.
+ * Text the model is writing, revealed word by word: each word fades in from
+ * a soft blur as it shows, at a steady pace that quickens while words wait
+ * (wordPace), and a word that may still grow waits for the space after it
+ * (streamWords), so no half word shows at a line's end and then jumps to
+ * the next. Words that showed are never rendered again. The caret, joined
+ * to the last word, is steady while words come and pulses only while it
+ * waits for more. `final`: the step's own text, revealed to its end, then
+ * `onDone` hands it to PlainText. Under reduced motion, and in a hidden
+ * tab, words show as they come, with no blur or pace.
  */
-function LiveText({ text }: { text: string }) {
+function LiveText({
+  text,
+  final = false,
+  onDone,
+}: {
+  text: string;
+  final?: boolean;
+  onDone?: () => void;
+}) {
+  const words = useMemo(() => streamWords(text, final), [text, final]);
   const [shown, setShown] = useState(0),
-    at = useRef(0);
+    [still] = useState(
+      () => !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
+    );
+  const done = useRef(onDone);
   useEffect(() => {
-    const from = at.current,
-      left = text.length - from;
-    if (left <= 0) return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-      at.current = text.length;
-      setShown(text.length);
-      return;
+    done.current = onDone;
+  });
+  const queued = words.length - shown;
+  useEffect(() => {
+    if (queued <= 0) {
+      if (!final) return;
+      // The last word's fade ends before the text is handed over.
+      const t = setTimeout(() => done.current?.(), still ? 0 : WORD_IN);
+      return () => clearTimeout(t);
     }
-    const start = performance.now();
-    let frame = requestAnimationFrame(function reveal(now) {
-      let n = Math.min(
-        text.length,
-        from + Math.ceil((left * Math.max(0, now - start)) / EVENTS_POLL_MS),
-      );
-      // Never between a surrogate pair's halves.
-      if (/[\uD800-\uDBFF]/.test(text[n - 1] || "")) n += 1;
-      at.current = n;
-      setShown(n);
-      if (n < text.length) frame = requestAnimationFrame(reveal);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [text]);
-  return <p className="ag-text ag-live">{text.slice(0, shown).trimEnd()}</p>;
+    if (still || document.hidden) return void setShown(words.length);
+    const t = setTimeout(() => setShown((n) => n + 1), wordPace(queued));
+    return () => clearTimeout(t);
+  }, [queued, final, still, words.length]);
+  return (
+    <p
+      className={cx(
+        "ag-text",
+        "ag-live",
+        queued <= 0 && (final ? "is-ending" : "is-waiting"),
+      )}
+    >
+      {words.slice(0, shown).map((w, i) => {
+        const space = /^\s*/.exec(w)![0];
+        return (
+          <Fragment key={i}>
+            {space}
+            <span className="ag-word">{w.slice(space.length)}</span>
+          </Fragment>
+        );
+      })}
+    </p>
+  );
 }
+// A word's fade in (agent.css .ag-word).
+const WORD_IN = 360;
 
 /** The model's words as plain text, with only paths into this app as links. */
 function PlainText({
