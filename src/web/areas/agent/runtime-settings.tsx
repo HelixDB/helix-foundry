@@ -15,6 +15,7 @@ import {
   Button,
   ConfirmDialog,
   Panel,
+  RelativeTime,
   SkeletonText,
   StatusBadge,
   formatRelative,
@@ -286,7 +287,6 @@ export function AssistantRuntimePanel() {
 
 /** What Codex runs with, while it is chosen: as the owner confirmed it. */
 function CodexTerms({ confirmedAt }: { confirmedAt?: string }) {
-  const now = useNow();
   return (
     <section className="ag-codex-note" aria-label="What Codex runs with">
       <ul className="ag-codex-terms">
@@ -296,7 +296,7 @@ function CodexTerms({ confirmedAt }: { confirmedAt?: string }) {
       </ul>
       {confirmedAt && (
         <p className="wk-note">
-          You confirmed this {formatRelative(confirmedAt, now)}.
+          You confirmed this <RelativeTime value={confirmedAt} />.
         </p>
       )}
     </section>

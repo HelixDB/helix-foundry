@@ -19,8 +19,8 @@ import { RefreshFailed, canManage, useAction, useWorkspace } from "../../ui";
 import {
   Button,
   ConfirmDialog,
-  Dialog,
   DataGrid,
+  Dialog,
   DropdownMenu,
   EmptyState,
   KeyValue,
@@ -28,6 +28,7 @@ import {
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
   Section,
   Select,
   SourceLogo,
@@ -35,7 +36,6 @@ import {
   connectorLabel,
   formatDate,
   formatNumber,
-  formatRelative,
   plural,
 } from "../../kit";
 import {
@@ -185,7 +185,9 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
                   ? "Reading its sends…"
                   : "Couldn’t read its sends"}
             </span>
-            {last && <span>Last piece received {formatRelative(last)}</span>}
+            {last && (
+              <RelativeTime value={last} prefix="Last piece received " />
+            )}
           </>
         }
         actions={
@@ -251,8 +253,8 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
                 type: "timestamp",
                 width: COL,
                 render: (b) => (
-                  <span className="dc-clip" title={formatDate(b.createdAt)}>
-                    {b.createdAt ? formatRelative(b.createdAt) : "—"}
+                  <span className="dc-clip">
+                    {b.createdAt ? <RelativeTime value={b.createdAt} /> : "—"}
                   </span>
                 ),
               },

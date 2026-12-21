@@ -9,11 +9,11 @@ import {
   EmptyState,
   KeyValue,
   Panel,
+  RelativeTime,
   SkeletonText,
   StatusBadge,
   Tag,
   formatDate,
-  formatRelative,
   useNow,
 } from "../../kit";
 import { useWorkspace } from "../../ui";
@@ -192,7 +192,7 @@ export function RelayPanel() {
               ) : (
                 <>
                   <StatusBadge status="stale" label="Not answering" size="sm" />{" "}
-                  {formatRelative(contact.since, now)}
+                  <RelativeTime value={contact.since} />
                 </>
               ),
           },

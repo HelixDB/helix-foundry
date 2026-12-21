@@ -9,12 +9,12 @@ import {
   EmptyState,
   Page,
   PageHeader,
+  RelativeTime,
   SkeletonText,
   StatusBadge,
   TabPanel,
   Tabs,
   Tag,
-  formatRelative,
   useTabParam,
   type TabItem,
 } from "../../kit";
@@ -214,7 +214,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
             <Tag>{formatLabel[r.format]}</Tag>
             <span>
               {sourceLabel(v.source)}{" "}
-              {v.createdAt && formatRelative(v.createdAt)}
+              {v.createdAt && <RelativeTime value={v.createdAt} />}
             </span>
             {sets.data && (
               <Tag icon={FolderOpen}>

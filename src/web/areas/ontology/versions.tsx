@@ -5,11 +5,10 @@ import {
   Button,
   DataGrid,
   EmptyState,
+  RelativeTime,
   Section,
   StatusBadge,
   Tag,
-  formatDate,
-  formatRelative,
 } from "../../kit";
 import { paths } from "../../paths";
 import { RefreshFailed, useWorkspace } from "../../ui";
@@ -172,11 +171,7 @@ export function VersionsSection() {
                 label: "Created",
                 width: 150,
                 type: "timestamp",
-                render: (r) => (
-                  <span title={formatDate(r.createdAt)}>
-                    {formatRelative(r.createdAt || "")}
-                  </span>
-                ),
+                render: (r) => <RelativeTime value={r.createdAt || ""} />,
               },
               {
                 key: "actions",

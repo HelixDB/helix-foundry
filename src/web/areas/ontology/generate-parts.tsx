@@ -32,6 +32,7 @@ import {
   EmptyState,
   IconButton,
   Panel,
+  RelativeTime,
   Segmented,
   SkeletonText,
   SourceLogo,
@@ -39,7 +40,6 @@ import {
   connectorLabel,
   cx,
   formatNumber,
-  formatRelative,
   plural,
 } from "../../kit";
 import { canManage, useWorkspace } from "../../ui";
@@ -363,22 +363,29 @@ export function ConnectorPicker({
               <strong>{c.name || label}</strong>
               <small>
                 {label} ·{" "}
-                {ok
-                  ? `${plural(c.tables!.length, "table")}${at ? `, synced ${formatRelative(at)}` : ""}`
-                  : live
-                    ? rows
-                      ? `first sync, ${plural(rows, "row")} so far`
-                      : "first sync under way"
-                    : c.lastSync?.status === "CONNECTOR_SYNC_STATUS_FAILED"
-                      ? c.lastSync.error || "its sync failed"
-                      : c.lastSync?.status === "CONNECTOR_SYNC_STATUS_CANCELLED"
-                        ? "its first sync was cancelled"
-                        : "not synced yet"}
+                {ok ? (
+                  <>
+                    {plural(c.tables!.length, "table")}
+                    {at && <RelativeTime value={at} prefix=", synced " />}
+                  </>
+                ) : live ? (
+                  rows ? (
+                    `first sync, ${plural(rows, "row")} so far`
+                  ) : (
+                    "first sync under way"
+                  )
+                ) : c.lastSync?.status === "CONNECTOR_SYNC_STATUS_FAILED" ? (
+                  c.lastSync.error || "its sync failed"
+                ) : c.lastSync?.status === "CONNECTOR_SYNC_STATUS_CANCELLED" ? (
+                  "its first sync was cancelled"
+                ) : (
+                  "not synced yet"
+                )}
               </small>
               {needsSignIn(c) && (
                 <small className="on-frozen">
                   Needs signing in again: its data is frozen as of its last sync
-                  {at ? `, ${formatRelative(at)}` : ""}.
+                  {at && <RelativeTime value={at} prefix=", " />}.
                 </small>
               )}
             </span>

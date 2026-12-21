@@ -11,11 +11,11 @@ import {
   Button,
   ConfirmDialog,
   KeyValue,
+  RelativeTime,
   Select,
   StatusBadge,
   StatusDot,
   formatDate,
-  formatRelative,
   plural,
   useNow,
 } from "../../kit";
@@ -217,7 +217,7 @@ export function Summary({
                           )}
                         </span>
                         <small>
-                          {r.createdAt ? formatRelative(r.createdAt, now) : ""}
+                          {r.createdAt && <RelativeTime value={r.createdAt} />}
                         </small>
                       </Link>
                     </li>

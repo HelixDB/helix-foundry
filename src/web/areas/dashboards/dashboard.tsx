@@ -33,13 +33,12 @@ import {
   MenuSeparator,
   Page,
   PageHeader,
+  RelativeTime,
   Select,
   SkeletonText,
   Tag,
   cx,
   formatDate,
-  formatRelative,
-  useNow,
 } from "../../kit";
 import { ApiError, sentence } from "../../api";
 import { RefreshFailed, useWorkspace } from "../../ui";
@@ -179,8 +178,7 @@ export function DashboardPage() {
   const { dashboardId = "" } = useParams();
   const { id: ws, notify } = useWorkspace(),
     qc = useQueryClient(),
-    navigate = useNavigate(),
-    now = useNow(60_000);
+    navigate = useNavigate();
   const read = useQuery(dashboardQueries.dashboard(ws, dashboardId));
   const d = read.data?.dashboard;
   const spec = useMemo(
@@ -330,11 +328,7 @@ export function DashboardPage() {
       {link && (
         <Tag tone={link.live ? "info" : "warning"}>{linkText(link)}</Tag>
       )}
-      {d.updatedAt && (
-        <span title={formatDate(d.updatedAt)}>
-          Edited {formatRelative(d.updatedAt, now)}
-        </span>
-      )}
+      {d.updatedAt && <RelativeTime value={d.updatedAt} prefix="Edited " />}
     </>
   );
   const actions = editing ? (

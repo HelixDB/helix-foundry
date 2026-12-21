@@ -161,50 +161,6 @@ export const threadsPollMs = (
 ) =>
   threads?.some((t) => t.live) ? THREADS_POLL_MS.live : THREADS_POLL_MS.idle;
 
-const MONTH_DAY = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-});
-const MONTH_DAY_YEAR = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-});
-
-/**
- * How long ago a thread last changed, as its row says it in a few
- * characters: "now" under a minute (and for a time ahead of the clock),
- * then minutes, hours, days and weeks ("5m", "2h", "1d", "3w"), and from
- * four weeks the day ("25 Nov", with its year when it isn't this one's);
- * "" for no time.
- *
- * @example
- * const now = new Date(2026, 11, 7, 12).getTime();
- * shortAgo(new Date(2026, 11, 7, 11, 55).toISOString(), now); // "5m"
- * shortAgo(new Date(2026, 11, 7, 10).toISOString(), now); // "2h"
- * shortAgo(new Date(2026, 10, 16, 12).toISOString(), now); // "3w"
- * shortAgo(new Date(2026, 10, 2, 12).toISOString(), now); // "2 Nov"
- * shortAgo(new Date(2025, 10, 25, 12).toISOString(), now); // "25 Nov 2025"
- */
-export function shortAgo(iso: string, now: number): string {
-  const t = iso ? Date.parse(iso) : NaN;
-  if (!Number.isFinite(t)) return "";
-  const minutes = Math.floor((now - t) / 60_000);
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d`;
-  if (days < 28) return `${Math.floor(days / 7)}w`;
-  const at = new Date(t);
-  return (
-    at.getFullYear() === new Date(now).getFullYear()
-      ? MONTH_DAY
-      : MONTH_DAY_YEAR
-  ).format(at);
-}
-
 // -------------------------------------------------------------- suggestions
 
 /** What a suggestion asks Founder for (FoundryAutomationSuggestionKind). */

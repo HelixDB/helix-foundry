@@ -53,12 +53,31 @@ export function useMedia(query: string) {
   }, [query]);
   return matches;
 }
-// Re-renders every `ms` so relative times stay fresh.
+// Re-renders every `ms` with the time, for logic that reads the clock (a
+// card that expires, a step's duration). Asleep while the tab is hidden, it
+// catches up when the tab shows again. A label that only says how long ago
+// something was is a kit <RelativeTime>, which needs no interval.
 export function useNow(ms = 30000) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), ms);
-    return () => clearInterval(t);
+    let t: ReturnType<typeof setInterval> | undefined;
+    const start = () => {
+      clearInterval(t);
+      t =
+        document.visibilityState === "hidden"
+          ? undefined
+          : setInterval(() => setNow(Date.now()), ms);
+    };
+    const shown = () => {
+      if (document.visibilityState !== "hidden") setNow(Date.now());
+      start();
+    };
+    start();
+    document.addEventListener("visibilitychange", shown);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", shown);
+    };
   }, [ms]);
   return now;
 }

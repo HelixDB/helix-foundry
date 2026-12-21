@@ -5,11 +5,10 @@ import { Plus } from "lucide-react";
 import type { FoundryAutomation } from "../../../shared/wfe";
 import {
   ButtonLink,
+  RelativeTime,
   SkeletonText,
   StatusDot,
   cx,
-  formatRelative,
-  useNow,
 } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { automationPaths as paths, openAutomation } from "./paths";
@@ -26,8 +25,7 @@ import { automationStatus } from "./parts";
 
 export function AutomationList({ onNavigate }: { onNavigate?: () => void }) {
   const { id: ws } = useWorkspace(),
-    { pathname } = useLocation(),
-    now = useNow(60_000);
+    { pathname } = useLocation();
   const list = useQuery(automationQueries.list(ws));
   const open = openAutomation(pathname),
     all = list.data?.automations || [];
@@ -48,9 +46,11 @@ export function AutomationList({ onNavigate }: { onNavigate?: () => void }) {
             <span>{a.name || "Untitled"}</span>
           </span>
           <small>
-            {a.lastRun?.createdAt
-              ? `Ran ${formatRelative(a.lastRun.createdAt, now)}`
-              : "Never run"}
+            {a.lastRun?.createdAt ? (
+              <RelativeTime value={a.lastRun.createdAt} prefix="Ran " />
+            ) : (
+              "Never run"
+            )}
           </small>
         </Link>
       </li>

@@ -44,7 +44,8 @@ import {
   SkeletonText,
   Tag,
   cx,
-  formatRelative,
+  formatDate,
+  RelativeTime,
   plural,
   useMedia,
   useTitle,
@@ -470,7 +471,7 @@ export function ThreadView({
   const tag = readOnly
     ? "Earlier question"
     : validAt
-      ? `As of ${validAt}`
+      ? `As of ${formatDate(validAt, false)}`
       : undefined;
   useTitle(first?.question);
   // A narrow screen's way back to the threads; Founder's page has none (its
@@ -1234,8 +1235,14 @@ export function QuestionCard({
           </h2>
           <p className="ak-question-meta">
             {focus && `About ${focus.type} ${focus.id} · `}
-            {validAt && `As of ${validAt} · `}
-            {formatRelative(q.createdAt || "")}
+            {validAt && (
+              <>
+                As of{" "}
+                <time dateTime={validAt}>{formatDate(validAt, false)}</time>
+                {" · "}
+              </>
+            )}
+            <RelativeTime value={q.createdAt || ""} />
           </p>
         </>
       )}
@@ -1528,7 +1535,11 @@ function Answer({
       {!compact && cited.length > 0 && (
         <SourceCards sources={cited} onShowStep={showStep} />
       )}
-      {validAt && <p className="ak-answer-asof">As of {validAt}</p>}
+      {validAt && (
+        <p className="ak-answer-asof">
+          As of <time dateTime={validAt}>{formatDate(validAt, false)}</time>
+        </p>
+      )}
       {placed.map((after, i) => (
         <Fragment key={i}>
           {shown.has(i) && block(shown.get(i)!)}
@@ -1741,7 +1752,7 @@ function AskComposer({
         ? `${named!.charAt(0).toUpperCase() + named!.slice(1)} can’t be asked about until it’s written.`
         : busy
           ? "You can ask a follow-up once this answer is ready."
-          : `Answers from ${named}${validAt ? ` as of ${validAt}` : ""}${thread ? ", using this thread’s earlier answers" : ""} · ${MOD}Enter to ask`;
+          : `Answers from ${named}${validAt ? ` as of ${formatDate(validAt, false)}` : ""}${thread ? ", using this thread’s earlier answers" : ""} · ${MOD}Enter to ask`;
   return (
     <form
       className="ag-composer"

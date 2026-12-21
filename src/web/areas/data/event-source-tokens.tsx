@@ -10,13 +10,7 @@ import type {
   CreateFoundryEventSourceTokenResponse,
   FoundryEventSourceToken,
 } from "../../../shared/wfe";
-import {
-  Button,
-  ConfirmDialog,
-  DataGrid,
-  formatDate,
-  formatRelative,
-} from "../../kit";
+import { Button, ConfirmDialog, DataGrid, RelativeTime } from "../../kit";
 import { canManage, useWorkspace } from "../../ui";
 import { membersQuery } from "../workspace/members";
 import {
@@ -233,11 +227,8 @@ export function EventSourceTokens({
             label: "Made",
             type: "timestamp",
             width: COL,
-            render: (t) => (
-              <span title={formatDate(t.createdAt)}>
-                {t.createdAt ? formatRelative(t.createdAt) : "—"}
-              </span>
-            ),
+            render: (t) =>
+              t.createdAt ? <RelativeTime value={t.createdAt} /> : "—",
           },
           {
             key: "lastUsedAt",
@@ -245,13 +236,7 @@ export function EventSourceTokens({
             type: "timestamp",
             width: COL,
             render: (t) =>
-              t.lastUsedAt ? (
-                <span title={formatDate(t.lastUsedAt)}>
-                  {formatRelative(t.lastUsedAt)}
-                </span>
-              ) : (
-                "Never"
-              ),
+              t.lastUsedAt ? <RelativeTime value={t.lastUsedAt} /> : "Never",
           },
           {
             key: "revokedAt",
@@ -260,9 +245,7 @@ export function EventSourceTokens({
             sortable: false,
             render: (t) =>
               t.revokedAt ? (
-                <span title={formatDate(t.revokedAt)}>
-                  {formatRelative(t.revokedAt)}
-                </span>
+                <RelativeTime value={t.revokedAt} />
               ) : manage ? (
                 <Button
                   size="sm"

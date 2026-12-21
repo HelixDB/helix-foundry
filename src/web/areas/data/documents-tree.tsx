@@ -27,7 +27,7 @@ import {
   Upload,
 } from "lucide-react";
 import type { FoundryDocument, FoundryDocumentSet } from "../../../shared/wfe";
-import { number, relative } from "../../api";
+import { number } from "../../api";
 import { paths } from "../../paths";
 import { RefreshFailed, canManage, useAction, useWorkspace } from "../../ui";
 import {
@@ -43,6 +43,7 @@ import {
   SourceLogo,
   cx,
   formatDate,
+  formatRelative,
   plural,
   useStoredState,
 } from "../../kit";
@@ -718,7 +719,7 @@ function DocumentItem({
               ? "Its upload didn’t finish. Upload the file again."
               : [
                   formatBytes(d.sizeBytes),
-                  `uploaded ${relative(d.createdAt || "")}`,
+                  d.createdAt && `uploaded ${formatRelative(d.createdAt)}`,
                   fileReadLabel(d),
                 ]
                   .filter(Boolean)

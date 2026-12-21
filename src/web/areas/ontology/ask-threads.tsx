@@ -2,7 +2,7 @@ import "./ask.css";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { SkeletonText, cx, formatRelative, useMedia, useNow } from "../../kit";
+import { RelativeTime, SkeletonText, cx, useMedia } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { askOntologyId, askView, threadsOf } from "./ask-model";
@@ -39,8 +39,7 @@ function Threads({
   // list. Through grants, the budget is the asker's own.
   const me = useWorkspace(),
     { id: ws } = me,
-    [params] = useSearchParams(),
-    now = useNow(60_000);
+    [params] = useSearchParams();
   const read = useQuery(ontologyQueries.ontology(ws, o)),
     ontology = read.data?.ontology;
   const unread = !!ontology && readAccess(me, ontology) === "none";
@@ -131,9 +130,14 @@ function Threads({
                         {t.live && (
                           <span className="ak-thread-dot" aria-hidden />
                         )}
-                        {t.live
-                          ? "Answering…"
-                          : `${n > 1 ? `${n} questions · ` : ""}${formatRelative(t.last, now)}`}
+                        {t.live ? (
+                          "Answering…"
+                        ) : (
+                          <RelativeTime
+                            value={t.last}
+                            prefix={n > 1 ? `${n} questions · ` : ""}
+                          />
+                        )}
                       </small>
                     </Link>
                   </li>

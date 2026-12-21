@@ -17,7 +17,6 @@ import {
   Segmented,
   Skeleton,
   plural,
-  useNow,
 } from "../../kit";
 import { useShell } from "../../shell/context";
 import { RefreshFailed, useWorkspace } from "../../ui";
@@ -48,8 +47,7 @@ export function DashboardsRoutes() {
  */
 function DashboardsPage() {
   const { id: ws, user } = useWorkspace(),
-    shell = useShell(),
-    now = useNow(60_000);
+    shell = useShell();
   const list = useQuery(dashboardQueries.list(ws));
   const [query, setQuery] = useState(""),
     [filter, setFilter] = useState<LibraryFilter>("all");
@@ -164,7 +162,7 @@ function DashboardsPage() {
             <ul className="db-cards" aria-label="Dashboards">
               {shown.map((d) => (
                 <li key={d.id}>
-                  <DashboardCard dashboard={d} now={now} />
+                  <DashboardCard dashboard={d} />
                 </li>
               ))}
             </ul>

@@ -53,6 +53,7 @@ export {
   formatDate,
   calendarDate,
   formatRelative,
+  relativeChangesAt,
   formatValue,
   compareValues,
   plural,
@@ -68,4 +69,5 @@ export {
   PageVisitContext,
   PreviewContext,
 } from "./hooks";
-export type { ColumnKind } from "./util";
+export type { ColumnKind, DateFormat } from "./util";
+export { RelativeTime } from "./Time";
