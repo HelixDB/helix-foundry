@@ -149,7 +149,7 @@ function WorkspaceApp(props: WorkspaceAppProps) {
     (!LOCAL && (access.isPending || roles.isPending))
   );
   const [kept, setKept] = useState<ShellWorkspace | null>(null);
-  if (ready && kept !== current) setKept(current);
+  if (ready && kept?.id !== current.id) setKept(current);
   if (ready) return <WorkspaceView {...props} />;
   if (!kept) return <ShellSkeleton />;
   return <WorkspaceView {...props} current={kept} switching />;
