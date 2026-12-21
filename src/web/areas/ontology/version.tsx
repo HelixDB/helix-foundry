@@ -166,7 +166,11 @@ export function VersionPage({ versionId }: { versionId: string }) {
   if (version.isPending)
     return (
       <Page>
-        <PageHeader breadcrumbs={crumbs} title="Version" />
+        <PageHeader
+          breadcrumbs={crumbs}
+          eyebrow="Ontology version"
+          loading={{ meta: true, actions: true }}
+        />
         <SkeletonText lines={6} />
       </Page>
     );

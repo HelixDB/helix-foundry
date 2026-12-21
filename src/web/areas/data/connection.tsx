@@ -39,6 +39,7 @@ import {
   PageHeader,
   Panel,
   Section,
+  Skeleton,
   SkeletonText,
   SourceLogo,
   StatusBadge,
@@ -922,6 +923,11 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
   if (connector.isPending)
     return (
       <Page>
+        <PageHeader
+          breadcrumbs={crumbs}
+          icon={<Skeleton width={42} height={42} radius={8} />}
+          loading={{ subtitle: true, meta: true, actions: manage }}
+        />
         <SkeletonText lines={4} />
       </Page>
     );

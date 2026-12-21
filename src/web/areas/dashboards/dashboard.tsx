@@ -199,7 +199,7 @@ export function DashboardPage() {
   if (read.isPending)
     return (
       <Page width="wide">
-        <PageHeader breadcrumbs={crumbs} title="Dashboard" />
+        <PageHeader breadcrumbs={crumbs} loading={{ actions: true }} />
         <SkeletonText lines={6} />
       </Page>
     );
