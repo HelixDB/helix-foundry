@@ -3351,6 +3351,68 @@ describe("subgraph scopes", () => {
       expect(toolLabel("open_subgraphs")).toBe("Opened subgraphs");
     });
 
+    it("says the start opened what the question names where the record says it did", () => {
+      const start = open("open_subgraphs", {
+        subgraphs: ["billing"],
+        reason: "start",
+      });
+      const named: AskScopeRecord = {
+        mode: "route",
+        opened: [
+          { subgraph: "core", by: "base" },
+          { subgraph: "billing", by: "question" },
+        ],
+        unopened: ["usage"],
+        ignored: [],
+      };
+      expect(stepHeading(start, named)).toBe(
+        "Opened billing: the question names it",
+      );
+      // Still running, its record isn't read yet: it started there.
+      expect(stepHeading(start)).toBe("Started in billing");
+      // Named beside a hint or a focus, each says why.
+      const both = open("open_subgraphs", {
+        subgraphs: ["hr", "billing", "usage"],
+        reason: "start",
+      });
+      const mixed: AskScopeRecord = {
+        mode: "route",
+        opened: [
+          { subgraph: "core", by: "base" },
+          { subgraph: "hr", by: "focus" },
+          { subgraph: "billing", by: "question" },
+          { subgraph: "usage", by: "question" },
+        ],
+        unopened: [],
+        ignored: [],
+      };
+      expect(stepHeading(both, mixed)).toBe(
+        "Started in hr; the question names billing and usage",
+      );
+      expect(
+        stepHeading(
+          open("open_subgraphs", {
+            subgraphs: ["billing", "usage"],
+            reason: "start",
+          }),
+          mixed,
+        ),
+      ).toBe("Opened billing and usage: the question names them");
+      // A model's open of a subgraph the start named reads as before.
+      expect(
+        stepHeading(open("m", { subgraphs: ["billing"], reason: "x" }), named),
+      ).toBe("Opened billing");
+      // The record must read it: a question reason is a route's alone.
+      expect(
+        parseScopeRecord({
+          mode: "only",
+          opened: [{ subgraph: "billing", by: "question" }],
+          unopened: [],
+        }),
+      ).toBeNull();
+      expect(parseScopeRecord(named)).toEqual(named);
+    });
+
     it("widened where the record says a search of every type led there", () => {
       const step = open("b", { subgraphs: ["support"], reason: "Hits there." });
       expect(stepHeading(step, ROUTE)).toBe("Widened to support");
@@ -3676,6 +3738,26 @@ describe("subgraph scopes", () => {
           ignored: [],
         }).map((t) => t.label),
       ).toEqual(["core"]);
+    });
+
+    it("tags Named in the question once its words opened one", () => {
+      expect(
+        scopeTags({
+          mode: "route",
+          opened: [
+            { subgraph: "core", by: "base" },
+            { subgraph: "billing", by: "question" },
+            { subgraph: "usage", by: "question" },
+          ],
+          unopened: [],
+          ignored: [],
+        }),
+      ).toEqual([
+        { kind: "subgraph", subgraph: "billing", label: "billing" },
+        { kind: "subgraph", subgraph: "usage", label: "usage" },
+        { kind: "subgraph", subgraph: "core", label: "core" },
+        { kind: "named", label: "Named in the question" },
+      ]);
     });
 
     it("tags nothing without a record", () => {

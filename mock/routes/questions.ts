@@ -662,9 +662,14 @@ function profiledOf(o: StoredOntology, g: LoadGraph): AskEvent[] {
   ];
 }
 
-/** Whether a question asks about invoices billed, unpaid or overdue. */
+/**
+ * Whether a question asks about invoices (or bills, a word no subgraph's
+ * names hold, so the engine's start routes it nowhere) billed, unpaid or
+ * overdue.
+ */
 const asksInvoices = (text: string) =>
-  /\binvoices?\b/i.test(text) && /\b(unpaid|overdue|billed)\b/i.test(text);
+  /\b(invoices?|bills?)\b/i.test(text) &&
+  /\b(unpaid|overdue|billed)\b/i.test(text);
 
 /**
  * The agent's answer to a question about invoices billed, unpaid or overdue,
@@ -2271,7 +2276,13 @@ export function askQuestion(req: MockRequest): MockReply {
         ));
   const routing =
     engine && layout?.kind === "split"
-      ? new Routing(layout, engine, focusType(focusJson))
+      ? new Routing(
+          layout,
+          engine,
+          focusType(focusJson),
+          text,
+          view ? view.ontologyToml : String(def.ontology_toml || ""),
+        )
       : undefined;
   const start = routing?.start();
   const readable = (type: string) => !routing || routing.readable(type);

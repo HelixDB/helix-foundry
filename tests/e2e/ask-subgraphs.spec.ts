@@ -21,6 +21,8 @@ import {
 const AREAS = "/ask/ont_acme_areas",
   WS = "/v1/workspaces/ws_acme/foundry",
   INVOICES = "Which invoices are overdue?",
+  // No subgraph's names hold "bill": the engine's start opens nothing.
+  BILLS = "Which bills are overdue?",
   CUSTOMERS = "Which customers do we have?";
 
 /** The bar's scope control: its name says what it holds. */
@@ -97,20 +99,22 @@ test("routes a question, tags where it read, and offers the rest it left", async
   const sent = nextAsk(page);
   await askFrom(page, INVOICES);
   expect((await sent).postDataJSON().scope).toBeUndefined();
-  await expect(tagsOf(page, INVOICES)).toHaveText(["billing", "core"], {
-    timeout: 20_000,
-  });
+  await expect(tagsOf(page, INVOICES)).toHaveText(
+    ["billing", "core", "Named in the question"],
+    { timeout: 20_000 },
+  );
   // Nothing left unopened: no Search the rest.
   await expect(
     asked(page, INVOICES).getByRole("button", { name: "Search the rest" }),
   ).toHaveCount(0);
-  // The route is the steps: the billing open, by the model.
+  // The route is the steps: the billing open at the start, as the
+  // question names it.
   await asked(page, INVOICES)
     .getByRole("button", { name: "Show the steps" })
     .click();
   await expect(
     asked(page, INVOICES).getByRole("listitem", {
-      name: /^Step \d+: Opened billing$/,
+      name: "Step 2: Opened billing: the question names it",
     }),
   ).toBeVisible();
 
@@ -136,18 +140,37 @@ test("routes a question, tags where it read, and offers the rest it left", async
   await expect(rest).toHaveClass(/hf-btn--secondary/);
 });
 
+test("routes from the index what the question names nothing of", async ({
+  page,
+}) => {
+  await ready(page);
+  await page.goto(`${AREAS}?new=1`);
+  await askFrom(page, BILLS);
+  await expect(tagsOf(page, BILLS)).toHaveText(["billing", "core"], {
+    timeout: 20_000,
+  });
+  await asked(page, BILLS)
+    .getByRole("button", { name: "Show the steps" })
+    .click();
+  await expect(
+    asked(page, BILLS).getByRole("listitem", {
+      name: /^Step \d+: Opened billing$/,
+    }),
+  ).toBeVisible();
+});
+
 test("widens on a miss, and says so", async ({ page }) => {
   await ready(page, { askScopeWiden: true });
   await page.goto(`${AREAS}?new=1`);
-  await askFrom(page, INVOICES);
-  await expect(tagsOf(page, INVOICES)).toHaveText(
+  await askFrom(page, BILLS);
+  await expect(tagsOf(page, BILLS)).toHaveText(
     ["billing", "core", "Widened"],
     { timeout: 20_000 },
   );
-  await asked(page, INVOICES)
+  await asked(page, BILLS)
     .getByRole("button", { name: "Show the steps" })
     .click();
-  const steps = asked(page, INVOICES).getByRole("list", { name: "Steps" });
+  const steps = asked(page, BILLS).getByRole("list", { name: "Steps" });
   await expect(
     steps.getByRole("listitem", { name: /^Step \d+: Searched every type$/ }),
   ).toBeVisible();

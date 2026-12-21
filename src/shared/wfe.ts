@@ -4622,11 +4622,18 @@ export type CannotAnswerKind =
 /**
  * Why a routed question opened a subgraph (ask_result.json RouteBy): every
  * other subgraph uses it (`base`), the request's start hints named it, it
- * holds the focused entity's type, the model opened it from the index
- * (`route`), or after a search of every type found something there
- * (`widen`).
+ * holds the focused entity's type, the question's own words or an id it
+ * gives name it, so the engine opened it before the first step
+ * (`question`), the model opened it from the index (`route`), or after a
+ * search of every type found something there (`widen`).
  */
-export type AskRouteBy = "base" | "start" | "focus" | "route" | "widen";
+export type AskRouteBy =
+  | "base"
+  | "start"
+  | "focus"
+  | "question"
+  | "route"
+  | "widen";
 /** Why a question asked to read only some subgraphs read one (PinBy). */
 export type AskPinBy = "base" | "pinned";
 /** Why a question asked of every subgraph read one (AllBy). */

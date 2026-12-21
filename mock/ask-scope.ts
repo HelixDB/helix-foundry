@@ -3,6 +3,7 @@ import type {
   AskScopeRecord,
   FoundryQuestionScope,
 } from "../src/shared/wfe";
+import { parse } from "smol-toml";
 import type { Layout } from "../src/web/areas/ontology/subgraphs";
 import { contractErrors } from "./agent-contract";
 
@@ -16,8 +17,9 @@ import { contractErrors } from "./agent-contract";
 // - The engine's: Routing is crates/ask's scope as far as the mock's agent
 //   needs it. A question reads its version's base (the subgraph every other
 //   one reaches through `uses`) and what it opens: before its first step its
-//   start (a route's hints and the focused entity's subgraph, a pinned
-//   question's subgraphs, or of all every other subgraph), then what the
+//   start (a route's hints, the focused entity's subgraph and those the
+//   question's own words name (Router), a pinned question's subgraphs, or
+//   of all every other subgraph), then what the
 //   model opens with `open_subgraphs`, routed only. A type is readable when
 //   an open subgraph holds it, or uses its subgraph directly and that one
 //   exports it. Its record (ask_result.json ScopeRecord) says what it opened,
@@ -201,6 +203,195 @@ export function resolveScope(
   return { route: { start: [] } };
 }
 
+// ---------------------------------------------------------------- the router
+
+/** The most subgraphs a question's words open (route::QUESTION_OPENS). */
+const QUESTION_OPENS = 2;
+/** The least score that opens one, in names (route::MIN_SCORE). */
+const MIN_SCORE = 2;
+/** Scores in twelfths, so halves and shares among two stay whole. */
+const UNIT = 12;
+
+/**
+ * A lowercase word in its singular, as far as its ending tells
+ * (route::fold).
+ *
+ * @example
+ * fold("categories"); // "category"
+ * fold("invoices"); // "invoice"
+ * fold("status"); // "status"
+ */
+export function fold(word: string): string {
+  const long = [...word].length > 4;
+  if (word.endsWith("ies") && word !== "series" && long)
+    return `${word.slice(0, -3)}y`;
+  if (long && (word.endsWith("oses") || word.endsWith("yses")))
+    return `${word.slice(0, -2)}is`;
+  if (
+    long &&
+    ["sses", "xes", "ches", "shes", "zes"].some((e) => word.endsWith(e))
+  )
+    return word.slice(0, -2);
+  return word.endsWith("s") &&
+    [...word].length > 3 &&
+    !["ss", "us", "is", "series"].some((k) => word.endsWith(k))
+    ? word.slice(0, -1)
+    : word;
+}
+
+/**
+ * `text` as folded lowercase words: runs of letters and digits, split again
+ * where a lowercase letter meets an uppercase one (route::words).
+ *
+ * @example
+ * routeWords("WholesaleOrderLine"); // ["wholesale", "order", "line"]
+ * routeWords("Which invoices are overdue?"); // ["which", "invoice", "are", "overdue"]
+ */
+export function routeWords(text: string): string[] {
+  const out: string[] = [];
+  let word = "",
+    lower = false;
+  const end = () => {
+    if (word) out.push(fold(word));
+    word = "";
+  };
+  for (const c of text) {
+    if (!/[\p{L}\p{N}]/u.test(c)) {
+      end();
+      lower = false;
+      continue;
+    }
+    if (c !== c.toLowerCase() && lower) end();
+    lower = c !== c.toUpperCase();
+    word += c.toLowerCase();
+  }
+  end();
+  return out;
+}
+
+/** Words that name nothing of a schema, folded (route::STOP). */
+const STOP = new Set(
+  (
+    "about after again all also and any anything are been before being between both but can could did does doing " +
+    "done down during each ever every few for from get give going got had has have having her here him his how into " +
+    "its just know least less like list made make many matter more most much must never none nor not now off once " +
+    "one only other our out over own per same say says see shall she should show since some such tell than that the " +
+    "their them then there these they thing this those through top total under until upon very was were what when " +
+    "where whether which while who whom whose why will with within without would yet you your"
+  )
+    .split(" ")
+    .map(fold),
+);
+
+/** Whether a folded word may route a question (route::telling). */
+const telling = (w: string) =>
+  [...w].length >= 3 && !/\d/.test(w) && !STOP.has(w);
+
+/**
+ * What each subgraph of a split version is called, to route a question by
+ * its own words (route::Router::of): each folded telling word by the
+ * subgraphs other than the base that hold it, by a name of their own (2) or
+ * only in a description (1), and the words the base's own names hold.
+ * Names are a subgraph's own, its types' and their props', its links' and
+ * its relations'; descriptions its own, its types' and its links'.
+ * `ontologyToml` is the version as the asker reads it, as `layout` is.
+ */
+export class Router {
+  private readonly words = new Map<string, Map<string, 1 | 2>>();
+  private readonly base = new Set<string>();
+
+  constructor(layout: SplitLayout, ontologyToml: string, base?: string) {
+    const held = new Map<string, Map<string, 1 | 2>>();
+    const hold = (subgraph: string | undefined, text: unknown, how: 1 | 2) => {
+      if (subgraph === undefined || typeof text !== "string") return;
+      const words = held.get(subgraph) ?? new Map<string, 1 | 2>();
+      held.set(subgraph, words);
+      for (const w of routeWords(text).filter(telling))
+        words.set(w, Math.max(words.get(w) ?? 1, how) as 1 | 2);
+    };
+    for (const s of layout.subgraphs) {
+      hold(s.name, s.name, 2);
+      hold(s.name, s.description, 1);
+    }
+    let doc: Record<string, unknown> = {};
+    try {
+      doc = parse(ontologyToml) as Record<string, unknown>;
+    } catch {
+      // A file that doesn't read routes by its subgraphs' own words alone.
+    }
+    const table = (k: string) =>
+      (doc[k] && typeof doc[k] === "object" ? doc[k] : {}) as Record<
+        string,
+        Record<string, unknown> | undefined
+      >;
+    for (const [name, ty] of Object.entries(table("types"))) {
+      const home = layout.homes.types.get(name);
+      hold(home, name, 2);
+      hold(home, ty?.description, 1);
+      const props = ty?.props && typeof ty.props === "object" ? ty.props : {};
+      for (const prop of Object.keys(props)) hold(home, prop, 2);
+    }
+    for (const [name, link] of Object.entries(table("links"))) {
+      const home = layout.homes.links.get(name);
+      hold(home, name, 2);
+      hold(home, link?.description, 1);
+    }
+    for (const name of Object.keys(table("relations")))
+      hold(layout.homes.relations.get(name), name, 2);
+    for (const [subgraph, words] of held) {
+      if (subgraph === base) {
+        for (const [w, how] of words) if (how === 2) this.base.add(w);
+        continue;
+      }
+      for (const [w, how] of words) {
+        const holders = this.words.get(w) ?? new Map<string, 1 | 2>();
+        this.words.set(w, holders);
+        holders.set(subgraph, how);
+      }
+    }
+  }
+
+  /**
+   * The subgraphs `question`'s words name, best first, none of `open`
+   * (route::Router::route): each telling word, once, that no open subgraph
+   * holds and at most two others do gives each holder its weight, halved
+   * where the base's names hold it too and shared among its holders; those
+   * scoring at least two names' worth and half the best open, at most two,
+   * and of more alike none. The mock looks no id up (the engine looks up
+   * two by key, untyped), so a question's ids name nothing here.
+   *
+   * @example
+   * router.route("Which invoices are overdue?", new Set(["core"])); // ["billing"]
+   */
+  route(question: string, open: ReadonlySet<string>): string[] {
+    const seen = new Set<string>(),
+      scores = new Map<string, number>();
+    for (const w of routeWords(question).filter(telling)) {
+      if (seen.has(w)) continue;
+      seen.add(w);
+      const holders = this.words.get(w);
+      if (!holders || holders.size > QUESTION_OPENS) continue;
+      if ([...holders.keys()].some((s) => open.has(s))) continue;
+      const base = this.base.has(w) ? 2 : 1;
+      for (const [s, how] of holders)
+        scores.set(
+          s,
+          (scores.get(s) ?? 0) +
+            Math.floor((how * UNIT) / holders.size / base),
+        );
+    }
+    let ranked = [...scores].sort(
+      ([a, x], [b, y]) => y - x || (a < b ? -1 : a > b ? 1 : 0),
+    );
+    if (!ranked.length) return [];
+    const bar = Math.max(MIN_SCORE * UNIT, Math.ceil(ranked[0]![1] / 2));
+    ranked = ranked.filter(([, n]) => n >= bar);
+    const past = ranked[QUESTION_OPENS]?.[1];
+    if (past !== undefined) ranked = ranked.filter(([, n]) => n > past);
+    return ranked.map(([s]) => s);
+  }
+}
+
 /** What an open showed: the names asked, and the engine's summary of it. */
 export type Opening = { asked: string[]; summary: string };
 
@@ -212,6 +403,8 @@ export type Opening = { asked: string[]; summary: string };
  */
 export class Routing {
   readonly base: string | undefined;
+  // Routed: what the question's words name (Router).
+  private readonly router: Router | undefined;
   private readonly names: string[];
   private readonly hints: string[];
   private readonly ignored: string[];
@@ -226,6 +419,10 @@ export class Routing {
     private readonly layout: SplitLayout,
     readonly scope: EngineScope,
     private readonly focus?: string,
+    // The question's text and the version's file, as the asker reads it:
+    // routed, its start opens what the text names.
+    private readonly question: string = "",
+    ontologyToml: string = "",
   ) {
     this.names = layout.subgraphs.map((s) => s.name).sort();
     this.base = this.names.find((b) =>
@@ -235,6 +432,10 @@ export class Routing {
       this.shown.add(this.base);
       this.opened.push({ subgraph: this.base, by: "base" });
     }
+    this.router =
+      "route" in scope
+        ? new Router(layout, ontologyToml, this.base)
+        : undefined;
     const start = "route" in scope ? [...new Set(scope.route.start)] : [];
     this.hints = start.filter((h) => this.names.includes(h));
     this.ignored = start.filter((h) => !this.names.includes(h));
@@ -305,10 +506,11 @@ export class Routing {
   }
 
   /**
-   * The start open, before the first step: a route's hints (by start), then
-   * the focused entity's subgraph (by focus); a pinned question's subgraphs;
-   * of all, every other subgraph. Never the base, nor one twice. Undefined
-   * when it opens nothing, as the engine then sends no events.
+   * The start open, before the first step: a route's hints (by start), the
+   * focused entity's subgraph (by focus), then those the question's own
+   * words name past them (by question, Router.route); a pinned question's
+   * subgraphs; of all, every other subgraph. Never the base, nor one twice.
+   * Undefined when it opens nothing, as the engine then sends no events.
    */
   start(): Opening | undefined {
     const home = this.focus === undefined ? undefined : this.homeOf(this.focus);
@@ -319,11 +521,17 @@ export class Routing {
           ? [...this.scope.only]
           : [...this.hints, ...(home === undefined ? [] : [home])];
     const asked = [...new Set(candidates)].filter((s) => !this.shown.has(s));
+    const named =
+      this.router?.route(this.question, new Set([...this.shown, ...asked])) ??
+      [];
+    asked.push(...named);
     if (!asked.length) return undefined;
     const hints = this.hints;
     return {
       asked,
-      summary: this.show(asked, (s) => (hints.includes(s) ? "start" : "focus")),
+      summary: this.show(asked, (s) =>
+        hints.includes(s) ? "start" : named.includes(s) ? "question" : "focus",
+      ),
     };
   }
 

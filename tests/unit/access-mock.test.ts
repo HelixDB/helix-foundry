@@ -2119,7 +2119,8 @@ describe("a grantee of part of an ontology split into subgraphs", () => {
       400,
       "you can ask about every subgraph you can read, or all of them; picking isn't offered with partial access",
     ]);
-    // It reads its invoices, so it opens billing, the one it holds them in.
+    // It asks of invoices, so its start opens billing, the one it holds them
+    // in: its own words name it.
     const q = (
       await eve("POST", Q, { question: "Which invoices?", clientToken: "e2" })
     ).body.question as wfe.FoundryQuestion;
@@ -2135,7 +2136,7 @@ describe("a grantee of part of an ontology split into subgraphs", () => {
       mode: "route",
       opened: [
         { subgraph: "core", by: "base" },
-        { subgraph: "billing", by: "route" },
+        { subgraph: "billing", by: "question" },
       ],
       unopened: [],
       ignored: [],

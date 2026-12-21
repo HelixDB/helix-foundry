@@ -77,6 +77,7 @@ describe("the vendored agent contract", () => {
           { subgraph: "core", by: "base" },
           { subgraph: "billing", by: "start" },
           { subgraph: "accounts", by: "focus" },
+          { subgraph: "orders", by: "question" },
           { subgraph: "usage", by: "route" },
           { subgraph: "support", by: "widen" },
         ],
@@ -104,6 +105,13 @@ describe("the vendored agent contract", () => {
         unopened: [],
       },
       { mode: "all", opened: [{ subgraph: "core", by: "pinned" }] },
+      // Only a routed question's words open a subgraph.
+      {
+        mode: "only",
+        opened: [{ subgraph: "core", by: "question" }],
+        unopened: [],
+      },
+      { mode: "all", opened: [{ subgraph: "core", by: "question" }] },
       { mode: "all", opened: [], unopened: [] },
       { mode: "route", opened: [], unopened: [] },
       { mode: "pick", opened: [] },

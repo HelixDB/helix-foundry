@@ -31,7 +31,9 @@ const (
 		`{"subgraph":"usage","by":"route"},{"subgraph":"support","by":"widen"},{"subgraph":"accounts","by":"focus"}],` +
 		`"unopened":["hr"],"ignored":["bilings"]}`
 	onlyRecord = `{"mode":"only","opened":[{"subgraph":"core","by":"base"},{"subgraph":"billing","by":"pinned"}],"unopened":["usage"]}`
-	allRecord  = `{"mode":"all","opened":[{"subgraph":"core","by":"base"},{"subgraph":"billing","by":"all"},{"subgraph":"usage","by":"all"}]}`
+	// namedRecord is a route whose start opened billing: the question named it.
+	namedRecord = `{"mode":"route","opened":[{"subgraph":"core","by":"base"},{"subgraph":"billing","by":"question"}],"unopened":["usage"],"ignored":[]}`
+	allRecord   = `{"mode":"all","opened":[{"subgraph":"core","by":"base"},{"subgraph":"billing","by":"all"},{"subgraph":"usage","by":"all"}]}`
 )
 
 func TestValidSubgraphName(t *testing.T) {
@@ -257,6 +259,9 @@ func TestDecodeAskScopeRecord(t *testing.T) {
 			allRecord:  {Mode: AskScopeAll, Opened: []AskOpened{{"core", OpenedBase}, {"billing", OpenedAll}, {"usage", OpenedAll}}},
 			`{"mode":"route","opened":[],"unopened":[],"ignored":[]}`: {Mode: AskScopeRoute, Opened: []AskOpened{}, Unopened: []string{},
 				Ignored: []string{}},
+			// The engine opened billing before the first step: the question named it.
+			namedRecord: {Mode: AskScopeRoute, Opened: []AskOpened{{"core", OpenedBase}, {"billing", OpenedQuestion}},
+				Unopened: []string{"usage"}, Ignored: []string{}},
 		} {
 			got, err := DecodeAskScopeRecord([]byte(raw))
 			if err != nil || fmt.Sprintf("%#v", got) != fmt.Sprintf("%#v", want) {
@@ -269,7 +274,8 @@ func TestDecodeAskScopeRecord(t *testing.T) {
 	t.Run("reads what the schema takes, and nothing else", func(t *testing.T) {
 		schema := contracttest.Schema(t, "ask_result.json")
 		for raw, ok := range map[string]bool{
-			routeRecord: true, onlyRecord: true, allRecord: true,
+			routeRecord: true, onlyRecord: true, allRecord: true, namedRecord: true,
+			`{"mode":"only","opened":[{"subgraph":"core","by":"question"}],"unopened":[]}`:             false,
 			`{"mode":"only","opened":[],"unopened":[]}`:                                                true,
 			`{"mode":"all","opened":[]}`:                                                               true,
 			`{"mode":"only","opened":[{"subgraph":"core","by":"widen"}],"unopened":[]}`:                false,

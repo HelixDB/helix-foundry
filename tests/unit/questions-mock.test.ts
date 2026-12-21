@@ -24,7 +24,9 @@ import acme from "../../backend/sample/acme.json";
 import contracts from "../../mock/fixtures/agent-bundle-contracts.json";
 import {
   Routing,
+  fold,
   resolveScope,
+  routeWords,
   sameScope,
   scopeOut,
   sentScope,
@@ -1506,6 +1508,81 @@ describe("the engine's routing of a split question", () => {
     }
   });
 
+  it("routes by the question's own words before its first step, as the engine's router does", () => {
+    const tomlOf = (d: Record<string, unknown>, p: wfe.OntologyPartition) =>
+      (splitDefinition(d, p).definition as { ontology_toml: string })
+        .ontology_toml;
+    const areasToml = tomlOf(draft, CONTRACTS_SPLIT),
+      sampleToml = tomlOf(acme, ACME_SPLIT);
+    const routed = (question: string, scope: EngineScope = route()) =>
+      new Routing(areas, scope, undefined, question, areasToml);
+    function route(...start: string[]): EngineScope {
+      return { route: { start } };
+    }
+    expect(routeWords("WholesaleOrderLine")).toEqual([
+      "wholesale",
+      "order",
+      "line",
+    ]);
+    expect(
+      ["categories", "boxes", "orders", "status", "diagnoses", "series"].map(
+        fold,
+      ),
+    ).toEqual(["category", "box", "order", "status", "diagnosis", "series"]);
+    // An invoice is billing's: its start opens it, by question.
+    const invoices = routed("Which invoices are overdue?");
+    expect(invoices.start()!.asked).toEqual(["billing"]);
+    expect(invoices.readable("Invoice")).toBe(true);
+    const record = invoices.record();
+    expect(record).toEqual({
+      mode: "route",
+      opened: [
+        { subgraph: "core", by: "base" },
+        { subgraph: "billing", by: "question" },
+      ],
+      unopened: [],
+      ignored: [],
+    });
+    expect(contractErrors("ask_result#/$defs/ScopeRecord", record)).toEqual(
+      [],
+    );
+    // Bills are no name of billing's, and customers are the base's: the
+    // model routes those, from the index.
+    expect(routed("Which bills are overdue?").start()).toBeUndefined();
+    expect(routed("Which customers do we have?").start()).toBeUndefined();
+    // A hint opens billing already: the words name nothing past it.
+    const hinted = routed("Which invoices?", route("billing"));
+    hinted.start();
+    expect(hinted.record().opened).toEqual([
+      { subgraph: "core", by: "base" },
+      { subgraph: "billing", by: "start" },
+    ]);
+    // Words of two open both, best first; of a pinned question or one of
+    // all, none.
+    const both = new Routing(
+      sample,
+      route(),
+      undefined,
+      "Monthly usage and invoices of each account",
+      sampleToml,
+    );
+    expect(both.start()!.asked.sort()).toEqual(["billing", "usage"]);
+    expect(both.record().opened.map((o) => o.by)).toEqual([
+      "base",
+      "question",
+      "question",
+    ]);
+    const pinned = new Routing(
+      sample,
+      { only: ["usage"] },
+      undefined,
+      "Which invoices?",
+      sampleToml,
+    );
+    expect(pinned.start()!.asked).toEqual(["usage"]);
+    expect(pinned.readable("Invoice")).toBe(false);
+  });
+
   it("has no base where no subgraph is reached by all the others", () => {
     // Two subgraphs that use none: no stored version is cut so, but the
     // engine's record has no base for it.
@@ -1542,7 +1619,9 @@ describe("the engine's routing of a split question", () => {
 describe("questions of Contracts by area, split into core and billing", () => {
   const A = "/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_areas",
     AQ = `${A}/questions`,
-    INVOICES = "Which invoices are overdue?";
+    INVOICES = "Which invoices are overdue?",
+    // No subgraph's names hold "bill", so the engine's start opens nothing.
+    BILLS = "Which bills are overdue?";
   let t = 0;
   const askAreas = (body: Record<string, unknown> = {}) =>
     call("POST", AQ, {
@@ -1576,13 +1655,13 @@ describe("questions of Contracts by area, split into core and billing", () => {
     applyConfig();
   });
 
-  it("routes an invoice question: billing opened from the index, nothing left", async () => {
+  it("routes an invoice question by its own words: billing opened at the start, nothing left", async () => {
     const { q, result, record, steps } = await asked({ question: INVOICES });
     expect(q.scope).toBeUndefined();
     expect(q.status).toBe("answered");
     expect(steps).toEqual([
       ["load_profile", "Read what the load holds", "e1"],
-      ["toolu_s2", "Opened billing", "e2"],
+      ["open_subgraphs", "Opened billing: the question names it", "e2"],
       ["toolu_01", "Queried", "e3"],
       ["toolu_02", "Queried", "e4"],
       ["toolu_03", "Answered", "ended"],
@@ -1591,7 +1670,7 @@ describe("questions of Contracts by area, split into core and billing", () => {
       mode: "route",
       opened: [
         { subgraph: "core", by: "base" },
-        { subgraph: "billing", by: "route" },
+        { subgraph: "billing", by: "question" },
       ],
       unopened: [],
       ignored: [],
@@ -1603,6 +1682,7 @@ describe("questions of Contracts by area, split into core and billing", () => {
     expect(scopeTags(result.scope).map((x) => x.label)).toEqual([
       "billing",
       "core",
+      "Named in the question",
     ]);
     // Asked again in the thread, it starts where that one opened.
     const next = await asked({ question: INVOICES, threadId: q.id });
@@ -1617,9 +1697,22 @@ describe("questions of Contracts by area, split into core and billing", () => {
     ]);
   });
 
+  it("routes a question its words name nothing of: billing opened from the index", async () => {
+    const { record, steps } = await asked({ question: BILLS });
+    expect(steps.slice(0, 3)).toEqual([
+      ["load_profile", "Read what the load holds", "e1"],
+      ["toolu_s2", "Opened billing", "e2"],
+      ["toolu_01", "Queried", "e3"],
+    ]);
+    expect(record.opened).toEqual([
+      { subgraph: "core", by: "base" },
+      { subgraph: "billing", by: "route" },
+    ]);
+  });
+
   it("widens after a search of every type finds invoices in billing", async () => {
     Object.assign(config, { askScopeWiden: true });
-    const { record, steps, result } = await asked({ question: INVOICES });
+    const { record, steps, result } = await asked({ question: BILLS });
     expect(steps.slice(0, 4)).toEqual([
       ["load_profile", "Read what the load holds", "e1"],
       ["toolu_s1", "Searched every type", "e2"],
@@ -1730,7 +1823,7 @@ describe("questions of Contracts by area, split into core and billing", () => {
     });
     expect(reset.record.opened).toEqual([
       { subgraph: "core", by: "base" },
-      { subgraph: "billing", by: "route" },
+      { subgraph: "billing", by: "question" },
     ]);
     expect(
       threadScope(

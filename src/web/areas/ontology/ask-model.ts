@@ -710,6 +710,7 @@ const ROUTE_BY = new Set<AskRouteBy>([
   "base",
   "start",
   "focus",
+  "question",
   "route",
   "widen",
 ]);
@@ -1268,9 +1269,13 @@ export const isEnding = (tool: string) =>
  * as the engine searches only their types), or, for the call that ended the
  * question, how it ended. An
  * `open_subgraphs` step names what it opened: the engine's own open at the
- * start (its call id is `open_subgraphs`) started there, and a model's open
- * widened when the question's `record` says one of its subgraphs was opened
- * by `widen` (after a search of every type found something there).
+ * start (its call id is `open_subgraphs`) started there, or opened what the
+ * question names where the question's `record` says it opened them by
+ * `question` (its own words or an id it gives named them), and a model's
+ * open widened when the record says one of its subgraphs was opened by
+ * `widen` (after a search of every type found something there). The record
+ * comes with the result, so a start open of a question still running reads
+ * "Started in" until it ends.
  *
  * @example
  * stepHeading({ callId: "a", tool: "answer", input: {}, result: { kind: "ended", summary: "answer: ended the question" } }); // "Answered"
@@ -1278,6 +1283,8 @@ export const isEnding = (tool: string) =>
  * stepHeading({ callId: "c", tool: "find_entities", input: { by: "text", value: "Acme" } }); // "Searched every type"
  * stepHeading({ callId: "c", tool: "find_entities", input: { by: "text", value: "Acme" } }, { mode: "only", opened: [{ subgraph: "core", by: "base" }, { subgraph: "billing", by: "pinned" }], unopened: ["usage"] }); // "Searched billing and core"
  * stepHeading({ callId: "open_subgraphs", tool: "open_subgraphs", input: { subgraphs: ["billing"], reason: "start" } }); // "Started in billing"
+ * stepHeading({ callId: "open_subgraphs", tool: "open_subgraphs", input: { subgraphs: ["billing"], reason: "start" } }, { mode: "route", opened: [{ subgraph: "core", by: "base" }, { subgraph: "billing", by: "question" }], unopened: [], ignored: [] }); // "Opened billing: the question names it"
+ * stepHeading({ callId: "open_subgraphs", tool: "open_subgraphs", input: { subgraphs: ["usage", "billing"], reason: "start" } }, { mode: "route", opened: [{ subgraph: "core", by: "base" }, { subgraph: "usage", by: "focus" }, { subgraph: "billing", by: "question" }], unopened: [], ignored: [] }); // "Started in usage; the question names billing"
  * stepHeading({ callId: "d", tool: "open_subgraphs", input: { subgraphs: ["usage"], reason: "Usage per account." } }); // "Opened usage"
  */
 export function stepHeading(step: AskStep, record?: AskScopeRecord): string {
@@ -1295,7 +1302,21 @@ export function stepHeading(step: AskStep, record?: AskScopeRecord): string {
     );
     if (!names.length) return toolLabel(step.tool);
     const said = andList(names);
-    if (step.callId === "open_subgraphs") return `Started in ${said}`;
+    if (step.callId === "open_subgraphs") {
+      const named = new Set(
+        record?.mode === "route"
+          ? record.opened.flatMap((o) =>
+              o.by === "question" ? [o.subgraph] : [],
+            )
+          : [],
+      );
+      const by = names.filter((n) => named.has(n)),
+        rest = names.filter((n) => !named.has(n));
+      if (!by.length) return `Started in ${said}`;
+      return rest.length
+        ? `Started in ${andList(rest)}; the question names ${andList(by)}`
+        : `Opened ${said}: the question names ${by.length === 1 ? "it" : "them"}`;
+    }
     const widened =
       record?.mode === "route" &&
       record.opened.some((o) => o.by === "widen" && names.includes(o.subgraph));
@@ -2745,15 +2766,21 @@ const readNames = (record: AskScopeRecord): string[] => [
   ]),
 ];
 
-/** A Tag under an answer: a subgraph it read, that it widened, or that it read every one. */
+/**
+ * A Tag under an answer: a subgraph it read, that its own words named one
+ * it read, that it widened, or that it read every one.
+ */
 export type ScopeTag =
   | { kind: "subgraph"; subgraph: string; label: string }
+  | { kind: "named"; label: "Named in the question" }
   | { kind: "widened"; label: "Widened" }
   | { kind: "all"; label: "All subgraphs" };
 
 /**
  * The Tags of where a question read (its result's scope): one per subgraph
- * it opened (readNames' order), and Widened once any was opened by `widen`;
+ * it opened (readNames' order), Named in the question once any was opened
+ * by `question` (the engine opened it before the first step because the
+ * question's words named it), and Widened once any was opened by `widen`;
  * one All subgraphs for a question asked of every subgraph. None without a
  * record (a version without subgraphs, an earlier contract, a malformed
  * one).
@@ -2761,19 +2788,24 @@ export type ScopeTag =
  * @example
  * scopeTags({ mode: "route", opened: [{ subgraph: "core", by: "base" }, { subgraph: "billing", by: "widen" }], unopened: [], ignored: [] }).map((t) => t.label);
  * // ["billing", "core", "Widened"]
+ * scopeTags({ mode: "route", opened: [{ subgraph: "core", by: "base" }, { subgraph: "billing", by: "question" }], unopened: [], ignored: [] }).map((t) => t.label);
+ * // ["billing", "core", "Named in the question"]
  * scopeTags({ mode: "all", opened: [{ subgraph: "core", by: "base" }, { subgraph: "billing", by: "all" }] }).map((t) => t.label); // ["All subgraphs"]
  * scopeTags(undefined); // []
  */
 export function scopeTags(record?: AskScopeRecord | null): ScopeTag[] {
   if (!record) return [];
   if (record.mode === "all") return [{ kind: "all", label: "All subgraphs" }];
-  const widened =
-    record.mode === "route" && record.opened.some((o) => o.by === "widen");
+  const by = (why: AskRouteBy) =>
+    record.mode === "route" && record.opened.some((o) => o.by === why);
   return [
     ...readNames(record).map(
       (subgraph): ScopeTag => ({ kind: "subgraph", subgraph, label: subgraph }),
     ),
-    ...(widened ? [{ kind: "widened", label: "Widened" } as const] : []),
+    ...(by("question")
+      ? [{ kind: "named", label: "Named in the question" } as const]
+      : []),
+    ...(by("widen") ? [{ kind: "widened", label: "Widened" } as const] : []),
   ];
 }
 

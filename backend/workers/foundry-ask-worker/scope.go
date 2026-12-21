@@ -11,7 +11,8 @@ import (
 // that the next question, sent no scope, starts from: all but base, whose
 // card every question of the version already has.
 var routeHints = []ontologyagent.AskOpenedBy{
-	ontologyagent.OpenedStart, ontologyagent.OpenedFocus, ontologyagent.OpenedRoute, ontologyagent.OpenedWiden,
+	ontologyagent.OpenedStart, ontologyagent.OpenedFocus, ontologyagent.OpenedQuestion, ontologyagent.OpenedRoute,
+	ontologyagent.OpenedWiden,
 }
 
 // resolveScope is the scope a question is asked with, at each attempt: what
