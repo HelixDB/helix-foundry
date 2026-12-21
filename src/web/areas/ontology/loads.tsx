@@ -37,8 +37,9 @@ import {
   MenuItem,
   Page,
   PageHeader,
-  Section,
   Panel,
+  RelativeTime,
+  Section,
   SkeletonText,
   StatusBadge,
   connectorLabel,
@@ -1149,7 +1150,10 @@ export function LoadsSection() {
                           stagedOpen.open !== undefined
                             ? `${formatNumber(stagedOpen.open)}${stagedOpen.more ? "+" : ""} to review · `
                             : ""}
-                          staged {formatRelative(l.createdAt || "", now)}
+                          <RelativeTime
+                            value={l.createdAt || ""}
+                            prefix="staged "
+                          />
                         </span>
                       )}
                     </span>
@@ -1175,11 +1179,7 @@ export function LoadsSection() {
                   label: "Created",
                   width: 120,
                   type: "timestamp",
-                  render: (l) => (
-                    <span title={formatDate(l.createdAt)}>
-                      {formatRelative(l.createdAt || "", now)}
-                    </span>
-                  ),
+                  render: (l) => <RelativeTime value={l.createdAt || ""} />,
                 },
                 {
                   key: "finishedAt",
@@ -1188,9 +1188,7 @@ export function LoadsSection() {
                   type: "timestamp",
                   render: (l) =>
                     l.finishedAt ? (
-                      <span title={formatDate(l.finishedAt)}>
-                        {formatRelative(l.finishedAt, now)}
-                      </span>
+                      <RelativeTime value={l.finishedAt} />
                     ) : (
                       <NoValue />
                     ),
@@ -1609,9 +1607,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
               label={loadBadgeShown.label}
             />
             {l.current && <StatusBadge status="healthy" label="Current" />}
-            <span title={formatDate(j.createdAt)}>
-              Requested {formatRelative(j.createdAt || "", now)}
-            </span>
+            <RelativeTime value={j.createdAt || ""} prefix="Requested " />
             {jobDuration(j, now) && <span>Took {jobDuration(j, now)}</span>}
             <span>{formatUsd(j.usdMicros)} spent</span>
           </>
@@ -1974,7 +1970,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
                 label: "Requested",
                 width: 140,
                 type: "timestamp",
-                render: (x) => formatRelative(x.createdAt || "", now),
+                render: (x) => <RelativeTime value={x.createdAt || ""} />,
               },
               {
                 key: "documents",

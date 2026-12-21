@@ -36,6 +36,7 @@ import {
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
   SkeletonText,
   StatusBadge,
   TabPanel,
@@ -44,7 +45,6 @@ import {
   cx,
   formatDate,
   formatNumber,
-  formatRelative,
   plural,
   useTabParam,
 } from "../../kit";
@@ -802,9 +802,7 @@ export function DocumentPage({ documentId }: { documentId: string }) {
             {setName && <Tag icon={FolderOpen}>{setName}</Tag>}
             <span>{formatBytes(d.sizeBytes)}</span>
             {x && <span>{plural(x.sections.length, "section")}</span>}
-            <span title={formatDate(d.createdAt)}>
-              Uploaded {formatRelative(d.createdAt || "")}
-            </span>
+            <RelativeTime value={d.createdAt || ""} prefix="Uploaded " />
           </>
         }
         actions={

@@ -22,10 +22,10 @@ import {
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
   SkeletonText,
   cx,
   formatDate,
-  formatRelative,
   useNow,
 } from "../../kit";
 import { paths } from "../../paths";
@@ -370,9 +370,7 @@ export function GenerationPage({ generationId }: { generationId: string }) {
         meta={
           <>
             <GenerationBadge generation={g} />
-            <span title={formatDate(g.createdAt)}>
-              Requested {formatRelative(g.createdAt || "", now)}
-            </span>
+            <RelativeTime value={g.createdAt || ""} prefix="Requested " />
             <span>{sourcesText(g)}</span>
             {(g.attempts || 0) > 1 && <span>{g.attempts} attempts</span>}
             {g.continuedFromGenerationId && (

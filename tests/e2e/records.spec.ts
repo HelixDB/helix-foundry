@@ -215,6 +215,13 @@ test("pages, searches, sorts and filters records, and opens one in the graph", a
     await expect(firstRow(page, "Invoice")).toContainText(key!);
     await expect(page.getByText("1–1 of 1")).toBeVisible();
   }
+  // As it is typed, the box says what it reads as, in words, in UTC.
+  await expect(page.getByText(/^Reads as /)).toHaveText(
+    /^Reads as Tue, Jan 6, 2026, 4:00:00\.000\sPM UTC$/,
+  );
+  await expect(
+    page.getByRole("textbox", { name: "Created at equals" }),
+  ).toHaveAccessibleDescription(/^Reads as /);
   await page.goto(
     `${X}/records?type=Invoice&field=created_at&value=2026-01-05`,
   );

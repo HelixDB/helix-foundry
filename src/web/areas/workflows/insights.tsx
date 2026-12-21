@@ -32,12 +32,13 @@ import {
   EmptyState,
   FilterSelect,
   Panel,
+  RelativeTime,
   Segmented,
   SkeletonText,
   Tag,
   cx,
   formatNumber,
-  formatRelative,
+  formatDate,
   plural,
 } from "../../kit";
 import { paths } from "../../paths";
@@ -77,12 +78,8 @@ import {
 const METRICS = Object.keys(INSIGHT_METRICS) as InsightMetric[];
 // The issues a list shows before Show all.
 const ISSUES_SHOWN = 5;
-const day = (date: string) =>
-  new Date(`${date}T00:00:00Z`).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  });
+// A UTC day ("2026-12-03") the insights count by, as that day: "Dec 3".
+const day = (date: string) => formatDate(date, false);
 
 /** The window, metric and who started the runs a page shows, and the read of them. */
 export function useInsights(workflowId?: string) {
@@ -421,7 +418,7 @@ export function TrendPanel({
     return (
       <Panel
         title="Runs a day, by how much the ontology helped"
-        subtitle={`The last ${data.days} days, by the day each run started.${data.truncated ? " The newest 5,000 runs." : ""}`}
+        subtitle={`The last ${data.days} days, by the UTC day each run started.${data.truncated ? " The newest 5,000 runs." : ""}`}
       >
         <ul className="wf-legend" aria-label="Verdicts">
           {keys.map((k) => (
@@ -490,7 +487,7 @@ export function TrendPanel({
   return (
     <Panel
       title={`${m.label}, by day`}
-      subtitle={`The last ${data.days} days, by the day each run started${rolling > 1 ? `; each day over the ${rolling} days up to it` : ""}.${data.truncated ? " The newest 5,000 runs." : ""}`}
+      subtitle={`The last ${data.days} days, by the UTC day each run started${rolling > 1 ? `; each day over the ${rolling} days up to it` : ""}.${data.truncated ? " The newest 5,000 runs." : ""}`}
     >
       <div className="wf-chart" role="img" aria-label={`${m.label} by day`}>
         <ResponsiveContainer width="100%" height="100%">
@@ -703,7 +700,7 @@ export function ChangesPanel({
           <>
             {" · latest "}
             <Link to={paths.workflowRun(o, s.lastWorkflowId, s.lastRunId)}>
-              {formatRelative(s.lastAt)}
+              <RelativeTime value={s.lastAt} />
             </Link>
           </>
         )}

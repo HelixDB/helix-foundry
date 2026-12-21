@@ -29,6 +29,7 @@ import {
   FilterSelect,
   Skeleton,
   cx,
+  formatDate,
   formatNumber,
   type GridColumn,
   NoValue,
@@ -37,6 +38,8 @@ import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { describeFailure } from "../explore/explorer/query/failure";
 import { valueText } from "../explore/model";
+import { PropValue } from "../explore/prop-value";
+import { helixDateTime } from "../../../shared/datetime";
 import type { Scope } from "../explore/load-scope";
 import type { TypeNaming } from "../explore/naming";
 import { ReadFailed, pausedOf, startingOf } from "../explore/reads";
@@ -390,6 +393,12 @@ export function RecordsPage() {
   // place, or under the box while the last rows stay up. So does a filter or
   // a search of what the reader's sources hold only part of.
   const refused = filter && !filter.ok ? filter.error : data?.refused || "";
+  // A datetime filter matches one instant: what the typed text reads as, in
+  // words, as it is typed, so a wrong zone or day shows before the read.
+  const reading =
+    columns.find((c) => c.key === draft.field)?.type === "datetime"
+      ? helixDateTime(draft.value.trim())
+      : undefined;
   const pagePaused = pausedOf(page.error);
   const rows: GridRow[] = (data?.rows || []).map((r) => ({
     ...r.props,
@@ -530,6 +539,7 @@ export function RecordsPage() {
               <input
                 className="rx-value"
                 aria-label={`${fieldName(draft.field)} equals`}
+                aria-describedby={reading ? "rx-where-reading" : undefined}
                 placeholder={
                   columns.find((c) => c.key === draft.field)?.type ===
                   "datetime"
@@ -553,6 +563,19 @@ export function RecordsPage() {
             </>
           )}
         </FilterBar>
+        {reading && (
+          <p className="rx-hint" id="rx-where-reading">
+            Reads as{" "}
+            <time dateTime={reading}>
+              {formatDate(reading, true, {
+                year: "always",
+                weekday: true,
+                seconds: "ms",
+                zone: "UTC",
+              })}
+            </time>
+          </p>
+        )}
         {refused && rows.length > 0 && (
           <p className="rx-hint" role="status">
             {refused}
@@ -746,6 +769,8 @@ function gridColumn(t: TypeNaming, c: Column): GridColumn<GridRow> {
     type: KIND[c.type] || "string",
     render: (r) => {
       const v = r.$row.props[c.key];
+      if (c.role !== "key" && (c.type === "datetime" || c.type === "date") && v)
+        return <PropValue value={v} type={c.type} />;
       const text =
         c.role === "key" && v !== undefined ? String(v) : valueText(v);
       return text || <NoValue />;

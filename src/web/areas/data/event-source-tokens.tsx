@@ -15,8 +15,7 @@ import {
   Button,
   ConfirmDialog,
   DataGrid,
-  formatDate,
-  formatRelative,
+  RelativeTime,
   NoValue,
 } from "../../kit";
 import { canManage, useWorkspace } from "../../ui";
@@ -232,13 +231,7 @@ export function EventSourceTokens({
             type: "timestamp",
             width: COL,
             render: (t) =>
-              t.createdAt ? (
-                <span title={formatDate(t.createdAt)}>
-                  {formatRelative(t.createdAt)}
-                </span>
-              ) : (
-                <NoValue />
-              ),
+              t.createdAt ? <RelativeTime value={t.createdAt} /> : <NoValue />,
           },
           {
             key: "lastUsedAt",
@@ -246,13 +239,7 @@ export function EventSourceTokens({
             type: "timestamp",
             width: COL,
             render: (t) =>
-              t.lastUsedAt ? (
-                <span title={formatDate(t.lastUsedAt)}>
-                  {formatRelative(t.lastUsedAt)}
-                </span>
-              ) : (
-                "Never"
-              ),
+              t.lastUsedAt ? <RelativeTime value={t.lastUsedAt} /> : "Never",
           },
           {
             key: "revokedAt",
@@ -261,9 +248,7 @@ export function EventSourceTokens({
             sortable: false,
             render: (t) =>
               t.revokedAt ? (
-                <span title={formatDate(t.revokedAt)}>
-                  {formatRelative(t.revokedAt)}
-                </span>
+                <RelativeTime value={t.revokedAt} />
               ) : manage ? (
                 <Button
                   size="sm"

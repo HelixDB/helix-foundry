@@ -22,6 +22,7 @@ import {
   Dialog,
   EmptyState,
   Panel,
+  RelativeTime,
   Segmented,
   SkeletonText,
   SourceLogo,
@@ -910,8 +911,12 @@ function AgentsPanel({
                 lines={
                   <>
                     <span className="hf-mono">{k.tokenPrefix}…</span>
-                    {k.timestamps?.createdAt &&
-                      ` · made ${formatRelative(k.timestamps.createdAt)}`}
+                    {k.timestamps?.createdAt && (
+                      <RelativeTime
+                        value={k.timestamps.createdAt}
+                        prefix=" · made "
+                      />
+                    )}
                     {" · "}
                     {readsLine(data, principal(k))}
                   </>

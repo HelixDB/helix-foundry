@@ -8,7 +8,7 @@ import {
   LoaderCircle,
   type LucideIcon,
 } from "lucide-react";
-import { Button, Tag, cx, formatRelative } from "../web/kit";
+import { Button, RelativeTime, Tag, cx } from "../web/kit";
 import {
   CANNOT_ANSWER_LABELS,
   answerView,
@@ -343,9 +343,11 @@ export function AnswerView({
           {(card.askUrl || card.finishedAt) && (
             <footer className="mx-foot">
               {card.finishedAt && card.view.kind === "answered" && (
-                <span className="mx-meta">
-                  Answered {formatRelative(card.finishedAt)}
-                </span>
+                <RelativeTime
+                  className="mx-meta"
+                  value={card.finishedAt}
+                  prefix="Answered "
+                />
               )}
               {card.askUrl && (
                 <Button

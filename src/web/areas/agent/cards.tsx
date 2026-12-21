@@ -15,7 +15,13 @@ import type { FoundryAgentAction } from "../../../shared/wfe";
 import { SELF_HOSTED } from "../../../shared/deployment";
 import { isRecord } from "../../../shared/json";
 import { ApiError, sentence } from "../../api";
-import { Button, ButtonLink, StatusBadge, formatDate, useNow } from "../../kit";
+import {
+  Button,
+  ButtonLink,
+  RelativeTime,
+  StatusBadge,
+  useNow,
+} from "../../kit";
 import { useWorkspace } from "../../ui";
 import { automationPaths } from "../automations/paths";
 import { parseSpec } from "../automations/model";
@@ -283,9 +289,21 @@ function PreparedCard({
             </Button>
           </div>
           <p className="ag-card-muted">
-            {busy
-              ? "You can run it once Founder has finished."
-              : `Nothing runs until you click ${cardView(state.card).run}. Expires ${formatDate(action.expiresAt)}.`}
+            {busy ? (
+              "You can run it once Founder has finished."
+            ) : (
+              <>
+                Nothing runs until you click {cardView(state.card).run}.
+                {action.expiresAt && (
+                  <RelativeTime
+                    value={action.expiresAt}
+                    prefix=" Expires "
+                    suffix="."
+                    future
+                  />
+                )}
+              </>
+            )}
           </p>
         </>
       )}

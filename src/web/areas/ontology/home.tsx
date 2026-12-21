@@ -9,12 +9,11 @@ import {
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
   SkeletonText,
   SourceLogo,
   StatusBadge,
   Tag,
-  formatDate,
-  formatRelative,
   plural,
   usePreview,
 } from "../../kit";
@@ -113,16 +112,14 @@ function SharedOntologyHome() {
         subtitle="Shared with you: the types and links its current load holds."
         meta={
           ontology.currentLoad && (
-            <span
-              title={
-                ontology.currentLoad.finishedAt
-                  ? formatDate(ontology.currentLoad.finishedAt)
-                  : undefined
-              }
-            >
+            <span>
               Load {loadVersion(ontology.currentLoad)}
-              {ontology.currentLoad.finishedAt &&
-                `, ${formatRelative(ontology.currentLoad.finishedAt)}`}
+              {ontology.currentLoad.finishedAt && (
+                <RelativeTime
+                  value={ontology.currentLoad.finishedAt}
+                  prefix=", "
+                />
+              )}
             </span>
           )
         }
@@ -182,14 +179,15 @@ function SourceFreshness({
           <li key={c.connectorId}>
             <SourceLogo source={c.kind || ""} size={16} />
             <span className="on-freshness-name">{c.name}</span>
-            <span
-              className="on-freshness-when"
-              title={c.syncedAt ? formatDate(c.syncedAt) : undefined}
-            >
-              {c.syncedAt
-                ? `synced ${formatRelative(c.syncedAt)}`
-                : "not synced yet"}
-            </span>
+            {c.syncedAt ? (
+              <RelativeTime
+                className="on-freshness-when"
+                value={c.syncedAt}
+                prefix="synced "
+              />
+            ) : (
+              <span className="on-freshness-when">not synced yet</span>
+            )}
             {badge && (
               <StatusBadge
                 size="sm"
@@ -300,14 +298,13 @@ function OntologyOverview() {
             </span>
             <StatusBadge status={load.status} label={load.label} />
             {ontology.lastLoad?.finishedAt && (
-              <span title={formatDate(ontology.lastLoad.finishedAt)}>
-                Last load {formatRelative(ontology.lastLoad.finishedAt)}
-              </span>
+              <RelativeTime
+                value={ontology.lastLoad.finishedAt}
+                prefix="Last load "
+              />
             )}
             {ontology.createdAt && (
-              <span title={formatDate(ontology.createdAt)}>
-                Created {formatRelative(ontology.createdAt)}
-              </span>
+              <RelativeTime value={ontology.createdAt} prefix="Created " />
             )}
           </>
         }
@@ -372,7 +369,7 @@ function OntologyOverview() {
               <Tag>{formatLabel[versionFormat(v)]}</Tag>
               <span className="on-muted">
                 {sourceLabel(v.source)}{" "}
-                {v.createdAt && formatRelative(v.createdAt)}
+                {v.createdAt && <RelativeTime value={v.createdAt} />}
               </span>
             </div>
             <GraphView

@@ -39,8 +39,8 @@ import {
   SkeletonText,
   SourceLogo,
   contextMenuTrigger,
+  RelativeTime,
   cx,
-  formatDate,
   readStorage,
   useMedia,
   useNow,
@@ -68,7 +68,6 @@ import {
   founderSide,
   founderThreads,
   founderView,
-  shortAgo,
   threadsPollMs,
   type FounderOpen,
   type FounderThread,
@@ -297,7 +296,6 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
       key={t.id}
       t={t}
       to={link({ chat: t.id })}
-      now={now}
       open={t.id === open}
       side={t.id === side}
       onNavigate={onNavigate}
@@ -464,7 +462,6 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
                 ontologyId={o}
                 earlier={earlier}
                 open={view.kind === "analyst" ? view.id : ""}
-                now={now}
                 onNavigate={onNavigate}
               />
             )}
@@ -603,7 +600,6 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
 function ThreadRow({
   t,
   to,
-  now,
   open,
   side,
   edit,
@@ -613,7 +609,6 @@ function ThreadRow({
 }: {
   t: FounderThread;
   to: string;
-  now: number;
   open: boolean;
   side: boolean;
   // Founder at Edit: the row drags to move it.
@@ -648,13 +643,7 @@ function ThreadRow({
         {t.live ? (
           <WorkMark label="Working" />
         ) : (
-          <time
-            className="ak-thread-when"
-            dateTime={t.last}
-            title={t.last ? formatDate(t.last) : undefined}
-          >
-            {shortAgo(t.last, now)}
-          </time>
+          <RelativeTime value={t.last} compact className="ak-thread-when" />
         )}
       </Link>
     </li>
@@ -823,13 +812,11 @@ function EarlierQuestions({
   ontologyId: o,
   earlier,
   open,
-  now,
   onNavigate,
 }: {
   ontologyId: string;
   earlier: ReturnType<typeof useEarlierQuestions>;
   open: string;
-  now: number;
   onNavigate?: () => void;
 }) {
   const [params] = useSearchParams();
@@ -869,13 +856,11 @@ function EarlierQuestions({
                 {t.live ? (
                   <WorkMark label="Answering" />
                 ) : (
-                  <time
+                  <RelativeTime
+                    value={t.last}
+                    compact
                     className="ak-thread-when"
-                    dateTime={t.last}
-                    title={t.last ? formatDate(t.last) : undefined}
-                  >
-                    {shortAgo(t.last, now)}
-                  </time>
+                  />
                 )}
               </Link>
             </li>

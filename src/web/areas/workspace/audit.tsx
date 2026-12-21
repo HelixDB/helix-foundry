@@ -17,12 +17,11 @@ import {
   KeyValue,
   MenuItem,
   Panel,
+  RelativeTime,
   Tag,
   formatDate,
   formatNumber,
-  formatRelative,
   plural,
-  useNow,
   type GridColumn,
   NoValue,
 } from "../../kit";
@@ -146,8 +145,7 @@ export function AuditTab() {
 function AuditLog() {
   const { id, name } = useWorkspace(),
     ws = id,
-    names = useAuditNames(),
-    now = useNow(60_000);
+    names = useAuditNames();
   const [params, setParams] = useSearchParams();
   const filters = useMemo(() => readFilters(params), [params]);
   // Each change reads the filters from the URL as it is when it applies,
@@ -198,12 +196,7 @@ function AuditLog() {
       type: "string",
       width: 100,
       sortable: false,
-      render: (e) =>
-        e.time ? (
-          <span title={formatDate(e.time)}>{formatRelative(e.time, now)}</span>
-        ) : (
-          <NoValue />
-        ),
+      render: (e) => (e.time ? <RelativeTime value={e.time} /> : <NoValue />),
     },
     {
       key: "actor",
@@ -573,7 +566,10 @@ function EventDialog({
   return (
     <Dialog
       title={actionLabel(e)}
-      description={e.time && formatDate(e.time)}
+      description={
+        e.time &&
+        formatDate(e.time, true, { year: "always", zone: true, seconds: true })
+      }
       initialFocus="heading"
       size="lg"
       onClose={onClose}

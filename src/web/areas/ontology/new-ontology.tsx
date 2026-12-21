@@ -26,11 +26,11 @@ import {
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
   Segmented,
   Select,
   SkeletonText,
   cx,
-  formatRelative,
 } from "../../kit";
 import { paths } from "../../paths";
 import { trackEvent } from "../../analytics";
@@ -1391,9 +1391,12 @@ function DatabasePanel({
                           ? ` · used by ${c.usedBy}`
                           : c.paused
                             ? ` · queries paused: ${pausedLine(c.paused)}`
-                            : c.createdAt
-                              ? ` · created ${formatRelative(c.createdAt)}`
-                              : ""}
+                            : c.createdAt && (
+                                <RelativeTime
+                                  value={c.createdAt}
+                                  prefix=" · created "
+                                />
+                              )}
                       </small>
                     </span>
                   </label>

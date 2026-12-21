@@ -7,8 +7,8 @@ import {
   Button,
   ConfirmDialog,
   Panel,
+  RelativeTime,
   formatDate,
-  formatRelative,
 } from "../../kit";
 import { canManage, useWorkspace } from "../../ui";
 import {
@@ -95,7 +95,14 @@ export function GenerationQuestions({
           before it drafts
         </span>
       }
-      subtitle={`${g.askedAt ? `Asked ${formatRelative(g.askedAt)}. ` : ""}It drafts on from your answers.${due}`}
+      subtitle={
+        <>
+          {g.askedAt && (
+            <RelativeTime value={g.askedAt} prefix="Asked " suffix=". " />
+          )}
+          It drafts on from your answers.{due}
+        </>
+      }
       actions={
         manage && (
           <Button

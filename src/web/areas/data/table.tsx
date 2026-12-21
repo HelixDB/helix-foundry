@@ -10,10 +10,10 @@ import {
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
   SkeletonText,
   Tag,
   connectorLabel,
-  formatRelative,
   plural,
 } from "../../kit";
 import { connectorQuery } from "./data-api";
@@ -94,7 +94,7 @@ export function SyncedTablePage({
           <>
             <span>{plural(Number(t.rowCount || 0), "row")}</span>
             <span>{plural(columns.length, "column")}</span>
-            {t.syncedAt && <span>Synced {formatRelative(t.syncedAt)}</span>}
+            {t.syncedAt && <RelativeTime value={t.syncedAt} prefix="Synced " />}
           </>
         }
       />
@@ -226,8 +226,10 @@ export function SyncedTablePage({
           <Panel title="Snapshot">
             <p className="muted small">
               {plural(Number(t.rowCount || 0), "row")}
-              {t.syncedAt && `, synced ${formatRelative(t.syncedAt)}`}.{" "}
-              <Link to={paths.connection(c.id)}>See recent syncs</Link>
+              {t.syncedAt && (
+                <RelativeTime value={t.syncedAt} prefix=", synced " />
+              )}
+              . <Link to={paths.connection(c.id)}>See recent syncs</Link>
             </p>
           </Panel>
         </div>

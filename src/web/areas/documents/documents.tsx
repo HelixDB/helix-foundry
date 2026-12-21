@@ -15,11 +15,10 @@ import {
   EmptyState,
   FilterBar,
   FilterSelect,
+  RelativeTime,
   Section,
   SourceLogo,
   StatusBadge,
-  formatDate,
-  formatRelative,
   type Status,
   NoValue,
 } from "../../kit";
@@ -277,11 +276,7 @@ export function OntologyDocuments() {
                   label: "Uploaded",
                   type: "timestamp",
                   width: 150,
-                  render: (d) => (
-                    <span title={formatDate(d.createdAt)}>
-                      {formatRelative(d.createdAt || "")}
-                    </span>
-                  ),
+                  render: (d) => <RelativeTime value={d.createdAt || ""} />,
                 },
               ]}
             />

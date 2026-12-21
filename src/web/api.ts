@@ -205,16 +205,6 @@ export async function api<T = any>(
 
 export const number = (n: number | undefined) =>
   new Intl.NumberFormat("en-US").format(n || 0);
-export const relative = (date: string) => {
-  const min = Math.floor((Date.now() - Date.parse(date)) / 60000);
-  return min < 1
-    ? "just now"
-    : min < 60
-      ? `${min}m ago`
-      : min < 1440
-        ? `${Math.floor(min / 60)}h ago`
-        : new Date(date).toLocaleDateString();
-};
 
 // A first word written plainly, taken whole: lowercase letters, apostrophes
 // and hyphens, then no letter, digit, underscore, dot, slash, backslash, @,

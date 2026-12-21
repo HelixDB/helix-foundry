@@ -49,6 +49,7 @@ import {
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
   Segmented,
   SkeletonText,
   StatusBadge,
@@ -56,7 +57,6 @@ import {
   cx,
   formatDate,
   formatNumber,
-  formatRelative,
   useNow,
   useTitle,
   type Crumb,
@@ -458,7 +458,11 @@ export function WorkflowsPage() {
                     sortValue: (w) => w.lastRunAt || "",
                     render: (w) => (
                       <span className="on-muted">
-                        {w.lastRunAt ? formatRelative(w.lastRunAt) : "Never"}
+                        {w.lastRunAt ? (
+                          <RelativeTime value={w.lastRunAt} />
+                        ) : (
+                          "Never"
+                        )}
                       </span>
                     ),
                   },
@@ -952,7 +956,11 @@ function WorkflowRuns({
                           : "—"}
                       </span>
                       <span className="wf-run-at">
-                        {r.startedAt ? formatRelative(r.startedAt) : "—"}
+                        {r.startedAt ? (
+                          <RelativeTime value={r.startedAt} />
+                        ) : (
+                          "—"
+                        )}
                       </span>
                       <span className="wf-run-toggle">
                         {a && (

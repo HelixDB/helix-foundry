@@ -32,13 +32,13 @@ import {
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
   Segmented,
   SkeletonText,
   StatusBadge,
   Tag,
   connectorLabel,
   formatDate,
-  formatRelative,
 } from "../../kit";
 import { DeepReadCallout, isScan } from "../documents/deep-read";
 import { DocumentView, PdfReadCallout } from "../documents/document-view";
@@ -257,9 +257,7 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
             <>
               {set && <Tag icon={FolderOpen}>{set.name}</Tag>}
               <span>{formatBytes(d.sizeBytes)}</span>
-              <span title={formatDate(d.createdAt || "")}>
-                Uploaded {formatRelative(d.createdAt || "")}
-              </span>
+              <RelativeTime value={d.createdAt || ""} prefix="Uploaded " />
             </>
           )
         }

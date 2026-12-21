@@ -780,7 +780,12 @@ test("opens a property's quote on its span; reads only its version's sets", asyn
   await expect(page.getByText("Created by documents")).toBeVisible();
   const props = page.locator(".ex-props");
   await expect(props).toContainText("signed_on");
-  await expect(props).toContainText("2026-10-01");
+  // A date prop reads as its day in words, the stored value its title.
+  await expect(props).toContainText(/Oct 1, 2026|1 Oct 2026/);
+  await expect(props.locator('time[datetime="2026-10-01"]')).toHaveAttribute(
+    "title",
+    "2026-10-01",
+  );
   await expect(props).toContainText("term_months");
   await expect(props).toContainText("24");
   await page.getByRole("tab", { name: /^Mentions/ }).click();

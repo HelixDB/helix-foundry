@@ -29,8 +29,8 @@ import {
   Button,
   ButtonLink,
   ConfirmDialog,
-  Dialog,
   DataGrid,
+  Dialog,
   DropdownMenu,
   EmptyState,
   KeyValue,
@@ -38,6 +38,7 @@ import {
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
   Section,
   SkeletonText,
   SourceLogo,
@@ -1017,10 +1018,10 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
             <SlackStatusLine connector={c} />
             {cdc && <span title={cdc.detail || undefined}>{cdc.label}</span>}
             {progress && <span>{progress}</span>}
-            {refreshed && <span>Synced {formatRelative(refreshed)}</span>}
+            {refreshed && <RelativeTime value={refreshed} prefix="Synced " />}
             {current?.status === "CONNECTOR_SYNC_STATUS_FAILED" &&
               current.finishedAt && (
-                <span>Failed {formatRelative(current.finishedAt)}</span>
+                <RelativeTime value={current.finishedAt} prefix="Failed " />
               )}
           </>
         }
@@ -1246,14 +1247,15 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                 label: "Started",
                 type: "timestamp",
                 width: COL,
-                render: (r) =>
-                  r.createdAt ? (
-                    <span title={formatDate(r.createdAt)}>
-                      {formatRelative(r.createdAt)}
-                    </span>
-                  ) : (
-                    <NoValue />
-                  ),
+                render: (r) => (
+                  <span className="dc-clip">
+                    {r.createdAt ? (
+                      <RelativeTime value={r.createdAt} />
+                    ) : (
+                      <NoValue />
+                    )}
+                  </span>
+                ),
               },
               // rowsSynced is the rows the tables held once the sync
               // ended, the snapshot's size, not the rows it changed: a

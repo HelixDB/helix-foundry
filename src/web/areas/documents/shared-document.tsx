@@ -7,9 +7,8 @@ import {
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
   SkeletonText,
-  formatDate,
-  formatRelative,
 } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
@@ -78,9 +77,7 @@ export function SharedDocumentPage({ documentId }: { documentId: string }) {
         meta={
           <>
             <span>{formatBytes(d.sizeBytes)}</span>
-            <span title={formatDate(d.createdAt)}>
-              Uploaded {formatRelative(d.createdAt || "")}
-            </span>
+            <RelativeTime value={d.createdAt || ""} prefix="Uploaded " />
           </>
         }
       />

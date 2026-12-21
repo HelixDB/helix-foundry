@@ -24,6 +24,7 @@ import {
   Button,
   ButtonLink,
   Panel,
+  RelativeTime,
   SkeletonText,
   cx,
   formatRelative,
@@ -135,7 +136,18 @@ export function ReadyToReview({
       icon={FileClock}
       tone="muted"
       title={`Version ${version.version} is ready to review`}
-      text={`${formatLabel[versionFormat(version)]}, ${sourceLabel(version.source).toLowerCase()} ${formatRelative(version.createdAt || "")}. ${!currentId ? "No version is current yet." : current ? `It isn’t current yet: the ontology still uses version ${current.version}.` : "It isn’t current yet."}`}
+      text={
+        <>
+          {formatLabel[versionFormat(version)]},{" "}
+          {sourceLabel(version.source).toLowerCase()}{" "}
+          <RelativeTime value={version.createdAt || ""} />.{" "}
+          {!currentId
+            ? "No version is current yet."
+            : current
+              ? `It isn’t current yet: the ontology still uses version ${current.version}.`
+              : "It isn’t current yet."}
+        </>
+      }
       action={
         <span className="on-card-actions">
           <ButtonLink size="sm" to={paths.version(o, version.id)}>

@@ -32,12 +32,12 @@ import {
   provenanceText,
   snippet,
   UNDATED,
-  valueText,
   type EntityRow,
   type Evidence,
 } from "../explore/model";
 import type { Scope } from "../explore/load-scope";
 import type { Naming } from "../explore/naming";
+import { PropValue } from "../explore/prop-value";
 import { readQueries, startingOf } from "../explore/reads";
 import { DatabaseStarting } from "../explore/starting";
 import { useGraphReader } from "../explore/graph-reader";
@@ -250,7 +250,12 @@ export function RecordDetail({
               items={detailProps(naming, t, e.type, e.props).map(
                 ([label, value]) => ({
                   label: fieldName(label),
-                  value: valueText(value),
+                  value: (
+                    <PropValue
+                      value={value}
+                      type={t?.props.find((p) => p.name === label)?.type}
+                    />
+                  ),
                 }),
               )}
             />

@@ -1933,7 +1933,7 @@ export function citationText(t: CitationTarget, ctx: CitationContext): string {
     // The engine's times in UTC, named, so when it was recorded and when it
     // held read alike; a source's day as that day, not the midnight after it
     // that `from` is.
-    const utc = (time: string) => formatDate(time, true, "UTC");
+    const utc = (time: string) => formatDate(time, true, { zone: "UTC" });
     const valid = t.version.valid;
     const when = valid
       ? ` · Valid from ${valid.day ? formatDate(valid.day, false) : utc(valid.from)}${valid.to ? ` until ${utc(valid.to)}` : ""}`

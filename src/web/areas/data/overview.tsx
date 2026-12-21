@@ -13,13 +13,12 @@ import {
   EmptyState,
   Page,
   PageHeader,
+  RelativeTime,
   SearchInput,
   Section,
   SourceLogo,
   StatusBadge,
   connectorLabel,
-  formatDate,
-  formatRelative,
   plural,
   NoValue,
 } from "../../kit";
@@ -348,13 +347,7 @@ export function ConnectionsGrid({
           width: 120,
           type: "timestamp",
           render: (c) =>
-            c.syncedAt ? (
-              <span title={formatDate(c.syncedAt)}>
-                {formatRelative(c.syncedAt)}
-              </span>
-            ) : (
-              <NoValue />
-            ),
+            c.syncedAt ? <RelativeTime value={c.syncedAt} /> : <NoValue />,
         },
         {
           key: "createdAt",
@@ -363,13 +356,7 @@ export function ConnectionsGrid({
           type: "timestamp",
           hideBelow: 800,
           render: (c) =>
-            c.createdAt ? (
-              <span title={formatDate(c.createdAt)}>
-                {formatRelative(c.createdAt)}
-              </span>
-            ) : (
-              <NoValue />
-            ),
+            c.createdAt ? <RelativeTime value={c.createdAt} /> : <NoValue />,
         },
       ]}
     />

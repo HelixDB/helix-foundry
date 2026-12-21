@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Server } from "lucide-react";
 import type { Connector } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { CopyButton } from "../../kit";
+import { Button, CopyButton } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { Callout } from "../ontology/parts";
 import { ProGate, isProRequired } from "../workspace/pro-gate";
