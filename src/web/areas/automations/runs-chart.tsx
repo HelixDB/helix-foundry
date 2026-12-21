@@ -198,29 +198,31 @@ export default function RunsChart({ days }: { days: AutomationRunDay[] }) {
           ))}
         </BarChart>
       </ResponsiveContainer>
-      <table className="hf-sr-only">
-        <caption>{chartText(data)}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Day</th>
-            {LEGEND.map((l) => (
-              <th key={l.key} scope="col">
-                {l.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {data.map((d) => (
-            <tr key={d.date}>
-              <th scope="row">{dayText(d.date, true)}</th>
+      <div className="hf-sr-only">
+        <table>
+          <caption>{chartText(data)}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Day</th>
               {LEGEND.map((l) => (
-                <td key={l.key}>{formatNumber(d[l.key])}</td>
+                <th key={l.key} scope="col">
+                  {l.label}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {data.map((d) => (
+              <tr key={d.date}>
+                <th scope="row">{dayText(d.date, true)}</th>
+                {LEGEND.map((l) => (
+                  <td key={l.key}>{formatNumber(d[l.key])}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

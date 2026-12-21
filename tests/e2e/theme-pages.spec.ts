@@ -106,6 +106,17 @@ test("every main page in both themes", async ({ page }, info) => {
   await mock.configure({ loadStepMs: 100, askStepMs: 100, agentStepMs: 100 });
   const failures: string[] = [];
   const shoot = async (name: string) => {
+    // What is only heard takes no room: a hidden table keeps its full
+    // height unless a 1px box clips it, and stretches the page's scroll.
+    for (const loose of await page.evaluate(() =>
+      [...document.querySelectorAll(".hf-sr-only")]
+        .filter((e) => {
+          const r = e.getBoundingClientRect();
+          return r.width > 1 || r.height > 1;
+        })
+        .map((e) => `${e.tagName.toLowerCase()} “${e.textContent?.trim()}”`),
+    ))
+      failures.push(`${name}: hidden text takes room: ${loose.slice(0, 80)}`);
     for (const theme of THEMES) {
       await page.evaluate((t) => {
         localStorage.setItem("foundry.theme", t);

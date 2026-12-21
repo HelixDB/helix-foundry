@@ -99,6 +99,12 @@ test("Settings › Usage draws its charts once the month replaces the dashes, an
       .getByRole("row"),
   ).toHaveCount(2);
   expect(await usage.evaluate((m) => m.scrollWidth - m.clientWidth)).toBe(0);
+  // The tables are heard, not seen: they take no room, so the page scrolls
+  // no further than what shows.
+  for (const table of await page.locator("table").all())
+    expect(
+      await table.evaluate((t) => t.closest(".hf-sr-only")?.clientHeight),
+    ).toBeLessThanOrEqual(1);
   // A bar's tooltip has its exact values.
   await usage
     .locator(".wk-usage-bar-series .recharts-rectangle")

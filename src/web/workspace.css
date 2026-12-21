@@ -420,6 +420,9 @@ textarea {
   outline: 3px solid color-mix(in srgb, var(--hf-focus) 20%, transparent);
   outline-offset: 0;
 }
+/* Heard, not seen. A table ignores the 1px box and keeps its full height,
+   which stretches the document's scroll, so a hidden table goes inside a
+   div of this class, never on the table itself. */
 .hf-sr-only {
   position: absolute;
   width: 1px;
