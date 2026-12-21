@@ -248,6 +248,10 @@ export function Dialog({
       ghost.inert = true;
       ghost.setAttribute("aria-hidden", "true");
       ghost.removeAttribute("aria-label");
+      // Ids stay the live dialog's alone: one opened again while this leaves
+      // takes the same ones, and a label or description must find it.
+      for (const node of [ghost, ...ghost.querySelectorAll("[id]")])
+        node.removeAttribute("id");
       document.body.append(ghost);
       try {
         ghost.popover = "manual";

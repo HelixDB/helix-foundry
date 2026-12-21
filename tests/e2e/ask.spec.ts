@@ -848,8 +848,8 @@ test("asks a thread as of a date, its follow-ups as of the same day", async ({
   await page.getByRole("link", { name: "New chat" }).click();
   await page.getByLabel("Answer as of").fill("2026-03-01");
   // The day is said with its month as a word ("Mar 1"), never as ISO.
-  const asOf = /As of (Mar 1|1 Mar)\b/,
-    caption = /as of (Mar 1|1 Mar)\b/;
+  const asOf = /As of (Mar 1|1 Mar)(?!\d)/,
+    caption = /as of (Mar 1|1 Mar)(?!\d)/;
   const form = page.getByRole("form", { name: "Ask a question" });
   await expect(form).toContainText(caption);
   const first = "Who signed the services agreement?";

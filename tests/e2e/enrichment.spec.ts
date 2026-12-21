@@ -155,7 +155,7 @@ test("the owner allows People enrichment with a cap; members read it; Free needs
   await expect(page.getByText("People enrichment is on")).toBeVisible();
   await expect(
     page.getByText(
-      /^0 of 20,000 credits used this month · resets \w+ \d+ · Allowed by Ada Lovelace on \w+ \d+$/,
+      /^0 of 20,000 credits used this month · resets \w+ \d+(, \d{4})? · Allowed by Ada Lovelace on \w+ \d+(, \d{4})?$/,
     ),
   ).toBeVisible();
   // At most 100,000 a month.

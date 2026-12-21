@@ -138,8 +138,9 @@ test("pages, searches, sorts and filters records, and opens one in the graph", a
     page.getByText("No Customer records match “nobody here”"),
   ).toBeVisible();
   await expect(grid(page, "Customer")).toHaveCount(0);
-  // Its way out clears the search.
-  await page.getByRole("button", { name: "Clear search" }).click();
+  // Its way out clears the search (the button that says so, beside the
+  // field's own clear button).
+  await page.getByText("Clear search", { exact: true }).click();
   await expect(search).toHaveValue("");
   await expect(page.getByText("1–50 of 64")).toBeVisible();
   await search.fill("nobody here");

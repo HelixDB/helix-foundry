@@ -851,6 +851,8 @@ test("moves the line above Ask's threads by keys and by dragging, and remembers 
   await expect(inDrawer).toHaveAttribute("aria-valuenow", "60");
   await expect(inDrawer).toHaveCSS("touch-action", "none");
   await drawer.getByRole("button", { name: "Close navigation" }).click();
+  // Its exit has played: the leaving copy holds a sidebar of its own.
+  await expect(page.locator("dialog[data-closing]")).toHaveCount(0);
 
   // A short window gives the threads their height first, and a taller one
   // has the choice back.

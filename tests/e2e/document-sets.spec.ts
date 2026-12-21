@@ -519,7 +519,7 @@ test("says when the sets couldn't load, and retries", async ({ page }) => {
   const failed = page
     .getByRole("alert")
     .filter({ hasText: "Couldn’t load the document sets" });
-  await expect(failed).toContainText("the sets are unavailable", {
+  await expect(failed).toContainText("The sets are unavailable.", {
     timeout: 15_000,
   });
   await expect(
