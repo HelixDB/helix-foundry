@@ -100,19 +100,55 @@ const dockFailed = (
   </p>
 );
 
+// Scrolls to `target` once the page is tall enough to hold it (a Back's rows
+// may arrive a few frames later), else after about 3 s as far as it goes;
+// never once the reader scrolls themselves. `then` gets where it landed.
+// Returns what stops it.
+function scrollWhenRoom(target: number, then: (y: number) => void) {
+  let frame = 0;
+  const stop = () => {
+    cancelAnimationFrame(frame);
+    window.removeEventListener("wheel", stop);
+    window.removeEventListener("touchstart", stop);
+  };
+  const place = (n: number) => {
+    const room = document.documentElement.scrollHeight - window.innerHeight;
+    if (room >= target || n >= 180) {
+      stop();
+      window.scrollTo(0, Math.min(target, Math.max(room, 0)));
+      then(window.scrollY);
+    } else frame = requestAnimationFrame(() => place(n + 1));
+  };
+  window.addEventListener("wheel", stop, { passive: true });
+  window.addEventListener("touchstart", stop, { passive: true });
+  place(0);
+  return stop;
+}
+
+// A reload, or a return across documents (from Stripe or WorkOS), puts its
+// entry where it was left, once per document: the history's scroll
+// restoration is the shell's (manual), so the browser doesn't.
+let restoredOnLoad = false;
+
 // What a URL change does to scroll and focus (route-memory.ts): a new page
 // starts at the top (or its #hash) and focus lands on its heading, for the
 // visit, its title said politely 100 ms later; Back and Forward put the page
 // where it was left, focus on the control that was followed; a change of the
-// query alone (a tab, a filter) moves neither. Focus moves only from where
-// the navigation left it (<body>, the old page, the sidebar, a menu, the
-// palette): never out of Founder's dock, a section sidebar's tree, a dialog
-// the new page opened or what the new page focused itself.
+// query alone (a tab, a filter), or a redirect straight back to the page
+// left (a section's link on its own page), moves neither. Focus moves only
+// from where the navigation left it (<body>, the old page, the sidebar, a
+// menu, the palette): never out of Founder's dock, a section sidebar's tree,
+// a dialog the new page opened or what the new page focused itself, and
+// never once the reader has pressed a key or the pointer, or moved the focus
+// themselves, while the page was on its way.
 function RouteFocus() {
   const location = useLocation(),
     type = useNavigationType(),
     [text, setText] = useState(""),
     prev = useRef(location),
+    // Where a new page's navigation started while it hasn't landed: a
+    // redirect back to it is no new page.
+    leaving = useRef<string | null>(null),
     // The current entry's scroll offset, as last scrolled: by the time a new
     // page renders, the document may have clamped it.
     y = useRef(0),
@@ -159,7 +195,26 @@ function RouteFocus() {
     document.addEventListener("pointerdown", press, true);
     document.addEventListener("keydown", press, true);
     window.addEventListener("pagehide", left);
+    let stopRestore: (() => void) | undefined;
+    const loaded = performance.getEntriesByType?.("navigation")[0] as
+      | PerformanceNavigationTiming
+      | undefined;
+    if (
+      !restoredOnLoad &&
+      (loaded?.type === "reload" || loaded?.type === "back_forward")
+    ) {
+      let spot: Spot | undefined;
+      try {
+        spot = readSpots(sessionStorage.getItem(SPOTS_KEY))[prev.current.key];
+      } catch {
+        // Storage blocked: it starts at the top.
+      }
+      if (spot?.y)
+        stopRestore = scrollWhenRoom(spot.y, (at) => (y.current = at));
+    }
+    restoredOnLoad = true;
     return () => {
+      stopRestore?.();
       if (manual) history.scrollRestoration = "auto";
       window.removeEventListener("scroll", scrolled);
       document.removeEventListener("pointerdown", press, true);
@@ -173,6 +228,10 @@ function RouteFocus() {
     prev.current = location;
     save(from.key);
     followed.current = undefined;
+    if (type === "REPLACE" && leaving.current === location.pathname) {
+      leaving.current = null;
+      return;
+    }
     let spots: Record<string, Spot> = {};
     try {
       spots = readSpots(sessionStorage.getItem(SPOTS_KEY));
@@ -181,38 +240,30 @@ function RouteFocus() {
     }
     const next = arrival(from, location, type, spots);
     if (next.kind === "same") return;
+    leaving.current = next.kind === "new" ? from.pathname : null;
     const before = document.activeElement,
       start = performance.now(),
       wanted = next.kind === "back" ? next.spot?.followed : undefined;
     let frame = 0,
       timer: ReturnType<typeof setTimeout> | undefined,
       done = false,
-      // Stops the restore once the reader scrolls themselves.
-      reader = false;
+      // The reader pressed a key or the pointer, or scrolled, while the
+      // page was on its way: focus and the #hash are theirs from then.
+      acted = false,
+      // What had the focus once the navigation's own moves were done.
+      settled: Element | null = null,
+      stopRestore: (() => void) | undefined;
     // Where the page starts: the top, its #hash, or, on Back, where it was
-    // left, once the page is tall enough to hold it (its rows may arrive a
-    // few frames later).
+    // left.
     if (next.kind === "new") {
       window.scrollTo(0, 0);
       y.current = 0;
-    } else {
-      const target = next.spot?.y ?? 0;
-      const place = (n: number) => {
-        if (reader) return;
-        const room = document.documentElement.scrollHeight - window.innerHeight;
-        if (room >= target || n >= 180) {
-          window.scrollTo(0, Math.min(target, Math.max(room, 0)));
-          y.current = window.scrollY;
-        } else frame = requestAnimationFrame(() => place(n + 1));
-      };
-      place(0);
-    }
-    const stop = () => (reader = true);
-    window.addEventListener("wheel", stop, { passive: true, once: true });
-    window.addEventListener("touchstart", stop, { passive: true, once: true });
+    } else
+      stopRestore = scrollWhenRoom(next.spot?.y ?? 0, (at) => (y.current = at));
+    const act = () => (acted = true);
     const main = document.getElementById("main");
     const find = () => {
-      if (next.kind === "new" && next.hash && !reader)
+      if (next.kind === "new" && next.hash && !acted)
         document.getElementById(next.hash)?.scrollIntoView();
       const heading = [
           ...(main?.querySelectorAll<HTMLElement>("h1") ?? []),
@@ -243,6 +294,7 @@ function RouteFocus() {
       const target = find();
       if (!target) return false;
       done = true;
+      leaving.current = null;
       observer.disconnect();
       clearTimeout(timer);
       const active = document.activeElement,
@@ -254,7 +306,13 @@ function RouteFocus() {
           active.isConnected &&
           !!main?.contains(active),
         kept =
+          acted ||
           moved ||
+          // Focus moved since the first frame, anywhere but to <body> (where
+          // an old page's control leaves it as it goes).
+          (settled !== null &&
+            active !== settled &&
+            active !== document.body) ||
           // A tree in a section's sidebar (the documents) is browsed from
           // the keyboard: Enter opens a row's page and the row keeps focus.
           !!active?.closest(
@@ -276,10 +334,16 @@ function RouteFocus() {
       return true;
     };
     // After the frame, so a palette or menu that closed with the navigation
-    // has put its focus back first.
+    // has put its focus back first; from then, what the reader does is
+    // theirs.
     const observer = new MutationObserver(() => land());
     frame = requestAnimationFrame(() => {
       if (land()) return;
+      settled = document.activeElement;
+      document.addEventListener("keydown", act, true);
+      document.addEventListener("pointerdown", act, true);
+      window.addEventListener("wheel", act, { passive: true });
+      window.addEventListener("touchstart", act, { passive: true });
       if (main)
         observer.observe(main, {
           childList: true,
@@ -294,9 +358,12 @@ function RouteFocus() {
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(timer);
+      stopRestore?.();
       observer.disconnect();
-      window.removeEventListener("wheel", stop);
-      window.removeEventListener("touchstart", stop);
+      document.removeEventListener("keydown", act, true);
+      document.removeEventListener("pointerdown", act, true);
+      window.removeEventListener("wheel", act);
+      window.removeEventListener("touchstart", act);
     };
   }, [location, type, save]);
   return (
