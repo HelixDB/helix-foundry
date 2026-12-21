@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -20,14 +21,18 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
+  SelectionMode,
   SmoothStepEdge,
+  applyNodeChanges,
   getSmoothStepPath,
-  useNodesState,
   useReactFlow,
+  useStoreApi,
   useViewport,
   type Edge,
   type EdgeProps,
   type Node,
+  type NodeChange,
+  type NodePositionChange,
   type NodeProps,
 } from "@xyflow/react";
 import {
@@ -57,6 +62,7 @@ import {
   cx,
   plural,
   useNow,
+  useToasts,
 } from "../../kit";
 import { useCurrentTheme } from "../../shell/theme";
 import { useWorkspace } from "../../ui";
@@ -77,6 +83,7 @@ import {
   type Box,
   type Kind,
   type Names,
+  type Place,
   type Places,
   type Side,
   type StepState,
@@ -89,6 +96,16 @@ import {
   stepTitle,
 } from "./parts";
 import type { useNames } from "./queries";
+import {
+  SNAP,
+  lineUp,
+  lockAxis,
+  snapMove,
+  type Axis,
+  type Held,
+  type Lineup,
+  type Other,
+} from "./snap";
 import {
   UNNAMED_TARGET,
   USE_TEXT,
@@ -317,23 +334,30 @@ function cardWords(
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const NODE_TYPES = { step: StepCard };
+const IS_MAC =
+  typeof navigator !== "undefined" && /Mac|iP/.test(navigator.platform);
+/** A finger, which needs more room before a press is a drag. */
+const COARSE =
+  typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
 /** Undo's and redo's keys, as this computer names them. */
-const HISTORY_KEYS =
-  typeof navigator !== "undefined" && /Mac|iP/.test(navigator.platform)
-    ? { undo: "⌘Z", redo: "⇧⌘Z" }
-    : { undo: "Ctrl+Z", redo: "Ctrl+Shift+Z" };
+const HISTORY_KEYS = IS_MAC
+  ? { undo: "⌘Z", redo: "⇧⌘Z" }
+  : { undo: "Ctrl+Z", redo: "Ctrl+Shift+Z" };
 
-/** Cuts the join from one step to another; unset while the canvas only shows. */
-const CutJoin = createContext<((from: string, to: string) => void) | undefined>(
-  undefined,
-);
+/**
+ * Cuts the join from one step to another, and the one join picked alone
+ * (whose Cut shows); unset while the canvas only shows.
+ */
+const CutJoin = createContext<
+  { cut: (from: string, to: string) => void; lone?: string } | undefined
+>(undefined);
 
 /**
  * A join between two steps, as React Flow draws a rounded elbow; picked
  * (a click), it shows Cut at its middle, below a branch's label.
  */
 const JoinEdge = memo(function JoinEdge(props: EdgeProps) {
-  const cut = useContext(CutJoin);
+  const joins = useContext(CutJoin);
   const [, x, y] = getSmoothStepPath({
     sourceX: props.sourceX,
     sourceY: props.sourceY,
@@ -347,7 +371,8 @@ const JoinEdge = memo(function JoinEdge(props: EdgeProps) {
   return (
     <>
       <SmoothStepEdge {...props} />
-      {props.selected && cut && (
+      {/* Only for a join picked alone: a box or ⌘/Ctrl-clicks pick many. */}
+      {props.selected && joins?.lone === props.id && (
         <EdgeLabelRenderer>
           <button
             type="button"
@@ -358,7 +383,7 @@ const JoinEdge = memo(function JoinEdge(props: EdgeProps) {
             // Not on to the edge's own click, which would pick it again.
             onClick={(e) => {
               e.stopPropagation();
-              cut(props.source, props.target);
+              joins.cut(props.source, props.target);
             }}
           >
             <Scissors size={13} aria-hidden />
@@ -400,15 +425,18 @@ export type CanvasProps = {
   // step's cost and time.
   states?: ReadonlyMap<string, StepState>;
   run?: FoundryAutomationRun;
-  selected?: string;
-  onSelect?: (id: string | undefined) => void;
+  // The steps selected, and what selects others: a click on one, a box on
+  // the pane (Shift adds, ⌘/Ctrl flips), ⌘/Ctrl-click to add or take one
+  // away, ⌘/Ctrl+A, Escape to clear.
+  selected?: ReadonlySet<string>;
+  onSelect?: (ids: ReadonlySet<string>) => void;
   // Set, the person edits the graph: every change to its steps comes back as
   // a new spec. A join the graph can't take (model.ts cannotConnect) isn't
   // offered.
   onChange?: (spec: AutomationSpec) => void;
-  // Set with onChange: steps dragged to new places (every step a drag
-  // moved), apart from changes to the steps.
-  onMove?: (places: Places) => void;
+  // Set with onChange: steps dragged (snapped) or nudged with the arrow keys
+  // to new places (every step it moved), apart from changes to the steps.
+  onMove?: (places: Places, how: "drag" | "nudge") => void;
   // Set with onChange: Add step's kinds, after the selected step.
   onAdd?: (kind: Exclude<Kind, "trigger">) => void;
   // Set with onChange: the steps laid out anew (model.ts tidy).
@@ -428,7 +456,8 @@ function Toolbar({
   full,
 }: {
   mode: "select" | "pan";
-  onMode: (mode: "select" | "pan") => void;
+  // Unset read only: nothing there selects more than one step.
+  onMode?: (mode: "select" | "pan") => void;
   onAdd?: CanvasProps["onAdd"];
   onTidy?: CanvasProps["onTidy"];
   history?: CanvasProps["history"];
@@ -501,33 +530,37 @@ function Toolbar({
       >
         <Maximize size={15} aria-hidden />
       </button>
-      <span className="au-toolbar-sep" aria-hidden />
-      <button
-        type="button"
-        className={cx(
-          "hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon",
-          mode === "select" && "is-active",
-        )}
-        aria-label="Select: drag to select steps"
-        title="Select: drag to select steps"
-        aria-pressed={mode === "select"}
-        onClick={() => onMode("select")}
-      >
-        <MousePointer2 size={15} aria-hidden />
-      </button>
-      <button
-        type="button"
-        className={cx(
-          "hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon",
-          mode === "pan" && "is-active",
-        )}
-        aria-label="Pan: drag to move the canvas"
-        title="Pan: drag to move the canvas"
-        aria-pressed={mode === "pan"}
-        onClick={() => onMode("pan")}
-      >
-        <Hand size={15} aria-hidden />
-      </button>
+      {onMode && (
+        <>
+          <span className="au-toolbar-sep" aria-hidden />
+          <button
+            type="button"
+            className={cx(
+              "hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon",
+              mode === "select" && "is-active",
+            )}
+            aria-label="Select: drag to select steps"
+            title="Select: drag to select steps"
+            aria-pressed={mode === "select"}
+            onClick={() => onMode("select")}
+          >
+            <MousePointer2 size={15} aria-hidden />
+          </button>
+          <button
+            type="button"
+            className={cx(
+              "hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon",
+              mode === "pan" && "is-active",
+            )}
+            aria-label="Pan: drag to move the canvas"
+            title="Pan: drag to move the canvas"
+            aria-pressed={mode === "pan"}
+            onClick={() => onMode("pan")}
+          >
+            <Hand size={15} aria-hidden />
+          </button>
+        </>
+      )}
       {onAdd && (
         <>
           <span className="au-toolbar-sep" aria-hidden />
@@ -610,13 +643,78 @@ function Toolbar({
   );
 }
 
+/** Nothing selected. */
+const NONE: ReadonlySet<string> = new Set();
+const ARROWS: Record<string, [number, number]> = {
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+};
+/** A field, a menu or a tree keeps its own keys. */
+const OWN_KEYS =
+  "input, textarea, select, [contenteditable], [role=menu], [role=listbox]";
+// The product's words for React Flow's descriptions: steps and joins
+// (it reads the keyboardDisabled one while keys work).
+const STEP_KEYS =
+  "Press Enter or Space to select a step, then the arrow keys to move it. Delete removes it.";
+const ARIA_LABELS = {
+  "node.a11yDescription.default": STEP_KEYS,
+  "node.a11yDescription.keyboardDisabled": STEP_KEYS,
+  "node.a11yDescription.ariaLiveMessage": ({
+    direction,
+    x,
+    y,
+  }: {
+    direction: string;
+    x: number;
+    y: number;
+  }) => `Moved the step ${direction}, to ${x}, ${y}.`,
+  "edge.a11yDescription.default":
+    "Press Enter or Space to select a join. Delete cuts it.",
+};
+const READ_ONLY_LABELS = {
+  "node.a11yDescription.default": "Press Enter or Space to select a step.",
+  "node.a11yDescription.keyboardDisabled":
+    "Press Enter or Space to select a step.",
+};
+/** How long a nudge shows what it now lines up with, in ms. */
+const NUDGE_GUIDES_MS = 700;
+/** How long the selection settles before its count is said, in ms. */
+const SAY_SELECTION_MS = 400;
+
+// A drag of steps: their places when it began and their box, the
+// neighbours in view they may snap to, what the pointer last put them at
+// and where they landed, the snaps held, and whether Escape put them back.
+type Gesture = {
+  start: ReadonlyMap<string, Place>;
+  box: Box;
+  others: Other[];
+  raw?: Map<string, Place>;
+  placed?: ReadonlyMap<string, Place>;
+  lineup?: Lineup;
+  held: Held;
+  touch: boolean;
+  cancelled: boolean;
+};
+// A box drawn on the pane: what was selected and picked when it began, so
+// each frame decides every step again (Shift adds to it, ⌘/Ctrl flips it).
+type Boxing = {
+  base: ReadonlySet<string>;
+  picked: ReadonlySet<string>;
+  now?: ReadonlySet<string>;
+};
+
+const modKey = (e: { metaKey: boolean; ctrlKey: boolean }) =>
+  IS_MAC ? e.metaKey : e.ctrlKey;
+
 function Canvas({
   spec,
   lists,
   email,
   states,
   run,
-  selected,
+  selected = NONE,
   onSelect,
   onChange,
   onMove,
@@ -627,12 +725,19 @@ function Canvas({
 }: CanvasProps) {
   const theme = useCurrentTheme();
   const editable = !!onChange;
+  const store = useStoreApi<StepNode, Edge>();
+  const { announce } = useToasts();
+  const root = useRef<HTMLDivElement>(null);
+  // The keys held, read live so a drag or a box answers them without a
+  // move.
+  const held = useRef({ shift: false, mod: false, alt: false }).current;
   const [mode, setMode] = useState<"select" | "pan">(
     editable ? "select" : "pan",
   );
-  // The joins picked (a click on one, Shift adds), which Delete or
-  // Backspace cuts; React Flow tells their picking as changes.
-  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  // The joins picked (a click on one, ⌘/Ctrl-click adds or takes one away),
+  // which Delete or Backspace cuts; React Flow tells their picking as
+  // changes.
+  const [picked, setPicked] = useState<ReadonlySet<string>>(NONE);
   const { names } = lists;
   const derived = useMemo<StepNode[]>(
     () =>
@@ -642,7 +747,7 @@ function Canvas({
           id: n.id,
           type: "step",
           position: n.position,
-          selected: n.id === selected,
+          selected: selected.has(n.id),
           deletable: editable && n.kind !== "trigger",
           ariaLabel: `${KIND_HEADS[n.kind]}: ${stepTitle(n, names, email, "brief")}`,
           data: {
@@ -664,14 +769,20 @@ function Canvas({
       }),
     [spec, lists, names, email, states, run, selected, editable],
   );
-  // Dragging moves the canvas's own copy; the spec takes the place it ends
-  // at. A spec that comes in mid-drag (a save of an earlier move landing)
-  // waits for its end, so the step under the pointer never jumps back.
-  const [nodes, setNodes, onNodesChange] = useNodesState<StepNode>(derived);
-  const dragging = useRef(false);
+  // Dragging moves the canvas's own copy, snapped (snap.ts); the spec takes
+  // the place it ends at. A spec that comes in mid-drag (a save of an
+  // earlier move landing) waits for its end, so the step under the pointer
+  // never jumps back; so does one mid-box.
+  const [nodes, setNodes] = useState<StepNode[]>(derived);
+  const drag = useRef<Gesture>(undefined),
+    boxing = useRef<Boxing>(undefined);
   useEffect(() => {
-    if (!dragging.current) setNodes(derived);
-  }, [derived, setNodes]);
+    if (!drag.current && !boxing.current) setNodes(derived);
+  }, [derived]);
+  // What a drag, or a nudge for a moment, lines up with.
+  const [lineup, setLineup] = useState<Lineup>();
+  const nudgeShown = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(nudgeShown.current), []);
   // Each edge by the sides its steps face, where the canvas has them now (a
   // drag redraws them as it goes).
   const boxes = useMemo(
@@ -690,6 +801,7 @@ function Canvas({
   );
   // Rounded elbows in a quiet stroke; the selected step's, and the way a
   // run took, in the accent.
+  const one = selected.size === 1 ? [...selected][0] : undefined;
   const edges = useMemo<Edge[]>(
     () =>
       spec.edges
@@ -699,7 +811,7 @@ function Canvas({
             states?.get(e.from) === "succeeded" &&
             states?.get(e.to) !== "waiting" &&
             states?.get(e.to) !== "skipped",
-          near: !!selected && (e.from === selected || e.to === selected),
+          near: !!one && (e.from === one || e.to === one),
         }))
         // The accent ones drawn last, so where a condition's two branches
         // share their first stretch, the way taken shows over the other.
@@ -741,7 +853,7 @@ function Canvas({
             }),
           };
         }),
-    [spec, states, editable, boxes, selected, picked],
+    [spec, states, editable, boxes, one, picked],
   );
   const outSides = useMemo(
     () =>
@@ -757,25 +869,394 @@ function Canvas({
       ),
     [edges],
   );
+
+  // A drag ends: where its steps landed saved and said, or, put back with
+  // Escape (or given up by React Flow: a second finger), the steps as they
+  // were.
+  const endDrag = () => {
+    const g = drag.current;
+    drag.current = undefined;
+    setLineup(undefined);
+    if (!g) return;
+    const placed = !g.cancelled && g.placed;
+    const moved =
+      placed &&
+      [...placed].some(([id, p]) => {
+        const s = g.start.get(id)!;
+        return s.x !== p.x || s.y !== p.y;
+      });
+    if (placed && moved && onMove) {
+      onMove(Object.fromEntries(placed), "drag");
+      announce(landedText(placed, g.lineup));
+    } else setNodes(derived);
+  };
+  const endDragNow = useRef(endDrag);
+  endDragNow.current = endDrag;
+
+  /** A step's name, as its card's brief line says it. */
+  const nameOf = (id: string) => {
+    const n = spec.nodes.find((x) => x.id === id);
+    return n ? stepTitle(n, names, email, "brief") : "a step";
+  };
+  /** Where steps landed, in words: one sentence for a drop or a nudge. */
+  const landedText = (placed: ReadonlyMap<string, Place>, l?: Lineup) => {
+    const [id, at] = [...placed][0]!,
+      with_ = (l?.aligned ?? []).filter((x) => !placed.has(x)).map(nameOf);
+    return [
+      placed.size === 1
+        ? `Moved ${nameOf(id)} to ${at.x}, ${at.y}.`
+        : `Moved ${plural(placed.size, "step")}.`,
+      with_.length && `In line with ${with_.slice(0, 3).join(", ")}.`,
+      l?.gaps.length && "Evenly spaced.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  };
+  /** The neighbours of `ids` in view, in canvas units: what they may snap to. */
+  const neighbours = (ids: ReadonlySet<string>) => {
+    const { width, height, transform } = store.getState(),
+      [tx, ty, z] = transform,
+      view = { x: -tx / z, y: -ty / z, width: width / z, height: height / z };
+    return [...boxes]
+      .filter(
+        ([id, b]) =>
+          !ids.has(id) &&
+          b.x < view.x + view.width &&
+          view.x < b.x + b.width &&
+          b.y < view.y + view.height &&
+          view.y < b.y + b.height,
+      )
+      .map(([id, b]) => ({ id, ...b }));
+  };
+  // Where a drag puts its steps now: their box from where the pointer put
+  // the first, locked to an axis with Shift, snapped unless ⌘/Ctrl is held.
+  const place = (g: Gesture) => {
+    const [id, from] = [...g.start][0]!,
+      raw = g.raw?.get(id) ?? from,
+      zoom = store.getState().transform[2];
+    let dx = raw.x - from.x,
+      dy = raw.y - from.y;
+    const lock = held.shift ? lockAxis(dx, dy, zoom) : undefined;
+    if (lock === "x") dx = 0;
+    if (lock === "y") dy = 0;
+    const to = snapMove(
+      { ...g.box, x: g.box.x + dx, y: g.box.y + dy },
+      g.others,
+      { zoom, touch: g.touch, free: held.mod, lock },
+      g.held,
+    );
+    g.held = to.held;
+    const ox = to.x - g.box.x,
+      oy = to.y - g.box.y;
+    g.placed = new Map(
+      [...g.start].map(([id, p]) => [id, { x: p.x + ox, y: p.y + oy }]),
+    );
+    g.lineup = held.mod
+      ? undefined
+      : lineUp({ ...g.box, x: to.x, y: to.y }, g.others);
+    setLineup(g.lineup);
+    return g.placed;
+  };
+  const moveTo = (placed: ReadonlyMap<string, Place>) =>
+    setNodes((ns) =>
+      ns.map((n) => {
+        const p = placed.get(n.id);
+        return p ? { ...n, position: p } : n;
+      }),
+    );
+  // What a box covers now, decided again from where it began: every step
+  // it touches (all of it, with Alt), added to (Shift) or flipping (⌘/Ctrl)
+  // what was selected before it.
+  const boxFrame = () => {
+    const b = boxing.current,
+      { userSelectionRect: r, transform, nodeLookup } = store.getState();
+    if (!b || !r) return;
+    const [tx, ty, z] = transform,
+      area = {
+        x: (r.x - tx) / z,
+        y: (r.y - ty) / z,
+        width: r.width / z,
+        height: r.height / z,
+      };
+    const hits = new Set(
+      [...boxes]
+        .filter(([, s]) =>
+          held.alt
+            ? s.x >= area.x &&
+              s.y >= area.y &&
+              s.x + s.width <= area.x + area.width &&
+              s.y + s.height <= area.y + area.height
+            : s.x < area.x + area.width &&
+              area.x < s.x + s.width &&
+              s.y < area.y + area.height &&
+              area.y < s.y + s.height,
+        )
+        .map(([id]) => id),
+    );
+    const now = new Set(
+      [...boxes.keys()].filter((id) =>
+        held.shift
+          ? b.base.has(id) || hits.has(id)
+          : held.mod
+            ? b.base.has(id) !== hits.has(id)
+            : hits.has(id),
+      ),
+    );
+    // React Flow marks what the box covers on its own copy; the steps are
+    // given again wherever that differs from what is selected.
+    setNodes((ns) =>
+      ns.map((n) => {
+        const want = now.has(n.id);
+        return n.selected === want && nodeLookup.get(n.id)?.selected === want
+          ? n
+          : { ...n, selected: want };
+      }),
+    );
+    setPicked(held.shift || held.mod ? b.picked : NONE);
+    b.now = now;
+  };
+  const boxFrameNow = useRef(boxFrame);
+  boxFrameNow.current = boxFrame;
+  useEffect(
+    () =>
+      store.subscribe((s, was) => {
+        if (s.userSelectionRect !== was.userSelectionRect)
+          boxFrameNow.current();
+      }),
+    [store],
+  );
+  // The steps selected now, told to the page once a gesture settles; kept
+  // until the page has them, so changes that come before go on from them.
+  const told = useRef(selected);
+  useEffect(() => {
+    told.current = selected;
+  }, [selected]);
+  const report = (ids: Iterable<string>) => {
+    told.current = new Set(ids);
+    onSelect?.(told.current);
+  };
+
+  const onNodesChange = (changes: NodeChange<StepNode>[]) => {
+    const g = drag.current;
+    let out = changes;
+    if (g) {
+      // A drag: where the pointer puts each step, snapped; nothing once
+      // Escape put them back.
+      const raw = changes.filter(
+        (c): c is NodePositionChange =>
+          c.type === "position" && !!c.position && g.start.has(c.id),
+      );
+      if (raw.length && g.cancelled)
+        out = changes.filter((c) => c.type !== "position");
+      else if (raw.length) {
+        g.raw = new Map([
+          ...(g.raw ?? []),
+          ...raw.map((c) => [c.id, c.position!] as const),
+        ]);
+        const placed = place(g);
+        out = changes.map((c) =>
+          c.type === "position" && placed.has(c.id)
+            ? { ...c, position: placed.get(c.id) }
+            : c,
+        );
+      }
+    } else if (onMove) {
+      // A move React Flow made itself (a key it handled): saved as one.
+      const moved = changes.filter(
+        (c): c is NodePositionChange =>
+          c.type === "position" && !!c.position && !c.dragging,
+      );
+      if (moved.length)
+        onMove(
+          Object.fromEntries(
+            moved.map((c) => [
+              c.id,
+              { x: Math.round(c.position!.x), y: Math.round(c.position!.y) },
+            ]),
+          ),
+          "nudge",
+        );
+    }
+    const picks = out.filter((c) => c.type === "select");
+    if (boxing.current) out = out.filter((c) => c.type !== "select");
+    else if (picks.length) {
+      const next = new Set(told.current);
+      for (const c of picks)
+        if (c.selected) next.add(c.id);
+        else next.delete(c.id);
+      told.current = next;
+      // After this turn: a box that starts clears the selection first, and
+      // tells the page what it selected once it ends instead.
+      queueMicrotask(() => {
+        if (!boxing.current) report(next);
+      });
+    }
+    setNodes((ns) => applyNodeChanges(out, ns));
+  };
+
+  // Escape puts a drag or a box back, or clears what is selected;
+  // ⌘/Ctrl+A selects every step. The keys a drag or a box reads are kept
+  // live.
+  const keysNow = useRef<(e: KeyboardEvent) => void>(undefined);
+  keysNow.current = (e) => {
+    held.shift = e.shiftKey;
+    held.alt = e.altKey;
+    held.mod = modKey(e);
+    const g = drag.current;
+    if (e.type === "keydown" && e.key === "Escape" && g && !g.cancelled) {
+      e.preventDefault();
+      e.stopPropagation();
+      g.cancelled = true;
+      moveTo(g.start);
+      setLineup(undefined);
+      return;
+    }
+    if (e.type === "keydown" && e.key === "Escape" && boxing.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      const { base, picked: was } = boxing.current;
+      boxing.current = undefined;
+      store.setState({ userSelectionRect: null, userSelectionActive: false });
+      setNodes((ns) => ns.map((n) => ({ ...n, selected: base.has(n.id) })));
+      setPicked(was);
+      report(base);
+      return;
+    }
+    if (g && !g.cancelled && g.raw) moveTo(place(g));
+    if (boxing.current) boxFrame();
+    const t = e.target as HTMLElement | null;
+    if (
+      e.type !== "keydown" ||
+      !t ||
+      !root.current?.contains(t) ||
+      t.closest(OWN_KEYS) ||
+      document.querySelector("dialog[open]")
+    )
+      return;
+    if (e.key === "Escape" && (selected.size || picked.size)) {
+      // All of it, not only the step focused, as React Flow would.
+      e.stopPropagation();
+      setPicked(NONE);
+      report([]);
+    } else if (
+      e.key.toLowerCase() === "a" &&
+      modKey(e) &&
+      !e.shiftKey &&
+      !e.altKey &&
+      editable &&
+      onSelect
+    ) {
+      // Not the page's text.
+      e.preventDefault();
+      setPicked(NONE);
+      report(spec.nodes.map((n) => n.id));
+    }
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => keysNow.current?.(e);
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("keyup", key, true);
+    return () => {
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("keyup", key, true);
+    };
+  }, []);
+  // The count is said once the selection settles; a single step's settings
+  // say enough.
+  const said = useRef(selected.size);
+  useEffect(() => {
+    const was = said.current;
+    said.current = selected.size;
+    if (selected.size < 2 && (selected.size || !was)) return;
+    const t = setTimeout(
+      () =>
+        announce(
+          selected.size
+            ? `${plural(selected.size, "step")} selected`
+            : "Selection cleared",
+        ),
+      SAY_SELECTION_MS,
+    );
+    return () => clearTimeout(t);
+  }, [selected, announce]);
+
+  // An arrow key moves the steps selected 1 px (10 with Shift), exactly:
+  // no snapping, then shows for a moment what they now line up with.
+  const nudge = (e: ReactKeyboardEvent) => {
+    const step = ARROWS[e.key],
+      id = (e.target as HTMLElement)
+        .closest(".react-flow__node")
+        ?.getAttribute("data-id");
+    if (
+      !onMove ||
+      !step ||
+      !id ||
+      !selected.has(id) ||
+      e.metaKey ||
+      e.ctrlKey ||
+      e.altKey
+    )
+      return;
+    e.preventDefault();
+    e.stopPropagation();
+    const by = e.shiftKey ? 10 : 1,
+      placed = new Map(
+        spec.nodes
+          .filter((n) => selected.has(n.id))
+          .map((n) => [
+            n.id,
+            { x: n.position.x + step[0] * by, y: n.position.y + step[1] * by },
+          ]),
+      );
+    onMove(Object.fromEntries(placed), "nudge");
+    const all = [...placed].map(([id, p]) => ({ ...boxes.get(id)!, ...p }));
+    const x = Math.min(...all.map((b) => b.x)),
+      y = Math.min(...all.map((b) => b.y)),
+      l = lineUp(
+        {
+          x,
+          y,
+          width: Math.max(...all.map((b) => b.x + b.width)) - x,
+          height: Math.max(...all.map((b) => b.y + b.height)) - y,
+        },
+        neighbours(selected),
+      );
+    setLineup(l);
+    clearTimeout(nudgeShown.current);
+    nudgeShown.current = setTimeout(
+      () => setLineup(undefined),
+      NUDGE_GUIDES_MS,
+    );
+    announce(landedText(placed, l));
+  };
+
   const select = mode === "select";
+  const lone = picked.size === 1 && !selected.size ? [...picked][0] : undefined;
   return (
     <div
+      ref={root}
       className={cx("au-flow", editable && "is-editable")}
       role="region"
       aria-label={label}
+      // Focused by a click on the pane, so ⌘/Ctrl+A and Escape are its.
+      tabIndex={-1}
+      onKeyDownCapture={nudge}
     >
       <OutSides.Provider value={outSides}>
         <CutJoin.Provider
           value={
             onChange
-              ? (from, to) => {
-                  // Unpicked, so a join made again between them isn't.
-                  setPicked((was) => {
-                    const next = new Set(was);
-                    next.delete(`${from}->${to}`);
-                    return next;
-                  });
-                  onChange(disconnect(spec, from, to));
+              ? {
+                  lone,
+                  cut: (from, to) => {
+                    // Unpicked, so a join made again between them isn't.
+                    setPicked((was) => {
+                      const next = new Set(was);
+                      next.delete(`${from}->${to}`);
+                      return next;
+                    });
+                    onChange(disconnect(spec, from, to));
+                  },
                 }
               : undefined
           }
@@ -790,19 +1271,32 @@ function Canvas({
             fitViewOptions={FIT}
             minZoom={0.25}
             maxZoom={1.5}
+            ariaLabelConfig={editable ? ARIA_LABELS : READ_ONLY_LABELS}
             nodesDraggable={editable}
             nodesConnectable={editable}
             connectionMode={ConnectionMode.Loose}
             elementsSelectable={!!onSelect}
-            // Select: a drag on the pane selects, the wheel or two fingers pan;
-            // pan: a drag on the pane moves it.
+            // A click is no drag: a press moves a step only past 3 px (6
+            // with a finger), and starts a box only past 4.
+            nodeDragThreshold={COARSE ? 6 : 3}
+            paneClickDistance={4}
+            // Select: a drag on the pane draws a box, the wheel or two
+            // fingers pan; pan: a drag on the pane moves it. Read only,
+            // nothing selects more than one step.
             panOnDrag={select ? [1, 2] : true}
-            selectionOnDrag={select}
+            selectionOnDrag={editable && select}
+            selectionKeyCode={editable ? "Shift" : null}
+            multiSelectionKeyCode={
+              editable ? (IS_MAC ? "Meta" : "Control") : null
+            }
+            // Any step the box touches (boxFrame decides, Alt for whole).
+            selectionMode={SelectionMode.Partial}
             panOnScroll={select}
             zoomOnPinch
             deleteKeyCode={editable ? ["Backspace", "Delete"] : null}
             onNodesChange={onNodesChange}
-            onEdgesChange={(changes) =>
+            onEdgesChange={(changes) => {
+              if (boxing.current) return;
               setPicked((was) =>
                 changes.reduce((now, c) => {
                   if (c.type !== "select") return now;
@@ -811,21 +1305,61 @@ function Canvas({
                   else next.delete(c.id);
                   return next;
                 }, was),
-              )
-            }
-            onNodeClick={(_, n) => onSelect?.(n.id)}
-            onPaneClick={() => onSelect?.(undefined)}
-            onNodeDragStart={() => {
-              dragging.current = true;
+              );
             }}
-            onNodeDragStop={(_, _node, moved) => {
-              dragging.current = false;
-              if (onMove)
-                onMove(
-                  Object.fromEntries(moved.map((n) => [n.id, n.position])),
-                );
-              else setNodes(derived);
+            onPaneClick={() => {
+              root.current?.focus({ preventScroll: true });
+              report([]);
             }}
+            onSelectionStart={(e) => {
+              held.shift = e.shiftKey;
+              held.alt = e.altKey;
+              held.mod = modKey(e);
+              boxing.current = { base: selected, picked };
+            }}
+            onSelectionEnd={() => {
+              const b = boxing.current;
+              boxing.current = undefined;
+              if (!b) return;
+              report(b.now ?? b.base);
+              root.current?.focus({ preventScroll: true });
+            }}
+            onNodeDragStart={(e, _node, dragged) => {
+              const start = new Map(
+                dragged.map((n) => [n.id, { ...n.position }]),
+              );
+              const all = dragged.map((n) => boxes.get(n.id)!),
+                x = Math.min(...all.map((b) => b.x)),
+                y = Math.min(...all.map((b) => b.y));
+              held.shift = e.shiftKey;
+              held.alt = e.altKey;
+              held.mod = modKey(e);
+              drag.current = {
+                start,
+                box: {
+                  x,
+                  y,
+                  width: Math.max(...all.map((b) => b.x + b.width)) - x,
+                  height: Math.max(...all.map((b) => b.y + b.height)) - y,
+                },
+                others: neighbours(new Set(start.keys())),
+                held: {},
+                touch: COARSE,
+                cancelled: false,
+              };
+              // A drag React Flow gives up on ends with no stop: once the
+              // pointer is up, whatever is left of it ends here.
+              const gesture = drag.current;
+              window.addEventListener(
+                "pointerup",
+                () =>
+                  setTimeout(() => {
+                    if (drag.current === gesture) endDragNow.current();
+                  }, 50),
+                { once: true, capture: true },
+              );
+            }}
+            onNodeDragStop={endDrag}
             onConnect={(c) => onChange?.(connect(spec, c.source, c.target))}
             isValidConnection={(c) =>
               editable && !cannotConnect(spec, c.source, c.target)
@@ -840,19 +1374,104 @@ function Canvas({
               )
             }
           >
-            <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
+            <Background
+              variant={BackgroundVariant.Dots}
+              gap={SNAP.grid}
+              size={1.2}
+            />
           </ReactFlow>
         </CutJoin.Provider>
       </OutSides.Provider>
+      <Guides lineup={lineup} />
       <Toolbar
         mode={mode}
-        onMode={setMode}
+        onMode={editable ? setMode : undefined}
         onAdd={editable ? onAdd : undefined}
         onTidy={editable ? onTidy : undefined}
         history={editable ? history : undefined}
         full={spec.nodes.length >= LIMITS.nodes}
       />
     </div>
+  );
+}
+
+/**
+ * The guides of a drag or a nudge, in screen space over the canvas: a 1 px
+ * line through every step on a shared edge or centre with a × at each
+ * aligned point, and each equal gap as a band with its distance. They fade
+ * in and out (at once with less motion); the steps never ease.
+ */
+function Guides({ lineup }: { lineup?: Lineup }) {
+  const { x: tx, y: ty, zoom } = useViewport();
+  // The last shown, kept while they fade out.
+  const [kept, setKept] = useState(lineup);
+  if (lineup && lineup !== kept) setKept(lineup);
+  const shown = lineup ?? kept;
+  const sx = (v: number) => Math.round(v * zoom + tx) + 0.5,
+    sy = (v: number) => Math.round(v * zoom + ty) + 0.5;
+  // Screen points on a guide: x along it for a row's, y for a column's.
+  const at = (axis: Axis, along: number, across: number): [number, number] =>
+    axis === "x" ? [sx(across), sy(along)] : [sx(along), sy(across)];
+  return (
+    <svg className={cx("au-guides", lineup && "is-on")} aria-hidden>
+      {shown?.guides.map((g) => {
+        const [x1, y1] = at(g.axis, g.from, g.at),
+          [x2, y2] = at(g.axis, g.to, g.at);
+        return (
+          <g key={`${g.axis}${g.at}`}>
+            <line x1={x1} y1={y1} x2={x2} y2={y2} />
+            {g.marks.map((m) => {
+              const [cx_, cy] = at(g.axis, m, g.at);
+              return (
+                <path key={m} d={`M${cx_ - 2.5} ${cy - 2.5}l5 5m0 -5l-5 5`} />
+              );
+            })}
+          </g>
+        );
+      })}
+      {shown?.gaps.map((g) => {
+        // A gap on x runs across the row at `at`; on y, down the column.
+        const [x1, y1] =
+            g.axis === "x" ? [sx(g.from), sy(g.at)] : [sx(g.at), sy(g.from)],
+          [x2, y2] =
+            g.axis === "x" ? [sx(g.to), sy(g.at)] : [sx(g.at), sy(g.to)],
+          text = String(Math.round(g.to - g.from)),
+          w = text.length * 7 + 10,
+          mx = (x1 + x2) / 2,
+          my = (y1 + y2) / 2,
+          tick = g.axis === "x" ? "v" : "h";
+        return (
+          <g key={`${g.axis}${g.from}`}>
+            <rect
+              className="au-guide-band"
+              x={g.axis === "x" ? x1 : x1 - 8}
+              y={g.axis === "x" ? y1 - 8 : y1}
+              width={g.axis === "x" ? x2 - x1 : 16}
+              height={g.axis === "x" ? 16 : y2 - y1}
+            />
+            <line x1={x1} y1={y1} x2={x2} y2={y2} />
+            <path
+              d={
+                tick === "v"
+                  ? `M${x1} ${y1 - 3.5}v7M${x2} ${y2 - 3.5}v7`
+                  : `M${x1 - 3.5} ${y1}h7M${x2 - 3.5} ${y2}h7`
+              }
+            />
+            <g className="au-guide-pill">
+              <rect x={mx - w / 2} y={my - 9} width={w} height={18} rx={4} />
+              <text
+                x={mx}
+                y={my}
+                dominantBaseline="central"
+                textAnchor="middle"
+              >
+                {text}
+              </text>
+            </g>
+          </g>
+        );
+      })}
+    </svg>
   );
 }
 
