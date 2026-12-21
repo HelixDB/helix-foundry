@@ -2849,6 +2849,93 @@ describe("testing and creating", () => {
     const listed = JSON.stringify(call("GET", `${base()}/connectors`).body);
     expect(listed).not.toContain(secret());
     expect(listed).not.toContain(token());
+    expect(read.tables!.map((t) => t.name)).not.toContain("storage_fees");
+  });
+
+  it("lists Amazon's optional tables only once chosen, with the backend's checks", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    const seller = (extra: Record<string, unknown> = {}, word = "") => ({
+      amazonSeller: {
+        region: "eu",
+        clientId: "amzn1.application-oa2-client." + "0123abcd",
+        clientSecret: "amzn1.oa2-cs.v1." + "s3cr3t",
+        refreshToken: "Atzr|" + word + "IwEBIrefresh9f2a",
+        marketplaceIds: ["A1PA6795UKMFR9"],
+        historyStart: "2026-01-01",
+        ...extra,
+      },
+    });
+    expect(test(seller({ extraTables: ["orders"] })).message).toBe(
+      '"orders" is no table this connector can add: choose transaction_breakdowns, fba_fee_estimates, storage_fees, long_term_storage_fees, storage_overage_fees, reimbursements, removal_orders, removal_shipments, stranded_inventory, replacements, seller_feedback or seller_performance',
+    );
+    expect(
+      test(seller({ extraTables: ["storage_fees"], reportMonths: 19 }))
+        .message,
+    ).toBe("the report streams read 1 to 18 months back");
+    const chosen = tested(
+      seller(
+        {
+          extraTables: [
+          "seller_performance",
+          "transaction_breakdowns",
+          "replacements",
+          "storage_fees",
+          ],
+          reportMonths: 6,
+        },
+        "noinsights",
+      ),
+    );
+    expect(chosen.config.amazonSeller).toMatchObject({
+      extraTables: [
+        "transaction_breakdowns",
+        "storage_fees",
+        "replacements",
+        "seller_performance",
+      ],
+      reportMonths: 6,
+    });
+    expect(keys(chosen)).toMatchObject({
+      transaction_breakdowns: "transaction_id+line+breakdown",
+      storage_fees: "month+fnsku+fulfillment_center",
+    });
+    expect(chosen.discovery.unavailable).toEqual([
+      "replacements: Amazon reports replacements only in North America and India",
+      "seller_performance: the app lacks the Selling Partner Insights role: add it to the app in Seller Central, authorize the app again and enter the new refresh token",
+    ]);
+    // Months go only with a dated stream, and 3 is the default.
+    expect(
+      tested(seller({ extraTables: ["stranded_inventory"], reportMonths: 6 }))
+        .config.amazonSeller,
+    ).not.toHaveProperty("reportMonths");
+    expect(
+      tested(seller({ extraTables: ["storage_fees"], reportMonths: 3 }))
+        .config.amazonSeller,
+    ).not.toHaveProperty("reportMonths");
+    // Each stream's reports count toward a long first read: 18 months of
+    // every dated stream from two years back.
+    const deep = tested(
+      seller({
+        historyStart: "",
+        marketplaceIds: [],
+        extraTables: [
+          "storage_fees",
+          "long_term_storage_fees",
+          "storage_overage_fees",
+          "reimbursements",
+          "removal_orders",
+          "removal_shipments",
+          "seller_feedback",
+        ],
+        reportMonths: 18,
+      }),
+    );
+    expect(deep.discovery.warnings).toEqual([
+      "a full read asks Amazon for about 234 reports, which takes about 3.8 hours at Amazon's pace of one a minute: longer than one 2-hour sync attempt, so it may never finish. Choose a later history start, or on a local install raise foundry.sync.timeout",
+    ]);
   });
 
   it("checks a Power BI app, lists its models' tables and says why it can't read the rest", () => {

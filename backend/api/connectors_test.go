@@ -2034,7 +2034,8 @@ func TestAmazonSellerConnectorConfig(t *testing.T) {
 	cfg := func(secret, token string) *foundryv1.ConnectorConfig {
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_AmazonSeller{AmazonSeller: &foundryv1.AmazonSellerConnectorConfig{
 			Region: " EU ", MarketplaceIds: []string{"a1pa6795ukmfr9", "A1F83G8C2ARO7P", "A1PA6795UKMFR9"},
-			ClientId: " amzn1.application-oa2-client.fake0000 ", ClientSecret: secret, RefreshToken: token, HistoryStart: "2022-06-01"}}}
+			ClientId: " amzn1.application-oa2-client.fake0000 ", ClientSecret: secret, RefreshToken: token, HistoryStart: "2022-06-01",
+			ExtraTables: []string{"storage_fees", "transaction_breakdowns"}, ReportMonths: 6}}}
 	}
 	kind, src, secretless, err := sourceFromProto(catalog, cfg(" "+secret+"\n", token+" "))
 	if err != nil || kind.Name() != "amazon_seller" || kind.DisplayName() != "Amazon Seller Central" || secretless {
@@ -2045,13 +2046,14 @@ func TestAmazonSellerConnectorConfig(t *testing.T) {
 	}
 	settings, err := kind.Prepare(src)
 	if err != nil || string(settings) != `{"region":"eu","marketplace_ids":["A1F83G8C2ARO7P","A1PA6795UKMFR9"],`+
-		`"client_id":"amzn1.application-oa2-client.fake0000","history_start":"2022-06-01"}` || kind.Hint(src.Secret) != "Atzr|…wxyz" {
+		`"client_id":"amzn1.application-oa2-client.fake0000","history_start":"2022-06-01",`+
+		`"extra_tables":["transaction_breakdowns","storage_fees"],"report_months":6}` || kind.Hint(src.Secret) != "Atzr|…wxyz" {
 		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
 	}
 	got, err := configToProto("amazon_seller", settings)
 	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_AmazonSeller{AmazonSeller: &foundryv1.AmazonSellerConnectorConfig{
 		Region: "eu", MarketplaceIds: []string{"A1F83G8C2ARO7P", "A1PA6795UKMFR9"}, ClientId: "amzn1.application-oa2-client.fake0000",
-		HistoryStart: "2022-06-01"}}}
+		HistoryStart: "2022-06-01", ExtraTables: []string{"transaction_breakdowns", "storage_fees"}, ReportMonths: 6}}}
 	if err != nil || !proto.Equal(got, want) || got.GetAmazonSeller().GetClientSecret() != "" || got.GetAmazonSeller().GetRefreshToken() != "" {
 		t.Fatalf("config = (%v, %v)", got, err)
 	}
