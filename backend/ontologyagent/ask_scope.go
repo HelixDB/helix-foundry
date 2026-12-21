@@ -222,6 +222,9 @@ const (
 	OpenedStart AskOpenedBy = "start"
 	// OpenedFocus is the home of the type of the entity asked about.
 	OpenedFocus AskOpenedBy = "focus"
+	// OpenedQuestion is one the question's own words, or an id it gives,
+	// named: the engine opened it before the first step.
+	OpenedQuestion AskOpenedBy = "question"
 	// OpenedRoute is one the model opened from the index.
 	OpenedRoute AskOpenedBy = "route"
 	// OpenedWiden is one the model opened after a search of every type
@@ -236,7 +239,7 @@ const (
 // scopeReasons are each mode's reasons, in the schema's order
 // (ask_result.json RouteBy, PinBy and AllBy).
 var scopeReasons = map[AskScopeMode][]AskOpenedBy{
-	AskScopeRoute: {OpenedBase, OpenedStart, OpenedFocus, OpenedRoute, OpenedWiden},
+	AskScopeRoute: {OpenedBase, OpenedStart, OpenedFocus, OpenedQuestion, OpenedRoute, OpenedWiden},
 	AskScopeOnly:  {OpenedBase, OpenedPinned},
 	AskScopeAll:   {OpenedBase, OpenedAll},
 }

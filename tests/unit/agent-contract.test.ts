@@ -37,7 +37,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("the vendored agent contract", () => {
   it("is 4.48.0, the engine that takes declared unique keys, says a provider's refusals, caps a question's reads, writes in a workspace's answer style, names the cap that stopped a question, groups by hour of day, day of week and time zone, declares subgraphs and routes a question through them", () => {
-    expect(AGENT_CONTRACT_VERSION).toBe("4.48.0 sha256:b9bda30c57b6d522");
+    expect(AGENT_CONTRACT_VERSION).toBe("4.48.0 sha256:b45f3c1e5ccd8999");
   });
 
   it("takes a question's scope as route, only or all, and refuses any other", () => {

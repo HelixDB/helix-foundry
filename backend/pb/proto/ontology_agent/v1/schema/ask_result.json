@@ -1496,6 +1496,11 @@
           "const": "focus"
         },
         {
+          "description": "The question's own words, or an id it gives, name it: the engine opened it before the\nfirst step.",
+          "type": "string",
+          "const": "question"
+        },
+        {
           "description": "The model opened it from the index.",
           "type": "string",
           "const": "route"
