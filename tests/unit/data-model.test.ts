@@ -78,6 +78,8 @@ import {
   mongodbHost,
   mongodbSignIn,
   amazonSummary,
+  amazonDated,
+  AMAZON_OPTIONAL_TABLES,
   convexHost,
   shopifyStore,
   googleAdsCustomer,
@@ -2373,6 +2375,8 @@ describe("credential forms", () => {
       clientId: "",
       clientSecret: "",
       refreshToken: "",
+      extraTables: [],
+      reportMonths: "",
       historyStart: "",
     });
     const form = {
@@ -2435,6 +2439,53 @@ describe("credential forms", () => {
     ).toBe("EU · 4 marketplaces");
     expect(amazonSummary({ marketplaceIds: ["X1"] })).toBe("X1");
     expect(configKind(stored)).toBe("amazon_seller");
+
+    // Optional tables go in the backend's order, months only with a dated
+    // report stream.
+    const extra = {
+      ...form,
+      extraTables: ["seller_performance", "storage_fees"],
+      reportMonths: "6",
+    } as ConnectionForm;
+    expect(toConfig(extra)).toMatchObject({
+      amazonSeller: {
+        extraTables: ["storage_fees", "seller_performance"],
+        reportMonths: 6,
+      },
+    });
+    expect(
+      toConfig({
+        ...extra,
+        extraTables: ["seller_performance"],
+      } as ConnectionForm),
+    ).not.toHaveProperty("amazonSeller.reportMonths");
+    expect(toConfig(form)).not.toHaveProperty("amazonSeller.extraTables");
+    expect(
+      formFromConfig("amazon_seller", {
+        amazonSeller: {
+          ...stored.amazonSeller,
+          extraTables: ["storage_fees"],
+          reportMonths: 6,
+        },
+      }),
+    ).toMatchObject({ extraTables: ["storage_fees"], reportMonths: "6" });
+    expect(AMAZON_OPTIONAL_TABLES.map(([t]) => t)).toEqual([
+      "transaction_breakdowns",
+      "fba_fee_estimates",
+      "storage_fees",
+      "long_term_storage_fees",
+      "storage_overage_fees",
+      "reimbursements",
+      "removal_orders",
+      "removal_shipments",
+      "stranded_inventory",
+      "replacements",
+      "seller_feedback",
+      "seller_performance",
+    ]);
+    expect(amazonDated("storage_fees")).toBe(true);
+    expect(amazonDated("seller_performance")).toBe(false);
+    expect(amazonDated("transaction_breakdowns")).toBe(false);
   });
 
   // Convex's form sends its deployment URL and deploy key trimmed, with the

@@ -32,6 +32,8 @@ import {
 } from "./data-api";
 import {
   AMAZON_MARKETPLACES,
+  AMAZON_OPTIONAL_TABLES,
+  amazonDated,
   AMAZON_REGIONS,
   type AmazonRegion,
   DATABASE_DEFAULTS,
@@ -1593,6 +1595,61 @@ export function ConnectionForm({
               180 days; when you do, enter the new secret here with the refresh
               token.
             </p>
+            <fieldset className="span2 plain-fieldset">
+              <legend>Optional tables</legend>
+              <p className="muted small">
+                Each report you tick adds Amazon reports to every full read, at
+                Amazon’s pace of about one a minute: one a month for a monthly
+                one, one for the others. Fee breakdowns read no report.
+              </p>
+              <div className="table-selection">
+                {AMAZON_OPTIONAL_TABLES.map(([table, label, about]) => (
+                  <div className="selection-row" key={table}>
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={form.extraTables.includes(table)}
+                        onChange={(e) =>
+                          change({
+                            extraTables: e.target.checked
+                              ? [...form.extraTables, table]
+                              : form.extraTables.filter((t) => t !== table),
+                          } as Partial<Form>)
+                        }
+                      />
+                      <span>
+                        {label}
+                        <small>
+                          {about}
+                          {amazonDated(table) ? " · monthly" : ""}
+                        </small>
+                      </span>
+                    </label>
+                  </div>
+                ))}
+              </div>
+            </fieldset>
+            {form.extraTables.some((t) => amazonDated(t)) && (
+              <>
+                <label>
+                  Months of monthly reports (optional)
+                  <input
+                    type="number"
+                    min={1}
+                    max={18}
+                    placeholder="3"
+                    value={form.reportMonths}
+                    onChange={(e) => update("reportMonths", e.target.value)}
+                  />
+                </label>
+                <p className="span2 muted small">
+                  How many months, this one counted, each full read asks for.
+                  Earlier months stay as they were first read and are never
+                  asked for again, so choose more before the first sync for more
+                  history (Amazon keeps 18 months), then fewer for faster syncs.
+                </p>
+              </>
+            )}
           </>
         )}
         {form.kind === "microsoft365" && (

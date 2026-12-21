@@ -1598,8 +1598,10 @@ db.createUser({
         returns), <strong>Product Listing</strong> (listings, catalog items and
         the marketplaces you sell in, which every read starts from) and, for a
         brand owner, <strong>Brand Analytics</strong> (daily sales and traffic).
-        Tables whose role the app lacks aren’t read. Foundry needs no restricted
-        role: it never reads a buyer’s name, address, city or postal code.
+        For the optional seller feedback and seller performance tables, add{" "}
+        <strong>Selling Partner Insights</strong>. Tables whose role the app
+        lacks aren’t read. Foundry needs no restricted role: it never reads a
+        buyer’s name, address, city or postal code.
       </li>
       <li>
         Under <strong>LWA credentials</strong>, choose <strong>View</strong> and
@@ -1639,6 +1641,15 @@ db.createUser({
         the last 60 days of sales and traffic, whose returns Amazon fills in
         late. Remove the app’s authorization in Seller Central to revoke
         Foundry’s access.
+      </li>
+      <li>
+        Under <strong>Optional tables</strong>, tick the fee breakdowns (each
+        fee of each transaction as a row) and the reports you want: FBA fees,
+        storage fees, reimbursements, removals, stranded inventory,
+        replacements, feedback and seller performance. A monthly report reads
+        its last 3 months on each full read (choose up to 18) and keeps the
+        months before as first read, so each one ticked adds a few reports, and
+        a few minutes, to every full read.
       </li>
     </ol>
   ),

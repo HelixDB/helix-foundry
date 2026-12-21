@@ -934,6 +934,19 @@ message AmazonSellerConnectorConfig {
   // is two years before the connector was made. Sales and traffic reach
   // back 2 years and settlement reports 90 days, whatever this says.
   string history_start = 6;
+  // Optional tables to read, none by default: transaction_breakdowns
+  // (each transaction's fees and charges, a row each), the FBA report
+  // streams fba_fee_estimates, storage_fees, long_term_storage_fees,
+  // storage_overage_fees, reimbursements, removal_orders,
+  // removal_shipments, stranded_inventory and replacements (North America
+  // and India), and the Selling Partner Insights streams seller_feedback
+  // and seller_performance. Each report stream adds reports to every full
+  // read, at Amazon's pace of about one a minute.
+  repeated string extra_tables = 7;
+  // Months a dated report stream's full read asks for, 1 to 18 (0 is 3),
+  // this month counted: the months before them are kept as read, never
+  // asked for again.
+  int32 report_months = 8;
 }
 
 // SevdeskConnectorConfig reads a sevdesk account's bookkeeping: contacts with

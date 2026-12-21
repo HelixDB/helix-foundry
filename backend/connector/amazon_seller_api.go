@@ -459,7 +459,7 @@ type amazonProbes struct {
 // 403 makes a table unavailable; any other failure refuses, so a sync is
 // retried rather than paused. A sync's probes are kept amazonCache.
 func (c *amazonClient) probe(ctx context.Context, r *amazonRead, preview bool) (*amazonProbes, error) {
-	key := strings.Join(r.ids(), ",")
+	key := strings.Join(r.ids(), ",") + "|" + strings.Join(r.settings.ExtraTables, ",")
 	c.acct.mu.Lock()
 	kept := c.acct.probes[key]
 	c.acct.mu.Unlock()
@@ -489,12 +489,28 @@ func (c *amazonClient) probe(ctx context.Context, r *amazonRead, preview bool) (
 		return nil
 	}
 	for _, t := range amazonTables {
-		if t.report == "" {
+		if t.report == "" || t.source == amazonFromStream {
 			continue
 		}
 		if err := ask(t.name, "getReports", "/reports/2021-06-30/reports", url.Values{"reportTypes": {t.report}, "pageSize": {"1"}}, nil); err != nil {
 			return nil, err
 		}
+	}
+	// The report streams chosen: one probe a role (getReports allows a
+	// burst of 10), of the report type amazonStreamProbes names for it.
+	for _, t := range amazonTables {
+		if t.source != amazonFromStream || !r.settings.offers(t) {
+			continue
+		}
+		role := t.roles[0]
+		if _, asked := p.readable["role:"+role]; !asked {
+			p.readable["role:"+role] = false
+			err := ask("role:"+role, "getReports", "/reports/2021-06-30/reports", url.Values{"reportTypes": {amazonStreamProbes[role]}, "pageSize": {"1"}}, nil)
+			if err != nil {
+				return nil, err
+			}
+		}
+		p.readable[t.name] = p.readable["role:"+role]
 	}
 	err := ask("transactions", "listTransactions", "/finances/2024-06-19/transactions",
 		url.Values{"postedAfter": {amazonTime(now.AddDate(0, 0, -7))}, "postedBefore": {amazonTime(now.Add(-3 * time.Minute))}},
@@ -546,6 +562,7 @@ func (c *amazonClient) probe(ctx context.Context, r *amazonRead, preview bool) (
 		return nil, err
 	}
 	p.readable["sales_traffic_asin_daily"] = p.readable["sales_traffic_daily"]
+	p.readable["transaction_breakdowns"] = p.readable["transactions"]
 	c.acct.mu.Lock()
 	c.acct.probes[key] = p
 	c.acct.mu.Unlock()
@@ -564,13 +581,24 @@ func amazonTime(t time.Time) string { return t.UTC().Truncate(time.Second).Forma
 
 // amazonReportRoles are the roles any one of which reads each report type.
 var amazonReportRoles = map[string][]string{
-	amazonOrdersByDate:    {amazonRoleOrders, amazonRoleFulfillment, amazonRolePricing},
-	amazonOrdersArchived:  {amazonRoleOrders, amazonRoleFulfillment, amazonRolePricing},
-	amazonOrdersByUpdate:  {amazonRoleOrders, amazonRoleFulfillment, amazonRoleListing},
-	amazonSettlements:     {amazonRoleFinance},
-	amazonFBAReturns:      {amazonRoleFulfillment, amazonRolePricing},
-	amazonMerchantReturns: {amazonRoleOrders},
-	amazonListings:        {amazonRoleListing, amazonRoleOrders, amazonRolePricing},
+	amazonOrdersByDate:      {amazonRoleOrders, amazonRoleFulfillment, amazonRolePricing},
+	amazonOrdersArchived:    {amazonRoleOrders, amazonRoleFulfillment, amazonRolePricing},
+	amazonOrdersByUpdate:    {amazonRoleOrders, amazonRoleFulfillment, amazonRoleListing},
+	amazonSettlements:       {amazonRoleFinance},
+	amazonFBAReturns:        {amazonRoleFulfillment, amazonRolePricing},
+	amazonMerchantReturns:   {amazonRoleOrders},
+	amazonListings:          {amazonRoleListing, amazonRoleOrders, amazonRolePricing},
+	amazonFeePreview:        {amazonRoleFulfillment},
+	amazonStorageFees:       {amazonRoleFulfillment},
+	amazonLongTermStorage:   {amazonRoleFulfillment},
+	amazonStorageOverage:    {amazonRoleFulfillment},
+	amazonReimbursements:    {amazonRoleFulfillment},
+	amazonRemovalOrders:     {amazonRoleFulfillment},
+	amazonRemovalShipments:  {amazonRoleFulfillment},
+	amazonStranded:          {amazonRoleFulfillment},
+	amazonReplacements:      {amazonRoleFulfillment},
+	amazonFeedback:          {amazonRoleInsights},
+	amazonSellerPerformance: {amazonRoleInsights},
 }
 
 // amazonReportSpec is one report a read requests: its type, marketplaces
@@ -786,6 +814,9 @@ var errAmazonSkip = errors.New("amazon: skip the rest of the document")
 // reportRows writes every row of a report's tab-separated document.
 func (c *amazonClient) reportRows(ctx context.Context, reportType, doc string, each func(map[string]any) error) error {
 	return c.document(ctx, "getReportDocument", "/reports/2021-06-30/documents/"+url.PathEscape(doc), func(r io.Reader) error {
+		if reportType == amazonSellerPerformance {
+			return amazonPerformanceRows(r, each) // the one JSON report
+		}
 		return amazonTSV(r, reportType, each)
 	})
 }
@@ -865,7 +896,7 @@ func amazonColumn(name string) string {
 // and country stay.
 func amazonPersonal(column string) bool {
 	switch column {
-	case "ship_city", "ship_postal_code", "ship_phone_number", "customer_name":
+	case "ship_city", "ship_postal_code", "ship_phone_number", "customer_name", "rater_email":
 		return true
 	}
 	for _, prefix := range []string{"buyer_", "recipient_", "bill_", "ship_address"} {
@@ -987,6 +1018,19 @@ func amazonFinanceFloor(now time.Time) time.Time {
 // since that leaves out the US store's seller-fulfilled orders; a
 // transaction of a marketplace the connector doesn't read is left out here.
 func (r *amazonRead) transactions(ctx context.Context, from, to time.Time, write func(map[string]any) error) error {
+	return r.listTransactions(ctx, from, to, amazonTransactionRows, write)
+}
+
+// breakdowns writes every breakdown of the transactions posted from from to
+// to (amazonBreakdownRows), as transactions reads them.
+func (r *amazonRead) breakdowns(ctx context.Context, from, to time.Time, write func(map[string]any) error) error {
+	return r.listTransactions(ctx, from, to, amazonBreakdownRows, write)
+}
+
+// listTransactions writes rowsOf each transaction posted from from to to
+// that the read keeps.
+func (r *amazonRead) listTransactions(ctx context.Context, from, to time.Time, rowsOf func(map[string]any) []map[string]any,
+	write func(map[string]any) error) error {
 	from = maxTime(from, amazonFinanceFloor(to))
 	to = minTime(to, time.Now().Add(-3*time.Minute))
 	for _, w := range amazonWindows(from, to, 179) {
@@ -1004,14 +1048,14 @@ func (r *amazonRead) transactions(ctx context.Context, from, to time.Time, write
 				return fmt.Errorf("decode amazon transactions: %w", err)
 			}
 			for _, tx := range page.Transactions {
-				rows := amazonTransactionRows(tx)
-				if rows == nil {
+				head := amazonTransactionRows(tx)
+				if head == nil {
 					return fmt.Errorf("amazon listed a transaction without a transactionId")
 				}
-				if !r.reads(rows[0]) {
+				if !r.reads(head[0]) {
 					continue
 				}
-				for _, row := range rows {
+				for _, row := range rowsOf(tx) {
 					if err := write(row); err != nil {
 						return err
 					}

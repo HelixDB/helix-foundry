@@ -92,11 +92,12 @@ type amazonFake struct {
 	inventory    []string
 	kioskPages   int
 	kioskEmpty   bool
-	kioskEnd     string         // every query ends so: CANCELLED, or FATAL with an error document
-	kioskNoASIN  bool           // a by-ASIN result also holds a group without an ASIN
-	invalid      map[string]int // an operation's next answers are 400
-	foreignDocs  bool           // report documents are on another host
-	extraTab     bool           // the FBA returns report has a row with an extra value
+	kioskEnd     string            // every query ends so: CANCELLED, or FATAL with an error document
+	kioskNoASIN  bool              // a by-ASIN result also holds a group without an ASIN
+	invalid      map[string]int    // an operation's next answers are 400
+	foreignDocs  bool              // report documents are on another host
+	extraTab     bool              // the FBA returns report has a row with an extra value
+	streams      map[string]string // a report stream's document, by report type, whatever its range
 
 	reports  map[string]*amazonFakeReport
 	queries  []string
@@ -590,6 +591,10 @@ func (f *amazonFake) reportText(rep *amazonFakeReport) string {
 		if in(time.Now().UTC().AddDate(0, 0, -4)) {
 			b.WriteString("303-2\tRMA1\ti2\tN\t1\n")
 		}
+	default:
+		if text, ok := f.streams[rep.typ]; ok {
+			b.WriteString(text)
+		}
 	case amazonListings:
 		b.WriteString("item-name\tseller-sku\tprice\tasin1\n")
 		b.WriteString("Café Widget\tSKU-1\t19.99\tB0001\nGadget\tSKU-2\t5.00\tB0002\nMissing\tSKU-3\t1.00\tB000MISSING\n")
@@ -846,14 +851,28 @@ func TestAmazonSellerFirstReadWarning(t *testing.T) {
 	for _, t := range amazonTables {
 		all[t.name] = true
 	}
-	if w := amazonFirstReadWarning(now.AddDate(-1, 0, 0), now, 2, all); w != "" {
+	read := func(start time.Time, marketplaces int, s AmazonSellerSettings) *amazonRead {
+		return &amazonRead{settings: s, marketplaces: make([]amazonMarketplace, marketplaces), historyStart: start}
+	}
+	if w := amazonFirstReadWarning(read(now.AddDate(-1, 0, 0), 2, AmazonSellerSettings{}), now, all); w != "" {
 		t.Fatalf("a year warned: %s", w)
 	}
-	w := amazonFirstReadWarning(time.Date(2022, 6, 1, 0, 0, 0, 0, time.UTC), now, 6, all)
+	old := time.Date(2022, 6, 1, 0, 0, 0, 0, time.UTC)
+	w := amazonFirstReadWarning(read(old, 6, AmazonSellerSettings{}), now, all)
 	if !strings.Contains(w, "about 194 reports") || !strings.Contains(w, "3.1 hours") {
 		t.Fatalf("warning = %q", w)
 	}
-	if w := amazonFirstReadWarning(time.Date(2022, 6, 1, 0, 0, 0, 0, time.UTC), now, 6, map[string]bool{"transactions": true}); w != "" {
+	// Every optional table chosen: 8 dated streams of 3 months and 3
+	// snapshots more; the breakdowns ask for no report.
+	w = amazonFirstReadWarning(read(old, 6, AmazonSellerSettings{ExtraTables: amazonOptional()}), now, all)
+	if !strings.Contains(w, "about 221 reports") {
+		t.Fatalf("warning with every stream = %q", w)
+	}
+	w = amazonFirstReadWarning(read(old, 6, AmazonSellerSettings{ExtraTables: []string{"storage_fees"}, ReportMonths: 18}), now, all)
+	if !strings.Contains(w, "about 212 reports") {
+		t.Fatalf("warning with 18 months of storage fees = %q", w)
+	}
+	if w := amazonFirstReadWarning(read(old, 6, AmazonSellerSettings{}), now, map[string]bool{"transactions": true}); w != "" {
 		t.Fatalf("an app that reads no report warned: %s", w)
 	}
 }
