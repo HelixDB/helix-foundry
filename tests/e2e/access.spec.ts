@@ -765,7 +765,7 @@ test("someone whose sources hold part of an ontology reads that part", async ({
   );
   await expect(
     as.getByText(
-      "You can’t sort by Customer id: only part of it is in the sources shared with you.",
+      "You can’t sort by customer ID: only part of it is in the sources shared with you.",
     ),
   ).toBeVisible();
   await expect(as.getByText("The first 64 records you can read")).toBeVisible();
@@ -775,7 +775,7 @@ test("someone whose sources hold part of an ontology reads that part", async ({
   );
   await expect(
     as.getByText(
-      "You can’t filter by Customer id: only part of it is in the sources shared with you.",
+      "You can’t filter by customer ID: only part of it is in the sources shared with you.",
     ),
   ).toBeVisible();
   await expect(customers).toHaveCount(0);
