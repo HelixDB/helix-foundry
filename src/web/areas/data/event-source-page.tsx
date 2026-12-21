@@ -151,7 +151,7 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
   // Leaves the page before the deleted source is refetched as missing.
   const remove = async () => {
     setDeleting("pending");
-    if (!(await access.check({ deleteConnector: c.id })))
+    if (!(await access.check({ deleteConnector: c.id }, `Delete ${noun}`)))
       return setDeleting("confirm");
     try {
       await deleteConnector(id, c.id);

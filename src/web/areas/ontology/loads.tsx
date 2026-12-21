@@ -316,9 +316,10 @@ export function LoadButton({
     setPending(true);
     setError("");
     if (
-      !(await access.check({
-        loadVersion: { ontologyId: o, versionId: version.id },
-      }))
+      !(await access.check(
+        { loadVersion: { ontologyId: o, versionId: version.id } },
+        `${staged ? "Stage" : "Load"} v${version.version}`,
+      ))
     )
       return setPending(false);
     setSent(true);
@@ -910,9 +911,10 @@ export function PromoteStagedDialog({
     setBusy(true);
     setError("");
     if (
-      !(await access.check({
-        loadVersion: { ontologyId: o, versionId },
-      }))
+      !(await access.check(
+        { loadVersion: { ontologyId: o, versionId } },
+        `Make ${v} current`,
+      ))
     ) {
       setBusy(false);
       return;
@@ -1333,12 +1335,15 @@ export function LoadsSection() {
                                 disabled={busy === l.id}
                                 onSelect={() =>
                                   void access
-                                    .check({
-                                      loadVersion: {
-                                        ontologyId: o,
-                                        versionId: l.versionId || "",
+                                    .check(
+                                      {
+                                        loadVersion: {
+                                          ontologyId: o,
+                                          versionId: l.versionId || "",
+                                        },
                                       },
-                                    })
+                                      `Set ${loadVersion(l)} current`,
+                                    )
                                     .then((go) => {
                                       if (!go) return;
                                       void act(

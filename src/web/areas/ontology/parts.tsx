@@ -404,9 +404,10 @@ export function MakeCurrent({
   const run = async () => {
     setPending(true);
     if (
-      !(await access.check({
-        loadVersion: { ontologyId: o, versionId: version.id },
-      }))
+      !(await access.check(
+        { loadVersion: { ontologyId: o, versionId: version.id } },
+        `Make v${version.version} current`,
+      ))
     ) {
       setPending(false);
       setConfirming(false);

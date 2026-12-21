@@ -610,7 +610,12 @@ function SavedVersion({ versionId }: { versionId: string }) {
   const n = version.data?.version?.version;
   const makeCurrent = async () => {
     setPending(true);
-    if (!(await access.check({ loadVersion: { ontologyId: o, versionId } })))
+    if (
+      !(await access.check(
+        { loadVersion: { ontologyId: o, versionId } },
+        n ? `Make v${n} current` : "Make current",
+      ))
+    )
       return setPending(false);
     try {
       await setCurrentVersion(ws, o, {
