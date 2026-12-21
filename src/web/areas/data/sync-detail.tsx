@@ -45,6 +45,7 @@ export function SyncDetailDialog({
   return (
     <Dialog
       title="Sync details"
+      initialFocus="heading"
       description={<StatusBadge status={badge.status} label={badge.label} />}
       size="md"
       onClose={onClose}

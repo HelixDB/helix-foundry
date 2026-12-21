@@ -879,9 +879,26 @@
   color: var(--hf-text);
   overflow: visible;
 }
+/* The page dims behind a dialog with a tint, never a blur: a blur repaints the
+   whole page under it. Dialog.tsx fades it in and out with the card. */
 .hf-dialog::backdrop {
   background: var(--hf-overlay);
-  backdrop-filter: blur(2px);
+}
+/* A dialog's exit, after it left the top layer (Dialog.tsx): still drawn where
+   it was, over the page, with its backdrop's tint, taking no pointer. */
+.hf-dialog[data-closing] {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: none;
+}
+.hf-dialog[data-closing]::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--hf-overlay);
 }
 .hf-dialog--sm {
   width: 420px;
@@ -903,7 +920,6 @@
   border-radius: var(--hf-radius-xl);
   background: var(--hf-raised);
   box-shadow: var(--hf-shadow-3);
-  animation: hf-pop 180ms var(--hf-ease);
   font-family: var(--hf-font-sans);
   overflow: clip;
 }
@@ -946,11 +962,23 @@
   max-height: 100dvh;
   margin: 0 0 0 auto;
 }
+.hf-dialog--drawer[data-side="left"] {
+  margin: 0 auto 0 0;
+}
+/* A drawer's card follows a finger sideways (Dialog.tsx); the browser keeps
+   the vertical pan, so what is inside still scrolls. */
 .hf-dialog--drawer .hf-dialog-card {
   height: 100%;
   max-height: none;
   border-radius: 0;
   border-width: 0 0 0 1px;
+  touch-action: pan-y;
+}
+.hf-dialog--drawer[data-side="left"] .hf-dialog-card {
+  border-width: 0 1px 0 0;
+}
+.hf-dialog-card[data-dragging] {
+  user-select: none;
 }
 
 /* Dropdown menu */
@@ -992,6 +1020,10 @@
   /* Grows from its trigger: Menu.tsx sets transform-origin where it was
      placed, and plays the exit. */
   animation: hf-surface-in 200ms var(--hf-ease-spring);
+}
+/* Leaving (Menu.tsx): a click goes to what is under it. */
+.hf-menu-popover[inert] {
+  pointer-events: none;
 }
 /* Under reduced motion a menu only fades: the change still shows. */
 @media (prefers-reduced-motion: reduce) {

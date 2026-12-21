@@ -576,6 +576,7 @@ function EventDialog({
     <Dialog
       title={actionLabel(e)}
       description={e.time && formatDate(e.time)}
+      initialFocus="heading"
       size="lg"
       onClose={onClose}
       footer={

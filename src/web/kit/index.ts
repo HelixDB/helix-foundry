@@ -32,7 +32,8 @@ export {
   FilterSelect,
   Segmented,
 } from "./Toolbar";
-export { Dialog, ConfirmDialog } from "./Dialog";
+export { Dialog, ConfirmDialog, useDialogDismiss } from "./Dialog";
+export { rememberFocus } from "./focus";
 export {
   ContextMenu,
   contextMenuTrigger,

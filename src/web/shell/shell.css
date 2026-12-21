@@ -864,9 +864,10 @@ main.hf-main:focus {
   color: var(--hf-text);
   overflow: visible;
 }
+/* A tint that fades in with the card, never a blur (kit.css's dialogs). */
 .hf-palette::backdrop {
   background: var(--hf-overlay);
-  backdrop-filter: blur(2px);
+  animation: hf-fade 200ms linear;
 }
 .hf-palette-card {
   display: flex;
@@ -877,8 +878,16 @@ main.hf-main:focus {
   background: var(--hf-raised);
   box-shadow: var(--hf-shadow-3);
   overflow: hidden;
-  animation: hf-pop 150ms var(--hf-ease);
+  /* Opened by a key as often as a click: it has no trigger to grow from, so
+     it scales in where it is, from its top, where the search box is. */
+  transform-origin: 50% 0;
+  animation: hf-surface-in 200ms var(--hf-ease-spring);
   font-family: var(--hf-font-sans);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .hf-palette-card {
+    animation: hf-fade 150ms linear !important;
+  }
 }
 .hf-palette-input {
   display: flex;
@@ -1106,11 +1115,9 @@ main.hf-main:focus {
 
 /* Mobile */
 .hf-nav-drawer.hf-dialog--drawer {
-  margin: 0 auto 0 0;
   width: min(300px, 88vw);
 }
 .hf-nav-drawer .hf-dialog-card {
-  border-width: 0 1px 0 0;
   background: var(--hf-sidebar);
 }
 .hf-nav-drawer .hf-dialog-body {

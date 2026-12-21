@@ -203,6 +203,7 @@ export function RecordDetail({
   return (
     <Dialog
       title={title}
+      initialFocus="heading"
       description={
         e ? (
           <>
