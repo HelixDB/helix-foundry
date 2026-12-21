@@ -2353,6 +2353,46 @@ message FoundryLoad {
   // (reason)"; a failed load whose every document the model failed says so
   // in its load job's error.
   FoundryLoadUnread unread = 17;
+  // How fresh each connector behind its sources is, one entry per connector
+  // in the order its sources first name it. Only GetFoundryLoad fills it,
+  // as it does document_sets. A grantee's names only the connectors of the
+  // tables its grants let it read, as its sources name only those tables. A
+  // deleted connector has no entry.
+  repeated FoundryLoadConnector connectors = 18;
+}
+
+// FoundryLoadConnector is how fresh one connector behind a load's tables is:
+// what anyone who reads the load may know of it, a grantee too. Never its
+// settings, credential, account or a sync's own words: a key with the Syncs
+// permission reads its newest sync whole with GetConnectorSync.
+message FoundryLoadConnector {
+  string connector_id = 1;
+  string name = 2;
+  string kind = 3;
+  // When the newest snapshot of each of its tables the load reads was
+  // synced, the oldest of them: every such table holds data at least that
+  // fresh. A source's synced_at later than the one the load holds says the
+  // load is behind its connector. Unset while none of them is synced.
+  google.protobuf.Timestamp synced_at = 4;
+  // Its newest sync, whatever started it; all three unset before its first.
+  string last_sync_id = 5;
+  ConnectorSyncStatus last_sync_status = 6;
+  // When it ended; unset while it is queued or running.
+  google.protobuf.Timestamp last_sync_finished_at = 7;
+  // What keeps it from syncing as it should, a closed set: empty for
+  // nothing; failed (its newest sync failed, and its next scheduled sync
+  // tries again); retrying (an attempt of its newest sync failed and it
+  // waits to try again); paused (its automatic syncs stopped until an owner
+  // or admin fixes its settings or credential); needs_sign_in (the account
+  // it reads with must be signed in again; nothing syncs it until then).
+  string problem = 8;
+  // When its next scheduled sync is due; unset when none is.
+  google.protobuf.Timestamp next_sync_at = 9;
+  // The interval its scheduled syncs run at, after the plan's limits; 0
+  // when it syncs only by hand or as its source sends data (pushed).
+  int64 sync_every_seconds = 10;
+  // It syncs as its source sends data, never on an interval.
+  bool pushed = 11;
 }
 
 // FoundryLoadUnread is a load's documents the model failed: never read, so

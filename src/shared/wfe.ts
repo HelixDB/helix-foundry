@@ -3825,6 +3825,45 @@ export type FoundryLoad = {
   documentSets?: FoundryLoadDocumentSet[];
   // Its documents the model failed to read; unset when it failed none.
   unread?: FoundryLoadUnread | null;
+  // The snapshot of each table it holds; a grantee's names only the tables
+  // it reads. Empty for a load written before Helix recorded them.
+  sources?: FoundryLoadSource[];
+  // How fresh each connector its sources name is, in the order they first
+  // name it. Only GetFoundryLoad fills it; a deleted connector has none.
+  connectors?: FoundryLoadConnector[];
+};
+
+/** v1FoundryLoadSource: the snapshot of one table a load holds. */
+export type FoundryLoadSource = {
+  connectorId?: string;
+  table?: string;
+  // The sync that wrote it, and when it finished; unset when not recorded.
+  syncId?: string;
+  syncedAt?: string | null;
+};
+
+/**
+ * v1FoundryLoadConnector: how fresh one connector behind a load's tables
+ * is, as anyone who reads the load may know it (a grantee too): never its
+ * settings, credential or a sync's own words.
+ */
+export type FoundryLoadConnector = {
+  connectorId?: string;
+  name?: string;
+  kind?: string;
+  // When its tables the load reads were last synced, the oldest of them;
+  // unset while none of them is synced.
+  syncedAt?: string | null;
+  // Its newest sync; unset before its first.
+  lastSyncId?: string;
+  lastSyncStatus?: ConnectorSyncStatus;
+  lastSyncFinishedAt?: string | null;
+  // What keeps it from syncing as it should; empty for nothing.
+  problem?: "" | "failed" | "retrying" | "paused" | "needs_sign_in";
+  nextSyncAt?: string | null;
+  // (int64) Its interval after the plan's limits; 0 when manual or pushed.
+  syncEverySeconds?: string;
+  pushed?: boolean;
 };
 
 /**

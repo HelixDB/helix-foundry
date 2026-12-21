@@ -15,6 +15,7 @@ import type {
   FoundryEventSourceMode,
   FoundryEventSourcePick,
   FoundryLoad,
+  FoundryLoadConnector,
   FoundryLoadEnrichment,
   GraphJob,
   JobPhase,
@@ -4417,4 +4418,33 @@ export function loadUnreadText(
         ? `in about ${minutes} minutes`
         : `in about ${Math.round(minutes / 60)} hours`;
   return `${first} Helix reads ${them} again on its own ${when}.`;
+}
+
+/**
+ * The badge a connector behind a load shows where its freshness is said (a
+ * grantee's overview): what keeps it from syncing, else a sync running,
+ * else none. The WFE says which in a closed set (FoundryLoadConnector), never
+ * in a sync's own words.
+ *
+ * @example
+ * freshnessBadge({ problem: "failed" }); // { status: "failed", label: "Last sync failed" }
+ * freshnessBadge({ lastSyncStatus: "CONNECTOR_SYNC_STATUS_RUNNING" }); // { status: "syncing", label: "Syncing" }
+ * freshnessBadge({ problem: "" }); // null
+ */
+export function freshnessBadge(
+  c: Pick<FoundryLoadConnector, "problem" | "lastSyncStatus">,
+): { status: Status; label: string } | null {
+  switch (c.problem) {
+    case "needs_sign_in":
+      return { status: "stale", label: "Needs signing in again" };
+    case "paused":
+      return { status: "paused", label: "Syncs paused" };
+    case "failed":
+      return { status: "failed", label: "Last sync failed" };
+    case "retrying":
+      return { status: "queued", label: "Retrying a sync" };
+  }
+  return c.lastSyncStatus === "CONNECTOR_SYNC_STATUS_RUNNING"
+    ? { status: "syncing", label: "Syncing" }
+    : null;
 }

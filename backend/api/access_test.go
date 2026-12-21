@@ -69,6 +69,18 @@ type accessStore struct {
 	// every read's.
 	roles    map[string]access.RolePermissions
 	rolesErr error
+	// loadSources are the snapshots each load holds, by load.
+	loadSources map[string][]foundrymodel.FoundryLoadSource
+}
+
+func (s *accessStore) ListFoundryLoadSources(_ context.Context, loadIDs []string) (map[string][]foundrymodel.FoundryLoadSource, error) {
+	out := map[string][]foundrymodel.FoundryLoadSource{}
+	for _, id := range loadIDs {
+		if sources, ok := s.loadSources[id]; ok {
+			out[id] = sources
+		}
+	}
+	return out, nil
 }
 
 func (s *accessStore) GetFoundryRolePermissions(_ context.Context, workspaceID string) (foundrymodel.FoundryRolePermissions, error) {

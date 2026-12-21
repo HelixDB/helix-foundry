@@ -1819,3 +1819,28 @@ button.on-stepper-button:hover {
     align-items: stretch;
   }
 }
+
+/* A grantee's overview: how fresh the connectors behind its load are. */
+.on-freshness {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--hf-space-1) var(--hf-space-3);
+  margin: 0 0 var(--hf-space-2);
+  padding: 0;
+  list-style: none;
+  font-size: var(--hf-text-sm);
+}
+
+.on-freshness li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--hf-space-1);
+}
+
+.on-freshness-name {
+  font-weight: 500;
+}
+
+.on-freshness-when {
+  color: var(--hf-muted);
+}

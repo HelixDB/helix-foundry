@@ -10,6 +10,7 @@ import {
   PageHeader,
   Panel,
   SkeletonText,
+  SourceLogo,
   StatusBadge,
   Tag,
   formatDate,
@@ -17,7 +18,10 @@ import {
   plural,
   usePreview,
 } from "../../kit";
-import type { OntologyVersion } from "../../../shared/wfe";
+import type {
+  FoundryLoadConnector,
+  OntologyVersion,
+} from "../../../shared/wfe";
 import { paths } from "../../paths";
 import { RefreshFailed, useWorkspace } from "../../ui";
 import { PartNote } from "../explore/part-note";
@@ -29,6 +33,7 @@ import { GraphView } from "./graph";
 import {
   agentGraph,
   foundryGraph,
+  freshnessBadge,
   loadVersion,
   readAgentBundle,
   readFoundry,
@@ -90,6 +95,11 @@ function SharedOntologyHome() {
     ...ontologyQueries.version(id, o, load?.versionId || ""),
     enabled: !!load?.versionId,
   });
+  // Read alone, it says how fresh the connectors of its tables are.
+  const alone = useQuery({
+    ...ontologyQueries.load(id, o, load?.id || ""),
+    enabled: !!load?.id,
+  });
   const sources = useSources();
   const v = version.data?.version;
   const graph = useMemo(() => v && graphOf(v), [v]);
@@ -123,6 +133,7 @@ function SharedOntologyHome() {
         }
       />
       <PartNote />
+      <SourceFreshness connectors={alone.data?.load.connectors} />
       {graph && v ? (
         <GraphView
           graph={graph}
@@ -149,6 +160,43 @@ function SharedOntologyHome() {
         <SkeletonText lines={6} />
       )}
     </Page>
+  );
+}
+
+/**
+ * When the connectors behind a grantee's load were last synced, and what
+ * keeps one from syncing: so a figure read here can be said as of then.
+ * Nothing while none is named (a load of documents alone).
+ */
+function SourceFreshness({
+  connectors,
+}: {
+  connectors: FoundryLoadConnector[] | undefined;
+}) {
+  if (!connectors?.length) return null;
+  return (
+    <ul className="on-freshness" aria-label="How fresh its data is">
+      {connectors.map((c) => {
+        const badge = freshnessBadge(c);
+        return (
+          <li key={c.connectorId}>
+            <SourceLogo source={c.kind || ""} size={16} />
+            <span className="on-freshness-name">{c.name}</span>
+            <span
+              className="on-freshness-when"
+              title={c.syncedAt ? formatDate(c.syncedAt) : undefined}
+            >
+              {c.syncedAt
+                ? `synced ${formatRelative(c.syncedAt)}`
+                : "not synced yet"}
+            </span>
+            {badge && (
+              <StatusBadge size="sm" status={badge.status} label={badge.label} />
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
