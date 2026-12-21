@@ -49,9 +49,12 @@ export function DateRangeFilter({
     : rangeText(value, today);
   useEffect(() => {
     if (!open) return;
-    panel.current
-      ?.querySelector<HTMLElement>('[aria-pressed="true"], button')
-      ?.focus();
+    // The current preset, else the first: one selector list would match the
+    // first button whichever is pressed.
+    (
+      panel.current?.querySelector<HTMLElement>('[aria-pressed="true"]') ??
+      panel.current?.querySelector<HTMLElement>("button")
+    )?.focus();
     const outside = (e: PointerEvent) => {
       if (!root.current?.contains(e.target as Node)) setOpen(false);
     };

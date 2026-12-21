@@ -337,7 +337,9 @@ function useCardSwipe(
         | { id: number; x0: number; width: number; samples: Sample[] }
         | undefined,
       x = 0,
-      frame = 0;
+      frame = 0,
+      disposed = false,
+      leave: Animation | undefined;
     const show = (at: number, width: number) => {
       x = at;
       el.style.translate = at ? `${at}px 0` : "";
@@ -382,12 +384,17 @@ function useCardSwipe(
       const v = cancelled ? 0 : velocity(samples, e.timeStamp),
         { canBack, onSkip, onBack } = latest.current,
         to = cancelled ? "rest" : swipeOutcome(x, v, width, canBack);
-      // A drag isn't a click: the click its lift may send is swallowed.
-      if (Math.abs(samples[samples.length - 1]!.x - samples[0]!.x) > 6)
-        el.addEventListener("click", (c) => c.stopPropagation(), {
-          capture: true,
-          once: true,
-        });
+      // A drag isn't a click: the click its lift may send (in the same task,
+      // if at all) is swallowed, and only that one. A cancelled drag sends
+      // none, nor does a touch that moved on most browsers.
+      if (
+        !cancelled &&
+        Math.abs(samples[samples.length - 1]!.x - samples[0]!.x) > 6
+      ) {
+        const swallow = (c: MouseEvent) => c.stopPropagation();
+        el.addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => el.removeEventListener("click", swallow, true));
+      }
       if (to === "rest") {
         if (!x) return;
         if (still()) {
@@ -414,24 +421,30 @@ function useCardSwipe(
       // travels its own width; then the walk moves.
       const sign = to === "skip" ? -1 : 1,
         speed = Math.max(Math.abs(v), 1200),
-        left = Math.max(0, width - Math.abs(x)),
-        leave = still()
-          ? el.animate({ opacity: [el.style.opacity || "1", "0"] }, 75)
-          : el.animate(
-              {
-                translate: [`${x}px 0`, `${sign * width}px 0`],
-                opacity: [el.style.opacity || "1", "0"],
-              },
-              { duration: (left / speed) * 1000, easing: "linear" },
-            );
-      leave.onfinish = () => {
+        left = Math.max(0, width - Math.abs(x));
+      // Leaving, it takes no taps; and if the walk moves first (a key, a
+      // read of the cards), it was never the walk's to move.
+      el.inert = true;
+      leave = still()
+        ? el.animate({ opacity: [el.style.opacity || "1", "0"] }, 75)
+        : el.animate(
+            {
+              translate: [`${x}px 0`, `${sign * width}px 0`],
+              opacity: [el.style.opacity || "1", "0"],
+            },
+            { duration: (left / speed) * 1000, easing: "linear" },
+          );
+      const leaving = leave;
+      leaving.onfinish = () => {
+        if (disposed || !el.isConnected) return;
         el.style.opacity = "0";
         (to === "skip" ? onSkip : onBack)();
         // The walk shows another card in its place; if this one stays, it
         // comes back.
         requestAnimationFrame(() => {
-          if (!el.isConnected) return;
-          leave.cancel();
+          if (disposed || !el.isConnected) return;
+          leaving.cancel();
+          el.inert = false;
           show(0, width);
         });
       };
@@ -442,7 +455,9 @@ function useCardSwipe(
     el.addEventListener("pointerup", end);
     el.addEventListener("pointercancel", cancel);
     return () => {
+      disposed = true;
       cancelAnimationFrame(frame);
+      leave?.cancel();
       el.removeEventListener("pointerdown", down);
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", end);
