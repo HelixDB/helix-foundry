@@ -635,7 +635,11 @@ function ThreadRow({
   // A finger held still for LONG_PRESS opens the menu where it is; the
   // click its lift then sends doesn't open the thread.
   const press = useRef<{ x: number; y: number; timer: number } | null>(null),
-    pressed = useRef(false);
+    pressed = useRef(false),
+    // Whether its menu was open as More was pressed: that press closes it
+    // (the menu's own outside press, after this one), and its click, which
+    // may come after the menu has gone, mustn't open it again.
+    wasOpen = useRef(false);
   const release = () => {
     if (press.current) clearTimeout(press.current.timer);
     press.current = null;
@@ -709,9 +713,14 @@ function ThreadRow({
         className="ak-thread-more"
         aria-haspopup="menu"
         aria-expanded={menuOpen}
+        onPointerDown={() => {
+          wasOpen.current = menuOpen;
+        }}
         onClick={(e) => {
-          // Its press closed the open menu already.
-          if (menuOpen) return;
+          if (wasOpen.current) {
+            wasOpen.current = false;
+            return;
+          }
           const r = e.currentTarget.getBoundingClientRect();
           onMenu({ x: r.left, y: r.bottom + 4, from: e.currentTarget });
         }}
