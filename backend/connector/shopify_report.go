@@ -16,6 +16,16 @@ func shopifyReportDenied(err error) bool {
 	return errors.As(err, &qe) && (qe.has("ACCESS_DENIED", "") || qe.notApproved())
 }
 
+// Only report-specific failures invalidate the table. Transport and throttle
+// errors must keep the last reconcile so the sync can retry the same window.
+func shopifyReportFailure(cause error, format string, args ...any) error {
+	reason := fmt.Sprintf(format, args...)
+	return &TableReadError{
+		Unavailable: Unavailable{Name: shopifySessions, Reason: reason},
+		Err:         &RefusedError{Message: reason, Err: cause},
+	}
+}
+
 func shopifySessionsTable() Table {
 	return Table{
 		Name: shopifySessions, PrimaryKey: []string{"day"}, Dense: true,
@@ -59,16 +69,7 @@ func (c *shopifyClient) sessions(ctx context.Context, first, last time.Time, wri
 		}
 		counts, err := c.sessionsWindow(ctx, day, end)
 		if err != nil {
-			var auth *AuthError
-			if ctx.Err() != nil || errors.As(err, &auth) {
-				return err
-			}
-			reason := "Shopify failed to read the daily sessions report"
-			var refusal *RefusedError
-			if errors.As(err, &refusal) {
-				reason = refusal.Message
-			}
-			return &TableReadError{Unavailable: Unavailable{Name: shopifySessions, Reason: reason}, Err: err}
+			return err
 		}
 		for at := day; !at.After(end); at = at.AddDate(0, 0, 1) {
 			date := at.Format(time.DateOnly)
@@ -99,27 +100,27 @@ func (c *shopifyClient) sessionsWindow(ctx context.Context, from, until time.Tim
 		shopifyqlQuery(query: $query) { parseErrors tableData { columns { name dataType } rows } }
 	}`, map[string]any{"query": query}, &response); err != nil {
 		if shopifyReportDenied(err) {
-			return nil, refused(err, "%s", shopifyReportAccess)
+			return nil, shopifyReportFailure(err, "%s", shopifyReportAccess)
 		}
 		return nil, err
 	}
 	result := response.ShopifyQL
 	if result != nil && len(result.ParseErrors) != 0 {
-		return nil, refused(nil, "Shopify could not parse the daily sessions report")
+		return nil, shopifyReportFailure(nil, "Shopify could not parse the daily sessions report")
 	}
 	if result == nil || result.ParseErrors == nil || result.TableData == nil {
-		return nil, refused(nil, "Shopify returned no daily sessions report")
+		return nil, shopifyReportFailure(nil, "Shopify returned no daily sessions report")
 	}
 	data := result.TableData
 	if len(data.Rows) != days {
-		return nil, refused(nil, "Shopify returned an incomplete or capped daily sessions report for %s through %s: expected %d daily buckets, got %d", first, last, days, len(data.Rows))
+		return nil, shopifyReportFailure(nil, "Shopify returned an incomplete or capped daily sessions report for %s through %s: expected %d daily buckets, got %d", first, last, days, len(data.Rows))
 	}
 	fields := map[string]string{}
 	for _, col := range data.Columns {
 		fields[col.Name] = col.DataType
 	}
 	if len(data.Columns) != 2 || fields["day"] == "" || fields["sessions"] != "INTEGER" {
-		return nil, refused(nil, "Shopify returned unexpected columns for the daily sessions report")
+		return nil, shopifyReportFailure(nil, "Shopify returned unexpected columns for the daily sessions report")
 	}
 	counts := map[string]int64{}
 	for _, row := range data.Rows {
@@ -128,7 +129,7 @@ func (c *shopifyClient) sessionsWindow(ctx context.Context, from, until time.Tim
 		_, duplicate := counts[day]
 		when, dateErr := time.Parse(time.DateOnly, day)
 		if dateErr != nil || when.Format(time.DateOnly) != day || when.Before(from) || when.After(until) || duplicate || err != nil || count < 0 {
-			return nil, refused(nil, "Shopify returned an invalid daily sessions bucket")
+			return nil, shopifyReportFailure(nil, "Shopify returned an invalid daily sessions bucket")
 		}
 		counts[day] = count
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -188,6 +189,15 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			encoded, _ := json.Marshal(buckets)
 			rows := string(encoded)
 			if s.reportCalls == s.failReportAt || day == s.failReportFrom {
+				switch s.reportMode {
+				case "throttled":
+					fmt.Fprint(w, `{"errors":[{"message":"Throttled","extensions":{"code":"THROTTLED","retryAfterSeconds":180}}]}`)
+					return
+				case "unavailable":
+					w.Header().Set("Retry-After", "180")
+					http.Error(w, "unavailable", http.StatusServiceUnavailable)
+					return
+				}
 				data = `{"shopifyqlQuery":{"parseErrors":["later window failed"],"tableData":null}}`
 			}
 			switch s.reportMode {
@@ -761,6 +771,36 @@ func TestShopifySessionsReport(t *testing.T) {
 	}
 	cursor["tables"] = fmt.Appendf(nil, `{"daily_sessions":%q}`, day(last-1)+"T00:00:00Z")
 	conn.ChangeCursor, _ = json.Marshal(cursor)
+	beforeRetry := string(conn.ChangeCursor)
+	reconciled := *f.store.tables[table].ReconciledAt
+	for _, tc := range []struct {
+		mode string
+		call int
+	}{
+		{"throttled", 1}, // discovery probe
+		{"throttled", 2}, // incremental window
+		{"unavailable", 2},
+	} {
+		s.reportMode = tc.mode
+		s.failReportAt = s.reportCalls + tc.call
+		_, err := f.syncer.Run(context.Background(), newSync(fmt.Sprintf("%s-%d", tc.mode, tc.call)))
+		fl := failure(t, err)
+		if fl.TablesFailed || fl.Permanent || s.reportCalls != s.failReportAt {
+			t.Fatalf("%s, call %d: want retry of the read, got %+v after %d calls", tc.mode, tc.call, fl, s.reportCalls)
+		}
+		if tc.mode == "throttled" {
+			var limit *connector.RateLimitError
+			if !errors.As(err, &limit) || time.Until(limit.Until) < 179*time.Second {
+				t.Fatalf("want Shopify's retry deadline, got %v", err)
+			}
+		}
+		if got := f.store.tables[table].ReconciledAt; got == nil || !got.Equal(reconciled) ||
+			string(conn.ChangeCursor) != beforeRetry || !slices.Equal(f.snapshotRows(t, table), initial) {
+			t.Fatalf("%s, call %d: transient failure changed the last good rows, reconcile time or cursor", tc.mode, tc.call)
+		}
+	}
+
+	initialCalls = len(s.reportWindows)
 	s.reportMode = "changed"
 	if res := f.run(t, "routine"); res.Mode != model.ConnectorSyncChanges {
 		t.Fatalf("routine mode = %s", res.Mode)
