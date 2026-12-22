@@ -551,6 +551,7 @@ func TestGranolaSync(t *testing.T) {
 		}
 	})
 	t.Run("refuses a note Granola dropped the connection for", func(t *testing.T) {
+		recordWaits(t) // fetch retries the drop
 		mux := http.NewServeMux()
 		mux.HandleFunc("/v1/notes", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(granolaList("not_1"))) })
 		mux.HandleFunc("/v1/notes/not_1", func(w http.ResponseWriter, _ *http.Request) {
