@@ -779,6 +779,12 @@ test("moves the line above Ask's threads by keys and by dragging, and remembers 
   page,
 }) => {
   await signIn(page);
+  // Sign-in lands on /ask, which then opens the ontology (a redirect). Once
+  // that page has rendered, the shell moves focus to its heading, so the
+  // handle is focused only after the shell has said the page's title.
+  await expect(
+    page.locator(".hf-sr-only[aria-live=polite][aria-atomic=true]"),
+  ).toHaveText(HELLO);
   const handle = page.getByRole("separator", {
       name: "Resize Threads",
     }),
