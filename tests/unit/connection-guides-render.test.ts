@@ -382,6 +382,28 @@ describe("SaaS guides", () => {
     expect(text(oauth)).toContain("the Google account you authorized");
   });
 
+  it("Triple Whale says where to make a key and find the shop ID, that keys expire, and what each model's revenue is", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("triple_whale"));
+    expect(hrefs(markup)).toEqual([
+      "https://triplewhale.readme.io/reference/creating-and-managing-triple-whale-api-keys",
+    ]);
+    for (const words of [
+      "Data → APIs",
+      "Generate API Key",
+      "leave out Customer PII: Read",
+      "expires after 90 days",
+      "syncs pause until you paste a new one",
+      "after shop-id=. It looks like example.myshopify.com",
+      "never add them together",
+      "Within one of the first three, add up attributed_revenue",
+      "repeats the whole order on every row, as full_order_revenue",
+      "A year of history",
+      "at most 2,000,000",
+    ])
+      expect(text(markup)).toContain(words);
+  });
+
   it("sevdesk asks for an administrator's token, and says the API has no BWA", async () => {
     const t = await load();
     const markup = t.guide(t.form("sevdesk"));

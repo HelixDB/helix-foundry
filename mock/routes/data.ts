@@ -988,6 +988,8 @@ function responseConfig(
         apiKey: "",
       },
     };
+  if ("tripleWhale" in settings)
+    return { tripleWhale: { ...settings.tripleWhale, apiKey: "" } };
   if ("klaviyo" in settings)
     return {
       klaviyo: {

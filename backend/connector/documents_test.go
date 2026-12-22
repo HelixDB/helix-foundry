@@ -42,10 +42,11 @@ var documentKinds = map[string]struct {
 			"groups": {"group_id"}, "group_members": {"group_id", "member_id"}}},
 	"sharepoint_server": {settings: json.RawMessage(`{}`), keys: map[string][]string{"documents": {"external_id"}}},
 	// Its association tables are keyed by their two ids and type_id.
-	"shopify": {},
-	"klaviyo": {},
-	"apollo":  {},
-	"rest":    {},
+	"shopify":      {},
+	"klaviyo":      {},
+	"apollo":       {},
+	"triple_whale": {},
+	"rest":         {},
 	"hubspot": {settings: json.RawMessage(`{}`), keys: map[string][]string{
 		"contacts": {"id"}, "companies": {"id"}, "deals": {"id"}, "tickets": {"id"}, "tasks": {"id"}, "notes": {"id"},
 		"emails": {"id"}, "calls": {"id"}, "meetings": {"id"}, "products": {"id"}, "line_items": {"id"}, "quotes": {"id"},

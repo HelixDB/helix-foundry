@@ -11216,9 +11216,12 @@
         "clay": {
           "$ref": "#/definitions/v1ClayConnectorConfig"
         },
+        "tripleWhale": {
+          "$ref": "#/definitions/v1TripleWhaleConnectorConfig",
+          "description": "45 and 46 are taken by kinds that have yet to land."
+        },
         "rest": {
-          "$ref": "#/definitions/v1RESTConnectorConfig",
-          "description": "45 to 47 are taken by kinds that have yet to land."
+          "$ref": "#/definitions/v1RESTConnectorConfig"
         },
         "excludedTables": {
           "$ref": "#/definitions/v1ConnectorExcludedTables",
@@ -11295,7 +11298,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, sevdesk, dealhub, apollo, rest, clay or\nevents."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, triple_whale, sevdesk, dealhub,\napollo, rest, clay or events."
         },
         "displayName": {
           "type": "string"
@@ -21862,6 +21865,32 @@
           "description": "The settings as they would be stored, write-only fields empty."
         }
       }
+    },
+    "v1TripleWhaleConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "apiKey": {
+          "type": "string",
+          "description": "Triple Whale API key, made under Data › APIs; write-only."
+        },
+        "shopId": {
+          "type": "string",
+          "description": "The shop ID as Triple Whale's address shows it, such as\nexample.myshopify.com."
+        },
+        "currency": {
+          "type": "string",
+          "description": "The three-letter currency amounts are reported in, such as USD."
+        },
+        "timezone": {
+          "type": "string",
+          "description": "The shop's IANA time zone, whose days the reports are by."
+        },
+        "historyStart": {
+          "type": "string",
+          "description": "The first shop day kept (YYYY-MM-DD); a year before today when empty."
+        }
+      },
+      "description": "TripleWhaleConnectorConfig is one Triple Whale shop's daily ad spend and\norder attribution, read with an API key through its SQL API up to\nyesterday."
     },
     "v1WorkOSConnectorConfig": {
       "type": "object",

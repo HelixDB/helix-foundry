@@ -1144,6 +1144,7 @@ export type ConnectorKindName =
   | "convex"
   | "shopify"
   | "klaviyo"
+  | "triple_whale"
   | "meta_ads"
   | "google_ads"
   | "amazon_seller"
@@ -1346,6 +1347,24 @@ export type AttioConnectorConfig = {
 export type HubSpotConnectorConfig = {
   // Write-only.
   apiKey?: string;
+};
+/**
+ * v1TripleWhaleConnectorConfig: one Triple Whale shop's daily ad spend and
+ * order attribution, read with an API key through its SQL API up to
+ * yesterday, by the shop's own days.
+ */
+export type TripleWhaleConnectorConfig = {
+  // Write-only: any active API key made under Data › APIs.
+  apiKey?: string;
+  // The shop-id in Triple Whale's address, such as example.myshopify.com.
+  shopId?: string;
+  // ISO 4217 currency amounts are reported in, such as USD.
+  currency?: string;
+  // The shop's IANA time zone.
+  timezone?: string;
+  // First day kept, YYYY-MM-DD, from 2000-01-01; empty is a year before the
+  // connector was made.
+  historyStart?: string;
 };
 /**
  * v1SevdeskConnectorConfig: a sevdesk account's bookkeeping, read with an
@@ -1961,6 +1980,7 @@ export type ConnectorConfig = (
   | { convex: ConvexConnectorConfig }
   | { shopify: ShopifyConnectorConfig }
   | { klaviyo: KlaviyoConnectorConfig }
+  | { tripleWhale: TripleWhaleConnectorConfig }
   | { metaAds: MetaAdsConnectorConfig }
   | { googleAds: GoogleAdsConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }

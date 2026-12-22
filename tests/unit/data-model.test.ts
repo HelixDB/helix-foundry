@@ -164,6 +164,7 @@ describe("kinds and roles", () => {
       "meta_ads",
       "google_ads",
       "amazon_seller",
+      "triple_whale",
       "sevdesk",
       "dealhub",
       "apollo",
@@ -3602,6 +3603,66 @@ describe("credential forms", () => {
     expect(testTables("sevdesk", new Set(["vouchers", "Vouchers"]))).toEqual([
       "vouchers",
     ]);
+  });
+
+  it("round-trips a Triple Whale form through its config", () => {
+    const empty = emptyForm("triple_whale");
+    expect(empty).toEqual({
+      kind: "triple_whale",
+      apiKey: "",
+      shopId: "",
+      currency: "",
+      timezone: "",
+      historyStart: "",
+    });
+    const form: ConnectionForm = {
+      kind: "triple_whale",
+      apiKey: " tw-key\n",
+      shopId: " example.myshopify.com ",
+      currency: " usd ",
+      timezone: " America/New_York ",
+      historyStart: "2025-01-01",
+    };
+    const stored = {
+      tripleWhale: {
+        apiKey: "",
+        shopId: "example.myshopify.com",
+        currency: "USD",
+        timezone: "America/New_York",
+        historyStart: "2025-01-01",
+      },
+    };
+    expect(toConfig(form)).toEqual({
+      tripleWhale: { ...stored.tripleWhale, apiKey: "tw-key" },
+    });
+    // No first day is the backend's to choose: a year back.
+    expect(toConfig({ ...form, historyStart: "" })).toEqual({
+      tripleWhale: {
+        apiKey: "tw-key",
+        shopId: "example.myshopify.com",
+        currency: "USD",
+        timezone: "America/New_York",
+      },
+    });
+    expect(formFromConfig("triple_whale", stored)).toEqual({
+      ...empty,
+      ...stored.tripleWhale,
+    });
+    expect(formFromConfig("triple_whale", { tripleWhale: {} })).toEqual(empty);
+    expect(hasCredential(empty)).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(empty)).toBe("Triple Whale");
+    expect(suggestedName(form)).toBe("example.myshopify.com (Triple Whale)");
+    expect(configKind(stored)).toBe("triple_whale");
+    expect(
+      sourceSummary(
+        connector({
+          kind: "triple_whale",
+          config: stored,
+          secretHint: "…-key",
+        }),
+      ),
+    ).toBe("example.myshopify.com");
   });
 
   it("sends a sevdesk API token, trimmed, and the tables chosen", () => {

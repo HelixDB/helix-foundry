@@ -740,6 +740,49 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  triple_whale: () => (
+    <ol>
+      <li>
+        In Triple Whale, open <strong>Data → APIs</strong> and click{" "}
+        <strong>Generate API Key</strong> (
+        <External href="https://triplewhale.readme.io/reference/creating-and-managing-triple-whale-api-keys">
+          Triple Whale’s guide
+        </External>
+        ). Any scope works, so leave out <strong>Customer PII: Read</strong> and
+        every Write scope. Triple Whale shows the key once.
+      </li>
+      <li>
+        A key expires after 90 days unless you choose otherwise there. When it
+        does, syncs pause until you paste a new one in Edit connection.
+      </li>
+      <li>
+        Copy the shop ID from Triple Whale’s address, after{" "}
+        <code>shop-id=</code>. It looks like <code>example.myshopify.com</code>.
+      </li>
+      <li>
+        Enter the currency to report amounts in and the shop’s time zone, such
+        as <code>America/New_York</code>.
+      </li>
+      <li>
+        Foundry reads ad spend by day, and the orders each ad is credited with
+        under First Click, Last Click, Linear All and Triple Attribution, up to
+        yesterday. It reads no customer details.
+      </li>
+      <li>
+        The four models count the same orders, so compare them and never add
+        them together. Within one of the first three, add up{" "}
+        <code>attributed_revenue</code>. Triple Attribution repeats the whole
+        order on every row, as <code>full_order_revenue</code>, so its channels
+        add up to more than the shop’s revenue.
+      </li>
+      <li>
+        A year of history is read unless you choose a first day. Orders take at
+        least four rows each and a table holds at most 2,000,000, so a shop with
+        over about 1,300 orders a day needs a later first day. The test counts
+        the rows.
+      </li>
+    </ol>
+  ),
   klaviyo: () => (
     <ol>
       <li>

@@ -25,6 +25,7 @@ import type {
   GoogleWorkspaceConnectorConfig,
   Microsoft365ConnectorConfig,
   MetaAdsConnectorConfig,
+  TripleWhaleConnectorConfig,
   MongoDBConnectorConfig,
   NotionConnectorConfig,
   GranolaConnectorConfig,
@@ -100,6 +101,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "meta_ads",
   "google_ads",
   "amazon_seller",
+  "triple_whale",
   "sevdesk",
   "dealhub",
   "apollo",
@@ -1746,6 +1748,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "triple_whale",
+    "Triple Whale",
+    "Daily advertising spend and order attribution by model",
+    "applications",
+  ],
+  [
     "sevdesk",
     "sevdesk",
     "Bookkeeping: contacts, invoices, vouchers, bank balances and transactions, and accounts",
@@ -2343,6 +2351,18 @@ export type ConnectionForm =
       apiKey: string;
     }
   | {
+      kind: "triple_whale";
+      apiKey: string;
+      // The shop-id in Triple Whale's address, such as example.myshopify.com.
+      shopId: string;
+      // ISO 4217, such as USD.
+      currency: string;
+      // IANA, such as America/New_York.
+      timezone: string;
+      // YYYY-MM-DD; blank is a year before the connection is made.
+      historyStart: string;
+    }
+  | {
       kind: "granola";
       apiKey: string;
       // Each note's transcript as a document too, in a Transcripts set
@@ -2722,6 +2742,15 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "sevdesk":
     case "apollo":
       return { kind, apiKey: "" };
+    case "triple_whale":
+      return {
+        kind,
+        apiKey: "",
+        shopId: "",
+        currency: "",
+        timezone: "",
+        historyStart: "",
+      };
     case "granola":
       return { kind, apiKey: "", transcripts: false };
     case "slack":
@@ -3085,6 +3114,17 @@ export function formFromConfig(
         ...form,
         websiteIds: (d.websiteIds || []).join("\n"),
         historyDays: String(d.historyDays || 90),
+      };
+    }
+    case "triple_whale": {
+      const tw = (config as { tripleWhale: TripleWhaleConnectorConfig })
+        .tripleWhale;
+      return {
+        ...form,
+        shopId: tw.shopId || "",
+        currency: tw.currency || "",
+        timezone: tw.timezone || "",
+        historyStart: tw.historyStart || "",
       };
     }
     case "klaviyo": {
@@ -3940,6 +3980,16 @@ export function toConfig(
           predictiveAnalytics: form.predictiveAnalytics,
         },
       };
+    case "triple_whale":
+      return {
+        tripleWhale: {
+          apiKey: form.apiKey.trim(),
+          shopId: form.shopId.trim(),
+          currency: form.currency.trim().toUpperCase(),
+          timezone: form.timezone.trim(),
+          ...(form.historyStart ? { historyStart: form.historyStart } : {}),
+        },
+      };
     case "sevdesk":
       return {
         sevdesk: {
@@ -4603,6 +4653,10 @@ export function suggestedName(
         ? `${googleAdsCustomer(ids[0]!)} (Google Ads)`
         : "Google Ads";
     }
+    case "triple_whale":
+      return form.shopId.trim()
+        ? `${form.shopId.trim()} (Triple Whale)`
+        : "Triple Whale";
     case "sevdesk":
       return "sevdesk";
     case "dealhub": {
@@ -4785,6 +4839,7 @@ export function sourceSummary(c: Connector): string {
       .join(" · ");
   }
   if ("amazonSeller" in config) return amazonSummary(config.amazonSeller);
+  if ("tripleWhale" in config) return config.tripleWhale.shopId || "";
   if ("databricks" in config) {
     const d = config.databricks;
     return [

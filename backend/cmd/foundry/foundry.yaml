@@ -52,7 +52,7 @@ billing:
       plans:
         - code: local
           display_name: Local
-          kinds: [stripe, workos, posthog, github, linear, calcom, granola, slack, notion, google, databuddy, attio, events, postgres, mysql, s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks, sap_hana, salesforce, atlassian, microsoft365, powerbi, hubspot, convex, shopify, klaviyo, meta_ads, google_ads, amazon_seller, sevdesk, dealhub, apollo, rest, sharepoint_server]
+          kinds: [stripe, workos, posthog, github, linear, calcom, granola, slack, notion, google, databuddy, attio, events, postgres, mysql, s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks, sap_hana, salesforce, atlassian, microsoft365, powerbi, hubspot, convex, shopify, klaviyo, meta_ads, google_ads, amazon_seller, triple_whale, sevdesk, dealhub, apollo, rest, sharepoint_server]
           sync: { every: 15m, shortest: 15m, capture: [full, cursor, events, log], reconcile_every: 24h, refresh_every: 15m }
 
 backend:

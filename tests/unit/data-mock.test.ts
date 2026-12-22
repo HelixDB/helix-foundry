@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import { compileTemplate, matchTemplate } from "@/shared/route-template";
@@ -166,6 +167,7 @@ describe("connector kinds", () => {
       "meta_ads:true",
       "google_ads:true",
       "amazon_seller:true",
+      "triple_whale:true",
       "sevdesk:true",
       "dealhub:true",
       "apollo:true",
@@ -210,6 +212,7 @@ describe("connector kinds", () => {
       "meta_ads:true",
       "google_ads:true",
       "amazon_seller:true",
+      "triple_whale:true",
       "sevdesk:true",
       "dealhub:true",
       "apollo:true",
@@ -1465,6 +1468,117 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(key());
+  });
+
+  it("checks a Triple Whale key and shop as the backend does, and lists its two tables", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    const tw = (extra: object = {}) => ({
+      tripleWhale: {
+        apiKey: "tw-test-key-a1b2",
+        shopId: "example.myshopify.com",
+        currency: "USD",
+        timezone: "America/New_York",
+        ...extra,
+      },
+    });
+    for (const [extra, message] of [
+      [{ apiKey: "" }, "enter a Triple Whale API key"],
+      [{ apiKey: "two words" }, "enter a Triple Whale API key"],
+      [
+        { shopId: "not a shop" },
+        "enter the shop ID as Triple Whale's address shows it after shop-id=, such as example.myshopify.com",
+      ],
+      [
+        { currency: "usd" },
+        "enter the reporting currency as a three-letter uppercase code, such as USD",
+      ],
+      [
+        { timezone: "Mars/Base" },
+        "enter the shop's IANA time zone (for example America/New_York)",
+      ],
+      ...["1999-12-31", "2999-01-01", "2025-02-30", "last year"].map(
+        (historyStart) => [
+          { historyStart },
+          "enter a Triple Whale history start between 2000-01-01 and today (YYYY-MM-DD)",
+        ],
+      ),
+      [
+        { apiKey: "tw-bad-key" },
+        "Triple Whale rejected the API key; check that it hasn't expired (keys last 90 days unless made otherwise) or been revoked under Data › APIs, and enter a current one",
+      ],
+      [
+        { apiKey: "tw-limited-key" },
+        "Triple Whale is limiting this account's requests; Helix will retry when the limit lifts",
+      ],
+      [
+        { shopId: "refused.myshopify.com" },
+        'Triple Whale refused the shop ID "refused.myshopify.com"; copy it from Triple Whale\'s address, after shop-id=, such as example.myshopify.com',
+      ],
+      [
+        { shopId: "missing.myshopify.com" },
+        expect.stringMatching(
+          /^Triple Whale failed its daily_spend report for \d{4}-\d{2}-\d{2} \(HTTP 500\); check that the shop ID "missing\.myshopify\.com" is a store this API key's account has connected, else Helix will retry$/,
+        ),
+      ],
+    ] as [object, unknown][])
+      expect(test(tw(extra)), JSON.stringify(extra)).toEqual({
+        status: 400,
+        message,
+      });
+
+    const found = tested(tw({ shopId: " example.myshopify.com " }));
+    expect(found.config.tripleWhale).toMatchObject({
+      apiKey: "",
+      shopId: "example.myshopify.com",
+      currency: "USD",
+      timezone: "America/New_York",
+      historyStart: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    });
+    expect(keys(found)).toEqual({
+      daily_spend: "shop_id+account_id+channel+day",
+      order_attribution: "shop_id+day+order_id+model+touch_key",
+    });
+    expect(
+      found.discovery.tables.map(
+        (t: { estimatedRows: string }) => t.estimatedRows,
+      ),
+    ).toEqual(["1460", "9840"]);
+
+    const made = create(tw(), "Example (Triple Whale)");
+    expect(made.secretHint).toBe("…a1b2");
+    syncOf(made.id);
+    vi.advanceTimersByTime(3000);
+    const { connector: synced } = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${made.id}`),
+    );
+    // The columns are the backend's (triple_whale.go's Discover).
+    const source = readFileSync("backend/connector/triple_whale.go", "utf8"),
+      discover = source.slice(
+        source.indexOf("func (k *tripleWhaleKind) Discover"),
+        source.indexOf("type tripleWhalePreview struct"),
+      ),
+      touches = source
+        .slice(source.indexOf("var tripleWhaleTouchFields"))
+        .split("\n")[0]!,
+      names = (text: string) =>
+        [...text.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]!);
+    const columns = synced.tables!.map((t) => t.columns!.map((c) => c.name));
+    for (const [i, table] of discover
+      .split('{Name: "')
+      .filter((t) => /^(daily_spend|order_attribution)"/.test(t))
+      .entries())
+      for (const key of names(table.slice(table.indexOf("PrimaryKey"))))
+        if (key !== "string") expect(columns[i]).toContain(key);
+    expect(columns[1]).toEqual(expect.arrayContaining(names(touches)));
+    for (const column of discover.matchAll(/\{Name: "([a-z_]+)", Type/g))
+      expect(columns.flat()).toContain(column[1]);
+    expect(columns.flat()).not.toContain("weight");
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain("tw-test-key-a1b2");
   });
 
   it("checks a sevdesk token, lists its bookkeeping, and says what a token can't read", () => {
