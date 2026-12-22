@@ -11217,11 +11217,12 @@
           "$ref": "#/definitions/v1ClayConnectorConfig"
         },
         "rest": {
-          "$ref": "#/definitions/v1RESTConnectorConfig"
+          "$ref": "#/definitions/v1RESTConnectorConfig",
+          "description": "45 to 47 are taken by kinds that have yet to land."
         },
         "excludedTables": {
           "$ref": "#/definitions/v1ConnectorExcludedTables",
-          "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source, a Clay source or a SharePoint Server connection, nor\nSlack through Helix's Slack app, nor a declarative REST connection): never read nor stored, and the next\nsync drops what a table held, with the documents written from it, and\nowes a refresh due now of each ontology with refresh on whose current\nload reads it, which takes its records out; one with refresh off keeps\nthem until its next load. Each name is one the connection's test lists, readable or not, or\none it leaves out already; at least one listed table stays. Tables only:\na table's columns can't be left out. On an update, unset keeps what is\nstored; set, even empty, replaces it, and a Slack connection's switch to\nHelix's Slack app clears it. A sign-in's start refuses it: leave tables\nout once it is connected."
+          "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source, a Clay source or a SharePoint Server connection, nor\nSlack through Helix's Slack app, nor a REST connection, whose definition\nnames its tables): never read nor stored, and the next\nsync drops what a table held, with the documents written from it, and\nowes a refresh due now of each ontology with refresh on whose current\nload reads it, which takes its records out; one with refresh off keeps\nthem until its next load. Each name is one the connection's test lists, readable or not, or\none it leaves out already; at least one listed table stays. Tables only:\na table's columns can't be left out. On an update, unset keeps what is\nstored; set, even empty, replaces it, and a Slack connection's switch to\nHelix's Slack app clears it. A sign-in's start refuses it: leave tables\nout once it is connected."
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
