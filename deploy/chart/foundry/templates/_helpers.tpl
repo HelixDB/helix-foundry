@@ -48,6 +48,20 @@ true
 {{- end -}}
 {{- end -}}
 
+{{/*
+"true" for a team install on Azure (cloud: azure), "" on AWS or in local
+mode; refuses any other cloud.
+*/}}
+{{- define "foundry.azure" -}}
+{{- if include "foundry.team" . -}}
+{{- if eq .Values.cloud "azure" -}}
+true
+{{- else if ne .Values.cloud "aws" -}}
+{{- fail (printf "cloud must be aws or azure, got %q" .Values.cloud) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "foundry.serviceAccountName" -}}
 {{- default (printf "%s-api" (include "foundry.fullname" .)) .Values.serviceAccount.name -}}
 {{- end -}}
@@ -86,7 +100,11 @@ rather than in a pod. Included once, from foundry.yaml.
 {{- if .to -}}
 {{- fail "team mode emails each member at the address their identity provider verified: leave mail.to empty" -}}
 {{- end -}}
-{{- if and .username (not $.Values.aws.secrets.smtpPassword) -}}
+{{- if include "foundry.azure" $ -}}
+{{- if and .username (not $.Values.azure.keyVault.secrets.smtpPassword) -}}
+{{- fail "mail.username needs azure.keyVault.secrets.smtpPassword in team mode on Azure" -}}
+{{- end -}}
+{{- else if and .username (not $.Values.aws.secrets.smtpPassword) -}}
 {{- fail "mail.username needs aws.secrets.smtpPassword in team mode" -}}
 {{- end -}}
 {{- else -}}
@@ -121,6 +139,33 @@ rather than in a pod. Included once, from foundry.yaml.
 {{- if not (hasPrefix "https://" .Values.team.oidc.issuer) -}}
 {{- fail (printf "team.oidc.issuer must be https, got %q" .Values.team.oidc.issuer) -}}
 {{- end -}}
+{{- if include "foundry.azure" . -}}
+{{- with .Values.azure -}}
+{{- if not .clientId -}}
+{{- fail "team mode on Azure needs azure.clientId: the managed identity foundry signs in as" -}}
+{{- end -}}
+{{- if not (hasPrefix "https://" .keyVault.url) -}}
+{{- fail (printf "team mode on Azure needs an https azure.keyVault.url, got %q" .keyVault.url) -}}
+{{- end -}}
+{{- if not (and .keyVault.secrets.connectorKey .keyVault.secrets.oidcClientSecret .keyVault.secrets.db) -}}
+{{- fail "team mode on Azure needs azure.keyVault.secrets.connectorKey, oidcClientSecret and db" -}}
+{{- end -}}
+{{- end -}}
+{{- with .Values.storage.azureBlob -}}
+{{- if not (hasPrefix "https://" .url) -}}
+{{- fail (printf "team mode on Azure needs an https storage.azureBlob.url, got %q" .url) -}}
+{{- end -}}
+{{- if not .container -}}
+{{- fail "team mode on Azure needs storage.azureBlob.container" -}}
+{{- end -}}
+{{- end -}}
+{{- if .Values.storage.s3.bucket -}}
+{{- fail "team mode on Azure keeps its objects in storage.azureBlob: leave storage.s3.bucket empty" -}}
+{{- end -}}
+{{- if not .Values.mysql.external.host -}}
+{{- fail "team mode needs mysql.external.host (Azure Database for MySQL)" -}}
+{{- end -}}
+{{- else -}}
 {{- if not (and .Values.aws.secrets.connectorKey .Values.aws.secrets.oidcClientSecret .Values.aws.secrets.db) -}}
 {{- fail "team mode needs aws.secrets.connectorKey, aws.secrets.oidcClientSecret and aws.secrets.db" -}}
 {{- end -}}
@@ -132,6 +177,7 @@ rather than in a pod. Included once, from foundry.yaml.
 {{- end -}}
 {{- if not .Values.aws.region -}}
 {{- fail "team mode needs aws.region" -}}
+{{- end -}}
 {{- end -}}
 {{- else -}}
 {{- if not (has $origin.hostname (list "localhost" "127.0.0.1" "::1")) -}}

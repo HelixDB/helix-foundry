@@ -2,15 +2,23 @@
 {{- $fullname := include "foundry.fullname" . -}}
 {{- $component := dict "root" . "component" "api" -}}
 {{- $team := include "foundry.team" . -}}
+{{- $azure := include "foundry.azure" . -}}
 # foundry and the ontology agent share one pod, as they share one network
 # namespace in local/compose.yaml: the agent serves foundry on 127.0.0.1. In
 # local mode the object store joins them, as documents are presigned for
-# http://localhost:8333; in team mode they are in AWS S3.
+# http://localhost:8333; in team mode they are in AWS S3, or on Azure in Blob
+# Storage.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: {{ include "foundry.serviceAccountName" . }}
   labels: {{- include "foundry.labels" . | nindent 4 }}
+  {{- if $azure }}
+  # AKS workload identity: pods of this account that ask for it (the label
+  # below) sign in to Azure as this managed identity.
+  annotations:
+    azure.workload.identity/client-id: {{ .Values.azure.clientId | quote }}
+  {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -40,6 +48,11 @@ spec:
       labels:
         {{- include "foundry.labels" . | nindent 8 }}
         app.kubernetes.io/component: api
+        {{- if $azure }}
+        # The workload identity webhook gives the pod the managed identity's
+        # client ID, tenant and token file, which foundry signs in with.
+        azure.workload.identity/use: "true"
+        {{- end }}
     spec:
       serviceAccountName: {{ include "foundry.serviceAccountName" . }}
       enableServiceLinks: false
@@ -130,18 +143,34 @@ spec:
             - { name: HELIX_LOCAL__TEAM__SESSION_MAX, value: {{ .Values.team.sessionMax | quote }} }
             - { name: HELIX_LOCAL__TEAM__OIDC__ISSUER, value: {{ .Values.team.oidc.issuer | quote }} }
             - { name: HELIX_LOCAL__TEAM__OIDC__CLIENT_ID, value: {{ .Values.team.oidc.clientId | quote }} }
+            {{- if $azure }}
+            # Azure: secrets in Key Vault and objects in Blob Storage, as the
+            # pod's managed identity: no key anywhere.
+            {{- with .Values.azure.keyVault }}
+            - { name: HELIX_LOCAL__AZURE_KEY_VAULT__URL, value: {{ .url | quote }} }
+            - { name: HELIX_LOCAL__AZURE_KEY_VAULT__CONNECTOR_KEY, value: {{ .secrets.connectorKey | quote }} }
+            - { name: HELIX_LOCAL__AZURE_KEY_VAULT__OIDC_CLIENT_SECRET, value: {{ .secrets.oidcClientSecret | quote }} }
+            - { name: HELIX_LOCAL__AZURE_KEY_VAULT__DB, value: {{ .secrets.db | quote }} }
+            {{- end }}
+            {{- else }}
             - { name: HELIX_LOCAL__AWS_SECRETS__CONNECTOR_KEY, value: {{ .Values.aws.secrets.connectorKey | quote }} }
             - { name: HELIX_LOCAL__AWS_SECRETS__OIDC_CLIENT_SECRET, value: {{ .Values.aws.secrets.oidcClientSecret | quote }} }
             - { name: HELIX_LOCAL__AWS_SECRETS__DB, value: {{ .Values.aws.secrets.db | quote }} }
             - { name: HELIX_AWS_REGION, value: {{ .Values.aws.region | quote }} }
-            # No password: each new connection reads it from aws.secrets.db.
+            {{- end }}
+            # No password: each new connection reads it from the db secret.
             {{- with .Values.mysql.external }}
             - name: HELIX_DB_DSN
               value: {{ printf "%s@tcp(%s:%v)/%s?parseTime=true&multiStatements=true&tls=%s" .username .host .port .database .tls | quote }}
             {{- end }}
+            {{- if $azure }}
+            - { name: HELIX_LOCAL__AZURE_BLOB__URL, value: {{ .Values.storage.azureBlob.url | quote }} }
+            - { name: HELIX_FOUNDRY__SYNC__DATA_BUCKET, value: {{ .Values.storage.azureBlob.container | quote }} }
+            {{- else }}
             # AWS S3 itself, as the pod's IAM role (EKS Pod Identity): no
             # endpoint and no keys.
             - { name: HELIX_FOUNDRY__SYNC__DATA_BUCKET, value: {{ .Values.storage.s3.bucket | quote }} }
+            {{- end }}
             # Nothing talks to Helix: Slack goes through Helix's relay.
             - { name: HELIX_FOUNDRY__SLACK__ENABLED, value: "false" }
             {{- else }}
@@ -155,8 +184,9 @@ spec:
             {{- with .Values.mail }}
             {{- if .host }}
             # Email over SMTP (local.mail): its password from Secrets Manager
-            # in team mode, else the secrets volume's smtp-password, from the
-            # Secret passwordSecret names (never an environment variable).
+            # (Key Vault on Azure) in team mode, else the secrets volume's
+            # smtp-password, from the Secret passwordSecret names (never an
+            # environment variable).
             - { name: HELIX_LOCAL__MAIL__HOST, value: {{ .host | quote }} }
             {{- if .port }}
             - { name: HELIX_LOCAL__MAIL__PORT, value: {{ .port | toString | quote }} }
@@ -166,7 +196,11 @@ spec:
             {{- if .username }}
             - { name: HELIX_LOCAL__MAIL__USERNAME, value: {{ .username | quote }} }
             {{- end }}
-            {{- if $team }}
+            {{- if $azure }}
+            {{- if $.Values.azure.keyVault.secrets.smtpPassword }}
+            - { name: HELIX_LOCAL__AZURE_KEY_VAULT__SMTP_PASSWORD, value: {{ $.Values.azure.keyVault.secrets.smtpPassword | quote }} }
+            {{- end }}
+            {{- else if $team }}
             {{- if $.Values.aws.secrets.smtpPassword }}
             - { name: HELIX_LOCAL__AWS_SECRETS__SMTP_PASSWORD, value: {{ $.Values.aws.secrets.smtpPassword | quote }} }
             {{- end }}

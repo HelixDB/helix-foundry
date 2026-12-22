@@ -9,7 +9,14 @@
 #          the chart (the customer-installs repo's Terraform); the pod reaches
 #          them as its service account's IAM role (EKS Pod Identity), and its
 #          secrets are read from AWS Secrets Manager. Nothing talks to Helix.
+#          On Azure (cloud: azure) MySQL is Azure Database for MySQL,
+#          objects are in Blob Storage and secrets in Key Vault, reached as
+#          a managed identity (AKS workload identity).
 mode: local
+
+# Team mode: the cloud the install's database, objects and secrets are in,
+# aws or azure (the aws and azure values below).
+cloud: aws
 
 # Every image is one Foundry release's, each pinned by tag and multi-arch
 # digest, as local/compose.yaml pins them. foundry and ontologyAgent must move
@@ -135,7 +142,37 @@ aws:
     # refuses while it has no value, and again at every send.
     smtpPassword: ""
 
-# Team mode: the MySQL 8.0 database (RDS). Its password is aws.secrets.db's.
+# Team mode on Azure (cloud: azure). Each is made outside the chart (the
+# customer-installs repo's Terraform), in the customer's subscription.
+azure:
+  # The user-assigned managed identity foundry signs in to Azure as: its
+  # client ID. The chart annotates the service account with it and labels the
+  # pod for AKS workload identity; the identity's federated credential names
+  # the cluster's OIDC issuer and system:serviceaccount:<namespace>:<
+  # serviceAccount.name>. It needs Storage Blob Data Contributor on the
+  # container and Key Vault Secrets User on the vault (Secrets Officer on the
+  # connector key's secret, which foundry stores on its first start).
+  clientId: ""
+  keyVault:
+    # Such as https://kv-acme.vault.azure.net.
+    url: ""
+    # Secret names in the vault, as aws.secrets holds them on AWS.
+    secrets:
+      # The connector key, which seals every credential Foundry stores. Made
+      # by foundry on its first start while the vault has no such secret.
+      connectorKey: ""
+      # The OIDC client secret, a plain string the customer puts there.
+      # Sign-in waits until it has a value.
+      oidcClientSecret: ""
+      # The database's credentials, JSON {"username", "password"}, which the
+      # Terraform writes; read again when MySQL refuses them, so a rotation
+      # writes the new password here and on the server.
+      db: ""
+      # The SMTP server's password, as aws.secrets.smtpPassword.
+      smtpPassword: ""
+
+# Team mode: the MySQL 8.0 database (RDS, or Azure Database for MySQL). Its
+# password is aws.secrets.db's (azure.keyVault.secrets.db's).
 mysql:
   external:
     host: ""
@@ -144,7 +181,10 @@ mysql:
     username: foundry
     # go-sql-driver's tls parameter. preferred encrypts the connection
     # without verifying RDS's certificate (signed by RDS's own CA). Turn on
-    # require_secure_transport on the server so it is never plaintext.
+    # require_secure_transport on the server so it is never plaintext. On
+    # Azure set it to "true": Azure Database for MySQL's certificate chains to
+    # public roots the image trusts, so it is verified, and the server
+    # requires TLS.
     tls: preferred
 
 # Team mode: the AWS S3 bucket Foundry keeps synced tables and documents in.
@@ -153,6 +193,13 @@ mysql:
 storage:
   s3:
     bucket: ""
+  # Team mode on Azure: the storage account and container they are kept in
+  # instead. Browsers upload through SAS URLs, so the account's CORS must let
+  # site.origin PUT with the content-type and x-ms-blob-type headers.
+  azureBlob:
+    # Such as https://stacme.blob.core.windows.net.
+    url: ""
+    container: ""
 
 # Email, off until host is set (local/README.md, Email): foundry then sends
 # what people asked for (a first draft loaded, an agent's run or pause), and
@@ -173,10 +220,10 @@ mail:
   to: ""
   # Local mode: an existing Secret in the release's namespace holding the
   # password, made outside the chart (team mode reads
-  # aws.secrets.smtpPassword). Needed with username. It is mounted as the
-  # secrets directory's smtp-password, never an environment variable, and
-  # read at every send: a changed Secret is used once the kubelet updates
-  # the volume.
+  # aws.secrets.smtpPassword, or azure.keyVault.secrets.smtpPassword).
+  # Needed with username. It is mounted as the secrets directory's
+  # smtp-password, never an environment variable, and read at every send: a
+  # changed Secret is used once the kubelet updates the volume.
   passwordSecret:
     name: ""
     key: password
@@ -194,7 +241,8 @@ ai:
   model: ""
 
 persistence:
-  # Empty uses the cluster's default storage class (gp3 on Ryvn's EKS).
+  # Empty uses the cluster's default storage class (gp3 on Ryvn's EKS,
+  # managed-csi on AKS, where managed-csi-premium is the faster disk).
   storageClassName: ""
   # Local mode only.
   mysql: 10Gi
