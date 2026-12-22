@@ -15,19 +15,28 @@ private destinations even in local mode, and never follows redirects.
 {
   "url": "https://helpdesk.example",
   "auth": "bearer",
+  "request_limit": 10000,
   "root": {
     "name": "tickets",
-    "path": "/tickets",
+    "path": "/api/v1/tickets",
     "rows": "data",
     "key": ["id"],
-    "cursor_path": "pagination.next",
-    "cursor_param": "page"
+    "query": { "limit": "100" },
+    "pagination": {
+      "cursor_params": {
+        "cursor": "pagination.next_cursor.cursor",
+        "cursor_id": "pagination.next_cursor.cursor_id"
+      },
+      "has_more": "pagination.has_more",
+      "allow_boundary_overlap": true
+    }
   },
   "child": {
     "name": "messages",
-    "path": "/tickets/{id}/messages",
+    "path": "/api/v1/tickets/{id}/messages",
     "rows": "data",
-    "key": ["id"]
+    "key": ["id"],
+    "skip_missing": true
   }
 }
 ```
@@ -38,36 +47,98 @@ private destinations even in local mode, and never follows redirects.
   generated `parent_<key>` columns, which also link to the root. Child
   responses must not use those reserved names. A complete read removes
   missing children; IDs may repeat under different parents.
-- `rows` is a dot-separated path through JSON objects, or an empty string
-  for a top-level array. Rows are objects unless `columns` names the values
-  of each positional array in order. Keys may be composite; each value is
-  a non-empty string or integer and the full key must be unique.
-- Add a `query` object for fixed string query values. Specify both cursor
-  fields for cursor pagination; the response must give a string or integer
-  cursor at the named path, and explicit JSON `null` on the final page.
-  Missing or repeated cursors, duplicate keys, partial HTTP responses,
-  invalid rows, and exhausted budgets fail the read. Without cursor
-  settings the endpoint must return the entire result in one response.
+- `rows` selects the result array, or is empty for a top-level array. Rows
+  are objects unless `columns` names the values of a positional array in order
+  or `project` maps output columns to paths inside each row. Paths are
+  dot-separated object fields or zero-based array indices. A missing
+  projected value fails the read; an explicit JSON `null` is preserved.
+  Each key value is a non-empty string or integer.
+- Set fixed string query values with `query`. For one-token cursors use
+  `cursor_path` and `cursor_param`; the final page must give explicit JSON
+  `null`. For one or more cursor fields, `pagination.cursor_params` maps
+  query names to response paths. All values are required when the
+  `pagination.has_more` path returns `true`; `false` ends the read.
+  Repeated cursors and duplicate keys fail. For APIs with inclusive
+  cursors, `allow_boundary_overlap` accepts only an identical last row of
+  the preceding page as the first row of the next page.
+- For numbered pages set `pagination.page_param`, `page_path`, and
+  `total_pages`. Foundry requests pages starting at 1. The response must
+  echo the page number and report a stable total page count. Without
+  pagination settings the endpoint must return the whole result at once.
+- `total_rows` optionally reads a response path containing the exact
+  integer count for the whole result, not the current page; Foundry checks
+  it against the unique rows read. Partial HTTP responses, invalid rows,
+  inconsistent metadata and exhausted budgets fail the read.
+- Enable `skip_missing` only if a child endpoint's first-page HTTP 404
+  means the collection is gone. Foundry keeps the parent and treats the
+  child membership as empty, replacing any previous children for that
+  parent. A root or later-page 404 still fails. A wrong child path that
+  returns 404 is indistinguishable from a missing collection.
+
+The ticket and message shapes above follow the
+[Resolvia API (2025-05-01)](https://resolvia.ai/api/v1/openapi.json).
+Configure numbered returns in a separate connection:
+
+```json
+{
+  "url": "https://helpdesk.example",
+  "auth": "bearer",
+  "request_limit": 10000,
+  "root": {
+    "name": "returns",
+    "path": "/api/v1/returns",
+    "rows": "data",
+    "key": ["id"],
+    "query": { "limit": "100" },
+    "pagination": {
+      "page_param": "page",
+      "page_path": "pagination.page",
+      "total_pages": "pagination.total_pages"
+    },
+    "total_rows": "pagination.total"
+  },
+  "child": {
+    "name": "return_items",
+    "path": "/api/v1/returns/{id}/items",
+    "rows": "data",
+    "key": ["id"],
+    "skip_missing": true
+  }
+}
+```
 
 ## Read-only report
 
 ```json
 {
   "url": "https://analytics.example",
-  "auth": "basic",
+  "auth": "bearer",
   "root": {
     "name": "daily_visits",
-    "path": "/report",
+    "path": "/api/v2/query",
     "method": "REPORT_POST",
     "rows": "results",
-    "columns": ["date", "source", "visits"],
-    "key": ["date", "source"],
+    "project": {
+      "date": "dimensions.0",
+      "visits": "metrics.0"
+    },
+    "key": ["date"],
+    "total_rows": "meta.total_rows",
     "body": {
+      "site_id": "site.example",
+      "dimensions": ["time:day"],
       "metrics": ["visits"],
-      "date_range": ["{from}", "{to}"]
+      "date_range": ["{from}", "{through}"],
+      "include": { "total_rows": true },
+      "pagination": { "limit": 10000 }
     }
   },
-  "window": { "days": 7, "column": "date" }
+  "window": {
+    "days": 7,
+    "column": "date",
+    "timezone": "Europe/Berlin",
+    "completed_days": true
+  }
 }
 ```
 
@@ -77,19 +148,29 @@ of an arbitrary server's POST. It sends a fixed JSON object, not scripts
 or executable expressions. No other methods, OAuth, or request signing
 are supported.
 
-A configured window rereads the last 1–366 UTC days including today, even
-on a manual full sync. Its bounds are inclusive `{from}` and exclusive
-`{to}` (tomorrow), as whole values in query parameters or JSON strings.
-The configured row date column must contain a UTC date or an RFC 3339
-timestamp in the requested window. Foundry replaces rows in the window and
-keeps previously stored rows outside it. There is no automatic history
-backfill. A window with a child requires a single-column parent key. To
-change a windowed definition or use a different upstream account, create a
-new connection: an older snapshot may still hold rows from the original
-scope. Rotate credentials in place only for the same read scope.
+This report follows [Plausible Stats API v2](https://plausible.io/docs/stats-api).
+Set `timezone` to the site's reporting timezone. Use one connection per
+site and report. For a breakdown, add its dimension to the request and its
+output column to the projection and key. Plausible may omit buckets with no
+data. A report that exceeds the provider's 10,000 rows fails the count check:
+use a narrower window or split the query, rather than storing partial rows.
+
+A window rereads the last 1–366 calendar days, even on a manual full sync.
+It defaults to UTC including today. Set `completed_days` to omit the current
+day. The lower bound is `{from}`; set the upper bound as exclusive `{to}`
+or inclusive `{through}`. Bounds must occupy whole query values or JSON
+strings. The configured output date must be in the requested window. With
+an explicit IANA `timezone`, use date-only output (YYYY-MM-DD); the default
+UTC mode also accepts RFC 3339 timestamps. Foundry keeps older rows outside
+the window. There is no automatic history backfill. A window with a child
+requires a single-column parent key. To change a windowed definition or use
+a different upstream account, create a new connection: an older snapshot
+may still hold rows from the original scope. Rotate credentials in place
+only for the same read scope.
 
 Connection testing requests the first root page and at most one child page.
-A sync uses one request per root page and each child page for every parent
-(up to 1,000 pages total, excluding Foundry's existing retries). Native
-sync status reports rate limits and failed reads. A page failure leaves
-both prior snapshots in place; only a complete read reaches publication.
+Each sync pass counts one logical request per root page and per child page
+across all parents, including configured 404s (1,000 by default,
+`request_limit` up to 10,000). Native HTTP retries are additional and bounded.
+Rate limits remain visible in sync status; a source page failure leaves
+prior snapshots in place.

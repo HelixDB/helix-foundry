@@ -2386,9 +2386,30 @@ test("connects a public REST source without returning its credential", async ({
   const form = addData(page);
   await form.getByLabel("REST definition (JSON)").fill(
     JSON.stringify({
-      url: "https://helpdesk.example",
+      url: "https://analytics.example",
       auth: "bearer",
-      root: { name: "tickets", path: "/tickets", rows: "data", key: ["id"] },
+      root: {
+        name: "daily",
+        path: "/api/v2/query",
+        method: "REPORT_POST",
+        rows: "results",
+        key: ["day"],
+        project: { day: "dimensions.0", visits: "metrics.0" },
+        total_rows: "meta.total_rows",
+        body: {
+          site_id: "site.example",
+          dimensions: ["time:day"],
+          metrics: ["visits"],
+          date_range: ["{from}", "{through}"],
+          include: { total_rows: true },
+        },
+      },
+      window: {
+        days: 7,
+        column: "day",
+        timezone: "Europe/Berlin",
+        completed_days: true,
+      },
     }),
   );
   const credential = form.getByLabel("Read-only credential");
@@ -2397,13 +2418,11 @@ test("connects a public REST source without returning its credential", async ({
   await form
     .getByRole("button", { name: "Connect and sync", exact: true })
     .click();
-  await expect(header(page)).toContainText("https://helpdesk.example");
+  await expect(header(page)).toContainText("https://analytics.example");
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
   );
-  await expect(
-    page.getByText("tickets", { exact: true }).first(),
-  ).toBeVisible();
+  await expect(page.getByText("daily", { exact: true }).first()).toBeVisible();
   for (const body of bodies)
     expect(body).not.toContain("e2eSyntheticReadToken");
 });

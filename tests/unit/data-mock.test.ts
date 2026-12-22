@@ -297,6 +297,34 @@ describe("testing and creating", () => {
     });
   });
 
+  it("discovers projected REST report columns", () => {
+    const body = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: {
+          rest: {
+            credential: "synthetic-read-key",
+            definitionJson: JSON.stringify({
+              url: "https://analytics.example",
+              auth: "bearer",
+              root: {
+                name: "daily",
+                path: "/api/v2/query",
+                method: "REPORT_POST",
+                rows: "results",
+                key: ["day"],
+                project: { day: "dimensions.0", visits: "metrics.0" },
+                body: { site_id: "site.example" },
+              },
+            }),
+          },
+        },
+      }),
+    );
+    expect(
+      body.discovery.tables[0].columns.map((col: { name: string }) => col.name),
+    ).toEqual(["day", "visits"]);
+  });
+
   it("tests a Stripe key without echoing it", () => {
     const reply = call("POST", `${base()}/connectors:test`, {
       config: { stripe: { apiKey: ` ${stripeKey} ` } },

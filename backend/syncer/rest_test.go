@@ -87,6 +87,8 @@ func TestRESTHelpdeskSync(t *testing.T) {
 				fmt.Fprint(w, `{"data":[],"next":"second"}`)
 			} else if phase.Load() == 6 {
 				fmt.Fprint(w, `{"data":[{"id":1}],"next":null}`)
+			} else if phase.Load() == 7 {
+				w.WriteHeader(http.StatusNotFound)
 			} else if phase.Load() == 4 {
 				w.Header().Set("Location", "https://another.example/")
 				w.WriteHeader(http.StatusTemporaryRedirect)
@@ -100,7 +102,7 @@ func TestRESTHelpdeskSync(t *testing.T) {
 	}, `{
 	  "url":"https://helpdesk.example","auth":"bearer",
 	  "root":{"name":"tickets","path":"/tickets","rows":"data","key":["id"],"cursor_path":"next","cursor_param":"page"},
-	  "child":{"name":"messages","path":"/tickets/{id}/messages","rows":"data","key":["id"],"cursor_path":"next","cursor_param":"page"}
+	  "child":{"name":"messages","path":"/tickets/{id}/messages","rows":"data","key":["id"],"cursor_path":"next","cursor_param":"page","skip_missing":true}
 	}`)
 	ctx := context.Background()
 	f.run(t, "sync-1")
@@ -121,6 +123,7 @@ func TestRESTHelpdeskSync(t *testing.T) {
 		{2, "valid cursor or explicit null"},
 		{5, "repeats a cursor"},
 		{6, "repeats a row key"},
+		{7, "HTTP 404"},
 	} {
 		phase.Store(failure.phase)
 		if _, err := f.syncer.Run(ctx, newSync(fmt.Sprintf("failed-%d", failure.phase))); err == nil || !strings.Contains(err.Error(), failure.want) {
@@ -147,6 +150,226 @@ func TestRESTHelpdeskSync(t *testing.T) {
 	}
 	if !reflect.DeepEqual(f.published(), before) {
 		t.Fatal("redirect changed a published table")
+	}
+}
+
+func TestRESTCompositeCursorSync(t *testing.T) {
+	var phase atomic.Int32
+	f := restFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch r.URL.Path {
+		case "/api/v1/tickets":
+			switch q.Get("cursor_id") {
+			case "":
+				if q.Has("cursor") || q.Get("limit") != "100" {
+					t.Error("unexpected initial ticket query")
+				}
+				fmt.Fprint(w, `{"object":"list","data":[{"id":1}],"pagination":{"has_more":true,"next_cursor":{"cursor":"2026-04-01T10:00:00Z","cursor_id":1}}}`)
+			case "1":
+				if q.Get("cursor") != "2026-04-01T10:00:00Z" {
+					t.Error("the ticket query lost one component of the cursor")
+				}
+				fmt.Fprint(w, `{"object":"list","data":[{"id":1},{"id":2}],"pagination":{"has_more":true,"next_cursor":{"cursor":"2026-04-01T10:00:00Z","cursor_id":2}}}`)
+			case "2":
+				switch phase.Load() {
+				case 1:
+					fmt.Fprint(w, `{"object":"list","data":[{"id":3}],"pagination":{"has_more":true,"next_cursor":{"cursor":"2026-04-01T10:00:00Z"}}}`)
+				case 2:
+					fmt.Fprint(w, `{"object":"list","data":[{"id":2,"subject":"changed"}],"pagination":{"has_more":false}}`)
+				case 3:
+					fmt.Fprint(w, `{"object":"list","data":[{"id":3}],"pagination":{"has_more":true,"next_cursor":{"cursor":"2026-04-01T10:00:00Z","cursor_id":1}}}`)
+				case 4:
+					fmt.Fprint(w, `{"object":"list","data":[{"id":3}],"pagination":{}}`)
+				default:
+					fmt.Fprint(w, `{"object":"list","data":[{"id":3}],"pagination":{"has_more":false}}`)
+				}
+			default:
+				t.Error("unexpected ticket cursor")
+				w.WriteHeader(http.StatusBadRequest)
+			}
+		case "/api/v1/tickets/1/messages":
+			fmt.Fprint(w, `{"object":"list","ticket_id":1,"data":[{"id":7}]}`)
+		case "/api/v1/tickets/2/messages":
+			w.WriteHeader(http.StatusNotFound)
+		case "/api/v1/tickets/3/messages":
+			switch phase.Load() {
+			case 5:
+				w.WriteHeader(http.StatusUnauthorized)
+			case 6:
+				w.WriteHeader(http.StatusNotFound)
+			default:
+				fmt.Fprint(w, `{"object":"list","ticket_id":3,"data":[{"id":7}]}`)
+			}
+		default:
+			t.Error("unexpected Resolvia route")
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}, `{
+	  "url":"https://helpdesk.example","auth":"bearer",
+	  "root":{"name":"tickets","path":"/api/v1/tickets","rows":"data","key":["id"],"query":{"limit":"100"},
+	    "pagination":{"cursor_params":{"cursor":"pagination.next_cursor.cursor","cursor_id":"pagination.next_cursor.cursor_id"},
+	      "has_more":"pagination.has_more","allow_boundary_overlap":true}},
+	  "child":{"name":"messages","path":"/api/v1/tickets/{id}/messages","rows":"data","key":["id"],"skip_missing":true}
+	}`)
+	f.run(t, "initial")
+	if got := f.snapshotRows(t, "tickets"); len(got) != 3 {
+		t.Fatalf("tickets = %v", got)
+	}
+	if got := f.snapshotRows(t, "messages"); !reflect.DeepEqual(got, []string{`{"id":7,"parent_id":1}`, `{"id":7,"parent_id":3}`}) {
+		t.Fatalf("messages = %v", got)
+	}
+	before := f.published()
+	f.run(t, "replay")
+	if !reflect.DeepEqual(f.published(), before) {
+		t.Fatal("identical replay published new snapshots")
+	}
+	for i, want := range []string{"valid cursor", "repeats a row key", "repeats a cursor", "has_more", "denied access"} {
+		phase.Store(int32(i + 1))
+		if _, err := f.syncer.Run(context.Background(), newSync(fmt.Sprintf("failed-%d", i))); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("expected %q, got %v", want, err)
+		}
+		if !reflect.DeepEqual(f.published(), before) {
+			t.Fatal("incomplete read changed the previous snapshots")
+		}
+	}
+	phase.Store(6)
+	f.run(t, "missing")
+	if got := f.snapshotRows(t, "messages"); !reflect.DeepEqual(got, []string{`{"id":7,"parent_id":1}`}) {
+		t.Fatalf("missing child membership = %v", got)
+	}
+}
+
+func TestRESTNumberedPagesAndChildBudget(t *testing.T) {
+	var phase, children atomic.Int32
+	f := restFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/items") {
+			children.Add(1)
+			fmt.Fprint(w, `{"object":"list","data":[{"id":1}]}`)
+			return
+		}
+		if r.URL.Path != "/api/v1/returns" {
+			t.Error("unexpected Resolvia route")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		page := 0
+		if n, _ := fmt.Sscan(r.URL.Query().Get("page"), &page); n != 1 || page < 1 || page > 11 {
+			t.Error("missing or unexpected one-based page number")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var data []map[string]int
+		for i := (page-1)*100 + 1; i <= page*100 && i <= 1001; i++ {
+			data = append(data, map[string]int{"id": i})
+		}
+		total := 1001
+		if page == 11 && phase.Load() == 1 {
+			total++
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list", "data": data,
+			"pagination": map[string]any{"page": page, "limit": 100, "total_pages": 11, "total": total, "has_more": page < 11},
+		})
+	}, `{
+	  "url":"https://helpdesk.example","auth":"bearer","request_limit":1012,
+	  "root":{"name":"returns","path":"/api/v1/returns","rows":"data","key":["id"],"query":{"limit":"100"},
+	    "pagination":{"page_param":"page","page_path":"pagination.page","total_pages":"pagination.total_pages"},
+	    "total_rows":"pagination.total"},
+	  "child":{"name":"return_items","path":"/api/v1/returns/{id}/items","rows":"data","key":["id"],"skip_missing":true}
+	}`)
+	f.syncer.MaxRows = 1100
+	f.run(t, "initial")
+	if got := f.snapshotRows(t, "return_items"); len(got) != 1001 || children.Load() != 1001 {
+		t.Fatalf("items=%d child requests=%d", len(got), children.Load())
+	}
+	before := f.published()
+	phase.Store(1)
+	if _, err := f.syncer.Run(context.Background(), newSync("changed-total")); err == nil || !strings.Contains(err.Error(), "total row count changed") {
+		t.Fatalf("changed count: %v", err)
+	}
+	phase.Store(0)
+	cfg := f.store.connectors["conn-1"]
+	cfg.Config = json.RawMessage(strings.Replace(string(cfg.Config), `"request_limit":1012`, `"request_limit":1011`, 1))
+	children.Store(0)
+	if _, err := f.syncer.Run(context.Background(), newSync("budget")); err == nil || !strings.Contains(err.Error(), "page budget exhausted") {
+		t.Fatalf("exhausted budget: %v", err)
+	}
+	if children.Load() != 1000 || !reflect.DeepEqual(f.published(), before) {
+		t.Fatal("budget did not bound the walk or a failed read replaced the previous snapshots")
+	}
+}
+
+func TestRESTProjectedCalendarReportSync(t *testing.T) {
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeRead := time.Now().In(berlin)
+	var phase atomic.Int32
+	var day atomic.Value
+	f := restFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		var report struct {
+			Site       string   `json:"site_id"`
+			Range      []string `json:"date_range"`
+			Dimensions []string `json:"dimensions"`
+			Metrics    []string `json:"metrics"`
+			Include    struct {
+				Total bool `json:"total_rows"`
+			} `json:"include"`
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v2/query" ||
+			json.NewDecoder(r.Body).Decode(&report) != nil || len(report.Range) != 2 || !report.Include.Total ||
+			report.Site != "site.example" || !reflect.DeepEqual(report.Dimensions, []string{"time:day", "visit:source"}) ||
+			!reflect.DeepEqual(report.Metrics, []string{"visits", "visit_duration"}) {
+			t.Error("expected a read-only Stats API v2 request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		matches := func(now time.Time) bool {
+			return reflect.DeepEqual(report.Range, []string{now.AddDate(0, 0, -2).Format(time.DateOnly), now.AddDate(0, 0, -1).Format(time.DateOnly)})
+		}
+		if !matches(beforeRead) && !matches(time.Now().In(berlin)) {
+			t.Errorf("expected two completed Berlin dates, with an inclusive end; got %v", report.Range)
+		}
+		day.Store(report.Range[1])
+		switch phase.Load() {
+		case 1:
+			fmt.Fprintf(w, `{"results":[{"dimensions":[%q,"Search"],"metrics":[3,null]}],"meta":{"total_rows":2}}`, report.Range[1])
+		case 2:
+			fmt.Fprintf(w, `{"results":[{"dimensions":[%q,"Search"],"metrics":[3]}],"meta":{"total_rows":1}}`, report.Range[1])
+		case 3:
+			fmt.Fprint(w, `{"results":[],"meta":{"total_rows":0}}`)
+		default:
+			fmt.Fprintf(w, `{"results":[{"dimensions":[%q,"Search"],"metrics":[3,null]}],"meta":{"total_rows":1}}`, report.Range[1])
+		}
+	}, `{
+	  "url":"https://helpdesk.example","auth":"bearer",
+	  "root":{"name":"source_daily","path":"/api/v2/query","method":"REPORT_POST","rows":"results",
+	    "project":{"date":"dimensions.0","source":"dimensions.1","visits":"metrics.0","visit_duration":"metrics.1"},
+	    "key":["date","source"],"total_rows":"meta.total_rows",
+	    "body":{"site_id":"site.example","date_range":["{from}","{through}"],"dimensions":["time:day","visit:source"],
+	      "metrics":["visits","visit_duration"],"include":{"total_rows":true}}},
+	  "window":{"days":2,"column":"date","timezone":"Europe/Berlin","completed_days":true}
+	}`)
+	f.run(t, "initial")
+	want := fmt.Sprintf(`{"date":%q,"source":"Search","visit_duration":null,"visits":3}`, day.Load())
+	if got := f.snapshotRows(t, "source_daily"); !reflect.DeepEqual(got, []string{want}) {
+		t.Fatalf("projected report = %v, want %s", got, want)
+	}
+	before := f.published()
+	for i, want := range []string{"total row count", "projected column"} {
+		phase.Store(int32(i + 1))
+		if _, err := f.syncer.Run(context.Background(), newSync(fmt.Sprintf("failed-%d", i))); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("expected %q, got %v", want, err)
+		}
+		if !reflect.DeepEqual(f.published(), before) {
+			t.Fatal("incomplete report changed the previous snapshot")
+		}
+	}
+	phase.Store(3)
+	f.run(t, "empty")
+	if got := f.snapshotRows(t, "source_daily"); !reflect.DeepEqual(got, []string{""}) {
+		t.Fatalf("a checked empty report retained in-window rows: %q", got)
 	}
 }
 

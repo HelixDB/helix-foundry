@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -17,9 +19,10 @@ import (
 )
 
 const (
-	restReportMethod = "REPORT_POST"
-	restPageBudget   = 1000
-	restConfigLimit  = 64 << 10
+	restReportMethod  = "REPORT_POST"
+	restPageBudget    = 1000
+	restMaxPageBudget = 10000
+	restConfigLimit   = 64 << 10
 )
 
 var (
@@ -33,11 +36,12 @@ var (
 // restSettings are a declarative read from one HTTPS origin. Authentication
 // goes in Source.Secret, never in the definition.
 type restSettings struct {
-	URL    string      `json:"url"`
-	Auth   string      `json:"auth"`
-	Root   restStream  `json:"root"`
-	Child  *restStream `json:"child,omitempty"`
-	Window *restWindow `json:"window,omitempty"`
+	URL          string      `json:"url"`
+	Auth         string      `json:"auth"`
+	Root         restStream  `json:"root"`
+	Child        *restStream `json:"child,omitempty"`
+	Window       *restWindow `json:"window,omitempty"`
+	RequestLimit int         `json:"request_limit,omitempty"`
 }
 
 type restStream struct {
@@ -51,11 +55,27 @@ type restStream struct {
 	CursorParam string            `json:"cursor_param,omitempty"`
 	Query       map[string]string `json:"query,omitempty"`
 	Body        json.RawMessage   `json:"body,omitempty"`
+	Project     map[string]string `json:"project,omitempty"`
+	Pagination  *restPagination   `json:"pagination,omitempty"`
+	TotalRows   string            `json:"total_rows,omitempty"`
+	SkipMissing bool              `json:"skip_missing,omitempty"`
+}
+
+type restPagination struct {
+	CursorParams         map[string]string `json:"cursor_params,omitempty"`
+	HasMore              string            `json:"has_more,omitempty"`
+	AllowBoundaryOverlap bool              `json:"allow_boundary_overlap,omitempty"`
+	PageParam            string            `json:"page_param,omitempty"`
+	PagePath             string            `json:"page_path,omitempty"`
+	TotalPages           string            `json:"total_pages,omitempty"`
 }
 
 type restWindow struct {
-	Days   int    `json:"days"`
-	Column string `json:"column"`
+	Days          int    `json:"days"`
+	Column        string `json:"column"`
+	Timezone      string `json:"timezone,omitempty"`
+	CompletedDays bool   `json:"completed_days,omitempty"`
+	location      *time.Location
 }
 
 type restKind struct{ http *http.Client }
@@ -83,6 +103,9 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 	if s.Auth != "bearer" && s.Auth != "basic" {
 		return s, invalid("set REST auth to bearer or basic")
 	}
+	if s.RequestLimit < 0 || s.RequestLimit > restMaxPageBudget {
+		return s, invalid("REST request_limit must not exceed %d pages", restMaxPageBudget)
+	}
 	if err := s.Root.validate(nil); err != nil {
 		return s, err
 	}
@@ -94,24 +117,32 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 			return s, err
 		}
 		for _, key := range s.Root.Key {
-			if slices.Contains(c.Key, "parent_"+key) || slices.Contains(c.Columns, "parent_"+key) {
+			if slices.Contains(c.Key, "parent_"+key) || slices.Contains(c.columnNames(), "parent_"+key) {
 				return s, invalid("REST child parent key columns must not be supplied")
 			}
 		}
 	}
 	if w := s.Window; w != nil {
+		columns := s.Root.columnNames()
 		if w.Days < 1 || w.Days > 366 || !restName.MatchString(w.Column) ||
-			len(s.Root.Columns) > 0 && !slices.Contains(s.Root.Columns, w.Column) {
+			len(columns) > 0 && !slices.Contains(columns, w.Column) {
 			return s, invalid("set a REST window of 1–366 days and its output date column")
 		}
+		w.location = time.UTC
+		if w.Timezone != "" {
+			w.location, err = time.LoadLocation(w.Timezone)
+			if err != nil || w.Timezone == "Local" {
+				return s, invalid("set a REST window timezone to an IANA timezone name")
+			}
+		}
 		// Demand both bounds in the request, not just in the response check.
-		bounds := restBounds{from: "{from}", to: "{to}"}
+		bounds := restBounds{from: "{from}", to: "{to}", through: "{through}"}
 		for _, value := range s.Root.Query {
 			bounds.string(value)
 		}
 		bounds.body(s.Root.Body)
 		if !bounds.foundFrom || !bounds.foundTo {
-			return s, invalid("the REST root query or body needs both {from} and {to} window bounds")
+			return s, invalid("the REST root query or body needs {from} and {to} or {through} window bounds")
 		}
 		if s.Child != nil && len(s.Root.Key) != 1 {
 			return s, invalid("REST windows with a child table require a single parent key column")
@@ -121,13 +152,25 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 }
 
 func (s restStream) validate(parentKey []string) error {
-	if !restName.MatchString(s.Name) || len(s.Key) == 0 || !restNames(s.Key) || !restNames(s.Columns) {
+	columns := s.columnNames()
+	if !restName.MatchString(s.Name) || len(s.Key) == 0 || !restNames(s.Key) || !restNames(columns) {
 		return invalid("give each REST table a name and a non-empty key of unique column names")
 	}
-	for _, col := range s.Key {
-		if len(s.Columns) > 0 && !slices.Contains(s.Columns, col) {
-			return invalid("REST array rows must name every key column")
+	if len(s.Columns) != 0 && len(s.Project) != 0 {
+		return invalid("REST columns and project cannot be used together")
+	}
+	for _, path := range s.Project {
+		if path == "" {
+			return invalid("REST projected columns need a response row path")
 		}
+	}
+	for _, col := range s.Key {
+		if len(columns) > 0 && !slices.Contains(columns, col) {
+			return invalid("REST mapped rows must name every key column")
+		}
+	}
+	if s.SkipMissing && len(parentKey) == 0 {
+		return invalid("REST skip_missing applies only to child reads")
 	}
 	if !strings.HasPrefix(s.Path, "/") {
 		return invalid("REST endpoints must be paths on the configured origin")
@@ -154,6 +197,23 @@ func (s restStream) validate(parentKey []string) error {
 	if _, used := s.Query[s.CursorParam]; s.CursorParam != "" && used {
 		return invalid("the REST cursor parameter must not also be in the fixed query")
 	}
+	if p := s.Pagination; p != nil {
+		paged := p.PageParam != "" || p.PagePath != "" || p.TotalPages != ""
+		cursored := len(p.CursorParams) != 0 || p.HasMore != "" || p.AllowBoundaryOverlap
+		if s.CursorParam != "" || paged == cursored ||
+			paged && (p.PageParam == "" || p.PagePath == "" || p.TotalPages == "") ||
+			cursored && (len(p.CursorParams) == 0 || p.HasMore == "") {
+			return invalid("choose one complete REST pagination mode")
+		}
+		if _, used := s.Query[p.PageParam]; paged && used {
+			return invalid("the REST page parameter must not also be in the fixed query")
+		}
+		for name, path := range p.CursorParams {
+			if _, used := s.Query[name]; name == "" || path == "" || used {
+				return invalid("REST cursor parameters need unique non-fixed query names and response paths")
+			}
+		}
+	}
 	switch s.Method {
 	case "", http.MethodGet:
 		if len(s.Body) == 0 {
@@ -166,6 +226,13 @@ func (s restStream) validate(parentKey []string) error {
 		}
 	}
 	return invalid("REST supports GET without a body or an explicitly read-only root REPORT_POST with a JSON object")
+}
+
+func (s restStream) columnNames() []string {
+	if len(s.Project) != 0 {
+		return slices.Sorted(maps.Keys(s.Project))
+	}
+	return s.Columns
 }
 
 func restNames(names []string) bool {
@@ -203,11 +270,11 @@ func RESTWindowed(settings json.RawMessage) bool {
 }
 
 func (s restSettings) tables() []Table {
-	root := Table{Name: s.Root.Name, PrimaryKey: s.Root.Key, Columns: restColumns(s.Root.Columns)}
+	root := Table{Name: s.Root.Name, PrimaryKey: s.Root.Key, Columns: restColumns(s.Root.columnNames())}
 	if s.Child == nil {
 		return []Table{root}
 	}
-	child := Table{Name: s.Child.Name, Columns: restColumns(s.Child.Columns)}
+	child := Table{Name: s.Child.Name, Columns: restColumns(s.Child.columnNames())}
 	for _, key := range root.PrimaryKey {
 		column := "parent_" + key
 		child.PrimaryKey = append(child.PrimaryKey, column)
@@ -239,7 +306,8 @@ func (k *restKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 	}
 	// Probe one root page and (if there is a parent) one child page.
 	r := k.read(src, s)
-	rows, _, err := r.page(ctx, s.Root, s.Root.Path, "")
+	page, err := r.page(ctx, s.Root, s.Root.Path, 1, nil)
+	rows := page.rows
 	if err != nil {
 		return Discovery{}, err
 	}
@@ -255,11 +323,11 @@ func (k *restKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 		if err != nil {
 			return Discovery{}, err
 		}
-		children, _, err := r.page(ctx, *s.Child, target, "")
+		page, err := r.page(ctx, *s.Child, target, 1, nil)
 		if err != nil {
 			return Discovery{}, err
 		}
-		for _, child := range children {
+		for _, child := range page.rows {
 			if err := child.withParent(s.Root.Key, rows[0]); err != nil {
 				return Discovery{}, err
 			}
@@ -385,7 +453,13 @@ type restRead struct {
 func (k *restKind) read(src Source, s restSettings) restRead {
 	r := restRead{k: k, src: src, settings: s}
 	if s.Window != nil {
-		r.to = time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 1)
+		y, m, d := time.Now().In(s.Window.location).Date()
+		// Store calendar labels at UTC midnight, like the snapshot writer's
+		// date-only columns. The timezone picks the dates, not the instants.
+		r.to = time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+		if !s.Window.CompletedDays {
+			r.to = r.to.AddDate(0, 0, 1)
+		}
 		r.from = r.to.AddDate(0, 0, -s.Window.Days)
 	}
 	return r
@@ -394,7 +468,7 @@ func (k *restKind) read(src Source, s restSettings) restRead {
 func (r restRead) checkDate(raw json.RawMessage) error {
 	date := restScalar(raw)
 	at, err := time.Parse(time.DateOnly, date)
-	if err != nil {
+	if err != nil && r.settings.Window.Timezone == "" {
 		at, err = time.Parse(time.RFC3339, date)
 	}
 	if err != nil || at.Before(r.from) || !at.Before(r.to) {
@@ -404,14 +478,25 @@ func (r restRead) checkDate(raw json.RawMessage) error {
 }
 
 func (r *restRead) walk(ctx context.Context, stream restStream, path string, emit func(restRow) error) error {
-	cursor := ""
+	var cursor url.Values
+	var previous restRow
+	var totalPages, totalRows int
+	overlap := stream.Pagination != nil && stream.Pagination.AllowBoundaryOverlap
 	cursors, keys := map[string]bool{}, map[[16]byte]bool{}
-	for {
-		rows, next, err := r.page(ctx, stream, path, cursor)
+	for number := 1; ; number++ {
+		page, err := r.page(ctx, stream, path, number, cursor)
 		if err != nil {
 			return err
 		}
-		for _, row := range rows {
+		if number == 1 {
+			totalRows, totalPages = page.totalRows, page.totalPages
+		} else if page.totalRows != totalRows {
+			return invalid("REST total row count changed during pagination")
+		} else if page.totalPages != totalPages {
+			return invalid("REST total page count changed during pagination")
+		}
+		var last restRow
+		for i, row := range page.rows {
 			values := make(map[string]any, len(stream.Key))
 			for _, col := range stream.Key {
 				values[col] = row[col]
@@ -421,29 +506,55 @@ func (r *restRead) walk(ctx context.Context, stream restStream, path string, emi
 				return invalid("REST response has an invalid key")
 			}
 			if keys[key] {
+				if overlap && i == 0 && maps.EqualFunc(previous, row, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }) {
+					continue
+				}
 				return invalid("REST response repeats a row key")
 			}
 			keys[key] = true
+			if overlap && i == len(page.rows)-1 {
+				last = maps.Clone(row) // A child writer may add parent columns.
+			}
 			if err := emit(row); err != nil {
 				return err
 			}
 		}
-		if next == "" {
+		previous = last
+		if totalRows >= 0 && (len(keys) > totalRows || !page.more && len(keys) != totalRows) {
+			return invalid("REST total row count does not match the read")
+		}
+		if !page.more {
 			return nil
 		}
-		if cursors[next] {
-			return invalid("REST pagination repeats a cursor")
+		if next := page.cursor.Encode(); next != "" {
+			if cursors[next] {
+				return invalid("REST pagination repeats a cursor")
+			}
+			cursors[next] = true
 		}
-		cursors[next], cursor = true, next
+		cursor = page.cursor
 	}
 }
 
-func (r *restRead) page(ctx context.Context, s restStream, path, cursor string) ([]restRow, string, error) {
-	if r.pages >= restPageBudget {
-		return nil, "", invalid("REST page budget exhausted before the read finished")
+type restPage struct {
+	rows       []restRow
+	cursor     url.Values
+	more       bool
+	totalRows  int
+	totalPages int
+}
+
+func (r *restRead) page(ctx context.Context, s restStream, path string, number int, cursor url.Values) (restPage, error) {
+	page := restPage{totalRows: -1}
+	limit := r.settings.RequestLimit
+	if limit == 0 {
+		limit = restPageBudget
+	}
+	if r.pages >= limit {
+		return page, invalid("REST page budget exhausted before the read finished")
 	}
 	r.pages++
-	bounds := restBounds{from: r.from.Format(time.DateOnly), to: r.to.Format(time.DateOnly)}
+	bounds := restBounds{from: r.from.Format(time.DateOnly), to: r.to.Format(time.DateOnly), through: r.to.AddDate(0, 0, -1).Format(time.DateOnly)}
 	q := url.Values{}
 	for name, value := range s.Query {
 		if r.settings.Window != nil {
@@ -451,8 +562,9 @@ func (r *restRead) page(ctx context.Context, s restStream, path, cursor string) 
 		}
 		q.Set(name, value)
 	}
-	if cursor != "" {
-		q.Set(s.CursorParam, cursor)
+	maps.Copy(q, cursor)
+	if p := s.Pagination; p != nil && p.PageParam != "" {
+		q.Set(p.PageParam, strconv.Itoa(number))
 	}
 	target := r.settings.URL + path
 	if len(q) > 0 {
@@ -485,65 +597,130 @@ func (r *restRead) page(ctx context.Context, s restStream, path, cursor string) 
 	})
 	switch {
 	case ctx.Err() != nil:
-		return nil, "", ctx.Err()
+		return page, ctx.Err()
 	case errors.Is(err, ErrPrivateAddress):
-		return nil, "", invalid("REST destination is not public")
+		return page, invalid("REST destination is not public")
 	case err != nil:
 		// Transport errors can include the full URL, including query values
 		// and provider cursors. Do not copy them into the sync status.
-		return nil, "", refused(nil, "REST request could not be completed")
+		return page, refused(nil, "REST request could not be completed")
 	case status == http.StatusTooManyRequests || status == http.StatusForbidden && (header.Get("Retry-After") != "" || spent(header)):
 		lift := rateLimitOf(header)
 		if lift == nil {
 			lift = &RateLimitError{Until: time.Now().Add(time.Minute)}
 		}
-		return nil, "", refused(lift, "REST source rate limited the read")
+		return page, refused(lift, "REST source rate limited the read")
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return nil, "", rejectedCredential("REST source", nil, "REST source denied access; check the credential and read scope")
+		return page, rejectedCredential("REST source", nil, "REST source denied access; check the credential and read scope")
+	case status == http.StatusNotFound && s.SkipMissing && number == 1:
+		return page, nil
 	case status != http.StatusOK:
-		return nil, "", refused(nil, "REST read returned HTTP %d", status)
+		return page, refused(nil, "REST read returned HTTP %d", status)
 	case len(response) >= maxPageBytes || !json.Valid(response):
-		return nil, "", invalid("REST response is not a complete JSON page within the size limit")
+		return page, invalid("REST response is not a complete JSON page within the size limit")
 	}
 	var raw []json.RawMessage
 	if json.Unmarshal(restValue(response, s.Rows), &raw) != nil || raw == nil {
-		return nil, "", invalid("REST response did not contain the configured rows array")
+		return page, invalid("REST response did not contain the configured rows array")
 	}
-	rows := make([]restRow, 0, len(raw))
+	page.rows = make([]restRow, 0, len(raw))
 	for _, item := range raw {
 		var row restRow
-		if len(s.Columns) == 0 {
-			if json.Unmarshal(item, &row) != nil || row == nil {
-				return nil, "", invalid("REST response row is not a JSON object")
+		switch {
+		case len(s.Project) > 0:
+			row = make(restRow, len(s.Project))
+			for column, path := range s.Project {
+				value := restValue(item, path)
+				if value == nil {
+					return page, invalid("REST response is missing a projected column")
+				}
+				row[column] = value
 			}
-		} else {
+		case len(s.Columns) > 0:
 			var values []json.RawMessage
 			if json.Unmarshal(item, &values) != nil || len(values) != len(s.Columns) {
-				return nil, "", invalid("REST response row does not match the configured array columns")
+				return page, invalid("REST response row does not match the configured array columns")
 			}
 			row = make(restRow, len(values))
 			for i, column := range s.Columns {
 				row[column] = values[i]
 			}
+		default:
+			if json.Unmarshal(item, &row) != nil || row == nil {
+				return page, invalid("REST response row is not a JSON object")
+			}
 		}
 		for _, column := range s.Key {
 			if restScalar(row[column]) == "" {
-				return nil, "", invalid("REST response has a missing or invalid key")
+				return page, invalid("REST response has a missing or invalid key")
 			}
 		}
-		rows = append(rows, row)
+		page.rows = append(page.rows, row)
 	}
-	var next string
-	if s.CursorPath != "" {
+	if err := page.pagination(s, response, number); err != nil {
+		return page, err
+	}
+	if s.TotalRows != "" {
+		page.totalRows = restCount(response, s.TotalRows)
+		if page.totalRows < 0 || len(page.rows) > page.totalRows || number == 1 && !page.more && len(page.rows) != page.totalRows {
+			return page, invalid("REST total row count is missing, invalid, or does not match the read")
+		}
+	}
+	return page, nil
+}
+
+func (page *restPage) pagination(s restStream, response json.RawMessage, number int) error {
+	switch p := s.Pagination; {
+	case p != nil && p.PageParam != "":
+		page.totalPages = restCount(response, p.TotalPages)
+		if restCount(response, p.PagePath) != number || page.totalPages < 0 ||
+			number > page.totalPages && !(number == 1 && page.totalPages == 0 && len(page.rows) == 0) ||
+			len(page.rows) == 0 && (page.totalPages > 1 || number > 1) {
+			return invalid("REST response does not match the requested page number or total pages")
+		}
+		page.more = number < page.totalPages
+	case p != nil:
+		switch string(restValue(response, p.HasMore)) {
+		case "false":
+			return nil
+		case "true":
+		default:
+			return invalid("REST pagination requires a boolean has_more marker")
+		}
+		page.cursor = make(url.Values, len(p.CursorParams))
+		size := 0
+		for param, path := range p.CursorParams {
+			value := restScalar(restValue(response, path))
+			if value == "" || len(value) > 4096-size {
+				return invalid("REST pagination requires a valid cursor in every configured field")
+			}
+			size += len(value)
+			page.cursor.Set(param, value)
+		}
+		page.more = true
+	case s.CursorPath != "":
 		token := restValue(response, s.CursorPath)
 		if string(token) != "null" {
-			next = restScalar(token)
+			next := restScalar(token)
 			if next == "" || len(next) > 4096 {
-				return nil, "", invalid("REST pagination requires a valid cursor or explicit null")
+				return invalid("REST pagination requires a valid cursor or explicit null")
 			}
+			page.more = true
+			page.cursor = url.Values{s.CursorParam: {next}}
 		}
 	}
-	return rows, next, nil
+	return nil
+}
+
+// Counts and page numbers are non-negative JSON integers, not strings or null.
+func restCount(value json.RawMessage, path string) int {
+	raw := restValue(value, path)
+	if len(raw) != 0 && raw[0] >= '0' && raw[0] <= '9' {
+		if n, err := strconv.Atoi(string(raw)); err == nil {
+			return n
+		}
+	}
+	return -1
 }
 
 func restValue(value json.RawMessage, path string) json.RawMessage {
@@ -551,11 +728,20 @@ func restValue(value json.RawMessage, path string) json.RawMessage {
 		return value
 	}
 	for _, segment := range strings.Split(path, ".") {
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(value, &fields) != nil {
-			return nil
+		if len(value) > 0 && value[0] == '[' {
+			i, err := strconv.Atoi(segment)
+			var items []json.RawMessage
+			if err != nil || i < 0 || json.Unmarshal(value, &items) != nil || i >= len(items) {
+				return nil
+			}
+			value = items[i]
+		} else {
+			var fields map[string]json.RawMessage
+			if json.Unmarshal(value, &fields) != nil {
+				return nil
+			}
+			value = fields[segment]
 		}
-		value = fields[segment]
 	}
 	return value
 }
@@ -563,7 +749,7 @@ func restValue(value json.RawMessage, path string) json.RawMessage {
 // Bounds replace whole values, never keys, substrings or fixed numbers in a
 // report. The same walk validates that the prepared request uses both bounds.
 type restBounds struct {
-	from, to           string
+	from, to, through  string
 	foundFrom, foundTo bool
 }
 
@@ -575,6 +761,9 @@ func (b *restBounds) string(value string) string {
 	case "{to}":
 		b.foundTo = true
 		return b.to
+	case "{through}":
+		b.foundTo = true
+		return b.through
 	default:
 		return value
 	}

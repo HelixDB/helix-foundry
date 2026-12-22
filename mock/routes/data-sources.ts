@@ -10821,25 +10821,33 @@ const apolloScopes: Record<string, string> = {
   tasks: "api/v1/tasks/search",
 };
 
+function restOutputColumns(table: { columns?: string[]; project?: object }) {
+  const projected = Object.keys(table.project || {});
+  return projected.length ? projected.sort() : table.columns || [];
+}
+
 // Mock only: no outbound requests; the fixture has one row per table.
 function restTables(definitionJson = "{}") {
   const { root, child } = JSON.parse(definitionJson);
   const primaryKey = child
     ? root.key.map((key: string) => "parent_" + key)
     : [];
-  return [
-    object(root.name, root.key, root.columns || root.key, 1),
-    ...(child
-      ? [
-          object(
-            child.name,
-            [...primaryKey, ...child.key],
-            [...primaryKey, ...(child.columns || child.key)],
-            1,
-          ),
-        ]
-      : []),
+  const rootColumns = restOutputColumns(root);
+  const tables = [
+    object(root.name, root.key, rootColumns.length ? rootColumns : root.key, 1),
   ];
+  if (child) {
+    const childColumns = restOutputColumns(child);
+    tables.push(
+      object(
+        child.name,
+        [...primaryKey, ...child.key],
+        [...primaryKey, ...(childColumns.length ? childColumns : child.key)],
+        1,
+      ),
+    );
+  }
+  return tables;
 }
 
 // apollo.go's Discover, in its words. A key containing "deactivated" is of
@@ -12382,23 +12390,29 @@ export function discover(
   }
   if ("rest" in s) {
     const { root, child } = JSON.parse(s.rest.definitionJson || "{}");
-    const refs = child
-      ? {
-          [child.name]: root.key.map((key: string) => ({
+    const tables = restTables(s.rest.definitionJson).map(({ name, key }) => {
+      const isRoot = name === root.name;
+      const foreignKeys: ConnectorForeignKey[] = isRoot
+        ? []
+        : root.key.map((key: string) => ({
             column: "parent_" + key,
             referencedTable: root.name,
             referencedColumn: key,
-          })),
-        }
-      : {};
-    return {
-      discovery: apiDiscovery(
-        restTables(s.rest.definitionJson),
-        refs,
-        () => true,
-      ),
-      settings: s,
-    };
+          }));
+      const columns = restOutputColumns(isRoot ? root : child);
+      return {
+        name,
+        primaryKey: key,
+        foreignKeys,
+        ...(columns.length > 0 && {
+          columns: [
+            ...columns.map((name) => ({ name })),
+            ...foreignKeys.map(({ column: name }) => ({ name })),
+          ],
+        }),
+      };
+    });
+    return { discovery: { tables }, settings: s };
   }
   if ("apollo" in s) {
     const d = discoverApollo(src.secret);

@@ -34,7 +34,7 @@ func TestRESTCredentialStaysWithOrigin(t *testing.T) {
 	config := func(origin, key string) *foundryv1.ConnectorConfig {
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Rest{
 			Rest: &foundryv1.RESTConnectorConfig{
-				DefinitionJson: `{"url":"` + origin + `","auth":"bearer","root":{"name":"tickets","path":"/tickets","rows":"data","key":["id"]}}`,
+				DefinitionJson: `{"url":"` + origin + `","auth":"bearer","request_limit":2000,"root":{"name":"tickets","path":"/tickets","rows":"data","key":["id"],"pagination":{"cursor_params":{"cursor":"next.cursor","cursor_id":"next.id"},"has_more":"has_more"}}}`,
 				Credential:     key,
 			},
 		}}
@@ -49,6 +49,7 @@ func TestRESTCredentialStaysWithOrigin(t *testing.T) {
 	c := created.GetConnector()
 	stored := c.GetConfig().GetRest()
 	if stored == nil || stored.GetCredential() != "" ||
+		!strings.Contains(stored.GetDefinitionJson(), `"cursor_id":"next.id"`) ||
 		strings.Contains(stored.GetDefinitionJson(), "synthetic-read-key") || c.GetSecretHint() != "Configured" {
 		t.Fatal("REST credential leaked or settings were lost")
 	}
