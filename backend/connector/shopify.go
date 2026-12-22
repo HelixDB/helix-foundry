@@ -269,19 +269,25 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	}
 	report := shopifySessionsTable()
 	reason := why[report.Name]
-	if reason == "" && !src.ForSync {
+	if reason == "" {
 		last := shopifyLastCompleteDay(time.Now())
 		if err := c.sessions(ctx, last.AddDate(0, 0, -1), last, func(_ string, row map[string]any) error {
+			if src.ForSync {
+				return nil
+			}
 			raw, err := json.Marshal(row)
 			if err == nil {
 				report.Preview = append(report.Preview, raw)
 			}
 			return err
 		}); err != nil {
-			if !shopifyReportDenied(err) {
+			// A sync may not select the report. When selected, the actual
+			// read checks the requested data and surfaces any error.
+			if shopifyReportDenied(err) {
+				reason = shopifyReportAccess
+			} else if !src.ForSync {
 				return Discovery{}, err
 			}
-			reason = shopifyReportAccess
 		}
 	}
 	if reason == "" {

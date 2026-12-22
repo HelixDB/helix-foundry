@@ -746,9 +746,10 @@ func TestShopifySessionsReport(t *testing.T) {
 	day := func(offset int) string { return start.AddDate(0, 0, offset).Format(time.DateOnly) }
 	last := historyDays - 1
 	initialCalls := len(s.reportWindows)
-	if len(initial) != historyDays || initialCalls != 25 || s.reportWindows[0] != [2]string{day(0), day(30)} ||
-		s.reportWindows[24] != [2]string{day(744), day(last)} {
-		t.Fatalf("initial report has %d rows, windows = %v; want %d rows across 25 windows", len(initial), s.reportWindows, historyDays)
+	probe := [2]string{day(last - 1), day(last)}
+	if len(initial) != historyDays || initialCalls != 26 || s.reportWindows[0] != probe ||
+		s.reportWindows[1] != [2]string{day(0), day(30)} || s.reportWindows[25] != [2]string{day(744), day(last)} {
+		t.Fatalf("initial report has %d rows, windows = %v; want %d rows across 25 windows plus the probe", len(initial), s.reportWindows, historyDays)
 	}
 
 	// Simulate a cursor from the day before yesterday without advancing wall time.
@@ -764,13 +765,13 @@ func TestShopifySessionsReport(t *testing.T) {
 		t.Fatalf("routine mode = %s", res.Mode)
 	}
 	good := f.snapshotRows(t, table)
-	if want := [][2]string{{day(last - 2), day(last)}}; len(good) != historyDays ||
+	if want := [][2]string{probe, {day(last - 2), day(last)}}; len(good) != historyDays ||
 		!slices.Contains(good, fmt.Sprintf(`{"day":%q,"sessions":8}`, day(last-2))) ||
 		!slices.Equal(s.reportWindows[initialCalls:], want) || !slices.Contains(good, fmt.Sprintf(`{"day":%q,"sessions":4}`, day(0))) {
 		t.Fatalf("routine report has %d rows, windows = %v; want old rows, a corrected overlap bucket and %v", len(good), s.reportWindows[initialCalls:], want)
 	}
 
-	s.failReportAt = s.reportCalls + 2
+	s.failReportAt = s.reportCalls + 3
 	full := newSync("failed-full")
 	full.Mode = model.ConnectorSyncFull
 	stored := string(conn.ChangeCursor)
@@ -779,6 +780,18 @@ func TestShopifySessionsReport(t *testing.T) {
 	}
 	if got := f.snapshotRows(t, table); !slices.Equal(got, good) || string(conn.ChangeCursor) != stored || s.reportCalls != s.failReportAt {
 		t.Fatalf("failed full read changed the last good rows or cursor, or did not reach the later window")
+	}
+}
+
+func TestShopifySessionsReportDeniedWithOtherTables(t *testing.T) {
+	s := &shopifyFakeStore{
+		reports: true, reportMode: "denied",
+		products: map[int]shopifyObject{1: {"Mug", time.Now()}},
+	}
+	f := shopifyFixture(t, "pro", s)
+	f.run(t, "missing-report-approval")
+	if f.store.tables["products"] == nil || f.store.tables["daily_sessions"] != nil || s.reportCalls != 1 {
+		t.Fatalf("want products to sync, sessions to be unavailable and one access probe; report calls = %d", s.reportCalls)
 	}
 }
 
@@ -792,7 +805,7 @@ func TestShopifySessionsReportFailures(t *testing.T) {
 		t.Fatal("sync did not publish the daily sessions report")
 	}
 	first := f.snapshotRows(t, table)
-	if len(first) != 2 || s.reportCalls != 1 || !strings.Contains(strings.Join(first, ""), `"sessions":4`) {
+	if len(first) != 2 || s.reportCalls != 2 || !strings.Contains(strings.Join(first, ""), `"sessions":4`) {
 		t.Fatalf("initial report = %v, calls = %d", first, s.reportCalls)
 	}
 	s.reportMode = "changed"
@@ -820,6 +833,9 @@ func TestShopifySessionsReportFailures(t *testing.T) {
 		}
 		if s.reports {
 			before++
+			if mode != "denied" {
+				before++
+			}
 		}
 		if s.reportCalls != before {
 			t.Errorf("%s: got %d calls after %d", mode, s.reportCalls, before)
