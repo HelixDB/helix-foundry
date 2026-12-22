@@ -584,15 +584,12 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 		return out, &Failure{Message: "The thread's transcript can't be read", Permanent: true, Err: err}
 	}
 	t.all = all
+	if t.tools, err = modelTools(offered); err != nil {
+		return out, err
+	}
 	fixed := len(t.system())
-	for _, tool := range offered {
-		schema, err := json.Marshal(tool.InputSchema)
-		if err != nil {
-			return out, err
-		}
-		schema = withoutWorkflowRun(schema)
-		t.tools = append(t.tools, llm.Tool{Name: tool.Name, Description: tool.Description, InputSchema: schema})
-		fixed += len(tool.Name) + len(tool.Description) + len(schema)
+	for _, tool := range t.tools {
+		fixed += len(tool.Name) + len(tool.Description) + len(tool.InputSchema)
 	}
 	t.fixedTokens = fixed / 4
 	t.budget = r.Cfg.ContextTokens
@@ -607,8 +604,6 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 		}
 		t.budget = min(t.budget, room)
 	}
-	// One order every call, so the cached prefix holds.
-	slices.SortFunc(t.tools, func(a, b llm.Tool) int { return strings.Compare(a.Name, b.Name) })
 	if err := t.event(ctx, Started{Model: cmp.Or(turn.Model, ask.Name), Attempt: turn.Attempts}); err != nil {
 		return out, err
 	}
@@ -637,6 +632,23 @@ func serve(session integration.Session, allowed map[string]bool, own func(*mcp.S
 		return nil, nil, err
 	}
 	return client, offered, nil
+}
+
+// modelTools is offered as the model is shown it on every call of a turn:
+// each tool's schema without use_case_run_id (withoutWorkflowRun), in one
+// order, by name, so the cached prefix holds. EvalFirstRequest shows it the
+// same.
+func modelTools(offered map[string]*mcp.Tool) ([]llm.Tool, error) {
+	var tools []llm.Tool
+	for _, tool := range offered {
+		schema, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			return nil, err
+		}
+		tools = append(tools, llm.Tool{Name: tool.Name, Description: tool.Description, InputSchema: withoutWorkflowRun(schema)})
+	}
+	slices.SortFunc(tools, func(a, b llm.Tool) int { return strings.Compare(a.Name, b.Name) })
+	return tools, nil
 }
 
 // toolServer is a server of the session's tools, and own's (nil for none),
