@@ -1,0 +1,168 @@
+/* Subgraph plans: how Generate and the new-ontology wizard ask how to
+   draft, Add and Redraft's fields, and the source grid (plan-sources.tsx),
+   a column of checkboxes per subgraph. */
+.on-generate-modes {
+  display: grid;
+  justify-items: start;
+  gap: var(--hf-space-2);
+}
+.on-generate-modes > .on-card {
+  justify-self: stretch;
+}
+.on-generate-modes p {
+  margin: 0;
+}
+.on-plan-fields {
+  display: grid;
+  grid-template-columns: minmax(160px, 260px) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--hf-space-1) var(--hf-space-2);
+}
+.on-plan-fields .hf-field {
+  margin-top: 0;
+}
+.on-plan-fields > .checkbox {
+  align-self: center;
+  margin-top: 24px;
+}
+.on-plan-fields input[aria-invalid="true"] {
+  border-color: var(--hf-danger);
+}
+@media (max-width: 640px) {
+  .on-plan-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .on-plan-fields > .checkbox {
+    margin-top: 0;
+  }
+}
+.on-plan-sources .hf-grid-wrap {
+  border: 0;
+  border-radius: 0 0 var(--hf-radius-lg) var(--hf-radius-lg);
+}
+.on-plan-sources + .on-error-text {
+  display: block;
+  padding: var(--hf-space-1) var(--hf-space-2);
+}
+.on-plan-column {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.on-plan-hue {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+}
+
+/* The plan page (plan.tsx): a proposed plan's subgraph cards and run
+   settings, a running plan's lanes, and the hold's actions. */
+.on-plan-intro {
+  margin: 0;
+}
+.on-plan-entries {
+  display: grid;
+}
+.on-plan-entry {
+  display: grid;
+  gap: var(--hf-space-1);
+  padding: var(--hf-space-2) 0;
+  border-top: 1px solid var(--hf-border);
+}
+.on-plan-entry:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.on-plan-entry:last-child {
+  padding-bottom: 0;
+}
+.on-plan-entry p {
+  margin: 0;
+}
+.on-plan-entry-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hf-space-1);
+}
+.on-plan-entry-actions {
+  display: inline-flex;
+  margin-left: auto;
+}
+.on-plan-left-out {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: var(--hf-space-2);
+}
+.on-plan-run {
+  display: grid;
+  justify-items: start;
+  gap: var(--hf-space-1);
+}
+.on-plan-run p {
+  margin: 0;
+}
+.on-plan-ceiling {
+  max-width: 280px;
+  margin-top: 0;
+}
+.on-plan-ceiling input[aria-invalid="true"] {
+  border-color: var(--hf-danger);
+}
+.on-plan-hold-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--hf-space-1);
+}
+.on-plan-lanes {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.on-plan-lane {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(120px, auto);
+  align-items: center;
+  gap: var(--hf-space-1) var(--hf-space-2);
+  padding: 10px 0;
+  border-top: 1px solid var(--hf-border);
+}
+.on-plan-lane:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.on-plan-lane:last-child {
+  padding-bottom: 0;
+}
+.on-plan-lane-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--hf-space-1);
+  min-width: 0;
+}
+.on-plan-lane-main p {
+  flex-basis: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.on-plan-lane-link {
+  justify-self: end;
+  font-size: var(--hf-text-sm);
+}
+.on-plan-made {
+  margin: var(--hf-space-2) 0 0;
+}
+@media (max-width: 640px) {
+  .on-plan-lane {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .on-plan-lane > .hf-status,
+  .on-plan-lane-link {
+    grid-column: 2;
+    justify-self: start;
+  }
+}

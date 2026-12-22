@@ -217,6 +217,10 @@ func (u Unimplemented) GetConnector(context.Context, string, string) (*model.Con
 	u.unimplemented("GetConnector")
 	return nil, nil
 }
+func (u Unimplemented) GetConnectorName(context.Context, string, string) (string, error) {
+	u.unimplemented("GetConnectorName")
+	return "", nil
+}
 func (u Unimplemented) ListConnectors(context.Context, string) ([]*model.Connector, error) {
 	u.unimplemented("ListConnectors")
 	return nil, nil
@@ -2806,4 +2810,69 @@ func (u Unimplemented) SweepFoundryAuditEvents(context.Context, time.Time, int) 
 func (u Unimplemented) PurgeDeletedWorkspacesAudit(context.Context, int) (int, error) {
 	u.unimplemented("PurgeDeletedWorkspacesAudit")
 	return 0, nil
+}
+
+func (u Unimplemented) GetOntologyPlan(context.Context, string, string) (*model.OntologyPlan, error) {
+	u.unimplemented("GetOntologyPlan")
+	return nil, nil
+}
+
+func (u Unimplemented) LiveOntologyPlan(context.Context, string) (*model.OntologyPlan, error) {
+	u.unimplemented("LiveOntologyPlan")
+	return nil, nil
+}
+
+func (u Unimplemented) ListPlanSteps(context.Context, string) ([]*model.OntologyGeneration, error) {
+	u.unimplemented("ListPlanSteps")
+	return nil, nil
+}
+
+func (u Unimplemented) ListRunningPlans(context.Context, int) ([]*model.OntologyPlan, error) {
+	u.unimplemented("ListRunningPlans")
+	return nil, nil
+}
+
+func (u Unimplemented) ListSubgraphReviews(context.Context, string) ([]model.OntologySubgraphReview, error) {
+	u.unimplemented("ListSubgraphReviews")
+	return nil, nil
+}
+
+func (u Unimplemented) CreateOntologyPlan(context.Context, *model.OntologyPlan) error {
+	u.unimplemented("CreateOntologyPlan")
+	return nil
+}
+
+func (u Unimplemented) UpdateOntologyPlan(context.Context, model.OntologyPlanEdit) (*model.OntologyPlan, error) {
+	u.unimplemented("UpdateOntologyPlan")
+	return nil, nil
+}
+
+func (u Unimplemented) AdvanceOntologyPlan(context.Context, model.AdvanceArgs) (*model.OntologyPlan, error) {
+	u.unimplemented("AdvanceOntologyPlan")
+	return nil, nil
+}
+
+func (u Unimplemented) ExpireOntologyPlans(context.Context, time.Time) (int, error) {
+	u.unimplemented("ExpireOntologyPlans")
+	return 0, nil
+}
+
+func (u Unimplemented) VerifySubgraph(context.Context, *model.OntologySubgraphReview) error {
+	u.unimplemented("VerifySubgraph")
+	return nil
+}
+
+func (u Unimplemented) ListPlanStepResults(context.Context, string) ([]model.PlanStepResult, error) {
+	u.unimplemented("ListPlanStepResults")
+	return nil, nil
+}
+
+func (u Unimplemented) ListOntologyRateSamples(context.Context, string, int) ([]model.OntologyRateSample, error) {
+	u.unimplemented("ListOntologyRateSamples")
+	return nil, nil
+}
+
+func (u Unimplemented) ListOntologyStepRateSamples(context.Context, string, int) ([]model.OntologyRateSample, error) {
+	u.unimplemented("ListOntologyStepRateSamples")
+	return nil, nil
 }

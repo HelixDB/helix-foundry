@@ -145,6 +145,10 @@ const (
 	ActionRolePermissionsSet
 	ActionConnectorSyncCancelled
 	ActionDocumentDeepReadStarted
+	ActionOntologyPlanCreated
+	ActionOntologyPlanUpdated
+	ActionOntologyPlanRun
+	ActionOntologySubgraphVerified
 
 	actionCount
 )
@@ -295,6 +299,10 @@ var actionSpecs = [...]actionSpec{
 	ActionRolePermissionsSet:          {"role_permissions_set", AreaAccess, byAPI, "Changed what roles can do"},
 	ActionConnectorSyncCancelled:      {"connector_sync_cancelled", AreaConnectors, byAPI, "Cancelled a sync"},
 	ActionDocumentDeepReadStarted:     {"document_deep_read_started", AreaDocuments, byAPI, "Read a PDF with AI"},
+	ActionOntologyPlanCreated:         {"ontology_plan_created", AreaOntology, byAPI, "Created a subgraph plan"},
+	ActionOntologyPlanUpdated:         {"ontology_plan_updated", AreaOntology, byAPI, "Edited a subgraph plan"},
+	ActionOntologyPlanRun:             {"ontology_plan_run", AreaOntology, byAPI, "Confirmed, continued, paused or cancelled a subgraph plan"},
+	ActionOntologySubgraphVerified:    {"ontology_subgraph_verified", AreaOntology, byAPI, "Verified a subgraph"},
 }
 
 // Every action has a spec: the table is as long as the set.

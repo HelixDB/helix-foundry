@@ -114,7 +114,7 @@ type StepId = (typeof STEPS)[number];
 /** The first step left for an ontology whose setup is at `s`. */
 const first = (s: OpenSetup): StepId =>
   s.step === "draft"
-    ? s.state === "running" || s.state === "waiting"
+    ? s.state === "running" || s.state === "waiting" || s.state === "planning"
       ? "generate"
       : "sources"
     : s.step === "current"
@@ -133,11 +133,13 @@ function standing(o: OnboardingOntology): string {
     case "draft":
       return s.state === "todo"
         ? "nothing is drafted yet."
-        : s.state === "running"
-          ? `Foundry’s agent is drafting its first version now, as generation \`${s.generation.id}\`.`
-          : s.state === "waiting"
-            ? `Foundry’s agent asked questions about its first draft, generation \`${s.generation.id}\`, and waits for my answers.`
-            : `its last draft, generation \`${s.generation.id}\`, failed${s.generation.error ? `: ${s.generation.error}` : ""}.`;
+        : s.state === "planning"
+          ? `a subgraph plan drafts it step by step (plan \`${s.plan.id}\`, ${s.plan.state}); an owner or admin reviews and runs it on its page in Foundry.`
+          : s.state === "running"
+            ? `Foundry’s agent is drafting its first version now, as generation \`${s.generation.id}\`.`
+            : s.state === "waiting"
+              ? `Foundry’s agent asked questions about its first draft, generation \`${s.generation.id}\`, and waits for my answers.`
+              : `its last draft, generation \`${s.generation.id}\`, failed${s.generation.error ? `: ${s.generation.error}` : ""}.`;
     case "current":
       return `version \`${s.versionId}\` is drafted, and no version is current yet.`;
     case "load":
@@ -278,21 +280,25 @@ export function onboardingPrompt(input: OnboardingPromptInput): string {
     generate: {
       title: "Generate a draft",
       body: [
-        ...(drafting
+        ...(o?.setup.step === "draft" && o.setup.state === "planning"
           ? [
-              o?.setup.step === "draft" && o.setup.state === "waiting"
-                ? `1. Foundry’s agent asked questions about it: read generation \`${drafting.id}\`’s with \`helix_foundry_get_generation\` (\`{${ids}, "generation_id": "${drafting.id}"}\`), answer them as below, then give me its \`url\` and stop, as below.`
-                : `1. Foundry’s agent is drafting it now: read generation \`${drafting.id}\` with \`helix_foundry_get_generation\` (\`{${ids}, "generation_id": "${drafting.id}"}\`), give me its \`url\` and stop, as below.`,
+              "1. A subgraph plan drafts it in Foundry, one subgraph at a time, and refuses another draft while it runs. Don’t generate: tell me to open the ontology in Foundry to review, confirm or continue the plan, give me its `url`, and stop. Once the plan’s last version is current, go on from the load.",
             ]
-          : [
-              `1. Choose what it reads, at most ${MAX_TABLES} tables in all, synced tables, API sources and table files together. It needs at least one source: a synced table, an API source whose table has rows or, for extraction, whose \`event_source.extraction.documents\` is above 0, a table file Helix has read, or a set holding Markdown, MDX, text, a WebVTT transcript or a PDF Helix has read.`,
-              `   - \`document_set_ids\`: the sets whose documents serve the goal, at most ${MAX_GENERATION_SETS} with the API sources read by extraction. List each one: left out, it reads no documents.`,
-              "   - `connector_ids`: the connectors whose tables serve the goal. List each one: left out, it’s every connector but the API sources.",
-              `   - \`event_sources\`: \`[{"connector_id": "<API source id>", "mode": "structured"}]\` for each API source that serves the goal, read through mappings, or \`"mode": "extraction"\` for one whose pieces carry text, read by entity extraction. Extraction reads the source’s newest 500 pieces as documents of its own set, one of the ${MAX_GENERATION_SETS} sets, which \`document_set_ids\` never names; it needs the source’s \`text_field\` and \`helix_foundry_list_connectors\` to show its \`event_source.extraction.documents\` above 0. Left out, it reads none; \`connector_ids\` never names one.`,
-              '   - From documents or API sources alone, leave out `connector_ids` and send `"no_connectors": true`.',
-              `2. \`generate_ontology\`, target ${target}, payload \`{"goal": "<the goal>", "connector_ids": ["<connector id>"], "event_sources": [{"connector_id": "<API source id>", "mode": "structured"}], "document_set_ids": ["<set id>"]}\`, or from documents alone \`{"goal": "<the goal>", "no_connectors": true, "document_set_ids": ["<set id>"]}\`, or from an API source alone \`{"goal": "<the goal>", "no_connectors": true, "event_sources": [{"connector_id": "<API source id>", "mode": "structured"}]}\`, or by extraction \`{"goal": "<the goal>", "no_connectors": true, "event_sources": [{"connector_id": "<API source id>", "mode": "extraction"}]}\`. Its result is the generation. It spends on models: say so when you tell me what will run, with what it reads.`,
-              "3. Give me the generation’s `url`, from its result, and stop, as below.",
-            ]),
+          : drafting
+            ? [
+                o?.setup.step === "draft" && o.setup.state === "waiting"
+                  ? `1. Foundry’s agent asked questions about it: read generation \`${drafting.id}\`’s with \`helix_foundry_get_generation\` (\`{${ids}, "generation_id": "${drafting.id}"}\`), answer them as below, then give me its \`url\` and stop, as below.`
+                  : `1. Foundry’s agent is drafting it now: read generation \`${drafting.id}\` with \`helix_foundry_get_generation\` (\`{${ids}, "generation_id": "${drafting.id}"}\`), give me its \`url\` and stop, as below.`,
+              ]
+            : [
+                `1. Choose what it reads, at most ${MAX_TABLES} tables in all, synced tables, API sources and table files together. It needs at least one source: a synced table, an API source whose table has rows or, for extraction, whose \`event_source.extraction.documents\` is above 0, a table file Helix has read, or a set holding Markdown, MDX, text, a WebVTT transcript or a PDF Helix has read.`,
+                `   - \`document_set_ids\`: the sets whose documents serve the goal, at most ${MAX_GENERATION_SETS} with the API sources read by extraction. List each one: left out, it reads no documents.`,
+                "   - `connector_ids`: the connectors whose tables serve the goal. List each one: left out, it’s every connector but the API sources.",
+                `   - \`event_sources\`: \`[{"connector_id": "<API source id>", "mode": "structured"}]\` for each API source that serves the goal, read through mappings, or \`"mode": "extraction"\` for one whose pieces carry text, read by entity extraction. Extraction reads the source’s newest 500 pieces as documents of its own set, one of the ${MAX_GENERATION_SETS} sets, which \`document_set_ids\` never names; it needs the source’s \`text_field\` and \`helix_foundry_list_connectors\` to show its \`event_source.extraction.documents\` above 0. Left out, it reads none; \`connector_ids\` never names one.`,
+                '   - From documents or API sources alone, leave out `connector_ids` and send `"no_connectors": true`.',
+                `2. \`generate_ontology\`, target ${target}, payload \`{"goal": "<the goal>", "connector_ids": ["<connector id>"], "event_sources": [{"connector_id": "<API source id>", "mode": "structured"}], "document_set_ids": ["<set id>"]}\`, or from documents alone \`{"goal": "<the goal>", "no_connectors": true, "document_set_ids": ["<set id>"]}\`, or from an API source alone \`{"goal": "<the goal>", "no_connectors": true, "event_sources": [{"connector_id": "<API source id>", "mode": "structured"}]}\`, or by extraction \`{"goal": "<the goal>", "no_connectors": true, "event_sources": [{"connector_id": "<API source id>", "mode": "extraction"}]}\`. Its result is the generation. It spends on models: say so when you tell me what will run, with what it reads.`,
+                "3. Give me the generation’s `url`, from its result, and stop, as below.",
+              ]),
         "",
         `A draft takes 10 to 20 minutes once it is \`running\`, so don’t wait with it: once it’s under way, tell me it is, give me its \`url\` to watch it in Foundry, and stop there. When I ask you to check, call \`helix_foundry_get_generation\` with \`{${ids}, "generation_id": "<generation id>", "wait": true}\` once and tell me where it stands from its \`status\`, \`attempts\` and \`error\`; once it has ended, go on below.`,
         "",

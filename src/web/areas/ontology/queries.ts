@@ -1,5 +1,7 @@
 import type {
+  AdviseOntologyPlanRequest,
   CancelLoadResponse,
+  CreateOntologyPlanRequest,
   AnswerOntologyGenerationRequest,
   AskQuestionRequest,
   ReviseOntologyVersionRequest,
@@ -19,10 +21,17 @@ import type {
   LoadResponse,
   OntologyGeneration,
   OntologyGenerationResponse,
+  OntologyPlan,
+  OntologyPlanResponse,
   OntologyResponse,
   OntologyVersionResponse,
+  OntologyVersionSubgraphResponse,
+  PlanAdvice,
+  ProposeOntologyPlanRequest,
   QuestionResponse,
   RateQuestionRequest,
+  RunOntologyPlanRequest,
+  UpdateOntologyPlanRequest,
   ResearchCompanyResponse,
   SetCurrentOntologyVersionRequest,
   StopLoadEnrichmentResponse,
@@ -35,6 +44,7 @@ import {
   type SampleJob,
 } from "../../analytics";
 import { api, ApiError, refusalOf } from "../../api";
+import { planReason } from "./plan-model";
 import { isSplitOff, readLoadMove } from "./split-model";
 import { watchJob } from "./watched-jobs";
 
@@ -138,12 +148,36 @@ async function all<T>(
 }
 
 export const ontologyQueries = {
-  // The workspace's ontologies, newest first.
+  // The workspace's ontologies, newest first, and whether the deployment
+  // drafts subgraphs (its first page's word).
   list: (ws: string) => ({
     queryKey: [ws, "ontologies"],
-    queryFn: async (): Promise<ListOntologiesResponse> => ({
-      ontologies: await all(base(ws), (p) => p.ontologies),
-    }),
+    queryFn: async (): Promise<ListOntologiesResponse> => {
+      let subgraphPlans: boolean | undefined;
+      const ontologies = await all(base(ws), (p: ListOntologiesResponse) => {
+        subgraphPlans ??= p.subgraphPlans;
+        return p.ontologies;
+      });
+      // A plan this browser runs that holds says so once (planSeen).
+      jobSeen(
+        "plan",
+        ontologies.flatMap((o) =>
+          o.livePlan
+            ? [
+                {
+                  id: o.livePlan.id,
+                  status: o.livePlan.state,
+                  holdReason: o.livePlan.holdReason,
+                },
+              ]
+            : [],
+        ),
+      );
+      return {
+        ontologies,
+        ...(subgraphPlans !== undefined ? { subgraphPlans } : {}),
+      };
+    },
   }),
   // One ontology: its database, current version, current load and live
   // job. Polled while a job is live, so pages see it end.
@@ -174,6 +208,8 @@ export const ontologyQueries = {
       jobSeen("generation", r.generations || []);
       jobSeen("revision", r.generations || []);
       jobSeen("split", r.generations || []);
+      jobSeen("proposal", r.generations || []);
+      jobSeen("step", r.generations || []);
       return r;
     },
     refetchInterval: (q: {
@@ -194,6 +230,8 @@ export const ontologyQueries = {
       jobSeen("generation", [r.generation]);
       jobSeen("revision", [r.generation]);
       jobSeen("split", [r.generation]);
+      jobSeen("proposal", [r.generation]);
+      jobSeen("step", [r.generation]);
       return r;
     },
     // Only while it is live, slowly while it waits for answers: a refused
@@ -597,5 +635,240 @@ export const rateQuestion = async (
     rating: body.rating,
     note: !!body.note?.trim(),
   });
+  return r;
+};
+
+// ---------------------------------------------------------------- Subgraph plans
+
+/**
+ * A read of a plan: how a run this browser confirmed or continued holds or
+ * ends, and how the steps it queued ended, once each.
+ */
+function planSeen(plan: OntologyPlan | null | undefined) {
+  if (!plan) return;
+  jobSeen("plan", [
+    { id: plan.id, status: plan.state, holdReason: plan.holdReason },
+  ]);
+  jobSeen(
+    "step",
+    (plan.steps ?? []).map((s) => ({ id: s.generationId, status: s.status })),
+  );
+}
+
+/**
+ * How a plan route's refusal is reported: by its plan reason
+ * (planReason), else as any refusal.
+ */
+const planRefusal = (e: unknown) => {
+  const reason = planReason(e);
+  return reason === "FOUNDRY_SUBGRAPH_PLAN_LIVE"
+    ? "plan_live"
+    : reason === "FOUNDRY_SUBGRAPH_BASE_UNSPLIT"
+      ? "base_unsplit"
+      : reason === "FOUNDRY_SUBGRAPH_BASE_SPLIT"
+        ? "base_split"
+        : reason === "FOUNDRY_SUBGRAPH_SPLIT_OFF"
+          ? "off"
+          : refusalOf(e);
+};
+
+export const planQueries = {
+  // One plan of an ontology, with its steps, estimate and hold.
+  plan: (ws: string, o: string, id: string) => ({
+    queryKey: [ws, "ontology", o, "plan", id],
+    queryFn: async () => {
+      const r = await api<OntologyPlanResponse>(
+        `${at(ws, o)}/plans/${enc(id)}`,
+      );
+      planSeen(r.plan);
+      return r;
+    },
+  }),
+  // Whether a goal over these sources is worth planning in subgraphs:
+  // asked once per goal and sources (the key holds both), never again in
+  // the page's life, and never retried (a refusal answers one draft).
+  advice: (ws: string, body: AdviseOntologyPlanRequest) => ({
+    queryKey: [ws, "plan-advice", body],
+    queryFn: async (): Promise<PlanAdvice> => {
+      const r = await api<PlanAdvice>(
+        `/v1/workspaces/${enc(ws)}/foundry/ontology-plans:advise`,
+        body,
+      );
+      trackEvent("plan_advice_shown", {
+        suggest:
+          r.suggest === "ONTOLOGY_PLAN_SUGGESTION_PLAN" ? "plan" : "one_draft",
+      });
+      return r;
+    },
+    staleTime: Infinity,
+    gcTime: 30 * 60_000,
+    retry: false,
+  }),
+};
+
+/**
+ * Asks the agent to propose a subgraph plan for an ontology with no
+ * version, from Generate's sources and goal: answers the planning
+ * generation, whose success stores the plan (`propose.proposedPlanId`).
+ * A 409 is a live generation, which callers follow.
+ */
+export const proposeOntologyPlan = async (
+  ws: string,
+  o: string,
+  body: ProposeOntologyPlanRequest,
+  source: "wizard" | "generate",
+) => {
+  const r = await api<OntologyGenerationResponse>(
+    `${at(ws, o)}/plans:propose`,
+    body,
+  ).catch((e: unknown) => {
+    if (!(e instanceof ApiError && e.status === 409))
+      trackEvent("plan_refused", { reason: planRefusal(e) });
+    throw e;
+  });
+  trackEvent("plan_proposed", { source });
+  jobStarted({ job: "proposal", kind: "plan" }, r.generation?.id, false);
+  if (r.generation?.id)
+    watchJob(ws, { kind: "generation", ontologyId: o, id: r.generation.id });
+  return r;
+};
+
+/**
+ * Asks the agent to propose a split of a version into subgraphs (the split
+ * editor's Propose with the agent): answers the planning generation, whose
+ * `proposal`, once it succeeds, holds the partition the editor starts from.
+ * A 409 is a live generation, which callers follow.
+ */
+export const proposeOntologySubgraphs = async (
+  ws: string,
+  o: string,
+  versionId: string,
+) => {
+  const r = await api<OntologyGenerationResponse>(
+    `${at(ws, o)}/versions/${enc(versionId)}/subgraphs:propose`,
+    {},
+  ).catch((e: unknown) => {
+    if (!(e instanceof ApiError && e.status === 409))
+      trackEvent("plan_refused", { reason: planRefusal(e) });
+    throw e;
+  });
+  trackEvent("plan_proposed", { source: "split" });
+  jobStarted({ job: "proposal", kind: "split" }, r.generation?.id, false);
+  if (r.generation?.id)
+    watchJob(ws, { kind: "generation", ontologyId: o, id: r.generation.id });
+  return r;
+};
+
+/**
+ * Verifies a version's subgraph at the digest the page read (a subgraph
+ * that changed since is FAILED_PRECONDITION): answers the subgraph as
+ * verified. Every version of the ontology with that digest reads as
+ * verified from then on, and those of the same name with another digest
+ * as changed.
+ */
+export const verifyOntologySubgraph = async (
+  ws: string,
+  o: string,
+  versionId: string,
+  name: string,
+  digest: string,
+) => {
+  const r = await api<OntologyVersionSubgraphResponse>(
+    `${at(ws, o)}/versions/${enc(versionId)}/subgraphs/${enc(name)}:verify`,
+    { digest },
+  );
+  trackEvent("subgraph_verified");
+  return r;
+};
+
+/**
+ * Stores a person's plan over the ontology's newest version (Add or Redraft
+ * a subgraph), proposed: it replaces a proposed plan, and is refused while
+ * one runs or holds.
+ */
+export const createOntologyPlan = async (
+  ws: string,
+  o: string,
+  body: CreateOntologyPlanRequest,
+) => {
+  const r = await api<OntologyPlanResponse>(`${at(ws, o)}/plans`, body).catch(
+    (e: unknown) => {
+      trackEvent("plan_refused", { reason: planRefusal(e) });
+      throw e;
+    },
+  );
+  const [first] = body.plan.entries;
+  trackEvent("plan_created", {
+    mode: first?.mode === "redraft" ? "redraft" : "add",
+    dependents: !!body.plan.includeDependents,
+  });
+  return r;
+};
+
+/**
+ * A proposed plan's new subgraphs, at the revision the page read
+ * (FOUNDRY_SUBGRAPH_PLAN_STALE when it moved on): answers the plan as
+ * stored, with its new estimate.
+ */
+export const updateOntologyPlan = (
+  ws: string,
+  o: string,
+  planId: string,
+  body: UpdateOntologyPlanRequest,
+) =>
+  api<OntologyPlanResponse>(`${at(ws, o)}/plans/${enc(planId)}`, body, "PATCH");
+
+/**
+ * Confirms, continues, pauses or cancels a plan at the revision the page
+ * read: answers the plan after it. A confirm or a continue may queue a
+ * step, which the job dock follows. Each reports itself once the WFE took
+ * it (a confirm with how many subgraphs, a continue with the hold it
+ * clears) and follows the run until a read sees it hold or end, and the
+ * step it queued until that step ends.
+ */
+export const runOntologyPlan = async (
+  ws: string,
+  o: string,
+  plan: OntologyPlan,
+  body: RunOntologyPlanRequest,
+) => {
+  const r = await api<OntologyPlanResponse>(
+    `${at(ws, o)}/plans/${enc(plan.id)}:run`,
+    body,
+  );
+  if (body.confirm) {
+    trackEvent("plan_confirmed", {
+      subgraphs: sizeBucket(plan.plan?.entries.length ?? 0),
+      review_after_first: body.confirm.reviewAfterFirst !== false,
+    });
+    jobStarted({ job: "plan" }, plan.id, false);
+  } else if (body.continue) {
+    if (plan.state === "holding")
+      trackEvent("plan_continued", { reason: plan.holdReason });
+    jobStarted({ job: "plan" }, plan.id, false);
+  } else if (body.pause) trackEvent("plan_paused");
+  else if (body.cancel)
+    trackEvent("subgraph_plan_cancelled", {
+      state:
+        plan.state === "proposed" || plan.state === "holding"
+          ? plan.state
+          : "running",
+    });
+  const before = new Set((plan.steps ?? []).map((s) => s.generationId));
+  const live = r.plan?.steps?.findLast(
+    (s) =>
+      s.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" ||
+      s.status === "ONTOLOGY_GENERATION_STATUS_RUNNING",
+  );
+  if (live) {
+    watchJob(ws, { kind: "generation", ontologyId: o, id: live.generationId });
+    if (!before.has(live.generationId))
+      jobStarted(
+        { job: "step", mode: live.mode ?? "draft" },
+        live.generationId,
+        false,
+      );
+  }
+  planSeen(r.plan);
   return r;
 };

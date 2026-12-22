@@ -132,11 +132,11 @@ func TestReadersIgnoreSubgraphs(t *testing.T) {
 		}
 	})
 	t.Run("BaseOf", func(t *testing.T) {
-		was, err := BaseOf(before)
+		was, err := BaseOf(before, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := BaseOf(after)
+		got, err := BaseOf(after, false)
 		if err != nil {
 			t.Fatalf("a split version is no base: %v", err)
 		}

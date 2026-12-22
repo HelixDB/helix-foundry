@@ -33,6 +33,7 @@ import { GraphView } from "./graph";
 import {
   agentGraph,
   foundryGraph,
+  generationKind,
   generationTitle,
   readAgentBundle,
   revisionKind,
@@ -191,8 +192,14 @@ export function VersionPage({ versionId }: { versionId: string }) {
       });
   }, [openLoad]);
   // Its generation's title, once loaded, when it has one or a goal; a
-  // revision's links as its edits, or as its split.
-  const revised = !!generation.data?.generation?.revision;
+  // revision's links as its edits, or as its split. A subgraph plan's step
+  // is named by its title, and links to its plan too.
+  const drafted = generation.data?.generation,
+    revised =
+      !!drafted &&
+      (generationKind(drafted) === "preview" ||
+        generationKind(drafted) === "save"),
+    planId = drafted?.planStep?.planId || "";
   const generationName =
     generation.data?.generation && !revised
       ? generationTitle(generation.data.generation, "")
@@ -295,6 +302,11 @@ export function VersionPage({ versionId }: { versionId: string }) {
                   </span>
                 )}
               </Tag>
+            )}
+            {planId && (
+              <Link to={paths.plan(o, planId)} className="on-link">
+                Its subgraph plan
+              </Link>
             )}
             {v.generationId &&
               (generationName ? (

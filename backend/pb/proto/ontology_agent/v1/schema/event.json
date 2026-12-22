@@ -297,6 +297,11 @@
           "description": "The session state would pass its size bound.",
           "type": "string",
           "const": "too_large"
+        },
+        {
+          "description": "A scoped turn may not write it: it belongs to another subgraph or none, the write would\nmove it out of the turn's subgraph or drop what another subgraph reads, or it needs an\nexport or a use only another subgraph's draft can add (contract 4.49.0).",
+          "type": "string",
+          "const": "out_of_scope"
         }
       ]
     },
@@ -653,6 +658,29 @@
           "description": "The input was for another revision: nothing changed.",
           "type": "string",
           "const": "stale_draft"
+        },
+        {
+          "description": "The engine failed the turn (contract 4.49.0): a scoped turn changed something outside\nits subgraph (`internal: a scoped turn changed items outside <S>`). Its draft is not to\nbe used and it approves nothing; the same state fails every later turn too.",
+          "type": "object",
+          "properties": {
+            "failed": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "description": "Why.",
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "error"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "failed"
+          ]
         }
       ]
     },

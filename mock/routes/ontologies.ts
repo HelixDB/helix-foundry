@@ -21,6 +21,7 @@ import {
   type Membership,
 } from "../state";
 import { liveTenant } from "./databases";
+import { livePlanOf } from "./ontology-plans";
 import { documentCount } from "./documents";
 import { ontologyDeleted, ontologyLoads } from "./loads";
 import {
@@ -155,6 +156,8 @@ const toOntology = (o: StoredOntology): FoundryOntology => ({
   // Whether its questions may choose where they read: the deployment's
   // flag, on every ontology as the WFE's builders set it.
   ...(splitSubgraphsOn() ? { subgraphScopes: true } : {}),
+  // Its live subgraph plan, only while it has one.
+  ...(livePlanOf(o.id) ? { livePlan: livePlanOf(o.id) } : {}),
   createdAt: o.createdAt,
   ...(o.deletedAt ? {} : ontologyLoads(o.id)),
   counts: { documents: documentCount(o.workspaceId, o.id) },
@@ -199,6 +202,7 @@ export const ontologiesRoutes: MockRoute[] = [
       return ok({
         ontologies: all.slice(from, from + PAGE).map(toOntology),
         nextPageToken: from + PAGE < all.length ? String(from + PAGE) : "",
+        subgraphPlans: splitSubgraphsOn(),
       } satisfies ListOntologiesResponse);
     },
   },

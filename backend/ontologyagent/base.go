@@ -59,30 +59,35 @@ type storedDraft struct {
 	} `json:"draft"`
 }
 
-// storedItem is an item as a stored draft holds it. Its verdict, card and
-// clues are left out of a base: the engine drops them, and a card holds
-// source values.
+// storedItem is an item as a stored draft holds it. Its card and clues are
+// left out of a base: the engine drops them, and a card holds source values.
+// Its verdict is left out of a whole draft's base, which the engine ignores,
+// and kept in a scoped one's, whose gates of other subgraphs it carries.
 type storedItem struct {
 	TOML      *string         `json:"toml"`
 	Status    *string         `json:"status"`
 	Rationale string          `json:"rationale"`
 	Serves    json.RawMessage `json:"serves"`
 	Basis     json.RawMessage `json:"basis"`
+	Verdict   json.RawMessage `json:"verdict"`
 }
 
 // itemView is an item as the engine reads it in a bundle's review_json
 // (ItemView): approved again when seeded, its evidence, gates and lint
 // measured again in the turn.
 type itemView struct {
-	ID          string            `json:"id"`
-	TOML        string            `json:"toml"`
-	Status      string            `json:"status"`
-	Rationale   string            `json:"rationale"`
-	Serves      json.RawMessage   `json:"serves"`
-	EvidenceIDs []string          `json:"evidence_ids"`
-	Basis       json.RawMessage   `json:"basis"`
-	Pending     json.RawMessage   `json:"pending"`
-	Lint        []json.RawMessage `json:"lint"`
+	ID          string          `json:"id"`
+	TOML        string          `json:"toml"`
+	Status      string          `json:"status"`
+	Rationale   string          `json:"rationale"`
+	Serves      json.RawMessage `json:"serves"`
+	EvidenceIDs []string        `json:"evidence_ids"`
+	Basis       json.RawMessage `json:"basis"`
+	Pending     json.RawMessage `json:"pending"`
+	// Verdict is the item's stored verdict, in a scoped base only (a scoped
+	// Start reads it on each gated item); left out otherwise.
+	Verdict json.RawMessage   `json:"verdict,omitempty"`
+	Lint    []json.RawMessage `json:"lint"`
 }
 
 // draftItems reads def's stored draft: its items by id and its left_out
@@ -107,9 +112,13 @@ func draftItems(def Definition) (map[string]storedItem, json.RawMessage, error) 
 
 // BaseOf is the bundle a start builds on to extend the stored agent draft
 // def: every item of its draft by id, as stored, and its files as they are.
-// The same definition gives the same bytes every attempt. A draft that
-// doesn't read, or files that name no version, is an error.
-func BaseOf(def Definition) (*Base, error) {
+// A scoped start's base (scoped) also carries each item's stored verdict,
+// the gates the turn carries for the items of other subgraphs; a whole
+// draft's has none, its bytes as before scopes. Never a card: a verdict
+// holds no source values, a card does. The same definition gives the same
+// bytes every attempt. A draft that doesn't read, or files that name no
+// version, is an error.
+func BaseOf(def Definition, scoped bool) (*Base, error) {
 	items, leftOut, err := draftItems(def)
 	if err != nil {
 		return nil, err
@@ -139,10 +148,14 @@ func BaseOf(def Definition) (*Base, error) {
 		if len(bytes.TrimSpace(basis)) == 0 {
 			basis = json.RawMessage(`null`)
 		}
-		views = append(views, itemView{
+		view := itemView{
 			ID: id, TOML: *item.TOML, Status: *item.Status, Rationale: item.Rationale, Serves: serves,
 			EvidenceIDs: []string{}, Basis: basis, Pending: json.RawMessage(`null`), Lint: []json.RawMessage{},
-		})
+		}
+		if verdict := bytes.TrimSpace(item.Verdict); scoped && len(verdict) > 0 && string(verdict) != "null" {
+			view.Verdict = verdict
+		}
+		views = append(views, view)
 	}
 	review, err := compactJSON(struct {
 		Version   string            `json:"version"`

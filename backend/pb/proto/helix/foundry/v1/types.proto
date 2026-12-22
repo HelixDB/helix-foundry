@@ -1550,6 +1550,225 @@ message OntologyVersionSubgraph {
   string description = 2;
   // How many of the version's types belong to it.
   int32 types = 3;
+  // "sha256:<hex>" of what it holds and the exports it uses, its name left
+  // out; empty for a version whose engine reported none (it can't be
+  // verified). Unset for a grantee.
+  string digest = 4;
+  // The sources its mappings and routes read, as a plan names them; only a
+  // version read alone has them, and never a grantee. A source its
+  // generation no longer resolves is left out.
+  repeated OntologyPlanSource sources = 5;
+  // Its verification, by digest; unset when none applies, and for a
+  // grantee.
+  OntologySubgraphReview review = 6;
+}
+
+// OntologySubgraphReview is whether a subgraph is verified: VERIFIED when a
+// person verified its digest (in this version or another of the ontology),
+// CHANGED when the newest verification of its name was of another digest.
+message OntologySubgraphReview {
+  OntologySubgraphReviewState state = 1;
+  // Who verified, by name, and when: the digest's, or with CHANGED the
+  // name's newest.
+  string by_name = 2;
+  google.protobuf.Timestamp at = 3;
+}
+
+enum OntologySubgraphReviewState {
+  ONTOLOGY_SUBGRAPH_REVIEW_STATE_UNSPECIFIED = 0;
+  ONTOLOGY_SUBGRAPH_REVIEW_STATE_VERIFIED = 1;
+  ONTOLOGY_SUBGRAPH_REVIEW_STATE_CHANGED = 2;
+}
+
+// OntologyPlanSource is one source of a plan's subgraph: a connector's
+// synced table, a table file, a document set, or an API source read as its
+// mode says.
+message OntologyPlanSource {
+  oneof source {
+    OntologyGenerationTable table = 1;
+    // A table file, by its document id.
+    string file = 2;
+    // A document set, by its id; never an API source's set of pieces.
+    string set = 3;
+    FoundryEventSourcePick event_source = 4;
+  }
+}
+
+// OntologyPlanDraft is a plan's subgraphs, drafted in their order.
+message OntologyPlanDraft {
+  // What the run serves, at most 2000 characters; each step's goal.
+  string goal = 1;
+  // 1 to 16.
+  repeated OntologyPlanEntry entries = 2;
+  // Sources the plan leaves out, and why.
+  repeated OntologyPlanLeftOut left_out = 3;
+  // After a redraft of a subgraph, redraft every subgraph of the base that
+  // uses it, so they may use what it adds; added to entries when stored.
+  bool include_dependents = 4;
+}
+
+message OntologyPlanEntry {
+  // A subgraph name: an ASCII identifier of at most 64 bytes, not reserved.
+  string name = 1;
+  // What it holds, 1 to 240 bytes.
+  string description = 2;
+  // Earlier entries, or subgraphs the base declares, by name.
+  repeated string uses = 3;
+  // Its own sources, 1 to the plan's unit_cap.
+  repeated OntologyPlanSource sources = 4;
+  // draft (a subgraph the base doesn't declare) or redraft (one it does).
+  string mode = 5;
+}
+
+message OntologyPlanLeftOut {
+  OntologyPlanSource source = 1;
+  string reason = 2;
+}
+
+// OntologyPlanEstimate is what a plan is expected to cost and take, entry
+// by entry, at a plan step's rates: the workspace's own plan steps' once 3
+// measure them, else its whole drafts' with their spend scaled up for a
+// plan step, else the defaults.
+message OntologyPlanEstimate {
+  repeated OntologyPlanEntryEstimate entries = 1;
+  int64 usd_micros = 2;
+  int64 secs = 3;
+  // The ceiling a confirm proposes: 1.5 times usd_micros.
+  int64 ceiling_usd_micros = 4;
+  int64 usd_micros_per_unit = 5;
+  int64 secs_per_unit = 6;
+  // The drafts the rates were measured from: plan steps when measured,
+  // else whole drafts.
+  int32 samples = 7;
+  // Whether 3 plan steps measured the rates; else they are whole drafts'
+  // scaled (samples 3 or more) or the defaults.
+  bool measured = 8;
+}
+
+message OntologyPlanEntryEstimate {
+  // Its own sources.
+  int32 units = 1;
+  int64 usd_micros = 2;
+  int64 secs = 3;
+}
+
+// OntologyPlan is a subgraph plan of an ontology. Statuses are lowercase
+// words.
+message OntologyPlan {
+  string id = 1;
+  string ontology_id = 2;
+  // proposed, running, holding, done, cancelled or expired.
+  string state = 3;
+  // Every write moves it on; writes name the one their caller read.
+  int32 revision = 4;
+  OntologyPlanDraft plan = 5;
+  // The newest version when the plan was made; empty for none.
+  string base_version_id = 6;
+  // The proposal that made it; empty for a plan a person wrote.
+  string proposed_by_generation_id = 7;
+  bool review_after_first = 8;
+  bool pause_requested = 9;
+  // The ceiling on its spend, set at confirm.
+  optional int64 max_usd_micros = 10;
+  bool load_when_done = 11;
+  // Why it holds, set exactly while state is holding: review, failed,
+  // capped, exports_wanted, ceiling, driver_gone, refused, too_large or
+  // paused; the entry it is about, and what to say (a failed step's error,
+  // a refusal's words), which may be empty.
+  string hold_reason = 12;
+  int32 hold_entry = 13;
+  string hold_detail = 14;
+  OntologyPlanEstimate estimate = 15;
+  // Who drives it: the person who confirmed or last continued it.
+  string driver_user_id = 16;
+  string created_by_user_id = 17;
+  google.protobuf.Timestamp confirmed_at = 18;
+  // While proposed (7 days) or holding (14 days), when it expires.
+  google.protobuf.Timestamp expires_at = 19;
+  google.protobuf.Timestamp created_at = 20;
+  google.protobuf.Timestamp updated_at = 21;
+  // Its steps, oldest first.
+  repeated OntologyPlanStep steps = 22;
+  // What its steps spent, every attempt.
+  int64 spent_usd_micros = 23;
+  // The version its next step builds on: its newest step's that finished,
+  // else its base; empty for none.
+  string head_version_id = 24;
+  // The most own sources one entry drafts in a step, and the tables and
+  // files a run reads together (0 for no cap), which the plan is checked
+  // against.
+  int32 unit_cap = 25;
+  int32 max_tables = 26;
+  // A step wanted exports or uses: what the step that holds
+  // exports_wanted asked for. Set only while it holds so.
+  OntologyPlanWanted wanted = 27;
+}
+
+// OntologyPlanStep is one generation of a plan.
+message OntologyPlanStep {
+  string generation_id = 1;
+  int32 entry = 2;
+  // draft, redraft, exports (a revision adding exports and uses) or
+  // continue (a step that stopped early, carried on).
+  string mode = 3;
+  OntologyGenerationStatus status = 4;
+  // Its newest attempt's.
+  OntologyGenerationProgress progress = 5;
+  // Every attempt's.
+  int64 spent_usd_micros = 6;
+  string result_version_id = 7;
+  string error = 8;
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp finished_at = 10;
+  // While it waits for answers, when Helix answers them itself.
+  google.protobuf.Timestamp answers_due_at = 11;
+  // Whether its version's draft finished (a capped step's didn't).
+  bool finished = 12;
+}
+
+// OntologyPlanWanted is what a step wanted of other subgraphs: types they
+// should export, and subgraphs its own should use.
+message OntologyPlanWanted {
+  repeated OntologyPlanWantedExport exports = 1;
+  repeated string uses = 2;
+}
+
+message OntologyPlanWantedExport {
+  string subgraph = 1;
+  string type = 2;
+}
+
+// OntologyGenerationPlanStep is a plan step's place in its plan.
+message OntologyGenerationPlanStep {
+  string plan_id = 1;
+  int32 entry = 2;
+  // draft, redraft, exports or continue.
+  string mode = 3;
+  // The subgraph it drafts.
+  string subgraph = 4;
+}
+
+// OntologyGenerationPropose is a planning generation: it drafts no
+// version.
+message OntologyGenerationPropose {
+  // draft (a plan for an ontology with no version) or split (a version's
+  // split into subgraphs).
+  string kind = 1;
+  // The plan a draft proposal's success made; empty until then.
+  string proposed_plan_id = 2;
+  // The version a split proposal splits.
+  string version_id = 3;
+}
+
+// FoundryOntologyLivePlan is an ontology's live subgraph plan.
+message FoundryOntologyLivePlan {
+  string id = 1;
+  // proposed, running or holding.
+  string state = 2;
+  // While holding, as OntologyPlan's.
+  string hold_reason = 3;
+  // The subgraph the hold is about, or the newest step's while running.
+  string entry_name = 4;
 }
 
 enum OntologyGenerationStatus {
@@ -1787,6 +2006,13 @@ message OntologyGeneration {
   // The stopped-early generation this one goes on from
   // (GenerateOntologyRequest.continue_generation_id); empty otherwise.
   string continued_from_generation_id = 30;
+  // Set exactly for a subgraph plan's step.
+  OntologyGenerationPlanStep plan_step = 31;
+  // Set exactly for a planning generation (a plan or split proposal).
+  OntologyGenerationPropose propose = 32;
+  // A planning generation's result, the ontology agent's plan_result JSON,
+  // once it ended; only GetOntologyGeneration has it.
+  string proposal = 33;
 }
 
 // OntologyGenerationProgress is what a draft's agent turn has done against
@@ -1969,6 +2195,8 @@ message FoundryOntology {
   // foundry.ontology.split_subgraphs. Off, every question reads every
   // subgraph.
   bool subgraph_scopes = 17;
+  // Its live subgraph plan; unset with none, and for a grantee.
+  FoundryOntologyLivePlan live_plan = 18;
 }
 
 message FoundryOntologyLastLoad {

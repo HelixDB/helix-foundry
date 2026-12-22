@@ -129,7 +129,7 @@ export function OntologiesPanel({ onNavigate }: { onNavigate?: () => void }) {
         (o.databaseName || "").toLowerCase().includes(term),
     );
   // Overview, which lists its schema versions and data loads (their pages,
-  // and generating, are its own), then the Explorer, its database's graph
+  // generating and its subgraph plans are its own), then the Explorer, its database's graph
   // and records (a page of its own, /explore, with its own panel; a
   // grantee's is Records), then Connections: the connections and documents
   // it reads (the Connectors area's), marked on a document's page too; then
@@ -142,7 +142,7 @@ export function OntologiesPanel({ onNavigate }: { onNavigate?: () => void }) {
     to: paths.ontology(open),
     label: "Overview",
     end: true,
-    match: ["generate", "generations", "versions", "loads"].map(
+    match: ["generate", "generations", "plans", "versions", "loads"].map(
       (p) => paths.ontology(open) + "/" + p,
     ),
   };

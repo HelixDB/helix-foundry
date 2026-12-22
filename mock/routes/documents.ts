@@ -643,6 +643,19 @@ export function readTableFiles(
 }
 
 /**
+ * An uploaded document of the workspace by id, for a plan step's checks:
+ * its name and whether it was read as a table; undefined for one deleted
+ * or never uploaded.
+ */
+export function uploadedFile(workspaceId: string, id: string) {
+  const d = documents.get(id);
+  if (!d || d.workspaceId !== workspaceId || d.status !== "uploaded")
+    return undefined;
+  const r = readOf(d);
+  return { name: d.name, readAsTable: !!r?.ok && "rows" in r };
+}
+
+/**
  * How many uploaded text documents `setIds` hold: Markdown, MDX and text,
  * and PDFs whose text is read.
  */

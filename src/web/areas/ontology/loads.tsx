@@ -127,6 +127,7 @@ import {
 import { cardQueries, useStagedReviewSummary } from "../reviews/cards-api";
 import { ChangeList, useComparison } from "./version-changes";
 import { dropsDecisions } from "./version-changes-model";
+import { UnverifiedWarning, useUnverifiedSubgraphs } from "./make-current";
 import { ontologyName, useOntology } from "./scope";
 import { useSources, type SourceInfo } from "./sources";
 import { useAccessCheck } from "../workspace/access-guard";
@@ -915,6 +916,11 @@ export function PromoteStagedDialog({
     currentVersionId,
     otherVersion && withVersion,
   );
+  // Making its version current warns of the version's unverified subgraphs.
+  const unverified = useUnverifiedSubgraphs(
+    versionId,
+    otherVersion && withVersion,
+  );
   const removed =
     comparison.state === "ready" ? comparison.changes.removed : [];
   const v = loadVersion(load);
@@ -1023,6 +1029,9 @@ export function PromoteStagedDialog({
               <ChangeList items={removed} removed />
             </div>
           </>
+        )}
+        {otherVersion && withVersion && (
+          <UnverifiedWarning unverified={unverified} />
         )}
         {error && (
           <p role="alert" className="hf-form-error">

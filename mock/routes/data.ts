@@ -302,6 +302,9 @@ type StoredSync = {
 };
 
 const connectors = new Map<string, StoredConnector>();
+// The names of connectors deleted since, by id: the backend keeps a deleted
+// connector's row, so what read a source of it still names it.
+const deletedNames = new Map<string, { workspaceId: string; name: string }>();
 // Newest last.
 const syncs: StoredSync[] = [];
 // Each connector's synced tables, by name.
@@ -334,6 +337,18 @@ export function workspaceConnectors(workspaceId: string): Connector[] {
 /** A connector's name, or undefined once it is deleted (for ./documents.ts). */
 export const connectionName = (connectorId: string) =>
   connectors.get(connectorId)?.name;
+/**
+ * The name of a connector of the workspace that was deleted, as the
+ * backend's GetConnectorName reads its row (for ./ontology.ts); undefined
+ * for one the workspace never had.
+ */
+export function deletedConnectionName(
+  workspaceId: string,
+  connectorId: string,
+) {
+  const gone = deletedNames.get(connectorId);
+  return gone?.workspaceId === workspaceId ? gone.name : undefined;
+}
 /** A connector's kind, or undefined once it is deleted (for ./documents.ts). */
 export const connectionKind = (connectorId: string) =>
   connectors.get(connectorId)?.kind;
@@ -2277,6 +2292,7 @@ export const dataRoutes: MockRoute[] = [
           "a sync of this connector is queued or running; delete it once the sync ends",
         );
       connectors.delete(c.id);
+      deletedNames.set(c.id, { workspaceId: c.workspaceId, name: c.name });
       tables.delete(c.id);
       dropConnectorDocuments(c.id);
       if (takesPieces(c.kind)) forgetEventSource(c.id);
@@ -2407,6 +2423,7 @@ export const dataRoutes: MockRoute[] = [
 const SEED_TIME = "2026-10-01T09:00:00.000Z";
 function seed() {
   connectors.clear();
+  deletedNames.clear();
   syncs.length = 0;
   tables.clear();
   audiences.clear();

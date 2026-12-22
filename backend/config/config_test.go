@@ -72,6 +72,10 @@ func TestValidateRoles(t *testing.T) {
 			"foundry.onboarding.research.per_user_per_hour"},
 		"company research's month": {func(c *Config) { c.Foundry.Onboarding.Research.MonthlyUSD = 0 }, Roles{API: true},
 			"foundry.onboarding.research.monthly_usd"},
+		"plan advice's hour": {func(c *Config) { c.Foundry.Ontology.PlanAdvice.PerUserPerHour = 0 }, Roles{API: true},
+			"foundry.ontology.plan_advice.per_user_per_hour"},
+		"plan advice's month": {func(c *Config) { c.Foundry.Ontology.PlanAdvice.MonthlyUSD = -1 }, Roles{API: true},
+			"foundry.ontology.plan_advice.monthly_usd"},
 		"the worker's answer wait": {func(c *Config) { c.Foundry.Ontology.AnswerDays = 0 }, Roles{OntologyWorker: true}, "foundry.ontology.answer_days"},
 		"the worker's question rounds": {func(c *Config) { c.Foundry.Ontology.MaxQuestionRounds = 0 }, Roles{OntologyWorker: true},
 			"foundry.ontology.max_question_rounds"},
@@ -1462,6 +1466,15 @@ func ExampleSlackConfig_InstallAllowed() {
 	// true false false
 }
 
+// Plan advice defaults to 30 calls a person an hour and $1 a workspace a
+// month, apart from company research's.
+func TestPlanAdviceDefaults(t *testing.T) {
+	a := Defaults().Foundry.Ontology.PlanAdvice
+	if a != (CompanyResearchConfig{PerUserPerHour: 30, MonthlyUSD: 1}) || a.MonthlyMicros() != 1_000_000 {
+		t.Fatalf("defaults = %+v", a)
+	}
+}
+
 // Company research defaults to 20 calls a person an hour and $2 a
 // workspace a month, which the API checks.
 func TestCompanyResearchDefaults(t *testing.T) {
@@ -1471,7 +1484,7 @@ func TestCompanyResearchDefaults(t *testing.T) {
 	}
 	for _, usd := range []float64{-1, math.NaN(), math.Inf(1)} {
 		r.MonthlyUSD = usd
-		if err := r.validate(); err == nil {
+		if err := r.validate("foundry.onboarding.research"); err == nil {
 			t.Fatalf("monthly_usd %v passed", usd)
 		}
 	}

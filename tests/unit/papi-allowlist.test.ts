@@ -5,6 +5,7 @@ import {
   findPapiRoute,
   papiRoutes,
 } from "@/server/papi-allowlist";
+import { matchTemplate } from "@/shared/route-template";
 import { routes as mockRoutes } from "../../mock/routes";
 
 type Paths = Record<string, Record<string, unknown>>;
@@ -100,6 +101,61 @@ describe("papi allowlist", () => {
       "GET /v1/workspaces/{workspaceId}/service-credentials",
       "POST /v1/workspaces/{workspaceId}/service-credentials",
     ]);
+  });
+
+  // Proposed, written, run and verified through the Ontology area; never
+  // deleted, and nothing lists a workspace's plans.
+  it("reaches subgraph plans through their eight routes", () => {
+    const O = "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}";
+    expect(
+      papiRoutes
+        .filter((r) => /\/plans|subgraphs[/:]|ontology-plans/.test(r.path))
+        .map((r) => `${r.area} ${r.method} ${r.path}`)
+        .sort(),
+    ).toEqual(
+      [
+        `GET ${O}/plans/{planId}`,
+        `PATCH ${O}/plans/{planId}`,
+        `POST ${O}/plans`,
+        `POST ${O}/plans/{planId}:run`,
+        `POST ${O}/plans:propose`,
+        `POST ${O}/versions/{versionId}/subgraphs/{name}:verify`,
+        `POST ${O}/versions/{versionId}/subgraphs:propose`,
+        "POST /v1/workspaces/{workspaceId}/foundry/ontology-plans:advise",
+      ]
+        .map((r) => `ontology ${r}`)
+        .sort(),
+    );
+    const plan = "/v1/workspaces/ws_1/foundry/ontologies/ont_1/plans/pln_1";
+    expect(allowedMethods(plan)).toEqual(["GET", "PATCH"]);
+    expect(findPapiRoute("POST", `${plan}:run`)?.path).toBe(
+      `${O}/plans/{planId}:run`,
+    );
+    for (const path of [`${plan}:delete`, `${plan}/steps`, `${plan}:run/x`])
+      expect(findPapiRoute("POST", path), path).toBeUndefined();
+    const verify = findPapiRoute(
+      "POST",
+      "/v1/workspaces/ws_1/foundry/ontologies/ont_1/versions/ver_1/subgraphs/sales:verify",
+    );
+    expect(
+      verify &&
+        matchTemplate(
+          verify.compiled,
+          "/v1/workspaces/ws_1/foundry/ontologies/ont_1/versions/ver_1/subgraphs/sales:verify",
+        ),
+    ).toEqual({
+      workspaceId: "ws_1",
+      ontologyId: "ont_1",
+      versionId: "ver_1",
+      name: "sales",
+    });
+    expect(findPapiRoute("DELETE", plan)).toBeUndefined();
+    expect(
+      findPapiRoute(
+        "GET",
+        "/v1/workspaces/ws_1/foundry/ontologies/ont_1/plans",
+      ),
+    ).toBeUndefined();
   });
 
   it("matches one segment per parameter and nothing else", () => {

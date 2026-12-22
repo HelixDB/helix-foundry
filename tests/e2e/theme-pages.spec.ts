@@ -418,6 +418,46 @@ test("every main page in both themes", async ({ page }, info) => {
   await settle(page);
   await shoot("version-split-editor");
 
+  // A subgraph plan over that split: proposed, then running its one
+  // subgraph's step, which takes long enough to be seen.
+  const plans =
+    "/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_areas/plans";
+  const { plan } = await postToWfe(page, plans, {
+    plan: {
+      goal: "Refunds.",
+      entries: [
+        {
+          name: "refunds",
+          description: "Refunds of invoices.",
+          uses: ["core"],
+          sources: [
+            { table: { connectorId: "conn_acme_stripe", table: "refunds" } },
+          ],
+          mode: "draft",
+        },
+      ],
+    },
+  });
+  const planPage = `/ontology/ont_acme_areas/plans/${plan.id}`;
+  await visit("plan-proposed", planPage);
+  await mock.configure({ planStepMs: 600_000 });
+  await postToWfe(page, `${plans}/${plan.id}:run`, {
+    revision: plan.revision,
+    confirm: {},
+  });
+  await page.goto(planPage);
+  await expect(page.getByText("Drafting subgraphs")).toBeVisible();
+  await settle(page);
+  await shoot("plan-running");
+  // Cancelled, so its step and the dock leave the pages after it alone.
+  const running = (
+    await (await page.request.get(`/papi${plans}/${plan.id}`)).json()
+  ).plan;
+  await postToWfe(page, `${plans}/${plan.id}:run`, {
+    revision: running.revision,
+    cancel: {},
+  });
+
   await visit("palette", "/");
   await page.keyboard.press("ControlOrMeta+k");
   await page

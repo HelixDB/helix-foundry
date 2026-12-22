@@ -62,15 +62,28 @@ export const ontologyPaths = {
     });
     return at(ontologyId) + "/versions/" + enc(versionId) + "?" + q;
   },
+  // A version's split editor (its Subgraphs tab, `split=edit`), with the
+  // agent's split proposal to start from when one is named (`proposal`, a
+  // planning generation of kind split).
+  splitEditor: (ontologyId: string, versionId: string, proposalId?: string) => {
+    const q = new URLSearchParams({ tab: "subgraphs", split: "edit" });
+    if (proposalId) q.set("proposal", proposalId);
+    return at(ontologyId) + "/versions/" + enc(versionId) + "?" + q;
+  },
   // A generation: a draft's progress, or why it failed. Its list is the
   // versions' section.
   generation: (ontologyId: string, id: string) =>
     at(ontologyId) + "/generations/" + enc(id),
+  // A subgraph plan: proposed, running, holding or ended.
+  plan: (ontologyId: string, id: string) =>
+    at(ontologyId) + "/plans/" + enc(id),
   // The generate form, prefilled from an earlier generation's goal ("" for
   // none; the current version's generation's when left out), connectors
   // (none for an empty list; every synced one when left out),
   // API sources with their modes (none for an empty list; the current
-  // version's generation's when left out) and document sets.
+  // version's generation's when left out) and document sets; and, where
+  // the deployment drafts subgraphs, the mode to open on (One draft when
+  // left out) with the subgraph a redraft starts on.
   generate: (
     ontologyId: string,
     prefill?: {
@@ -78,9 +91,13 @@ export const ontologyPaths = {
       connectorIds?: string[];
       eventSources?: FoundryEventSourcePick[];
       documentSetIds?: string[];
+      mode?: "plan" | "add" | "redraft";
+      subgraph?: string;
     },
   ) => {
     const q = new URLSearchParams();
+    if (prefill?.mode) q.set("mode", prefill.mode);
+    if (prefill?.subgraph) q.set("subgraph", prefill.subgraph);
     if (prefill?.goal !== undefined) q.set("goal", prefill.goal);
     if (prefill?.connectorIds)
       q.set("connectors", prefill.connectorIds.join(","));

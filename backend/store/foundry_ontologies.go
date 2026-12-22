@@ -132,8 +132,11 @@ WHERE ontology_id=? AND turn_state IS NOT NULL`, id); err != nil {
 		// and its runs. A run in flight loses its lease at its next renewal.
 		// So do its automation suggestions: a write in flight finds its row
 		// gone and records only what it spent. Their ledger stays, so the
-		// month's spend and the hour's queues still count them.
-		for _, table := range []string{"foundry_heal_findings", "foundry_heal_runs", "foundry_automation_suggestions"} {
+		// month's spend and the hour's queues still count them. Its subgraph
+		// plans and reviews go too: its live step was ended above, and the
+		// generations keep what they spent.
+		for _, table := range []string{"foundry_heal_findings", "foundry_heal_runs", "foundry_automation_suggestions", "foundry_ontology_plans",
+			"foundry_ontology_subgraph_reviews"} {
 			if _, err := tx.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE ontology_id=?`, id); err != nil {
 				return fmt.Errorf("delete the ontology's %s: %w", table, err)
 			}

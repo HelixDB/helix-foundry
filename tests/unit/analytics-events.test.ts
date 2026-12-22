@@ -16,12 +16,19 @@ import {
   cancelGeneration,
   cancelQuestion,
   createLoad,
+  createOntologyPlan,
   draftGoal,
   generateOntology,
+  ontologyQueries,
+  planQueries,
+  proposeOntologyPlan,
+  proposeOntologySubgraphs,
   researchCompany,
   reviseOntologyVersion,
+  runOntologyPlan,
   setCurrentLoad,
   setCurrentVersion,
+  verifyOntologySubgraph,
 } from "@/web/areas/ontology/queries";
 import { deleteReviewDecision, settleReview } from "@/web/areas/reviews/api";
 import { EMPTY_STREAM } from "@/web/areas/agent/model";
@@ -430,6 +437,281 @@ describe("custom events of API calls", () => {
     call.mockRejectedValueOnce(new ApiError("already live", 409));
     await expect(generateOntology("ws", "o", {})).rejects.toThrow();
     expect(trackEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe("subgraph plans' events", () => {
+  const entry = (mode: "draft" | "redraft") => ({
+    name: "core",
+    description: "Customers.",
+    sources: [{ set: "s" }],
+    mode,
+  });
+  const reason = (r: string) =>
+    new ApiError("refused", 400, 9, [{ reason: r }]);
+
+  it("reports a proposal by where it was asked for, and its refusal by its plan reason", async () => {
+    await proposeOntologyPlan("ws", "o", { goal: "x" }, "wizard");
+    await proposeOntologyPlan("ws", "o", {}, "generate");
+    for (const [r, why] of [
+      ["FOUNDRY_SUBGRAPH_BASE_UNSPLIT", "base_unsplit"],
+      ["FOUNDRY_SUBGRAPH_BASE_SPLIT", "base_split"],
+      ["FOUNDRY_SUBGRAPH_PLAN_LIVE", "plan_live"],
+      ["FOUNDRY_SUBGRAPH_SPLIT_OFF", "off"],
+    ]) {
+      call.mockRejectedValueOnce(reason(r!));
+      await expect(
+        proposeOntologyPlan("ws", "o", {}, "generate"),
+      ).rejects.toThrow("refused");
+      expect(vi.mocked(trackEvent).mock.calls.at(-1)).toEqual([
+        "plan_refused",
+        { reason: why },
+      ]);
+    }
+    call.mockRejectedValueOnce(new ApiError("slow down", 429));
+    await expect(
+      proposeOntologyPlan("ws", "o", {}, "generate"),
+    ).rejects.toThrow();
+    // A live generation is followed, not reported.
+    call.mockRejectedValueOnce(new ApiError("already live", 409));
+    await expect(
+      proposeOntologyPlan("ws", "o", {}, "wizard"),
+    ).rejects.toThrow();
+    expect(vi.mocked(trackEvent).mock.calls.slice(0, 2)).toEqual([
+      ["plan_proposed", { source: "wizard" }],
+      ["plan_proposed", { source: "generate" }],
+    ]);
+    expect(vi.mocked(trackEvent).mock.calls.at(-1)).toEqual([
+      "plan_refused",
+      { reason: "rate_limit" },
+    ]);
+    expect(vi.mocked(trackEvent).mock.calls).toHaveLength(7);
+  });
+
+  it("reports a split proposal and its refusal, and leaves a live generation to its caller", async () => {
+    await proposeOntologySubgraphs("ws", "o", "v");
+    call.mockRejectedValueOnce(reason("FOUNDRY_SUBGRAPH_PLAN_LIVE"));
+    await expect(proposeOntologySubgraphs("ws", "o", "v")).rejects.toThrow();
+    call.mockRejectedValueOnce(new ApiError("already live", 409));
+    await expect(proposeOntologySubgraphs("ws", "o", "v")).rejects.toThrow();
+    expect(vi.mocked(trackEvent).mock.calls).toEqual([
+      ["plan_proposed", { source: "split" }],
+      ["plan_refused", { reason: "plan_live" }],
+    ]);
+  });
+
+  it("reports a subgraph verified, and nothing when the WFE refuses it", async () => {
+    call.mockRejectedValueOnce(new ApiError("changed", 400, 9));
+    await expect(
+      verifyOntologySubgraph("ws", "o", "v", "core", "sha256:00"),
+    ).rejects.toThrow();
+    await verifyOntologySubgraph("ws", "o", "v", "core", "sha256:00");
+    expect(vi.mocked(trackEvent).mock.calls).toEqual([["subgraph_verified"]]);
+  });
+
+  it("reports a person's plan by its mode and whether it redrafts dependents, and its refusal", async () => {
+    await createOntologyPlan("ws", "o", {
+      plan: { entries: [entry("draft")] },
+    });
+    await createOntologyPlan("ws", "o", {
+      plan: { entries: [entry("redraft")], includeDependents: true },
+    });
+    call.mockRejectedValueOnce(reason("FOUNDRY_SUBGRAPH_PLAN_LIVE"));
+    await expect(
+      createOntologyPlan("ws", "o", { plan: { entries: [entry("draft")] } }),
+    ).rejects.toThrow();
+    call.mockRejectedValueOnce(new ApiError("bad plan", 400, 3));
+    await expect(
+      createOntologyPlan("ws", "o", { plan: { entries: [] } }),
+    ).rejects.toThrow();
+    expect(vi.mocked(trackEvent).mock.calls).toEqual([
+      ["plan_created", { mode: "add", dependents: false }],
+      ["plan_created", { mode: "redraft", dependents: true }],
+      ["plan_refused", { reason: "plan_live" }],
+      ["plan_refused", { reason: "refused" }],
+    ]);
+  });
+
+  it("follows a proposal's end without reporting its start twice", async () => {
+    await proposeOntologyPlan("ws", "o", {}, "generate");
+    await proposeOntologySubgraphs("ws", "o", "v");
+    expect(vi.mocked(jobStarted).mock.calls).toEqual([
+      [{ job: "proposal", kind: "plan" }, "gen_1", false],
+      [{ job: "proposal", kind: "split" }, "gen_1", false],
+    ]);
+  });
+
+  describe("a plan's run", () => {
+    const step = (
+      generationId: string,
+      status: string,
+      mode: "draft" | "exports" = "draft",
+    ) => ({ generationId, status, mode });
+    const plan = (state: string, over: object = {}) =>
+      ({
+        id: "plan_1",
+        state,
+        revision: 3,
+        plan: { entries: [entry("draft"), entry("draft")] },
+        steps: [],
+        ...over,
+      }) as never;
+
+    it("reports a confirm with its size, follows the run and the step it queued", async () => {
+      call.mockResolvedValueOnce({
+        plan: plan("running", {
+          steps: [step("gen_s0", "ONTOLOGY_GENERATION_STATUS_QUEUED")],
+        }),
+      });
+      await runOntologyPlan("ws", "o", plan("proposed"), {
+        revision: 3,
+        confirm: { reviewAfterFirst: false },
+      });
+      call.mockResolvedValueOnce({ plan: plan("running") });
+      await runOntologyPlan("ws", "o", plan("proposed"), {
+        revision: 3,
+        confirm: {},
+      });
+      expect(vi.mocked(trackEvent).mock.calls).toEqual([
+        ["plan_confirmed", { subgraphs: "2-9", review_after_first: false }],
+        ["plan_confirmed", { subgraphs: "2-9", review_after_first: true }],
+      ]);
+      expect(vi.mocked(jobStarted).mock.calls).toEqual([
+        [{ job: "plan" }, "plan_1", false],
+        [{ job: "step", mode: "draft" }, "gen_s0", false],
+        [{ job: "plan" }, "plan_1", false],
+      ]);
+      // Its answer is a read of it: how it stands now, and its steps.
+      expect(vi.mocked(jobSeen).mock.calls[0]).toEqual([
+        "plan",
+        [{ id: "plan_1", status: "running", holdReason: undefined }],
+      ]);
+      expect(vi.mocked(jobSeen).mock.calls[1]).toEqual([
+        "step",
+        [{ id: "gen_s0", status: "ONTOLOGY_GENERATION_STATUS_QUEUED" }],
+      ]);
+    });
+
+    it("reports a continue by the hold it clears, and follows only a step it queued", async () => {
+      const live = step("gen_s1", "ONTOLOGY_GENERATION_STATUS_RUNNING");
+      call.mockResolvedValueOnce({
+        plan: plan("running", {
+          steps: [
+            step("gen_x", "ONTOLOGY_GENERATION_STATUS_QUEUED", "exports"),
+          ],
+        }),
+      });
+      await runOntologyPlan(
+        "ws",
+        "o",
+        plan("holding", { holdReason: "exports_wanted" }),
+        { revision: 3, continue: { exports: "ONTOLOGY_PLAN_EXPORTS_APPLY" } },
+      );
+      // A step already live before the call isn't this call's.
+      call.mockResolvedValueOnce({ plan: plan("running", { steps: [live] }) });
+      await runOntologyPlan(
+        "ws",
+        "o",
+        plan("holding", { holdReason: "paused", steps: [live] }),
+        { revision: 3, continue: {} },
+      );
+      expect(vi.mocked(trackEvent).mock.calls).toEqual([
+        ["plan_continued", { reason: "exports_wanted" }],
+        ["plan_continued", { reason: "paused" }],
+      ]);
+      expect(vi.mocked(jobStarted).mock.calls).toEqual([
+        [{ job: "plan" }, "plan_1", false],
+        [{ job: "step", mode: "exports" }, "gen_x", false],
+        [{ job: "plan" }, "plan_1", false],
+      ]);
+    });
+
+    it("reports a pause and a cancel by the state it left, and nothing the WFE refused", async () => {
+      call.mockResolvedValueOnce({ plan: plan("running") });
+      await runOntologyPlan("ws", "o", plan("running"), {
+        revision: 3,
+        pause: {},
+      });
+      for (const state of ["proposed", "running", "holding"]) {
+        call.mockResolvedValueOnce({ plan: plan("cancelled") });
+        await runOntologyPlan(
+          "ws",
+          "o",
+          plan(state, state === "holding" ? { holdReason: "review" } : {}),
+          { revision: 3, cancel: {} },
+        );
+      }
+      call.mockRejectedValueOnce(reason("FOUNDRY_SUBGRAPH_PLAN_STALE"));
+      await expect(
+        runOntologyPlan("ws", "o", plan("running"), { revision: 2, pause: {} }),
+      ).rejects.toThrow();
+      expect(vi.mocked(trackEvent).mock.calls).toEqual([
+        ["plan_paused"],
+        ["subgraph_plan_cancelled", { state: "proposed" }],
+        ["subgraph_plan_cancelled", { state: "running" }],
+        ["subgraph_plan_cancelled", { state: "holding" }],
+      ]);
+      expect(jobStarted).not.toHaveBeenCalled();
+    });
+
+    it("reads the ontologies' live plans as reads of their runs", async () => {
+      call.mockResolvedValueOnce({
+        ontologies: [
+          {
+            id: "o1",
+            livePlan: { id: "plan_1", state: "holding", holdReason: "review" },
+          },
+          { id: "o2" },
+        ],
+      });
+      await ontologyQueries.list("ws").queryFn();
+      expect(vi.mocked(jobSeen).mock.calls).toEqual([
+        ["plan", [{ id: "plan_1", status: "holding", holdReason: "review" }]],
+      ]);
+    });
+
+    it("reads a plan as a read of its run and steps", async () => {
+      call.mockResolvedValueOnce({
+        plan: plan("holding", {
+          holdReason: "review",
+          steps: [step("gen_s0", "ONTOLOGY_GENERATION_STATUS_SUCCEEDED")],
+        }),
+      });
+      await planQueries.plan("ws", "o", "plan_1").queryFn();
+      call.mockResolvedValueOnce({});
+      await planQueries.plan("ws", "o", "plan_1").queryFn();
+      expect(vi.mocked(jobSeen).mock.calls).toEqual([
+        ["plan", [{ id: "plan_1", status: "holding", holdReason: "review" }]],
+        [
+          "step",
+          [{ id: "gen_s0", status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" }],
+        ],
+      ]);
+    });
+  });
+
+  it("reports the advice shown by what it suggests, and nothing when it fails", async () => {
+    const ask = planQueries.advice("ws", {
+      goal: "g",
+      connectorIds: [],
+      documentSetIds: [],
+      eventSources: [],
+    }).queryFn;
+    call.mockResolvedValueOnce({
+      suggest: "ONTOLOGY_PLAN_SUGGESTION_PLAN",
+      reason: "a and b",
+    });
+    await ask();
+    call.mockResolvedValueOnce({
+      suggest: "ONTOLOGY_PLAN_SUGGESTION_ONE_DRAFT",
+    });
+    await ask();
+    call.mockRejectedValueOnce(new ApiError("no", 400));
+    await expect(ask()).rejects.toThrow();
+    expect(vi.mocked(trackEvent).mock.calls).toEqual([
+      ["plan_advice_shown", { suggest: "plan" }],
+      ["plan_advice_shown", { suggest: "one_draft" }],
+    ]);
   });
 });
 

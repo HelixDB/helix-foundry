@@ -63,7 +63,7 @@ subgraph = "billing"
 	whole, _ := OntologySubgraphs(`[types.Invoice]`)
 	fmt.Println(whole == nil)
 	// Output:
-	// [{Name:billing Description:Plans and invoices. Types:1}]
+	// [{Name:billing Description:Plans and invoices. Types:1 Digest: Sources:[]}]
 	// true
 }
 
@@ -171,8 +171,8 @@ func TestOntologySubgraphsReadsLeniently(t *testing.T) {
 		})
 	}
 	got, err := OntologySubgraphs(many.String())
-	if err != nil || len(got) != 500 || got[0] != (OntologyVersionSubgraph{Name: "s000", Description: "0", Types: 1}) ||
-		got[499] != (OntologyVersionSubgraph{Name: "s499", Description: "499", Types: 1}) {
+	if err != nil || len(got) != 500 || !reflect.DeepEqual(got[0], OntologyVersionSubgraph{Name: "s000", Description: "0", Types: 1}) ||
+		!reflect.DeepEqual(got[499], OntologyVersionSubgraph{Name: "s499", Description: "499", Types: 1}) {
 		t.Fatalf("500 subgraphs: %d, first %+v, %v", len(got), got[:1], err)
 	}
 	for _, broken := range []string{"[subgraphs.core", "[subgraphs.core]\ndescription = ", "[types.A]\n[types.A]"} {

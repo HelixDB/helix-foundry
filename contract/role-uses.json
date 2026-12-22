@@ -70,6 +70,12 @@
         "dashboards"
       ]
     },
+    "FoundryService_AdviseOntologyPlan": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
     "FoundryService_AnswerOntologyGeneration": {
       "need": "edit",
       "areas": [
@@ -265,6 +271,12 @@
       "need": "edit",
       "areas": [
         "usage"
+      ]
+    },
+    "FoundryService_CreateOntologyPlan": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
       ]
     },
     "FoundryService_CreateOntologyVersion": {
@@ -657,6 +669,12 @@
         "ontologies"
       ]
     },
+    "FoundryService_GetOntologyPlan": {
+      "need": "view",
+      "areas": [
+        "ontologies"
+      ]
+    },
     "FoundryService_GetOntologyVersion": {
       "need": "view",
       "areas": [
@@ -957,6 +975,18 @@
     "FoundryService_PreviewFoundrySlackLink": {
       "need": "free"
     },
+    "FoundryService_ProposeOntologyPlan": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_ProposeOntologySubgraphs": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
     "FoundryService_PublishFoundryDashboard": {
       "need": "edit",
       "areas": [
@@ -1038,6 +1068,12 @@
       "need": "edit",
       "areas": [
         "agents"
+      ]
+    },
+    "FoundryService_RunOntologyPlan": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
       ]
     },
     "FoundryService_SendFoundryAgentMessage": {
@@ -1263,6 +1299,18 @@
       "need": "edit",
       "areas": [
         "settings"
+      ]
+    },
+    "FoundryService_UpdateOntologyPlan": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_VerifyOntologySubgraph": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
       ]
     }
   }

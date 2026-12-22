@@ -56,7 +56,9 @@ type accessStore struct {
 	// sharing is what sources share with each reader, by email ("agent" for
 	// no one), audiences the sources' permissions as owners see them, and
 	// sourcePeople the sources' accounts, by email.
-	sharing      map[string][]foundrymodel.FoundrySourceSharing
+	sharing map[string][]foundrymodel.FoundrySourceSharing
+	// livePlans are each ontology's live subgraph plan.
+	livePlans    map[string]*foundrymodel.OntologyPlan
 	audiences    []foundrymodel.FoundrySourceAudience
 	sourcePeople map[string][]foundrymodel.FoundrySourcePerson
 	// slackBot is the service credential ws-1's Slack install acts as in
@@ -99,6 +101,14 @@ func (s *accessStore) SetFoundryRolePermissions(_ context.Context, workspaceID s
 	}
 	s.roles[workspaceID] = levels.Changed()
 	return nil
+}
+
+// LiveOntologyPlan answers the ontology's plan in livePlans, else none.
+func (s *accessStore) LiveOntologyPlan(_ context.Context, ontologyID string) (*foundrymodel.OntologyPlan, error) {
+	if p, ok := s.livePlans[ontologyID]; ok {
+		return p, nil
+	}
+	return nil, foundrystore.ErrNotFound
 }
 
 func (s *accessStore) SourceSharingFor(_ context.Context, _ string, reader *connector.Email) ([]foundrymodel.FoundrySourceSharing, error) {
@@ -1030,6 +1040,28 @@ func TestGranteePartial(t *testing.T) {
 		list, err := client.ListFoundryOntologies(ctx, &foundryv1.ListFoundryOntologiesRequest{WorkspaceId: "ws-1"})
 		if err != nil || strings.Contains(fmt.Sprint(list), "payroll") {
 			t.Fatalf("a list names a withheld subgraph: %+v, %v", list, err)
+		}
+	})
+	// A live plan is the workspace's managers' to drive: a grantee gets
+	// none (every plan route refuses one), so neither its id nor the name
+	// of the subgraph it drafts, which may be of what is withheld.
+	t.Run("no live plan", func(t *testing.T) {
+		s.deps.Cfg.Foundry.Ontology.SplitSubgraphs = true
+		store.livePlans = map[string]*foundrymodel.OntologyPlan{"ont-4": {ID: "plan-4", OntologyID: "ont-4", State: foundrymodel.PlanHolding,
+			Hold: &foundrymodel.PlanHold{Reason: foundrymodel.HoldReview}, Plan: foundrymodel.DraftPlan{Entries: []foundrymodel.PlanEntry{{Name: "payroll"}}}}}
+		defer func() { s.deps.Cfg.Foundry.Ontology.SplitSubgraphs, store.livePlans = false, nil }()
+		one, err := client.GetFoundryOntology(ctx, &foundryv1.GetFoundryOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-4"})
+		if err != nil || one.GetOntology().GetLivePlan() != nil {
+			t.Fatalf("a grantee's ontology: %+v, %v", one.GetOntology(), err)
+		}
+		list, err := client.ListFoundryOntologies(ctx, &foundryv1.ListFoundryOntologiesRequest{WorkspaceId: "ws-1"})
+		if err != nil || strings.Contains(fmt.Sprint(list), "plan-4") || strings.Contains(fmt.Sprint(list), "payroll") {
+			t.Fatalf("a grantee's list names the plan: %+v, %v", list, err)
+		}
+		// A person who manages the workspace sees it.
+		mine, err := client.GetFoundryOntology(as(person), &foundryv1.GetFoundryOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-4"})
+		if err != nil || mine.GetOntology().GetLivePlan().GetId() != "plan-4" || mine.GetOntology().GetLivePlan().GetEntryName() != "payroll" {
+			t.Fatalf("a manager's ontology: %+v, %v", mine.GetOntology().GetLivePlan(), err)
 		}
 	})
 	t.Run("reads told what it holds", func(t *testing.T) {

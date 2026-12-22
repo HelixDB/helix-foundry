@@ -1747,6 +1747,11 @@ button.on-stepper-button:hover {
   background: var(--hf-danger-soft);
   color: var(--hf-danger-text);
 }
+/* A subgraph plan waiting for a person: it needs attention, nothing failed. */
+.on-job-card.is-waiting .on-job-card-icon {
+  background: var(--hf-warning-soft);
+  color: var(--hf-warning-text);
+}
 .on-job-card-text {
   display: grid;
   gap: 2px;

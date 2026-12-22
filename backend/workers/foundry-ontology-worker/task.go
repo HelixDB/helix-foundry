@@ -22,6 +22,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/graphproxy"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/ontologygen"
+	"github.com/helixdb/helix-foundry/backend/ontologyplan"
 	"github.com/helixdb/helix-foundry/backend/pkg/helixgateway"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
@@ -73,7 +74,11 @@ type Deps struct {
 	Databases ports.Databases `optional:"true"`
 	// Plans says which workspaces' plans let them draft on their own provider.
 	Plans ports.PlanReader `optional:"true"`
-	AWS   aws.Config       `optional:"true"`
+	// People says who may still drive a subgraph plan: its run sweep holds
+	// one whose driver is no longer an owner or admin. Nil, a host that
+	// reads no roles, lets every driver go on.
+	People ports.People `optional:"true"`
+	AWS    aws.Config   `optional:"true"`
 }
 
 type generationQueue interface {
@@ -130,7 +135,14 @@ type Task struct {
 	graph     config.GraphConfig
 	queue     generationQueue
 	generator generator
-	reviser   *reviser
+	// planner runs planning generations (Input.Propose).
+	planner planner
+	reviser *reviser
+	// plans, planDeps and driver are the run sweep's: the plans' store,
+	// what building a step reads, and who may drive a plan.
+	plans    planStore
+	planDeps ontologyplan.Deps
+	driver   ontologyplan.DriverCheck
 	// closeGenerator releases the agent client and the read-only proxy.
 	closeGenerator func() error
 	workerID       string
@@ -164,11 +176,13 @@ func New(d Deps) (*Task, error) {
 		return nil, fmt.Errorf("foundry-ontology-worker: %w", err)
 	}
 	limits := cfg.Agent.Limits
-	t.generator = &ontologyagent.Generator{
+	generator := &ontologyagent.Generator{
 		DB: d.DB, Snapshots: snapshots, Documents: document.New(client, d.Cfg.Foundry.Sync.DataBucket), Agent: agent, AI: resolver,
 		WorkDir: cfg.Agent.WorkDir, MaxWorkBytes: cfg.Agent.MaxWorkBytes, CacheKeepBytes: cfg.Agent.CacheKeepBytes, Now: time.Now, ReportEvery: ontologyagent.ProgressEvery,
 		Enrichment: d.Cfg.Foundry.Enrichment.Enabled, Limits: ontologyagent.Limits{MaxUSD: limits.MaxUSD, MaxSteps: uint32(limits.MaxSteps), MaxWallSecs: uint64(limits.MaxWallSecs)},
 	}
+	t.generator, t.planner = generator, generator
+	t.plans, t.planDeps, t.driver = d.DB, ontologyplan.Deps{Store: d.DB, AI: resolver, MaxTables: cfg.MaxTables}, ontologyplan.Managers(d.People)
 	// A revision's evaluation reads the load through the pod's read-only
 	// proxy. One read waits up to the agent's Helix timeout; the margin
 	// covers the gateway's own. A read the gateway turned away is sent
@@ -225,10 +239,14 @@ func (t *Task) Stop(ctx context.Context) error {
 // tick answers more.
 const overdueBatch = 50
 
-// drain answers overdue questions, then fills each lane's free slots with
-// due generations; it reports whether it claimed any.
+// drain answers overdue questions, ends subgraph plans left waiting and
+// moves running ones along (the run sweep, plans.go), then fills each lane's
+// free slots with due generations, a step the sweep queued among them; it
+// reports whether it claimed any.
 func (t *Task) drain(ctx context.Context) bool {
 	t.answerOverdue(ctx)
+	t.expirePlans(ctx)
+	t.advancePlans(ctx)
 	claimed := false
 	for _, l := range t.lanes {
 		claimed = t.fill(ctx, l) || claimed
@@ -320,7 +338,9 @@ func (t *Task) process(ctx context.Context, gen *model.OntologyGeneration) {
 	stopRenewing := t.renewLease(runCtx, cancel, gen.ID)
 	var result ontologygen.Result
 	var revision revisionResult
+	var proposed *model.ProposedPlan
 	var err error
+	// A plan's exports step is a revision; every other plan step a draft.
 	if gen.Input.Revise != nil {
 		if t.reviser == nil {
 			err = &ontologygen.Failure{Message: "revisions require the ontology agent", Permanent: true}
@@ -331,12 +351,28 @@ func (t *Task) process(ctx context.Context, gen *model.OntologyGeneration) {
 	} else if gen.Input.Sample != "" {
 		result, err = sampleDraft(gen)
 	} else {
-		result, err = t.generator.Run(runCtx, gen, func(ctx context.Context, p model.OntologyGenerationProgress) {
+		report := func(ctx context.Context, p model.OntologyGenerationProgress) {
 			// A lost lease cancels the attempt at its next renewal.
 			if err := t.queue.SetOntologyGenerationProgress(ctx, gen.ID, t.workerID, p); err != nil && !errors.Is(err, store.ErrNotFound) {
 				log.From(ctx).Warn("write ontology generation progress failed", "generation", gen.ID, "err", err)
 			}
-		})
+		}
+		if gen.Input.Propose != nil {
+			// A draft proposal plans within the unit cap the workspace's
+			// rates give, which its plan is then validated and estimated at.
+			var rates ontologyplan.Rates
+			var unitCap int
+			if rates, unitCap, err = t.planRates(runCtx, gen.WorkspaceID); err == nil {
+				result, err = t.planner.Propose(runCtx, gen, unitCap, report)
+			}
+			if err == nil && gen.Input.Propose.Kind == model.ProposeDraft {
+				proposed, err = t.proposedPlan(runCtx, gen, result, rates, unitCap)
+			}
+		} else {
+			// A plan step drafts as any draft does, its Input.Scope telling
+			// the generator which subgraph it writes.
+			result, err = t.generator.Run(runCtx, gen, report)
+		}
 	}
 	stopRenewing()
 
@@ -347,6 +383,9 @@ func (t *Task) process(ctx context.Context, gen *model.OntologyGeneration) {
 	outcome := t.outcome(settleCtx, gen, result, err, stopping)
 	done()
 	outcome.ReviseResult = revision.report
+	if outcome.Status == model.OntologyGenerationSucceeded && outcome.RetryAt == nil {
+		outcome.ProposedPlan = proposed
+	}
 	outcome, recorded := t.record(ctx, gen, outcome, result)
 	if !recorded {
 		return
@@ -439,11 +478,16 @@ func (t *Task) record(ctx context.Context, gen *model.OntologyGeneration, outcom
 			break
 		}
 	}
-	// The usage of the turn stays; its draft or questions are lost.
-	spent := ontologygen.Result{Model: result.Model, ModelProvider: result.ModelProvider, InputTokens: result.InputTokens, OutputTokens: result.OutputTokens}
+	// The usage of the turn stays, and a proposal's result; its draft,
+	// questions or plan are lost.
+	spent := ontologygen.Result{Model: result.Model, ModelProvider: result.ModelProvider, InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
+		SpentUSDMicros: result.SpentUSDMicros, Proposal: result.Proposal}
 	what := "the draft"
-	if outcome.Status == model.OntologyGenerationNeedsInput {
+	switch {
+	case outcome.Status == model.OntologyGenerationNeedsInput:
 		what = "the ontology agent's questions"
+	case gen.Input.Propose != nil:
+		what = "the ontology agent's proposal"
 	}
 	failure := &ontologygen.Failure{Message: fmt.Sprintf("Helix could not store %s; Helix will retry", what), Err: err}
 	if errors.Is(err, store.ErrInvalidOutcome) {
@@ -549,7 +593,10 @@ func sampleDraft(gen *model.OntologyGeneration) (ontologygen.Result, error) {
 // retryBackoff, or a failure for good. An attempt the agent was too busy to
 // start is retried in busyRetry, its attempt given back. A stopped-early
 // draft keeps its turn's state for a later generation to continue, and the
-// attempt's progress replaces the generation's. Each answer pays for
+// attempt's progress replaces the generation's. A planning generation
+// (Input.Propose) succeeds with its proposal and no version or load, and
+// keeps its proposal when it fails for good; every outcome carries what its
+// attempt spent. Each answer pays for
 // another turn, so a turn that asks once the generation has had
 // foundry.ontology.max_question_rounds rounds fails it. An attempt that
 // would be retried while the worker is stopping was stopped, not failed, and
@@ -563,7 +610,7 @@ func sampleDraft(gen *model.OntologyGeneration) (ontologygen.Result, error) {
 // version's scope is the sets the generation read: for a revision, its
 // parent version's scope and the sets its revised routes name (storing the
 // version keeps the live ones of the workspace). A first draft
-// (LoadWhenReady) comes with its load (firstDraftLoad).
+// (LoadWhenReady) comes with its load (versionLoad).
 func (t *Task) outcome(ctx context.Context, gen *model.OntologyGeneration, result ontologygen.Result, err error, stopping bool) (usage model.OntologyGenerationOutcome) {
 	// The store keeps where to resume exactly with a turn's state
 	// (FinishOntologyGeneration refuses anything else), so an outcome that
@@ -581,8 +628,15 @@ func (t *Task) outcome(ctx context.Context, gen *model.OntologyGeneration, resul
 	}()
 	usage = model.OntologyGenerationOutcome{
 		Model: result.Model, ModelProvider: result.ModelProvider, InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
-		Progress: result.Progress,
+		SpentUSDMicros: result.SpentUSDMicros, Progress: result.Progress,
 	}
+	// A proposal's result is stored with the generation's end, whatever it
+	// ended as, and never with a retry.
+	defer func() {
+		if gen.Input.Propose != nil && usage.RetryAt == nil && (usage.Status == model.OntologyGenerationSucceeded || usage.Status == model.OntologyGenerationFailed) {
+			usage.Proposal = result.Proposal
+		}
+	}()
 	if err == nil && result.State != nil && result.Definition == nil {
 		continueAt := t.now().Add(result.ContinueAfter)
 		usage.RetryAt, usage.State = &continueAt, result.State
@@ -596,6 +650,12 @@ func (t *Task) outcome(ctx context.Context, gen *model.OntologyGeneration, resul
 			return usage
 		}
 		usage.Status, usage.Asked = model.OntologyGenerationNeedsInput, result.Asked
+		return usage
+	}
+	if err == nil && gen.Input.Propose != nil {
+		// A planning generation stores its proposal, never a version or a
+		// load (process adds a draft proposal's plan).
+		usage.Status = model.OntologyGenerationSucceeded
 		return usage
 	}
 	if err == nil {
@@ -623,7 +683,7 @@ func (t *Task) outcome(ctx context.Context, gen *model.OntologyGeneration, resul
 			Source: source, GenerationID: &gen.ID, DocumentSetIDs: &scope, CreatedByUserID: gen.RequestedByUserID,
 		}
 		if gen.Input.LoadWhenReady && gen.Input.Revise == nil {
-			usage.Load = t.firstDraftLoad(ctx, gen, usage.Result)
+			usage.Load = t.versionLoad(ctx, usage.Result, gen.RequestedByUserID, model.FirstDraftLoadTokenPrefix+gen.ID)
 		}
 		return usage
 	}
@@ -667,38 +727,41 @@ func (t *Task) outcome(ctx context.Context, gen *model.OntologyGeneration, resul
 	return usage
 }
 
-// firstDraftLoad is the load of v, a first draft, that storing it queues
-// once it has made v current, as CreateFoundryLoad would: credited to the
-// generation's requester, under the token FirstDraftLoadTokenPrefix and the
-// generation's id. It is nil, and v waits for review as a draft without
-// LoadWhenReady does, when a load would refuse v (ontologyagent.LoadRefusal)
-// or the workspace has spent this month's budget of loads; the requester's
-// email then says the draft is ready to review.
-func (t *Task) firstDraftLoad(ctx context.Context, gen *model.OntologyGeneration, v *model.OntologyVersion) *model.FoundryGraphJob {
+// versionLoad is the load of v that storing it queues once it has made v
+// current, as CreateFoundryLoad would: credited to requester, under token:
+// a first draft's (FirstDraftLoadTokenPrefix and its generation's id) or a
+// plan's last version's (PlanDoneLoadTokenPrefix and the plan's id). It is
+// nil, and v waits for review as a draft without a load does, when a load
+// would refuse v (ontologyagent.LoadRefusal) or the workspace has spent
+// this month's budget of loads; a first draft's requester's email then says
+// the draft is ready to review.
+func (t *Task) versionLoad(ctx context.Context, v *model.OntologyVersion, requester *string, token string) *model.FoundryGraphJob {
+	logger := log.From(ctx).With("version", v.ID, "ontology", v.OntologyID)
+	if v.GenerationID != nil {
+		logger = logger.With("generation", *v.GenerationID)
+	}
 	refusal, err := ontologyagent.LoadRefusal(v)
 	switch {
 	case err != nil:
-		log.From(ctx).Warn("read a first draft failed; it waits for review", "generation", gen.ID, "err", err)
+		logger.Warn("read a version to load failed; it waits for review", "err", err)
 		return nil
 	case refusal != "":
-		log.From(ctx).Info("a load would refuse the first draft; it waits for review", "generation", gen.ID, "why", refusal)
+		logger.Info("a load would refuse the version; it waits for review", "why", refusal)
 		return nil
 	}
 	budget := t.graph.MonthBudget(t.now())
-	spent, err := t.queue.SumFoundryGraphJobSpend(ctx, gen.WorkspaceID, budget.Since)
+	spent, err := t.queue.SumFoundryGraphJobSpend(ctx, v.WorkspaceID, budget.Since)
 	switch {
 	case err != nil:
-		log.From(ctx).Warn("sum the month's load spend failed; the first draft waits for review", "generation", gen.ID, "err", err)
+		logger.Warn("sum the month's load spend failed; the version waits for review", "err", err)
 		return nil
 	case spent >= budget.CapMicros:
-		log.From(ctx).Info("the workspace has spent this month's loads; the first draft waits for review", "generation", gen.ID,
-			"workspace", gen.WorkspaceID, "spent_micros", spent)
+		logger.Info("the workspace has spent this month's loads; the version waits for review", "workspace", v.WorkspaceID, "spent_micros", spent)
 		return nil
 	}
-	token := model.FirstDraftLoadTokenPrefix + gen.ID
 	loadID := id.New()
 	return &model.FoundryGraphJob{
-		ID: loadID, WorkspaceID: gen.WorkspaceID, OntologyID: gen.OntologyID, VersionID: v.ID, LoadID: loadID, Kind: model.FoundryGraphJobLoad,
-		Phase: model.FoundryGraphJobProvisioning, ClientToken: &token, RequestedByUserID: gen.RequestedByUserID,
+		ID: loadID, WorkspaceID: v.WorkspaceID, OntologyID: v.OntologyID, VersionID: v.ID, LoadID: loadID, Kind: model.FoundryGraphJobLoad,
+		Phase: model.FoundryGraphJobProvisioning, ClientToken: &token, RequestedByUserID: requester,
 	}
 }

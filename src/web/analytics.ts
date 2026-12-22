@@ -18,9 +18,12 @@ import type {
   DocumentMediaType,
   FoundryAiProviderKind,
   FoundryFileReadState,
+  HoldReason,
   JobStatus,
   LoadStatus,
   OntologyGenerationStatus,
+  PlanState,
+  PlanStepMode,
   QuestionStatus,
 } from "../shared/wfe";
 import { PAUSED_QUERIES } from "../shared/wfe";
@@ -365,6 +368,44 @@ export type AnalyticsEvents = {
   split_failed: { mode: RevisionMode; subgraphs: SizeBucket };
   split_refused: { reason: Refusal | "off" };
   split_fix_applied: { boundary: BoundaryCode | "all"; fixes: SizeBucket };
+  // Subgraph plans: the agent asked to propose one, from the new-ontology
+  // wizard or Generate (`split`: the split editor's proposal); a person's
+  // plan of one subgraph made on Generate (Add or Redraft); the WFE
+  // refusing either (`plan_live`, `base_unsplit`, `base_split`, `off`:
+  // its plan reasons); and the advice on planning shown for a goal, by
+  // what it suggests.
+  plan_proposed: { source: "wizard" | "generate" | "split" };
+  plan_created: { mode: "add" | "redraft"; dependents: boolean };
+  plan_refused: {
+    reason: Refusal | "plan_live" | "base_unsplit" | "base_split" | "off";
+  };
+  plan_advice_shown: { suggest: "plan" | "one_draft" };
+  // How a proposal this browser asked for ended (`plan`: a subgraph plan
+  // for an ontology with no version; `split`: a split of a version).
+  plan_proposal_ended: {
+    kind: "plan" | "split";
+    status: "succeeded" | "failed";
+  };
+  // A subgraph plan's run (areas/ontology/plan.tsx): confirmed, with how
+  // many subgraphs and whether it stops for review after its first; a hold
+  // a read in this browser saw first, of a run it confirmed or continued,
+  // by its reason; continued past a hold, by the hold's reason (a capped
+  // or failed step, a ceiling raised, a driver taking over); paused; done
+  // (seen as for a hold); cancelled (`subgraph_plan_cancelled`: billing's
+  // plan_cancelled is a Foundry plan's). A step this browser's confirm or
+  // continue queued reports how it ended, by its mode.
+  plan_confirmed: { subgraphs: SizeBucket; review_after_first: boolean };
+  plan_held: { reason: HoldReason };
+  plan_continued: { reason: HoldReason };
+  plan_paused: undefined;
+  plan_done: undefined;
+  subgraph_plan_cancelled: { state: "proposed" | "running" | "holding" };
+  plan_step_ended: {
+    mode: PlanStepMode;
+    status: "succeeded" | "failed" | "needs_input";
+  };
+  // A subgraph of a version verified (its Subgraphs tab's Mark verified).
+  subgraph_verified: undefined;
   // A split ontology read by one subgraph (`?subgraph=`), from the
   // Ontologies panel, the filter above a version, a card of its graph or a
   // row of the Subgraphs tab.
@@ -936,6 +977,13 @@ export type Started =
   | { job: "revision"; mode: RevisionMode }
   // A revision that splits a version into subgraphs: how many.
   | { job: "split"; mode: RevisionMode; subgraphs: SizeBucket }
+  // A subgraph plan's or a split's proposal (plan_proposed reports its
+  // start); a plan's run, confirmed or continued here (their own events
+  // report those), until a read sees it hold or end; and a step its
+  // confirm or continue queued.
+  | { job: "proposal"; kind: "plan" | "split" }
+  | { job: "plan" }
+  | { job: "step"; mode: PlanStepMode }
   | { job: "sync"; from: SyncFrom }
   // An uploaded table file or PDF that Foundry reads.
   | { job: "read" }
@@ -978,6 +1026,10 @@ type Seen = {
   };
   revision: { id?: string; status?: OntologyGenerationStatus };
   split: { id?: string; status?: OntologyGenerationStatus };
+  proposal: { id?: string; status?: OntologyGenerationStatus };
+  // A plan's state as its status, with its hold's reason.
+  plan: { id?: string; status?: PlanState; holdReason?: HoldReason | "" };
+  step: { id?: string; status?: OntologyGenerationStatus };
   // A connector's newest sync, with the connector's kind.
   sync: {
     id?: string;
@@ -1076,6 +1128,16 @@ const BUCKETS: readonly SizeBucket[] = [
 ];
 const subgraphsOf = (p: Pending): SizeBucket =>
   BUCKETS.find((b) => "subgraphs" in p && p.subgraphs === b) ?? "0";
+const proposalKindOf = (p: Pending): "plan" | "split" =>
+  "kind" in p && p.kind === "split" ? "split" : "plan";
+const STEP_MODES: readonly PlanStepMode[] = [
+  "draft",
+  "redraft",
+  "exports",
+  "continue",
+];
+const stepModeOf = (p: Pending): PlanStepMode =>
+  STEP_MODES.find((m) => "mode" in p && p.mode === m) ?? "draft";
 const SECTIONS: readonly AgentSection[] = [
   "data",
   "ontology",
@@ -1102,6 +1164,12 @@ function reportStart(s: Started) {
         mode: s.mode,
         subgraphs: s.subgraphs,
       });
+    case "proposal":
+    case "plan":
+    case "step":
+      // Their calls report them (plan_proposed, plan_confirmed,
+      // plan_continued): a step starts as its plan moves.
+      return;
     case "sync":
       return trackEvent("connector_sync_started", { from: s.from });
     case "read":
@@ -1202,6 +1270,46 @@ const ENDS: { [J in Job]: Partial<Record<Status[J], End<J> | null>> } = {
       trackEvent("split_failed", {
         mode: modeOf(p),
         subgraphs: subgraphsOf(p),
+      }),
+    ONTOLOGY_GENERATION_STATUS_CANCELLED: null,
+  },
+  proposal: {
+    ONTOLOGY_GENERATION_STATUS_SUCCEEDED: (p) =>
+      trackEvent("plan_proposal_ended", {
+        kind: proposalKindOf(p),
+        status: "succeeded",
+      }),
+    ONTOLOGY_GENERATION_STATUS_FAILED: (p) =>
+      trackEvent("plan_proposal_ended", {
+        kind: proposalKindOf(p),
+        status: "failed",
+      }),
+    ONTOLOGY_GENERATION_STATUS_CANCELLED: null,
+  },
+  plan: {
+    // Continuing it here follows it again (runOntologyPlan).
+    holding: (_, plan) =>
+      plan.holdReason
+        ? trackEvent("plan_held", { reason: plan.holdReason })
+        : undefined,
+    done: () => trackEvent("plan_done"),
+    // Cancelling reports itself, and only a hold expires, which a read
+    // reported as it held.
+    cancelled: null,
+    expired: null,
+  },
+  step: {
+    ONTOLOGY_GENERATION_STATUS_SUCCEEDED: (p) =>
+      trackEvent("plan_step_ended", {
+        mode: stepModeOf(p),
+        status: "succeeded",
+      }),
+    ONTOLOGY_GENERATION_STATUS_FAILED: (p) =>
+      trackEvent("plan_step_ended", { mode: stepModeOf(p), status: "failed" }),
+    ONTOLOGY_GENERATION_STATUS_NEEDS_INPUT: (p) =>
+      trackEvent("plan_step_ended", {
+        mode: stepModeOf(p),
+        status: "needs_input",
       }),
     ONTOLOGY_GENERATION_STATUS_CANCELLED: null,
   },

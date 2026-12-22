@@ -132,6 +132,7 @@ const RESOURCES: Record<ResourceKey, true> = {
   slack_link: true,
   relay: true,
   relay_link: true,
+  ontology_plan: true,
 };
 const ACTOR_KINDS: Record<ActorKindKey, true> = {
   user: true,
@@ -1631,6 +1632,9 @@ const oneofCase = (o: unknown, members?: string[]) => {
   );
   return k ? k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`) : undefined;
 };
+/** A plan's revision as a kept field: proto3 leaves 0 unset, so it drops. */
+const revisionOf = (revision: unknown) =>
+  typeof revision === "number" && revision !== 0 ? String(revision) : undefined;
 /** Drops the fields a change left unset. */
 const kept = (fields: Record<string, string | undefined>) =>
   Object.fromEntries(
@@ -1774,6 +1778,45 @@ const RECORDED: Record<
     resourceId: body.set.id,
     resourceName: body.set.name,
   }),
+  // Subgraph plans: a person's plan, its edits and its run's actions, and
+  // a subgraph's verification. A plan records no name.
+  [`POST ${W}/ontologies/{ontologyId}/plans`]: (req) => (body) => ({
+    action: "ontology_plan_created",
+    resourceType: "ontology_plan",
+    resourceId: body.plan.id,
+    ontologyId: req.params.ontologyId!,
+    count: (req.body?.plan?.entries ?? []).length,
+  }),
+  [`PATCH ${W}/ontologies/{ontologyId}/plans/{planId}`]: (req) => () => ({
+    action: "ontology_plan_updated",
+    resourceType: "ontology_plan",
+    resourceId: req.params.planId!,
+    ontologyId: req.params.ontologyId!,
+    fields: kept({ revision: revisionOf(req.body?.revision) }),
+    count: (req.body?.plan?.entries ?? []).length,
+  }),
+  [`POST ${W}/ontologies/{ontologyId}/plans/{planId}:run`]: (req) => () => ({
+    action: "ontology_plan_run",
+    resourceType: "ontology_plan",
+    resourceId: req.params.planId!,
+    ontologyId: req.params.ontologyId!,
+    fields: kept({
+      action: oneofCase(req.body, ["confirm", "continue", "pause", "cancel"]),
+      revision: revisionOf(req.body?.revision),
+    }),
+  }),
+  [`POST ${W}/ontologies/{ontologyId}/versions/{versionId}/subgraphs/{name}:verify`]:
+    (req) => () => ({
+      action: "ontology_subgraph_verified",
+      resourceType: "ontology_version",
+      resourceId: req.params.versionId!,
+      ontologyId: req.params.ontologyId!,
+      fields: kept({
+        name: req.params.name,
+        digest:
+          typeof req.body?.digest === "string" ? req.body.digest : undefined,
+      }),
+    }),
   [`PUT ${W}/ai`]: (req) => () => ({
     action: "ai_settings_updated",
     resourceType: "workspace",

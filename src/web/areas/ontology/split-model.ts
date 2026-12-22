@@ -3,6 +3,7 @@ import type * as wfe from "../../../shared/wfe";
 import { ApiError, sentence } from "../../api";
 import { readRevisionResult } from "./edit-model";
 import { agentGraph, type AgentBundle, type SourceRef } from "./model";
+import { parseProposal } from "./plan-model";
 import * as subgraphs from "./subgraphs";
 
 // The split editor's state (./split-editor.tsx): a draft of a version's
@@ -121,6 +122,135 @@ export function startDraft(bundle: AgentBundle): PlanDraft {
     ),
     placed,
   };
+}
+
+/**
+ * Where the editor starts from the agent's split proposal (a planning
+ * generation's `partition`, read by plan-model's parseProposal), in place of
+ * startDraft's: its subgraphs in the order it lists them, the first 16;
+ * each type homed as it says, else in the first; its uses, exports and
+ * placements wherever reduce takes them (a use of an unknown subgraph or one
+ * closing a loop, an export of a type homed elsewhere, a placement of an
+ * item the version lacks are dropped). Nothing else of it is trusted: the
+ * editor shows its names' and the cut's problems as for any draft. A
+ * partition with no subgraph starts as startDraft does.
+ *
+ * @example
+ * draftFromPartition(bundle, { subgraphs: {}, homes: { types: {} } }); // startDraft(bundle)
+ */
+export function draftFromPartition(
+  bundle: AgentBundle,
+  partition: wfe.OntologyPartition,
+): PlanDraft {
+  const declared = Object.entries(partition.subgraphs).slice(
+    0,
+    subgraphs.MAX_SUBGRAPHS,
+  );
+  if (!declared.length) return startDraft(bundle);
+  const ids = new Map(declared.map(([name], i) => [name, draftId(i + 1)]));
+  const idOf = (name: string | undefined) =>
+    name === undefined ? undefined : ids.get(name);
+  const ontology = bundle.ontology.ok ? bundle.ontology.value : null;
+  const start: PlanDraft = {
+    subgraphs: declared.map(([name, s], i) => ({
+      id: draftId(i + 1),
+      name,
+      description: s.description,
+      uses: new Set(),
+    })),
+    home: new Map(
+      (ontology?.types ?? []).map((t) => [
+        t.name,
+        idOf(
+          Object.hasOwn(partition.homes.types, t.name)
+            ? partition.homes.types[t.name]
+            : undefined,
+        ) ?? draftId(1),
+      ]),
+    ),
+    exported: new Set(),
+    placed: {
+      relations: new Map(),
+      rules: new Map(),
+      constraints: new Map(),
+    },
+  };
+  const actions: Action[] = [
+    ...declared.flatMap(([name, s]) =>
+      (s.uses ?? []).flatMap((use): Action[] => {
+        const uses = idOf(use);
+        return uses
+          ? [{ kind: "use", subgraph: ids.get(name)!, uses, on: true }]
+          : [];
+      }),
+    ),
+    ...declared.flatMap(([name, s]) =>
+      (s.exports ?? [])
+        .filter((type) => start.home.get(type) === ids.get(name))
+        .map((type): Action => ({ kind: "export", type, on: true })),
+    ),
+    ...(["relations", "rules", "constraints"] as const).flatMap((item) => {
+      const known = new Set((ontology?.[item] ?? []).map((x) => x.name));
+      return Object.entries(partition.homes[item] ?? {}).flatMap(
+        ([name, home]): Action[] => {
+          const to = idOf(home);
+          return known.has(name) && to
+            ? [{ kind: "place", item, name, to }]
+            : [];
+        },
+      );
+    }),
+  ];
+  return actions.reduce(reduce, start);
+}
+
+/** Where the agent's split proposal of a version stands. */
+export type SplitProposal =
+  | { kind: "live" }
+  | { kind: "ready"; partition: wfe.OntologyPartition }
+  | { kind: "failed"; error: string }
+  | { kind: "elsewhere" };
+
+/**
+ * A planning generation read as the split proposal of `versionId` (Propose
+ * with the agent): still under way, its partition once it succeeded, why
+ * it didn't (its error, its failed result's words, a result this site
+ * can't read, a cancel), or no split proposal of this version at all
+ * (`elsewhere`), which the editor ignores.
+ *
+ * @example
+ * splitProposal({ status: "ONTOLOGY_GENERATION_STATUS_RUNNING", propose: { kind: "split", versionId: "v" } }, "v");
+ * // { kind: "live" }
+ */
+export function splitProposal(
+  g: Pick<wfe.OntologyGeneration, "status" | "error" | "propose" | "proposal">,
+  versionId: string,
+): SplitProposal {
+  if (g.propose?.kind !== "split" || g.propose.versionId !== versionId)
+    return { kind: "elsewhere" };
+  const result = parseProposal(g.proposal);
+  switch (g.status) {
+    case "ONTOLOGY_GENERATION_STATUS_SUCCEEDED":
+      return result?.status === "done" && result.partition
+        ? { kind: "ready", partition: result.partition }
+        : {
+            kind: "failed",
+            error: "The agent’s proposal couldn’t be read. Propose again.",
+          };
+    case "ONTOLOGY_GENERATION_STATUS_FAILED":
+      return {
+        kind: "failed",
+        error: sentence(
+          g.error ||
+            (result?.status === "failed" ? result.error : "") ||
+            "the agent stopped without saying why",
+        ),
+      };
+    case "ONTOLOGY_GENERATION_STATUS_CANCELLED":
+      return { kind: "failed", error: "The proposal was cancelled." };
+    default:
+      return { kind: "live" };
+  }
 }
 
 /**

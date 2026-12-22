@@ -615,7 +615,16 @@ describe("mock subgraphs", () => {
     expect(
       versions.map((v: any) => [v.version, v.isCurrent, v.subgraphs]),
     ).toEqual([
-      [2, true, listed],
+      [
+        2,
+        true,
+        // Each with its digest, and no review until one is verified.
+        listed.map((l) => ({
+          ...l,
+          digest: expect.stringMatching(/^sha256:/),
+          review: null,
+        })),
+      ],
       [1, false, []],
     ]);
     const parent = (await call("GET", `${areas}/versions/ver_areas_1`)).body

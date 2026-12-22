@@ -4,8 +4,9 @@ import Ajv2020 from "ajv/dist/2020";
 // The ontology agent's Read and Ask JSON Schemas, its Probe result, its
 // Audit result, whose findings the Review page's Ontology tab reads, its Assess
 // result, a workflow run's assessment, its Turn result, a draft and the
-// questions the agent asks, and its Revise request and result, whose
-// findings and cards a revision's `resultJson` carries
+// questions the agent asks, its Revise request and result, whose
+// findings and cards a revision's `resultJson` carries, and its Plan
+// request and result, which a planning generation's `proposal` carries
 // (contract/ontology_agent, vendored by `pnpm contract:sync` beside the WFE's
 // swagger), compiled once.
 // The mock refuses reads the engine would refuse, and the unit tests hold
@@ -24,6 +25,8 @@ const SCHEMAS = [
   "turn_result",
   "revise_request",
   "revise_result",
+  "plan_request",
+  "plan_result",
 ] as const;
 export type AgentSchema =
   | (typeof SCHEMAS)[number]

@@ -1,6 +1,7 @@
 import { GOAL_APPROACH, GOAL_FORMAT, inventory } from "./goal-prompt";
 import { STAR_ASK } from "../../../shared/github-star";
 import type { OnboardingPromptInput } from "./onboarding-prompt";
+import { paths } from "../../paths";
 
 /**
  * Reads the install's owner token from Foundry's secrets volume, run from
@@ -16,6 +17,12 @@ export function localOnboardingPrompt(input: OnboardingPromptInput): string {
   const ontology = known?.ontology?.id ?? "<ontology id>";
   const target = `ontology:${workspace}/${ontology}`;
   const ids = `"workspace_id": "${workspace}", "ontology_id": "${ontology}"`;
+  // A live subgraph plan drafts the ontology in Foundry, one subgraph at a
+  // time, and refuses any other draft: the prompt has no planning step (the
+  // MCP has no plan tools yet), so it leaves the plan to Foundry's page.
+  const setup = known?.ontology?.setup;
+  const plan =
+    setup?.step === "draft" && setup.state === "planning" ? setup.plan : null;
   const data = inventory({
     connectors: (known?.connectors ?? []).map((c) => ({ ...c, chosen: true })),
     eventSources: [],
@@ -30,6 +37,11 @@ export function localOnboardingPrompt(input: OnboardingPromptInput): string {
     ...(known?.ontology
       ? [
           `Continue ontology ${ontology} from its current setup step: ${known.ontology.setup.step}. Read helix_foundry_get_ontology with {${ids}} before making changes; reuse any generation or load already running.`,
+          ...(plan
+            ? [
+                `A subgraph plan drafts it in Foundry, one subgraph at a time (plan ${plan.id}, ${plan.state}), and refuses another draft while it is live. Don't generate: tell me to review, confirm or continue it at ${input.origin}${paths.plan(ontology, plan.id)}, and stop. Once the plan's last version is current, go on from the load.`,
+              ]
+            : []),
         ]
       : [
           "Ask what to call the ontology. List projects with helix_list_projects and databases with helix_list_databases; helix_foundry_list_ontologies shows which databases already hold an ontology.",

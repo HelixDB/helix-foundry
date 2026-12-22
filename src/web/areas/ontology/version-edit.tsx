@@ -68,7 +68,9 @@ import {
   reviseOntologyVersion,
   setCurrentVersion,
 } from "./queries";
+import { PlanLiveNote, isPlanLive, usePlanLive } from "./plan-live";
 import { isSampleSet } from "./sample";
+import { useMakeCurrentConfirm } from "./make-current";
 import { useOntology } from "./scope";
 import type * as subgraphs from "./subgraphs";
 import { useSampleOntology } from "./use-sample-ontology";
@@ -228,6 +230,15 @@ export function AgentEdit({
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  // A subgraph plan runs or holds (or the WFE said so): nothing is
+  // previewed or created over it.
+  const planLive = usePlanLive(),
+    [planRefused, setPlanRefused] = useState(false),
+    planHeld = !!planLive || planRefused;
+  // Its refusal holds until the plan the ontology then names has ended.
+  useEffect(() => {
+    if (!planLive) setPlanRefused(false);
+  }, [planLive?.id]);
   const query = useQuery({
     ...ontologyQueries.generation(ws, o, run?.id || ""),
     enabled: !!run,
@@ -284,6 +295,7 @@ export function AgentEdit({
     if (
       pending ||
       splitStaged ||
+      planHeld ||
       (isLive(g) && !save) ||
       dirty ||
       !batch.length ||
@@ -317,7 +329,10 @@ export function AgentEdit({
         queryKey: ontologyQueries.versions(ws, o).queryKey,
       });
     } catch (e) {
-      setError(errorText(e));
+      if (isPlanLive(e)) {
+        setPlanRefused(true);
+        void qc.invalidateQueries({ queryKey: [ws, "ontology", o] });
+      } else setError(errorText(e));
       if (save) setRun(null);
     } finally {
       setPending(false);
@@ -361,7 +376,7 @@ export function AgentEdit({
           bundle={bundle}
           ask={ask}
           setName={sets.data?.find((x) => x.id === ask.setId)?.name || ""}
-          busy={busy || splitStaged}
+          busy={busy || splitStaged || planHeld}
           onSave={saveLink}
         />
       )}
@@ -472,7 +487,7 @@ export function AgentEdit({
             before={before(selected.slice("type.".length))}
             settings={settings.data}
             nextVersion={nextVersion}
-            blocked={dirty || splitStaged}
+            blocked={dirty || splitStaged || planHeld}
             onSave={(batch) =>
               saveAsVersion(selected.slice("type.".length), batch)
             }
@@ -525,6 +540,7 @@ export function AgentEdit({
       {splitStaged && (
         <p>Finish or discard the split on the Subgraphs tab first.</p>
       )}
+      {planHeld && <PlanLiveNote plan={planLive} />}
       {(error || query.error) && (
         <p role="alert" className="hf-form-error">
           {error || errorText(query.error)}
@@ -532,14 +548,14 @@ export function AgentEdit({
       )}
       <div className="hf-form-actions">
         <Button
-          disabled={!edits.length || busy || dirty || splitStaged}
+          disabled={!edits.length || busy || dirty || splitStaged || planHeld}
           pending={pending}
           onClick={() => void start(true)}
         >
           Preview edits
         </Button>
         <Button
-          disabled={!ready || splitStaged}
+          disabled={!ready || splitStaged || planHeld}
           onClick={() => void start(false)}
         >
           Create version
@@ -645,6 +661,12 @@ function SavedVersion({ versionId }: { versionId: string }) {
   // Who would stop reading through source grants, asked before it changes.
   const access = useAccessCheck();
   const n = version.data?.version?.version;
+  // Its subgraphs nobody verified are said first; nothing else asks.
+  const confirm = useMakeCurrentConfirm(
+    versionId,
+    `Make version ${n ?? "?"} current and load it?`,
+    "Make current and load",
+  );
   const makeCurrent = async () => {
     setPending(true);
     if (
@@ -676,8 +698,8 @@ function SavedVersion({ versionId }: { versionId: string }) {
         <Button
           variant="primary"
           icon={DatabaseZap}
-          pending={pending}
-          onClick={() => void makeCurrent()}
+          pending={pending || confirm.checking}
+          onClick={() => confirm.ask(makeCurrent)}
         >
           Make current and load
         </Button>
@@ -685,6 +707,7 @@ function SavedVersion({ versionId }: { versionId: string }) {
           View version {n ?? ""}
         </ButtonLink>
       </div>
+      {confirm.dialog}
       {access.dialog}
     </div>
   );

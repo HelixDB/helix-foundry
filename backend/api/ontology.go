@@ -56,7 +56,11 @@ func (s *Service) GetCurrentOntologyVersion(ctx context.Context, req *foundryv1.
 	if err != nil {
 		return nil, err
 	}
-	return ontologyResponse(current, true, loadEvidence(ctx, o), s.deps.Cfg.Foundry.Ontology.SplitSubgraphs, scope)
+	resp, err := ontologyResponse(current, true, loadEvidence(ctx, o), s.deps.Cfg.Foundry.Ontology.SplitSubgraphs, scope)
+	if err != nil {
+		return nil, err
+	}
+	return resp, s.withSubgraphReviews(ctx, o.ID, []*foundrymodel.OntologyVersion{current}, []*foundryv1.OntologyVersion{resp.Version}, true)
 }
 
 func (s *Service) ListOntologyVersions(ctx context.Context, req *foundryv1.ListOntologyVersionsRequest) (*foundryv1.ListOntologyVersionsResponse, error) {
@@ -87,6 +91,9 @@ func (s *Service) ListOntologyVersions(ctx context.Context, req *foundryv1.ListO
 			scope = legacy
 		}
 		resp.Versions = append(resp.Versions, ontologyVersionToProto(v, o.CurrentVersionID != nil && v.ID == *o.CurrentVersionID, scope))
+	}
+	if err := s.withSubgraphReviews(ctx, o.ID, versions, resp.Versions, false); err != nil {
+		return nil, err
 	}
 	return resp, nil
 }
@@ -129,6 +136,9 @@ func (s *Service) GetOntologyVersion(ctx context.Context, req *foundryv1.GetOnto
 		if granted.Partial {
 			err = s.projectVersion(ctx, o, granted, v, resp.Version)
 		}
+	}
+	if err == nil {
+		err = s.withSubgraphReviews(ctx, o.ID, []*foundrymodel.OntologyVersion{v}, []*foundryv1.OntologyVersion{resp.Version}, true)
 	}
 	return resp, err
 }
@@ -213,6 +223,9 @@ func (s *Service) CreateOntologyVersion(ctx context.Context, req *foundryv1.Crea
 		v.CreatedByUserID = &userID
 	}
 	if err := s.deps.DB.CreateOntologyVersion(ctx, v); err != nil {
+		if errors.Is(err, foundrystore.ErrPlanLive) {
+			return nil, planLive(o.WorkspaceID)
+		}
 		if errors.Is(err, foundrystore.ErrConflict) {
 			return nil, status.Error(codes.Aborted, "another version was saved at the same time; try again")
 		}
@@ -575,7 +588,9 @@ func (s *Service) ReviseOntologyVersion(ctx context.Context, req *foundryv1.Revi
 	if user := actor(ctx).UserID; user != "" {
 		gen.RequestedByUserID = &user
 	}
-	if err := s.deps.DB.EnqueueOntologyGeneration(ctx, gen, s.deps.Cfg.Foundry.Ontology.PerHour); errors.Is(err, foundrystore.ErrConflict) {
+	if err := s.deps.DB.EnqueueOntologyGeneration(ctx, gen, s.deps.Cfg.Foundry.Ontology.PerHour); errors.Is(err, foundrystore.ErrPlanLive) {
+		return nil, planLive(o.WorkspaceID)
+	} else if errors.Is(err, foundrystore.ErrConflict) {
 		return nil, status.Error(codes.AlreadyExists, generationLive)
 	} else if errors.Is(err, foundrystore.ErrNotFound) {
 		return nil, status.Error(codes.NotFound, "ontology not found")
@@ -596,7 +611,7 @@ func (s *Service) ontologyChange(workspaceID string, req *foundryv1.ReviseOntolo
 			return nil, status.Error(codes.InvalidArgument, "send edits or a partition, not both")
 		}
 		if !s.deps.Cfg.Foundry.Ontology.SplitSubgraphs {
-			return nil, foundryPrecondition(workspaceID, "FOUNDRY_SUBGRAPH_SPLIT_OFF", "splitting an ontology into subgraphs is off in this deployment")
+			return nil, s.splitOff(workspaceID)
 		}
 		if len(p.GetSubgraphs()) == 0 || len(p.GetSubgraphs()) > 16 {
 			return nil, status.Error(codes.InvalidArgument, "a partition declares 1 to 16 subgraphs")

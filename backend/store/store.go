@@ -96,6 +96,7 @@ type ReadStore interface {
 
 	// Foundry connectors
 	GetConnector(ctx context.Context, workspaceID, id string) (*model.Connector, error)
+	GetConnectorName(ctx context.Context, workspaceID, id string) (string, error)
 	ListConnectors(ctx context.Context, workspaceID string) ([]*model.Connector, error)
 	// ListConnectorAccounts is every provider account the workspace holds:
 	// its live signed-in connectors', those waiting to be purged (deleted
@@ -157,6 +158,15 @@ type ReadStore interface {
 	GetOntologyGeneration(ctx context.Context, ontologyID, id string) (*model.OntologyGeneration, error)
 	CountOntologyGenerationsAhead(ctx context.Context, gen *model.OntologyGeneration, lane model.OntologyGenerationLane) (int, error)
 	ListOntologyGenerations(ctx context.Context, ontologyID string, limit int) ([]*model.OntologyGeneration, error)
+	// Subgraph plans and their steps, and subgraph reviews (ontology_plans.go, subgraph_reviews.go).
+	GetOntologyPlan(ctx context.Context, ontologyID, id string) (*model.OntologyPlan, error)
+	LiveOntologyPlan(ctx context.Context, ontologyID string) (*model.OntologyPlan, error)
+	ListPlanSteps(ctx context.Context, planID string) ([]*model.OntologyGeneration, error)
+	ListPlanStepResults(ctx context.Context, planID string) ([]model.PlanStepResult, error)
+	ListOntologyRateSamples(ctx context.Context, workspaceID string, limit int) ([]model.OntologyRateSample, error)
+	ListOntologyStepRateSamples(ctx context.Context, workspaceID string, limit int) ([]model.OntologyRateSample, error)
+	ListRunningPlans(ctx context.Context, limit int) ([]*model.OntologyPlan, error)
+	ListSubgraphReviews(ctx context.Context, ontologyID string) ([]model.OntologySubgraphReview, error)
 
 	ListFoundryLoadDecisions(ctx context.Context, loadID, afterID string, documentIDs []string, limit int) ([]*model.FoundryReviewDecision, error)
 	ListFoundryLoadAliasesNamed(ctx context.Context, loadID string, keys []int64) ([]*model.FoundryReviewDecision, error)
@@ -492,6 +502,11 @@ type Store interface {
 	SetCurrentOntologyVersion(ctx context.Context, workspaceID, ontologyID, versionID string, expected, by *string) (*model.FoundryLoadMove, error)
 	SameFoundrySplitRoot(ctx context.Context, ontologyID, a, b string) (bool, error)
 	EnqueueOntologyGeneration(ctx context.Context, gen *model.OntologyGeneration, perHour int) error
+	CreateOntologyPlan(ctx context.Context, p *model.OntologyPlan) error
+	UpdateOntologyPlan(ctx context.Context, edit model.OntologyPlanEdit) (*model.OntologyPlan, error)
+	AdvanceOntologyPlan(ctx context.Context, args model.AdvanceArgs) (*model.OntologyPlan, error)
+	ExpireOntologyPlans(ctx context.Context, now time.Time) (int, error)
+	VerifySubgraph(ctx context.Context, r *model.OntologySubgraphReview) error
 	SetOntologyGenerationTitle(ctx context.Context, id, title string) error
 	ClaimOntologyGeneration(ctx context.Context, workerID string, lease time.Duration, lane model.OntologyGenerationLane) (*model.OntologyGeneration, error)
 	SetOntologyGenerationProgress(ctx context.Context, id, workerID string, progress model.OntologyGenerationProgress) error

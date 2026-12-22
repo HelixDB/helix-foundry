@@ -6,10 +6,13 @@ import {
   CircleCheck,
   CircleX,
   History,
+  ListChecks,
+  LoaderCircle,
   Mail,
   Play,
   Timer,
   RotateCcw,
+  Sparkles,
   TriangleAlert,
 } from "lucide-react";
 import type { OntologyGeneration } from "../../../shared/wfe";
@@ -69,6 +72,8 @@ import {
 } from "./queries";
 import { AnsweredQuestions, GenerationQuestions } from "./questions";
 import { AskStart } from "./ask-start";
+import { proposalState } from "./plan-forms";
+import { parseProposal } from "./plan-model";
 import { ontologyName, useOntology } from "./scope";
 import { useSources } from "./sources";
 
@@ -86,6 +91,13 @@ import { useSources } from "./sources";
 // their caps; one that stopped early says why and what it left unchecked,
 // and offers owners and admins to continue it from its draft (once, until
 // the ontology's next generation) or to generate again from scratch.
+//
+// A planning generation (`propose`) has a page of its own
+// (ProposalGeneration): a plan proposal reads "Proposing subgraphs" with
+// its progress and gives way to its plan's page once its plan is stored; a
+// failed or cancelled one says why and offers to propose again, or to draft
+// the ontology whole, from the same sources. A split proposal's page is
+// its version's split editor, which reads it.
 
 const duration = (g: OntologyGeneration, now: number) => {
   if (!g.startedAt) return "";
@@ -102,6 +114,49 @@ const duration = (g: OntologyGeneration, now: number) => {
 
 // Live times tick every second; finished ones only need minutes.
 const tick = (live: boolean) => (live ? 1000 : 30_000);
+
+const step = (label: string, done: boolean, active: boolean): FeedStep => ({
+  label,
+  status: done ? "done" : active ? "active" : "pending",
+});
+
+// The tables a generation drafts from, under their connectors, then its
+// table files, under their sets.
+function feedItems(
+  g: OntologyGeneration,
+  sources: ReturnType<typeof useSources>,
+): FeedItem[] {
+  const status =
+    g.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" ? "pending" : "ready";
+  return [
+    ...(g.tables || []).map((t): FeedItem => {
+      const info = sources.resolve({
+        kind: "table",
+        connectorId: t.connectorId || "",
+        table: t.table || "",
+      });
+      return {
+        id: `${t.connectorId}/${t.table}`,
+        name: t.table || "",
+        source: info?.kind || "upload",
+        group: info?.connector || t.connectorId,
+        rows: info?.rows,
+        status,
+      };
+    }),
+    ...(g.documents || []).map((d): FeedItem => {
+      const info = sources.byAgentId(d.id || "");
+      return {
+        id: d.id || "",
+        name: info?.table || "A deleted file",
+        source: "upload",
+        group: info?.connector || "Documents",
+        rows: info?.rows,
+        status,
+      };
+    }),
+  ];
+}
 
 export function GenerationPage({ generationId }: { generationId: string }) {
   const { id, role } = useWorkspace(),
@@ -188,6 +243,7 @@ export function GenerationPage({ generationId }: { generationId: string }) {
         />
       </Page>
     );
+  if (g.propose) return <ProposalGeneration generation={g} crumbs={crumbs} />;
   if (g.revision)
     return (
       <Page>
@@ -204,6 +260,11 @@ export function GenerationPage({ generationId }: { generationId: string }) {
             Parent version
           </ButtonLink>
         )}
+        {g.planStep?.planId && (
+          <ButtonLink icon={ListChecks} to={paths.plan(o, g.planStep.planId)}>
+            Open the plan
+          </ButtonLink>
+        )}
         <RevisionEvidence generation={g} />
         {g.resultVersionId && (
           <ButtonLink to={paths.version(o, g.resultVersionId)}>
@@ -216,7 +277,9 @@ export function GenerationPage({ generationId }: { generationId: string }) {
     cancelled = g.status === "ONTOLOGY_GENERATION_STATUS_CANCELLED",
     succeeded = g.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
     needsInput = isWaiting(g),
-    title = generationTitle(g);
+    title = generationTitle(g),
+    // A subgraph plan's step, which its plan drives.
+    planStep = g.planStep?.planId ? g.planStep : null;
   // The agent asked questions, and they were answered: it carries on from
   // where it asked.
   const asked = (g.questions || []).length > 0,
@@ -228,42 +291,7 @@ export function GenerationPage({ generationId }: { generationId: string }) {
     !!g.loadWhenReady &&
     !!g.resultVersionId &&
     ontology.currentVersionId === g.resultVersionId;
-  // The tables it drafts from, under their connectors, then its table
-  // files, under their sets.
-  const status =
-    g.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" ? "pending" : "ready";
-  const items: FeedItem[] = [
-    ...(g.tables || []).map((t): FeedItem => {
-      const info = sources.resolve({
-        kind: "table",
-        connectorId: t.connectorId || "",
-        table: t.table || "",
-      });
-      return {
-        id: `${t.connectorId}/${t.table}`,
-        name: t.table || "",
-        source: info?.kind || "upload",
-        group: info?.connector || t.connectorId,
-        rows: info?.rows,
-        status,
-      };
-    }),
-    ...(g.documents || []).map((d): FeedItem => {
-      const info = sources.byAgentId(d.id || "");
-      return {
-        id: d.id || "",
-        name: info?.table || "A deleted file",
-        source: "upload",
-        group: info?.connector || "Documents",
-        rows: info?.rows,
-        status,
-      };
-    }),
-  ];
-  const step = (label: string, done: boolean, active: boolean): FeedStep => ({
-    label,
-    status: done ? "done" : active ? "active" : "pending",
-  });
+  const items = feedItems(g, sources);
   const running = g.status === "ONTOLOGY_GENERATION_STATUS_RUNNING",
     retrying = isRetrying(g),
     failedCall = failedCallNote(g),
@@ -399,10 +427,20 @@ export function GenerationPage({ generationId }: { generationId: string }) {
                 Continues an earlier draft
               </Link>
             )}
+            {planStep && (
+              <Link to={paths.plan(o, planStep.planId!)}>
+                A step of a subgraph plan
+              </Link>
+            )}
           </>
         }
         actions={
-          loading ? (
+          // A plan's step is tried again or continued from its plan.
+          planStep && !(succeeded && g.resultVersionId) ? (
+            <ButtonLink icon={ListChecks} to={paths.plan(o, planStep.planId!)}>
+              Open the plan
+            </ButtonLink>
+          ) : loading ? (
             <ButtonLink
               variant="primary"
               iconRight={ArrowRight}
@@ -485,14 +523,15 @@ export function GenerationPage({ generationId }: { generationId: string }) {
               unchecked.length
                 ? `It hadn’t checked ${andList(unchecked.length > 3 ? [...unchecked.slice(0, 3), `${unchecked.length - 3} more`] : unchecked)} yet.`
                 : "",
-              g.continuable && canManage(role)
+              g.continuable && !planStep && canManage(role)
                 ? "Continue picks up from that draft with a fresh budget; generating again starts over."
                 : "",
             ]
               .filter(Boolean)
               .join(" ")}
             action={
-              canManage(role) && (
+              canManage(role) &&
+              !planStep && (
                 <>
                   {g.continuable && (
                     <Button
@@ -662,6 +701,188 @@ export function GenerationPage({ generationId }: { generationId: string }) {
                   "No version was current"
                 ),
               },
+              { label: "Model", value: g.model, mono: true },
+              { label: "Generation ID", value: g.id, mono: true },
+            ]}
+          />
+        </Panel>
+      </div>
+    </Page>
+  );
+}
+
+/**
+ * A planning generation's page: "Proposing subgraphs" with its progress
+ * until its plan is stored, then the plan's page (a `replace`, so Back
+ * skips this one); a split proposal's, its version's split editor; a
+ * failure or a cancel, why, with Try again (Generate's Plan subgraphs) and
+ * Draft as one instead (Generate's One draft), from the same goal and
+ * sources.
+ */
+function ProposalGeneration({
+  generation: g,
+  crumbs,
+}: {
+  generation: OntologyGeneration;
+  crumbs: { label: string; to: string }[];
+}) {
+  const { id, role } = useWorkspace(),
+    { id: o } = useOntology(),
+    navigate = useNavigate();
+  const now = useNow(tick(isLive(g))),
+    progress = useGenerationProgress(id, o, isLive(g) ? g : undefined),
+    sources = useSources(g.tables),
+    connectors = useQuery(connectorsQuery(id)),
+    sets = useQuery(documentSetQueries.list(id));
+  const result = parseProposal(g.proposal),
+    state = proposalState(
+      g,
+      result?.status === "failed" ? result.error : undefined,
+    )!;
+  const to =
+    state.kind === "plan"
+      ? paths.plan(o, state.planId)
+      : state.kind === "split"
+        ? paths.splitEditor(o, state.versionId, g.id)
+        : null;
+  useEffect(() => {
+    if (to) navigate(to, { replace: true });
+  }, [to]);
+  const title = "Proposing subgraphs";
+  if (to)
+    return (
+      <Page>
+        <PageHeader breadcrumbs={crumbs} title={title} />
+        <SkeletonText lines={4} />
+      </Page>
+    );
+  const running = g.status === "ONTOLOGY_GENERATION_STATUS_RUNNING",
+    waiting = g.status === "ONTOLOGY_GENERATION_STATUS_QUEUED",
+    ended = state.kind === "failed" || state.kind === "cancelled",
+    stage = g.progress ? draftStage(g.progress.phase) : undefined,
+    proposing = running && (stage === undefined || stage >= 1);
+  const steps: FeedStep[] = [
+    step(
+      waiting ? "Waiting for the agent" : "Picked up by the agent",
+      running || (ended && !!g.startedAt),
+      waiting,
+    ),
+    step(`Reading ${sourcesText(g)}`, proposing, running && !proposing),
+    step("Proposing subgraphs to draft in turn", false, proposing),
+    step("Storing the plan for you to review", false, false),
+  ];
+  // Again from the same goal and sources: planned, or whole.
+  const again =
+    ended && canManage(role) && connectors.data && sets.data
+      ? {
+          goal: g.goal ?? "",
+          ...generationPicks(g, connectors.data.connectors || [], sets.data),
+        }
+      : null;
+  return (
+    <Page>
+      <PageHeader
+        breadcrumbs={[...crumbs, { label: title }]}
+        eyebrow="Subgraph plan"
+        title={title}
+        documentTitle={title}
+        meta={
+          <>
+            <GenerationBadge generation={g} />
+            <RelativeTime value={g.createdAt || ""} prefix="Requested " />
+            <span>{sourcesText(g)}</span>
+            {(g.attempts || 0) > 1 && <span>{g.attempts} attempts</span>}
+          </>
+        }
+        actions={
+          again && (
+            <ButtonLink
+              icon={RotateCcw}
+              to={paths.generate(o, { ...again, mode: "plan" })}
+            >
+              Try again
+            </ButtonLink>
+          )
+        }
+      />
+      <div className="on-stack">
+        <ArrivalNotes />
+        {isRetrying(g) && (
+          <Callout
+            icon={RotateCcw}
+            title="An attempt failed. Helix will try again"
+            text={retryText(g, now)}
+          />
+        )}
+        {state.kind === "failed" && (
+          <Callout
+            icon={TriangleAlert}
+            tone="danger"
+            title="The proposal failed"
+            text={<SettingsLinked text={sentence(state.error)} />}
+            action={
+              again && (
+                <ButtonLink
+                  size="sm"
+                  icon={Sparkles}
+                  to={paths.generate(o, again)}
+                >
+                  Draft as one instead
+                </ButtonLink>
+              )
+            }
+          />
+        )}
+        {state.kind === "cancelled" && (
+          <Callout
+            icon={CircleX}
+            tone="muted"
+            title="Cancelled"
+            text="No plan was proposed. Propose again, or draft the ontology as one, whenever you’re ready."
+            action={
+              again && (
+                <ButtonLink
+                  size="sm"
+                  icon={Sparkles}
+                  to={paths.generate(o, again)}
+                >
+                  Draft as one instead
+                </ButtonLink>
+              )
+            }
+          />
+        )}
+        {state.kind === "live" && (
+          <Callout
+            icon={LoaderCircle}
+            tone="muted"
+            live
+            title="The agent is proposing subgraphs"
+            text="It groups your sources into subgraphs to draft one at a time. The plan opens here once it’s ready, for you to review before anything is drafted. You can leave this page."
+          />
+        )}
+        {progress && (
+          <ProgressBar
+            className="on-progress--page"
+            progress={progress}
+            label={`Progress of ${title}`}
+          />
+        )}
+        <DataFeed items={feedItems(g, sources)} steps={steps} />
+        {g.goal?.trim() && <Goal goal={g.goal.trim()} />}
+        <Panel title="Details">
+          <KeyValue
+            columns={2}
+            items={[
+              {
+                label: "Started",
+                value: g.startedAt && formatDate(g.startedAt),
+              },
+              {
+                label: "Finished",
+                value: g.finishedAt && formatDate(g.finishedAt),
+              },
+              { label: "Took", value: duration(g, now) },
               { label: "Model", value: g.model, mono: true },
               { label: "Generation ID", value: g.id, mono: true },
             ]}

@@ -607,11 +607,154 @@ test("a member reads a split and can't change it", async ({ page }) => {
     page.getByRole("main").getByRole("gridcell", { name: "core" }).first(),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Edit split" })).toHaveCount(0);
+  // Statuses read, with nothing that changes them.
+  await expect(
+    page.getByRole("main").getByRole("columnheader", { name: "Status" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("main").getByText("Drafted", { exact: true }),
+  ).toHaveCount(2);
+  await expect(
+    page.getByRole("button", { name: /^(Mark verified|Redraft):/ }),
+  ).toHaveCount(0);
   await page.goto(`${O}/versions/ver_seed_3?tab=subgraphs&split=edit`);
   await expect(
     page.getByText("An owner or admin can split this version into subgraphs."),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Split into subgraphs" }),
+  ).toHaveCount(0);
+});
+
+const AREAS_B = "/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_areas";
+
+test("an owner verifies a subgraph; one changed since reads so, and making it current warns of both", async ({
+  page,
+}) => {
+  await mock.configure({ subgraphFixture: true, ontologyStepMs: 100 });
+  await signIn(page);
+  await page.goto(`${AREAS}/versions/ver_areas_2?tab=subgraphs`);
+  const main = page.getByRole("main");
+  await expect(
+    main.getByRole("columnheader", { name: "Status" }),
+  ).toBeVisible();
+  await expect(main.getByText("Drafted", { exact: true })).toHaveCount(2);
+  await main.getByRole("button", { name: "Mark verified: core" }).click();
+  await expect(page.locator(".hf-toast")).toHaveText("core is verified.");
+  await expect(main.getByText("Verified", { exact: true })).toBeVisible();
+  await expect(main.getByText(/^Ada Lovelace, /)).toBeVisible();
+  await expect(
+    main.getByRole("button", { name: "Mark verified: core" }),
+  ).toHaveCount(0);
+  await expect(
+    main.getByRole("button", { name: "Mark verified: billing" }),
+  ).toBeVisible();
+
+  // Version 3: core described anew.
+  const revised = await postToWfe(
+    page,
+    `${AREAS_B}/versions/ver_areas_2:revise`,
+    {
+      partition: {
+        subgraphs: {
+          core: {
+            description: "Customers and every contract signed with them.",
+            exports: ["Contract", "Customer"],
+          },
+          billing: {
+            description: "The invoices customers are billed.",
+            uses: ["core"],
+          },
+        },
+        homes: {
+          types: { Contract: "core", Customer: "core", Invoice: "billing" },
+        },
+      },
+    },
+  );
+  // Read until it ends: reading a generation moves it on.
+  const generation = `${AREAS_B}/generations/${revised.generation.id}`;
+  await expect
+    .poll(async () => (await getFromWfe(page, generation)).generation.status, {
+      timeout: 15_000,
+    })
+    .toBe("ONTOLOGY_GENERATION_STATUS_SUCCEEDED");
+  const v3 = (await getFromWfe(page, generation)).generation
+    .resultVersionId as string;
+  await page.goto(`${AREAS}/versions/${v3}?tab=subgraphs`);
+  await expect(main.getByText("Changed since verified")).toBeVisible();
+
+  // Making it current names both, and still makes it current.
+  await page.getByRole("button", { name: "Make current" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Make version 3 current?" });
+  const note = dialog.getByRole("note", { name: "Unverified subgraphs" });
+  await expect(note).toContainText("2 subgraphs aren’t verified");
+  await expect(note.getByRole("listitem")).toHaveText([
+    /billing\s*Drafted/,
+    /core\s*Changed since verified/,
+  ]);
+  await dialog.getByRole("button", { name: "Make current" }).click();
+  await expect(page.locator(".hf-toast").last()).toContainText(
+    "Version 3 is now current",
+  );
+  expect((await getFromWfe(page, AREAS_B)).ontology.currentVersionId).toBe(v3);
+});
+
+test("Redraft on the Subgraphs tab opens the plan form for that subgraph", async ({
+  page,
+}) => {
+  await mock.configure({ subgraphFixture: true });
+  await signIn(page);
+  await page.goto(`${AREAS}/versions/ver_areas_2?tab=subgraphs`);
+  await page.getByRole("button", { name: "Redraft: billing" }).click();
+  const dialog = page.getByRole("dialog", { name: "Redraft a subgraph" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+});
+
+test("the agent proposes a split, which the editor starts from, checks and creates", async ({
+  page,
+}) => {
+  await mock.configure({ ontologyStepMs: 300 });
+  await signIn(page);
+  await page.goto(`${O}/versions/ver_seed_3?tab=subgraphs`);
+  await page.getByRole("button", { name: "Split into subgraphs" }).click();
+  await expect(page.locator("#on-split-name-s1")).toHaveValue("core");
+  await page.getByRole("button", { name: "Propose with the agent" }).click();
+  await expect(
+    page.getByText("The agent is proposing subgraphs"),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/^Started from the agent’s proposal/),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator("#on-split-name-s1")).toHaveValue("stripe");
+  await expect(page.locator("#on-split-description-s1")).toHaveValue(
+    "Everything from Stripe.",
+  );
+  await expect(problems(page)).toHaveCount(0);
+  await createSplit(page);
+  await expect(page.getByText("Version 4 created")).toBeVisible({
+    timeout: 15_000,
+  });
+});
+
+test("a proposal the agent fails says why, keeps the editor's cut and offers another", async ({
+  page,
+}) => {
+  await mock.configure({ ontologyStepMs: 100, ontologyOutcome: "fail" });
+  await signIn(page);
+  await page.goto(`${O}/versions/ver_seed_3?tab=subgraphs`);
+  await page.getByRole("button", { name: "Split into subgraphs" }).click();
+  await page.getByRole("button", { name: "Propose with the agent" }).click();
+  await expect(page.getByText("The agent proposed no split")).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(
+    page.getByRole("button", { name: "Propose again" }),
+  ).toBeEnabled();
+  await expect(page.locator("#on-split-name-s1")).toHaveValue("core");
+  await expect(
+    page.getByText(/^Started from the agent’s proposal/),
   ).toHaveCount(0);
 });
