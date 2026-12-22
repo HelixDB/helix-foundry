@@ -48,8 +48,8 @@ import (
 // order, a line an edit took out) goes. The change
 // cursor notes whether its full read had the scope (shopifyCursor.AllOrders):
 // once Shopify grants it, the next change read resets the order tables, so
-// they are read in full, every order with them. ShopifyQL reports (sessions)
-// and fulfillment orders' lines are left for a later version.
+// they are read in full, every order with them. The scoped ShopifyQL
+// daily_sessions report replaces its two-day UTC snapshot on each full read.
 var (
 	_ PassKind     = (*shopifyKind)(nil)
 	_ ChangeReader = (*shopifyKind)(nil)
@@ -261,9 +261,33 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		table.ForeignKeys = slices.DeleteFunc(table.ForeignKeys, func(fk ForeignKey) bool { return why[fk.ReferencedTable] != "" })
 		d.Tables = append(d.Tables, table)
 	}
+	report := shopifySessionsTable()
+	reason := why[report.Name]
+	if reason == "" && !src.ForSync {
+		if err := c.sessions(ctx, func(_ string, row map[string]any) error {
+			raw, err := json.Marshal(row)
+			if err == nil {
+				report.Preview = append(report.Preview, raw)
+			}
+			return err
+		}); err != nil {
+			if !shopifyReportDenied(err) {
+				return Discovery{}, err
+			}
+			reason = shopifyReportAccess
+		}
+	}
+	if reason == "" {
+		d.Tables = append(d.Tables, report)
+	} else {
+		d.Unavailable = append(d.Unavailable, Unavailable{Name: report.Name, Reason: reason})
+	}
 	if len(d.Tables) == 1 {
+		if reason == shopifyReportAccess {
+			return Discovery{}, refused(nil, "%s", reason)
+		}
 		return Discovery{}, refused(nil, "this Shopify app has none of the access scopes Helix reads with; add read_orders, "+
-			"read_customers or read_products to the app's version, release it, then test again")
+			"read_customers, read_products or read_reports to the app's version, release it, then test again")
 	}
 	if src.ForSync {
 		return d, nil
@@ -387,6 +411,11 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 	}
 	if asked["shop"] {
 		if err := write("shop", shopifyTableNamed("shop").row(shop)); err != nil {
+			return tables, err
+		}
+	}
+	if asked[shopifySessions] {
+		if err := c.sessions(ctx, write); err != nil {
 			return tables, err
 		}
 	}

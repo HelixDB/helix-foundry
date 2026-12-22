@@ -207,6 +207,16 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		return `{"shop":{"id":"gid://shopify/Shop/1","name":"Acme","myshopifyDomain":"acme.myshopify.com",` +
 			`"primaryDomain":{"host":"acme.example"},"currencyCode":"USD","ianaTimezone":"America/New_York",` +
 			`"createdAt":"2020-01-01T00:00:00Z"},"currentAppInstallation":{"accessScopes":[` + strings.Join(scopes, ",") + `]}}`, ""
+	case strings.Contains(q, "shopifyqlQuery"):
+		if !slices.Contains(s.scopes, "read_reports") {
+			s.t.Error("ShopifyQL was called without read_reports")
+		}
+		if s.notApproved["daily_sessions"] {
+			return `{"shopifyqlQuery":null}`, `[{"message":"Access denied for shopifyqlQuery field","extensions":{"code":"ACCESS_DENIED"}}]`
+		}
+		now := time.Now().UTC()
+		first, last := now.AddDate(0, 0, -2).Format(time.DateOnly), now.AddDate(0, 0, -1).Format(time.DateOnly)
+		return fmt.Sprintf(`{"shopifyqlQuery":{"parseErrors":[],"tableData":{"columns":[{"name":"day","dataType":"DAY_TIMESTAMP"},{"name":"sessions","dataType":"INTEGER"}],"rows":[{"day":%q,"sessions":"0"},{"day":%q,"sessions":"6"}]}}}`, first, last), ""
 	case strings.HasPrefix(q, "query Probe") && strings.Contains(q, "customer { id }"):
 		if s.notApproved["orders"] {
 			return `{"orders":null}`, `[{"message":"This app is not approved to access the Customer object.","extensions":{"code":"ACCESS_DENIED"}}]`

@@ -1990,7 +1990,11 @@ describe("testing and creating", () => {
     expect(all.config).toEqual({
       shopify: { shop: "acme.myshopify.com", clientId: "abc123", apiKey: "" },
     });
-    expect(all.discovery.unavailable ?? []).toEqual([]);
+    expect(all.discovery.unavailable).toEqual([
+      expect.stringContaining(
+        "daily_sessions: the app lacks the read_reports scope",
+      ),
+    ]);
     expect(all.discovery.warnings ?? []).toEqual([]);
     expect(Object.keys(keys(all))).toEqual([
       "shop",
@@ -2039,7 +2043,9 @@ describe("testing and creating", () => {
       );
     // Without read_all_orders the order tables are read, and the test warns
     // that Shopify gives only 60 days of them.
-    expect(lacking("noall")).toEqual([]);
+    expect(lacking("noall")).toEqual(["daily_sessions"]);
+    expect(keys(tested(app("withreports"))).daily_sessions).toBe("day");
+    expect(lacking("withreports-noprotected")).toContain("daily_sessions");
     expect(tested(app("noall")).discovery.warnings).toEqual([
       expect.stringContaining("only the orders of the last 60 days"),
     ]);
@@ -2054,6 +2060,7 @@ describe("testing and creating", () => {
       "inventory_levels",
       "payouts",
       "balance_transactions",
+      "daily_sessions",
     ]);
     expect(tested(app("noscope")).discovery.unavailable).toContain(
       "payouts: the app lacks the read_shopify_payments_payouts scope: add it to the app's version in the Dev Dashboard, release it, and approve it on the store",
@@ -2069,11 +2076,15 @@ describe("testing and creating", () => {
       "returns",
       "return_lines",
       "customers",
+      "daily_sessions",
     ]);
     expect(tested(app("nopayments")).discovery.unavailable).toEqual([
       "payouts: the store doesn't use Shopify Payments",
       "balance_transactions: the store doesn't use Shopify Payments",
       "disputes: the store doesn't use Shopify Payments",
+      expect.stringContaining(
+        "daily_sessions: the app lacks the read_reports scope",
+      ),
     ]);
     // A table it can't read takes the links to it away.
     expect(links(tested(app("noprotected")), "balance_transactions")).toEqual([

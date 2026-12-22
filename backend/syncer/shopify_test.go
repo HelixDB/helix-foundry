@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,6 +37,9 @@ type shopifyObject struct {
 // products; every other table is unavailable. Its bulk reads finish at
 // once.
 type shopifyFakeStore struct {
+	reports                     bool
+	reportMode                  string
+	reportCalls                 int
 	mu                          sync.Mutex
 	orders, customers, products map[int]shopifyObject
 	events                      []string // "PRODUCT 3"
@@ -150,8 +154,37 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			if s.recent {
 				all = ""
 			}
+			if s.reports {
+				all += `{"handle":"read_reports"},`
+			}
 			data = `{"shop":{"id":"gid://shopify/Shop/1","name":"Acme","myshopifyDomain":"acme.myshopify.com"},"currentAppInstallation":` +
 				`{"accessScopes":[{"handle":"read_orders"},` + all + `{"handle":"read_customers"},{"handle":"read_products"}]}}`
+		case strings.Contains(q, "shopifyqlQuery"):
+			s.reportCalls++
+			now := time.Now().UTC()
+			day := now.AddDate(0, 0, -2).Format(time.DateOnly)
+			yesterday := now.AddDate(0, 0, -1).Format(time.DateOnly)
+			report := fmt.Sprintf("FROM sessions SHOW sessions TIMESERIES day WITH TIMEZONE 'UTC' SINCE %s UNTIL %s LIMIT 3", day, yesterday)
+			if !s.reports || body.Variables["query"] != report {
+				t.Errorf("unexpected ShopifyQL request: %v", body.Variables)
+			}
+			rows := fmt.Sprintf(`[{"day":%q,"sessions":"4"},{"day":%q,"sessions":"6"}]`, day, yesterday)
+			switch s.reportMode {
+			case "changed":
+				rows = strings.Replace(rows, `"4"`, `"8"`, 1)
+			case "denied":
+				fmt.Fprint(w, `{"errors":[{"message":"Access denied for shopifyqlQuery field","extensions":{"code":"ACCESS_DENIED"}}]}`)
+				return
+			case "parse":
+				data = `{"shopifyqlQuery":{"parseErrors":["unsupported query"],"tableData":null}}`
+			case "empty":
+				rows = `[]`
+			case "cap":
+				rows = strings.TrimSuffix(rows, "]") + fmt.Sprintf(`,{"day":%q,"sessions":"1"}]`, day)
+			}
+			if data == "" {
+				data = `{"shopifyqlQuery":{"parseErrors":[],"tableData":{"columns":[{"name":"day","dataType":"DAY_TIMESTAMP"},{"name":"sessions","dataType":"INTEGER"}],"rows":` + rows + `}}}`
+			}
 		case strings.HasPrefix(q, "query Probe { orders"):
 			data = `{"orders":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { customers"):
@@ -673,6 +706,51 @@ func TestPassWriterKeepUnwritten(t *testing.T) {
 		_ = json.Unmarshal([]byte(row), &fields)
 		if got, err := child.unseen(fields); err != nil || got != want {
 			t.Errorf("unseen(%s) = %v, %v", row, got, err)
+		}
+	}
+}
+
+func TestShopifySessionsReport(t *testing.T) {
+	s := &shopifyFakeStore{reports: true}
+	f := shopifyFixture(t, "free", s)
+	const table = "daily_sessions"
+	f.store.connectors["conn-1"].Config = json.RawMessage(`{"shop":"acme.myshopify.com","tables":["daily_sessions"]}`)
+	f.run(t, "initial")
+	if f.store.tables[table] == nil {
+		t.Fatal("sync did not publish the daily sessions report")
+	}
+	first := f.snapshotRows(t, table)
+	if len(first) != 2 || s.reportCalls != 1 || !strings.Contains(strings.Join(first, ""), `"sessions":4`) {
+		t.Fatalf("initial report = %v, calls = %d", first, s.reportCalls)
+	}
+	s.reportMode = "changed"
+	f.run(t, "changed")
+	good := f.snapshotRows(t, table)
+	if len(good) != 2 || slices.Equal(first, good) || !strings.Contains(strings.Join(good, ""), `"sessions":8`) {
+		t.Fatalf("replayed report = %v", good)
+	}
+	for _, tc := range []struct{ mode, message string }{
+		{"parse", "could not parse"},
+		{"empty", "incomplete or capped"},
+		{"cap", "incomplete or capped"},
+		{"denied", "Level 2 protected customer data"},
+		{"missing_scope", "lacks the read_reports scope"},
+	} {
+		mode := tc.mode
+		s.reportMode = mode
+		s.reports = mode != "missing_scope"
+		before := s.reportCalls
+		if _, err := f.syncer.Run(context.Background(), newSync(mode)); err == nil || !strings.Contains(err.Error(), tc.message) {
+			t.Errorf("%s: sync error = %v, want %q", mode, err, tc.message)
+		}
+		if got := f.snapshotRows(t, table); !slices.Equal(got, good) {
+			t.Errorf("%s published %v instead of keeping %v", mode, got, good)
+		}
+		if s.reports {
+			before++
+		}
+		if s.reportCalls != before {
+			t.Errorf("%s: got %d calls after %d", mode, s.reportCalls, before)
 		}
 	}
 }

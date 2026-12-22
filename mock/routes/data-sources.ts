@@ -7419,8 +7419,10 @@ const shopifyObjects: [
   ],
   ["disputes", 3, [["order_id", "orders"]]],
 ];
-const shopifyTables = (): ApiObject[] =>
-  shopifyObjects.map(([name, rows]) => object(name, "id", [], rows));
+const shopifyTables = (): ApiObject[] => [
+  ...shopifyObjects.map(([name, rows]) => object(name, "id", [], rows)),
+  object("daily_sessions", "day", ["day", "sessions"], 2),
+];
 const shopifyOrderTables = [
   "orders",
   "order_lines",
@@ -7557,7 +7559,7 @@ function discoverShopify(
     );
   if (secret.includes("nothing"))
     return refused(
-      "this Shopify app has none of the access scopes Helix reads with; add read_orders, read_customers or read_products to the app's version, release it, then test again",
+      "this Shopify app has none of the access scopes Helix reads with; add read_orders, read_customers, read_products or read_reports to the app's version, release it, then test again",
     );
   if (secret.includes("nobulk")) return refused(SHOPIFY_BULK_OFF);
   const why = new Map<string, string>(),
@@ -7580,6 +7582,13 @@ function discoverShopify(
       "payouts",
       "balance_transactions",
       "disputes",
+    );
+  if (!secret.includes("withreports"))
+    lack(shopifyLacks("read_reports"), "daily_sessions");
+  else if (secret.includes("noprotected"))
+    lack(
+      "Shopify denied the sessions report: it requires read_reports and Level 2 protected customer data access",
+      "daily_sessions",
     );
   const d = apiDiscovery(
     shopifyTables(),
