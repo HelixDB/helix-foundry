@@ -656,7 +656,7 @@ test("connects HubSpot with a service key and says which scopes a token lacks", 
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
-test("connects Triple Whale and syncs two report tables without returning the key", async ({
+test("connects Triple Whale with a key and a shop, and says why a key or a shop is refused", async ({
   page,
 }) => {
   const key = "test-key-not-a-vendor-credential";
@@ -665,13 +665,39 @@ test("connects Triple Whale and syncs two report tables without returning the ke
   await openPicker(page);
   await pickKind(page, "Triple Whale");
   const form = addData(page);
-  await form.getByLabel("API key").fill(key);
-  await form.getByLabel("Shop ID").fill("shop.example");
-  await form.getByLabel("Reporting currency").fill("USD");
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("Data → APIs");
+  await expect(guide).toContainText("expires after 90 days");
+  await expect(guide).toContainText("never add them together");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await form.getByLabel("API key").fill("a-bad-key");
+  await form.getByLabel("Shop ID").fill("missing.myshopify.com");
+  await form.getByLabel("Reporting currency").fill("usd");
   await form.getByLabel("Shop time zone").fill("America/New_York");
-  await form.getByLabel("History start (optional)").fill("2025-01-01");
-  await form.getByRole("button", { name: "Test connection" }).click();
+  await form.getByLabel(/^History start/).fill("2025-01-01");
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "Triple Whale rejected the API key; check that it hasn't expired (keys last 90 days unless made otherwise) or been revoked under Data › APIs, and enter a current one.",
+  );
+  await form.getByLabel("API key").fill(key);
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    'check that the shop ID "missing.myshopify.com" is a store this API key\'s account has connected',
+  );
+  await form.getByLabel("Shop ID").fill("example.myshopify.com");
+  await test();
+  // Each table's rows, against the most one may hold.
+  await expect(form).toContainText("about 9,840 rows");
   await form.getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", {
+      level: 1,
+      name: "example.myshopify.com (Triple Whale)",
+    }),
+  ).toBeVisible();
+  await expect(page.locator(".hf-kv")).toContainText("History from2025-01-01");
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
   );
@@ -679,6 +705,16 @@ test("connects Triple Whale and syncs two report tables without returning the ke
   await expect(
     page.getByText("order_attribution", { exact: true }),
   ).toBeVisible();
+
+  // An edit starts with the key blank and the settings as stored.
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog", {
+    name: "Edit example.myshopify.com (Triple Whale)",
+  });
+  await expect(edit.getByLabel("API key")).toHaveValue("");
+  await expect(edit.getByLabel("Shop ID")).toHaveValue("example.myshopify.com");
+  await expect(edit.getByLabel("Reporting currency")).toHaveValue("USD");
   expect(bodies.length).toBeGreaterThan(0);
   for (const body of bodies) expect(body).not.toContain(key);
 });

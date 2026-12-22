@@ -620,9 +620,12 @@ function details(
   if (config && "tripleWhale" in config) {
     const tw = config.tripleWhale;
     items.push(
-      { label: "Shop", value: tw.shopId },
-      { label: "Reporting currency", value: tw.currency },
-      { label: "Shop time zone", value: tw.timezone },
+      { label: "Shop", value: tw.shopId || "", mono: true },
+      { label: "Reporting currency", value: tw.currency || "" },
+      { label: "Shop time zone", value: tw.timezone || "" },
+      ...(tw.historyStart
+        ? [{ label: "History from", value: tw.historyStart }]
+        : []),
     );
   }
   if (config && "klaviyo" in config) {

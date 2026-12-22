@@ -347,6 +347,7 @@ describe("the kinds a workspace may add", () => {
     expect(found("seller central")).toEqual(["amazon_seller"]);
     expect(found("bookkeeping")).toEqual(["sevdesk"]);
     expect(found("Invoices")).toContain("sevdesk");
+    expect(found("order attribution")).toEqual(["triple_whale"]);
     expect(found("cpq")).toEqual(["dealhub"]);
     expect(found("quote PDFs")).toEqual(["dealhub"]);
     expect(found("sequences")).toEqual(["apollo"]);

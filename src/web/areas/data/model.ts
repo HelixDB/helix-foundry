@@ -25,6 +25,7 @@ import type {
   GoogleWorkspaceConnectorConfig,
   Microsoft365ConnectorConfig,
   MetaAdsConnectorConfig,
+  TripleWhaleConnectorConfig,
   MongoDBConnectorConfig,
   NotionConnectorConfig,
   GranolaConnectorConfig,
@@ -2349,9 +2350,13 @@ export type ConnectionForm =
   | {
       kind: "triple_whale";
       apiKey: string;
+      // The shop-id in Triple Whale's address, such as example.myshopify.com.
       shopId: string;
+      // ISO 4217, such as USD.
       currency: string;
+      // IANA, such as America/New_York.
       timezone: string;
+      // YYYY-MM-DD; blank is a year before the connection is made.
       historyStart: string;
     }
   | {
@@ -3102,14 +3107,14 @@ export function formFromConfig(
       };
     }
     case "triple_whale": {
-      const tw = (config as Extract<ConnectorConfig, { tripleWhale: unknown }>)
+      const tw = (config as { tripleWhale: TripleWhaleConnectorConfig })
         .tripleWhale;
       return {
         ...form,
-        shopId: tw.shopId,
-        currency: tw.currency,
-        timezone: tw.timezone,
-        historyStart: tw.historyStart ?? "",
+        shopId: tw.shopId || "",
+        currency: tw.currency || "",
+        timezone: tw.timezone || "",
+        historyStart: tw.historyStart || "",
       };
     }
     case "klaviyo": {
@@ -3964,9 +3969,9 @@ export function toConfig(
         tripleWhale: {
           apiKey: form.apiKey.trim(),
           shopId: form.shopId.trim(),
-          currency: form.currency.trim(),
+          currency: form.currency.trim().toUpperCase(),
           timezone: form.timezone.trim(),
-          historyStart: form.historyStart || undefined,
+          ...(form.historyStart ? { historyStart: form.historyStart } : {}),
         },
       };
     case "sevdesk":
@@ -4624,7 +4629,9 @@ export function suggestedName(
         : "Google Ads";
     }
     case "triple_whale":
-      return "Triple Whale";
+      return form.shopId.trim()
+        ? `${form.shopId.trim()} (Triple Whale)`
+        : "Triple Whale";
     case "sevdesk":
       return "sevdesk";
     case "dealhub": {
@@ -4782,6 +4789,7 @@ export function sourceSummary(c: Connector): string {
       .join(" · ");
   }
   if ("amazonSeller" in config) return amazonSummary(config.amazonSeller);
+  if ("tripleWhale" in config) return config.tripleWhale.shopId || "";
   if ("databricks" in config) {
     const d = config.databricks;
     return [

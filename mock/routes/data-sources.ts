@@ -26,6 +26,7 @@ import type {
   NotionConnectorConfig,
   KlaviyoConnectorConfig,
   MetaAdsConnectorConfig,
+  TripleWhaleConnectorConfig,
   GoogleAdsConnectorConfig,
   AmazonSellerConnectorConfig,
   DealhubConnectorConfig,
@@ -119,6 +120,11 @@ import { layout, type Listed } from "./data-files";
 //   replacements is unavailable outside North America and India. A
 //   history start over two years back, or a first read longer than a sync
 //   attempt, is warned of as the backend warns.
+//   A Triple Whale shop (triple_whale.go) is any shop ID; one containing
+//   "missing" is a store the key's account hasn't connected (HTTP 500) and
+//   "refused" one Triple Whale won't take (403), and a key containing
+//   "limited" is past its rate limit: each fails the test. "bad" is
+//   rejected as above. Both tables' tests carry their rows.
 //   A sevdesk API token is 32 hexadecimal characters, so its trigger
 //   words are hexadecimal too ("bad" rejected as above): one containing
 //   "fee" is on a tariff without API access (the test fails), "decade" an
@@ -9999,7 +10005,10 @@ function discoverAmazonSeller(
   return warnings.length ? { ...d, warnings } : d;
 }
 
-const tripleWhaleObjects = [
+// ---------------------------------------------------------------- Triple Whale
+
+// triple_whale.go's Discover: its tables, keys and columns.
+const tripleWhaleObjects: ApiObject[] = [
   object(
     "daily_spend",
     ["shop_id", "account_id", "channel", "day"],
@@ -10008,28 +10017,132 @@ const tripleWhaleObjects = [
       "account_id",
       "channel",
       "day",
-      "amount",
       "currency",
       "timezone",
+      "amount",
     ],
-    14,
+    1_460,
   ),
   object(
     "order_attribution",
-    ["shop_id", "order_id", "model"],
+    ["shop_id", "day", "order_id", "model", "touch_key"],
     [
       "shop_id",
+      "day",
       "order_id",
       "model",
-      "day",
-      "channel",
-      "amount",
+      "touch_key",
       "currency",
       "timezone",
+      "channel",
+      "attributed_revenue",
+      "attributed_orders",
+      "full_order_revenue",
+      "order_currency",
+      "is_new_customer",
+      "campaign_id",
+      "adset_id",
+      "ad_id",
+      "campaign_name",
+      "adset_name",
+      "ad_name",
+      "click_ts",
     ],
-    28,
+    9_840,
   ),
 ];
+
+// A day in a time zone, YYYY-MM-DD, or undefined for no zone Intl knows.
+function dayIn(timeZone: string, daysAgo = 0) {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone }).format(
+      new Date(Date.now() - daysAgo * 86_400_000),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+// triple_whale.go's Prepare.
+function prepareTripleWhale(
+  raw: TripleWhaleConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const trimmed = (v?: string) => String(v || "").trim(),
+    secret = trimmed(raw.apiKey),
+    shopId = trimmed(raw.shopId),
+    currency = trimmed(raw.currency),
+    timezone = trimmed(raw.timezone);
+  if (!secret || /\s/.test(secret))
+    return invalid("enter a Triple Whale API key");
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/.test(shopId))
+    return invalid(
+      "enter the shop ID as Triple Whale's address shows it after shop-id=, such as example.myshopify.com",
+    );
+  if (!/^[A-Z]{3}$/.test(currency))
+    return invalid(
+      "enter the reporting currency as a three-letter uppercase code, such as USD",
+    );
+  const today = timezone && dayIn(timezone);
+  if (!today)
+    return invalid(
+      "enter the shop's IANA time zone (for example America/New_York)",
+    );
+  const [year, ...rest] = today.split("-"),
+    historyStart =
+      trimmed(raw.historyStart) ||
+      utcDay(new Date([Number(year) - 1, ...rest].join("-") + "T00:00:00Z"));
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(historyStart) ||
+    Number.isNaN(Date.parse(historyStart + "T00:00:00Z")) ||
+    utcDay(new Date(historyStart + "T00:00:00Z")) !== historyStart ||
+    historyStart < "2000-01-01" ||
+    historyStart > today
+  )
+    return invalid(
+      "enter a Triple Whale history start between 2000-01-01 and today (YYYY-MM-DD)",
+    );
+  return {
+    kind: "triple_whale",
+    settings: { tripleWhale: { shopId, currency, timezone, historyStart } },
+    secret,
+    workspaceId,
+  };
+}
+
+// triple_whale.go's Discover, which reads yesterday first and counts each
+// table's rows. A shop ID containing "missing" is a store the key's account
+// hasn't connected, "refused" one Triple Whale won't take, and a key
+// containing "limited" one past its rate limit: each fails the test, in the
+// backend's words.
+function discoverTripleWhale(
+  s: TripleWhaleConnectorConfig,
+  secret: string,
+): ConnectorDiscovery | SourceError {
+  const shop = s.shopId || "";
+  if (secret.includes("limited"))
+    return refused(
+      "Triple Whale is limiting this account's requests; Helix will retry when the limit lifts",
+    );
+  if (shop.includes("refused"))
+    return refused(
+      `Triple Whale refused the shop ID ${JSON.stringify(shop)}; copy it from Triple Whale's address, after shop-id=, such as example.myshopify.com`,
+    );
+  if (shop.includes("missing"))
+    return refused(
+      `Triple Whale failed its daily_spend report for ${dayIn(s.timezone!, 1)} (HTTP 500); check that the shop ID ${JSON.stringify(shop)} is a store this API key's account has connected, else Helix will retry`,
+    );
+  const d = apiDiscovery(tripleWhaleObjects, {}, () => true);
+  return {
+    ...d,
+    tables: d.tables!.map((t) => ({
+      ...t,
+      estimatedRows: String(
+        tripleWhaleObjects.find((o) => o.name === t.name)!.rows,
+      ),
+    })),
+  };
+}
 
 // ---------------------------------------------------------------- sevdesk
 
@@ -11669,24 +11782,8 @@ export function prepare(
       return prepareGoogleAds(raw, workspaceId);
     case "amazon_seller":
       return prepareAmazonSeller(raw, workspaceId);
-    case "triple_whale": {
-      const { shopId, currency, timezone, apiKey, historyStart } = raw;
-      if (
-        !apiKey?.trim() ||
-        !shopId?.trim() ||
-        !/^[A-Z]{3}$/.test(currency) ||
-        !timezone?.trim()
-      )
-        return invalid(
-          "enter a Triple Whale API key, shop ID, currency and shop time zone",
-        );
-      return {
-        kind,
-        settings: { tripleWhale: { shopId, currency, timezone, historyStart } },
-        secret: apiKey.trim(),
-        workspaceId,
-      };
-    }
+    case "triple_whale":
+      return prepareTripleWhale(raw, workspaceId);
     case "sevdesk": {
       // sevdesk.go's checks: 32 hexadecimal characters, and tables it has,
       // kept in its tables' order.
@@ -12130,6 +12227,8 @@ export function discover(
               "Klaviyo rejected this private API key; check it and enter it again",
             meta_ads:
               "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again",
+            triple_whale:
+              "Triple Whale rejected the API key; check that it hasn't expired (keys last 90 days unless made otherwise) or been revoked under Data › APIs, and enter a current one",
             sevdesk:
               "sevdesk rejected the API token; copy the current one from Erweiterungen › API",
             apollo:
@@ -12361,11 +12460,10 @@ export function discover(
   }
   if ("hubspot" in s)
     return { discovery: discoverHubSpot(src.secret), settings: s };
-  if ("tripleWhale" in s)
-    return {
-      discovery: apiDiscovery(tripleWhaleObjects, {}, () => true),
-      settings: s,
-    };
+  if ("tripleWhale" in s) {
+    const d = discoverTripleWhale(s.tripleWhale, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
   if ("sevdesk" in s) {
     const d = discoverSevdesk(src.secret, s.sevdesk.tables);
     return "code" in d ? d : { discovery: d, settings: s };
