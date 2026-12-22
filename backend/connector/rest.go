@@ -727,6 +727,7 @@ func restValue(value json.RawMessage, path string) json.RawMessage {
 	if path == "" {
 		return value
 	}
+	value = bytes.TrimSpace(value)
 	for _, segment := range strings.Split(path, ".") {
 		if len(value) > 0 && value[0] == '[' {
 			i, err := strconv.Atoi(segment)

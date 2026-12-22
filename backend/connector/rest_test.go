@@ -28,6 +28,45 @@ func TestRESTRejectsPrivateOrigin(t *testing.T) {
 	}
 }
 
+func TestRESTRejectsUnsafeDefinitions(t *testing.T) {
+	kind := kindOf(t, NewCatalog(DefaultEndpoints(), Guard{}, S3Options{}, EventsOptions{}), "rest")
+	for _, tc := range []struct {
+		with, want string
+	}{
+		{`,"request_limit":10001`, "request_limit"},
+		{`,"window":{"column":"id","days":1,"timezone":"Local"}`, "IANA timezone"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"skip_missing":true}`, "only to child"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"columns":["id"],"project":{"id":"values.0"}}`, "cannot be used together"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"pagination":{"cursor_params":{"c":"next"}}}`, "complete REST pagination"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"query":{"c":"fixed"},"pagination":{"cursor_params":{"c":"next"},"has_more":"more"}}`, "non-fixed query"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"query":{"p":"fixed"},"pagination":{"page_param":"p","page_path":"page","total_pages":"pages"}}`, "fixed query"},
+	} {
+		definition := `{"url":"https://rows.example","auth":"bearer"` + tc.with + "}"
+		if !strings.Contains(tc.with, `"root"`) {
+			definition = strings.TrimSuffix(definition, "}") + `,"root":{"name":"root","path":"/rows","key":["id"]}}`
+		}
+		if _, err := kind.Prepare(Source{Settings: json.RawMessage(definition), Secret: "synthetic-read-key"}); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("expected %q, got %v", tc.want, err)
+		}
+	}
+}
+
+func TestRESTDiscoveryIndexesTopLevelArray(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "\n  "+`[{"data":[{"values":[1]}]}]`)
+	}))
+	defer server.Close()
+	kind := &restKind{http: server.Client()}
+	src := Source{
+		Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"bearer",
+		  "root":{"name":"rows","path":"/rows","rows":"0.data","key":["id"],"project":{"id":"values.0"}}}`),
+		Secret: "synthetic-read-key",
+	}
+	if _, err := kind.Discover(t.Context(), src); err != nil {
+		t.Fatalf("valid array path rejected: %v", err)
+	}
+}
+
 func TestRESTDiscoveryChecksChildRows(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
