@@ -144,6 +144,17 @@ export type SampleTiming = {
  */
 export type Refusal = "rate_limit" | "refused" | "error";
 
+/** How many subgraph grants a save leaves, in buckets. */
+export type SubgraphCount = "1" | "2-5" | "6+";
+/**
+ * The bucket of `n`, at least 1.
+ *
+ * @example
+ * subgraphCount(3); // "2-5"
+ */
+export const subgraphCount = (n: number): SubgraphCount =>
+  n <= 1 ? "1" : n <= 5 ? "2-5" : "6+";
+
 /** A count in buckets: events carry no exact sizes. */
 export type SizeBucket = "0" | "1" | "2-9" | "10-49" | "50-199" | "200+";
 /**
@@ -415,6 +426,11 @@ export type AnalyticsEvents = {
   };
   // A subgraph of a version verified (its Subgraphs tab's Mark verified).
   subgraph_verified: undefined;
+  // A principal's subgraph grants saved from Settings › Access (the grants
+  // editor's By subgraph), when the save changed them and leaves some: how
+  // many it holds, and whether "Also grant the subgraphs it uses" was
+  // ticked on any. Never a name or an id.
+  subgraph_access_saved: { count: SubgraphCount; uses_ticked: boolean };
   // A split ontology read by one subgraph (`?subgraph=`), from the
   // Ontologies panel, the filter above a version, a card of its graph or a
   // row of the Subgraphs tab.

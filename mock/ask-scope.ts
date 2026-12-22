@@ -110,6 +110,9 @@ export const recordOf = (x: unknown): AskScopeRecord | null =>
     ? (x as AskScopeRecord)
     : null;
 
+/** An asker that may pick every subgraph (the worker's anyPick). */
+export const anyPick = (_subgraph: string): boolean => true;
+
 /** Names that split has, in their order, each once (the worker's within). */
 const within = (split: readonly string[], names: readonly string[]) => [
   ...new Set(names.filter((n) => split.includes(n))),
@@ -119,28 +122,29 @@ const within = (split: readonly string[], names: readonly string[]) => [
  * The scope a question is asked with, as foundry-ask-worker's resolveScope
  * gives it: `split` the subgraphs of the version it reads (none for a
  * version without them), `flagOn` foundry.ontology.split_subgraphs,
- * `partial` that its grantee holds part of the load, `thread` its thread's
- * earlier questions it may be told of, newest first.
+ * `may` whether the asker may pick a subgraph (any, but for a grantee
+ * holding part of the load: those its subgraph grants give), `thread` its
+ * thread's earlier questions it may be told of, newest first.
  *
  * - 1, a version without subgraphs: undefined, no scope;
  * - 2, choosing subgraphs off: all;
  * - 3 to 5, sent auto (a route with no start), a pick (as 6b) or all;
  * - 6, sent none: the newest row sent a scope or holding a record decides:
  *   a pick, the record's pinned names, else its base (6b, 6e): only those the version
- *   has, or a route starting from them once one is gone or the asker holds
- *   part of the load; all (6c, 6f); auto or a recorded route (6d): a route
+ *   has, or a route starting from them once one is gone or is one the asker
+ *   may no longer pick; all (6c, 6f); auto or a recorded route (6d): a route
  *   starting from what that route opened but its base; no such row (6a): a
  *   route with no start.
  *
  * @example
- * resolveScope(["billing", "core"], true, false, undefined, []); // { route: { start: [] } }
- * resolveScope(["billing", "core"], false, false, { kind: "auto" }, []); // { all: {} }
- * resolveScope([], true, false, { kind: "all" }, []); // undefined
+ * resolveScope(["billing", "core"], true, anyPick, undefined, []); // { route: { start: [] } }
+ * resolveScope(["billing", "core"], false, anyPick, { kind: "auto" }, []); // { all: {} }
+ * resolveScope([], true, anyPick, { kind: "all" }, []); // undefined
  */
 export function resolveScope(
   split: readonly string[],
   flagOn: boolean,
-  partial: boolean,
+  may: (subgraph: string) => boolean,
   sent: SentScope | undefined,
   thread: readonly ThreadRow[],
 ): EngineScope | undefined {
@@ -148,7 +152,7 @@ export function resolveScope(
   if (!flagOn) return { all: {} };
   const pickOf = (names: readonly string[]): EngineScope => {
     const kept = within(split, names);
-    return partial || !kept.length || kept.length < names.length
+    return !kept.length || kept.length < names.length || !kept.every(may)
       ? { route: { start: kept } }
       : { only: kept };
   };

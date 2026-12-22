@@ -31,6 +31,12 @@
 # foundry.ontology.split_subgraphs and foundry.graph.remap_in_place on
 # (tests/stack/subgraphs.yaml), in two runs of the suite around a change to
 # the sample's invoices and usage, which this script makes in its database.
+# FOUNDRY_STACK_ACCESS=1 runs only tests/stack/zz-subgraph-access.spec.ts,
+# which needs a provider too: the sample split, its subgraphs granted to
+# service credentials and read through them, in phases around a restart of
+# foundry with foundry.ontology.split_subgraphs off, with the grant tables'
+# rows counted where a version change must leave them as they are and after a
+# credential is revoked.
 set -eu
 cd "$(dirname "$0")/../.."
 # Its own project, so wiping its volumes never touches an installation. The
@@ -47,7 +53,7 @@ if [ -z "${FOUNDRY_IMAGE:-}" ]; then
   docker build -t "$FOUNDRY_IMAGE" backend
 fi
 compose="docker compose -p helix-foundry-stack -f local/compose.yaml -f tests/stack/compose.yaml"
-if [ -n "${FOUNDRY_STACK_SUBGRAPHS:-}" ]; then
+if [ -n "${FOUNDRY_STACK_SUBGRAPHS:-}${FOUNDRY_STACK_ACCESS:-}" ]; then
   compose="$compose -f tests/stack/subgraphs.yaml"
 fi
 # Ollama's profile, overriding local/.env's.
@@ -146,6 +152,39 @@ suite() {
       corepack pnpm exec playwright test -c playwright.stack.config.ts --output "/out/stack${FOUNDRY_STACK_SUBGRAPHS_PHASE:+-$FOUNDRY_STACK_SUBGRAPHS_PHASE}" "$@"' \
     suite "$@"
 }
+if [ -n "${FOUNDRY_STACK_ACCESS:-}" ]; then
+  access=tests/stack/zz-subgraph-access.spec.ts
+  # count SQL: the install's store, as foundry's user.
+  count() {
+    $compose exec -T mysql sh -c 'mysql -N -uhelix -p"$(cat /secrets/mysql-password)" helix -e "$0" 2>/dev/null' "$1"
+  }
+  rows() {
+    count "SELECT (SELECT COUNT(*) FROM foundry_access_subgraph_grants), (SELECT COUNT(*) FROM foundry_access_grants)"
+  }
+  suite access-split "$access"
+  suite access-grant "$access"
+  FOUNDRY_STACK_SPLIT=false $compose up -d --wait foundry
+  suite access-off "$access"
+  FOUNDRY_STACK_SPLIT=true $compose up -d --wait foundry
+  suite access-on "$access"
+  before=$(rows)
+  suite access-move "$access"
+  after=$(rows)
+  if [ "$before" != "$after" ]; then
+    echo "moving a table between subgraphs changed the grant tables: $before, then $after" >&2
+    exit 1
+  fi
+  suite access-unsplit "$access"
+  suite access-delete "$access"
+  revoked=$(jq -r .k.id test-results/l6-state.json)
+  left=$(count "SELECT COUNT(*) FROM foundry_access_subgraph_grants WHERE principal_id = '$revoked'")
+  if [ "$left" != 0 ]; then
+    echo "the revoked credential still holds $left subgraph grants" >&2
+    exit 1
+  fi
+  echo "grant tables (subgraph, source): $before before the move and after it; the revoked credential holds 0"
+  exit 0
+fi
 if [ -z "${FOUNDRY_STACK_SUBGRAPHS:-}" ]; then
   suite ""
   exit 0

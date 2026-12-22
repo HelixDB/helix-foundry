@@ -191,8 +191,10 @@ func (s *Service) granteeFoundryOntologies(ctx context.Context, g access.Grantee
 // granteeFoundryOntology is an ontology as a grantee sees it: its name and
 // the load its grants cover, without its database, versions, jobs or
 // counts. One who holds the whole load also gets the subgraphs of the
-// version it is read at; one who holds part of it gets none, since a
-// subgraph's name and description may be of what is withheld.
+// version it is read at; one who holds part of it gets only those its
+// subgraph grants give anything of (granteeSubgraphs), since a subgraph's
+// name and description may be of what is withheld: none with source grants
+// alone.
 func (s *Service) granteeFoundryOntology(ctx context.Context, o *foundrymodel.FoundryOntology,
 	granted foundrymodel.FoundryLoadInputs) (*foundryv1.FoundryOntology, error) {
 	load, err := s.deps.DB.GetFoundryLoad(ctx, o.ID, granted.LoadID)
@@ -207,13 +209,16 @@ func (s *Service) granteeFoundryOntology(ctx context.Context, o *foundrymodel.Fo
 	if load.FinishedAt != nil {
 		out.CurrentLoad.FinishedAt = timestamppb.New(*load.FinishedAt)
 	}
-	if !granted.Partial {
-		subgraphs, err := s.deps.DB.GetOntologyVersionSubgraphs(ctx, o.ID, load.VersionID)
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "get the load's version's subgraphs: %v", err)
-		}
-		out.Subgraphs = ontologySubgraphsToProto(subgraphs)
+	subgraphs, err := s.deps.DB.GetOntologyVersionSubgraphs(ctx, o.ID, load.VersionID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get the load's version's subgraphs: %v", err)
 	}
+	if granted.Partial {
+		if subgraphs, err = s.granteeVersionSubgraphs(ctx, o.ID, subgraphs); err != nil {
+			return nil, err
+		}
+	}
+	out.Subgraphs = ontologySubgraphsToProto(subgraphs)
 	// No live plan: every plan route refuses a grantee, and its entry's
 	// name may be of what is withheld.
 	return out, nil

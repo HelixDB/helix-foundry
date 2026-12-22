@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BurntSushi/toml"
+
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -601,5 +603,163 @@ create = true
 	core, _ := members.Member("core")
 	if len(core.Mappings) != 0 || len(core.Routes) != 0 || !slices.Equal(members.MappedSources(), []string{"src_ghosts"}) {
 		t.Fatalf("core %+v, mapped %q", core, members.MappedSources())
+	}
+}
+
+func ExampleWithoutSubgraphs() {
+	whole, err := WithoutSubgraphs(`
+[subgraphs.billing]
+description = "Invoices."
+[types.Invoice]
+subgraph = "billing"
+description = "A bill."
+`)
+	members, _ := ReadSubgraphMembers(Definition{OntologyTOML: whole})
+	fmt.Println(strings.Contains(whole, "subgraph"), strings.Contains(whole, `description = "A bill."`), members == nil, err)
+	unsplit := "[types.Plan]\ndescription = \"A tier.\"\n"
+	same, err := WithoutSubgraphs(unsplit)
+	fmt.Println(same == unsplit, err)
+	// Output:
+	// false true true <nil>
+	// true <nil>
+}
+
+// Taking the subgraphs out of every split file of the engine's case table
+// leaves a file the reader reads whole, with every other value as it was:
+// the split acme file is then its whole one, as the engine's own test of
+// schema::without_subgraphs finds. A whole file is given back as it is.
+func TestWithoutSubgraphsHoldsToTheCaseTable(t *testing.T) {
+	cases := readSubgraphCases(t)
+	decode := func(t *testing.T, text string) tomlTable {
+		t.Helper()
+		var file tomlTable
+		if _, err := toml.Decode(text, &file); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	files := map[string]string{}
+	split := 0
+	for _, c := range cases.Files {
+		files[c.Name] = c.OntologyTOML
+		if len(c.Findings) > 0 {
+			continue
+		}
+		t.Run(c.Name, func(t *testing.T) {
+			whole, err := WithoutSubgraphs(c.OntologyTOML)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Layout == nil {
+				if whole != c.OntologyTOML {
+					t.Fatalf("a whole file was written again:\n%s", whole)
+				}
+				return
+			}
+			split++
+			if members, err := ReadSubgraphMembers(Definition{OntologyTOML: whole, MappingsTOML: c.MappingsTOML}); members != nil || err != nil {
+				t.Fatalf("read %+v, %v; want whole", members, err)
+			}
+			if strings.Contains(whole, "subgraph") {
+				t.Fatalf("a subgraph is still named:\n%s", whole)
+			}
+			// Every value but membership, as it was.
+			want := decode(t, c.OntologyTOML)
+			delete(want, "subgraphs")
+			for _, items := range []string{"types", "relations", "rules", "constraints"} {
+				for _, item := range tablesOf(want[items]) {
+					delete(item, "subgraph")
+				}
+			}
+			if got := decode(t, whole); !reflect.DeepEqual(got, want) {
+				t.Fatalf("read back\n%v\nwant\n%v", got, want)
+			}
+			if again, err := WithoutSubgraphs(whole); again != whole || err != nil {
+				t.Fatalf("again: %v\n%s", err, again)
+			}
+		})
+	}
+	if split == 0 {
+		t.Fatal("no split file in the case table")
+	}
+	after, err := WithoutSubgraphs(files["after"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := decode(t, after), decode(t, files["before"]); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the split acme file without its subgraphs is\n%v\nwant its whole one\n%v", got, want)
+	}
+}
+
+// Membership goes wherever it is written, whatever else the file holds: a
+// `subgraphs` that is no table, a type whose only key was its subgraph, and
+// values of every TOML kind kept as they were. A file that doesn't parse is
+// an error.
+func TestWithoutSubgraphsKeepsEveryOtherValue(t *testing.T) {
+	whole, err := WithoutSubgraphs(`
+version = "v1"
+subgraphs = 3
+links = { owns = { from = "Account", to = "Plan" } }
+[types.Plan]
+subgraph = "billing"
+[types.Account]
+subgraph = "core"
+description = """
+Two
+lines."""
+props = { since = "date", seats = "integer" }
+started = 1979-05-27
+seen = 1979-05-27T07:32:00Z
+ratio = 0.25
+tags = ["a", 1, { x = true }]
+[[rules.of.tests]]
+name = "one"
+[relations.peer]
+subgraph = "core"
+symmetric = true
+[constraints.seats_positive]
+subgraph = "billing"
+check = "seats > 0"
+[rules.renewal_due]
+subgraph = "billing"
+datalog = "renewal_due(X) :- Plan(X)."
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got tomlTable
+	if _, err := toml.Decode(whole, &got); err != nil {
+		t.Fatalf("%v\n%s", err, whole)
+	}
+	var want tomlTable
+	if _, err := toml.Decode(`
+version = "v1"
+links = { owns = { from = "Account", to = "Plan" } }
+[types.Plan]
+[types.Account]
+description = """
+Two
+lines."""
+props = { since = "date", seats = "integer" }
+started = 1979-05-27
+seen = 1979-05-27T07:32:00Z
+ratio = 0.25
+tags = ["a", 1, { x = true }]
+[[rules.of.tests]]
+name = "one"
+[relations.peer]
+symmetric = true
+[constraints.seats_positive]
+check = "seats > 0"
+[rules.renewal_due]
+datalog = "renewal_due(X) :- Plan(X)."
+`, &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got\n%v\nwant\n%v\nwritten\n%s", got, want, whole)
+	}
+	if _, err := WithoutSubgraphs("[types.Plan\n"); err == nil {
+		t.Fatal("a file that doesn't parse was written")
 	}
 }

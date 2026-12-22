@@ -171,8 +171,11 @@ type memStore struct {
 	aiConfig *model.FoundryAIConfig
 	// grants and currentLoads are what a grantee's question is checked
 	// against: the workspace's grants, and each ontology's current load.
-	grants       []model.FoundryAccessGrant
-	currentLoads map[string]model.FoundryLoadInputs
+	grants []model.FoundryAccessGrant
+	// subgraphGrants are the workspace's subgraph grants, expanded at the
+	// version of each ontology's current load (currentLoads).
+	subgraphGrants []model.FoundryAccessSubgraphGrant
+	currentLoads   map[string]model.FoundryLoadInputs
 	// teams are each user's teams.
 	teams map[string][]string
 	// slack adds a Slack connection, conn-slack, whose source's permissions
@@ -314,6 +317,15 @@ func (s *memStore) GetOntologyVersion(_ context.Context, ontologyID, id string) 
 	return s.version, nil
 }
 
+// GetOntologyVersionSubgraphs is the list the version was stored with.
+func (s *memStore) GetOntologyVersionSubgraphs(ctx context.Context, ontologyID, id string) ([]model.OntologyVersionSubgraph, error) {
+	v, err := s.GetOntologyVersion(ctx, ontologyID, id)
+	if err != nil {
+		return nil, err
+	}
+	return v.Subgraphs, nil
+}
+
 func (s *memStore) GetOntologyGeneration(_ context.Context, _, id string) (*model.OntologyGeneration, error) {
 	if s.generation == nil || s.generation.ID != id {
 		return nil, foundrystore.ErrNotFound
@@ -354,6 +366,30 @@ func (s *memStore) GetOntologyVersionScope(_ context.Context, ontologyID, id str
 		return []string{}, nil
 	}
 	return *s.version.DocumentSetIDs, nil
+}
+
+func (s *memStore) ListFoundryAccessSubgraphGrants(_ context.Context, _ string, principals []access.Principal) ([]model.FoundryAccessSubgraphGrant, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []model.FoundryAccessSubgraphGrant
+	for _, g := range s.subgraphGrants {
+		if slices.Contains(principals, g.Principal) {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+func (s *memStore) ListFoundryCurrentLoadVersions(_ context.Context, _ string, ontologyIDs []string) (map[string]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string]string{}
+	for _, o := range ontologyIDs {
+		if l, ok := s.currentLoads[o]; ok {
+			out[o] = l.VersionID
+		}
+	}
+	return out, nil
 }
 
 func (s *memStore) ListFoundryAccessGrants(_ context.Context, _ string, principals []access.Principal) ([]model.FoundryAccessGrant, error) {

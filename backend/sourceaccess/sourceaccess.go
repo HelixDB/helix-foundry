@@ -21,7 +21,7 @@ import (
 
 // Store is what grants and sharing are read from.
 type Store interface {
-	ListFoundryAccessGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessGrant, error)
+	TargetStore
 	ListConnectors(ctx context.Context, workspaceID string) ([]*model.Connector, error)
 	SourceSharingFor(ctx context.Context, workspaceID string, reader *connector.Email) ([]model.FoundrySourceSharing, error)
 }
@@ -43,24 +43,24 @@ type Reads struct {
 	sharing map[[2]string]access.Sharing
 	// connectors are each workspace's live connectors.
 	connectors map[string][]*model.Connector
+	// targets are each principal set's effective targets (Targets), by
+	// targetsKey.
+	targets map[string]targetsMemo
 }
 
 // New reads through db and people as of now.
 func New(db Store, people ports.People, now time.Time) *Reads {
 	return &Reads{db: db, people: people, now: now, emails: map[[2]string]connector.Email{}, sharing: map[[2]string]access.Sharing{},
-		connectors: map[string][]*model.Connector{}}
+		connectors: map[string][]*model.Connector{}, targets: map[string]targetsMemo{}}
 }
 
-// Grants are what g holds: its own grants and its teams', narrowed by what
+// Grants are what g holds: its own and its teams' effective targets
+// (Targets: source grants and what subgraph grants give), narrowed by what
 // each audienced source shares with g's principal.
 func (r *Reads) Grants(ctx context.Context, g access.Grantee) (access.Grants, error) {
-	held, err := r.db.ListFoundryAccessGrants(ctx, g.WorkspaceID, g.Principals())
+	targets, _, err := r.Targets(ctx, g.WorkspaceID, g.Principals())
 	if err != nil {
-		return access.Grants{}, fmt.Errorf("read grants: %w", err)
-	}
-	targets := make([]access.Target, len(held))
-	for i, gr := range held {
-		targets[i] = gr.Target
+		return access.Grants{}, err
 	}
 	return r.Of(ctx, g.WorkspaceID, g.Principal, targets)
 }

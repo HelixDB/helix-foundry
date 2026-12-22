@@ -10113,6 +10113,10 @@
         "syncs": {
           "type": "boolean",
           "description": "The principal's Syncs permission, for a service credential only\n(INVALID_ARGUMENT turning it on for anyone else): on, it may start a\nsync (SyncConnector) of a connector its grants hold in full (a connector\nor workspace grant, and a source that narrows none of it to its\nreaders), and read that connector's syncs (GetConnectorSync). A sync of\nany other connector is NOT_FOUND. Absent leaves it as it is (off, unless\nturned on)."
+        },
+        "subgraphGrants": {
+          "$ref": "#/definitions/v1FoundrySubgraphGrantList",
+          "description": "The principal's subgraph grants, which replace those it holds; absent\nleaves them as they are. At most 100, each a subgraph of a live\nontology's current load (FAILED_PRECONDITION\nFOUNDRY_SUBGRAPH_NOT_LOADED otherwise) where granting by subgraph is on\n(FOUNDRY_SUBGRAPH_SPLIT_OFF otherwise); one it holds already is kept\nas it is, whatever it gives now."
         }
       },
       "description": "SetFoundryAccessGrantsRequest replaces a principal's grants with targets,\nnone to take them all away. Every connector or set a target names must be\nlive in the workspace (NOT_FOUND otherwise)."
@@ -12452,6 +12456,26 @@
       },
       "description": "FoundryAccessChange is one change the site warns about."
     },
+    "v1FoundryAccessGain": {
+      "type": "object",
+      "properties": {
+        "principal": {
+          "$ref": "#/definitions/v1FoundryPrincipal"
+        },
+        "subgraph": {
+          "$ref": "#/definitions/v1FoundrySubgraphRef"
+        },
+        "added": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryAccessTarget"
+          },
+          "description": "The targets the grant would newly give."
+        }
+      },
+      "description": "FoundryAccessGain is a subgraph grant a change would give more: what its\nsubgraph reads grows."
+    },
     "v1FoundryAccessGrant": {
       "type": "object",
       "properties": {
@@ -12486,6 +12510,10 @@
         "keepsPart": {
           "type": "boolean",
           "description": "It would still read the part its grants hold."
+        },
+        "subgraph": {
+          "$ref": "#/definitions/v1FoundrySubgraphRef",
+          "description": "Set when what stops is a subgraph grant: the version the change makes\ncurrent has no such subgraph."
         }
       },
       "description": "FoundryAccessLoss is a principal that would stop reading an ontology\nthrough grants."
@@ -16173,6 +16201,22 @@
             "$ref": "#/definitions/v1FoundryPrincipal"
           },
           "description": "The principals whose own grants hold only some of it, who read that part."
+        },
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryOntologySubgraphAccess"
+          },
+          "description": "The subgraphs of the version the current load is read at, as subgraph\ngrants read them; none for a version that declares none."
+        },
+        "splitVersion": {
+          "type": "string",
+          "description": "The current version declares subgraphs and the current load isn't at\nit: its label (\"v4\"), which a load makes grantable by subgraph."
+        },
+        "enrichesPeople": {
+          "type": "boolean",
+          "description": "The current load's version applies People enrichment: no subgraph gives\nits profiles, which stay behind their own grant."
         }
       },
       "description": "FoundryOntologyAccess is an ontology's current load as grants see it."
@@ -16271,6 +16315,48 @@
           "$ref": "#/definitions/v1FoundryOntology"
         }
       }
+    },
+    "v1FoundryOntologySubgraphAccess": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "uses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The subgraphs it uses, as its version declares them."
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryAccessTarget"
+          },
+          "description": "The sources a grant of it gives alone: no other subgraph reads them."
+        },
+        "shared": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundrySharedSource"
+          },
+          "description": "The sources it reads with other subgraphs: a grant gives each only\nwith every subgraph that reads it."
+        },
+        "types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Its types."
+        }
+      },
+      "description": "FoundryOntologySubgraphAccess is one subgraph of an ontology's current\nload, as a grant of it reads."
     },
     "v1FoundryPlan": {
       "type": "object",
@@ -17574,6 +17660,22 @@
         }
       }
     },
+    "v1FoundrySharedSource": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/definitions/v1FoundryAccessTarget"
+        },
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Every subgraph that reads it, sorted."
+        }
+      },
+      "description": "FoundrySharedSource is a source several subgraphs read."
+    },
     "v1FoundrySlack": {
       "type": "object",
       "properties": {
@@ -17935,6 +18037,78 @@
         }
       },
       "description": "FoundrySourceItem is one item of a connection's source: a Slack channel,\nby its id."
+    },
+    "v1FoundrySubgraphGrant": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "principal": {
+          "$ref": "#/definitions/v1FoundryPrincipal"
+        },
+        "ontologyId": {
+          "type": "string"
+        },
+        "subgraph": {
+          "type": "string"
+        },
+        "createdByUserId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "state": {
+          "$ref": "#/definitions/v1FoundrySubgraphGrantState"
+        },
+        "unresolvedSources": {
+          "type": "integer",
+          "format": "int32",
+          "description": "How many of its sources are gone: UNRESOLVED only."
+        }
+      },
+      "description": "FoundrySubgraphGrant is one subgraph an owner or admin granted a\nprincipal: at each read, it gives the tables and document sets the\nsubgraph reads in the version of the ontology's current load."
+    },
+    "v1FoundrySubgraphGrantList": {
+      "type": "object",
+      "properties": {
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundrySubgraphRef"
+          }
+        }
+      },
+      "description": "FoundrySubgraphGrantList is a principal's subgraph grants, none to take\nthem all away."
+    },
+    "v1FoundrySubgraphGrantState": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_SUBGRAPH_GRANT_STATE_UNSPECIFIED",
+        "FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE",
+        "FOUNDRY_SUBGRAPH_GRANT_STATE_NO_CURRENT_LOAD",
+        "FOUNDRY_SUBGRAPH_GRANT_STATE_NOT_IN_VERSION",
+        "FOUNDRY_SUBGRAPH_GRANT_STATE_UNRESOLVED",
+        "FOUNDRY_SUBGRAPH_GRANT_STATE_UNREADABLE"
+      ],
+      "default": "FOUNDRY_SUBGRAPH_GRANT_STATE_UNSPECIFIED",
+      "description": "FoundrySubgraphGrantState is what a subgraph grant gives at its\nontology's current load. Only ACTIVE and UNRESOLVED give anything: the\nothers give nothing, never everything.\n\n - FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE: It gives what the subgraph reads.\n - FOUNDRY_SUBGRAPH_GRANT_STATE_NO_CURRENT_LOAD: The ontology has no current load.\n - FOUNDRY_SUBGRAPH_GRANT_STATE_NOT_IN_VERSION: The current load's version has no such subgraph. It applies again once\na version that has is current.\n - FOUNDRY_SUBGRAPH_GRANT_STATE_UNRESOLVED: It applies in part: unresolved_sources of what the subgraph reads are\ngone (a table no longer synced, a table file deleted).\n - FOUNDRY_SUBGRAPH_GRANT_STATE_UNREADABLE: The current load's version's subgraphs can't be read."
+    },
+    "v1FoundrySubgraphRef": {
+      "type": "object",
+      "properties": {
+        "ontologyId": {
+          "type": "string"
+        },
+        "subgraph": {
+          "type": "string",
+          "description": "Lowercase letters, digits and underscores."
+        }
+      },
+      "description": "FoundrySubgraphRef names one subgraph of one ontology."
     },
     "v1FoundrySyncRules": {
       "type": "object",
@@ -18845,6 +19019,14 @@
         "readsWorkspace": {
           "type": "boolean",
           "description": "The caller reads the whole workspace as an unrestricted member does,\nand changes nothing: a Slack install's shared bot whose scope is\nWORKSPACE (FoundrySlackBotScope). grantee is false then, and\nontology_ids are every live ontology with a current load."
+        },
+        "subgraphGrants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundrySubgraphGrant"
+          },
+          "description": "For a grantee, its own subgraph grants and its teams', each with its\nprincipal and what it gives now."
         }
       }
     },
@@ -19098,6 +19280,18 @@
             "$ref": "#/definitions/v1FoundryPrincipal"
           },
           "description": "The service credentials whose Syncs permission is on, in the order it\nwas turned on; it is off for every other principal."
+        },
+        "subgraphGrants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundrySubgraphGrant"
+          },
+          "description": "Every subgraph grant, oldest first, with what each gives now; also\nwhere granting by subgraph is off."
+        },
+        "subgraphGrantsOn": {
+          "type": "boolean",
+          "description": "Granting by subgraph is on: a save may add subgraph grants."
         }
       }
     },
@@ -21036,6 +21230,14 @@
             "$ref": "#/definitions/v1FoundryAccessLoss"
           },
           "description": "Each principal that reads an ontology through grants now and wouldn't\nafter the change."
+        },
+        "gains": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryAccessGain"
+          },
+          "description": "Each subgraph grant that would give more after the change."
         }
       }
     },
@@ -21332,6 +21534,14 @@
         "syncs": {
           "type": "boolean",
           "description": "The principal's Syncs permission now."
+        },
+        "subgraphGrants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundrySubgraphGrant"
+          },
+          "description": "The principal's subgraph grants now, with what each gives."
         }
       }
     },

@@ -46,7 +46,7 @@ import type { TypeNaming } from "../explore/naming";
 import { ReadFailed, pausedOf, startingOf } from "../explore/reads";
 import { DatabasePaused, DatabaseStarting } from "../explore/starting";
 import { useGraphReader, useReadsPart } from "../explore/graph-reader";
-import { PartNote } from "../explore/part-note";
+import { PartNote, ReadSubgraphs } from "../explore/part-note";
 import { graphReadQueries } from "../explore/graph-read";
 import {
   typedColumns,
@@ -481,6 +481,10 @@ export function RecordsPage() {
                 <div className="ex-panel-head">
                   <h2 className="ex-section-title">Types</h2>
                 </div>
+                <ReadSubgraphs
+                  ontology={ontology}
+                  className="ex-read-subgraphs"
+                />
                 <div className="ex-panel-body rx-types">{typeList}</div>
               </div>
             </div>

@@ -9,6 +9,7 @@ import type {
   FoundryLoadSubgraph,
   OntologyVersion,
 } from "../../../shared/wfe";
+import { errorText } from "../../api";
 import {
   Button,
   DataGrid,
@@ -381,7 +382,8 @@ export function ReloadChecklist({
     return plan.reading?.error ? (
       <div role="alert" className="hf-form-error on-reload-error">
         <span>
-          Couldn’t read the current load’s version: {plan.reading.error.message}
+          Couldn’t read the current load’s version:{" "}
+          {errorText(plan.reading.error)}
         </span>
         <Button size="sm" onClick={plan.reading.retry}>
           Retry

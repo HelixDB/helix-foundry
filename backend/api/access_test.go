@@ -32,6 +32,10 @@ import (
 type accessStore struct {
 	*questionStore
 	grants []foundrymodel.FoundryAccessGrant
+	// subgraphGrants are the subgraph grants as stored, and generations the
+	// generations their versions were drafted by.
+	subgraphGrants []foundrymodel.FoundryAccessSubgraphGrant
+	generations    []*foundrymodel.OntologyGeneration
 	// inputs are each ontology's current load as grants see it, and olderLoads
 	// its other loads, by load.
 	inputs     map[string]foundrymodel.FoundryLoadInputs
@@ -46,6 +50,10 @@ type accessStore struct {
 	versionInputs map[string]access.Inputs
 	// holding are the ontologies whose current loads hold each document.
 	holding map[string][]string
+	// splitsRead counts ListFoundryOntologySplits's calls, and versionReads
+	// GetOntologyVersion's, by version.
+	splitsRead   int
+	versionReads map[string]int
 	// restricted are each workspace's restricted members.
 	restricted map[string][]string
 	teams      []foundrymodel.FoundryTeam
@@ -245,6 +253,117 @@ func (s *accessStore) SetFoundryAccessGrants(_ context.Context, workspaceID stri
 	return nil
 }
 
+func (s *accessStore) ListFoundryAccessSubgraphGrants(_ context.Context, workspaceID string,
+	principals []access.Principal) ([]foundrymodel.FoundryAccessSubgraphGrant, error) {
+	var out []foundrymodel.FoundryAccessSubgraphGrant
+	for _, g := range s.subgraphGrants {
+		if g.WorkspaceID == workspaceID && (len(principals) == 0 || slices.Contains(principals, g.Principal)) {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+// SetFoundryAccessSubgraphGrants refuses an ontology that isn't one of the
+// workspace's, as the store refuses one that isn't live, keeps the rows of
+// refs it holds and restricts as source grants do.
+func (s *accessStore) SetFoundryAccessSubgraphGrants(_ context.Context, workspaceID string, p access.Principal, refs []foundrymodel.SubgraphRef,
+	by *string) error {
+	for _, r := range refs {
+		if o, ok := s.ontologies[r.OntologyID]; !ok || o.WorkspaceID != workspaceID || o.DeletedAt != nil {
+			return foundrystore.ErrOntologyNotFound
+		}
+	}
+	held := map[foundrymodel.SubgraphRef]foundrymodel.FoundryAccessSubgraphGrant{}
+	s.subgraphGrants = slices.DeleteFunc(s.subgraphGrants, func(g foundrymodel.FoundryAccessSubgraphGrant) bool {
+		if g.WorkspaceID == workspaceID && g.Principal == p {
+			held[g.Ref] = g
+			return true
+		}
+		return false
+	})
+	seen := map[foundrymodel.SubgraphRef]bool{}
+	for _, r := range refs {
+		if seen[r] {
+			continue
+		}
+		seen[r] = true
+		g, ok := held[r]
+		if !ok {
+			g = foundrymodel.FoundryAccessSubgraphGrant{ID: fmt.Sprintf("subgraph-grant-%s-%s-%s", p.ID, r.OntologyID, r.Subgraph), WorkspaceID: workspaceID,
+				Principal: p, Ref: r, CreatedByUserID: by, CreatedAt: time.Now()}
+		}
+		s.subgraphGrants = append(s.subgraphGrants, g)
+	}
+	if len(refs) > 0 {
+		switch p.Kind {
+		case access.PrincipalUser:
+			s.restrict(workspaceID, p.ID)
+		case access.PrincipalTeam:
+			for _, t := range s.teams {
+				if t.ID == p.ID {
+					s.restrict(workspaceID, t.MemberUserIDs...)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// ListFoundryCurrentLoadVersions answers each named ontology's current load's
+// version from inputs.
+func (s *accessStore) ListFoundryCurrentLoadVersions(_ context.Context, workspaceID string, ontologyIDs []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, id := range ontologyIDs {
+		if in, ok := s.inputs[id]; ok {
+			if o, ok := s.ontologies[id]; ok && o.WorkspaceID == workspaceID && o.DeletedAt == nil {
+				out[id] = in.VersionID
+			}
+		}
+	}
+	return out, nil
+}
+
+// GetOntologyVersion is the ontology store's, counted in versionReads.
+func (s *accessStore) GetOntologyVersion(ctx context.Context, ontologyID, id string) (*foundrymodel.OntologyVersion, error) {
+	if s.versionReads == nil {
+		s.versionReads = map[string]int{}
+	}
+	s.versionReads[id]++
+	return s.questionStore.GetOntologyVersion(ctx, ontologyID, id)
+}
+
+// ListFoundryOntologySplits answers, as the store, from inputs (each current
+// load's version), ontologies (each current version) and versions (what
+// each declares). splitsRead counts its calls.
+func (s *accessStore) ListFoundryOntologySplits(ctx context.Context, workspaceID string, ontologyIDs []string) (map[string]foundrymodel.FoundryOntologySplits, error) {
+	s.splitsRead++
+	declares := func(ontologyID, versionID string) (int, bool) {
+		for _, v := range s.versions {
+			if v.OntologyID == ontologyID && v.ID == versionID {
+				return v.Version, len(v.Subgraphs) > 0
+			}
+		}
+		return 0, false
+	}
+	current, err := s.ListFoundryCurrentLoadVersions(ctx, workspaceID, ontologyIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]foundrymodel.FoundryOntologySplits{}
+	for id, loadVersion := range current {
+		var split foundrymodel.FoundryOntologySplits
+		_, split.LoadSplit = declares(id, loadVersion)
+		if cv := s.ontologies[id].CurrentVersionID; cv != nil && *cv != loadVersion {
+			if n, ok := declares(id, *cv); ok {
+				split.SplitVersion = n
+			}
+		}
+		out[id] = split
+	}
+	return out, nil
+}
+
 func (s *accessStore) restrict(workspaceID string, userIDs ...string) {
 	for _, userID := range userIDs {
 		if !slices.Contains(s.restricted[workspaceID], userID) {
@@ -328,9 +447,10 @@ func (s *accessStore) UpdateFoundryTeam(_ context.Context, workspaceID, teamID, 
 	for i := range s.teams {
 		if s.teams[i].ID == teamID && s.teams[i].WorkspaceID == workspaceID {
 			s.teams[i].Name, s.teams[i].MemberUserIDs = name, members
-			if slices.ContainsFunc(s.grants, func(g foundrymodel.FoundryAccessGrant) bool {
-				return g.Principal == access.Principal{Kind: access.PrincipalTeam, ID: teamID}
-			}) {
+			team := access.Principal{Kind: access.PrincipalTeam, ID: teamID}
+			// Grants of either kind restrict, as the store's holdsFoundryGrant.
+			if slices.ContainsFunc(s.grants, func(g foundrymodel.FoundryAccessGrant) bool { return g.Principal == team }) ||
+				slices.ContainsFunc(s.subgraphGrants, func(g foundrymodel.FoundryAccessSubgraphGrant) bool { return g.Principal == team }) {
 				s.restrict(workspaceID, members...)
 			}
 			return nil
@@ -1001,9 +1121,10 @@ func TestGranteePartial(t *testing.T) {
 		}
 	})
 	// The stored list names every subgraph of the version, the withheld
-	// ones included. One who holds part of the load gets the list its
-	// projected ontology.toml declares, and no list on the ontology, which
-	// is read without a projection.
+	// ones included. One who holds part of the load by source grants alone
+	// is told of none, by the version as by the ontology, whatever the
+	// projected ontology.toml declares (a subgraph grantee is told of those
+	// its grants give: access_subgraphs_test.go).
 	t.Run("only the subgraphs of what it holds", func(t *testing.T) {
 		version, err := store.GetOntologyVersion(ctx, "ont-4", "ver-4")
 		if err != nil {
@@ -1011,6 +1132,9 @@ func TestGranteePartial(t *testing.T) {
 		}
 		version.Subgraphs = []foundrymodel.OntologyVersionSubgraph{
 			{Name: "core", Description: "Customers.", Types: 2}, {Name: "payroll", Description: "What each person is paid.", Types: 4}}
+		stored := version.Definition
+		version.Definition = json.RawMessage(`{"format":"agent_bundle","ontology_toml":"[subgraphs.core]\ndescription = \"Customers.\"\n[subgraphs.payroll]\ndescription = \"What each person is paid.\"\n[types.Customer]\nsubgraph = \"core\"\n[types.Salary]\nsubgraph = \"payroll\"\n","mappings_toml":"every mapping"}`)
+		defer func() { version.Definition = stored }()
 		projected, err := json.Marshal("[subgraphs.core]\ndescription = \"Customers.\"\n[types.Customer]\nsubgraph = \"core\"\n")
 		if err != nil {
 			t.Fatal(err)
@@ -1021,17 +1145,16 @@ func TestGranteePartial(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sg := got.GetVersion().GetSubgraphs(); len(sg) != 1 || sg[0].GetName() != "core" || sg[0].GetDescription() != "Customers." || sg[0].GetTypes() != 1 {
-			t.Fatalf("the version says %+v, want only core with the one type it holds", sg)
+		if sg := got.GetVersion().GetSubgraphs(); len(sg) != 0 {
+			t.Fatalf("the version says %+v, want none for source grants alone", sg)
 		}
-		if strings.Contains(fmt.Sprint(got), "payroll") {
+		// Nor does the ontology.toml its view is read of name one.
+		if sent := reader.requests[len(reader.requests)-1].GetOntologyToml(); strings.Contains(sent, "subgraph") ||
+			strings.Contains(sent, "payroll") || !strings.Contains(sent, "[types.Salary]") {
+			t.Fatalf("the view was read of %q, want the version whole", sent)
+		}
+		if strings.Contains(fmt.Sprint(got.GetVersion().GetSubgraphs()), "payroll") {
 			t.Fatalf("a withheld subgraph is named: %+v", got)
-		}
-		// A projected file that does not read declares none.
-		reader.result = view
-		got, err = client.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{WorkspaceId: "ws-1", OntologyId: "ont-4", Id: "ver-4"})
-		if err != nil || len(got.GetVersion().GetSubgraphs()) != 0 {
-			t.Fatalf("%+v, %v", got.GetVersion().GetSubgraphs(), err)
 		}
 		one, err := client.GetFoundryOntology(ctx, &foundryv1.GetFoundryOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-4"})
 		if err != nil || !one.GetOntology().GetPartialAccess() || len(one.GetOntology().GetSubgraphs()) != 0 {
@@ -1516,8 +1639,9 @@ func TestGrantsRestrict(t *testing.T) {
 	s, store := accessService(t)
 	ctx := ports.WithActor(context.Background(), person)
 	s.deps.People = accessPeople{
-		"plain": {Role: ports.RoleMember}, "joiner": {Role: ports.RoleMember}, "querying": {Role: ports.RoleMember, RawAccess: true},
-		"admin": {Role: ports.RoleAdmin, RawAccess: true}, "owner": {Role: ports.RoleOwner, RawAccess: true},
+		"plain": {Role: ports.RoleMember}, "joiner": {Role: ports.RoleMember}, "fresh": {Role: ports.RoleMember},
+		"querying": {Role: ports.RoleMember, RawAccess: true},
+		"admin":    {Role: ports.RoleAdmin, RawAccess: true}, "owner": {Role: ports.RoleOwner, RawAccess: true},
 	}
 	one := []*foundryv1.FoundryAccessTarget{{Kind: foundryv1.FoundryAccessTarget_KIND_CONNECTOR, ConnectorId: "conn-1"}}
 	user := func(id string) *foundryv1.FoundryPrincipal {
@@ -1648,6 +1772,31 @@ func TestGrantsRestrict(t *testing.T) {
 		}
 		if restricted("querying") {
 			t.Fatal("a team holding nothing restricts no one")
+		}
+	})
+	// A subgraph grant holds as a source grant does: the store restricts
+	// whoever joins a team holding only one, so a joiner with raw access is
+	// refused, and restricted only once the save is taken.
+	t.Run("a team holding only a subgraph grant", func(t *testing.T) {
+		store.teams = append(store.teams,
+			foundrymodel.FoundryTeam{ID: "team-sg", WorkspaceID: "ws-1", Name: "Subgraphs", MemberUserIDs: []string{"plain"}})
+		store.subgraphGrants = append(store.subgraphGrants, foundrymodel.FoundryAccessSubgraphGrant{ID: "sg-team", WorkspaceID: "ws-1",
+			Principal: access.Principal{Kind: access.PrincipalTeam, ID: "team-sg"}, Ref: foundrymodel.SubgraphRef{OntologyID: "ont-1", Subgraph: "billing"}})
+		update := func(members ...string) error {
+			_, err := s.UpdateFoundryTeam(ctx, &foundryv1.UpdateFoundryTeamRequest{WorkspaceId: "ws-1", TeamId: "team-sg", Name: "Subgraphs", MemberUserIds: members})
+			return err
+		}
+		if err := update("plain", "querying"); status.Code(err) != codes.FailedPrecondition {
+			t.Fatalf("joining a subgraph-only team with raw access: %v", err)
+		}
+		if restricted("querying") {
+			t.Fatal("a refused save restricts no one")
+		}
+		if err := update("plain", "fresh"); err != nil {
+			t.Fatal(err)
+		}
+		if !restricted("fresh") {
+			t.Fatal("whoever joins a team holding a subgraph grant is restricted")
 		}
 	})
 }

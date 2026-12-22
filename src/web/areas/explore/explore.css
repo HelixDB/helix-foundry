@@ -2230,6 +2230,14 @@
   font-weight: 550;
 }
 
+/* What a reader of part of an ontology reads of its subgraphs, under the
+   panel's head (ReadSubgraphs). */
+.ex-read-subgraphs {
+  display: block;
+  flex: none;
+  padding: 0 var(--hf-space-2) var(--hf-space-1);
+}
+
 /* An entity's page: its header already spaces its tabs from the panel. */
 .ex-tabbed > .hf-tab-panel {
   padding-top: 0;

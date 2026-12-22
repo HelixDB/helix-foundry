@@ -1245,6 +1245,26 @@ func (u Unimplemented) ListFoundryLoadInputs(context.Context, string, []string) 
 	return nil, nil
 }
 
+func (u Unimplemented) ListFoundryAccessSubgraphGrants(context.Context, string, []access.Principal) ([]model.FoundryAccessSubgraphGrant, error) {
+	u.unimplemented("ListFoundryAccessSubgraphGrants")
+	return nil, nil
+}
+
+func (u Unimplemented) ListFoundryOntologySplits(context.Context, string, []string) (map[string]model.FoundryOntologySplits, error) {
+	u.unimplemented("ListFoundryOntologySplits")
+	return nil, nil
+}
+
+func (u Unimplemented) ListFoundryCurrentLoadVersions(context.Context, string, []string) (map[string]string, error) {
+	u.unimplemented("ListFoundryCurrentLoadVersions")
+	return nil, nil
+}
+
+func (u Unimplemented) SetFoundryAccessSubgraphGrants(context.Context, string, access.Principal, []model.SubgraphRef, *string) error {
+	u.unimplemented("SetFoundryAccessSubgraphGrants")
+	return nil
+}
+
 func (u Unimplemented) ListFoundryCurrentLoadInputs(context.Context, string, []string) (map[string]model.FoundryLoadInputs, error) {
 	u.unimplemented("ListFoundryCurrentLoadInputs")
 	return nil, nil

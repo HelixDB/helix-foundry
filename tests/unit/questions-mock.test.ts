@@ -27,6 +27,7 @@ import {
   forms,
   resolveScope,
   routeWords,
+  anyPick,
   sameScope,
   scopeOut,
   sentScope,
@@ -1206,9 +1207,16 @@ describe("a question's scope, as the ask worker resolves it", () => {
   const resolve = (
     sent: Parameters<typeof resolveScope>[3],
     thread: Parameters<typeof resolveScope>[4] = [],
-    partial = false,
+    may = anyPick,
     names = split,
-  ) => resolveScope(names, true, partial, sent, thread);
+  ) => resolveScope(names, true, may, sent, thread);
+  // A grantee holding part of the load whose subgraph grants give names;
+  // none holds it by source grants alone.
+  const holds =
+    (...names: string[]) =>
+    (n: string) =>
+      names.includes(n);
+  const none = holds();
   const pick = (...subgraphs: [string, ...string[]]) =>
     ({ kind: "pick", subgraphs }) as const;
   const recorded = {
@@ -1241,12 +1249,14 @@ describe("a question's scope, as the ask worker resolves it", () => {
   };
 
   it("sends nothing of a version without subgraphs, and all while choosing them is off (rows 1, 2)", () => {
-    expect(resolveScope([], true, false, pick("billing"), [])).toBeUndefined();
-    expect(resolveScope([], false, false, undefined, [])).toBeUndefined();
-    expect(resolveScope(split, false, false, pick("billing"), [])).toEqual({
+    expect(
+      resolveScope([], true, anyPick, pick("billing"), []),
+    ).toBeUndefined();
+    expect(resolveScope([], false, anyPick, undefined, [])).toBeUndefined();
+    expect(resolveScope(split, false, anyPick, pick("billing"), [])).toEqual({
       all: {},
     });
-    expect(resolveScope(split, false, true, { kind: "auto" }, [])).toEqual({
+    expect(resolveScope(split, false, none, { kind: "auto" }, [])).toEqual({
       all: {},
     });
   });
@@ -1262,7 +1272,15 @@ describe("a question's scope, as the ask worker resolves it", () => {
     // A name the version dropped, or an asker of part of the load, routes
     // from the rest.
     expect(resolve(pick("billing", "hr"))).toEqual(route("billing"));
-    expect(resolve(pick("billing"), [], true)).toEqual(route("billing"));
+    expect(resolve(pick("billing"), [], none)).toEqual(route("billing"));
+    // A grantee of part of the load picks among the subgraphs its grants
+    // give; one whose grant it lost since routes.
+    expect(resolve(pick("billing"), [], holds("billing"))).toEqual({
+      only: ["billing"],
+    });
+    expect(resolve(pick("billing", "usage"), [], holds("billing"))).toEqual(
+      route("billing", "usage"),
+    );
     expect(resolve(pick("hr"))).toEqual(route());
     expect(resolve({ kind: "all" }, [{ scope: pick("billing") }])).toEqual({
       all: {},
@@ -1280,9 +1298,12 @@ describe("a question's scope, as the ask worker resolves it", () => {
     expect(resolve(undefined, [{ scope: pick("usage", "hr") }])).toEqual(
       route("usage"),
     );
-    expect(resolve(undefined, [{ scope: pick("usage") }], true)).toEqual(
+    expect(resolve(undefined, [{ scope: pick("usage") }], none)).toEqual(
       route("usage"),
     );
+    expect(
+      resolve(undefined, [{ scope: pick("usage") }], holds("usage")),
+    ).toEqual({ only: ["usage"] });
     expect(resolve(undefined, [{ scope: pick("hr") }])).toEqual(route());
     // 6c: all.
     expect(resolve(undefined, [{ scope: { kind: "all" } }])).toEqual({
@@ -1298,7 +1319,7 @@ describe("a question's scope, as the ask worker resolves it", () => {
       route("billing", "usage"),
     );
     expect(
-      resolve(undefined, [{ record: recorded.route }], false, [
+      resolve(undefined, [{ record: recorded.route }], anyPick, [
         "core",
         "usage",
       ]),
@@ -1311,11 +1332,14 @@ describe("a question's scope, as the ask worker resolves it", () => {
     expect(resolve(undefined, [{ record: recorded.only }])).toEqual({
       only: ["usage"],
     });
-    expect(resolve(undefined, [{ record: recorded.only }], true)).toEqual(
+    expect(resolve(undefined, [{ record: recorded.only }], none)).toEqual(
       route("usage"),
     );
     expect(
-      resolve(undefined, [{ record: recorded.only }], false, [
+      resolve(undefined, [{ record: recorded.only }], holds("usage")),
+    ).toEqual({ only: ["usage"] });
+    expect(
+      resolve(undefined, [{ record: recorded.only }], anyPick, [
         "billing",
         "core",
       ]),

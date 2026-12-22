@@ -82,7 +82,7 @@ import {
   useReadAccess,
   useReadsPart,
 } from "../explore/graph-reader";
-import { PartNote } from "../explore/part-note";
+import { PartNote, ReadSubgraphs } from "../explore/part-note";
 import type { Naming } from "../explore/naming";
 import { useNaming } from "../explore/use-naming";
 import {
@@ -238,14 +238,14 @@ function focusOf(param: string | null): EntityRef | undefined {
 /**
  * Where the Analyst's questions of a load may read: the subgraphs of the
  * version the load is read at (`names`, in name order; empty for a version
- * without them), whether the asker reads part of the load through grants
- * (`partial`, who is never offered a pick), and the control's choices
+ * without them; for one who reads part of the load through grants, those
+ * its subgraph grants give anything of, which they pick among as anyone
+ * picks, so a thread they picked in keeps its pick), and the control's choices
  * (scopeOptions: none while the names are read, for a version without
  * subgraphs, and while choosing them is off, so no control).
  */
 export type ScopeSetup = {
   names: readonly string[];
-  partial: boolean;
   options: ScopeOption[];
   // The names are known, or there is no control to wait for.
   settled: boolean;
@@ -263,8 +263,7 @@ export type ScopeSetup = {
  */
 function useScopeSetup(versionId: string, loadPending: boolean): ScopeSetup {
   const { id: ws, grantee } = useWorkspace(),
-    { id: o, ontology } = useOntology(),
-    partial = useReadsPart();
+    { id: o, ontology } = useOntology();
   const on = !!ontology.subgraphScopes && !!versionId;
   const list = useQuery({
     ...ontologyQueries.versions(ws, o),
@@ -283,17 +282,13 @@ function useScopeSetup(versionId: string, loadPending: boolean): ScopeSetup {
   return useMemo(
     () => ({
       names,
-      partial,
-      options: version
-        ? scopeOptions(names, partial, !!ontology.subgraphScopes)
-        : [],
+      options: version ? scopeOptions(names, !!ontology.subgraphScopes) : [],
       settled:
         !ontology.subgraphScopes ||
         (!loadPending && (!versionId || !!version || own.isError)),
     }),
     [
       names,
-      partial,
       version,
       ontology.subgraphScopes,
       loadPending,
@@ -646,7 +641,8 @@ export function ChatBar({
   children: ReactNode;
 }) {
   // Its prompt has an agent read the database: not for who reads through grants.
-  const reads = useReadAccess();
+  const reads = useReadAccess(),
+    { ontology } = useOntology();
   return (
     <>
       <header className="ak-bar">
@@ -669,6 +665,7 @@ export function ChatBar({
           <span className="ak-bar-title" />
         )}
         {tag && <Tag>{tag}</Tag>}
+        <ReadSubgraphs ontology={ontology} />
         {children}
         {scope}
       </header>
@@ -726,7 +723,7 @@ export function ThreadView({
   const [picked, setChosen] = useState<ScopeChoice | null>(null);
   const chosen = scope ? offered(picked, scope) : null;
   const inherited = scope?.options.length
-    ? threadScope(questions, scope.names, scope.partial)
+    ? threadScope(questions, scope.names)
     : null;
   const choice = chosen ?? inherited;
   const control = scope && (

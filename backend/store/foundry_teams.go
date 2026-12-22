@@ -13,10 +13,10 @@ import (
 
 // SetFoundryMemberRestricted restricts the member to what grants give, or
 // lifts it; either is a no-op when it already holds. ErrConflict means they
-// hold grants, their own or a team's, which keep them restricted: the
-// workspace's lock, which grants and team changes take too, keeps a grant from
-// arriving between that check and the lift. The call's audit event is staged
-// in the same transaction.
+// hold grants (source or subgraph), their own or a team's, which keep them
+// restricted: the workspace's lock, which grants and team changes take too,
+// keeps a grant from arriving between that check and the lift. The call's
+// audit event is staged in the same transaction.
 func (s *mysqlDB) SetFoundryMemberRestricted(ctx context.Context, workspaceID, userID string, restricted bool, byUserID *string) error {
 	return s.inTx(ctx, func(tx *mysqlDB) error {
 		if restricted {
@@ -29,11 +29,10 @@ VALUES (?, ?, ?)`, workspaceID, userID, byUserID); err != nil {
 		if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
 			return err
 		}
-		var holds bool
-		if err := tx.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM foundry_access_grants WHERE workspace_id=? AND (
- (principal_kind=? AND principal_id=?) OR
- (principal_kind=? AND principal_id IN (SELECT team_id FROM foundry_team_members WHERE workspace_id=? AND user_id=?))))`,
-			workspaceID, access.PrincipalUser.String(), userID, access.PrincipalTeam.String(), workspaceID, userID).Scan(&holds); err != nil {
+		holds, err := tx.holdsFoundryGrant(ctx, workspaceID, `(principal_kind=? AND principal_id=?) OR
+ (principal_kind=? AND principal_id IN (SELECT team_id FROM foundry_team_members WHERE workspace_id=? AND user_id=?))`,
+			access.PrincipalUser.String(), userID, access.PrincipalTeam.String(), workspaceID, userID)
+		if err != nil {
 			return err
 		}
 		if holds {
@@ -112,9 +111,8 @@ func (s *mysqlDB) UpdateFoundryTeam(ctx context.Context, workspaceID, teamID, na
 		if err := tx.stageAudit(ctx, audit.Ref{}); err != nil {
 			return err
 		}
-		var holds bool
-		if err := tx.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM foundry_access_grants WHERE workspace_id=? AND principal_kind=? AND principal_id=?)`,
-			workspaceID, access.PrincipalTeam.String(), teamID).Scan(&holds); err != nil {
+		holds, err := tx.holdsFoundryGrant(ctx, workspaceID, `principal_kind=? AND principal_id=?`, access.PrincipalTeam.String(), teamID)
+		if err != nil {
 			return err
 		}
 		if !holds {
@@ -254,9 +252,9 @@ func (s *mysqlDB) FoundryTeamsOf(ctx context.Context, workspaceID, userID string
 }
 
 // RemoveFoundryAccessMember takes what grants gave a member who left the
-// workspace: their own grants and their teams. Their restriction stays, so
-// one let back in is still restricted. The host calls it when it removes a
-// member, in its own transaction or not.
+// workspace: their own grants, source and subgraph, and their teams. Their
+// restriction stays, so one let back in is still restricted. The host calls
+// it when it removes a member, in its own transaction or not.
 func (s *mysqlDB) RemoveFoundryAccessMember(ctx context.Context, workspaceID, userID string) error {
 	for _, q := range []string{`DELETE FROM foundry_team_members WHERE workspace_id=? AND user_id=?`,
 		`DELETE FROM foundry_team_left_out WHERE workspace_id=? AND user_id=?`} {
@@ -264,7 +262,11 @@ func (s *mysqlDB) RemoveFoundryAccessMember(ctx context.Context, workspaceID, us
 			return err
 		}
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM foundry_access_grants WHERE workspace_id=? AND principal_kind='user' AND principal_id=?`,
-		workspaceID, userID)
-	return err
+	for _, table := range []string{"foundry_access_grants", "foundry_access_subgraph_grants"} {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE workspace_id=? AND principal_kind='user' AND principal_id=?`,
+			workspaceID, userID); err != nil {
+			return err
+		}
+	}
+	return nil
 }

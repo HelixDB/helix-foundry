@@ -257,27 +257,42 @@ func questionScopeOf(sent *foundryv1.FoundryQuestionScope) (foundrymodel.Questio
 // checkScopePick refuses a pick of names a question of the ontology's
 // version versionID can't be asked with, in this order:
 //   - where choosing subgraphs is off (foundry.ontology.split_subgraphs);
-//   - to a grantee holding part of the load (partial), in one answer
-//     whatever it names, so a pick never probes for the names of subgraphs
-//     of what it doesn't hold: it asks with auto or all;
+//   - to a grantee holding part of the load (partial) that its subgraph
+//     grants tell no subgraph of (granteeSubgraphs), in one answer whatever
+//     it names, so a pick never probes for the names of subgraphs of what
+//     it doesn't hold: it asks with auto or all;
 //   - on a version without subgraphs;
 //   - naming one the version doesn't declare, listing those it does (a
-//     grantee holding the whole load reads the same version's).
+//     grantee holding the whole load reads the same version's);
+//   - for a partial grantee told of some, naming one it isn't told of, in
+//     the same words whether the version declares it or not.
 //
 // pickErr is NewScopePick's for names, past its count, which the API has
 // already refused: a name no subgraph may have is one the version lacks, so
 // it is refused in the version's words.
 func (s *Service) checkScopePick(ctx context.Context, ontologyID, versionID string, names []string, pickErr error, partial bool) error {
-	switch {
-	case !s.deps.Cfg.Foundry.Ontology.SplitSubgraphs:
+	if !s.deps.Cfg.Foundry.Ontology.SplitSubgraphs {
 		return status.Error(codes.FailedPrecondition, "choosing subgraphs isn't on for this workspace")
-	case partial:
-		return status.Error(codes.InvalidArgument,
-			"you can ask about every subgraph you can read, or all of them; picking isn't offered with partial access")
 	}
 	subgraphs, err := s.deps.DB.GetOntologyVersionSubgraphs(ctx, ontologyID, versionID)
 	if err != nil {
 		return status.Errorf(codes.Internal, "get the load's version's subgraphs: %v", err)
+	}
+	if partial {
+		told, err := s.granteeVersionSubgraphs(ctx, ontologyID, subgraphs)
+		if err != nil {
+			return err
+		}
+		if len(told) == 0 {
+			return status.Error(codes.InvalidArgument,
+				"you can ask about every subgraph you can read, or all of them; picking isn't offered with partial access")
+		}
+		readable := func(name string) bool {
+			return slices.ContainsFunc(told, func(sg foundrymodel.OntologyVersionSubgraph) bool { return sg.Name == name })
+		}
+		if i := slices.IndexFunc(names, func(name string) bool { return !readable(name) }); i >= 0 {
+			return status.Errorf(codes.InvalidArgument, "scope.pick names `%s`, which is not a subgraph of this ontology you can read", names[i])
+		}
 	}
 	if len(subgraphs) == 0 {
 		return status.Error(codes.InvalidArgument, "this ontology's version has no subgraphs to pick from")

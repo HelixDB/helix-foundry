@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -63,11 +64,15 @@ func TestResolveScope(t *testing.T) {
 	both := func(scope model.QuestionScope, record string) model.ThreadScopeRow {
 		return model.ThreadScopeRow{ID: "q-0", Scope: scope, Record: json.RawMessage(record)}
 	}
+	// holds is a grantee holding part of the load whose subgraph grants give
+	// names; none holds part of it through source grants alone.
+	holds := func(names ...string) pickable { return func(n string) bool { return slices.Contains(names, n) } }
+	none := holds()
 	for _, tc := range []struct {
 		name    string
 		split   []string
 		flagOff bool
-		partial bool
+		may     pickable
 		sent    model.QuestionScope
 		thread  []model.ThreadScopeRow
 		want    string
@@ -90,7 +95,11 @@ func TestResolveScope(t *testing.T) {
 		// 4: a pick the API checked against the version.
 		{name: "4 sent a pick", split: split, sent: pick(t, "usage", "billing"), thread: []model.ThreadScopeRow{sent(model.ScopeAll{})},
 			want: `{"only":["billing","usage"]}`},
-		{name: "4 sent a pick, holding part of the load", split: split, partial: true, sent: pick(t, "usage", "billing"),
+		{name: "4 sent a pick, holding part of the load by source grants", split: split, may: none, sent: pick(t, "usage", "billing"),
+			want: `{"route":{"start":["billing","usage"]}}`},
+		{name: "4 sent a pick of the subgraphs its grants give", split: split, may: holds("billing", "usage"), sent: pick(t, "usage", "billing"),
+			want: `{"only":["billing","usage"]}`},
+		{name: "4 sent a pick, a grant of one lost since", split: split, may: holds("billing"), sent: pick(t, "usage", "billing"),
 			want: `{"route":{"start":["billing","usage"]}}`},
 		// 5
 		{name: "5 sent all", split: split, sent: model.ScopeAll{}, thread: []model.ThreadScopeRow{sent(pick(t, "billing"))}, want: `{"all":{}}`},
@@ -107,8 +116,10 @@ func TestResolveScope(t *testing.T) {
 			thread: []model.ThreadScopeRow{sent(pick(t, "billing", "support"))}, want: `{"route":{"start":["billing"]}}`},
 		{name: "6b a thread's pick of only what the version dropped", split: split, thread: []model.ThreadScopeRow{sent(pick(t, "support"))},
 			want: `{"route":{"start":[]}}`},
-		{name: "6b a thread's pick, holding part of the load", split: split, partial: true,
+		{name: "6b a thread's pick, holding part of the load by source grants", split: split, may: none,
 			thread: []model.ThreadScopeRow{sent(pick(t, "core", "billing"))}, want: `{"route":{"start":["billing","core"]}}`},
+		{name: "6b a thread's pick of the subgraphs its grants give", split: split, may: holds("billing", "core"),
+			thread: []model.ThreadScopeRow{sent(pick(t, "core", "billing"))}, want: `{"only":["billing","core"]}`},
 		// 6c
 		{name: "6c a thread's all", split: split, thread: []model.ThreadScopeRow{sent(model.ScopeAll{}), sent(pick(t, "billing"))},
 			want: `{"all":{}}`},
@@ -133,13 +144,15 @@ func TestResolveScope(t *testing.T) {
 			want: `{"route":{"start":["usage"]}}`},
 		// 6e
 		{name: "6e a recorded pick", split: split, thread: []model.ThreadScopeRow{recorded(onlyRecord)}, want: `{"only":["billing"]}`},
-		{name: "6e a recorded pick, holding part of the load", split: split, partial: true, thread: []model.ThreadScopeRow{recorded(onlyRecord)},
-			want: `{"route":{"start":["billing"]}}`},
+		{name: "6e a recorded pick, holding part of the load by source grants", split: split, may: none,
+			thread: []model.ThreadScopeRow{recorded(onlyRecord)}, want: `{"route":{"start":["billing"]}}`},
+		{name: "6e a recorded pick of a subgraph its grants give", split: split, may: holds("billing"),
+			thread: []model.ThreadScopeRow{recorded(onlyRecord)}, want: `{"only":["billing"]}`},
 		{name: "6e a recorded pick the version dropped", split: []string{"core", "usage"}, thread: []model.ThreadScopeRow{recorded(onlyRecord)},
 			want: `{"route":{"start":[]}}`},
 		{name: "6e a recorded pick of the base", split: split, thread: []model.ThreadScopeRow{recorded(baseOnlyRecord)},
 			want: `{"only":["core"]}`},
-		{name: "6e a recorded pick of the base, holding part of the load", split: split, partial: true,
+		{name: "6e a recorded pick of the base, its grants giving another", split: split, may: holds("billing"),
 			thread: []model.ThreadScopeRow{recorded(baseOnlyRecord)}, want: `{"route":{"start":["core"]}}`},
 		// 6f
 		{name: "6f a recorded all", split: split, thread: []model.ThreadScopeRow{recorded(allRecord), sent(pick(t, "billing"))},
@@ -150,7 +163,11 @@ func TestResolveScope(t *testing.T) {
 			want:   `{"only":["billing"]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := resolveScope(tc.split, !tc.flagOff, tc.partial, tc.sent, tc.thread)
+			may := tc.may
+			if may == nil {
+				may = anyPick
+			}
+			got := resolveScope(tc.split, !tc.flagOff, may, tc.sent, tc.thread)
 			if w := wire(t, got); w != tc.want {
 				t.Fatalf("resolved %s, want %s", w, tc.want)
 			}
@@ -161,9 +178,9 @@ func TestResolveScope(t *testing.T) {
 	// what each is sent and what the engine records of it.
 	t.Run("a pick sticks", func(t *testing.T) {
 		q1 := model.ThreadScopeRow{ID: "q-1", Scope: pick(t, "billing"), Record: json.RawMessage(onlyRecord)}
-		q2 := resolveScope(split, true, false, nil, []model.ThreadScopeRow{q1})
+		q2 := resolveScope(split, true, anyPick, nil, []model.ThreadScopeRow{q1})
 		q2Row := model.ThreadScopeRow{ID: "q-2", Record: json.RawMessage(onlyRecord)}
-		q3 := resolveScope(split, true, false, nil, []model.ThreadScopeRow{q2Row, q1})
+		q3 := resolveScope(split, true, anyPick, nil, []model.ThreadScopeRow{q2Row, q1})
 		if wire(t, q2) != `{"only":["billing"]}` || wire(t, q3) != `{"only":["billing"]}` {
 			t.Fatalf("q2 %s, q3 %s: a pick stays a pick", wire(t, q2), wire(t, q3))
 		}
@@ -172,21 +189,21 @@ func TestResolveScope(t *testing.T) {
 	// base still sticks past the follow-up that inherited it.
 	t.Run("a pick of the base sticks", func(t *testing.T) {
 		q1 := model.ThreadScopeRow{ID: "q-1", Scope: pick(t, "core"), Record: json.RawMessage(baseOnlyRecord)}
-		q2 := resolveScope(split, true, false, nil, []model.ThreadScopeRow{q1})
+		q2 := resolveScope(split, true, anyPick, nil, []model.ThreadScopeRow{q1})
 		q2Row := model.ThreadScopeRow{ID: "q-2", Record: json.RawMessage(baseOnlyRecord)}
-		q3 := resolveScope(split, true, false, nil, []model.ThreadScopeRow{q2Row, q1})
+		q3 := resolveScope(split, true, anyPick, nil, []model.ThreadScopeRow{q2Row, q1})
 		if wire(t, q2) != `{"only":["core"]}` || wire(t, q3) != `{"only":["core"]}` {
 			t.Fatalf("q2 %s, q3 %s: a pick of the base stays a pick", wire(t, q2), wire(t, q3))
 		}
 	})
 	t.Run("all sticks until auto is sent", func(t *testing.T) {
 		q1 := model.ThreadScopeRow{ID: "q-1", Scope: model.ScopeAll{}, Record: json.RawMessage(allRecord)}
-		q2 := resolveScope(split, true, false, nil, []model.ThreadScopeRow{q1})
+		q2 := resolveScope(split, true, anyPick, nil, []model.ThreadScopeRow{q1})
 		q2Row := model.ThreadScopeRow{ID: "q-2", Record: json.RawMessage(allRecord)}
-		q3 := resolveScope(split, true, false, model.ScopeAuto{}, []model.ThreadScopeRow{q2Row, q1})
+		q3 := resolveScope(split, true, anyPick, model.ScopeAuto{}, []model.ThreadScopeRow{q2Row, q1})
 		q3Row := model.ThreadScopeRow{ID: "q-3", Scope: model.ScopeAuto{},
 			Record: json.RawMessage(`{"mode":"route","opened":[{"subgraph":"core","by":"base"},{"subgraph":"usage","by":"route"}],"unopened":["billing"],"ignored":[]}`)}
-		q4 := resolveScope(split, true, false, nil, []model.ThreadScopeRow{q3Row, q2Row, q1})
+		q4 := resolveScope(split, true, anyPick, nil, []model.ThreadScopeRow{q3Row, q2Row, q1})
 		if wire(t, q2) != `{"all":{}}` || wire(t, q3) != `{"route":{"start":[]}}` || wire(t, q4) != `{"route":{"start":["usage"]}}` {
 			t.Fatalf("q2 %s, q3 %s, q4 %s", wire(t, q2), wire(t, q3), wire(t, q4))
 		}
@@ -194,10 +211,10 @@ func TestResolveScope(t *testing.T) {
 	// Every scope it resolves is one the engine takes.
 	t.Run("the engine takes what it resolves", func(t *testing.T) {
 		for _, scope := range []ontologyagent.AskScope{
-			resolveScope(split, true, false, nil, nil),
-			resolveScope(wide, true, false, nil, []model.ThreadScopeRow{recorded(routeRecord)}),
-			resolveScope(split, true, false, pick(t, "billing", "core", "usage"), nil),
-			resolveScope(split, false, false, nil, nil),
+			resolveScope(split, true, anyPick, nil, nil),
+			resolveScope(wide, true, anyPick, nil, []model.ThreadScopeRow{recorded(routeRecord)}),
+			resolveScope(split, true, anyPick, pick(t, "billing", "core", "usage"), nil),
+			resolveScope(split, false, anyPick, nil, nil),
 		} {
 			if _, err := ontologyagent.ParseAskScope([]byte(wire(t, scope))); err != nil {
 				t.Fatalf("%s: %v", wire(t, scope), err)
@@ -209,10 +226,10 @@ func TestResolveScope(t *testing.T) {
 func Example_resolveScope() {
 	split := []string{"billing", "core"}
 	for _, scope := range []ontologyagent.AskScope{
-		resolveScope(nil, true, false, model.ScopeAll{}, nil),
-		resolveScope(split, false, false, nil, nil),
-		resolveScope(split, true, false, nil, nil),
-		resolveScope(split, true, false, nil, []model.ThreadScopeRow{{Scope: model.ScopeAll{}}}),
+		resolveScope(nil, true, anyPick, model.ScopeAll{}, nil),
+		resolveScope(split, false, anyPick, nil, nil),
+		resolveScope(split, true, anyPick, nil, nil),
+		resolveScope(split, true, anyPick, nil, []model.ThreadScopeRow{{Scope: model.ScopeAll{}}}),
 	} {
 		raw, _ := json.Marshal(scope)
 		fmt.Println(string(raw))
@@ -338,23 +355,22 @@ func TestAskScope(t *testing.T) {
 			t.Fatalf("scope %s: want q-part's pick, the rows before it dropped", got)
 		}
 	})
-	// One holding part of the load is never sent a pick: it starts a route
-	// from its thread's. A question it asked when it held all of the load
-	// isn't one it may be told of now.
-	t.Run("part of the load routes from its thread's pick", func(t *testing.T) {
+	// One holding part of the load by source grants alone is told of no
+	// subgraph, so it asks the version whole (TestSourceGranteeAsksWhole):
+	// it is sent no scope, and its thread's picks aren't read.
+	t.Run("part of the load by source grants alone has none", func(t *testing.T) {
 		h, q := partHarness(t)
 		h.store.version.Subgraphs = []model.OntologyVersionSubgraph{{Name: "billing"}, {Name: "core"}}
 		h.task.runner.cfg.Foundry.Ontology.SplitSubgraphs = true
 		h.store.history = nil
-		// What it held of the load then, which its grants still keep.
 		held := access.Inputs{Tables: []access.TableRef{{ConnectorID: "conn-1", Table: "customers"}}, Sets: []access.SetRef{{SetID: "set-1"}}}
 		h.store.threadScopes = []model.ThreadScopeRow{
 			{ID: "q-whole", LoadID: "load-1", Scope: model.ScopeAll{}},
 			{ID: "q-1", LoadID: "load-1", Seen: &held, Scope: pick(t, "billing")},
 		}
 		answered(t, h, q)
-		if got := askedScope(t, h); got != `{"route":{"start":["billing"]}}` {
-			t.Fatalf("scope %s", got)
+		if got := askedScope(t, h); got != "" || h.store.threadScopeReads != 0 {
+			t.Fatalf("scope %q, %d reads of the thread", got, h.store.threadScopeReads)
 		}
 	})
 }

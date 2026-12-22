@@ -45,7 +45,9 @@ type store interface {
 	ListFoundryQuestionThreadScopes(ctx context.Context, q *model.FoundryQuestion, limit int) ([]model.ThreadScopeRow, error)
 	AppendFoundryQuestionEvents(ctx context.Context, id, workerID string, events []json.RawMessage) error
 	ReleaseFoundryQuestionReservation(ctx context.Context, id, workerID string) error
-	ListFoundryAccessGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessGrant, error)
+	// sourceaccess.TargetStore reads a grantee's effective targets: its
+	// source grants and what its subgraph grants give.
+	sourceaccess.TargetStore
 	ListFoundryCurrentLoadInputs(ctx context.Context, workspaceID string, ontologyIDs []string) (map[string]model.FoundryLoadInputs, error)
 	ListFoundryLoadInputs(ctx context.Context, workspaceID string, loadIDs []string) (map[string]model.FoundryLoadInputs, error)
 	FoundryLoadHoldings(ctx context.Context, workspaceID, loadID string) (access.Holdings, error)
@@ -275,6 +277,17 @@ type heldLoad struct {
 	visibility ontologyagent.Visibility
 	// inputs are what the load holds.
 	inputs access.Inputs
+	// subgraphs are, for one holding part of the load, the subgraphs of its
+	// ontology its subgraph grants give (sourceaccess.HeldSubgraphs): what it
+	// is told of, and may pick among.
+	subgraphs access.SubgraphSet
+}
+
+// pickable says whether the asker may pick subgraph: any, holding all of
+// the load (or asking as no grantee); holding part of it, one of the
+// subgraphs its grants give now, as the API checked when the pick was sent.
+func (h heldLoad) pickable(subgraph string) bool {
+	return h.part == nil || h.subgraphs.Has(subgraph)
 }
 
 // within reports whether h, read after an answer, still holds all that the
@@ -313,7 +326,8 @@ func (r *runner) granted(ctx context.Context, q *model.FoundryQuestion) (heldLoa
 		}
 		g.Teams = teams
 	}
-	grants, err := sourceaccess.New(r.db, r.people, time.Now()).Grants(ctx, g)
+	reads := sourceaccess.New(r.db, r.people, time.Now())
+	grants, err := reads.Grants(ctx, g)
 	if err != nil {
 		return heldLoad{}, retry("could not read your access; Helix will retry", err)
 	}
@@ -336,6 +350,12 @@ func (r *runner) granted(ctx context.Context, q *model.FoundryQuestion) (heldLoa
 		return out, nil
 	}
 	out.part = &part
+	// The read the grants came from: Reads keeps it for the call.
+	_, states, err := reads.Targets(ctx, g.WorkspaceID, g.Principals())
+	if err != nil {
+		return heldLoad{}, retry("could not read your access; Helix will retry", err)
+	}
+	out.subgraphs = sourceaccess.HeldSubgraphs(q.OntologyID, states)
 	return out, nil
 }
 
@@ -439,6 +459,27 @@ func (r *runner) request(ctx context.Context, q *model.FoundryQuestion, held hel
 	for i, s := range version.Subgraphs {
 		split[i] = s.Name
 	}
+	// One holding part of the load whose subgraph grants give none of them
+	// is told of no subgraph (the API's granteeSubgraphs: a subgraph's name
+	// and description may be of what is withheld), so it asks the version
+	// whole, as the API reads it for it: then no route, scope record, event
+	// or prompt of the engine names one, nor the answer that reads them.
+	if held.part != nil && len(split) > 0 && !slices.ContainsFunc(split, held.subgraphs.Has) {
+		if req.OntologyTOML, err = ontologyagent.WithoutSubgraphs(req.OntologyTOML); err != nil {
+			return nil, permanent("the load's version doesn't read", err)
+		}
+		split = nil
+	}
+	// Told of some, it is told of no other: the engine names only those, and
+	// reads the version whole where what it holds (core's tables, through
+	// grants of their sources) would show another.
+	if held.part != nil && len(split) > 0 {
+		for _, name := range split {
+			if held.subgraphs.Has(name) {
+				req.Visibility.Subgraphs = append(req.Visibility.Subgraphs, name)
+			}
+		}
+	}
 	flagOn := r.cfg.Foundry.Ontology.SplitSubgraphs
 	var thread []model.ThreadScopeRow
 	if len(split) > 0 && flagOn && q.Scope == nil {
@@ -488,7 +529,7 @@ func (r *runner) request(ctx context.Context, q *model.FoundryQuestion, held hel
 			return !kept
 		})
 	}
-	req.Scope = resolveScope(split, flagOn, held.part != nil, q.Scope, thread)
+	req.Scope = resolveScope(split, flagOn, held.pickable, q.Scope, thread)
 	switch {
 	case held.part != nil:
 		// What it reads of the load is what its answer can say; the answer reads

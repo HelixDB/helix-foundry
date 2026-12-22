@@ -8476,6 +8476,75 @@ export type FoundryOntologyAccess = {
   readers?: FoundryPrincipal[];
   // Those whose own grants hold only some of it, who read that part.
   partialReaders?: FoundryPrincipal[];
+  // The subgraphs of the version the current load is read at, in name
+  // order, as subgraph grants read them; none for a version that declares
+  // none, or whose subgraphs can't be read.
+  subgraphs?: FoundryOntologySubgraphAccess[];
+  // The current version declares subgraphs and the current load isn't at
+  // it: its label ("v4"), which a load makes grantable by subgraph.
+  splitVersion?: string;
+  // The current load's version applies People enrichment, whose profiles no
+  // subgraph gives: they stay behind their own grant. Set only for a
+  // version that declares subgraphs.
+  enrichesPeople?: boolean;
+};
+
+/**
+ * v1FoundryOntologySubgraphAccess: one subgraph of an ontology's current
+ * load, as a grant of it reads. `targets` are the tables and document sets
+ * it alone reads; `shared` those it reads with other subgraphs, which a
+ * grant gives only with every subgraph that reads them. `uses` as its
+ * version declares them; `types` the names of its types.
+ */
+export type FoundryOntologySubgraphAccess = {
+  name?: string;
+  description?: string;
+  uses?: string[];
+  targets?: FoundryAccessTarget[];
+  shared?: FoundrySharedSource[];
+  types?: string[];
+};
+
+/** v1FoundrySharedSource: a source several subgraphs read; `subgraphs` sorted. */
+export type FoundrySharedSource = {
+  target?: FoundryAccessTarget;
+  subgraphs?: string[];
+};
+
+/** v1FoundrySubgraphRef: one subgraph of one ontology. */
+export type FoundrySubgraphRef = { ontologyId?: string; subgraph?: string };
+
+/**
+ * v1FoundrySubgraphGrantState: what a subgraph grant gives at its
+ * ontology's current load. Only ACTIVE and UNRESOLVED (some of its sources
+ * gone, `unresolvedSources` of them) give anything; the others give nothing,
+ * never everything. NOT_IN_VERSION applies again once a version declaring
+ * the subgraph is current.
+ */
+export type FoundrySubgraphGrantState =
+  | "FOUNDRY_SUBGRAPH_GRANT_STATE_UNSPECIFIED"
+  | "FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE"
+  | "FOUNDRY_SUBGRAPH_GRANT_STATE_NO_CURRENT_LOAD"
+  | "FOUNDRY_SUBGRAPH_GRANT_STATE_NOT_IN_VERSION"
+  | "FOUNDRY_SUBGRAPH_GRANT_STATE_UNRESOLVED"
+  | "FOUNDRY_SUBGRAPH_GRANT_STATE_UNREADABLE";
+
+/**
+ * v1FoundrySubgraphGrant: one subgraph an owner or admin granted a
+ * principal. Each read expands it into the tables and document sets the
+ * subgraph reads in the version of the ontology's current load; it is never
+ * stored as source grants.
+ */
+export type FoundrySubgraphGrant = {
+  id?: string;
+  principal?: FoundryPrincipal;
+  ontologyId?: string;
+  subgraph?: string;
+  createdByUserId?: string;
+  createdAt?: string;
+  state?: FoundrySubgraphGrantState;
+  // UNRESOLVED only: how many of its sources are gone.
+  unresolvedSources?: number;
 };
 
 /**
@@ -8520,6 +8589,12 @@ export type ListFoundryAccessResponse = {
   // The service credentials whose Syncs permission is on; off for every
   // other principal.
   syncsOn?: FoundryPrincipal[];
+  // Every subgraph grant, oldest first, with what each gives now; listed
+  // also where granting by subgraph is off.
+  subgraphGrants?: FoundrySubgraphGrant[];
+  // Granting by subgraph is on (foundry.ontology.split_subgraphs): a save
+  // may add subgraph grants. Off, those held still give and can be removed.
+  subgraphGrantsOn?: boolean;
 };
 
 /**
@@ -8539,13 +8614,26 @@ export type SetFoundryAccessGrantsRequest = {
   // in full and read that connector's syncs. Left out, it stays (off unless
   // turned on).
   syncs?: boolean;
+  // Its subgraph grants, which replace those it holds (none takes them all
+  // away); left out, they stay as they are. At most 100, each once. A new
+  // one must be of a live ontology (NOT_FOUND "the ontology was not found")
+  // whose current load's version declares it (FAILED_PRECONDITION
+  // FOUNDRY_SUBGRAPH_NOT_LOADED), where granting by subgraph is on
+  // (FOUNDRY_SUBGRAPH_SPLIT_OFF); one held already is kept as it is.
+  subgraphGrants?: { refs: FoundrySubgraphRef[] };
 };
 /** v1SetFoundryAccessGrantsResponse */
 export type SetFoundryAccessGrantsResponse = {
   grants?: FoundryAccessGrant[];
   workflows?: boolean;
   syncs?: boolean;
+  // Its subgraph grants now, with what each gives.
+  subgraphGrants?: FoundrySubgraphGrant[];
 };
+/** Why a save of subgraph grants is refused (ErrorInfo.reason, FAILED_PRECONDITION). */
+export type FoundrySubgraphGrantReason =
+  | "FOUNDRY_SUBGRAPH_SPLIT_OFF"
+  | "FOUNDRY_SUBGRAPH_NOT_LOADED";
 
 /**
  * v1FoundryAccessChange: one change the site warns about, exactly one of a
@@ -8565,16 +8653,31 @@ export type FoundryAccessLoss = {
   ontologyId?: string;
   // It would still read the part its grants hold.
   keepsPart?: boolean;
+  // Set when what stops is a subgraph grant: the version the change makes
+  // current lacks the subgraph, or its subgraphs can't be read.
+  subgraph?: FoundrySubgraphRef;
+};
+/**
+ * v1FoundryAccessGain: a subgraph grant a change would give more, as what
+ * its subgraph reads grows: `added`, the targets its principal would newly
+ * read through it, workspace-wide.
+ */
+export type FoundryAccessGain = {
+  principal?: FoundryPrincipal;
+  subgraph?: FoundrySubgraphRef;
+  added?: FoundryAccessTarget[];
 };
 /** v1PreviewFoundryAccessChangeResponse */
 export type PreviewFoundryAccessChangeResponse = {
   losses?: FoundryAccessLoss[];
+  gains?: FoundryAccessGain[];
 };
 
 /**
  * v1GetMyFoundryAccessResponse: GET .../foundry/access/me, any member.
  * `grantee`: this caller reads only through grants (a restricted member);
- * `ontologyIds`: the live ontologies whose current loads its grants hold any
+ * `hasGrants`: it holds a grant of either kind, a subgraph grant counting
+ * while it gives nothing; `ontologyIds`: the live ontologies whose current loads its grants hold any
  * of, `partialOntologyIds` those of them it holds only some of; `workflows`:
  * it may use those ontologies' use cases (always, for a caller that isn't a
  * grantee), seeing only the runs it started of one it holds only some of.
@@ -8594,6 +8697,9 @@ export type GetMyFoundryAccessResponse = {
    * while it has a non-guest account for them.
    */
   sourceItems?: FoundrySourceItem[];
+  // A grantee's own subgraph grants and its teams', each with its principal
+  // and what it gives now; none for anyone else.
+  subgraphGrants?: FoundrySubgraphGrant[];
 };
 
 /** v1FoundrySourceItem: one item of a connection's source (a Slack channel). */

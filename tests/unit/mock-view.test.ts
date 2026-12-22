@@ -513,6 +513,43 @@ describe("a reader's view of a version split into subgraphs", () => {
     expect(view.ontologyToml).not.toContain("subgraph");
   });
 
+  it("names only the subgraphs it is told of, else shows the version whole", () => {
+    const told = (
+      sources: string[],
+      subgraphs: string[],
+      documents: Visibility["documents"] = { only: [] },
+    ) =>
+      viewOf(
+        {
+          sources,
+          documents,
+          sets: [],
+          enrichment: false,
+          withheld: [],
+          subgraphs,
+        },
+        cut.ontologyToml,
+        contracts.mappings_toml,
+      ).ontologyToml;
+    // Told of billing, holding only billing's table: split as before.
+    expect(told([INVOICES], ["billing"])).toBe(reader([INVOICES]).ontologyToml);
+    // Told of billing, holding core's table too, or all of it: no subgraph
+    // is named, while what it holds still shows.
+    for (const toml of [
+      told([CUSTOMERS, INVOICES], ["billing"]),
+      told([CUSTOMERS, INVOICES], ["billing"], "all"),
+    ]) {
+      expect(layoutOf(toml, "")).toEqual({ kind: "whole" });
+      expect(toml).not.toMatch(/subgraph|\bbilling\b|\bcore\b/);
+      for (const kept of ["[types.Invoice]", "[types.Customer]"])
+        expect(toml).toContain(kept);
+    }
+    // Told of both: the reader's own split.
+    expect(told([CUSTOMERS, INVOICES], ["billing", "core"])).toBe(
+      reader([CUSTOMERS, INVOICES]).ontologyToml,
+    );
+  });
+
   it("adds nothing to the view of a version without subgraphs", () => {
     const view = viewOf(
       {

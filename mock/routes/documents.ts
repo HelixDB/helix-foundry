@@ -745,6 +745,14 @@ export function documentSource(documentId: string) {
     ? { stream, externalId: d.source.externalId }
     : undefined;
 }
+/**
+ * For ./access.ts: the set a document is in now, undefined for one that is
+ * deleted or never was (a subgraph's table file that is gone).
+ */
+export function liveDocumentSet(documentId: string) {
+  const d = documents.get(documentId);
+  return d && live(d) ? d.setId || undefined : undefined;
+}
 /** For ./access.ts: a set's connector, if a connector owns it. */
 export const setConnector = (setId: string) =>
   sets.get(setId)?.connector?.connectorId || "";

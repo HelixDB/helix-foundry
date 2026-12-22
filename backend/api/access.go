@@ -364,15 +364,13 @@ func (s *Service) principalGrants(ctx context.Context, workspaceID string, p acc
 	return grants, nil
 }
 
-// targetsOf are the targets principals' grants give in workspaceID.
+// targetsOf are the targets principals' grants give in workspaceID: their
+// source grants and what their subgraph grants give at each ontology's
+// current load (sourceaccess.Reads.Targets).
 func (s *Service) targetsOf(ctx context.Context, workspaceID string, principals []access.Principal) ([]access.Target, error) {
-	grants, err := s.deps.DB.ListFoundryAccessGrants(ctx, workspaceID, principals)
+	targets, _, err := s.sourceReads(ctx).Targets(ctx, workspaceID, principals)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read grants: %v", err)
-	}
-	targets := make([]access.Target, len(grants))
-	for i, gr := range grants {
-		targets[i] = gr.Target
 	}
 	return targets, nil
 }
@@ -419,13 +417,19 @@ func (s *Service) granteePart(ctx context.Context, g access.Grantee, loadID stri
 }
 
 // granteeVisibility is what a grantee's call sends the agent of a load it holds
-// only some of, as JSON.
-func (s *Service) granteeVisibility(ctx context.Context, g access.Grantee, loadID string) (string, error) {
+// only some of, as JSON, told of told, the subgraphs of the load's version it
+// is told of (granteeOntologyTOML): the agent names no other.
+func (s *Service) granteeVisibility(ctx context.Context, g access.Grantee, loadID string,
+	told []foundrymodel.OntologyVersionSubgraph) (string, error) {
 	part, err := s.granteePart(ctx, g, loadID)
 	if err != nil {
 		return "", err
 	}
-	raw, err := json.Marshal(ontologyagent.VisibilityOf(part))
+	visibility := ontologyagent.VisibilityOf(part)
+	for _, sg := range told {
+		visibility.Subgraphs = append(visibility.Subgraphs, sg.Name)
+	}
+	raw, err := json.Marshal(visibility)
 	if err != nil {
 		return "", status.Errorf(codes.Internal, "encode visibility: %v", err)
 	}
@@ -439,13 +443,20 @@ func (s *Service) ListFoundryAccess(ctx context.Context, req *foundryv1.ListFoun
 	if req.GetWorkspaceId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "workspace_id is required")
 	}
-	grants, err := s.deps.DB.ListFoundryAccessGrants(ctx, req.GetWorkspaceId(), nil)
+	// Every grant of either kind, and what each subgraph grant gives now.
+	snap, err := sourceaccess.ReadSnapshot(ctx, s.deps.DB, req.GetWorkspaceId(), nil)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read grants: %v", err)
 	}
 	loads, err := s.deps.DB.ListFoundryCurrentLoadInputs(ctx, req.GetWorkspaceId(), nil)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read current loads: %v", err)
+	}
+	// One read of every ontology's subgraphs, no version's files: those are
+	// read only for a load whose version declares subgraphs.
+	splits, err := s.deps.DB.ListFoundryOntologySplits(ctx, req.GetWorkspaceId(), slices.Collect(maps.Keys(loads)))
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read the ontologies' subgraphs: %v", err)
 	}
 	teams, err := s.deps.DB.ListFoundryTeams(ctx, req.GetWorkspaceId())
 	if err != nil {
@@ -463,7 +474,8 @@ func (s *Service) ListFoundryAccess(ctx context.Context, req *foundryv1.ListFoun
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read the Syncs permission: %v", err)
 	}
-	resp := &foundryv1.ListFoundryAccessResponse{RestrictedUserIds: restricted}
+	resp := &foundryv1.ListFoundryAccessResponse{RestrictedUserIds: restricted, SubgraphGrants: subgraphGrantsToProto(snap.States()),
+		SubgraphGrantsOn: s.deps.Cfg.Foundry.Ontology.SplitSubgraphs}
 	for _, p := range off {
 		resp.WorkflowsOff = append(resp.WorkflowsOff, principalToProto(p))
 	}
@@ -473,23 +485,26 @@ func (s *Service) ListFoundryAccess(ctx context.Context, req *foundryv1.ListFoun
 	for _, t := range teams {
 		resp.Teams = append(resp.Teams, teamToProto(t))
 	}
-	held := map[access.Principal][]access.Target{}
-	var principals []access.Principal // in the order their first grant was made
-	for _, gr := range grants {
+	for _, gr := range snap.Grants() {
 		resp.Grants = append(resp.Grants, grantToProto(gr))
-		if _, ok := held[gr.Principal]; !ok {
-			principals = append(principals, gr.Principal)
-		}
-		held[gr.Principal] = append(held[gr.Principal], gr.Target)
 	}
+	// Each principal reads by its own grants of either kind (a team's
+	// members each as themselves): its source grants and what its own
+	// subgraph grants give, its teams' left out.
+	principals := snap.Principals()
 	readAs := map[access.Principal]access.Grants{}
 	for _, p := range principals {
-		if readAs[p], err = s.principalGrants(ctx, req.GetWorkspaceId(), p, held[p]); err != nil {
+		if readAs[p], err = s.principalGrants(ctx, req.GetWorkspaceId(), p, snap.Of(p)); err != nil {
 			return nil, err
 		}
 	}
 	for _, ontologyID := range slices.Sorted(maps.Keys(loads)) {
 		l := loads[ontologyID]
+		split, live := splits[ontologyID]
+		if !live {
+			// Deleted, or its load no longer servable, since its load was read.
+			continue
+		}
 		out := &foundryv1.FoundryOntologyAccess{OntologyId: ontologyID, LoadId: l.LoadID, Inputs: inputsToProto(l.Inputs)}
 		for _, p := range principals {
 			// A team reads as no one in any source: each member reads as themselves.
@@ -499,6 +514,9 @@ func (s *Service) ListFoundryAccess(ctx context.Context, req *foundryv1.ListFoun
 			case grants.Reaches(l.Inputs):
 				out.PartialReaders = append(out.PartialReaders, principalToProto(p))
 			}
+		}
+		if err := s.ontologySubgraphAccess(ctx, req.GetWorkspaceId(), l, split, out); err != nil {
+			return nil, err
 		}
 		resp.Ontologies = append(resp.Ontologies, out)
 	}
@@ -533,6 +551,14 @@ func (s *Service) SetFoundryAccessGrants(ctx context.Context, req *foundryv1.Set
 			targets = append(targets, target)
 		}
 	}
+	// Subgraph grants, when the save names them: absent leaves them as they
+	// are, so a site that knows none never takes them away.
+	var refs []foundrymodel.SubgraphRef
+	if req.SubgraphGrants != nil {
+		if refs, err = subgraphRefsOf(req.GetSubgraphGrants().GetRefs()); err != nil {
+			return nil, err
+		}
+	}
 	// Only what's new has to confine them: taking some away is always allowed,
 	// also from someone given raw access since.
 	var synced bool
@@ -544,10 +570,23 @@ func (s *Service) SetFoundryAccessGrants(ctx context.Context, req *foundryv1.Set
 	for i, g := range held {
 		heldTargets[i] = g.Target
 	}
+	heldRefs, err := s.deps.DB.ListFoundryAccessSubgraphGrants(ctx, req.GetWorkspaceId(), []access.Principal{principal})
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read subgraph grants: %v", err)
+	}
+	newRefs := slices.DeleteFunc(slices.Clone(refs), func(r foundrymodel.SubgraphRef) bool {
+		return slices.ContainsFunc(heldRefs, func(g foundrymodel.FoundryAccessSubgraphGrant) bool { return g.Ref == r })
+	})
+	// A new ref is checked now, before the transaction: a version made
+	// current in between can leave it of a subgraph the load lacks, which
+	// gives nothing (NOT_IN_VERSION) until a version declaring it is.
+	if err := s.checkNewSubgraphRefs(ctx, req.GetWorkspaceId(), newRefs); err != nil {
+		return nil, err
+	}
 	covered := access.NewGrants(heldTargets)
 	// A target the held grants already give (a table of a granted connector,
 	// anything but People enrichment under a workspace grant) is nothing new.
-	if slices.ContainsFunc(targets, func(t access.Target) bool { return !covered.Holds([]access.Target{t}) }) {
+	if len(newRefs) > 0 || slices.ContainsFunc(targets, func(t access.Target) bool { return !covered.Holds([]access.Target{t}) }) {
 		if synced, err = s.checkGrantee(ctx, req.GetWorkspaceId(), principal); err != nil {
 			return nil, err
 		}
@@ -583,9 +622,17 @@ func (s *Service) SetFoundryAccessGrants(ctx context.Context, req *foundryv1.Set
 				return err
 			}
 		}
-		return tx.SetFoundryAccessGrants(ctx, req.GetWorkspaceId(), principal, targets, byUser(ctx))
+		if err := tx.SetFoundryAccessGrants(ctx, req.GetWorkspaceId(), principal, targets, byUser(ctx)); err != nil {
+			return err
+		}
+		if req.SubgraphGrants == nil {
+			return nil
+		}
+		return tx.SetFoundryAccessSubgraphGrants(ctx, req.GetWorkspaceId(), principal, refs, byUser(ctx))
 	})
 	switch {
+	case errors.Is(err, foundrystore.ErrOntologyNotFound):
+		return nil, status.Error(codes.NotFound, ontologyGoneWords)
 	case errors.Is(err, foundrystore.ErrNotFound):
 		return nil, status.Error(codes.NotFound, "a connector or document set to grant is not in the workspace")
 	case err != nil:
@@ -603,7 +650,11 @@ func (s *Service) SetFoundryAccessGrants(ctx context.Context, req *foundryv1.Set
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read the Syncs permission: %v", err)
 	}
-	resp := &foundryv1.SetFoundryAccessGrantsResponse{Workflows: len(off) == 0, Syncs: len(on) > 0}
+	subgraphGrants, err := s.subgraphGrantsOf(ctx, req.GetWorkspaceId(), principal)
+	if err != nil {
+		return nil, err
+	}
+	resp := &foundryv1.SetFoundryAccessGrantsResponse{Workflows: len(off) == 0, Syncs: len(on) > 0, SubgraphGrants: subgraphGrants}
 	for _, gr := range grants {
 		resp.Grants = append(resp.Grants, grantToProto(gr))
 	}
@@ -683,6 +734,11 @@ func (s *Service) GetMyFoundryAccess(ctx context.Context, req *foundryv1.GetMyFo
 	if err != nil {
 		return nil, err
 	}
+	// Its subgraph grants count as grants even while they give nothing.
+	_, states, err := s.sourceReads(ctx).Targets(ctx, g.WorkspaceID, g.Principals())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read grants: %v", err)
+	}
 	loads, err := s.granteeLoads(ctx, g, nil)
 	if err != nil {
 		return nil, err
@@ -693,9 +749,11 @@ func (s *Service) GetMyFoundryAccess(ctx context.Context, req *foundryv1.GetMyFo
 			return nil, err
 		}
 	}
-	resp := &foundryv1.GetMyFoundryAccessResponse{Grantee: grantee, HasGrants: !grants.Empty(), OntologyIds: slices.Sorted(maps.Keys(loads)),
-		Workflows: workflows}
+	resp := &foundryv1.GetMyFoundryAccessResponse{Grantee: grantee, HasGrants: !grants.Empty() || len(states) > 0,
+		OntologyIds: slices.Sorted(maps.Keys(loads)), Workflows: workflows}
 	if grantee {
+		// Its own and its teams', each with its principal: never another's.
+		resp.SubgraphGrants = subgraphGrantsToProto(states)
 		for _, item := range grants.VisibleItems() {
 			resp.SourceItems = append(resp.SourceItems, &foundryv1.FoundrySourceItem{ConnectorId: item.ConnectorID, ItemKey: item.Item})
 		}
@@ -719,18 +777,24 @@ func (s *Service) readerAccess(ctx context.Context, r access.Reader) (*foundryv1
 }
 
 // PreviewFoundryAccessChange returns each principal whose own grants cover
-// an ontology's current load now and wouldn't after the change. Authz has
-// checked the caller may read the workspace.
+// an ontology's current load now and wouldn't after the change, each
+// subgraph grant that would stop applying, and each that would give more
+// (whoever may make a version current widens what a subgraph grant gives,
+// workspace-wide, so the site warns of it). A principal's grants are its
+// source grants and what its own subgraph grants give, now and as the
+// change would leave them: a version made current reads its subgraphs, a
+// table file moved is read in its new set, a connector deleted gives
+// nothing. Authz has checked the caller may read the workspace.
 func (s *Service) PreviewFoundryAccessChange(ctx context.Context, req *foundryv1.PreviewFoundryAccessChangeRequest) (*foundryv1.PreviewFoundryAccessChangeResponse, error) {
 	ws := req.GetWorkspaceId()
 	if ws == "" {
 		return nil, status.Error(codes.InvalidArgument, "workspace_id is required")
 	}
-	grants, err := s.deps.DB.ListFoundryAccessGrants(ctx, ws, nil)
+	snap, err := sourceaccess.ReadSnapshot(ctx, s.deps.DB, ws, nil)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read grants: %v", err)
 	}
-	if len(grants) == 0 {
+	if len(snap.Grants()) == 0 && len(snap.States()) == 0 {
 		return &foundryv1.PreviewFoundryAccessChangeResponse{}, nil
 	}
 	loads, err := s.deps.DB.ListFoundryCurrentLoadInputs(ctx, ws, nil)
@@ -741,17 +805,23 @@ func (s *Service) PreviewFoundryAccessChange(ctx context.Context, req *foundryv1
 	for ontologyID, l := range loads {
 		before[ontologyID] = l.Inputs
 	}
+	// after is what the change makes an ontology's current load hold; one
+	// it doesn't name holds what it holds now.
 	after := map[string]access.Inputs{}
-	keep := func(foundrymodel.FoundryAccessGrant) bool { return true }
+	var next *sourceaccess.Snapshot
 	// deleted is the connector the change deletes, if it does.
 	var deleted string
 	switch change := req.GetChange().GetChange().(type) {
 	case *foundryv1.FoundryAccessChange_LoadVersion_:
-		in, err := s.versionInputs(ctx, ws, change.LoadVersion.GetOntologyId(), change.LoadVersion.GetVersionId())
+		ontologyID, versionID := change.LoadVersion.GetOntologyId(), change.LoadVersion.GetVersionId()
+		in, err := s.versionInputs(ctx, ws, ontologyID, versionID)
 		if err != nil {
 			return nil, err
 		}
-		after[change.LoadVersion.GetOntologyId()] = in
+		after[ontologyID] = in
+		if next, err = snap.WithVersion(ctx, s.deps.DB, ontologyID, versionID); err != nil {
+			return nil, status.Errorf(codes.Internal, "read the version's subgraphs: %v", err)
+		}
 	case *foundryv1.FoundryAccessChange_DeleteConnector:
 		connector, err := s.deps.DB.GetConnector(ctx, ws, change.DeleteConnector)
 		if errors.Is(err, foundrystore.ErrNotFound) {
@@ -770,13 +840,11 @@ func (s *Service) PreviewFoundryAccessChange(ctx context.Context, req *foundryv1
 				owned = append(owned, set.ID)
 			}
 		}
-		// Deleting a connector deletes its grants and its sets' grants.
-		keep = func(gr foundrymodel.FoundryAccessGrant) bool {
-			return gr.Target.ConnectorID() != connector.ID && !slices.Contains(owned, gr.Target.DocumentSetID())
-		}
+		// Deleting a connector deletes its grants and its sets' grants, and
+		// no subgraph reads them after.
+		next = snap.WithoutConnector(connector.ID, owned)
 		// A workspace grant stays, and gives none of its tables and sets.
 		deleted = connector.ID
-		after = before
 	case *foundryv1.FoundryAccessChange_MoveDocument_:
 		set, err := s.deps.DB.GetFoundryDocumentSet(ctx, ws, change.MoveDocument.GetDocumentSetId())
 		if errors.Is(err, foundrystore.ErrNotFound) {
@@ -800,47 +868,60 @@ func (s *Service) PreviewFoundryAccessChange(ctx context.Context, req *foundryv1
 			in.Sets = append(slices.Clone(in.Sets), moved)
 			after[ontologyID] = in
 		}
+		// A table file a subgraph maps is read in its new set.
+		next = snap.WithMove(change.MoveDocument.GetDocumentId(), set.ID)
 	default:
 		return nil, status.Error(codes.InvalidArgument, "name a change")
 	}
-	held, heldAfter := map[access.Principal][]access.Target{}, map[access.Principal][]access.Target{}
-	var principals []access.Principal
-	for _, gr := range grants {
-		if _, ok := held[gr.Principal]; !ok {
-			principals = append(principals, gr.Principal)
-		}
-		held[gr.Principal] = append(held[gr.Principal], gr.Target)
-		if keep(gr) {
-			heldAfter[gr.Principal] = append(heldAfter[gr.Principal], gr.Target)
-		}
-	}
+	principals := snap.Principals()
 	type readAs struct{ then, next access.Grants }
 	narrowed := map[access.Principal]readAs{}
 	for _, p := range principals {
-		then, err := s.principalGrants(ctx, ws, p, held[p])
+		then, err := s.principalGrants(ctx, ws, p, snap.Of(p))
 		if err != nil {
 			return nil, err
 		}
-		next, err := s.principalGrants(ctx, ws, p, heldAfter[p])
+		later, err := s.principalGrants(ctx, ws, p, next.Of(p))
 		if err != nil {
 			return nil, err
 		}
 		if deleted != "" {
-			next = next.WithoutConnector(deleted)
+			later = later.WithoutConnector(deleted)
 		}
-		narrowed[p] = readAs{then, next}
+		narrowed[p] = readAs{then, later}
+	}
+	// nowOf is what ontologyID's current load holds after the change.
+	nowOf := func(ontologyID string) access.Inputs {
+		if in, ok := after[ontologyID]; ok {
+			return in
+		}
+		return before[ontologyID]
 	}
 	resp := &foundryv1.PreviewFoundryAccessChangeResponse{}
-	for _, ontologyID := range slices.Sorted(maps.Keys(after)) {
-		was, ok := before[ontologyID]
+	// Every ontology's, not only the one the change names: a table one
+	// version stops giving through a subgraph is granted workspace-wide, so
+	// another ontology that reads it may be what is lost.
+	for _, ontologyID := range slices.Sorted(maps.Keys(before)) {
+		was, now := before[ontologyID], nowOf(ontologyID)
 		for _, p := range principals {
 			// Whoever read it whole and no longer would, and whoever read part of it and would read none.
-			then, next, now := narrowed[p].then, narrowed[p].next, after[ontologyID]
-			if ok && (then.Covers(was) && !next.Covers(now) || then.Reaches(was) && !next.Reaches(now)) {
+			then, later := narrowed[p].then, narrowed[p].next
+			if then.Covers(was) && !later.Covers(now) || then.Reaches(was) && !later.Reaches(now) {
 				resp.Losses = append(resp.Losses, &foundryv1.FoundryAccessLoss{Principal: principalToProto(p), OntologyId: ontologyID,
-					KeepsPart: next.Reaches(now)})
+					KeepsPart: later.Reaches(now)})
 			}
 		}
+	}
+	for _, g := range snap.Stops(next) {
+		resp.Losses = append(resp.Losses, &foundryv1.FoundryAccessLoss{Principal: principalToProto(g.Principal), OntologyId: g.Ref.OntologyID,
+			KeepsPart: narrowed[g.Principal].next.Reaches(nowOf(g.Ref.OntologyID)), Subgraph: subgraphRefToProto(g.Ref)})
+	}
+	for _, gain := range snap.Gains(next) {
+		out := &foundryv1.FoundryAccessGain{Principal: principalToProto(gain.Grant.Principal), Subgraph: subgraphRefToProto(gain.Grant.Ref)}
+		for _, t := range gain.Added {
+			out.Added = append(out.Added, targetToProto(t))
+		}
+		resp.Gains = append(resp.Gains, out)
 	}
 	return resp, nil
 }
@@ -907,11 +988,8 @@ func principalFromProto(p *foundryv1.FoundryPrincipal) (access.Principal, error)
 }
 
 func grantToProto(gr foundrymodel.FoundryAccessGrant) *foundryv1.FoundryAccessGrant {
-	out := &foundryv1.FoundryAccessGrant{
-		Id: gr.ID, Principal: principalToProto(gr.Principal), CreatedAt: timestamppb.New(gr.CreatedAt),
-		Target: &foundryv1.FoundryAccessTarget{Kind: targetKindToProto[gr.Target.Kind()], ConnectorId: gr.Target.ConnectorID(),
-			Table: gr.Target.Table(), DocumentSetId: gr.Target.DocumentSetID()},
-	}
+	out := &foundryv1.FoundryAccessGrant{Id: gr.ID, Principal: principalToProto(gr.Principal), CreatedAt: timestamppb.New(gr.CreatedAt),
+		Target: targetToProto(gr.Target)}
 	if gr.CreatedByUserID != nil {
 		out.CreatedByUserId = *gr.CreatedByUserID
 	}

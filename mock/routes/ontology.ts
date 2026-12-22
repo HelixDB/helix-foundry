@@ -37,6 +37,7 @@ import * as subgraphs from "../../src/web/areas/ontology/subgraphs";
 // constraint given fixture evidence, as a finished draft has (the run
 // predates evaluation); and a Definition v1 version on the seeded Stripe
 // account.
+import { parse as parseToml } from "smol-toml";
 import acme from "../../backend/sample/acme.json";
 import agentBundle from "../fixtures/agent-bundle.json";
 // An agent draft for contracts with the Stripe customers, with a Contract
@@ -45,7 +46,7 @@ import contractsBundle from "../fixtures/agent-bundle-contracts.json";
 import foundryDefinition from "../fixtures/foundry-definition.json";
 // The Sales graph: public.people, and version 2 enriching its people.
 import { PEOPLE, salesGraphBundle } from "../fixtures/sales-graph";
-import { viewOf } from "../graph/view";
+import { toldOntology, viewOf } from "../graph/view";
 import { fail, id, now, ok, type MockReply, type MockRoute } from "../http";
 import { decisionsFor, pruneDecisions } from "../review-decisions";
 import { config, db, displayName, onReset } from "../state";
@@ -2744,9 +2745,14 @@ export const ontologyRoutes: MockRoute[] = [
       // and nothing else of the definition.
       if (req.grantee?.load?.partial) {
         const def = version.definition as Record<string, unknown>;
+        // Told of no subgraph, the agent reads the version whole for it.
+        const told = req.grantee.subgraphs(scope.o.id);
+        // Told of some, it is named no other (Visibility.subgraphs).
         const view = viewOf(
-          req.grantee.visibility(scope.o.id),
-          String(def.ontology_toml || ""),
+          told.length
+            ? { ...req.grantee.visibility(scope.o.id), subgraphs: told }
+            : req.grantee.visibility(scope.o.id),
+          toldOntology(String(def.ontology_toml || ""), told),
           String(def.mappings_toml || ""),
         );
         version.definition = {
@@ -2757,9 +2763,13 @@ export const ontologyRoutes: MockRoute[] = [
         };
         version.generationId = "";
         version.documentSetIds = [];
-        // Only the subgraphs of the file it reads.
-        version.subgraphs = subgraphs.subgraphsOf(
-          subgraphs.layoutOf(view.ontologyToml, view.mappingsToml),
+        // Only the subgraphs its subgraph grants give anything of, as the
+        // ontology's answer tells them (none with source grants alone), that
+        // its view still declares: none once it is whole.
+        const declared = (parseToml(view.ontologyToml).subgraphs ||
+          {}) as Record<string, unknown>;
+        version.subgraphs = (version.subgraphs || []).filter(
+          (sg) => told.includes(sg.name || "") && (sg.name || "") in declared,
         );
       }
       return ok({ version } satisfies OntologyVersionResponse);

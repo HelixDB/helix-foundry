@@ -197,6 +197,52 @@ func (m *SubgraphMembers) Closure(names []string) []string {
 // those of mappings that belong to no subgraph too.
 func (m *SubgraphMembers) MappedSources() []string { return slices.Clone(m.mapped) }
 
+// WithoutSubgraphs is ontologyTOML with its subgraphs taken out, the Go port
+// of the engine's schema::without_subgraphs: the `subgraphs` table and the
+// `subgraph` key of every type, relation, rule and constraint. What is left
+// is the version whole, which the engine reads as it read a version before
+// subgraphs (no index, no route, no scope record) and whose digests are the
+// split one's, since membership is no part of them. A file that names no
+// subgraph is returned as it is; one that doesn't parse is an error.
+//
+// A reader holding part of a load whose subgraph grants tell it of none of
+// the version's subgraphs (the API's granteeSubgraphs) is given the version
+// so, by the API's reads and by the ask worker, so that nothing the engine
+// shows it names one.
+//
+//	whole, _ := WithoutSubgraphs(`
+//	[subgraphs.billing]
+//	description = "Invoices."
+//	[types.Invoice]
+//	subgraph = "billing"
+//	description = "A bill."
+//	`)
+//	// whole holds [types.Invoice] with its description, and no subgraph.
+func WithoutSubgraphs(ontologyTOML string) (string, error) {
+	var file tomlTable
+	if _, err := toml.Decode(ontologyTOML, &file); err != nil {
+		return "", fmt.Errorf("read ontology: %w", err)
+	}
+	_, split := file["subgraphs"]
+	delete(file, "subgraphs")
+	for _, items := range []string{"types", "relations", "rules", "constraints"} {
+		for _, item := range tablesOf(file[items]) {
+			if _, homed := item["subgraph"]; homed {
+				split = true
+				delete(item, "subgraph")
+			}
+		}
+	}
+	if !split {
+		return ontologyTOML, nil
+	}
+	var out strings.Builder
+	if err := toml.NewEncoder(&out).Encode(file); err != nil {
+		return "", fmt.Errorf("write ontology: %w", err)
+	}
+	return out.String(), nil
+}
+
 func (s SubgraphMember) clone() SubgraphMember {
 	s.Uses, s.Types, s.Mappings = slices.Clone(s.Uses), slices.Clone(s.Types), slices.Clone(s.Mappings)
 	s.Sources, s.Routes, s.Sets = slices.Clone(s.Sources), slices.Clone(s.Routes), slices.Clone(s.Sets)

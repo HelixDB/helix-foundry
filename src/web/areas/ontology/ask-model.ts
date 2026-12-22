@@ -2684,13 +2684,15 @@ export function questionScope(
  * build spec's rows 1 and 3 to 6): the control's initial value. `questions`
  * are the thread's, in any order; `split` the subgraphs of the version the
  * next question reads (the load's), empty for a version without them, which
- * reads everything (null: no control); `partial` that the asker reads part
- * of the load through grants, who is never offered a pick.
+ * reads everything (null: no control). For someone who reads part of the
+ * load through grants, `split` is the subgraphs they are told of, those
+ * their subgraph grants give anything of: they pick among those, so a pick
+ * of any other (a grant lost since) routes, as the worker routes it.
  *
  * The newest question that was sent a scope, or whose result recorded one
  * parseScopeRecord reads, decides (others, queued or from before scopes,
- * are skipped): all stays all; a pick stays that pick while the version has
- * every name it names and the asker may pick, else routes (from them), a
+ * are skipped): all stays all; a pick stays that pick while `split` has
+ * every name it names, else routes (from them), a
  * recorded pick being its pinned names, or its base when it pinned none (a
  * pick of the base, which the engine records as base); auto
  * or a recorded route routes. With no such question, it routes. Choosing
@@ -2705,15 +2707,14 @@ export function questionScope(
 export function threadScope(
   questions: readonly FoundryQuestion[],
   split: readonly string[],
-  partial = false,
 ): ScopeChoice | null {
   if (!split.length) return null;
-  // As the worker's pickOf: the names the version still has, each once.
+  // As the worker's pickOf: the names the asker may still pick, each once.
   const pickOf = (names: readonly string[]): ScopeChoice => {
     const [first, ...rest] = [
       ...new Set(names.filter((n) => split.includes(n))),
     ];
-    return partial || first === undefined || rest.length + 1 < names.length
+    return first === undefined || rest.length + 1 < names.length
       ? { kind: "auto" }
       : { kind: "pick", subgraphs: [first, ...rest] };
   };
@@ -2946,37 +2947,32 @@ export type ScopeOption = {
 /**
  * The scope control's choices for a version's subgraphs (`names`, in name
  * order): none for a version without them or while choosing them is off
- * (`flagOn`, the ontology's subgraphScopes), so no control; Auto and All for
- * one who reads part of the load (`partial`), who can't pick; else Auto,
- * All, then each subgraph alone, under Only.
+ * (`flagOn`, the ontology's subgraphScopes), so no control; else Auto,
+ * All, then each subgraph alone, under Only. Someone who reads part of the
+ * load is told only the subgraphs their subgraph grants give anything of,
+ * and may pick among those (none, through source grants alone: no
+ * control).
  *
  * @example
- * scopeOptions(["billing", "core"], false, true).map((o) => o.label); // ["Auto", "All subgraphs", "billing", "core"]
- * scopeOptions(["billing", "core"], true, true).map((o) => o.label); // ["Auto", "All subgraphs"]
- * scopeOptions([], false, true); // []
+ * scopeOptions(["billing", "core"], true).map((o) => o.label); // ["Auto", "All subgraphs", "billing", "core"]
+ * scopeOptions([], true); // []
  */
 export function scopeOptions(
   names: readonly string[],
-  partial: boolean,
   flagOn: boolean,
 ): ScopeOption[] {
   if (!names.length || !flagOn) return [];
-  const always: ScopeOption[] = [
+  return [
     { choice: { kind: "auto" }, label: "Auto" },
     { choice: { kind: "all" }, label: "All subgraphs" },
+    ...names.map(
+      (name): ScopeOption => ({
+        choice: { kind: "pick", subgraphs: [name] },
+        label: name,
+        group: "Only",
+      }),
+    ),
   ];
-  return partial
-    ? always
-    : [
-        ...always,
-        ...names.map(
-          (name): ScopeOption => ({
-            choice: { kind: "pick", subgraphs: [name] },
-            label: name,
-            group: "Only",
-          }),
-        ),
-      ];
 }
 
 /**

@@ -24,7 +24,7 @@ import type {
   GraphJob,
   OntologyVersion,
 } from "../../../shared/wfe";
-import { ApiError, sentence, errorText } from "../../api";
+import { ApiError, errorText, sentence } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -383,6 +383,16 @@ export function LoadButton({
     if (!current) return;
     setPending(true);
     setError("");
+    // A move makes another version the load's: who reads it through grants
+    // may read less, or a subgraph grant more, as a load of it would.
+    if (
+      remap &&
+      !(await access.check(
+        { loadVersion: { ontologyId: o, versionId: remap } },
+        `Move the load to v${version.version}`,
+      ))
+    )
+      return setPending(false);
     setSent(true);
     try {
       await reloadLoad(id, o, current.id, {
@@ -398,7 +408,7 @@ export function LoadButton({
           : `Reloading ${plan.selected.length === 1 ? plan.selected[0] : plural(plan.selected.length, "subgraph")}`,
       );
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(false);
     }

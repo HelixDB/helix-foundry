@@ -351,6 +351,17 @@ test("every main page in both themes", async ({ page }, info) => {
   await page.getByRole("button", { name: "Sources for Eve Adler" }).click();
   await shoot("access-sources");
   await page.keyboard.press("Escape");
+  // Granting by subgraph: billing picked alone, so it says what it misses.
+  await mock.configure({ subgraphFixture: true });
+  await page.goto("/settings/access?tab=people");
+  await page.getByRole("button", { name: "Sources for Eve Adler" }).click();
+  await page
+    .getByRole("region", { name: "Subgraphs of Contracts by area" })
+    .getByRole("checkbox", { name: /^billing\b/ })
+    .check();
+  await expect(page.getByText("Billing uses core")).toBeVisible();
+  await shoot("access-subgraphs");
+  await page.keyboard.press("Escape");
   await visit("slack", "/data/slack");
   // Helix's Slack app added, lacking new permissions, with a Slack
   // connection through it, its callouts, and the form binding one.

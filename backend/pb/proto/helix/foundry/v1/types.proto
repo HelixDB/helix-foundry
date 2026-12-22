@@ -4169,6 +4169,94 @@ message FoundryOntologyAccess {
   repeated FoundryPrincipal readers = 4;
   // The principals whose own grants hold only some of it, who read that part.
   repeated FoundryPrincipal partial_readers = 5;
+  // The subgraphs of the version the current load is read at, as subgraph
+  // grants read them; none for a version that declares none.
+  repeated FoundryOntologySubgraphAccess subgraphs = 6;
+  // The current version declares subgraphs and the current load isn't at
+  // it: its label ("v4"), which a load makes grantable by subgraph.
+  optional string split_version = 7;
+  // The current load's version applies People enrichment: no subgraph gives
+  // its profiles, which stay behind their own grant.
+  bool enriches_people = 8;
+}
+
+// FoundryOntologySubgraphAccess is one subgraph of an ontology's current
+// load, as a grant of it reads.
+message FoundryOntologySubgraphAccess {
+  string name = 1;
+  string description = 2;
+  // The subgraphs it uses, as its version declares them.
+  repeated string uses = 3;
+  // The sources a grant of it gives alone: no other subgraph reads them.
+  repeated FoundryAccessTarget targets = 4;
+  // The sources it reads with other subgraphs: a grant gives each only
+  // with every subgraph that reads it.
+  repeated FoundrySharedSource shared = 5;
+  // Its types.
+  repeated string types = 6;
+}
+
+// FoundrySharedSource is a source several subgraphs read.
+message FoundrySharedSource {
+  FoundryAccessTarget target = 1;
+  // Every subgraph that reads it, sorted.
+  repeated string subgraphs = 2;
+}
+
+// FoundrySubgraphRef names one subgraph of one ontology.
+message FoundrySubgraphRef {
+  string ontology_id = 1;
+  // Lowercase letters, digits and underscores.
+  string subgraph = 2;
+}
+
+// FoundrySubgraphGrantList is a principal's subgraph grants, none to take
+// them all away.
+message FoundrySubgraphGrantList {
+  repeated FoundrySubgraphRef refs = 1;
+}
+
+// FoundrySubgraphGrantState is what a subgraph grant gives at its
+// ontology's current load. Only ACTIVE and UNRESOLVED give anything: the
+// others give nothing, never everything.
+enum FoundrySubgraphGrantState {
+  FOUNDRY_SUBGRAPH_GRANT_STATE_UNSPECIFIED = 0;
+  // It gives what the subgraph reads.
+  FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE = 1;
+  // The ontology has no current load.
+  FOUNDRY_SUBGRAPH_GRANT_STATE_NO_CURRENT_LOAD = 2;
+  // The current load's version has no such subgraph. It applies again once
+  // a version that has is current.
+  FOUNDRY_SUBGRAPH_GRANT_STATE_NOT_IN_VERSION = 3;
+  // It applies in part: unresolved_sources of what the subgraph reads are
+  // gone (a table no longer synced, a table file deleted).
+  FOUNDRY_SUBGRAPH_GRANT_STATE_UNRESOLVED = 4;
+  // The current load's version's subgraphs can't be read.
+  FOUNDRY_SUBGRAPH_GRANT_STATE_UNREADABLE = 5;
+}
+
+// FoundrySubgraphGrant is one subgraph an owner or admin granted a
+// principal: at each read, it gives the tables and document sets the
+// subgraph reads in the version of the ontology's current load.
+message FoundrySubgraphGrant {
+  string id = 1;
+  FoundryPrincipal principal = 2;
+  string ontology_id = 3;
+  string subgraph = 4;
+  optional string created_by_user_id = 5;
+  google.protobuf.Timestamp created_at = 6;
+  FoundrySubgraphGrantState state = 7;
+  // How many of its sources are gone: UNRESOLVED only.
+  int32 unresolved_sources = 8;
+}
+
+// FoundryAccessGain is a subgraph grant a change would give more: what its
+// subgraph reads grows.
+message FoundryAccessGain {
+  FoundryPrincipal principal = 1;
+  FoundrySubgraphRef subgraph = 2;
+  // The targets the grant would newly give.
+  repeated FoundryAccessTarget added = 3;
 }
 
 // FoundryAccessLoss is a principal that would stop reading an ontology
@@ -4178,6 +4266,9 @@ message FoundryAccessLoss {
   string ontology_id = 2;
   // It would still read the part its grants hold.
   bool keeps_part = 3;
+  // Set when what stops is a subgraph grant: the version the change makes
+  // current has no such subgraph.
+  optional FoundrySubgraphRef subgraph = 4;
 }
 
 // FoundryTeam is a team of the workspace's members: each holds the team's

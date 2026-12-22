@@ -32,7 +32,7 @@ import { ENRICHMENT_SOURCE } from "../../src/web/areas/ontology/enrichment-field
 import { contractErrors } from "../agent-contract";
 import { LoadGraph, type MockNode } from "../graph/store";
 import { compile, evaluate, answer as readAnswer } from "../graph/rules";
-import { viewOf, type View } from "../graph/view";
+import { toldOntology, viewOf, type View } from "../graph/view";
 import {
   fail,
   id,
@@ -52,6 +52,7 @@ import { layoutOf } from "../../src/web/areas/ontology/subgraphs";
 import {
   Routing,
   resolveScope,
+  anyPick,
   sameScope,
   scopeOut,
   sentScope,
@@ -2209,20 +2210,34 @@ export function askQuestion(req: MockRequest): MockReply {
         "FAILED_PRECONDITION",
         "choosing subgraphs isn't on for this workspace",
       );
-    if (partial)
-      return fail(
-        "INVALID_ARGUMENT",
-        "you can ask about every subgraph you can read, or all of them; picking isn't offered with partial access",
-      );
+    const names = (body.scope as { pick: { subgraphs: string[] } }).pick
+      .subgraphs;
+    // Of part of a load, only among the subgraphs its subgraph grants tell
+    // it of, in one answer for any other, so a pick never probes for the
+    // names of subgraphs of what it doesn't hold.
+    if (partial) {
+      const told = req
+        .grantee!.subgraphs(s.o.id)
+        .filter((n) => split.includes(n));
+      if (!told.length)
+        return fail(
+          "INVALID_ARGUMENT",
+          "you can ask about every subgraph you can read, or all of them; picking isn't offered with partial access",
+        );
+      const hidden = names.find((n) => !told.includes(n));
+      if (hidden !== undefined)
+        return fail(
+          "INVALID_ARGUMENT",
+          `scope.pick names \`${hidden}\`, which is not a subgraph of this ontology you can read`,
+        );
+    }
     if (!split.length)
       return fail(
         "INVALID_ARGUMENT",
         "this ontology's version has no subgraphs to pick from",
       );
     // In the order sent, as the API names the first it lacks.
-    const unknown = (
-      body.scope as { pick: { subgraphs: string[] } }
-    ).pick.subgraphs.find((n) => !split.includes(n));
+    const unknown = names.find((n) => !split.includes(n));
     if (unknown !== undefined)
       return fail(
         "INVALID_ARGUMENT",
@@ -2238,11 +2253,21 @@ export function askQuestion(req: MockRequest): MockReply {
     ontology_toml?: unknown;
     mappings_toml?: unknown;
   };
+  // Holding part of it, it is told of the subgraphs its subgraph grants
+  // give now, as the worker reads them at each attempt; told of none, it
+  // asks the version whole (toldOntology), so nothing routes or says where.
+  // Told of some, its visibility says which, and the engine names no other:
+  // where what it holds shows another, it asks the version whole too.
+  const told = partial
+    ? req.grantee!.subgraphs(s.o.id).filter((n) => split.includes(n))
+    : undefined;
   const view =
     partial && req.grantee
       ? viewOf(
-          req.grantee.visibility(s.o.id),
-          String(def.ontology_toml || ""),
+          told?.length
+            ? { ...req.grantee.visibility(s.o.id), subgraphs: told }
+            : req.grantee.visibility(s.o.id),
+          toldOntology(String(def.ontology_toml || ""), told || []),
           String(def.mappings_toml || ""),
         )
       : undefined;
@@ -2254,10 +2279,11 @@ export function askQuestion(req: MockRequest): MockReply {
         (q) => q.threadId === body.threadId && visible(req, q),
       )
     : [];
+  // Holding part of the load, it picks among the subgraphs its grants give.
   const engine = resolveScope(
-    split,
+    told?.length === 0 ? [] : split,
     splitSubgraphsOn(),
-    partial,
+    told ? (n) => told.includes(n) : anyPick,
     sent,
     thread.map((q) => ({
       scope: q.scope,

@@ -168,6 +168,16 @@ type reloadMembers struct {
 	enriches bool
 }
 
+// VersionSubgraphs is the subgraphs version declares (nil when it declares
+// none, as every Definition v1 does) and, for a version that declares some,
+// whether it enriches people, read once per version as a reload reads them.
+// A version whose files or subgraphs don't read is an error. Package
+// sourceaccess expands subgraph grants from it.
+func VersionSubgraphs(version *model.OntologyVersion) (*SubgraphMembers, bool, error) {
+	read, err := readReloadMembers(version)
+	return read.members, read.enriches, err
+}
+
 // readReloadMembers reads version's subgraphs and People enrichment item,
 // kept in reloadMembersCache: a version's files never change, and the Loads
 // page asks its current load's at every poll.
