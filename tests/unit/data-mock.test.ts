@@ -277,24 +277,158 @@ describe("connector kinds", () => {
 });
 
 describe("testing and creating", () => {
-  it("refuses a REST child without a key", () => {
-    const reply = call("POST", `${base()}/connectors:test`, {
-      config: {
-        rest: {
-          credential: "synthetic-read-key",
-          definitionJson: JSON.stringify({
-            url: "https://helpdesk.example",
-            auth: "bearer",
-            root: { name: "tickets", path: "/tickets", key: ["id"] },
-            child: { name: "messages", path: "/tickets/{id}/messages" },
+  const restConfig = (
+    definition: object | string,
+    credential = "synthetic-read-key",
+  ) => ({
+    rest: {
+      credential,
+      definitionJson:
+        typeof definition === "string"
+          ? definition
+          : JSON.stringify(definition),
+    },
+  });
+  const helpdesk = {
+    url: "https://helpdesk.example",
+    auth: "bearer",
+    root: { name: "tickets", path: "/tickets", key: ["id"] },
+    child: { name: "messages", path: "/tickets/{id}/messages", key: ["id"] },
+  };
+
+  it("says which part of a REST definition to fix, never what it holds", () => {
+    const { root, child } = helpdesk;
+    for (const [definition, message] of [
+      [
+        '{\n  "url": "https://helpdesk.example"\n  "auth": "pasted"\n}',
+        "the REST definition is not valid JSON; check line 3",
+      ],
+      ["", "the REST definition is not valid JSON; check line 1"],
+      ["[]", "a REST definition must be an object"],
+      [
+        { ...helpdesk, root: { ...root, rwos: "data" } },
+        'REST definition has an unknown field "rwos"; check its spelling and where it goes',
+      ],
+      [
+        { ...helpdesk, url: "https://helpdesk.example/api" },
+        "REST definition field url must be an HTTPS origin without a path, query or credentials",
+      ],
+      [
+        { ...helpdesk, auth: "oauth" },
+        "REST definition field auth must be bearer or basic",
+      ],
+      [
+        { ...helpdesk, child: { name: "messages", path: child.path } },
+        "REST definition field child.key must list one or more different column names",
+      ],
+      [
+        { ...helpdesk, child: { ...child, name: "Tickets" } },
+        "REST root and child need different table names, and upper and lower case don't tell them apart",
+      ],
+      [
+        { ...helpdesk, root: { ...root, project: { subject: "subject" } } },
+        "REST table tickets must have its key column id in columns or project",
+      ],
+      [
+        { ...helpdesk, request_limit: 1 },
+        "REST page budget exhausted before the read finished; raise request_limit (at most 10000) or read less",
+      ],
+    ] as const)
+      expect(
+        refusal(
+          call("POST", `${base()}/connectors:test`, {
+            config: restConfig(definition),
           }),
-        },
-      },
-    });
-    expect(refusal(reply)).toEqual({
-      status: 400,
-      message: "enter a REST definition with an HTTPS origin and a keyed table",
-    });
+        ),
+      ).toEqual({ status: 400, message });
+  });
+
+  it("refuses a REST source that denies, limits or shows nothing", () => {
+    const test = (credential: string, definition: object = helpdesk) =>
+      call("POST", `${base()}/connectors:test`, {
+        config: restConfig(definition, credential),
+      });
+    expect(refusal(test("synthetic-bad")).message).toBe(
+      "REST source denied access; check the credential and read scope",
+    );
+    expect(refusal(test("synthetic-limited")).message).toBe(
+      "REST source rate limited the read",
+    );
+    expect(refusal(test("synthetic-empty")).message).toMatch(
+      /^REST table tickets came back with no rows; .* or set allow_empty in the definition/,
+    );
+    ok(test("synthetic-empty", { ...helpdesk, allow_empty: true }));
+    ok(
+      test("synthetic-empty", {
+        ...helpdesk,
+        root: { ...helpdesk.root, total_rows: "total" },
+      }),
+    );
+  });
+
+  it("syncs REST tables with their columns, and retries one that changed meanwhile", () => {
+    const synced = (credential: string) => {
+      const c = create(restConfig(helpdesk, credential));
+      syncOf(c.id);
+      vi.advanceTimersByTime(3000);
+      return ok<{ connector: Connector }>(
+        call("GET", `${base()}/connectors/${c.id}`),
+      ).connector;
+    };
+    const good = synced("synthetic-read-key");
+    expect(
+      good.tables!.map((t) => [
+        t.name,
+        t.rowCount,
+        t.columns!.map((col) => col.name),
+      ]),
+    ).toEqual([
+      ["messages", "1", ["id", "parent_id"]],
+      ["tickets", "1", ["id"]],
+    ]);
+    const changing = synced("synthetic-changing");
+    expect(changing.lastSync?.error).toBe(
+      "REST table tickets changed while Helix read it (it repeats a row key); Helix will read it again",
+    );
+    expect(changing.schedule?.pausedReason).toBe("");
+  });
+
+  it("keeps a REST credential for its origin and auth, and a window's rows for its definition", () => {
+    const edit = (id: string, definition: object, credential = "", more = {}) =>
+      call("PATCH", `${base()}/connectors/${id}`, {
+        config: { ...restConfig(definition, credential), ...more },
+      });
+    const { id } = create(restConfig(helpdesk));
+    for (const moved of [{ url: "https://other.example" }, { auth: "basic" }])
+      expect(refusal(edit(id, { ...helpdesk, ...moved })).status).toBe(400);
+    expect(
+      refusal(
+        edit(id, helpdesk, "", { excludedTables: { tables: ["messages"] } }),
+      ).message,
+    ).toBe("REST chooses its related tables in its definition");
+    ok(edit(id, { ...helpdesk, root: { ...helpdesk.root, rows: "data" } }));
+
+    const windowed = {
+      ...helpdesk,
+      window: { days: 7, column: "day" },
+      request_limit: 1000,
+    };
+    const rolling = create(restConfig(windowed)).id;
+    for (const changed of [
+      { ...windowed, allow_empty: true },
+      { ...windowed, window: { days: 7, column: "other" } },
+      helpdesk,
+    ])
+      expect(refusal(edit(rolling, changed)).message).toMatch(
+        /^a REST definition with a window can change only its request_limit/,
+      );
+    ok(
+      edit(rolling, {
+        ...windowed,
+        request_limit: 5000,
+        window: { ...windowed.window, days: 30 },
+      }),
+    );
   });
 
   it("discovers projected REST report columns", () => {

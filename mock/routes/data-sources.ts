@@ -10821,33 +10821,178 @@ const apolloScopes: Record<string, string> = {
   tasks: "api/v1/tasks/search",
 };
 
-function restOutputColumns(table: { columns?: string[]; project?: object }) {
-  const projected = Object.keys(table.project || {});
-  return projected.length ? projected.sort() : table.columns || [];
+type RestStream = {
+  name: string;
+  key: string[];
+  columns?: string[];
+  project?: Record<string, string>;
+  total_rows?: string;
+};
+type RestDefinition = {
+  url: string;
+  auth: string;
+  request_limit?: number;
+  allow_empty?: boolean;
+  root: RestStream;
+  child?: RestStream;
+  window?: { days: number; column: string };
+};
+
+// rest.go's restSettings and restStream, for its unknown fields.
+const restFields = {
+  definition: "url auth root child window request_limit allow_empty".split(" "),
+  stream:
+    "name path method rows key columns cursor_path cursor_param query body project pagination total_rows skip_missing".split(
+      " ",
+    ),
+  window: "days column timezone completed_days".split(" "),
+};
+const restColumnsOf = (t: RestStream) =>
+  t.project && Object.keys(t.project).length
+    ? Object.keys(t.project).sort()
+    : t.columns || [];
+
+/**
+ * A REST definition as rest.go's parseRESTSettings checks it, in its words:
+ * the checks a person meets while writing one. The mock takes the rest (the
+ * paths, the paging and the window's bounds) as they come.
+ */
+export function restDefinition(definitionJson = ""): RestDefinition | string {
+  let d: RestDefinition;
+  try {
+    d = JSON.parse(definitionJson);
+  } catch (error) {
+    // The line only: the parser quotes what it read. It names no line for a
+    // stray word, which the mock then puts on the last.
+    const line =
+      /line (\d+)/.exec(String(error))?.[1] ??
+      definitionJson.split("\n").length;
+    return `the REST definition is not valid JSON; check line ${line}`;
+  }
+  const isObject = (v: unknown) =>
+    typeof v === "object" && v !== null && !Array.isArray(v);
+  if (!isObject(d)) return "a REST definition must be an object";
+  for (const [at, value, fields] of [
+    ["", d, restFields.definition],
+    ["root", d.root ?? {}, restFields.stream],
+    ["child", d.child ?? {}, restFields.stream],
+    ["window", d.window ?? {}, restFields.window],
+  ] as const) {
+    if (!isObject(value))
+      return `REST definition field ${at} must be an object`;
+    const unknown = Object.keys(value).find((name) => !fields.includes(name));
+    if (unknown)
+      return `REST definition has an unknown field "${unknown}"; check its spelling and where it goes`;
+  }
+  let url: URL | undefined;
+  try {
+    url = new URL(d.url);
+  } catch {
+    // Said below.
+  }
+  if (
+    url?.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  )
+    return "REST definition field url must be an HTTPS origin without a path, query or credentials";
+  if (!["bearer", "basic"].includes(d.auth))
+    return "REST definition field auth must be bearer or basic";
+  if ((d.request_limit ?? 0) < 0 || (d.request_limit ?? 0) > 10_000)
+    return "REST request_limit must not exceed 10000 pages";
+  const named = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+  for (const [at, t] of [
+    ["root", d.root ?? {}],
+    ...(d.child ? [["child", d.child] as const] : []),
+  ] as const) {
+    if (!named.test(t.name ?? "") || t.name.length > 255)
+      return `REST definition field ${at}.name must be a table name of letters, digits and underscores, at most 255`;
+    if (
+      !Array.isArray(t.key) ||
+      !t.key.length ||
+      new Set(t.key).size !== t.key.length ||
+      !t.key.every((k) => named.test(k))
+    )
+      return `REST definition field ${at}.key must list one or more different column names`;
+    const columns = restColumnsOf(t),
+      missing = t.key.find((k) => columns.length && !columns.includes(k));
+    if (columns.length > 200)
+      return `REST table ${t.name} names more than 200 columns`;
+    if (missing)
+      return `REST table ${t.name} must have its key column ${missing} in columns or project`;
+  }
+  if (d.child?.name.toLowerCase() === d.root.name.toLowerCase())
+    return "REST root and child need different table names, and upper and lower case don't tell them apart";
+  return d;
 }
 
-// Mock only: no outbound requests; the fixture has one row per table.
-function restTables(definitionJson = "{}") {
-  const { root, child } = JSON.parse(definitionJson);
-  const primaryKey = child
-    ? root.key.map((key: string) => "parent_" + key)
-    : [];
-  const rootColumns = restOutputColumns(root);
-  const tables = [
-    object(root.name, root.key, rootColumns.length ? rootColumns : root.key, 1),
-  ];
-  if (child) {
-    const childColumns = restOutputColumns(child);
+// The fixture's tables: one row each, or none for an empty source.
+function restTables(d: RestDefinition, rows = 1) {
+  const columns = (t: RestStream) => {
+      const named = restColumnsOf(t);
+      return named.length ? named : t.key;
+    },
+    parentKey = d.root.key.map((key) => "parent_" + key),
+    tables = [object(d.root.name, d.root.key, columns(d.root), rows)];
+  if (d.child)
     tables.push(
       object(
-        child.name,
-        [...primaryKey, ...child.key],
-        [...primaryKey, ...(childColumns.length ? childColumns : child.key)],
-        1,
+        d.child.name,
+        [...parentKey, ...d.child.key],
+        [...columns(d.child), ...parentKey],
+        rows,
       ),
     );
-  }
   return tables;
+}
+
+// rest.go's Discover, in its words. A credential containing "limited" is
+// rate limited, "empty" reads no rows (refused unless total_rows says so,
+// which the fixture's then does, or allow_empty takes it) and "changing"
+// reads an API whose rows move between pages, so its test passes and its
+// syncs fail until the next. A request_limit of 1 leaves none for a child.
+function discoverRest(
+  definitionJson: string | undefined,
+  secret: string,
+  forSync: boolean,
+): ConnectorDiscovery | SourceError {
+  const d = restDefinition(definitionJson);
+  if (typeof d === "string") return invalid(d);
+  if (secret.includes("limited"))
+    return refused("REST source rate limited the read");
+  if (secret.includes("empty") && !d.root.total_rows && !d.allow_empty)
+    return refused(
+      `REST table ${d.root.name} came back with no rows; Helix keeps the last read and will read it again. Check the credential's read scope, or ${
+        d.window
+          ? "create a connection whose definition sets allow_empty"
+          : "set allow_empty in the definition"
+      } if no rows is a real answer`,
+    );
+  if (d.child && d.request_limit === 1 && !secret.includes("empty"))
+    return invalid(
+      "REST page budget exhausted before the read finished; raise request_limit (at most 10000) or read less",
+    );
+  if (forSync && secret.includes("changing"))
+    return refused(
+      `REST table ${d.root.name} changed while Helix read it (it repeats a row key); Helix will read it again`,
+    );
+  return {
+    tables: restTables(d).map(({ name, key, columns }, i) => ({
+      name,
+      primaryKey: key,
+      columns: columns.map((name) => ({ name })),
+      foreignKeys: i
+        ? d.root.key.map((key) => ({
+            column: "parent_" + key,
+            referencedTable: d.root.name,
+            referencedColumn: key,
+          }))
+        : [],
+    })),
+  };
 }
 
 // apollo.go's Discover, in its words. A key containing "deactivated" is of
@@ -11734,47 +11879,25 @@ export function prepare(
       };
     }
     case "rest": {
-      const secret = String(raw.credential || "");
-      try {
-        const definition = JSON.parse(raw.definitionJson);
-        const url = new URL(definition.url);
-        const keyed = (
-          table: { name?: unknown; key?: unknown; columns?: unknown } | null,
-        ) =>
-          typeof table?.name === "string" &&
-          table.name.length > 0 &&
-          Array.isArray(table.key) &&
-          table.key.length > 0 &&
-          (table.columns == null || Array.isArray(table.columns));
-        if (
-          url.protocol !== "https:" ||
-          url.username ||
-          url.password ||
-          url.pathname !== "/" ||
-          url.search ||
-          url.hash ||
-          !keyed(definition.root) ||
-          (definition.child != null && !keyed(definition.child)) ||
-          !["bearer", "basic"].includes(definition.auth)
-        ) {
-          return invalid(
-            "enter a REST definition with an HTTPS origin and a keyed table",
-          );
-        }
-        if (
-          !secret ||
-          (definition.auth === "basic" && !/^[^:]+:.*$/.test(secret))
-        )
-          return invalid("enter a read-only credential");
-        return {
-          kind,
-          settings: { rest: { definitionJson: raw.definitionJson } },
-          secret,
-          workspaceId,
-        };
-      } catch {
-        return invalid("enter a valid REST definition");
-      }
+      const secret = String(raw.credential || ""),
+        definitionJson = String(raw.definitionJson || ""),
+        definition = restDefinition(definitionJson);
+      if (typeof definition === "string") return invalid(definition);
+      if (
+        !secret ||
+        (definition.auth === "basic"
+          ? !/^[^:]+:.*$/.test(secret)
+          : /\s/.test(secret))
+      )
+        return invalid(
+          "enter a read-only bearer token or a basic username:password credential",
+        );
+      return {
+        kind,
+        settings: { rest: { definitionJson } },
+        secret,
+        workspaceId,
+      };
     }
     case "apollo": {
       // apollo.go's check: printable ASCII, no space, of a sane length.
@@ -12389,30 +12512,8 @@ export function discover(
     return "code" in d ? d : { discovery: d, settings: s };
   }
   if ("rest" in s) {
-    const { root, child } = JSON.parse(s.rest.definitionJson || "{}");
-    const tables = restTables(s.rest.definitionJson).map(({ name, key }) => {
-      const isRoot = name === root.name;
-      const foreignKeys: ConnectorForeignKey[] = isRoot
-        ? []
-        : root.key.map((key: string) => ({
-            column: "parent_" + key,
-            referencedTable: root.name,
-            referencedColumn: key,
-          }));
-      const columns = restOutputColumns(isRoot ? root : child);
-      return {
-        name,
-        primaryKey: key,
-        foreignKeys,
-        ...(columns.length > 0 && {
-          columns: [
-            ...columns.map((name) => ({ name })),
-            ...foreignKeys.map(({ column: name }) => ({ name })),
-          ],
-        }),
-      };
-    });
-    return { discovery: { tables }, settings: s };
+    const d = discoverRest(s.rest.definitionJson, src.secret, forSync);
+    return "code" in d ? d : { discovery: d, settings: s };
   }
   if ("apollo" in s) {
     const d = discoverApollo(src.secret);
@@ -12746,7 +12847,12 @@ export function syncTables(
           sevdesk: sevdeskObjects,
           dealhub: dealhubObjects,
           apollo: apolloObjects,
-          ...("rest" in s && { rest: restTables(s.rest.definitionJson) }),
+          ...("rest" in s && {
+            rest: restTables(
+              restDefinition(s.rest.definitionJson) as RestDefinition,
+              src.secret.includes("empty") ? 0 : 1,
+            ),
+          }),
           mongodb: mongoShop.map((c) =>
             object(`shop.${c.name}`, "_id", [], c.rows),
           ),

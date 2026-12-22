@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type {
   Connector,
   ConnectorAccount,
@@ -2217,19 +2218,28 @@ export const dataRoutes: MockRoute[] = [
             ]);
           };
           if ("rest" in tested.source.settings && "rest" in c.source.settings) {
-            const next = JSON.parse(
-              tested.source.settings.rest.definitionJson || "{}",
-            );
-            const previous = JSON.parse(
-              c.source.settings.rest.definitionJson || "{}",
-            );
+            // Only what doesn't change a row (RESTWindowChanged).
+            const [next, previous] = [tested.source, c.source].map((source) => {
+              const { window, ...rest } = JSON.parse(
+                (source.settings as { rest: { definitionJson: string } }).rest
+                  .definitionJson,
+              );
+              return {
+                windowed: !!window,
+                rows: {
+                  ...rest,
+                  request_limit: 0,
+                  window: { ...window, days: 0 },
+                },
+              };
+            });
             if (
-              (next.window || previous.window) &&
-              JSON.stringify(next) !== JSON.stringify(previous)
+              (next!.windowed || previous!.windowed) &&
+              !isDeepStrictEqual(next, previous)
             )
               return fail(
                 "INVALID_ARGUMENT",
-                "create a new REST connection to change a rolling window definition",
+                "a REST definition with a window can change only its request_limit and the window's days; create a new REST connection for anything else",
               );
           }
           if (
