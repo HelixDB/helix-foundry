@@ -242,6 +242,7 @@ test("data: each connector's form", async ({ page }) => {
     "Amazon S3": "s3",
     "Cal.com": "calcom",
     "Google Workspace": "google",
+    "REST API": "rest",
     "SQL Server": "sqlserver",
     "Microsoft 365": "microsoft365",
     "Power BI": "powerbi",
@@ -275,6 +276,13 @@ test("data: each connector's form", async ({ page }) => {
     ["sevdesk", { "API token": "DocsExample" }],
     ["DealHub", { "Client ID": "DocsExampleId" }],
     ["Apollo", { "API key": "DocsExample" }],
+    [
+      "REST API",
+      {
+        "REST definition (JSON)":
+          '{\n  "url": "https://api.example.com",\n  "auth": "bearer",\n  "root": { "name": "tickets", "path": "/v1/tickets", "rows": "data", "key": ["id"] }\n}',
+      },
+    ],
     [
       "Atlassian",
       {

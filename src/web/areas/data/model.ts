@@ -4728,6 +4728,15 @@ export function restTarget(
   }
 }
 
+/** Whether a REST definition keeps rows older than a rolling window. */
+export function restWindowed(definition: string): boolean {
+  try {
+    return !!JSON.parse(definition).window;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Where a connector reads from, in a line: "foundry@db.example.com:5432/app",
  * "s3://acme-exports/foundry/" or a GitHub connection's repositories. Never

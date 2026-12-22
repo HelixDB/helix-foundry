@@ -51,9 +51,38 @@ const EGRESS_IPS = (process.env.NEXT_PUBLIC_HELIX_EGRESS_IPS || "")
   .map((ip) => ip.trim())
   .filter(Boolean);
 
+/** The guide to a REST connector's definition, in the public repository. */
+const REST_DOCS =
+  "https://github.com/helixdb/helix-foundry/blob/main/docs/rest-connector.md";
+/** Every part but the origin is as a real one: a root, its paging, a child. */
+const REST_EXAMPLE = `{
+  "url": "https://api.example.com",
+  "auth": "bearer",
+  "root": {
+    "name": "tickets",
+    "path": "/v1/tickets",
+    "rows": "data",
+    "key": ["id"],
+    "cursor_path": "next",
+    "cursor_param": "cursor"
+  },
+  "child": {
+    "name": "messages",
+    "path": "/v1/tickets/{id}/messages",
+    "rows": "data",
+    "key": ["id"]
+  }
+}`;
+
 // A guide's commands to run, with a Copy button in their corner: copying
 // them whole is what each step asks for.
-function Code({ children }: { children: string }) {
+function Code({
+  children,
+  what = "the commands",
+}: {
+  children: string;
+  what?: string;
+}) {
   return (
     <div className="dc-code">
       <pre>{children}</pre>
@@ -62,7 +91,7 @@ function Code({ children }: { children: string }) {
         variant="ghost"
         className="dc-code-copy"
         text={children}
-        what="the commands"
+        what={what}
       >
         Copy
       </CopyButton>
@@ -1461,12 +1490,23 @@ db.createUser({
   rest: () => (
     <>
       <p>
-        Use a read-only credential for one public HTTPS origin. Put only
-        non-secret request and table settings in the JSON definition.
+        The definition says where the API is and where its rows are. This one
+        reads <code>GET https://api.example.com/v1/tickets</code>, whose answer
+        holds the tickets in <code>data</code> and the next page’s cursor in{" "}
+        <code>next</code> (<code>null</code> on the last), and then each
+        ticket’s messages:
+      </p>
+      <Code what="the example">{REST_EXAMPLE}</Code>
+      <p>
+        <External href={REST_DOCS}>The REST API guide</External> has numbered
+        pages, reports, rows without names, date windows and every field.
       </p>
       <p>
-        GET is the default. Use <code>REPORT_POST</code> only for documented
-        query-only endpoints. Foundry never follows redirects.
+        Enter a credential that can only read, never in the definition:{" "}
+        <code>bearer</code> takes a token and <code>basic</code> a{" "}
+        <code>username:password</code>. Foundry sends it to that one public
+        HTTPS origin and never follows a redirect. It reads everything again at
+        most once an hour.
       </p>
     </>
   ),

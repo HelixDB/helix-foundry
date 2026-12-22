@@ -47,6 +47,7 @@ import {
   cdcMethod,
   convexHost,
   restTarget,
+  restWindowed,
   exclusionChoices,
   exclusionProblem,
   leftOutTables,
@@ -2170,6 +2171,7 @@ export function ConnectionForm({
             <label className="span2">
               REST definition (JSON)
               <textarea
+                rows={10}
                 autoComplete="off"
                 spellCheck={false}
                 required
@@ -2179,6 +2181,13 @@ export function ConnectionForm({
                 value={form.definitionJson}
                 onChange={(e) => update("definitionJson", e.target.value)}
               />
+              <small className="muted">
+                {stored &&
+                "rest" in stored &&
+                restWindowed(stored.rest.definitionJson || "")
+                  ? "This definition has a window, so only its request_limit and the window’s days can change. For anything else, make a new connection."
+                  : "The guide has an example to start from. Never put a credential here."}
+              </small>
             </label>
             <label className="span2">
               Read-only credential

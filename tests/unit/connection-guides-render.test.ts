@@ -2,6 +2,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import type * as wfe from "@/shared/wfe";
 import type { ConnectionForm, CredentialKind } from "@/web/areas/data/model";
+import { restDefinition } from "../../mock/routes/data-sources";
 
 // The setup guides as they render: every link to a vendor's page opens in a
 // new tab that can't reach this one, steps link the exact page (filled in from
@@ -415,6 +416,21 @@ describe("SaaS guides", () => {
     expect(text(markup)).toContain("at most once a day");
     expect(text(markup)).toContain("10,050 quotes");
     expect(text(markup)).toContain("phone numbers and addresses are left out");
+  });
+
+  it("REST API shows a definition that works and links the guide to the rest", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("rest"));
+    expect(hrefs(markup)).toEqual([
+      "https://github.com/helixdb/helix-foundry/blob/main/docs/rest-connector.md",
+    ]);
+    const example = text(markup).match(/\{\s*"url"[\s\S]*\n\}/)?.[0] || "";
+    expect(restDefinition(example)).toMatchObject({
+      root: { name: "tickets" },
+      child: { name: "messages" },
+    });
+    expect(text(markup)).toContain("never in the definition");
+    expect(text(markup)).toContain("at most once an hour");
   });
 
   it("Apollo asks for a scoped key ticking exactly the endpoints it reads, none that spends credits", async () => {

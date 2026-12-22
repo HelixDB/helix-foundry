@@ -2386,8 +2386,22 @@ test("connects a public REST source without returning its credential", async ({
   await signIn(page);
   await openPicker(page);
   await pickKind(page, "REST API");
-  const form = addData(page);
-  await form.getByLabel("REST definition (JSON)").fill(
+  const form = addData(page),
+    guide = form.locator(".connection-guide"),
+    definition = form.getByLabel("REST definition (JSON)");
+  await expect(guide).toContainText('"cursor_path": "next"');
+  await expect(
+    guide.getByRole("link", { name: "The REST API guide" }),
+  ).toHaveAttribute("href", /docs\/rest-connector\.md$/);
+  // A mistyped field is named, never what the definition holds.
+  await definition.fill('{"url":"https://analytics.example","aut":"e2eTyped"}');
+  await form.getByLabel("Read-only credential").fill("e2eSyntheticReadToken");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(
+    form.getByText(/unknown field "aut"; check its spelling/),
+  ).toBeVisible();
+  await expect(form.getByRole("alert")).not.toContainText("e2eTyped");
+  await definition.fill(
     JSON.stringify({
       url: "https://analytics.example",
       auth: "bearer",
@@ -2428,6 +2442,52 @@ test("connects a public REST source without returning its credential", async ({
   await expect(page.getByText("daily", { exact: true }).first()).toBeVisible();
   for (const body of bodies)
     expect(body).not.toContain("e2eSyntheticReadToken");
+});
+
+test("a REST source that changes mid-read keeps its schedule, and a windowed one takes a longer window", async ({
+  page,
+}) => {
+  await signIn(page);
+  await openPicker(page);
+  await pickKind(page, "REST API");
+  const form = addData(page);
+  const definition = (days: number, path = "/visits") =>
+    JSON.stringify({
+      url: "https://analytics.example",
+      auth: "bearer",
+      root: {
+        name: "daily",
+        path,
+        key: ["day"],
+        query: { from: "{from}", to: "{to}" },
+      },
+      window: { days, column: "day" },
+    });
+  await form.getByLabel("REST definition (JSON)").fill(definition(7));
+  await form.getByLabel("Read-only credential").fill("e2e-changing-token");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await form
+    .getByRole("button", { name: "Connect and sync", exact: true })
+    .click();
+  await expect(
+    page.getByText(/daily changed while Helix read it/).first(),
+  ).toBeVisible(SYNCED);
+  await expect(page.getByText(/Automatic syncs are paused/)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog");
+  await expect(edit).toContainText(
+    "only its request_limit and the window’s days can change",
+  );
+  await edit
+    .getByLabel("REST definition (JSON)")
+    .fill(definition(7, "/archive"));
+  await edit.getByRole("button", { name: "Save changes" }).click();
+  await expect(edit).toContainText("create a new REST connection");
+  await edit.getByLabel("REST definition (JSON)").fill(definition(30));
+  await edit.getByRole("button", { name: "Save changes" }).click();
+  await expect(edit).toBeHidden();
 });
 
 test("connects a Convex deployment with a deploy key and the tables chosen", async ({
