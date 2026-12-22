@@ -71,12 +71,16 @@ export function ReviewNudge() {
   );
   const reported = useRef("");
   const open = shown?.open ?? 0;
-  // The walk shows the count already.
+  // The walk shows the count already, and the ontology's overview its
+  // ReviewNotice (./notice.tsx), with the same actions: one prompt a page.
   const visible =
     canManage(role) &&
     !grantee &&
     !!shown &&
-    pathname !== paths.review(shown.ontologyId);
+    ![
+      paths.review(shown.ontologyId),
+      paths.ontology(shown.ontologyId),
+    ].includes(pathname.replace(/\/$/, ""));
   // Reported once a load, when it first shows.
   useEffect(() => {
     const at =

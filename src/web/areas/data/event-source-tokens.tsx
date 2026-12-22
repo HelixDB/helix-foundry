@@ -4,18 +4,19 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Copy, KeyRound } from "lucide-react";
+import { KeyRound } from "lucide-react";
 import type {
   Connector,
   CreateFoundryEventSourceTokenResponse,
   FoundryEventSourceToken,
 } from "../../../shared/wfe";
 import {
+  CopyButton,
   Button,
   ConfirmDialog,
   DataGrid,
-  formatDate,
-  formatRelative,
+  RelativeTime,
+  NoValue,
 } from "../../kit";
 import { canManage, useWorkspace } from "../../ui";
 import { membersQuery } from "../workspace/members";
@@ -24,6 +25,7 @@ import {
   eventTokensQuery,
   revokeEventToken,
 } from "./data-api";
+import { errorText } from "../../api";
 
 // An API source's send tokens, after helix-foundry's Ingestion API token
 // (connection-form.tsx): owners and admins make one, shown once in a
@@ -91,7 +93,7 @@ export function EventSourceTokens({
       setMade(await createEventToken(id, source.id));
       await refresh();
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setCreating(false);
     }
@@ -106,16 +108,11 @@ export function EventSourceTokens({
       notify("Send token revoked");
       setRevoking(undefined);
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setRevokePending(false);
     }
   };
-  const copy = (secret: string) =>
-    navigator.clipboard
-      .writeText(secret)
-      .then(() => notify("Copied the send token."))
-      .catch(() => notify("Couldn’t copy the send token.", true));
   return (
     <div className="dc-event-tokens" ref={root}>
       <p>
@@ -180,15 +177,15 @@ export function EventSourceTokens({
               className="hf-mono"
               value={made.secret}
             />
-            <Button
+            <CopyButton
               size="sm"
               variant="ghost"
-              icon={Copy}
               aria-label="Copy send token"
-              onClick={() => void copy(made.secret)}
+              text={made.secret}
+              what="the send token"
             >
               Copy
-            </Button>
+            </CopyButton>
           </div>
           <small className="muted">
             {gateway
@@ -204,13 +201,14 @@ export function EventSourceTokens({
       )}
       <DataGrid<FoundryEventSourceToken>
         label="Send tokens"
+        typeIcons={false}
         loading={tokens.isPending}
         rows={list}
         getRowKey={(t) => t.id}
         maxHeight={260}
         emptyText={
           tokens.error
-            ? `Couldn’t load the send tokens: ${tokens.error.message}`
+            ? `Couldn’t load the send tokens. ${errorText(tokens.error)}`
             : "No send tokens yet."
         }
         columns={[
@@ -233,11 +231,8 @@ export function EventSourceTokens({
             label: "Made",
             type: "timestamp",
             width: COL,
-            render: (t) => (
-              <span title={formatDate(t.createdAt)}>
-                {t.createdAt ? formatRelative(t.createdAt) : "—"}
-              </span>
-            ),
+            render: (t) =>
+              t.createdAt ? <RelativeTime value={t.createdAt} /> : <NoValue />,
           },
           {
             key: "lastUsedAt",
@@ -245,13 +240,7 @@ export function EventSourceTokens({
             type: "timestamp",
             width: COL,
             render: (t) =>
-              t.lastUsedAt ? (
-                <span title={formatDate(t.lastUsedAt)}>
-                  {formatRelative(t.lastUsedAt)}
-                </span>
-              ) : (
-                "Never"
-              ),
+              t.lastUsedAt ? <RelativeTime value={t.lastUsedAt} /> : "Never",
           },
           {
             key: "revokedAt",
@@ -260,9 +249,7 @@ export function EventSourceTokens({
             sortable: false,
             render: (t) =>
               t.revokedAt ? (
-                <span title={formatDate(t.revokedAt)}>
-                  {formatRelative(t.revokedAt)}
-                </span>
+                <RelativeTime value={t.revokedAt} />
               ) : manage ? (
                 <Button
                   size="sm"
@@ -281,8 +268,9 @@ export function EventSourceTokens({
       {revoking && (
         <ConfirmDialog
           title={`Revoke ${revoking.prefix}…?`}
-          description="Anything using this token is refused immediately. This can’t be undone."
+          description="Anything using this token is refused immediately."
           confirmLabel="Revoke token"
+          permanent
           tone="danger"
           pending={revokePending}
           onCancel={() => setRevoking(undefined)}

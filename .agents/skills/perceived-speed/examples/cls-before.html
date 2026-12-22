@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Perceived speed demo: before</title>
+<!-- The usual way: an image with no size, a skeleton that isn't the content's shape, and a banner
+     that arrives late at the top. Measure it:
+     node ../scripts/check-perceived-speed.mjs --url cls-before.html -->
+<style>
+  body { margin: 0; font: 17px/1.5 system-ui, sans-serif; color: #1d1d1f; background: #f6f6f7; }
+  header, main, footer { max-width: 720px; margin: 0 auto; padding: 0 24px; }
+  header { display: flex; justify-content: space-between; padding-block: 20px; font-weight: 600; }
+  .banner { background: #1d1d1f; color: #f6f6f7; padding: 14px 24px; text-align: center; }
+  .hero { display: block; width: 100%; border-radius: 16px; }
+  h1 { font-size: 40px; line-height: 1.1; margin: 28px 0 12px; }
+  .card { display: grid; grid-template-columns: 48px 1fr; gap: 14px; padding: 18px; margin: 12px 0; background: #fff; border-radius: 14px; }
+  .avatar { width: 48px; height: 48px; border-radius: 50%; background: #d8d8dc; }
+  .card p { margin: 4px 0 0; }
+  .skeleton { height: 120px; margin: 12px 0; border-radius: 14px; background: #e6e6e9; }
+  footer { padding-block: 40px; color: #6e6e73; }
+</style>
+</head>
+<body>
+<header><span>Field notes</span><span>Menu</span></header>
+<main>
+  <img class="hero" id="hero" alt="A ridge at dawn">
+  <h1>Everything on this page arrives late</h1>
+  <p>Read this line. In a moment the picture, the comments and a banner arrive, and it moves.</p>
+  <section id="comments"><div class="skeleton"></div></section>
+</main>
+<footer>Next article: Waiting well</footer>
+<script>
+  const art = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; const g = c.getContext("2d");
+    const sky = g.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, "#c9cbd1"); sky.addColorStop(1, "#eceae6"); g.fillStyle = sky; g.fillRect(0, 0, w, h);
+    ["#a9acb4", "#8a8e97", "#6b6f78", "#4b4f57"].forEach((col, k) => { g.fillStyle = col; g.beginPath(); g.moveTo(0, h);
+      for (let x = 0; x <= w; x += 8) g.lineTo(x, h * (.45 + k * .12) + Math.sin(x / w * (5 + k * 2) + k) * h * .06); g.lineTo(w, h); g.fill(); });
+    return c.toDataURL("image/jpeg", .8); };
+  setTimeout(() => { document.getElementById("hero").src = art(1440, 810); }, 700);          // a slow image
+  setTimeout(() => {                                                                          // comments, taller than their skeleton
+    document.getElementById("comments").innerHTML = ["Ada", "Lin", "Sam"].map(n =>
+      `<div class="card"><div class="avatar"></div><div><strong>${n}</strong><p>The page feels quick, but the text keeps moving while I read it, so it doesn't.</p></div></div>`).join("");
+  }, 1300);
+  setTimeout(() => {                                                                          // a late banner, in the flow
+    const bar = document.createElement("div"); bar.className = "banner"; bar.textContent = "We updated our terms.";
+    document.body.prepend(bar);
+  }, 2000);
+</script>
+</body>
+</html>

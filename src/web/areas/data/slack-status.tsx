@@ -9,7 +9,7 @@ import type {
   SlackConnectorSetup,
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import { Button, formatDate, plural, usePreview } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
@@ -68,7 +68,7 @@ export function SlackNotices({
       );
     } catch (e) {
       installFailed(installFailure(e));
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
       setPending(null);
     }
   };
@@ -95,7 +95,7 @@ export function SlackNotices({
       await qc.invalidateQueries({ queryKey: [id, "connectors"] });
       notify("Switched to Helix Foundry’s Slack app");
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(null);
     }

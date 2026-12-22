@@ -24,13 +24,14 @@ import {
   Button,
   ButtonLink,
   Panel,
+  RelativeTime,
   SkeletonText,
   cx,
   formatRelative,
   plural,
   useStoredState,
 } from "../../kit";
-import { sentence } from "../../api";
+import { sentence, errorText } from "../../api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { connectorsQuery } from "../data/data-api";
@@ -135,7 +136,18 @@ export function ReadyToReview({
       icon={FileClock}
       tone="muted"
       title={`Version ${version.version} is ready to review`}
-      text={`${formatLabel[versionFormat(version)]}, ${sourceLabel(version.source).toLowerCase()} ${formatRelative(version.createdAt || "")}. ${!currentId ? "No version is current yet." : current ? `It isn’t current yet: the ontology still uses version ${current.version}.` : "It isn’t current yet."}`}
+      text={
+        <>
+          {formatLabel[versionFormat(version)]},{" "}
+          {sourceLabel(version.source).toLowerCase()}{" "}
+          <RelativeTime value={version.createdAt || ""} />.{" "}
+          {!currentId
+            ? "No version is current yet."
+            : current
+              ? `It isn’t current yet: the ontology still uses version ${current.version}.`
+              : "It isn’t current yet."}
+        </>
+      }
       action={
         <span className="on-card-actions">
           <ButtonLink size="sm" to={paths.version(o, version.id)}>
@@ -582,9 +594,7 @@ export function SetupFlow({
                               >
                                 {!!error && (
                                   <p className="hf-form-error" role="alert">
-                                    <SettingsLinked
-                                      text={sentence((error as Error).message)}
-                                    />
+                                    <SettingsLinked text={errorText(error)} />
                                   </p>
                                 )}
                               </AiRefusal>

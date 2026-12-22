@@ -1,16 +1,12 @@
+import "../explore/explore.css";
 import { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import {
-  DatabaseZap,
-  History,
-  ListChecks,
-  LoaderCircle,
-  Lock,
-} from "lucide-react";
+import { DatabaseZap, History, ListChecks, LoaderCircle } from "lucide-react";
 import type { FoundryLoad } from "../../../shared/wfe";
 import { Button, ButtonLink, EmptyState, FilterSelect } from "../../kit";
 import { paths } from "../../paths";
+import { errorText } from "../../api";
 import { canManage, useWorkspace } from "../../ui";
 import { useReadAccess } from "../explore/graph-reader";
 import type { Scope } from "../explore/load-scope";
@@ -157,6 +153,7 @@ export function LoadPicker({
   return (
     <FilterSelect
       label={label}
+      compactLabel
       className="ex-load-picker"
       value={choice.kind === "load" ? choice.load.id : ""}
       onChange={selection.select}
@@ -208,7 +205,7 @@ export function LoadNotice({ selection }: { selection: LoadSelection }) {
       <EmptyState
         icon={DatabaseZap}
         title="Couldn’t load the loads"
-        text={failed.message}
+        text={errorText(failed)}
         action={<Button onClick={selection.retry}>Retry</Button>}
       />
     );
@@ -275,7 +272,7 @@ export function LoadNotice({ selection }: { selection: LoadSelection }) {
 export function NotShared() {
   return (
     <EmptyState
-      icon={Lock}
+      illustration="shared-with-you"
       title="Not shared with you"
       text="You read this ontology through the sources an owner or admin shares with you, and they don’t cover all of its current load. Ask an owner or admin of this workspace to share them."
     />
@@ -290,7 +287,7 @@ export function NothingLoaded({ purpose }: { purpose: string }) {
   if (!ontology.currentVersionId)
     return (
       <EmptyState
-        icon={ListChecks}
+        illustration="setup-unfinished"
         title="Nothing loaded yet"
         text={
           manage
@@ -312,7 +309,7 @@ export function NothingLoaded({ purpose }: { purpose: string }) {
     );
   return (
     <EmptyState
-      icon={DatabaseZap}
+      illustration="not-loaded"
       title="Nothing loaded yet"
       text={
         manage

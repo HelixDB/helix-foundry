@@ -35,11 +35,14 @@ import {
   cx,
   formatNumber,
   plural,
+  useToasts,
+  RollingNumber,
 } from "../../kit";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { sizeBucket, trackEvent } from "../../analytics";
 import { paths } from "../../paths";
 import { useShell } from "../../shell/context";
+import { SingleKeysSwitch } from "../../shell/single-keys";
 import { canManage, useWorkspace } from "../../ui";
 import { useDocumentNames } from "../documents/documents-api";
 import { ontologyQueries } from "../ontology/queries";
@@ -89,8 +92,6 @@ import { WalkDone } from "./walk-done";
 const PER_REQUEST = 25;
 /** gRPC's FAILED_PRECONDITION: the load changed since the cards were read. */
 const FAILED_PRECONDITION = 9;
-/** How long a toast shows. */
-const TOAST_MS = 6000;
 /** How many cards the rail lists: two before the one shown, and the rest after. */
 const RAIL = 12;
 /** What the Suggestion filter calls each choice of Founder's suggestion (`advice`). */
@@ -343,7 +344,7 @@ export function useWalk() {
         });
       } catch (e) {
         if (e instanceof Cancelled) return { kind: "cancelled" };
-        const message = (e as Error).message;
+        const message = errorText(e);
         // A request that failed: each of its choices is to retry, unless the
         // API refused it for what it is.
         dispatch({
@@ -520,7 +521,7 @@ export function useWalk() {
         const failed = removed.flatMap((r) => (r.ok ? [] : [r.error]));
         if (failed.length)
           return {
-            text: `Couldn’t take back ${plural(failed.length, "choice")}: ${failed[0]!.message}`,
+            text: `Couldn’t take back ${plural(failed.length, "choice")}. ${errorText(failed[0])}`,
             error: true,
           };
         const [one] = removed;
@@ -832,22 +833,27 @@ export function ReviewWalkthrough({
       }
     | null
   >(null);
-  const toasts = useRef(0);
-  const [toast, setToast] = useState<{
-    text: string;
-    undo: boolean;
-    error: boolean;
-    n: number;
-  } | null>(null);
-  const say = (text: string, undo: boolean, error = false) =>
-    setToast({ text, undo, error, n: (toasts.current += 1) });
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), TOAST_MS);
-    return () => clearTimeout(t);
-  }, [toast?.n]);
+  // The walk's one toast (kit/Toaster.tsx), updated in place as it moves:
+  // what was just done, with Undo (or Z) while it can be taken back. It
+  // goes with the walk, so its Undo never reaches a walk no longer shown.
+  const toasts = useToasts(),
+    undoLatest = useRef<() => Promise<void>>(async () => {});
+  const say = (text: string, undoable: boolean, error = false) =>
+    toasts.notify(text, {
+      id: "review-walk",
+      tone: error ? "error" : "info",
+      action: undoable
+        ? {
+            label: "Undo",
+            shortcut: "Z",
+            onClick: () => void undoLatest.current(),
+          }
+        : undefined,
+    });
+  useEffect(() => () => toasts.dismiss("review-walk"), [toasts]);
   // Focus goes to the card shown after the person moves the walk, so a
-  // screen reader reads the next question; the progress line says how far.
+  // screen reader reads the next question and, as its description, where
+  // it is in the walk.
   // A move made from a dialog (a batch) waits for it to close: the page is
   // inert behind it, and its own focus return names a card gone.
   const heading = useRef<HTMLHeadingElement>(null);
@@ -864,6 +870,7 @@ export function ReviewWalkthrough({
     moved.current = true;
     say(r.text, false, r.error);
   };
+  undoLatest.current = undo;
   const decide = (choice: FoundryReviewChoice, how: "accepted" | "chosen") => {
     if (!card || !manage || !open) return;
     const covers = choice.resolve?.entityKey ? siblings : [];
@@ -1171,8 +1178,12 @@ export function ReviewWalkthrough({
             )}
           </div>
         </div>
-        <p role="status" className="rv-progress">
-          {formatNumber(p.total - p.left)} of {formatNumber(p.total)}
+        {/* Plain text, never a live region: a choice moves the focus to
+            the next card, whose heading says where it is in the walk, so
+            nothing else speaks on every decision. */}
+        <p className="rv-progress">
+          <RollingNumber value={p.total - p.left} /> of{" "}
+          <RollingNumber value={p.total} />
           {q.hasMore && "+"} · {formatNumber(p.accepted)} accepted ·{" "}
           {formatNumber(p.chosen)} changed · {formatNumber(p.skipped)} skipped
           {p.covered > 0 && ` · ${formatNumber(p.covered)} covered`}
@@ -1287,6 +1298,8 @@ export function ReviewWalkthrough({
                 batch={batch?.items.length ?? 0}
                 founder={shell.assistant.available}
                 naming={naming}
+                position={`Card ${formatNumber(w.at + 1)} of ${formatNumber(w.order.length)}${q.hasMore ? "+" : ""}`}
+                canBack={w.at > 0}
                 headingRef={heading}
                 onCommand={on}
                 onChoose={choose}
@@ -1316,23 +1329,6 @@ export function ReviewWalkthrough({
               />
             )}
           </div>
-        </div>
-      )}
-      {toast && (
-        <div
-          role="status"
-          className={cx("hf-toast", "rv-toast", toast.error && "is-error")}
-        >
-          <span>{toast.text}</span>
-          {toast.undo && w.undo.length > 0 && (
-            <button
-              type="button"
-              className="rv-undo"
-              onClick={() => void undo()}
-            >
-              Undo <kbd aria-hidden>Z</kbd>
-            </button>
-          )}
         </div>
       )}
       {dialog?.kind === "batch" && (
@@ -1397,6 +1393,7 @@ export function ReviewWalkthrough({
               </div>
             ))}
           </dl>
+          <SingleKeysSwitch />
         </Dialog>
       )}
     </div>

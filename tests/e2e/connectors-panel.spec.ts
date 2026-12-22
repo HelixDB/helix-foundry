@@ -177,9 +177,9 @@ test("moves a document dragged onto another set", async ({ page }) => {
   );
   await move.getByRole("button", { name: "Move" }).click();
   await expect(move).toHaveCount(0);
-  await expect(page.locator(".hf-toast")).toContainText(
-    "Moved minutes.md to Board.",
-  );
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Moved minutes.md to Board." }),
+  ).toBeVisible();
   await expect(
     board.getByRole("treeitem", { name: "minutes.md" }),
   ).toBeVisible();

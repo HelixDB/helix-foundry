@@ -474,13 +474,48 @@ export type UploadStep =
   // `retry`: false when the file itself can't be uploaded.
   | { step: "failed"; error: string; retry: boolean };
 
-/** The step in a few words, for its card. */
+/**
+ * How far an upload has got, as one line for every step: checking the file
+ * holds 0–5%, sending its bytes 5–85% (measured), completing 85–100%. A
+ * step with nothing to measure creeps through its stretch; a measured one
+ * has none.
+ *
+ * @example
+ * uploadProgress({ step: "uploading", loaded: 50, total: 100 })
+ * // { value: 0.45, span: null }
+ */
+export function uploadProgress(s: UploadStep): {
+  value: number | null;
+  span: readonly [number, number] | null;
+} {
+  switch (s.step) {
+    case "checking":
+      return { value: null, span: [0, 0.05] };
+    case "uploading":
+      // Bytes sent measure their stretch: it shows them as they are.
+      return s.total
+        ? { value: 0.05 + 0.8 * Math.min(1, s.loaded / s.total), span: null }
+        : { value: 0.05, span: [0.05, 0.85] };
+    case "completing":
+      return { value: null, span: [0.85, 1] };
+    case "done":
+      return { value: 1, span: null };
+    case "failed":
+      return { value: null, span: null };
+  }
+}
+
+/**
+ * The step in a few words, for its card's live region: it changes a few
+ * times a file, never with each byte sent (the card shows the percent
+ * beside it, and its progress bar the value).
+ */
 export function uploadText(s: UploadStep): string {
   switch (s.step) {
     case "checking":
       return "Preparing…";
     case "uploading":
-      return `Uploading… ${s.total ? Math.floor((100 * s.loaded) / s.total) : 0}%`;
+      return "Uploading…";
     case "completing":
       return "Finishing…";
     case "done":

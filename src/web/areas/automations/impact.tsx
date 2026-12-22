@@ -6,7 +6,7 @@ import type {
   FoundryAutomationRun,
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { Tag, formatRelative } from "../../kit";
+import { RelativeTime, Tag } from "../../kit";
 import { paths } from "../../paths";
 import {
   VERDICTS,
@@ -86,7 +86,11 @@ export function OntologyImpact({
                 ) : (
                   <span>{o.ontologyName || "An ontology"}</span>
                 )}
-                {o.lastRunAt && <small>{formatRelative(o.lastRunAt)}</small>}
+                {o.lastRunAt && (
+                  <small>
+                    <RelativeTime value={o.lastRunAt} />
+                  </small>
+                )}
               </div>
               {o.workflowId && <VerdictBar o={o} />}
               <p

@@ -1,0 +1,565 @@
+{
+  "setup-here": {
+    "view": "iso",
+    "subject": "A page with a raised check: Foundry drafts it with you",
+    "parts": [
+      {
+        "line": [
+          [64, 30],
+          [148, 30],
+          [172, 54],
+          [172, 150],
+          [64, 150]
+        ],
+        "closed": true,
+        "r": 6,
+        "h": 5
+      },
+      {
+        "line": [
+          [148, 30],
+          [148, 54],
+          [172, 54]
+        ],
+        "r": 2,
+        "tone": "secondary",
+        "z": 5
+      },
+      {
+        "line": [
+          [84, 62],
+          [128, 62]
+        ],
+        "z": 5
+      },
+      {
+        "line": [
+          [84, 80],
+          [144, 80]
+        ],
+        "tone": "secondary",
+        "z": 5
+      },
+      {
+        "circle": [128, 118, 20],
+        "h": 6,
+        "z": 5
+      },
+      {
+        "check": [118, 109, 20],
+        "z": 11
+      }
+    ]
+  },
+  "setup-agent": {
+    "view": "iso",
+    "subject": "A terminal window with a command prompt",
+    "parts": [
+      {
+        "rect": [44, 34, 152, 108],
+        "h": 12
+      },
+      {
+        "line": [
+          [44, 58],
+          [196, 58]
+        ],
+        "tone": "secondary",
+        "z": 12
+      },
+      {
+        "chevron": [92, 96, 16],
+        "z": 12
+      },
+      {
+        "line": [
+          [100, 108],
+          [132, 108]
+        ],
+        "z": 12
+      }
+    ]
+  },
+  "setup-unfinished": {
+    "view": "iso",
+    "subject": "A checklist with its first item checked and the rest to do",
+    "parts": [
+      {
+        "rect": [64, 30, 112, 120],
+        "h": 6
+      },
+      {
+        "check": [82, 50, 20],
+        "z": 6
+      },
+      {
+        "line": [
+          [112, 62],
+          [152, 62]
+        ],
+        "z": 6
+      },
+      {
+        "rect": [84, 92, 16, 16],
+        "r": 3,
+        "tone": "secondary",
+        "z": 6
+      },
+      {
+        "line": [
+          [112, 102],
+          [140, 102]
+        ],
+        "tone": "secondary",
+        "z": 6
+      }
+    ]
+  },
+  "not-loaded": {
+    "view": "iso",
+    "subject": "An empty database with data about to drop in",
+    "parts": [
+      {
+        "circle": [120, 90, 48],
+        "h": 20
+      },
+      {
+        "circle": [120, 90, 48],
+        "h": 20,
+        "z": 28
+      },
+      {
+        "circle": [120, 90, 48],
+        "h": 20,
+        "z": 56
+      },
+      {
+        "line": [
+          [120, 0],
+          [120, 40]
+        ],
+        "arrow": "end",
+        "arrowSize": 11,
+        "plane": "xz",
+        "at": 90,
+        "z": 136
+      }
+    ]
+  },
+  "database-starting": {
+    "view": "iso",
+    "subject": "A database starting up",
+    "parts": [
+      {
+        "circle": [120, 90, 48],
+        "h": 20
+      },
+      {
+        "circle": [120, 90, 48],
+        "h": 20,
+        "z": 28
+      },
+      {
+        "circle": [120, 90, 48],
+        "h": 20,
+        "z": 56
+      },
+      {
+        "matrix": [105, 87, 6, 2],
+        "mode": "wave",
+        "pitch": 6,
+        "r": 1.4,
+        "z": 76
+      }
+    ]
+  },
+  "caught-up": {
+    "view": "iso",
+    "subject": "An empty inbox tray with a raised check",
+    "parts": [
+      {
+        "rect": [48, 36, 144, 108],
+        "h": 12
+      },
+      {
+        "line": [
+          [48, 108],
+          [88, 108],
+          [96, 122],
+          [144, 122],
+          [152, 108],
+          [192, 108]
+        ],
+        "r": 3,
+        "z": 12
+      },
+      {
+        "circle": [120, 72, 22],
+        "h": 6,
+        "z": 12
+      },
+      {
+        "check": [109, 61, 22],
+        "z": 18
+      }
+    ]
+  },
+  "cards-sorting": {
+    "view": "iso",
+    "subject": "An inbox tray whose cards are still being sorted",
+    "parts": [
+      {
+        "rect": [48, 36, 144, 108],
+        "h": 12
+      },
+      {
+        "line": [
+          [48, 108],
+          [88, 108],
+          [96, 122],
+          [144, 122],
+          [152, 108],
+          [192, 108]
+        ],
+        "r": 3,
+        "z": 12
+      },
+      {
+        "matrix": [102, 66, 7, 3],
+        "mode": "twinkle",
+        "z": 12
+      }
+    ]
+  },
+  "no-connections": {
+    "view": "iso",
+    "subject": "A wall socket with a plug lying unplugged beside it",
+    "parts": [
+      {
+        "rect": [64, 20, 40, 32],
+        "r": 6,
+        "h": 16
+      },
+      {
+        "line": [
+          [104, 36],
+          [128, 36],
+          [128, 8]
+        ],
+        "r": 12,
+        "z": 8
+      },
+      {
+        "line": [
+          [76, 52],
+          [76, 66]
+        ],
+        "z": 8
+      },
+      {
+        "line": [
+          [92, 52],
+          [92, 66]
+        ],
+        "z": 8
+      },
+      {
+        "rect": [44, 90, 84, 84],
+        "h": 10
+      },
+      {
+        "circle": [86, 132, 26],
+        "tone": "secondary",
+        "z": 10
+      },
+      {
+        "circle": [76, 132, 3.5],
+        "z": 10
+      },
+      {
+        "circle": [96, 132, 3.5],
+        "z": 10
+      }
+    ]
+  },
+  "no-documents": {
+    "view": "iso",
+    "subject": "A page with an arrow dropping a document onto it",
+    "parts": [
+      {
+        "line": [
+          [64, 30],
+          [148, 30],
+          [172, 54],
+          [172, 150],
+          [64, 150]
+        ],
+        "closed": true,
+        "r": 6,
+        "h": 5
+      },
+      {
+        "line": [
+          [148, 30],
+          [148, 54],
+          [172, 54]
+        ],
+        "r": 2,
+        "tone": "secondary",
+        "z": 5
+      },
+      {
+        "line": [
+          [84, 124],
+          [128, 124]
+        ],
+        "tone": "secondary",
+        "z": 5
+      },
+      {
+        "line": [
+          [118, 0],
+          [118, 40]
+        ],
+        "arrow": "end",
+        "arrowSize": 11,
+        "plane": "xz",
+        "at": 90,
+        "z": 70
+      }
+    ]
+  },
+  "slack": {
+    "view": "iso",
+    "subject": "A chat bubble carrying a channel's hash mark",
+    "parts": [
+      {
+        "line": [
+          [56, 36],
+          [184, 36],
+          [184, 124],
+          [168, 124],
+          [174, 156],
+          [140, 124],
+          [56, 124]
+        ],
+        "closed": true,
+        "r": 8,
+        "h": 10
+      },
+      {
+        "line": [
+          [110, 54],
+          [104, 106]
+        ],
+        "z": 10
+      },
+      {
+        "line": [
+          [136, 54],
+          [130, 106]
+        ],
+        "z": 10
+      },
+      {
+        "line": [
+          [92, 68],
+          [150, 68]
+        ],
+        "z": 10
+      },
+      {
+        "line": [
+          [90, 92],
+          [148, 92]
+        ],
+        "z": 10
+      }
+    ]
+  },
+  "dashboards": {
+    "view": "iso",
+    "subject": "A report card with a rising bar chart",
+    "parts": [
+      {
+        "rect": [52, 30, 136, 120],
+        "h": 8
+      },
+      {
+        "line": [
+          [72, 52],
+          [116, 52]
+        ],
+        "tone": "secondary",
+        "z": 8
+      },
+      {
+        "rect": [78, 108, 16, 16],
+        "r": 2,
+        "h": 16,
+        "z": 8
+      },
+      {
+        "rect": [112, 108, 16, 16],
+        "r": 2,
+        "h": 30,
+        "z": 8
+      },
+      {
+        "rect": [146, 108, 16, 16],
+        "r": 2,
+        "h": 48,
+        "z": 8
+      }
+    ]
+  },
+  "agents": {
+    "view": "iso",
+    "subject": "A calendar page with a raised two-way sync coin",
+    "parts": [
+      {
+        "rect": [56, 32, 128, 112],
+        "h": 10
+      },
+      {
+        "line": [
+          [56, 60],
+          [184, 60]
+        ],
+        "tone": "secondary",
+        "z": 10
+      },
+      {
+        "circle": [88, 46, 4],
+        "h": 8,
+        "z": 10
+      },
+      {
+        "circle": [152, 46, 4],
+        "h": 8,
+        "z": 10
+      },
+      {
+        "circle": [120, 102, 28],
+        "h": 6,
+        "z": 10
+      },
+      {
+        "arc": [120, 102, 16, 200, 340],
+        "arrow": "end",
+        "arrowSize": 5,
+        "z": 16
+      },
+      {
+        "arc": [120, 102, 16, 20, 160],
+        "arrow": "end",
+        "arrowSize": 5,
+        "z": 16
+      }
+    ]
+  },
+  "use-cases": {
+    "view": "iso",
+    "subject": "A timeline of runs whose latest one is checked",
+    "parts": [
+      {
+        "rect": [64, 30, 112, 120],
+        "h": 6
+      },
+      {
+        "line": [
+          [88, 54],
+          [88, 122]
+        ],
+        "tone": "secondary",
+        "z": 6
+      },
+      {
+        "circle": [88, 54, 5],
+        "h": 4,
+        "z": 6
+      },
+      {
+        "circle": [88, 86, 5],
+        "h": 4,
+        "z": 6
+      },
+      {
+        "circle": [88, 122, 11],
+        "h": 4,
+        "z": 6
+      },
+      {
+        "check": [82, 116, 12],
+        "z": 10
+      },
+      {
+        "line": [
+          [104, 54],
+          [148, 54]
+        ],
+        "tone": "secondary",
+        "z": 6
+      },
+      {
+        "line": [
+          [104, 86],
+          [140, 86]
+        ],
+        "tone": "secondary",
+        "z": 6
+      },
+      {
+        "line": [
+          [110, 122],
+          [152, 122]
+        ],
+        "z": 6
+      }
+    ]
+  },
+  "shared-with-you": {
+    "view": "iso",
+    "subject": "A padlock standing on a tile",
+    "parts": [
+      {
+        "rect": [70, 56, 96, 72],
+        "r": 6,
+        "h": 6
+      },
+      {
+        "rect": [102, 84, 32, 14],
+        "r": 3,
+        "h": 26,
+        "z": 6
+      },
+      {
+        "path": "M108 0L108 -12C108 -26 128 -26 128 -12L128 0",
+        "plane": "xz",
+        "at": 91,
+        "z": 32
+      },
+      {
+        "path": "M114 0L114 -10C114 -18 122 -18 122 -10L122 0",
+        "plane": "xz",
+        "at": 91,
+        "z": 32
+      },
+      {
+        "circle": [118, 0, 2.6],
+        "plane": "xz",
+        "at": 98,
+        "z": 21
+      },
+      {
+        "line": [
+          [118, 2.6],
+          [118, 8]
+        ],
+        "plane": "xz",
+        "at": 98,
+        "z": 21
+      }
+    ]
+  }
+}

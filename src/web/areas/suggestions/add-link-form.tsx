@@ -9,7 +9,7 @@ import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link2 } from "lucide-react";
 import type * as wfe from "../../../shared/wfe";
-import { capitalised } from "../../api";
+import { errorText } from "../../api";
 import { Button, Select } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
@@ -149,7 +149,7 @@ export function AddLinkSaved({
       await qc.invalidateQueries({ queryKey: [ws, "ontology", o] });
       navigate(paths.review(o, "ontology"));
     } catch (e) {
-      notify(capitalised((e as Error).message), true);
+      notify(errorText(e), true);
       await qc.invalidateQueries({ queryKey: [ws, "ontology", o] });
     } finally {
       setPending(false);

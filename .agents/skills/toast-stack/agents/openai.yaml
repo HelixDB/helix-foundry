@@ -1,0 +1,3 @@
+interface:
+  display_name: "Toast stack"
+  short_description: "Toasts that stack, fan out, wait to be read, morph in place and offer Undo"

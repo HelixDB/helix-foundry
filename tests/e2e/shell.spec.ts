@@ -150,6 +150,39 @@ test("creates, switches and chooses workspaces", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: "Account and workspace: Initech" }),
   ).toBeVisible();
+
+  // A workspace not read yet opens on its own home: Initech, left on screen
+  // while Acme is read, doesn't take the new URL to its onboarding.
+  await page.reload();
+  await expect(wizard).toBeVisible();
+  await page
+    .getByRole("button", { name: "Account and workspace: Initech" })
+    .click();
+  await page
+    .getByRole("menu", { name: "Account and workspace: Initech" })
+    .getByRole("menuitemradio", { name: "Acme" })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/ask/${CONTRACTS}$`));
+  await expect(ask).toBeVisible();
+});
+
+test("lands on a new page's heading, and Back on the page left", async ({
+  page,
+}) => {
+  await signIn(page);
+  const ask = page.getByRole("heading", { level: 1, name: HELLO });
+  await expect(ask).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("link", { name: "Dashboards" })
+    .click();
+  await expect(page).toHaveURL(/\/dashboards$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Dashboards" }),
+  ).toBeFocused();
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/ask/${CONTRACTS}$`));
+  await expect(ask).toBeFocused();
 });
 
 test("navigates the shell", async ({ page }) => {
@@ -777,9 +810,9 @@ test("moves the line above Ask's threads by keys and by dragging, and remembers 
   await at(92);
   await page.keyboard.press("Home");
   await at(0);
-  expect((await handle.boundingBox())!.y).toBeGreaterThanOrEqual(
-    await bottomOf(nav),
-  );
+  // The line itself, at the middle of its target, which straddles it.
+  const line = (await handle.boundingBox())!;
+  expect(line.y + line.height / 2).toBeGreaterThanOrEqual(await bottomOf(nav));
   await page.keyboard.press("ArrowUp");
   await at(0);
   await page.keyboard.press("End");
@@ -818,6 +851,8 @@ test("moves the line above Ask's threads by keys and by dragging, and remembers 
   await expect(inDrawer).toHaveAttribute("aria-valuenow", "60");
   await expect(inDrawer).toHaveCSS("touch-action", "none");
   await drawer.getByRole("button", { name: "Close navigation" }).click();
+  // Its exit has played: the leaving copy holds a sidebar of its own.
+  await expect(page.locator("dialog[data-closing]")).toHaveCount(0);
 
   // A short window gives the threads their height first, and a taller one
   // has the choice back.
@@ -921,4 +956,99 @@ test("drags and keys the sidebar's width, keeps it per browser, and gives a sect
   // A phone has no handle: the drawer holds the sidebar.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(handle).toBeHidden();
+});
+
+test("drags and keys Founder's dock column, keeps it, and widens the sidebar only as far as leaves the dock its room", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await signIn(page);
+  await page.goto("/dashboards");
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
+  const column = page.locator(".hf-assistant"),
+    edge = page
+      .getByRole("complementary", { name: "Founder" })
+      .getByRole("separator", { name: "Resize Founder" }),
+    sidebar = page.getByRole("separator", { name: "Resize sidebar" }),
+    at = (handle: Locator, value: number) =>
+      expect(handle).toHaveAttribute("aria-valuenow", String(value)),
+    width = async () => Math.round((await column.boundingBox())!.width);
+  // Opened, its composer takes the focus once it loads.
+  await expect(
+    page
+      .getByRole("complementary", { name: "Founder" })
+      .getByRole("textbox", { name: "Message" }),
+  ).toBeFocused();
+  // It starts at 400px, a column.
+  await at(edge, 400);
+  await expect(edge).toHaveAttribute("aria-valuetext", "Founder 400 pixels");
+  expect(await width()).toBe(400);
+
+  // Its left edge widens it leftward; End stops where the page keeps its
+  // least width beside it (1280 - 288 - 464 - 1), so it stays a column.
+  await edge.focus();
+  await page.keyboard.press("ArrowLeft");
+  await at(edge, 416);
+  await page.keyboard.press("ArrowRight");
+  await at(edge, 400);
+  await page.keyboard.press("Home");
+  await at(edge, 360);
+  await page.keyboard.press("End");
+  await at(edge, 527);
+  expect(await width()).toBe(527);
+  await expect(column).toBeVisible();
+  // The root holds its width, which the toasts outside the shell sit by.
+  expect(
+    await page.evaluate(() =>
+      document.documentElement.style.getPropertyValue("--hf-dock-width"),
+    ),
+  ).toBe("527px");
+
+  // Beside it the sidebar widens only as far as leaves it its room.
+  await sidebar.focus();
+  await page.keyboard.press("Home");
+  await at(sidebar, 240);
+  await page.keyboard.press("End");
+  await at(sidebar, 288);
+  await page.keyboard.press("ArrowRight");
+  await at(sidebar, 288);
+  await expect(column).toBeVisible();
+
+  // The drawer's threshold moves with it: at 1200px a 527px dock is a
+  // drawer, a 400px one a column.
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await expect(column).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(column).toBeVisible();
+  await edge.dblclick();
+  await at(edge, 400);
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await expect(column).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  // A drag follows the pointer; Escape puts it back, even before letting go.
+  const box = (await edge.boundingBox())!,
+    x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 60, y, { steps: 2 });
+  await at(edge, 460);
+  await page.keyboard.press("Escape");
+  await at(edge, 400);
+  await page.mouse.up();
+  await at(edge, 400);
+  expect(await width()).toBe(400);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 40, y, { steps: 2 });
+  await page.mouse.up();
+  await at(edge, 440);
+
+  // This browser keeps it.
+  await page.reload();
+  await at(edge, 440);
+  expect(await width()).toBe(440);
 });

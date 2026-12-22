@@ -7,7 +7,7 @@ import {
 } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
-import { ApiError, sentence } from "../../api";
+import { ApiError, errorText } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -322,7 +322,7 @@ export function GeneratePage() {
             >
               {!!error && (
                 <p className="hf-form-error" role="alert">
-                  <SettingsLinked text={sentence((error as Error).message)} />
+                  <SettingsLinked text={errorText(error)} />
                 </p>
               )}
             </AiRefusal>

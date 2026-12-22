@@ -1,0 +1,3 @@
+interface:
+  display_name: "Marquee select"
+  short_description: "Drag-to-select in grids, lists and canvases with live hits, autoscroll, modifiers and full keyboard parity"

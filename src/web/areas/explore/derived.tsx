@@ -27,6 +27,7 @@ import type { Naming } from "./naming";
 import { readQueries } from "./reads";
 import { refKey } from "./rule-breaks";
 import { useGraphReader } from "./graph-reader";
+import { errorText } from "../../api";
 
 // What a load's rules derive about an entity, evaluated when the page reads
 // it (./graph-read.ts): derived links, relations and facts beside its
@@ -275,7 +276,7 @@ export function Why({
             <p className="on-muted">Working out why…</p>
           ) : q.error ? (
             <p role="alert" className="on-error-text">
-              Couldn’t work out why: {q.error.message}{" "}
+              Couldn’t work out why. {errorText(q.error)}{" "}
               <Button size="sm" onClick={() => void q.refetch()}>
                 Retry
               </Button>

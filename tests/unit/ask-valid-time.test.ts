@@ -36,7 +36,7 @@ const parsedTarget = (target: unknown) => {
     ? result.citations[0]?.target
     : undefined;
 };
-const utc = (t: string) => formatDate(t, true, "UTC");
+const utc = (t: string) => formatDate(t, true, { zone: "UTC" });
 
 describe("valid-time citations", () => {
   it.each([

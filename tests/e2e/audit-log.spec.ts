@@ -130,9 +130,19 @@ test("an owner pages, filters and searches the log", async ({ page }) => {
 
   // Dates: the days around eight days ago hold Founder's runtime change,
   // not the export (5 days) or the first connection (59.5 days).
-  await page.getByLabel("From", { exact: true }).fill(day(9.5));
-  await page.getByLabel("To", { exact: true }).fill(day(6.5));
+  // The Date pill opens its presets and fields.
+  await page.getByRole("button", { name: "Date: Any time" }).click();
+  const dates = page.getByRole("dialog", { name: "Date" });
+  await expect(
+    dates.getByRole("button", { name: "Any time", pressed: true }),
+  ).toBeVisible();
+  await dates.getByLabel("From", { exact: true }).fill(day(9.5));
+  await dates.getByLabel("To", { exact: true }).fill(day(6.5));
   await expect(page).toHaveURL(new RegExp(`from=${day(9.5)}&to=${day(6.5)}`));
+  // It says how many days, in whose time.
+  await expect(dates).toContainText(/· \d+ days · your time, GMT/);
+  await page.keyboard.press("Escape");
+  await expect(dates).toHaveCount(0);
   await expect(grid(page)).toContainText("Changed where Founder runs");
   const actions = await column(page, 2);
   expect(actions).not.toContain("Exported the audit log");

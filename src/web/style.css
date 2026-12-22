@@ -99,7 +99,7 @@ button {
   cursor: pointer;
 }
 button:disabled {
-  cursor: not-allowed;
+  cursor: default;
   opacity: 0.5;
 }
 a {
@@ -877,36 +877,6 @@ main {
   font-size: 8px;
   color: var(--hf-muted);
 }
-.quiet-state {
-  text-align: center;
-  display: flex;
-  align-items: center;
-  flex-direction: column;
-  justify-content: center;
-  min-height: 220px;
-  color: var(--hf-muted);
-}
-.quiet-illustration {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px dashed var(--hf-border);
-  width: 61px;
-  height: 61px;
-  border-radius: var(--hf-radius-sm);
-  margin-bottom: 13px;
-  background: var(--hf-field);
-  color: var(--hf-on-ink);
-}
-.quiet-state strong {
-  font-size: 11px;
-  font-weight: 500;
-}
-.quiet-state p {
-  font-size: 9px;
-  margin-top: 7px;
-  color: var(--hf-muted);
-}
 .activity-list {
   padding: 8px 19px;
 }
@@ -1160,32 +1130,6 @@ tr:last-child td {
   font-size: 10px;
   margin-top: 5px;
   color: var(--hf-muted);
-}
-.tabs {
-  display: flex;
-  align-items: center;
-  gap: 22px;
-  border-bottom: 1px solid var(--border);
-  padding: 0 23px;
-  min-height: 49px;
-}
-.tabs button {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 17px 0;
-  font-size: 11px;
-  color: var(--hf-muted);
-  border-bottom: 2px solid transparent;
-  text-transform: capitalize;
-}
-.tabs button.active {
-  color: var(--hf-accent-text);
-  border-color: var(--hf-focus);
-}
-.tabs.standalone {
-  padding: 0;
-  margin-bottom: 24px;
 }
 .table-name {
   margin-left: auto;

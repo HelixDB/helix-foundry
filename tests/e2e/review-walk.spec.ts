@@ -46,7 +46,7 @@ const lane = (page: Page, name: "Decide" | "FYI" | "Covered") =>
     .getByRole("radiogroup", { name: "Lane" })
     .getByRole("radio", { name: new RegExp(`^${name}`) });
 const toast = (page: Page, text: string) =>
-  page.locator(".rv-toast").filter({ hasText: text });
+  page.locator(".hf-toast").filter({ hasText: text });
 // A card's own settle (the FYI lane, spot checks), and the walk's: through
 // its outbox, a batch of the choices made while one was in flight.
 const isSettle = (r: Request) =>
@@ -545,10 +545,20 @@ test("accepts all like this from a ticked list: untick one, see it go, then take
   );
   // It opens on its confirm.
   await expect(dialog.getByRole("button", { name: "Approve 4" })).toBeFocused();
-  const ticks = dialog.getByRole("checkbox", { name: "Include this card" });
+  // Each box is named by its card; the head's ticks or unticks them all.
+  const ticks = dialog.getByRole("checkbox", { name: /^Include (?!all$)/ }),
+    all = dialog.getByRole("checkbox", { name: "Include all" });
   await expect(ticks).toHaveCount(4);
   for (const t of await ticks.all()) await expect(t).toBeChecked();
-  await ticks.nth(3).uncheck();
+  await expect(all).toBeChecked();
+  await all.uncheck();
+  for (const t of await ticks.all()) await expect(t).not.toBeChecked();
+  // A shift-click ticks every card from the last one clicked.
+  await ticks.nth(0).check();
+  await ticks.nth(2).click({ modifiers: ["Shift"] });
+  for (const i of [0, 1, 2]) await expect(ticks.nth(i)).toBeChecked();
+  await expect(ticks.nth(3)).not.toBeChecked();
+  await expect(all).toBeChecked({ indeterminate: true });
   const settles: Request[] = [],
     removes: Request[] = [];
   page.on("request", (r) => {
@@ -601,7 +611,7 @@ test("puts a refused choice back next, saying why, to choose again", async ({
   await page.keyboard.press("s");
   await expect(heading(page)).toContainText(first);
   await expect(card(page).getByRole("alert")).toHaveText(
-    "Couldn’t save it: this claim reads differently now; reload the review and decide on what it says Choose again.",
+    "Couldn’t save it. This claim reads differently now; reload the review and decide on what it says. Choose again.",
   );
   const again = page.waitForResponse((r) => isBatch(r.request()));
   await page.keyboard.press("1");
