@@ -7475,23 +7475,15 @@ function shopifyShop(typed: string): string {
   return /^[a-z0-9][a-z0-9-]{0,61}\.myshopify\.com$/.test(host) ? host : "";
 }
 
-// shopify.go's Prepare: the store's permanent domain from its bare name,
-// its myshopify.com domain, or a URL of it or of its admin; the Client ID
-// trimmed; and a secret with no space, whose prefix only catches a field
-// swapped (an access token as a Client secret, a Client secret alone).
-function prepareShopify(
+function shopifyStoreSettings(
   raw: ShopifyConnectorConfig,
-  workspaceId: string,
-): Source | SourceError {
-  const refuse = invalid(
+): { shop: string; historyStart: string } | SourceError {
+  const shop = shopifyShop(String(raw.shop || ""));
+  if (!shop)
+    return invalid(
       "enter the store's myshopify.com domain, such as acme.myshopify.com (Settings › Domains), not a custom domain",
-    ),
-    shop = shopifyShop(String(raw.shop || "")),
-    clientId = String(raw.clientId || "").trim(),
-    secret = String(raw.apiKey || "").trim(),
-    // shopify.go's shopifySpace: a space or control character.
-    spaced = (t: string) => [...t].some((c) => c <= " " || c === "\x7f");
-  if (!shop) return refuse;
+    );
+
   const today = new Date();
   const historyStart =
     String(raw.historyStart || "").trim() || isoDay(yearsBack(today, 2));
@@ -7506,6 +7498,23 @@ function prepareShopify(
     return invalid(
       "the Shopify sessions history start must be a date from 2022-10-01 to today (UTC), in YYYY-MM-DD format",
     );
+  return { shop, historyStart };
+}
+
+// shopify.go's Prepare: the store's permanent domain from its bare name,
+// its myshopify.com domain, or a URL of it or of its admin; the Client ID
+// trimmed; and a secret with no space, whose prefix only catches a field
+// swapped (an access token as a Client secret, a Client secret alone).
+function prepareShopify(
+  raw: ShopifyConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const store = shopifyStoreSettings(raw);
+  if ("message" in store) return store;
+  const clientId = String(raw.clientId || "").trim(),
+    secret = String(raw.apiKey || "").trim(),
+    // shopify.go's shopifySpace: a space or control character.
+    spaced = (t: string) => [...t].some((c) => c <= " " || c === "\x7f");
   if (spaced(clientId))
     return invalid(
       "the Client ID has a space in it: copy it again from the app's Settings in the Dev Dashboard",
@@ -7530,14 +7539,45 @@ function prepareShopify(
     kind: "shopify",
     settings: {
       shopify: {
-        shop,
-        historyStart,
+        ...store,
         ...(clientId ? { clientId } : {}),
       },
     },
     secret,
     workspaceId,
   };
+}
+
+function shopifyUnavailableTables(secret: string): Map<string, string> {
+  const why = new Map<string, string>(),
+    lack = (reason: string, ...tables: string[]) =>
+      tables.forEach((t) => why.has(t) || why.set(t, reason));
+  if (secret.includes("noscope")) {
+    lack(shopifyLacks("read_returns"), "returns", "return_lines");
+    lack(shopifyLacks("read_inventory"), "inventory_items", "inventory_levels");
+    lack(
+      shopifyLacks("read_shopify_payments_payouts"),
+      "payouts",
+      "balance_transactions",
+    );
+  }
+  if (secret.includes("noprotected"))
+    lack(SHOPIFY_PROTECTED, ...shopifyOrderTables, "customers");
+  if (secret.includes("nopayments"))
+    lack(
+      "the store doesn't use Shopify Payments",
+      "payouts",
+      "balance_transactions",
+      "disputes",
+    );
+  if (!secret.includes("withreports"))
+    lack(shopifyLacks("read_reports"), "daily_sessions");
+  else if (secret.includes("noprotected"))
+    lack(
+      "Shopify denied the sessions report: it requires read_reports and Level 2 protected customer data access",
+      "daily_sessions",
+    );
+  return why;
 }
 
 // shopify.go's Discover, in its words: a secret containing "bad" is
@@ -7578,34 +7618,7 @@ function discoverShopify(
       "this Shopify app has none of the access scopes Helix reads with; add read_orders, read_customers, read_products or read_reports to the app's version, release it, then test again",
     );
   if (secret.includes("nobulk")) return refused(SHOPIFY_BULK_OFF);
-  const why = new Map<string, string>(),
-    lack = (reason: string, ...tables: string[]) =>
-      tables.forEach((t) => why.has(t) || why.set(t, reason));
-  if (secret.includes("noscope")) {
-    lack(shopifyLacks("read_returns"), "returns", "return_lines");
-    lack(shopifyLacks("read_inventory"), "inventory_items", "inventory_levels");
-    lack(
-      shopifyLacks("read_shopify_payments_payouts"),
-      "payouts",
-      "balance_transactions",
-    );
-  }
-  if (secret.includes("noprotected"))
-    lack(SHOPIFY_PROTECTED, ...shopifyOrderTables, "customers");
-  if (secret.includes("nopayments"))
-    lack(
-      "the store doesn't use Shopify Payments",
-      "payouts",
-      "balance_transactions",
-      "disputes",
-    );
-  if (!secret.includes("withreports"))
-    lack(shopifyLacks("read_reports"), "daily_sessions");
-  else if (secret.includes("noprotected"))
-    lack(
-      "Shopify denied the sessions report: it requires read_reports and Level 2 protected customer data access",
-      "daily_sessions",
-    );
+  const why = shopifyUnavailableTables(secret);
   const d = apiDiscovery(
     shopifyTables(),
     Object.fromEntries(

@@ -3032,6 +3032,18 @@ function databaseOf(
         : undefined;
 }
 
+function shopifyFormFromConfig(
+  form: Extract<ConnectionForm, { kind: "shopify" }>,
+  settings: ShopifyConnectorConfig,
+): ConnectionForm {
+  return {
+    ...form,
+    shop: settings.shop || "",
+    clientId: settings.clientId || "",
+    historyStart: settings.historyStart || "",
+  };
+}
+
 /**
  * A stored connector's settings as its form, for editing. The credential
  * never comes back from the WFE, so it starts blank: left blank, the WFE keeps
@@ -3273,15 +3285,11 @@ export function formFromConfig(
       const c = (config as { convex: ConvexConnectorConfig }).convex;
       return { ...form, deploymentUrl: c.deploymentUrl || "" };
     }
-    case "shopify": {
-      const s = (config as { shopify: ShopifyConnectorConfig }).shopify;
-      return {
-        ...form,
-        shop: s.shop || "",
-        clientId: s.clientId || "",
-        historyStart: s.historyStart || "",
-      };
-    }
+    case "shopify":
+      return shopifyFormFromConfig(
+        form,
+        (config as { shopify: ShopifyConnectorConfig }).shopify,
+      );
     case "google_ads": {
       const g = (config as { googleAds: GoogleAdsConnectorConfig }).googleAds;
       return {
