@@ -31,7 +31,7 @@ import {
   cancelPlanSteps,
   generationLive,
   makeCurrentAndLoad,
-  newestVersionOf,
+  newestFinishedVersionOf,
   ontologyVersion,
   planStepPartition,
   planStepRefusal,
@@ -59,9 +59,9 @@ import { manages } from "./workspaces";
 // them, as the WFE's access rules deny them).
 //
 // The mock stores plans (state.ontologyPlans): the agent's proposal for an
-// ontology with no version (plans:propose queues a planning generation in
-// ./ontology.ts, which stores its plan, proposed, when it succeeds:
-// storeProposedPlan), and a person's plan over a split newest version
+// ontology with no finished version (plans:propose queues a planning
+// generation in ./ontology.ts, which stores its plan, proposed, when it
+// succeeds: storeProposedPlan), and a person's plan over a split newest finished version
 // (Add or Redraft, POST .../plans), checked as the backend checks it
 // (expanded, then validated: the first problem is INVALID_ARGUMENT in its
 // words) and estimated at the default rates (the mock measures none). A
@@ -694,10 +694,13 @@ function confirm(
     return fail("INVALID_ARGUMENT", "max_usd_micros must be positive");
   if (generationLive(p.ontologyId!))
     return fail("FAILED_PRECONDITION", DRAFT_LIVE_MESSAGE);
-  if ((newestVersionOf(p.ontologyId!)?.id || "") !== (p.baseVersionId || ""))
+  if (
+    (newestFinishedVersionOf(p.ontologyId!)?.id || "") !==
+    (p.baseVersionId || "")
+  )
     return fail(
       "FAILED_PRECONDITION",
-      "a newer version exists; reopen the plan on it",
+      "this plan isn't over the newest finished version: start a new plan on that one",
     );
   const working: StoredPlan = {
     ...p,
@@ -910,7 +913,7 @@ export const ontologyPlanRoutes: MockRoute[] = [
           "INVALID_ARGUMENT",
           "connector_ids must be empty with no_connectors",
         );
-      const newest = newestVersionOf(o.id);
+      const newest = newestFinishedVersionOf(o.id);
       if (newest && !newest.subgraphs.length)
         return foundryPrecondition(
           m.workspaceId,
@@ -960,11 +963,11 @@ export const ontologyPlanRoutes: MockRoute[] = [
       const plan = body.plan;
       if (!plan || !Array.isArray(plan.entries))
         return fail("INVALID_ARGUMENT", "plan is required");
-      const newest = newestVersionOf(o.id);
+      const newest = newestFinishedVersionOf(o.id);
       if (!newest)
         return fail(
           "FAILED_PRECONDITION",
-          "this ontology has no version yet: have the agent propose a plan, or draft it whole",
+          "this ontology has no finished version yet: have the agent propose a plan, or draft it whole",
         );
       if (!newest.subgraphs.length)
         return foundryPrecondition(

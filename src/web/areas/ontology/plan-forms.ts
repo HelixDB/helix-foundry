@@ -6,6 +6,7 @@ import {
   piecesSet,
 } from "../data/model";
 import { andList, fileRead, readKindOf, setLabel } from "../documents/model";
+import type { FinishedBase } from "./finished-base";
 import {
   expandPlan,
   sourceKey,
@@ -26,18 +27,19 @@ import type * as subgraphs from "./subgraphs";
 
 /**
  * How Generate drafts: the whole ontology at once (`draft`), a plan the
- * agent proposes for an ontology with no version (`plan`), or one subgraph
- * added to, or redrafted in, a split newest version (`add`, `redraft`).
+ * agent proposes for an ontology with no finished version (`plan`), or one
+ * subgraph added to, or redrafted in, a split one (`add`, `redraft`).
  */
 export type GenerateMode = "draft" | "plan" | "add" | "redraft";
 
 /**
- * Which modes Generate offers, by the ontology's newest version: none
- * while the deployment doesn't draft subgraphs (`off`, also for a grantee,
- * who isn't told), nothing yet while the versions are read (`loading`);
- * One draft or Plan subgraphs with no version (`first`); with a split
- * newest version, One draft, Add or Redraft (`split`); with an unsplit one,
- * Plan subgraphs disabled until it is split (`unsplit`).
+ * Which modes Generate offers, by the ontology's newest finished
+ * version (FinishedBase): none while the deployment doesn't draft subgraphs
+ * (`off`, also for a grantee, who isn't told), nothing yet while the
+ * versions are read (`loading`); One draft or Plan subgraphs with no
+ * finished version (`first`); with a split one, One draft, Add or Redraft
+ * (`split`); with an unsplit one, Plan subgraphs disabled until it is split
+ * (`unsplit`).
  */
 export type GenerateModes =
   | { kind: "off" }
@@ -47,43 +49,48 @@ export type GenerateModes =
   | { kind: "split"; versionId: string };
 
 /**
- * The ontology's newest version, by its number: what a plan is made over,
- * as the backend takes it (not the current one). Undefined for none.
+ * Why a plan doesn't start from the ontology's newest version: that one, or
+ * several, stopped before they finished. Undefined when none did.
  *
  * @example
- * newestVersion([{ id: "a", version: 1 }, { id: "b", version: 3 }])?.id; // "b"
- * newestVersion([]); // undefined
+ * stoppedText({ version: { id: "a", version: 2 }, stopped: [{ id: "b", version: 3 }] });
+ * // "Version 3 stopped before it finished, so this builds on version 2, the newest finished one."
+ * stoppedText({ version: null, stopped: [{ id: "a", version: 1 }] });
+ * // "Version 1 stopped before it finished, so a plan starts from your sources, as a first draft does."
  */
-export function newestVersion<V extends Pick<wfe.OntologyVersion, "version">>(
-  versions: readonly V[],
-): V | undefined {
-  return versions.reduce<V | undefined>(
-    (newest, v) =>
-      !newest || (v.version || 0) > (newest.version || 0) ? v : newest,
-    undefined,
-  );
+export function stoppedText({
+  version,
+  stopped,
+}: FinishedBase): string | undefined {
+  if (!stopped.length) return undefined;
+  const numbers = stopped.map((v) => String(v.version || 0)).reverse();
+  return `${numbers.length > 1 ? "Versions" : "Version"} ${andList(numbers)} stopped before ${numbers.length > 1 ? "they" : "it"} finished, so ${
+    version
+      ? `this builds on version ${version.version || 0}, the newest finished one`
+      : "a plan starts from your sources, as a first draft does"
+  }.`;
 }
 
 /**
  * Generate's modes for an ontology (GenerateModes): `subgraphPlans` is the
- * ontology list's flag, `versions` its versions (undefined while read).
+ * ontology list's flag, `base` its FinishedBase (undefined while read).
  *
  * @example
- * generateModes(true, []); // { kind: "first" }
- * generateModes(true, [{ id: "v", version: 1, subgraphs: [{ name: "core" }] }]); // { kind: "split", versionId: "v" }
- * generateModes(false, []); // { kind: "off" }
+ * generateModes(true, { version: null, stopped: [] }); // { kind: "first" }
+ * generateModes(true, { version: { id: "v", subgraphs: [{ name: "core" }] }, stopped: [] }); // { kind: "split", versionId: "v" }
+ * generateModes(false, undefined); // { kind: "off" }
  */
 export function generateModes(
   subgraphPlans: boolean | undefined,
-  versions: readonly wfe.OntologyVersion[] | undefined,
+  base: FinishedBase | undefined,
 ): GenerateModes {
   if (!subgraphPlans) return { kind: "off" };
-  if (!versions) return { kind: "loading" };
-  const newest = newestVersion(versions);
-  if (!newest) return { kind: "first" };
-  return newest.subgraphs?.length
-    ? { kind: "split", versionId: newest.id }
-    : { kind: "unsplit", versionId: newest.id };
+  if (!base) return { kind: "loading" };
+  if (!base.version) return { kind: "first" };
+  return {
+    kind: base.version.subgraphs?.length ? "split" : "unsplit",
+    versionId: base.version.id,
+  };
 }
 
 /** What each mode is called on Generate's control. */
@@ -347,7 +354,7 @@ export type SubgraphForm =
     };
 
 /**
- * The one-entry plan a form makes over `base` (the newest version's
+ * The one-entry plan a form makes over `base` (the newest finished version's
  * subgraphs, planBaseOf): a new subgraph drafted, or one redrafted, which
  * keeps its description and uses as the version has them. Names and goal
  * trimmed; an empty goal is left out.

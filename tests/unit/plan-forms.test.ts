@@ -7,18 +7,22 @@ import {
   MODE_WORDS,
   modeChoices,
   modeOf,
-  newestVersion,
   planSourceOptions,
   proposalState,
   REDRAFT_DECISIONS,
   REDRAFT_LIMIT,
   redraftedAfter,
   redraftReads,
+  stoppedText,
   subgraphFormProblems,
   subgraphPlanDraft,
   withNamed,
   type SubgraphForm,
 } from "@/web/areas/ontology/plan-forms";
+import {
+  finishedBase,
+  versionFinished,
+} from "@/web/areas/ontology/finished-base";
 import type { BaseSubgraph } from "@/web/areas/ontology/plan-model";
 import type * as subgraphs from "@/web/areas/ontology/subgraphs";
 
@@ -36,35 +40,28 @@ const version = (
 });
 
 describe("Generate's modes", () => {
+  const over = (v: wfe.OntologyVersion | null) => ({ version: v, stopped: [] });
+
   it("offers nothing while the deployment doesn't plan or the versions are read", () => {
-    expect(generateModes(false, [])).toEqual({ kind: "off" });
-    expect(generateModes(undefined, [])).toEqual({ kind: "off" });
+    expect(generateModes(false, over(null))).toEqual({ kind: "off" });
+    expect(generateModes(undefined, over(null))).toEqual({ kind: "off" });
     expect(generateModes(true, undefined)).toEqual({ kind: "loading" });
-    // No version yet: the ontology's first draft.
-    expect(generateModes(true, [])).toEqual({ kind: "first" });
+    // No finished version yet: a plan starts from the sources.
+    expect(generateModes(true, over(null))).toEqual({ kind: "first" });
     expect(modeChoices({ kind: "off" })).toEqual([]);
     expect(modeChoices({ kind: "loading" })).toEqual([]);
   });
 
-  it("reads the newest version by its number, not the first listed", () => {
-    expect(newestVersion([])).toBeUndefined();
-    expect(
-      newestVersion([version("a", 2), version("b", 5), version("c", 3)])?.id,
-    ).toBe("b");
-    // A version without a number counts as 0.
-    expect(newestVersion([version("a", undefined), version("b", 1)])?.id).toBe(
-      "b",
-    );
-    expect(newestVersion([version("a", 1), version("b", undefined)])?.id).toBe(
-      "a",
-    );
-    expect(
-      generateModes(true, [version("old", 1, true), version("new", 2)]),
-    ).toEqual({ kind: "unsplit", versionId: "new" });
-    expect(
-      generateModes(true, [version("old", 1), version("new", 2, true)]),
-    ).toEqual({ kind: "split", versionId: "new" });
-    expect(generateModes(true, [{ id: "x", version: 1 }])).toEqual({
+  it("follows whether the newest finished version is split", () => {
+    expect(generateModes(true, over(version("a", 1, true)))).toEqual({
+      kind: "split",
+      versionId: "a",
+    });
+    expect(generateModes(true, over(version("a", 1)))).toEqual({
+      kind: "unsplit",
+      versionId: "a",
+    });
+    expect(generateModes(true, over({ id: "x", version: 1 }))).toEqual({
       kind: "unsplit",
       versionId: "x",
     });
@@ -554,5 +551,89 @@ describe("a planning generation's page", () => {
     expect(
       proposalState(g("ONTOLOGY_GENERATION_STATUS_RUNNING", { kind: "split" })),
     ).toEqual({ kind: "failed", error: "This proposal names no version." });
+  });
+});
+
+describe("the version a plan builds on", () => {
+  const draft = (
+    id: string,
+    n: number | undefined,
+    status?: string,
+  ): wfe.OntologyVersion => ({
+    ...version(id, n),
+    format: "ONTOLOGY_FORMAT_AGENT_BUNDLE",
+    ...(status ? { definition: { status } } : {}),
+  });
+  // Lists leave definitions out: what each reads as, alone.
+  const base = async (...versions: wfe.OntologyVersion[]) => {
+    const read: string[] = [];
+    const found = await finishedBase(
+      versions.map(({ definition: _, ...listed }) => listed),
+      async (id) => {
+        read.push(id);
+        return versions.find((v) => v.id === id)!;
+      },
+    );
+    return {
+      version: found.version?.id ?? null,
+      stopped: found.stopped.map((v) => v.id),
+      read,
+    };
+  };
+
+  it("counts a hand-written version as finished, and a draft once it ended done", () => {
+    expect(versionFinished(version("a", 1))).toBe(true);
+    expect(versionFinished(draft("a", 1, "done"))).toBe(true);
+    expect(versionFinished(draft("a", 1, "budget_exhausted"))).toBe(false);
+    expect(versionFinished(draft("a", 1))).toBe(false);
+  });
+
+  it("is the newest by number, read alone, whatever order they are listed in", async () => {
+    expect(
+      await base(
+        draft("a", 2, "done"),
+        draft("c", 5, "done"),
+        draft("b", 3, "done"),
+      ),
+    ).toEqual({ version: "c", stopped: [], read: ["c"] });
+    // A version without a number counts as 0.
+    expect(
+      (await base(draft("a", undefined, "done"), draft("b", 1, "done")))
+        .version,
+    ).toBe("b");
+    expect(await base()).toEqual({ version: null, stopped: [], read: [] });
+  });
+
+  it("passes over newer drafts that stopped early, and is none when every one did", async () => {
+    expect(
+      await base(
+        draft("d", 4, "budget_exhausted"),
+        draft("c", 3, "budget_exhausted"),
+        draft("b", 2, "done"),
+        draft("a", 1, "done"),
+      ),
+    ).toEqual({ version: "b", stopped: ["d", "c"], read: ["d", "c", "b"] });
+    expect(await base(draft("a", 1, "budget_exhausted"))).toEqual({
+      version: null,
+      stopped: ["a"],
+      read: ["a"],
+    });
+  });
+
+  it("says which versions a plan passes over, and what it builds on", () => {
+    expect(stoppedText({ version: version("a", 1), stopped: [] })).toBe(
+      undefined,
+    );
+    expect(
+      stoppedText({
+        version: version("a", 2),
+        stopped: [version("c", 4), version("b", 3)],
+      }),
+    ).toBe(
+      "Versions 3 and 4 stopped before they finished, so this builds on version 2, the newest finished one.",
+    );
+    expect(stoppedText({ version: null, stopped: [version("a", 1)] })).toBe(
+      "Version 1 stopped before it finished, so a plan starts from your sources, as a first draft does.",
+    );
   });
 });

@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import type {
   AdviseOntologyPlanRequest,
   CancelLoadResponse,
@@ -25,6 +26,7 @@ import type {
   OntologyPlan,
   OntologyPlanResponse,
   OntologyResponse,
+  OntologyVersion,
   OntologyVersionResponse,
   OntologyVersionSubgraphResponse,
   PlanAdvice,
@@ -45,6 +47,7 @@ import {
   type SampleJob,
 } from "../../analytics";
 import { api, ApiError, refusalOf } from "../../api";
+import { finishedBase } from "./finished-base";
 import { planReason } from "./plan-model";
 import { isSplitOff, readLoadMove } from "./split-model";
 import { watchJob } from "./watched-jobs";
@@ -199,6 +202,29 @@ export const ontologyQueries = {
       api<OntologyVersionResponse>(`${at(ws, o)}/versions/${enc(id)}`),
     // Versions are immutable; only isCurrent changes, through set-current.
     staleTime: 60_000,
+  }),
+  // What a new plan is made over (finished-base.ts): the versions listed,
+  // each read alone from the newest until a finished one. The key holds the
+  // newest listed, so a new version is read again.
+  finishedBase: (
+    ws: string,
+    o: string,
+    versions: readonly OntologyVersion[],
+  ) => ({
+    queryKey: [
+      ws,
+      "ontology",
+      o,
+      "finished-base",
+      Math.max(0, ...versions.map((v) => v.version || 0)),
+    ],
+    queryFn: ({ client }: { client: QueryClient }) =>
+      finishedBase(versions, async (id) => {
+        const { version } = await client.fetchQuery(
+          ontologyQueries.version(ws, o, id),
+        );
+        return version!;
+      }),
   }),
   generations: (ws: string, o: string) => ({
     queryKey: [ws, "ontology", o, "generations"],
@@ -822,9 +848,9 @@ export const verifyOntologySubgraph = async (
 };
 
 /**
- * Stores a person's plan over the ontology's newest version (Add or Redraft
- * a subgraph), proposed: it replaces a proposed plan, and is refused while
- * one runs or holds.
+ * Stores a person's plan over the ontology's newest finished version (Add or
+ * Redraft a subgraph), proposed: it replaces a proposed plan, and is
+ * refused while one runs or holds.
  */
 export const createOntologyPlan = async (
   ws: string,
