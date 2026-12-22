@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"time"
 )
 
 // Pair is one row's identity and content: Key hashes the primary key's
@@ -691,7 +692,13 @@ func Merge(prevPath string, set *ChangeSet, w *Writer, batch *BatchWriter, versi
 		if !c.delete && version != "" {
 			c.version = fields[version]
 		}
-		last[hashKey(values)] = c
+		k := hashKey(values)
+		if version != "" {
+			if prev, ok := last[k]; ok && olderVersion(c.version, prev.version) {
+				continue
+			}
+		}
+		last[k] = c
 	}
 	if err := scanner.Err(); err != nil {
 		return Counts{}, fmt.Errorf("read change set: %w", err)
@@ -790,12 +797,29 @@ func Merge(prevPath string, set *ChangeSet, w *Writer, batch *BatchWriter, versi
 	return counts, nil
 }
 
-// olderVersion reports a change version below the stored one. A missing or
-// non-numeric version on either side never counts as older.
+// olderVersion reports a change version below the stored one, comparing either
+// JSON numbers or JSON-encoded RFC 3339 timestamps. A missing or unrecognized
+// version on either side never counts as older.
 func olderVersion(change, stored json.RawMessage) bool {
-	a, errA := strconv.ParseFloat(string(change), 64)
-	b, errB := strconv.ParseFloat(string(stored), 64)
-	return errA == nil && errB == nil && a < b
+	if a, errA := strconv.ParseInt(string(change), 10, 64); errA == nil {
+		if b, errB := strconv.ParseInt(string(stored), 10, 64); errB == nil {
+			return a < b
+		}
+	}
+	if a, errA := strconv.ParseFloat(string(change), 64); errA == nil {
+		if b, errB := strconv.ParseFloat(string(stored), 64); errB == nil {
+			return a < b
+		}
+	}
+	var sa, sb string
+	if json.Unmarshal(change, &sa) == nil && json.Unmarshal(stored, &sb) == nil {
+		if ta, errA := time.Parse(time.RFC3339Nano, sa); errA == nil {
+			if tb, errB := time.Parse(time.RFC3339Nano, sb); errB == nil {
+				return ta.Before(tb)
+			}
+		}
+	}
+	return false
 }
 
 // maxSpoolLine bounds one spooled change; a row past it is refused.
