@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"math"
 	"slices"
@@ -16,7 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/helixdb/helix-foundry/backend/connector"
+	"github.com/helixdb/helix-foundry/backend/ontologyplan"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
@@ -111,6 +110,12 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 			return nil, err
 		}
 	}
+	// A running plan's own step is the live generation: say the plan holds it.
+	if s.deps.Cfg.Foundry.Ontology.SplitSubgraphs {
+		if err := s.refuseRunningPlan(ctx, o); err != nil {
+			return nil, err
+		}
+	}
 	// Refused before the tables are read; Enqueue still refuses one that races in.
 	switch _, err := s.deps.DB.GetActiveOntologyGeneration(ctx, o.ID); {
 	case err == nil:
@@ -121,120 +126,13 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 	if from := req.GetContinueGenerationId(); from != "" {
 		return s.continueGeneration(ctx, o, from, req)
 	}
-	connectors, err := s.deps.DB.ListConnectors(ctx, ws)
+	input, err := s.draftSources(ctx, ws, draftSelection{
+		connectorIDs: req.GetConnectorIds(), setIDs: req.GetDocumentSetIds(), noConnectors: req.GetNoConnectors(), eventSources: req.GetEventSources(),
+	})
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list connectors: %v", err)
+		return nil, err
 	}
-	byID := map[string]*foundrymodel.Connector{}
-	for _, c := range connectors {
-		byID[c.ID] = c
-	}
-	for _, want := range req.GetConnectorIds() {
-		switch c, ok := byID[want]; {
-		case !ok:
-			return nil, status.Errorf(codes.NotFound, "connector %s not found", want)
-		case foundrymodel.TakesPieces(c.Kind):
-			return nil, status.Errorf(codes.InvalidArgument, "connector %s is an API source: choose it in event_sources, with a mode", want)
-		}
-	}
-	gen := &foundrymodel.OntologyGeneration{ID: id.New(), WorkspaceID: ws, OntologyID: o.ID}
-	for _, c := range connectors {
-		if foundrymodel.TakesPieces(c.Kind) || req.GetNoConnectors() || len(req.GetConnectorIds()) > 0 && !slices.Contains(req.GetConnectorIds(), c.ID) {
-			continue
-		}
-		tables, err := s.deps.DB.ListConnectorTables(ctx, ws, c.ID)
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "list connector %s tables: %v", c.ID, err)
-		}
-		for _, t := range tables {
-			gen.Input.Tables = append(gen.Input.Tables, foundrymodel.OntologyGenerationTable{ConnectorID: c.ID, Table: t.TableName, SyncID: t.SyncID})
-		}
-	}
-	sets, err := s.deps.DB.ListFoundryDocumentSets(ctx, ws)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list document sets: %v", err)
-	}
-	// wanted are the sets the generation reads: those chosen, and the own set
-	// of each source it extracts.
-	wanted := slices.Clone(req.GetDocumentSetIds())
-	picked := map[string]bool{}
-	for _, pick := range req.GetEventSources() {
-		c, ok := byID[pick.GetConnectorId()]
-		switch {
-		case !ok:
-			return nil, status.Errorf(codes.NotFound, "connector %s not found", pick.GetConnectorId())
-		case !foundrymodel.TakesPieces(c.Kind):
-			return nil, status.Errorf(codes.InvalidArgument, "connector %s is not an API source: choose it in connector_ids", c.ID)
-		case picked[c.ID]:
-			return nil, status.Errorf(codes.InvalidArgument, "event_sources names the API source %s twice", c.ID)
-		}
-		picked[c.ID] = true
-		switch pick.GetMode() {
-		case foundryv1.FoundryEventSourceMode_FOUNDRY_EVENT_SOURCE_MODE_STRUCTURED:
-			tables, err := s.deps.DB.ListConnectorTables(ctx, ws, c.ID)
-			if err != nil {
-				return nil, status.Errorf(codes.Internal, "list connector %s tables: %v", c.ID, err)
-			}
-			// A sync over no batches publishes an empty table, so a table alone
-			// is not enough: the draft needs rows to map.
-			i := slices.IndexFunc(tables, func(t *foundrymodel.ConnectorTable) bool { return t.TableName == "events" && t.RowCount > 0 })
-			if i < 0 {
-				return nil, status.Errorf(codes.FailedPrecondition,
-					"the API source %q has no pieces in its table yet: send some, and wait for its first sync (about a minute)", c.Name)
-			}
-			gen.Input.Tables = append(gen.Input.Tables, foundrymodel.OntologyGenerationTable{ConnectorID: c.ID, Table: tables[i].TableName, SyncID: tables[i].SyncID})
-		case foundryv1.FoundryEventSourceMode_FOUNDRY_EVENT_SOURCE_MODE_EXTRACTION:
-			var stored struct {
-				TextField string `json:"text_field"`
-			}
-			if err := json.Unmarshal(c.Config, &stored); err != nil {
-				return nil, status.Errorf(codes.Internal, "read API source %s settings: %v", c.ID, err)
-			}
-			if stored.TextField == "" {
-				return nil, status.Errorf(codes.FailedPrecondition, "the API source %q has no text field: choose the field that holds each piece's text "+
-					"on its page in Foundry, then wait for its next sync", c.Name)
-			}
-			// A source's set appears with its first document, and a sync after
-			// its text field is cleared empties it.
-			i := slices.IndexFunc(sets, func(set *foundrymodel.FoundryDocumentSet) bool {
-				return set.Owner != nil && set.Owner.ConnectorID == c.ID && set.Owner.Stream == connector.EventsStream
-			})
-			if i < 0 || sets[i].Documents == 0 {
-				return nil, status.Errorf(codes.FailedPrecondition,
-					"the API source %q has no pieces as documents yet: send some, and wait for its next sync (about a minute)", c.Name)
-			}
-			wanted = append(wanted, sets[i].ID)
-		default:
-			return nil, status.Errorf(codes.InvalidArgument, "choose how this ontology reads the API source %s: structured mappings or entity extraction", c.ID)
-		}
-	}
-	for _, want := range req.GetDocumentSetIds() {
-		i := slices.IndexFunc(sets, func(set *foundrymodel.FoundryDocumentSet) bool { return set.ID == want })
-		switch {
-		case i < 0:
-			return nil, status.Errorf(codes.NotFound, "document set %s not found", want)
-		case sets[i].Owner != nil && foundrymodel.TakesPieces(sets[i].Owner.ConnectorKind):
-			return nil, status.Errorf(codes.InvalidArgument,
-				"document set %s holds the API source %s's pieces: choose that source in event_sources with mode extraction", want, sets[i].Owner.ConnectorID)
-		}
-	}
-	for _, set := range sets {
-		if slices.Contains(wanted, set.ID) {
-			gen.Input.DocumentSetIDs = append(gen.Input.DocumentSetIDs, set.ID)
-		}
-	}
-	// The agent's turn is sized for a workspace's maxDocumentSets sets; one
-	// that inherited more from its ontologies picks among them.
-	if len(gen.Input.DocumentSetIDs) > maxDocumentSets {
-		return nil, status.Errorf(codes.InvalidArgument, "a generation reads at most %d document sets; choose fewer", maxDocumentSets)
-	}
-	files, err := s.deps.DB.ListReadFoundryTableDocuments(ctx, ws, gen.Input.DocumentSetIDs)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list table files: %v", err)
-	}
-	for _, f := range files {
-		gen.Input.Documents = append(gen.Input.Documents, foundrymodel.OntologyGenerationDocument{ID: f.ID, SetID: f.SetID})
-	}
+	gen := &foundrymodel.OntologyGeneration{ID: id.New(), WorkspaceID: ws, OntologyID: o.ID, Input: input}
 	if name := req.GetSample(); name != "" {
 		for _, t := range sample.Tables {
 			if !slices.ContainsFunc(gen.Input.Tables, func(g foundrymodel.OntologyGenerationTable) bool { return g.Table == t }) {
@@ -243,21 +141,8 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 		}
 		gen.Input.Sample = name
 	}
-	tables := len(gen.Input.Tables) + len(gen.Input.Documents)
-	if tables == 0 {
-		text, err := s.deps.DB.CountReadableFoundryTextDocuments(ctx, ws, gen.Input.DocumentSetIDs)
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "count documents: %v", err)
-		}
-		if text == 0 {
-			return nil, status.Error(codes.FailedPrecondition, "connect your data or upload documents first: a generation reads at least one synced table, "+
-				"one CSV, TSV, JSON, JSONL or Parquet file that has been read, or one document set holding Markdown, MDX, text, a WebVTT transcript or a PDF whose text has been read")
-		}
-	}
-	if limit := s.deps.Cfg.Foundry.Ontology.MaxTables; limit > 0 && tables > limit {
-		return nil, status.Errorf(codes.InvalidArgument,
-			"these connectors and sets have %d tables (%d synced, %d files) and one generation covers at most %d; choose fewer connectors or sets",
-			tables, len(gen.Input.Tables), len(gen.Input.Documents), limit)
+	if err := s.checkDraftSize(ctx, ws, gen.Input); err != nil {
+		return nil, err
 	}
 	if o.CurrentVersionID != nil {
 		gen.Input.BaseVersionID = *o.CurrentVersionID
@@ -284,6 +169,8 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 	perHour := s.deps.Cfg.Foundry.Ontology.PerHour
 	err = s.deps.DB.EnqueueOntologyGeneration(ctx, gen, perHour)
 	switch {
+	case errors.Is(err, foundrystore.ErrPlanLive):
+		return nil, planLive(ws)
 	case errors.Is(err, foundrystore.ErrConflict):
 		return nil, status.Error(codes.AlreadyExists, generationLive)
 	case errors.Is(err, foundrystore.ErrLimitExceeded):
@@ -313,10 +200,135 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 	return s.ontologyGenerationResponse(ctx, o.ID, gen.ID, false)
 }
 
+// draftSelection is what a draft is asked to read: GenerateOntology's
+// connector_ids (every connector that isn't an API source when empty, none
+// with noConnectors), document_set_ids and event_sources.
+type draftSelection struct {
+	connectorIDs []string
+	setIDs       []string
+	noConnectors bool
+	eventSources []*foundryv1.FoundryEventSourcePick
+}
+
+// draftSources resolves sel into the input a draft reads, as
+// GenerateOntology documents it: the chosen connectors' synced tables, each
+// API source's table or set by its mode, the sets read and their read table
+// files. A source it can't read is its own status (sourceStatus).
+func (s *Service) draftSources(ctx context.Context, ws string, sel draftSelection) (foundrymodel.OntologyGenerationInput, error) {
+	var input foundrymodel.OntologyGenerationInput
+	connectors, err := s.deps.DB.ListConnectors(ctx, ws)
+	if err != nil {
+		return input, status.Errorf(codes.Internal, "list connectors: %v", err)
+	}
+	byID := map[string]*foundrymodel.Connector{}
+	for _, c := range connectors {
+		byID[c.ID] = c
+	}
+	for _, want := range sel.connectorIDs {
+		switch c, ok := byID[want]; {
+		case !ok:
+			return input, status.Errorf(codes.NotFound, "connector %s not found", want)
+		case foundrymodel.TakesPieces(c.Kind):
+			return input, status.Errorf(codes.InvalidArgument, "connector %s is an API source: choose it in event_sources, with a mode", want)
+		}
+	}
+	for _, c := range connectors {
+		if foundrymodel.TakesPieces(c.Kind) || sel.noConnectors || len(sel.connectorIDs) > 0 && !slices.Contains(sel.connectorIDs, c.ID) {
+			continue
+		}
+		tables, err := s.deps.DB.ListConnectorTables(ctx, ws, c.ID)
+		if err != nil {
+			return input, status.Errorf(codes.Internal, "list connector %s tables: %v", c.ID, err)
+		}
+		for _, t := range tables {
+			input.Tables = append(input.Tables, foundrymodel.OntologyGenerationTable{ConnectorID: c.ID, Table: t.TableName, SyncID: t.SyncID})
+		}
+	}
+	sets, err := s.deps.DB.ListFoundryDocumentSets(ctx, ws)
+	if err != nil {
+		return input, status.Errorf(codes.Internal, "list document sets: %v", err)
+	}
+	// wanted are the sets the generation reads: those chosen, and the own set
+	// of each source it extracts.
+	wanted := slices.Clone(sel.setIDs)
+	picked := map[string]bool{}
+	for _, pick := range sel.eventSources {
+		c, ok := byID[pick.GetConnectorId()]
+		switch {
+		case !ok:
+			return input, status.Errorf(codes.NotFound, "connector %s not found", pick.GetConnectorId())
+		case !foundrymodel.TakesPieces(c.Kind):
+			return input, status.Errorf(codes.InvalidArgument, "connector %s is not an API source: choose it in connector_ids", c.ID)
+		case picked[c.ID]:
+			return input, status.Errorf(codes.InvalidArgument, "event_sources names the API source %s twice", c.ID)
+		}
+		picked[c.ID] = true
+		switch pick.GetMode() {
+		case foundryv1.FoundryEventSourceMode_FOUNDRY_EVENT_SOURCE_MODE_STRUCTURED:
+			table, err := ontologyplan.EventSourceTable(ctx, s.deps.DB, c)
+			if err != nil {
+				return input, sourceStatus(err)
+			}
+			input.Tables = append(input.Tables, table)
+		case foundryv1.FoundryEventSourceMode_FOUNDRY_EVENT_SOURCE_MODE_EXTRACTION:
+			set, err := ontologyplan.EventSourceSet(c, sets)
+			if err != nil {
+				return input, sourceStatus(err)
+			}
+			wanted = append(wanted, set)
+		default:
+			return input, status.Errorf(codes.InvalidArgument, "choose how this ontology reads the API source %s: structured mappings or entity extraction", c.ID)
+		}
+	}
+	for _, want := range sel.setIDs {
+		if _, err := ontologyplan.DraftSet(sets, want); err != nil {
+			return input, sourceStatus(err)
+		}
+	}
+	if input.DocumentSetIDs, err = ontologyplan.ReadSets(sets, wanted); err != nil {
+		return input, sourceStatus(err)
+	}
+	files, err := s.deps.DB.ListReadFoundryTableDocuments(ctx, ws, input.DocumentSetIDs)
+	if err != nil {
+		return input, status.Errorf(codes.Internal, "list table files: %v", err)
+	}
+	for _, f := range files {
+		input.Documents = append(input.Documents, foundrymodel.OntologyGenerationDocument{ID: f.ID, SetID: f.SetID})
+	}
+	return input, nil
+}
+
+// checkDraftSize refuses a draft with nothing to read (no table, table file
+// or text document) or more tables and files than
+// foundry.ontology.max_tables.
+func (s *Service) checkDraftSize(ctx context.Context, ws string, input foundrymodel.OntologyGenerationInput) error {
+	tables := len(input.Tables) + len(input.Documents)
+	if tables == 0 {
+		text, err := s.deps.DB.CountReadableFoundryTextDocuments(ctx, ws, input.DocumentSetIDs)
+		if err != nil {
+			return status.Errorf(codes.Internal, "count documents: %v", err)
+		}
+		if text == 0 {
+			return status.Error(codes.FailedPrecondition, "connect your data or upload documents first: a generation reads at least one synced table, "+
+				"one CSV, TSV, JSON, JSONL or Parquet file that has been read, or one document set holding Markdown, MDX, text, a WebVTT transcript or a PDF whose text has been read")
+		}
+	}
+	if limit := s.deps.Cfg.Foundry.Ontology.MaxTables; limit > 0 && tables > limit {
+		return status.Errorf(codes.InvalidArgument,
+			"these connectors and sets have %d tables (%d synced, %d files) and one generation covers at most %d; choose fewer connectors or sets",
+			tables, len(input.Tables), len(input.Documents), limit)
+	}
+	return nil
+}
+
 // continueGeneration queues a generation that goes on from from's
 // stopped-early draft: the same sources, goal and title, the agent's turn
 // carried on from its state with a fresh budget. The store takes that state
 // from from as it queues the new one, so only one continue of it is ever
+// planStepNotContinuable refuses continuing a plan step's stopped draft
+// outside its plan.
+const planStepNotContinuable = "this draft was a step of a subgraph plan, which only its plan continues: start a new plan or generate again"
+
 // queued.
 func (s *Service) continueGeneration(ctx context.Context, o *foundrymodel.FoundryOntology, from string, req *foundryv1.GenerateOntologyRequest) (*foundryv1.OntologyGenerationResponse, error) {
 	if req.GetGoal() != "" || len(req.GetConnectorIds()) > 0 || len(req.GetDocumentSetIds()) > 0 || req.GetNoConnectors() ||
@@ -331,6 +343,10 @@ func (s *Service) continueGeneration(ctx context.Context, o *foundrymodel.Foundr
 		return nil, status.Errorf(codes.Internal, "get ontology generation: %v", err)
 	case !stopped.Continuable:
 		return nil, status.Error(codes.FailedPrecondition, notContinuable)
+	case stopped.Input.Plan != nil:
+		// A plan step drafts one subgraph over the plan's head: only its
+		// plan goes on from it (RunOntologyPlan's continue).
+		return nil, status.Error(codes.FailedPrecondition, planStepNotContinuable)
 	}
 	gen := &foundrymodel.OntologyGeneration{ID: id.New(), WorkspaceID: o.WorkspaceID, OntologyID: o.ID, Goal: stopped.Goal, Input: stopped.Input}
 	gen.Input.ContinueFrom, gen.Input.LoadWhenReady = stopped.ID, req.GetLoadWhenReady()
@@ -339,6 +355,8 @@ func (s *Service) continueGeneration(ctx context.Context, o *foundrymodel.Foundr
 	}
 	perHour := s.deps.Cfg.Foundry.Ontology.PerHour
 	switch err := s.deps.DB.EnqueueOntologyGeneration(ctx, gen, perHour); {
+	case errors.Is(err, foundrystore.ErrPlanLive):
+		return nil, planLive(o.WorkspaceID)
 	case errors.Is(err, foundrystore.ErrConflict):
 		return nil, status.Error(codes.AlreadyExists, generationLive)
 	case errors.Is(err, foundrystore.ErrLimitExceeded):
@@ -503,6 +521,16 @@ func (s *Service) CancelOntologyGeneration(ctx context.Context, req *foundryv1.C
 	return response, nil
 }
 
+// sourceStatus answers an error resolving a draft's sources: a source the
+// draft can't read with its own code and words, anything else as Internal.
+func sourceStatus(err error) error {
+	var refused *ontologyplan.SourceError
+	if errors.As(err, &refused) {
+		return status.Error(refused.Code, refused.Message)
+	}
+	return status.Errorf(codes.Internal, "%v", err)
+}
+
 func (s *Service) ontologyGenerationResponse(ctx context.Context, ontologyID, generationID string, evidence bool) (*foundryv1.OntologyGenerationResponse, error) {
 	gen, err := s.ontologyGeneration(ctx, ontologyID, generationID)
 	if err != nil {
@@ -556,7 +584,11 @@ var generationStopToProto = map[foundrymodel.OntologyGenerationStop]foundryv1.On
 }
 
 // ontologyGenerationToProto answers gen; without evidence (see loadEvidence),
-// a revision's result is withheld, as it measures the ontology's load. Its
+// a revision's result is withheld, as it measures the ontology's load, but
+// never a split's, which measures nothing. A plan's step names its plan,
+// entry, mode and subgraph (none for an exports revision, whose title names
+// it); a proposal its kind and, once made, its plan, and on a read of the
+// one generation the agent's proposal as it wrote it. Its
 // questions carry their answers once given; one waiting for them is
 // answered with defaults answerWait after they were asked. The agent's
 // session state never leaves.
@@ -577,10 +609,11 @@ func ontologyGenerationToProto(gen *foundrymodel.OntologyGeneration, evidence bo
 		out.Documents = append(out.Documents, &foundryv1.OntologyGenerationDocument{Id: d.ID, SetId: d.SetID})
 	}
 	if rev := gen.Input.Revise; rev != nil {
-		out.Revision = &foundryv1.OntologyRevision{ParentVersionId: rev.ParentVersionID, DryRun: rev.DryRun}
+		out.Revision = &foundryv1.OntologyRevision{ParentVersionId: rev.ParentVersionID, DryRun: rev.DryRun, Split: rev.Split()}
 		switch {
 		case len(gen.ReviseResult) == 0:
-		case evidence:
+		// A split's result measures no load: its findings are the plan's.
+		case evidence || rev.Split():
 			out.Revision.Result = &foundryv1.OntologyRevision_ResultJson{ResultJson: string(gen.ReviseResult)}
 		default:
 			out.Revision.Result = &foundryv1.OntologyRevision_ResultWithheld{ResultWithheld: true}
@@ -602,6 +635,20 @@ func ontologyGenerationToProto(gen *foundrymodel.OntologyGeneration, evidence bo
 		out.FinishedAt = timestamppb.New(*gen.FinishedAt)
 	}
 	out.Continuable, out.ContinuedFromGenerationId = gen.Continuable, gen.Input.ContinueFrom
+	if step := gen.Input.Plan; step != nil {
+		out.PlanStep = &foundryv1.OntologyGenerationPlanStep{PlanId: step.PlanID, Entry: int32(step.Entry), Mode: string(step.Mode)}
+		if scope := gen.Input.Scope; scope != nil {
+			out.PlanStep.Subgraph = scope.Subgraph
+		}
+	}
+	if p := gen.Input.Propose; p != nil {
+		out.Propose = &foundryv1.OntologyGenerationPropose{Kind: string(p.Kind), VersionId: p.VersionID}
+		if gen.ProposedPlanID != nil {
+			out.Propose.ProposedPlanId = *gen.ProposedPlanID
+		}
+	}
+	// Lists leave the proposal out; one generation's read carries it.
+	out.Proposal = string(gen.Proposal)
 	if p := gen.Progress; p != nil {
 		out.Progress = &foundryv1.OntologyGenerationProgress{
 			Phase: generationPhaseToProto[p.Phase], Steps: int32(p.Steps), MaxSteps: int32(p.MaxSteps), Usd: p.USD, MaxUsd: p.MaxUSD,

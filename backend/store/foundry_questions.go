@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const foundryQuestionColumns = `id, workspace_id, ontology_id, load_id, version_id, thread_id, question, focus, as_of, status, result, error,
+const foundryQuestionColumns = `id, workspace_id, ontology_id, load_id, version_id, thread_id, question, focus, as_of, scope, status, result, error,
        client_token, lease_owner, lease_until, attempts, next_attempt_at, max_usd_micros, reserved_micros, usd_micros,
        input_tokens, output_tokens, last_seq, asked_by_user_id, origin, created_at, started_at, finished_at,
        (SELECT CONCAT(g.principal_kind, ' ', g.principal_id) FROM foundry_question_grantees g WHERE g.question_id = foundry_questions.id),
@@ -54,6 +54,10 @@ func (s *mysqlDB) CreateFoundryQuestion(ctx context.Context, q *model.FoundryQue
 		return fmt.Errorf("foundry question limits must be positive")
 	}
 	if _, err := model.ParseFoundryQuestionOrigin(q.Origin.String()); err != nil {
+		return fmt.Errorf("foundry question %s: %w", q.ID, err)
+	}
+	scope, err := nullScope(q.Scope)
+	if err != nil {
 		return fmt.Errorf("foundry question %s: %w", q.ID, err)
 	}
 	return s.WithTx(ctx, func(txDB Store) error {
@@ -112,10 +116,10 @@ WHERE g.principal_kind=? AND g.principal_id=? AND q.workspace_id=?`,
 			}
 		}
 		_, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_questions
-  (id, workspace_id, ontology_id, load_id, version_id, thread_id, question, focus, as_of, status, client_token, max_usd_micros, asked_by_user_id,
-   origin)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)`,
-			q.ID, q.WorkspaceID, q.OntologyID, q.LoadID, q.VersionID, q.ThreadID, q.Question, nullJSON(q.Focus), nullDay(q.ValidAt),
+  (id, workspace_id, ontology_id, load_id, version_id, thread_id, question, focus, as_of, scope, status, client_token, max_usd_micros,
+   asked_by_user_id, origin)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)`,
+			q.ID, q.WorkspaceID, q.OntologyID, q.LoadID, q.VersionID, q.ThreadID, q.Question, nullJSON(q.Focus), nullDay(q.ValidAt), scope,
 			q.ClientToken, q.MaxUSDMicros, q.AskedByUserID, q.Origin.String())
 		if isDuplicateKey(err) {
 			return ErrConflict
@@ -284,6 +288,58 @@ ORDER BY created_at DESC, id DESC LIMIT ?`, args...)
 		out[i], out[j] = out[j], out[i]
 	}
 	return out, err
+}
+
+// ListFoundryQuestionThreadScopes returns what up to limit questions of q's
+// thread asked before q say of where q reads when it was sent no scope,
+// newest first: each one's sent scope and its result's scope record, with
+// its load and what its grantee held of it, so the ask worker keeps a
+// grantee to the questions it may be told of, as it keeps its history. As
+// ListFoundryQuestionHistory, a grantee's question sees only what the same
+// grantee asked; unlike it, every status counts, and a question that says
+// nothing (sent none, and no result with a scope: queued, a whole version's,
+// or from before scopes) is left out, so it never takes one of the limit's
+// places.
+func (s *mysqlDB) ListFoundryQuestionThreadScopes(ctx context.Context, q *model.FoundryQuestion, limit int) ([]model.ThreadScopeRow, error) {
+	cond, args := askedBy(q.Grantee)
+	if cond != "" {
+		cond = " AND " + cond
+	}
+	args = append([]any{q.ThreadID, q.OntologyID, q.CreatedAt, q.CreatedAt, q.ID}, append(args, limit)...)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, load_id, scope, record,
+       (SELECT g.seen FROM foundry_question_grantees g WHERE g.question_id = t.id),
+       (SELECT JSON_ARRAYAGG(JSON_ARRAY(i.connector_id, i.item_key)) FROM foundry_question_source_items i WHERE i.question_id = t.id)
+FROM (SELECT id, load_id, created_at, scope, JSON_EXTRACT(result, '$.scope') AS record FROM foundry_questions
+      WHERE thread_id=? AND ontology_id=? AND (created_at < ? OR (created_at = ? AND id < ?))`+cond+`) t
+WHERE scope IS NOT NULL OR (record IS NOT NULL AND JSON_TYPE(record) <> 'NULL')
+ORDER BY created_at DESC, id DESC LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	return scanAll(rows, func(scanner rowScanner) (model.ThreadScopeRow, error) {
+		var r model.ThreadScopeRow
+		var scope, record, seen, seenItems sql.NullString
+		if err := scanner.Scan(&r.ID, &r.LoadID, &scope, &record, &seen, &seenItems); err != nil {
+			return r, err
+		}
+		var err error
+		if r.Scope, err = model.ParseQuestionScope([]byte(scope.String)); err != nil {
+			return r, fmt.Errorf("foundry question %s: read its scope: %w", r.ID, err)
+		}
+		if record.Valid && record.String != "null" {
+			r.Record = json.RawMessage(record.String)
+		}
+		if seen.Valid {
+			r.Seen = &access.Inputs{}
+			if err := json.Unmarshal([]byte(seen.String), r.Seen); err != nil {
+				return r, fmt.Errorf("foundry question %s: read what it saw: %w", r.ID, err)
+			}
+		}
+		if r.SeenItems, err = parseSourceItems(seenItems); err != nil {
+			return r, fmt.Errorf("foundry question %s: %w", r.ID, err)
+		}
+		return r, nil
+	})
 }
 
 // SumFoundryQuestionSpend is what the workspace's questions charged since
@@ -627,10 +683,10 @@ func (s *mysqlDB) queryFoundryQuestions(ctx context.Context, query string, args 
 func scanFoundryQuestion(scanner rowScanner) (*model.FoundryQuestion, error) {
 	var q model.FoundryQuestion
 	var status, origin string
-	var focus, result, errText, clientToken, leaseOwner, askedBy, grantee, seen, seenItems sql.NullString
+	var focus, scope, result, errText, clientToken, leaseOwner, askedBy, grantee, seen, seenItems sql.NullString
 	var validAt, leaseUntil, startedAt, finishedAt sql.NullTime
 	spend := &q.Spend
-	if err := scanner.Scan(&q.ID, &q.WorkspaceID, &q.OntologyID, &q.LoadID, &q.VersionID, &q.ThreadID, &q.Question, &focus, &validAt, &status,
+	if err := scanner.Scan(&q.ID, &q.WorkspaceID, &q.OntologyID, &q.LoadID, &q.VersionID, &q.ThreadID, &q.Question, &focus, &validAt, &scope, &status,
 		&result, &errText, &clientToken, &leaseOwner, &leaseUntil, &q.Attempts, &q.NextAttemptAt, &q.MaxUSDMicros,
 		&q.ReservedMicros, &spend.USDMicros, &spend.InputTokens, &spend.OutputTokens, &q.LastSeq, &askedBy, &origin, &q.CreatedAt,
 		&startedAt, &finishedAt, &grantee, &seen, &seenItems,
@@ -644,6 +700,10 @@ func scanFoundryQuestion(scanner rowScanner) (*model.FoundryQuestion, error) {
 	var err error
 	if q.Origin, err = model.ParseFoundryQuestionOrigin(origin); err != nil {
 		return nil, fmt.Errorf("foundry question %s: %w", q.ID, err)
+	}
+	// NULL, no bytes, is a question that sent none.
+	if q.Scope, err = model.ParseQuestionScope([]byte(scope.String)); err != nil {
+		return nil, fmt.Errorf("foundry question %s: read its scope: %w", q.ID, err)
 	}
 	if seen.Valid {
 		q.Seen = &access.Inputs{}
@@ -696,6 +756,19 @@ func nullDay(day *time.Time) any {
 		return nil
 	}
 	return day.UTC().Format(time.DateOnly)
+}
+
+// nullScope is a question's scope as its nullable JSON column's value: NULL
+// when it sent none.
+func nullScope(scope model.QuestionScope) (any, error) {
+	if scope == nil {
+		return nil, nil
+	}
+	raw, err := model.MarshalQuestionScope(scope)
+	if err != nil {
+		return nil, err
+	}
+	return string(raw), nil
 }
 
 // nullString is s as a nullable column's value: NULL when empty.

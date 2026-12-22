@@ -6,7 +6,7 @@ import type {
   OntologyGenerationProgress,
   OntologyGenerationStop,
 } from "../../../shared/wfe";
-import { phaseLabel } from "./model";
+import { generationKind, phaseLabel, revisionKind } from "./model";
 
 // How far a generation or a load has got, as a bar and the time left: one
 // view (`JobProgress`) that the live callouts, the generation's and the
@@ -58,8 +58,8 @@ const MAX_LIVE_FRACTION = 0.95;
 
 /**
  * A load job's phases' shares of its bar. A load writes its tables, then
- * reads its documents with a model (most of the time); an extract or a
- * resend only reads documents.
+ * reads its documents with a model (most of the time), as an apply and a
+ * subgraph reload do in place; an extract or a resend only reads documents.
  */
 export const PHASE_SHARE: Record<
   "load" | "documents",
@@ -119,7 +119,14 @@ export function loadProgress(
       step: job.status === "queued" ? "Waiting to start" : step,
     };
   const shares =
-      PHASE_SHARE[job.kind === "load" || !job.kind ? "load" : "documents"],
+      PHASE_SHARE[
+        !job.kind ||
+        job.kind === "load" ||
+        job.kind === "apply" ||
+        job.kind === "reload"
+          ? "load"
+          : "documents"
+      ],
     phase = job.phase || "provisioning",
     before = ORDER.slice(0, ORDER.indexOf(phase)).reduce(
       (n, p) => n + (shares[p] || 0),
@@ -156,18 +163,20 @@ export function loadProgress(
 
 /** A first draft's usual time, hosted and on a model on this machine. */
 export const USUAL_DRAFT_MS = { hosted: 15 * 60_000, local: 20 * 60_000 };
-/** An edit's preview or save's usual time. */
+/**
+ * An edit's preview or save's usual time, and a plan's or a split's
+ * proposal's: one planning call over the sources or the version.
+ */
 export const USUAL_REVISION_MS = 2 * 60_000;
 /** How many of an ontology's latest drafts its median takes. */
 const HISTORY = 5;
 
-const kindOf = (g: OntologyGeneration) =>
-  g.revision ? (g.revision.dryRun ? "preview" : "save") : "draft";
-
 /**
  * How long a generation like `g` takes: the median of the latest succeeded
- * generations of its kind (a draft, an edit's preview or its save) in
- * `history`, else the usual time.
+ * generations of its kind (generationKind: a draft, an edit's preview or its
+ * save, a plan's or a split's proposal, a plan's step) in `history`, else
+ * the usual time: a draft's for a draft or a step, a revision's for the
+ * rest.
  *
  * @example
  * expectedDuration(draft, [], false) // USUAL_DRAFT_MS.hosted
@@ -177,7 +186,7 @@ export function expectedDuration(
   history: readonly OntologyGeneration[],
   local: boolean,
 ): number {
-  const kind = kindOf(g),
+  const kind = generationKind(g),
     took = history
       .filter(
         (h) =>
@@ -185,7 +194,7 @@ export function expectedDuration(
           h.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" &&
           h.startedAt &&
           h.finishedAt &&
-          kindOf(h) === kind,
+          generationKind(h) === kind,
       )
       .sort((a, b) => Date.parse(b.finishedAt!) - Date.parse(a.finishedAt!))
       .slice(0, HISTORY)
@@ -193,7 +202,7 @@ export function expectedDuration(
       .filter((ms) => ms > 0)
       .sort((a, b) => a - b);
   if (!took.length)
-    return kind === "draft"
+    return kind === "draft" || kind === "step"
       ? local
         ? USUAL_DRAFT_MS.local
         : USUAL_DRAFT_MS.hosted
@@ -235,13 +244,23 @@ export function generationProgress(
         remainingMs: overdue ? null : expectedMs - elapsedMs,
         overdue,
         elapsedMs,
-        step: g.revision
-          ? g.revision.dryRun
-            ? "Checking the edits"
-            : "Creating the edited version"
-          : phase
-            ? `${PHASE_TEXT[phase]}${g.progress?.wrappingUp ? " · wrapping up" : ""}`
-            : "Drafting types, links and mappings",
+        step: g.propose
+          ? g.propose.kind === "split"
+            ? "Proposing a split into subgraphs"
+            : "Proposing subgraphs to draft in turn"
+          : g.planStep?.mode === "exports"
+            ? `Adding exports to ${g.planStep.subgraph || "the subgraph"}`
+            : g.revision
+              ? revisionKind(g) === "split"
+                ? g.revision.dryRun
+                  ? "Checking the split"
+                  : "Creating the split version"
+                : g.revision.dryRun
+                  ? "Checking the edits"
+                  : "Creating the edited version"
+              : phase
+                ? `${PHASE_TEXT[phase]}${g.progress?.wrappingUp ? " · wrapping up" : ""}`
+                : "Drafting types, links and mappings",
       };
     }
     case "ONTOLOGY_GENERATION_STATUS_QUEUED": {

@@ -91,7 +91,7 @@ func TestFoundryReject(t *testing.T) {
 
 	// A version made current prunes none: a reject names no type.
 	next := f.draftVersion(t, "XNOW2", "[types.Client]\nprops = { name = \"string\" }")
-	require.NoError(t, f.db.SetCurrentOntologyVersion(ctx, f.ontology.ID, next.ID, nil))
+	require.NoError(t, setCurrent(f.db, f.ontology.WorkspaceID, f.ontology.ID, next.ID, nil))
 	assert.Len(t, f.kinds(t), 3)
 	// A load made now copies the approval, and no reject.
 	require.NoError(t, f.db.CreateFoundryLoad(ctx, loadJob(f.ontology, "XNOW2")))

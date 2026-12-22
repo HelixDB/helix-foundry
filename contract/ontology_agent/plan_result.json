@@ -1,0 +1,676 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PlanResult",
+  "description": "What a plan came to, and what it cost.",
+  "type": "object",
+  "properties": {
+    "usage": {
+      "description": "What the call spent, at the model's price; nothing when no call was made.",
+      "$ref": "#/$defs/Usage"
+    }
+  },
+  "oneOf": [
+    {
+      "description": "The model proposed a plan, which the fit made one that can run.",
+      "type": "object",
+      "properties": {
+        "findings": {
+          "description": "What the fit changed of what the model proposed.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Finding"
+          }
+        },
+        "status": {
+          "type": "string",
+          "const": "done"
+        }
+      },
+      "oneOf": [
+        {
+          "description": "A draft plan.",
+          "type": "object",
+          "properties": {
+            "draft": {
+              "$ref": "#/$defs/DraftPlan"
+            }
+          },
+          "required": [
+            "draft"
+          ]
+        },
+        {
+          "description": "A split: Revise's partition plan for the version.",
+          "type": "object",
+          "properties": {
+            "partition": {
+              "$ref": "#/$defs/Plan"
+            }
+          },
+          "required": [
+            "partition"
+          ]
+        }
+      ],
+      "required": [
+        "status",
+        "findings"
+      ]
+    },
+    {
+      "description": "No plan.",
+      "type": "object",
+      "properties": {
+        "error": {
+          "description": "Why, for a person.",
+          "type": "string"
+        },
+        "failure": {
+          "description": "How the model call failed, when it did.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelFailure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": "string",
+          "const": "failed"
+        }
+      },
+      "required": [
+        "status",
+        "error"
+      ]
+    }
+  ],
+  "required": [
+    "usage"
+  ],
+  "$defs": {
+    "DraftPlan": {
+      "description": "A draft plan, as [`fit_draft`] makes it: subgraphs in the order they draft, each after the\nones it uses, and the sources none of them drafts.",
+      "type": "object",
+      "properties": {
+        "left_out": {
+          "description": "The sources no subgraph drafts, each with why.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LeftOutSource"
+          }
+        },
+        "reason": {
+          "description": "Why, in a sentence or two, for a person.",
+          "type": "string"
+        },
+        "subgraphs": {
+          "description": "The subgraphs: 1 to 16, in the order they draft.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Entry"
+          }
+        },
+        "suggest": {
+          "description": "Whether to draft in parts.",
+          "$ref": "#/$defs/Suggest"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "suggest",
+        "reason",
+        "subgraphs",
+        "left_out"
+      ]
+    },
+    "Entry": {
+      "description": "One subgraph of a [`DraftPlan`]: what a scoped turn drafts.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "What it holds: not blank, at most 240 bytes.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name.",
+          "$ref": "#/$defs/SubgraphName"
+        },
+        "sources": {
+          "description": "The sources it drafts: at least one, each of the inventory. A source may be in more\nthan one subgraph.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "uses": {
+          "description": "The subgraphs it uses, each earlier in the plan.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SubgraphName"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "description",
+        "uses",
+        "sources"
+      ]
+    },
+    "Finding": {
+      "description": "What a fit changed of what the model answered, each said once.",
+      "oneOf": [
+        {
+          "description": "Subgraphs that used each other in a loop (or, in a split, would have had to) merged\ninto one.",
+          "type": "object",
+          "properties": {
+            "into": {
+              "description": "The one they became.",
+              "$ref": "#/$defs/SubgraphName"
+            },
+            "kind": {
+              "type": "string",
+              "const": "merged_cycle"
+            },
+            "subgraphs": {
+              "description": "The subgraphs merged, `into` among them.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SubgraphName"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "subgraphs",
+            "into"
+          ]
+        },
+        {
+          "description": "A subgraph with more sources than a step drafts, split by what its foreign keys join.",
+          "type": "object",
+          "properties": {
+            "into": {
+              "description": "Every part, the first first.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SubgraphName"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "over_cap_split"
+            },
+            "subgraph": {
+              "description": "The subgraph, now the first part.",
+              "$ref": "#/$defs/SubgraphName"
+            },
+            "units": {
+              "description": "How many sources it had.",
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "subgraph",
+            "into",
+            "units"
+          ]
+        },
+        {
+          "description": "Sources the model put in no subgraph and didn't leave out: left out, `not placed`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unplaced_source"
+            },
+            "sources": {
+              "description": "The sources.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "sources"
+          ]
+        },
+        {
+          "description": "Ids the model named that the inventory lacks: dropped.",
+          "type": "object",
+          "properties": {
+            "count": {
+              "description": "How many.",
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "unknown_source"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "count"
+          ]
+        },
+        {
+          "description": "Items the model gave no subgraph: in `core`.",
+          "type": "object",
+          "properties": {
+            "into": {
+              "description": "Where they went.",
+              "$ref": "#/$defs/SubgraphName"
+            },
+            "items": {
+              "description": "The items, as a draft names them (`type.Plan`, `rule.renewal_due`).",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "homeless_item"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "items",
+            "into"
+          ]
+        },
+        {
+          "description": "A subgraph past the 16 an ontology declares, merged into another.",
+          "type": "object",
+          "properties": {
+            "into": {
+              "description": "The one it became part of.",
+              "$ref": "#/$defs/SubgraphName"
+            },
+            "kind": {
+              "type": "string",
+              "const": "too_many_subgraphs"
+            },
+            "subgraph": {
+              "description": "The subgraph merged.",
+              "$ref": "#/$defs/SubgraphName"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "subgraph",
+            "into"
+          ]
+        },
+        {
+          "description": "More than one subgraph is used by two or more others: what they share, and everything\nit uses, became `core`, which drafts first.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "core_formed"
+            },
+            "subgraphs": {
+              "description": "The subgraphs merged into `core`.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SubgraphName"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "subgraphs"
+          ]
+        },
+        {
+          "description": "Types the model named that the version lacks: dropped.",
+          "type": "object",
+          "properties": {
+            "count": {
+              "description": "How many.",
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "unknown_type"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "count"
+          ]
+        },
+        {
+          "description": "Two subgraphs merged since an item of the version must be in one subgraph with both\n(a mapping writing into each, a rule reading what rules of the other define, …).",
+          "type": "object",
+          "properties": {
+            "into": {
+              "description": "The one they became.",
+              "$ref": "#/$defs/SubgraphName"
+            },
+            "item": {
+              "description": "The item, as a draft names it, when the boundary names one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "merged_crossing"
+            },
+            "subgraphs": {
+              "description": "The subgraphs merged, `into` among them.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SubgraphName"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "subgraphs",
+            "into"
+          ]
+        }
+      ]
+    },
+    "Homes": {
+      "description": "The subgraph each item of a [`Plan`] is in, by the item's name: a map, so no item is in two.\nEvery type of the version is named; a relation, rule or constraint left out keeps its\nsubgraph or is placed (see the module docs).",
+      "type": "object",
+      "properties": {
+        "constraints": {
+          "description": "The subgraph of each constraint the plan places itself.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "relations": {
+          "description": "The subgraph of each relation the plan places itself.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "rules": {
+          "description": "The subgraph of each raw rule the plan places itself.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "types": {
+          "description": "The subgraph of each type: every type of the version.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "types",
+        "relations",
+        "rules",
+        "constraints"
+      ]
+    },
+    "LeftOutSource": {
+      "description": "A source no subgraph of a [`DraftPlan`] drafts.",
+      "type": "object",
+      "properties": {
+        "reason": {
+          "description": "Why: the model's reason, or `not placed` for one it put nowhere.",
+          "type": "string"
+        },
+        "source": {
+          "description": "The source.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "reason"
+      ]
+    },
+    "ModelFailure": {
+      "description": "Why a model call failed for good, as the contract's model failures name it.",
+      "oneOf": [
+        {
+          "description": "The model declined the request.",
+          "type": "string",
+          "const": "refused"
+        },
+        {
+          "description": "The provider was unavailable, overloaded or broke off, retries included.",
+          "type": "string",
+          "const": "unavailable"
+        },
+        {
+          "description": "The provider refused the API key.",
+          "type": "string",
+          "const": "auth"
+        },
+        {
+          "description": "The key may not use the model.",
+          "type": "string",
+          "const": "permission"
+        },
+        {
+          "description": "The provider has no such model.",
+          "type": "string",
+          "const": "not_found"
+        },
+        {
+          "description": "The provider kept limiting the rate of calls, retries included.",
+          "type": "string",
+          "const": "rate_limited"
+        },
+        {
+          "description": "The account is out of credit or quota.",
+          "type": "string",
+          "const": "quota"
+        },
+        {
+          "description": "The request is too long for the model.",
+          "type": "string",
+          "const": "context_too_long"
+        },
+        {
+          "description": "The model or endpoint can't do what the request asks (tool calls, structured answers),\nor refused it as invalid.",
+          "type": "string",
+          "const": "unsupported"
+        },
+        {
+          "description": "The answer hit the output limit.",
+          "type": "string",
+          "const": "truncated"
+        },
+        {
+          "description": "The answer couldn't be read: not the JSON asked for, or a stream that broke its\nprotocol.",
+          "type": "string",
+          "const": "malformed"
+        },
+        {
+          "description": "The call ran out of time.",
+          "type": "string",
+          "const": "timeout"
+        },
+        {
+          "description": "The model's weights changed since it was tested.",
+          "type": "string",
+          "const": "model_changed"
+        },
+        {
+          "description": "The endpoint resolves to a private address.",
+          "type": "string",
+          "const": "private_host"
+        }
+      ]
+    },
+    "Plan": {
+      "description": "How a version is cut into subgraphs: the subgraphs, and the subgraph of each item. Names\nare plain strings: one that names nothing is a finding, which says the fix, never a parse\nerror.",
+      "type": "object",
+      "properties": {
+        "homes": {
+          "description": "The subgraph of each item.",
+          "$ref": "#/$defs/Homes"
+        },
+        "subgraphs": {
+          "description": "The subgraphs by name: 1 to 16.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PlanSubgraph"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "subgraphs",
+        "homes"
+      ]
+    },
+    "PlanSubgraph": {
+      "description": "One subgraph of a [`Plan`]: all of its `[subgraphs.<name>]` table, written as the plan\nsays it. Nothing is derived: a subgraph uses and exports exactly these.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "What it holds, in a sentence or two.",
+          "type": "string"
+        },
+        "exports": {
+          "description": "The types it exports, each its own: a set, as `uses`.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "uses": {
+          "description": "The subgraphs it uses: a set, so order and repeats mean nothing.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "description",
+        "uses",
+        "exports"
+      ]
+    },
+    "SubgraphName": {
+      "description": "A subgraph's name: a lower-case letter, then lower-case letters, digits or `_`, at most 64 bytes, and not `all`, `auto`, `bridges`, `default`, `foundry`, `none` or `foundry_…`.",
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "not": {
+        "anyOf": [
+          {
+            "enum": [
+              "all",
+              "auto",
+              "bridges",
+              "default",
+              "foundry",
+              "none"
+            ]
+          },
+          {
+            "pattern": "^foundry_"
+          }
+        ]
+      },
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "Suggest": {
+      "description": "Whether the model suggests drafting the ontology in parts at all.",
+      "oneOf": [
+        {
+          "description": "Draft it in parts: the goal spans domains that share little.",
+          "type": "string",
+          "const": "plan"
+        },
+        {
+          "description": "Draft it whole: the cut is still returned, should a person want it.",
+          "type": "string",
+          "const": "one_draft"
+        }
+      ]
+    },
+    "Usage": {
+      "description": "What a turn spent.",
+      "type": "object",
+      "properties": {
+        "cache_read": {
+          "description": "Input tokens read from the cache.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "cache_write": {
+          "description": "Input tokens written to the cache.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "input": {
+          "description": "Uncached input tokens.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output": {
+          "description": "Output tokens.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "usd": {
+          "description": "The cost, in US dollars.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "input",
+        "cache_read",
+        "cache_write",
+        "output",
+        "usd"
+      ]
+    }
+  }
+}

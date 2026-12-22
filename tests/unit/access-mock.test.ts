@@ -6,14 +6,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import { compileTemplate, matchTemplate } from "@/shared/route-template";
 import type * as wfe from "@/shared/wfe";
-import type { MockReply } from "../../mock/http";
+import { FOUNDRY_NODES } from "@/shared/foundry-labels";
+import type { MockReply, MockSeen } from "../../mock/http";
+import type { Visibility } from "../../mock/graph/view";
+import { decisionDocuments, decisions } from "../../mock/review-decisions";
+import { tenantGraph } from "../../mock/routes/databases";
 import { contractErrors } from "../../mock/agent-contract";
 import { routes } from "../../mock/routes";
-import { WORKFLOWS_OFF } from "../../mock/routes/access";
+import { guarded, WORKFLOWS_OFF } from "../../mock/routes/access";
 import { connectorAudiences } from "../../mock/routes/data";
 import { handleDocumentUpload } from "../../mock/routes/documents";
 import { pushGateway } from "../../mock/routes/gateway";
-import { config, db, resetState } from "../../mock/state";
+import { applyConfig, config, db, resetState } from "../../mock/state";
 
 // The mock WFE's source grants behave as the backend's (backend/access,
 // backend/api/access*.go): what a load holds and who reads it through
@@ -79,25 +83,33 @@ const grant = (
 ) => call("PUT", `${A}/grants`, { principal, targets });
 
 /** Uploads the seeded contract into General through its presigned PUT. */
-async function uploadContract() {
-  const sha = createHash("sha256").update(CONTRACT).digest("hex");
-  const { document, upload } = (
+const uploadContract = () =>
+  upload("contract.md", CONTRACT, "set_acme_general", "c");
+
+/** Uploads a Markdown document into a set through its presigned PUT. */
+async function upload(
+  name: string,
+  bytes: Buffer,
+  setId: string,
+  clientToken = name,
+) {
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  const { document, upload: presigned } = (
     await call("POST", `${F}/documents`, {
-      name: "contract.md",
+      name,
       mediaType: "text/markdown",
-      sizeBytes: String(CONTRACT.length),
+      sizeBytes: String(bytes.length),
       sha256: sha,
-      clientToken: "c",
-      setId: "set_acme_general",
+      clientToken,
+      setId,
     })
   ).body;
-  const req = Object.assign(Readable.from([CONTRACT]), {
+  const req = Object.assign(Readable.from([bytes]), {
     method: "PUT",
     headers: Object.fromEntries(
-      Object.entries(upload.headers as Record<string, string>).map(([k, v]) => [
-        k.toLowerCase(),
-        v,
-      ]),
+      Object.entries(presigned.headers as Record<string, string>).map(
+        ([k, v]) => [k.toLowerCase(), v],
+      ),
     ),
   }) as unknown as IncomingMessage;
   const res = {
@@ -105,7 +117,7 @@ async function uploadContract() {
     writeHead: () => res,
     end: () => undefined,
   } as unknown as ServerResponse;
-  await handleDocumentUpload(req, res, new URL(upload.url));
+  await handleDocumentUpload(req, res, new URL(presigned.url));
   await call("POST", `${F}/documents/${document.id}:complete`, {});
   return document.id as string;
 }
@@ -398,7 +410,10 @@ describe("mock source grants", () => {
           id: load,
           version: "foundry-v3",
           finishedAt: expect.any(String),
+          // The version the load is read at, which its loads name too.
+          versionId: "ver_seed_3",
         },
+        subgraphScopes: true,
       },
     ]);
     expect((await eve("GET", O)).body.ontology).toEqual(list[0]);
@@ -1164,6 +1179,28 @@ describe("mock source grants", () => {
     expect(
       (await call("POST", `${A}:preview`, { change: {} }, "usr_alan")).status,
     ).toBe(403);
+  });
+
+  it("previews a deleted connector's loss to a workspace grantee", async () => {
+    await loaded();
+    const preview = (change: unknown) =>
+      call("POST", `${A}:preview`, { change });
+    await grant(user("usr_eve"), [everything]);
+    // Everything gives a connector's tables only while it is live
+    // (Grants.WithoutConnector): without Stripe, General is still hers.
+    expect(
+      (await preview({ deleteConnector: "conn_acme_stripe" })).body.losses,
+    ).toEqual([
+      {
+        principal: user("usr_eve"),
+        ontologyId: "ont_acme_contracts",
+        keepsPart: true,
+      },
+    ]);
+    // The contracts load reads nothing of the Shop database.
+    expect(
+      (await preview({ deleteConnector: "conn_acme_shop" })).body.losses,
+    ).toEqual([]);
   });
 
   it("checks grants, and drops those of a connector that is gone", async () => {
@@ -2013,6 +2050,281 @@ describe("a source's own permissions", () => {
   });
 });
 
+describe("a grantee of part of an ontology split into subgraphs", () => {
+  // Contracts by area: core (Contract, Customer) and billing (Invoice), its
+  // load read at the split.
+  const AREAS = `${F}/ontologies/ont_acme_areas`;
+  const invoices: wfe.FoundryAccessTarget = {
+      kind: "KIND_TABLE",
+      connectorId: "conn_acme_stripe",
+      table: "invoices",
+    },
+    customers: wfe.FoundryAccessTarget = { ...invoices, table: "customers" };
+  beforeEach(() => {
+    Object.assign(config, { subgraphFixture: true });
+    applyConfig();
+  });
+  // The fixture's load holds no document: one uploaded into General joins it
+  // (the WFE's fan-out), for the Contract route to read.
+  const withContract = async () => {
+    Object.assign(config, { loadStepMs: 50 });
+    const doc = await uploadContract();
+    later(10_000);
+    return doc;
+  };
+
+  it("is shown its version whole as its sources fill it, told of no subgraph", async () => {
+    // Core's table: Customer, and General: the Contract its document states.
+    // Of billing it keeps no type, only the rule that reads core's link.
+    // Source grants alone tell it of no subgraph (D10): a subgraph's name and
+    // description may be of what is withheld, so the agent reads the version
+    // whole for it, and its projected file names none.
+    await withContract();
+    await grant(user("usr_eve"), [customers, general]);
+    const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
+      .version as wfe.OntologyVersion;
+    expect(v.subgraphs).toEqual([]);
+    const toml = String(v.definition?.ontology_toml);
+    expect(toml).toContain("[rules.under_contract]");
+    expect(toml).toContain("[types.Customer]");
+    expect(toml).not.toMatch(/subgraph|\bbilling\b|\bcore\b/);
+    for (const gone of ["[types.Invoice]", "billed_to", "invoiced"])
+      expect(toml).not.toContain(gone);
+    // Nor can it split or cut again.
+    expect(v.splitAvailable).toBe(false);
+  });
+
+  it("holds none of a load that holds no document, as Grants.Part reads it", async () => {
+    // The fixture's load holds no document. The backend's Part says
+    // AllDocuments only while the load holds one and the reader reads every
+    // one, so a reader of General is sent `{only: []}`, never "all", and the
+    // Contract route, which reads General, holds nothing of core for it.
+    await call("PUT", `${A}/grants`, {
+      principal: user("usr_eve"),
+      targets: [general],
+      subgraphGrants: {
+        refs: [{ ontologyId: "ont_acme_areas", subgraph: "billing" }],
+      },
+    });
+    const path = "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}";
+    const seen = guarded({
+      method: "GET",
+      path,
+      handle: (req) => ({
+        status: 200,
+        body: req.grantee?.visibility(req.params.ontologyId),
+      }),
+    });
+    const ask = async () =>
+      (
+        await seen.handle({
+          method: "GET",
+          path: `${F}/ontologies/ont_acme_areas`,
+          params: { workspaceId: "ws_acme", ontologyId: "ont_acme_areas" },
+          query: new URLSearchParams(),
+          body: undefined,
+          principal: { user: db.users.get("usr_eve")!, sessionId: "s" },
+        })
+      ).body;
+    expect(await ask()).toMatchObject({ documents: { only: [] }, sets: [] });
+    // Once the load holds one, and General gives it, it holds them all.
+    await withContract();
+    expect(await ask()).toMatchObject({
+      documents: "all",
+      sets: ["set_acme_general"],
+    });
+  });
+
+  it("is shown only the subgraph it is told of while it holds none of core", async () => {
+    // Billing's grant: Invoice. The load holds no document, so it holds
+    // nothing of core (Grants.Part's `{only: []}`): its view stays split,
+    // billing alone, using and naming nothing of core.
+    await call("PUT", `${A}/grants`, {
+      principal: user("usr_eve"),
+      targets: [],
+      subgraphGrants: {
+        refs: [{ ontologyId: "ont_acme_areas", subgraph: "billing" }],
+      },
+    });
+    const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
+      .version as wfe.OntologyVersion;
+    expect(v.subgraphs?.map((s) => s.name)).toEqual(["billing"]);
+    const toml = String(v.definition?.ontology_toml);
+    expect(toml).toContain("[subgraphs.billing]");
+    expect(toml).toContain("[types.Invoice]");
+    for (const gone of ["[types.Customer]", "[types.Contract]", "uses"])
+      expect(toml).not.toContain(gone);
+    expect(toml).not.toMatch(/\bcore\b/);
+  });
+
+  it("is named no subgraph it isn't told of, where what it holds shows one", async () => {
+    // Billing's grant tells it of billing alone, while what it holds (General,
+    // whose document the Contract route reads) shows core's Contract too: a
+    // split file can't leave core out and keep Contract, so the agent views
+    // the version whole for it, and nothing it reads names a subgraph.
+    await withContract();
+    await call("PUT", `${A}/grants`, {
+      principal: user("usr_eve"),
+      targets: [general],
+      subgraphGrants: {
+        refs: [{ ontologyId: "ont_acme_areas", subgraph: "billing" }],
+      },
+    });
+    const o = (await eve("GET", AREAS)).body.ontology as wfe.FoundryOntology;
+    expect(o.subgraphs?.map((s) => s.name)).toEqual(["billing"]);
+    const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
+      .version as wfe.OntologyVersion;
+    expect(v.subgraphs).toEqual([]);
+    const toml = String(v.definition?.ontology_toml);
+    for (const kept of ["[types.Contract]", "[types.Invoice]"])
+      expect(toml).toContain(kept);
+    expect(toml).not.toMatch(/subgraph|\bbilling\b|\bcore\b/);
+    const read = await eve("POST", `${AREAS}/loads/${o.currentLoad!.id}:read`, {
+      readsJson: JSON.stringify([{ view: {} }]),
+    });
+    expect(read.status).toBe(200);
+    expect(
+      JSON.parse((read.body as wfe.ReadFoundryGraphResponse).resultJson ?? "")
+        .results[0].ok?.ontology_toml,
+    ).toBe(toml);
+    // Asked of all, or of billing picked, it reads the version whole: no
+    // scope record, and no event names a subgraph.
+    const Q = `${AREAS}/questions`;
+    for (const [token, scope] of [
+      ["t1", undefined],
+      ["t2", { pick: { subgraphs: ["billing"] } }],
+    ] as const) {
+      const q = (
+        await eve("POST", Q, {
+          question: "Which invoices?",
+          clientToken: token,
+          ...(scope ? { scope } : {}),
+        })
+      ).body.question as wfe.FoundryQuestion;
+      later(60_000);
+      const done = (await eve("GET", `${Q}/${q.id}`)).body
+        .question as wfe.FoundryQuestion;
+      expect(done.status).toBe("answered");
+      const result = JSON.parse(done.resultJson!);
+      expect(contractErrors("ask_result", result)).toEqual([]);
+      expect(result.scope).toBeUndefined();
+      const events = JSON.stringify(
+        (await eve("GET", `${Q}/${q.id}/events`)).body,
+      );
+      expect(events).not.toMatch(/\bcore\b/);
+      expect(done.resultJson).not.toMatch(/\bcore\b/);
+    }
+  });
+
+  it("is told nothing of the subgraphs on its ontology", async () => {
+    await grant(user("usr_eve"), [invoices]);
+    const o = (await eve("GET", AREAS)).body.ontology as wfe.FoundryOntology;
+    expect(o.partialAccess).toBe(true);
+    expect(o.subgraphs).toBeUndefined();
+    const listed = (
+      (await eve("GET", `${F}/ontologies`)).body
+        .ontologies as wfe.FoundryOntology[]
+    ).find((x) => x.id === "ont_acme_areas");
+    expect(listed).toBeDefined();
+    expect(listed!.subgraphs).toBeUndefined();
+    // Ada, who reads all of it, is told both.
+    expect(
+      (await call("GET", AREAS)).body.ontology.subgraphs.map(
+        (s: wfe.OntologyVersionSubgraph) => s.name,
+      ),
+    ).toEqual(["billing", "core"]);
+  });
+
+  it("asks the version whole, never a pick, with nothing that names a subgraph", async () => {
+    await grant(user("usr_eve"), [invoices]);
+    expect(
+      ((await eve("GET", AREAS)).body.ontology as wfe.FoundryOntology)
+        .subgraphScopes,
+    ).toBe(true);
+    const Q = `${AREAS}/questions`;
+    expect(
+      refusal(
+        await eve("POST", Q, {
+          question: "Which invoices?",
+          clientToken: "e1",
+          scope: { pick: { subgraphs: ["billing"] } },
+        }),
+      ),
+    ).toEqual([
+      400,
+      "you can ask about every subgraph you can read, or all of them; picking isn't offered with partial access",
+    ]);
+    // Routed or asked of all, it reads its invoices of the version whole:
+    // no scope record, no open, and no event names a subgraph.
+    for (const [token, scope] of [
+      ["e2", undefined],
+      ["e3", { all: {} }],
+    ] as const) {
+      const q = (
+        await eve("POST", Q, {
+          question: "Which invoices?",
+          clientToken: token,
+          ...(scope ? { scope } : {}),
+        })
+      ).body.question as wfe.FoundryQuestion;
+      later(60_000);
+      const done = (await eve("GET", `${Q}/${q.id}`)).body
+        .question as wfe.FoundryQuestion;
+      expect(done.status).toBe("answered");
+      const result = JSON.parse(done.resultJson!);
+      expect(contractErrors("ask_result", result)).toEqual([]);
+      expect(result.queries[0].query.start.type).toBe("Invoice");
+      expect(result.scope).toBeUndefined();
+      const events = JSON.stringify(
+        (await eve("GET", `${Q}/${q.id}/events`)).body,
+      );
+      expect(events).not.toMatch(/subgraph|\bbilling\b|\bcore\b/);
+      expect(done.resultJson).not.toMatch(/subgraph|\bbilling\b|\bcore\b/);
+    }
+  });
+
+  it("reads its customers of the version whole, leaving nothing unopened", async () => {
+    await grant(user("usr_eve"), [customers]);
+    const Q = `${AREAS}/questions`;
+    const q = (
+      await eve("POST", Q, { question: "Which customers?", clientToken: "e1" })
+    ).body.question as wfe.FoundryQuestion;
+    later(60_000);
+    const result = JSON.parse(
+      (await eve("GET", `${Q}/${q.id}`)).body.question.resultJson,
+    );
+    expect(contractErrors("ask_result", result)).toEqual([]);
+    expect(result.queries[0].query.start.type).toBe("Customer");
+    expect(result.scope).toBeUndefined();
+  });
+
+  it("reads the Records' rows of the version whole: no read names a subgraph", async () => {
+    await grant(user("usr_eve"), [invoices]);
+    const load = (
+      (await eve("GET", AREAS)).body.ontology as wfe.FoundryOntology
+    ).currentLoad!.id;
+    const read = await eve("POST", `${AREAS}/loads/${load}:read`, {
+      readsJson: JSON.stringify([{ view: {} }]),
+    });
+    expect(read.status).toBe(200);
+    const view = JSON.parse(
+      (read.body as wfe.ReadFoundryGraphResponse).resultJson ?? "",
+    ).results[0];
+    const toml = String(view.ok?.ontology_toml);
+    expect(toml).toContain("[types.Invoice]");
+    expect(toml).not.toMatch(/subgraph|\bbilling\b|\bcore\b/);
+  });
+
+  it("reads the version's own subgraphs once it holds every source", async () => {
+    await grant(user("usr_eve"), [general, stripe]);
+    const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
+      .version as wfe.OntologyVersion;
+    expect(v.subgraphs?.map((s) => s.name)).toEqual(["billing", "core"]);
+    expect(String(v.definition?.ontology_toml)).toContain("[subgraphs.core]");
+    expect(v.splitAvailable).toBe(false);
+  });
+});
+
 describe("a grantee's Founder", () => {
   const AG = `${F}/agent`,
     LIST = "helix_foundry_list_ontologies",
@@ -2356,5 +2668,570 @@ describe("a grantee's Founder", () => {
     // Given it again, it is hers again.
     await grant(user("usr_eve"), [general]);
     expect((await eve("GET", `${AG}/threads/${thread}`)).status).toBe(200);
+  });
+});
+
+describe("subgraph grants", () => {
+  // Contracts by area at its split (version 2): core (Contract, Customer)
+  // reads Stripe's customers table and General, billing (Invoice) its
+  // invoices table; version 3 (the reload fixture) has core read invoices
+  // too. Grants are saved, listed, checked and expanded as the backend's
+  // (backend/api/access_subgraphs.go, sourceaccess.Snapshot).
+  const AREAS_ID = "ont_acme_areas",
+    AREAS = `${F}/ontologies/${AREAS_ID}`;
+  const invoices: wfe.FoundryAccessTarget = {
+      kind: "KIND_TABLE",
+      connectorId: "conn_acme_stripe",
+      table: "invoices",
+    },
+    customers: wfe.FoundryAccessTarget = { ...invoices, table: "customers" };
+  const ref = (subgraph: string, ontologyId = AREAS_ID) => ({
+    ontologyId,
+    subgraph,
+  });
+  const save = (
+    principal: wfe.FoundryPrincipal,
+    refs: { ontologyId?: string; subgraph?: string }[] | undefined,
+    targets: wfe.FoundryAccessTarget[] = [],
+  ) =>
+    call("PUT", `${A}/grants`, {
+      principal,
+      targets,
+      ...(refs ? { subgraphGrants: { refs } } : {}),
+    });
+  const list = async () =>
+    (await call("GET", A)).body as wfe.ListFoundryAccessResponse;
+  const reason = (r: { body: any }) => r.body.details?.[0]?.reason;
+  const states = async () =>
+    ((await list()).subgraphGrants || []).map((g) => [
+      g.principal?.id,
+      g.subgraph,
+      g.state,
+    ]);
+  const me = async () =>
+    (await eve("GET", `${A}/me`)).body as wfe.GetMyFoundryAccessResponse;
+  const preview = (change: unknown) => call("POST", `${A}:preview`, { change });
+  const strip = (t: wfe.FoundryAccessTarget) =>
+    Object.fromEntries(Object.entries(t).filter(([, v]) => v !== ""));
+  beforeEach(() => {
+    Object.assign(config, { subgraphFixture: true });
+    applyConfig();
+  });
+
+  it("saves a principal's subgraph grants and lists each with what it gives", async () => {
+    const r = await save(user("usr_eve"), [ref("billing")]);
+    expect(r.status).toBe(200);
+    expect(
+      (r.body as wfe.SetFoundryAccessGrantsResponse).subgraphGrants,
+    ).toEqual([
+      expect.objectContaining({
+        principal: user("usr_eve"),
+        ontologyId: AREAS_ID,
+        subgraph: "billing",
+        createdByUserId: "usr_ada",
+        state: "FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE",
+      }),
+    ]);
+    const l = await list();
+    expect(l.subgraphGrantsOn).toBe(true);
+    expect(await states()).toEqual([
+      ["usr_eve", "billing", "FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE"],
+    ]);
+    // Her source grants are what she was given: none.
+    expect(l.grants).toEqual([]);
+    // The ontology's subgraphs as a grant of each reads them, and she reads
+    // part of its load through billing's invoices.
+    const areas = l.ontologies!.find((o) => o.ontologyId === AREAS_ID)!;
+    expect(areas.subgraphs!.map((s) => s.name)).toEqual(["billing", "core"]);
+    const billing = areas.subgraphs!.find((s) => s.name === "billing")!;
+    expect(billing).toMatchObject({
+      description: "The invoices customers are billed.",
+      uses: ["core"],
+      types: ["Invoice"],
+      shared: [],
+    });
+    expect(billing.targets!.map(strip)).toEqual([invoices]);
+    const core = areas.subgraphs!.find((s) => s.name === "core")!;
+    expect(core.types).toEqual(["Contract", "Customer"]);
+    expect(core.targets!.map(strip)).toContainEqual(customers);
+    expect(areas.splitVersion).toBeUndefined();
+    expect(areas.partialReaders).toEqual([user("usr_eve")]);
+    expect(areas.readers).toEqual([]);
+    // Saving again keeps the grant's id and creation.
+    const id = (await list()).subgraphGrants![0]!.id;
+    await save(user("usr_eve"), [ref("billing")], [general]);
+    expect((await list()).subgraphGrants!.map((g) => g.id)).toEqual([id]);
+  });
+
+  it("refuses refs in the backend's order and words", async () => {
+    const eveSave = (refs: { ontologyId?: string; subgraph?: string }[]) =>
+      save(user("usr_eve"), refs);
+    const many = Array.from({ length: 101 }, (_, i) => ref(`s${i}`));
+    expect(refusal(await eveSave(many))).toEqual([
+      400,
+      "a principal holds at most 100 subgraph grants",
+    ]);
+    expect(refusal(await eveSave([{ subgraph: "billing" }]))).toEqual([
+      400,
+      "name the ontology of each subgraph grant",
+    ]);
+    for (const bad of ["Billing", "foundry_core", "all", ""])
+      expect(refusal(await eveSave([ref(bad)]))).toEqual([
+        400,
+        "subgraph names are lowercase letters, digits and underscores",
+      ]);
+    expect(refusal(await eveSave([ref("billing"), ref("billing")]))).toEqual([
+      400,
+      "each subgraph is granted once",
+    ]);
+    expect(refusal(await eveSave([ref("billing", "ont_gone")]))).toEqual([
+      404,
+      "the ontology was not found",
+    ]);
+    const missing = await eveSave([ref("usage")]);
+    expect(refusal(missing)).toEqual([
+      400,
+      `the ontology's current load has no subgraph "usage"`,
+    ]);
+    expect(reason(missing)).toBe("FOUNDRY_SUBGRAPH_NOT_LOADED");
+    // An ontology whose current load has no subgraphs: Customer contracts.
+    await loaded();
+    const whole = await eveSave([ref("billing", "ont_acme_contracts")]);
+    expect(reason(whole)).toBe("FOUNDRY_SUBGRAPH_NOT_LOADED");
+    // Nothing was saved by any of them.
+    expect(await states()).toEqual([]);
+    // Where granting by subgraph is off, a new ref is refused.
+    Object.assign(config, { subgraphSplit: false });
+    const off = await eveSave([ref("billing")]);
+    expect(refusal(off)).toEqual([
+      400,
+      "granting subgraphs is off in this deployment",
+    ]);
+    expect(reason(off)).toBe("FOUNDRY_SUBGRAPH_SPLIT_OFF");
+    expect((await list()).subgraphGrantsOn).toBe(false);
+  });
+
+  it("checks only new refs, keeps rows a save leaves out, and removes with the flag off", async () => {
+    await save(user("usr_eve"), [ref("billing")]);
+    Object.assign(config, { subgraphSplit: false });
+    // Held already: never checked again, flag or not.
+    expect((await save(user("usr_eve"), [ref("billing")])).status).toBe(200);
+    expect(
+      reason(await save(user("usr_eve"), [ref("billing"), ref("core")])),
+    ).toBe("FOUNDRY_SUBGRAPH_SPLIT_OFF");
+    // A save naming no subgraph grants leaves them as they are.
+    expect((await save(user("usr_eve"), undefined, [general])).status).toBe(
+      200,
+    );
+    expect(await states()).toEqual([
+      ["usr_eve", "billing", "FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE"],
+    ]);
+    // Taking them away is always allowed.
+    expect((await save(user("usr_eve"), [])).status).toBe(200);
+    expect(await states()).toEqual([]);
+  });
+
+  it("confines whom it gives, as source grants do", async () => {
+    // Alan queries databases outside Foundry: a new ref can't confine him.
+    expect(refusal(await save(user("usr_alan"), [ref("billing")]))).toEqual([
+      400,
+      "this member can write a project or query its databases outside Foundry; take that access away in the Helix dashboard first",
+    ]);
+    // A key given one holds it, and is listed among the principals.
+    const key = {
+      kind: "KIND_SERVICE_CREDENTIAL",
+      id: "sc_acme_support",
+    } as const;
+    expect((await save(key, [ref("core")])).status).toBe(200);
+    // Eve holding only subgraph grants still holds sources: her restriction
+    // can't be lifted until they go.
+    await save(user("usr_eve"), [ref("billing")]);
+    expect(
+      refusal(await call("PUT", `${A}/members/usr_eve`, { restricted: false })),
+    ).toEqual([
+      400,
+      "this member holds sources, their own or a team's; take those away first",
+    ]);
+    await save(user("usr_eve"), []);
+    expect(
+      (await call("PUT", `${A}/members/usr_eve`, { restricted: false })).status,
+    ).toBe(200);
+    // Revoking the key deletes its subgraph grants.
+    expect(await states()).toEqual([
+      ["sc_acme_support", "core", "FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE"],
+    ]);
+    await call("DELETE", `${WS}/service-credentials/sc_acme_support`);
+    expect(await states()).toEqual([]);
+  });
+
+  it("restricts a team's members, and goes with the team", async () => {
+    const team = (
+      await call("POST", `${A}/teams`, {
+        name: "Billing",
+        memberUserIds: ["usr_eve"],
+      })
+    ).body.team as wfe.FoundryTeam;
+    await save(user("usr_eve"), []);
+    await call("PUT", `${A}/members/usr_eve`, { restricted: false });
+    expect((await list()).restrictedUserIds).toEqual([]);
+    const principal = { kind: "KIND_TEAM", id: team.id! } as const;
+    expect((await save(principal, [ref("billing")])).status).toBe(200);
+    expect((await list()).restrictedUserIds).toEqual(["usr_eve"]);
+    // Eve reads through her team's grant: she is told her team's row.
+    const mine = await me();
+    expect(mine.hasGrants).toBe(true);
+    expect(mine.partialOntologyIds).toContain(AREAS_ID);
+    expect(mine.subgraphGrants!.map((g) => [g.principal, g.subgraph])).toEqual([
+      [principal, "billing"],
+    ]);
+    // The team holds sources, so its member stays restricted.
+    expect(
+      (await call("PUT", `${A}/members/usr_eve`, { restricted: false })).status,
+    ).toBe(400);
+    await call("DELETE", `${A}/teams/${team.id}`);
+    expect(await states()).toEqual([]);
+  });
+
+  it("counts a subgraph grant that gives nothing as a grant on /me", async () => {
+    await save(user("usr_eve"), [ref("billing")]);
+    // Its ontology deleted, the row goes with it.
+    expect((await call("DELETE", AREAS)).status).toBe(200);
+    expect(await states()).toEqual([]);
+    expect((await me()).subgraphGrants).toBeUndefined();
+  });
+
+  it("is told only the subgraphs it holds, and picks among them", async () => {
+    await save(user("usr_eve"), [ref("billing")]);
+    const o = (await eve("GET", AREAS)).body.ontology as wfe.FoundryOntology;
+    expect(o.partialAccess).toBe(true);
+    expect(o.subgraphs!.map((s) => s.name)).toEqual(["billing"]);
+    const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
+      .version as wfe.OntologyVersion;
+    expect(v.subgraphs!.map((s) => s.name)).toEqual(["billing"]);
+    const Q = `${AREAS}/questions`;
+    const pick = (subgraphs: string[], clientToken: string) =>
+      eve("POST", Q, {
+        question: "Which invoices?",
+        clientToken,
+        scope: { pick: { subgraphs } },
+      });
+    // One it isn't told of reads the same, declared or not.
+    for (const hidden of ["core", "usage"])
+      expect(refusal(await pick([hidden], hidden))).toEqual([
+        400,
+        `scope.pick names \`${hidden}\`, which is not a subgraph of this ontology you can read`,
+      ]);
+    expect((await pick(["billing"], "p1")).status).toBe(200);
+    // Holding both, it holds the whole load and is told every subgraph.
+    await save(user("usr_eve"), [ref("billing"), ref("core")]);
+    const all = (await eve("GET", AREAS)).body.ontology as wfe.FoundryOntology;
+    expect(all.partialAccess).toBeUndefined();
+    expect(all.subgraphs!.map((s) => s.name)).toEqual(["billing", "core"]);
+    expect((await me()).ontologyIds).toContain(AREAS_ID);
+    expect((await me()).partialOntologyIds || []).not.toContain(AREAS_ID);
+  });
+
+  it("previews a version that drops a subgraph as a subgraph loss", async () => {
+    await save(user("usr_eve"), [ref("billing")]);
+    const losses = (
+      await preview({
+        loadVersion: { ontologyId: AREAS_ID, versionId: "ver_areas_1" },
+      })
+    ).body.losses as wfe.FoundryAccessLoss[];
+    expect(losses).toEqual([
+      { principal: user("usr_eve"), ontologyId: AREAS_ID, keepsPart: false },
+      {
+        principal: user("usr_eve"),
+        ontologyId: AREAS_ID,
+        keepsPart: false,
+        subgraph: ref("billing"),
+      },
+    ]);
+    // With no grant of either kind, there is nothing to tell.
+    await save(user("usr_eve"), []);
+    expect(
+      (
+        await preview({
+          loadVersion: { ontologyId: AREAS_ID, versionId: "ver_areas_1" },
+        })
+      ).body,
+    ).toEqual({});
+  });
+
+  it("previews what a version gives a subgraph grant more of", async () => {
+    // At version 3 invoices are read by core and billing: billing alone
+    // gives nothing of them, and version 2 gives them to billing alone.
+    Object.assign(config, { reloadFixture: true });
+    applyConfig();
+    await save(user("usr_eve"), [ref("billing")]);
+    const areas = (await list()).ontologies!.find(
+      (o) => o.ontologyId === AREAS_ID,
+    )!;
+    const billing = areas.subgraphs!.find((s) => s.name === "billing")!;
+    expect(billing.targets).toEqual([]);
+    expect(billing.shared!.map((x) => [strip(x.target!), x.subgraphs])).toEqual(
+      [[invoices, ["billing", "core"]]],
+    );
+    const r = (
+      await preview({
+        loadVersion: { ontologyId: AREAS_ID, versionId: "ver_areas_2" },
+      })
+    ).body as wfe.PreviewFoundryAccessChangeResponse;
+    expect(r.gains).toEqual([
+      {
+        principal: user("usr_eve"),
+        subgraph: ref("billing"),
+        added: [invoices],
+      },
+    ]);
+    // Deleting the connector both read gives no one more.
+    expect(
+      (await preview({ deleteConnector: "conn_acme_stripe" })).body.gains,
+    ).toBeUndefined();
+  });
+});
+
+describe("value decisions a grantee holds part of a load with", () => {
+  // As the backend's Grants.Part reads FoundryLoadHoldings: each property's
+  // decisions are withheld unless every one recorded the documents its value
+  // came from and the reader covers the sets those are in now, whatever the
+  // documents of the load the reader reads. One it covers gives its sets to
+  // what a question it asks keeps (Part.DecisionSets).
+  const ONT = "ont_acme_contracts";
+  const newSet = async (name: string) =>
+    (await call("POST", `${F}/document-sets`, { name })).body.set.id as string;
+  const hr = () => newSet("HR");
+  const setTarget = (documentSetId: string): wfe.FoundryAccessTarget => ({
+    kind: "KIND_DOCUMENT_SET",
+    documentSetId,
+  });
+  const doc = (name: string, setId: string) =>
+    upload(
+      name,
+      Buffer.from(`# ${name}\n\nA note of its own: ${name}.\n`),
+      setId,
+    );
+  /** Value decisions saved on the ontology, each with the documents it came from. */
+  const decide = (
+    ...made: { prop: string; documents: string[]; entityKey?: string }[]
+  ) => {
+    decisions.set(
+      ONT,
+      made.map((d, i) => ({
+        id: `dec_value_${i}`,
+        kind: "prop" as const,
+        type: "Customer",
+        entityKey: d.entityKey ?? "cus_GLOBEX01",
+        prop: d.prop,
+        value: { text: `value ${i}` },
+        decidedByUserId: "usr_ada",
+        decidedAt: "2026-10-19T12:00:00Z",
+      })),
+    );
+    made.forEach(
+      (d, i) =>
+        d.documents.length &&
+        decisionDocuments.set(`dec_value_${i}`, d.documents),
+    );
+  };
+  /** Version 3 loaded, current, copying the decisions saved now. */
+  async function load(token = "l") {
+    Object.assign(config, { loadStepMs: 50 });
+    const made = (
+      await call("POST", `${O}/loads`, {
+        versionId: "ver_seed_3",
+        clientToken: token,
+      })
+    ).body.load;
+    later(10_000);
+    expect(
+      (await call("GET", `${O}/loads/${made.id}`)).body.load,
+    ).toMatchObject({ status: "ready", current: true });
+    return made.id as string;
+  }
+  /** What `userId` is told of the load through `guarded`, if a grantee. */
+  async function told(userId = "usr_eve") {
+    const route = guarded({
+      method: "GET",
+      path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}",
+      handle: (req) => ({
+        status: 200,
+        body: req.grantee && {
+          visibility: req.grantee.visibility(ONT),
+          seen: req.grantee.seen(ONT),
+          partial: req.grantee.covered.get(ONT)?.partial,
+        },
+      }),
+    });
+    const r = await route.handle({
+      method: "GET",
+      path: O,
+      params: { workspaceId: "ws_acme", ontologyId: ONT },
+      query: new URLSearchParams(),
+      body: undefined,
+      principal: { user: db.users.get(userId)!, sessionId: "s" },
+    });
+    expect(r.status).toBe(200);
+    return r.body as
+      | { visibility: Visibility; seen: MockSeen; partial: boolean }
+      | undefined;
+  }
+  const set = (setId: string) => ({ setId, connectorId: "" });
+
+  it("withholds, of a load of no documents, only what the reader doesn't cover", async () => {
+    // The documents the values came from are in sets version 3 doesn't
+    // read, so the load reads Stripe alone and holds no document.
+    const billingSet = await newSet("Billing"),
+      hrSet = await hr();
+    const billing = await doc("billing.md", billingSet),
+      staff = await doc("staff.md", hrSet);
+    decide(
+      { prop: "currency", documents: [billing] },
+      { prop: "email", documents: [staff] },
+    );
+    await load();
+    await grant(user("usr_eve"), [stripe, general, setTarget(billingSet)]);
+    const part = (await told())!;
+    expect(part.partial).toBe(true);
+    expect(part.visibility.documents).toEqual({ only: [] });
+    // Before, a load of no documents withheld every decision.
+    expect(part.visibility.withheld).toEqual([
+      { type: "Customer", prop: "email" },
+    ]);
+    expect(part.seen.decisionSets).toEqual([set(billingSet)]);
+    // Without Billing, it covers neither.
+    await grant(user("usr_eve"), [stripe]);
+    expect((await told())!.visibility.withheld).toEqual([
+      { type: "Customer", prop: "currency" },
+      { type: "Customer", prop: "email" },
+    ]);
+  });
+
+  it("withholds, of a load whose documents it reads all, what it doesn't cover or was never recorded", async () => {
+    const hrSet = await hr();
+    const contract = await uploadContract(),
+      staff = await doc("staff.md", hrSet);
+    decide(
+      { prop: "currency", documents: [staff] },
+      { prop: "email", documents: [] },
+      { prop: "company_name", documents: [contract] },
+    );
+    await load();
+    await grant(user("usr_eve"), [stripe, general]);
+    const part = (await told())!;
+    expect(part.partial).toBe(true);
+    expect(part.visibility.documents).toBe("all");
+    // Before, a reader of every document was withheld nothing.
+    expect(part.visibility.withheld).toEqual([
+      { type: "Customer", prop: "currency" },
+      { type: "Customer", prop: "email" },
+    ]);
+    expect(part.seen.decisionSets).toEqual([set("set_acme_general")]);
+    // A decision never recorded holds what nothing covers: even everything
+    // in the workspace reads the load only in part, and withholds it.
+    await grant(user("usr_eve"), [everything]);
+    const all = (await told())!;
+    expect(all.partial).toBe(true);
+    expect(all.visibility.withheld).toEqual([
+      { type: "Customer", prop: "email" },
+    ]);
+    expect((await contractsAccess())?.inputs?.uncoverable).toBe(true);
+  });
+
+  it("gives, of a load whose documents it reads some of, a decision it covers", async () => {
+    const hrSet = await hr();
+    const contract = await uploadContract(),
+      notes = await doc("notes.md", "set_acme_general");
+    decide(
+      { prop: "currency", documents: [contract] },
+      { prop: "email", documents: [notes] },
+    );
+    await load();
+    // The notes move out of General after the load read them: they count
+    // by the set they are in now.
+    await call("POST", `${F}/documents/${notes}:move`, { setId: hrSet });
+    await grant(user("usr_eve"), [stripe, general]);
+    const part = (await told())!;
+    expect(part.visibility.documents).toEqual({ only: [contract] });
+    // Before, a reader of some documents was withheld every decision.
+    expect(part.visibility.withheld).toEqual([
+      { type: "Customer", prop: "email" },
+    ]);
+    expect(part.seen.decisionSets).toEqual([set("set_acme_general")]);
+    // Two decisions of one property: one it doesn't cover withholds both.
+    decide(
+      { prop: "currency", documents: [contract] },
+      { prop: "currency", documents: [notes], entityKey: "cus_INITECH2" },
+    );
+    await load("again");
+    expect((await told())!.visibility.withheld).toEqual([
+      { type: "Customer", prop: "currency" },
+    ]);
+  });
+
+  it("leaves a manager and a reader of the whole load as they were", async () => {
+    const hrSet = await hr();
+    const contract = await uploadContract(),
+      staff = await doc("staff.md", hrSet);
+    decide(
+      { prop: "currency", documents: [contract] },
+      { prop: "email", documents: [staff] },
+    );
+    await load();
+    // A manager reads through no grants.
+    expect(await told("usr_ada")).toBeUndefined();
+    // Covering every set the load and its decisions read, Eve reads it whole.
+    await grant(user("usr_eve"), [stripe, general, setTarget(hrSet)]);
+    const whole = (await told())!;
+    expect(whole.partial).toBe(false);
+    expect(whole.visibility).toMatchObject({ documents: "all", withheld: [] });
+    // Its decisions' sets are among what the load reads.
+    expect(
+      (await contractsAccess())?.inputs?.documentSets?.map(
+        (s) => s.documentSetId,
+      ),
+    ).toEqual(["set_acme_general", hrSet]);
+    // HR alone is what she lacks without it.
+    await grant(user("usr_eve"), [stripe, general]);
+    expect((await told())!.partial).toBe(true);
+  });
+
+  it("records what a chosen value came from, and a new value keeps it", async () => {
+    const billing = await doc("billing.md", "set_acme_general");
+    await upload(
+      "terms.md",
+      Buffer.from(
+        "# Billing terms\n\nGlobex Corporation is billed in GBP. Globex Corporation signed.\n",
+      ),
+      "set_acme_general",
+    );
+    const loadId = await load();
+    const review = [...tenantGraph("ten_acme_contracts").view(loadId).nodes()]
+      .filter((n) => n.label === FOUNDRY_NODES.Review)
+      .find((n) => n.props.reason === "prop_conflict")!;
+    const quoted = JSON.parse(String(review.props.values)).map(
+      (q: { doc_id: string }) => q.doc_id,
+    );
+    expect(quoted).not.toContain(billing);
+    const settle = (text: string) =>
+      call("POST", `${O}/reviews/${review.props.review_key}:settle`, {
+        decision: { prop: { text } },
+      });
+    const first = (await settle("GBP")).body.decision.id as string;
+    expect(decisionDocuments.get(first)).toEqual(quoted);
+    // Another value is a new decision, decided from what the first was.
+    const next = (await settle("EUR")).body.decision.id as string;
+    expect(next).not.toBe(first);
+    expect(decisionDocuments.get(next)).toEqual(quoted);
+    // Its documents in a set Eve doesn't hold, she is withheld it.
+    const hrSet = await hr();
+    for (const d of quoted)
+      await call("POST", `${F}/documents/${d}:move`, { setId: hrSet });
+    await grant(user("usr_eve"), [stripe, general]);
+    expect((await told())!.visibility.withheld).toEqual([
+      { type: "Customer", prop: "currency" },
+    ]);
+    await grant(user("usr_eve"), [stripe, general, setTarget(hrSet)]);
+    expect((await told())!.visibility.withheld).toEqual([]);
   });
 });

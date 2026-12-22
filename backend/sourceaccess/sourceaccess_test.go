@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -31,12 +32,20 @@ var (
 // is what Slack shares with each reader, by email ("agent" for no one), and
 // asked counts reads.
 type fakeStore struct {
-	grants     []model.FoundryAccessGrant
-	connectors []*model.Connector
-	sharing    map[string][]model.FoundrySourceSharing
-	err        map[string]error
-	asked      map[string]int
-	emails     []string
+	grants []model.FoundryAccessGrant
+	// subgraphGrants are the subgraph grants; current is each ontology's
+	// current load's version; versions, generations and documents are the
+	// store's, by id (subgraphs_test.go).
+	subgraphGrants []model.FoundryAccessSubgraphGrant
+	current        map[string]string
+	versions       map[string]*model.OntologyVersion
+	generations    map[string]*model.OntologyGeneration
+	documents      map[string]*model.FoundryDocument
+	connectors     []*model.Connector
+	sharing        map[string][]model.FoundrySourceSharing
+	err            map[string]error
+	asked          map[string]int
+	emails         []string
 }
 
 func newStore(targets ...access.Target) *fakeStore {
@@ -58,10 +67,8 @@ func (s *fakeStore) ListFoundryAccessGrants(_ context.Context, _ string, princip
 	s.asked["grants"]++
 	var out []model.FoundryAccessGrant
 	for _, g := range s.grants {
-		for _, p := range principals {
-			if g.Principal == p {
-				out = append(out, g)
-			}
+		if len(principals) == 0 || slices.Contains(principals, g.Principal) {
+			out = append(out, g)
 		}
 	}
 	return out, s.err["grants"]

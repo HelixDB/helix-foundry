@@ -1745,7 +1745,12 @@
               "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED",
               "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET",
               "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED",
-              "FOUNDRY_AUDIT_ACTION_DOCUMENT_DEEP_READ_STARTED"
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_DEEP_READ_STARTED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_CREATED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -1790,7 +1795,8 @@
               "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_INSTALL",
               "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_LINK",
               "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY",
-              "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK"
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_PLAN"
             ],
             "default": "FOUNDRY_AUDIT_RESOURCE_TYPE_UNSPECIFIED"
           },
@@ -2073,7 +2079,12 @@
               "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED",
               "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET",
               "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED",
-              "FOUNDRY_AUDIT_ACTION_DOCUMENT_DEEP_READ_STARTED"
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_DEEP_READ_STARTED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_CREATED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -2118,7 +2129,8 @@
               "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_INSTALL",
               "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_LINK",
               "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY",
-              "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK"
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_PLAN"
             ],
             "default": "FOUNDRY_AUDIT_RESOURCE_TYPE_UNSPECIFIED"
           },
@@ -5772,6 +5784,58 @@
         ]
       }
     },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads/{id}:reload": {
+      "post": {
+        "summary": "Subgraph reload (behind foundry.ontology.split_subgraphs; a remap also\nbehind foundry.graph.remap_in_place): brings subgraphs of the current\nload up to date in place.",
+        "operationId": "FoundryService_ReloadFoundryLoad",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryLoadResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "description": "The current load.",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceReloadFoundryLoadBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
     "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads/{id}:set-current": {
       "post": {
         "operationId": "FoundryService_SetCurrentFoundryLoad",
@@ -5914,6 +5978,239 @@
             "required": true,
             "schema": {
               "$ref": "#/definitions/FoundryServiceReadFoundryGraphBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/plans": {
+      "post": {
+        "summary": "CreateOntologyPlan writes a plan by hand (Add a subgraph, Redraft a\nsubgraph) over the ontology's newest version, which must be split. It\nreplaces a proposed plan of the ontology; a running or holding one is\nFOUNDRY_SUBGRAPH_PLAN_LIVE. A plan that breaks the plan rules is\nINVALID_ARGUMENT, in words that say what to change.",
+        "operationId": "FoundryService_CreateOntologyPlan",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1OntologyPlanResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceCreateOntologyPlanBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/plans/{planId}": {
+      "get": {
+        "operationId": "FoundryService_GetOntologyPlan",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1OntologyPlanResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      },
+      "patch": {
+        "summary": "UpdateOntologyPlan replaces a proposed plan's subgraphs, at the\nrevision the caller read (FAILED_PRECONDITION, reason\nFOUNDRY_SUBGRAPH_PLAN_STALE, when it moved on).",
+        "operationId": "FoundryService_UpdateOntologyPlan",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1OntologyPlanResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceUpdateOntologyPlanBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/plans/{planId}:run": {
+      "post": {
+        "summary": "RunOntologyPlan confirms a proposed plan, continues a holding one, asks\na running one to pause after its live step, or cancels one, at the\nrevision the caller read (FOUNDRY_SUBGRAPH_PLAN_STALE when it moved\non). The caller of a confirm or a continue drives the plan: its steps\nare theirs.",
+        "operationId": "FoundryService_RunOntologyPlan",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1OntologyPlanResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceRunOntologyPlanBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/plans:propose": {
+      "post": {
+        "summary": "Subgraph drafting (behind foundry.ontology.split_subgraphs; off, each\nis FAILED_PRECONDITION, reason FOUNDRY_SUBGRAPH_SPLIT_OFF). A plan is an\nordered list of subgraphs, each drafted by one scoped generation (a\nstep) over the version the step before made. An ontology has at most\none live plan (proposed, running or holding); while one runs or holds,\ngenerating, revising, creating a version and proposing a plan are\nFAILED_PRECONDITION, reason FOUNDRY_SUBGRAPH_PLAN_LIVE. Reads are the\nworkspace's members'; every write is an ontology manager's, signed in\nas themselves. A grantee is refused all of them.",
+        "description": "ProposeOntologyPlan has the agent propose a plan for an ontology with\nno version yet, from Generate's sources and goal: a generation (counted\nas one against foundry.ontology.per_hour) whose success makes the plan,\nproposed (OntologyGeneration.propose.proposed_plan_id). An ontology\nwith a version split into subgraphs adds or redrafts one\n(CreateOntologyPlan); one with an unsplit version is split first\n(FOUNDRY_SUBGRAPH_BASE_UNSPLIT).",
+        "operationId": "FoundryService_ProposeOntologyPlan",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1OntologyGenerationResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceProposeOntologyPlanBody"
             }
           }
         ],
@@ -6853,6 +7150,114 @@
         ]
       }
     },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/versions/{versionId}/subgraphs/{name}:verify": {
+      "post": {
+        "summary": "VerifyOntologySubgraph records that the caller verified a version's\nsubgraph, by the digest of what it holds: the subgraph reads verified\nin every version where its digest is the same.",
+        "operationId": "FoundryService_VerifyOntologySubgraph",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1OntologyVersionSubgraphResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "versionId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceVerifyOntologySubgraphBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/versions/{versionId}/subgraphs:propose": {
+      "post": {
+        "summary": "ProposeOntologySubgraphs has the agent propose a split of a finished\nagent draft into subgraphs, for the split editor: a generation whose\nresult is the proposal (OntologyGeneration.proposal, on its GET), with\nno version.",
+        "operationId": "FoundryService_ProposeOntologySubgraphs",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1OntologyGenerationResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "versionId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceProposeOntologySubgraphsBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
     "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/versions/{versionId}:revise": {
       "post": {
         "operationId": "FoundryService_ReviseOntologyVersion",
@@ -7532,6 +7937,45 @@
             "required": true,
             "schema": {
               "$ref": "#/definitions/FoundryServiceSetCurrentOntologyVersionBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontology-plans:advise": {
+      "post": {
+        "summary": "AdviseOntologyPlan says whether a goal over the chosen data spans\nclearly different domains, so planning subgraphs first may help: one\ncheap call on the workspace's model, under foundry.ontology.plan_advice's\nlimits, apart from company research's. It never fails a draft: a\nmodel, provider or limit that refuses it answers ONE_DRAFT with no\nreason.",
+        "operationId": "FoundryService_AdviseOntologyPlan",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1AdviseOntologyPlanResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceAdviseOntologyPlanBody"
             }
           }
         ],
@@ -8661,6 +9105,26 @@
         }
       }
     },
+    "FoundryQuestionScopeAll": {
+      "type": "object",
+      "description": "Every subgraph."
+    },
+    "FoundryQuestionScopeAuto": {
+      "type": "object",
+      "description": "The Analyst routes: it opens the subgraphs the question needs, and\nwidens on a miss."
+    },
+    "FoundryQuestionScopePick": {
+      "type": "object",
+      "properties": {
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Only these subgraphs, and those they use: 1 to 16 of the version's\nsubgraphs, each once."
+    },
     "FoundryReviewPrecisionBand": {
       "type": "object",
       "properties": {
@@ -8700,6 +9164,34 @@
         }
       },
       "description": "AddFoundryDashboardQuestionVisualRequest adds an Analyst answer's query\nresult, as its visual shows it, to the dashboard at expected_revision as a\ntile of its own row, last: the query the question recorded, the visual's\nkind and title (else the question's text). The question must be answered and\nrecord evidence_id as a query result."
+    },
+    "FoundryServiceAdviseOntologyPlanBody": {
+      "type": "object",
+      "properties": {
+        "goal": {
+          "type": "string",
+          "description": "Required, at most 2000 characters."
+        },
+        "connectorIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "documentSetIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "eventSources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryEventSourcePick"
+          }
+        }
+      }
     },
     "FoundryServiceAnswerOntologyGenerationBody": {
       "type": "object",
@@ -8761,6 +9253,10 @@
         "validAt": {
           "type": "string",
           "description": "The day to answer as of, YYYY-MM-DD, not after today (UTC); empty for\nnow. Entities are read as they were then, history and changes to it, and\ndocuments dated after it are left out; reads that can only show the load\nas it is now (queries, searches for entities) aren't offered. A\nfollow-up is asked as of its thread's day: another is INVALID_ARGUMENT.\nFAILED_PRECONDITION for anyone who reads the load through grants, even\nall of it."
+        },
+        "scope": {
+          "$ref": "#/definitions/v1FoundryQuestionScope",
+          "description": "Where the Analyst reads, on a version with subgraphs: auto (it routes,\nand widens on a miss), pick (only these) or all. Unset keeps the\nthread's (a new thread routes); a sent auto starts routing afresh. A\nversion without subgraphs reads everything whatever is sent, and refuses\npick. Pick names subgraphs of the asked load's version; it is\nFAILED_PRECONDITION where choosing subgraphs is off\n(FoundryOntology.subgraph_scopes), and INVALID_ARGUMENT from one who\nreads part of the load through grants, as is a scope with no mode."
         }
       },
       "description": "AskFoundryQuestionRequest queues a question of a ready or partial load\n(FAILED_PRECONDITION otherwise, or when the workspace has spent this\nmonth's questions budget; RESOURCE_EXHAUSTED past its questions an hour).\nThe same client_token returns the question it queued."
@@ -9098,6 +9594,14 @@
       },
       "description": "CreateFoundryWorkflowRequest makes a workflow of a live ontology. The same\nclient_token returns the workflow it made. FAILED_PRECONDITION past\nFoundryWorkflow's cap of 100 an ontology."
     },
+    "FoundryServiceCreateOntologyPlanBody": {
+      "type": "object",
+      "properties": {
+        "plan": {
+          "$ref": "#/definitions/v1OntologyPlanDraft"
+        }
+      }
+    },
     "FoundryServiceCreateOntologyVersionBody": {
       "type": "object",
       "properties": {
@@ -9323,6 +9827,44 @@
         }
       }
     },
+    "FoundryServiceProposeOntologyPlanBody": {
+      "type": "object",
+      "properties": {
+        "goal": {
+          "type": "string",
+          "description": "As GenerateOntologyRequest's: what the ontology should serve, at most\n2000 characters."
+        },
+        "connectorIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "documentSetIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "noConnectors": {
+          "type": "boolean"
+        },
+        "eventSources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryEventSourcePick"
+          }
+        },
+        "loadWhenDone": {
+          "type": "boolean",
+          "description": "Once the plan's run is done, make its last version current and load\nit; the caller must be able to write the ontology's database."
+        }
+      }
+    },
+    "FoundryServiceProposeOntologySubgraphsBody": {
+      "type": "object"
+    },
     "FoundryServicePublishFoundryDashboardBody": {
       "type": "object",
       "properties": {
@@ -9388,6 +9930,27 @@
       "type": "object",
       "description": "RefreshFoundryAgentActionRequest prepares the caller's expired (or\nprepared) action again as the caller, with no model call."
     },
+    "FoundryServiceReloadFoundryLoadBody": {
+      "type": "object",
+      "properties": {
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "1 to 16 distinct subgraphs the version declares."
+        },
+        "versionId": {
+          "type": "string",
+          "description": "The ontology's current version, for a remap; unset (or the load's own)\nreloads at the load's version."
+        },
+        "clientToken": {
+          "type": "string",
+          "description": "1 to 64 characters; a retry with it returns the same reload."
+        }
+      },
+      "description": "ReloadFoundryLoadRequest brings subgraphs of the ontology's current load\nup to their tables' newest snapshots, every other table as the load holds\nit, in place: a reload job (kind reload) diffs them into the load, then\nreads the documents the load waits for. With version_id, the ontology's\ncurrent version, it also moves the load in place to that version when it\ndiffers from the load's only inside them (a remap; foundry.graph.\nremap_in_place). Each subgraph's status is the load's subgraphs.\nFAILED_PRECONDITION while reloading a subgraph is off, for a load that\nisn't the current one or isn't ready or partial, while a job of the\nontology is live, and for a version that can't be reloaded (its words say\nwhy: declares no subgraphs, enriches people, a table never synced or a\nsnapshot the load doesn't hold, ...); INVALID_ARGUMENT for a selection of\nno subgraphs, more than 16, one named twice, one the version doesn't\ndeclare, or a client_token another job used. The same client_token\nreturns the load the reload it queued writes."
+    },
     "FoundryServiceResearchFoundryCompanyBody": {
       "type": "object",
       "properties": {
@@ -9413,6 +9976,10 @@
         },
         "dryRun": {
           "type": "boolean"
+        },
+        "partition": {
+          "$ref": "#/definitions/v1OntologyPartition",
+          "description": "In place of edits: the version's subgraphs and the home of every type,\nwhich split it into subgraphs and change nothing else. Taken only where\nthe version reads split_available."
         }
       }
     },
@@ -9435,6 +10002,28 @@
         }
       },
       "description": "RunFoundryAutomationRequest queues a run of the owner's automation now, of\nits approved spec, active or paused. The same client_token returns the run\nit queued. A live run is FAILED_PRECONDITION, reason\nFOUNDRY_AUTOMATION_BUSY; one waiting for approval,\nFOUNDRY_AUTOMATION_UNAPPROVED; the workspace's runs of the day spent,\nRESOURCE_EXHAUSTED."
+    },
+    "FoundryServiceRunOntologyPlanBody": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The plan's revision the caller read."
+        },
+        "confirm": {
+          "$ref": "#/definitions/v1OntologyPlanConfirm"
+        },
+        "continue": {
+          "$ref": "#/definitions/v1OntologyPlanContinue"
+        },
+        "pause": {
+          "$ref": "#/definitions/v1OntologyPlanPause"
+        },
+        "cancel": {
+          "$ref": "#/definitions/v1OntologyPlanCancel"
+        }
+      }
     },
     "FoundryServiceSendFoundryAgentMessageBody": {
       "type": "object",
@@ -9500,7 +10089,7 @@
         },
         "fillFinding": {
           "type": "string",
-          "description": "A self-healing finding's fingerprint, from its card's \"Add this link\":\nthe ontology's current load then moves in place to the version, when\nthe version only adds what none of its documents was asked (a link, a\nroute reading it, descriptions no route reads), with no new load and no\nmodel call. The finding's state says how the move goes\n(FoundryHealFinding.state). Empty, the call is as before: a load is\npinned to the version it was created with. A version already current is\naccepted again, owing the move. NOT_FOUND for a fingerprint the ontology\nhas no finding of."
+          "description": "A self-healing finding's fingerprint, from its card's \"Add this link\":\nthe ontology's current load then moves in place to the version, when\nthe version only adds what none of its documents was asked (a link, a\nroute reading it, descriptions no route reads), with no new load and no\nmodel call. The finding's state says how the move goes\n(FoundryHealFinding.state). A version already current is accepted\nagain, owing the move. NOT_FOUND for a fingerprint the ontology has no\nfinding of.\n\nEmpty, the current load stays at the version it is read at, unless the\nversion made current differs from that one only in its subgraphs: the\nload is then read at the version at once, with nothing written to its\ndatabase, and the response's load_move says so, or why the load was\nkept. Making the version that is already current current again brings\nalong a load that fell behind."
         }
       }
     },
@@ -9524,6 +10113,10 @@
         "syncs": {
           "type": "boolean",
           "description": "The principal's Syncs permission, for a service credential only\n(INVALID_ARGUMENT turning it on for anyone else): on, it may start a\nsync (SyncConnector) of a connector its grants hold in full (a connector\nor workspace grant, and a source that narrows none of it to its\nreaders), and read that connector's syncs (GetConnectorSync). A sync of\nany other connector is NOT_FOUND. Absent leaves it as it is (off, unless\nturned on)."
+        },
+        "subgraphGrants": {
+          "$ref": "#/definitions/v1FoundrySubgraphGrantList",
+          "description": "The principal's subgraph grants, which replace those it holds; absent\nleaves them as they are. At most 100, each a subgraph of a live\nontology's current load (FAILED_PRECONDITION\nFOUNDRY_SUBGRAPH_NOT_LOADED otherwise) where granting by subgraph is on\n(FOUNDRY_SUBGRAPH_SPLIT_OFF otherwise); one it holds already is kept\nas it is, whatever it gives now."
         }
       },
       "description": "SetFoundryAccessGrantsRequest replaces a principal's grants with targets,\nnone to take them all away. Every connector or set a target names must be\nlive in the workspace (NOT_FOUND otherwise)."
@@ -9932,6 +10525,28 @@
         }
       }
     },
+    "FoundryServiceUpdateOntologyPlanBody": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The plan's revision the caller read."
+        },
+        "plan": {
+          "$ref": "#/definitions/v1OntologyPlanDraft"
+        }
+      }
+    },
+    "FoundryServiceVerifyOntologySubgraphBody": {
+      "type": "object",
+      "properties": {
+        "digest": {
+          "type": "string",
+          "description": "The subgraph's digest the caller read: FAILED_PRECONDITION when the\nversion's is another, or it has none."
+        }
+      }
+    },
     "protobufAny": {
       "type": "object",
       "properties": {
@@ -9965,6 +10580,18 @@
             "type": "object",
             "$ref": "#/definitions/protobufAny"
           }
+        }
+      }
+    },
+    "v1AdviseOntologyPlanResponse": {
+      "type": "object",
+      "properties": {
+        "suggest": {
+          "$ref": "#/definitions/v1OntologyPlanSuggestion"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why, in a few words, with PLAN: the domains the goal spans. Empty with\nONE_DRAFT."
         }
       }
     },
@@ -11831,6 +12458,26 @@
       },
       "description": "FoundryAccessChange is one change the site warns about."
     },
+    "v1FoundryAccessGain": {
+      "type": "object",
+      "properties": {
+        "principal": {
+          "$ref": "#/definitions/v1FoundryPrincipal"
+        },
+        "subgraph": {
+          "$ref": "#/definitions/v1FoundrySubgraphRef"
+        },
+        "added": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryAccessTarget"
+          },
+          "description": "The targets the grant would newly give."
+        }
+      },
+      "description": "FoundryAccessGain is a subgraph grant a change would give more: what its\nsubgraph reads grows."
+    },
     "v1FoundryAccessGrant": {
       "type": "object",
       "properties": {
@@ -11865,6 +12512,10 @@
         "keepsPart": {
           "type": "boolean",
           "description": "It would still read the part its grants hold."
+        },
+        "subgraph": {
+          "$ref": "#/definitions/v1FoundrySubgraphRef",
+          "description": "Set when what stops is a subgraph grant: the version the change makes\ncurrent has no such subgraph."
         }
       },
       "description": "FoundryAccessLoss is a principal that would stop reading an ontology\nthrough grants."
@@ -12678,7 +13329,12 @@
         "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED",
         "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET",
         "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED",
-        "FOUNDRY_AUDIT_ACTION_DOCUMENT_DEEP_READ_STARTED"
+        "FOUNDRY_AUDIT_ACTION_DOCUMENT_DEEP_READ_STARTED",
+        "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_CREATED",
+        "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED",
+        "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN",
+        "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED",
+        "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED"
       ],
       "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED",
       "description": "FoundryAuditAction is what an audit event records: one value per kind of\nchange, named by its stored key (FOUNDRY_AUDIT_ACTION_ and the key in\ncapitals). Values are only ever added, never renumbered or renamed: a\nstored key outlives the release that wrote it. A key this release doesn't\nknow reads as UNSPECIFIED."
@@ -12853,7 +13509,8 @@
         "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_INSTALL",
         "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_LINK",
         "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY",
-        "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK"
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_PLAN"
       ],
       "default": "FOUNDRY_AUDIT_RESOURCE_TYPE_UNSPECIFIED",
       "description": "FoundryAuditResourceType is the kind of thing an event changed. A\nworkspace-wide setting's resource is the workspace."
@@ -14465,11 +15122,18 @@
         },
         "kind": {
           "type": "string",
-          "description": "load, extract, apply, delete or resend (a person's decisions applied to\nthe load: approved claims' documents sent again from their saved\nextractions, and the load's value decisions)."
+          "description": "load, extract, apply, delete, resend (a person's decisions applied to\nthe load: approved claims' documents sent again from their saved\nextractions, and the load's value decisions) or reload (subgraphs of\nthe current load brought up to date in place, subgraphs naming them)."
         },
         "loadId": {
           "type": "string",
           "description": "The load it writes or deletes."
+        },
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "A reload's subgraphs, in name order; empty for every other kind."
         }
       },
       "description": "FoundryGraphJob is one job on an ontology's database: a load job creates a\nload (whose id is its own) from a version's tables, then the documents; an\nextract adds documents to a load; a delete removes one."
@@ -14884,11 +15548,12 @@
           "type": "string"
         },
         "versionId": {
-          "type": "string"
+          "type": "string",
+          "description": "The version it is read at: the one it was written at, until it moves\nin place to a version that differs from it only in its subgraphs."
         },
         "version": {
           "type": "string",
-          "description": "The version it writes, as the graph records it: foundry-v\u003cnumber\u003e."
+          "description": "The version it is read at: foundry-v\u003cnumber\u003e, the number of version_id."
         },
         "status": {
           "type": "string",
@@ -14970,6 +15635,18 @@
             "$ref": "#/definitions/v1FoundryLoadConnector"
           },
           "description": "How fresh each connector behind its sources is, one entry per connector\nin the order its sources first name it. Only GetFoundryLoad fills it,\nas it does document_sets. A grantee's names only the connectors of the\ntables its grants let it read, as its sources name only those tables. A\ndeleted connector has no entry."
+        },
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryLoadSubgraph"
+          },
+          "description": "The current load's subgraphs when its version declares them and the\ndeployment splits ontologies (foundry.ontology.split_subgraphs), in name\norder: where each stands, and whether it can be reloaded\n(ReloadFoundryLoad). Empty otherwise, on every other load, and for a\ngrantee."
+        },
+        "remapVersionId": {
+          "type": "string",
+          "description": "The ontology's current version, when this is the current load, its\nversion differs, both declare subgraphs and moving a load in place is on\n(foundry.graph.remap_in_place): ReloadFoundryLoad with it as version_id\nremaps the load. Unset otherwise, and for a grantee."
         }
       },
       "description": "FoundryLoad is one write of an approved version into an ontology's\ndatabase. Its id is the id of the load job that creates it, and every node\nand edge it writes carries that id as foundry_load, so loads of different\nversions sit side by side. Foundry keeps the current load, one ready or\npartial load to roll back to (at the end of the job that made a new load\ncurrent, the one it replaced; at any other job's end, the newest) and the\nnewest others, five in all, and deletes the rest in the background."
@@ -15205,6 +15882,52 @@
       },
       "description": "FoundryLoadEnrichment is a load's People enrichment step: whom it looked up\non context.dev, what it found, and what its profiles bound."
     },
+    "v1FoundryLoadKept": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "$ref": "#/definitions/v1FoundryLoadKeptReason"
+        },
+        "message": {
+          "type": "string",
+          "description": "Why, and what to do, in words for the person."
+        }
+      }
+    },
+    "v1FoundryLoadKeptReason": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_LOAD_KEPT_REASON_UNSPECIFIED",
+        "FOUNDRY_LOAD_KEPT_REASON_NEEDS_LOAD",
+        "FOUNDRY_LOAD_KEPT_REASON_BUSY"
+      ],
+      "default": "FOUNDRY_LOAD_KEPT_REASON_UNSPECIFIED",
+      "description": " - FOUNDRY_LOAD_KEPT_REASON_NEEDS_LOAD: Load the version to read it: it differs from the load's in more than\nits subgraphs, reads other document sets or tables, or the load can't\nbe read at another version as it is.\n - FOUNDRY_LOAD_KEPT_REASON_BUSY: The load is moving to another version in place: make the version\ncurrent again shortly."
+    },
+    "v1FoundryLoadMove": {
+      "type": "object",
+      "properties": {
+        "loadId": {
+          "type": "string"
+        },
+        "fromVersionId": {
+          "type": "string",
+          "description": "The version the load was read at before the call."
+        },
+        "moved": {
+          "$ref": "#/definitions/v1FoundryLoadMoved",
+          "description": "The load is now read at the version made current."
+        },
+        "kept": {
+          "$ref": "#/definitions/v1FoundryLoadKept",
+          "description": "The load is still read at from_version_id."
+        }
+      },
+      "description": "FoundryLoadMove is what making a version current did with the ontology's\ncurrent load. A version that differs from the load's only in what\nsubgraph each of its items belongs to reads the load as it is: the load\nmoves to it in place, with no job, no model call and nothing written to\nits database. Any other version leaves the load where it was."
+    },
+    "v1FoundryLoadMoved": {
+      "type": "object"
+    },
     "v1FoundryLoadResponse": {
       "type": "object",
       "properties": {
@@ -15232,6 +15955,81 @@
         }
       },
       "description": "FoundryLoadSource is the snapshot of one synced table a load holds."
+    },
+    "v1FoundryLoadSubgraph": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/v1FoundryLoadSubgraphStatus"
+        },
+        "jobId": {
+          "type": "string",
+          "description": "The covering job (for reloading, the live one)."
+        },
+        "jobKind": {
+          "type": "string",
+          "description": "load, apply or reload."
+        },
+        "loadedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Ready and partial: when the covering job ended."
+        },
+        "error": {
+          "type": "string",
+          "description": "Failed only: the covering job's error."
+        },
+        "tables": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The connector tables its mappings read, and how many of them have a\nnewer snapshot than the load holds."
+        },
+        "tablesBehind": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "documentsWaiting": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Its routes' documents the load waits for: never read, or owed a read\nagain by a remap."
+        },
+        "sharedWith": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The other subgraphs whose mappings read one of its tables: a reload of\nit diffs their streams of those too."
+        },
+        "blocked": {
+          "type": "string",
+          "description": "Why it can't be reloaded now, in words; unset when it can."
+        },
+        "unsettled": {
+          "type": "string",
+          "format": "uint64",
+          "description": "Rows the covering job's Ingest left waiting for entities another\nsubgraph removed."
+        },
+        "refreshLoadId": {
+          "type": "string",
+          "description": "Failed after it may have written: the full load Helix queued in its\nplace."
+        }
+      },
+      "description": "FoundryLoadSubgraph is one subgraph of the current load."
+    },
+    "v1FoundryLoadSubgraphStatus": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_LOAD_SUBGRAPH_STATUS_UNSPECIFIED",
+        "FOUNDRY_LOAD_SUBGRAPH_STATUS_READY",
+        "FOUNDRY_LOAD_SUBGRAPH_STATUS_PARTIAL",
+        "FOUNDRY_LOAD_SUBGRAPH_STATUS_FAILED",
+        "FOUNDRY_LOAD_SUBGRAPH_STATUS_RELOADING"
+      ],
+      "default": "FOUNDRY_LOAD_SUBGRAPH_STATUS_UNSPECIFIED",
+      "description": "FoundryLoadSubgraphStatus is where one subgraph of the current load\nstands, by the newest job that covers it (a reload selecting it, or a\nload or apply job, which covers every subgraph).\n\n - FOUNDRY_LOAD_SUBGRAPH_STATUS_READY: That job wrote it, and no document of its routes waits.\n - FOUNDRY_LOAD_SUBGRAPH_STATUS_PARTIAL: That job wrote it, but documents of its routes still wait to be read.\n - FOUNDRY_LOAD_SUBGRAPH_STATUS_FAILED: That job failed.\n - FOUNDRY_LOAD_SUBGRAPH_STATUS_RELOADING: A live job of the load covers it."
     },
     "v1FoundryLoadUnread": {
       "type": "object",
@@ -15358,6 +16156,22 @@
         "partialAccess": {
           "type": "boolean",
           "description": "The caller holds only some of what its current load holds, and reads that\npart: set only for a caller who reads through source grants."
+        },
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1OntologyVersionSubgraph"
+          },
+          "description": "Its current version's subgraphs, in name order; empty when that version\ndeclares none or there is none. For a caller who reads through source\ngrants: those of the version its load is read at, and empty with\npartial_access."
+        },
+        "subgraphScopes": {
+          "type": "boolean",
+          "description": "Whether a question of a version with subgraphs may pick them\n(AskFoundryQuestionRequest.scope): the deployment's\nfoundry.ontology.split_subgraphs. Off, every question reads every\nsubgraph."
+        },
+        "livePlan": {
+          "$ref": "#/definitions/v1FoundryOntologyLivePlan",
+          "description": "Its live subgraph plan; unset with none, and for a grantee."
         }
       },
       "description": "FoundryOntology is a workspace's ontology, bound to one Helix database: a\ntenant of one of the workspace's projects. Statuses are the lowercase names\nthe Foundry contract fixes."
@@ -15389,6 +16203,22 @@
             "$ref": "#/definitions/v1FoundryPrincipal"
           },
           "description": "The principals whose own grants hold only some of it, who read that part."
+        },
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryOntologySubgraphAccess"
+          },
+          "description": "The subgraphs of the version the current load is read at, as subgraph\ngrants read them; none for a version that declares none."
+        },
+        "splitVersion": {
+          "type": "string",
+          "description": "The current version declares subgraphs and the current load isn't at\nit: its label (\"v4\"), which a load makes grantable by subgraph."
+        },
+        "enrichesPeople": {
+          "type": "boolean",
+          "description": "The current load's version applies People enrichment: no subgraph gives\nits profiles, which stay behind their own grant."
         }
       },
       "description": "FoundryOntologyAccess is an ontology's current load as grants see it."
@@ -15431,11 +16261,15 @@
         },
         "version": {
           "type": "string",
-          "description": "The version it writes, as the graph records it: foundry-v\u003cnumber\u003e."
+          "description": "The version it is read at: foundry-v\u003cnumber\u003e, the number of version_id."
         },
         "finishedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "versionId": {
+          "type": "string",
+          "description": "The version it is read at. It is the version the load was written at\nuntil the load moves in place: making current a version that differs\nfrom it only in its subgraphs reads the load at that version without\nwriting it again."
         }
       }
     },
@@ -15455,6 +16289,27 @@
         }
       }
     },
+    "v1FoundryOntologyLivePlan": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "description": "proposed, running or holding."
+        },
+        "holdReason": {
+          "type": "string",
+          "description": "While holding, as OntologyPlan's."
+        },
+        "entryName": {
+          "type": "string",
+          "description": "The subgraph the hold is about, or the newest step's while running."
+        }
+      },
+      "description": "FoundryOntologyLivePlan is an ontology's live subgraph plan."
+    },
     "v1FoundryOntologyResponse": {
       "type": "object",
       "properties": {
@@ -15462,6 +16317,48 @@
           "$ref": "#/definitions/v1FoundryOntology"
         }
       }
+    },
+    "v1FoundryOntologySubgraphAccess": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "uses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The subgraphs it uses, as its version declares them."
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryAccessTarget"
+          },
+          "description": "The sources a grant of it gives alone: no other subgraph reads them."
+        },
+        "shared": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundrySharedSource"
+          },
+          "description": "The sources it reads with other subgraphs: a grant gives each only\nwith every subgraph that reads it."
+        },
+        "types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Its types."
+        }
+      },
+      "description": "FoundryOntologySubgraphAccess is one subgraph of an ontology's current\nload, as a grant of it reads."
     },
     "v1FoundryPlan": {
       "type": "object",
@@ -15629,6 +16526,10 @@
         "myRating": {
           "$ref": "#/definitions/v1FoundryQuestionRating",
           "description": "The caller's own rating of its answer (RateFoundryQuestion); unset until\nthey rate it."
+        },
+        "scope": {
+          "$ref": "#/definitions/v1FoundryQuestionScope",
+          "description": "The scope it was asked with, as sent; unset when none was, so it read\nwhere its thread did. Where it read is result_json's scope."
         }
       },
       "description": "FoundryQuestion is one question asked of one load of an ontology. The\nfoundry-ask-worker answers it with the ontology agent's read-only Ask; its\nrun streams events (ListFoundryQuestionEvents), then it ends with a result."
@@ -15723,6 +16624,21 @@
           "$ref": "#/definitions/v1FoundryQuestion"
         }
       }
+    },
+    "v1FoundryQuestionScope": {
+      "type": "object",
+      "properties": {
+        "auto": {
+          "$ref": "#/definitions/FoundryQuestionScopeAuto"
+        },
+        "pick": {
+          "$ref": "#/definitions/FoundryQuestionScopePick"
+        },
+        "all": {
+          "$ref": "#/definitions/FoundryQuestionScopeAll"
+        }
+      },
+      "description": "FoundryQuestionScope is where a question of a version with subgraphs\nreads (AskFoundryQuestionRequest.scope)."
     },
     "v1FoundryReadKind": {
       "type": "string",
@@ -16746,6 +17662,22 @@
         }
       }
     },
+    "v1FoundrySharedSource": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/definitions/v1FoundryAccessTarget"
+        },
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Every subgraph that reads it, sorted."
+        }
+      },
+      "description": "FoundrySharedSource is a source several subgraphs read."
+    },
     "v1FoundrySlack": {
       "type": "object",
       "properties": {
@@ -17107,6 +18039,78 @@
         }
       },
       "description": "FoundrySourceItem is one item of a connection's source: a Slack channel,\nby its id."
+    },
+    "v1FoundrySubgraphGrant": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "principal": {
+          "$ref": "#/definitions/v1FoundryPrincipal"
+        },
+        "ontologyId": {
+          "type": "string"
+        },
+        "subgraph": {
+          "type": "string"
+        },
+        "createdByUserId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "state": {
+          "$ref": "#/definitions/v1FoundrySubgraphGrantState"
+        },
+        "unresolvedSources": {
+          "type": "integer",
+          "format": "int32",
+          "description": "How many of its sources are gone: UNRESOLVED only."
+        }
+      },
+      "description": "FoundrySubgraphGrant is one subgraph an owner or admin granted a\nprincipal: at each read, it gives the tables and document sets the\nsubgraph reads in the version of the ontology's current load."
+    },
+    "v1FoundrySubgraphGrantList": {
+      "type": "object",
+      "properties": {
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundrySubgraphRef"
+          }
+        }
+      },
+      "description": "FoundrySubgraphGrantList is a principal's subgraph grants, none to take\nthem all away."
+    },
+    "v1FoundrySubgraphGrantState": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_SUBGRAPH_GRANT_STATE_UNSPECIFIED",
+        "FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE",
+        "FOUNDRY_SUBGRAPH_GRANT_STATE_NO_CURRENT_LOAD",
+        "FOUNDRY_SUBGRAPH_GRANT_STATE_NOT_IN_VERSION",
+        "FOUNDRY_SUBGRAPH_GRANT_STATE_UNRESOLVED",
+        "FOUNDRY_SUBGRAPH_GRANT_STATE_UNREADABLE"
+      ],
+      "default": "FOUNDRY_SUBGRAPH_GRANT_STATE_UNSPECIFIED",
+      "description": "FoundrySubgraphGrantState is what a subgraph grant gives at its\nontology's current load. Only ACTIVE and UNRESOLVED give anything: the\nothers give nothing, never everything.\n\n - FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE: It gives what the subgraph reads.\n - FOUNDRY_SUBGRAPH_GRANT_STATE_NO_CURRENT_LOAD: The ontology has no current load.\n - FOUNDRY_SUBGRAPH_GRANT_STATE_NOT_IN_VERSION: The current load's version has no such subgraph. It applies again once\na version that has is current.\n - FOUNDRY_SUBGRAPH_GRANT_STATE_UNRESOLVED: It applies in part: unresolved_sources of what the subgraph reads are\ngone (a table no longer synced, a table file deleted).\n - FOUNDRY_SUBGRAPH_GRANT_STATE_UNREADABLE: The current load's version's subgraphs can't be read."
+    },
+    "v1FoundrySubgraphRef": {
+      "type": "object",
+      "properties": {
+        "ontologyId": {
+          "type": "string"
+        },
+        "subgraph": {
+          "type": "string",
+          "description": "Lowercase letters, digits and underscores."
+        }
+      },
+      "description": "FoundrySubgraphRef names one subgraph of one ontology."
     },
     "v1FoundrySyncRules": {
       "type": "object",
@@ -18017,6 +19021,14 @@
         "readsWorkspace": {
           "type": "boolean",
           "description": "The caller reads the whole workspace as an unrestricted member does,\nand changes nothing: a Slack install's shared bot whose scope is\nWORKSPACE (FoundrySlackBotScope). grantee is false then, and\nontology_ids are every live ontology with a current load."
+        },
+        "subgraphGrants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundrySubgraphGrant"
+          },
+          "description": "For a grantee, its own subgraph grants and its teams', each with its\nprincipal and what it gives now."
         }
       }
     },
@@ -18270,6 +19282,18 @@
             "$ref": "#/definitions/v1FoundryPrincipal"
           },
           "description": "The service credentials whose Syncs permission is on, in the order it\nwas turned on; it is off for every other principal."
+        },
+        "subgraphGrants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundrySubgraphGrant"
+          },
+          "description": "Every subgraph grant, oldest first, with what each gives now; also\nwhere granting by subgraph is off."
+        },
+        "subgraphGrantsOn": {
+          "type": "boolean",
+          "description": "Granting by subgraph is on: a save may add subgraph grants."
         }
       }
     },
@@ -18560,6 +19584,10 @@
         },
         "nextPageToken": {
           "type": "string"
+        },
+        "subgraphPlans": {
+          "type": "boolean",
+          "description": "Whether the deployment drafts subgraphs (plans, proposals, advice):\nfoundry.ontology.split_subgraphs, for pages shown before any version."
         }
       }
     },
@@ -19129,6 +20157,18 @@
         "continuedFromGenerationId": {
           "type": "string",
           "description": "The stopped-early generation this one goes on from\n(GenerateOntologyRequest.continue_generation_id); empty otherwise."
+        },
+        "planStep": {
+          "$ref": "#/definitions/v1OntologyGenerationPlanStep",
+          "description": "Set exactly for a subgraph plan's step."
+        },
+        "propose": {
+          "$ref": "#/definitions/v1OntologyGenerationPropose",
+          "description": "Set exactly for a planning generation (a plan or split proposal)."
+        },
+        "proposal": {
+          "type": "string",
+          "description": "A planning generation's result, the ontology agent's plan_result JSON,\nonce it ended; only GetOntologyGeneration has it."
         }
       },
       "description": "OntologyGeneration is one request to draft a version of an ontology."
@@ -19162,6 +20202,27 @@
       ],
       "default": "ONTOLOGY_GENERATION_PHASE_UNSPECIFIED",
       "description": "OntologyGenerationPhase is what the agent is doing, from its last tool.\n\n - ONTOLOGY_GENERATION_PHASE_PREPARING: Reading the sources before the agent's turn starts.\n - ONTOLOGY_GENERATION_PHASE_READING: Reading tables and documents.\n - ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS: Checking keys and joins.\n - ONTOLOGY_GENERATION_PHASE_WRITING: Writing the draft's items.\n - ONTOLOGY_GENERATION_PHASE_DRY_RUN: Trying the draft's mappings on the data.\n - ONTOLOGY_GENERATION_PHASE_PREVIEWING: Trying the draft's extraction on documents.\n - ONTOLOGY_GENERATION_PHASE_EVALUATING: Evaluating the draft's rules on the data.\n - ONTOLOGY_GENERATION_PHASE_CHECKING: Checking the whole draft.\n - ONTOLOGY_GENERATION_PHASE_WAITING: The agent's turn has started and waits for the model's first answer,\nbefore any tool says more."
+    },
+    "v1OntologyGenerationPlanStep": {
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string"
+        },
+        "entry": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "mode": {
+          "type": "string",
+          "description": "draft, redraft, exports or continue."
+        },
+        "subgraph": {
+          "type": "string",
+          "description": "The subgraph it drafts."
+        }
+      },
+      "description": "OntologyGenerationPlanStep is a plan step's place in its plan."
     },
     "v1OntologyGenerationProgress": {
       "type": "object",
@@ -19231,6 +20292,24 @@
         }
       },
       "description": "OntologyGenerationProgress is what a draft's agent turn has done against\nits caps, which the generation's turns share. A turn that stops for the\nmodel's context, evidence still being gathered, an unfinished draft or a\nmodel failure another try may clear goes on by itself, up to\nmax_continues times, while a tenth of the generation's spend, steps and\ntime is left: continues counts them. A turn stopped by its spend, steps\nor time has used what the generation had left, so it doesn't."
+    },
+    "v1OntologyGenerationPropose": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "draft (a plan for an ontology with no version) or split (a version's\nsplit into subgraphs)."
+        },
+        "proposedPlanId": {
+          "type": "string",
+          "description": "The plan a draft proposal's success made; empty until then."
+        },
+        "versionId": {
+          "type": "string",
+          "description": "The version a split proposal splits."
+        }
+      },
+      "description": "OntologyGenerationPropose is a planning generation: it drafts no\nversion."
     },
     "v1OntologyGenerationQuestion": {
       "type": "object",
@@ -19328,6 +20407,467 @@
         }
       }
     },
+    "v1OntologyHomes": {
+      "type": "object",
+      "properties": {
+        "types": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "relations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "rules": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "constraints": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "The subgraph each item of a version belongs to, by the item's name.\ntypes names every type; a relation, rule or constraint left out is placed\nby the ontology agent."
+    },
+    "v1OntologyPartition": {
+      "type": "object",
+      "properties": {
+        "subgraphs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/v1OntologySubgraphPlan"
+          },
+          "description": "Each subgraph by its name: 1 to 16."
+        },
+        "homes": {
+          "$ref": "#/definitions/v1OntologyHomes"
+        }
+      },
+      "description": "A split of a version into subgraphs: what each holds, and the subgraph\neach item belongs to. Every key is one word, so its JSON is the ontology\nagent's partition as it is."
+    },
+    "v1OntologyPlan": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "ontologyId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "description": "proposed, running, holding, done, cancelled or expired."
+        },
+        "revision": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Every write moves it on; writes name the one their caller read."
+        },
+        "plan": {
+          "$ref": "#/definitions/v1OntologyPlanDraft"
+        },
+        "baseVersionId": {
+          "type": "string",
+          "description": "The newest version when the plan was made; empty for none."
+        },
+        "proposedByGenerationId": {
+          "type": "string",
+          "description": "The proposal that made it; empty for a plan a person wrote."
+        },
+        "reviewAfterFirst": {
+          "type": "boolean"
+        },
+        "pauseRequested": {
+          "type": "boolean"
+        },
+        "maxUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "The ceiling on its spend, set at confirm."
+        },
+        "loadWhenDone": {
+          "type": "boolean"
+        },
+        "holdReason": {
+          "type": "string",
+          "description": "Why it holds, set exactly while state is holding: review, failed,\ncapped, exports_wanted, ceiling, driver_gone, refused, too_large or\npaused; the entry it is about, and what to say (a failed step's error,\na refusal's words), which may be empty."
+        },
+        "holdEntry": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "holdDetail": {
+          "type": "string"
+        },
+        "estimate": {
+          "$ref": "#/definitions/v1OntologyPlanEstimate"
+        },
+        "driverUserId": {
+          "type": "string",
+          "description": "Who drives it: the person who confirmed or last continued it."
+        },
+        "createdByUserId": {
+          "type": "string"
+        },
+        "confirmedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "While proposed (7 days) or holding (14 days), when it expires."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1OntologyPlanStep"
+          },
+          "description": "Its steps, oldest first."
+        },
+        "spentUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "What its steps spent, every attempt."
+        },
+        "headVersionId": {
+          "type": "string",
+          "description": "The version its next step builds on: its newest step's that finished,\nelse its base; empty for none."
+        },
+        "unitCap": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The most own sources one entry drafts in a step, and the tables and\nfiles a run reads together (0 for no cap), which the plan is checked\nagainst."
+        },
+        "maxTables": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "wanted": {
+          "$ref": "#/definitions/v1OntologyPlanWanted",
+          "description": "A step wanted exports or uses: what the step that holds\nexports_wanted asked for. Set only while it holds so."
+        }
+      },
+      "description": "OntologyPlan is a subgraph plan of an ontology. Statuses are lowercase\nwords."
+    },
+    "v1OntologyPlanCancel": {
+      "type": "object",
+      "description": "OntologyPlanCancel ends a plan and cancels its live step; the versions\nits steps made stay."
+    },
+    "v1OntologyPlanConfirm": {
+      "type": "object",
+      "properties": {
+        "reviewAfterFirst": {
+          "type": "boolean",
+          "description": "Hold for review once the first subgraph is drafted; unset is true."
+        },
+        "maxUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "The ceiling on the run's spend, checked before each step (a step may\npass it); unset is the estimate's ceiling."
+        },
+        "loadWhenDone": {
+          "type": "boolean"
+        }
+      },
+      "description": "OntologyPlanConfirm starts a proposed plan: its first step is queued (it\ncounts against foundry.ontology.per_hour, RESOURCE_EXHAUSTED on a full\nhour; no later step does). Refused while a generation of the ontology is\nlive, or once a newer version than the plan's base exists; the plan then\nstays proposed."
+    },
+    "v1OntologyPlanContinue": {
+      "type": "object",
+      "properties": {
+        "exports": {
+          "$ref": "#/definitions/v1OntologyPlanExports"
+        },
+        "maxUsdMicros": {
+          "type": "string",
+          "format": "int64"
+        }
+      },
+      "description": "OntologyPlanContinue clears a holding plan's hold and runs on: review\nand exports_wanted with SKIP go on to the next subgraph; exports_wanted\nwith APPLY adds what the step wanted to the version and redrafts its\nsubgraph over it (once a subgraph); failed tries the step again; capped\ncarries the stopped step on; ceiling needs max_usd_micros above what the\nrun spent; paused, driver_gone, refused and too_large run on as they now\ncan, which may hold again."
+    },
+    "v1OntologyPlanDraft": {
+      "type": "object",
+      "properties": {
+        "goal": {
+          "type": "string",
+          "description": "What the run serves, at most 2000 characters; each step's goal."
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1OntologyPlanEntry"
+          },
+          "description": "1 to 16."
+        },
+        "leftOut": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1OntologyPlanLeftOut"
+          },
+          "description": "Sources the plan leaves out, and why."
+        },
+        "includeDependents": {
+          "type": "boolean",
+          "description": "After a redraft of a subgraph, redraft every subgraph of the base that\nuses it, so they may use what it adds; added to entries when stored."
+        }
+      },
+      "description": "OntologyPlanDraft is a plan's subgraphs, drafted in their order."
+    },
+    "v1OntologyPlanEntry": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "A subgraph name: an ASCII identifier of at most 64 bytes, not reserved."
+        },
+        "description": {
+          "type": "string",
+          "description": "What it holds, 1 to 240 bytes."
+        },
+        "uses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Earlier entries, or subgraphs the base declares, by name."
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1OntologyPlanSource"
+          },
+          "description": "Its own sources, 1 to the plan's unit_cap."
+        },
+        "mode": {
+          "type": "string",
+          "description": "draft (a subgraph the base doesn't declare) or redraft (one it does)."
+        }
+      }
+    },
+    "v1OntologyPlanEntryEstimate": {
+      "type": "object",
+      "properties": {
+        "units": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Its own sources."
+        },
+        "usdMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "secs": {
+          "type": "string",
+          "format": "int64"
+        }
+      }
+    },
+    "v1OntologyPlanEstimate": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1OntologyPlanEntryEstimate"
+          }
+        },
+        "usdMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "secs": {
+          "type": "string",
+          "format": "int64"
+        },
+        "ceilingUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "The ceiling a confirm proposes: 1.5 times usd_micros."
+        },
+        "usdMicrosPerUnit": {
+          "type": "string",
+          "format": "int64"
+        },
+        "secsPerUnit": {
+          "type": "string",
+          "format": "int64"
+        },
+        "samples": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The drafts the rates were measured from: plan steps when measured,\nelse whole drafts."
+        },
+        "measured": {
+          "type": "boolean",
+          "description": "Whether 3 plan steps measured the rates; else they are whole drafts'\nscaled (samples 3 or more) or the defaults."
+        }
+      },
+      "description": "OntologyPlanEstimate is what a plan is expected to cost and take, entry\nby entry, at a plan step's rates: the workspace's own plan steps' once 3\nmeasure them, else its whole drafts' with their spend scaled up for a\nplan step, else the defaults."
+    },
+    "v1OntologyPlanExports": {
+      "type": "string",
+      "enum": [
+        "ONTOLOGY_PLAN_EXPORTS_UNSPECIFIED",
+        "ONTOLOGY_PLAN_EXPORTS_APPLY",
+        "ONTOLOGY_PLAN_EXPORTS_SKIP"
+      ],
+      "default": "ONTOLOGY_PLAN_EXPORTS_UNSPECIFIED"
+    },
+    "v1OntologyPlanLeftOut": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/definitions/v1OntologyPlanSource"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "v1OntologyPlanPause": {
+      "type": "object",
+      "description": "OntologyPlanPause holds a running plan once its live step ends."
+    },
+    "v1OntologyPlanResponse": {
+      "type": "object",
+      "properties": {
+        "plan": {
+          "$ref": "#/definitions/v1OntologyPlan"
+        }
+      }
+    },
+    "v1OntologyPlanSource": {
+      "type": "object",
+      "properties": {
+        "table": {
+          "$ref": "#/definitions/v1OntologyGenerationTable"
+        },
+        "file": {
+          "type": "string",
+          "description": "A table file, by its document id."
+        },
+        "set": {
+          "type": "string",
+          "description": "A document set, by its id; never an API source's set of pieces."
+        },
+        "eventSource": {
+          "$ref": "#/definitions/v1FoundryEventSourcePick"
+        }
+      },
+      "description": "OntologyPlanSource is one source of a plan's subgraph: a connector's\nsynced table, a table file, a document set, or an API source read as its\nmode says."
+    },
+    "v1OntologyPlanStep": {
+      "type": "object",
+      "properties": {
+        "generationId": {
+          "type": "string"
+        },
+        "entry": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "mode": {
+          "type": "string",
+          "description": "draft, redraft, exports (a revision adding exports and uses) or\ncontinue (a step that stopped early, carried on)."
+        },
+        "status": {
+          "$ref": "#/definitions/v1OntologyGenerationStatus"
+        },
+        "progress": {
+          "$ref": "#/definitions/v1OntologyGenerationProgress",
+          "description": "Its newest attempt's."
+        },
+        "spentUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "Every attempt's."
+        },
+        "resultVersionId": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "finishedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "answersDueAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "While it waits for answers, when Helix answers them itself."
+        },
+        "finished": {
+          "type": "boolean",
+          "description": "Whether its version's draft finished (a capped step's didn't)."
+        }
+      },
+      "description": "OntologyPlanStep is one generation of a plan."
+    },
+    "v1OntologyPlanSuggestion": {
+      "type": "string",
+      "enum": [
+        "ONTOLOGY_PLAN_SUGGESTION_UNSPECIFIED",
+        "ONTOLOGY_PLAN_SUGGESTION_PLAN",
+        "ONTOLOGY_PLAN_SUGGESTION_ONE_DRAFT"
+      ],
+      "default": "ONTOLOGY_PLAN_SUGGESTION_UNSPECIFIED"
+    },
+    "v1OntologyPlanWanted": {
+      "type": "object",
+      "properties": {
+        "exports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1OntologyPlanWantedExport"
+          }
+        },
+        "uses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "OntologyPlanWanted is what a step wanted of other subgraphs: types they\nshould export, and subgraphs its own should use."
+    },
+    "v1OntologyPlanWantedExport": {
+      "type": "object",
+      "properties": {
+        "subgraph": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      }
+    },
     "v1OntologyPut": {
       "type": "object",
       "properties": {
@@ -19368,7 +20908,11 @@
         },
         "resultWithheld": {
           "type": "boolean",
-          "description": "True in place of result_json for a caller who can't query the\nontology's database (database.query.read on its project): the result\nmeasures its load, so its cards, counts and findings are withheld."
+          "description": "True in place of result_json for a caller who can't query the\nontology's database (database.query.read on its project): the result\nmeasures its load, so its cards, counts and findings are withheld. A\nsplit's result measures no load and is never withheld."
+        },
+        "split": {
+          "type": "boolean",
+          "description": "True for a partition into subgraphs, false for edits; lists say it too."
         }
       },
       "description": "What a revision generation revises, and what came of it."
@@ -19381,6 +20925,56 @@
         "ONTOLOGY_SOURCE_GENERATED"
       ],
       "default": "ONTOLOGY_SOURCE_UNSPECIFIED"
+    },
+    "v1OntologySubgraphPlan": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "What it holds, in words."
+        },
+        "uses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The subgraphs it uses, by name: it sees the types they export."
+        },
+        "exports": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Its types the subgraphs that use it see, by name."
+        }
+      },
+      "description": "One subgraph of a partition."
+    },
+    "v1OntologySubgraphReview": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/definitions/v1OntologySubgraphReviewState"
+        },
+        "byName": {
+          "type": "string",
+          "description": "Who verified, by name, and when: the digest's, or with CHANGED the\nname's newest."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "OntologySubgraphReview is whether a subgraph is verified: VERIFIED when a\nperson verified its digest (in this version or another of the ontology),\nCHANGED when the newest verification of its name was of another digest."
+    },
+    "v1OntologySubgraphReviewState": {
+      "type": "string",
+      "enum": [
+        "ONTOLOGY_SUBGRAPH_REVIEW_STATE_UNSPECIFIED",
+        "ONTOLOGY_SUBGRAPH_REVIEW_STATE_VERIFIED",
+        "ONTOLOGY_SUBGRAPH_REVIEW_STATE_CHANGED"
+      ],
+      "default": "ONTOLOGY_SUBGRAPH_REVIEW_STATE_UNSPECIFIED"
     },
     "v1OntologyVersion": {
       "type": "object",
@@ -19435,6 +21029,18 @@
             "type": "string"
           },
           "description": "Its scope: the document sets its loads read. A load's documents are the\nuploaded documents of these sets; empty reads none. A generated\nversion's are the sets its generation picked, a revised one's its\nparent's plus the sets its revised routes name; a hand-written\nDefinition v1 reads none."
+        },
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1OntologyVersionSubgraph"
+          },
+          "description": "The subgraphs its ontology.toml declares, in name order; empty for a\nversion that declares none. Filled in lists too."
+        },
+        "splitAvailable": {
+          "type": "boolean",
+          "description": "Whether the caller may split it into subgraphs (:revise with a\npartition): the deployment splits, the caller is no grantee, and it is\na finished agent draft with a generation. Unset in lists."
         }
       },
       "description": "OntologyVersion is one immutable ontology of a workspace."
@@ -19444,9 +21050,54 @@
       "properties": {
         "version": {
           "$ref": "#/definitions/v1OntologyVersion"
+        },
+        "loadMove": {
+          "$ref": "#/definitions/v1FoundryLoadMove",
+          "description": "What SetCurrentOntologyVersion did with the ontology's current load:\nset only by it, when the version or the load's version declares\nsubgraphs and the load is not at the version already. Unset, nothing\nmoved and there is nothing to say: the ontology has no current load,\nthe load is read at the version already, or no subgraph is involved."
         }
       },
       "description": "OntologyVersionResponse leaves version unset when the ontology has no current version."
+    },
+    "v1OntologyVersionSubgraph": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "types": {
+          "type": "integer",
+          "format": "int32",
+          "description": "How many of the version's types belong to it."
+        },
+        "digest": {
+          "type": "string",
+          "description": "\"sha256:\u003chex\u003e\" of what it holds and the exports it uses, its name left\nout; empty for a version whose engine reported none (it can't be\nverified). Unset for a grantee."
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1OntologyPlanSource"
+          },
+          "description": "The sources its mappings and routes read, as a plan names them; only a\nversion read alone has them, and never a grantee. A source its\ngeneration no longer resolves is left out."
+        },
+        "review": {
+          "$ref": "#/definitions/v1OntologySubgraphReview",
+          "description": "Its verification, by digest; unset when none applies, and for a\ngrantee."
+        }
+      },
+      "description": "One subgraph an ontology version declares: a named part of the ontology\nthat its types, relations, rules and constraints each belong to."
+    },
+    "v1OntologyVersionSubgraphResponse": {
+      "type": "object",
+      "properties": {
+        "subgraph": {
+          "$ref": "#/definitions/v1OntologyVersionSubgraph"
+        }
+      }
     },
     "v1OracleConnectorConfig": {
       "type": "object",
@@ -19581,6 +21232,14 @@
             "$ref": "#/definitions/v1FoundryAccessLoss"
           },
           "description": "Each principal that reads an ontology through grants now and wouldn't\nafter the change."
+        },
+        "gains": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryAccessGain"
+          },
+          "description": "Each subgraph grant that would give more after the change."
         }
       }
     },
@@ -19877,6 +21536,14 @@
         "syncs": {
           "type": "boolean",
           "description": "The principal's Syncs permission now."
+        },
+        "subgraphGrants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundrySubgraphGrant"
+          },
+          "description": "The principal's subgraph grants now, with what each gives."
         }
       }
     },

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import type { MockReply } from "../../mock/http";
 import { routes } from "../../mock/routes";
-import { config, db, resetState } from "../../mock/state";
+import { applyConfig, config, db, resetState } from "../../mock/state";
+import * as subgraphs from "@/web/areas/ontology/subgraphs";
 
 // The mock WFE's ontology routes behave as the backend's do: the e2e
 // suite and dev:mock rely on it. Versions and generations belong to an
@@ -41,7 +42,10 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-10-18T12:00:00Z"));
   resetState();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
 
 describe("mock ontology versions", () => {
   it("serves the seeded current version, in both formats", async () => {
@@ -513,5 +517,164 @@ describe("mock ontology generations", () => {
     expect(unknown).toMatchObject({ status: 404 });
     expect(unknown.body.message).toBe("connector con_nope not found");
     expect((await call("GET", `${ws}/generations/gen_nope`)).status).toBe(404);
+  });
+});
+
+describe("mock subgraphs", () => {
+  const all = "/v1/workspaces/ws_acme/foundry/ontologies";
+  const areas = `${all}/ont_acme_areas`;
+
+  it("seeds no split version: every version and ontology lists none", async () => {
+    const ontologies = (await call("GET", all)).body.ontologies;
+    expect(ontologies.map((o: any) => o.name)).toEqual([
+      "Customer contracts",
+      "Sales graph",
+      "Renewals",
+    ]);
+    for (const o of ontologies) {
+      expect(o.subgraphs).toEqual([]);
+      const base = `${all}/${o.id}`;
+      const { versions } = (await call("GET", `${base}/versions`)).body;
+      expect(versions.length).toBeGreaterThan(0);
+      for (const listed of versions) {
+        expect(listed).toMatchObject({ subgraphs: [], splitAvailable: false });
+        const { version } = (await call("GET", `${base}/versions/${listed.id}`))
+          .body;
+        expect(version.subgraphs).toEqual([]);
+        expect(
+          subgraphs.layoutOf(
+            String(version.definition.ontology_toml || ""),
+            String(version.definition.mappings_toml || ""),
+          ),
+        ).toEqual({ kind: "whole" });
+      }
+    }
+    expect((await call("GET", areas)).status).toBe(404);
+  });
+
+  it("says which versions can be split, while the flag is on", async () => {
+    const available = async (versionId: string, user?: string) =>
+      (await call("GET", `${ws}/versions/${versionId}`, undefined, user)).body
+        .version.splitAvailable;
+    // A finished agent draft with its generation; never Definition v1.
+    expect(await available("ver_seed_3")).toBe(true);
+    expect(await available("ver_seed_1")).toBe(false);
+    // The flag says so to members too: the site keeps the button from them.
+    expect(await available("ver_seed_3", "usr_alan")).toBe(true);
+    Object.assign(config, { subgraphSplit: false });
+    expect(await available("ver_seed_3")).toBe(false);
+    // set-current answers the version too.
+    const current = await call("POST", `${ws}:set-current`, {
+      versionId: "ver_seed_3",
+      expectedCurrentVersionId: "ver_seed_1",
+    });
+    expect(current.body.version.splitAvailable).toBe(false);
+    resetState();
+    expect(await available("ver_seed_3")).toBe(true);
+  });
+
+  it("seeds Contracts by area when asked: a split of the contracts draft, current", async () => {
+    Object.assign(config, { subgraphFixture: true });
+    applyConfig();
+    // Asked twice, it is seeded once.
+    applyConfig();
+    const ontologies = (await call("GET", all)).body.ontologies;
+    // Older than every other: never the one /ontology opens.
+    expect(ontologies.map((o: any) => o.name)).toEqual([
+      "Customer contracts",
+      "Sales graph",
+      "Renewals",
+      "Contracts by area",
+    ]);
+    const listed = [
+      {
+        name: "billing",
+        description: "The invoices customers are billed.",
+        types: 1,
+      },
+      {
+        name: "core",
+        description: "Customers and the contracts signed with them.",
+        types: 2,
+      },
+    ];
+    expect(ontologies[3]).toMatchObject({
+      id: "ont_acme_areas",
+      tenantId: "ten_acme_areas",
+      databaseName: "areas",
+      currentVersionId: "ver_areas_2",
+      subgraphs: listed,
+    });
+    // The others still list none.
+    expect(ontologies.slice(0, 3).map((o: any) => o.subgraphs)).toEqual([
+      [],
+      [],
+      [],
+    ]);
+    const { versions } = (await call("GET", `${areas}/versions`)).body;
+    expect(
+      versions.map((v: any) => [v.version, v.isCurrent, v.subgraphs]),
+    ).toEqual([
+      [
+        2,
+        true,
+        // Each with its digest, and no review until one is verified.
+        listed.map((l) => ({
+          ...l,
+          digest: expect.stringMatching(/^sha256:/),
+          review: null,
+        })),
+      ],
+      [1, false, []],
+    ]);
+    const parent = (await call("GET", `${areas}/versions/ver_areas_1`)).body
+        .version,
+      split = (await call("GET", `${areas}/versions/ver_areas_2`)).body.version;
+    expect(split).toMatchObject({ subgraphs: listed, splitAvailable: true });
+    expect(split.definition.parent_version_id).toBe("ver_areas_1");
+    // It differs from its parent in its subgraphs only.
+    expect(split.definition.mappings_toml).toBe(
+      parent.definition.mappings_toml,
+    );
+    expect(split.definition.ontology_toml).not.toBe(
+      parent.definition.ontology_toml,
+    );
+    expect(subgraphs.withoutMembership(split.definition.ontology_toml)).toBe(
+      parent.definition.ontology_toml,
+    );
+    expect(split.definition.draft.ontology_toml).toBe(
+      split.definition.ontology_toml,
+    );
+    const layout = subgraphs.layoutOf(
+      split.definition.ontology_toml,
+      split.definition.mappings_toml,
+    );
+    expect(layout).toMatchObject({
+      kind: "split",
+      bridges: ["billed_to"],
+      problems: [],
+    });
+    // Its database is there to read, and a reset takes it all away.
+    expect(
+      (await call("GET", "/v1/tenants?projectId=prj_acme_prod")).body.tenants
+        .map((t: any) => t.slug)
+        .includes("areas"),
+    ).toBe(true);
+    resetState();
+    expect((await call("GET", areas)).status).toBe(404);
+    expect((await call("GET", all)).body.ontologies).toHaveLength(3);
+  });
+
+  it("seeds it at every reset under MOCK_SUBGRAPH_FIXTURES, as pnpm dev:mock runs", async () => {
+    vi.stubEnv("MOCK_SUBGRAPH_FIXTURES", "1");
+    resetState();
+    expect((await call("GET", areas)).body.ontology).toMatchObject({
+      name: "Contracts by area",
+      currentVersionId: "ver_areas_2",
+    });
+    resetState();
+    expect((await call("GET", `${areas}/versions`)).body.versions).toHaveLength(
+      2,
+    );
   });
 });

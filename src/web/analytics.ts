@@ -10,6 +10,7 @@ import {
 } from "@databuddy/sdk";
 import type {
   AgentRuntime,
+  BoundaryCode,
   FoundryAgentTurnStatus,
   CannotAnswerKind,
   ConnectorKindName,
@@ -17,15 +18,19 @@ import type {
   DocumentMediaType,
   FoundryAiProviderKind,
   FoundryFileReadState,
+  HoldReason,
   JobStatus,
   LoadStatus,
   OntologyGenerationStatus,
+  PlanState,
+  PlanStepMode,
   QuestionStatus,
 } from "../shared/wfe";
 import { PAUSED_QUERIES } from "../shared/wfe";
 import { cannotAnswerKind } from "../shared/foundry-ask";
 import { LOCAL } from "../shared/deployment";
 import type { WizardStepId, WorkspaceGate } from "./areas/ontology/model";
+import type { ScopeChoice } from "./areas/ontology/ask-model";
 import { sampleAnswerTiming, sampleLoadTiming } from "./areas/ontology/sample";
 import type { AgentOperation } from "./areas/agent/model";
 import type { TemplateId } from "./areas/automations/model";
@@ -138,6 +143,17 @@ export type SampleTiming = {
  * refused as asked (a 4xx: a cap, a plan, a precondition), or it failed.
  */
 export type Refusal = "rate_limit" | "refused" | "error";
+
+/** How many subgraph grants a save leaves, in buckets. */
+export type SubgraphCount = "1" | "2-5" | "6+";
+/**
+ * The bucket of `n`, at least 1.
+ *
+ * @example
+ * subgraphCount(3); // "2-5"
+ */
+export const subgraphCount = (n: number): SubgraphCount =>
+  n <= 1 ? "1" : n <= 5 ? "2-5" : "6+";
 
 /** A count in buckets: events carry no exact sizes. */
 export type SizeBucket = "0" | "1" | "2-9" | "10-49" | "50-199" | "200+";
@@ -314,11 +330,23 @@ export type AnalyticsEvents = {
     reason: "budget" | "sources_changed" | "billing_paused" | "error";
   };
   load_refused: { reason: Refusal };
+  // Some subgraphs of the current load reloaded in place (Reload subgraphs,
+  // areas/ontology/loads.tsx): how many, and whether at the load's version
+  // (`same`) or moving it to the current one (`remap`); how the job ended,
+  // as a read of the loads sees it; the WFE refusing it. Never a name.
+  subgraph_reload_started: { subgraphs: number; mode: "same" | "remap" };
+  subgraph_reload_ended: {
+    status: "succeeded" | "failed" | "budget_exhausted" | "cancelled";
+  };
+  subgraph_reload_refused: { reason: Refusal };
   // A question, `via` the site (asked here) or Founder (its ask in a turn
   // this browser started). Ended (question_ended) is the funnel's step: an
   // answer, or the engine saying it can't answer from the load; answered
   // and unanswered (a cannot_answer with its gap's kind, or failed) split it.
-  question_asked: { via: QuestionVia };
+  // A question of a version with subgraphs sent a `scope` says which kind
+  // (never the subgraphs it names); one sent none, which reads where its
+  // thread did, has no `scope`.
+  question_asked: { via: QuestionVia; scope?: ScopeMode };
   question_ended: { status: "answered" | "cannot_answer"; via: QuestionVia };
   question_answered: { via: QuestionVia };
   question_unanswered: {
@@ -347,6 +375,73 @@ export type AnalyticsEvents = {
   revision_succeeded: { mode: RevisionMode };
   revision_failed: { mode: RevisionMode };
   revision_refused: { reason: Refusal };
+  // A version split into subgraphs (areas/ontology/split-editor.tsx): the
+  // editor opened, on a version without subgraphs or to cut one again; its
+  // Check (`preview`) and Create (`save`), a job of its own with how many
+  // subgraphs the cut has (a cut the engine refuses is a Check that
+  // failed); the WFE refusing to start one (`off`: splitting is off in the
+  // deployment); and a fix the page made to the cut, for the rule it broke
+  // (`all`: Fix all, with how many fixes it made).
+  split_opened: { from: "whole" | "split" };
+  split_started: { mode: RevisionMode; subgraphs: SizeBucket };
+  split_succeeded: { mode: RevisionMode; subgraphs: SizeBucket };
+  split_failed: { mode: RevisionMode; subgraphs: SizeBucket };
+  split_refused: { reason: Refusal | "off" };
+  split_fix_applied: { boundary: BoundaryCode | "all"; fixes: SizeBucket };
+  // Subgraph plans: the agent asked to propose one, from the new-ontology
+  // wizard or Generate (`split`: the split editor's proposal); a person's
+  // plan of one subgraph made on Generate (Add or Redraft); the WFE
+  // refusing either (`plan_live`, `base_unsplit`, `base_split`, `off`:
+  // its plan reasons); and the advice on planning shown for a goal, by
+  // what it suggests.
+  plan_proposed: { source: "wizard" | "generate" | "split" };
+  plan_created: { mode: "add" | "redraft"; dependents: boolean };
+  plan_refused: {
+    reason: Refusal | "plan_live" | "base_unsplit" | "base_split" | "off";
+  };
+  plan_advice_shown: { suggest: "plan" | "one_draft" };
+  // How a proposal this browser asked for ended (`plan`: a subgraph plan
+  // for an ontology with no version; `split`: a split of a version).
+  plan_proposal_ended: {
+    kind: "plan" | "split";
+    status: "succeeded" | "failed";
+  };
+  // A subgraph plan's run (areas/ontology/plan.tsx): confirmed, with how
+  // many subgraphs and whether it stops for review after its first; a hold
+  // a read in this browser saw first, of a run it confirmed or continued,
+  // by its reason; continued past a hold, by the hold's reason (a capped
+  // or failed step, a ceiling raised, a driver taking over); paused; done
+  // (seen as for a hold); cancelled (`subgraph_plan_cancelled`: billing's
+  // plan_cancelled is a Foundry plan's). A step this browser's confirm or
+  // continue queued reports how it ended, by its mode.
+  plan_confirmed: { subgraphs: SizeBucket; review_after_first: boolean };
+  plan_held: { reason: HoldReason };
+  plan_continued: { reason: HoldReason };
+  plan_paused: undefined;
+  plan_done: undefined;
+  subgraph_plan_cancelled: { state: "proposed" | "running" | "holding" };
+  plan_step_ended: {
+    mode: PlanStepMode;
+    status: "succeeded" | "failed" | "needs_input";
+  };
+  // A subgraph of a version verified (its Subgraphs tab's Mark verified).
+  subgraph_verified: undefined;
+  // A principal's subgraph grants saved from Settings › Access (the grants
+  // editor's By subgraph), when the save changed them and leaves some: how
+  // many it holds, and whether "Also grant the subgraphs it uses" was
+  // ticked on any. Never a name or an id.
+  subgraph_access_saved: { count: SubgraphCount; uses_ticked: boolean };
+  // A split ontology read by one subgraph (`?subgraph=`), from the
+  // Ontologies panel, the filter above a version, a card of its graph or a
+  // row of the Subgraphs tab.
+  subgraph_opened: { from: "panel" | "filter" | "graph" | "tab" };
+  // The Analyst's scope control (areas/ontology/ask.tsx): the asker chose
+  // another scope for the next question, by its kind, never its subgraphs;
+  // and Search the rest asked a question again of every subgraph, from a
+  // question not found in what it read (`primary`) or an answer that left
+  // subgraphs unopened (`secondary`), once the WFE took it.
+  analyst_scope_chosen: { scope: ScopeMode };
+  question_searched_rest: { placement: "primary" | "secondary" };
 
   // The Assistant (src/web/areas/agent): the dock opened, a message's turn
   // started and ended (its runtime, the section it was sent from, how it
@@ -453,6 +548,10 @@ export type AnalyticsEvents = {
 
   // An ontology's versions, loads and reviews.
   version_made_current: undefined;
+  // What making a version current did with the current load, when the WFE
+  // says (only for an ontology split into subgraphs): moved to the version
+  // in place, or kept, to be loaded or tried again.
+  load_move: { outcome: "moved" | "needs_load" | "busy" };
   load_made_current: undefined;
   load_cancelled: undefined;
   // A staged load made current, or deleted (cancelled while written).
@@ -901,6 +1000,15 @@ export function pageCrashed(error: Error, staleBuild: boolean) {
 export type Started =
   | { job: "generation"; source: GenerationSource }
   | { job: "revision"; mode: RevisionMode }
+  // A revision that splits a version into subgraphs: how many.
+  | { job: "split"; mode: RevisionMode; subgraphs: SizeBucket }
+  // A subgraph plan's or a split's proposal (plan_proposed reports its
+  // start); a plan's run, confirmed or continued here (their own events
+  // report those), until a read sees it hold or end; and a step its
+  // confirm or continue queued.
+  | { job: "proposal"; kind: "plan" | "split" }
+  | { job: "plan" }
+  | { job: "step"; mode: PlanStepMode }
   | { job: "sync"; from: SyncFrom }
   // An uploaded table file or PDF that Foundry reads.
   | { job: "read" }
@@ -908,7 +1016,9 @@ export type Started =
   // its database was connected, so their ends also report sample_loaded and
   // sample_answered. A question Founder asked carries `via`.
   | { job: "load"; sample?: SampleJob; staged?: true }
-  | { job: "question"; sample?: SampleJob; via?: "founder" }
+  // A reload job of some subgraphs (its id is the job's, not the load's).
+  | { job: "reload"; mode: "same" | "remap"; subgraphs: number }
+  | { job: "question"; sample?: SampleJob; via?: "founder"; scope?: ScopeMode }
   // A message to the Assistant, from the section it was sent in, and where
   // its thread runs. One sent to a busy thread waits `held`: its start is
   // reported once a read sees it queued or running, and one removed from
@@ -928,6 +1038,8 @@ type Job = Started["job"];
 export type SampleJob = { since?: string };
 /** Who asked a question: the site, or Founder in a turn this browser started. */
 export type QuestionVia = "site" | "founder";
+/** A question's scope by its kind: routed (auto), only some subgraphs (pick), or every one. */
+export type ScopeMode = ScopeChoice["kind"];
 
 /** What a read of each job gives: its status, and what its end reports. */
 type Seen = {
@@ -940,6 +1052,11 @@ type Seen = {
     finishedAt?: string | null;
   };
   revision: { id?: string; status?: OntologyGenerationStatus };
+  split: { id?: string; status?: OntologyGenerationStatus };
+  proposal: { id?: string; status?: OntologyGenerationStatus };
+  // A plan's state as its status, with its hold's reason.
+  plan: { id?: string; status?: PlanState; holdReason?: HoldReason | "" };
+  step: { id?: string; status?: OntologyGenerationStatus };
   // A connector's newest sync, with the connector's kind.
   sync: {
     id?: string;
@@ -967,6 +1084,8 @@ type Seen = {
       startedAt?: string | null;
     }[];
   };
+  // A load's job, as the loads list gives it.
+  reload: { id?: string; status?: JobStatus };
   question: {
     id?: string;
     status?: QuestionStatus;
@@ -1028,6 +1147,26 @@ const viaOf = (p: Pending): QuestionVia =>
   "via" in p && p.via === "founder" ? "founder" : "site";
 const modeOf = (p: Pending): RevisionMode =>
   "mode" in p && p.mode === "preview" ? "preview" : "save";
+const BUCKETS: readonly SizeBucket[] = [
+  "0",
+  "1",
+  "2-9",
+  "10-49",
+  "50-199",
+  "200+",
+];
+const subgraphsOf = (p: Pending): SizeBucket =>
+  BUCKETS.find((b) => "subgraphs" in p && p.subgraphs === b) ?? "0";
+const proposalKindOf = (p: Pending): "plan" | "split" =>
+  "kind" in p && p.kind === "split" ? "split" : "plan";
+const STEP_MODES: readonly PlanStepMode[] = [
+  "draft",
+  "redraft",
+  "exports",
+  "continue",
+];
+const stepModeOf = (p: Pending): PlanStepMode =>
+  STEP_MODES.find((m) => "mode" in p && p.mode === m) ?? "draft";
 const SECTIONS: readonly AgentSection[] = [
   "data",
   "ontology",
@@ -1049,15 +1188,32 @@ function reportStart(s: Started) {
       return trackEvent("generation_started", { source: s.source });
     case "revision":
       return trackEvent("revision_started", { mode: s.mode });
+    case "split":
+      return trackEvent("split_started", {
+        mode: s.mode,
+        subgraphs: s.subgraphs,
+      });
+    case "proposal":
+    case "plan":
+    case "step":
+      // Their calls report them (plan_proposed, plan_confirmed,
+      // plan_continued): a step starts as its plan moves.
+      return;
     case "sync":
       return trackEvent("connector_sync_started", { from: s.from });
     case "read":
       return;
     case "load":
       return trackEvent("load_started", { staged: s.staged === true });
+    case "reload":
+      return trackEvent("subgraph_reload_started", {
+        subgraphs: s.subgraphs,
+        mode: s.mode,
+      });
     case "question":
       return trackEvent("question_asked", {
         via: s.via === "founder" ? "founder" : "site",
+        ...(s.scope && { scope: s.scope }),
       });
     case "agent_turn":
       return "continued" in s
@@ -1137,6 +1293,60 @@ const ENDS: { [J in Job]: Partial<Record<Status[J], End<J> | null>> } = {
       trackEvent("revision_failed", { mode: modeOf(p) }),
     ONTOLOGY_GENERATION_STATUS_CANCELLED: null,
   },
+  split: {
+    ONTOLOGY_GENERATION_STATUS_SUCCEEDED: (p) =>
+      trackEvent("split_succeeded", {
+        mode: modeOf(p),
+        subgraphs: subgraphsOf(p),
+      }),
+    // A cut the engine refused ends its Check failed.
+    ONTOLOGY_GENERATION_STATUS_FAILED: (p) =>
+      trackEvent("split_failed", {
+        mode: modeOf(p),
+        subgraphs: subgraphsOf(p),
+      }),
+    ONTOLOGY_GENERATION_STATUS_CANCELLED: null,
+  },
+  proposal: {
+    ONTOLOGY_GENERATION_STATUS_SUCCEEDED: (p) =>
+      trackEvent("plan_proposal_ended", {
+        kind: proposalKindOf(p),
+        status: "succeeded",
+      }),
+    ONTOLOGY_GENERATION_STATUS_FAILED: (p) =>
+      trackEvent("plan_proposal_ended", {
+        kind: proposalKindOf(p),
+        status: "failed",
+      }),
+    ONTOLOGY_GENERATION_STATUS_CANCELLED: null,
+  },
+  plan: {
+    // Continuing it here follows it again (runOntologyPlan).
+    holding: (_, plan) =>
+      plan.holdReason
+        ? trackEvent("plan_held", { reason: plan.holdReason })
+        : undefined,
+    done: () => trackEvent("plan_done"),
+    // Cancelling reports itself, and only a hold expires, which a read
+    // reported as it held.
+    cancelled: null,
+    expired: null,
+  },
+  step: {
+    ONTOLOGY_GENERATION_STATUS_SUCCEEDED: (p) =>
+      trackEvent("plan_step_ended", {
+        mode: stepModeOf(p),
+        status: "succeeded",
+      }),
+    ONTOLOGY_GENERATION_STATUS_FAILED: (p) =>
+      trackEvent("plan_step_ended", { mode: stepModeOf(p), status: "failed" }),
+    ONTOLOGY_GENERATION_STATUS_NEEDS_INPUT: (p) =>
+      trackEvent("plan_step_ended", {
+        mode: stepModeOf(p),
+        status: "needs_input",
+      }),
+    ONTOLOGY_GENERATION_STATUS_CANCELLED: null,
+  },
   sync: {
     CONNECTOR_SYNC_STATUS_SUCCEEDED: (_, s) =>
       trackEvent("connector_synced", { kind: s.kind }),
@@ -1174,6 +1384,15 @@ const ENDS: { [J in Job]: Partial<Record<Status[J], End<J> | null>> } = {
     },
     // Cancelled while it was written (load_cancelled said so): no end.
     deleting: null,
+  },
+  reload: {
+    succeeded: () =>
+      trackEvent("subgraph_reload_ended", { status: "succeeded" }),
+    failed: () => trackEvent("subgraph_reload_ended", { status: "failed" }),
+    budget_exhausted: () =>
+      trackEvent("subgraph_reload_ended", { status: "budget_exhausted" }),
+    cancelled: () =>
+      trackEvent("subgraph_reload_ended", { status: "cancelled" }),
   },
   question: {
     answered: (p, q) => {

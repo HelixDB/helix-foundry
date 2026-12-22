@@ -14,6 +14,7 @@ import { chooseLoad, loadOptionLabel, withLoad } from "../ontology/model";
 import { ontologyQueries } from "../ontology/queries";
 import { ontologyName } from "../ontology/scope";
 import { readAccess } from "../workspace/access-model";
+import { ReadSubgraphs } from "./part-note";
 
 // The Explorer section's panel while its page puts nothing there: the page
 // loading, a compare (each side keeps its labels), an entity's page, or a
@@ -89,6 +90,7 @@ function Context({
             <span>{ontology.databaseName}</span>
           </p>
         )}
+        {ontology && <ReadSubgraphs ontology={ontology} />}
       </div>
       <nav className="ex-context-views" aria-label="Explorer views">
         {views.map((v) => (

@@ -278,6 +278,13 @@
   margin-bottom: 12px;
 }
 
+/* A split version's subgraphs and bridges, over their cards. */
+.on-graph-count {
+  margin: 0 0 12px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
+
 /* The agent's summary, in the suggested ontology's summary type. */
 .on-agent-summary {
   margin-bottom: var(--hf-space-3);
@@ -1739,6 +1746,11 @@ button.on-stepper-button:hover {
 .on-job-card.is-failed .on-job-card-icon {
   background: var(--hf-danger-soft);
   color: var(--hf-danger-text);
+}
+/* A subgraph plan waiting for a person: it needs attention, nothing failed. */
+.on-job-card.is-waiting .on-job-card-icon {
+  background: var(--hf-warning-soft);
+  color: var(--hf-warning-text);
 }
 .on-job-card-text {
   display: grid;

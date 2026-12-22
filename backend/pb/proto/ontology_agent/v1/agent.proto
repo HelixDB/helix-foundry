@@ -66,6 +66,20 @@ service Agent {
   // 1000 calls, or two calls with one seq), RESOURCE_EXHAUSTED for as many assessments as the
   // server runs at once.
   rpc Assess(AssessRequest) returns (AssessResponse);
+  // Proposes how an ontology is drafted in parts (contract 4.49.0): a `draft` plan, for an
+  // ontology with no version, cuts the sources a first draft would read into an ordered list
+  // of subgraphs, each with its sources; a `split` plan cuts a version into subgraphs as
+  // Revise's partition takes them. One structured call of the request's model (the
+  // workspace's draft model), whose failure is a result, not a gRPC error; what the model
+  // proposed is fitted deterministically and the result says what the fit changed. A plan
+  // takes a turn's place: it counts against the server's turns at once. The errors:
+  // INVALID_ARGUMENT, `request_json` is not a PlanRequest (`draft` and `split` both or
+  // neither, ids twice, a split that isn't a valid version or has no types, a blank request
+  // id, a `max_usd` that isn't positive), or its models or key don't fit (see above).
+  // FAILED_PRECONDITION: the provider or model (see above), or the server replays its
+  // response store, which holds no plans. RESOURCE_EXHAUSTED: the server runs as many turns
+  // as it allows at once. UNAVAILABLE: the server is shutting down.
+  rpc Plan(PlanRequest) returns (PlanResponse);
   // Checks whether an endpoint's models can do what each role needs, with the roles' real
   // tools and schemas: a model the price table lacks fails its check `unpriced` with no call,
   // and each check's failure is a result, not a gRPC error. The errors are Title's, a
@@ -457,6 +471,16 @@ message AssessRequest {
 
 message AssessResponse {
   // The AssessResult as JSON (`schema/assess_result.json`).
+  string result_json = 1;
+}
+
+message PlanRequest {
+  // The PlanRequest as JSON (`schema/plan_request.json`).
+  string request_json = 1;
+}
+
+message PlanResponse {
+  // The PlanResult as JSON (`schema/plan_result.json`).
   string result_json = 1;
 }
 

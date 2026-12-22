@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { PanelRight, SquarePen, X } from "lucide-react";
 import { FOUNDER } from "../../shared/deployment";
 import {
@@ -38,6 +39,7 @@ import { settingsGroups } from "../areas/workspace/settings-pages";
 import { paths } from "../paths";
 import { preloadArea } from "../area-loaders";
 import { useWatchedJobs } from "../areas/ontology/use-watched-jobs";
+import type { ListOntologiesResponse } from "../../shared/wfe";
 import { FeedbackButton } from "./feedback";
 import {
   activeSection,
@@ -268,9 +270,16 @@ function PreviewHost({
 export function SidebarCards() {
   const { id, onboarding, grantee, role } = useWorkspace(),
     watching = useWatchedJobs(id).length > 0;
+  // A subgraph plan waiting for a person shows in the dock too: from the
+  // ontology list the app has read (ontologyQueries.list's key), never
+  // read for this alone.
+  const planHolds = !!useQuery<ListOntologiesResponse>({
+    queryKey: [id, "ontologies"],
+    enabled: false,
+  }).data?.ontologies?.some((o) => o.livePlan?.state === "holding");
   return (
     <>
-      {watching && (
+      {(watching || planHolds) && (
         <ChromeBoundary name="Jobs in progress" fallback={null}>
           <Suspense fallback={null}>
             <JobDock />

@@ -433,7 +433,16 @@ curl --fail-with-body -X PUT http://localhost:8081/v1/workspaces/WORKSPACE_ID/fo
   -d '{"principal":{"kind":"KIND_SERVICE_CREDENTIAL","id":"CREDENTIAL_ID"},"targets":[{"kind":"KIND_DOCUMENT_SET","documentSetId":"DOCUMENT_SET_ID"}],"workflows":false}'
 ```
 
-This replaces the credential's source grants; list every set it should retain. Set `workflows:false` for a read-and-ask-only agent; otherwise the workspace's Usage default applies (on for a new credential). A `KIND_WORKSPACE` target grants all sources in this workspace, including future ones. Source restrictions apply to graph reads, questions and document text, including reads by a known document ID. Ontology reads require a current load that the grants cover; restricted credentials cannot browse the owner's workspaces or create or upload documents. Listing ontologies (`helix_foundry_list_ontologies`, `GET /v1/ontologies`) gives such a credential no `documents` count, even when its grants cover the whole load: absent means unknown, not none. Where it is given, it counts the documents in the sets the ontology's version reads, not those a load extracted.
+This replaces the credential's source grants; list every set it should retain. To give it one part of a split ontology instead, send that ontology's subgraphs: it then reads what each subgraph reads in the version of the ontology's current load, following the load as it changes. Adding one needs splitting on (`HELIX_FOUNDRY__ONTOLOGY__SPLIT_SUBGRAPHS=true` in the `foundry` service's environment, which `local/compose.yaml` doesn't set); grants already held keep working with it off. `GET /v1/workspaces/WORKSPACE_ID/foundry/access` lists each grant's `state`:
+
+```sh
+curl --fail-with-body -X PUT http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/access/grants \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"principal":{"kind":"KIND_SERVICE_CREDENTIAL","id":"CREDENTIAL_ID"},"subgraphGrants":{"refs":[{"ontologyId":"ONTOLOGY_ID","subgraph":"billing"}]},"workflows":false}'
+```
+
+A save without `subgraphGrants` leaves them as they are; `"subgraphGrants":{"refs":[]}` removes them. A table two subgraphs write is read only with both. Set `workflows:false` for a read-and-ask-only agent; otherwise the workspace's Usage default applies (on for a new credential). A `KIND_WORKSPACE` target grants all sources in this workspace, including future ones. Source restrictions apply to graph reads, questions and document text, including reads by a known document ID. Ontology reads require a current load that the grants cover; restricted credentials cannot browse the owner's workspaces or create or upload documents. Listing ontologies (`helix_foundry_list_ontologies`, `GET /v1/ontologies`) gives such a credential no `documents` count, even when its grants cover the whole load: absent means unknown, not none. Where it is given, it counts the documents in the sets the ontology's version reads, not those a load extracted.
 
 List credentials with `GET /v1/workspaces/WORKSPACE_ID/service-credentials`. Revoke one with `DELETE /v1/workspaces/WORKSPACE_ID/service-credentials/CREDENTIAL_ID`, using the owner's bearer. Revocation, expiration and source-grant changes are checked on subsequent calls; removing every grant does not restore owner access. No restart is needed.
 

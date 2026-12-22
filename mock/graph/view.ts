@@ -43,6 +43,12 @@ export type Visibility = {
   sets: string[];
   enrichment: boolean;
   withheld: { type: string; prop: string }[];
+  /**
+   * The subgraphs of a split version it is told of (contract 4.50.0,
+   * request only): the view names no other, and is of the version whole
+   * where what it holds shows another. Sent only with some.
+   */
+  subgraphs?: string[];
 };
 
 export const ENRICHMENT_SOURCE = "foundry_enrichment";
@@ -295,6 +301,49 @@ const heads = (datalog: string) =>
   );
 
 /**
+ * `ontologyToml` as the agent is given it for a reader holding part of a
+ * load, `told` the subgraphs its subgraph grants tell it of: whole, its
+ * subgraphs taken out (the engine's `schema::without_subgraphs`, the
+ * backend's `ontologyagent.WithoutSubgraphs`), while it is told of none, so
+ * nothing the engine shows it (the projected file, a question's route and
+ * scope record) names one; else as it is. A subgraph's name and description
+ * may be of what is withheld.
+ */
+export function toldOntology(
+  ontologyToml: string,
+  told: readonly string[],
+): string {
+  if (told.length) return ontologyToml;
+  const file = parse(ontologyToml) as Table;
+  return withoutSubgraphs(file) ? stringify(file) : ontologyToml;
+}
+
+/**
+ * Takes `file`'s subgraphs out (the engine's `schema::without_subgraphs`):
+ * the `subgraphs` table and each type's, relation's, rule's and
+ * constraint's `subgraph`. Whether there were any.
+ */
+function withoutSubgraphs(file: Table): boolean {
+  // The types, relations, rules and constraints that name their subgraph.
+  const homed = ["types", "relations", "rules", "constraints"].flatMap((what) =>
+    entries(file[what])
+      .map(([, item]) => item)
+      .filter((item) => "subgraph" in item),
+  );
+  if (!("subgraphs" in file) && !homed.length) return false;
+  delete file.subgraphs;
+  for (const item of homed) delete item.subgraph;
+  return true;
+}
+
+/**
+ * Whether `file` declares a subgraph not in `told`, which a view of a
+ * reader told of `told` doesn't name (`Visibility.subgraphs`).
+ */
+const namesUntold = (file: Table, told: readonly string[] | undefined) =>
+  !!told && entries(file.subgraphs).some(([name]) => !told.includes(name));
+
+/**
  * The reader's view of the version these two files are; throws what can't be
  * read of them or of `visibility`, and the reader gets nothing.
  */
@@ -465,10 +514,15 @@ export function viewOf(
       .map(([k]) => k.replace("\u001f", ".")),
     ...[...links].filter(([, r]) => r === "partial").map(([l]) => l),
   ];
-  if (whole)
+  if (whole) {
+    // Told of only some, a version it holds all of that names another is
+    // shown whole.
+    const file = parse(ontologyToml) as Table;
+    const told = namesUntold(file, visibility.subgraphs);
+    if (told) withoutSubgraphs(file);
     return {
       whole,
-      ontologyToml,
+      ontologyToml: told ? stringify(file) : ontologyToml,
       mappingsToml,
       types,
       props,
@@ -479,6 +533,7 @@ export function viewOf(
       holdsWhole,
       holdsRow,
     };
+  }
 
   // The ontology without what the reader doesn't see.
   const out = structuredClone(ontology);
@@ -531,6 +586,32 @@ export function viewOf(
     if (!rulesKept.has(name)) delete outRules[name];
   for (const name of Object.keys(outConstraints))
     if (!constraintsKept.has(name)) delete outConstraints[name];
+
+  // Its subgraphs, as the engine's projection leaves them (a valid file):
+  // one that keeps no type, relation, rule or constraint is left out, and
+  // the rest use and export nothing left out. A reader is told nothing of a
+  // subgraph it holds nothing of, not its name.
+  const outSubgraphs = items("subgraphs");
+  const lived = new Set(
+    [outTypes, outRelations, outRules, outConstraints].flatMap((section) =>
+      Object.values(section).map((item) => item.subgraph),
+    ),
+  );
+  for (const name of Object.keys(outSubgraphs))
+    if (!lived.has(name)) delete outSubgraphs[name];
+  for (const s of Object.values(outSubgraphs))
+    for (const [list, kept] of [
+      ["uses", outSubgraphs],
+      ["exports", outTypes],
+    ] as const) {
+      if (!Array.isArray(s[list])) continue;
+      s[list] = texts(s[list]).filter((name) => Object.hasOwn(kept, name));
+      if (!(s[list] as string[]).length) delete s[list];
+    }
+  if (!Object.keys(outSubgraphs).length) delete out.subgraphs;
+  // Told of only some, it is named no other: a split file can't leave one
+  // out and keep what it homes, which the reader holds, so it is whole.
+  if (namesUntold(out, visibility.subgraphs)) withoutSubgraphs(out);
 
   // Which mappings and routes it holds would say which sources do: only what
   // names the files is left.

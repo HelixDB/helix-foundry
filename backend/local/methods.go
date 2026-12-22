@@ -98,6 +98,14 @@ var methods = map[string]check{
 	foundry("GetOntologyGeneration"):                 checkWorkspace,
 	foundry("AnswerOntologyGeneration"):              checkWorkspace,
 	foundry("CancelOntologyGeneration"):              checkWorkspace,
+	foundry("ProposeOntologyPlan"):                   checkWorkspace,
+	foundry("ProposeOntologySubgraphs"):              checkWorkspace,
+	foundry("CreateOntologyPlan"):                    checkWorkspace,
+	foundry("GetOntologyPlan"):                       checkWorkspace,
+	foundry("UpdateOntologyPlan"):                    checkWorkspace,
+	foundry("RunOntologyPlan"):                       checkWorkspace,
+	foundry("VerifyOntologySubgraph"):                checkWorkspace,
+	foundry("AdviseOntologyPlan"):                    checkWorkspace,
 	foundry("ResearchFoundryCompany"):                checkWorkspace,
 	foundry("DraftFoundryGoal"):                      checkWorkspace,
 
@@ -144,6 +152,7 @@ var methods = map[string]check{
 	foundry("ReadFoundryGraph"):      checkOntology,
 	foundry("DeleteFoundryLoad"):     checkOntology,
 	foundry("CancelFoundryLoad"):     checkOntology,
+	foundry("ReloadFoundryLoad"):     checkOntology,
 
 	foundry("AskFoundryQuestion"):        checkOntology,
 	foundry("ListFoundryQuestions"):      checkOntology,

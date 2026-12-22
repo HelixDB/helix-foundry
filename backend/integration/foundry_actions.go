@@ -22,6 +22,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/document"
 	"github.com/helixdb/helix-foundry/backend/events"
 	"github.com/helixdb/helix-foundry/backend/sample"
+	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/text/unicode/norm"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -98,6 +99,9 @@ var (
 	foundrySlugSeparators = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
+// maxShownPayloadBytes is how much of a malformed payload its refusal repeats.
+const maxShownPayloadBytes = 300
+
 // FoundryClients is Foundry's API as the MCP calls it: FoundryService, and FoundryEventsService
 // for the pieces helix_foundry_send_pieces sends.
 type FoundryClients struct {
@@ -114,6 +118,7 @@ type FoundryActionAPI interface {
 	CreateFoundryLoad(context.Context, *foundryv1.CreateFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
 	SetCurrentFoundryLoad(context.Context, *foundryv1.SetCurrentFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
 	CancelFoundryLoad(context.Context, *foundryv1.CancelFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
+	ReloadFoundryLoad(context.Context, *foundryv1.ReloadFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
 	DeleteFoundryLoad(context.Context, *foundryv1.DeleteFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
 	ReviseOntologyVersion(context.Context, *foundryv1.ReviseOntologyVersionRequest, ...grpc.CallOption) (*foundryv1.OntologyGenerationResponse, error)
 	AnswerOntologyGeneration(context.Context, *foundryv1.AnswerOntologyGenerationRequest, ...grpc.CallOption) (*foundryv1.OntologyGenerationResponse, error)
@@ -672,6 +677,30 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 			return nil, err
 		}
 		return CancelLoadOperation{payload: payload, req: req}, nil
+	case "reload_subgraphs":
+		var payload ReloadSubgraphsPayload
+		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.LoadID}) || payload.VersionID != nil && !ValidIDs([]string{*payload.VersionID}) {
+			// The payload it was given, cut short: what to fix is in it.
+			got := string(raw)
+			if len(got) > maxShownPayloadBytes {
+				got = strings.ToValidUTF8(got[:maxShownPayloadBytes], "") + "…"
+			}
+			return nil, invalid(fmt.Sprintf("reload_subgraphs takes payload {load_id, subgraphs, version_id}: the current load's id, 1 to %d distinct subgraph names "+
+				"its version declares, and optionally the ontology's current version to move the load to; it was given %s", foundrymodel.MaxSubgraphs, got))
+		}
+		sel, err := foundrymodel.NewFoundryReload(payload.Subgraphs, nil)
+		if err != nil {
+			return nil, invalid(err.Error())
+		}
+		// The selection sorted: its confirmation binds the same reload however its names were ordered.
+		payload.Subgraphs = sel.Subgraphs()
+		req := &foundryv1.ReloadFoundryLoadRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, Id: payload.LoadID, Subgraphs: payload.Subgraphs,
+			VersionId: payload.VersionID}
+		// A reload's budget is a person's share, as the API's is.
+		if err := s.AuthorizeFoundry(ctx, identity, req, foundryUserOnly, "ReloadFoundryLoad"); err != nil {
+			return nil, err
+		}
+		return ReloadSubgraphsOperation{payload: payload, req: req}, nil
 	case "delete_load":
 		var payload DeleteLoadPayload
 		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.LoadID}) {
@@ -684,15 +713,24 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 		return DeleteLoadOperation{payload: payload, req: req}, nil
 	case "revise_version":
 		var payload ReviseVersionPayload
-		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.VersionID}) {
-			return nil, invalid("revise_version takes payload {version_id, edits, dry_run}")
+		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.VersionID}) || (payload.Partition != nil) == (len(payload.Edits) > 0) {
+			return nil, invalid("revise_version takes payload {version_id, edits | partition, dry_run}")
 		}
-		edits, err := OntologyEdits(payload.Edits)
-		if err != nil {
-			return nil, invalid(err.Error())
-		}
-		req := &foundryv1.ReviseOntologyVersionRequest{
-			WorkspaceId: workspaceID, OntologyId: ontologyID, VersionId: payload.VersionID, Edits: edits, DryRun: payload.DryRun,
+		req := &foundryv1.ReviseOntologyVersionRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, VersionId: payload.VersionID, DryRun: payload.DryRun}
+		// A partition's shape, its size and whether the stamp splits are the backend's to check.
+		if p := payload.Partition; p != nil {
+			req.Partition = &foundryv1.OntologyPartition{Subgraphs: map[string]*foundryv1.OntologySubgraphPlan{}, Homes: &foundryv1.OntologyHomes{
+				Types: p.Homes.Types, Relations: p.Homes.Relations, Rules: p.Homes.Rules, Constraints: p.Homes.Constraints,
+			}}
+			for name, sg := range p.Subgraphs {
+				req.Partition.Subgraphs[name] = &foundryv1.OntologySubgraphPlan{Description: sg.Description, Uses: sg.Uses, Exports: sg.Exports}
+			}
+		} else {
+			edits, err := OntologyEdits(payload.Edits)
+			if err != nil {
+				return nil, invalid(err.Error())
+			}
+			req.Edits = edits
 		}
 		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "ReviseOntologyVersion"); err != nil {
 			return nil, err
@@ -1185,7 +1223,42 @@ func (o SetCurrentVersionOperation) Execute(ctx context.Context, s *Service, _ *
 	if err != nil {
 		return nil, err
 	}
-	return s.FoundryVersion(o.req.GetWorkspaceId(), o.req.GetOntologyId(), response.GetVersion(), false), nil
+	out := SetCurrentVersionOutput{FoundryVersionOutput: s.FoundryVersion(o.req.GetWorkspaceId(), o.req.GetOntologyId(), response.GetVersion(), false)}
+	if move := response.GetLoadMove(); move != nil {
+		out.LoadMove = &FoundryLoadMoveOutput{LoadID: move.GetLoadId(), FromVersionID: move.GetFromVersionId()}
+		if kept := move.GetKept(); kept != nil {
+			out.LoadMove.Kept = &FoundryLoadKeptOutput{Reason: EnumName(kept.GetReason().String(), "FOUNDRY_LOAD_KEPT_REASON_"), Message: kept.GetMessage()}
+		} else {
+			out.LoadMove.Moved = &struct{}{}
+		}
+	}
+	return out, nil
+}
+
+// SetCurrentVersionOutput is set_current_version's result: the version made current and,
+// beside it, what that did with the ontology's current load.
+type SetCurrentVersionOutput struct {
+	FoundryVersionOutput
+	// LoadMove is absent when there was nothing to move: no current load, one already at the
+	// version, or an ontology no version of which declares subgraphs.
+	LoadMove *FoundryLoadMoveOutput `json:"load_move,omitempty"`
+}
+
+// FoundryLoadMoveOutput is what making a version current did with the current load: moved to
+// it in place (the two differ only in what subgraph each item belongs to: no job, nothing
+// written), or kept at from_version_id, with why.
+type FoundryLoadMoveOutput struct {
+	LoadID        string                 `json:"load_id"`
+	FromVersionID string                 `json:"from_version_id"`
+	Moved         *struct{}              `json:"moved,omitempty"`
+	Kept          *FoundryLoadKeptOutput `json:"kept,omitempty"`
+}
+
+// FoundryLoadKeptOutput is why the load stayed: needs_load (load the version to read it) or
+// busy (make it current again shortly), and the backend's words.
+type FoundryLoadKeptOutput struct {
+	Reason  string `json:"reason"`
+	Message string `json:"message"`
 }
 
 type CreateLoadPayload struct {
@@ -1246,6 +1319,32 @@ func (o CancelLoadOperation) Execute(ctx context.Context, s *Service, _ *Identit
 	return s.FoundryLoad(o.req.GetWorkspaceId(), o.req.GetOntologyId(), response.GetLoad()), nil
 }
 
+type ReloadSubgraphsPayload struct {
+	LoadID string `json:"load_id"`
+	// Subgraphs are 1 to 16 distinct names the load's version declares, sorted once prepared.
+	Subgraphs []string `json:"subgraphs"`
+	// VersionID, the ontology's current version, also moves the load to it in place.
+	VersionID *string `json:"version_id,omitempty"`
+}
+
+type ReloadSubgraphsOperation struct {
+	payload ReloadSubgraphsPayload
+	req     *foundryv1.ReloadFoundryLoadRequest
+}
+
+func (o ReloadSubgraphsOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
+
+// Execute queues the reload under the confirmation's id as its client token: running the same
+// confirmation again returns the same reload.
+func (o ReloadSubgraphsOperation) Execute(ctx context.Context, s *Service, _ *Identity, confirmationID string) (any, error) {
+	o.req.ClientToken = confirmationID
+	response, err := s.Actions.ReloadFoundryLoad(ctx, o.req)
+	if err != nil {
+		return nil, err
+	}
+	return s.FoundryLoad(o.req.GetWorkspaceId(), o.req.GetOntologyId(), response.GetLoad()), nil
+}
+
 type DeleteLoadPayload struct {
 	LoadID string `json:"load_id"`
 }
@@ -1278,10 +1377,12 @@ type OntologyRemovePayload struct {
 	ItemID string `json:"item_id"`
 }
 
+// ReviseVersionPayload is revise_version's: edits, or a partition into subgraphs, never both.
 type ReviseVersionPayload struct {
-	VersionID string                `json:"version_id"`
-	Edits     []OntologyEditPayload `json:"edits"`
-	DryRun    bool                  `json:"dry_run,omitempty"`
+	VersionID string                          `json:"version_id"`
+	Edits     []OntologyEditPayload           `json:"edits,omitempty"`
+	Partition *foundrymodel.OntologyPartition `json:"partition,omitempty"`
+	DryRun    bool                            `json:"dry_run,omitempty"`
 }
 
 type ReviseVersionOperation struct {

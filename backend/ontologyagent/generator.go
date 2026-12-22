@@ -1,7 +1,6 @@
 package ontologyagent
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,9 +40,9 @@ const (
 	// TurnTail is how long the turn's call may outlast the agent's wall-time
 	// cap, for the agent to finish its last step and send its draft.
 	TurnTail = 2 * time.Minute
-	// maxDefinitionBytes bounds a stored draft below gRPC's 4 MiB default,
+	// MaxDefinitionBytes bounds a stored draft below gRPC's 4 MiB default,
 	// which the backend's and WFE's clients keep, with room for the response.
-	maxDefinitionBytes = 3 << 20
+	MaxDefinitionBytes = 3 << 20
 	// maxStateBytes bounds the session state a generation waiting for
 	// answers keeps: the agent bounds it at about 1 MB.
 	maxStateBytes = 4 << 20
@@ -87,6 +87,7 @@ type TableStore interface {
 type agent interface {
 	Info(ctx context.Context) (*agentv1.GetInfoResponse, error)
 	Turn(ctx context.Context, request []byte, key ModelKey, onEvent func(json.RawMessage)) (json.RawMessage, error)
+	Plan(ctx context.Context, request []byte, key ModelKey) (json.RawMessage, error)
 }
 
 // Draft is what one attempt drafts on: the turn's models and their key, as
@@ -164,9 +165,14 @@ type Definition struct {
 	Questions json.RawMessage `json:"questions"`
 	Summary   *string         `json:"summary"`
 	// Rules are the draft's rule counts as the turn reported them (null when
-	// it reported none); a load needs every rule evaluated.
+	// it reported none); a load needs every rule evaluated. A scoped turn's
+	// count the whole draft's, the gates it carried evaluated.
 	Rules *RuleCounts `json:"rules"`
-	Usage Usage       `json:"usage"`
+	// Scoped is what a plan step's scoped turn said of its subgraph, the
+	// wanted exports and uses the plan reads among it; absent for a whole
+	// draft.
+	Scoped *Scoped `json:"scoped,omitempty"`
+	Usage  Usage   `json:"usage"`
 }
 
 // LoadRefusal says why a load can't ingest version v, written for the customer, or
@@ -240,6 +246,21 @@ func LoadRefusal(v *model.OntologyVersion) (string, error) {
 //     as an agent_bundle Definition of at most 3 MiB, with the turn's rule
 //     counts.
 //
+// Scoped turns. A plan step's generation carries a scope (Input.Scope, the
+// engine's Start.scope): its turn is sent only the scope's own sources and
+// its interface's (Input's tables, files and sets stay the union loads
+// read), and the progress counts its own tables. Its start builds on its
+// base (Input.BaseVersionID, none for a plan's first step without one)
+// with each item's stored verdict (BaseOf, scoped), so the turn carries the
+// gates of every other subgraph. A base that can't be read, or that the
+// engine refuses, fails the step for good: it never drafts from the sources
+// alone. A scope the engine refuses (a "scope." error: an interface mapping
+// that no longer fits its source, a base with unevaluated rules) fails it
+// for good in the engine's words, before any model is paid for. Its stored
+// draft is checked to change nothing but its subgraph (AssertScoped), keeps
+// every other item as the base stored it, card and evidence included
+// (rejoin), and keeps what the turn said of its subgraph (Scoped).
+//
 // Every failure is an ontologygen.Failure; tokens are set even then, from the
 // agent's last usage event, and Began once the agent's turn began.
 //
@@ -270,6 +291,32 @@ func (g *Generator) Run(ctx context.Context, gen *model.OntologyGeneration, repo
 	return g.run(ctx, gen, true, report)
 }
 
+// models checks the agent speaks the vendored contract (a sidecar still
+// starting gets agentReadyWait; another contract fails for good) and the
+// workspace isn't being deleted, then resolves the models gen's attempt
+// runs on, of a provider the agent calls. Every failure is an
+// ontologygen.Failure.
+func (g *Generator) models(ctx context.Context, gen *model.OntologyGeneration) (Draft, error) {
+	infoCtx, cancelInfo := context.WithTimeout(ctx, agentReadyWait)
+	info, err := g.Agent.Info(infoCtx)
+	cancelInfo()
+	if err != nil {
+		return Draft{}, &ontologygen.Failure{Message: "the ontology agent is unavailable; Helix will retry", Err: err}
+	}
+	if info.GetContractVersion() != ContractVersion {
+		return Draft{}, &ontologygen.Failure{Permanent: true,
+			Message: fmt.Sprintf("the ontology agent speaks contract %s, not %s", info.GetContractVersion(), ContractVersion)}
+	}
+	deleting, err := g.DB.WorkspaceDeleting(ctx, gen.WorkspaceID)
+	if errors.Is(err, foundrystore.ErrNotFound) || err == nil && deleting {
+		return Draft{}, &ontologygen.Failure{Message: "the workspace was deleted", Permanent: true}
+	}
+	if err != nil {
+		return Draft{}, &ontologygen.Failure{Message: "could not read the synced data; Helix will retry", Err: fmt.Errorf("load workspace: %w", err)}
+	}
+	return g.AI.Draft(ctx, gen.WorkspaceID, info.GetProviders())
+}
+
 // Report records an attempt's progress; a failure to is the reporter's to
 // log, and never stops the attempt.
 type Report func(context.Context, model.OntologyGenerationProgress)
@@ -281,24 +328,7 @@ var passing = []ModelFailure{ModelUnavailable, ModelRateLimited, ModelTimeout, M
 // run is Run, building on gen's base version only when extend is set.
 func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, extend bool, report Report) (ontologygen.Result, error) {
 	result := ontologygen.Result{Format: model.OntologyFormatAgentBundle}
-	infoCtx, cancelInfo := context.WithTimeout(ctx, agentReadyWait)
-	info, err := g.Agent.Info(infoCtx)
-	cancelInfo()
-	if err != nil {
-		return result, &ontologygen.Failure{Message: "the ontology agent is unavailable; Helix will retry", Err: err}
-	}
-	if info.GetContractVersion() != ContractVersion {
-		return result, &ontologygen.Failure{Permanent: true,
-			Message: fmt.Sprintf("the ontology agent speaks contract %s, not %s", info.GetContractVersion(), ContractVersion)}
-	}
-	deleting, err := g.DB.WorkspaceDeleting(ctx, gen.WorkspaceID)
-	if errors.Is(err, foundrystore.ErrNotFound) || err == nil && deleting {
-		return result, &ontologygen.Failure{Message: "the workspace was deleted", Permanent: true}
-	}
-	if err != nil {
-		return result, &ontologygen.Failure{Message: "could not read the synced data; Helix will retry", Err: fmt.Errorf("load workspace: %w", err)}
-	}
-	draft, err := g.AI.Draft(ctx, gen.WorkspaceID, info.GetProviders())
+	draft, err := g.models(ctx, gen)
 	if err != nil {
 		return result, err
 	}
@@ -321,12 +351,33 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 			before = &model.OntologyGenerationResume{Steps: p.Steps, USD: p.USD, WallSecs: p.ElapsedSecs}
 		}
 	}
-	tables := make([]string, 0, len(gen.Input.Tables)+len(gen.Input.Documents))
-	for _, t := range gen.Input.Tables {
-		tables = append(tables, TableSourceID(t.ConnectorID, t.Table))
+	// A plan step's scoped turn is sent its own sources and its interface's
+	// alone, over its base, which it never drafts without.
+	scope := gen.Input.Scope
+	sent := scopedIDs(scope)
+	var base *Definition
+	var bundle *Base
+	if scope != nil && gen.Input.BaseVersionID != "" {
+		if base, bundle, err = g.scopedBase(ctx, gen); err != nil {
+			return result, err
+		}
+	}
+	// The tables the progress counts: a scoped turn's own, not its
+	// interface's, which it reads but doesn't draft.
+	own := func(id string) bool { return scope == nil || slices.Contains(scope.Sources, id) }
+	sentTables := slices.DeleteFunc(slices.Clone(gen.Input.Tables), func(t model.OntologyGenerationTable) bool {
+		return !sent(TableSourceID(t.ConnectorID, t.Table))
+	})
+	tables := make([]string, 0, len(sentTables)+len(gen.Input.Documents))
+	for _, t := range sentTables {
+		if id := TableSourceID(t.ConnectorID, t.Table); own(id) {
+			tables = append(tables, id)
+		}
 	}
 	for _, d := range gen.Input.Documents {
-		tables = append(tables, d.ID)
+		if own(d.ID) {
+			tables = append(tables, d.ID)
+		}
 	}
 	progress := NewProgress(g.Limits, tables, before, continues)
 	progress.Words(draft.CallFailure, lastFailed)
@@ -339,14 +390,15 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	if err != nil {
 		return result, &ontologygen.Failure{Message: "could not read the documents; Helix will retry", Err: err}
 	}
+	files = slices.DeleteFunc(files, func(d DocumentTable) bool { return !sent(d.Document.ID) })
 	cache := &SnapshotCache{DB: g.DB, Snapshots: g.Snapshots, WorkDir: g.WorkDir, Dir: GenerationCache, MaxBytes: g.MaxWorkBytes,
 		KeepBytes: g.CacheKeepBytes, Now: g.Now}
-	sources, err := cache.Sources(ctx, gen.WorkspaceID, gen.Input.Tables, files)
+	sources, err := cache.Sources(ctx, gen.WorkspaceID, sentTables, files)
 	if err != nil {
 		return result, err
 	}
 	defer func() { _ = os.RemoveAll(filepath.Join(g.WorkDir, "generations", gen.ID)) }() // best-effort: the next attempt starts afresh
-	documents, err := g.stageDocumentSets(ctx, gen)
+	documents, err := g.stageDocumentSets(ctx, gen, slices.DeleteFunc(slices.Clone(gen.Input.DocumentSetIDs), func(id string) bool { return !sent(id) }))
 	if err != nil {
 		return result, &ontologygen.Failure{Message: "could not read the documents; Helix will retry", Err: err}
 	}
@@ -362,7 +414,7 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	sources = append(sources, profiles...)
 	tables = tables[:0]
 	for _, s := range sources {
-		if s.Kind == SourceTable {
+		if s.Kind == SourceTable && own(s.ID) {
 			tables = append(tables, s.ID)
 		}
 	}
@@ -386,7 +438,11 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		if ok {
 			start.Workflow += NewSourcesBrief(NewSources(sources, drafted))
 		}
-		if extend && baseVersion != nil {
+		switch {
+		case scope != nil:
+			start.Base, start.Scope = bundle, (*Scope)(scope)
+			log.From(ctx).Info("generation start", "generation", gen.ID, "base", gen.Input.BaseVersionID, "subgraph", scope.Subgraph)
+		case extend && baseVersion != nil:
 			start.Base = g.base(ctx, gen, baseVersion)
 			log.From(ctx).Info("generation start", "generation", gen.ID, "base", baseVersion.ID, "builds_on_base", start.Base != nil)
 		}
@@ -454,6 +510,9 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	result.Began = err == nil || events > 0
 	if err != nil {
 		tokens(&result, spent)
+		if refused := scopeStatus(err); scope != nil && refused != "" {
+			return result, &ontologygen.Failure{Message: refused, Permanent: true, Err: err}
+		}
 		return result, turnFailure(err, result.Began)
 	}
 	turn, err := DecodeTurnResult(raw)
@@ -530,7 +589,12 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		return result, &ontologygen.Failure{Message: "the ontology agent could not read a synced table; Helix will retry",
 			Err: fmt.Errorf("source %s unavailable", turn.Status.Source)}
 	case StatusInvalidInput:
-		if start, ok := request.Input.(Start); ok && start.Base != nil && BaseRefused(turn.Status.Invalid) {
+		if refused := scopeRefusal(turn.Status.Invalid); scope != nil && refused != "" {
+			// Refused before any model call: the step's scope no longer fits
+			// its base or the sources sent.
+			return result, &ontologygen.Failure{Message: refused, Permanent: true, Err: fmt.Errorf("invalid_input: %s", turn.Status.Invalid)}
+		}
+		if start, ok := request.Input.(Start); ok && start.Base != nil && start.Scope == nil && BaseRefused(turn.Status.Invalid) {
 			// A refused base would otherwise fail every regeneration: draft
 			// from the sources, as before bases, and say why in the logs.
 			log.From(ctx).Error("the ontology agent refused the base version; drafting from the sources alone",
@@ -539,6 +603,12 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		}
 		return result, &ontologygen.Failure{Message: "the ontology agent refused the request", Permanent: true,
 			Err: fmt.Errorf("invalid_input: %s", turn.Status.Invalid)}
+	case StatusFailed:
+		// The engine failed the turn itself (a scoped turn that wrote outside
+		// its subgraph): its draft is not to be used and the same state fails
+		// again, so the step fails for good in the engine's words.
+		return result, &ontologygen.Failure{Message: "the ontology agent failed the draft: " + turn.Status.Error, Permanent: true,
+			Err: fmt.Errorf("failed: %s", turn.Status.Error)}
 	default:
 		return result, &ontologygen.Failure{Message: "the ontology agent ended a draft's turn as " + string(turn.Status.Kind), Permanent: true}
 	}
@@ -558,16 +628,27 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	if err != nil {
 		return result, fmt.Errorf("encode agent draft: %w", err)
 	}
+	if scope != nil {
+		// The engine checked the turn wrote only its subgraph; the stored
+		// draft is checked again, then keeps every other item as stored.
+		if err := AssertScoped(base, scope.Subgraph, turn); err != nil {
+			return result, &ontologygen.Failure{Message: err.Error(), Permanent: true}
+		}
+		if drafted, err = rejoin(drafted, base, turn.Scoped); err != nil {
+			return result, fmt.Errorf("rejoin the scoped draft: %w", err)
+		}
+	}
 	definition, err := json.Marshal(Definition{
 		Format: string(model.OntologyFormatAgentBundle), Status: turn.Status.Kind, OntologyTOML: turn.OntologyTOML,
-		MappingsTOML: turn.MappingsTOML, Draft: drafted, Questions: turn.Questions, Summary: turn.Summary, Rules: turn.Rules, Usage: turn.Usage,
+		MappingsTOML: turn.MappingsTOML, Draft: drafted, Questions: turn.Questions, Summary: turn.Summary, Rules: turn.Rules, Scoped: turn.Scoped,
+		Usage: turn.Usage,
 	})
 	if err != nil {
 		return result, fmt.Errorf("encode agent draft: %w", err)
 	}
-	if len(definition) > maxDefinitionBytes {
+	if len(definition) > MaxDefinitionBytes {
 		return result, &ontologygen.Failure{Permanent: true,
-			Message: fmt.Sprintf("the ontology agent's draft is %d KiB; Helix stores drafts of up to %d MiB", len(definition)>>10, maxDefinitionBytes>>20)}
+			Message: fmt.Sprintf("the ontology agent's draft is %d KiB; Helix stores drafts of up to %d MiB", len(definition)>>10, MaxDefinitionBytes>>20)}
 	}
 	result.Definition = definition
 	return result, nil
@@ -653,12 +734,37 @@ func (g *Generator) base(ctx context.Context, gen *model.OntologyGeneration, v *
 		}
 		return nil
 	}
-	base, err := BaseOf(def)
+	base, err := BaseOf(def, false)
 	if err != nil {
 		log.From(ctx).Warn("the base version doesn't build; drafting from the sources alone", "generation", gen.ID, "err", err)
 		return nil
 	}
 	return base
+}
+
+// scopedBase is a scoped step's base, gen.Input.BaseVersionID: its stored
+// draft, which must be a finished agent draft, and the bundle its start
+// sends (BaseOf, scoped). A base that is gone, isn't a finished draft or
+// doesn't build fails the step for good (BaseUnreadMessage): a step never
+// drafts from the sources alone, which would drop every other subgraph. A
+// read that fails is retried.
+func (g *Generator) scopedBase(ctx context.Context, gen *model.OntologyGeneration) (*Definition, *Base, error) {
+	v, err := g.DB.GetOntologyVersion(ctx, gen.OntologyID, gen.Input.BaseVersionID)
+	switch {
+	case errors.Is(err, foundrystore.ErrNotFound):
+		return nil, nil, &ontologygen.Failure{Message: BaseUnreadMessage, Permanent: true, Err: err}
+	case err != nil:
+		return nil, nil, &ontologygen.Failure{Message: "could not read the base version; Helix will retry", Err: err}
+	}
+	def, why, err := FinishedDraft(v)
+	if why != "" {
+		return nil, nil, &ontologygen.Failure{Message: BaseUnreadMessage, Permanent: true, Err: errors.Join(errors.New(why), err)}
+	}
+	bundle, err := BaseOf(def, true)
+	if err != nil {
+		return nil, nil, &ontologygen.Failure{Message: BaseUnreadMessage, Permanent: true, Err: err}
+	}
+	return &def, bundle, nil
 }
 
 // draftedFrom is gen's base version, the ontology's current version when
@@ -699,7 +805,7 @@ func (g *Generator) draftedFrom(ctx context.Context, gen *model.OntologyGenerati
 // for routing future uploads. A set's fingerprint hashes its staged
 // documents' ids and the SHA-256 of the text staged, so a change to how a
 // document is staged (an MDX blanked otherwise) measures it afresh.
-func (g *Generator) stageDocumentSets(ctx context.Context, gen *model.OntologyGeneration) ([]Source, error) {
+func (g *Generator) stageDocumentSets(ctx context.Context, gen *model.OntologyGeneration, setIDs []string) ([]Source, error) {
 	dir := filepath.Join("generations", gen.ID)
 	if err := os.RemoveAll(filepath.Join(g.WorkDir, dir)); err != nil {
 		return nil, err
@@ -708,7 +814,7 @@ func (g *Generator) stageDocumentSets(ctx context.Context, gen *model.OntologyGe
 		return nil, err
 	}
 	var out []Source
-	for _, setID := range gen.Input.DocumentSetIDs {
+	for _, setID := range setIDs {
 		set, err := g.DB.GetFoundryDocumentSet(ctx, gen.WorkspaceID, setID)
 		if errors.Is(err, foundrystore.ErrNotFound) {
 			continue
@@ -780,9 +886,11 @@ func (g *Generator) enrichmentSource(ctx context.Context, gen *model.OntologyGen
 	return []Source{EnrichmentSource(path, model.FoundryEnrichmentNone.SHA256)}, nil
 }
 
-// tokens records what the turn spent: every kind of input token as input.
+// tokens records what the turn spent: every kind of input token as input,
+// and its price in micro-USD.
 func tokens(result *ontologygen.Result, u Usage) {
 	result.InputTokens, result.OutputTokens = int(u.Input+u.CacheRead+u.CacheWrite), int(u.Output)
+	result.SpentUSDMicros = int64(math.Round(max(u.USD, 0) * 1e6))
 }
 
 // InternalAttempts is the most attempts a generation, graph job or question
@@ -934,19 +1042,8 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 			descriptions[conn.ID] = *settings.Description
 		}
 	}
-	// database is a database connector's database, as a key into another of
-	// its schemas reaches it: a Postgres database's schemas, or a MySQL
-	// server's databases. where is each declaring connector's database and
-	// schema (a MySQL database).
-	type database struct {
-		kind, host string
-		port       int
-		name       string
-	}
-	type place struct {
-		db     database
-		schema string
-	}
+	// where is each declaring connector's database and schema (a MySQL
+	// database).
 	where := map[string]place{}
 	synced := map[[2]string]table{}
 	for _, pin := range pins {
@@ -960,15 +1057,10 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 		if err != nil {
 			return nil, nil, retry(fmt.Errorf("list connector %s tables: %w", conn.ID, err))
 		}
-		declares := record == nil && (conn.Kind == "postgres" || conn.Kind == "mysql")
+		at, declares := declaringPlace(conn)
+		declares = declares && record == nil
 		if declares {
-			var settings connector.DatabaseSettings
-			_ = json.Unmarshal(conn.Config, &settings) // prepared settings: a Postgres schema is set, and MySQL has its database only
-			db := database{conn.Kind, strings.ToLower(settings.Host), settings.Port, settings.Database}
-			if conn.Kind == "mysql" {
-				db.name = "" // a MySQL database is a schema of its server
-			}
-			where[conn.ID] = place{db, cmp.Or(settings.Schema, settings.Database)}
+			where[conn.ID] = at
 		}
 		for _, row := range rows {
 			t := table{conn.Name, model.FoundryLoadSource{
@@ -1059,6 +1151,16 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 		}
 	}
 	if err := c.use(ctx, cacheDir, keys, len(pins) > 0); err != nil {
+		// A pinned snapshot that is gone names the table it held.
+		var missing *MissingSnapshotError
+		if errors.As(err, &missing) {
+			for _, pin := range read {
+				if pin.S3Key == missing.Key {
+					missing.ConnectorID, missing.ConnectorName, missing.Table = pin.ConnectorID, names[pin.ConnectorID], pin.Table
+					break
+				}
+			}
+		}
 		return nil, nil, err
 	}
 	return out, read, nil

@@ -772,7 +772,8 @@ export type FoundryAuditResourceType =
   | "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_INSTALL"
   | "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_LINK"
   | "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY"
-  | "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK";
+  | "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK"
+  | "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_PLAN";
 
 /**
  * v1FoundryAuditAction: what a change did, one value per action in
@@ -905,7 +906,12 @@ export type FoundryAuditAction =
   | "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED"
   | "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET"
   | "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_CANCELLED"
-  | "FOUNDRY_AUDIT_ACTION_DOCUMENT_DEEP_READ_STARTED";
+  | "FOUNDRY_AUDIT_ACTION_DOCUMENT_DEEP_READ_STARTED"
+  | "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_CREATED"
+  | "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED"
+  | "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN"
+  | "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED"
+  | "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED";
 
 /**
  * A system actor's id: its worker's key (foundry.proto's FoundryAuditWorker,
@@ -2482,14 +2488,89 @@ export type OntologyVersion = {
   // measure the ontology's load, and the caller can't query its database
   // (database.query.read on its project). Get, current and set-current only.
   evidenceWithheld?: boolean;
+  // The subgraphs it declares, in name order; empty, null or missing for a
+  // version without any. Lists have it too. A caller who holds only part of
+  // its load gets those of the projected file.
+  subgraphs?: OntologyVersionSubgraph[] | null;
+  // Whether it can be split into subgraphs now: the deployment's flag is on,
+  // the caller is no grantee, and it is an agent version with a generation
+  // and a finished draft. Unset in lists.
+  splitAvailable?: boolean;
 };
+
+/**
+ * v1OntologyVersionSubgraph: a subgraph a version declares, how many types
+ * it holds and, beside the deployment's flag (subgraph plans), whether a
+ * person verified what it holds. None of `digest`, `sources` and `review` is
+ * set for a grantee.
+ */
+export type OntologyVersionSubgraph = {
+  name: string;
+  description?: string;
+  types?: number;
+  // "sha256:<hex>" of what it holds and the exports it uses, its name left
+  // out: the same digest in two versions is the same subgraph. Empty for a
+  // version whose engine reported none, which can't be verified.
+  digest?: string;
+  // The sources its mappings and routes read, as a plan names them; only a
+  // version read alone (GET .../versions/{id}) has them. A source its
+  // generation no longer resolves is left out.
+  sources?: PlanSourceRef[];
+  // Its verification, by digest; null or missing when none applies.
+  review?: OntologySubgraphReview | null;
+};
+
+/** v1OntologySubgraphReviewState */
+export type OntologySubgraphReviewState =
+  | "ONTOLOGY_SUBGRAPH_REVIEW_STATE_UNSPECIFIED"
+  // A person verified its digest, in this version or another of the
+  // ontology.
+  | "ONTOLOGY_SUBGRAPH_REVIEW_STATE_VERIFIED"
+  // The newest verification of its name was of another digest.
+  | "ONTOLOGY_SUBGRAPH_REVIEW_STATE_CHANGED";
+
+/**
+ * v1OntologySubgraphReview: whether a subgraph is verified. `byName` and
+ * `at` are the verification of its digest, or with CHANGED its name's
+ * newest.
+ */
+export type OntologySubgraphReview = {
+  state?: OntologySubgraphReviewState;
+  byName?: string;
+  at?: string | null;
+};
+
+/**
+ * v1FoundryLoadMove: what a set-current did with the current load. `moved`:
+ * the load is now read at the version, with nothing written to the graph
+ * (the version and `fromVersionId` differ in their subgraphs only). `kept`:
+ * the load stays at `fromVersionId`, and `message` says why and what to do
+ * (load the version, or make it current again shortly).
+ */
+export type FoundryLoadMove = { loadId: string; fromVersionId?: string } & (
+  | { moved: Record<string, never>; kept?: never }
+  | {
+      kept: {
+        reason?:
+          | "FOUNDRY_LOAD_KEPT_REASON_NEEDS_LOAD"
+          | "FOUNDRY_LOAD_KEPT_REASON_BUSY";
+        message?: string;
+      };
+      moved?: never;
+    }
+);
 
 /**
  * helixwfev1OntologyVersionResponse: GET .../ontologies/{ontologyId}/versions/{id}
  * and POST .../ontologies/{ontologyId}:set-current. The current version's id
- * is the ontology's `currentVersionId`.
+ * is the ontology's `currentVersionId`. Only set-current answers `loadMove`,
+ * and none (null or missing) when there is no current load, it is already
+ * read at the version, or neither version declares subgraphs.
  */
-export type OntologyVersionResponse = { version?: OntologyVersion | null };
+export type OntologyVersionResponse = {
+  version?: OntologyVersion | null;
+  loadMove?: FoundryLoadMove | null;
+};
 
 /** helixwfev1ListOntologyVersionsResponse: newest first; `limit` at most 100. */
 export type ListOntologyVersionsResponse = { versions?: OntologyVersion[] };
@@ -2660,6 +2741,39 @@ export type OntologyGeneration = {
   continuable?: boolean;
   // The stopped-early generation this one goes on from; "" otherwise.
   continuedFromGenerationId?: string;
+  // Set exactly for a step of a subgraph plan: its version, once it
+  // succeeds, is the plan's next base.
+  planStep?: OntologyGenerationPlanStep | null;
+  // Set exactly for a planning generation (a plan or split proposal), which
+  // drafts no version: it succeeds without a resultVersionId.
+  propose?: OntologyGenerationPropose | null;
+  // A planning generation's result once it ended: the ontology agent's
+  // plan_result JSON (AgentPlanResult), as the engine wrote it. Only the
+  // GET of one generation has it.
+  proposal?: string;
+};
+
+/** v1OntologyGenerationPlanStep: a plan step's place in its plan. */
+export type OntologyGenerationPlanStep = {
+  planId?: string;
+  // The plan entry it drafts, from 0 (missing is 0).
+  entry?: number;
+  mode?: PlanStepMode;
+  // The subgraph it drafts.
+  subgraph?: string;
+};
+
+/**
+ * v1OntologyGenerationPropose: what a planning generation proposes. `draft`:
+ * a plan for an ontology with no version, which its success stores
+ * (`proposedPlanId`, empty until then). `split`: a split of `versionId`
+ * into subgraphs, its result's `partition`, which the split editor starts
+ * from.
+ */
+export type OntologyGenerationPropose = {
+  kind?: "draft" | "split";
+  proposedPlanId?: string;
+  versionId?: string;
 };
 
 /** v1OntologyGenerationPhase: what the agent is doing, from its last tool. */
@@ -2747,6 +2861,9 @@ export type OntologyRevision = {
   parentVersionId?: string;
   // A preview: it stores no version.
   dryRun?: boolean;
+  // It splits the version into subgraphs (a `partition`), and changes
+  // nothing else. Lists have it too.
+  split?: boolean;
 } & (
   | { resultJson?: string; resultWithheld?: never }
   | { resultWithheld: true; resultJson?: never }
@@ -2857,11 +2974,70 @@ export type AnswerOntologyGenerationRequest = {
 export type OntologyEdit =
   | { put: { itemId: string; toml: string }; remove?: never }
   | { remove: { itemId: string }; put?: never };
-/** WfeServiceReviseOntologyVersionBody; returns OntologyGenerationResponse. */
-export type ReviseOntologyVersionRequest = {
-  edits: OntologyEdit[];
-  dryRun?: boolean;
+/**
+ * v1OntologyPartition: a version's subgraphs and the home of every type, as
+ * the engine's Revise `partition` (contract 4.47.0, revise_request.json's
+ * `Plan`). `homes.types` names every type; a relation, rule or constraint
+ * left out keeps its home or is placed with what must share it.
+ */
+export type OntologyPartition = {
+  subgraphs: Record<
+    string,
+    { description: string; uses?: string[]; exports?: string[] }
+  >;
+  homes: {
+    types: Record<string, string>;
+    relations?: Record<string, string>;
+    rules?: Record<string, string>;
+    constraints?: Record<string, string>;
+  };
 };
+/**
+ * WfeServiceReviseOntologyVersionBody; returns OntologyGenerationResponse.
+ * One revision carries edits or a partition, never both; a partition while
+ * the deployment's flag is off is FAILED_PRECONDITION with reason
+ * FOUNDRY_SUBGRAPH_SPLIT_OFF.
+ */
+export type ReviseOntologyVersionRequest = (
+  | { edits: OntologyEdit[]; partition?: never }
+  | { partition: OntologyPartition; edits?: never }
+) & { dryRun?: boolean };
+/**
+ * revise_result.json's `Boundary` (contract 4.47.0): which rule of an
+ * ontology's subgraphs a finding is about. The site matches on it, never on
+ * a finding's words.
+ */
+export type BoundaryCode =
+  | "subgraph_name"
+  | "too_many_subgraphs"
+  | "subgraph_description_empty"
+  | "subgraph_description_too_long"
+  | "unknown_use"
+  | "uses_itself"
+  | "uses_cycle"
+  | "export_not_type"
+  | "export_elsewhere"
+  | "unknown_subgraph"
+  | "subgraph_without_subgraphs"
+  | "no_subgraph"
+  | "link_unbridged"
+  | "end_not_exported"
+  | "implies_across"
+  | "relation_across"
+  | "chain_step_hidden"
+  | "rule_reads_hidden"
+  | "rule_reads_private"
+  | "rule_shares_predicate"
+  | "rule_foreign_head"
+  | "mapping_spans_subgraphs"
+  | "mapping_creates_foreign"
+  | "mapping_resolves_hidden"
+  | "route_spans_subgraphs"
+  | "route_resolves_hidden"
+  | "enrichment_spans_subgraphs"
+  | "plan_unknown_item"
+  | "plan_unplaced"
+  | "more";
 /**
  * The engine's Revise JSON (engine 3.7.0's revise_result.json, as the backend stores it in
  * `revision.resultJson`, with no definition). `budget`: measuring on the load
@@ -2880,6 +3056,8 @@ export type OntologyReviseFinding = {
     | "budget";
   item_id: string | null;
   message: string;
+  // Set on a finding about the ontology's subgraphs; left out otherwise.
+  boundary?: BoundaryCode | null;
 };
 export type OntologyReviseCard = {
   item: string;
@@ -3077,9 +3255,16 @@ export type FoundryOntology = {
   // was made current since. Unset before any load finished.
   currentLoad?: {
     id: string;
+    // "foundry-v<n>", n the number of the version the load is read at.
     version?: string;
     finishedAt?: string | null;
+    // The version the load is read at: the one it was written with, until a
+    // set-current moved it to a version that differs in its subgraphs only.
+    versionId?: string;
   } | null;
+  // Its current version's subgraphs, in name order; empty, null or missing
+  // when it declares none, and for a caller who holds only part of its load.
+  subgraphs?: OntologyVersionSubgraph[] | null;
   // The newest load job (kind "load"), live or finished.
   lastLoad?: {
     jobId?: string;
@@ -3108,6 +3293,15 @@ export type FoundryOntology = {
   refreshDueAt?: string | null;
   // Why an owed refresh waits: "busy" (a job is live); empty otherwise.
   refreshWaiting?: string;
+  // Whether a question of a version with subgraphs may choose where it reads
+  // (AskQuestionRequest.scope): the deployment's
+  // foundry.ontology.split_subgraphs. Off (or missing), every question reads
+  // every subgraph, and a pick is FAILED_PRECONDITION.
+  subgraphScopes?: boolean;
+  // Its live subgraph plan (proposed, running or holding); null or missing
+  // with none, and for a grantee. Shown whatever the deployment's flag says:
+  // with it off, the plan can still be read, paused and cancelled.
+  livePlan?: FoundryOntologyLivePlan | null;
 };
 
 /**
@@ -3129,7 +3323,459 @@ export type OntologyResponse = { ontology: FoundryOntology };
 export type ListOntologiesResponse = {
   ontologies?: FoundryOntology[];
   nextPageToken?: string;
+  // Whether the deployment drafts subgraphs (plans, proposals, advice):
+  // foundry.ontology.split_subgraphs, for pages shown before any version.
+  // Missing for a grantee.
+  subgraphPlans?: boolean;
 };
+
+// ---------------------------------------------------------------- Ontology: subgraphs
+// Subgraph plans (contract 4.49.0), while the deployment drafts subgraphs
+// (foundry.ontology.split_subgraphs: ListOntologiesResponse.subgraphPlans):
+// an ordered list of subgraphs drafted one at a time as scoped generations,
+// each step's version the next one's base, every other subgraph frozen.
+// Routes under /v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}:
+// - POST .../plans:propose (ProposeOntologyPlanRequest): the agent proposes
+//   a plan for an ontology with no version. It answers its planning
+//   generation (OntologyGenerationResponse, `propose.kind` draft), whose
+//   success stores the plan, proposed (`propose.proposedPlanId`).
+// - POST .../versions/{versionId}/subgraphs:propose (body {}): the agent
+//   proposes a split of a version; its generation's `proposal` holds the
+//   partition, which the split editor starts from.
+// - POST .../plans (CreateOntologyPlanRequest): a person's plan over the
+//   newest version, which must be split (Add or Redraft a subgraph). It
+//   replaces a proposed plan.
+// - GET and PATCH .../plans/{planId} (UpdateOntologyPlanRequest, proposed
+//   only) and POST .../plans/{planId}:run (RunOntologyPlanRequest): each
+//   answers OntologyPlanResponse.
+// - POST .../versions/{versionId}/subgraphs/{name}:verify
+//   (VerifyOntologySubgraphRequest): answers
+//   OntologyVersionSubgraphResponse.
+// And POST /v1/workspaces/{workspaceId}/foundry/ontology-plans:advise
+// (AdviseOntologyPlanRequest): PlanAdvice.
+// Every route is FAILED_PRECONDITION, reason FOUNDRY_SUBGRAPH_SPLIT_OFF,
+// while the deployment doesn't split. Writes need an owner or admin; a
+// grantee is refused every route. Amounts are millionths of a US dollar
+// (int64 strings), durations seconds.
+
+/**
+ * The ErrorInfo reasons a plan's refusals carry (FAILED_PRECONDITION),
+ * which the site reads, never the words. `PLAN_LIVE`: a plan of the
+ * ontology runs or holds, which refuses Generate, Revise, a new version, a
+ * proposal and a new plan ("a subgraph plan is running on this ontology:
+ * pause or cancel it first"). `BASE_UNSPLIT`: the newest version isn't
+ * split (propose, create). `BASE_SPLIT`: a proposal for an ontology whose
+ * newest version is split, which gets subgraphs added or redrafted by hand.
+ * `PLAN_STALE`: the plan moved on from the revision sent.
+ */
+export type OntologyPlanReason =
+  | "FOUNDRY_SUBGRAPH_SPLIT_OFF"
+  | "FOUNDRY_SUBGRAPH_PLAN_LIVE"
+  | "FOUNDRY_SUBGRAPH_BASE_UNSPLIT"
+  | "FOUNDRY_SUBGRAPH_BASE_SPLIT"
+  | "FOUNDRY_SUBGRAPH_PLAN_STALE";
+
+/**
+ * v1OntologyPlanSource (PlanSourceRef): one source of a plan's subgraph,
+ * exactly one of: a connector's synced table, a table file (its document
+ * id), a document set (never an API source's set of pieces, which is
+ * `eventSource` read as extraction), or an API source read as its mode
+ * says. A source may sit in several subgraphs.
+ */
+export type PlanSourceRef =
+  | {
+      table: { connectorId: string; table: string };
+      file?: never;
+      set?: never;
+      eventSource?: never;
+    }
+  | { file: string; table?: never; set?: never; eventSource?: never }
+  | { set: string; table?: never; file?: never; eventSource?: never }
+  | {
+      eventSource: FoundryEventSourcePick;
+      table?: never;
+      file?: never;
+      set?: never;
+    };
+
+/** v1OntologyPlanEntry's `mode`: a subgraph the base doesn't declare, or one it does. */
+export type PlanEntryMode = "draft" | "redraft";
+
+/**
+ * v1OntologyPlanStep's `mode`: an entry's draft or redraft, `exports` (a
+ * revision of the head adding the exports and uses a step wanted), or
+ * `continue` (a step that stopped early, carried on).
+ */
+export type PlanStepMode = PlanEntryMode | "exports" | "continue";
+
+/** v1OntologyPlanEntry: one subgraph of a plan, drafted in its turn. */
+export type PlanEntry = {
+  // An ASCII identifier of at most 64 bytes, not reserved (subgraphName).
+  name: string;
+  // What it holds, 1 to 240 bytes.
+  description: string;
+  // Earlier entries, or subgraphs the base declares, by name.
+  uses?: string[];
+  // Its own sources, 1 to the plan's unitCap.
+  sources: PlanSourceRef[];
+  mode: PlanEntryMode;
+};
+
+/** v1OntologyPlanLeftOut: a source the plan leaves out, and why. */
+export type PlanLeftOut = { source: PlanSourceRef; reason?: string };
+
+/** v1OntologyPlanDraft (DraftPlan): a plan's subgraphs, drafted in their order. */
+export type DraftPlan = {
+  // What the run serves, at most 2000 characters: each step's goal.
+  goal?: string;
+  // 1 to 16.
+  entries: PlanEntry[];
+  leftOut?: PlanLeftOut[];
+  // After a redraft of a subgraph, redraft every subgraph of the base that
+  // uses it, so they may use what it adds; added to entries when stored.
+  includeDependents?: boolean;
+};
+
+/** v1OntologyPlanEntryEstimate: one entry's share of a PlanEstimate. */
+export type PlanEntryEstimate = {
+  // Its own sources.
+  units?: number;
+  usdMicros?: string;
+  secs?: string;
+};
+
+/**
+ * v1OntologyPlanEstimate (PlanEstimate): what a plan is expected to cost and
+ * take, entry by entry, at a plan step's rates: the workspace's own subgraph
+ * drafts' once 3 measure them (`measured`), else its whole drafts' with
+ * their spend scaled up for a subgraph draft (`measured` false, 3 or more
+ * `samples`), else the defaults (fewer).
+ */
+export type PlanEstimate = {
+  entries?: PlanEntryEstimate[];
+  usdMicros?: string;
+  secs?: string;
+  // The ceiling a confirm proposes: 1.5 times usdMicros.
+  ceilingUsdMicros?: string;
+  usdMicrosPerUnit?: string;
+  secsPerUnit?: string;
+  // The drafts the rates were measured from: subgraph drafts when
+  // measured, else whole drafts.
+  samples?: number;
+  measured?: boolean;
+};
+
+/** v1OntologyPlanStep (PlanStep): one generation of a plan. */
+export type PlanStep = {
+  generationId: string;
+  // The plan entry it drafts, from 0 (missing is 0).
+  entry?: number;
+  mode?: PlanStepMode;
+  status?: OntologyGenerationStatus;
+  // Its newest attempt's.
+  progress?: OntologyGenerationProgress | null;
+  // Every attempt's.
+  spentUsdMicros?: string;
+  resultVersionId?: string;
+  error?: string;
+  createdAt?: string | null;
+  finishedAt?: string | null;
+  // While it waits for answers (NEEDS_INPUT), when Helix answers them
+  // itself.
+  answersDueAt?: string | null;
+  // Whether its version's draft finished (a capped step's didn't).
+  finished?: boolean;
+};
+
+/**
+ * v1OntologyPlanWanted: what a step wanted of other subgraphs: types they
+ * should export, and subgraphs its own should use.
+ */
+export type PlanWanted = {
+  exports?: { subgraph: string; type: string }[];
+  uses?: string[];
+};
+
+/** v1OntologyPlan's `state`. */
+export type PlanState =
+  | "proposed"
+  | "running"
+  | "holding"
+  | "done"
+  | "cancelled"
+  | "expired";
+
+/**
+ * Why a plan holds (HoldReason): the run stops for a person, who continues
+ * it (RunOntologyPlanRequest's `continue`). `review`: its first entry is
+ * drafted (reviewAfterFirst). `failed`: a step failed (`holdDetail` its
+ * error). `capped`: a step stopped at its step limit. `exports_wanted`: a
+ * step wanted exports or uses (`wanted`). `ceiling`: the run reached
+ * maxUsdMicros. `driver_gone`: the person driving it can no longer manage
+ * it. `refused`: the next step can't be built (`holdDetail` the WFE's
+ * words). `too_large`: the ontology is too large for one more scoped step.
+ * `paused`: someone paused it.
+ */
+export type HoldReason =
+  | "review"
+  | "failed"
+  | "capped"
+  | "exports_wanted"
+  | "ceiling"
+  | "driver_gone"
+  | "refused"
+  | "too_large"
+  | "paused";
+
+/**
+ * v1OntologyPlan (OntologyPlan): a subgraph plan of an ontology. A hold
+ * exists exactly while it is `holding`: its reason, the entry it is about
+ * and what to say (which may be empty), and with `exports_wanted` what the
+ * step wanted. Every other state leaves those empty.
+ */
+export type OntologyPlan = {
+  id: string;
+  ontologyId?: string;
+  // Every write moves it on; writes name the one their caller read.
+  revision?: number;
+  plan?: DraftPlan | null;
+  // The newest version when the plan was made; empty for none.
+  baseVersionId?: string;
+  // The proposal that made it; empty for a plan a person wrote.
+  proposedByGenerationId?: string;
+  reviewAfterFirst?: boolean;
+  pauseRequested?: boolean;
+  // The ceiling on its spend, set at confirm.
+  maxUsdMicros?: string;
+  loadWhenDone?: boolean;
+  estimate?: PlanEstimate | null;
+  // Who drives it: the person who confirmed or last continued it.
+  driverUserId?: string;
+  createdByUserId?: string;
+  confirmedAt?: string | null;
+  // While proposed (7 days) or holding (14 days), when it expires.
+  expiresAt?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  // Its steps, oldest first.
+  steps?: PlanStep[];
+  // What its steps spent, every attempt.
+  spentUsdMicros?: string;
+  // The version its next step builds on: its newest step's that finished,
+  // else its base; empty for none.
+  headVersionId?: string;
+  // The most own sources one entry drafts in a step, and the tables and
+  // files a run reads together (0 for no cap), which the plan is checked
+  // against.
+  unitCap?: number;
+  maxTables?: number;
+} & (
+  | {
+      state: "holding";
+      holdReason: HoldReason;
+      // Missing is 0.
+      holdEntry?: number;
+      holdDetail?: string;
+      // Set only with exports_wanted.
+      wanted?: PlanWanted | null;
+    }
+  | {
+      state: Exclude<PlanState, "holding">;
+      holdReason?: "";
+      holdEntry?: 0;
+      holdDetail?: "";
+      wanted?: null;
+    }
+);
+
+/**
+ * v1FoundryOntologyLivePlan: an ontology's live plan, on its
+ * FoundryOntology. `entryName`: the subgraph the hold is about, or the
+ * newest step's while running.
+ */
+export type FoundryOntologyLivePlan = { id: string; entryName?: string } & (
+  | { state: "holding"; holdReason: HoldReason }
+  | { state: "proposed" | "running"; holdReason?: "" }
+);
+
+/** OntologyPlanResponse: create, get, update and run. */
+export type OntologyPlanResponse = { plan?: OntologyPlan | null };
+
+/**
+ * FoundryServiceProposeOntologyPlanBody: Generate's sources and goal (as
+ * GenerateOntologyRequest), and `loadWhenDone`: once the run is done, make
+ * its last version current and load it, which needs the write scope
+ * loadWhenReady needs (PERMISSION_DENIED otherwise). It needs the
+ * workspace's AI, and counts against the hourly drafts.
+ */
+export type ProposeOntologyPlanRequest = Pick<
+  GenerateOntologyRequest,
+  "goal" | "connectorIds" | "documentSetIds" | "noConnectors" | "eventSources"
+> & { loadWhenDone?: boolean };
+
+/** FoundryServiceProposeOntologySubgraphsBody: empty. */
+export type ProposeOntologySubgraphsRequest = Record<string, never>;
+
+/**
+ * FoundryServiceCreateOntologyPlanBody: a plan over the newest version,
+ * validated (INVALID_ARGUMENT in the backend's words, e.g. "support uses
+ * billing, which comes later in the plan: move billing first") and
+ * estimated.
+ */
+export type CreateOntologyPlanRequest = { plan: DraftPlan };
+
+/** FoundryServiceUpdateOntologyPlanBody: a proposed plan's new plan, at the revision read. */
+export type UpdateOntologyPlanRequest = { revision: number; plan: DraftPlan };
+
+/**
+ * v1OntologyPlanConfirm: start a proposed plan; its first step is queued
+ * (RESOURCE_EXHAUSTED on a full hour). Refused while a generation of the
+ * ontology is live, or once a version newer than its base exists; it then
+ * stays proposed. `reviewAfterFirst` unset is true; `maxUsdMicros` unset
+ * is the estimate's ceiling.
+ */
+export type PlanConfirm = {
+  reviewAfterFirst?: boolean;
+  maxUsdMicros?: string;
+  loadWhenDone?: boolean;
+};
+
+/**
+ * v1OntologyPlanContinue: clear a hold and run on. `exports` answers an
+ * exports_wanted hold: APPLY adds what the step wanted to the version and
+ * redrafts its subgraph over it (once a subgraph), SKIP goes on without.
+ * A ceiling hold needs `maxUsdMicros` above what the run spent.
+ */
+export type PlanContinue = {
+  exports?: "ONTOLOGY_PLAN_EXPORTS_APPLY" | "ONTOLOGY_PLAN_EXPORTS_SKIP";
+  maxUsdMicros?: string;
+};
+
+/**
+ * FoundryServiceRunOntologyPlanBody: one action at the revision read
+ * (FOUNDRY_SUBGRAPH_PLAN_STALE when the plan moved on). `confirm`
+ * (proposed), `continue` (holding), `pause` (running: it holds once its
+ * live step ends) or `cancel` (proposed, running or holding: its live step
+ * is cancelled; the versions its steps made stay).
+ */
+export type RunOntologyPlanRequest = { revision: number } & (
+  | { confirm: PlanConfirm; continue?: never; pause?: never; cancel?: never }
+  | { continue: PlanContinue; confirm?: never; pause?: never; cancel?: never }
+  | {
+      pause: Record<string, never>;
+      confirm?: never;
+      continue?: never;
+      cancel?: never;
+    }
+  | {
+      cancel: Record<string, never>;
+      confirm?: never;
+      continue?: never;
+      pause?: never;
+    }
+);
+
+/**
+ * FoundryServiceVerifyOntologySubgraphBody: the subgraph's digest the
+ * caller read (FAILED_PRECONDITION when the version's is another, or it
+ * has none).
+ */
+export type VerifyOntologySubgraphRequest = { digest: string };
+
+/** v1OntologyVersionSubgraphResponse: the subgraph as verified. */
+export type OntologyVersionSubgraphResponse = {
+  subgraph?: OntologyVersionSubgraph | null;
+};
+
+/**
+ * FoundryServiceAdviseOntologyPlanBody: a goal (required, at most 2000
+ * characters: INVALID_ARGUMENT otherwise) and the sources it would draft
+ * from. Its own hourly and monthly caps, apart from company research.
+ */
+export type AdviseOntologyPlanRequest = {
+  goal: string;
+  connectorIds?: string[];
+  documentSetIds?: string[];
+  eventSources?: FoundryEventSourcePick[];
+};
+
+/**
+ * v1AdviseOntologyPlanResponse (PlanAdvice): whether to plan subgraphs first.
+ * PLAN with `reason`, the domains the goal spans in a few words; else one
+ * draft with no reason, which is also the answer whenever the advice
+ * couldn't be had (no model, a cap, a failure).
+ */
+export type PlanAdvice =
+  | { suggest: "ONTOLOGY_PLAN_SUGGESTION_PLAN"; reason: string }
+  | {
+      suggest?:
+        | "ONTOLOGY_PLAN_SUGGESTION_ONE_DRAFT"
+        | "ONTOLOGY_PLAN_SUGGESTION_UNSPECIFIED";
+      reason?: "";
+    };
+
+// A planning generation's `proposal`: the engine's plan_result.json
+// (contract/ontology_agent), snake_case as written. Source ids are those
+// the backend sent in its inventory: a table's `src_…` (TableSourceID), a
+// table file's document id, a set's id.
+
+/** plan_result.json's Entry: one subgraph of a proposed plan, in drafting order. */
+export type AgentPlanEntry = {
+  name: string;
+  description: string;
+  uses: string[];
+  sources: string[];
+};
+
+/** plan_result.json's DraftPlan: a plan for an ontology with no version. */
+export type AgentDraftPlan = {
+  // Draft in parts, or whole (the cut is still returned).
+  suggest: "plan" | "one_draft";
+  // Why, in a sentence or two.
+  reason: string;
+  // 1 to 16.
+  subgraphs: AgentPlanEntry[];
+  // `reason` is the model's, or "not placed".
+  left_out: { source: string; reason: string }[];
+};
+
+/** plan_result.json's Finding: what the fit changed of what the model proposed. */
+export type AgentPlanFinding =
+  | { kind: "merged_cycle"; subgraphs: string[]; into: string }
+  | { kind: "over_cap_split"; subgraph: string; into: string[]; units: number }
+  | { kind: "unplaced_source"; sources: string[] }
+  | { kind: "unknown_source"; count: number }
+  | { kind: "homeless_item"; items: string[]; into: string }
+  | { kind: "too_many_subgraphs"; subgraph: string; into: string }
+  | { kind: "core_formed"; subgraphs: string[] }
+  | { kind: "unknown_type"; count: number }
+  | {
+      kind: "merged_crossing";
+      subgraphs: string[];
+      into: string;
+      item?: string | null;
+    };
+
+/**
+ * plan_result.json (AgentPlanResult): a draft plan or a split's partition
+ * once done, or why there is none; `usage` either way (the engine's Usage,
+ * AskUsage's shape).
+ */
+export type AgentPlanResult = { usage: AskUsage } & (
+  | {
+      status: "done";
+      findings: AgentPlanFinding[];
+      draft: AgentDraftPlan;
+      partition?: never;
+    }
+  | {
+      status: "done";
+      findings: AgentPlanFinding[];
+      partition: OntologyPartition;
+      draft?: never;
+    }
+  | { status: "failed"; error: string; failure?: AgentModelFailure | null }
+);
 
 // ---------------------------------------------------------------- Data: documents
 // Routes under /v1/workspaces/{workspaceId}/foundry/documents...: files of
@@ -3779,7 +4425,17 @@ export type JobPhase =
  */
 // A resend applies a person's decisions to its load: approved claims'
 // documents, sent again from their saved extractions, and its chosen values.
-export type JobKind = "load" | "extract" | "delete" | "resend";
+// An apply brings the current load's tables up to their newest snapshots in
+// place (a refresh a sync owed); a reload does the same for the tables some
+// subgraphs read (ReloadFoundryLoad), every other table as the load holds
+// it. Neither writes a new load.
+export type JobKind =
+  | "load"
+  | "extract"
+  | "delete"
+  | "resend"
+  | "apply"
+  | "reload";
 
 /** v1FoundryGraphJob.progress */
 export type JobProgress = {
@@ -3809,6 +4465,8 @@ export type GraphJob = {
   createdAt?: string | null;
   startedAt?: string | null;
   finishedAt?: string | null;
+  // A reload's selection, in name order; unset on every other kind.
+  subgraphs?: string[];
 };
 
 /** Why a load was written: see `FoundryLoad.origin`. */
@@ -3853,6 +4511,18 @@ export type FoundryLoad = {
   // How fresh each connector its sources name is, in the order they first
   // name it. Only GetFoundryLoad fills it; a deleted connector has none.
   connectors?: FoundryLoadConnector[];
+  // The current load's subgraphs when its version declares them and the
+  // deployment splits ontologies, in name order: where each stands and
+  // whether it can be reloaded. Unset (or empty) on every other load, while
+  // the deployment doesn't split ontologies, and for a grantee. A site
+  // offers Reload only on a load that carries them, which a backend without
+  // reloads never sends.
+  subgraphs?: FoundryLoadSubgraph[];
+  // The ontology's current version, when this is the current load, its
+  // version differs, both declare subgraphs and moving a load in place is
+  // on: ReloadFoundryLoad with it as `versionId` remaps the load. Unset
+  // otherwise, and for a grantee.
+  remapVersionId?: string;
 };
 
 /** v1FoundryLoadSource: the snapshot of one table a load holds. */
@@ -3886,6 +4556,51 @@ export type FoundryLoadConnector = {
   // (int64) Its interval after the plan's limits; 0 when manual or pushed.
   syncEverySeconds?: string;
   pushed?: boolean;
+};
+
+/**
+ * v1FoundryLoadSubgraphStatus: where one subgraph of the current load
+ * stands, by the newest job that covers it (a reload selecting it, or a
+ * load or apply job, which covers every subgraph). RELOADING while a live
+ * job of the load covers it; else FAILED when that job failed, PARTIAL
+ * while documents of its routes still wait, READY once none does.
+ */
+export type FoundryLoadSubgraphStatus =
+  | "FOUNDRY_LOAD_SUBGRAPH_STATUS_UNSPECIFIED"
+  | "FOUNDRY_LOAD_SUBGRAPH_STATUS_READY"
+  | "FOUNDRY_LOAD_SUBGRAPH_STATUS_PARTIAL"
+  | "FOUNDRY_LOAD_SUBGRAPH_STATUS_FAILED"
+  | "FOUNDRY_LOAD_SUBGRAPH_STATUS_RELOADING";
+
+/** v1FoundryLoadSubgraph: one subgraph of the current load. */
+export type FoundryLoadSubgraph = {
+  name: string;
+  status?: FoundryLoadSubgraphStatus;
+  // The covering job (for RELOADING, the live one), and its kind.
+  jobId?: string;
+  jobKind?: Extract<JobKind, "load" | "apply" | "reload">;
+  // READY and PARTIAL: when the covering job ended.
+  loadedAt?: string | null;
+  // FAILED only: the covering job's error, for the customer.
+  error?: string;
+  // The connector tables its mappings read, and how many of them have a
+  // newer snapshot than the load holds.
+  tables?: number;
+  tablesBehind?: number;
+  // Its routes' documents the load waits for: never read, or owed a read
+  // again by a remap.
+  documentsWaiting?: number;
+  // The other subgraphs whose mappings read one of its tables: a reload of
+  // it diffs their streams of those too.
+  sharedWith?: string[];
+  // Why it can't be reloaded now, in words; unset when it can.
+  blocked?: string;
+  // (uint64) Rows the covering job's Ingest left waiting for entities
+  // another subgraph removed; "0" or unset for none.
+  unsettled?: string;
+  // FAILED after the reload may have written: the full load Helix queued
+  // in its place (its status is the loads list's).
+  refreshLoadId?: string;
 };
 
 /**
@@ -3960,6 +4675,30 @@ export type CreateLoadRequest = {
 };
 
 /**
+ * FoundryServiceReloadFoundryLoadBody: POST .../loads/{id}:reload, on the
+ * ontology's current load (behind foundry.ontology.split_subgraphs). Queues
+ * a reload job that brings the tables 1 to 16 distinct subgraphs' mappings
+ * read up to their newest snapshots in place, every other table as the load
+ * holds it, then reads the documents the load waits for. `versionId`, the
+ * ontology's current version (its `remapVersionId`), also moves the load in
+ * place to it (a remap, behind foundry.graph.remap_in_place); unset, or the
+ * load's own, reloads at the load's version. It answers the load. The same
+ * `clientToken` (1 to 64 characters) with the same load, selection and
+ * version returns the same reload; with anything else, or used by another
+ * kind of job, INVALID_ARGUMENT. FAILED_PRECONDITION, in words for the
+ * person: the flag off, a load that isn't current or isn't ready or
+ * partial, a live job, a version that can't be reloaded, a table never
+ * synced, a snapshot the load doesn't hold, the month spent.
+ * INVALID_ARGUMENT for a selection of no subgraphs, more than 16, one named
+ * twice, or one the version doesn't declare.
+ */
+export type ReloadFoundryLoadRequest = {
+  subgraphs: string[];
+  versionId?: string;
+  clientToken: string;
+};
+
+/**
  * helixwfev1FoundryLoadResponse: create, get, :set-current (ready or partial
  * loads only), :cancel (below) and delete (not the current load, nor one
  * being written: then FAILED_PRECONDITION). Deleting a load also deletes the
@@ -4008,7 +4747,10 @@ export type ReadFoundryGraphResponse = { resultJson?: string };
 // questions than it may and the month can hold it, and streams events the
 // page polls by `afterSeq`; its result is the engine's JSON as stored.
 // Questions of one thread share `threadId` (the first question's id), and
-// the worker sends the thread's last five answers as history.
+// the worker sends the thread's last five answers as history. On a version
+// with subgraphs, a question sent no `scope` reads where its thread last
+// did (the worker resolves it at each attempt; ask-model.ts threadScope
+// mirrors it), and every question reads them all while choosing them is off.
 
 /** v1FoundryQuestion.status: the backend's lifecycle, not the engine's result status. */
 export type QuestionStatus =
@@ -4018,6 +4760,18 @@ export type QuestionStatus =
   | "cannot_answer"
   | "failed"
   | "cancelled";
+
+/**
+ * v1FoundryQuestionScope: where a question of a version with subgraphs
+ * reads, one of three. `auto`: the Analyst routes, opening the subgraphs the
+ * question needs and widening on a miss. `pick`: only these subgraphs (and
+ * those they use), 1 to 16 of the version's, each once. `all`: every
+ * subgraph. A version without subgraphs reads everything whatever is sent.
+ */
+export type FoundryQuestionScope =
+  | { auto: Record<string, never> }
+  | { pick: { subgraphs: string[] } }
+  | { all: Record<string, never> };
 
 /** v1FoundryQuestion */
 export type FoundryQuestion = {
@@ -4063,6 +4817,9 @@ export type FoundryQuestion = {
   // The signed-in person's own rating of its answer; missing until they rate
   // it.
   myRating?: QuestionRating | null;
+  // The scope it was asked with, as sent; missing when none was, so it read
+  // where its thread did. Where it read is its result's `scope`.
+  scope?: FoundryQuestionScope | null;
 };
 
 /**
@@ -4127,6 +4884,13 @@ export type AskQuestionRequest = {
   // INVALID_ARGUMENT for a day that isn't one, is later, or isn't its thread's;
   // FAILED_PRECONDITION for anyone who reads the load through grants.
   validAt?: string;
+  // Where it reads, on a version with subgraphs. Missing keeps the thread's
+  // (a new thread routes); a sent `auto` starts routing afresh. A pick names
+  // subgraphs of the asked load's version: FAILED_PRECONDITION where
+  // choosing them is off (FoundryOntology.subgraphScopes), INVALID_ARGUMENT
+  // on a version without subgraphs, for a name it lacks, and from one who
+  // reads part of the load through grants.
+  scope?: FoundryQuestionScope;
 };
 
 /**
@@ -4475,13 +5239,61 @@ export type AskUsage = {
  */
 export type AskLimit = "spend" | "steps" | "wall_time" | "context";
 
-/** Contract 4.7.0's classification of why a question cannot be answered. */
+/**
+ * Contract 4.7.0's classification of why a question cannot be answered;
+ * `not_opened` (4.48.0): not found in what it read, only of a version with
+ * subgraphs asked to route or to read only some.
+ */
 export type CannotAnswerKind =
   | "uncovered"
   | "after_as_of"
   | "undeclared_relation"
   | "undeclared_property"
-  | "absent";
+  | "absent"
+  | "not_opened";
+
+/**
+ * Why a routed question opened a subgraph (ask_result.json RouteBy): every
+ * other subgraph uses it (`base`), the request's start hints named it, it
+ * holds the focused entity's type, the question's own words or an id it
+ * gives name it, so the engine opened it before the first step
+ * (`question`), the model opened it from the index (`route`), or after a
+ * search of every type found something there (`widen`).
+ */
+export type AskRouteBy =
+  | "base"
+  | "start"
+  | "focus"
+  | "question"
+  | "route"
+  | "widen";
+/** Why a question asked to read only some subgraphs read one (PinBy). */
+export type AskPinBy = "base" | "pinned";
+/** Why a question asked of every subgraph read one (AllBy). */
+export type AskAllBy = "base" | "all";
+
+/**
+ * Where a question of a version with subgraphs read (ask_result.json
+ * ScopeRecord, contract 4.48.0), by the scope it was asked with: what it
+ * opened and why, each mode's reasons its own, and what it never opened.
+ * `opened` lists the base first, by name, then the rest in the order they
+ * were opened; `unopened` is in name order; together they are every
+ * subgraph the asker reads, each once. `ignored`: start hints that named no
+ * subgraph the asker reads, as written.
+ */
+export type AskScopeRecord =
+  | {
+      mode: "route";
+      opened: { subgraph: string; by: AskRouteBy }[];
+      unopened: string[];
+      ignored: string[];
+    }
+  | {
+      mode: "only";
+      opened: { subgraph: string; by: AskPinBy }[];
+      unopened: string[];
+    }
+  | { mode: "all"; opened: { subgraph: string; by: AskAllBy }[] };
 
 /**
  * The end of an Ask (ask_result.json), by `status`: an answer with its
@@ -4518,6 +5330,10 @@ export type AskResult = (
     output?: QueryOutput | null;
   }[];
   usage: AskUsage;
+  // Where it read, on every outcome of a question of a version with
+  // subgraphs (contract 4.48.0); missing for a version without them and
+  // from an earlier contract.
+  scope?: AskScopeRecord;
 };
 export type AskResultStatus = AskResult["status"];
 
@@ -7670,6 +8486,75 @@ export type FoundryOntologyAccess = {
   readers?: FoundryPrincipal[];
   // Those whose own grants hold only some of it, who read that part.
   partialReaders?: FoundryPrincipal[];
+  // The subgraphs of the version the current load is read at, in name
+  // order, as subgraph grants read them; none for a version that declares
+  // none, or whose subgraphs can't be read.
+  subgraphs?: FoundryOntologySubgraphAccess[];
+  // The current version declares subgraphs and the current load isn't at
+  // it: its label ("v4"), which a load makes grantable by subgraph.
+  splitVersion?: string;
+  // The current load's version applies People enrichment, whose profiles no
+  // subgraph gives: they stay behind their own grant. Set only for a
+  // version that declares subgraphs.
+  enrichesPeople?: boolean;
+};
+
+/**
+ * v1FoundryOntologySubgraphAccess: one subgraph of an ontology's current
+ * load, as a grant of it reads. `targets` are the tables and document sets
+ * it alone reads; `shared` those it reads with other subgraphs, which a
+ * grant gives only with every subgraph that reads them. `uses` as its
+ * version declares them; `types` the names of its types.
+ */
+export type FoundryOntologySubgraphAccess = {
+  name?: string;
+  description?: string;
+  uses?: string[];
+  targets?: FoundryAccessTarget[];
+  shared?: FoundrySharedSource[];
+  types?: string[];
+};
+
+/** v1FoundrySharedSource: a source several subgraphs read; `subgraphs` sorted. */
+export type FoundrySharedSource = {
+  target?: FoundryAccessTarget;
+  subgraphs?: string[];
+};
+
+/** v1FoundrySubgraphRef: one subgraph of one ontology. */
+export type FoundrySubgraphRef = { ontologyId?: string; subgraph?: string };
+
+/**
+ * v1FoundrySubgraphGrantState: what a subgraph grant gives at its
+ * ontology's current load. Only ACTIVE and UNRESOLVED (some of its sources
+ * gone, `unresolvedSources` of them) give anything; the others give nothing,
+ * never everything. NOT_IN_VERSION applies again once a version declaring
+ * the subgraph is current.
+ */
+export type FoundrySubgraphGrantState =
+  | "FOUNDRY_SUBGRAPH_GRANT_STATE_UNSPECIFIED"
+  | "FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE"
+  | "FOUNDRY_SUBGRAPH_GRANT_STATE_NO_CURRENT_LOAD"
+  | "FOUNDRY_SUBGRAPH_GRANT_STATE_NOT_IN_VERSION"
+  | "FOUNDRY_SUBGRAPH_GRANT_STATE_UNRESOLVED"
+  | "FOUNDRY_SUBGRAPH_GRANT_STATE_UNREADABLE";
+
+/**
+ * v1FoundrySubgraphGrant: one subgraph an owner or admin granted a
+ * principal. Each read expands it into the tables and document sets the
+ * subgraph reads in the version of the ontology's current load; it is never
+ * stored as source grants.
+ */
+export type FoundrySubgraphGrant = {
+  id?: string;
+  principal?: FoundryPrincipal;
+  ontologyId?: string;
+  subgraph?: string;
+  createdByUserId?: string;
+  createdAt?: string;
+  state?: FoundrySubgraphGrantState;
+  // UNRESOLVED only: how many of its sources are gone.
+  unresolvedSources?: number;
 };
 
 /**
@@ -7714,6 +8599,12 @@ export type ListFoundryAccessResponse = {
   // The service credentials whose Syncs permission is on; off for every
   // other principal.
   syncsOn?: FoundryPrincipal[];
+  // Every subgraph grant, oldest first, with what each gives now; listed
+  // also where granting by subgraph is off.
+  subgraphGrants?: FoundrySubgraphGrant[];
+  // Granting by subgraph is on (foundry.ontology.split_subgraphs): a save
+  // may add subgraph grants. Off, those held still give and can be removed.
+  subgraphGrantsOn?: boolean;
 };
 
 /**
@@ -7733,13 +8624,26 @@ export type SetFoundryAccessGrantsRequest = {
   // in full and read that connector's syncs. Left out, it stays (off unless
   // turned on).
   syncs?: boolean;
+  // Its subgraph grants, which replace those it holds (none takes them all
+  // away); left out, they stay as they are. At most 100, each once. A new
+  // one must be of a live ontology (NOT_FOUND "the ontology was not found")
+  // whose current load's version declares it (FAILED_PRECONDITION
+  // FOUNDRY_SUBGRAPH_NOT_LOADED), where granting by subgraph is on
+  // (FOUNDRY_SUBGRAPH_SPLIT_OFF); one held already is kept as it is.
+  subgraphGrants?: { refs: FoundrySubgraphRef[] };
 };
 /** v1SetFoundryAccessGrantsResponse */
 export type SetFoundryAccessGrantsResponse = {
   grants?: FoundryAccessGrant[];
   workflows?: boolean;
   syncs?: boolean;
+  // Its subgraph grants now, with what each gives.
+  subgraphGrants?: FoundrySubgraphGrant[];
 };
+/** Why a save of subgraph grants is refused (ErrorInfo.reason, FAILED_PRECONDITION). */
+export type FoundrySubgraphGrantReason =
+  | "FOUNDRY_SUBGRAPH_SPLIT_OFF"
+  | "FOUNDRY_SUBGRAPH_NOT_LOADED";
 
 /**
  * v1FoundryAccessChange: one change the site warns about, exactly one of a
@@ -7759,16 +8663,31 @@ export type FoundryAccessLoss = {
   ontologyId?: string;
   // It would still read the part its grants hold.
   keepsPart?: boolean;
+  // Set when what stops is a subgraph grant: the version the change makes
+  // current lacks the subgraph, or its subgraphs can't be read.
+  subgraph?: FoundrySubgraphRef;
+};
+/**
+ * v1FoundryAccessGain: a subgraph grant a change would give more, as what
+ * its subgraph reads grows: `added`, the targets its principal would newly
+ * read through it, workspace-wide.
+ */
+export type FoundryAccessGain = {
+  principal?: FoundryPrincipal;
+  subgraph?: FoundrySubgraphRef;
+  added?: FoundryAccessTarget[];
 };
 /** v1PreviewFoundryAccessChangeResponse */
 export type PreviewFoundryAccessChangeResponse = {
   losses?: FoundryAccessLoss[];
+  gains?: FoundryAccessGain[];
 };
 
 /**
  * v1GetMyFoundryAccessResponse: GET .../foundry/access/me, any member.
  * `grantee`: this caller reads only through grants (a restricted member);
- * `ontologyIds`: the live ontologies whose current loads its grants hold any
+ * `hasGrants`: it holds a grant of either kind, a subgraph grant counting
+ * while it gives nothing; `ontologyIds`: the live ontologies whose current loads its grants hold any
  * of, `partialOntologyIds` those of them it holds only some of; `workflows`:
  * it may use those ontologies' use cases (always, for a caller that isn't a
  * grantee), seeing only the runs it started of one it holds only some of.
@@ -7788,6 +8707,9 @@ export type GetMyFoundryAccessResponse = {
    * while it has a non-guest account for them.
    */
   sourceItems?: FoundrySourceItem[];
+  // A grantee's own subgraph grants and its teams', each with its principal
+  // and what it gives now; none for anyone else.
+  subgraphGrants?: FoundrySubgraphGrant[];
 };
 
 /** v1FoundrySourceItem: one item of a connection's source (a Slack channel). */

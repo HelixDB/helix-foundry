@@ -21,13 +21,15 @@ import (
 var ErrBudgetSpent = errors.New("store: the month's budget would be spent")
 
 // CheckFoundryCompanyResearchHour is ErrLimitExceeded when userID made
-// perUserPerHour calls of either kind in the past hour: a check before a
-// research reads a site, which StartFoundryCompanyResearch makes again
-// under the workspace's lock.
+// perUserPerHour research or goal calls in the past hour (advice's never
+// count): a check before a research reads a site, which
+// StartFoundryCompanyResearch makes again under the workspace's lock.
 func (s *mysqlDB) CheckFoundryCompanyResearchHour(ctx context.Context, userID string, perUserPerHour int) error {
+	class := model.FoundryCompanyResearchOfSite.Class()
 	var lastHour int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_company_research
-WHERE user_id=? AND created_at >= NOW(6) - INTERVAL 1 HOUR`, userID).Scan(&lastHour); err != nil {
+WHERE user_id=? AND created_at >= NOW(6) - INTERVAL 1 HOUR AND kind IN (`+idPlaceholders(len(class))+`)`,
+		append([]any{userID}, researchKinds(class)...)...).Scan(&lastHour); err != nil {
 		return err
 	}
 	if lastHour >= perUserPerHour {
@@ -39,17 +41,21 @@ WHERE user_id=? AND created_at >= NOW(6) - INTERVAL 1 HOUR`, userID).Scan(&lastH
 // StartFoundryCompanyResearch records a call about to be made, its result
 // none and its spend its worst case (limits.WorstUSDMicros) until it ends,
 // in one transaction holding the workspace's lock, so concurrent calls
-// count each other, those still running at their worst: ErrLimitExceeded
-// when the caller made limits.PerUserPerHour calls of either kind in the
-// past hour, else ErrBudgetSpent when the workspace's spend since
-// limits.Since and limits.WorstUSDMicros would pass limits.MonthlyMicros;
-// ErrNotFound when the workspace is gone.
+// count each other, those still running at their worst. Only the rows of
+// r.Kind's class count (model.FoundryCompanyResearchKind.Class: research and
+// goal together, advice alone): ErrLimitExceeded when the caller made
+// limits.PerUserPerHour calls of the class in the past hour, else
+// ErrBudgetSpent when the class's spend in the workspace since limits.Since
+// and limits.WorstUSDMicros would pass limits.MonthlyMicros; ErrNotFound
+// when the workspace is gone. Advice reads no site: its domain is "", and
+// every other kind's is a domain.
 func (s *mysqlDB) StartFoundryCompanyResearch(ctx context.Context, r *model.FoundryCompanyResearch, limits model.FoundryCompanyResearchLimits) error {
+	advice := r.Kind == model.FoundryCompanyResearchPlanAdvice
 	switch {
-	case r.ID == "" || r.WorkspaceID == "" || r.UserID == "" || r.Domain == "":
-		return fmt.Errorf("a company research is a person's, of a workspace and a domain")
-	case r.Kind != model.FoundryCompanyResearchOfSite && r.Kind != model.FoundryCompanyResearchGoal:
+	case !r.Kind.Valid():
 		return fmt.Errorf("unknown company research kind %q", r.Kind)
+	case r.ID == "" || r.WorkspaceID == "" || r.UserID == "" || (r.Domain == "") != advice:
+		return fmt.Errorf("a company research is a person's, of a workspace and, unless it is advice, a domain")
 	case limits.PerUserPerHour < 1 || limits.MonthlyMicros < 1 || limits.WorstUSDMicros < 0:
 		return fmt.Errorf("company research's limits must be positive")
 	}
@@ -58,9 +64,11 @@ func (s *mysqlDB) StartFoundryCompanyResearch(ctx context.Context, r *model.Foun
 		if err := tx.workspaces.Lock(ctx, tx.db, r.WorkspaceID); err != nil {
 			return err
 		}
+		class := r.Kind.Class()
+		inClass, kinds := ` AND kind IN (`+idPlaceholders(len(class))+`)`, researchKinds(class)
 		var lastHour int
 		if err := tx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_company_research
-WHERE user_id=? AND created_at >= NOW(6) - INTERVAL 1 HOUR`, r.UserID).Scan(&lastHour); err != nil {
+WHERE user_id=? AND created_at >= NOW(6) - INTERVAL 1 HOUR`+inClass, append([]any{r.UserID}, kinds...)...).Scan(&lastHour); err != nil {
 			return err
 		}
 		if lastHour >= limits.PerUserPerHour {
@@ -68,7 +76,7 @@ WHERE user_id=? AND created_at >= NOW(6) - INTERVAL 1 HOUR`, r.UserID).Scan(&las
 		}
 		var spent int64
 		if err := tx.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(usd_micros), 0) FROM foundry_company_research
-WHERE workspace_id=? AND created_at >= ?`, r.WorkspaceID, limits.Since.UTC()).Scan(&spent); err != nil {
+WHERE workspace_id=? AND created_at >= ?`+inClass, append([]any{r.WorkspaceID, limits.Since.UTC()}, kinds...)...).Scan(&spent); err != nil {
 			return err
 		}
 		if spent+limits.WorstUSDMicros > limits.MonthlyMicros {
@@ -136,4 +144,13 @@ WHERE workspace_id=? AND id=? AND kind='research' AND result IS NOT NULL`, works
 	}
 	out.Kind, out.Result = model.FoundryCompanyResearchKind(kind), result
 	return &out, nil
+}
+
+// researchKinds are kinds as query arguments.
+func researchKinds(kinds []model.FoundryCompanyResearchKind) []any {
+	out := make([]any, len(kinds))
+	for i, k := range kinds {
+		out[i] = string(k)
+	}
+	return out
 }
