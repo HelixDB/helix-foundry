@@ -68,6 +68,9 @@ type Drag = {
 // when the row went, `returnFocus` when the caller knows better). A close
 // the caller makes (a save) unmounts it at once. Under reduced motion every
 // move is a fade.
+// A caller that can't close yet (work under way whose result it must show)
+// says so in `beforeClose`: every one of the dialog's own closes asks it
+// first, and on false nothing has moved, nor onClose run.
 // Rendered into <body>, so it inherits no text styles from where it is opened
 // (a grid cell's nowrap, a muted color). React events still bubble to the
 // component that renders it. A page preview (usePreview) shows none: it
@@ -76,6 +79,7 @@ export function Dialog({
   title,
   description,
   onClose,
+  beforeClose,
   footer,
   size = "md",
   variant = "center",
@@ -89,7 +93,11 @@ export function Dialog({
 }: {
   title: string;
   description?: ReactNode;
+  // The dialog is leaving: the caller must unmount it. To keep it open,
+  // refuse in `beforeClose`; ignoring this leaves it mounted and gone.
   onClose: () => void;
+  // Asked before each of the dialog's own closes: false keeps it open.
+  beforeClose?: () => boolean;
   footer?: ReactNode;
   size?: "sm" | "md" | "lg" | "xl";
   // "drawer" fills the height at an edge of the window, `side`.
@@ -112,12 +120,14 @@ export function Dialog({
   const preview = usePreview(),
     ref = useRef<HTMLDialogElement>(null),
     close = useRef(onClose),
+    ask = useRef(beforeClose),
     fallback = useRef(returnFocus),
     // Where the last press began: a text selection that starts in a field
     // and ends over the backdrop keeps the dialog (and what was typed).
     pressed = useRef<EventTarget | null>(null),
-    // Calls onClose and runs the exit; a second call hurries the exit.
-    leave = useRef<(release?: Release) => void>(() => close.current()),
+    // Calls onClose and runs the exit, unless beforeClose refuses, which it
+    // answers with false; a second call hurries the exit.
+    leave = useRef<(release?: Release) => boolean>(() => true),
     // The dialog's own moves (its enter, a drag's settle, its exit, and the
     // backdrop's), never what its content animates (a spinner, a skeleton).
     motion = useRef<Animation[]>([]),
@@ -125,6 +135,7 @@ export function Dialog({
     // A drag past a few pixels isn't a click on what it started on.
     dragged = useRef(false);
   close.current = onClose;
+  ask.current = beforeClose;
   fallback.current = returnFocus;
   const drawer = variant === "drawer",
     sign = side === "left" ? -1 : 1,
@@ -212,7 +223,11 @@ export function Dialog({
       if (e.key === "Escape") hurry();
     };
     leave.current = (release) => {
-      if (leaving) return hurry();
+      if (leaving) {
+        hurry();
+        return true;
+      }
+      if (ask.current?.() === false) return false;
       leaving = true;
       const behind = getComputedStyle(el, "::backdrop").opacity,
         shade = behind ? +behind : 1,
@@ -332,14 +347,28 @@ export function Dialog({
         ghost.remove();
       });
       close.current();
+      return true;
     };
+    let focused: Element | null = null;
     const cancel = (e: Event) => {
       e.preventDefault();
+      focused = document.activeElement;
       leave.current();
     };
+    // Refused once, a second Escape with nothing pressed between closes it
+    // whatever `cancel` says (the browser's guard against a page that traps
+    // its reader): it opens again as it was, since only `leave` closes it.
+    const closed = () => {
+      if (leaving || el.open) return;
+      el.showModal();
+      if (focused instanceof HTMLElement && el.contains(focused))
+        focused.focus();
+    };
     el.addEventListener("cancel", cancel);
+    el.addEventListener("close", closed);
     return () => {
       el.removeEventListener("cancel", cancel);
+      el.removeEventListener("close", closed);
       if (!leaving) {
         el.close();
         back.restore();
@@ -436,8 +465,12 @@ export function Dialog({
     const card = e.currentTarget,
       v = e.type === "pointerup" ? velocity(g.samples, e.timeStamp) : 0;
     delete card.dataset.dragging;
-    if (e.type === "pointerup" && g.pos + project(v) > g.w / 2)
-      return leave.current({ pos: g.pos, v });
+    if (
+      e.type === "pointerup" &&
+      g.pos + project(v) > g.w / 2 &&
+      leave.current({ pos: g.pos, v })
+    )
+      return;
     g.backdrop?.cancel();
     const back = reducedMotion()
       ? { duration: 0, easing: "linear" }
