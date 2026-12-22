@@ -9,6 +9,9 @@ import type {
 } from "@/shared/wfe";
 import {
   AMAZON_MARKETPLACES,
+  addableKinds,
+  catalogSlug,
+  featuredFirst,
   EVENT_CAPACITY_WARNING,
   EVENT_SET_DEFAULTS,
   KINDS,
@@ -5501,5 +5504,42 @@ describe("manualOnly", () => {
     expect(manualOnly({ schedule: {} })).toBe(false);
     expect(manualOnly({ schedule: null })).toBe(false);
     expect(manualOnly({})).toBe(false);
+  });
+});
+
+describe("featuredFirst", () => {
+  const offered = [
+    "snowflake",
+    "oracle",
+    "stripe",
+    "postgres",
+    "github",
+    "linear",
+    "notion",
+  ].map((kind) => ({ kind }));
+  const kinds = addableKinds(offered, { gateway: false });
+  it("puts the featured kinds first, then the rest in the catalog's order", () => {
+    expect(featuredFirst(kinds).map(catalogSlug)).toEqual([
+      "postgres",
+      "stripe",
+      "notion",
+      "github",
+      "snowflake",
+      "oracle",
+      // PostgreSQL's hosted services' tiles, in the catalog where they are.
+      "supabase",
+      "neon",
+      "rds",
+      "cloudsql",
+      "azure",
+      "planetscale",
+      "linear",
+    ]);
+  });
+  it("lists every kind once", () => {
+    const all = featuredFirst(kinds);
+    expect(all).toHaveLength(kinds.length);
+    expect(new Set(all).size).toBe(all.length);
+    expect(featuredFirst([])).toEqual([]);
   });
 });

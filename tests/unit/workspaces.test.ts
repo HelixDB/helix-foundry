@@ -5,6 +5,7 @@ import {
   shellUser,
   shellWorkspaces,
   slugify,
+  workspacesBesideWhoami,
   workspacesQuery,
 } from "@/web/workspaces";
 
@@ -118,6 +119,36 @@ describe("workspaces", () => {
       "/papi/v1/workspaces?page.size=200&page.token=t2",
       "/papi/v1/workspaces?page.size=200&page.token=t3",
     ]);
+  });
+
+  // Read beside whoami, a 401 is whoami's to answer: this read fails, and
+  // the page stays where it is; the list's own read still leaves for
+  // sign-in.
+  it("leaves a 401 beside whoami to whoami, and only there", async () => {
+    const assigned: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ message: "no session" }, { status: 401 }),
+      ),
+    );
+    vi.stubGlobal("window", {
+      location: {
+        pathname: "/data",
+        search: "",
+        hash: "",
+        assign: (to: string) => assigned.push(to),
+      },
+    });
+    await expect(workspacesBesideWhoami.queryFn()).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(assigned).toEqual([]);
+    await expect(workspacesQuery.queryFn()).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(assigned).toHaveLength(1);
+    expect(workspacesBesideWhoami.queryKey).toBe(workspacesQuery.queryKey);
   });
 
   describe("createWorkspace", () => {

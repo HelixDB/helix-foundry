@@ -13,7 +13,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import type { OntologyGeneration } from "../../../shared/wfe";
-import { ApiError, sentence } from "../../api";
+import { ApiError, sentence, errorText } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -22,10 +22,10 @@ import {
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
   SkeletonText,
   cx,
   formatDate,
-  formatRelative,
   useNow,
 } from "../../kit";
 import { paths } from "../../paths";
@@ -110,8 +110,21 @@ export function GenerationPage({ generationId }: { generationId: string }) {
     mailed = useSendsEmail();
   const query = useQuery(ontologyQueries.generation(id, o, generationId));
   const g = query.data?.generation;
+  // A generation this page saw running keeps its bar once it succeeds, so
+  // the bar finishes before it fades.
+  const ran = useRef("");
+  if (g && isLive(g)) ran.current = g.id;
   const now = useNow(tick(isLive(g))),
-    progress = useGenerationProgress(id, o, isLive(g) ? g : undefined);
+    progress = useGenerationProgress(
+      id,
+      o,
+      g &&
+        (isLive(g) ||
+          (g.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" &&
+            ran.current === g.id))
+        ? g
+        : undefined,
+    );
   const sources = useSources(g?.tables),
     // Try again tells API sources from connectors by their kind, and their
     // own sets from other sets.
@@ -170,7 +183,7 @@ export function GenerationPage({ generationId }: { generationId: string }) {
               ? "This generation doesn’t exist in this ontology"
               : "Couldn’t load this generation"
           }
-          text={query.error?.message}
+          text={errorText(query.error)}
           action={<ButtonLink to={paths.versions(o)}>All versions</ButtonLink>}
         />
       </Page>
@@ -378,9 +391,7 @@ export function GenerationPage({ generationId }: { generationId: string }) {
         meta={
           <>
             <GenerationBadge generation={g} />
-            <span title={formatDate(g.createdAt)}>
-              Requested {formatRelative(g.createdAt || "", now)}
-            </span>
+            <RelativeTime value={g.createdAt || ""} prefix="Requested " />
             <span>{sourcesText(g)}</span>
             {(g.attempts || 0) > 1 && <span>{g.attempts} attempts</span>}
             {g.continuedFromGenerationId && (
@@ -520,11 +531,7 @@ export function GenerationPage({ generationId }: { generationId: string }) {
             icon={TriangleAlert}
             tone="danger"
             title="Couldn’t continue the draft"
-            text={
-              continueError instanceof Error
-                ? sentence(continueError.message)
-                : "Try again."
-            }
+            text={errorText(continueError) || "Try again."}
           />
         )}
         {needsInput && <GenerationQuestions generation={g} />}
@@ -597,19 +604,29 @@ export function GenerationPage({ generationId }: { generationId: string }) {
             }
           />
         ) : (
-          succeeded && (
+          succeeded &&
+          (g.resultVersionId &&
+          ontology.currentVersionId === g.resultVersionId ? (
+            <Callout
+              icon={CircleCheck}
+              tone="muted"
+              title={`Drafted version ${result.data?.version?.version ?? ""}, now current`}
+              text="Reads and new loads use it."
+            />
+          ) : (
             <Callout
               icon={CircleCheck}
               tone="muted"
               title={`Drafted version ${result.data?.version?.version ?? ""}`}
               text="It isn’t current yet. Review it, then make it current to use it in this workspace."
             />
-          )
+          ))
         )}
         {progress && (
           <ProgressBar
             className="on-progress--page"
             progress={progress}
+            id={g.id}
             label={`Progress of ${title}`}
           />
         )}

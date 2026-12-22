@@ -2,7 +2,6 @@ import "./ask.css";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  Copy,
   ExternalLink,
   GitFork,
   History,
@@ -12,8 +11,7 @@ import {
   Table2,
   type LucideIcon,
 } from "lucide-react";
-import { Button, DropdownMenu, MenuItem, SourceLogo, cx } from "../../kit";
-import { useWorkspace } from "../../ui";
+import { CopyButton, DropdownMenu, MenuItem, SourceLogo, cx } from "../../kit";
 import { chipLabel, type SourceCard, type SourceMark } from "./ask-model";
 
 // An answer's sources as the Founder redesign shows them: a row of cards
@@ -208,22 +206,16 @@ export function AnswerFoot({
   label?: string;
   className?: string;
 }) {
-  const { notify } = useWorkspace();
   return (
     <div className={cx("ak-answer-foot", className)}>
       {text && (
-        <Button
+        <CopyButton
           size="sm"
           variant="ghost"
-          icon={Copy}
+          text={text}
+          what="the answer"
           aria-label={label}
           title="Copy"
-          onClick={() =>
-            void navigator.clipboard
-              .writeText(text)
-              .then(() => notify("Copied the answer."))
-              .catch(() => notify("Couldn’t copy the answer.", true))
-          }
         />
       )}
       {took && <span className="ak-answer-took">Answered in {took}</span>}

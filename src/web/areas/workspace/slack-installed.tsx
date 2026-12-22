@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { LoaderCircle, MessageSquare, TriangleAlert } from "lucide-react";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import { tabStorage } from "../data/sign-ins";
 import {
   ButtonAnchor,
@@ -142,8 +142,8 @@ export function SlackInstalledPage() {
           kind: "failed",
           title: "Helix Foundry wasn’t added to Slack",
           text: local
-            ? `${sentence(e.message)} Add it again from Connectors › Slack on the Foundry on your computer.`
-            : sentence(e.message),
+            ? `${errorText(e)} Add it again from Connectors › Slack on the Foundry on your computer.`
+            : errorText(e),
           back: local ? { kind: "local", url: local } : { kind: "helix" },
         });
       },

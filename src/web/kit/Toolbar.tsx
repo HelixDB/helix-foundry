@@ -1,4 +1,4 @@
-import type { InputHTMLAttributes, ReactNode } from "react";
+import { useRef, type InputHTMLAttributes, type ReactNode } from "react";
 import { Search, X } from "lucide-react";
 import { Select, type SelectOption } from "./Menu";
 import { cx } from "./util";
@@ -39,10 +39,12 @@ export function SearchInput({
   InputHTMLAttributes<HTMLInputElement>,
   "value" | "onChange" | "className"
 >) {
+  const input = useRef<HTMLInputElement>(null);
   return (
     <div className={cx("hf-search", className)}>
       <Search size={15} aria-hidden />
       <input
+        ref={input}
         type="search"
         aria-label={label}
         placeholder={placeholder}
@@ -54,7 +56,12 @@ export function SearchInput({
         <button
           type="button"
           aria-label="Clear search"
-          onClick={() => onChange("")}
+          // The button goes with the text: the focus waits in the field for
+          // the next query rather than falling out of the page.
+          onClick={() => {
+            input.current?.focus();
+            onChange("");
+          }}
         >
           <X size={14} aria-hidden />
         </button>
@@ -71,6 +78,7 @@ export function FilterSelect<V extends string>({
   options,
   className,
   align,
+  compactLabel,
 }: {
   label: string;
   value: V;
@@ -79,10 +87,20 @@ export function FilterSelect<V extends string>({
   className?: string;
   // Select's: the edge of the pill its list lines up with.
   align?: "start" | "end";
+  // On a phone the label is read, not shown, so the value keeps the room:
+  // only for a picker whose value names itself (an ontology, a load), never
+  // one that can read "Any".
+  compactLabel?: boolean;
 }) {
   return (
-    <label className={cx("hf-filter-select", className)}>
-      <span>{label}</span>
+    <label
+      className={cx(
+        "hf-filter-select",
+        compactLabel && "is-compact-label",
+        className,
+      )}
+    >
+      <span className="hf-filter-label">{label}</span>
       <Select
         label={label}
         value={value}

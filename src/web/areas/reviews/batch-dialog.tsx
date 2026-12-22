@@ -6,14 +6,21 @@
 // with the backend's reason, and the whole batch can be taken back at once.
 import { useRef, useState } from "react";
 import type { FoundryReviewChoice } from "../../../shared/wfe";
-import { Button, DataGrid, Dialog, formatNumber, plural } from "../../kit";
+import {
+  Button,
+  DataGrid,
+  Dialog,
+  formatNumber,
+  plural,
+  useToasts,
+} from "../../kit";
 import { useWorkspace } from "../../ui";
 import { useDocumentNames } from "../documents/documents-api";
 import { settleOf, type Advice } from "./advice";
 import { aType } from "./choices";
 import type { QueueCard } from "./queue";
 import { cardLine } from "./review-card";
-import { batchReason } from "./walk";
+import { batchReason, tickRange } from "./walk";
 
 /** What became of one card of a batch. */
 export type BatchResult = { key: string; failed?: string; stopped?: boolean };
@@ -71,6 +78,9 @@ export function BatchDialog({
   const [stage, setStage] = useState<Stage>({ kind: "choose", off: new Set() });
   const [undoing, setUndoing] = useState(false);
   const stop = useRef<AbortController>(undefined);
+  // The card last ticked or unticked: a shift-click sets every card from it.
+  const anchor = useRef<string>(undefined);
+  const { announce } = useToasts();
   const first = items[0] && cards.get(items[0].key);
   const rows = items.flatMap((it) => {
     const c = cards.get(it.key);
@@ -85,10 +95,14 @@ export function BatchDialog({
       : [];
   });
   const lineOf = (key: string) => rows.find((r) => r.key === key)?.what;
+  const keys = rows.map((r) => r.key);
   const start = async (keys: readonly string[]) => {
     const controller = new AbortController();
     stop.current = controller;
     setStage({ kind: "sending", done: 0, total: keys.length });
+    // Said once: the count that follows moves with every request, and the
+    // result says how it ended.
+    announce(`Accepting ${plural(keys.length, "choice")}…`);
     const results = await run(keys, controller.signal, (done) =>
       setStage({ kind: "sending", done, total: keys.length }),
     );
@@ -173,25 +187,54 @@ export function BatchDialog({
             rows={rows}
             getRowKey={(r) => r.key}
             maxHeight={360}
+            typeIcons={false}
             columns={[
-              // A short list, read in the walk's order: no sorting, and no
-              // type icons in the heads.
+              // A short list, read in the walk's order: no sorting. Its
+              // head ticks every card, or every one again once some are off.
               {
                 key: "tick",
-                label: "Include",
-                width: 84,
+                label: (
+                  <input
+                    type="checkbox"
+                    aria-label="Include all"
+                    ref={(el) => {
+                      if (el)
+                        el.indeterminate =
+                          stage.off.size > 0 && stage.off.size < rows.length;
+                    }}
+                    checked={!stage.off.size}
+                    onChange={() =>
+                      setStage({
+                        kind: "choose",
+                        off: stage.off.size ? new Set() : new Set(keys),
+                      })
+                    }
+                  />
+                ),
+                width: 56,
                 sortable: false,
-                className: "rv-plain",
+                className: "rv-batch-tick",
                 render: (r) => (
                   <input
                     type="checkbox"
-                    aria-label="Include this card"
+                    aria-label={`Include ${r.what}`}
                     checked={!stage.off.has(r.key)}
                     onChange={(e) => {
-                      const off = new Set(stage.off);
-                      if (e.target.checked) off.delete(r.key);
-                      else off.add(r.key);
-                      setStage({ kind: "choose", off });
+                      const on = e.target.checked,
+                        shift =
+                          e.nativeEvent instanceof MouseEvent &&
+                          e.nativeEvent.shiftKey;
+                      setStage({
+                        kind: "choose",
+                        off: tickRange(
+                          keys,
+                          stage.off,
+                          shift ? anchor.current : undefined,
+                          r.key,
+                          on,
+                        ),
+                      });
+                      anchor.current = r.key;
                     }}
                   />
                 ),
@@ -201,14 +244,12 @@ export function BatchDialog({
                 label: "Card",
                 width: 360,
                 sortable: false,
-                className: "rv-plain",
               },
               {
                 key: "document",
                 label: "Document",
                 width: 220,
                 sortable: false,
-                className: "rv-plain",
               },
             ]}
           />
@@ -216,8 +257,16 @@ export function BatchDialog({
       )}
       {stage.kind === "sending" && (
         <div className="on-stack">
-          <p role="status">
-            Accepting {formatNumber(stage.done)} of {formatNumber(stage.total)}
+          {/* The count moves with each request: read once, as the start
+              was announced, never as a ticker. */}
+          <p>
+            <span className="hf-sr-only">
+              Accepting {plural(stage.total, "choice")}…
+            </span>
+            <span className="hf-num" aria-hidden>
+              Accepting {formatNumber(stage.done)} of{" "}
+              {formatNumber(stage.total)}
+            </span>
           </p>
           <div className="rv-meter" aria-hidden>
             <span className="rv-meter-done" style={{ flexGrow: stage.done }} />

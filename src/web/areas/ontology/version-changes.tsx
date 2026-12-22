@@ -17,6 +17,7 @@ import {
   type ComparedWith,
   type DefinitionChanges,
 } from "./version-changes-model";
+import { errorText } from "../../api";
 
 /**
  * How `version` differs from the version `againstId` of this ontology
@@ -66,7 +67,7 @@ export function useComparison(
   if (failed)
     return {
       state: "failed",
-      message: failed.error?.message || "",
+      message: errorText(failed.error),
       retry: () => void failed.refetch(),
     };
   if (!next || !against) return { state: "loading" };

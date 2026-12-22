@@ -32,7 +32,7 @@ import {
   documentsChanged,
   uploadDocument,
 } from "../documents/documents-api";
-import { sentence } from "../../api";
+import { sentence, errorText } from "../../api";
 import { useSendsEmail } from "../../workspaces";
 import { fileRead } from "../documents/model";
 import { AiGate, useAiConfigured } from "../workspace/ai-gate";
@@ -477,8 +477,7 @@ export function SampleTour() {
       // The workspace has an ontology now: the shell offers every page.
       await qc.invalidateQueries({ queryKey: [id, "ontologies"] });
     } catch (e) {
-      const message = (e as Error).message || "it stopped";
-      setError(sentence(message));
+      setError(errorText(e) || "It stopped.");
     }
   };
   const run = () => {
@@ -640,7 +639,7 @@ export function SampleTour() {
       });
       return q;
     } catch (e) {
-      setAskError(sentence((e as Error).message || "it couldn’t be asked"));
+      setAskError(errorText(e) || "It couldn’t be asked.");
     } finally {
       setAsking(false);
     }
@@ -882,6 +881,7 @@ export function SampleTour() {
                 progress={
                   progress ?? {
                     fraction: loaded ? 1 : 0,
+                    span: null,
                     remainingMs: null,
                     overdue: false,
                     elapsedMs: 0,
@@ -892,6 +892,7 @@ export function SampleTour() {
                         : "Not started",
                   }
                 }
+                id={job?.id}
                 label="Progress of the sample’s load"
               />
               <DataFeed

@@ -5,6 +5,7 @@ import type * as wfe from "@/shared/wfe";
 import { readAgentBundle } from "@/web/areas/ontology/model";
 import { RevisionEvidence } from "@/web/areas/ontology/version-edit";
 import { AgentRules } from "@/web/areas/ontology/version-agent";
+import { VERDICT_TEXT } from "@/web/areas/ontology/edit-model";
 
 const card: wfe.AgentEvidenceCard = {
   rev: 7,
@@ -61,7 +62,7 @@ describe("engine-shaped rule evidence", () => {
         "20 sampled rows",
       ])
         expect(html).toContain(field);
-      expect(html).toContain(verdict);
+      expect(html).toContain(VERDICT_TEXT[verdict]);
       expect(html).toContain("&lt;b&gt;Untrusted source text&lt;/b&gt;");
       expect(html).toContain("&lt;script&gt;");
       expect(html).not.toMatch(/<script|<img|<b>/);
@@ -284,7 +285,7 @@ describe("a split's result", () => {
     });
     expect(html).toContain("Split refused.");
     expect(html).not.toContain("Edits refused.");
-    expect(html).toContain("route `contracts` writes into two subgraphs");
+    expect(html).toContain("Route `contracts` writes into two subgraphs");
   });
 
   it("says to make a created split current, where an edit is loaded", () => {

@@ -1,0 +1,206 @@
+/* editor-craft.css — a rich-text editor that reads like a product: block typography spaced with margin-top only
+   (so a block can change type without its neighbours jumping), lists with drawn bullets, numbers and to-do
+   boxes, code and quote blocks, mention chips and link chips that sit on the text line, the slash menu and the
+   mention list (a listbox with icon tiles, details, markdown hints and a preview pane), the selection toolbar,
+   the drag handle, the drop line and the ghost, and the placeholder on the empty block you're in. Pair it with
+   editor-craft.js. Use the classes as they are, or copy the rules onto your own components and keep the tokens.
+
+   Markup:
+   <div class="ec-frame">                                   position: relative; menus, the toolbar and the handle live here
+     <div class="ec-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Notes">
+       <h2>Launch plan</h2><p>Text…</p><ul><li>One</li></ul><ul class="ec-todo"><li data-checked="false">Task</li></ul>
+     </div>
+     <div class="ec-toolbar"><button data-mark="bold" aria-label="Bold">B</button>…</div>
+   </div> */
+
+/* Tokens. The defaults are a quiet neutral foundation: 15 px text on 24 px lines, headings at 600 with tight
+   tracking, hairlines at 8% of the text colour, hover at 6%, a 10 px radius family, and one accent (the focus
+   blue) for selection, pressed marks, matches and the drop line. Each token reads a shadcn-style project token
+   first (--foreground, --muted-foreground, --background, --popover, --border, --ring, --radius…), so a design
+   system that has them restyles the editor without touching this file; override any --ec-* to go further. */
+:root, .light {
+  --ec-font: inherit;
+  --ec-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --ec-text: 0.9375rem;              /* 15px body */
+  --ec-leading: 1.6;                 /* 24px lines */
+  --ec-ui: 0.8125rem;                /* 13px: menus, toolbar */
+  --ec-ink: var(--foreground, oklch(0.175 0 0));
+  --ec-muted: var(--muted-foreground, oklch(0.538 0 0));
+  --ec-faint: color-mix(in oklab, var(--ec-muted) 72%, var(--ec-surface));     /* placeholders */
+  --ec-surface: var(--background, oklch(1 0 0));
+  --ec-popover: var(--popover, oklch(0.998 0 0));
+  --ec-line: color-mix(in oklab, var(--ec-ink) 8%, transparent);
+  --ec-control: var(--control-background, color-mix(in oklab, var(--ec-ink) 5%, transparent));
+  --ec-hover: var(--control-hover, color-mix(in oklab, var(--ec-ink) 7%, transparent));
+  --ec-accent: var(--option-blue, oklch(0.56 0.18 258));
+  --ec-select: color-mix(in oklab, var(--ec-accent) 22%, transparent);           /* the text selection */
+  --ec-radius: var(--radius, 0.625rem);
+  --ec-pop-shadow: 0 0 0 1px color-mix(in oklab, var(--ec-ink) 8%, transparent), 0 2px 6px rgb(0 0 0 / .05), 0 16px 36px -10px rgb(0 0 0 / .16);
+  --ec-tile: var(--ec-surface);
+  --ec-out: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  --ec-ease: cubic-bezier(.65, 0, .25, 1);
+}
+.dark {
+  --ec-ink: var(--foreground, oklch(0.985 0 0));
+  --ec-muted: var(--muted-foreground, oklch(0.708 0 0));
+  --ec-surface: var(--background, rgb(17 17 17));
+  --ec-popover: var(--popover, rgb(26 26 26));
+  --ec-control: var(--control-background, rgb(255 255 255 / 4%));
+  --ec-hover: var(--control-hover, rgb(255 255 255 / 7%));
+  --ec-accent: var(--option-blue, oklch(0.64 0.16 258));
+  --ec-select: color-mix(in oklab, var(--ec-accent) 34%, transparent);
+  --ec-pop-shadow: 0 0 0 1px rgb(255 255 255 / 8%), 0 2px 6px rgb(0 0 0 / .3), 0 18px 40px -10px rgb(0 0 0 / .6);
+  --ec-tile: rgb(38 38 38);
+}
+@media (prefers-color-scheme: dark) { :root:not(.light) { color-scheme: dark; } }
+
+.ec-frame { position: relative; }
+.ec-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---------- the document ---------- */
+.ec-editor { font-family: var(--ec-font); font-size: var(--ec-text); line-height: var(--ec-leading); color: var(--ec-ink); outline: none;
+  overflow-wrap: break-word; white-space: pre-wrap; font-variant-ligatures: common-ligatures; caret-color: var(--ec-ink); }
+.ec-editor ::selection { background: var(--ec-select); }
+/* spacing is margin-top only: margins never collapse into each other, so a block that changes type can ease its
+   own margins and the blocks below follow it smoothly */
+.ec-editor > *, .ec-editor li { position: relative; margin: 0; }
+.ec-editor > * + * { margin-top: 2px; }
+.ec-editor h1 { font-size: 1.875em; line-height: 1.2; font-weight: 650; letter-spacing: -0.022em; }
+.ec-editor h2 { font-size: 1.4em; line-height: 1.3; font-weight: 620; letter-spacing: -0.016em; }
+.ec-editor h3 { font-size: 1.15em; line-height: 1.4; font-weight: 600; letter-spacing: -0.01em; }
+.ec-editor > * + h1 { margin-top: 1.1em; } .ec-editor > * + h2 { margin-top: .9em; } .ec-editor > * + h3 { margin-top: .6em; }
+.ec-editor strong, .ec-editor b { font-weight: 600; }
+.ec-editor a { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in oklab, currentColor 32%, transparent); text-underline-offset: .18em; text-decoration-thickness: 1px; }
+.ec-editor .ec-link { color: var(--ec-accent); text-decoration-color: color-mix(in oklab, var(--ec-accent) 40%, transparent); }
+.ec-editor code { font-family: var(--ec-mono); font-size: .86em; padding: .1em .32em; border-radius: 5px; background: var(--ec-control); box-shadow: inset 0 0 0 1px var(--ec-line); }
+.ec-editor blockquote { padding-left: 14px; box-shadow: inset 3px 0 0 color-mix(in oklab, var(--ec-ink) 85%, transparent); }
+.ec-editor hr { border: 0; height: 1px; background: color-mix(in oklab, var(--ec-ink) 12%, transparent); margin-block: 14px 13px; }
+.ec-editor pre { font-family: var(--ec-mono); font-size: .84em; line-height: 1.65; padding: 12px 14px; border-radius: calc(var(--ec-radius) - 2px);
+  background: var(--ec-control); box-shadow: inset 0 0 0 1px var(--ec-line); white-space: pre-wrap; tab-size: 2; }
+.ec-editor > * + pre { margin-top: 8px; }
+.ec-editor pre code { font-size: 1em; padding: 0; background: none; box-shadow: none; border-radius: 0; }
+.ec-editor pre[data-lang]::before { content: attr(data-lang); position: absolute; right: 10px; top: 10px; font-family: var(--ec-font); font-size: 11px; line-height: 16px;
+  font-weight: 500; color: var(--ec-muted); pointer-events: none; }
+
+/* lists: drawn markers, so a converted item's bullet can arrive (.ec-new) instead of popping */
+.ec-editor ul, .ec-editor ol { padding: 0 0 0 1.6em; list-style: none; counter-reset: ec-n; }
+.ec-editor li + li { margin-top: 2px; }
+.ec-editor ul > li::before { content: ""; position: absolute; left: -1.05em; top: calc(var(--ec-leading) * .5em - 3px); width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.ec-editor ol > li { counter-increment: ec-n; }
+.ec-editor ol > li::before { content: counter(ec-n) "."; position: absolute; left: -1.6em; width: 1.25em; text-align: right; font-variant-numeric: tabular-nums; color: var(--ec-ink); }
+.ec-editor ul.ec-todo { padding-left: 1.75em; }
+.ec-editor .ec-todo > li::before { left: -1.75em; top: calc(var(--ec-leading) * .5em - 8px); width: 16px; height: 16px; border-radius: 5px; background: transparent;
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--ec-ink) 26%, transparent); transition: background-color 160ms var(--ec-out), box-shadow 160ms var(--ec-out); cursor: pointer; }
+.ec-editor .ec-todo > li[data-checked="true"]::before { background: var(--ec-accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4.2 8.3 2.4 2.4 5-5.2' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 16px no-repeat; box-shadow: none; }
+.ec-editor .ec-todo > li[data-checked="true"] { color: var(--ec-muted); text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--ec-muted) 60%, transparent); }
+.ec-editor li.ec-new::before { animation: ec-marker 220ms cubic-bezier(.2,.8,.2,1) both; }
+@keyframes ec-marker { from { opacity: 0; scale: .4; } }
+
+/* marks ease their weight in on a variable font, so bold arrives instead of jumping */
+.ec-editor strong.ec-new, .ec-editor b.ec-new { animation: ec-weight 160ms var(--ec-out) both; }
+@keyframes ec-weight { from { font-weight: 400; } }
+.ec-editor code.ec-new { animation: ec-fill 200ms var(--ec-out) both; }
+@keyframes ec-fill { from { background-color: transparent; box-shadow: none; } }
+
+/* placeholders: ::after (lists use ::before for their marker), absolutely placed so the caret stays at the start */
+.ec-editor [data-placeholder]::after { content: attr(data-placeholder); position: absolute; left: 0; top: 0; color: var(--ec-faint); pointer-events: none;
+  white-space: nowrap; font-weight: inherit; animation: ec-fade 160ms var(--ec-out) both; }
+.ec-editor pre[data-placeholder]::after { left: 14px; top: 12px; }
+.ec-editor blockquote[data-placeholder]::after { left: 14px; }
+@keyframes ec-fade { from { opacity: 0; } }
+
+/* chips: a mention and a rich link sit on the text line, never taller than it */
+.ec-mention, .ec-chip { display: inline-block; vertical-align: top; white-space: nowrap; border-radius: 6px; user-select: all; cursor: default; text-decoration: none; color: var(--ec-ink); }
+.ec-mention { padding: 0 6px 0 3px; font-weight: 500; background: color-mix(in oklab, var(--ec-accent) 10%, transparent); color: color-mix(in oklab, var(--ec-accent) 70%, var(--ec-ink)); transform-origin: 0 50%; }
+.ec-mention::before { content: "@"; opacity: .55; margin-right: 1px; }
+.ec-mention:has(.ec-avatar)::before { content: none; }
+.ec-mention .ec-avatar { width: 1.1em; height: 1.1em; margin: 0 .3em 0 .1em; vertical-align: -.18em; }
+.ec-chip { overflow: hidden; padding: 0 7px 0 5px; background: var(--ec-control); box-shadow: inset 0 0 0 1px var(--ec-line); font-weight: 500; }
+.ec-chip-in { display: inline-flex; align-items: center; gap: .38em; vertical-align: top; }
+.ec-chip-icon { width: 1em; height: 1em; display: inline-grid; place-items: center; flex: none; }
+.ec-chip-icon svg, .ec-chip-icon img { width: 100%; height: 100%; display: block; }
+.ec-chip-meta { color: var(--ec-muted); font-weight: 450; }
+.ec-avatar { display: inline-block; width: 22px; height: 22px; border-radius: 50%; object-fit: cover; object-position: 50% 30%; flex: none; background: var(--ec-control);
+  outline: 1px solid color-mix(in oklab, var(--ec-ink) 10%, transparent); outline-offset: -1px; }
+.ec-initials { display: inline-grid; place-items: center; font-size: 10px; font-weight: 600; color: var(--ec-muted); }
+.ec-ghost { position: absolute; left: 0; top: 0; pointer-events: none; white-space: pre; z-index: 5; }
+
+/* ---------- menus: the slash menu and mentions ---------- */
+.ec-pop { position: absolute; left: 0; top: 0; z-index: 50; display: flex; background: var(--ec-popover); color: var(--ec-ink); border-radius: calc(var(--ec-radius) + 2px);
+  box-shadow: var(--ec-pop-shadow); font-family: var(--ec-font); font-size: var(--ec-ui); line-height: 20px; overflow: hidden; }
+.ec-pop[hidden] { display: none; }
+.ec-pop.ec-closing { pointer-events: none; }
+.ec-menu-body { width: 280px; max-height: 348px; overflow: hidden auto; overscroll-behavior: contain; padding: 4px; scrollbar-width: thin; }
+.ec-menu-list { position: relative; }
+.ec-group { padding: 6px 8px 4px; font-size: 11px; line-height: 16px; font-weight: 500; color: var(--ec-muted); }
+.ec-option { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 8px 4px 5px; border-radius: 8px; cursor: default; user-select: none;
+  transition: background-color 120ms var(--ec-out); }
+.ec-option[aria-selected="true"] { background: var(--ec-hover); }
+.ec-leaving { position: absolute; left: 0; right: 0; pointer-events: none; }
+.ec-icon { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 8px; background: var(--ec-tile); color: color-mix(in oklab, var(--ec-ink) 82%, transparent);
+  box-shadow: inset 0 0 0 1px var(--ec-line), 0 1px 1px rgb(0 0 0 / .03); }
+.ec-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.ec-option-text { display: flex; flex-direction: column; min-width: 0; }
+.ec-option-title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ec-option-detail { font-size: 12px; line-height: 16px; color: var(--ec-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ec-option mark { background: color-mix(in oklab, var(--ec-accent) 16%, transparent); color: inherit; border-radius: 3px; box-shadow: 0 0 0 1px color-mix(in oklab, var(--ec-accent) 16%, transparent); }
+.dark .ec-option mark { background: color-mix(in oklab, var(--ec-accent) 30%, transparent); box-shadow: 0 0 0 1px color-mix(in oklab, var(--ec-accent) 30%, transparent); }
+.ec-hint { margin-left: auto; flex: none; min-width: 22px; padding: 0 5px; border-radius: 5px; font: 500 11px/18px var(--ec-mono); text-align: center; color: var(--ec-muted);
+  box-shadow: inset 0 0 0 1px var(--ec-line); }
+.ec-empty { padding: 10px 10px; color: var(--ec-muted); }
+/* mentions: one line per person */
+.ec-mentions .ec-menu-body { width: 260px; }
+.ec-mentions .ec-option { min-height: 36px; gap: 9px; padding: 4px 8px; }
+.ec-mentions .ec-option-detail { margin-left: auto; padding-left: 8px; }
+/* the preview pane: the block as it will look, beside the list */
+.ec-preview { position: relative; width: 216px; flex: none; box-shadow: inset 1px 0 0 var(--ec-line); background: color-mix(in oklab, var(--ec-ink) 1.5%, transparent); }
+.ec-preview-page { position: absolute; inset: 0; padding: 16px; font-size: 12px; line-height: 18px; color: var(--ec-muted); }
+.ec-preview-page > * { margin: 0; } .ec-preview-page > * + * { margin-top: 6px; }
+.ec-preview-page h1, .ec-preview-page h2, .ec-preview-page h3 { color: var(--ec-ink); font-weight: 620; letter-spacing: -.015em; }
+.ec-preview-page h1 { font-size: 22px; line-height: 28px; } .ec-preview-page h2 { font-size: 18px; line-height: 24px; } .ec-preview-page h3 { font-size: 15px; line-height: 20px; }
+.ec-preview-page p:only-child, .ec-preview-page ul, .ec-preview-page ol, .ec-preview-page blockquote { color: var(--ec-ink); }
+.ec-preview-page ul, .ec-preview-page ol { padding-left: 16px; } .ec-preview-page li + li { margin-top: 3px; }
+.ec-preview-page blockquote { padding-left: 10px; box-shadow: inset 2px 0 0 var(--ec-ink); }
+.ec-preview-page pre { font: 11px/16px var(--ec-mono); color: var(--ec-ink); padding: 8px 10px; border-radius: 6px; background: var(--ec-control); box-shadow: inset 0 0 0 1px var(--ec-line); white-space: pre-wrap; }
+.ec-preview-page hr { border: 0; height: 1px; background: var(--ec-line); margin-block: 8px; }
+
+/* ---------- the selection toolbar ---------- */
+.ec-toolbar { position: absolute; left: 0; top: 0; z-index: 40; display: flex; align-items: center; gap: 1px; padding: 3px; border-radius: var(--ec-radius);
+  background: var(--ec-popover); color: var(--ec-ink); box-shadow: var(--ec-pop-shadow); font-family: var(--ec-font); font-size: var(--ec-ui); line-height: 20px; white-space: nowrap;
+  transition: translate var(--ec-glide, 0ms) var(--ec-ease); }
+.ec-toolbar[data-state="closed"] { opacity: 0; pointer-events: none; }
+.ec-toolbar button { all: unset; box-sizing: border-box; height: 28px; min-width: 28px; padding: 0 7px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center;
+  gap: 5px; font-weight: 500; color: color-mix(in oklab, var(--ec-ink) 86%, transparent); transition: background-color 120ms var(--ec-out), color 120ms var(--ec-out); }
+.ec-toolbar button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+@media (hover: hover) { .ec-toolbar button:hover { background: var(--ec-hover); } }
+.ec-toolbar button[aria-pressed="true"] { color: var(--ec-accent); background: color-mix(in oklab, var(--ec-accent) 12%, transparent); }
+.ec-toolbar button:focus-visible { box-shadow: 0 0 0 2px var(--ec-accent); }
+.ec-toolbar .ec-sep { width: 1px; height: 18px; margin: 0 3px; background: var(--ec-line); flex: none; }
+
+/* ---------- drag handle, drop line, ghost ---------- */
+.ec-handle { position: absolute; left: 0; top: 0; z-index: 30; display: flex; align-items: center; gap: 0; opacity: 0; pointer-events: none;
+  transition: opacity 120ms var(--ec-out), translate 120ms var(--ec-ease); }
+.ec-handle[data-state="open"] { opacity: 1; pointer-events: auto; }
+.ec-handle button { all: unset; width: 22px; height: 24px; border-radius: 6px; display: grid; place-items: center; color: color-mix(in oklab, var(--ec-muted) 80%, transparent); cursor: grab;
+  transition: background-color 120ms var(--ec-out), color 120ms var(--ec-out); }
+.ec-handle .ec-handle-add { cursor: pointer; }
+.ec-handle button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+@media (hover: hover) { .ec-handle button:hover { background: var(--ec-hover); color: var(--ec-ink); } }
+.ec-handle button[data-active] { background: var(--ec-hover); color: var(--ec-ink); }
+.ec-drop { position: absolute; left: 0; top: 0; z-index: 61; height: 2px; border-radius: 1px; background: var(--ec-accent); opacity: 0; pointer-events: none;
+  transition: opacity 100ms var(--ec-out), translate 100ms var(--ec-ease); }
+.ec-drop::before { content: ""; position: absolute; left: -4px; top: -3px; width: 4px; height: 4px; border-radius: 50%; border: 2px solid var(--ec-accent); background: var(--ec-surface); }
+.ec-drop[data-state="open"] { opacity: 1; }
+.ec-editor .ec-dragging { opacity: .32; transition: opacity 120ms var(--ec-out); }
+/* the ghost: a lifted copy on the popover surface, so it covers the text it passes instead of overlapping its letters
+   (the padding is given back by the negative margin, so its text sits exactly where the block's did) */
+.ec-ghost-wrap { position: absolute; left: 0; top: 0; z-index: 60; pointer-events: none; padding: 3px 10px; margin: -3px 0 0 -10px; border-radius: 8px;
+  font-size: var(--ec-text); line-height: var(--ec-leading); color: var(--ec-ink); background: var(--ec-popover); box-shadow: var(--ec-pop-shadow); box-sizing: content-box; }
+.ec-ghost-wrap > * { margin: 0; opacity: .9; }
+
+/* ---------- reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .ec-toolbar, .ec-handle, .ec-drop, .ec-option, .ec-editor .ec-dragging { transition-duration: 0ms !important; }
+  .ec-editor li.ec-new::before, .ec-editor strong.ec-new, .ec-editor b.ec-new, .ec-editor code.ec-new { animation: none; }
+  .ec-editor [data-placeholder]::after { animation-duration: 1ms; }
+}

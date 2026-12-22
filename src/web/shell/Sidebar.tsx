@@ -2,6 +2,7 @@ import {
   Suspense,
   lazy,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -13,7 +14,17 @@ import {
 import { Link, useLocation } from "react-router-dom";
 import { PanelRight, SquarePen, X } from "lucide-react";
 import { FOUNDER } from "../../shared/deployment";
-import { SkeletonText, cx, useMedia, useStoredState } from "../kit";
+import {
+  SkeletonText,
+  Splitter,
+  cx,
+  useDialogDismiss,
+  useMedia,
+  useStoredState,
+  Kbd,
+  ariaKeys,
+  formatKeys,
+} from "../kit";
 import {
   canManage,
   useWorkspace,
@@ -25,6 +36,7 @@ import { useAreaLevels } from "../areas/workspace/roles-access";
 import { areaOfPath, areaOfSection } from "../areas/workspace/roles-model";
 import { settingsGroups } from "../areas/workspace/settings-pages";
 import { paths } from "../paths";
+import { preloadArea } from "../area-loaders";
 import { useWatchedJobs } from "../areas/ontology/use-watched-jobs";
 import { FeedbackButton } from "./feedback";
 import {
@@ -52,12 +64,12 @@ import { useShell } from "./context";
 import { ChromeBoundary } from "./ErrorBoundary";
 import {
   SECTION_MIN_HEIGHT,
+  SECTION_OFFSET_DEFAULT,
   SECTION_OFFSET_KEY,
   clampSectionOffset,
   maxSectionOffset,
   storedSectionOffset,
 } from "./section-offset";
-import { ariaAssistantShortcut, assistantShortcut } from "./shortcut";
 import type { SectionId, SidebarSection } from "./types";
 
 // The generations and loads this browser started, followed from any page
@@ -313,6 +325,19 @@ function NavLink({
       title={rail && !preview ? n.label : undefined}
       aria-current={current ? "page" : undefined}
       {...preview}
+      // The area's code starts loading on intent, previews on or off.
+      onPointerEnter={(e) => {
+        preview?.onPointerEnter(e);
+        if (e.pointerType !== "touch") preloadArea(n.to);
+      }}
+      onPointerDown={() => {
+        preview?.onPointerDown();
+        preloadArea(n.to);
+      }}
+      onFocus={(e) => {
+        preview?.onFocus(e);
+        preloadArea(n.to);
+      }}
       onClick={() => {
         preview?.onClick();
         onNavigate?.();
@@ -395,12 +420,10 @@ function SectionSplit({
   children: ReactNode;
 }) {
   const split = useRef<HTMLDivElement>(null),
+    sectionId = useId(),
     [stored, setStored] = useStoredState(SECTION_OFFSET_KEY, ""),
     [room, setRoom] = useState(0),
-    [drag, setDrag] = useState<{ y: number; from: number } | null>(null),
-    max = maxSectionOffset(room),
-    offset = clampSectionOffset(storedSectionOffset(stored), room),
-    move = (to: number) => setStored(String(clampSectionOffset(to, room)));
+    offset = clampSectionOffset(storedSectionOffset(stored), room);
   // The offset is the split's own top padding, so its height doesn't follow it.
   useLayoutEffect(() => {
     const el = split.current!;
@@ -416,44 +439,27 @@ function SectionSplit({
       className="hf-sidebar-split"
       style={{ minHeight: SECTION_MIN_HEIGHT, paddingTop: offset }}
     >
-      <div
-        role="separator"
-        className={cx("hf-sidebar-handle", drag && "is-dragging")}
-        aria-orientation="horizontal"
-        aria-label={`Resize ${label}`}
-        aria-valuemin={0}
-        aria-valuemax={max}
-        aria-valuenow={offset}
-        tabIndex={0}
-        onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          event.preventDefault();
-          event.currentTarget.setPointerCapture(event.pointerId);
-          setDrag({ y: event.clientY, from: offset });
-        }}
-        onPointerMove={(event) => {
-          if (drag) move(drag.from + event.clientY - drag.y);
-        }}
-        onLostPointerCapture={() => setDrag(null)}
-        onDoubleClick={() => setStored("")}
-        onKeyDown={(event) => {
-          const step = event.shiftKey ? 64 : 16,
-            to =
-              event.key === "ArrowUp"
-                ? offset - step
-                : event.key === "ArrowDown"
-                  ? offset + step
-                  : event.key === "Home"
-                    ? 0
-                    : event.key === "End"
-                      ? max
-                      : null;
-          if (to === null) return;
-          event.preventDefault();
-          move(to);
-        }}
-      />
-      <div className="hf-sidebar-section">{children}</div>
+      <div className="hf-sidebar-pane">
+        <Splitter
+          side="top"
+          label={`Resize ${label}`}
+          value={offset}
+          min={0}
+          max={maxSectionOffset(room)}
+          defaultValue={SECTION_OFFSET_DEFAULT}
+          controls={sectionId}
+          valueText={(o) => `${label} start ${o} pixels below the sections`}
+          onPreview={(o) => {
+            if (split.current) split.current.style.paddingTop = `${o}px`;
+          }}
+          onCommit={(o) =>
+            setStored(o === SECTION_OFFSET_DEFAULT ? "" : String(o))
+          }
+        />
+        <div id={sectionId} className="hf-sidebar-section">
+          {children}
+        </div>
+      </div>
     </div>
   );
 }
@@ -536,6 +542,8 @@ export function Sidebar({
       previewsOn && hovers && !onClose && !onboarding,
       grantee ? sections : [...sections, ...settings],
     );
+  // In the phone's drawer: it closes as the drawer's own controls do.
+  const dismiss = useDialogDismiss();
   const close = onClose && (
     <button
       type="button"
@@ -543,7 +551,7 @@ export function Sidebar({
       aria-label="Close navigation"
       title="Close navigation"
       data-autofocus
-      onClick={onClose}
+      onClick={dismiss ?? onClose}
     >
       <X size={18} aria-hidden />
     </button>
@@ -616,9 +624,9 @@ export function Sidebar({
             )}
             aria-label="Founder side chat"
             aria-pressed={shell.assistant.open}
-            aria-keyshortcuts={ariaAssistantShortcut}
+            aria-keyshortcuts={ariaKeys("mod+J")}
             title={
-              rail ? `Founder side chat (${assistantShortcut})` : undefined
+              rail ? `Founder side chat (${formatKeys("mod+J")})` : undefined
             }
             onClick={() => {
               onClose?.();
@@ -627,9 +635,7 @@ export function Sidebar({
           >
             <PanelRight size={17} aria-hidden />
             <span className="hf-nav-text">Side chat</span>
-            <kbd className="hf-nav-kbd" aria-hidden>
-              {assistantShortcut}
-            </kbd>
+            <Kbd combo="mod+J" className="hf-nav-kbd" />
           </button>
         )}
         <FeedbackButton rail={rail} />

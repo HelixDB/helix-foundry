@@ -327,7 +327,7 @@ test("deletes a thread, and says when the month's budget ended a turn", async ({
   await page.getByRole("menuitem", { name: "Delete this thread" }).click();
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: "Delete" })
+    .getByRole("button", { name: "Delete thread" })
     .click();
   await expect(dock.getByText("Ask Founder")).toBeVisible();
   await expect(dock.getByRole("button", { name: /^Threads/ })).toContainText(

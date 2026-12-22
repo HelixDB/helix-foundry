@@ -14,6 +14,13 @@ import { areaOfPath, areaOfSection } from "./areas/workspace/roles-model";
 import { primaryNav } from "./shell/nav";
 import { paths } from "./paths";
 import { NotFound } from "./shell/ErrorBoundary";
+import {
+  automations,
+  dashboards,
+  data,
+  ontology,
+  workspace,
+} from "./area-loaders";
 
 // The workspace's route table: every page of the shell.
 
@@ -25,11 +32,6 @@ function area<M>(load: () => Promise<M>, name: keyof M) {
     load().then((m) => ({ default: m[name] as ComponentType<any> })),
   );
 }
-const data = () => import("./areas/data"),
-  ontology = () => import("./areas/ontology"),
-  dashboards = () => import("./areas/dashboards"),
-  automations = () => import("./areas/automations"),
-  workspace = () => import("./areas/workspace");
 const SettingsRoutes = area(workspace, "SettingsRoutes"),
   // Slack's return from adding Helix Foundry, and its link to a person.
   SlackRoutes = area(workspace, "SlackRoutes"),

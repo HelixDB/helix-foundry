@@ -1930,6 +1930,37 @@ export function addableKinds(
   });
 }
 
+// The kinds most teams start with: the overview's first tiles, all a phone
+// shows of them before Browse all.
+const FEATURED = [
+  "postgres",
+  "stripe",
+  "hubspot",
+  "salesforce",
+  "slack",
+  "notion",
+  "google",
+  "github",
+];
+
+/**
+ * The Connectors overview's kinds to add: the featured kinds this build
+ * offers, in that order, then the rest in the catalog's, so the first eight a
+ * phone shows are the ones most teams start with. A category page keeps the
+ * catalog's order.
+ *
+ * @example
+ * featuredFirst(addableKinds([{ kind: "snowflake" }, { kind: "stripe" }], { gateway: false }))
+ *   .map(catalogSlug);
+ * // ["stripe", "snowflake"]
+ */
+export function featuredFirst(kinds: readonly Addable[]) {
+  const featured = FEATURED.flatMap(
+    (slug) => kinds.find((k) => catalogSlug(k) === slug) ?? [],
+  );
+  return [...featured, ...kinds.filter((k) => !featured.includes(k))];
+}
+
 /**
  * `kinds` by the new-connector page's groups, in their order, leaving out
  * the groups none falls in.

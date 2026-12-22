@@ -1,5 +1,6 @@
 import "./agent.css";
 import {
+  Fragment,
   Suspense,
   lazy,
   useCallback,
@@ -40,7 +41,7 @@ import type {
   FoundryAgentTurn,
   FoundryAi,
 } from "../../../shared/wfe";
-import { ApiError, sentence } from "../../api";
+import { ApiError, sentence, errorText } from "../../api";
 import {
   Button,
   ConfirmDialog,
@@ -62,7 +63,7 @@ import type { DockSeed } from "../../shell/context";
 import { activeSection } from "../../shell/nav";
 import { recordQuestionAsked } from "../../shell/star-prompt";
 import { useAreaAccess, ViewOnly } from "../workspace/roles-access";
-import { useWorkspace } from "../../ui";
+import { composing, useWorkspace } from "../../ui";
 import { loadVersion } from "../ontology/model";
 import { answeredIn, workedFor } from "../ontology/ask-model";
 import { AnswerFoot } from "../ontology/ask-sources";
@@ -131,6 +132,8 @@ import {
   type AgentBlock,
   type RailItem,
   type TurnStream,
+  streamWords,
+  wordPace,
 } from "./model";
 import {
   EVENTS_POLL_MS,
@@ -326,8 +329,9 @@ export function AgentDock({
         <ConfirmDialog
           title="Delete this thread?"
           description="Its messages and the actions it prepared go with it. An answer still being written stops."
-          confirmLabel="Delete"
+          confirmLabel="Delete thread"
           tone="danger"
+          permanent
           onCancel={() => setDeleting(false)}
           onConfirm={async () => {
             await deleteAgentThread(ws, threadId);
@@ -408,7 +412,7 @@ export function RuntimeLine({
       );
       notify(`New Founder threads run on ${RUNTIMES.api.on}.`);
     } catch (e) {
-      notify(sentence((e as Error).message), true);
+      notify(errorText(e), true);
     } finally {
       setMoving(false);
     }
@@ -444,14 +448,14 @@ export function RuntimeLine({
         </span>
       </p>
       {state === "outdated" && (
-        <Command text={CODEX_UPDATE} label="update command" />
+        <Command text={CODEX_UPDATE} label="Update command" />
       )}
       {state === "unstarted" && (
-        <Command text="codex --version" label="check command" />
+        <Command text="codex --version" label="Check command" />
       )}
       {state === "stopped" && (
         <>
-          <Command text={HELPER_COMMANDS.run} label="run command" />
+          <Command text={HELPER_COMMANDS.run} label="Run command" />
           <p className="ag-runtime-line">
             To keep it running at every login, use install in place of run.
           </p>
@@ -780,6 +784,26 @@ function TurnView({
     stream.ended && stream.ended.status === "done"
       ? STOP_TEXT[stream.ended.reason]
       : null;
+  // The step whose text the model is writing, and where its text will
+  // show: once the step's text arrives (the turn's last block) it goes on
+  // being revealed there to its end, rather than landing at once, then
+  // shows as plain text with its links. Followed by state in render, so
+  // the render that drops the deltas is the one that keeps revealing.
+  const [writing, setWriting] = useState<{ step: number; at: number } | null>(
+    null,
+  );
+  if (
+    stream.live &&
+    (writing?.step !== stream.live.step || writing.at !== stream.blocks.length)
+  )
+    setWriting({ step: stream.live.step, at: stream.blocks.length });
+  const ending =
+    !stream.live &&
+    writing &&
+    stream.blocks.length === writing.at + 1 &&
+    stream.blocks[writing.at]?.kind === "text"
+      ? (stream.blocks[writing.at] as { text: string }).text
+      : undefined;
   // An Analyst question shows once, under the last step that returned it.
   const answers = useMemo(() => answerBlocks(stream.blocks), [stream.blocks]);
   // The steps, on the turn's rail; asking its person shows as its
@@ -914,7 +938,8 @@ function TurnView({
             )
           )}
           {stream.blocks.map((b, i) =>
-            b.kind === "asked" ? (
+            ending !== undefined && i === writing?.at ? null : b.kind ===
+              "asked" ? (
               <AskedBlock
                 key={i}
                 block={b}
@@ -937,8 +962,17 @@ function TurnView({
             ),
           )}
         </TurnTraceContext.Provider>
-        {stream.live && (
+        {stream.live ? (
           <LiveText key={stream.live.step} text={stream.live.text} />
+        ) : (
+          ending !== undefined && (
+            <LiveText
+              key={writing!.step}
+              text={ending}
+              final
+              onDone={() => setWriting(null)}
+            />
+          )
         )}
         {turn.status === "cancelled" && <p className="ag-note">Stopped.</p>}
         {failed && (
@@ -1435,7 +1469,7 @@ function AskedBlock({
                   )
                 ) : (
                   <SettingsLinked
-                    text={sentence((error as Error).message)}
+                    text={errorText(error)}
                     onNavigate={onNavigate}
                   />
                 )}
@@ -1512,38 +1546,71 @@ function AnswersOf({
 }
 
 /**
- * Text the model is writing: each poll's deltas flow in over the next
- * poll's time, a few characters a frame, rather than in jumps (at once for
- * reduced motion). Plain, with no links until the step's text replaces it.
+ * Text the model is writing, revealed word by word: each word fades in from
+ * a soft blur as it shows, at a steady pace that quickens while words wait
+ * (wordPace), and a word that may still grow waits for the space after it
+ * (streamWords), so no half word shows at a line's end and then jumps to
+ * the next. Words that showed are never rendered again. The caret, joined
+ * to the last word, is steady while words come and pulses only while it
+ * waits for more. `final`: the step's own text, revealed to its end, then
+ * `onDone` hands it to PlainText. Under reduced motion, and in a hidden
+ * tab, words show as they come, with no blur or pace. It is busy while it
+ * shows, so the log a screen reader follows says the reply once, whole, as
+ * the step's text (or PlainText) takes its place, never word by word.
  */
-function LiveText({ text }: { text: string }) {
+function LiveText({
+  text,
+  final = false,
+  onDone,
+}: {
+  text: string;
+  final?: boolean;
+  onDone?: () => void;
+}) {
+  const words = useMemo(() => streamWords(text, final), [text, final]);
   const [shown, setShown] = useState(0),
-    at = useRef(0);
+    [still] = useState(
+      () => !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
+    );
+  const done = useRef(onDone);
   useEffect(() => {
-    const from = at.current,
-      left = text.length - from;
-    if (left <= 0) return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-      at.current = text.length;
-      setShown(text.length);
-      return;
+    done.current = onDone;
+  });
+  const queued = words.length - shown;
+  useEffect(() => {
+    if (queued <= 0) {
+      if (!final) return;
+      // The last word's fade ends before the text is handed over.
+      const t = setTimeout(() => done.current?.(), still ? 0 : WORD_IN);
+      return () => clearTimeout(t);
     }
-    const start = performance.now();
-    let frame = requestAnimationFrame(function reveal(now) {
-      let n = Math.min(
-        text.length,
-        from + Math.ceil((left * Math.max(0, now - start)) / EVENTS_POLL_MS),
-      );
-      // Never between a surrogate pair's halves.
-      if (/[\uD800-\uDBFF]/.test(text[n - 1] || "")) n += 1;
-      at.current = n;
-      setShown(n);
-      if (n < text.length) frame = requestAnimationFrame(reveal);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [text]);
-  return <p className="ag-text ag-live">{text.slice(0, shown).trimEnd()}</p>;
+    if (still || document.hidden) return void setShown(words.length);
+    const t = setTimeout(() => setShown((n) => n + 1), wordPace(queued));
+    return () => clearTimeout(t);
+  }, [queued, final, still, words.length]);
+  return (
+    <p
+      aria-busy
+      className={cx(
+        "ag-text",
+        "ag-live",
+        queued <= 0 && (final ? "is-ending" : "is-waiting"),
+      )}
+    >
+      {words.slice(0, shown).map((w, i) => {
+        const space = /^\s*/.exec(w)![0];
+        return (
+          <Fragment key={i}>
+            {space}
+            <span className="ag-word">{w.slice(space.length)}</span>
+          </Fragment>
+        );
+      })}
+    </p>
+  );
 }
+// A word's fade in (agent.css .ag-word).
+const WORD_IN = 360;
 
 /** The model's words as plain text, with only paths into this app as links. */
 function PlainText({
@@ -1907,6 +1974,7 @@ function FounderComposer({
   return (
     <form
       className="ag-composer"
+      data-toast-avoid
       aria-label="Message Founder"
       aria-busy={pending || undefined}
       onSubmit={(e) => {
@@ -1945,11 +2013,7 @@ function FounderComposer({
             }
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !e.nativeEvent.isComposing
-              ) {
+              if (e.key === "Enter" && !e.shiftKey && !composing(e)) {
                 e.preventDefault();
                 e.currentTarget.form?.requestSubmit();
               }
@@ -2015,7 +2079,7 @@ function FounderComposer({
             {agentRefusal(error) === "FOUNDRY_AGENT_QUEUE_FULL" ? (
               `Up to ${MAX_QUEUED} messages can wait; remove one or wait for Founder.`
             ) : agentRefusal(error) !== "FOUNDRY_AGENT_HOST_OFFLINE" ? (
-              sentence((error as Error).message)
+              errorText(error)
             ) : hostState === "unpaired" ? (
               <SettingsLinked
                 text="No helper is paired to run it: pair one in Settings › AI models, start it, then send again."
