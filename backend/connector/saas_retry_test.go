@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -38,6 +39,13 @@ func newLimitServer(t *testing.T, answer func(call int, w http.ResponseWriter)) 
 	t.Cleanup(server.Close)
 	s.url = server.URL
 	return s
+}
+
+// count is calls, for a request that failed: no answer orders its handler before the read.
+func (s *limitServer) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls
 }
 
 // recordWaits makes retries wait no time and records the Retry-After each asked retryBackoff for.
@@ -473,4 +481,106 @@ func TestRefusedRateLimitsSayWhenTheyLift(t *testing.T) {
 			t.Fatalf("waits = %v, want each retry to wait the block", *waits)
 		}
 	})
+}
+
+// dropOnce drops the first request's connection, before the answer or
+// halfway through its body, and answers the rest 200.
+func dropOnce(halfway bool) func(int, http.ResponseWriter) {
+	return func(call int, w http.ResponseWriter) {
+		if call > 1 {
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		if halfway {
+			w.Header().Set("Content-Length", "100")
+			_, _ = w.Write([]byte(`{"half":`))
+			_ = http.NewResponseController(w).Flush()
+		}
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// TestFetchRetriesDroppedConnections sends a request whose connection
+// dropped again, as after a 503, unless sending it twice could write twice.
+func TestFetchRetriesDroppedConnections(t *testing.T) {
+	// A connection per request: net/http itself resends one lost on a reused connection.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	for name, halfway := range map[string]bool{"before the answer": false, "halfway through the body": true} {
+		t.Run(name, func(t *testing.T) {
+			waits := recordWaits(t)
+			s := newLimitServer(t, dropOnce(halfway))
+			status, body, err := fetchGet(context.Background(), client, s.url, nil, nil)
+			if err != nil || status != http.StatusOK || string(body) != "{}" || s.count() != 2 || len(*waits) != 1 {
+				t.Fatalf("status %d, body %q, err %v after %d calls, waits %v; want 200 on the second", status, body, err, s.count(), *waits)
+			}
+		})
+		t.Run(name+", a POST that may write", func(t *testing.T) {
+			recordWaits(t)
+			s := newLimitServer(t, dropOnce(halfway))
+			_, _, err := fetch(context.Background(), client, func() (*http.Request, error) {
+				return http.NewRequest(http.MethodPost, s.url, nil)
+			})
+			if err == nil || s.count() != 1 {
+				t.Fatalf("err %v after %d calls; want the drop after one", err, s.count())
+			}
+		})
+	}
+	t.Run("gives up after maxRetries", func(t *testing.T) {
+		recordWaits(t)
+		s := newLimitServer(t, func(int, http.ResponseWriter) { panic(http.ErrAbortHandler) })
+		if _, _, err := fetchGet(context.Background(), client, s.url, nil, nil); err == nil || s.count() != maxRetries+1 {
+			t.Fatalf("err %v after %d calls; want the drop after %d", err, s.count(), maxRetries+1)
+		}
+	})
+	t.Run("a cancelled call returns at once", func(t *testing.T) {
+		waits := recordWaits(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		s := newLimitServer(t, func(int, http.ResponseWriter) {
+			cancel()
+			panic(http.ErrAbortHandler)
+		})
+		if _, _, err := fetchGet(ctx, client, s.url, nil, nil); err == nil || s.count() != 1 || len(*waits) != 0 {
+			t.Fatalf("err %v after %d calls, waits %v; want an error at once", err, s.count(), *waits)
+		}
+	})
+	t.Run("a private address returns at once", func(t *testing.T) {
+		waits := recordWaits(t)
+		s := newLimitServer(t, dropOnce(false))
+		guarded := &http.Client{Transport: &http.Transport{DialContext: Guard{}.DialContext}}
+		if _, _, err := fetchGet(context.Background(), guarded, s.url, nil, nil); !errors.Is(err, ErrPrivateAddress) || len(*waits) != 0 {
+			t.Fatalf("err %v, waits %v; want ErrPrivateAddress at once", err, *waits)
+		}
+	})
+	for name, drop := range map[string]func(*httptest.Server, http.ResponseWriter){
+		"resets the stream":    func(*httptest.Server, http.ResponseWriter) { panic(http.ErrAbortHandler) },
+		"loses the connection": func(server *httptest.Server, _ http.ResponseWriter) { server.CloseClientConnections() },
+		"goes away": func(server *httptest.Server, w http.ResponseWriter) {
+			w.Header().Set("Connection", "close") // sends GOAWAY
+			_ = http.NewResponseController(w).Flush()
+			server.CloseClientConnections()
+		},
+	} {
+		t.Run("HTTP/2 "+name, func(t *testing.T) {
+			waits := recordWaits(t)
+			var calls atomic.Int32
+			var server *httptest.Server
+			server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.ProtoMajor != 2 {
+					t.Errorf("served over %s, want HTTP/2", r.Proto)
+				}
+				if calls.Add(1) == 1 {
+					drop(server, w)
+					return
+				}
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			server.EnableHTTP2 = true
+			server.StartTLS()
+			t.Cleanup(server.Close)
+			status, body, err := fetchGet(context.Background(), server.Client(), server.URL, nil, nil)
+			if err != nil || status != http.StatusOK || string(body) != "{}" || calls.Load() != 2 || len(*waits) != 1 {
+				t.Fatalf("status %d, body %q, err %v after %d calls, waits %v; want 200 on the second", status, body, err, calls.Load(), *waits)
+			}
+		})
+	}
 }
