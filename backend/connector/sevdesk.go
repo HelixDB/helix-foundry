@@ -884,24 +884,54 @@ var sevdeskBooks = func() *time.Location {
 // sevdeskNow is the time a read of balances takes as now. Tests replace it.
 var sevdeskNow = time.Now
 
+// sevdeskMaxBalances are the balances one read of the table asks for: 20
+// minutes at sevdesk's pace. Tests lower it.
+var sevdeskMaxBalances = 3600
+
 // balances writes each check account's balance at the end of each month,
-// from the month of its first transaction (the transactions' list, read
-// whole, says which) to this month, whose row is its balance so far. An
-// account without a transaction has this month's row alone. sevdesk's
-// balance at a day is the sum of the transactions it knows up to it, so a
-// day's balance inside a month is its month's start plus that month's
-// transactions to the day; asking every day would cost a request a day an
-// account.
+// from the month of its first transaction to this month, whose row is its
+// balance so far. An account without a transaction has this month's row
+// alone. sevdesk's balance at a day is the sum of the transactions it knows
+// up to it, so a day's balance inside a month is its month's start plus
+// that month's transactions to the day; asking every day would cost a
+// request a day an account.
+//
+// The transactions' list, read whole, says each account's months. Only
+// those with a transaction, and this month, are asked for: another month
+// ends as the one before it. A value date that is no date, or lies before
+// sevdeskEpoch or after this month, is a slip of a hand (0024-05-01) and
+// names no month, while its amount is in every balance sevdesk gives. An
+// account can so ask no more months than there are since sevdeskEpoch, and
+// a read of more than sevdeskMaxBalances is refused before it asks one.
+//
+// No other table waits for this one: a balance that can't be read fails it
+// alone (tableAlone).
 func (r *sevdeskReader) balances(ctx context.Context) error {
+	var stopped error
+	err := r.monthEnds(ctx, func(row map[string]any) error {
+		stopped = r.write(row)
+		return stopped
+	})
+	if stopped != nil {
+		return stopped
+	}
+	return tableAlone(ctx, r.t.name, err)
+}
+
+// monthEnds hands every row of balances to write.
+func (r *sevdeskReader) monthEnds(ctx context.Context, write func(map[string]any) error) error {
 	accountsTable, _ := sevdeskTableNamed("check_accounts")
 	type account struct {
-		id, first string
-		currency  any
+		id       string
+		currency any
+		months   map[time.Time]bool
 	}
+	now := sevdeskNow().In(sevdeskBooks)
+	this := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	var accounts []*account
 	byID := map[string]*account{}
 	err := r.c.reader(accountsTable, func(row map[string]any) error {
-		a := &account{id: fmt.Sprint(row["id"]), currency: row["currency"]}
+		a := &account{id: fmt.Sprint(row["id"]), currency: row["currency"], months: map[time.Time]bool{this: true}}
 		accounts, byID[a.id] = append(accounts, a), a
 		return nil
 	}).all(ctx)
@@ -910,32 +940,45 @@ func (r *sevdeskReader) balances(ctx context.Context) error {
 	}
 	transactions, _ := sevdeskTableNamed("check_account_transactions")
 	err = r.c.reader(transactions, func(row map[string]any) error {
-		a, day := byID[fmt.Sprint(row["check_account_id"])], fmt.Sprint(row["value_date"])
-		if a != nil && len(day) == len(time.DateOnly) && (a.first == "" || day < a.first) {
-			a.first = day
+		a := byID[fmt.Sprint(row["check_account_id"])]
+		day, err := time.Parse(time.DateOnly, fmt.Sprint(row["value_date"]))
+		if a == nil || err != nil || day.Before(sevdeskEpoch) {
+			return nil
+		}
+		if month := day.AddDate(0, 0, 1-day.Day()); month.Before(this) {
+			a.months[month] = true
 		}
 		return nil
 	}).all(ctx)
 	if err != nil {
 		return err
 	}
-	now := sevdeskNow().In(sevdeskBooks)
-	this := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	asks := 0
 	for _, a := range accounts {
-		month := this
-		if first, err := time.Parse(time.DateOnly, a.first); err == nil && first.Before(this) {
-			month = time.Date(first.Year(), first.Month(), 1, 0, 0, 0, 0, time.UTC)
-		}
-		for ; !month.After(this); month = month.AddDate(0, 1, 0) {
+		asks += len(a.months)
+	}
+	if asks > sevdeskMaxBalances {
+		return tableLimit(nil, "table %s can't be synced: its check accounts' history takes %d balances, and a sync asks sevdesk for at most %d; leave it out in the connection's settings if you don't need it",
+			r.t.name, asks, sevdeskMaxBalances)
+	}
+	for _, a := range accounts {
+		var balance json.Number
+		first := slices.MinFunc(slices.Collect(maps.Keys(a.months)), time.Time.Compare)
+		for month := first; !month.After(this); month = month.AddDate(0, 1, 0) {
 			day := month.AddDate(0, 1, -1).Format(time.DateOnly)
-			status, balance, err := r.c.balance(ctx, a.id, day)
-			if err != nil {
-				return err
+			if a.months[month] {
+				var (
+					status int
+					err    error
+				)
+				if status, balance, err = r.c.balance(ctx, a.id, day); err != nil {
+					return err
+				}
+				if status != http.StatusOK {
+					return sevdeskBalanceRefused(r.t, status)
+				}
 			}
-			if status != http.StatusOK {
-				return sevdeskBalanceRefused(r.t, status)
-			}
-			if err := r.write(map[string]any{"check_account_id": a.id, "day": day, "balance": balance, "currency": a.currency}); err != nil {
+			if err := write(map[string]any{"check_account_id": a.id, "day": day, "balance": balance, "currency": a.currency}); err != nil {
 				return err
 			}
 		}

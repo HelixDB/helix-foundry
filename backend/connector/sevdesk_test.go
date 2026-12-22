@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1188,6 +1189,69 @@ func TestSevdeskBalances(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Fatalf("balances = %v", got)
 		}
+		// November had no transaction: it ends as October did, unasked.
+		if n := a.requests("/CheckAccount/1/getBalanceAtDate"); n != 2 {
+			t.Fatalf("%d balances asked of account 1", n)
+		}
+	})
+
+	t.Run("a slip in a year, a day that is none and one to come cost nothing and lose no month", func(t *testing.T) {
+		a := accounts(t)
+		for i, day := range []string{"0024-05-01", "0000-00-00", "1970-01-01", "2204-02-01", "2026-02-30"} {
+			a.put("/CheckAccountTransaction", sevdeskDoc("CheckAccountTransaction", 10+i, 1_700_000_000, 1_700_000_000, map[string]any{
+				"checkAccount": sevdeskRef("1", "CheckAccount"), "valueDate": day, "amount": "1"}))
+		}
+		k := sevdeskTestKind(t, a.serve())
+		rows, err := sevdeskSyncTable(t, k, "check_account_balances")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, row := range rows {
+			if row["check_account_id"] == "1" {
+				got[fmt.Sprint(row["day"])] = fmt.Sprint(row["balance"])
+			}
+		}
+		// The amounts sevdesk counts by then are in its balances.
+		if want := map[string]string{"2026-10-31": "104.1", "2026-11-30": "104.1", "2026-12-31": "64.05"}; !maps.Equal(got, want) {
+			t.Fatalf("balances = %v, want %v", got, want)
+		}
+		if n := a.requests("/CheckAccount/1/getBalanceAtDate"); n != 2 {
+			t.Fatalf("%d balances asked of account 1", n)
+		}
+	})
+
+	t.Run("an account whose only day is a slip has this month's row", func(t *testing.T) {
+		a := accounts(t)
+		a.put("/CheckAccountTransaction", sevdeskDoc("CheckAccountTransaction", 10, 1_700_000_000, 1_700_000_000, map[string]any{
+			"checkAccount": sevdeskRef("3", "CheckAccount"), "valueDate": "0024-05-01", "amount": "5"}))
+		rows, err := sevdeskSyncTable(t, sevdeskTestKind(t, a.serve()), "check_account_balances")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows = slices.DeleteFunc(rows, func(row map[string]any) bool { return row["check_account_id"] != "3" })
+		if len(rows) != 1 || rows[0]["day"] != "2026-12-31" || fmt.Sprint(rows[0]["balance"]) != "5" {
+			t.Fatalf("balances = %v", rows)
+		}
+	})
+
+	t.Run("more balances than a sync's share fail the table alone, before one is asked", func(t *testing.T) {
+		a := accounts(t)
+		saved := sevdeskMaxBalances
+		t.Cleanup(func() { sevdeskMaxBalances = saved })
+		sevdeskMaxBalances = 3
+		k := sevdeskTestKind(t, a.serve())
+		var limit *TableLimitError
+		if _, err := sevdeskSyncTable(t, k, "check_account_balances"); !errors.As(err, &limit) || !strings.Contains(limit.Message, "takes 4 balances, and a sync asks sevdesk for at most 3") {
+			t.Fatalf("err = %v", err)
+		}
+		if n := a.requests("/CheckAccount/1/getBalanceAtDate"); n != 0 {
+			t.Fatalf("%d balances asked", n)
+		}
+		sevdeskMaxBalances = 4
+		if rows, err := sevdeskSyncTable(t, k, "check_account_balances"); err != nil || len(rows) != 5 {
+			t.Fatalf("%v, %v", rows, err)
+		}
 	})
 
 	t.Run("a test previews this month's balance and keys the table by account and day", func(t *testing.T) {
@@ -1220,7 +1284,8 @@ func TestSevdeskBalances(t *testing.T) {
 			if path == "/CheckAccount" {
 				continue
 			}
-			if _, err := sevdeskSyncTable(t, k, "check_account_balances"); err == nil || !strings.Contains(err.Error(), "may not read check account balances") {
+			var limit *TableLimitError
+			if _, err := sevdeskSyncTable(t, k, "check_account_balances"); !errors.As(err, &limit) || !strings.Contains(limit.Message, "may not read check account balances") {
 				t.Fatalf("a sync: %v", err)
 			}
 		}
@@ -1230,7 +1295,8 @@ func TestSevdeskBalances(t *testing.T) {
 		a := accounts(t)
 		a.status["/CheckAccount/1/getBalanceAtDate"] = http.StatusInternalServerError
 		k := sevdeskTestKind(t, a.serve())
-		if _, err := sevdeskSyncTable(t, k, "check_account_balances"); err == nil || !strings.Contains(err.Error(), "failed to answer") {
+		var limit *TableLimitError
+		if _, err := sevdeskSyncTable(t, k, "check_account_balances"); !errors.As(err, &limit) || !strings.Contains(limit.Message, "failed to answer") {
 			t.Fatalf("a failing balance: %v", err)
 		}
 		a.status["/CheckAccount/1/getBalanceAtDate"] = http.StatusConflict
