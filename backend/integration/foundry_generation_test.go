@@ -151,6 +151,22 @@ func TestGetGenerationSaysHowItsDraftEnded(t *testing.T) {
 		assert.Equal(t, []string{"GetOntologyGeneration"}, b.called, name)
 	}
 
+	// A proposal succeeds without drafting: it says what it proposed, never that a draft was stored.
+	for name, c := range map[string]struct {
+		propose *foundryv1.OntologyGenerationPropose
+		want    map[string]any
+	}{
+		"a plan":  {&foundryv1.OntologyGenerationPropose{Kind: "draft", ProposedPlanId: "plan-1"}, map[string]any{"kind": "draft", "plan_id": "plan-1"}},
+		"a split": {&foundryv1.OntologyGenerationPropose{Kind: "split", VersionId: "version-1"}, map[string]any{"kind": "split", "version_id": "version-1"}},
+	} {
+		b := &generationBackend{generation: &foundryv1.OntologyGeneration{Id: "generation-1", Propose: c.propose,
+			Status: foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_SUCCEEDED}}
+		out := called(t, &Service{Foundry: b}, toolFoundryGetGeneration, generationArgs)["generation"].(map[string]any)
+		assert.Equal(t, c.want, out["proposal"], name)
+		assert.NotContains(t, out, "draft", name)
+		assert.NotContains(t, out, "result_version_id", name)
+	}
+
 	// The description sends an agent from succeeded to the draft.
 	tools, err := connect(t, &Service{}, reader()).ListTools(context.Background(), nil)
 	require.NoError(t, err)
@@ -159,6 +175,7 @@ func TestGetGenerationSaysHowItsDraftEnded(t *testing.T) {
 	assert.Contains(t, tools.Tools[i].Description, "a draft that ended budget_exhausted can't be loaded")
 	assert.Contains(t, tools.Tools[i].Description, "not a stuck job")
 	assert.Contains(t, tools.Tools[i].Description, "succeeded means a draft was stored, or a preview ended", "as status says it")
+	assert.Contains(t, tools.Tools[i].Description, "One with proposal drafts nothing")
 	schema := mustJSON(t, tools.Tools[i].OutputSchema)
 	assert.Contains(t, schema, "read draft on helix_foundry_get_generation")
 	assert.Contains(t, schema, "absent while its first attempt is still running", "no model is no sign that none was called")
