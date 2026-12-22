@@ -562,8 +562,9 @@ test("from the wizard's advice to a current version: proposed, confirmed, review
   await expect(
     page.getByRole("region", { name: "2. shop_database" }),
   ).toBeVisible();
-  // A proposed plan waits a week for its review, and says until when.
-  await expect(page.getByText(/^Expires \w{3} \d+, \d{4}$/)).toBeVisible();
+  // A proposed plan waits a week for its review, and says until when (with
+  // the year only when it is another one).
+  await expect(page.getByText(/^Expires \w{3} \d+(, \d{4})?$/)).toBeVisible();
   // The wizard asked for a load once it is drafted; this run leaves it to
   // be made current by hand.
   const load = page.getByLabel(
