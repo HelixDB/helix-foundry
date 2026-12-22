@@ -24,7 +24,7 @@ import type {
   GraphJob,
   OntologyVersion,
 } from "../../../shared/wfe";
-import { ApiError, capitalised, sentence } from "../../api";
+import { ApiError, sentence, errorText } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -37,9 +37,10 @@ import {
   MenuItem,
   Page,
   PageHeader,
-  Section,
   Segmented,
   Panel,
+  RelativeTime,
+  Section,
   SkeletonText,
   StatusBadge,
   connectorLabel,
@@ -48,6 +49,7 @@ import {
   formatRelative,
   plural,
   useNow,
+  NoValue,
 } from "../../kit";
 import { paths } from "../../paths";
 import { RefreshFailed, canManage, useWorkspace } from "../../ui";
@@ -111,7 +113,7 @@ import {
   withLoad,
 } from "./model";
 import { DataFeed, type FeedItem } from "./ontology-scene";
-import { ProgressBar, useLoadJobProgress } from "./job-progress";
+import { ProgressBar, useHeldJob, useLoadJobProgress } from "./job-progress";
 import { Callout } from "./parts";
 import {
   cancelLoad,
@@ -385,9 +387,10 @@ export function LoadButton({
     // may read less, or a subgraph grant more, as a load of it would.
     if (
       remap &&
-      !(await access.check({
-        loadVersion: { ontologyId: o, versionId: remap },
-      }))
+      !(await access.check(
+        { loadVersion: { ontologyId: o, versionId: remap } },
+        `Move the load to v${version.version}`,
+      ))
     )
       return setPending(false);
     setSent(true);
@@ -414,9 +417,10 @@ export function LoadButton({
     setPending(true);
     setError("");
     if (
-      !(await access.check({
-        loadVersion: { ontologyId: o, versionId: version.id },
-      }))
+      !(await access.check(
+        { loadVersion: { ontologyId: o, versionId: version.id } },
+        `${staged ? "Stage" : "Load"} v${version.version}`,
+      ))
     )
       return setPending(false);
     setSent(true);
@@ -430,7 +434,7 @@ export function LoadButton({
       setOpen(false);
       navigate(paths.load(o, load.id));
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(false);
     }
@@ -594,7 +598,7 @@ export function LoadButton({
                   ? "None: this version reads no document sets. A generation that picks some reads them."
                   : !sets.data || !documents.data
                     ? sets.error || documents.error
-                      ? `Couldn’t read the documents: ${(sets.error || documents.error)!.message}`
+                      ? `Couldn’t read the documents. ${errorText(sets.error || documents.error)}`
                       : "Reading the documents…"
                     : !total
                       ? `None in ${scopeText} yet. Documents you upload there later are read as they arrive.`
@@ -632,7 +636,7 @@ export function LoadButton({
                   {settings.data
                     ? enrichmentLoadText(settings.data)
                     : settings.error
-                      ? `Couldn’t read the workspace’s setting. ${settings.error.message}`
+                      ? `Couldn’t read the workspace’s setting. ${errorText(settings.error)}`
                       : "Reading the workspace’s setting…"}
                 </span>
               </li>
@@ -687,7 +691,14 @@ export function LiveLoad() {
     { id: o, ontology } = useOntology(),
     qc = useQueryClient();
   const loads = useQuery(ontologyQueries.loads(id, o));
-  const live = liveRead(loads.data?.loads);
+  const running = liveRead(loads.data?.loads),
+    held = useHeldJob(running?.job.id);
+  // A job seen live that succeeded stays until its bar has finished.
+  const live =
+    running ??
+    loads.data?.loads
+      ?.flatMap((load) => (load.jobs || []).map((job) => ({ load, job })))
+      .find(({ job }) => job.id === held.id && job.status === "succeeded");
   const [cancelling, setCancelling] = useState(false);
   const now = useNow(),
     progress = useLoadJobProgress(live?.job);
@@ -707,12 +718,12 @@ export function LiveLoad() {
   // When it ends, the ontology, its documents and the database's reads change.
   const seen = useRef("");
   useEffect(() => {
-    if (live) seen.current = live.job.id;
+    if (running) seen.current = running.job.id;
     else if (seen.current) {
       seen.current = "";
       void qc.invalidateQueries({ queryKey: [id, "ontology", o] });
     }
-  }, [live?.job.id, live?.job.status]);
+  }, [running?.job.id, running?.job.status]);
   if (!live) {
     // A staged load that finished waits for a person: its cards to read,
     // then Make current or Discard on the Loads list.
@@ -911,7 +922,9 @@ export function LiveLoad() {
       {progress && !starting && !indexing && !paused && (
         <ProgressBar
           progress={progress}
+          id={job.id}
           label={`Progress of ${ontologyName(ontology)}’s load`}
+          onFinished={held.finish}
         />
       )}
     </Callout>
@@ -959,7 +972,7 @@ function CancelLoadDialog({
           await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
           onClose();
         } catch (e) {
-          setError(sentence((e as Error).message));
+          setError(errorText(e));
         } finally {
           setBusy(false);
         }
@@ -1063,7 +1076,7 @@ function CountCell({
   const counts = useLoadCounts(load, version);
   const n = counts.data?.[what];
   if (load.status === "deleting" || load.status === "delete_failed")
-    return <span className="on-muted">—</span>;
+    return <NoValue />;
   if (startingOf(counts.error ?? counts.failureReason))
     return (
       <span
@@ -1075,7 +1088,7 @@ function CountCell({
     );
   if (counts.error)
     return (
-      <span className="on-muted" title={counts.error.message}>
+      <span className="on-muted" title={errorText(counts.error)}>
         ?
       </span>
     );
@@ -1099,7 +1112,7 @@ function jobsText(
   const jobs = l.jobs || [];
   const live = jobs.find(isLiveJob),
     shown = live || jobs[0];
-  if (!shown) return "—";
+  if (!shown) return "";
   const p = shown.progress || {};
   const total = jobTotals(l);
   const retry = loadRetry(shown, ontologyCreatedAt, now)?.kind;
@@ -1177,9 +1190,10 @@ export function PromoteStagedDialog({
     setBusy(true);
     setError("");
     if (
-      !(await access.check({
-        loadVersion: { ontologyId: o, versionId },
-      }))
+      !(await access.check(
+        { loadVersion: { ontologyId: o, versionId } },
+        `Make ${v} current`,
+      ))
     ) {
       setBusy(false);
       return;
@@ -1187,7 +1201,7 @@ export function PromoteStagedDialog({
     try {
       await setCurrentLoad(id, o, load.id, true);
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
       setBusy(false);
       return;
     }
@@ -1201,7 +1215,7 @@ export function PromoteStagedDialog({
         notify(`${v} is the current load and version`);
       } catch (e) {
         notify(
-          `${v} is the current load, but its version couldn’t be made current: ${sentence((e as Error).message)} Make it current from the version’s page.`,
+          `${v} is the current load, but its version couldn’t be made current: ${errorText(e)} Make it current from the version’s page.`,
           true,
         );
       }
@@ -1357,7 +1371,7 @@ export function LoadsSection() {
       await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
       setPending(null);
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setBusy("");
     }
@@ -1382,7 +1396,7 @@ export function LoadsSection() {
           <EmptyState
             icon={DatabaseZap}
             title="Couldn’t load the loads"
-            text={loads.error?.message}
+            text={errorText(loads.error)}
             action={<Button onClick={() => void loads.refetch()}>Retry</Button>}
           />
         ) : (
@@ -1400,20 +1414,17 @@ export function LoadsSection() {
               rowHeight={48}
               maxHeight={640}
               onRowClick={(l) => navigate(paths.load(o, l.id))}
+              typeIcons={false}
               columns={[
                 {
                   key: "version",
                   label: "Version",
                   // Room for a staged load's badge, open cards and age.
-                  width: staged ? 330 : 150,
+                  width: staged ? 330 : 120,
                   sortValue: (l) => Number(loadVersion(l).slice(1)) || 0,
                   render: (l) => (
                     <span className="on-load-version">
-                      <Link
-                        to={paths.load(o, l.id)}
-                        className="on-row-link"
-                        onClick={(e) => e.stopPropagation()}
-                      >
+                      <Link to={paths.load(o, l.id)} className="on-row-link">
                         {loadVersion(l)}
                       </Link>
                       {l.current && (
@@ -1436,7 +1447,10 @@ export function LoadsSection() {
                           stagedOpen.open !== undefined
                             ? `${formatNumber(stagedOpen.open)}${stagedOpen.more ? "+" : ""} to review · `
                             : ""}
-                          staged {formatRelative(l.createdAt || "", now)}
+                          <RelativeTime
+                            value={l.createdAt || ""}
+                            prefix="staged "
+                          />
                         </span>
                       )}
                     </span>
@@ -1445,7 +1459,7 @@ export function LoadsSection() {
                 {
                   key: "statusText",
                   label: "Status",
-                  width: 130,
+                  width: 110,
                   render: (l) => {
                     const b = loadBadge(l);
                     return (
@@ -1460,32 +1474,27 @@ export function LoadsSection() {
                 {
                   key: "createdAt",
                   label: "Created",
-                  width: 120,
+                  width: 100,
                   type: "timestamp",
-                  render: (l) => (
-                    <span title={formatDate(l.createdAt)}>
-                      {formatRelative(l.createdAt || "", now)}
-                    </span>
-                  ),
+                  render: (l) => <RelativeTime value={l.createdAt || ""} />,
                 },
                 {
                   key: "finishedAt",
                   label: "Finished",
-                  width: 120,
+                  width: 100,
+                  hideBelow: 860,
                   type: "timestamp",
                   render: (l) =>
                     l.finishedAt ? (
-                      <span title={formatDate(l.finishedAt)}>
-                        {formatRelative(l.finishedAt, now)}
-                      </span>
+                      <RelativeTime value={l.finishedAt} />
                     ) : (
-                      <span className="on-muted">—</span>
+                      <NoValue />
                     ),
                 },
                 {
                   key: "nodes",
                   label: "Nodes",
-                  width: 90,
+                  width: 80,
                   type: "integer",
                   sortable: false,
                   render: (l) => (
@@ -1495,7 +1504,7 @@ export function LoadsSection() {
                 {
                   key: "facts",
                   label: "Facts",
-                  width: 90,
+                  width: 80,
                   type: "integer",
                   sortable: false,
                   render: (l) => (
@@ -1505,21 +1514,17 @@ export function LoadsSection() {
                 {
                   key: "jobs",
                   label: "Jobs",
-                  width: 280,
+                  width: 210,
+                  grow: true,
                   sortable: false,
-                  render: (l) => (
-                    <span
-                      className="on-cell-text"
-                      title={jobsText(l, ontology.createdAt, now)}
-                    >
-                      {jobsText(l, ontology.createdAt, now)}
-                    </span>
-                  ),
+                  render: (l) =>
+                    jobsText(l, ontology.createdAt, now) || <NoValue />,
                 },
                 {
                   key: "retention",
                   label: "Retention",
-                  width: 110,
+                  width: 100,
+                  hideBelow: 760,
                   sortValue: retentionText,
                   render: retentionText,
                 },
@@ -1527,7 +1532,7 @@ export function LoadsSection() {
                   key: "actions",
                   label: <span className="hf-sr-only">Actions</span>,
                   className: "on-actions",
-                  width: 130,
+                  width: 110,
                   sortable: false,
                   render: (l) => {
                     // Open, then a menu of what else applies to the row.
@@ -1549,15 +1554,8 @@ export function LoadsSection() {
                       review =
                         isStaged &&
                         (l.status === "ready" || l.status === "partial");
-                    // Their clicks and keys (Enter opens the row) stay theirs.
-                    const stop = (e: { stopPropagation: () => void }) =>
-                      e.stopPropagation();
                     return (
-                      <span
-                        className="on-row-actions"
-                        onClick={stop}
-                        onKeyDown={stop}
-                      >
+                      <span className="on-row-actions">
                         {!gone && (
                           <ButtonLink size="sm" variant="ghost" to={explore(l)}>
                             Open
@@ -1618,12 +1616,15 @@ export function LoadsSection() {
                                 disabled={busy === l.id}
                                 onSelect={() =>
                                   void access
-                                    .check({
-                                      loadVersion: {
-                                        ontologyId: o,
-                                        versionId: l.versionId || "",
+                                    .check(
+                                      {
+                                        loadVersion: {
+                                          ontologyId: o,
+                                          versionId: l.versionId || "",
+                                        },
                                       },
-                                    })
+                                      `Set ${loadVersion(l)} current`,
+                                    )
                                     .then((go) => {
                                       if (!go) return;
                                       void act(
@@ -1777,8 +1778,16 @@ export function LoadPage({ loadId }: { loadId: string }) {
     ...documentSetQueries.list(id),
     enabled: !!l?.documentSets?.some((s) => (s.notRead || 0) > 0),
   });
+  // A job this page saw running keeps its bar once it succeeds, so the bar
+  // finishes before it fades.
+  const ran = useRef("");
+  if (j && isLiveJob(j)) ran.current = j.id;
   const now = useNow(tick(isLiveJob(j))),
-    progress = useLoadJobProgress(isLiveJob(j) ? j : undefined);
+    progress = useLoadJobProgress(
+      j && (isLiveJob(j) || (j.status === "succeeded" && ran.current === j.id))
+        ? j
+        : undefined,
+    );
   const version = useQuery({
     ...ontologyQueries.version(id, o, l?.versionId || ""),
     enabled: !!l?.versionId,
@@ -1817,7 +1826,11 @@ export function LoadPage({ loadId }: { loadId: string }) {
   if (query.isPending)
     return (
       <Page>
-        <PageHeader breadcrumbs={crumbs} title="Load" />
+        <PageHeader
+          breadcrumbs={crumbs}
+          eyebrow="Data load"
+          loading={{ meta: true }}
+        />
         <SkeletonText lines={6} />
       </Page>
     );
@@ -1832,7 +1845,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
               ? "This load was deleted, or isn’t this ontology’s"
               : "Couldn’t load this load"
           }
-          text={query.error?.message}
+          text={errorText(query.error)}
           action={<ButtonLink to={paths.loads(o)}>All loads</ButtonLink>}
         />
       </Page>
@@ -1851,7 +1864,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
       notify("Stopping the lookups");
       await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
     } catch (err) {
-      notify(capitalised((err as Error).message), true);
+      notify(errorText(err), true);
     } finally {
       setStopping(false);
     }
@@ -1942,9 +1955,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
               label={loadBadgeShown.label}
             />
             {l.current && <StatusBadge status="healthy" label="Current" />}
-            <span title={formatDate(j.createdAt)}>
-              Requested {formatRelative(j.createdAt || "", now)}
-            </span>
+            <RelativeTime value={j.createdAt || ""} prefix="Requested " />
             {jobDuration(j, now) && <span>Took {jobDuration(j, now)}</span>}
             <span>{formatUsd(j.usdMicros)} spent</span>
           </>
@@ -2197,6 +2208,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
           <ProgressBar
             className="on-progress--page"
             progress={progress}
+            id={j?.id}
             label={`Progress of ${loadVersion(l)}`}
           />
         )}
@@ -2319,6 +2331,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
             rows={l.jobs || []}
             getRowKey={(x) => x.id}
             rowHeight={40}
+            typeIcons={false}
             columns={[
               {
                 key: "kind",
@@ -2345,7 +2358,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
                 label: "Requested",
                 width: 140,
                 type: "timestamp",
-                render: (x) => formatRelative(x.createdAt || "", now),
+                render: (x) => <RelativeTime value={x.createdAt || ""} />,
               },
               {
                 key: "documents",
@@ -2400,7 +2413,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
                       {x.error}
                     </span>
                   ) : (
-                    <span className="on-muted">—</span>
+                    <NoValue />
                   );
                 },
               },

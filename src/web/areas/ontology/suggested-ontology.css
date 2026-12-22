@@ -126,8 +126,23 @@
   );
   background-size: 20px 20px;
   cursor: grab;
-  touch-action: none;
+  /* A finger moves the schema only along an axis it can move on (the frame
+     sets is-pan-x and is-pan-y from its view); along any other the page
+     scrolls. Read as each touch starts, so it holds before any script
+     runs. No value here lets the browser zoom, but a pinch whose centre
+     drifts could still read as a pan: the frame cancels a second finger's
+     touches itself (SchemaFrame), so a pinch is the frame's. */
+  touch-action: pan-x pan-y;
   user-select: none;
+}
+.so-frame.is-pan-x {
+  touch-action: pan-y;
+}
+.so-frame.is-pan-y {
+  touch-action: pan-x;
+}
+.so-frame.is-pan-x.is-pan-y {
+  touch-action: none;
 }
 .so-frame:focus-visible {
   outline: 2px solid var(--hf-focus);
@@ -146,9 +161,6 @@
   top: 0;
   left: 0;
   transform-origin: 0 0;
-}
-.so-stage.is-gliding {
-  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .so-toolbar {
   position: absolute;
@@ -186,9 +198,10 @@
   overflow: visible;
   pointer-events: none;
 }
-.so-edge {
-  transition: opacity 0.2s;
-}
+/* Links fade by stroke and fill opacity, never by `opacity`: an opacity
+   transition runs on the compositor, which lifts the cards over it into a
+   layer of their own, and inside the scaled stage that layer's text is
+   drawn soft until the fade ends. */
 .so-line {
   fill: none;
   stroke: var(--so-line);
@@ -196,20 +209,29 @@
   stroke-linecap: round;
   transition:
     stroke 0.15s,
-    stroke-width 0.15s;
+    stroke-width 0.15s,
+    stroke-opacity 0.2s;
 }
 .so-arrow {
   fill: var(--so-line);
-  transition: fill 0.15s;
+  transition:
+    fill 0.15s,
+    fill-opacity 0.2s;
 }
 .so-edge.is-activity .so-line {
   stroke-dasharray: 4 4;
 }
-.so-edges.has-hot .so-edge {
-  opacity: 0.25;
+.so-edges.has-hot .so-edge .so-line {
+  stroke-opacity: 0.25;
 }
-.so-edges .so-edge.is-hot {
-  opacity: 1;
+.so-edges.has-hot .so-edge .so-arrow {
+  fill-opacity: 0.25;
+}
+.so-edges .so-edge.is-hot .so-line {
+  stroke-opacity: 1;
+}
+.so-edges .so-edge.is-hot .so-arrow {
+  fill-opacity: 1;
 }
 .so-edge.is-hot .so-line {
   stroke: var(--so-hot);
@@ -218,8 +240,11 @@
 .so-edge.is-hot .so-arrow {
   fill: var(--so-hot);
 }
-.so-edges .so-edge.is-hidden {
-  opacity: 0;
+.so-edges .so-edge.is-hidden .so-line {
+  stroke-opacity: 0;
+}
+.so-edges .so-edge.is-hidden .so-arrow {
+  fill-opacity: 0;
 }
 
 .so-nodes {
@@ -354,16 +379,16 @@
 }
 .so-name svg {
   flex: none;
-  color: var(--hf-muted);
-  opacity: 0;
-  transition: opacity 0.15s;
+  /* Shown by color, not opacity, for the reason the links give above. */
+  color: transparent;
+  transition: color 0.15s;
 }
 .so-name:hover:not(:disabled) {
   background: var(--hf-sunken);
 }
 .so-name:hover svg,
 .so-name:focus-visible svg {
-  opacity: 1;
+  color: var(--hf-muted);
 }
 .so-name:disabled {
   opacity: 1;
@@ -375,7 +400,7 @@
 }
 @media (hover: none) {
   .so-name svg {
-    opacity: 0.55;
+    color: var(--hf-faint);
   }
 }
 .so-name-input {
@@ -713,21 +738,24 @@
   box-shadow: 0 1px 2px
     color-mix(in srgb, var(--hf-shadow-color) 6%, transparent);
   transform: translate(-50%, -50%);
+  /* Dimmed and hidden by colour, not opacity, for the reason the links give
+     above. */
   transition:
-    opacity 0.2s,
     border-color 0.15s,
     color 0.15s,
+    background-color 0.2s,
+    box-shadow 0.2s,
     visibility 0.2s;
   animation: so-pill-in 0.35s ease backwards;
   animation-delay: var(--d, 0ms);
 }
 .so-pills.has-hot .so-pill {
-  opacity: 0.45;
+  border-color: var(--hf-border);
+  color: var(--hf-faint);
 }
 .so-pill:hover,
 .so-pills .so-pill.is-hot {
   z-index: 4;
-  opacity: 1;
   border-color: var(--hf-faint);
   color: var(--hf-text);
 }
@@ -736,7 +764,10 @@
   outline-offset: 2px;
 }
 .so-pill.is-hidden {
-  opacity: 0;
+  border-color: transparent;
+  background-color: transparent;
+  color: transparent;
+  box-shadow: none;
   visibility: hidden;
 }
 .so-tip {

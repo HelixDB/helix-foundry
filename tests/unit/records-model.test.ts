@@ -491,7 +491,14 @@ describe("columns and sorts", () => {
 
   it("labels props as helix-foundry writes field names", () => {
     expect(fieldName("company_name")).toBe("Company name");
-    expect(fieldName("amountDue")).toBe("Amount Due");
+    expect(fieldName("amountDue")).toBe("Amount due");
+    expect(fieldName("createdAt")).toBe("Created at");
+    expect(fieldName("customerID")).toBe("Customer ID");
+    expect(fieldName("customer_id")).toBe("Customer ID");
+    expect(fieldName("HTTPStatus")).toBe("HTTP status");
+    expect(fieldName("Company_Name")).toBe("Company name");
+    expect(fieldName("order_ids")).toBe("Order IDs");
+    expect(fieldName("idle")).toBe("Idle");
     expect(fieldName("email")).toBe("Email");
     expect(fieldName("")).toBe("");
   });

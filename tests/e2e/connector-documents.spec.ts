@@ -98,8 +98,9 @@ test("lists a connection's sets on its page and opens one of its notes", async (
     "href",
     connection,
   );
-  // Its time at the source: the meeting's, Oct 19.
-  await expect(meta).toContainText("2026");
+  // Its time at the source: the meeting's, Oct 19 (its year named only
+  // when it isn't this one).
+  await expect(meta).toContainText(/Oct (19|20)\b|\b(19|20) Oct/);
   const open = page.getByRole("link", { name: "Open in Granola" });
   await expect(open).toHaveAttribute(
     "href",

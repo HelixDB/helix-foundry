@@ -25,6 +25,8 @@ import { membersQuery } from "./members";
 
 /** What the confirm lists: who stops reading, and who reads more. */
 type Asking = {
+  // What the button that asked does.
+  action: string;
   lines: string[];
   gains: string[];
   // A caller who can't read the grants: no names, only that it widens.
@@ -36,32 +38,51 @@ type Asking = {
 export const GAINS_UNNAMED =
   "This changes what people granted a subgraph read. An owner or admin can review it in Settings › Access.";
 
+// What the dialog's title asks and its button does, when the caller names
+// none: the change's own words.
+const ACTION = {
+  loadVersion: "Load this version",
+  deleteConnector: "Delete connection",
+  moveDocument: "Move document",
+} as const;
+
 /**
- * `check(change)` resolves true to go on: nothing would be lost or gained,
- * or there is nothing to ask (a local build, a workspace without grants, a
- * preview that couldn't be read: the warning is advice, never a gate); else
- * it shows `dialog` and resolves with the choice. Render `dialog` where the
- * action is.
+ * `check(change, action)` resolves true to go on: nothing would be lost or
+ * gained, or there is nothing to ask (a local build, a workspace without
+ * grants, a preview that couldn't be read: the warning is advice, never a
+ * gate); else it shows `dialog` and resolves with the choice. `action` is
+ * what the button that asked does ("Make v3 current", "Delete connection"):
+ * the dialog's title asks it and its button repeats it. Render `dialog`
+ * where the action is.
  */
 export function useAccessCheck(): {
-  check: (change: FoundryAccessChange) => Promise<boolean>;
+  check: (change: FoundryAccessChange, action?: string) => Promise<boolean>;
   dialog: ReactNode;
 } {
   const { id, role } = useWorkspace(),
     qc = useQueryClient();
   const [asking, setAsking] = useState<Asking | null>(null);
-  const ask = (a: Omit<Asking, "answer">) =>
-    new Promise<boolean>((resolve) =>
-      setAsking({
-        ...a,
-        answer: (go) => {
-          setAsking(null);
-          resolve(go);
-        },
-      }),
-    );
-  const check = async (change: FoundryAccessChange) => {
+  const check = async (change: FoundryAccessChange, action?: string) => {
     if (SELF_HOSTED) return true;
+    const ask = (a: Pick<Asking, "lines" | "gains" | "unnamed">) =>
+      new Promise<boolean>((resolve) =>
+        setAsking({
+          ...a,
+          action:
+            action ||
+            ACTION[
+              "loadVersion" in change
+                ? "loadVersion"
+                : "deleteConnector" in change
+                  ? "deleteConnector"
+                  : "moveDocument"
+            ],
+          answer: (go) => {
+            setAsking(null);
+            resolve(go);
+          },
+        }),
+      );
     if (!canManage(role)) {
       // Preview needs only the right to make the change; the grants list
       // needs the right to manage members, so no one is named.
@@ -135,19 +156,15 @@ export function useAccessCheck(): {
   };
   const dialog = asking && (
     <ConfirmDialog
-      title={
-        asking.lines.length
-          ? "Some people will stop reading"
-          : "Some people will read more"
-      }
+      title={`${asking.action}? Some people ${asking.lines.length ? "stop reading" : "read more"}`}
       description={
         asking.unnamed
           ? GAINS_UNNAMED
           : asking.lines.length
-            ? "Their sources won’t cover everything these ontologies read after this, so these agents, people and teams lose them, or keep only the part their sources hold:"
+            ? "Their sources won’t cover what these ontologies read after this. They lose them, or keep only the part their sources hold:"
             : "What these subgraphs read grows, so whoever holds them reads more, wherever it’s read:"
       }
-      confirmLabel="Continue"
+      confirmLabel={asking.action}
       onConfirm={() => asking.answer(true)}
       onCancel={() => asking.answer(false)}
     >

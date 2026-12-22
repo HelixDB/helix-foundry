@@ -108,12 +108,12 @@ test("connects Slack, says which scope its token lacks, and keeps a document per
   await tokenField.fill("xoxp-1234-user");
   await runTest(page);
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "enter a Slack bot token (xoxb-…)",
+    "Enter a Slack bot token (xoxb-…).",
   );
   await tokenField.fill("xoxb-1234-bad");
   await runTest(page);
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "Slack rejected this token; check it and enter it again",
+    "Slack rejected this token; check it and enter it again.",
   );
   // Without channels:history, the history's tables say what to add; the
   // members need only the channel lists.
@@ -214,17 +214,17 @@ test("connects Notion, shows its databases' first rows, and keeps its pages as d
   await secretField.fill("ntn-not-a-secret");
   await runTest(page);
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "enter a Notion integration secret (ntn_…)",
+    "Enter a Notion integration secret (ntn_…).",
   );
   await secretField.fill("ntn_badSecret");
   await runTest(page);
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "Notion rejected this secret; check it and enter it again",
+    "Notion rejected this secret; check it and enter it again.",
   );
   await secretField.fill("ntn_emptySecret");
   await runTest(page);
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "nothing is shared with this integration yet: in Notion, add it to a page or database from its ••• menu › Connections, then test again",
+    "Nothing is shared with this integration yet: in Notion, add it to a page or database from its ••• menu › Connections, then test again.",
   );
   const objects = addData(page).getByRole("group", {
     name: "Choose tables to sync",
@@ -354,7 +354,9 @@ test("syncs the Notion tables chosen, keeps Pages to their databases' rows, and 
   await expect(editRows).toBeChecked();
   await editRows.uncheck();
   await edit.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection saved" }),
+  ).toBeVisible();
   await expect(detail(page, "Pages")).toHaveText("Every shared page");
   await expect(set(page, "Pages")).toContainText("60 documents", SYNCED);
   expect(patches.map((p) => JSON.parse(p))).toEqual([
@@ -409,13 +411,13 @@ test("connects Google Workspace, keeps its stored key on an edit, and keeps its 
   await subject.fill("ada@example.com");
   await runTest(page);
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "paste the service account's JSON key",
+    "Paste the service account's JSON key.",
   );
   await keyField.fill(key());
   await subject.fill("nobody@example.com");
   await runTest(page);
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "Google has no user nobody@example.com, or the service account may not act as them; check the email",
+    "Google has no user nobody@example.com, or the service account may not act as them; check the email.",
   );
   // A member can't read the Directory, and a key without Calendar's scope
   // its calendars.
@@ -470,7 +472,9 @@ test("connects Google Workspace, keeps its stored key on an edit, and keeps its 
   await expect(edit.getByLabel("Acts as")).toHaveValue("ada@example.com");
   await edit.getByLabel("Days of past events").fill("30");
   await edit.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection saved" }),
+  ).toBeVisible();
   await expect(detail(page, "Event history")).toHaveText("30 days");
   await expect(header(page)).toContainText(hint);
   expect(patches.map((p) => JSON.parse(p))).toEqual([

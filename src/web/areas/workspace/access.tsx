@@ -5,15 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
-import {
-  Bot,
-  Copy,
-  KeyRound,
-  Plus,
-  Shapes,
-  ShieldCheck,
-  Users,
-} from "lucide-react";
+import { Bot, KeyRound, Plus, Shapes, ShieldCheck, Users } from "lucide-react";
 import { FOUNDER } from "../../../shared/deployment";
 import { subgraphCount, trackEvent } from "../../analytics";
 import type {
@@ -24,12 +16,14 @@ import type {
   WorkspaceMember,
 } from "../../../shared/wfe";
 import {
+  CopyButton,
   Button,
   ButtonLink,
   ConfirmDialog,
   Dialog,
   EmptyState,
   Panel,
+  RelativeTime,
   Segmented,
   SkeletonText,
   SourceLogo,
@@ -113,6 +107,7 @@ import { partnerApps } from "./partner-apps";
 import { installsQuery } from "./partner-apps-api";
 import { appCredentialIds } from "./partner-apps-model";
 import { slackQuery } from "./slack-api";
+import { errorText } from "../../api";
 
 // Settings › Access (hosted, owners and admins): what agents, people and
 // teams may read through source grants. A grant gives a connection (its
@@ -221,7 +216,7 @@ export function readsLine(data: AccessData, principal: Principal) {
 // with everything in the workspace, only what no source gives.
 const restrictionCost = (grants: readonly Grant[]) =>
   holdsEverything(grants)
-    ? "They keep every connection and document set, now and later, but lose People enrichment unless it’s chosen, and Data, Settings and making ontologies, and taking these sources away later doesn’t bring those back: that takes lifting the restriction under People."
+    ? "They keep every connection and document set, now and later, but lose People enrichment unless it’s chosen, and Connectors, Settings and making ontologies, and taking these sources away later doesn’t bring those back: that takes lifting the restriction under People."
     : "They lose the rest of each ontology’s schema, other connections and other documents, and taking these sources away later doesn’t bring those back: that takes lifting the restriction under People.";
 
 /** One source of the editor: its box, and what it is. */
@@ -514,7 +509,7 @@ export function GrantsDialog({
       await qc.invalidateQueries({ queryKey: accessQuery(id).queryKey });
       notify(`Saved what ${name} can read.`);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setConfirming(false);
       setPending(false);
@@ -756,17 +751,12 @@ function Row({
 // ---------------------------------------------------------------- agents
 
 function NewKeyDialog({ onClose }: { onClose: () => void }) {
-  const { id, notify } = useWorkspace(),
+  const { id } = useWorkspace(),
     qc = useQueryClient();
   const [name, setName] = useState(""),
     [made, setMade] = useState<CreateServiceCredentialResponse>(),
     [pending, setPending] = useState(false),
     [error, setError] = useState("");
-  const copy = (token: string) =>
-    navigator.clipboard
-      .writeText(token)
-      .then(() => notify("Copied the key."))
-      .catch(() => notify("Couldn’t copy the key.", true));
   return (
     <Dialog
       title={
@@ -793,15 +783,15 @@ function NewKeyDialog({ onClose }: { onClose: () => void }) {
                 aria-label="Agent key"
                 value={made.token || ""}
               />
-              <Button
+              <CopyButton
                 size="sm"
                 variant="ghost"
-                icon={Copy}
+                text={made.token || ""}
+                what="the key"
                 aria-label="Copy agent key"
-                onClick={() => void copy(made.token || "")}
               >
                 Copy
-              </Button>
+              </CopyButton>
             </div>
             <small>
               Put it in your agent’s environment, never in a chat. Then choose
@@ -824,7 +814,7 @@ function NewKeyDialog({ onClose }: { onClose: () => void }) {
               setMade(await createKey(id, name.trim()));
               await qc.invalidateQueries({ queryKey: keysQuery(id).queryKey });
             } catch (err) {
-              setError((err as Error).message);
+              setError(errorText(err));
             } finally {
               setPending(false);
             }
@@ -918,7 +908,7 @@ function AgentsPanel({
       notify(`Revoked ${k.name || "the key"}.`);
       setRevoking(undefined);
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setPending(false);
     }
@@ -951,7 +941,7 @@ function AgentsPanel({
         ) : keys.error ? (
           <div className="wk-pad">
             <p role="alert" className="hf-form-error">
-              {keys.error.message}
+              {errorText(keys.error)}
             </p>
             <Button size="sm" onClick={() => void keys.refetch()}>
               Retry
@@ -977,8 +967,12 @@ function AgentsPanel({
                 lines={
                   <>
                     <span className="hf-mono">{k.tokenPrefix}…</span>
-                    {k.timestamps?.createdAt &&
-                      ` · made ${formatRelative(k.timestamps.createdAt)}`}
+                    {k.timestamps?.createdAt && (
+                      <RelativeTime
+                        value={k.timestamps.createdAt}
+                        prefix=" · made "
+                      />
+                    )}
                     {" · "}
                     {readsLine(data, principal(k))}
                   </>
@@ -1045,9 +1039,12 @@ function AgentsPanel({
       )}
       {revoking && (
         <ConfirmDialog
-          title={`Revoke ${revoking.name || "this key"}?`}
+          title={
+            revoking.name ? `Revoke “${revoking.name}”?` : "Revoke this key?"
+          }
           description="An agent using it stops reaching Helix at once, and its sources go with it."
-          confirmLabel="Revoke"
+          confirmLabel="Revoke key"
+          permanent
           tone="danger"
           pending={pending}
           onConfirm={() => revoke(revoking)}
@@ -1103,7 +1100,7 @@ function RestrictSwitch({
       );
     } catch (e) {
       setShown(restricted);
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setPending(false);
     }
@@ -1138,7 +1135,7 @@ function LiftButton({ member }: { member: WorkspaceMember }) {
       await qc.invalidateQueries({ queryKey: accessQuery(id).queryKey });
       notify(`${name} sees everything again.`);
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setPending(false);
     }
@@ -1202,7 +1199,7 @@ function PeoplePanel({ data }: { data: AccessData }) {
         ) : data.members.error ? (
           <div className="wk-pad">
             <p role="alert" className="hf-form-error">
-              {data.members.error.message}
+              {errorText(data.members.error)}
             </p>
             <Button size="sm" onClick={() => void data.members.refetch()}>
               Retry
@@ -1289,8 +1286,10 @@ function PeoplePanel({ data }: { data: AccessData }) {
                           data-track="access-sources"
                           aria-label={`Sources for ${nameOf(m)}`}
                           // One who can't be confined is given none, but can lose what they hold.
-                          disabled={!can.ok && !holds}
-                          title={can.ok ? undefined : can.why}
+                          disabledReason={
+                            !can.ok && !holds ? can.why : undefined
+                          }
+                          title={can.ok || !holds ? undefined : can.why}
                           onClick={() => setEditing(m)}
                         >
                           Sources
@@ -1373,7 +1372,7 @@ function TeamDialog({
       notify(team ? `Saved ${body.name}.` : `Made ${body.name}.`);
       onClose();
     } catch (err) {
-      setError((err as Error).message);
+      setError(errorText(err));
     } finally {
       setConfirming(false);
       setPending(false);
@@ -1486,7 +1485,7 @@ function TeamsPanel({ data }: { data: AccessData }) {
       notify(`Deleted ${t.name}.`);
       setDeleting(undefined);
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setPending(false);
     }
@@ -1613,9 +1612,10 @@ function TeamsPanel({ data }: { data: AccessData }) {
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${deleting.name}?`}
+          title={`Delete “${deleting.name}”?`}
           description={`Its ${plural(deleting.memberUserIds?.length || 0, "member")} stop reading what it was given. Anyone it restricted stays restricted, reading only what else they hold, until that’s lifted under People.`}
           confirmLabel="Delete team"
+          permanent
           tone="danger"
           pending={pending}
           onConfirm={() => remove(deleting)}
@@ -1735,7 +1735,7 @@ function SourcesPanel({ data }: { data: AccessData }) {
       ) : sources.error ? (
         <div className="wk-pad">
           <p role="alert" className="hf-form-error">
-            {sources.error.message}
+            {errorText(sources.error)}
           </p>
           <Button size="sm" onClick={() => void sources.refetch()}>
             Retry
@@ -1832,7 +1832,7 @@ function AccessTabs() {
         ) : data.failed ? (
           <div className="wk-pad">
             <p role="alert" className="hf-form-error">
-              Couldn’t load who reads what. {data.failed.message}
+              Couldn’t load who reads what. {errorText(data.failed)}
             </p>
             <Button size="sm" onClick={data.retry}>
               Retry

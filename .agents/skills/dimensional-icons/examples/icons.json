@@ -1,0 +1,14 @@
+{
+  "anchor": "camera.png",
+  "anchorObject": "compact rangefinder film camera",
+  "icons": [
+    {"name": "kettle", "object": "electric water kettle"},
+    {"name": "clock", "object": "square bedside alarm clock"},
+    {"name": "radio", "object": "small portable transistor radio with a carry handle"},
+    {"name": "lamp", "object": "small adjustable desk lamp"},
+    {"name": "fan", "object": "small square desk fan on a stand"},
+    {"name": "suitcase", "object": "small leather suitcase"},
+    {"name": "house", "object": "small modern flat-roofed house"},
+    {"name": "calculator", "object": "pocket calculator"}
+  ]
+}

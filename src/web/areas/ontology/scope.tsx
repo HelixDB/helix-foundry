@@ -5,7 +5,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { Outlet, useNavigate, useParams } from "react-router-dom";
+import { Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Shapes } from "lucide-react";
 import type {
@@ -13,13 +13,15 @@ import type {
   ListLoadsResponse,
   ListOntologiesResponse,
 } from "../../../shared/wfe";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import {
   Button,
   ButtonLink,
   EmptyState,
   FilterSelect,
   Page,
+  PageHeader,
+  Skeleton,
   SkeletonText,
   cx,
   usePreview,
@@ -145,20 +147,31 @@ export function useOntologySetup(
 
 export function OntologyScope() {
   const { id: ws } = useWorkspace();
-  const { ontologyId = "" } = useParams();
-  const query = useQuery(ontologyQueries.ontology(ws, ontologyId));
+  const { ontologyId = "" } = useParams(),
+    { pathname } = useLocation();
+  const qc = useQueryClient();
+  // The Ontologies panel's list holds this ontology already (the workspace
+  // waits for it), so its pages render from that row at once while the GET
+  // reads it fresh behind them. One just created and not yet listed waits.
+  const listed = qc
+    .getQueryData<ListOntologiesResponse>(ontologyQueries.list(ws).queryKey)
+    ?.ontologies?.find((x) => x.id === ontologyId);
+  const query = useQuery({
+    ...ontologyQueries.ontology(ws, ontologyId),
+    placeholderData: listed && { ontology: listed },
+  });
   // The loads list, with every load's jobs, is polled while the ontology has
   // a live job or a load is being written or deleted. The end of each job,
   // even one the next job of a chain follows at once, refreshes every read.
+  // It is read beside the ontology, not after it.
   const activeJob = !!query.data?.ontology.activeJob;
   const loads = useQuery({
     ...ontologyQueries.loads(ws, ontologyId),
-    enabled: !!query.data,
+    enabled: !!ontologyId,
     refetchInterval: (q: { state: { data?: ListLoadsResponse } }) =>
       activeJob || q.state.data?.loads?.some(isBusyLoad) ? POLL_MS : false,
   });
-  const qc = useQueryClient(),
-    seen = useRef<{ ontologyId: string; jobs: JobsSeen } | null>(null);
+  const seen = useRef<{ ontologyId: string; jobs: JobsSeen } | null>(null);
   useEffect(() => {
     if (!loads.data) return;
     const jobs = jobsSeen(loads.data.loads),
@@ -175,7 +188,7 @@ export function OntologyScope() {
   // The Ontologies panel's list isn't polled: each fresh read of this
   // ontology (its last load, name and database) replaces its row there, so
   // the row's status dot follows a load as it ends.
-  const fresh = query.data?.ontology;
+  const fresh = query.isPlaceholderData ? undefined : query.data?.ontology;
   useEffect(() => {
     if (!fresh) return;
     qc.setQueryData<ListOntologiesResponse>(
@@ -195,12 +208,36 @@ export function OntologyScope() {
   useEffect(() => {
     if (found && !preview) writeStorage(lastKey(ws), ontologyId);
   }, [found, ws, ontologyId, preview]);
-  if (query.isPending)
+  if (query.isPending) {
+    // Only an ontology the list doesn't hold yet (one just created) waits
+    // here, on its page's header: a listed one renders from its row. The
+    // overview is then most likely wide, its subtitle on two lines; the
+    // Explorer's and Ask's pages have no header.
+    const base = paths.ontology(ontologyId),
+      at = pathname.replace(/\/$/, ""),
+      overview = at === base;
     return (
-      <Page>
+      <Page width={overview ? "wide" : "default"}>
+        {overview ? (
+          <PageHeader
+            breadcrumbs={[{ label: "Ontologies", to: paths.ontologies() }]}
+            loading={{ subtitle: 2, meta: true, actions: true }}
+          />
+        ) : (
+          at.startsWith(base + "/") && (
+            <PageHeader
+              breadcrumbs={[
+                { label: "Ontologies", to: paths.ontologies() },
+                { label: <Skeleton width={96} />, to: base },
+              ]}
+              loading
+            />
+          )
+        )}
         <SkeletonText lines={6} />
       </Page>
     );
+  }
   if (!query.data)
     return (
       <Page width="narrow">
@@ -214,7 +251,7 @@ export function OntologyScope() {
           text={
             query.error instanceof ApiError && query.error.status === 404
               ? "It may have been deleted, or it belongs to another workspace."
-              : query.error?.message
+              : errorText(query.error)
           }
           action={
             <span className="on-card-actions">
@@ -263,6 +300,7 @@ export function OntologyPicker({
   return (
     <FilterSelect
       label="Ontology"
+      compactLabel
       className={cx("ex-load-picker", className)}
       value={o}
       onChange={(id) => navigate(to(id))}

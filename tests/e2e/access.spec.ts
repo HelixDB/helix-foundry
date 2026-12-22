@@ -158,8 +158,8 @@ test("an agent's key reads the ontologies its sources cover", async ({
   // Revoked, it goes with its sources.
   await page.getByRole("button", { name: "Revoke Billing bot" }).click();
   await page
-    .getByRole("dialog", { name: "Revoke Billing bot?" })
-    .getByRole("button", { name: "Revoke" })
+    .getByRole("dialog", { name: "Revoke “Billing bot”?" })
+    .getByRole("button", { name: "Revoke key" })
     .click();
   await expect(page.getByRole("listitem", { name: "Billing bot" })).toHaveCount(
     0,
@@ -765,7 +765,7 @@ test("someone whose sources hold part of an ontology reads that part", async ({
   );
   await expect(
     as.getByText(
-      "You can’t sort by Customer id: only part of it is in the sources shared with you.",
+      "You can’t sort by customer ID: only part of it is in the sources shared with you.",
     ),
   ).toBeVisible();
   await expect(as.getByText("The first 64 records you can read")).toBeVisible();
@@ -775,7 +775,7 @@ test("someone whose sources hold part of an ontology reads that part", async ({
   );
   await expect(
     as.getByText(
-      "You can’t filter by Customer id: only part of it is in the sources shared with you.",
+      "You can’t filter by customer ID: only part of it is in the sources shared with you.",
     ),
   ).toBeVisible();
   await expect(customers).toHaveCount(0);
@@ -1132,7 +1132,7 @@ test("the Analyst's threads say why they can't be read, with a retry", async ({
   // The earlier questions are under Settled, which shows while they fail.
   await threads.getByRole("button", { name: /^Settled/ }).click();
   await expect(threads.getByRole("alert")).toContainText(
-    "Couldn’t read the earlier questions: the questions couldn't be read",
+    "Couldn’t read the earlier questions. The questions couldn't be read.",
     { timeout: 15_000 },
   );
   refuse = false;
@@ -1263,8 +1263,11 @@ test("a member who reads databases is given no sources, on their own or by a tea
   await signIn(page);
   await page.goto("/settings/access?tab=people");
   const button = page.getByRole("button", { name: "Sources for Alan Turing" });
+  // Off, it stays focusable and says why, to a keyboard and a reader too.
   await expect(button).toBeDisabled();
-  await expect(button).toHaveAttribute("title", /outside Foundry/);
+  await expect(button).toHaveAccessibleDescription(/outside Foundry/);
+  await button.focus();
+  await expect(button).toBeFocused();
   // Through a team: the grant is refused, with why.
   await page.goto("/settings/access?tab=teams");
   await page.getByRole("button", { name: "New team" }).click();
@@ -1281,7 +1284,7 @@ test("a member who reads databases is given no sources, on their own or by a tea
     .getByRole("button", { name: "Save and restrict" })
     .click();
   await expect(sources.getByRole("alert")).toContainText(
-    "a member of this team can write a project",
+    "A member of this team can write a project",
   );
 });
 
@@ -1427,7 +1430,7 @@ test("asks before a change that would cut a grantee off", async ({ page }) => {
     .getByRole("button", { name: "Make current" })
     .click();
   const warning = page.getByRole("dialog", {
-    name: "Some people will stop reading",
+    name: /\? Some people stop reading$/,
   });
   await expect(
     warning.getByRole("list", { name: "Who stops reading" }),
@@ -1435,13 +1438,16 @@ test("asks before a change that would cut a grantee off", async ({ page }) => {
   await warning.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByText("Version 2 is now current.")).toHaveCount(0);
 
-  // Continue makes it current; loading it asks again.
+  // Its own verb makes it current; loading it asks again.
   await page.getByRole("button", { name: "Make current" }).click();
   await page
     .getByRole("dialog", { name: "Make version 2 current?" })
     .getByRole("button", { name: "Make current" })
     .click();
-  await warning.getByRole("button", { name: "Continue" }).click();
+  await expect(warning).toHaveAccessibleName(
+    "Make v2 current? Some people stop reading",
+  );
+  await warning.getByRole("button", { name: "Make v2 current" }).click();
   await expect(page.getByText("Version 2 is now current.")).toBeVisible();
   await page.goto(O);
   await page.getByRole("button", { name: "Load data" }).first().click();
@@ -1490,7 +1496,7 @@ test("asks before making an older load current cuts a grantee off", async ({
   };
   await setCurrent();
   const warning = page.getByRole("dialog", {
-    name: "Some people will stop reading",
+    name: /\? Some people stop reading$/,
   });
   await expect(
     warning.getByRole("list", { name: "Who stops reading" }),
@@ -1498,7 +1504,7 @@ test("asks before making an older load current cuts a grantee off", async ({
   await warning.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByText("v2 is the current load")).toHaveCount(0);
   await setCurrent();
-  await warning.getByRole("button", { name: "Continue" }).click();
+  await warning.getByRole("button", { name: "Set v2 current" }).click();
   await expect(page.getByText("v2 is the current load")).toBeVisible();
 });
 
@@ -1516,7 +1522,7 @@ test("says who would keep part of what a change takes", async ({ page }) => {
     .getByRole("button", { name: "Delete connection" })
     .click();
   const warning = page.getByRole("dialog", {
-    name: "Some people will stop reading",
+    name: /\? Some people stop reading$/,
   });
   await expect(
     warning.getByRole("list", { name: "Who stops reading" }),

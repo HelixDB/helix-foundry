@@ -2,30 +2,32 @@ import "./audit.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Copy, Download, FileJson, FileSpreadsheet, X } from "lucide-react";
+import { Download, FileJson, FileSpreadsheet, X } from "lucide-react";
 import { LOCAL, SELF_HOSTED } from "../../../shared/deployment";
 import type { FoundryAuditEvent } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
 import {
+  CopyButton,
   Button,
   DataGrid,
+  DateRangeFilter,
+  dayOf,
   Dialog,
   DropdownMenu,
   FilterBar,
   FilterSelect,
-  IconButton,
   KeyValue,
   MenuItem,
   Panel,
+  RelativeTime,
   Tag,
   formatDate,
   formatNumber,
-  formatRelative,
   plural,
-  useNow,
   type GridColumn,
+  NoValue,
 } from "../../kit";
-import { canManage, useWorkspace } from "../../ui";
+import { canManage, useWorkspace, LoadFailed } from "../../ui";
 import { automationQueries } from "../automations/queries";
 import { keysQuery } from "./access-api";
 import { auditQuery, exportAudit } from "./audit-api";
@@ -65,6 +67,7 @@ import {
 } from "./audit-model";
 import { membersQuery } from "./members";
 import { ProGate, isProRequired } from "./pro-gate";
+import { errorText } from "../../api";
 
 // Settings › Security's audit log: who changed what in the workspace, newest first,
 // owners' and admins' only. Its filters live in the URL (audit-model.ts
@@ -145,8 +148,7 @@ export function AuditTab() {
 function AuditLog() {
   const { id, name } = useWorkspace(),
     ws = id,
-    names = useAuditNames(),
-    now = useNow(60_000);
+    names = useAuditNames();
   const [params, setParams] = useSearchParams();
   const filters = useMemo(() => readFilters(params), [params]);
   // Each change reads the filters from the URL as it is when it applies,
@@ -195,13 +197,9 @@ function AuditLog() {
       key: "time",
       label: "Time",
       type: "string",
-      width: 100,
+      width: 96,
       sortable: false,
-      render: (e) => (
-        <span title={e.time && formatDate(e.time)}>
-          {e.time ? formatRelative(e.time, now) : "—"}
-        </span>
-      ),
+      render: (e) => (e.time ? <RelativeTime value={e.time} /> : <NoValue />),
     },
     {
       key: "actor",
@@ -223,15 +221,19 @@ function AuditLog() {
       key: "action",
       label: "Action",
       type: "string",
-      width: 240,
+      width: 200,
+      grow: true,
       sortable: false,
-      render: (e) => <span title={actionLabel(e)}>{actionLabel(e)}</span>,
+      render: (e) => actionLabel(e),
     },
     {
       key: "resource",
       label: "Resource",
       type: "string",
-      width: 190,
+      width: 200,
+      grow: true,
+      // A phone keeps when, who and what; the event's dialog has the rest.
+      hideBelow: 640,
       sortable: false,
       render: (e) => {
         const to = resourcePath(e),
@@ -239,11 +241,9 @@ function AuditLog() {
         return (
           <span className="wk-audit-cell" title={label}>
             {to ? (
-              <Link to={to} onClick={(ev) => ev.stopPropagation()}>
-                {label}
-              </Link>
+              <Link to={to}>{label}</Link>
             ) : (
-              <span>{label || "—"}</span>
+              <span>{label || <NoValue />}</span>
             )}
             <small>
               {
@@ -260,7 +260,8 @@ function AuditLog() {
       key: "area",
       label: "Area",
       type: "string",
-      width: 110,
+      width: 120,
+      hideBelow: 760,
       sortable: false,
       render: (e) => (
         <Tag>{AREA_LABELS[e.area || "FOUNDRY_AUDIT_AREA_UNSPECIFIED"]}</Tag>
@@ -339,10 +340,10 @@ function AuditLog() {
               <DropdownMenu
                 label="Export"
                 align="end"
-                triggerClassName="hf-btn hf-btn--secondary hf-btn--sm"
+                triggerClassName="hf-btn hf-btn--secondary hf-btn--md"
                 trigger={
                   <>
-                    <Download size={14} aria-hidden />
+                    <Download size={15} aria-hidden />
                     Export
                   </>
                 }
@@ -419,27 +420,13 @@ function AuditLog() {
             })),
           ]}
         />
-        <label className="hf-filter-select wk-audit-day">
-          <span>From</span>
-          <input
-            type="date"
-            aria-label="From"
-            value={filters.from || ""}
-            min={historyStarts?.slice(0, 10)}
-            max={filters.to}
-            onChange={(e) => update((f) => ({ ...f, from: e.target.value }))}
-          />
-        </label>
-        <label className="hf-filter-select wk-audit-day">
-          <span>To</span>
-          <input
-            type="date"
-            aria-label="To"
-            value={filters.to || ""}
-            min={filters.from}
-            onChange={(e) => update((f) => ({ ...f, to: e.target.value }))}
-          />
-        </label>
+        <DateRangeFilter
+          label="Date"
+          value={{ from: filters.from || "", to: filters.to || "" }}
+          // Free reads from a moment: its day, where the viewer is.
+          min={historyStarts && dayOf(new Date(historyStarts))}
+          onChange={({ from, to }) => update((f) => ({ ...f, from, to }))}
+        />
         {resource?.id && (
           <Button
             size="sm"
@@ -469,21 +456,22 @@ function AuditLog() {
       >
         {list.error ? (
           <div className="wk-pad">
-            <p role="alert" className="hf-form-error">
-              Couldn’t load the audit log. {list.error.message}
-            </p>
-            <Button size="sm" onClick={() => void list.refetch()}>
-              Retry
-            </Button>
+            <LoadFailed
+              what="the audit log"
+              error={list.error}
+              retry={list.refetch}
+            />
           </div>
         ) : (
           <div data-replay-block>
             <DataGrid<FoundryAuditEvent>
+              className="wk-audit-grid"
               label="Audit log"
               rows={events}
               columns={columns}
               getRowKey={(e) => e.id}
               onRowClick={setOpen}
+              typeIcons={false}
               rowHeight={48}
               maxHeight={640}
               loading={list.isPending}
@@ -535,20 +523,16 @@ function AuditLog() {
 // An id in the event's dialog, with a button that copies it, named by what
 // it copies ("Copy event ID").
 function CopyableId({ value, name }: { value: string; name: string }) {
-  const { notify } = useWorkspace();
   return (
     <span className="wk-audit-id">
       <span>{value}</span>
-      <IconButton
+      <CopyButton
         size="sm"
-        icon={Copy}
-        label={`Copy ${name}`}
-        onClick={() =>
-          void navigator.clipboard
-            .writeText(value)
-            .then(() => notify("Copied"))
-            .catch(() => notify("Couldn’t copy", true))
-        }
+        variant="ghost"
+        text={value}
+        what={`the ${name}`}
+        aria-label={`Copy ${name}`}
+        title={`Copy ${name}`}
       />
     </span>
   );
@@ -575,7 +559,11 @@ function EventDialog({
   return (
     <Dialog
       title={actionLabel(e)}
-      description={e.time && formatDate(e.time)}
+      description={
+        e.time &&
+        formatDate(e.time, true, { year: "always", zone: true, seconds: true })
+      }
+      initialFocus="heading"
       size="lg"
       onClose={onClose}
       footer={
@@ -649,7 +637,7 @@ function EventDialog({
             ...(e.actor?.automationRunId
               ? [
                   {
-                    label: "Automation run",
+                    label: "Agent run",
                     value: run ? (
                       <Link to={run}>Open the run</Link>
                     ) : (
@@ -694,7 +682,9 @@ function EventDialog({
               value: <CopyableId value={e.id} name="event ID" />,
             },
             ...Object.entries(e.fields || {}).map(([k, v]) => ({
-              label: fieldLabel(k),
+              // A label starts as a sentence does (fieldLabel's words are
+              // also read mid-sentence).
+              label: fieldLabel(k).replace(/^./, (c) => c.toUpperCase()),
               value: v,
               mono: true,
             })),
@@ -794,7 +784,7 @@ function ExportDialog({
       .catch((e: unknown) => {
         if (stop.signal.aborted) return;
         if (isProRequired(e)) done.current(true);
-        else setError((e as Error).message);
+        else setError(errorText(e));
       });
     return () => stop.abort();
     // One export per dialog: what it was opened with.

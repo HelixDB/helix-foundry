@@ -1,15 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { FileText } from "lucide-react";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import {
   ButtonLink,
   EmptyState,
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
   SkeletonText,
-  formatDate,
-  formatRelative,
 } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
@@ -58,7 +57,7 @@ export function SharedDocumentPage({ documentId }: { documentId: string }) {
           text={
             doc.error instanceof ApiError && doc.error.status === 404
               ? "The load shared with you doesn’t hold it."
-              : doc.error?.message
+              : errorText(doc.error)
           }
           action={<ButtonLink to={paths.ask(o)}>Ask</ButtonLink>}
         />
@@ -78,9 +77,7 @@ export function SharedDocumentPage({ documentId }: { documentId: string }) {
         meta={
           <>
             <span>{formatBytes(d.sizeBytes)}</span>
-            <span title={formatDate(d.createdAt)}>
-              Uploaded {formatRelative(d.createdAt || "")}
-            </span>
+            <RelativeTime value={d.createdAt || ""} prefix="Uploaded " />
           </>
         }
       />

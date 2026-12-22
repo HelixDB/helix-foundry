@@ -1,6 +1,6 @@
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Cable, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { paths } from "../../paths";
 import { RefreshFailed, canManage, useWorkspace } from "../../ui";
 import {
@@ -17,6 +17,7 @@ import { SlackTab } from "../workspace/slack";
 import { connectorsQuery } from "./data-api";
 import { connectionsIn } from "./model";
 import { ConnectionsGrid, connectionRow } from "./overview";
+import { errorText } from "../../api";
 
 // /data/slack: Slack in one place. Its connections, which sync its
 // channels into Foundry (owners and admins connect one at
@@ -66,15 +67,14 @@ export function SlackPage() {
             <EmptyState
               size="sm"
               title="Couldn’t load your connections"
-              text={connectors.error?.message}
+              text={errorText(connectors.error)}
               action={
                 <Button onClick={() => void connectors.refetch()}>Retry</Button>
               }
             />
           ) : !rows.length ? (
             <EmptyState
-              size="sm"
-              icon={Cable}
+              illustration="slack"
               title="Slack isn’t connected"
               text={
                 manage

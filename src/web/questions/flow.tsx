@@ -11,6 +11,7 @@ import {
 import { ArrowLeft, ArrowRight, Check, PenLine, Send } from "lucide-react";
 import type { AgentQuestionAnswer } from "../../shared/wfe";
 import { Button, Tag, cx, usePreview } from "../kit";
+import { composing } from "../ui";
 import {
   MAX_OWN,
   answerText,
@@ -327,7 +328,7 @@ function Step({
         }
         onChange={(e) => act({ type: "write", text: e.target.value })}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+          if (e.key === "Enter" && !e.shiftKey && !composing(e)) {
             e.preventDefault();
             next();
           }

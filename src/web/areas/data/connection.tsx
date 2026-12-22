@@ -15,8 +15,15 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { SELF_HOSTED } from "../../../shared/deployment";
-import type { Connector, ConnectorSync } from "../../../shared/wfe";
-import { ApiError, sentence } from "../../api";
+import type {
+  Connector,
+  ConnectorResponse,
+  ConnectorSync,
+  ConnectorSyncResponse,
+  ListConnectorSyncsResponse,
+  ListConnectorsResponse,
+} from "../../../shared/wfe";
+import { ApiError, sentence, errorText } from "../../api";
 import { paths } from "../../paths";
 import {
   Loading,
@@ -29,8 +36,8 @@ import {
   Button,
   ButtonLink,
   ConfirmDialog,
-  Dialog,
   DataGrid,
+  Dialog,
   DropdownMenu,
   EmptyState,
   KeyValue,
@@ -38,7 +45,9 @@ import {
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
   Section,
+  Skeleton,
   SkeletonText,
   SourceLogo,
   StatusBadge,
@@ -50,6 +59,7 @@ import {
   plural,
   useNow,
   type KeyValueItem,
+  NoValue,
 } from "../../kit";
 import { documentSetQueries } from "../documents/documents-api";
 import { readersText } from "../documents/model";
@@ -73,6 +83,7 @@ import {
   connectorQuery,
   connectorSyncQuery,
   connectorSyncsQuery,
+  connectorsQuery,
   deleteConnector,
   syncConnector,
 } from "./data-api";
@@ -116,10 +127,8 @@ import {
 import { accountLine, needsSignIn } from "./sign-ins";
 
 const crumbs = [{ label: "Connectors", to: paths.data() }];
-// The kit's grid widens every column to its widest one, so the sync history
-// gives all four the same width: together they fill the panel at 1440px,
-// beside the Connectors panel.
-const COL = 120;
+// The sync history's columns; Details takes what the panel has left.
+const COL = 108;
 
 // What a connector's settings say, never its credential: one connected by
 // signing in says whose access it reads with instead, and for GitHub where
@@ -829,8 +838,14 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     // A stuck sync's poll returns the same sync, which renders nothing:
     // the clock ages its "Last progress" instead.
     now = useNow(15_000);
+  // The list that linked here holds this connection already: the page
+  // renders from its row while the GET reads it fresh.
+  const listed = qc
+    .getQueryData<ListConnectorsResponse>(connectorsQuery(id).queryKey)
+    ?.connectors?.find((c) => c.id === connectorId);
   const connector = useQuery({
       ...connectorQuery(id, connectorId),
+      placeholderData: listed && { connector: listed },
       // Through Helix's Slack app, its backfill moves on by itself.
       refetchInterval: (q) =>
         q.state.data?.connector.slackStatus?.backfill ? 15_000 : false,
@@ -848,6 +863,42 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
   const current: ConnectorSync | null | undefined =
     polled.data && polled.data.sync.id === last?.id ? polled.data.sync : last;
   const live = isLiveSync(current);
+  // A sync as the WFE just answered it goes into the connection (as its
+  // last sync, when it is that one or `latest`), its history and its own
+  // read at once, so Sync now and Cancel sync show without waiting for
+  // those to be read again.
+  const showSync = (sync: ConnectorSync, latest: boolean) => {
+    qc.setQueryData<ConnectorResponse>(
+      connectorQuery(id, connectorId).queryKey,
+      (d) =>
+        d && (latest || d.connector.lastSync?.id === sync.id)
+          ? { ...d, connector: { ...d.connector, lastSync: sync } }
+          : d,
+    );
+    qc.setQueryData<ListConnectorSyncsResponse>(
+      connectorSyncsQuery(id, connectorId).queryKey,
+      (d) => {
+        if (!d) return d;
+        const syncs = d.syncs || [];
+        return {
+          ...d,
+          syncs: syncs.some((x) => x.id === sync.id)
+            ? syncs.map((x) => (x.id === sync.id ? sync : x))
+            : [sync, ...syncs],
+        };
+      },
+    );
+    qc.setQueryData<ConnectorSyncResponse>(
+      connectorSyncQuery(id, sync.id).queryKey,
+      { sync },
+    );
+  };
+  const syncNow = () =>
+    action.run(async () => {
+      const r = await syncConnector(id, connectorId, "connection");
+      showSync(r.sync, true);
+      return r;
+    }, "Sync queued");
   // Each polled status change refreshes the history; the end of the sync
   // refreshes the connector, its tables and its sets too.
   const polledStatus = polled.data?.sync.status;
@@ -896,7 +947,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     ontologyName,
   );
   useEffect(() => {
-    if (signIn.error) notify(signIn.error.message, true);
+    if (signIn.error) notify(errorText(signIn.error), true);
   }, [signIn.error]);
   // Leaves the page before the deleted connection is refetched as missing.
   const remove = async () => {
@@ -916,12 +967,17 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       notify("Connection deleted");
     } catch (e) {
       setDeleting("confirm");
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     }
   };
   if (connector.isPending)
     return (
       <Page>
+        <PageHeader
+          breadcrumbs={crumbs}
+          icon={<Skeleton width={42} height={42} radius={8} />}
+          loading={{ subtitle: 1, meta: true, actions: manage }}
+        />
         <SkeletonText lines={4} />
       </Page>
     );
@@ -934,14 +990,14 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
           <EmptyState
             icon={Cable}
             title="This connection no longer exists"
-            text={connector.error.message}
+            text={errorText(connector.error)}
             action={<ButtonLink to={paths.data()}>All data</ButtonLink>}
           />
         ) : (
           <EmptyState
             icon={Cable}
             title="Couldn’t load this connection"
-            text={connector.error?.message}
+            text={errorText(connector.error)}
             action={
               <Button onClick={() => void connector.refetch()}>Retry</Button>
             }
@@ -1018,10 +1074,10 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
             <SlackStatusLine connector={c} />
             {cdc && <span title={cdc.detail || undefined}>{cdc.label}</span>}
             {progress && <span>{progress}</span>}
-            {refreshed && <span>Synced {formatRelative(refreshed)}</span>}
+            {refreshed && <RelativeTime value={refreshed} prefix="Synced " />}
             {current?.status === "CONNECTOR_SYNC_STATUS_FAILED" &&
               current.finishedAt && (
-                <span>Failed {formatRelative(current.finishedAt)}</span>
+                <RelativeTime value={current.finishedAt} prefix="Failed " />
               )}
           </>
         }
@@ -1054,12 +1110,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                         ? "Syncs what the gateway has already sent; it doesn’t make the gateway push"
                         : undefined
                     }
-                    onClick={() =>
-                      action.run(
-                        () => syncConnector(id, c.id, "connection"),
-                        "Sync queued",
-                      )
-                    }
+                    onClick={() => void syncNow()}
                   >
                     {live ? "Syncing…" : "Sync now"}
                   </Button>
@@ -1082,12 +1133,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                   <MenuItem
                     icon={RefreshCw}
                     disabled={action.pending}
-                    onSelect={() =>
-                      action.run(
-                        () => syncConnector(id, c.id, "connection"),
-                        "Sync queued",
-                      )
-                    }
+                    onSelect={() => void syncNow()}
                   >
                     Sync now
                   </MenuItem>
@@ -1188,12 +1234,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                     icon={RefreshCw}
                     pending={action.pending}
                     disabled={live}
-                    onClick={() =>
-                      action.run(
-                        () => syncConnector(id, c.id, "connection"),
-                        "Sync queued",
-                      )
-                    }
+                    onClick={() => void syncNow()}
                   >
                     Sync now
                   </Button>
@@ -1228,6 +1269,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
             onRowClick={(r) => setShownSync(r.id)}
             maxHeight={360}
             emptyText="No syncs yet."
+            typeIcons={false}
             columns={[
               {
                 key: "status",
@@ -1247,8 +1289,12 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                 type: "timestamp",
                 width: COL,
                 render: (r) => (
-                  <span className="dc-clip" title={formatDate(r.createdAt)}>
-                    {r.createdAt ? formatRelative(r.createdAt) : "—"}
+                  <span className="dc-clip">
+                    {r.createdAt ? (
+                      <RelativeTime value={r.createdAt} />
+                    ) : (
+                      <NoValue />
+                    )}
                   </span>
                 ),
               },
@@ -1266,22 +1312,21 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                       {formatNumber(r.rowsSynced)}
                     </span>
                   ) : (
-                    "—"
+                    <NoValue />
                   ),
               },
               {
                 key: "error",
                 label: "Details",
                 width: COL,
+                grow: true,
+                // On a phone a sync's row opens its details.
+                hideBelow: 480,
                 sortable: false,
                 render: (r) => {
                   const shown = r.id === current?.id ? current : r;
                   const text = syncProgress(shown, now) || syncSummary(shown);
-                  return (
-                    <span className="dc-clip" title={text}>
-                      {text}
-                    </span>
-                  );
+                  return text;
                 },
               },
             ]}
@@ -1437,7 +1482,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                 />
               ) : kinds.error ? (
                 <p role="alert" className="error-box">
-                  {kinds.error.message}
+                  {errorText(kinds.error)}
                 </p>
               ) : (
                 <Loading />
@@ -1457,19 +1502,20 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
           pending={action.pending}
           onCancel={() => setCancelling(null)}
           onConfirm={async () => {
-            await action.run(
-              () => cancelSyncs(id, c.kind || "", toCancel),
-              "Sync cancelled",
-            );
+            await action.run(async () => {
+              for (const sync of await cancelSyncs(id, c.kind || "", toCancel))
+                showSync(sync, false);
+            }, "Sync cancelled");
             setCancelling(null);
           }}
         />
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${name}?`}
+          title={`Delete “${name}”?`}
           description={`Foundry stops syncing it, and its tables${own.length ? " and documents" : ""} leave this workspace’s data. The source itself is not changed.${mappedBy.length ? ` ${mapsTablesText(mappedBy)}: ${mappedBy.length === 1 ? "its" : "their"} loads and automatic refreshes then fail, naming the tables, until ${mappedBy.length === 1 ? "the version is" : "the versions are"} revised to stop mapping them; the current load serves on meanwhile.` : ""}`}
           confirmLabel="Delete connection"
+          permanent
           tone="danger"
           pending={deleting === "pending"}
           onCancel={() => setDeleting(null)}

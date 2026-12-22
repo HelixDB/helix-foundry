@@ -5,9 +5,9 @@ import type {
   AgentThreadResponse,
   AgentTurnResponse,
 } from "../../../shared/wfe";
-import { ApiError, sentence } from "../../api";
-import { Button, IconButton, cx } from "../../kit";
-import { useWorkspace } from "../../ui";
+import { ApiError, errorText } from "../../api";
+import { Button, IconButton, cx, useDelayedFlag } from "../../kit";
+import { composing, useWorkspace } from "../../ui";
 import { MAX_MESSAGE, agentRefusal, type QueuedMessage } from "./model";
 import { PromptInput } from "./prompt-input";
 import { editQueuedMessage, removeQueuedMessage } from "./queries";
@@ -89,19 +89,17 @@ export function MessageQueue({
             key={m.key}
             className={cx("ag-queued", m.kind === "sending" && "is-sending")}
           >
-            <p className="ag-queued-text">
-              <span className="ag-queued-label">
-                {m.kind === "sending" ? (
-                  <>
-                    <LoaderCircle size={11} className="hf-spin" aria-hidden />
-                    Sending
-                  </>
-                ) : (
-                  `Queued · ${i + 1}`
-                )}
-              </span>{" "}
-              {m.text}
-            </p>
+            <span className="ag-queued-label">
+              {m.kind === "sending" ? (
+                <>
+                  <SendingMark />
+                  Sending
+                </>
+              ) : (
+                `Queued · ${i + 1}`
+              )}
+            </span>{" "}
+            <p className="ag-queued-text">{m.text}</p>
             {m.kind === "held" && (
               <span className="ag-queued-acts">
                 <IconButton
@@ -124,7 +122,7 @@ export function MessageQueue({
                       notify(
                         e instanceof ApiError && e.code === 9
                           ? STARTED
-                          : sentence((e as Error).message),
+                          : errorText(e),
                         !(e instanceof ApiError && e.code === 9),
                       );
                     }
@@ -168,7 +166,7 @@ function QueueEditor({
     try {
       await onSave(draft.trim());
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
       setSaving(false);
     }
   };
@@ -188,11 +186,7 @@ function QueueEditor({
             e.preventDefault();
             e.stopPropagation();
             onCancel();
-          } else if (
-            e.key === "Enter" &&
-            !e.shiftKey &&
-            !e.nativeEvent.isComposing
-          ) {
+          } else if (e.key === "Enter" && !e.shiftKey && !composing(e)) {
             e.preventDefault();
             void save();
           }
@@ -221,5 +215,19 @@ function QueueEditor({
         </Button>
       </div>
     </li>
+  );
+}
+
+// The word shows at once; its spinner holds its place for 300ms, so a send
+// that lands at once never flashes one.
+function SendingMark() {
+  const shown = useDelayedFlag(true);
+  return (
+    <LoaderCircle
+      size={11}
+      className="hf-spin"
+      aria-hidden
+      style={shown ? undefined : { visibility: "hidden" }}
+    />
   );
 }

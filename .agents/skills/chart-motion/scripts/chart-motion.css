@@ -1,0 +1,114 @@
+/* chart-motion.css — the quiet foundation for charts that move: hairline grids, muted tabular tick
+   labels, 2 px lines with round joins, a soft area, a crosshair guide with ringed dots, a tooltip that
+   reads value first, legend chips that dim instead of disappearing, rolling number slots and a live
+   dot. Pair it with chart-motion.js. Every token reads a shadcn-style variable first (--foreground,
+   --muted-foreground, --background, --popover, --chart-1…5, --radius, --ease-out), so a project that has
+   them gets its own look with no edits. Dark mode follows a .dark class, or the system setting when
+   the page has no theme class. */
+
+:where(:root, .light, .dark) {
+  --cm-font: inherit;
+  --cm-ink: var(--foreground, oklch(0.175 0 0));
+  --cm-muted: var(--muted-foreground, oklch(0.538 0 0));
+  --cm-surface: var(--card, var(--background, oklch(1 0 0)));
+  --cm-popover: var(--popover, oklch(0.998 0 0));
+  --cm-line: color-mix(in oklab, var(--cm-ink) 8%, transparent);           /* gridlines */
+  --cm-axis: color-mix(in oklab, var(--cm-ink) 14%, transparent);          /* the zero line */
+  --cm-guide: color-mix(in oklab, var(--cm-ink) 28%, transparent);         /* the crosshair */
+  --cm-1: var(--chart-1, var(--option-blue, oklch(0.56 0.18 258)));       /* categorical, in this order */
+  --cm-2: var(--chart-2, var(--option-orange, oklch(0.72 0.16 70)));
+  --cm-3: var(--chart-3, var(--option-green, oklch(0.6 0.13 165)));
+  --cm-4: var(--chart-4, oklch(0.62 0.2 300));
+  --cm-5: var(--chart-5, oklch(0.62 0.19 16));
+  --cm-good: var(--option-green, oklch(0.6 0.13 165));
+  --cm-bad: var(--destructive, oklch(0.577 0.245 27.325));
+  --cm-radius: var(--radius, 0.625rem);
+  --cm-out: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  --cm-tip-shadow: 0 0 0 1px var(--cm-line), 0 1px 2px rgb(0 0 0 / .04), 0 10px 28px -10px rgb(0 0 0 / .18);
+}
+.dark {
+  --cm-ink: var(--foreground, oklch(0.985 0 0));
+  --cm-muted: var(--muted-foreground, oklch(0.708 0 0));
+  --cm-surface: var(--card, rgb(17 17 17));
+  --cm-popover: var(--popover, rgb(26 26 26));
+  --cm-1: var(--chart-1, var(--option-blue, oklch(0.64 0.16 258)));
+  --cm-2: var(--chart-2, var(--option-orange, oklch(0.66 0.15 70)));
+  --cm-3: var(--chart-3, var(--option-green, oklch(0.66 0.14 163)));
+  --cm-tip-shadow: 0 0 0 1px oklch(1 0 0 / 8%), 0 12px 32px -10px rgb(0 0 0 / .6);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(.light):not(.dark) {
+    --cm-ink: var(--foreground, oklch(0.985 0 0)); --cm-muted: var(--muted-foreground, oklch(0.708 0 0));
+    --cm-surface: var(--card, rgb(17 17 17)); --cm-popover: var(--popover, rgb(26 26 26));
+    --cm-tip-shadow: 0 0 0 1px oklch(1 0 0 / 8%), 0 12px 32px -10px rgb(0 0 0 / .6);
+  }
+}
+
+/* the chart: numbers in tabular figures, so a changing value never shifts its neighbours */
+.cm-chart { position: relative; font-family: var(--cm-font); font-variant-numeric: tabular-nums; -webkit-tap-highlight-color: transparent; }
+.cm-chart svg { display: block; overflow: visible; touch-action: pan-y; }
+.cm-chart svg:focus { outline: none; }
+.cm-chart svg:focus-visible { outline: 2px solid var(--ring, var(--cm-1)); outline-offset: 4px; border-radius: 4px; }
+
+/* axes: recessive. Gridlines are hairlines, labels 11 px muted, the zero line a step darker */
+.cm-axis text { fill: var(--cm-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.cm-grid { stroke: var(--cm-line); stroke-width: 1; shape-rendering: crispEdges; vector-effect: non-scaling-stroke; }
+.cm-grid.cm-zero { stroke: var(--cm-axis); }
+.cm-tick { will-change: transform, opacity; }
+
+/* marks: 2 px lines, round joins; the stroke never scales with a transform (rescale, live data) */
+.cm-line { fill: none; stroke: var(--cm-1); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.cm-line.cm-ghost { stroke: var(--cm-muted); stroke-width: 1.5; stroke-dasharray: 2 4; opacity: .55; }
+.cm-area { stroke: none; }
+.cm-bar { fill: var(--cm-1); }
+.cm-s1 { --cm-c: var(--cm-1); } .cm-s2 { --cm-c: var(--cm-2); } .cm-s3 { --cm-c: var(--cm-3); } .cm-s4 { --cm-c: var(--cm-4); } .cm-s5 { --cm-c: var(--cm-5); }
+.cm-line[class*="cm-s"] { stroke: var(--cm-c); } .cm-bar[class*="cm-s"] { fill: var(--cm-c); }
+
+/* the end-of-line dot and the crosshair dots: a 2 px ring of the surface keeps them off the line */
+.cm-dot { fill: var(--cm-c, var(--cm-1)); stroke: var(--cm-surface); stroke-width: 2; paint-order: stroke; }
+.cm-guide { stroke: var(--cm-guide); stroke-width: 1; shape-rendering: crispEdges; pointer-events: none; }
+.cm-hair { pointer-events: none; }
+
+/* the tooltip: value first (strong), name second (muted), a short line key in the series colour */
+.cm-tip { position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; min-width: 148px; padding: 8px 10px 9px;
+  border-radius: calc(var(--cm-radius) - 2px); background: var(--cm-popover); color: var(--cm-ink); box-shadow: var(--cm-tip-shadow);
+  font-size: 12px; line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; will-change: transform, opacity; }
+.cm-tip-head { color: var(--cm-muted); font-size: 11px; line-height: 14px; margin-bottom: 6px; }
+.cm-tip-row { display: flex; align-items: center; gap: 8px; } .cm-tip-row + .cm-tip-row { margin-top: 4px; }
+.cm-tip-key { width: 10px; height: 2px; border-radius: 1px; background: var(--cm-c, var(--cm-1)); flex: none; }
+.cm-tip-name { color: var(--cm-muted); margin-right: auto; padding-right: 12px; }
+.cm-tip-value { font-weight: 500; }
+
+/* legend chips: a hidden series dims its chip and hollows its key; it never leaves the legend */
+.cm-legend { display: flex; flex-wrap: wrap; gap: 6px; }
+.cm-legend [data-series] { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px; border-radius: 8px;
+  color: var(--cm-ink); font-size: 12px; font-weight: 500; cursor: pointer; box-shadow: inset 0 0 0 1px var(--cm-line);
+  transition: opacity 200ms var(--cm-out), background-color 160ms var(--cm-out), box-shadow 160ms var(--cm-out); }
+.cm-legend [data-series]:focus-visible { box-shadow: inset 0 0 0 1px var(--cm-line), 0 0 0 2px var(--ring, var(--cm-1)); }
+.cm-legend .cm-key { width: 10px; height: 10px; border-radius: 3px; background: var(--cm-c, var(--cm-1)); box-shadow: inset 0 0 0 1.5px var(--cm-c, var(--cm-1));
+  transition: background-color 200ms var(--cm-out), box-shadow 200ms var(--cm-out); flex: none; }
+.cm-legend [aria-pressed="false"] { opacity: .5; }
+.cm-legend [aria-pressed="false"] .cm-key { background: transparent; box-shadow: inset 0 0 0 1.5px var(--cm-muted); }
+@media (hover: hover) and (pointer: fine) { .cm-legend [data-series]:hover { background: color-mix(in oklab, var(--cm-ink) 4%, transparent); } }
+
+/* rolling numbers: one slot per character; glyphs leave absolutely so the slot's width can ease */
+.cm-roll { display: inline-flex; white-space: pre; font-variant-numeric: tabular-nums; }
+.cm-slot { position: relative; display: inline-block; white-space: pre; }
+.cm-glyph { display: inline-block; will-change: transform, opacity; }
+.cm-glyph.cm-out { position: absolute; left: 0; top: 0; }
+
+/* the live dot: a halo that breathes, never blinks */
+.cm-live-dot { fill: none; stroke: var(--cm-c, var(--cm-1)); stroke-width: 8; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.cm-live-ring { fill: none; stroke: var(--cm-surface); stroke-width: 12; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.cm-live-halo { fill: none; stroke: var(--cm-c, var(--cm-1)); stroke-linecap: round; vector-effect: non-scaling-stroke; animation: cm-breathe 2000ms cubic-bezier(.4, 0, .6, 1) infinite; }
+@keyframes cm-breathe { 0% { stroke-width: 8px; opacity: .32; } 100% { stroke-width: 26px; opacity: 0; } }
+
+.cm-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-legend [data-series], .cm-legend .cm-key { transition: none; }
+  .cm-live-halo { animation: none; opacity: 0; }
+}
+@media (forced-colors: active) {
+  .cm-line { stroke: CanvasText; } .cm-guide { stroke: Highlight; } .cm-tip { border: 1px solid CanvasText; }
+}

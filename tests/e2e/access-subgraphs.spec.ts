@@ -221,14 +221,14 @@ test("making an unsplit version current says who stops reading, then the grant d
     .getByRole("button", { name: "Make current" })
     .click();
   const confirm = page.getByRole("dialog", {
-    name: "Some people will stop reading",
+    name: "Make v1 current? Some people stop reading",
   });
   await expect(
     confirm.getByRole("list", { name: "Who stops reading" }),
   ).toContainText(
     `Alan Turing stops reading billing of ${NAME}: the version it changes to has no billing, or its subgraphs can’t be read`,
   );
-  await confirm.getByRole("button", { name: "Continue" }).click();
+  await confirm.getByRole("button", { name: "Make v1 current" }).click();
   await expect(page.locator(".hf-toast").last()).toContainText(
     "Version 1 is now current",
   );
@@ -267,7 +267,7 @@ test("a change that gives a subgraph more says who reads more", async ({
     .getByRole("button", { name: "Make current" })
     .click();
   const confirm = page.getByRole("dialog", {
-    name: "Some people will read more",
+    name: "Make v2 current? Some people read more",
   });
   await expect(
     confirm.getByRole("list", { name: "Who reads more" }),
@@ -309,14 +309,14 @@ test("moving the load to the current version checks access first", async ({
   );
   await dialog.getByRole("button", { name: "Reload 1 subgraph" }).click();
   const confirm = page.getByRole("dialog", {
-    name: "Some people will read more",
+    name: "Move the load to v2? Some people read more",
   });
   await expect(
     confirm.getByRole("list", { name: "Who reads more" }),
   ).toContainText(
     `Eve Adler will also read invoices through billing of ${NAME}`,
   );
-  await confirm.getByRole("button", { name: "Continue" }).click();
+  await confirm.getByRole("button", { name: "Move the load to v2" }).click();
   await sent;
   await expect(page.locator(".hf-toast").last()).toContainText(
     "Moving the load to version 2",

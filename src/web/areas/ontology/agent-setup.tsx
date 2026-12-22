@@ -108,7 +108,12 @@ export function AgentSetup({
         }),
       )
       .then(() => notify("Copied the prompt: paste it into your agent."))
-      .catch(() => notify("Couldn’t copy the prompt.", true));
+      .catch(() =>
+        notify(
+          "Couldn’t copy the prompt: allow this site to use the clipboard, then try again.",
+          true,
+        ),
+      );
   const button = (
     <Button
       size="sm"

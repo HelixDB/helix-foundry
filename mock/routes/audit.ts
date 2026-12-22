@@ -155,7 +155,7 @@ const WORKERS: Record<FoundryAuditWorker, string> = {
   accounts: "Accounts",
   graph: "Graph",
   ontology: "Ontology",
-  automations: "Automations",
+  automations: "Agents",
   slack: "Slack",
   agent_hosts: "Founder helpers",
 };

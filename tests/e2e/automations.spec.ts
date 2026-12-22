@@ -123,7 +123,7 @@ test("Settings › Observability counts the agents' runs of the last days, and t
     "SucceededFailedOther (live, cancelled or skipped)",
   );
   await expect(
-    page.getByRole("img", {
+    page.getByRole("table", {
       name: /^Runs by day, .+: 3 runs, 1 succeeded, 1 failed, 1 other\. The busiest day was .+, with 2\.$/,
     }),
   ).toBeVisible();
@@ -981,7 +981,7 @@ test("the Live switch approves a waiting agent and pauses it; spaces are no chan
   await page.getByRole("button", { name: "Delete agent" }).click();
   await page
     .getByRole("dialog", { name: "Delete “Invoice count”?" })
-    .getByRole("button", { name: "Delete" })
+    .getByRole("button", { name: "Delete agent" })
     .click();
   await expect(page).toHaveURL(/\/agents\/new$/);
   await expect(page.getByRole("navigation", { name: "Agents" })).toContainText(
@@ -1241,7 +1241,9 @@ test("emails when reviews wait in the current load: once, again after the count 
     .getByRole("button", { name: "Reject" })
     .first()
     .click();
-  await expect(page.locator(".rv-toast")).toContainText("Rejected.");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Rejected." }),
+  ).toBeVisible();
   await page.goto(`/agents/${id}?tab=runs`);
   await expect(fired).toHaveCount(1);
   await uploadInData(page, [
@@ -1946,4 +1948,63 @@ test("the Timeline lays a run out by branch, and the Workbench shows a Founder s
   await expect(
     inspector(page).getByRole("list", { name: "What it works on" }),
   ).toContainText("Customer contracts");
+});
+
+test("sizes the inspector and the runs list by their edges, keeps them, and leaves the canvas its least width", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page);
+  const id = await make(page, "Widths", [
+    manual,
+    step("tell", "notify", { message: "Hi" }, 150),
+  ]);
+  await page.goto(`/agents/${id}?tab=runs`);
+  const runsList = page.getByRole("complementary", { name: "Its runs" }),
+    side = inspector(page).getByRole("separator", {
+      name: "Resize inspector",
+    }),
+    runs = runsList.getByRole("separator", { name: "Resize runs" }),
+    stage = async () => (await page.locator(".au-stage").boundingBox())!.width,
+    now = async (handle: typeof side) =>
+      Number(await handle.getAttribute("aria-valuenow"));
+  await expect(side).toHaveAttribute("aria-valuenow", "360");
+  await expect(runs).toHaveAttribute("aria-valuenow", "300");
+  await expect(runs).toHaveAttribute("aria-valuetext", "Runs 300 pixels");
+
+  // Each widens to its bound or until the canvas keeps 360px, whichever
+  // comes first: the runs list to its 420, then the inspector short of 560.
+  await runs.focus();
+  await page.keyboard.press("End");
+  await expect(runs).toHaveAttribute("aria-valuenow", "420");
+  await side.focus();
+  await page.keyboard.press("End");
+  await expect.poll(() => now(side)).toBeGreaterThan(360);
+  expect(await now(side)).toBeLessThan(560);
+  expect(await stage()).toBeGreaterThanOrEqual(359);
+
+  // A drag of the runs list's edge follows the pointer; Escape puts it back.
+  const box = (await runs.boundingBox())!,
+    x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 80, y, { steps: 2 });
+  await expect(runs).toHaveAttribute("aria-valuenow", "340");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(runs).toHaveAttribute("aria-valuenow", "420");
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 120, y, { steps: 2 });
+  await page.mouse.up();
+  await expect(runs).toHaveAttribute("aria-valuenow", "300");
+
+  // This browser keeps both; a double-click takes one back to its default.
+  const kept = await now(side);
+  await page.reload();
+  await expect(runs).toHaveAttribute("aria-valuenow", "300");
+  await expect(side).toHaveAttribute("aria-valuenow", String(kept));
+  await side.dblclick();
+  await expect(side).toHaveAttribute("aria-valuenow", "360");
 });

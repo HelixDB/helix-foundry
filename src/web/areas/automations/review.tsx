@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { AutomationSpec, FoundryAutomation } from "../../../shared/wfe";
-import { sentence as asSentence } from "../../api";
+import { errorText } from "../../api";
 import { Button, Dialog } from "../../kit";
 import { useWorkspace } from "../../ui";
 import {
@@ -57,7 +57,7 @@ export const saveRefusal = (e: unknown) =>
     ? "It was changed elsewhere since you opened it. Discard your changes to see it as it is now, then make them again."
     : automationRefusal(e) === "FOUNDRY_AUTOMATION_LIMIT"
       ? "This workspace has as many agents as it may keep (50). Delete one first."
-      : asSentence((e as Error).message);
+      : errorText(e);
 
 /**
  * What the owner approves: the automation in a sentence and every step as

@@ -699,10 +699,10 @@ describe("a version's graph", () => {
       undefined,
       { url, grantee },
     );
-  // The graph as it was before subgraphs: its count, then the schema's line
+  // The graph as it was before subgraphs: the schema's line
   // of tables and sources (the cards are drawn once the page is measured).
   const TODAY =
-    '<div class="on-graph"><div class="on-graph-bar"><span class="on-graph-count">3 types · 2 links</span></div><div class="so-view is-readonly"><div class="so-stats"><span class="so-stack" aria-hidden="true"><span class="so-logo"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-file-up" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M12 12v6"></path><path d="m15 15-3-3-3 3"></path></svg></span></span><span>2 tables from 1 source, condensed into <strong>3 types</strong> and 2 links</span></div></div></div>';
+    '<div class="on-graph"><div class="so-view is-readonly"><div class="so-stats"><span class="so-stack" aria-hidden="true"><span class="so-logo"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-file-up" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M12 12v6"></path><path d="m15 15-3-3-3 3"></path></svg></span></span><span>2 tables from 1 source, condensed into <strong>3 types</strong> and 2 links</span></div></div></div>';
 
   it("is today's markup for a whole version, with or without its draft", () => {
     expect(view(undefined)).toBe(TODAY);
@@ -721,11 +721,9 @@ describe("a version's graph", () => {
   it("counts one subgraph's own types and links, not the types it reaches", () => {
     // billing: Invoice, and billed_to to core's Customer.
     const billing = view(split, "billing");
-    expect(billing).toContain("1 type · 1 link");
     expect(billing).toContain("<strong>1 type</strong> and 1 link");
     // core: its two types and signed_with; billed_to is billing's.
     const core = view(split, "core");
-    expect(core).toContain("2 types · 1 link");
     expect(core).toContain("<strong>2 types</strong> and 1 link");
   });
 });
@@ -838,14 +836,14 @@ invoice_id = "string"
   it("reads one of them through `?subgraph=`", () => {
     const html = home(PROJECTED, "/ontology/ont_1?subgraph=billing");
     expect(html).toMatch(/aria-checked="true"[^>]*>billing<span>1<\/span>/);
-    expect(html).toContain("1 type · 0 links");
+    expect(html).toContain("<strong>1 type</strong>");
   });
 
   it("is as it was for a version without subgraphs", () => {
     const html = home(
       '[types.Invoice]\ndescription = "A Stripe invoice."\nkey = ["invoice_id"]\n[types.Invoice.props]\ninvoice_id = "string"\n',
     );
-    expect(html).toContain("1 type · 0 links");
+    expect(html).toContain("<strong>1 type</strong>");
     expect(html).not.toContain("radiogroup");
     expect(html).not.toContain("subgraph");
   });

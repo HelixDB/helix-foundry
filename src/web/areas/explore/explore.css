@@ -299,6 +299,35 @@
   .ex-top-lead > * {
     flex: none;
   }
+  .ex-top-lead[data-more="end"] {
+    mask-image: linear-gradient(to left, transparent, var(--hf-text) 28px);
+  }
+  .ex-top-lead[data-more="start"] {
+    mask-image: linear-gradient(to right, transparent, var(--hf-text) 28px);
+  }
+  .ex-top-lead[data-more="start end"] {
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      var(--hf-text) 28px,
+      var(--hf-text) calc(100% - 28px),
+      transparent
+    );
+  }
+  /* The way back is its arrow alone (still named by the ontology), so the
+     view and the load fit beside it. */
+  .ex-top .ex-top-back {
+    justify-content: center;
+    width: 28px;
+    padding: 0;
+  }
+  .ex-top-back > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
   .ex-top-search {
     flex: 1;
     min-width: 0;
@@ -415,9 +444,9 @@
 .ex .ex-section-title {
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  font-family: var(--hf-font-mono);
-  font-weight: 500;
-  letter-spacing: 0.05em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .ex-swatch {
@@ -484,7 +513,7 @@
   width: 24px;
   height: 24px;
 }
-.ex-icon-btn:hover:not(:disabled),
+.ex-icon-btn:hover:not(:disabled, [aria-disabled="true"]),
 .ex-icon-btn.is-on {
   background: var(--hf-hover);
   color: var(--hf-text);
@@ -549,11 +578,16 @@
   max-width: 60%;
   text-decoration: none;
 }
-.ex-icon-btn:disabled,
+.ex-icon-btn:is(:disabled, [aria-disabled="true"]:not([aria-busy="true"])),
 .ex-btn:disabled,
 .ex-text-btn:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+/* Busy: still focusable (aria-disabled), so the focus stays put. */
+:is(.ex-icon-btn, .ex-btn, .ex-text-btn)[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.6;
 }
 .ex :is(button, a, input, canvas):focus-visible {
   outline: 2px solid var(--hf-focus);
@@ -722,39 +756,31 @@
   background: var(--hf-raised);
 }
 .ex-side.is-left {
+  flex-shrink: 1;
+  min-width: 208px;
   border-right: 1px solid var(--hf-border);
 }
 .ex-side.is-right {
   border-left: 1px solid var(--hf-border);
 }
-.ex-splitter {
+/* The canvas keeps its least width (CANVAS_MIN in useExplorerLayout.ts)
+   beside docked columns, which give way toward their own minimum first;
+   where even that doesn't fit, the inspector lies over the canvas. */
+.ex-body:has(> .ex-side:not(.is-over)) > .ex-main {
+  min-width: 360px;
+}
+.ex-side.is-right:not(.is-over) {
+  flex-shrink: 1;
+  min-width: 300px;
+}
+.ex-side.is-right.is-over {
   position: absolute;
   top: 0;
+  right: 0;
   bottom: 0;
-  z-index: 20;
-  width: 8px;
-  cursor: col-resize;
-  touch-action: none;
-}
-.ex-splitter.is-right {
-  right: -4px;
-}
-.ex-splitter.is-left {
-  left: -4px;
-}
-.ex-splitter::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 3.5px;
-  width: 1px;
-  transition: background var(--hf-duration) var(--hf-ease);
-}
-.ex-splitter:hover::after,
-.ex-splitter:focus-visible::after,
-.ex-splitter.is-dragging::after {
-  background: var(--hf-focus);
+  z-index: 15;
+  max-width: 100%;
+  box-shadow: var(--hf-shadow-3);
 }
 .ex-strip {
   display: flex;
@@ -809,21 +835,52 @@
 .ex-scrim.is-after-strip {
   left: 44px;
 }
-.ex-sheet {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  height: min(70dvh, 640px);
-  border-top: 1px solid var(--hf-border);
-  border-radius: var(--hf-radius-lg) var(--hf-radius-lg) 0 0;
-  background: var(--hf-raised);
-  box-shadow: var(--hf-shadow-3);
+/* Leaving (Flyout.tsx), a click goes to the canvas under it. */
+.ex-scrim[data-leaving] {
+  pointer-events: none;
+}
+/* A tablet's flyouts slide in from their edge and the scrim fades in with
+   them; Flyout.tsx plays the way out. A laptop's labels come out from
+   under the strip. */
+.ex-strip.is-left {
+  position: relative;
+  z-index: 31;
+}
+@keyframes ex-flyout-left {
+  from {
+    translate: -100% 0;
+  }
+}
+@keyframes ex-flyout-right {
+  from {
+    translate: 100% 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ex-flyout.is-left {
+    animation: ex-flyout-left 280ms var(--hf-ease-spring);
+  }
+  .ex-flyout.is-right {
+    animation: ex-flyout-right 280ms var(--hf-ease-spring);
+  }
+  .ex-scrim {
+    animation: hf-fade 280ms linear;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ex-flyout,
+  .ex-scrim {
+    animation: hf-fade 150ms linear;
+  }
+}
+/* A phone's panel is a kit Sheet: its head drags it too, and the tab bar
+   stays over it while it slides. */
+.ex-sheet .ex-panel-head {
+  touch-action: none;
 }
 .ex-tabbar {
+  position: relative;
+  z-index: 31;
   display: grid;
   flex: none;
   grid-template-columns: 1fr 1fr;
@@ -1086,8 +1143,9 @@
   font-size: var(--hf-text-xs);
 }
 .ex-subject-kind.is-caps {
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .ex-subject-title {
@@ -1494,6 +1552,16 @@
 .ex-context-menu.is-measuring {
   visibility: hidden;
 }
+/* It grows from the pointer's corner (the submenu from its Expand row), as
+   the kit's menus grow from their trigger; ContextMenu.tsx plays the exit. */
+.ex-context-menu:not(.is-measuring) {
+  animation: hf-surface-in 200ms var(--hf-ease-spring);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ex-context-menu:not(.is-measuring) {
+    animation: hf-fade 150ms linear;
+  }
+}
 .ex-menu-title {
   padding: 6px 10px 4px;
   color: var(--hf-muted);
@@ -1725,6 +1793,21 @@
 .ex-overlay.is-bottom {
   bottom: 12px;
 }
+/* A phone (the explorer's own mobile mode, under 768px: useExplorerLayout):
+   the canvas's count and its actions take the top's whole width (on one
+   line), and what the explorer is reading shows above the toolbar instead
+   of beside them. */
+@media (max-width: 767px) {
+  .ex-overlay.is-top-left {
+    right: 12px;
+  }
+  .ex-overlay.is-top-right {
+    top: auto;
+    right: auto;
+    bottom: 64px;
+    left: 12px;
+  }
+}
 .ex-overlay.is-left {
   left: 12px;
 }
@@ -1876,6 +1959,9 @@
   border-radius: var(--hf-radius-lg);
   background: var(--hf-sunken);
   color: var(--hf-text-2);
+}
+.ex-state-art {
+  margin: 0 auto 14px;
 }
 .ex-state.is-red .ex-state-icon {
   background: var(--hf-danger-soft);
@@ -2150,4 +2236,9 @@
   display: block;
   flex: none;
   padding: 0 var(--hf-space-2) var(--hf-space-1);
+}
+
+/* An entity's page: its header already spaces its tabs from the panel. */
+.ex-tabbed > .hf-tab-panel {
+  padding-top: 0;
 }

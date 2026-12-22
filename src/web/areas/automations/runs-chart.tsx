@@ -1,21 +1,33 @@
+import { useMemo, useRef, useState } from "react";
 import {
   Bar,
   BarChart,
   CartesianGrid,
+  Rectangle,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
+  matchByDataKey,
+  type RectangleProps,
 } from "recharts";
 import type { AutomationRunDay } from "../../../shared/wfe";
-import { calendarDate, formatNumber } from "../../kit";
+import {
+  ChartTip,
+  calendarDate,
+  formatNumber,
+  useChartMotion,
+} from "../../kit";
+import { dayTicks, heldDomain, type ChartDomain } from "../workflows/model";
 
 // The overview's runs by day (recharts, lazy-loaded by the overview so it
 // stays out of the main bundle): a bar a day, stacked by how its runs went,
 // those that succeeded in --hf-chart-1, failed in --hf-chart-5 and the rest
 // (live, cancelled, skipped) in a neutral token, with a legend, a tooltip of
-// the exact counts, and the same in words for screen readers (the chart is
-// an image named by them). Colours are automations.css's.
+// the exact counts, and a table of the days for screen readers under the
+// chart's caption in words; the keyboard scrubs the chart itself. A new
+// window moves each day's bar from where it is (days matched by date), the
+// axis holding while the data still fits it. Colours are automations.css's.
 
 type Datum = {
   date: string;
@@ -32,29 +44,6 @@ function dayText(date: string, long = false) {
     day: "numeric",
     ...(long && { weekday: "short", year: "numeric" }),
   });
-}
-
-function Tip({
-  active,
-  payload,
-}: {
-  active?: boolean;
-  payload?: readonly { payload?: unknown }[];
-}) {
-  const d = active ? (payload?.[0]?.payload as Datum | undefined) : undefined;
-  if (!d) return null;
-  return (
-    <div className="au-chart-tip">
-      <span className="au-chart-tip-value">
-        {formatNumber(d.succeeded + d.failed + d.other)} runs
-      </span>
-      <span>{dayText(d.date, true)}</span>
-      <span>
-        {formatNumber(d.succeeded)} succeeded · {formatNumber(d.failed)} failed
-        {d.other ? ` · ${formatNumber(d.other)} other` : ""}
-      </span>
-    </div>
-  );
 }
 
 const LEGEND = [
@@ -86,13 +75,36 @@ function chartText(data: Datum[]) {
     .join(" ");
 }
 
+/** Each kind of run's series: its key, legend and the token it is drawn in. */
+const SWATCH = {
+  succeeded: "var(--hf-chart-1)",
+  failed: "var(--hf-chart-5)",
+  other: "var(--hf-border-strong)",
+} as const;
+
 export default function RunsChart({ days }: { days: AutomationRunDay[] }) {
-  const data: Datum[] = days.map((d) => ({
-    date: d.date || "",
-    succeeded: d.succeeded || 0,
-    failed: d.failed || 0,
-    other: d.other || 0,
-  }));
+  const motion = useChartMotion(days);
+  const [width, setWidth] = useState(0);
+  const held = useRef<ChartDomain>(undefined);
+  // Kept while the read is, so a re-render never restarts a move.
+  const data: Datum[] = useMemo(
+    () =>
+      days.map((d) => ({
+        date: d.date || "",
+        succeeded: d.succeeded || 0,
+        failed: d.failed || 0,
+        other: d.other || 0,
+      })),
+    [days],
+  );
+  const y = (held.current = heldDomain(
+    Math.max(0, ...data.map((d) => d.succeeded + d.failed + d.other)),
+    held.current,
+    true,
+  ));
+  // The topmost kind a day has runs of, whose segment is rounded.
+  const top = (d: Datum) => LEGEND.findLast((l) => d[l.key] > 0)?.key;
+  const match = matchByDataKey("date");
   return (
     <div className="au-chart">
       <ul className="au-chart-legend" aria-hidden>
@@ -103,55 +115,112 @@ export default function RunsChart({ days }: { days: AutomationRunDay[] }) {
           </li>
         ))}
       </ul>
-      <div role="img" aria-label={chartText(data)}>
-        <ResponsiveContainer width="100%" height={168}>
-          <BarChart
-            data={data}
-            margin={{ top: 8, right: 4, bottom: 0, left: 0 }}
-          >
-            <CartesianGrid vertical={false} />
-            <XAxis
-              dataKey="date"
-              tickFormatter={(d) => dayText(String(d))}
-              tickLine={false}
-              minTickGap={16}
-              height={24}
-            />
-            <YAxis
-              allowDecimals={false}
-              width={32}
-              axisLine={false}
-              tickLine={false}
-            />
-            <Tooltip
-              isAnimationActive={false}
-              cursor={{ className: "au-chart-cursor" }}
-              content={(p) => <Tip active={p.active} payload={p.payload} />}
-            />
+      <ResponsiveContainer
+        width="100%"
+        height={168}
+        onResize={(w) => setWidth(w)}
+      >
+        <BarChart
+          data={data}
+          aria-label="Runs by day: arrow keys move between days"
+          margin={{ top: 8, right: 4, bottom: 0, left: 0 }}
+        >
+          <CartesianGrid vertical={false} />
+          <XAxis
+            dataKey="date"
+            ticks={dayTicks(
+              data.map((d) => d.date),
+              width - 36,
+            )}
+            interval={0}
+            tickFormatter={(d) => dayText(String(d))}
+            tickLine={false}
+            height={24}
+          />
+          <YAxis
+            allowDecimals={false}
+            domain={[0, y.top]}
+            ticks={y.ticks}
+            width={32}
+            axisLine={false}
+            tickLine={false}
+          />
+          <Tooltip
+            {...motion.tip}
+            position={{ y: 0 }}
+            cursor={{ className: "au-chart-cursor" }}
+            content={(p) => {
+              const d = p.active
+                ? (p.payload?.[0]?.payload as Datum | undefined)
+                : undefined;
+              return d ? (
+                <ChartTip
+                  title={dayText(d.date, true)}
+                  rows={[
+                    {
+                      key: "runs",
+                      label: "runs",
+                      value: formatNumber(d.succeeded + d.failed + d.other),
+                    },
+                    ...LEGEND.filter((l) => d[l.key] > 0)
+                      .reverse()
+                      .map((l) => ({
+                        key: l.key,
+                        label: l.key,
+                        value: formatNumber(d[l.key]),
+                        swatch: SWATCH[l.key],
+                      })),
+                  ]}
+                />
+              ) : null;
+            }}
+          />
+          {LEGEND.map((l) => (
             <Bar
-              dataKey="succeeded"
+              key={l.key}
+              dataKey={l.key}
               stackId="runs"
-              className="au-chart-succeeded"
+              className={`au-chart-${l.key}`}
               maxBarSize={28}
-              isAnimationActive={false}
+              {...motion.series}
+              animationMatchBy={match}
+              shape={(props: RectangleProps & { payload?: Datum }) => (
+                <Rectangle
+                  {...props}
+                  radius={
+                    props.payload && top(props.payload) === l.key
+                      ? [4, 4, 0, 0]
+                      : 0
+                  }
+                />
+              )}
             />
-            <Bar
-              dataKey="failed"
-              stackId="runs"
-              className="au-chart-failed"
-              maxBarSize={28}
-              isAnimationActive={false}
-            />
-            <Bar
-              dataKey="other"
-              stackId="runs"
-              className="au-chart-other"
-              maxBarSize={28}
-              isAnimationActive={false}
-            />
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
+          ))}
+        </BarChart>
+      </ResponsiveContainer>
+      <table className="hf-sr-only">
+        <caption>{chartText(data)}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Day</th>
+            {LEGEND.map((l) => (
+              <th key={l.key} scope="col">
+                {l.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((d) => (
+            <tr key={d.date}>
+              <th scope="row">{dayText(d.date, true)}</th>
+              {LEGEND.map((l) => (
+                <td key={l.key}>{formatNumber(d[l.key])}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

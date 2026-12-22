@@ -170,21 +170,13 @@ export function GraphView({
   };
   return (
     <div className="on-graph">
-      <div className="on-graph-bar">
-        <span className="on-graph-count">
-          {drawn.kind === "subgraphs" ? (
-            <>
-              {plural(drawn.nodes.length, "subgraph")} ·{" "}
-              {plural(split?.bridges.length ?? 0, "bridge")}
-            </>
-          ) : (
-            <>
-              {plural(drawn.nodes.length - drawn.stubs.size, "type")} ·{" "}
-              {plural(drawn.edges.length, "link")}
-            </>
-          )}
-        </span>
-      </div>
+      {drawn.kind === "subgraphs" && (
+        // Of types and links, the schema says so itself.
+        <p className="on-graph-count">
+          {plural(drawn.nodes.length, "subgraph")} ·{" "}
+          {plural(split?.bridges.length ?? 0, "bridge")}
+        </p>
+      )}
       <OntologySchema
         entities={entities}
         links={links}

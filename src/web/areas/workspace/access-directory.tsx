@@ -8,7 +8,7 @@ import type {
   FoundryTeam,
   WorkspaceDirectory,
 } from "../../../shared/wfe";
-import { ApiError, api } from "../../api";
+import { ApiError, api, errorText } from "../../api";
 import { Button, Panel, Tag, formatRelative } from "../../kit";
 import { useWorkspace } from "../../ui";
 import {
@@ -66,7 +66,8 @@ export function DirectoryPanel() {
   const sync = useMutation({
     mutationFn: () => api<WorkspaceDirectory>(`${base(id)}:sync`, {}),
     onSuccess: (d) => qc.setQueryData(directoryQuery(id).queryKey, d),
-    onError: (e: Error) => notify(`Couldn’t start a sync. ${e.message}`, true),
+    onError: (e: Error) =>
+      notify(`Couldn’t start a sync. ${errorText(e)}`, true),
   });
   // The portal link is single use and runs out in minutes, so each click
   // asks for one. The tab opens inside the click, before the link comes, so
@@ -89,7 +90,7 @@ export function DirectoryPanel() {
       setAwaiting(true);
     } catch (e) {
       tab?.close();
-      notify(`Couldn’t open the setup guide. ${(e as Error).message}`, true);
+      notify(`Couldn’t open the setup guide. ${errorText(e)}`, true);
     } finally {
       setOpening(false);
     }
@@ -111,7 +112,7 @@ export function DirectoryPanel() {
       directoryNotOffered(q.error.status) ? null : (
       <Panel title="Directory sync">
         <p role="alert" className="hf-form-error">
-          Couldn’t read directory sync. {(q.error as Error).message}
+          Couldn’t read directory sync. {errorText(q.error)}
         </p>
         <Button size="sm" onClick={() => void q.refetch()}>
           Retry
@@ -142,10 +143,10 @@ export function DirectoryPanel() {
               variant="primary"
               size="sm"
               icon={FolderSync}
-              disabled={opening}
+              pending={opening}
               onClick={openPortal}
             >
-              {opening ? "Opening…" : "Connect your directory"}
+              Connect your directory
             </Button>
           )
         }
@@ -176,10 +177,10 @@ export function DirectoryPanel() {
             <Button
               size="sm"
               variant="ghost"
-              disabled={opening}
+              pending={opening}
               onClick={openPortal}
             >
-              {opening ? "Opening…" : "Open setup guide"}
+              Open setup guide
             </Button>
           </>
         )
