@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/connector"
+	"github.com/helixdb/helix-foundry/backend/snapshot"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -328,6 +330,25 @@ func TestKlaviyoSyncs(t *testing.T) {
 			t.Fatalf("codes = %v", rows)
 		}
 	})
+}
+
+// TestFailTable says which table a pass's FailTable stops: its own, unless
+// the writer broke on something no table can be read past.
+func TestFailTable(t *testing.T) {
+	why, broke := &connector.TableLimitError{Message: "the source won't give it"}, errors.New("disk full")
+	for name, c := range map[string]struct{ writer, stops, kept error }{
+		"a table read whole so far":    {nil, nil, why},
+		"one already over a limit":     {snapshot.ErrRowLimit, nil, snapshot.ErrRowLimit},
+		"one whose writer can't write": {broke, broke, broke},
+	} {
+		w := &passWriter{err: c.writer}
+		if err := w.FailTable(why); !errors.Is(err, c.stops) || !errors.Is(w.err, c.kept) {
+			t.Errorf("%s: %v, kept %v", name, err, w.err)
+		}
+	}
+	if err := (discard{}).FailTable(why); err != nil {
+		t.Errorf("a table already published: %v", err)
+	}
 }
 
 // TestKlaviyoLiveSyncs runs the real account of FOUNDRY_LIVE_KLAVIYO
