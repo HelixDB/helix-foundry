@@ -1,6 +1,15 @@
 import type { Page } from "@playwright/test";
 import type { FoundryAgentThread, FoundryThreadAutoSettle } from "@/shared/wfe";
-import { expect, mock, signIn, startFounderThread, test } from "./support/mock";
+import {
+  createFirstOntology,
+  createWorkspace,
+  expect,
+  mock,
+  postToWfe,
+  signIn,
+  startFounderThread,
+  test,
+} from "./support/mock";
 
 // How a person keeps Founder's threads in the sidebar (founder-threads.tsx,
 // thread-organize.ts), against the mock's routes: the Threads head's New…
@@ -451,4 +460,82 @@ test("the WFE keeps the auto-settle setting", async ({ page }) => {
     "aria-checked",
     "true",
   );
+});
+
+test("keeps each workspace's own closed groups and dismissed cards as the workspace switches", async ({
+  page,
+}) => {
+  await signIn(page);
+  await expect(threadsOf(page)).toBeVisible();
+  await createWorkspace(page, "Globex");
+  await expect(page).toHaveURL(/\/ontology\/new$/);
+  await createFirstOntology(page);
+  const { workspaces } = (await (
+    await page.request.get("/papi/v1/workspaces")
+  ).json()) as { workspaces: { id: string; displayName: string }[] };
+  const globex = workspaces.find((w) => w.displayName === "Globex")!.id;
+  const group = async (ws: string, name: string) =>
+    (
+      (await postToWfe(
+        page,
+        `/v1/workspaces/${ws}/foundry/agent/thread-groups`,
+        { name, clientToken: `e2e-${name}` },
+      )) as { group: { id: string } }
+    ).group.id;
+  const deals = await group("ws_acme", "Deals"),
+    old = await group(globex, "Old"),
+    renewals = await group(globex, "Renewals");
+  const choose = async (from: string, to: string) => {
+    await page
+      .getByRole("button", { name: `Account and workspace: ${from}` })
+      .click();
+    await page.getByRole("menuitemradio", { name: to }).click();
+    await expect(
+      page.getByRole("button", { name: `Account and workspace: ${to}` }),
+    ).toBeVisible();
+  };
+  const folder = (name: string) =>
+    threadsOf(page).getByRole("button", {
+      name: new RegExp(`^${name}\\s*\\d*$`),
+    });
+  // What this browser keeps of each, by workspace.
+  const kept = () =>
+    page.evaluate(
+      (ids) =>
+        ids.map((ws) => [
+          localStorage.getItem(`foundry.founder.groups.closed:${ws}`),
+          localStorage.getItem(`foundry.review.nudge.v1:${ws}`),
+        ]),
+      ["ws_acme", globex],
+    );
+  const later = JSON.stringify({ ont_x: { loadId: "load_x", open: 3 } });
+  await page.evaluate(
+    ([ws, value]) =>
+      localStorage.setItem(`foundry.review.nudge.v1:${ws}`, value!),
+    [globex, later],
+  );
+  await page.goto("/ask");
+  await folder("Old").click();
+  await expect(folder("Old")).toHaveAttribute("aria-expanded", "false");
+  await expect(folder("Renewals")).toHaveAttribute("aria-expanded", "true");
+
+  await choose("Globex", "Acme");
+  await expect(folder("Deals")).toHaveAttribute("aria-expanded", "true");
+  await folder("Deals").click();
+  await expect(folder("Deals")).toHaveAttribute("aria-expanded", "false");
+  expect(await kept()).toEqual([
+    [deals, "{}"],
+    [old, later],
+  ]);
+
+  // Back: its own, and what is closed here from now on is its alone.
+  await choose("Acme", "Globex");
+  await expect(folder("Old")).toHaveAttribute("aria-expanded", "false");
+  await expect(folder("Renewals")).toHaveAttribute("aria-expanded", "true");
+  await folder("Renewals").click();
+  await expect(folder("Renewals")).toHaveAttribute("aria-expanded", "false");
+  expect(await kept()).toEqual([
+    [deals, "{}"],
+    [`${old} ${renewals}`, later],
+  ]);
 });
