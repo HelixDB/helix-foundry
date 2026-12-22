@@ -398,6 +398,16 @@ JSON_EXTRACT(input, '$.revise') IS NULL AND (JSON_EXTRACT(input, '$.plan') IS NU
 		require.ErrorIs(t, err, store.ErrPlanBaseMoved, "a base that is not the newest")
 		_, err = testDB.Exec(`UPDATE foundry_ontology_plans SET base_version_id=? WHERE id=?`, id26("PVER-P1"), p.ID)
 		require.NoError(t, err)
+		// A draft that stopped early since is no base: it moves nothing.
+		stopped := person("P2")
+		stopped.Definition = f.version("", "P2", "budget_exhausted").Definition
+		require.NoError(t, f.db.CreateOntologyVersion(ctx, stopped))
+		newest, err := f.db.NewestFinishedOntologyVersion(ctx, f.o.ID)
+		require.NoError(t, err)
+		assert.Equal(t, id26("PVER-P1"), newest)
+		none, err := f.db.NewestFinishedOntologyVersion(ctx, f.other.ID)
+		require.NoError(t, err)
+		assert.Empty(t, none)
 		p = f.confirm(t, p, nil)
 		check := func(when string) {
 			t.Helper()

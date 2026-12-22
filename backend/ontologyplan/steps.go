@@ -231,8 +231,9 @@ type headBind struct {
 	create bool
 }
 
-// readHead reads head's definition, refusing one that doesn't read as an
-// agent draft, isn't split, or is too large to draft another step over.
+// readHead reads head's definition, refusing one that doesn't read as a
+// finished agent draft, isn't split, or is too large to draft another step
+// over.
 func readHead(head *model.OntologyVersion) (headFiles, *Refusal) {
 	if head == nil {
 		return headFiles{}, nil
@@ -251,6 +252,11 @@ func readHead(head *model.OntologyVersion) (headFiles, *Refusal) {
 	var def ontologyagent.Definition
 	if err := json.Unmarshal(head.Definition, &def); err != nil {
 		return headFiles{}, unreadable(err)
+	}
+	// A step's turn drafts over a finished draft alone (its scopedBase).
+	if def.Status != ontologyagent.StatusDone {
+		return headFiles{}, refused("version %d's draft stopped before it finished, so no subgraph can be drafted over it: "+
+			"cancel this plan and start one over the newest finished version, or draft the ontology whole", head.Version)
 	}
 	bundle, err := ontologyagent.BaseOf(def, true)
 	if err != nil {

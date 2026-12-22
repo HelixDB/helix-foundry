@@ -570,6 +570,10 @@ func (u Unimplemented) ListOntologyVersions(context.Context, string, int) ([]*mo
 	u.unimplemented("ListOntologyVersions")
 	return nil, nil
 }
+func (u Unimplemented) NewestFinishedOntologyVersion(context.Context, string) (string, error) {
+	u.unimplemented("NewestFinishedOntologyVersion")
+	return "", nil
+}
 func (u Unimplemented) CreateOntologyVersion(context.Context, *model.OntologyVersion) error {
 	u.unimplemented("CreateOntologyVersion")
 	return nil

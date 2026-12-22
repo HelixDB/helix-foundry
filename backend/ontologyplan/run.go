@@ -401,8 +401,8 @@ func VersionSources(ctx context.Context, db Store, v *model.OntologyVersion) (ma
 // BaseOf is the Base a plan over v is made over: the subgraphs its
 // ontology.toml declares (NewBase), each with the sources VersionSources
 // resolves for it. A nil v is an ontology with no version (a nil Base). A
-// version no step can build on (it doesn't read as an agent draft, isn't
-// split, or is too large) is a Refusal, as StepInput refuses it.
+// version no step can build on (it doesn't read as a finished agent draft,
+// isn't split, or is too large) is a Refusal, as StepInput refuses it.
 func BaseOf(ctx context.Context, db Store, v *model.OntologyVersion) (*Base, *Refusal, error) {
 	if v == nil {
 		return nil, nil, nil
