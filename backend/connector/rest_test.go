@@ -132,6 +132,76 @@ func TestRESTWindowChanged(t *testing.T) {
 	}
 }
 
+// The docs' report, and the text MySQL gives back for its prepared settings:
+// a JSON column keeps neither the order of an object's keys nor its spaces.
+const (
+	restReport = `{
+	  "url": "https://analytics.example", "auth": "bearer",
+	  "root": {
+	    "name": "daily_visits", "path": "/api/v2/query", "method": "REPORT_POST", "rows": "results",
+	    "project": {"date": "dimensions.0", "visits": "metrics.0"}, "key": ["date"], "total_rows": "meta.total_rows",
+	    "body": {"site_id": "site.example", "dimensions": ["time:day"], "metrics": ["visits"], "date_range": ["{from}", "{through}"],
+	      "include": {"total_rows": true}, "pagination": {"limit": 10000}, "filters": "a<b&c", "seed": 9007199254740993}},
+	  "window": {"days": 7, "column": "date", "timezone": "Europe/Berlin", "completed_days": true}
+	}`
+	restReportStored = `{"url": "https://analytics.example", "auth": "bearer", "root": {"key": ["date"], "body": {"seed": 9007199254740993, "filters": "a<b&c", "include": {"total_rows": true}, "metrics": ["visits"], "site_id": "site.example", "date_range": ["{from}", "{through}"], "dimensions": ["time:day"], "pagination": {"limit": 10000}}, "name": "daily_visits", "path": "/api/v2/query", "rows": "results", "method": "REPORT_POST", "project": {"date": "dimensions.0", "visits": "metrics.0"}, "total_rows": "meta.total_rows"}, "window": {"days": 7, "column": "date", "timezone": "Europe/Berlin", "completed_days": true}}`
+)
+
+// Someone who pastes their own copy of a stored definition edits it by what
+// it says, however the database wrote it.
+func TestRESTWindowChangedComparesMeaning(t *testing.T) {
+	for _, tc := range []struct {
+		name, was, is string
+		want          bool
+	}{
+		{"their own copy", "", "", false},
+		{"with other days", `"days": 7`, `"days": 30`, false},
+		{"with a request_limit", `"auth": "bearer"`, `"auth": "bearer", "request_limit": 5000`, false},
+		{"with another body value", `"metrics": ["visits"]`, `"metrics": ["visitors"]`, true},
+		{"with another large number", "9007199254740993", "9007199254740992", true},
+		{"with a body key more", `"site_id"`, `"order_by": [], "site_id"`, true},
+		{"with a list in another order", `["{from}", "{through}"]`, `["{through}", "{from}"]`, true},
+	} {
+		next, err := new(restKind).Prepare(Source{Settings: json.RawMessage(strings.Replace(restReport, tc.was, tc.is, 1)), Secret: "synthetic-read-key"})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := RESTWindowChanged(json.RawMessage(restReportStored), next); got != tc.want {
+			t.Errorf("%s: changed = %t", tc.name, got)
+		}
+	}
+}
+
+// Stored settings are shown as a person writes them, and mean the same.
+func TestRESTDefinitionReadsAsWritten(t *testing.T) {
+	got, err := RESTDefinition(json.RawMessage(restReportStored))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{
+  "url": "https://analytics.example",
+  "auth": "bearer",
+  "root": {
+    "name": "daily_visits",
+    "path": "/api/v2/query",
+    "method": "REPORT_POST",
+    "rows": "results",
+    "key": [
+      "date"
+    ],
+`
+	if !strings.HasPrefix(got, want) || !strings.HasSuffix(got, "\n}") ||
+		!strings.Contains(got, `"filters": "a<b&c"`) || !strings.Contains(got, `"seed": 9007199254740993`) {
+		t.Fatalf("definition = %s", got)
+	}
+	if RESTWindowChanged(json.RawMessage(restReportStored), json.RawMessage(got)) {
+		t.Fatal("the definition shown is another than the one stored")
+	}
+	if _, err := RESTDefinition(json.RawMessage(`[]`)); err == nil {
+		t.Fatal("settings that are no definition were shown")
+	}
+}
+
 // restPageSource is a source whose every page is body, read by a definition
 // of url, auth and more.
 func restPageSource(t *testing.T, body, more string) (*restKind, Source) {
@@ -178,6 +248,37 @@ func manyRESTFields(n int) string {
 		out.WriteString(`,"f` + strconv.Itoa(i) + `":1`)
 	}
 	return out.String()
+}
+
+// A test judges the definition: a first page without what it names is for a
+// person to fix, and one page short of its total says so.
+func TestRESTDiscoveryNamesWhatDoesNotFit(t *testing.T) {
+	const paged = `"pagination":{"page_param":"page","page_path":"page","total_pages":"pages"}`
+	for _, tc := range []struct {
+		name, body, root, want string
+		permanent              bool
+	}{
+		{"rows elsewhere", `{"items":[{"id":1}]}`, `"rows":"data"`, "without an array of rows where rows says", true},
+		{"no total", `{"data":[{"id":1}]}`, `"rows":"data","total_rows":"total"`, "no whole number where total_rows says", true},
+		{"no page number", `{"data":[{"id":1}],"pages":1}`, `"rows":"data",` + paged, "page_path and total_pages", true},
+		{"no has_more", `{"data":[{"id":1}],"next":"2"}`, `"rows":"data","pagination":{"cursor_params":{"c":"next"},"has_more":"more"}`, "no true or false where has_more says", true},
+		{"no cursor field", `{"data":[{"id":1}],"more":true}`, `"rows":"data","pagination":{"cursor_params":{"c":"next"},"has_more":"more"}`, "no valid cursor in every", true},
+		{"no cursor", `{"data":[{"id":1}]}`, `"rows":"data","cursor_path":"next","cursor_param":"page"`, "valid cursor or explicit null", true},
+		{"no pagination set", `{"data":[{"id":1},{"id":2}],"total":1001}`, `"rows":"data","total_rows":"total"`, "gave 2 of its 1001 rows and no further page; set or correct its pagination", false},
+		{"a page short of its total", `{"data":[{"id":1}],"page":1,"pages":1,"total":3}`, `"rows":"data","total_rows":"total",` + paged, "gave 1 of its 3 rows and no further page", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kind, src := restPageSource(t, tc.body, `"root":{"name":"rows","path":"/rows","key":["id"],`+tc.root+`}`)
+			_, err := kind.Discover(t.Context(), src)
+			var fix *InvalidError
+			if err == nil || !strings.Contains(err.Error(), tc.want) || errors.As(err, &fix) != tc.permanent {
+				t.Fatalf("Discover = %v, want %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), "changed while") || strings.Contains(err.Error(), "read it again") {
+				t.Fatalf("one answer is said to have changed: %v", err)
+			}
+		})
+	}
 }
 
 // A root with no rows is refused, so an API that hides them from a

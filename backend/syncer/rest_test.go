@@ -117,10 +117,13 @@ func TestRESTFailuresRetryOrPause(t *testing.T) {
 		{"a cursor repeats", cursor, cursorPages, []string{cursorPages[0], `{"data":[{"id":2}],"next":"2"}`}, "repeats a cursor", false},
 		{"a later page without its cursor", cursor, cursorPages, []string{cursorPages[0], `{"data":[{"id":2}]}`}, "valid cursor or explicit null", false},
 		{"no rows", cursor, cursorPages, []string{`{"data":[],"next":null}`}, "came back with no rows", false},
-		{"rows elsewhere", numbered, numberedPages, []string{`{"items":[{"id":1}],"page":1,"pages":1,"total":1}`}, "without an array of rows", true},
-		{"no page number", numbered, numberedPages, []string{`{"data":[{"id":1}],"pages":1,"total":1}`}, "page_path and total_pages", true},
-		{"no total", numbered, numberedPages, []string{`{"data":[{"id":1}],"page":1,"pages":1}`}, "no whole number where total_rows says", true},
-		{"no cursor", cursor, cursorPages, []string{`{"data":[{"id":1}]}`}, "valid cursor or explicit null", true},
+		// The definition read well before, so the source answered badly.
+		{"an error in place of the first page", numbered, numberedPages, []string{`{"error":"maintenance"}`}, "without an array of rows", false},
+		{"one page of fewer rows than the total", numbered, numberedPages, []string{page(`{"id":1}`, 1, 1, 2)}, "gave 1 of its 2 rows and no further page", false},
+		{"rows elsewhere", numbered, numberedPages, []string{`{"items":[{"id":1}],"page":1,"pages":1,"total":1}`}, "without an array of rows", false},
+		{"no page number", numbered, numberedPages, []string{`{"data":[{"id":1}],"pages":1,"total":1}`}, "page_path and total_pages", false},
+		{"no total", numbered, numberedPages, []string{`{"data":[{"id":1}],"page":1,"pages":1}`}, "no whole number where total_rows says", false},
+		{"no cursor", cursor, cursorPages, []string{`{"data":[{"id":1}]}`}, "valid cursor or explicit null", false},
 		{"a row without its key", numbered, numberedPages, []string{page(`{"name":"a"}`, 1, 1, 1)}, "without a usable key: id", true},
 		{"a row that is no object", numbered, numberedPages, []string{page(`[1]`, 1, 1, 1)}, "not a JSON object", true},
 	} {
@@ -200,7 +203,9 @@ func TestRESTHelpdeskSync(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 			}
 		case "/tickets/1/messages":
-			if phase.Load() == 0 {
+			if phase.Load() == 8 {
+				fmt.Fprint(w, `{"ok":false}`) // an error sent as HTTP 200
+			} else if phase.Load() == 0 {
 				fmt.Fprint(w, `{"data":[{"id":1},{"id":2}],"next":null}`)
 			} else {
 				fmt.Fprint(w, `{"data":[{"id":1}],"next":null}`)
@@ -257,6 +262,7 @@ func TestRESTHelpdeskSync(t *testing.T) {
 		{5, "repeats a cursor"},
 		{6, "repeats a row key"},
 		{7, "HTTP 404"},
+		{8, "without an array of rows"},
 	} {
 		phase.Store(failure.phase)
 		f.refuses(t, fmt.Sprintf("failed-%d", failure.phase), failure.want, false)
@@ -478,7 +484,7 @@ func TestRESTProjectedCalendarReportSync(t *testing.T) {
 	if got := f.snapshotRows(t, "source_daily"); !reflect.DeepEqual(got, []string{want}) {
 		t.Fatalf("projected report = %v, want %s", got, want)
 	}
-	for i, want := range []string{"total row count", "projected column"} {
+	for i, want := range []string{"1 of its 2 rows", "projected column"} {
 		phase.Store(int32(i + 1))
 		f.refuses(t, fmt.Sprintf("failed-%d", i), want, want == "projected column")
 	}

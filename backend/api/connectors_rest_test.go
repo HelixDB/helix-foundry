@@ -50,7 +50,7 @@ func TestRESTCredentialStaysWithOrigin(t *testing.T) {
 	c := created.GetConnector()
 	stored := c.GetConfig().GetRest()
 	if stored == nil || stored.GetCredential() != "" ||
-		!strings.Contains(stored.GetDefinitionJson(), `"cursor_id":"next.id"`) ||
+		!strings.Contains(stored.GetDefinitionJson(), `"cursor_id": "next.id"`) ||
 		strings.Contains(stored.GetDefinitionJson(), "synthetic-read-key") || c.GetSecretHint() != "Configured" {
 		t.Fatal("REST credential leaked or settings were lost")
 	}
@@ -124,10 +124,16 @@ func TestRESTWindowEdits(t *testing.T) {
 		updated, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: created.GetConnector().GetId(), Config: config})
 		return updated.GetConnector().GetConfig().GetRest().GetDefinitionJson(), err
 	}
+	// The form edits the text it is shown, and saves it unchanged at times.
+	shown := definition("/tickets", 7, 1000)
+	shown.GetRest().DefinitionJson = created.GetConnector().GetConfig().GetRest().GetDefinitionJson()
+	if stored, err := change(shown); err != nil || stored != shown.GetRest().GetDefinitionJson() || !strings.Contains(stored, "\n  \"root\": {\n") {
+		t.Fatalf("the definition as it is shown: %s, %v", stored, err)
+	}
 	if _, err := change(definition("/archive", 7, 1000)); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "request_limit") {
 		t.Fatalf("another path under a window: %v", err)
 	}
-	if stored, err := change(definition("/tickets", 30, 5000)); err != nil || !strings.Contains(stored, `"days":30`) || !strings.Contains(stored, `"request_limit":5000`) {
+	if stored, err := change(definition("/tickets", 30, 5000)); err != nil || !strings.Contains(stored, `"days": 30`) || !strings.Contains(stored, `"request_limit": 5000`) {
 		t.Fatalf("request_limit and days under a window: %s, %v", stored, err)
 	}
 }

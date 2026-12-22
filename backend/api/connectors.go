@@ -1314,8 +1314,12 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Dealhub{Dealhub: &foundryv1.DealhubConnectorConfig{
 			Host: d.Host, ClientId: d.ClientID}}}, nil
 	case "rest":
+		definition, err := connector.RESTDefinition(settings)
+		if err != nil {
+			return nil, err
+		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Rest{
-			Rest: &foundryv1.RESTConnectorConfig{DefinitionJson: string(settings)},
+			Rest: &foundryv1.RESTConnectorConfig{DefinitionJson: definition},
 		}}, nil
 	case "apollo":
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Apollo{Apollo: &foundryv1.ApolloConnectorConfig{}}}, nil

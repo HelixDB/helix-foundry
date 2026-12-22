@@ -167,7 +167,9 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 		for _, value := range s.Root.Query {
 			bounds.string(value)
 		}
-		bounds.body(s.Root.Body)
+		// Its keys are put in order, as they come back from the database in
+		// another one than they went in (RESTWindowChanged).
+		s.Root.Body = bounds.body(s.Root.Body)
 		if !bounds.foundFrom || !bounds.foundTo {
 			return s, invalid("the REST root query or body needs {from} and {to} or {through} window bounds")
 		}
@@ -356,6 +358,21 @@ func RESTWindowChanged(current, next json.RawMessage) bool {
 	return !bytes.Equal(encodeJSON(was), encodeJSON(now))
 }
 
+// RESTDefinition is stored settings as a person edits them: indented, and
+// each field where the docs write it, an order the database doesn't keep.
+func RESTDefinition(settings json.RawMessage) (string, error) {
+	var s restSettings
+	if err := json.Unmarshal(settings, &s); err != nil {
+		return "", err
+	}
+	var out strings.Builder
+	e := json.NewEncoder(&out)
+	e.SetEscapeHTML(false)
+	e.SetIndent("", "  ")
+	err := e.Encode(s)
+	return strings.TrimSuffix(out.String(), "\n"), err
+}
+
 func (s restSettings) tables() []Table {
 	root := Table{Name: s.Root.Name, PrimaryKey: s.Root.Key, Columns: restColumns(s.Root.columnNames())}
 	root.Learned = len(root.Columns) == 0
@@ -395,6 +412,7 @@ func (k *restKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 	}
 	// Probe one root page and (if there is a parent) one child page.
 	r := k.read(src, s)
+	r.testing = true
 	var parent restRow
 	page, err := r.page(ctx, s.Root, s.Root.Path, 1, nil, func(row restRow) error {
 		if parent == nil {
@@ -564,10 +582,10 @@ type restRead struct {
 	from, to time.Time
 	// budget is how many more pages the read may ask for.
 	budget int
-	// fitted holds the tables one of whose pages has read as the definition
-	// says (misfit), and fields the names the rows of each table of plain
-	// objects held (withFields).
-	fitted map[string]bool
+	// testing is a test's read, which judges the definition (misfit).
+	testing bool
+	// fields holds the names the rows of each table of plain objects held
+	// (withFields).
 	fields map[string]map[string]bool
 }
 
@@ -582,14 +600,15 @@ func restChanged(table, what string) error {
 	return restAgain(table, "changed while Helix read it ("+what+")")
 }
 
-// misfit is a response without what the definition says it holds. On a
-// table's first page the definition is wrong, which only an edit fixes; once
-// a page has fitted, the source answered badly and may not the next time.
+// misfit is a response without what the definition says it holds. In a test
+// the definition is wrong, which only an edit fixes. A definition is saved
+// once a test has read by it, so in a sync the source answered badly, as with
+// an error sent as HTTP 200, and may not the next time.
 func (r *restRead) misfit(table, what string) error {
-	if r.fitted[table] {
-		return restAgain(table, what)
+	if r.testing {
+		return invalid("REST table %s %s", table, what)
 	}
-	return invalid("REST table %s %s", table, what)
+	return restAgain(table, what)
 }
 
 func restBudgetExhausted() error {
@@ -631,7 +650,7 @@ func (r *restRead) withFields(tables []Table) []Table {
 }
 
 func (k *restKind) read(src Source, s restSettings) restRead {
-	r := restRead{k: k, src: src, settings: s, budget: s.RequestLimit, fitted: map[string]bool{}, fields: map[string]map[string]bool{}}
+	r := restRead{k: k, src: src, settings: s, budget: s.RequestLimit, fields: map[string]map[string]bool{}}
 	if r.budget == 0 {
 		r.budget = restPageBudget
 	}
@@ -840,11 +859,14 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 		if page.totalRows < 0 {
 			return page, r.misfit(s.Name, "gave no whole number where total_rows says")
 		}
-		if page.rows > page.totalRows || number == 1 && !page.more && page.rows != page.totalRows {
+		if number == 1 && !page.more && page.rows < page.totalRows {
+			// One answer, so nothing changed between pages.
+			return page, refused(nil, "REST table %s gave %d of its %d rows and no further page; set or correct its pagination, or ask for less at a time", s.Name, page.rows, page.totalRows)
+		}
+		if page.rows > page.totalRows {
 			return page, restChanged(s.Name, "its total row count does not match its rows")
 		}
 	}
-	r.fitted[s.Name] = true
 	return page, nil
 }
 
