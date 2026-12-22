@@ -1,20 +1,22 @@
 import "./automations.css";
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Zap } from "lucide-react";
 import {
   Button,
   ButtonLink,
   EmptyState,
+  RollingNumber,
+  Section,
   Segmented,
   SkeletonText,
-  formatNumber,
   useStoredState,
 } from "../../kit";
 import { RefreshFailed, useWorkspace } from "../../ui";
 import { automationsUnavailable, here, usdText } from "./model";
 import { automationPaths as paths } from "./paths";
 import { automationQueries } from "./queries";
+import { errorText } from "../../api";
 
 // The workspace's agent runs of the last 7 or 30 days, for Settings ›
 // Observability: how many succeeded, failed or wait for someone, what they
@@ -29,7 +31,10 @@ const WINDOWS = [
   { value: "30", label: "30 days" },
 ];
 
-/** One figure of the runs: what it counts, its number, and more in words. */
+/**
+ * One figure of the runs: what it counts, its number (rolling to a new
+ * window's or a poll's), and more in words.
+ */
 function Stat({
   label,
   value,
@@ -37,14 +42,16 @@ function Stat({
   tone,
 }: {
   label: string;
-  value: string;
+  value: number | string;
   note?: string;
   tone?: "failed" | "waiting";
 }) {
   return (
     <div className={tone ? `au-stat is-${tone}` : "au-stat"}>
       <dt className="au-stat-label">{label}</dt>
-      <dd className="au-stat-value">{value}</dd>
+      <dd className="au-stat-value">
+        <RollingNumber value={value} />
+      </dd>
       {note && <dd className="au-stat-note">{note}</dd>}
     </div>
   );
@@ -58,82 +65,79 @@ export function AgentRunsOverview() {
   );
   const days = windowDays === "30" ? 30 : 7;
   const query = useQuery(automationQueries.overview(ws, days, here()));
-  const head = (
-    <div className="au-overview-head">
-      <h2>Agent runs</h2>
-      <Segmented
-        label="Runs of the last"
-        value={String(days)}
-        options={WINDOWS}
-        onChange={setWindowDays}
-      />
-    </div>
+  // The section beside Observability's others: its title, what it counts
+  // and the window, then the body.
+  const section = (body: ReactNode, busy?: boolean) => (
+    <Section
+      id="agent-runs"
+      title="Agent runs"
+      description="Every agent’s runs, by the day each started."
+      actions={
+        <Segmented
+          label="Runs of the last"
+          value={String(days)}
+          options={WINDOWS}
+          onChange={setWindowDays}
+        />
+      }
+    >
+      <div className="au-overview-body" aria-busy={busy || undefined}>
+        {body}
+      </div>
+    </Section>
   );
-  if (query.isPending)
-    return (
-      <section className="au-overview" aria-label="Agent runs">
-        {head}
-        <SkeletonText lines={4} />
-      </section>
-    );
+  if (query.isPending) return section(<SkeletonText lines={4} />);
   if (!query.data)
-    return (
-      <section className="au-overview" aria-label="Agent runs">
-        {head}
-        {automationsUnavailable(query.error) ? (
-          <EmptyState
-            icon={Zap}
-            title="Agents aren’t available here"
-            text="They are off for this Foundry."
-          />
-        ) : (
-          <EmptyState
-            icon={Zap}
-            title="Couldn’t read the runs"
-            text={query.error?.message}
-            action={<Button onClick={() => void query.refetch()}>Retry</Button>}
-          />
-        )}
-      </section>
-    );
-  if (!query.data.automations?.length)
-    return (
-      <section className="au-overview" aria-label="Agent runs">
-        {head}
+    return section(
+      automationsUnavailable(query.error) ? (
         <EmptyState
           icon={Zap}
-          title="No agents yet"
-          text="Their runs show here: how many succeeded, failed or wait for someone, and what they spent."
-          action={
-            query.data.canCreate && (
-              <ButtonLink
-                to={paths.newAutomation()}
-                variant="primary"
-                icon={Plus}
-              >
-                New agent
-              </ButtonLink>
-            )
-          }
+          title="Agents aren’t available here"
+          text="They are off for this Foundry."
         />
-      </section>
+      ) : (
+        <EmptyState
+          icon={Zap}
+          title="Couldn’t read the runs"
+          text={errorText(query.error)}
+          action={<Button onClick={() => void query.refetch()}>Retry</Button>}
+        />
+      ),
+    );
+  if (!query.data.automations?.length)
+    return section(
+      <EmptyState
+        illustration="agents"
+        title="No agents yet"
+        text="Their runs show here: how many succeeded, failed or wait for someone, and what they spent."
+        action={
+          query.data.canCreate && (
+            <ButtonLink
+              to={paths.newAutomation()}
+              variant="primary"
+              icon={Plus}
+            >
+              New agent
+            </ButtonLink>
+          )
+        }
+      />,
     );
   const summary = query.data.summary,
     totals = summary?.totals || {},
     waiting = totals.waiting || 0;
-  return (
-    <section className="au-overview" aria-label="Agent runs">
-      {head}
+  return section(
+    <>
       <RefreshFailed query={query} />
       <dl className="au-stats">
         <Stat
           label="Runs"
-          value={formatNumber(totals.runs || 0)}
+          value={totals.runs || 0}
           note={`in the last ${days} days`}
         />
         <Stat
           label="Succeeded"
-          value={formatNumber(totals.succeeded || 0)}
+          value={totals.succeeded || 0}
           note={
             totals.runs
               ? `${Math.round(((totals.succeeded || 0) / totals.runs) * 100)}% of runs`
@@ -142,12 +146,12 @@ export function AgentRunsOverview() {
         />
         <Stat
           label="Failed"
-          value={formatNumber(totals.failed || 0)}
+          value={totals.failed || 0}
           tone={totals.failed ? "failed" : undefined}
         />
         <Stat
           label="Waiting for someone"
-          value={formatNumber(waiting)}
+          value={waiting}
           note="actions its owner runs or dismisses"
           tone={waiting ? "waiting" : undefined}
         />
@@ -162,6 +166,7 @@ export function AgentRunsOverview() {
           <RunsChart days={summary.byDay} />
         </Suspense>
       )}
-    </section>
+    </>,
+    query.isPlaceholderData,
   );
 }

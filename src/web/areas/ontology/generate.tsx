@@ -7,7 +7,7 @@ import {
 } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Sparkles, Split } from "lucide-react";
-import { ApiError, sentence } from "../../api";
+import { ApiError, errorText } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -359,9 +359,7 @@ export function GeneratePage() {
     if (newest.error)
       return (
         <p className="hf-form-error" role="alert">
-          {sentence(
-            `Couldn’t read the newest version: ${newest.error.message || "try again"}`,
-          )}
+          Couldn’t read the newest version. {errorText(newest.error)}
         </p>
       );
     const version = newest.data?.version;
@@ -424,9 +422,7 @@ export function GeneratePage() {
           <EmptyState
             icon={Sparkles}
             title="Couldn’t read how this ontology drafts"
-            text={sentence(
-              (list.error ?? versions.error)?.message || "Try again.",
-            )}
+            text={errorText(list.error ?? versions.error)}
             action={
               <Button
                 pending={list.isFetching || versions.isFetching}
@@ -527,9 +523,7 @@ export function GeneratePage() {
                     <PlanLiveNote plan={planRuns} />
                   ) : (
                     <p className="hf-form-error" role="alert">
-                      <SettingsLinked
-                        text={sentence((error as Error).message)}
-                      />
+                      <SettingsLinked text={errorText(error)} />
                     </p>
                   ))}
               </AiRefusal>

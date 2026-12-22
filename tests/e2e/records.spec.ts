@@ -134,8 +134,16 @@ test("pages, searches, sorts and filters records, and opens one in the graph", a
   await expect(firstRow(page, "Customer")).toContainText("Initech LLC");
   await expect(page.getByText("1–1 of 1")).toBeVisible();
   await search.fill("nobody here");
-  await expect(page.getByText("No records match.")).toBeVisible();
+  await expect(
+    page.getByText("No Customer records match “nobody here”"),
+  ).toBeVisible();
   await expect(grid(page, "Customer")).toHaveCount(0);
+  // Its way out clears the search (the button that says so, beside the
+  // field's own clear button).
+  await page.getByText("Clear search", { exact: true }).click();
+  await expect(search).toHaveValue("");
+  await expect(page.getByText("1–50 of 64")).toBeVisible();
+  await search.fill("nobody here");
   await search.fill("");
   await expect(page.getByText("1–50 of 64")).toBeVisible();
   // A page past the last match says so, with the count, and goes back.
@@ -145,10 +153,12 @@ test("pages, searches, sorts and filters records, and opens one in the graph", a
   await page.getByRole("button", { name: "Previous" }).click();
   await expect(page.getByText(/^\d+–\d+ of \d+$/)).toBeVisible();
   await expect(firstRow(page, "Customer")).toBeVisible();
-  // At phone width, "No records match." shows in view.
+  // At phone width, "No Customer records match" shows in view.
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(`${X}/records?type=Customer&q=nobodyhere`);
-  await expect(page.getByText("No records match.")).toBeInViewport();
+  await expect(
+    page.getByText("No Customer records match “nobodyhere”"),
+  ).toBeInViewport();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${X}/records?type=Customer`);
 
@@ -215,6 +225,13 @@ test("pages, searches, sorts and filters records, and opens one in the graph", a
     await expect(firstRow(page, "Invoice")).toContainText(key!);
     await expect(page.getByText("1–1 of 1")).toBeVisible();
   }
+  // As it is typed, the box says what it reads as, in words, in UTC.
+  await expect(page.getByText(/^Reads as /)).toHaveText(
+    /^Reads as Tue, Jan 6, 2026, 4:00:00\.000\sPM UTC$/,
+  );
+  await expect(
+    page.getByRole("textbox", { name: "Created at equals" }),
+  ).toHaveAccessibleDescription(/^Reads as /);
   await page.goto(
     `${X}/records?type=Invoice&field=created_at&value=2026-01-05`,
   );

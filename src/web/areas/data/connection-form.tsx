@@ -10,7 +10,7 @@ import type {
   SlackConnectorSetup,
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { sentence } from "../../api";
+import { sentence, errorText } from "../../api";
 import { Button, Segmented, Select, Tag, connectorLabel } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
@@ -341,7 +341,7 @@ export function ConnectionForm({
       );
     } catch (e) {
       installFailed(installFailure(e));
-      setInstallError(sentence((e as Error).message));
+      setInstallError(errorText(e));
       setInstalling(false);
     }
   };
@@ -591,7 +591,7 @@ export function ConnectionForm({
       // The first sync starts with the connection; a refusal is reported but
       // the connection is kept.
       await syncConnector(id, created.connector.id, "created").catch((e) =>
-        notify((e as Error).message, true),
+        notify(errorText(e), true),
       );
       await onDone(created.connector, "Connected. The first sync is queued");
     });
@@ -3206,16 +3206,13 @@ export function ConnectionForm({
         )}
         {signingIn && (
           <div className="span2 dc-sign-in">
-            <button
-              className="button primary"
-              type="button"
-              disabled={start.pending}
+            <Button
+              variant="primary"
+              pending={start.pending}
               onClick={connectWithProvider}
             >
-              {start.pending
-                ? `Opening ${providerName(form.kind)}…`
-                : `Connect with ${providerName(form.kind)}`}
-            </button>
+              {`Connect with ${providerName(form.kind)}`}
+            </Button>
             <button
               type="button"
               className="text-button"
@@ -3515,7 +3512,7 @@ export function ConnectionForm({
       </form>
       {start.error && (
         <p role="alert" className="error-box">
-          {start.error.message}
+          {errorText(start.error)}
         </p>
       )}
       {/* The plan can change under an open form: the WFE's Pro refusal
@@ -3535,7 +3532,7 @@ export function ConnectionForm({
           )
         ) : (
           <p role="alert" className="error-box">
-            {error.message}
+            {errorText(error)}
             {(isDatabase(kind) ||
               kind === "oracle" ||
               kind === "sap_hana" ||

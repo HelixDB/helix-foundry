@@ -6,18 +6,21 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import { Link } from "react-router-dom";
 import { GitMerge, Maximize, Minus, Plus } from "lucide-react";
-import { IconButton, plural, sourceMark } from "../../kit";
+import { IconButton, cx, plural, sourceMark, usePreview } from "../../kit";
+import { band, damp, reducedMotion, unband, velocity } from "../../kit/motion";
 import { useCurrentTheme } from "../../shell/theme";
 import {
   PAD,
+  TOOLBAR,
   ZOOM,
   clamp,
   fit,
+  limits,
+  pans,
   reveal,
   zoomAt,
   type Point,
@@ -649,8 +652,22 @@ const frameMax = (el: Element) => {
 };
 // A button's or key's zoom step, about the frame's centre.
 const STEP = 1.25;
+// How the schema moves on its own (.agents/skills/drag-physics): a
+// critically damped spring of .36 s for a glide or a snap back, and a
+// throw's momentum losing 0.2% of itself each millisecond.
+const OMEGA = (2 * Math.PI) / 0.36,
+  RATE = 0.998;
 
-type Gesture = { start: View; from: Point; spread?: number; moved: boolean };
+type Gesture = {
+  // The view the drag started from (unbanded) and the pointers' centre then.
+  start: View;
+  from: Point;
+  spread?: number;
+  // Past 4px: the click it ends with is swallowed.
+  moved: boolean;
+  // The centre's path, for the release's velocity: [ms, x, y].
+  samples: [number, number, number][];
+};
 
 /**
  * The schema's frame: the drawn schema (`size` at 100%) fitted in it, then
@@ -659,26 +676,184 @@ type Gesture = { start: View; from: Point; spread?: number; moved: boolean };
  * buttons and + and -. It fills the frame, fitted, until the reader moves
  * it; Fit (or 0), and any change of the frame's size (the window's), fit it
  * again. A scroll it can't move by (the schema's edge is in view) scrolls
- * the page. The frame is as tall as the schema fitted to its width, at most
- * the window less the page's head.
+ * the page, and so does a finger along an axis it can't move on. The frame
+ * is as tall as the schema fitted to its width, at most the window less the
+ * page's head, and keeps the zoom toolbar's strip clear at rest.
+ *
+ * A drag follows the finger 1:1 and rubber-bands past the schema's limits;
+ * let go, it glides on its momentum and springs back inside. Buttons, keys
+ * and focus glide too. Each motion is drawn straight onto the stage, frame
+ * by frame, and can be caught mid-flight; the view is kept in state only
+ * where it comes to rest.
  */
 function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
-  const frame = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLDivElement>(null),
+    stage = useRef<HTMLDivElement>(null),
+    preview = usePreview();
   const [port, setPort] = useState<Size | null>(null),
     lastPort = useRef<Size | null>(null);
-  // Null while fitted; `glide` eases a button's or key's step.
-  const [moved, setMoved] = useState<{ view: View; glide: boolean } | null>(
-    null,
-  );
+  // Where the schema rests: null while fitted.
+  const [moved, setMoved] = useState<View | null>(null);
   const view = port
     ? moved
-      ? clamp(moved.view, size, port)
+      ? clamp(moved, size, port)
       : fit(size, port)
     : null;
   const live = useRef({ view, port });
   useLayoutEffect(() => {
     live.current = { view, port };
   });
+  // What is on screen, and whether a drag or a motion is moving it (then
+  // it, not a render, draws the stage).
+  const drawn = useRef<View | null>(null),
+    motion = useRef(0),
+    owned = useRef(false);
+  const paint = (v: View) => {
+    drawn.current = v;
+    const s = stage.current,
+      f = frame.current;
+    // Whole device pixels: a stage at a fractional offset draws its cards'
+    // text between pixels, soft wherever the browser composites them.
+    const px = (n: number) =>
+      Math.round(n * devicePixelRatio) / devicePixelRatio;
+    if (s)
+      s.style.transform = `translate(${px(v.x)}px, ${px(v.y)}px) scale(${v.k})`;
+    if (f) {
+      f.style.backgroundPosition = `${v.x}px ${v.y}px`;
+      f.style.backgroundSize = `${20 * v.k}px ${20 * v.k}px`;
+    }
+  };
+  useLayoutEffect(() => {
+    if (view && !owned.current) paint(view);
+  }, [view?.x, view?.y, view?.k]);
+  // Stops whatever moves the schema, where it is now.
+  const stop = () => {
+    cancelAnimationFrame(motion.current);
+    motion.current = 0;
+    owned.current = false;
+    return drawn.current;
+  };
+  // Comes to rest at `v` (null: fitted), drawn at once.
+  const settle = (v: View | null) => {
+    const { port } = live.current;
+    stop();
+    setMoved(v);
+    if (port) paint(v ? clamp(v, size, port) : fit(size, port));
+  };
+  // Runs `step` each frame (it says whether to go on), then rests where
+  // `rest` says once it has stopped.
+  const animate = (step: (dt: number) => boolean, rest: () => View | null) => {
+    stop();
+    owned.current = true;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(64, now - last);
+      last = now;
+      if (step(dt)) motion.current = requestAnimationFrame(tick);
+      else settle(rest());
+    };
+    motion.current = requestAnimationFrame(tick);
+  };
+  // Under reduced motion a move past what the drag showed doesn't travel:
+  // it fades out where it is and in where it lands.
+  const dissolve = (rest: View | null) => {
+    const s = stage.current;
+    if (!s) return settle(rest);
+    owned.current = true;
+    s.animate({ opacity: [1, 0] }, { duration: 75 }).onfinish = () => {
+      settle(rest);
+      s.animate({ opacity: [0, 1] }, { duration: 75 });
+    };
+  };
+  // Glides to `rest` (null: fitted) from wherever the schema is.
+  const glideTo = (rest: View | null) => {
+    const { port } = live.current,
+      from = stop();
+    if (!port) return;
+    const to = rest ? clamp(rest, size, port) : fit(size, port);
+    if (preview || !from || reducedMotion()) return settle(rest);
+    // The toolbar's zoom names where it goes.
+    setMoved(rest);
+    const at = { ...from },
+      speed = { x: 0, y: 0, k: 0 };
+    animate(
+      (dt) => {
+        for (const p of ["x", "y", "k"] as const)
+          [at[p], speed[p]] = damp(at[p], speed[p], to[p], dt, OMEGA);
+        paint(at);
+        return (
+          Math.abs(at.x - to.x) + Math.abs(at.y - to.y) > 0.3 ||
+          Math.abs(at.k - to.k) > 0.0005
+        );
+      },
+      () => rest,
+    );
+  };
+  // Where a glide in flight is going, else where the schema rests: a
+  // second press goes on from the first.
+  const aim = () => live.current.view;
+  const go = (next: View) => {
+    const { port } = live.current;
+    if (port) glideTo(clamp(next, size, port));
+  };
+  const zoomBy = (r: number) => {
+    const view = aim(),
+      { port } = live.current;
+    if (view && port) go(zoomAt(view, view.k * r, [port.w / 2, port.h / 2]));
+  };
+  // Let go at `from`, moving at `v` px/s: on its momentum while inside its
+  // limits, springing back inside once past them, then at rest.
+  const release = (from: View, v: Point) => {
+    const { port } = live.current;
+    if (!port) return;
+    const rest = clamp(from, size, port);
+    if (preview) return settle(rest);
+    if (reducedMotion())
+      return rest.x === from.x && rest.y === from.y
+        ? settle(rest)
+        : dissolve(rest);
+    const at = { ...from },
+      speed = { x: v[0], y: v[1] },
+      lim = limits(from.k, size, port);
+    // Where its momentum carries it, inside its limits: what a key or a
+    // button pressed mid-glide goes on from (aim).
+    const carry = -1 / Math.log(RATE) / 1000;
+    setMoved(
+      clamp(
+        { x: from.x + v[0] * carry, y: from.y + v[1] * carry, k: from.k },
+        size,
+        port,
+      ),
+    );
+    animate(
+      (dt) => {
+        let going = false;
+        for (const p of ["x", "y"] as const) {
+          const [lo, hi] = lim[p];
+          if (at[p] < lo || at[p] > hi)
+            [at[p], speed[p]] = damp(
+              at[p],
+              speed[p],
+              at[p] < lo ? lo : hi,
+              dt,
+              OMEGA,
+            );
+          else {
+            speed[p] *= RATE ** dt;
+            at[p] += (speed[p] * dt) / 1000;
+          }
+          going ||=
+            Math.abs(speed[p]) > 8 || at[p] < lo - 0.3 || at[p] > hi + 0.3;
+        }
+        paint(at);
+        return going;
+      },
+      // Where it came to rest, read once it has.
+      () => clamp(at, size, port),
+    );
+  };
+  useEffect(() => () => cancelAnimationFrame(motion.current), []);
+
   useLayoutEffect(() => {
     const el = frame.current;
     if (!el) return;
@@ -687,14 +862,17 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
         k = Math.min(ZOOM.max, (w - 2 * PAD) / size.w),
         next = {
           w,
-          h: Math.min(frameMax(el), Math.ceil(size.h * k + 2 * PAD)),
+          h: Math.min(frameMax(el), Math.ceil(size.h * k + 2 * PAD + TOOLBAR)),
         },
         last = lastPort.current;
       // The same size changes nothing: a page preview measures it again each
       // time it shows the page (../../shell/page-preview.tsx).
       if (last && last.w === next.w && last.h === next.h) return;
       // A frame of another size fits the schema again, moved or not.
-      if (last) setMoved(null);
+      if (last) {
+        stop();
+        setMoved(null);
+      }
       lastPort.current = next;
       setPort(next);
     };
@@ -707,15 +885,6 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
       window.removeEventListener("resize", measure);
     };
   }, [size.w, size.h]);
-  const go = (next: View, glide = false) => {
-    const { port } = live.current;
-    if (port) setMoved({ view: clamp(next, size, port), glide });
-  };
-  const zoomBy = (r: number) => {
-    const { view, port } = live.current;
-    if (view && port)
-      go(zoomAt(view, view.k * r, [port.w / 2, port.h / 2]), true);
-  };
   // Scrolls pan, or with Ctrl or ⌘ (a trackpad's pinch too) zoom. A native
   // listener: React's wheel listeners are passive, so can't keep the page
   // from scrolling.
@@ -723,19 +892,24 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
     const el = frame.current;
     if (!el) return;
     const wheel = (e: WheelEvent) => {
-      const { view, port } = live.current;
-      if (!view || !port) return;
-      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? port.h : 1,
-        box = el.getBoundingClientRect();
+      const { port } = live.current,
+        // A scroll catches a glide, or a press that caught one, where it is.
+        view = (owned.current && drawn.current) || live.current.view;
+      // A drag holds the schema; a press that hasn't moved yet doesn't.
+      if (!view || !port || gesture.current?.moved) return;
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? port.h : 1;
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
-        const dy = Math.max(-100, Math.min(100, e.deltaY * unit));
-        go(
+        const box = el.getBoundingClientRect(),
+          dy = Math.max(-100, Math.min(100, e.deltaY * unit));
+        settle(
           zoomAt(view, view.k * Math.exp(-dy * 0.005), [
             e.clientX - box.left,
             e.clientY - box.top,
           ]),
         );
+        // A press still held drags on from here.
+        if (gesture.current) begin();
         return;
       }
       const next = clamp(
@@ -745,62 +919,145 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
       );
       if (next.x === view.x && next.y === view.y) return;
       e.preventDefault();
-      setMoved({ view: next, glide: false });
+      settle(next);
+      if (gesture.current) begin();
+    };
+    // A second finger's touches are the frame's pinch: the browser takes
+    // none of them for a pan, whichever ways one finger may scroll the page.
+    const touch = (e: TouchEvent) => {
+      if (e.touches.length > 1 && e.cancelable) e.preventDefault();
     };
     el.addEventListener("wheel", wheel, { passive: false });
-    return () => el.removeEventListener("wheel", wheel);
+    el.addEventListener("touchstart", touch, { passive: false });
+    el.addEventListener("touchmove", touch, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", wheel);
+      el.removeEventListener("touchstart", touch);
+      el.removeEventListener("touchmove", touch);
+    };
   }, [size.w, size.h]);
 
-  // One pointer drags, two pinch; a drag past 4px swallows the click it ends with.
+  // One pointer drags, two pinch; a drag past 4px swallows the click it
+  // ends with. The frame is measured once a gesture, never per move.
   const pointers = useRef(new Map<number, Point>()),
     gesture = useRef<Gesture | null>(null),
+    origin = useRef<Point>([0, 0]),
+    // The gesture caught the schema moving: it rests where it was caught.
+    caught = useRef(false),
     dragged = useRef(false),
     [panning, setPanning] = useState(false);
-  const at = (e: { clientX: number; clientY: number }): Point => {
-    const box = frame.current!.getBoundingClientRect();
-    return [e.clientX - box.left, e.clientY - box.top];
-  };
-  const begin = () => {
-    const ps = [...pointers.current.values()],
-      { view } = live.current;
-    if (!view || !ps.length) return (gesture.current = null);
-    const from: Point = [
+  const at = (e: { clientX: number; clientY: number }): Point => [
+    e.clientX - origin.current[0],
+    e.clientY - origin.current[1],
+  ];
+  const centre = (): Point => {
+    const ps = [...pointers.current.values()];
+    return [
       ps.reduce((s, p) => s + p[0], 0) / ps.length,
       ps.reduce((s, p) => s + p[1], 0) / ps.length,
     ];
+  };
+  // What a drag shows at `v`: rubber-banded past the schema's limits.
+  const banded = (v: View): View => {
+    const { port } = live.current;
+    if (!port) return v;
+    const { x, y } = limits(v.k, size, port);
+    return {
+      x: band(v.x, x[0], x[1], port.w),
+      y: band(v.y, y[0], y[1], port.h),
+      k: v.k,
+    };
+  };
+  // A gesture starts, or goes on with another number of pointers, from
+  // where the schema is drawn: a glide is caught where it is.
+  const begin = () => {
+    const ps = [...pointers.current.values()],
+      { port } = live.current,
+      shown = stop() ?? live.current.view;
+    if (!shown || !port || !ps.length) return (gesture.current = null);
+    owned.current = true;
+    const { x, y } = limits(shown.k, size, port),
+      from = centre();
     gesture.current = {
-      start: view,
+      start: {
+        x: unband(shown.x, x[0], x[1], port.w),
+        y: unband(shown.y, y[0], y[1], port.h),
+        k: shown.k,
+      },
       from,
       spread:
         ps.length > 1
           ? Math.hypot(ps[0][0] - ps[1][0], ps[0][1] - ps[1][1])
           : undefined,
       moved: gesture.current?.moved ?? false,
+      samples: ps.length > 1 ? [] : [[performance.now(), ...from]],
     };
   };
-  const end = (e: ReactPointerEvent) => {
+  // A pointer lifts, is cancelled, or loses its capture (then like a
+  // cancel: no momentum, and back inside the limits).
+  const end = (e: { pointerId: number; type: string }) => {
     if (!pointers.current.delete(e.pointerId)) return;
-    dragged.current = !!gesture.current?.moved;
-    if (pointers.current.size) begin();
-    else {
-      gesture.current = null;
-      setPanning(false);
-    }
+    const g = gesture.current;
+    dragged.current = !!g?.moved;
+    if (pointers.current.size) return begin();
+    gesture.current = null;
+    setPanning(false);
+    const shown = drawn.current;
+    // A click moved nothing.
+    if (!g || !shown || (!g.moved && !caught.current))
+      return void (owned.current = false);
+    // A finger the browser took for the page's scroll, or a pinch, leaves
+    // no momentum; nor does a drag let go past a limit: it springs back.
+    const { port } = live.current,
+      now = performance.now(),
+      past =
+        !!port &&
+        (() => {
+          const r = clamp(shown, size, port);
+          return r.x !== shown.x || r.y !== shown.y;
+        })(),
+      v: Point =
+        e.type !== "pointerup" || past || g.samples.length < 2
+          ? [0, 0]
+          : [
+              velocity(
+                g.samples.map(([t, x]) => [t, x]),
+                now,
+              ),
+              velocity(
+                g.samples.map(([t, , y]) => [t, y]),
+                now,
+              ),
+            ];
+    release(shown, v);
   };
+  // A press let go outside the frame before it became a drag (nothing has
+  // captured it yet) ends there too, so no gesture is left held.
+  useEffect(() => {
+    const up = (e: PointerEvent) => {
+      if (pointers.current.has(e.pointerId)) end(e);
+    };
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => {
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+  }, [size.w, size.h]);
+  // Which ways a finger moves the schema: along any other, the page scrolls
+  // (touch-action, read as a touch starts).
+  const can = view && port ? pans(view.k, size, port) : null;
 
   return (
     <div
       ref={frame}
-      className={`so-frame${panning ? " is-panning" : ""}`}
-      style={
-        view && port
-          ? {
-              height: port.h,
-              backgroundPosition: `${view.x}px ${view.y}px`,
-              backgroundSize: `${20 * view.k}px ${20 * view.k}px`,
-            }
-          : undefined
-      }
+      className={cx(
+        "so-frame",
+        panning && "is-panning",
+        can?.x && "is-pan-x",
+        can?.y && "is-pan-y",
+      )}
+      style={port ? { height: port.h } : undefined}
       role="group"
       aria-label="Schema: drag to move, pinch or Ctrl and scroll to zoom"
       tabIndex={0}
@@ -810,8 +1067,11 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
         dragged.current = false;
         // A new gesture: drop pointers released outside the frame.
         if (e.isPrimary) {
+          caught.current = owned.current;
           pointers.current.clear();
           gesture.current = null;
+          const box = frame.current!.getBoundingClientRect();
+          origin.current = [box.left, box.top];
         }
         pointers.current.set(e.pointerId, at(e));
         begin();
@@ -821,18 +1081,21 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
         if (!g || !pointers.current.has(e.pointerId)) return;
         pointers.current.set(e.pointerId, at(e));
         const ps = [...pointers.current.values()],
-          c: Point = [
-            ps.reduce((s, p) => s + p[0], 0) / ps.length,
-            ps.reduce((s, p) => s + p[1], 0) / ps.length,
-          ];
-        if (
-          !g.moved &&
-          ps.length < 2 &&
-          Math.hypot(c[0] - g.from[0], c[1] - g.from[1]) < 4
-        )
-          return;
+          c = centre();
+        if (ps.length < 2) {
+          g.samples.push([e.timeStamp || performance.now(), ...c]);
+          if (g.samples.length > 24) g.samples.shift();
+        }
+        // Under 4px it is still a click on a card or pill; past it, a drag,
+        // which moves from where it crossed, so nothing jumps.
         if (!g.moved) {
+          if (
+            ps.length < 2 &&
+            Math.hypot(c[0] - g.from[0], c[1] - g.from[1]) < 4
+          )
+            return;
           g.moved = true;
+          g.from = c;
           setPanning(true);
         }
         if (!frame.current!.hasPointerCapture(e.pointerId))
@@ -842,20 +1105,27 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
           y: g.start.y + c[1] - g.from[1],
           k: g.start.k,
         };
-        go(
-          g.spread && ps.length > 1
-            ? zoomAt(
-                panned,
-                g.start.k *
-                  (Math.hypot(ps[0][0] - ps[1][0], ps[0][1] - ps[1][1]) /
-                    g.spread),
-                c,
-              )
-            : panned,
+        paint(
+          banded(
+            g.spread && ps.length > 1
+              ? zoomAt(
+                  panned,
+                  g.start.k *
+                    (Math.hypot(ps[0][0] - ps[1][0], ps[0][1] - ps[1][1]) /
+                      g.spread),
+                  c,
+                )
+              : panned,
+          ),
         );
       }}
       onPointerUp={end}
       onPointerCancel={end}
+      // The frame's own capture only: a touch's implicit capture by the
+      // card it pressed is lost as the frame takes it.
+      onLostPointerCapture={(e) => {
+        if (e.target === e.currentTarget) end(e);
+      }}
       onClickCapture={(e) => {
         if (!dragged.current) return;
         dragged.current = false;
@@ -865,31 +1135,31 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
       onDragStart={(e) => e.preventDefault()}
       onFocus={(e) => {
         // A card or pill the keyboard reaches comes into view.
-        const { view, port } = live.current,
+        const view = aim(),
+          { port } = live.current,
+          shown = drawn.current,
           target = e.target as HTMLElement;
-        if (!view || !port || target === frame.current) return;
+        if (!view || !port || !shown || target === frame.current) return;
         if (!target.matches(":focus-visible")) return;
         const el = target.closest<HTMLElement>(".so-node") ?? target,
           box = el.getBoundingClientRect(),
-          stage = frame
-            .current!.querySelector(".so-stage")!
-            .getBoundingClientRect();
+          on = stage.current!.getBoundingClientRect();
         const next = reveal(
           view,
           {
-            x: (box.left - stage.left) / view.k,
-            y: (box.top - stage.top) / view.k,
-            w: box.width / view.k,
-            h: box.height / view.k,
+            x: (box.left - on.left) / shown.k,
+            y: (box.top - on.top) / shown.k,
+            w: box.width / shown.k,
+            h: box.height / shown.k,
           },
           port,
         );
-        if (next.x !== view.x || next.y !== view.y) go(next, true);
+        if (next.x !== view.x || next.y !== view.y) go(next);
       }}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey)
           return;
-        const { view } = live.current;
+        const view = aim();
         if (!view) return;
         const pan: Record<string, Point> = {
           ArrowLeft: [60, 0],
@@ -899,26 +1169,20 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
         };
         if (e.key === "+" || e.key === "=") zoomBy(STEP);
         else if (e.key === "-") zoomBy(1 / STEP);
-        else if (e.key === "0") setMoved(null);
+        else if (e.key === "0") glideTo(null);
         else if (pan[e.key])
-          go(
-            { ...view, x: view.x + pan[e.key][0], y: view.y + pan[e.key][1] },
-            true,
-          );
+          go({ ...view, x: view.x + pan[e.key][0], y: view.y + pan[e.key][1] });
         else return;
         e.preventDefault();
       }}
     >
       <div
-        className={`so-stage${moved?.glide ? " is-gliding" : ""}`}
+        ref={stage}
+        className="so-stage"
         style={{
           width: size.w,
           height: size.h,
-          ...(view
-            ? {
-                transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`,
-              }
-            : { visibility: "hidden" }),
+          ...(view ? {} : { visibility: "hidden" }),
         }}
       >
         {children}
@@ -948,7 +1212,7 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
             icon={Maximize}
             label="Fit the schema in view"
             disabled={!moved}
-            onClick={() => setMoved(null)}
+            onClick={() => glideTo(null)}
           />
         </div>
       )}

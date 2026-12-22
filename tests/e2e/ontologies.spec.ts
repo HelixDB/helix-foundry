@@ -347,7 +347,7 @@ test("goes back to the wizard once the last ontology is deleted, and tells a mem
   await page.goto("/ontology/ont_acme_contracts");
   await page.getByRole("button", { name: "Delete ontology" }).click();
   await page
-    .getByRole("dialog", { name: "Delete Customer contracts?" })
+    .getByRole("dialog", { name: "Delete “Customer contracts”?" })
     .getByRole("button", { name: "Delete ontology" })
     .click();
   await expect(page).toHaveURL(/\/ontology\/new$/);
@@ -560,7 +560,7 @@ test("deletes an ontology and its loads, leaving its database for another", asyn
   await page.goto("/ontology/ont_acme_contracts");
   await page.getByRole("button", { name: "Delete ontology" }).click();
   const confirm = page.getByRole("dialog", {
-    name: "Delete Customer contracts?",
+    name: "Delete “Customer contracts”?",
   });
   await expect(confirm).toContainText(
     "the data its loads wrote to contracts. Edges attached to those nodes are also deleted. The database, your other data and documents in Connectors are kept.",

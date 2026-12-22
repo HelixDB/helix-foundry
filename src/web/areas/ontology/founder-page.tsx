@@ -1,15 +1,25 @@
 import "./ask.css";
 import "./founder.css";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { ApiError } from "../../api";
 import {
   IconButton,
+  Splitter,
   cx,
   useMedia,
   usePreview,
+  useStoredState,
   useTitle,
   writeStorage,
 } from "../../kit";
@@ -32,9 +42,13 @@ import { askSuggestions, threadsOf } from "./ask-model";
 import { AskStart, asksInOneClick } from "./ask-start";
 import {
   SIDE_BY_SIDE,
+  SIDE_SHARE_DEFAULT,
+  SIDE_SHARE_KEY,
   founderParams,
   founderSide,
   founderView,
+  sideShareBounds,
+  storedSideShare,
   type FounderOpen,
 } from "./founder-model";
 import { FounderSuggestions } from "./founder-suggestions";
@@ -89,6 +103,13 @@ export function FounderPage() {
   const list = threads.data === "off" ? undefined : threads.data?.threads;
   const view = founderView(params),
     side = useMedia(SIDE_BY_SIDE) ? founderSide(params) : undefined;
+  // How much of the two the side chat takes, kept per browser; a drag
+  // writes it on the split each frame and keeps it once let go.
+  const split = useRef<HTMLDivElement>(null),
+    sideId = useId(),
+    [shareStored, setShareStored] = useStoredState(SIDE_SHARE_KEY, ""),
+    share = storedSideShare(shareStored),
+    splitWidth = () => split.current?.clientWidth ?? 0;
   const chat = view.kind === "chat" ? view.id : "";
   const thread = useQuery({
     ...agentQueries.thread(ws, chat),
@@ -183,16 +204,43 @@ export function FounderPage() {
   // place in the tree whether or not a side is open, so opening or closing
   // one never remounts it (a draft, its queue and its scroll stay).
   const paned = (page: ReactNode) => (
-    <div className={cx("fd-split", !side && "is-single")}>
+    <div
+      ref={split}
+      className={cx("fd-split", !side && "is-single")}
+      style={{ "--fd-side": share } as CSSProperties}
+    >
       {page}
       {side && (
         <SideChat
           key={side}
           id={side}
+          paneId={sideId}
           takeFocus={takeFocus}
           onSent={refresh}
           onClose={() => go({ side: null })}
-        />
+        >
+          <Splitter
+            side="left"
+            reverse
+            label="Resize side chat"
+            value={share}
+            min={() => sideShareBounds(splitWidth())[0]}
+            max={() => sideShareBounds(splitWidth())[1]}
+            defaultValue={SIDE_SHARE_DEFAULT}
+            step={2}
+            bigStep={10}
+            precision={1}
+            scale={() => splitWidth() / 100 || 1}
+            controls={sideId}
+            valueText={(v) => `Side chat ${Math.round(v)} percent`}
+            onPreview={(v) =>
+              split.current?.style.setProperty("--fd-side", String(v))
+            }
+            onCommit={(v) =>
+              setShareStored(v === SIDE_SHARE_DEFAULT ? "" : String(v))
+            }
+          />
+        </SideChat>
       )}
     </div>
   );
@@ -385,14 +433,19 @@ function FounderChat({
  */
 function SideChat({
   id,
+  paneId,
   takeFocus,
   onSent,
   onClose,
+  children,
 }: {
   id: string;
+  paneId: string;
   takeFocus: ComposerFocus;
   onSent: (id: string) => void;
   onClose: () => void;
+  // The line between it and the main pane.
+  children: ReactNode;
 }) {
   const { id: ws } = useWorkspace();
   const thread = useQuery({
@@ -405,7 +458,8 @@ function SideChat({
   }, [gone]);
   const title = thread.data?.thread.title || "Thread";
   return (
-    <section className="ak-chat fd-side" aria-label="Side chat">
+    <section id={paneId} className="ak-chat fd-side" aria-label="Side chat">
+      {children}
       <header className="ak-bar">
         <h2 className="ak-bar-title" title={title}>
           {title}

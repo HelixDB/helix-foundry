@@ -68,6 +68,7 @@ import {
   spanAnchor,
   spanTarget,
   spanOf,
+  uploadProgress,
   uploadText,
   utf16At,
 } from "@/web/areas/documents/model";
@@ -286,10 +287,10 @@ describe("uploads", () => {
   it("says where each upload is", () => {
     expect(uploadText({ step: "checking" })).toBe("Preparing…");
     expect(uploadText({ step: "uploading", loaded: 512, total: 2048 })).toBe(
-      "Uploading… 25%",
+      "Uploading…",
     );
     expect(uploadText({ step: "uploading", loaded: 0, total: 0 })).toBe(
-      "Uploading… 0%",
+      "Uploading…",
     );
     expect(uploadText({ step: "completing" })).toBe("Finishing…");
     const document = { id: "d" };
@@ -2103,6 +2104,30 @@ describe("failureText for the model's failures", () => {
       failureText({ code: "store", retryable: true, modelFailure: "quota" }),
     ).toBe(
       "The database couldn’t store what was read. The next load tries again.",
+    );
+  });
+});
+
+describe("uploadProgress", () => {
+  it("gives each step its stretch of one line, measured only while sending", () => {
+    expect(uploadProgress({ step: "checking" })).toEqual({
+      value: null,
+      span: [0, 0.05],
+    });
+    expect(uploadProgress({ step: "uploading", loaded: 0, total: 0 })).toEqual({
+      value: 0.05,
+      span: [0.05, 0.85],
+    });
+    // Bytes measure it: nothing creeps past them.
+    expect(
+      uploadProgress({ step: "uploading", loaded: 100, total: 100 }),
+    ).toEqual({ value: expect.closeTo(0.85), span: null });
+    expect(uploadProgress({ step: "completing" })).toEqual({
+      value: null,
+      span: [0.85, 1],
+    });
+    expect(uploadProgress({ step: "failed", error: "x", retry: true })).toEqual(
+      { value: null, span: null },
     );
   });
 });

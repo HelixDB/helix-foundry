@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BadgeCheck, Plug } from "lucide-react";
 import type { PartnerAppInstall } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import {
   Button,
   ConfirmDialog,
@@ -82,7 +82,7 @@ function Installs() {
       notify(`Revoked ${i.app?.name || "the app"}.`);
       setRevoking(undefined);
     } catch (e) {
-      notify(sentence((e as Error).message), true);
+      notify(errorText(e), true);
     } finally {
       setPending(false);
     }
@@ -102,7 +102,7 @@ function Installs() {
         ) : installs.error || data.failed ? (
           <div className="wk-pad">
             <p role="alert" className="hf-form-error">
-              {sentence((installs.error || data.failed)!.message)}
+              {errorText(installs.error || data.failed)}
             </p>
             <Button
               size="sm"
@@ -193,7 +193,7 @@ function Installs() {
         <ConfirmDialog
           title={`Revoke ${revoking.app?.name || "this app"}?`}
           description={`${revoking.app?.name || "The app"} stops reading ${name} at once, and its sources go with it. Connecting it again takes a new approval.`}
-          confirmLabel="Revoke"
+          confirmLabel="Revoke app"
           tone="danger"
           pending={pending}
           onConfirm={() => revoke(revoking)}
@@ -248,7 +248,7 @@ function AppSourcesDialog({
       notify(`Saved what ${title} can read.`);
       onClose();
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
       setPending(false);
     }
   };

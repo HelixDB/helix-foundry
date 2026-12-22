@@ -1,0 +1,136 @@
+/* marquee-select.css — the marquee's box, its count chip, the bulk bar, and how selected items look
+   while the box passes over them: tiles (a file or photo grid) whose thumbnail insets inside a ring
+   while a check badge appears, rows (a file list) with a quiet tint, and canvas objects with a
+   selection outline. The box is a 1 px edge over a soft fill of the selection colour; the chip is a
+   small pill beside the pointer with the live count. Pair it with marquee-select.js. Use the classes
+   as they are, or copy the rules onto your own components and keep the tokens.
+
+   Markup:
+   <div class="ms-frame"><div class="ms-scroll">
+     <div class="ms-grid" role="listbox" aria-multiselectable="true" aria-label="Files">
+       <div class="ms-tile" data-key="dune-03" role="option" aria-selected="false">
+         <div class="ms-thumb"><img src="…" alt="" draggable="false"></div><span class="ms-check" aria-hidden="true"></span>
+         <div class="ms-name">dune-03.jpg</div><div class="ms-meta">JPG · 4.2 MB</div></div>…
+     </div></div>
+     <div class="ms-bar" hidden><span class="ms-count"></span>&nbsp;selected <button>Download</button>…</div>
+   </div> */
+
+/* Tokens. The defaults are a quiet neutral foundation with one colour, the selection blue: the box's
+   fill at 10% and its edge at 55%, a selected tile's tint at 8%, the check badge, the chip. Each one
+   reads a shadcn-style project token first (--foreground, --muted-foreground, --background, --ring,
+   --option-blue, --radius, --ease-out…), so a design system that has them restyles the marquee
+   without touching this file; override any --ms-* to go further. */
+:root, .light {
+  --ms-ink: var(--foreground, oklch(0.175 0 0));
+  --ms-muted: var(--muted-foreground, oklch(0.538 0 0));
+  --ms-surface: var(--background, oklch(1 0 0));
+  --ms-accent: var(--option-blue, oklch(0.56 0.18 258));            /* the selection colour */
+  --ms-on-accent: oklch(0.985 0 0);
+  --ms-fill: color-mix(in oklab, var(--ms-accent) 10%, transparent); /* the box */
+  --ms-edge: color-mix(in oklab, var(--ms-accent) 55%, transparent);
+  --ms-selected: color-mix(in oklab, var(--ms-accent) 8%, transparent);   /* a selected tile or row */
+  --ms-line: color-mix(in oklab, var(--ms-ink) 8%, transparent);
+  --ms-hover: color-mix(in oklab, var(--ms-ink) 4%, transparent);
+  --ms-thumb-bg: color-mix(in oklab, var(--ms-ink) 5%, var(--ms-surface));
+  --ms-bar: oklch(0.21 0 0); --ms-on-bar: oklch(0.985 0 0);           /* the bulk bar: a floating dark pill in both themes */
+  --ms-check-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.4 8.4l2.4 2.4L11.6 6' fill='none' stroke='%23fafafa' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --ms-radius: var(--radius, 0.625rem);                               /* tiles: 10px */
+  --ms-radius-thumb: calc(var(--radius, 0.625rem) - 2px);             /* thumbnails: 8px */
+  --ms-radius-box: 3px;
+  --ms-out: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));          /* highlights */
+  --ms-ease: cubic-bezier(.65, 0, .25, 1);                            /* things that move */
+}
+.dark, :root.dark {
+  --ms-ink: var(--foreground, oklch(0.985 0 0));
+  --ms-muted: var(--muted-foreground, oklch(0.708 0 0));
+  --ms-surface: var(--background, rgb(17 17 17));
+  --ms-accent: var(--option-blue, oklch(0.64 0.16 258));
+  /* mixed tokens are resolved where they're declared, so they're declared again with the dark inputs */
+  --ms-fill: color-mix(in oklab, var(--ms-accent) 16%, transparent);
+  --ms-edge: color-mix(in oklab, var(--ms-accent) 70%, transparent);
+  --ms-selected: color-mix(in oklab, var(--ms-accent) 11%, transparent);
+  --ms-line: color-mix(in oklab, var(--ms-ink) 8%, transparent);
+  --ms-hover: color-mix(in oklab, var(--ms-ink) 4%, transparent);
+  --ms-thumb-bg: color-mix(in oklab, var(--ms-ink) 6%, var(--ms-surface));
+  --ms-bar: rgb(38 38 38); --ms-on-bar: oklch(0.985 0 0);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(.light, .dark) {
+    --ms-ink: var(--foreground, oklch(0.985 0 0)); --ms-muted: var(--muted-foreground, oklch(0.708 0 0)); --ms-surface: var(--background, rgb(17 17 17));
+    --ms-accent: var(--option-blue, oklch(0.64 0.16 258));
+    --ms-fill: color-mix(in oklab, var(--ms-accent) 16%, transparent); --ms-edge: color-mix(in oklab, var(--ms-accent) 70%, transparent);
+    --ms-selected: color-mix(in oklab, var(--ms-accent) 11%, transparent); --ms-line: color-mix(in oklab, var(--ms-ink) 8%, transparent);
+    --ms-hover: color-mix(in oklab, var(--ms-ink) 4%, transparent); --ms-thumb-bg: color-mix(in oklab, var(--ms-ink) 6%, var(--ms-surface));
+    --ms-bar: rgb(38 38 38); --ms-on-bar: oklch(0.985 0 0);
+  }
+}
+
+/* The frame holds the overlays (the chip, the bar); the scroller holds the box, which scrolls with
+   the content so it never lags a wheel scroll by a frame. */
+.ms-frame { position: relative; }
+.ms-scroll { position: relative; overflow: auto; overscroll-behavior: contain; }
+/* while the box is drawn: no text selection anywhere in the view, and no I-beam over text */
+.ms-dragging, .ms-dragging * { -webkit-user-select: none; user-select: none; }
+.ms-dragging { cursor: default; }
+/* images inside items never start the browser's own image drag */
+[aria-selected] img { -webkit-user-drag: none; }
+
+/* The box: one element, moved with transform and sized in px, on device pixels; contain keeps its
+   layout from reaching anything else. */
+.ms-box { position: absolute; left: 0; top: 0; z-index: 5; pointer-events: none; box-sizing: border-box; contain: strict;
+  border: 1px solid var(--ms-edge); background: var(--ms-fill); border-radius: var(--ms-radius-box); will-change: transform; }
+
+/* The chip: the live count, 14 px right of and 18 px below the pointer (left of it near the right edge). */
+.ms-chip { position: absolute; left: 0; top: 0; z-index: 7; pointer-events: none; min-width: 22px; height: 22px; padding: 0 7px; box-sizing: border-box;
+  border-radius: 11px; background: var(--ms-accent); color: var(--ms-on-accent); font-size: 12px; line-height: 22px; font-weight: 600; text-align: center;
+  font-variant-numeric: tabular-nums; letter-spacing: 0; white-space: nowrap;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .18) inset, 0 1px 2px rgb(0 0 0 / .14), 0 6px 16px -4px rgb(0 0 0 / .24); }
+
+/* Tiles: a file or photo grid. Selected (or under the box) the tile tints, the thumbnail insets to
+   90% inside the tint, and the check badge fills; nothing changes size, so nothing reflows. */
+.ms-tile { position: relative; padding: 6px 6px 8px; border-radius: var(--ms-radius); outline: none;
+  transition: background-color 160ms var(--ms-out); }
+.ms-thumb { position: relative; aspect-ratio: 4 / 3; border-radius: var(--ms-radius-thumb); overflow: hidden; background: var(--ms-thumb-bg);
+  transition: scale 180ms var(--ms-ease), border-radius 180ms var(--ms-ease); }
+.ms-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ms-thumb::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ms-ink) 8%, transparent); pointer-events: none; }
+.ms-check { position: absolute; left: 12px; top: 12px; width: 20px; height: 20px; border-radius: 50%; box-sizing: border-box; pointer-events: none;
+  border: 1.5px solid rgb(255 255 255 / .9); background: rgb(0 0 0 / .12) center / 16px no-repeat; box-shadow: 0 1px 3px rgb(0 0 0 / .25);
+  opacity: 0; scale: .8; transition: opacity 160ms var(--ms-out), scale 160ms var(--ms-out), background-color 160ms var(--ms-out), border-color 160ms var(--ms-out); }
+.ms-name { margin: 8px 2px 0; font-size: 13px; line-height: 18px; font-weight: 500; color: var(--ms-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ms-meta { margin: 1px 2px 0; font-size: 12px; line-height: 16px; color: var(--ms-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (hover: hover) and (pointer: fine) {
+  .ms-tile:hover { background: var(--ms-hover); }
+  .ms-tile:hover .ms-check { opacity: 1; scale: 1; }
+}
+.ms-tile[data-selected] { background: var(--ms-selected); transition-duration: 120ms; }
+.ms-tile[data-selected] .ms-thumb { scale: .9; border-radius: calc(var(--ms-radius-thumb) + 2px); transition-duration: 180ms; }
+.ms-tile[data-selected] .ms-check { opacity: 1; scale: 1; background-color: var(--ms-accent); background-image: var(--ms-check-mark); border-color: var(--ms-accent); transition-duration: 120ms; }
+/* keyboard focus: a 2 px ring on the tile, only for keyboard (focus-visible) */
+.ms-tile:focus-visible { box-shadow: 0 0 0 2px var(--ms-surface), 0 0 0 4px var(--ms-accent); }
+
+/* Rows: a file list. A selected row tints; the focused one gets an inset ring. */
+.ms-row { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-radius: 8px; outline: none; transition: background-color 160ms var(--ms-out); }
+.ms-row[data-selected] { background: var(--ms-selected); transition-duration: 120ms; }
+.ms-row:focus-visible { box-shadow: inset 0 0 0 2px var(--ms-accent); }
+
+/* Canvas objects: an outline in the selection colour, outside the object so it never covers it. */
+.ms-object { outline: 1.5px solid transparent; outline-offset: 2px; transition: outline-color 120ms var(--ms-out); }
+.ms-object[data-selected] { outline-color: var(--ms-accent); }
+
+/* The bulk bar: floats over the bottom of the frame; the runtime slides it in and rolls the count. */
+.ms-bar { position: absolute; left: 50%; bottom: 16px; translate: -50% 0; z-index: 8; display: flex; align-items: center; gap: 2px; height: 40px; padding: 4px 4px 4px 16px;
+  border-radius: 999px; background: var(--ms-bar); color: var(--ms-on-bar); font-size: 13px; white-space: nowrap;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .06), 0 1px 2px rgb(0 0 0 / .12), 0 12px 32px -8px rgb(0 0 0 / .28); }
+.ms-count { display: inline-grid; overflow: clip; vertical-align: bottom; font-variant-numeric: tabular-nums; text-align: right; }
+.ms-roll { grid-area: 1 / 1; }
+.ms-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ms-tile, .ms-thumb, .ms-check, .ms-row, .ms-object { transition: none !important; }
+  .ms-tile[data-selected] .ms-thumb { scale: 1; }
+}
+@media (forced-colors: active) {
+  .ms-box { border-color: Highlight; background: transparent; }
+  .ms-tile[data-selected], .ms-row[data-selected] { outline: 2px solid Highlight; }
+}

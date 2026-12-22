@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   DOCK_WIDTH,
+  DOCK_WIDTH_MAX,
+  DOCK_WIDTH_MIN,
   PAGE_MIN_WIDTH,
   RAIL_WIDTH,
   SIDEBAR_WIDTH_DEFAULT,
@@ -8,12 +10,14 @@ import {
   SIDEBAR_WIDTH_MIN,
   clampSidebarWidth,
   dockDrawerBelow,
-  nextSidebarWidth,
+  storedDockWidth,
   storedSidebarWidth,
+  widestBesideDock,
 } from "@/web/shell/sidebar-width";
 
-// The sidebar's width: between its bounds, kept per browser, moved by its
-// handle's keys; and where Founder's dock gives way to a drawer.
+// The sidebar's width and the dock's: between their bounds, kept per
+// browser; where Founder's dock gives way to a drawer, and how far either
+// widens while the dock stays a column.
 
 describe("clampSidebarWidth", () => {
   it("keeps a width between the bounds", () => {
@@ -52,27 +56,18 @@ describe("storedSidebarWidth", () => {
   });
 });
 
-describe("nextSidebarWidth", () => {
-  it("moves by 16 on an arrow, 64 with Shift", () => {
-    expect(nextSidebarWidth("ArrowRight", false, 288)).toBe(304);
-    expect(nextSidebarWidth("ArrowLeft", false, 288)).toBe(272);
-    expect(nextSidebarWidth("ArrowRight", true, 288)).toBe(352);
-    expect(nextSidebarWidth("ArrowLeft", true, 288)).toBe(240);
+describe("storedDockWidth", () => {
+  it("starts at the default and reads a pixel count within the bounds", () => {
+    expect(storedDockWidth("")).toBe(DOCK_WIDTH);
+    expect(storedDockWidth("480")).toBe(480);
+    expect(storedDockWidth("100")).toBe(DOCK_WIDTH_MIN);
+    expect(storedDockWidth("5000")).toBe(DOCK_WIDTH_MAX);
+    expect(storedDockWidth("480.6")).toBe(481);
   });
 
-  it("goes to the bounds on Home and End", () => {
-    expect(nextSidebarWidth("Home", false, 300)).toBe(SIDEBAR_WIDTH_MIN);
-    expect(nextSidebarWidth("End", true, 300)).toBe(SIDEBAR_WIDTH_MAX);
-  });
-
-  it("never passes the bounds", () => {
-    expect(nextSidebarWidth("ArrowLeft", true, 250)).toBe(SIDEBAR_WIDTH_MIN);
-    expect(nextSidebarWidth("ArrowRight", false, 396)).toBe(SIDEBAR_WIDTH_MAX);
-  });
-
-  it("leaves other keys alone", () => {
-    for (const key of ["ArrowUp", "ArrowDown", "Enter", " ", "a"])
-      expect(nextSidebarWidth(key, false, 288)).toBeNull();
+  it("reads anything else as the default", () => {
+    for (const bad of [" ", "wide", "480px", "NaN", "Infinity"])
+      expect(storedDockWidth(bad)).toBe(DOCK_WIDTH);
   });
 });
 
@@ -90,5 +85,43 @@ describe("dockDrawerBelow", () => {
       labelled + RAIL_WIDTH,
     );
     expect(dockDrawerBelow(RAIL_WIDTH)).toBeLessThan(labelled);
+  });
+});
+
+describe("dockDrawerBelow with a chosen dock width", () => {
+  it("asks for as much more room as the dock is wider", () => {
+    expect(dockDrawerBelow(SIDEBAR_WIDTH_DEFAULT, 520)).toBe(
+      dockDrawerBelow(SIDEBAR_WIDTH_DEFAULT) + 120,
+    );
+  });
+});
+
+describe("widestBesideDock", () => {
+  it("stops a column a pixel short of turning the dock into a drawer", () => {
+    const sidebar = widestBesideDock(
+      1200,
+      DOCK_WIDTH,
+      SIDEBAR_WIDTH_MIN,
+      SIDEBAR_WIDTH_MAX,
+    );
+    expect(sidebar).toBe(335);
+    // The drawer's query is `max-width: dockDrawerBelow(...)px`: it must not match.
+    expect(1200).toBeGreaterThan(dockDrawerBelow(sidebar));
+    expect(1200).toBe(dockDrawerBelow(sidebar) + 1);
+  });
+
+  it("gives the dock what the page doesn't need, beside the sidebars", () => {
+    expect(
+      widestBesideDock(1440, RAIL_WIDTH + 288, DOCK_WIDTH_MIN, DOCK_WIDTH_MAX),
+    ).toBe(1440 - RAIL_WIDTH - 288 - PAGE_MIN_WIDTH - 1);
+  });
+
+  it("keeps the bounds: no wider than the max, and the min even without room", () => {
+    expect(
+      widestBesideDock(3000, DOCK_WIDTH, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX),
+    ).toBe(SIDEBAR_WIDTH_MAX);
+    expect(
+      widestBesideDock(900, DOCK_WIDTH, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX),
+    ).toBe(SIDEBAR_WIDTH_MIN);
   });
 });

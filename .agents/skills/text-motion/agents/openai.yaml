@@ -1,0 +1,3 @@
+interface:
+  display_name: "Text motion"
+  short_description: "Rolling numbers, word swaps, streamed text and scramble, without the jank"

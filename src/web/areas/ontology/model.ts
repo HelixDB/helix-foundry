@@ -31,7 +31,7 @@ import { SELF_HOSTED } from "../../../shared/deployment";
 import { NO_WORKSPACE_SUBSCRIPTION } from "../../../shared/wfe";
 import { ApiError, sentence } from "../../api";
 import type { Status } from "../../kit";
-import { formatNumber, plural } from "../../kit/util";
+import { formatDate, formatNumber, plural } from "../../kit/util";
 import {
   eventsConfig,
   eventsTable,
@@ -2219,12 +2219,7 @@ export const lookingUp = (j: GraphJob, e?: FoundryLoadEnrichment | null) =>
  * A day of the month in the reader's words ("Nov 1"), in UTC: credits are
  * charged by the calendar month in UTC, so the cap resets at its start.
  */
-export const utcDay = (d: Date) =>
-  d.toLocaleDateString(undefined, {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  });
+export const utcDay = (d: Date) => formatDate(d, false, { zone: "UTC" });
 
 // An int64 count of a load's People enrichment step; 0 when unset.
 const count = (x?: string) => Number(x || 0);
@@ -2716,12 +2711,13 @@ export function chooseLoad(
 export const isPickable = (l: FoundryLoad) =>
   l.status === "ready" || l.status === "partial" || l.status === "failed";
 
-/** A day in the reader's words ("Oct 18"), local; "" for no date. */
+/**
+ * A day in the reader's words ("Oct 18", "Oct 18, 2025" when it isn't this
+ * year's), local; "" for no date.
+ */
 export const shortDate = (iso?: string | null) => {
   const d = iso ? new Date(iso) : null;
-  return d && !Number.isNaN(d.getTime())
-    ? d.toLocaleDateString(undefined, { day: "numeric", month: "short" })
-    : "";
+  return d && !Number.isNaN(d.getTime()) ? formatDate(d, false) : "";
 };
 
 /**

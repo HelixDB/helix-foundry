@@ -872,7 +872,8 @@ export async function expectGridFits(grid: Locator) {
       columns: [
         ...el.style
           .getPropertyValue("--hf-grid-template")
-          .matchAll(/minmax\((\d+)px/g),
+          // A growing column's least width, or a fixed column's width.
+          .matchAll(/(\d+)px/g),
       ].reduce((n, m) => n + Number(m[1]), 0),
       clipped: [
         ...el.querySelectorAll<HTMLElement>(".hf-grid-td :is(a, button)"),

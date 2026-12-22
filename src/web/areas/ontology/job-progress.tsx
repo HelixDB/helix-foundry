@@ -1,8 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { SELF_HOSTED } from "../../../shared/deployment";
 import type { GraphJob, OntologyGeneration } from "../../../shared/wfe";
-import { cx, useNow } from "../../kit";
+import { ProgressLine, cx, useNow } from "../../kit";
 import { ontologyQueries } from "./queries";
 import {
   expectedDuration,
@@ -63,43 +63,55 @@ export function useGenerationProgress(
     : null;
 }
 
-/** The bar: its step, then the time left or so far. */
+/**
+ * Holds a job's bar past its end, so it fills and fades before it goes:
+ * `id` is the job this view last saw live (pass the live job's id, or
+ * nothing), until `finish` (the bar's `onFinished`) is called. The view
+ * draws that job once it succeeded, then lets it go.
+ */
+export function useHeldJob(liveId: string | undefined) {
+  const ran = useRef(""),
+    [finished, setFinished] = useState("");
+  if (liveId) ran.current = liveId;
+  const id = ran.current;
+  return { id: id === finished ? "" : id, finish: () => setFinished(id) };
+}
+
+/**
+ * The bar: its step, then the time left or so far. `id` names the job, so
+ * the bar never shows less than it has for it (a retry queued again, the
+ * dock's card and the page drawing the same job), and finishes before it
+ * fades once the job is done; its line then says how long it took.
+ */
 export function ProgressBar({
   progress,
+  id,
   label,
+  onFinished,
   className,
 }: {
   progress: JobProgress;
+  id?: string;
   // What is in progress, for screen readers ("Drafting Sales graph").
   label: string;
+  // Its line filled and faded (`ProgressLine`).
+  onFinished?: () => void;
   className?: string;
 }) {
-  const pct =
-      progress.fraction === null
-        ? undefined
-        : Math.round(progress.fraction * 100),
-    line = progressLine(progress);
+  const line = progressLine(progress);
   return (
     <div className={cx("on-progress", className)}>
-      <div
-        className="on-progress-track"
-        role="progressbar"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={pct}
-        aria-valuetext={[progress.step, line].filter(Boolean).join(". ")}
-      >
-        <div
-          className={cx(
-            "on-progress-fill",
-            pct === undefined && "is-indeterminate",
-          )}
-          style={
-            pct === undefined ? undefined : { width: `${Math.max(pct, 2)}%` }
-          }
-        />
-      </div>
+      <ProgressLine
+        id={id}
+        value={progress.fraction}
+        span={progress.span}
+        // A load's phases take minutes: its creep goes half the way left
+        // every 20 s.
+        pace={20_000}
+        label={label}
+        valueText={[progress.step, line].filter(Boolean).join(". ")}
+        onFinished={onFinished}
+      />
       <p className="on-progress-line">
         <span>{progress.step}</span>
         {line && <span className="on-progress-time">{line}</span>}

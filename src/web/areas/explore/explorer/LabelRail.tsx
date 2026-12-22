@@ -485,10 +485,15 @@ function LabelRow({
       </button>
       <div className="ex-label-actions">
         {target === "node" && (
+          // Off, it stays focusable (aria-disabled), so a keyboard reaches
+          // its name, which says why (every node is loaded).
           <button
             type="button"
-            onClick={() => onLoad(entry.label)}
-            disabled={loading || exhausted}
+            onClick={
+              loading || exhausted ? undefined : () => onLoad(entry.label)
+            }
+            aria-disabled={loading || exhausted || undefined}
+            aria-busy={loading || undefined}
             aria-label={loadTitle}
             title={loadTitle}
             className={SMALL_ICON_BUTTON}
