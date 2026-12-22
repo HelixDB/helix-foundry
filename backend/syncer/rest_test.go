@@ -83,6 +83,10 @@ func TestRESTHelpdeskSync(t *testing.T) {
 				w.WriteHeader(http.StatusNotImplemented)
 			} else if phase.Load() == 2 {
 				fmt.Fprint(w, `{"data":[]}`) // a missing cursor is not end-of-stream
+			} else if phase.Load() == 5 {
+				fmt.Fprint(w, `{"data":[],"next":"second"}`)
+			} else if phase.Load() == 6 {
+				fmt.Fprint(w, `{"data":[{"id":1}],"next":null}`)
 			} else if phase.Load() == 4 {
 				w.Header().Set("Location", "https://another.example/")
 				w.WriteHeader(http.StatusTemporaryRedirect)
@@ -109,10 +113,18 @@ func TestRESTHelpdeskSync(t *testing.T) {
 		t.Fatalf("messages = %v, want %v", got, want)
 	}
 	before := f.published()
-	for i := int32(1); i <= 2; i++ {
-		phase.Store(i)
-		if _, err := f.syncer.Run(ctx, newSync(fmt.Sprintf("failed-%d", i))); err == nil {
-			t.Fatalf("page failure %d reported success", i)
+	for _, failure := range []struct {
+		phase int32
+		want  string
+	}{
+		{1, "HTTP 501"},
+		{2, "valid cursor or explicit null"},
+		{5, "repeats a cursor"},
+		{6, "repeats a row key"},
+	} {
+		phase.Store(failure.phase)
+		if _, err := f.syncer.Run(ctx, newSync(fmt.Sprintf("failed-%d", failure.phase))); err == nil || !strings.Contains(err.Error(), failure.want) {
+			t.Fatalf("page failure %d: %v", failure.phase, err)
 		}
 		if !reflect.DeepEqual(f.published(), before) {
 			t.Fatal("incomplete page changed a published table")

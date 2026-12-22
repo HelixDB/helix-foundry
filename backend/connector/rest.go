@@ -255,8 +255,14 @@ func (k *restKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 		if err != nil {
 			return Discovery{}, err
 		}
-		if _, _, err := r.page(ctx, *s.Child, target, ""); err != nil {
+		children, _, err := r.page(ctx, *s.Child, target, "")
+		if err != nil {
 			return Discovery{}, err
+		}
+		for _, child := range children {
+			if err := child.withParent(s.Root.Key, rows[0]); err != nil {
+				return Discovery{}, err
+			}
 		}
 	}
 	return Discovery{Tables: tables}, nil
@@ -318,10 +324,8 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 			return err
 		}
 		return r.walk(ctx, *s.Child, target, func(item restRow) error {
-			for _, key := range s.Root.Key {
-				if err := item.parentField("parent_"+key, row[key]); err != nil {
-					return err
-				}
+			if err := item.withParent(s.Root.Key, row); err != nil {
+				return err
 			}
 			return writeRESTRow(child, item)
 		})
@@ -331,11 +335,14 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 
 type restRow map[string]json.RawMessage
 
-func (row restRow) parentField(name string, value json.RawMessage) error {
-	if _, ok := row[name]; ok {
-		return invalid("REST response uses a reserved parent column")
+func (row restRow) withParent(keys []string, parent restRow) error {
+	for _, key := range keys {
+		name := "parent_" + key
+		if _, ok := row[name]; ok {
+			return invalid("REST response uses a reserved parent column")
+		}
+		row[name] = parent[key]
 	}
-	row[name] = value
 	return nil
 }
 

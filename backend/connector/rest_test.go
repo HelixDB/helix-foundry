@@ -22,35 +22,53 @@ func TestRESTRejectsPrivateOrigin(t *testing.T) {
 	if _, err := kind.Discover(t.Context(), src); err == nil || !strings.Contains(err.Error(), "not public") {
 		t.Fatalf("private REST destination: %v", err)
 	}
+	src.Settings = json.RawMessage(strings.Replace(string(src.Settings), "https://", "http://", 1))
+	if _, err := kind.Prepare(src); err == nil || !strings.Contains(err.Error(), "HTTPS origin") {
+		t.Fatalf("plaintext REST destination: %v", err)
+	}
+}
+
+func TestRESTDiscoveryChecksChildRows(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/tickets":
+			_, _ = io.WriteString(w, `[{"id":1}]`)
+		case "/tickets/1/messages":
+			_, _ = io.WriteString(w, `[{"id":1,"parent_id":2}]`)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+	kind := &restKind{http: server.Client()}
+	src := Source{
+		Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"bearer",
+		  "root":{"name":"tickets","path":"/tickets","key":["id"]},
+		  "child":{"name":"messages","path":"/tickets/{id}/messages","key":["id"]}}`),
+		Secret: "synthetic-read-key",
+	}
+	if _, err := kind.Discover(t.Context(), src); err == nil || !strings.Contains(err.Error(), "reserved parent column") {
+		t.Fatalf("child row uses an existing parent column: %v", err)
+	}
 }
 
 func TestRESTBasicAndRateLimit(t *testing.T) {
-	for _, status := range []int{http.StatusOK, http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusTemporaryRedirect} {
+	for _, status := range []int{http.StatusOK, http.StatusUnauthorized, http.StatusTooManyRequests} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/tickets" {
-					t.Error("REST client followed a redirect")
-					w.WriteHeader(http.StatusBadRequest)
-					return
-				}
 				if name, password, ok := r.BasicAuth(); !ok || name != "reader" || password != "synthetic:pass" {
 					t.Error("expected HTTP basic authentication")
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
-				switch status {
-				case http.StatusTemporaryRedirect:
-					w.Header().Set("Location", "/elsewhere")
-				case http.StatusTooManyRequests:
+				if status == http.StatusTooManyRequests {
 					w.Header().Set("Retry-After", "180")
 				}
 				w.WriteHeader(status)
 				_, _ = io.WriteString(w, "[]")
 			}))
 			defer server.Close()
-			client := server.Client()
-			client.CheckRedirect = noRedirects
-			kind := &restKind{http: client}
+			kind := &restKind{http: server.Client()}
 			src := Source{
 				Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"basic","root":{"name":"tickets","path":"/tickets","rows":"","key":["id"]}}`),
 				Secret:   "reader:synthetic:pass",
@@ -75,10 +93,6 @@ func TestRESTBasicAndRateLimit(t *testing.T) {
 				var limit *RateLimitError
 				if !errors.As(err, &limit) {
 					t.Fatalf("rate limit: %v", err)
-				}
-			case http.StatusTemporaryRedirect:
-				if err == nil || !strings.Contains(err.Error(), "HTTP 307") {
-					t.Fatalf("redirect: %v", err)
 				}
 			}
 		})

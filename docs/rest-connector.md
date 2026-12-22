@@ -35,8 +35,9 @@ private destinations even in local mode, and never follows redirects.
 - A connection has one root table and, optionally, one child table. Paths use
   literal segments; the child path has a whole-segment placeholder for each
   root key column, used exactly once. The child key is prefixed by the
-  generated `parent_<key>` columns, which also link to the root. A complete
-  read removes missing children; IDs may repeat under different parents.
+  generated `parent_<key>` columns, which also link to the root. Child
+  responses must not use those reserved names. A complete read removes
+  missing children; IDs may repeat under different parents.
 - `rows` is a dot-separated path through JSON objects, or an empty string
   for a top-level array. Rows are objects unless `columns` names the values
   of each positional array in order. Keys may be composite; each value is
