@@ -421,9 +421,10 @@ func (u Unimplemented) ListExpiredChangeBatches(context.Context, time.Time, int)
 	u.unimplemented("ListExpiredChangeBatches")
 	return nil, nil
 }
-func (u Unimplemented) ListReplacedSnapshots(context.Context, time.Time, int) ([]*model.ReplacedSnapshot, error) {
+func (u Unimplemented) ListReplacedSnapshots(context.Context, time.Time, model.ReplacedSnapshotCursor, int) (
+	[]*model.ReplacedSnapshot, model.ReplacedSnapshotCursor, error) {
 	u.unimplemented("ListReplacedSnapshots")
-	return nil, nil
+	return nil, model.ReplacedSnapshotCursor{}, nil
 }
 func (u Unimplemented) ListPinnedSnapshotKeys(context.Context) ([]string, error) {
 	u.unimplemented("ListPinnedSnapshotKeys")

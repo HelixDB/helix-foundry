@@ -1667,7 +1667,7 @@ func TestFoundryEventSourcePurge(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, tables, "the delete took its table")
 
-		retired, err := f.db.ListReplacedSnapshots(ctx, time.Now().Add(time.Minute), 10)
+		retired, _, err := f.db.ListReplacedSnapshots(ctx, time.Now().Add(time.Minute), model.ReplacedSnapshotCursor{}, 10)
 		require.NoError(t, err)
 		require.Len(t, retired, 1)
 		assert.Equal(t, "ws/old-snapshot", retired[0].S3Key)
@@ -1679,7 +1679,7 @@ func TestFoundryEventSourcePurge(t *testing.T) {
 		pinned, err = f.db.ListPinnedSnapshotKeys(ctx)
 		require.NoError(t, err)
 		assert.NotContains(t, pinned, retired[0].S3Key)
-		due, err := f.db.ListReplacedSnapshots(ctx, time.Now().Add(-grace), 10)
+		due, _, err := f.db.ListReplacedSnapshots(ctx, time.Now().Add(-grace), model.ReplacedSnapshotCursor{}, 10)
 		require.NoError(t, err)
 		assert.Empty(t, due, "a snapshot retired moments ago waits out the grace")
 	})

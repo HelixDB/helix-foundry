@@ -765,40 +765,95 @@ WHERE connector_id=? AND workspace_id=? FOR UPDATE`, connectorID, workspaceID)
 	return removed, nil
 }
 
-// ListReplacedSnapshots returns up to limit replaced snapshots recorded
-// before before, oldest first, leaving out those the current load of a live
-// ontology holds when that load's version declares subgraphs and the
-// snapshot's connector is live: a subgraph reload reads the tables outside
-// its selection at the snapshots the load holds, so the sweep keeps them.
-// The filter is SQL's, so a page of kept snapshots never stalls the sweep:
-// each row costs one probe of the connector's pins
-// (foundry_load_sources_connector_idx), and pins are bounded by the split
-// ontologies' mapped tables.
-func (s *mysqlDB) ListReplacedSnapshots(ctx context.Context, before time.Time, limit int) ([]*model.ReplacedSnapshot, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT r.id, r.workspace_id, r.connector_id, r.s3_key, r.replaced_at
-FROM connector_replaced_snapshots r
-WHERE r.replaced_at < ?
-  AND NOT EXISTS (
-    SELECT 1 FROM foundry_load_sources s
-    JOIN foundry_ontologies o ON o.current_load_id = s.load_id AND o.deleted_at IS NULL
-    JOIN foundry_loads l ON l.id = s.load_id
-    JOIN foundry_ontology_versions v ON v.id = l.version_id AND v.subgraphs IS NOT NULL
-    JOIN connectors c ON c.id = s.connector_id AND c.deleted_at IS NULL
-    WHERE s.connector_id = r.connector_id AND s.s3_key = r.s3_key)
-ORDER BY r.replaced_at, r.id LIMIT ?`, before.UTC(), limit)
+// ListReplacedSnapshots looks at the next limit replaced snapshots recorded
+// before before, oldest first, from just after after, and returns those the
+// sweep may delete: all but those a subgraph reload still reads
+// (loadPinnedSnapshots). next is where the pass stands, for the next call's
+// after, and the zero cursor once it reached the end, so the next pass starts
+// over. The cursor passes over a kept snapshot as over any other, so however
+// many are kept, a call costs one page and none holds back those behind it.
+func (s *mysqlDB) ListReplacedSnapshots(ctx context.Context, before time.Time, after model.ReplacedSnapshotCursor, limit int) (
+	sweepable []*model.ReplacedSnapshot, next model.ReplacedSnapshotCursor, err error) {
+	// The index on replaced_at holds the id after it, so it gives the page in
+	// order; left to choose, MySQL may read and sort the whole table instead.
+	q, args := `SELECT id, workspace_id, connector_id, s3_key, replaced_at
+FROM connector_replaced_snapshots FORCE INDEX (connector_replaced_snapshots_age_idx) WHERE replaced_at < ?`, []any{before.UTC()}
+	if after.ID != "" {
+		q += ` AND replaced_at >= ? AND (replaced_at > ? OR id > ?)`
+		args = append(args, after.ReplacedAt.UTC(), after.ReplacedAt.UTC(), after.ID)
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY replaced_at, id LIMIT ?`, append(args, limit)...)
 	if err != nil {
-		return nil, err
+		return nil, model.ReplacedSnapshotCursor{}, fmt.Errorf("list replaced snapshots: %w", err)
+	}
+	page, err := scanAll(rows, func(row rowScanner) (*model.ReplacedSnapshot, error) {
+		r := &model.ReplacedSnapshot{}
+		return r, row.Scan(&r.ID, &r.WorkspaceID, &r.ConnectorID, &r.S3Key, &r.ReplacedAt)
+	})
+	if err != nil {
+		return nil, model.ReplacedSnapshotCursor{}, fmt.Errorf("read replaced snapshots: %w", err)
+	}
+	if len(page) == 0 {
+		return nil, model.ReplacedSnapshotCursor{}, nil
+	}
+	pinned, err := s.loadPinnedSnapshots(ctx, page)
+	if err != nil {
+		return nil, model.ReplacedSnapshotCursor{}, err
+	}
+	for _, r := range page {
+		if !pinned[snapshotPin{r.ConnectorID, r.S3Key}] {
+			sweepable = append(sweepable, r)
+		}
+	}
+	if len(page) == limit {
+		last := page[len(page)-1]
+		next = model.ReplacedSnapshotCursor{ReplacedAt: last.ReplacedAt, ID: last.ID}
+	}
+	return sweepable, next, nil
+}
+
+// snapshotPin is a snapshot as a load records it (foundry_load_sources).
+type snapshotPin struct{ connectorID, s3Key string }
+
+// loadPinnedSnapshots says which of page the current load of a live ontology
+// holds, where that load's version declares subgraphs and the snapshot's
+// connector is live: a subgraph reload reads the tables outside its selection
+// at the snapshots the load holds, so the sweep keeps them.
+//
+// It reads each ontology of the page's workspaces once, whatever the page
+// holds, then its load, version, sources and connectors by primary key, and
+// an unsplit ontology's sources not at all. No index leads from a snapshot to
+// the ontology whose current load holds it, so asking snapshot by snapshot
+// scans every ontology for each. STRAIGHT_JOIN keeps MySQL to this order
+// whatever its statistics say.
+func (s *mysqlDB) loadPinnedSnapshots(ctx context.Context, page []*model.ReplacedSnapshot) (map[snapshotPin]bool, error) {
+	workspaces, keys := make([]string, len(page)), make([]string, len(page))
+	for i, r := range page {
+		workspaces[i], keys[i] = r.WorkspaceID, r.S3Key
+	}
+	slices.Sort(workspaces)
+	workspaces = slices.Compact(workspaces)
+	rows, err := s.db.QueryContext(ctx, `SELECT STRAIGHT_JOIN s.connector_id, s.s3_key
+FROM foundry_ontologies o
+JOIN foundry_loads l ON l.id = o.current_load_id
+JOIN foundry_ontology_versions v ON v.id = l.version_id AND v.subgraphs IS NOT NULL
+JOIN foundry_load_sources s ON s.load_id = l.id AND s.s3_key IN (`+idPlaceholders(len(keys))+`)
+JOIN connectors c ON c.id = s.connector_id AND c.deleted_at IS NULL
+WHERE o.workspace_id IN (`+idPlaceholders(len(workspaces))+`) AND o.deleted_at IS NULL`,
+		append(toAnySlice(keys), toAnySlice(workspaces)...)...)
+	if err != nil {
+		return nil, fmt.Errorf("list snapshots current loads hold: %w", err)
 	}
 	defer rows.Close()
-	var out []*model.ReplacedSnapshot
+	pinned := map[snapshotPin]bool{}
 	for rows.Next() {
-		var r model.ReplacedSnapshot
-		if err := rows.Scan(&r.ID, &r.WorkspaceID, &r.ConnectorID, &r.S3Key, &r.ReplacedAt); err != nil {
-			return nil, err
+		var p snapshotPin
+		if err := rows.Scan(&p.connectorID, &p.s3Key); err != nil {
+			return nil, fmt.Errorf("read snapshots current loads hold: %w", err)
 		}
-		out = append(out, &r)
+		pinned[p] = true
 	}
-	return out, rows.Err()
+	return pinned, rows.Err()
 }
 
 func (s *mysqlDB) DeleteReplacedSnapshot(ctx context.Context, id string) error {

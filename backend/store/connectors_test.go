@@ -193,14 +193,18 @@ VALUES (?, ?, ?, 'succeeded', ?)`, id26("GN-"+tag), f.ontology.WorkspaceID, f.on
 	return id26("FJ-" + tag)
 }
 
-// replacedKeys are the snapshot keys waiting for the sweep, by key.
+// replacedKeys are the snapshot keys one pass of the sweep may delete, by key.
 func replacedKeys(t *testing.T, db store.Store) []string {
 	t.Helper()
-	replaced, err := db.ListReplacedSnapshots(context.Background(), time.Now().Add(time.Minute), 100)
-	require.NoError(t, err)
 	keys := []string{}
-	for _, r := range replaced {
-		keys = append(keys, r.S3Key)
+	before := time.Now().Add(time.Minute)
+	for after, first := (model.ReplacedSnapshotCursor{}), true; first || after.ID != ""; first = false {
+		replaced, next, err := db.ListReplacedSnapshots(context.Background(), before, after, 100)
+		require.NoError(t, err)
+		for _, r := range replaced {
+			keys = append(keys, r.S3Key)
+		}
+		after = next
 	}
 	slices.Sort(keys)
 	return keys

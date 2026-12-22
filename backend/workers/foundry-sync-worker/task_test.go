@@ -37,9 +37,15 @@ type queue struct {
 	replaced   []*model.ReplacedSnapshot
 	replacedBy time.Time
 	pinned     []string
-	forgotten  []string
-	expired    []*model.ConnectorChangeBatch
-	refreshes  []*model.FoundryOntology
+	// replacedErr and pinnedErr fail the sweep's lists; loadHolds are the
+	// snapshots current loads hold, and jobEnds ends the live load job
+	// between the sweep's two lists (endJob).
+	replacedErr, pinnedErr error
+	loadHolds              []string
+	jobEnds                bool
+	forgotten              []string
+	expired                []*model.ConnectorChangeBatch
+	refreshes              []*model.FoundryOntology
 	// rereads are the ontologies owed a re-read, in id order; rereadable
 	// those QueueFoundryReread queues, and reread what it was offered.
 	rereads    []*model.FoundryOntology
@@ -188,15 +194,30 @@ func (q *queue) QueueDueConnectorSyncs(_ context.Context, limit int, eventsAfter
 	return n, nil
 }
 
-func (q *queue) ListReplacedSnapshots(_ context.Context, before time.Time, _ int) ([]*model.ReplacedSnapshot, error) {
+// ListReplacedSnapshots pages q.replaced, which are in age order, leaving out
+// those a current load holds (q.loadHolds), as the store does.
+func (q *queue) ListReplacedSnapshots(_ context.Context, before time.Time, after model.ReplacedSnapshotCursor, limit int) (
+	[]*model.ReplacedSnapshot, model.ReplacedSnapshotCursor, error) {
+	if q.replacedErr != nil {
+		return nil, model.ReplacedSnapshotCursor{}, q.replacedErr
+	}
+	defer q.endJob()
 	q.replacedBy = before
 	var out []*model.ReplacedSnapshot
+	looked := 0
 	for _, r := range q.replaced {
-		if r.ReplacedAt.Before(before) {
+		if !r.ReplacedAt.Before(before) || r.ReplacedAt.Before(after.ReplacedAt) || r.ReplacedAt.Equal(after.ReplacedAt) && r.ID <= after.ID ||
+			slices.Contains(q.forgotten, r.ID) {
+			continue
+		}
+		if !slices.Contains(q.loadHolds, r.S3Key) {
 			out = append(out, r)
 		}
+		if looked++; looked == limit {
+			return out, model.ReplacedSnapshotCursor{ReplacedAt: r.ReplacedAt, ID: r.ID}, nil
+		}
 	}
-	return out, nil
+	return out, model.ReplacedSnapshotCursor{}, nil
 }
 
 func (q *queue) DeleteReplacedSnapshot(_ context.Context, id string) error {
@@ -204,7 +225,18 @@ func (q *queue) DeleteReplacedSnapshot(_ context.Context, id string) error {
 	return nil
 }
 
-func (q *queue) ListPinnedSnapshotKeys(context.Context) ([]string, error) { return q.pinned, nil }
+func (q *queue) ListPinnedSnapshotKeys(context.Context) ([]string, error) {
+	defer q.endJob()
+	return q.pinned, q.pinnedErr
+}
+
+// endJob ends the live load job after either of the sweep's lists, with
+// jobEnds: its load becomes current and holds what the job read.
+func (q *queue) endJob() {
+	if q.jobEnds {
+		q.loadHolds, q.pinned, q.jobEnds = q.pinned, nil, false
+	}
+}
 
 func (q *queue) ListExpiredChangeBatches(context.Context, time.Time, int) ([]*model.ConnectorChangeBatch, error) {
 	return q.expired, nil
@@ -1128,6 +1160,64 @@ func TestFoundrySyncSweep(t *testing.T) {
 		store := task.snapshots.(*objects)
 		if !q.replacedBy.Equal(now.Add(-time.Hour)) || len(store.deleted) != 1 || store.deleted[0] != "free" || len(q.forgotten) != 1 || q.forgotten[0] != "r1" {
 			t.Fatalf("deleted = %v, forgotten = %v, before = %v", store.deleted, q.forgotten, q.replacedBy)
+		}
+	})
+	// Those kept or not deleted never hold back the rest: a tick takes the
+	// next page, and one past the end starts over.
+	t.Run("goes through every replaced snapshot, a page a tick", func(t *testing.T) {
+		q := newQueue()
+		old := now.Add(-2 * time.Hour)
+		for i := range sweepBatch {
+			key := fmt.Sprintf("kept-%03d", i)
+			q.replaced = append(q.replaced, &model.ReplacedSnapshot{ID: key, S3Key: key, ReplacedAt: old})
+			q.pinned = append(q.pinned, key)
+		}
+		q.replaced = append(q.replaced, &model.ReplacedSnapshot{ID: "z", S3Key: "free", ReplacedAt: old})
+		task := newTask(q, nil)
+		store := task.snapshots.(*objects)
+		task.sweep(context.Background())
+		if len(store.deleted) != 0 {
+			t.Fatalf("deleted = %v, want none of the first page", store.deleted)
+		}
+		// A list that fails is tried again from the same place.
+		q.replacedErr = errors.New("connection refused")
+		task.sweep(context.Background())
+		q.replacedErr = nil
+		task.sweep(context.Background())
+		if !slices.Equal(store.deleted, []string{"free"}) {
+			t.Fatalf("deleted = %v, want the one past the first page", store.deleted)
+		}
+		q.pinned = q.pinned[1:]
+		task.sweep(context.Background())
+		if !slices.Equal(store.deleted, []string{"free", "kept-000"}) {
+			t.Fatalf("deleted = %v, want the oldest too, let go since the last pass", store.deleted)
+		}
+	})
+	// The load of a job that ends as the sweep runs holds what the job read.
+	t.Run("keeps the snapshots of a job that ends meanwhile", func(t *testing.T) {
+		q := newQueue()
+		q.replaced = []*model.ReplacedSnapshot{{ID: "r1", S3Key: "held", ReplacedAt: now.Add(-2 * time.Hour)}}
+		q.pinned, q.jobEnds = []string{"held"}, true
+		task := newTask(q, nil)
+		task.sweep(context.Background())
+		task.sweep(context.Background())
+		if store := task.snapshots.(*objects); len(store.deleted) != 0 {
+			t.Fatalf("deleted = %v", store.deleted)
+		}
+	})
+	t.Run("deletes change batches though the snapshots can't be listed", func(t *testing.T) {
+		for name, fail := range map[string]func(*queue){
+			"replaced": func(q *queue) { q.replacedErr = errors.New("connection refused") },
+			"pinned":   func(q *queue) { q.pinnedErr = errors.New("connection refused") },
+		} {
+			q := newQueue()
+			q.replaced = []*model.ReplacedSnapshot{{ID: "r1", S3Key: "free", ReplacedAt: now.Add(-2 * time.Hour)}}
+			q.expired = []*model.ConnectorChangeBatch{{ID: "b1"}}
+			fail(q)
+			newTask(q, nil).sweep(context.Background())
+			if !slices.Equal(q.forgotten, []string{"b1"}) {
+				t.Fatalf("%s: forgotten = %v", name, q.forgotten)
+			}
 		}
 	})
 	// A purged document goes once the grace has passed and no live load holds
