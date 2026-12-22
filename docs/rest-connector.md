@@ -72,7 +72,8 @@ REST connections need Foundry Pro or Max on Helix Cloud.
   pagination settings the endpoint must return the whole result at once.
 - `total_rows` optionally reads a response path containing the exact
   integer count for the whole result, not the current page; Foundry checks
-  it against the unique rows read. Partial HTTP responses, invalid rows,
+  it against the unique rows read. A single page with fewer rows than its
+  total fails too: its pagination is missing or wrong. Partial HTTP responses, invalid rows,
   inconsistent metadata and exhausted budgets fail the read.
 - A root that comes back with no rows is refused, and the last read kept,
   since some APIs answer a credential that lost its scope this way. It is
@@ -162,8 +163,9 @@ This report follows [Plausible Stats API v2](https://plausible.io/docs/stats-api
 Set `timezone` to the site's reporting timezone. Use one connection per
 site and report. For a breakdown, add its dimension to the request and its
 output column to the projection and key. Plausible may omit buckets with no
-data. A report that exceeds the provider's 10,000 rows fails the count check:
-use a narrower window or split the query, rather than storing partial rows.
+data. A report that exceeds the provider's 10,000 rows fails, saying how many
+of its rows came: use a narrower window or split the query, rather than
+storing partial rows.
 
 A window rereads the last 1–366 calendar days, even on a manual full sync.
 It defaults to UTC including today. Set `completed_days` to omit the current
@@ -175,7 +177,9 @@ UTC mode also accepts RFC 3339 timestamps. Foundry keeps older rows outside
 the window. There is no automatic history backfill. A window with a child
 requires a single-column parent key.
 
-An edit of a windowed connection can change only `request_limit` and the
+Editing a connection shows its definition indented, its fields in the order
+used here; a report body's own keys may come back in another order, which
+changes nothing. An edit of a windowed connection can change only `request_limit` and the
 window's `days`: any other change would mix new rows with the older ones it
 keeps, so create a new connection for it, as for a different upstream account.
 That includes `allow_empty`, so set it from the start when a window can
@@ -199,12 +203,18 @@ A failed read leaves the last one in place. What happens next depends on why:
 
 - **Helix reads it again** when the source answered badly or changed while it
   was read: a rate limit, an HTTP error, a page that is cut short, too large or
-  not JSON, a repeated key or cursor, a total or page count that changed or
-  doesn't match, a wrong page number, a date outside the window, or no rows.
+  not JSON, a response without what the definition names (`rows`,
+  `total_rows`, the pagination paths), as when an error comes with HTTP 200, a
+  repeated key or cursor, a total or page count that changed or doesn't match,
+  a wrong page number, a date outside the window, or no rows.
 - **Automatic syncs pause until you change the connection** when only an edit
-  fixes it: a rejected credential, a definition that doesn't match the first
-  page (`rows`, `total_rows`, the pagination paths), a row without its key,
-  projected column or window date, or a `request_limit` the read outgrew.
+  fixes it: a rejected credential, a row without its key, projected column or
+  window date, or a `request_limit` the read outgrew.
+
+Testing or saving a connection reads by its definition first and refuses one
+that doesn't match the response, so a later mismatch is taken for the source's.
+If a sync keeps failing with the same mismatch, the API has changed, or the
+test met no parent row to read the child table by: correct the definition.
 
 Errors name the field of the definition to fix, never the values it or the
 source holds.
