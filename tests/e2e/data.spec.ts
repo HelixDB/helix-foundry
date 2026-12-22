@@ -765,11 +765,14 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
     .fill("act_1234567890\n2345678901");
   await form.getByLabel(/^History start/).fill("2022-06-01");
   await test();
+  // The ten insight and object tables, and the accounts' own objects:
+  // images, videos, pixels and their stats, labels, pages and Instagram
+  // accounts.
   await expect(
     form
       .getByRole("group", { name: "Meta Ads tables to sync" })
       .locator(".table-selection > .selection-row"),
-  ).toHaveCount(10);
+  ).toHaveCount(17);
   await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
     "Meta serves insights only from",
   );
@@ -787,7 +790,7 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
   );
   await expect(
     page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
-  ).toHaveCount(10);
+  ).toHaveCount(17);
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
@@ -822,7 +825,7 @@ test("connects Meta Ads with catalog product insights, and Meta's refusal of the
   const tables = form
     .getByRole("group", { name: "Meta Ads tables to sync" })
     .locator(".table-selection > .selection-row");
-  await expect(tables).toHaveCount(11);
+  await expect(tables).toHaveCount(18);
   await expect(
     tables.filter({ hasText: "ad_insights_product_daily" }),
   ).toHaveCount(1);
@@ -839,7 +842,7 @@ test("connects Meta Ads with catalog product insights, and Meta's refusal of the
   const synced = page
     .getByRole("list", { name: "Synced tables" })
     .getByRole("listitem");
-  await expect(synced).toHaveCount(11);
+  await expect(synced).toHaveCount(18);
   await expect(
     synced.filter({ hasText: "ad_insights_product_daily" }),
   ).toHaveCount(1);
