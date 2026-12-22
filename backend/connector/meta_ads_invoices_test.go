@@ -1,0 +1,85 @@
+package connector
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestMetaAdsMonthlyInvoices(t *testing.T) {
+	metaClock(t)
+	ctx := context.Background()
+	f := newMetaFake(t)
+	src := metaSource(`{"history_start":"2024-12-01","ad_account_ids":["1","2"],"monthly_invoices":true}`)
+	f.accounts[1]["business"] = f.accounts[0]["business"]
+	const edge = "GET /77/business_invoices"
+	first := metaReply{status: http.StatusOK, body: `{"data":[{"id":"301","invoice_id":"INV-001","ad_account_ids":["1"],"invoice_date":"2026-11-30","billing_period":"NOV-2026","amount":"119.90","currency":"EUR","due_date":"2026-12-31","amount_due":{"amount":"0.00","currency":"EUR"}}],"paging":{"next":"ignored","cursors":{"after":"next-invoice"}}}`}
+	second := metaReply{status: http.StatusOK, body: `{"data":[{"id":"399","ad_account_ids":["1","3"],"amount":"99.99"}]}`}
+	credit := metaReply{status: http.StatusOK, body: `{"data":[{"id":"302","invoice_id":"CM-001","ad_account_ids":["1","2"],"amount":"-10.00","currency":"EUR"}]}`}
+	k := f.serve()
+	f.replies[edge] = []metaReply{first, credit}
+	discovery, err := k.Discover(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := findTable(t, discovery, "ad_invoices")
+	if !slices.Equal(table.PrimaryKey, []string{"invoice_node_id"}) || len(table.Preview) != 2 {
+		t.Fatalf("invoice schema or preview: %#v", table)
+	}
+	var sink rowSink
+	for range 2 {
+		sink.rows = nil
+		f.replies[edge] = []metaReply{first, second, credit}
+		if _, err := k.Sync(ctx, src, table, &sink); err != nil {
+			t.Fatal(err)
+		}
+		if len(sink.rows) != 2 {
+			t.Fatalf("expected invoice and credit memo, without out-of-scope totals: %+v", sink.rows)
+		}
+		inv, cm := sink.rows[0], sink.rows[1]
+		cmAccounts, _ := cm["ad_account_ids"].([]any)
+		if inv["invoice_node_id"] != "301" || inv["invoice_number"] != "INV-001" || inv["account_id"] != "1" ||
+			inv["business_id"] != "77" || inv["invoice_date"] != "2026-11-30" || inv["billing_period"] != "NOV-2026" ||
+			inv["currency"] != "EUR" || inv["amount"] != "119.90" || inv["due_date"] != "2026-12-31" ||
+			inv["amount_due"] != "0.00" || inv["amount_due_currency"] != "EUR" || inv["type"] != "INV" ||
+			cm["type"] != "CM" || cm["amount"] != "-10.00" || cm["amount_due"] != nil || cm["due_date"] != nil ||
+			cm["account_id"] != nil || !slices.Equal(cmAccounts, []any{"1", "2"}) {
+			t.Fatalf("invoice = %+v, credit = %+v", inv, cm)
+		}
+	}
+	f.mu.Lock()
+	paged := slices.ContainsFunc(f.calls, func(call string) bool {
+		return strings.HasPrefix(call, edge+"?") && strings.Contains(call, "after=next-invoice") &&
+			strings.Contains(call, "issue_start_date=2024-12-01") && strings.Contains(call, "type=INV")
+	})
+	f.mu.Unlock()
+	if !paged {
+		t.Fatal("invoice paging did not carry the cursor, invoice type and history bound")
+	}
+
+	f.replies[edge] = []metaReply{first, {status: http.StatusBadRequest, body: metaError(200, 0, "billing permission required")}}
+	if _, err := k.Sync(ctx, src, table, &rowSink{}); err == nil || !strings.Contains(err.Error(), "billing permission required") {
+		t.Fatalf("later page's refusal must fail the full read: %v", err)
+	}
+
+	f.replies[edge] = []metaReply{{status: http.StatusBadRequest, body: metaError(200, 0, "billing permission required")}}
+	d, err := k.Discover(ctx, src)
+	if err != nil || !slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool {
+		return u.Name == table.Name && strings.Contains(u.Reason, "billing permission required")
+	}) || slices.Contains(tableNames(d), table.Name) {
+		t.Fatalf("invoice permission should affect only the invoice table: %v, %v", d.Unavailable, err)
+	}
+
+	empty := metaReply{status: http.StatusOK, body: `{"data":[]}`}
+	f.replies[edge] = []metaReply{empty, empty}
+	var noRows rowSink
+	if _, err := k.Sync(ctx, src, table, &noRows); err != nil || len(noRows.rows) != 0 {
+		t.Fatalf("empty billing pages: %v, %v", noRows.rows, err)
+	}
+	if _, err := k.Sync(ctx, metaSource(`{"history_start":"2024-12-01"}`), table, &noRows); err == nil ||
+		!strings.Contains(err.Error(), "enable monthly invoices") {
+		t.Fatalf("invoice sync without opt-in must be rejected: %v", err)
+	}
+}

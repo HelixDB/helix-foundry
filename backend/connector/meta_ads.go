@@ -167,6 +167,7 @@ type MetaAdsSettings struct {
 	ProductMonths   int      `json:"product_months,omitempty"`
 	Breakdowns      []string `json:"breakdowns,omitempty"`
 	CatalogIDs      []string `json:"catalog_ids,omitempty"`
+	MonthlyInvoices bool     `json:"monthly_invoices,omitempty"`
 }
 
 // metaAdsBreakdownOptions are the breakdowns a connector may choose, each
@@ -522,7 +523,7 @@ func (k *metaAdsKind) Prepare(src Source) (json.RawMessage, error) {
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&s); err != nil {
 		return nil, invalid("this connector takes only its token, its ad accounts, its history start, its breakdowns, " +
-			"whether it reads catalog product insights and how many months, and its product catalogs")
+			"whether it reads catalog product insights and how many months, its product catalogs, and whether it reads monthly invoices")
 	}
 	ids := make([]string, 0, len(s.AdAccountIDs))
 	for _, id := range s.AdAccountIDs {
@@ -749,6 +750,32 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		d.Warnings = append(d.Warnings, "this app has Meta's development access tier, whose low rate limit makes large accounts sync slowly; "+
 			"ask for standard access in the app's Marketing API settings")
 	}
+	if s.MonthlyInvoices {
+		table := metaAdsInvoiceTable()
+		if !src.ForSync {
+			err := c.invoices(ctx, accounts, start, true, func(row map[string]any) error {
+				if len(table.Preview) >= metaAdsPreviewRows {
+					return nil
+				}
+				data, err := json.Marshal(row)
+				if err == nil {
+					table.Preview = append(table.Preview, data)
+				}
+				return err
+			})
+			if err != nil {
+				var graph *metaAdsError
+				reason := c.refusal(err, "the monthly invoices")
+				if !errors.As(err, &graph) || !graph.denied() {
+					return Discovery{}, reason
+				}
+				d.Unavailable = append(d.Unavailable, Unavailable{Name: table.Name, Reason: reason.Error()})
+			}
+		}
+		if !slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool { return u.Name == table.Name }) {
+			d.Tables = append(d.Tables, table)
+		}
+	}
 	if src.ForSync || len(accounts) == 0 {
 		return d, nil
 	}
@@ -920,6 +947,15 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 					return table, err
 				}
 			}
+		}
+		return table, nil
+	}
+	if table.Name == metaAdsInvoiceTableName {
+		if !s.MonthlyInvoices {
+			return table, invalid("enable monthly invoices before syncing %q", table.Name)
+		}
+		if err := c.invoices(ctx, accounts, start, false, w.Write); err != nil {
+			return table, c.refusal(err, "the monthly invoices")
 		}
 		return table, nil
 	}
