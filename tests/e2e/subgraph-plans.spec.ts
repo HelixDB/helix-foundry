@@ -495,7 +495,9 @@ test("a plan holds at its ceiling and on a failed step, and goes on once told", 
 
   // Its first step spent more than the ceiling: it waits to be raised.
   await expect(
-    page.getByText("Waiting for you", { exact: true }),
+    main(page)
+      .locator(".on-card")
+      .getByText("Waiting for you", { exact: true }),
   ).toBeVisible();
   const raise = page.getByLabel("New ceiling");
   await raise.fill("0.05");
