@@ -2185,7 +2185,7 @@ export function ConnectionForm({
                 {stored &&
                 "rest" in stored &&
                 restWindowed(stored.rest.definitionJson || "")
-                  ? "This definition has a window, so only its request_limit and the window’s days can change. For anything else, make a new connection."
+                  ? "This definition has a window, so only its request_limit, its allow_empty and the window’s days can change. For anything else, make a new connection."
                   : "The guide has an example to start from. Never put a credential here."}
               </small>
             </label>

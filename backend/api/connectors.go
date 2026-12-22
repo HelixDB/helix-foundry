@@ -355,7 +355,7 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 			// rows read under a different report definition or origin.
 			if kind.Name() == "rest" && connector.RESTWindowChanged(current.Config, prepared) {
 				return nil, status.Error(codes.InvalidArgument,
-					"a REST definition with a window can change only its request_limit and the window's days; create a new REST connection for anything else")
+					"a REST definition with a window can change only its request_limit, its allow_empty and the window's days; create a new REST connection for anything else")
 			}
 			was, errWas := targeted.Target(current.Config)
 			now, errNow := targeted.Target(prepared)

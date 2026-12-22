@@ -10965,11 +10965,7 @@ function discoverRest(
     return refused("REST source rate limited the read");
   if (secret.includes("empty") && !d.root.total_rows && !d.allow_empty)
     return refused(
-      `REST table ${d.root.name} came back with no rows; Helix keeps the last read and will read it again. Check the credential's read scope, or ${
-        d.window
-          ? "create a connection whose definition sets allow_empty"
-          : "set allow_empty in the definition"
-      } if no rows is a real answer`,
+      `REST table ${d.root.name} came back with no rows; Helix keeps the last read and will read it again. Check the credential's read scope, or set allow_empty in the definition if no rows is a real answer`,
     );
   if (d.child && d.request_limit === 1 && !secret.includes("empty"))
     return invalid(

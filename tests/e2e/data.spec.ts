@@ -2478,7 +2478,7 @@ test("a REST source that changes mid-read keeps its schedule, and a windowed one
   await page.getByRole("menuitem", { name: "Edit connection" }).click();
   const edit = page.getByRole("dialog");
   await expect(edit).toContainText(
-    "only its request_limit and the window’s days can change",
+    "only its request_limit, its allow_empty and the window’s days can change",
   );
   // The stored definition reads as a person writes one.
   await expect(edit.getByLabel("REST definition (JSON)")).toHaveValue(

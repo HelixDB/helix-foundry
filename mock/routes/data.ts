@@ -2238,6 +2238,7 @@ export const dataRoutes: MockRoute[] = [
                 rows: {
                   ...rest,
                   request_limit: 0,
+                  allow_empty: false,
                   window: { ...window, days: 0 },
                 },
               };
@@ -2248,7 +2249,7 @@ export const dataRoutes: MockRoute[] = [
             )
               return fail(
                 "INVALID_ARGUMENT",
-                "a REST definition with a window can change only its request_limit and the window's days; create a new REST connection for anything else",
+                "a REST definition with a window can change only its request_limit, its allow_empty and the window's days; create a new REST connection for anything else",
               );
           }
           if (

@@ -419,17 +419,18 @@ describe("testing and creating", () => {
     };
     const rolling = create(restConfig(windowed)).id;
     for (const changed of [
-      { ...windowed, allow_empty: true },
+      { ...windowed, allow_empty: true, url: "https://other.example" },
       { ...windowed, window: { days: 7, column: "other" } },
       helpdesk,
     ])
       expect(refusal(edit(rolling, changed)).message).toMatch(
-        /^a REST definition with a window can change only its request_limit/,
+        /^a REST definition with a window can change only its request_limit, its allow_empty/,
       );
     ok(
       edit(rolling, {
         ...windowed,
         request_limit: 5000,
+        allow_empty: true,
         window: { ...windowed.window, days: 30 },
       }),
     );

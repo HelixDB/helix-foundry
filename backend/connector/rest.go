@@ -343,8 +343,8 @@ func (*restKind) Target(settings json.RawMessage) (string, error) {
 
 // RESTWindowChanged reports whether next would mix its rows with those a
 // rolling window keeps from older reads under current: either has a window,
-// and they differ in more than request_limit and the window's days, which
-// change how much is read and not what a row is.
+// and they differ in more than request_limit, allow_empty and the window's
+// days, which change how much is read or refused and not what a row is.
 func RESTWindowChanged(current, next json.RawMessage) bool {
 	was, errWas := parseRESTSettings(current)
 	now, errNow := parseRESTSettings(next)
@@ -354,7 +354,7 @@ func RESTWindowChanged(current, next json.RawMessage) bool {
 	if errWas != nil || errNow != nil || was.Window == nil || now.Window == nil {
 		return true
 	}
-	was.RequestLimit, was.Window.Days = now.RequestLimit, now.Window.Days
+	was.RequestLimit, was.AllowEmpty, was.Window.Days = now.RequestLimit, now.AllowEmpty, now.Window.Days
 	return !bytes.Equal(encodeJSON(was), encodeJSON(now))
 }
 
@@ -622,11 +622,7 @@ func (r *restRead) checkEmpty(total int) error {
 	if total == 0 || r.settings.AllowEmpty {
 		return nil
 	}
-	allow := "set allow_empty in the definition"
-	if r.settings.Window != nil {
-		allow = "create a connection whose definition sets allow_empty" // RESTWindowChanged
-	}
-	return refused(nil, "REST table %s came back with no rows; Helix keeps the last read and will read it again. Check the credential's read scope, or %s if no rows is a real answer", r.settings.Root.Name, allow)
+	return refused(nil, "REST table %s came back with no rows; Helix keeps the last read and will read it again. Check the credential's read scope, or set allow_empty in the definition if no rows is a real answer", r.settings.Root.Name)
 }
 
 // withFields is tables with the columns of those whose definition names

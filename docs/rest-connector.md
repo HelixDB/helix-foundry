@@ -179,11 +179,11 @@ requires a single-column parent key.
 
 Editing a connection shows its definition indented, its fields in the order
 used here; a report body's own keys may come back in another order, which
-changes nothing. An edit of a windowed connection can change only `request_limit` and the
-window's `days`: any other change would mix new rows with the older ones it
-keeps, so create a new connection for it, as for a different upstream account.
-That includes `allow_empty`, so set it from the start when a window can
-rightly hold no rows. Rotate credentials in place only for the same read scope.
+changes nothing. An edit of a windowed connection can change only
+`request_limit`, `allow_empty` and the window's `days`: any other change would
+mix new rows with the older ones it keeps, so create a new connection for it,
+as for a different upstream account. Rotate credentials in place only for the
+same read scope.
 
 ## Limits and failures
 
