@@ -10,7 +10,7 @@ import {
   plural,
   type GridColumn,
 } from "../../kit";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import { useWorkspace } from "../../ui";
 import { connectorsQuery } from "../data/data-api";
 import {
@@ -80,7 +80,7 @@ export function PlanSourcesPending({
       icon={TriangleAlert}
       tone="danger"
       title="Couldn’t read the workspace’s sources"
-      text={sentence(sources.error.message)}
+      text={errorText(sources.error)}
       action={
         <Button size="sm" pending={sources.retrying} onClick={sources.retry}>
           Retry

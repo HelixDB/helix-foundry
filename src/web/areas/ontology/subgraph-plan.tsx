@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ListPlus, TriangleAlert } from "lucide-react";
 import type { OntologyVersion, PlanSourceRef } from "../../../shared/wfe";
-import { ApiError, sentence } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { Button, Dialog, Panel, Select, formatNumber } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
@@ -350,7 +350,7 @@ export function SubgraphPlanForm({
                     // A plan the checks refuse, in their words.
                     error instanceof ApiError && error.code === 3
                       ? stopped(error.message)
-                      : sentence((error as Error).message)
+                      : errorText(error)
                   }
                 />
               )

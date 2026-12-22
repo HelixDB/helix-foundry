@@ -24,7 +24,7 @@ import type {
   GraphJob,
   OntologyVersion,
 } from "../../../shared/wfe";
-import { ApiError, sentence, errorText } from "../../api";
+import { ApiError, errorText, sentence } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -408,7 +408,7 @@ export function LoadButton({
           : `Reloading ${plan.selected.length === 1 ? plan.selected[0] : plural(plan.selected.length, "subgraph")}`,
       );
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(false);
     }

@@ -22,7 +22,7 @@ import type {
   OntologyVersionSubgraph,
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { capitalised, sentence } from "../../api";
+import { errorText, sentence } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -171,7 +171,7 @@ export function VersionSubgraphs({
       await verifyOntologySubgraph(ws, o, version.id, s.name, s.digest || "");
       notify(`${s.name} is verified.`);
     } catch (e) {
-      notify(capitalised((e as Error).message), true);
+      notify(errorText(e), true);
     } finally {
       setVerifying("");
       // Every version with its digest reads verified now, and those of its
@@ -663,7 +663,7 @@ function LoadBehind({
         );
       else notify("Applied to the current load.");
     } catch (e) {
-      notify(capitalised((e as Error).message), true);
+      notify(errorText(e), true);
     } finally {
       setPending(false);
       await qc.invalidateQueries({ queryKey: [ws, "ontology", o] });

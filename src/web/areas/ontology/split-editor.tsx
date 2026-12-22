@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import type * as wfe from "../../../shared/wfe";
 import { sizeBucket, trackEvent } from "../../analytics";
-import { capitalised, sentence } from "../../api";
+import { capitalised, errorText, sentence } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -189,7 +189,7 @@ export function SplitEditor({
     );
   useEffect(() => {
     if (proposalQuery.error) {
-      setProposalFailure(sentence(proposalQuery.error.message));
+      setProposalFailure(errorText(proposalQuery.error));
       dropProposal();
       return;
     }
@@ -307,12 +307,12 @@ export function SplitEditor({
       // Splitting went off between the read and the click: the version is
       // read again, and with it goes the tab or its Edit split.
       if (isSplitOff(e)) {
-        notify(sentence((e as Error).message), true);
+        notify(errorText(e), true);
         setDraft(null);
         void qc.invalidateQueries({
           queryKey: ontologyQueries.version(ws, o, version.id).queryKey,
         });
-      } else if (!planRefusal(e)) setError(sentence((e as Error).message));
+      } else if (!planRefusal(e)) setError(errorText(e));
     } finally {
       setPending(false);
     }
@@ -409,9 +409,7 @@ export function SplitEditor({
       >
         {!!proposeError && (
           <p role="alert" className="hf-form-error">
-            <SettingsLinked
-              text={sentence(capitalised((proposeError as Error).message))}
-            />
+            <SettingsLinked text={errorText(proposeError)} />
           </p>
         )}
       </AiRefusal>

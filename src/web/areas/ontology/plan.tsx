@@ -17,7 +17,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import type * as wfe from "../../../shared/wfe";
-import { ApiError, sentence } from "../../api";
+import { ApiError, errorText, sentence } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -191,7 +191,7 @@ export function PlanPage({ planId }: { planId: string }) {
               ? "This plan doesn’t exist in this ontology"
               : "Couldn’t load this plan"
           }
-          text={missing ? undefined : query.error?.message}
+          text={missing ? undefined : errorText(query.error)}
           action={
             missing ? (
               <ButtonLink to={paths.ontology(o)}>
@@ -446,7 +446,7 @@ function ActionError({
               // A plan the checks refuse is in their words.
               error instanceof ApiError && error.code === 3
                 ? stopped(error.message)
-                : sentence((error as Error).message)
+                : errorText(error)
             }
           />
         }
@@ -835,7 +835,7 @@ function ProposedPlan({
                 text={
                   saveError instanceof ApiError && saveError.code === 3
                     ? stopped(saveError.message)
-                    : sentence((saveError as Error).message)
+                    : errorText(saveError)
                 }
                 action={
                   <Button size="sm" onClick={() => void flush()}>
@@ -849,7 +849,7 @@ function ProposedPlan({
                 icon={TriangleAlert}
                 tone="danger"
                 title="Couldn’t read the version this plan builds on"
-                text={`Confirm waits until it can be checked against it. ${sentence(baseError.error.message)}`}
+                text={`Confirm waits until it can be checked against it. ${errorText(baseError.error)}`}
                 action={
                   <Button
                     size="sm"
