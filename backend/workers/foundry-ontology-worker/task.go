@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"go.uber.org/dig"
 	"google.golang.org/grpc/status"
 
@@ -20,6 +19,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/document"
 	"github.com/helixdb/helix-foundry/backend/graphproxy"
+	"github.com/helixdb/helix-foundry/backend/objectstore"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/ontologygen"
 	"github.com/helixdb/helix-foundry/backend/ontologyplan"
@@ -79,6 +79,9 @@ type Deps struct {
 	// reads no roles, lets every driver go on.
 	People ports.People `optional:"true"`
 	AWS    aws.Config   `optional:"true"`
+	// Objects is the data bucket when the host keeps it elsewhere than S3
+	// (an install on Azure); nil, it is the S3 store AWS reaches.
+	Objects *objectstore.Store `optional:"true"`
 }
 
 type generationQueue interface {
@@ -164,8 +167,8 @@ func New(d Deps) (*Task, error) {
 		return nil, errors.New("foundry-ontology-worker: foundry.graph.load_rate_limit is set, but the host has no rate-limit boosts")
 	}
 	cfg := d.Cfg.Foundry.Ontology
-	client := s3.NewFromConfig(d.AWS)
-	snapshots := snapshot.NewS3(client, d.Cfg.Foundry.Sync.DataBucket)
+	objects := objectstore.Or(d.Objects, d.AWS)
+	snapshots := snapshot.NewS3(objects.API, d.Cfg.Foundry.Sync.DataBucket)
 	t := &Task{deps: d, cfg: cfg, graph: d.Cfg.Foundry.Graph, queue: d.DB, workerID: id.NewWorkerID(), now: time.Now, finishPause: finishPause, lanes: lanes(cfg)}
 	resolver, err := ai.NewResolver(d.Cfg, d.DB, d.Plans)
 	if err != nil {
@@ -177,7 +180,7 @@ func New(d Deps) (*Task, error) {
 	}
 	limits := cfg.Agent.Limits
 	generator := &ontologyagent.Generator{
-		DB: d.DB, Snapshots: snapshots, Documents: document.New(client, d.Cfg.Foundry.Sync.DataBucket), Agent: agent, AI: resolver,
+		DB: d.DB, Snapshots: snapshots, Documents: document.On(objects, d.Cfg.Foundry.Sync.DataBucket), Agent: agent, AI: resolver,
 		WorkDir: cfg.Agent.WorkDir, MaxWorkBytes: cfg.Agent.MaxWorkBytes, CacheKeepBytes: cfg.Agent.CacheKeepBytes, Now: time.Now, ReportEvery: ontologyagent.ProgressEvery,
 		Enrichment: d.Cfg.Foundry.Enrichment.Enabled, Limits: ontologyagent.Limits{MaxUSD: limits.MaxUSD, MaxSteps: uint32(limits.MaxSteps), MaxWallSecs: uint64(limits.MaxWallSecs)},
 	}

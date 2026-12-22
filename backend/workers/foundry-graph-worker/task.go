@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/dig"
 	"google.golang.org/grpc/status"
@@ -32,6 +31,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/document"
 	"github.com/helixdb/helix-foundry/backend/enrichment"
 	"github.com/helixdb/helix-foundry/backend/graphproxy"
+	"github.com/helixdb/helix-foundry/backend/objectstore"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/pkg/helixgateway"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
@@ -80,6 +80,9 @@ type Deps struct {
 	// the AI resolver which may read documents on their own provider.
 	Plans ports.PlanReader `optional:"true"`
 	AWS   aws.Config       `optional:"true"`
+	// Objects is the data bucket when the host keeps it elsewhere than S3
+	// (an install on Azure); nil, it is the S3 store AWS reaches.
+	Objects *objectstore.Store `optional:"true"`
 }
 
 type jobQueue interface {
@@ -144,19 +147,19 @@ func New(d Deps) (*Task, error) {
 	if err != nil {
 		return nil, fmt.Errorf("foundry-graph-worker: %w", err)
 	}
-	client := s3.NewFromConfig(d.AWS)
+	objects := objectstore.Or(d.Objects, d.AWS)
 	bucket := d.Cfg.Foundry.Sync.DataBucket
 	workerID := id.NewWorkerID()
 	t := &Task{deps: d, cfg: cfg, queue: d.DB, boosts: d.Boosts, closeFn: agent.Close, workerID: workerID, now: time.Now, refreshLag: refreshLag,
 		slots: make(chan struct{}, cfg.Concurrency)}
-	snapshots := snapshot.NewS3(client, bucket)
+	snapshots := snapshot.NewS3(objects.API, bucket)
 	enrich := &enrichment.Load{DB: d.DB, Files: &enrichment.Files{Store: snapshots}, Cfg: d.Cfg.Foundry.Enrichment, Now: time.Now}
 	// Without Foundry plans sold no workspace is on Pro: loads apply the
 	// profiles found before, look no one up, and read documents on Helix's
 	// Claude alone.
 	enrich.Pro = d.Plans
 	t.runner = &runner{
-		db: d.DB, dbs: d.Databases, boosts: d.Boosts, agent: agent, ai: resolver, documents: document.New(client, bucket), cfg: d.Cfg, bucket: bucket, workerID: workerID, now: time.Now,
+		db: d.DB, dbs: d.Databases, boosts: d.Boosts, agent: agent, ai: resolver, documents: document.On(objects, bucket), cfg: d.Cfg, bucket: bucket, workerID: workerID, now: time.Now,
 		syncWait: boostSyncWait, syncPoll: boostSyncPoll, yieldAfter: deleteYieldAfter, yieldCheck: deleteYieldCheck, deleteWindow: deleteWindow, enrichment: enrich, maxRequestBytes: ontologyagent.MaxRequestBytes,
 		snapshots: &ontologyagent.SnapshotCache{
 			DB: d.DB, Snapshots: snapshots, WorkDir: cfg.Agent.WorkDir, Dir: ontologyagent.GraphCache,

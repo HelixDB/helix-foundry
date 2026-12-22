@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/dig"
 
@@ -23,6 +22,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/connector"
 	"github.com/helixdb/helix-foundry/backend/document"
 	"github.com/helixdb/helix-foundry/backend/events"
+	"github.com/helixdb/helix-foundry/backend/objectstore"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	foundryplan "github.com/helixdb/helix-foundry/backend/plan"
@@ -49,6 +49,9 @@ type Deps struct {
 	// sync; nil where none is sold.
 	Plans ports.PlanReader `optional:"true"`
 	AWS   aws.Config       `optional:"true"`
+	// Objects is the data bucket when the host keeps it elsewhere than S3
+	// (an install on Azure); nil, it is the S3 store AWS reaches.
+	Objects *objectstore.Store `optional:"true"`
 	// Accounts gives signed-in connectors their tokens; nil where none sign in.
 	Accounts ports.ProviderAccounts `optional:"true"`
 	// SlackRelay calls Slack for a standalone install's installs of Helix's
@@ -201,9 +204,9 @@ func New(d Deps) (*Task, error) {
 		return nil, err
 	}
 	// Event sources' batch objects share the bucket with the snapshots.
-	client := s3.NewFromConfig(d.AWS)
-	snapshots := snapshot.NewS3(client, d.Cfg.Foundry.Sync.DataBucket)
-	documents := document.New(client, d.Cfg.Foundry.Sync.DataBucket)
+	objects := objectstore.Or(d.Objects, d.AWS)
+	snapshots := snapshot.NewS3(objects.API, d.Cfg.Foundry.Sync.DataBucket)
+	documents := document.On(objects, d.Cfg.Foundry.Sync.DataBucket)
 	ev := d.Cfg.Foundry.Events
 	endpoints := connector.DefaultEndpoints()
 	endpoints.GitHubAppInstall = d.Cfg.Foundry.Connectors.GitHubAppInstallURL

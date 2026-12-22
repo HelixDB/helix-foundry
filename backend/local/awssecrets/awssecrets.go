@@ -79,11 +79,18 @@ func (s Secrets) GetOrMake(ctx context.Context, id string, generate func() (stri
 	return v, err
 }
 
+// Reader reads a secret's value by id, "" while it has none: Secrets reads
+// Secrets Manager's, and keyvault.Secrets reads Azure Key Vault's.
+type Reader interface {
+	Get(ctx context.Context, id string) (string, error)
+}
+
 // DBCredentials are a database's user and password, as RDS keeps a managed
-// master user's ({"username", "password"}), read at most every TTL, or at
-// once when asked to (the password was refused: RDS may have rotated it).
+// master user's ({"username", "password"}), or an install's Terraform writes
+// them to Key Vault in the same shape, read at most every TTL, or at once
+// when asked to (the password was refused: it may have been rotated).
 type DBCredentials struct {
-	Secrets Secrets
+	Secrets Reader
 	ID      string
 	TTL     time.Duration
 	Now     func() time.Time
