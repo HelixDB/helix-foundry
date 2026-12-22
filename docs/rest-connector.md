@@ -8,6 +8,7 @@ read; it is encrypted and not returned. Do not put credentials in the
 definition, query, or body. Changing the origin or authentication mode requires
 entering the credential again. The connector uses public HTTPS only, blocks
 private destinations even in local mode, and never follows redirects.
+REST connections need Foundry Pro or Max on Helix Cloud.
 
 ## Tickets and messages
 
@@ -41,7 +42,9 @@ private destinations even in local mode, and never follows redirects.
 }
 ```
 
-- A connection has one root table and, optionally, one child table. Paths use
+- A connection has one root table and, optionally, one child table. Their
+  names hold letters, digits and underscores (at most 255) and must differ by
+  more than upper and lower case. Paths use
   literal segments; the child path has a whole-segment placeholder for each
   root key column, used exactly once. The child key is prefixed by the
   generated `parent_<key>` columns, which also link to the root. Child
@@ -52,6 +55,8 @@ private destinations even in local mode, and never follows redirects.
   or `project` maps output columns to paths inside each row. Paths are
   dot-separated object fields or zero-based array indices. A missing
   projected value fails the read; an explicit JSON `null` is preserved.
+  A table names at most 200 columns. Without `columns` or `project` its
+  columns are the fields its rows held, at most 1,000 different ones.
   Each key value is a non-empty string or integer.
 - Set fixed string query values with `query`. For one-token cursors use
   `cursor_path` and `cursor_param`; the final page must give explicit JSON
@@ -69,6 +74,11 @@ private destinations even in local mode, and never follows redirects.
   integer count for the whole result, not the current page; Foundry checks
   it against the unique rows read. Partial HTTP responses, invalid rows,
   inconsistent metadata and exhausted budgets fail the read.
+- A root that comes back with no rows is refused, and the last read kept,
+  since some APIs answer a credential that lost its scope this way. It is
+  taken when `total_rows` reads 0, or when the definition sets `allow_empty`
+  to `true` (beside `url`), which says no rows is a real answer. Children may
+  always be empty.
 - Enable `skip_missing` only if a child endpoint's first-page HTTP 404
   means the collection is gone. Foundry keeps the parent and treats the
   child membership as empty, replacing any previous children for that
@@ -163,14 +173,38 @@ strings. The configured output date must be in the requested window. With
 an explicit IANA `timezone`, use date-only output (YYYY-MM-DD); the default
 UTC mode also accepts RFC 3339 timestamps. Foundry keeps older rows outside
 the window. There is no automatic history backfill. A window with a child
-requires a single-column parent key. To change a windowed definition or use
-a different upstream account, create a new connection: an older snapshot
-may still hold rows from the original scope. Rotate credentials in place
-only for the same read scope.
+requires a single-column parent key.
+
+An edit of a windowed connection can change only `request_limit` and the
+window's `days`: any other change would mix new rows with the older ones it
+keeps, so create a new connection for it, as for a different upstream account.
+That includes `allow_empty`, so set it from the start when a window can
+rightly hold no rows. Rotate credentials in place only for the same read scope.
+
+## Limits and failures
 
 Connection testing requests the first root page and at most one child page.
-Each sync pass counts one logical request per root page and per child page
-across all parents, including configured 404s (1,000 by default,
-`request_limit` up to 10,000). Native HTTP retries are additional and bounded.
-Rate limits remain visible in sync status; a source page failure leaves
-prior snapshots in place.
+A sync reads every page of the root, then each parent's children, and
+replaces the tables only once it has read them all. It counts one logical
+request per root page and per child page across all parents, including
+configured 404s (1,000 by default, `request_limit` up to 10,000), and stops
+before any child when there are more parents than requests left. Native HTTP
+retries are additional and bounded. A page holds at most 64 MB, and so do the
+columns projected out of it.
+
+Every sync reads everything again, so scheduled syncs run at most once an hour
+whatever the plan; **Sync now** runs at once.
+
+A failed read leaves the last one in place. What happens next depends on why:
+
+- **Helix reads it again** when the source answered badly or changed while it
+  was read: a rate limit, an HTTP error, a page that is cut short, too large or
+  not JSON, a repeated key or cursor, a total or page count that changed or
+  doesn't match, a wrong page number, a date outside the window, or no rows.
+- **Automatic syncs pause until you change the connection** when only an edit
+  fixes it: a rejected credential, a definition that doesn't match the first
+  page (`rows`, `total_rows`, the pagination paths), a row without its key,
+  projected column or window date, or a `request_limit` the read outgrew.
+
+Errors name the field of the definition to fix, never the values it or the
+source holds.
