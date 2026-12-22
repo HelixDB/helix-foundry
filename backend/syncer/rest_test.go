@@ -148,7 +148,7 @@ func TestRESTReportSync(t *testing.T) {
 			Metrics []string `json:"metrics"`
 			Range   []string `json:"range"`
 		}
-		if r.Method != http.MethodPost || r.URL.Path != "/report" ||
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/items:report/" ||
 			r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Authorization") != "Bearer sk_test_abc" ||
 			json.NewDecoder(r.Body).Decode(&report) != nil || !reflect.DeepEqual(report.Metrics, []string{"visits"}) {
 			t.Error("expected the configured authenticated read-only POST")
@@ -169,13 +169,14 @@ func TestRESTReportSync(t *testing.T) {
 		}
 	}, `{
 	  "url":"https://helpdesk.example","auth":"bearer",
-	  "root":{"name":"daily","path":"/report","method":"REPORT_POST","rows":"results",
+	  "root":{"name":"daily","path":"/v1/items:report/","method":"REPORT_POST","rows":"results",
 	    "columns":["date","source","visits"],"key":["date","source"],
 	    "body":{"metrics":["visits"],"range":["{from}","{to}"]}},
 	  "window":{"days":2,"column":"date"}
 	}`)
 	f.run(t, "report")
 	phase.Store(1)
+	// Advance the lower bound without waiting for the UTC day to change.
 	cfg := f.store.connectors["conn-1"]
 	cfg.Config = json.RawMessage(strings.Replace(string(cfg.Config), `"days":2`, `"days":1`, 1))
 	f.run(t, "reread")
@@ -185,5 +186,52 @@ func TestRESTReportSync(t *testing.T) {
 	}
 	if got := f.snapshotRows(t, "daily"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("report = %v, want %v", got, want)
+	}
+}
+
+func TestRESTWindowKeepsChildrenOfOlderParents(t *testing.T) {
+	now := time.Now().UTC()
+	today, yesterday := now.Format(time.DateOnly), now.AddDate(0, 0, -1).Format(time.DateOnly)
+	tomorrow := now.AddDate(0, 0, 1).Format(time.DateOnly)
+	f := restFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		from := r.URL.Query().Get("start")
+		switch r.URL.Path {
+		case "/tickets":
+			if r.URL.Query().Get("end") != tomorrow || (from != today && from != yesterday) {
+				t.Error("unexpected query window")
+				w.WriteHeader(http.StatusBadRequest)
+			} else if from == yesterday {
+				fmt.Fprintf(w, `[{"id":1,"date":%q},{"id":2,"date":%q}]`, yesterday, today)
+			} else {
+				fmt.Fprintf(w, `[{"id":2,"date":%q}]`, today)
+			}
+		case "/tickets/1/messages":
+			fmt.Fprint(w, `[{"id":1}]`)
+		case "/tickets/2/messages":
+			// The second scan removes the current parent's message.
+			if r.URL.Query().Get("start") == yesterday {
+				fmt.Fprint(w, `[{"id":1}]`)
+			} else {
+				fmt.Fprint(w, `[]`)
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}, `{
+	  "url":"https://helpdesk.example","auth":"bearer",
+	  "root":{"name":"tickets","path":"/tickets","key":["id"],"query":{"start":"{from}","end":"{to}"}},
+	  "child":{"name":"messages","path":"/tickets/{id}/messages","key":["id"],"query":{"start":"{from}"}},
+	  "window":{"days":2,"column":"date"}
+	}`)
+	f.run(t, "initial")
+	if got := f.snapshotRows(t, "messages"); len(got) != 2 {
+		t.Fatalf("initial messages = %v", got)
+	}
+	cfg := f.store.connectors["conn-1"]
+	cfg.Config = json.RawMessage(strings.Replace(string(cfg.Config), `"days":2`, `"days":1`, 1))
+	f.run(t, "reread")
+	want := []string{`{"id":1,"parent_id":1}`}
+	if got := f.snapshotRows(t, "messages"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("reread messages = %v, want %v", got, want)
 	}
 }

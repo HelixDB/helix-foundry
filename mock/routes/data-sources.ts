@@ -10821,12 +10821,6 @@ const apolloScopes: Record<string, string> = {
   tasks: "api/v1/tasks/search",
 };
 
-// apollo.go's Discover, in its words. A key containing "deactivated" is of
-// a workspace Apollo turned off (the test fails), "noplan" a team whose
-// plan Apollo serves no sequences or emails through its API, "noscope" a key that
-// lacks the tasks and outreach emails endpoints, "big" a team with more
-// contacts than one search shows, and "lowbudget" one with 40 of the day's
-// 600 requests left.
 // Mock only: no outbound requests; the fixture has one row per table.
 function restTables(definitionJson = "{}") {
   const { root, child } = JSON.parse(definitionJson);
@@ -10848,6 +10842,12 @@ function restTables(definitionJson = "{}") {
   ];
 }
 
+// apollo.go's Discover, in its words. A key containing "deactivated" is of
+// a workspace Apollo turned off (the test fails), "noplan" a team whose
+// plan Apollo serves no sequences or emails through its API, "noscope" a key that
+// lacks the tasks and outreach emails endpoints, "big" a team with more
+// contacts than one search shows, and "lowbudget" one with 40 of the day's
+// 600 requests left.
 function discoverApollo(secret: string): ConnectorDiscovery | SourceError {
   if (secret.includes("deactivated"))
     return invalid(

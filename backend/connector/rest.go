@@ -25,7 +25,7 @@ const (
 var (
 	restName                 = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 	restKeyNumber            = regexp.MustCompile(`^-?[1-9][0-9]*$|^0$`)
-	restPathSegment          = regexp.MustCompile(`^[a-zA-Z0-9_.~-]+$`)
+	restPathSegment          = regexp.MustCompile(`^[a-zA-Z0-9_.~:@!$&'()*+,;=-]+$`)
 	_               Targeted = (*restKind)(nil)
 	_               PassKind = (*restKind)(nil)
 )
@@ -133,7 +133,11 @@ func (s restStream) validate(parentKey []string) error {
 		return invalid("REST endpoints must be paths on the configured origin")
 	}
 	keys := slices.Clone(parentKey)
-	for _, segment := range strings.Split(strings.TrimPrefix(s.Path, "/"), "/") {
+	segments := strings.Split(strings.TrimPrefix(s.Path, "/"), "/")
+	for at, segment := range segments {
+		if segment == "" && at == len(segments)-1 {
+			break // root path or a significant trailing slash
+		}
 		i := slices.Index(keys, strings.TrimSuffix(strings.TrimPrefix(segment, "{"), "}"))
 		if i >= 0 && strings.HasPrefix(segment, "{") && strings.HasSuffix(segment, "}") {
 			keys = slices.Delete(keys, i, i+1)

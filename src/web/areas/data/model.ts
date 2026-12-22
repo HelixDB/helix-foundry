@@ -4716,11 +4716,6 @@ export function suggestedName(
   }
 }
 
-/**
- * Where a connector reads from, in a line: "foundry@db.example.com:5432/app",
- * "s3://acme-exports/foundry/" or a GitHub connection's repositories. Never
- * includes a credential.
- */
 export function restTarget(
   definition: string,
 ): { origin: string; auth: string } | undefined {
@@ -4733,6 +4728,11 @@ export function restTarget(
   }
 }
 
+/**
+ * Where a connector reads from, in a line: "foundry@db.example.com:5432/app",
+ * "s3://acme-exports/foundry/" or a GitHub connection's repositories. Never
+ * includes a credential.
+ */
 export function sourceSummary(c: Connector): string {
   const config = c.config;
   if (!config) return c.secretHint || "";
