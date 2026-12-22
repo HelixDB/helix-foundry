@@ -447,6 +447,17 @@ func refused(err error, format string, args ...any) error {
 	return &RefusedError{Message: fmt.Sprintf(format, args...), Err: err}
 }
 
+// TableReadError says a pass or change read finished every other table but
+// could not read this one. Its partial rows are discarded and the last
+// snapshot stays until it can be read in full. Reason is safe to show users.
+type TableReadError struct {
+	Unavailable
+	Err error
+}
+
+func (e *TableReadError) Error() string { return e.Reason }
+func (e *TableReadError) Unwrap() error { return e.Err }
+
 // TableLimitError is one table that a source's own limit keeps from being
 // read whole: the source would leave rows out (Meta's catalog products past
 // an ad's product_id_limit), so the read can't store the table as complete.

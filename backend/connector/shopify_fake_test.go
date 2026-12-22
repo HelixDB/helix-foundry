@@ -59,8 +59,9 @@ type shopifyStore struct {
 	// restore is the throttle status's restore rate (points a second).
 	restore float64
 
-	scopes      []string
-	notApproved map[string]bool // "orders" or "customers": Shopify withholds them
+	scopes           []string
+	notApproved      map[string]bool // "orders" or "customers": Shopify withholds them
+	reportParseError bool
 	// old are orders created more than 60 days ago, by id: without
 	// read_all_orders, Shopify leaves them and their children out of every
 	// bulk read of orders.
@@ -211,6 +212,9 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 	case strings.Contains(q, "shopifyqlQuery"):
 		if !slices.Contains(s.scopes, "read_reports") {
 			s.t.Error("ShopifyQL was called without read_reports")
+		}
+		if s.reportParseError {
+			return `{"shopifyqlQuery":{"parseErrors":["unsupported query"],"tableData":null}}`, ""
 		}
 		if s.notApproved["daily_sessions"] {
 			return `{"shopifyqlQuery":null}`, `[{"message":"Access denied for shopifyqlQuery field","extensions":{"code":"ACCESS_DENIED"}}]`

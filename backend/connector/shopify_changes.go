@@ -123,6 +123,14 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 	followed := map[string]bool{}
 	since := map[string]time.Time{} // each op's, by name: its tables' oldest
 	var oldest time.Time
+	var reportErr *TableReadError
+	finish := func() (json.RawMessage, error) {
+		raw, err := json.Marshal(out)
+		if err == nil && reportErr != nil {
+			err = reportErr
+		}
+		return raw, err
+	}
 	for _, t := range tables {
 		at, held := prev.Tables[t.Name]
 		if t.Name == shopifySessions {
@@ -142,7 +150,10 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 				first = start
 			}
 			if err := c.sessions(ctx, first, last, w.Upsert); err != nil {
-				return nil, err
+				if !errors.As(err, &reportErr) {
+					return nil, err
+				}
+				out.Tables[t.Name] = at
 			}
 			continue
 		}
@@ -168,7 +179,7 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 		}
 	}
 	if len(followed) == 0 {
-		return json.Marshal(out)
+		return finish()
 	}
 	reset, err := c.deletes(ctx, oldest, followed, w)
 	if err != nil {
@@ -209,7 +220,7 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(out)
+	return finish()
 }
 
 // shopifyDeleted are the tables a destroy event's subject is a row of, by

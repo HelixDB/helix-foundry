@@ -377,12 +377,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			continue
 		}
 		if _, wasSynced := previous[u.Name]; slices.Contains(choice, u.Name) || len(choice) == 0 && wasSynced {
-			reason := u.Reason
-			if reason == "" {
-				reason = "the connection cannot read it"
-			}
-			if err := r.failTable(ctx, &tableFailure{table: u.Name, cause: tableUnreadable,
-				message: fmt.Sprintf("table %s can't be synced: %s", u.Name, reason)}); err != nil {
+			if err := r.unavailable(ctx, u, nil); err != nil {
 				return res, err
 			}
 		}
@@ -803,17 +798,17 @@ func (f *tableFailure) Unwrap() error { return f.err }
 //     pushed table has no interval: the first merge that fits again owes
 //     it a reconcile (mergeTable), which reads those changes back.
 //
-// A followed table with no snapshot can't fail alone: nothing stored would
-// say the cursor covers it, so every later sync would read the whole
-// connector in full (readMode). It fails the sync for good, as every table
-// failing does, until the owner changes the connection.
+// A followed table over a limit with no snapshot can't fail alone: nothing
+// stored would say the cursor covers it, so every later sync would read the
+// whole connector in full (readMode). An unreadable table can still recover
+// from a source failure, so it leaves other tables' progress intact.
 func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 	if slices.ContainsFunc(r.failed, func(g *tableFailure) bool { return g.table == f.table }) {
 		return nil
 	}
 	r.failed = append(r.failed, f)
 	p := r.previous[f.table]
-	if p == nil && r.followed[f.table] {
+	if p == nil && r.followed[f.table] && f.cause != tableUnreadable {
 		return r.tablesFailure(true)
 	}
 	log.From(ctx).Warn("a table failed the sync alone; the other tables go on", "connector", r.sync.ConnectorID,
@@ -834,6 +829,15 @@ func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 		return published(err, "set table "+f.table+"'s reconcile")
 	}
 	return nil
+}
+
+func (r *run) unavailable(ctx context.Context, u connector.Unavailable, cause error) error {
+	reason := u.Reason
+	if reason == "" {
+		reason = "the connection cannot read it"
+	}
+	return r.failTable(ctx, &tableFailure{table: u.Name, cause: tableUnreadable,
+		message: fmt.Sprintf("table %s can't be synced: %s", u.Name, reason), err: cause})
 }
 
 // overLimit reports a stored table whose last full read stopped at a limit
@@ -1028,6 +1032,14 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			}
 			continue
 		}
+		var unavailable *connector.TableReadError
+		if r.docs.err == nil && errors.As(err, &unavailable) && rows[unavailable.Name] != nil {
+			if err := r.unavailable(ctx, unavailable.Unavailable, unavailable.Err); err != nil {
+				return err
+			}
+			read = slices.DeleteFunc(read, func(t connector.Table) bool { return t.Name == unavailable.Name })
+			err = nil
+		}
 		if err := r.readFailure(err); err != nil {
 			return err
 		}
@@ -1200,17 +1212,25 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 	if errors.Is(err, connector.ErrCursorExpired) {
 		return nil, err
 	}
-	if err != nil {
+	var unavailable *connector.TableReadError
+	if err != nil && (!errors.As(err, &unavailable) || !followed[unavailable.Name]) {
 		return nil, classify(err)
 	}
 	if w.err != nil {
 		return nil, retryable(fmt.Errorf("spool changes: %w", w.err))
+	}
+	if unavailable != nil {
+		if err := r.unavailable(ctx, unavailable.Unavailable, unavailable.Err); err != nil {
+			return nil, err
+		}
 	}
 	// The tables read in full go last, together: a PassKind reads them in one pass.
 	var full []connector.Table
 	for _, table := range tables {
 		set := w.sets[table.Name]
 		switch {
+		case unavailable != nil && table.Name == unavailable.Name:
+			continue
 		case !followed[table.Name] || w.resets[table.Name] || reconcile[table.Name]:
 			full = append(full, table)
 		case set == nil || set.Empty():

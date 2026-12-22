@@ -56,15 +56,31 @@ func (c *shopifyClient) sessions(ctx context.Context, first, last time.Time, wri
 		if end.After(last) {
 			end = last
 		}
-		if err := c.sessionsWindow(ctx, day, end, write); err != nil {
-			return err
+		counts, err := c.sessionsWindow(ctx, day, end)
+		if err != nil {
+			var auth *AuthError
+			if ctx.Err() != nil || errors.As(err, &auth) {
+				return err
+			}
+			reason := "Shopify failed to read the daily sessions report"
+			var refusal *RefusedError
+			if errors.As(err, &refusal) {
+				reason = refusal.Message
+			}
+			return &TableReadError{Unavailable: Unavailable{Name: shopifySessions, Reason: reason}, Err: err}
+		}
+		for at := day; !at.After(end); at = at.AddDate(0, 0, 1) {
+			date := at.Format(time.DateOnly)
+			if err := write(shopifySessions, map[string]any{"day": date, "sessions": counts[date]}); err != nil {
+				return err
+			}
 		}
 		day = end.AddDate(0, 0, 1)
 	}
 	return nil
 }
 
-func (c *shopifyClient) sessionsWindow(ctx context.Context, from, until time.Time, write func(string, map[string]any) error) error {
+func (c *shopifyClient) sessionsWindow(ctx context.Context, from, until time.Time) (map[string]int64, error) {
 	first, last := from.Format(time.DateOnly), until.Format(time.DateOnly)
 	days := int(until.Sub(from)/(24*time.Hour)) + 1
 	// An extra row makes truncation or duplicate buckets fail closed.
@@ -82,27 +98,27 @@ func (c *shopifyClient) sessionsWindow(ctx context.Context, from, until time.Tim
 		shopifyqlQuery(query: $query) { parseErrors tableData { columns { name dataType } rows } }
 	}`, map[string]any{"query": query}, &response); err != nil {
 		if shopifyReportDenied(err) {
-			return refused(err, "%s", shopifyReportAccess)
+			return nil, refused(err, "%s", shopifyReportAccess)
 		}
-		return err
+		return nil, err
 	}
 	result := response.ShopifyQL
 	if result != nil && len(result.ParseErrors) != 0 {
-		return refused(nil, "Shopify could not parse the daily sessions report")
+		return nil, refused(nil, "Shopify could not parse the daily sessions report")
 	}
 	if result == nil || result.ParseErrors == nil || result.TableData == nil {
-		return refused(nil, "Shopify returned no daily sessions report")
+		return nil, refused(nil, "Shopify returned no daily sessions report")
 	}
 	data := result.TableData
 	if len(data.Rows) != days {
-		return refused(nil, "Shopify returned an incomplete or capped daily sessions report for %s through %s: expected %d daily buckets, got %d", first, last, days, len(data.Rows))
+		return nil, refused(nil, "Shopify returned an incomplete or capped daily sessions report for %s through %s: expected %d daily buckets, got %d", first, last, days, len(data.Rows))
 	}
 	fields := map[string]string{}
 	for _, col := range data.Columns {
 		fields[col.Name] = col.DataType
 	}
 	if len(data.Columns) != 2 || fields["day"] == "" || fields["sessions"] != "INTEGER" {
-		return refused(nil, "Shopify returned unexpected columns for the daily sessions report")
+		return nil, refused(nil, "Shopify returned unexpected columns for the daily sessions report")
 	}
 	counts := map[string]int64{}
 	for _, row := range data.Rows {
@@ -111,15 +127,9 @@ func (c *shopifyClient) sessionsWindow(ctx context.Context, from, until time.Tim
 		_, duplicate := counts[day]
 		when, dateErr := time.Parse(time.DateOnly, day)
 		if dateErr != nil || when.Format(time.DateOnly) != day || when.Before(from) || when.After(until) || duplicate || err != nil || count < 0 {
-			return refused(nil, "Shopify returned an invalid daily sessions bucket")
+			return nil, refused(nil, "Shopify returned an invalid daily sessions bucket")
 		}
 		counts[day] = count
 	}
-	for at := from; !at.After(until); at = at.AddDate(0, 0, 1) {
-		day := at.Format(time.DateOnly)
-		if err := write(shopifySessions, map[string]any{"day": day, "sessions": counts[day]}); err != nil {
-			return err
-		}
-	}
-	return nil
+	return counts, nil
 }

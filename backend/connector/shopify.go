@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -281,13 +282,11 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			}
 			return err
 		}); err != nil {
-			// A sync may not select the report. When selected, the actual
-			// read checks the requested data and surfaces any error.
-			if shopifyReportDenied(err) {
-				reason = shopifyReportAccess
-			} else if !src.ForSync {
+			var unreadable *TableReadError
+			if !errors.As(err, &unreadable) {
 				return Discovery{}, err
 			}
+			reason = unreadable.Reason
 		}
 	}
 	if reason == "" {
@@ -295,10 +294,7 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	} else {
 		d.Unavailable = append(d.Unavailable, Unavailable{Name: report.Name, Reason: reason})
 	}
-	if len(d.Tables) == 1 {
-		if reason == shopifyReportAccess {
-			return Discovery{}, refused(nil, "%s", reason)
-		}
+	if len(d.Tables) == 1 && why[report.Name] != "" {
 		return Discovery{}, refused(nil, "this Shopify app has none of the access scopes Helix reads with; add read_orders, "+
 			"read_customers, read_products or read_reports to the app's version, release it, then test again")
 	}
@@ -427,6 +423,15 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			return tables, err
 		}
 	}
+	var reads []shopifyRead
+	for _, op := range shopifyOps {
+		if slices.ContainsFunc(op.tables(), func(t string) bool { return asked[t] }) {
+			reads = append(reads, shopifyRead{op: op})
+		}
+	}
+	if err := c.read(ctx, reads, write, nil); err != nil {
+		return tables, err
+	}
 	if asked[shopifySessions] {
 		now := time.Now().UTC()
 		first, err := c.s.sessionsStart(now)
@@ -437,13 +442,7 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			return tables, err
 		}
 	}
-	var reads []shopifyRead
-	for _, op := range shopifyOps {
-		if slices.ContainsFunc(op.tables(), func(t string) bool { return asked[t] }) {
-			reads = append(reads, shopifyRead{op: op})
-		}
-	}
-	return tables, c.read(ctx, reads, write, nil)
+	return tables, nil
 }
 
 // shopifyOrdersWindow is how far back an app without read_all_orders sees

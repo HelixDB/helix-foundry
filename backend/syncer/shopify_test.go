@@ -795,6 +795,88 @@ func TestShopifySessionsReportDeniedWithOtherTables(t *testing.T) {
 	}
 }
 
+func TestShopifySessionsReportParseErrorWithOtherTables(t *testing.T) {
+	s := &shopifyFakeStore{reports: true, products: map[int]shopifyObject{1: {"Mug", time.Now()}}}
+	f := shopifyFixture(t, "pro", s)
+	conn := f.store.connectors["conn-1"]
+	config := func(tables string) json.RawMessage {
+		return fmt.Appendf(nil, `{"shop":"acme.myshopify.com","history_start":%q,"tables":%s}`, time.Now().UTC().AddDate(0, 0, -32).Format(time.DateOnly), tables)
+	}
+	conn.Config = config(`["products"]`)
+	s.reportMode = "parse"
+	f.run(t, "unselected-report")
+	conn.Config = config(`["products","daily_sessions"]`)
+	s.reportMode = ""
+	s.products[1] = shopifyObject{"Travel mug", time.Now()}
+	s.failReportAt = s.reportCalls + 3
+	_, err := f.syncer.Run(context.Background(), newSync("first-report-window-failure"))
+	if fl := failure(t, err); !fl.TablesFailed || !strings.Contains(fl.Message, "could not parse") || f.store.tables["daily_sessions"] != nil {
+		t.Fatalf("first report failure = %+v, report = %+v", fl, f.store.tables["daily_sessions"])
+	}
+	if got := f.snapshotRows(t, "products"); len(got) != 1 || !strings.Contains(got[0], `"title":"Travel mug"`) {
+		t.Fatalf("products while the first report failed = %v", got)
+	}
+	f.run(t, "initial-report")
+	good := f.snapshotRows(t, "daily_sessions")
+
+	for _, step := range []struct {
+		title  string
+		mode   model.ConnectorSyncMode
+		failIn int
+	}{
+		{"change read", model.ConnectorSyncChanges, 2},
+		{"probe", model.ConnectorSyncChanges, 1},
+		{"later full window", model.ConnectorSyncFull, 3},
+	} {
+		s.products[1] = shopifyObject{step.title, time.Now()}
+		s.reportMode = "changed"
+		s.failReportAt = s.reportCalls + step.failIn
+		sync := newSync(step.title)
+		if step.mode == model.ConnectorSyncFull {
+			sync.Mode = step.mode
+		}
+		res, err := f.syncer.Run(context.Background(), sync)
+		if fl := failure(t, err); !fl.TablesFailed || !strings.Contains(fl.Message, "could not parse") || res.Mode != step.mode {
+			t.Fatalf("%s: mode = %s, error = %+v", step.title, res.Mode, fl)
+		}
+		if got := f.snapshotRows(t, "products"); len(got) != 1 || !strings.Contains(got[0], fmt.Sprintf(`"title":%q`, step.title)) {
+			t.Errorf("%s: products = %v", step.title, got)
+		}
+		if got := f.snapshotRows(t, "daily_sessions"); !slices.Equal(got, good) || f.store.tables["daily_sessions"].ReconciledAt != nil {
+			t.Errorf("%s replaced the last good report or did not mark it for a full retry", step.title)
+		}
+	}
+}
+
+func TestShopifySessionsReportRestored(t *testing.T) {
+	s := &shopifyFakeStore{reports: true, products: map[int]shopifyObject{1: {"Mug", time.Now()}}}
+	f := shopifyFixture(t, "pro", s)
+	conn := f.store.connectors["conn-1"]
+	conn.Config = fmt.Appendf(nil, `{"shop":"acme.myshopify.com","history_start":%q,"tables":["products","daily_sessions"]}`, time.Now().UTC().AddDate(0, 0, -32).Format(time.DateOnly))
+	f.run(t, "initial-report")
+	good := f.snapshotRows(t, "daily_sessions")
+
+	s.reportMode = "denied"
+	s.products[1] = shopifyObject{"Travel mug", time.Now()}
+	_, err := f.syncer.Run(context.Background(), newSync("lost-report-access"))
+	if fl := failure(t, err); !fl.TablesFailed || !strings.Contains(fl.Message, "Level 2 protected customer data") {
+		t.Fatalf("denied report error = %+v", fl)
+	}
+	if got := f.snapshotRows(t, "daily_sessions"); !slices.Equal(got, good) {
+		t.Fatal("denial replaced the last good report")
+	}
+	if got := f.snapshotRows(t, "products"); len(got) != 1 || !strings.Contains(got[0], `"title":"Travel mug"`) {
+		t.Fatalf("products while sessions were denied = %v", got)
+	}
+
+	s.reportMode = "changed"
+	f.run(t, "restored-report-access")
+	got := f.snapshotRows(t, "daily_sessions")
+	if len(got) != 32 || !strings.Contains(got[0], `"sessions":8`) {
+		t.Fatalf("expected a full read with a corrected oldest day, got %v", got)
+	}
+}
+
 func TestShopifySessionsReportFailures(t *testing.T) {
 	s := &shopifyFakeStore{reports: true}
 	f := shopifyFixture(t, "free", s)
@@ -832,10 +914,7 @@ func TestShopifySessionsReportFailures(t *testing.T) {
 			t.Errorf("%s published %v instead of keeping %v", mode, got, good)
 		}
 		if s.reports {
-			before++
-			if mode != "denied" {
-				before++
-			}
+			before++ // failed discovery does not retry the same unreadable report
 		}
 		if s.reportCalls != before {
 			t.Errorf("%s: got %d calls after %d", mode, s.reportCalls, before)

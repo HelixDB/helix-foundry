@@ -308,6 +308,11 @@ func TestShopifyDiscover(t *testing.T) {
 		if err != nil || !strings.Contains(reasons(d)["daily_sessions"], "Level 2 protected customer data") {
 			t.Fatalf("denied report: unavailable = %v, error = %v", d.Unavailable, err)
 		}
+		s.reportParseError = true
+		d, err = k.Discover(ctx, src)
+		if err != nil || !strings.Contains(reasons(d)["daily_sessions"], "could not parse") || len(findTable(t, d, "shop").Preview) != 1 {
+			t.Fatalf("invalid report: unavailable = %v, error = %v", d.Unavailable, err)
+		}
 	})
 	t.Run("a sync's discovery probes protected data and shows nothing", func(t *testing.T) {
 		s := shopifyFullStore(t)
