@@ -767,15 +767,6 @@ message PowerBIConnectorConfig {
   repeated string tables = 5;
 }
 
-// RESTConnectorConfig reads JSON from one public HTTPS origin.
-message RESTConnectorConfig {
-  // A non-secret JSON definition (origin, auth mode, root table, optional
-  // child and date window). See the REST API connector guide.
-  string definition_json = 1;
-  // A read-only bearer token or basic username:password. Write-only.
-  string credential = 2;
-}
-
 // ConvexConnectorConfig reads the tables of a Convex deployment's app (its
 // root component), on Convex Cloud or self-hosted, through Convex's Data
 // Sync API (streaming export, which Convex Cloud offers on its Pro plan):
@@ -5254,4 +5245,13 @@ enum FoundrySlackLinkRefusal {
   // guest, a bot, a deactivated account, or someone of another
   // organisation or workspace.
   FOUNDRY_SLACK_LINK_REFUSAL_NOT_A_MEMBER = 3;
+}
+
+// RESTConnectorConfig reads JSON from one public HTTPS origin.
+message RESTConnectorConfig {
+  // A non-secret JSON definition (origin, auth mode, root table, optional
+  // child and date window). See the REST API connector guide.
+  string definition_json = 1;
+  // A read-only bearer token or basic username:password. Write-only.
+  string credential = 2;
 }
