@@ -766,7 +766,7 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			if err != nil {
 				var graph *metaAdsError
 				reason := c.refusal(err, "the monthly invoices")
-				if !errors.As(err, &graph) || !graph.denied() {
+				if !errors.Is(err, errMetaAdsNoInvoiceBusiness) && (!errors.As(err, &graph) || !graph.denied()) {
 					return Discovery{}, reason
 				}
 				d.Unavailable = append(d.Unavailable, Unavailable{Name: table.Name, Reason: reason.Error()})
@@ -774,6 +774,9 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		}
 		if !slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool { return u.Name == table.Name }) {
 			d.Tables = append(d.Tables, table)
+			if !src.ForSync {
+				d.Warnings = append(d.Warnings, "monthly invoices without account IDs or with any unselected account are omitted; their totals cannot be allocated safely")
+			}
 		}
 	}
 	if src.ForSync || len(accounts) == 0 {

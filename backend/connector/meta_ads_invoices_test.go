@@ -82,4 +82,12 @@ func TestMetaAdsMonthlyInvoices(t *testing.T) {
 		!strings.Contains(err.Error(), "enable monthly invoices") {
 		t.Fatalf("invoice sync without opt-in must be rejected: %v", err)
 	}
+
+	f.accounts[0]["business"], f.accounts[1]["business"] = nil, nil
+	d, err = k.Discover(ctx, src)
+	if err != nil || !slices.Contains(tableNames(d), "campaigns") || !slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool {
+		return u.Name == table.Name && strings.Contains(u.Reason, "linked to a business")
+	}) {
+		t.Fatalf("non-business accounts should still discover ad tables: %v, %v", d.Unavailable, err)
+	}
 }

@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -11,6 +12,8 @@ import (
 )
 
 const metaAdsInvoiceTableName = "ad_invoices"
+
+var errMetaAdsNoInvoiceBusiness = errors.New("monthly invoices need a configured Meta ad account linked to a business")
 
 func metaAdsInvoiceTable() Table {
 	t := Table{
@@ -45,7 +48,7 @@ func (c *metaAdsClient) invoices(ctx context.Context, accounts []metaAdsAccount,
 		}
 	}
 	if len(businesses) == 0 {
-		return invalid("monthly invoices need a configured Meta ad account linked to a business")
+		return errMetaAdsNoInvoiceBusiness
 	}
 	seen := map[string]bool{}
 	for _, business := range slices.Sorted(maps.Keys(businesses)) {
