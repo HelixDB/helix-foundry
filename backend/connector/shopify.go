@@ -289,13 +289,17 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			reason = unreadable.Reason
 		}
 	}
+	denied := unreadable != nil && shopifyReportDenied(unreadable)
 	switch {
 	case reason == "":
 		d.Tables = append(d.Tables, report)
-	case src.ForSync && unreadable != nil && !shopifyReportDenied(unreadable):
+	case src.ForSync && unreadable != nil && !denied:
 		d.ReadErrors = append(d.ReadErrors, unreadable)
 	default:
 		d.Unavailable = append(d.Unavailable, Unavailable{Name: report.Name, Reason: reason})
+	}
+	if len(d.Tables) == 1 && denied {
+		return Discovery{}, refused(nil, "%s", reason)
 	}
 	if len(d.Tables) == 1 && why[report.Name] != "" {
 		return Discovery{}, refused(nil, "this Shopify app has none of the access scopes Helix reads with; add read_orders, "+
