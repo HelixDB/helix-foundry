@@ -382,6 +382,13 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			}
 		}
 	}
+	for _, e := range discovery.ReadErrors {
+		if !slices.Contains(c.ExcludedTables, e.Name) && (len(choice) == 0 || slices.Contains(choice, e.Name)) {
+			if err := r.unavailable(ctx, e.Unavailable, e.Err); err != nil {
+				return res, err
+			}
+		}
+	}
 	inScope := len(tables) + len(r.failed)
 	if r.docs, err = r.openDocuments(ctx, tables); err != nil {
 		return res, err

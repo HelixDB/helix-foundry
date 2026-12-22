@@ -262,7 +262,10 @@ func keepUnwrittenOf(w, parent RowWriter, column string) error {
 
 // Discovery is what a source exposes to the credential.
 type Discovery struct {
-	Tables []Table
+	// ReadErrors are failures probing tables that would otherwise be included
+	// by default. Only sync discovery uses this; tests show them as Unavailable.
+	ReadErrors []*TableReadError
+	Tables     []Table
 	// Unavailable are objects the source has but the connector cannot read.
 	Unavailable []Unavailable
 	// Settings replaces the stored settings when discovery decided a value,
@@ -447,9 +450,9 @@ func refused(err error, format string, args ...any) error {
 	return &RefusedError{Message: fmt.Sprintf(format, args...), Err: err}
 }
 
-// TableReadError says a pass or change read finished every other table but
-// could not read this one. Its partial rows are discarded and the last
-// snapshot stays until it can be read in full. Reason is safe to show users.
+// TableReadError marks a failed table in sync discovery or a pass or change
+// read that finished every other table. Its partial rows are discarded and the
+// last snapshot stays until it can be read in full. Reason is safe to show users.
 type TableReadError struct {
 	Unavailable
 	Err error

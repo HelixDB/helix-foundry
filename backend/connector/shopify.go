@@ -270,6 +270,7 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	}
 	report := shopifySessionsTable()
 	reason := why[report.Name]
+	var unreadable *TableReadError
 	if reason == "" {
 		last := shopifyLastCompleteDay(time.Now())
 		if err := c.sessions(ctx, last.AddDate(0, 0, -1), last, func(_ string, row map[string]any) error {
@@ -282,16 +283,18 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			}
 			return err
 		}); err != nil {
-			var unreadable *TableReadError
 			if !errors.As(err, &unreadable) {
 				return Discovery{}, err
 			}
 			reason = unreadable.Reason
 		}
 	}
-	if reason == "" {
+	switch {
+	case reason == "":
 		d.Tables = append(d.Tables, report)
-	} else {
+	case src.ForSync && unreadable != nil && !shopifyReportDenied(unreadable):
+		d.ReadErrors = append(d.ReadErrors, unreadable)
+	default:
 		d.Unavailable = append(d.Unavailable, Unavailable{Name: report.Name, Reason: reason})
 	}
 	if len(d.Tables) == 1 && why[report.Name] != "" {

@@ -805,15 +805,25 @@ func TestShopifySessionsReportParseErrorWithOtherTables(t *testing.T) {
 	conn.Config = config(`["products"]`)
 	s.reportMode = "parse"
 	f.run(t, "unselected-report")
+	conn.Config = config(`[]`)
+	s.products[1] = shopifyObject{"Travel mug", time.Now()}
+	_, err := f.syncer.Run(context.Background(), newSync("invalid-report-with-default-selection"))
+	if fl := failure(t, err); !fl.TablesFailed || !strings.Contains(fl.Message, "could not parse") || f.store.tables["daily_sessions"] != nil {
+		t.Fatalf("default selection report failure = %+v, report = %+v", fl, f.store.tables["daily_sessions"])
+	}
+	if got := f.snapshotRows(t, "products"); len(got) != 1 || !strings.Contains(got[0], `"title":"Travel mug"`) {
+		t.Fatalf("products while the default report failed = %v", got)
+	}
+
 	conn.Config = config(`["products","daily_sessions"]`)
 	s.reportMode = ""
-	s.products[1] = shopifyObject{"Travel mug", time.Now()}
+	s.products[1] = shopifyObject{"Blue mug", time.Now()}
 	s.failReportAt = s.reportCalls + 3
-	_, err := f.syncer.Run(context.Background(), newSync("first-report-window-failure"))
+	_, err = f.syncer.Run(context.Background(), newSync("first-report-window-failure"))
 	if fl := failure(t, err); !fl.TablesFailed || !strings.Contains(fl.Message, "could not parse") || f.store.tables["daily_sessions"] != nil {
 		t.Fatalf("first report failure = %+v, report = %+v", fl, f.store.tables["daily_sessions"])
 	}
-	if got := f.snapshotRows(t, "products"); len(got) != 1 || !strings.Contains(got[0], `"title":"Travel mug"`) {
+	if got := f.snapshotRows(t, "products"); len(got) != 1 || !strings.Contains(got[0], `"title":"Blue mug"`) {
 		t.Fatalf("products while the first report failed = %v", got)
 	}
 	f.run(t, "initial-report")
