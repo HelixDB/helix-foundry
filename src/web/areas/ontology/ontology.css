@@ -278,6 +278,13 @@
   margin-bottom: 12px;
 }
 
+/* A split version's subgraphs and bridges, over their cards. */
+.on-graph-count {
+  margin: 0 0 12px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
+
 /* The agent's summary, in the suggested ontology's summary type. */
 .on-agent-summary {
   margin-bottom: var(--hf-space-3);

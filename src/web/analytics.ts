@@ -10,6 +10,7 @@ import {
 } from "@databuddy/sdk";
 import type {
   AgentRuntime,
+  BoundaryCode,
   FoundryAgentTurnStatus,
   CannotAnswerKind,
   ConnectorKindName,
@@ -347,6 +348,23 @@ export type AnalyticsEvents = {
   revision_succeeded: { mode: RevisionMode };
   revision_failed: { mode: RevisionMode };
   revision_refused: { reason: Refusal };
+  // A version split into subgraphs (areas/ontology/split-editor.tsx): the
+  // editor opened, on a version without subgraphs or to cut one again; its
+  // Check (`preview`) and Create (`save`), a job of its own with how many
+  // subgraphs the cut has (a cut the engine refuses is a Check that
+  // failed); the WFE refusing to start one (`off`: splitting is off in the
+  // deployment); and a fix the page made to the cut, for the rule it broke
+  // (`all`: Fix all, with how many fixes it made).
+  split_opened: { from: "whole" | "split" };
+  split_started: { mode: RevisionMode; subgraphs: SizeBucket };
+  split_succeeded: { mode: RevisionMode; subgraphs: SizeBucket };
+  split_failed: { mode: RevisionMode; subgraphs: SizeBucket };
+  split_refused: { reason: Refusal | "off" };
+  split_fix_applied: { boundary: BoundaryCode | "all"; fixes: SizeBucket };
+  // A split ontology read by one subgraph (`?subgraph=`), from the
+  // Ontologies panel, the filter above a version, a card of its graph or a
+  // row of the Subgraphs tab.
+  subgraph_opened: { from: "panel" | "filter" | "graph" | "tab" };
 
   // The Assistant (src/web/areas/agent): the dock opened, a message's turn
   // started and ended (its runtime, the section it was sent from, how it
@@ -453,6 +471,10 @@ export type AnalyticsEvents = {
 
   // An ontology's versions, loads and reviews.
   version_made_current: undefined;
+  // What making a version current did with the current load, when the WFE
+  // says (only for an ontology split into subgraphs): moved to the version
+  // in place, or kept, to be loaded or tried again.
+  load_move: { outcome: "moved" | "needs_load" | "busy" };
   load_made_current: undefined;
   load_cancelled: undefined;
   // A staged load made current, or deleted (cancelled while written).
@@ -901,6 +923,8 @@ export function pageCrashed(error: Error, staleBuild: boolean) {
 export type Started =
   | { job: "generation"; source: GenerationSource }
   | { job: "revision"; mode: RevisionMode }
+  // A revision that splits a version into subgraphs: how many.
+  | { job: "split"; mode: RevisionMode; subgraphs: SizeBucket }
   | { job: "sync"; from: SyncFrom }
   // An uploaded table file or PDF that Foundry reads.
   | { job: "read" }
@@ -940,6 +964,7 @@ type Seen = {
     finishedAt?: string | null;
   };
   revision: { id?: string; status?: OntologyGenerationStatus };
+  split: { id?: string; status?: OntologyGenerationStatus };
   // A connector's newest sync, with the connector's kind.
   sync: {
     id?: string;
@@ -1028,6 +1053,16 @@ const viaOf = (p: Pending): QuestionVia =>
   "via" in p && p.via === "founder" ? "founder" : "site";
 const modeOf = (p: Pending): RevisionMode =>
   "mode" in p && p.mode === "preview" ? "preview" : "save";
+const BUCKETS: readonly SizeBucket[] = [
+  "0",
+  "1",
+  "2-9",
+  "10-49",
+  "50-199",
+  "200+",
+];
+const subgraphsOf = (p: Pending): SizeBucket =>
+  BUCKETS.find((b) => "subgraphs" in p && p.subgraphs === b) ?? "0";
 const SECTIONS: readonly AgentSection[] = [
   "data",
   "ontology",
@@ -1049,6 +1084,11 @@ function reportStart(s: Started) {
       return trackEvent("generation_started", { source: s.source });
     case "revision":
       return trackEvent("revision_started", { mode: s.mode });
+    case "split":
+      return trackEvent("split_started", {
+        mode: s.mode,
+        subgraphs: s.subgraphs,
+      });
     case "sync":
       return trackEvent("connector_sync_started", { from: s.from });
     case "read":
@@ -1135,6 +1175,20 @@ const ENDS: { [J in Job]: Partial<Record<Status[J], End<J> | null>> } = {
       trackEvent("revision_succeeded", { mode: modeOf(p) }),
     ONTOLOGY_GENERATION_STATUS_FAILED: (p) =>
       trackEvent("revision_failed", { mode: modeOf(p) }),
+    ONTOLOGY_GENERATION_STATUS_CANCELLED: null,
+  },
+  split: {
+    ONTOLOGY_GENERATION_STATUS_SUCCEEDED: (p) =>
+      trackEvent("split_succeeded", {
+        mode: modeOf(p),
+        subgraphs: subgraphsOf(p),
+      }),
+    // A cut the engine refused ends its Check failed.
+    ONTOLOGY_GENERATION_STATUS_FAILED: (p) =>
+      trackEvent("split_failed", {
+        mode: modeOf(p),
+        subgraphs: subgraphsOf(p),
+      }),
     ONTOLOGY_GENERATION_STATUS_CANCELLED: null,
   },
   sync: {

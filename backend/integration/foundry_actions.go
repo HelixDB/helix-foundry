@@ -22,6 +22,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/document"
 	"github.com/helixdb/helix-foundry/backend/events"
 	"github.com/helixdb/helix-foundry/backend/sample"
+	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/text/unicode/norm"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -684,15 +685,24 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 		return DeleteLoadOperation{payload: payload, req: req}, nil
 	case "revise_version":
 		var payload ReviseVersionPayload
-		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.VersionID}) {
-			return nil, invalid("revise_version takes payload {version_id, edits, dry_run}")
+		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.VersionID}) || (payload.Partition != nil) == (len(payload.Edits) > 0) {
+			return nil, invalid("revise_version takes payload {version_id, edits | partition, dry_run}")
 		}
-		edits, err := OntologyEdits(payload.Edits)
-		if err != nil {
-			return nil, invalid(err.Error())
-		}
-		req := &foundryv1.ReviseOntologyVersionRequest{
-			WorkspaceId: workspaceID, OntologyId: ontologyID, VersionId: payload.VersionID, Edits: edits, DryRun: payload.DryRun,
+		req := &foundryv1.ReviseOntologyVersionRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, VersionId: payload.VersionID, DryRun: payload.DryRun}
+		// A partition's shape, its size and whether the stamp splits are the backend's to check.
+		if p := payload.Partition; p != nil {
+			req.Partition = &foundryv1.OntologyPartition{Subgraphs: map[string]*foundryv1.OntologySubgraphPlan{}, Homes: &foundryv1.OntologyHomes{
+				Types: p.Homes.Types, Relations: p.Homes.Relations, Rules: p.Homes.Rules, Constraints: p.Homes.Constraints,
+			}}
+			for name, sg := range p.Subgraphs {
+				req.Partition.Subgraphs[name] = &foundryv1.OntologySubgraphPlan{Description: sg.Description, Uses: sg.Uses, Exports: sg.Exports}
+			}
+		} else {
+			edits, err := OntologyEdits(payload.Edits)
+			if err != nil {
+				return nil, invalid(err.Error())
+			}
+			req.Edits = edits
 		}
 		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "ReviseOntologyVersion"); err != nil {
 			return nil, err
@@ -1185,7 +1195,42 @@ func (o SetCurrentVersionOperation) Execute(ctx context.Context, s *Service, _ *
 	if err != nil {
 		return nil, err
 	}
-	return s.FoundryVersion(o.req.GetWorkspaceId(), o.req.GetOntologyId(), response.GetVersion(), false), nil
+	out := SetCurrentVersionOutput{FoundryVersionOutput: s.FoundryVersion(o.req.GetWorkspaceId(), o.req.GetOntologyId(), response.GetVersion(), false)}
+	if move := response.GetLoadMove(); move != nil {
+		out.LoadMove = &FoundryLoadMoveOutput{LoadID: move.GetLoadId(), FromVersionID: move.GetFromVersionId()}
+		if kept := move.GetKept(); kept != nil {
+			out.LoadMove.Kept = &FoundryLoadKeptOutput{Reason: EnumName(kept.GetReason().String(), "FOUNDRY_LOAD_KEPT_REASON_"), Message: kept.GetMessage()}
+		} else {
+			out.LoadMove.Moved = &struct{}{}
+		}
+	}
+	return out, nil
+}
+
+// SetCurrentVersionOutput is set_current_version's result: the version made current and,
+// beside it, what that did with the ontology's current load.
+type SetCurrentVersionOutput struct {
+	FoundryVersionOutput
+	// LoadMove is absent when there was nothing to move: no current load, one already at the
+	// version, or an ontology no version of which declares subgraphs.
+	LoadMove *FoundryLoadMoveOutput `json:"load_move,omitempty"`
+}
+
+// FoundryLoadMoveOutput is what making a version current did with the current load: moved to
+// it in place (the two differ only in what subgraph each item belongs to: no job, nothing
+// written), or kept at from_version_id, with why.
+type FoundryLoadMoveOutput struct {
+	LoadID        string                 `json:"load_id"`
+	FromVersionID string                 `json:"from_version_id"`
+	Moved         *struct{}              `json:"moved,omitempty"`
+	Kept          *FoundryLoadKeptOutput `json:"kept,omitempty"`
+}
+
+// FoundryLoadKeptOutput is why the load stayed: needs_load (load the version to read it) or
+// busy (make it current again shortly), and the backend's words.
+type FoundryLoadKeptOutput struct {
+	Reason  string `json:"reason"`
+	Message string `json:"message"`
 }
 
 type CreateLoadPayload struct {
@@ -1278,10 +1323,12 @@ type OntologyRemovePayload struct {
 	ItemID string `json:"item_id"`
 }
 
+// ReviseVersionPayload is revise_version's: edits, or a partition into subgraphs, never both.
 type ReviseVersionPayload struct {
-	VersionID string                `json:"version_id"`
-	Edits     []OntologyEditPayload `json:"edits"`
-	DryRun    bool                  `json:"dry_run,omitempty"`
+	VersionID string                          `json:"version_id"`
+	Edits     []OntologyEditPayload           `json:"edits,omitempty"`
+	Partition *foundrymodel.OntologyPartition `json:"partition,omitempty"`
+	DryRun    bool                            `json:"dry_run,omitempty"`
 }
 
 type ReviseVersionOperation struct {

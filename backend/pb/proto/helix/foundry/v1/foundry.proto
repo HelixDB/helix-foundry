@@ -2000,6 +2000,12 @@ message GetCurrentOntologyVersionRequest {
 // OntologyVersionResponse leaves version unset when the ontology has no current version.
 message OntologyVersionResponse {
   OntologyVersion version = 1;
+  // What SetCurrentOntologyVersion did with the ontology's current load:
+  // set only by it, when the version or the load's version declares
+  // subgraphs and the load is not at the version already. Unset, nothing
+  // moved and there is nothing to say: the ontology has no current load,
+  // the load is read at the version already, or no subgraph is involved.
+  FoundryLoadMove load_move = 2;
 }
 message ListOntologyVersionsRequest {
   string workspace_id = 1;
@@ -2031,10 +2037,16 @@ message SetCurrentOntologyVersionRequest {
   // the version only adds what none of its documents was asked (a link, a
   // route reading it, descriptions no route reads), with no new load and no
   // model call. The finding's state says how the move goes
-  // (FoundryHealFinding.state). Empty, the call is as before: a load is
-  // pinned to the version it was created with. A version already current is
-  // accepted again, owing the move. NOT_FOUND for a fingerprint the ontology
-  // has no finding of.
+  // (FoundryHealFinding.state). A version already current is accepted
+  // again, owing the move. NOT_FOUND for a fingerprint the ontology has no
+  // finding of.
+  //
+  // Empty, the current load stays at the version it is read at, unless the
+  // version made current differs from that one only in its subgraphs: the
+  // load is then read at the version at once, with nothing written to its
+  // database, and the response's load_move says so, or why the load was
+  // kept. Making the version that is already current current again brings
+  // along a load that fell behind.
   string fill_finding = 5;
 }
 message ReviseOntologyVersionRequest {
@@ -2043,6 +2055,10 @@ message ReviseOntologyVersionRequest {
   string version_id = 3;
   repeated OntologyEdit edits = 4;
   bool dry_run = 5;
+  // In place of edits: the version's subgraphs and the home of every type,
+  // which split it into subgraphs and change nothing else. Taken only where
+  // the version reads split_available.
+  OntologyPartition partition = 6;
 }
 
 message GenerateOntologyRequest {

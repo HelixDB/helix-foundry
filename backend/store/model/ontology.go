@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -46,9 +47,76 @@ type OntologyVersion struct {
 	// sets. Empty reads none. Nil only for a version written before scopes
 	// (legacy), which reads its ontology's live sets until the
 	// workspace-foundry-documents step stores them; every new version has one.
-	DocumentSetIDs  *[]string
+	DocumentSetIDs *[]string
+	// Subgraphs is the subgraphs its ontology.toml declares, in name order
+	// (OntologySubgraphs): nil for a version that declares none, as every
+	// Definition v1 does. It is stored with the version and never changes.
+	Subgraphs       []OntologyVersionSubgraph
 	CreatedByUserID *string
 	CreatedAt       time.Time
+}
+
+// LoadLabel is the label a load written at the version records in its
+// graph, and the one a move in place by the engine leaves there
+// (ExtractFold): foundry-v<Version>. For a load that exists, the label to
+// send is its own (FoundryLoad.OntologyVersion), which may be another
+// version's.
+//
+//	(&OntologyVersion{Version: 3}).LoadLabel() // "foundry-v3"
+func (v *OntologyVersion) LoadLabel() LoadLabel {
+	return LoadLabel(fmt.Sprintf("foundry-v%d", v.Version))
+}
+
+// OntologyVersionSubgraph is one subgraph a version declares: a
+// `[subgraphs.<name>]` table of its ontology.toml, with how many of its types
+// name it as their `subgraph`. Its JSON is the stored column's and the
+// answer's.
+type OntologyVersionSubgraph struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Types       int    `json:"types"`
+}
+
+// OntologySubgraphs lists the subgraphs an ontology.toml declares, in name
+// order: each table under `subgraphs`, with its `description` when that is a
+// string and the count of `types.*` tables whose `subgraph` is its name. Nil
+// means it declares none. The read is lenient, since the ontology agent is
+// the file's judge: what is not a table is no subgraph, a type naming a
+// subgraph the file doesn't declare counts for none, and only a file that is
+// not TOML is an error.
+//
+//	subgraphs, _ := OntologySubgraphs(`
+//	[subgraphs.billing]
+//	description = "Plans and invoices."
+//	[types.Invoice]
+//	subgraph = "billing"
+//	`)
+//	// subgraphs == []OntologyVersionSubgraph{{Name: "billing", Description: "Plans and invoices.", Types: 1}}
+func OntologySubgraphs(ontologyTOML string) ([]OntologyVersionSubgraph, error) {
+	var file map[string]any
+	if _, err := toml.Decode(ontologyTOML, &file); err != nil {
+		return nil, err
+	}
+	declared, _ := file["subgraphs"].(map[string]any)
+	types, _ := file["types"].(map[string]any)
+	members := map[string]int{}
+	for _, t := range types {
+		table, _ := t.(map[string]any)
+		if home, ok := table["subgraph"].(string); ok {
+			members[home]++
+		}
+	}
+	var out []OntologyVersionSubgraph
+	for name, s := range declared {
+		table, ok := s.(map[string]any)
+		if !ok {
+			continue
+		}
+		description, _ := table["description"].(string)
+		out = append(out, OntologyVersionSubgraph{Name: name, Description: description, Types: members[name]})
+	}
+	slices.SortFunc(out, func(a, b OntologyVersionSubgraph) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
 }
 
 // OntologyVersionSources is what a version was drafted from and reads,

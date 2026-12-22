@@ -915,6 +915,66 @@ describe("jobs", () => {
     expect(local.values.has(PENDING)).toBe(false);
   });
 
+  it("reports a split's start and end with its mode and size, apart from revisions", async () => {
+    const a = await load();
+    a.jobStarted({ job: "split", mode: "preview", subgraphs: "2-9" }, "gen_1");
+    a.jobStarted({ job: "split", mode: "save", subgraphs: "2-9" }, "gen_2");
+    a.jobStarted({ job: "split", mode: "preview", subgraphs: "1" }, "gen_3");
+    a.jobStarted({ job: "revision", mode: "save" }, "gen_4");
+    expect(JSON.parse(local.values.get(PENDING)!).gen_1).toMatchObject({
+      job: "split",
+      mode: "preview",
+      subgraphs: "2-9",
+    });
+    // A split is a generation and a revision: a read of them sees it too.
+    const seen = [
+      { id: "gen_1", status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" },
+      { id: "gen_2", status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" },
+      // A cut the engine refused: its Check failed.
+      { id: "gen_3", status: "ONTOLOGY_GENERATION_STATUS_FAILED" },
+      { id: "gen_4", status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" },
+    ] as const;
+    a.jobSeen("generation", seen);
+    a.jobSeen("revision", seen);
+    a.jobSeen("split", seen);
+    a.jobSeen("split", seen);
+    expect(sent()).toEqual([
+      ["split_started", { mode: "preview", subgraphs: "2-9" }],
+      ["split_started", { mode: "save", subgraphs: "2-9" }],
+      ["split_started", { mode: "preview", subgraphs: "1" }],
+      ["revision_started", { mode: "save" }],
+      ["revision_succeeded", { mode: "save" }],
+      ["split_succeeded", { mode: "preview", subgraphs: "2-9" }],
+      ["split_succeeded", { mode: "save", subgraphs: "2-9" }],
+      ["split_failed", { mode: "preview", subgraphs: "1" }],
+    ]);
+    expect(local.values.has(PENDING)).toBe(false);
+  });
+
+  it("reads a pending split back checked: a tampered size is 0, a tampered mode a save", async () => {
+    const a = await load();
+    a.jobStarted({ job: "split", mode: "preview", subgraphs: "2-9" }, "gen_1");
+    a.jobStarted({ job: "split", mode: "preview", subgraphs: "2-9" }, "gen_2");
+    const kept = JSON.parse(local.values.get(PENDING)!);
+    local.values.set(
+      PENDING,
+      JSON.stringify({
+        ...kept,
+        gen_1: { ...kept.gen_1, subgraphs: "billing, core and usage" },
+        gen_2: { ...kept.gen_2, subgraphs: ["2-9"], mode: "sideways" },
+      }),
+    );
+    sdk.track.mockClear();
+    a.jobSeen("split", [
+      { id: "gen_1", status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" },
+      { id: "gen_2", status: "ONTOLOGY_GENERATION_STATUS_FAILED" },
+    ]);
+    expect(sent()).toEqual([
+      ["split_succeeded", { mode: "preview", subgraphs: "0" }],
+      ["split_failed", { mode: "save", subgraphs: "0" }],
+    ]);
+  });
+
   it("reports a ready or partial load, and a failed one with why", async () => {
     const a = await load();
     const ids = ["load_1", "load_2", "load_3", "load_4", "load_5", "load_6"];

@@ -1580,6 +1580,12 @@ type OntologyConfig struct {
 	// hosted replica sized for one attempt at a time runs them.
 	RevisionLane bool        `koanf:"revision_lane"`
 	Agent        AgentConfig `koanf:"agent"`
+	// SplitSubgraphs lets :revise take a partition, which splits a version
+	// into subgraphs (HELIX_FOUNDRY__ONTOLOGY__SPLIT_SUBGRAPHS); off by
+	// default. It gates nothing else: a split already queued still runs,
+	// split versions still read and load, and making a version current
+	// still moves the load between versions that differ in subgraphs alone.
+	SplitSubgraphs bool `koanf:"split_subgraphs"`
 }
 
 // AnswerWait is AnswerDays as a duration.

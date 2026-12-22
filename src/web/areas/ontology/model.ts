@@ -53,6 +53,7 @@ import {
 import { versionFormat } from "./format";
 import { EVENT_SOURCE_MODE_WORDS } from "./paths";
 import { isLive, isWaiting } from "./queries";
+import * as subgraphs from "./subgraphs";
 import { isRecord } from "../../../shared/json";
 
 // Reads an ontology version's definition, in either stored format, into what
@@ -1404,6 +1405,9 @@ export type AgentBundle = {
   enrichments: Parsed<AgentEnrichment[]>;
   // The draft's items by id ("type.Order"), for their rationale.
   items: Record<string, AgentDraftItem>;
+  // Its subgraphs, read from both files: whole for a version without any,
+  // which then reads everywhere as it did before subgraphs.
+  layout: subgraphs.Layout;
   competency: CompetencyQuestion[];
   gaps: Gap[];
   leftOut: LeftOut[];
@@ -1612,6 +1616,7 @@ export function readAgentBundle(
     routes: parseAgentRoutes(mappingsToml),
     enrichments: parseAgentEnrichments(mappingsToml),
     items,
+    layout: subgraphs.layoutOf(ontologyToml, mappingsToml),
     competency: review("cq", (id, t) => ({
       id,
       question: text(t.question),
@@ -1805,6 +1810,19 @@ export function titleFromGoal(goal: string): string {
 }
 
 /**
+ * What a revision does to its version: it edits its items, or it splits it
+ * into subgraphs and changes nothing else. Every place that tells
+ * revisions apart reads it here.
+ *
+ * @example
+ * revisionKind({ revision: { dryRun: true } }); // "edit"
+ * revisionKind({ revision: { split: true } }); // "split"
+ */
+export const revisionKind = (
+  g: Pick<OntologyGeneration, "revision">,
+): "edit" | "split" => (g.revision?.split ? "split" : "edit");
+
+/**
  * What a generation is called wherever it shows. A revision (the backend writes it no
  * title, and its parent's goal) is named by what it does. Any other is named
  * by the WFE's title on one line, cut to TITLE_MAX characters should it break
@@ -1817,6 +1835,8 @@ export function titleFromGoal(goal: string): string {
  * generationTitle({ title: "", goal: "Which orders ship late?" }); // "Which orders ship late?"
  * generationTitle({ revision: { dryRun: true }, goal: "Which orders ship late?" }); // "Preview edits"
  * generationTitle({ revision: { dryRun: false } }); // "Edited version"
+ * generationTitle({ revision: { dryRun: true, split: true } }); // "Preview split"
+ * generationTitle({ revision: { dryRun: false, split: true } }); // "Split into subgraphs"
  * generationTitle({}); // "An ontology from your data"
  * generationTitle({}, ""); // ""
  */
@@ -1825,9 +1845,13 @@ export const generationTitle = (
   untitled = "An ontology from your data",
 ) =>
   g.revision
-    ? g.revision.dryRun
-      ? "Preview edits"
-      : "Edited version"
+    ? revisionKind(g) === "split"
+      ? g.revision.dryRun
+        ? "Preview split"
+        : "Split into subgraphs"
+      : g.revision.dryRun
+        ? "Preview edits"
+        : "Edited version"
     : clipTitle(g.title?.replace(/\s+/g, " ").trim() || "") ||
       titleFromGoal(g.goal || "") ||
       untitled;

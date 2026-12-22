@@ -19,6 +19,8 @@ const COPIED: ReadonlyArray<readonly [site: string, backend: string]> = [
     "ask_result.json",
     "probe_result.json",
     "assess_result.json",
+    "revise_request.json",
+    "revise_result.json",
     "catalog.json",
     "VERSION",
   ].map(

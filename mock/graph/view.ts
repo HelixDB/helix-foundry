@@ -532,6 +532,29 @@ export function viewOf(
   for (const name of Object.keys(outConstraints))
     if (!constraintsKept.has(name)) delete outConstraints[name];
 
+  // Its subgraphs, as the engine's projection leaves them (a valid file):
+  // one that keeps no type, relation, rule or constraint is left out, and
+  // the rest use and export nothing left out. A reader is told nothing of a
+  // subgraph it holds nothing of, not its name.
+  const outSubgraphs = items("subgraphs");
+  const lived = new Set(
+    [outTypes, outRelations, outRules, outConstraints].flatMap((section) =>
+      Object.values(section).map((item) => item.subgraph),
+    ),
+  );
+  for (const name of Object.keys(outSubgraphs))
+    if (!lived.has(name)) delete outSubgraphs[name];
+  for (const s of Object.values(outSubgraphs))
+    for (const [list, kept] of [
+      ["uses", outSubgraphs],
+      ["exports", outTypes],
+    ] as const) {
+      if (!Array.isArray(s[list])) continue;
+      s[list] = texts(s[list]).filter((name) => Object.hasOwn(kept, name));
+      if (!(s[list] as string[]).length) delete s[list];
+    }
+  if (!Object.keys(outSubgraphs).length) delete out.subgraphs;
+
   // Which mappings and routes it holds would say which sources do: only what
   // names the files is left.
   const outMappings = Object.fromEntries(

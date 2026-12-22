@@ -13,7 +13,7 @@ import { WORKFLOWS_OFF } from "../../mock/routes/access";
 import { connectorAudiences } from "../../mock/routes/data";
 import { handleDocumentUpload } from "../../mock/routes/documents";
 import { pushGateway } from "../../mock/routes/gateway";
-import { config, db, resetState } from "../../mock/state";
+import { applyConfig, config, db, resetState } from "../../mock/state";
 
 // The mock WFE's source grants behave as the backend's (backend/access,
 // backend/api/access*.go): what a load holds and who reads it through
@@ -398,6 +398,8 @@ describe("mock source grants", () => {
           id: load,
           version: "foundry-v3",
           finishedAt: expect.any(String),
+          // The version the load is read at, which its loads name too.
+          versionId: "ver_seed_3",
         },
       },
     ]);
@@ -2010,6 +2012,100 @@ describe("a source's own permissions", () => {
         .ontologyIds || [],
     ).not.toContain("ont_acme_contracts");
     expect((await eve("GET", O)).status).toBe(404);
+  });
+});
+
+describe("a grantee of part of an ontology split into subgraphs", () => {
+  // Contracts by area: core (Contract, Customer) and billing (Invoice), its
+  // load read at the split.
+  const AREAS = `${F}/ontologies/ont_acme_areas`;
+  const invoices: wfe.FoundryAccessTarget = {
+      kind: "KIND_TABLE",
+      connectorId: "conn_acme_stripe",
+      table: "invoices",
+    },
+    customers: wfe.FoundryAccessTarget = { ...invoices, table: "customers" };
+  beforeEach(() => {
+    Object.assign(config, { subgraphFixture: true });
+    applyConfig();
+  });
+
+  it("is shown its version's subgraphs as its sources fill them", async () => {
+    // Core's table: Customer, and the Contract documents state. Of billing
+    // it keeps no type, only the rule that reads core's link.
+    await grant(user("usr_eve"), [customers]);
+    const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
+      .version as wfe.OntologyVersion;
+    expect(v.subgraphs).toEqual([
+      {
+        name: "billing",
+        description: "The invoices customers are billed.",
+        types: 0,
+      },
+      {
+        name: "core",
+        description: "Customers and the contracts signed with them.",
+        types: 2,
+      },
+    ]);
+    const toml = String(v.definition?.ontology_toml);
+    expect(toml).toContain('[rules.under_contract]\nsubgraph = "billing"');
+    for (const gone of ["[types.Invoice]", "billed_to", "invoiced"])
+      expect(toml).not.toContain(gone);
+    // Nor can it split or cut again.
+    expect(v.splitAvailable).toBe(false);
+  });
+
+  it("is shown a subgraph without the exports it can't read", async () => {
+    // Billing's table: Invoice. Of core it keeps Contract and not Customer,
+    // which core no longer exports to it.
+    await grant(user("usr_eve"), [invoices]);
+    const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
+      .version as wfe.OntologyVersion;
+    expect(v.subgraphs).toEqual([
+      {
+        name: "billing",
+        description: "The invoices customers are billed.",
+        types: 1,
+      },
+      {
+        name: "core",
+        description: "Customers and the contracts signed with them.",
+        types: 1,
+      },
+    ]);
+    const toml = String(v.definition?.ontology_toml);
+    expect(toml).toContain('exports = [ "Contract" ]');
+    expect(toml).not.toContain("[types.Customer]");
+    expect(toml).toContain('uses = [ "core" ]');
+  });
+
+  it("is told nothing of the subgraphs on its ontology", async () => {
+    await grant(user("usr_eve"), [invoices]);
+    const o = (await eve("GET", AREAS)).body.ontology as wfe.FoundryOntology;
+    expect(o.partialAccess).toBe(true);
+    expect(o.subgraphs).toBeUndefined();
+    const listed = (
+      (await eve("GET", `${F}/ontologies`)).body
+        .ontologies as wfe.FoundryOntology[]
+    ).find((x) => x.id === "ont_acme_areas");
+    expect(listed).toBeDefined();
+    expect(listed!.subgraphs).toBeUndefined();
+    // Ada, who reads all of it, is told both.
+    expect(
+      (await call("GET", AREAS)).body.ontology.subgraphs.map(
+        (s: wfe.OntologyVersionSubgraph) => s.name,
+      ),
+    ).toEqual(["billing", "core"]);
+  });
+
+  it("reads the version's own subgraphs once it holds every source", async () => {
+    await grant(user("usr_eve"), [general, stripe]);
+    const v = (await eve("GET", `${AREAS}/versions/ver_areas_2`)).body
+      .version as wfe.OntologyVersion;
+    expect(v.subgraphs?.map((s) => s.name)).toEqual(["billing", "core"]);
+    expect(String(v.definition?.ontology_toml)).toContain("[subgraphs.core]");
+    expect(v.splitAvailable).toBe(false);
   });
 });
 

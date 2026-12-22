@@ -282,12 +282,21 @@ export const mock = {
     healEnabled?: boolean;
     healRun?: "running" | "failed" | "incomplete" | null;
     healDismiss?: "superseded" | "fails";
-    // A finding's Add this link needs a new load rather than moving the load.
-    healMove?: "needs_load";
+    // A finding's Add this link needs a new load rather than moving the
+    // load; move_failed: a fill whose move was sent gave up, so the load
+    // stays where it is at a set-current.
+    healMove?: "needs_load" | "move_failed";
     // A moved load then fills the documents behind the finding.
     healFill?: boolean;
     // The current load's complete audit didn't check its rows.
     healRowsMeasured?: boolean;
+    // Subgraphs (mock/routes/ontology.ts): false, the deployment's flag is
+    // off (no version may be split, and a partition is refused); seeds
+    // "Contracts by area", a split with a moved load; and every revised
+    // result carries the draft's one open Lint finding.
+    subgraphSplit?: boolean;
+    subgraphFixture?: boolean;
+    reviseLint?: boolean;
     // Workflow runs' assessments: off (finishing queues none), how long one
     // runs, and one the model refuses or the month's budget skips.
     assessEnabled?: boolean;

@@ -20,7 +20,7 @@ import {
   useHeldJob,
   useLoadJobProgress,
 } from "./job-progress";
-import { generationTitle } from "./model";
+import { generationTitle, revisionKind } from "./model";
 import { isBusyLoad, isLive, isLiveJob, ontologyQueries } from "./queries";
 import { ontologyName } from "./scope";
 import { useSampleOntology } from "./use-sample-ontology";
@@ -223,7 +223,9 @@ function GenerationCard({
       name={name}
       title={
         g.revision
-          ? "Creating an edited version"
+          ? revisionKind(g) === "split"
+            ? "Splitting into subgraphs"
+            : "Creating an edited version"
           : `Drafting ${generationTitle(g, "") ? `“${generationTitle(g, "")}”` : "an ontology"}`
       }
       ending={handoff && !fresh ? null : generationEnding(g, o)}
@@ -240,12 +242,20 @@ function GenerationCard({
   );
 }
 
-function generationEnding(g: OntologyGeneration, o: string): Ending | null {
+/** How a generation's card ends: what it made, or that it failed, and where to look. */
+export function generationEnding(
+  g: OntologyGeneration,
+  o: string,
+): Ending | null {
   if (isLive(g)) return null;
   if (g.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED")
     return {
       tone: "done",
-      title: g.revision ? "Edited version ready" : "Draft ready to review",
+      title: g.revision
+        ? revisionKind(g) === "split"
+          ? "Split version ready"
+          : "Edited version ready"
+        : "Draft ready to review",
       go: g.resultVersionId
         ? paths.version(o, g.resultVersionId)
         : paths.generation(o, g.id),
@@ -253,7 +263,11 @@ function generationEnding(g: OntologyGeneration, o: string): Ending | null {
     };
   return {
     tone: "failed",
-    title: g.revision ? "The edited version failed" : "The draft failed",
+    title: g.revision
+      ? revisionKind(g) === "split"
+        ? "The split failed"
+        : "The edited version failed"
+      : "The draft failed",
     go: paths.generation(o, g.id),
     label: "See why",
   };

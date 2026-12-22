@@ -566,9 +566,13 @@ func (u Unimplemented) CreateOntologyVersion(context.Context, *model.OntologyVer
 	u.unimplemented("CreateOntologyVersion")
 	return nil
 }
-func (u Unimplemented) SetCurrentOntologyVersion(context.Context, string, string, *string) error {
+func (u Unimplemented) SetCurrentOntologyVersion(context.Context, string, string, string, *string, *string) (*model.FoundryLoadMove, error) {
 	u.unimplemented("SetCurrentOntologyVersion")
-	return nil
+	return nil, nil
+}
+func (u Unimplemented) SameFoundrySplitRoot(context.Context, string, string, string) (bool, error) {
+	u.unimplemented("SameFoundrySplitRoot")
+	return false, nil
 }
 func (u Unimplemented) GetActiveOntologyGeneration(context.Context, string) (*model.OntologyGeneration, error) {
 	u.unimplemented("GetActiveOntologyGeneration")
@@ -685,6 +689,10 @@ func (u Unimplemented) GetOntologyVersionSources(context.Context, string, string
 func (u Unimplemented) GetOntologyVersionMappings(context.Context, string, string) (string, error) {
 	u.unimplemented("GetOntologyVersionMappings")
 	return "", nil
+}
+func (u Unimplemented) GetOntologyVersionSubgraphs(context.Context, string, string) ([]model.OntologyVersionSubgraph, error) {
+	u.unimplemented("GetOntologyVersionSubgraphs")
+	return nil, nil
 }
 func (u Unimplemented) ListFoundryOntologyDocuments(context.Context, string, string, []string, *[]string, model.FoundryDocumentFilter, string, int) ([]*model.FoundryDocument, string, error) {
 	u.unimplemented("ListFoundryOntologyDocuments")

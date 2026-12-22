@@ -9413,6 +9413,10 @@
         },
         "dryRun": {
           "type": "boolean"
+        },
+        "partition": {
+          "$ref": "#/definitions/v1OntologyPartition",
+          "description": "In place of edits: the version's subgraphs and the home of every type,\nwhich split it into subgraphs and change nothing else. Taken only where\nthe version reads split_available."
         }
       }
     },
@@ -9500,7 +9504,7 @@
         },
         "fillFinding": {
           "type": "string",
-          "description": "A self-healing finding's fingerprint, from its card's \"Add this link\":\nthe ontology's current load then moves in place to the version, when\nthe version only adds what none of its documents was asked (a link, a\nroute reading it, descriptions no route reads), with no new load and no\nmodel call. The finding's state says how the move goes\n(FoundryHealFinding.state). Empty, the call is as before: a load is\npinned to the version it was created with. A version already current is\naccepted again, owing the move. NOT_FOUND for a fingerprint the ontology\nhas no finding of."
+          "description": "A self-healing finding's fingerprint, from its card's \"Add this link\":\nthe ontology's current load then moves in place to the version, when\nthe version only adds what none of its documents was asked (a link, a\nroute reading it, descriptions no route reads), with no new load and no\nmodel call. The finding's state says how the move goes\n(FoundryHealFinding.state). A version already current is accepted\nagain, owing the move. NOT_FOUND for a fingerprint the ontology has no\nfinding of.\n\nEmpty, the current load stays at the version it is read at, unless the\nversion made current differs from that one only in its subgraphs: the\nload is then read at the version at once, with nothing written to its\ndatabase, and the response's load_move says so, or why the load was\nkept. Making the version that is already current current again brings\nalong a load that fell behind."
         }
       }
     },
@@ -14882,11 +14886,12 @@
           "type": "string"
         },
         "versionId": {
-          "type": "string"
+          "type": "string",
+          "description": "The version it is read at: the one it was written at, until it moves\nin place to a version that differs from it only in its subgraphs."
         },
         "version": {
           "type": "string",
-          "description": "The version it writes, as the graph records it: foundry-v\u003cnumber\u003e."
+          "description": "The version it is read at: foundry-v\u003cnumber\u003e, the number of version_id."
         },
         "status": {
           "type": "string",
@@ -15203,6 +15208,52 @@
       },
       "description": "FoundryLoadEnrichment is a load's People enrichment step: whom it looked up\non context.dev, what it found, and what its profiles bound."
     },
+    "v1FoundryLoadKept": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "$ref": "#/definitions/v1FoundryLoadKeptReason"
+        },
+        "message": {
+          "type": "string",
+          "description": "Why, and what to do, in words for the person."
+        }
+      }
+    },
+    "v1FoundryLoadKeptReason": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_LOAD_KEPT_REASON_UNSPECIFIED",
+        "FOUNDRY_LOAD_KEPT_REASON_NEEDS_LOAD",
+        "FOUNDRY_LOAD_KEPT_REASON_BUSY"
+      ],
+      "default": "FOUNDRY_LOAD_KEPT_REASON_UNSPECIFIED",
+      "description": " - FOUNDRY_LOAD_KEPT_REASON_NEEDS_LOAD: Load the version to read it: it differs from the load's in more than\nits subgraphs, reads other document sets or tables, or the load can't\nbe read at another version as it is.\n - FOUNDRY_LOAD_KEPT_REASON_BUSY: The load is moving to another version in place: make the version\ncurrent again shortly."
+    },
+    "v1FoundryLoadMove": {
+      "type": "object",
+      "properties": {
+        "loadId": {
+          "type": "string"
+        },
+        "fromVersionId": {
+          "type": "string",
+          "description": "The version the load was read at before the call."
+        },
+        "moved": {
+          "$ref": "#/definitions/v1FoundryLoadMoved",
+          "description": "The load is now read at the version made current."
+        },
+        "kept": {
+          "$ref": "#/definitions/v1FoundryLoadKept",
+          "description": "The load is still read at from_version_id."
+        }
+      },
+      "description": "FoundryLoadMove is what making a version current did with the ontology's\ncurrent load. A version that differs from the load's only in what\nsubgraph each of its items belongs to reads the load as it is: the load\nmoves to it in place, with no job, no model call and nothing written to\nits database. Any other version leaves the load where it was."
+    },
+    "v1FoundryLoadMoved": {
+      "type": "object"
+    },
     "v1FoundryLoadResponse": {
       "type": "object",
       "properties": {
@@ -15356,6 +15407,14 @@
         "partialAccess": {
           "type": "boolean",
           "description": "The caller holds only some of what its current load holds, and reads that\npart: set only for a caller who reads through source grants."
+        },
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1OntologyVersionSubgraph"
+          },
+          "description": "Its current version's subgraphs, in name order; empty when that version\ndeclares none or there is none. For a caller who reads through source\ngrants: those of the version its load is read at, and empty with\npartial_access."
         }
       },
       "description": "FoundryOntology is a workspace's ontology, bound to one Helix database: a\ntenant of one of the workspace's projects. Statuses are the lowercase names\nthe Foundry contract fixes."
@@ -15429,11 +15488,15 @@
         },
         "version": {
           "type": "string",
-          "description": "The version it writes, as the graph records it: foundry-v\u003cnumber\u003e."
+          "description": "The version it is read at: foundry-v\u003cnumber\u003e, the number of version_id."
         },
         "finishedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "versionId": {
+          "type": "string",
+          "description": "The version it is read at. It is the version the load was written at\nuntil the load moves in place: making current a version that differs\nfrom it only in its subgraphs reads the load at that version without\nwriting it again."
         }
       }
     },
@@ -19326,6 +19389,52 @@
         }
       }
     },
+    "v1OntologyHomes": {
+      "type": "object",
+      "properties": {
+        "types": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "relations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "rules": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "constraints": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "The subgraph each item of a version belongs to, by the item's name.\ntypes names every type; a relation, rule or constraint left out is placed\nby the ontology agent."
+    },
+    "v1OntologyPartition": {
+      "type": "object",
+      "properties": {
+        "subgraphs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/v1OntologySubgraphPlan"
+          },
+          "description": "Each subgraph by its name: 1 to 16."
+        },
+        "homes": {
+          "$ref": "#/definitions/v1OntologyHomes"
+        }
+      },
+      "description": "A split of a version into subgraphs: what each holds, and the subgraph\neach item belongs to. Every key is one word, so its JSON is the ontology\nagent's partition as it is."
+    },
     "v1OntologyPut": {
       "type": "object",
       "properties": {
@@ -19366,7 +19475,11 @@
         },
         "resultWithheld": {
           "type": "boolean",
-          "description": "True in place of result_json for a caller who can't query the\nontology's database (database.query.read on its project): the result\nmeasures its load, so its cards, counts and findings are withheld."
+          "description": "True in place of result_json for a caller who can't query the\nontology's database (database.query.read on its project): the result\nmeasures its load, so its cards, counts and findings are withheld. A\nsplit's result measures no load and is never withheld."
+        },
+        "split": {
+          "type": "boolean",
+          "description": "True for a partition into subgraphs, false for edits; lists say it too."
         }
       },
       "description": "What a revision generation revises, and what came of it."
@@ -19379,6 +19492,30 @@
         "ONTOLOGY_SOURCE_GENERATED"
       ],
       "default": "ONTOLOGY_SOURCE_UNSPECIFIED"
+    },
+    "v1OntologySubgraphPlan": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "What it holds, in words."
+        },
+        "uses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The subgraphs it uses, by name: it sees the types they export."
+        },
+        "exports": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Its types the subgraphs that use it see, by name."
+        }
+      },
+      "description": "One subgraph of a partition."
     },
     "v1OntologyVersion": {
       "type": "object",
@@ -19433,6 +19570,18 @@
             "type": "string"
           },
           "description": "Its scope: the document sets its loads read. A load's documents are the\nuploaded documents of these sets; empty reads none. A generated\nversion's are the sets its generation picked, a revised one's its\nparent's plus the sets its revised routes name; a hand-written\nDefinition v1 reads none."
+        },
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1OntologyVersionSubgraph"
+          },
+          "description": "The subgraphs its ontology.toml declares, in name order; empty for a\nversion that declares none. Filled in lists too."
+        },
+        "splitAvailable": {
+          "type": "boolean",
+          "description": "Whether the caller may split it into subgraphs (:revise with a\npartition): the deployment splits, the caller is no grantee, and it is\na finished agent draft with a generation. Unset in lists."
         }
       },
       "description": "OntologyVersion is one immutable ontology of a workspace."
@@ -19442,9 +19591,30 @@
       "properties": {
         "version": {
           "$ref": "#/definitions/v1OntologyVersion"
+        },
+        "loadMove": {
+          "$ref": "#/definitions/v1FoundryLoadMove",
+          "description": "What SetCurrentOntologyVersion did with the ontology's current load:\nset only by it, when the version or the load's version declares\nsubgraphs and the load is not at the version already. Unset, nothing\nmoved and there is nothing to say: the ontology has no current load,\nthe load is read at the version already, or no subgraph is involved."
         }
       },
       "description": "OntologyVersionResponse leaves version unset when the ontology has no current version."
+    },
+    "v1OntologyVersionSubgraph": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "types": {
+          "type": "integer",
+          "format": "int32",
+          "description": "How many of the version's types belong to it."
+        }
+      },
+      "description": "One subgraph an ontology version declares: a named part of the ontology\nthat its types, relations, rules and constraints each belong to."
     },
     "v1OracleConnectorConfig": {
       "type": "object",

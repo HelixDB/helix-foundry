@@ -1498,6 +1498,58 @@ message OntologyVersion {
   // parent's plus the sets its revised routes name; a hand-written
   // Definition v1 reads none.
   repeated string document_set_ids = 13;
+  // The subgraphs its ontology.toml declares, in name order; empty for a
+  // version that declares none. Filled in lists too.
+  repeated OntologyVersionSubgraph subgraphs = 14;
+  // Whether the caller may split it into subgraphs (:revise with a
+  // partition): the deployment splits, the caller is no grantee, and it is
+  // a finished agent draft with a generation. Unset in lists.
+  bool split_available = 15;
+}
+
+// FoundryLoadMove is what making a version current did with the ontology's
+// current load. A version that differs from the load's only in what
+// subgraph each of its items belongs to reads the load as it is: the load
+// moves to it in place, with no job, no model call and nothing written to
+// its database. Any other version leaves the load where it was.
+message FoundryLoadMove {
+  string load_id = 1;
+  // The version the load was read at before the call.
+  string from_version_id = 2;
+  oneof outcome {
+    // The load is now read at the version made current.
+    FoundryLoadMoved moved = 3;
+    // The load is still read at from_version_id.
+    FoundryLoadKept kept = 4;
+  }
+}
+
+message FoundryLoadMoved {}
+
+message FoundryLoadKept {
+  FoundryLoadKeptReason reason = 1;
+  // Why, and what to do, in words for the person.
+  string message = 2;
+}
+
+enum FoundryLoadKeptReason {
+  FOUNDRY_LOAD_KEPT_REASON_UNSPECIFIED = 0;
+  // Load the version to read it: it differs from the load's in more than
+  // its subgraphs, reads other document sets or tables, or the load can't
+  // be read at another version as it is.
+  FOUNDRY_LOAD_KEPT_REASON_NEEDS_LOAD = 1;
+  // The load is moving to another version in place: make the version
+  // current again shortly.
+  FOUNDRY_LOAD_KEPT_REASON_BUSY = 2;
+}
+
+// One subgraph an ontology version declares: a named part of the ontology
+// that its types, relations, rules and constraints each belong to.
+message OntologyVersionSubgraph {
+  string name = 1;
+  string description = 2;
+  // How many of the version's types belong to it.
+  int32 types = 3;
 }
 
 enum OntologyGenerationStatus {
@@ -1608,6 +1660,35 @@ message OntologyRemove {
   string item_id = 1;
 }
 
+// A split of a version into subgraphs: what each holds, and the subgraph
+// each item belongs to. Every key is one word, so its JSON is the ontology
+// agent's partition as it is.
+message OntologyPartition {
+  // Each subgraph by its name: 1 to 16.
+  map<string, OntologySubgraphPlan> subgraphs = 1;
+  OntologyHomes homes = 2;
+}
+
+// One subgraph of a partition.
+message OntologySubgraphPlan {
+  // What it holds, in words.
+  string description = 1;
+  // The subgraphs it uses, by name: it sees the types they export.
+  repeated string uses = 2;
+  // Its types the subgraphs that use it see, by name.
+  repeated string exports = 3;
+}
+
+// The subgraph each item of a version belongs to, by the item's name.
+// types names every type; a relation, rule or constraint left out is placed
+// by the ontology agent.
+message OntologyHomes {
+  map<string, string> types = 1;
+  map<string, string> relations = 2;
+  map<string, string> rules = 3;
+  map<string, string> constraints = 4;
+}
+
 // What a revision generation revises, and what came of it.
 message OntologyRevision {
   // The version it revises.
@@ -1621,9 +1702,12 @@ message OntologyRevision {
     string result_json = 3;
     // True in place of result_json for a caller who can't query the
     // ontology's database (database.query.read on its project): the result
-    // measures its load, so its cards, counts and findings are withheld.
+    // measures its load, so its cards, counts and findings are withheld. A
+    // split's result measures no load and is never withheld.
     bool result_withheld = 4;
   }
+  // True for a partition into subgraphs, false for edits; lists say it too.
+  bool split = 5;
 }
 
 // OntologyGeneration is one request to draft a version of an ontology.
@@ -1875,6 +1959,11 @@ message FoundryOntology {
   // The caller holds only some of what its current load holds, and reads that
   // part: set only for a caller who reads through source grants.
   bool partial_access = 15;
+  // Its current version's subgraphs, in name order; empty when that version
+  // declares none or there is none. For a caller who reads through source
+  // grants: those of the version its load is read at, and empty with
+  // partial_access.
+  repeated OntologyVersionSubgraph subgraphs = 16;
 }
 
 message FoundryOntologyLastLoad {
@@ -1886,9 +1975,14 @@ message FoundryOntologyLastLoad {
 
 message FoundryOntologyCurrentLoad {
   string id = 1;
-  // The version it writes, as the graph records it: foundry-v<number>.
+  // The version it is read at: foundry-v<number>, the number of version_id.
   string version = 2;
   google.protobuf.Timestamp finished_at = 3;
+  // The version it is read at. It is the version the load was written at
+  // until the load moves in place: making current a version that differs
+  // from it only in its subgraphs reads the load at that version without
+  // writing it again.
+  string version_id = 4;
 }
 
 message FoundryOntologyActiveJob {
@@ -2327,8 +2421,10 @@ message FoundryGraphJob {
 // newest others, five in all, and deletes the rest in the background.
 message FoundryLoad {
   string id = 1;
+  // The version it is read at: the one it was written at, until it moves
+  // in place to a version that differs from it only in its subgraphs.
   string version_id = 2;
-  // The version it writes, as the graph records it: foundry-v<number>.
+  // The version it is read at: foundry-v<number>, the number of version_id.
   string version = 3;
   // writing, ready, partial, failed, deleting or delete_failed.
   string status = 4;

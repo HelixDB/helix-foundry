@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FolderOpen, Shapes } from "lucide-react";
-import type { OntologyEdit, OntologyVersion } from "../../../shared/wfe";
+import type {
+  OntologyEdit,
+  OntologyGeneration,
+  OntologyVersion,
+} from "../../../shared/wfe";
 import { ApiError, errorText } from "../../api";
 import {
   ButtonLink,
@@ -15,11 +19,12 @@ import {
   TabPanel,
   Tabs,
   Tag,
+  usePreview,
   useTabParam,
   type TabItem,
 } from "../../kit";
 import { paths } from "../../paths";
-import { useWorkspace } from "../../ui";
+import { canManage, useWorkspace } from "../../ui";
 import { documentSetQueries } from "../documents/documents-api";
 import { andList } from "../documents/model";
 import { formatLabel, versionFormat } from "./format";
@@ -30,6 +35,7 @@ import {
   foundryGraph,
   generationTitle,
   readAgentBundle,
+  revisionKind,
   readFoundry,
   scopeNames,
   scopeReads,
@@ -41,9 +47,20 @@ import {
 } from "./model";
 import { LoadButton } from "./loads";
 import { MakeCurrent, sourceLabel } from "./parts";
-import { ontologyQueries } from "./queries";
+import { isLive, ontologyQueries } from "./queries";
 import { ontologyName, useOntology } from "./scope";
 import { useSources, type Sources } from "./sources";
+import {
+  canStage,
+  draftStorageKey,
+  isStaged,
+  parsePlanDraft,
+  storeDraft,
+  type PlanDraft,
+  type SplitRun,
+} from "./split-model";
+import * as subgraphs from "./subgraphs";
+import { SubgraphFilter, useSubgraphParam } from "./use-subgraph";
 import { VersionChanges } from "./version-changes";
 import { comparedWith, type ComparedWith } from "./version-changes-model";
 import {
@@ -64,25 +81,36 @@ import {
   FoundryRelationships,
   FoundryRules,
 } from "./version-foundry";
+import { VersionSubgraphs } from "./version-subgraphs";
 
 // /ontology/:ontologyId/versions/:versionId: one version, read-only, in its
 // own format, with the document sets it reads (its scope) by name.
-// Both formats open on the graph; the other tabs list what it defines.
+// Both formats open on the graph; the other tabs list what it defines. A
+// version split into subgraphs reads through `?subgraph=` on every tab but
+// the raw TOML: one subgraph's types, links, mappings and rules, or all.
 
-type Read =
-  | { format: "agent_bundle"; bundle: AgentBundle; graph: Graph }
+export type Read =
+  | { format: "agent_bundle"; bundle: AgentBundle }
   | { format: "foundry_v1"; view: FoundryView; graph: Graph };
 
-function read(v: OntologyVersion): Read {
-  if (versionFormat(v) === "agent_bundle") {
-    const bundle = readAgentBundle(v.definition);
-    return { format: "agent_bundle", bundle, graph: agentGraph(bundle) };
-  }
+export function read(v: OntologyVersion): Read {
+  if (versionFormat(v) === "agent_bundle")
+    return { format: "agent_bundle", bundle: readAgentBundle(v.definition) };
   const view = readFoundry(v.definition);
   return { format: "foundry_v1", view, graph: foundryGraph(view) };
 }
 
-function tabsOf(r: Read): TabItem[] {
+/**
+ * A version's tabs. `shown` is its bundle as the chosen subgraph shows it,
+ * so the counts follow the filter. Subgraphs is there for a split version,
+ * and for a whole one only when it can be split (`splitAvailable`): until
+ * then a version without subgraphs has the tabs it always had.
+ */
+export function tabsOf(
+  r: Read,
+  shown?: AgentBundle,
+  splitAvailable = false,
+): TabItem[] {
   if (r.format === "foundry_v1")
     return [
       { id: "graph", label: "Graph" },
@@ -100,9 +128,11 @@ function tabsOf(r: Read): TabItem[] {
       },
       { id: "definition", label: "Definition" },
     ];
-  const o = r.bundle.ontology.ok ? r.bundle.ontology.value : undefined,
-    m = r.bundle.mappings.ok ? r.bundle.mappings.value : undefined,
-    routes = r.bundle.routes.ok ? r.bundle.routes.value : undefined;
+  const bundle = shown ?? r.bundle,
+    { layout } = r.bundle;
+  const o = bundle.ontology.ok ? bundle.ontology.value : undefined,
+    m = bundle.mappings.ok ? bundle.mappings.value : undefined,
+    routes = bundle.routes.ok ? bundle.routes.value : undefined;
   return [
     { id: "graph", label: "Graph" },
     { id: "types", label: "Types", count: o?.types.length },
@@ -119,6 +149,17 @@ function tabsOf(r: Read): TabItem[] {
       count: o && o.rules.length + o.constraints.length + o.relations.length,
     },
     { id: "questions", label: "Questions", count: r.bundle.questions.length },
+    ...(layout.kind === "split"
+      ? [
+          {
+            id: "subgraphs",
+            label: "Subgraphs",
+            count: layout.subgraphs.length,
+          },
+        ]
+      : splitAvailable
+        ? [{ id: "subgraphs", label: "Subgraphs" }]
+        : []),
     { id: "toml", label: "TOML" },
     { id: "edit", label: "Edit" },
   ];
@@ -150,7 +191,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
       });
   }, [openLoad]);
   // Its generation's title, once loaded, when it has one or a goal; a
-  // revision's links as its edits.
+  // revision's links as its edits, or as its split.
   const revised = !!generation.data?.generation?.revision;
   const generationName =
     generation.data?.generation && !revised
@@ -163,6 +204,18 @@ export function VersionPage({ versionId }: { versionId: string }) {
   ];
   const v = version.data?.version;
   const r = useMemo(() => (v ? read(v) : undefined), [v]);
+  // The subgraph `?subgraph=` names, once the version is read: only a split
+  // agent draft has any.
+  const [subgraph, setSubgraph] = useSubgraphParam(
+    r && (r.format === "agent_bundle" ? r.bundle.layout : { kind: "whole" }),
+  );
+  const shown = useMemo(
+    () =>
+      r?.format === "agent_bundle"
+        ? subgraphs.viewBundle(r.bundle, subgraph)
+        : undefined,
+    [r, subgraph],
+  );
   if (version.isPending)
     return (
       <Page>
@@ -257,7 +310,11 @@ export function VersionPage({ versionId }: { versionId: string }) {
                 </span>
               ) : (
                 <Link to={paths.generation(o, v.generationId)}>
-                  {revised ? "See its edits" : "See its generation"}
+                  {revised
+                    ? revisionKind(generation.data!.generation!) === "split"
+                      ? "See its split"
+                      : "See its edits"
+                    : "See its generation"}
                 </Link>
               ))}
           </>
@@ -272,9 +329,24 @@ export function VersionPage({ versionId }: { versionId: string }) {
             />
           </>
         }
-        tabs={<Tabs label="Version" items={tabsOf(r)} />}
+        tabs={
+          <Tabs
+            label="Version"
+            items={tabsOf(r, shown, v.splitAvailable === true)}
+          />
+        }
       />
-      <VersionTabs key={v.id} r={r} v={v} sources={sources} against={against} />
+      <VersionTabs
+        key={v.id}
+        r={r}
+        v={v}
+        sources={sources}
+        shown={shown}
+        subgraph={subgraph}
+        setSubgraph={setSubgraph}
+        against={against}
+        generation={generation.data?.generation}
+      />
     </Page>
   );
 }
@@ -284,12 +356,26 @@ function VersionTabs({
   v,
   sources,
   against,
+  shown,
+  subgraph,
+  setSubgraph,
+  generation,
 }: {
   r: Read;
   v: OntologyVersion;
+  // The generation that made the version, once read.
+  generation?: OntologyGeneration | null;
   sources: Sources;
   against?: ComparedWith;
+  // An agent draft as the chosen subgraph shows it; the draft itself for all.
+  shown: AgentBundle | undefined;
+  subgraph: subgraphs.SubgraphName | null;
+  setSubgraph: (name: subgraphs.SubgraphName | null) => void;
 }) {
+  const { id: ws, role } = useWorkspace(),
+    { id: o } = useOntology(),
+    qc = useQueryClient(),
+    preview = usePreview();
   // This owner stays mounted when a tab panel is hidden, so the staged
   // edits, a running revision and the base of a staged Enrich people try
   // outlive the Edit tab. The version key resets them when the user opens
@@ -297,8 +383,83 @@ function VersionTabs({
   const [edits, setEdits] = useState<OntologyEdit[]>([]);
   const [run, setRun] = useState<RevisionRun | null>(null);
   const [tryBase, setTryBase] = useState<TryBase | null>(null);
-  const items = tabsOf(r);
+  // Likewise the split being edited on the Subgraphs tab and its Check or
+  // Create. One revision carries edits or a split, so each tab holds its
+  // Create back while the other has something staged.
+  // The split also outlives a reload: this tab keeps it (sessionStorage)
+  // until its Create is sent or it is discarded, read back without trust.
+  const stageable = r.format === "agent_bundle" && canStage(v, canManage(role)),
+    draftKey = draftStorageKey(ws, v.id);
+  const [draft, setDraft] = useState<PlanDraft | null>(() => {
+    if (!stageable || r.format !== "agent_bundle") return null;
+    try {
+      return parsePlanDraft(sessionStorage.getItem(draftKey), r.bundle);
+    } catch {
+      // No storage: the draft lasts as long as the page.
+      return null;
+    }
+  });
+  const [splitRun, setSplitRun] = useState<SplitRun | null>(null);
+  // The split's Check or Create, read here rather than in the editor, so it
+  // ends the draft whichever tab is open when it ends.
+  const splitQuery = useQuery({
+    ...ontologyQueries.generation(ws, o, splitRun?.id || ""),
+    enabled: !!splitRun,
+  });
+  const splitGen = splitRun ? splitQuery.data?.generation : undefined;
+  // A Create sent and not refused: the version holds the split, or soon
+  // will, so neither a reload nor a return to this page brings it back.
+  const creating =
+    splitGen?.revision?.dryRun === false &&
+    (isLive(splitGen) || !!splitGen.resultVersionId);
+  useEffect(() => {
+    if (!splitGen || isLive(splitGen)) return;
+    void qc.invalidateQueries({
+      queryKey: ontologyQueries.versions(ws, o).queryKey,
+    });
+    void qc.invalidateQueries({
+      queryKey: ontologyQueries.generations(ws, o).queryKey,
+    });
+    // The version holds the split now: nothing is left staged.
+    if (creating) setDraft(null);
+  }, [splitGen?.status, splitGen?.id]);
+  // A split counts as staged only while this viewer can still make it: one
+  // on a version that can no longer be split is dropped, so the Edit tab is
+  // never blocked by a draft no tab can discard.
+  useEffect(() => {
+    if (stageable) return;
+    setDraft(null);
+    setSplitRun(null);
+  }, [stageable]);
+  const splitStaged =
+    stageable &&
+    r.format === "agent_bundle" &&
+    !!draft &&
+    isStaged(draft, r.bundle);
+  // Kept while it is staged; cleared once its Create is sent or it is
+  // discarded, and, unread, on a version this viewer can't split (splitting
+  // went off). A refused Create keeps it again.
+  useEffect(() => {
+    if (preview) return;
+    try {
+      if (splitStaged && !creating)
+        sessionStorage.setItem(draftKey, storeDraft(draft));
+      else sessionStorage.removeItem(draftKey);
+    } catch {
+      // Storage blocked or full: the page works without it.
+    }
+  }, [draft, splitStaged, creating]);
+  const items = tabsOf(r, shown, v.splitAvailable === true);
   const [tab, setTab] = useTabParam(items.map((t) => t.id));
+  const graph = useMemo(() => (shown ? agentGraph(shown) : undefined), [shown]);
+  // The Graph tab draws a split draft by subgraph from all of it.
+  const whole = useMemo(
+    () =>
+      r.format !== "agent_bundle" || shown === r.bundle
+        ? graph
+        : agentGraph(r.bundle),
+    [r, shown, graph],
+  );
   if (r.format === "foundry_v1")
     return (
       <>
@@ -328,18 +489,30 @@ function VersionTabs({
         </TabPanel>
       </>
     );
-  const { bundle, graph } = r;
+  // The tabs read the draft through the chosen subgraph; the raw files and
+  // the Edit tab's items are the whole draft's.
+  const { bundle } = r;
+  if (!shown || !graph || !whole) return null;
   return (
     <>
+      {tab !== "toml" && tab !== "subgraphs" && (
+        <SubgraphFilter
+          layout={bundle.layout}
+          value={subgraph}
+          onChange={setSubgraph}
+        />
+      )}
       <TabPanel id="graph" value={tab}>
         <AgentSummary bundle={bundle} onQuestions={() => setTab("questions")} />
         <VersionChanges version={v} against={against} />
         {bundle.ontology.ok ? (
           <GraphView
-            graph={graph}
+            graph={whole}
             sources={sources}
             versionId={v.id}
             tab="types"
+            bundle={bundle}
+            subgraph={subgraph}
           />
         ) : (
           <ParseProblem file="ontology.toml" error={bundle.ontology.error} />
@@ -347,26 +520,46 @@ function VersionTabs({
       </TabPanel>
       <TabPanel id="types" value={tab}>
         <AgentTypes
-          bundle={bundle}
+          bundle={shown}
           graph={graph}
           sources={sources}
           versionId={v.id}
         />
       </TabPanel>
       <TabPanel id="links" value={tab}>
-        <AgentLinks bundle={bundle} />
+        <AgentLinks bundle={shown} />
       </TabPanel>
       <TabPanel id="mappings" value={tab}>
-        <AgentMappings bundle={bundle} sources={sources} />
+        <AgentMappings bundle={shown} sources={sources} />
       </TabPanel>
       <TabPanel id="sources" value={tab}>
-        <AgentSources bundle={bundle} sources={sources} />
+        <AgentSources bundle={shown} sources={sources} />
       </TabPanel>
       <TabPanel id="rules" value={tab}>
-        <AgentRules bundle={bundle} evidenceWithheld={v.evidenceWithheld} />
+        <AgentRules bundle={shown} evidenceWithheld={v.evidenceWithheld} />
       </TabPanel>
       <TabPanel id="questions" value={tab}>
-        <AgentQuestions bundle={bundle} sources={sources} />
+        <AgentQuestions bundle={shown} sources={sources} />
+      </TabPanel>
+      <TabPanel id="subgraphs" value={tab}>
+        <VersionSubgraphs
+          bundle={bundle}
+          canSplit={canManage(role)}
+          version={v}
+          generation={generation}
+          split={
+            stageable
+              ? {
+                  sources,
+                  draft,
+                  setDraft,
+                  run: splitRun,
+                  setRun: setSplitRun,
+                  editsStaged: edits.length > 0,
+                }
+              : undefined
+          }
+        />
       </TabPanel>
       <TabPanel id="edit" value={tab}>
         <AgentEdit
@@ -378,6 +571,8 @@ function VersionTabs({
           setRun={setRun}
           tryBase={tryBase}
           setTryBase={setTryBase}
+          splitStaged={splitStaged}
+          subgraph={subgraph}
         />
       </TabPanel>
       <TabPanel id="toml" value={tab}>

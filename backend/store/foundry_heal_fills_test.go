@@ -90,7 +90,7 @@ func TestFoundryLoadMarkerReconciledOnlyFromARecordedMove(t *testing.T) {
 	label := func(v *model.OntologyVersion) string {
 		got, err := f.db.GetOntologyVersion(ctx, f.ontology.ID, v.ID)
 		require.NoError(t, err)
-		return (&model.FoundryLoad{Version: got.Version}).OntologyVersion()
+		return string(got.LoadLabel())
 	}
 	// No move recorded: nothing changes.
 	reconciled, err := f.db.ReconcileFoundryLoadMarker(ctx, f.load, label(to))
@@ -121,7 +121,7 @@ func TestFoundryLoadMarkerReconciledOnlyFromARecordedMove(t *testing.T) {
 	g.moveRow(t, "RECONNL", gFrom, gTo.ID, model.FoundryFillNeedsLoad)
 	got, err := g.db.GetOntologyVersion(ctx, g.ontology.ID, gTo.ID)
 	require.NoError(t, err)
-	reconciled, err = g.db.ReconcileFoundryLoadMarker(ctx, g.load, (&model.FoundryLoad{Version: got.Version}).OntologyVersion())
+	reconciled, err = g.db.ReconcileFoundryLoadMarker(ctx, g.load, string(got.LoadLabel()))
 	require.NoError(t, err)
 	assert.True(t, reconciled)
 	fills, err := g.db.ListFoundryHealFills(ctx, g.load)
@@ -468,7 +468,7 @@ func TestFoundryLoadMoveGivenUpThenRepaired(t *testing.T) {
 	// The marker had moved: repaired from the row, whatever its state.
 	got, err := f.db.GetOntologyVersion(ctx, f.ontology.ID, to.ID)
 	require.NoError(t, err)
-	reconciled, err := f.db.ReconcileFoundryLoadMarker(ctx, f.load, (&model.FoundryLoad{Version: got.Version}).OntologyVersion())
+	reconciled, err := f.db.ReconcileFoundryLoadMarker(ctx, f.load, string(got.LoadLabel()))
 	require.NoError(t, err)
 	assert.True(t, reconciled)
 	load, _ := f.loadVersion(t)

@@ -33,6 +33,9 @@ export const ontologyPaths = {
   // An ontology: its current version, drawn, then its schema versions and
   // data loads, each a section of the page.
   ontology: (ontologyId: string) => at(ontologyId),
+  // The same, reading one subgraph of its current version.
+  ontologySubgraph: (ontologyId: string, name: string) =>
+    at(ontologyId) + "?subgraph=" + enc(name),
   versions: (ontologyId: string) => at(ontologyId) + "#versions",
   // A version; `tab` is one of its viewer's tabs, and `item` the item its
   // Edit tab opens ("type.Person").

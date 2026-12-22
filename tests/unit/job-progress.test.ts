@@ -268,6 +268,21 @@ describe("a generation's bar", () => {
         T0,
       ).step,
     ).toBe("Creating the edited version");
+    // A split into subgraphs says so.
+    expect(
+      generationProgress(
+        gen({ revision: { parentVersionId: "v", dryRun: true, split: true } }),
+        MIN,
+        T0,
+      ).step,
+    ).toBe("Checking the split");
+    expect(
+      generationProgress(
+        gen({ revision: { parentVersionId: "v", dryRun: false, split: true } }),
+        MIN,
+        T0,
+      ).step,
+    ).toBe("Creating the split version");
   });
 
   it("waits while queued, or to retry", () => {

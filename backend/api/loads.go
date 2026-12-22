@@ -25,7 +25,11 @@ import (
 // into a load of its own, beside the loads already there, then extracts the
 // ontology's documents into it. Authz has checked the caller may write the
 // database.
-//  1. The same client token returns the load it queued.
+//  1. The same client token returns the load it queued, for the version it
+//     named or one that differs from it only in its subgraphs: set-current
+//     moves a load's live job with it between such versions
+//     (SameFoundrySplitRoot), so the job of a replayed create may be at
+//     another than it was queued at.
 //  2. The version must be one ontologyagent.LoadRefusal accepts: one of the
 //     ontology's agent drafts, finished (done) and drafted by a generation,
 //     whose tables the load reads.
@@ -104,14 +108,22 @@ func (s *Service) CreateFoundryLoad(ctx context.Context, req *foundryv1.CreateFo
 
 // replayedFoundryLoad answers a create whose client token already queued
 // job: its load, unless the request differs from what queued it, which is
-// InvalidArgument. Another version always differs; staged differs only
-// while the load still shows how it was asked for: a staged load replayed
-// without staged, or a user's load being written or failed replayed with it
-// (a staged load that failed stays staged). A staged load made current is a
-// user's, ready or partial, so its replay with staged returns it.
+// InvalidArgument. Another version always differs, except one that differs
+// from the job's only in its subgraphs, which the job may have moved to;
+// staged differs only while the load still shows how it was asked for: a
+// staged load replayed without staged, or a user's load being written or
+// failed replayed with it (a staged load that failed stays staged). A staged
+// load made current is a user's, ready or partial, so its replay with staged
+// returns it.
 func (s *Service) replayedFoundryLoad(ctx context.Context, o *foundrymodel.FoundryOntology, job *foundrymodel.FoundryGraphJob,
 	req *foundryv1.CreateFoundryLoadRequest) (*foundryv1.FoundryLoadResponse, error) {
-	if job.VersionID != req.GetVersionId() {
+	// The job may have moved with its load since it was queued: a version
+	// that differs from it only in its subgraphs is the same version.
+	same, err := s.deps.DB.SameFoundrySplitRoot(ctx, o.ID, job.VersionID, req.GetVersionId())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "compare the load's version: %v", err)
+	}
+	if !same {
 		return nil, status.Error(codes.InvalidArgument, "client_token was already used for another version")
 	}
 	load, err := s.deps.DB.GetFoundryLoad(ctx, o.ID, job.LoadID)
@@ -230,7 +242,7 @@ func (s *Service) granteeFoundryLoad(ctx context.Context, o *foundrymodel.Foundr
 		return nil, status.Errorf(codes.Internal, "get load: %v", err)
 	}
 	out := &foundryv1.FoundryLoad{
-		Id: load.ID, VersionId: load.VersionID, Version: load.OntologyVersion(), Status: string(load.Status), Current: true,
+		Id: load.ID, VersionId: load.VersionID, Version: load.VersionLabel(), Status: string(load.Status), Current: true,
 		CreatedAt: timestamppb.New(load.CreatedAt), Origin: string(load.Origin),
 	}
 	if load.FinishedAt != nil {
@@ -495,7 +507,7 @@ func (s *Service) foundryRereads(ctx context.Context, o *foundrymodel.FoundryOnt
 func foundryLoadToProto(l *foundrymodel.FoundryLoad, o *foundrymodel.FoundryOntology, jobs foundrymodel.FoundryLoadJobs, step *foundrymodel.FoundryLoadEnrichment,
 	sources []foundrymodel.FoundryLoadSource, unread foundrymodel.FoundryLoadUnread, rereads bool) *foundryv1.FoundryLoad {
 	out := &foundryv1.FoundryLoad{
-		Id: l.ID, VersionId: l.VersionID, Version: l.OntologyVersion(), Status: string(l.Status),
+		Id: l.ID, VersionId: l.VersionID, Version: l.VersionLabel(), Status: string(l.Status),
 		Current: o.CurrentLoadID != nil && *o.CurrentLoadID == l.ID, CreatedAt: timestamppb.New(l.CreatedAt),
 		JobCount: int32(jobs.Count), UsdMicros: jobs.USDMicros, IngestViolations: l.IngestViolations, Origin: string(l.Origin),
 	}

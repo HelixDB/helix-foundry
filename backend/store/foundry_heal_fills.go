@@ -29,6 +29,20 @@ const foundryHealFillFrom = ` FROM foundry_heal_fills f JOIN foundry_ontology_ve
 // version_id in one transaction (moveFoundryLoadVersion); a crash between
 // leaves the marker ahead, which ReconcileFoundryLoadMarker puts right from
 // the recorded row, never from a marker no row records.
+//
+// Set-current moves a load in place too, between versions that differ only
+// in subgraph membership, without the engine: the marker stays, and a
+// foundry_load_moves row says which version it records. Once the engine has
+// moved the marker to the version the load's row names, the two agree again
+// and that row goes (dropFoundryLoadMove).
+
+// dropFoundryLoadMove forgets that load loadID is read at another version
+// than its marker's: the engine moved the marker to the version the load's
+// row now names. In the transaction that moves the row.
+func (s *mysqlDB) dropFoundryLoadMove(ctx context.Context, loadID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM foundry_load_moves WHERE load_id=?`, loadID)
+	return err
+}
 
 // moveFoundryLoadVersion moves load loadID from version from to version to,
 // with its jobs that are queued or running at from, so no attempt runs at a
@@ -122,7 +136,9 @@ WHERE load_id=? AND document_id='' AND reason=? AND status='owed'`, job.ID, job.
 // right. Such a row is moving again, its move owed: sent again, the engine
 // says moved at the new version and what the load gained, which records the
 // links the load's Extracts ask apart. reconciled reports the load moved here;
-// the caller retries what met the mismatch once.
+// the caller retries what met the mismatch once. The load's row then names
+// the version its marker records, so its foundry_load_moves row, if
+// set-current had moved it, goes.
 func (s *mysqlDB) ReconcileFoundryLoadMarker(ctx context.Context, loadID, storedVersion string) (reconciled bool, err error) {
 	err = s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
@@ -153,6 +169,9 @@ ORDER BY f.created_at DESC, f.id DESC LIMIT 1`, loadID, storedVersion).Scan(&id,
 			return err
 		}
 		if reconciled, err = tx.moveFoundryLoadVersion(ctx, loadID, from, to); err != nil || !reconciled {
+			return err
+		}
+		if err := tx.dropFoundryLoadMove(ctx, loadID); err != nil {
 			return err
 		}
 		if state == string(model.FoundryFillMoving) || state == string(model.FoundryFillMoved) {
@@ -260,7 +279,7 @@ func (s *mysqlDB) SetCurrentOntologyVersionFilling(ctx context.Context, workspac
 			fill, err = tx.joinFoundryLoadMove(ctx, ontologyID, load.ID, fingerprint)
 			return err
 		}
-		why, err := tx.foundryMoveRefusals(ctx, ontologyID, load.VersionID, versionID)
+		why, err := tx.foundryMoveRefusals(ctx, ontologyID, load.VersionID, versionID, scopeStored)
 		if err != nil {
 			return err
 		}
@@ -337,11 +356,29 @@ func sameVersion(current, expected *string) bool {
 	return *current == *expected
 }
 
+// scopeCompare is how foundryMoveRefusals compares the document sets two
+// versions read.
+type scopeCompare int
+
+const (
+	// scopeStored compares the scopes as the versions store them: a heal
+	// move adds a link, and the engine extracts for it, so the version moved
+	// to must read exactly what the load's does.
+	scopeStored scopeCompare = iota
+	// scopeLive compares the sets each version reads now
+	// (GetOntologyVersionScope) that are still live: for a move between a
+	// version and a split of it, which reads what its parent does. A version
+	// stores only the sets live when it was stored, so a split made after a
+	// set of its parent's scope was deleted stores a smaller scope, and a
+	// legacy parent's is NULL; neither reads anything the other doesn't.
+	scopeLive
+)
+
 // foundryMoveRefusals is what keeps a load of version from from moving to
 // version to that Foundry can tell without the engine: the document sets
-// the versions read, and the tables and table files their generations read.
-// None when it may be sent.
-func (s *mysqlDB) foundryMoveRefusals(ctx context.Context, ontologyID, from, to string) ([]model.FoundryFoldWhy, error) {
+// the versions read, compared as compare says, and the tables and table
+// files their generations read. None when it may move.
+func (s *mysqlDB) foundryMoveRefusals(ctx context.Context, ontologyID, from, to string, compare scopeCompare) ([]model.FoundryFoldWhy, error) {
 	var why []model.FoundryFoldWhy
 	read := func(id string) (*model.OntologyVersion, *model.OntologyGeneration, error) {
 		v, err := s.GetOntologyVersion(ctx, ontologyID, id)
@@ -365,19 +402,48 @@ func (s *mysqlDB) foundryMoveRefusals(ctx context.Context, ontologyID, from, to 
 	if err != nil {
 		return nil, err
 	}
-	sets := func(v *model.OntologyVersion) []string {
-		if v.DocumentSetIDs == nil {
-			return nil
+	sets := func(v *model.OntologyVersion) ([]string, error) {
+		var out []string
+		switch compare {
+		case scopeStored:
+			if v.DocumentSetIDs == nil {
+				return nil, nil
+			}
+			out = slices.Clone(*v.DocumentSetIDs)
+		case scopeLive:
+			scope, err := s.GetOntologyVersionScope(ctx, ontologyID, v.ID)
+			if err != nil || len(scope) == 0 {
+				return nil, err
+			}
+			rows, err := s.db.QueryContext(ctx, `SELECT s.id FROM foundry_document_sets s
+WHERE s.workspace_id=? AND s.live_key=1 AND s.id IN (`+idPlaceholders(len(scope))+`) AND`+foundrySetOwnerLive,
+				append([]any{v.WorkspaceID}, toAnySlice(scope)...)...)
+			if err != nil {
+				return nil, err
+			}
+			if out, err = scanAll(rows, func(r rowScanner) (string, error) {
+				var id string
+				return id, r.Scan(&id)
+			}); err != nil {
+				return nil, err
+			}
 		}
-		out := slices.Clone(*v.DocumentSetIDs)
 		slices.Sort(out)
-		return out
+		return out, nil
 	}
 	if tv.Format != model.OntologyFormatAgentBundle || tg == nil || fg == nil {
 		why = append(why, model.FoundryFoldWhy{Kind: "not_a_draft", Item: "version"})
 		return why, nil
 	}
-	if !slices.Equal(sets(fv), sets(tv)) {
+	fromSets, err := sets(fv)
+	if err != nil {
+		return nil, err
+	}
+	toSets, err := sets(tv)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Equal(fromSets, toSets) {
 		why = append(why, model.FoundryFoldWhy{Kind: "document_sets", Item: "document_set_ids"})
 	}
 	same := func(a, b any) (bool, error) {
@@ -436,7 +502,9 @@ ORDER BY f.to_version_id=l.version_id DESC, f.from_version_id=l.version_id DESC,
 // marker at a version no move of Foundry's records, needs_load with why. A
 // move the load already made (its row at the new version, as after a
 // reconcile) records the links alone; a load whose row records neither
-// version records nothing (ErrConflict), for the job to try again. Every
+// version records nothing (ErrConflict), for the job to try again. Moved,
+// the marker is at the version the load's row names: its foundry_load_moves
+// row, if set-current had moved it, goes with it. Every
 // other row moving from the same version is answered too: moved where it was
 // to the same version, else needs_load (the load moved elsewhere, why
 // load_moved and the version). The move's request ends once no row moves.
@@ -468,6 +536,9 @@ func (s *mysqlDB) RecordFoundryLoadMove(ctx context.Context, jobID, workerID str
 				if at != fill.ToVersionID {
 					return fmt.Errorf("%w: load %s records version %s, neither of its move's", ErrConflict, loadID, at)
 				}
+			}
+			if err := tx.dropFoundryLoadMove(ctx, loadID); err != nil {
+				return err
 			}
 			links, err := json.Marshal(outcome.LinksAdded)
 			if err != nil {

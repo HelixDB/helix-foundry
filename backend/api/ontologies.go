@@ -190,7 +190,9 @@ func (s *Service) granteeFoundryOntologies(ctx context.Context, g access.Grantee
 
 // granteeFoundryOntology is an ontology as a grantee sees it: its name and
 // the load its grants cover, without its database, versions, jobs or
-// counts.
+// counts. One who holds the whole load also gets the subgraphs of the
+// version it is read at; one who holds part of it gets none, since a
+// subgraph's name and description may be of what is withheld.
 func (s *Service) granteeFoundryOntology(ctx context.Context, o *foundrymodel.FoundryOntology,
 	granted foundrymodel.FoundryLoadInputs) (*foundryv1.FoundryOntology, error) {
 	load, err := s.deps.DB.GetFoundryLoad(ctx, o.ID, granted.LoadID)
@@ -199,10 +201,17 @@ func (s *Service) granteeFoundryOntology(ctx context.Context, o *foundrymodel.Fo
 	}
 	out := &foundryv1.FoundryOntology{
 		Id: o.ID, Name: o.Name, CreatedAt: timestamppb.New(o.CreatedAt), PartialAccess: granted.Partial,
-		CurrentLoad: &foundryv1.FoundryOntologyCurrentLoad{Id: load.ID, Version: load.OntologyVersion()},
+		CurrentLoad: &foundryv1.FoundryOntologyCurrentLoad{Id: load.ID, Version: load.VersionLabel(), VersionId: load.VersionID},
 	}
 	if load.FinishedAt != nil {
 		out.CurrentLoad.FinishedAt = timestamppb.New(*load.FinishedAt)
+	}
+	if !granted.Partial {
+		subgraphs, err := s.deps.DB.GetOntologyVersionSubgraphs(ctx, o.ID, load.VersionID)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "get the load's version's subgraphs: %v", err)
+		}
+		out.Subgraphs = ontologySubgraphsToProto(subgraphs)
 	}
 	return out, nil
 }
@@ -278,9 +287,9 @@ func (s *Service) foundryOntologyResponse(ctx context.Context, o *foundrymodel.F
 }
 
 // foundryOntologyToProto adds the database's name, the newest load job, the
-// current load, the live job and the document count: the uploaded documents
-// its reading version (foundryReader) has in scope. A database deleted since
-// has no name.
+// current load, the live job, the document count: the uploaded documents
+// its reading version (foundryReader) has in scope, and its current
+// version's subgraphs. A database deleted since has no name.
 func (s *Service) foundryOntologyToProto(ctx context.Context, o *foundrymodel.FoundryOntology) (*foundryv1.FoundryOntology, error) {
 	out := &foundryv1.FoundryOntology{
 		Id: o.ID, Name: o.Name, ProjectId: o.ProjectID, TenantId: o.TenantID, CurrentVersionId: o.CurrentVersionID,
@@ -312,7 +321,7 @@ func (s *Service) foundryOntologyToProto(ctx context.Context, o *foundrymodel.Fo
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "get current load: %v", err)
 		}
-		out.CurrentLoad = &foundryv1.FoundryOntologyCurrentLoad{Id: current.ID, Version: current.OntologyVersion()}
+		out.CurrentLoad = &foundryv1.FoundryOntologyCurrentLoad{Id: current.ID, Version: current.VersionLabel(), VersionId: current.VersionID}
 		if current.FinishedAt != nil {
 			out.CurrentLoad.FinishedAt = timestamppb.New(*current.FinishedAt)
 		}
@@ -339,5 +348,12 @@ func (s *Service) foundryOntologyToProto(ctx context.Context, o *foundrymodel.Fo
 		return nil, status.Errorf(codes.Internal, "count documents: %v", err)
 	}
 	out.Counts = &foundryv1.FoundryOntologyCounts{Documents: int32(documents)}
+	if o.CurrentVersionID != nil {
+		subgraphs, err := s.deps.DB.GetOntologyVersionSubgraphs(ctx, o.ID, *o.CurrentVersionID)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "get the current version's subgraphs: %v", err)
+		}
+		out.Subgraphs = ontologySubgraphsToProto(subgraphs)
+	}
 	return out, nil
 }

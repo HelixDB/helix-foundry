@@ -2472,14 +2472,54 @@ export type OntologyVersion = {
   // measure the ontology's load, and the caller can't query its database
   // (database.query.read on its project). Get, current and set-current only.
   evidenceWithheld?: boolean;
+  // The subgraphs it declares, in name order; empty, null or missing for a
+  // version without any. Lists have it too. A caller who holds only part of
+  // its load gets those of the projected file.
+  subgraphs?: OntologyVersionSubgraph[] | null;
+  // Whether it can be split into subgraphs now: the deployment's flag is on,
+  // the caller is no grantee, and it is an agent version with a generation
+  // and a finished draft. Unset in lists.
+  splitAvailable?: boolean;
 };
+
+/** v1OntologyVersionSubgraph: a subgraph a version declares, and how many types it holds. */
+export type OntologyVersionSubgraph = {
+  name: string;
+  description?: string;
+  types?: number;
+};
+
+/**
+ * v1FoundryLoadMove: what a set-current did with the current load. `moved`:
+ * the load is now read at the version, with nothing written to the graph
+ * (the version and `fromVersionId` differ in their subgraphs only). `kept`:
+ * the load stays at `fromVersionId`, and `message` says why and what to do
+ * (load the version, or make it current again shortly).
+ */
+export type FoundryLoadMove = { loadId: string; fromVersionId?: string } & (
+  | { moved: Record<string, never>; kept?: never }
+  | {
+      kept: {
+        reason?:
+          | "FOUNDRY_LOAD_KEPT_REASON_NEEDS_LOAD"
+          | "FOUNDRY_LOAD_KEPT_REASON_BUSY";
+        message?: string;
+      };
+      moved?: never;
+    }
+);
 
 /**
  * helixwfev1OntologyVersionResponse: GET .../ontologies/{ontologyId}/versions/{id}
  * and POST .../ontologies/{ontologyId}:set-current. The current version's id
- * is the ontology's `currentVersionId`.
+ * is the ontology's `currentVersionId`. Only set-current answers `loadMove`,
+ * and none (null or missing) when there is no current load, it is already
+ * read at the version, or neither version declares subgraphs.
  */
-export type OntologyVersionResponse = { version?: OntologyVersion | null };
+export type OntologyVersionResponse = {
+  version?: OntologyVersion | null;
+  loadMove?: FoundryLoadMove | null;
+};
 
 /** helixwfev1ListOntologyVersionsResponse: newest first; `limit` at most 100. */
 export type ListOntologyVersionsResponse = { versions?: OntologyVersion[] };
@@ -2737,6 +2777,9 @@ export type OntologyRevision = {
   parentVersionId?: string;
   // A preview: it stores no version.
   dryRun?: boolean;
+  // It splits the version into subgraphs (a `partition`), and changes
+  // nothing else. Lists have it too.
+  split?: boolean;
 } & (
   | { resultJson?: string; resultWithheld?: never }
   | { resultWithheld: true; resultJson?: never }
@@ -2847,11 +2890,70 @@ export type AnswerOntologyGenerationRequest = {
 export type OntologyEdit =
   | { put: { itemId: string; toml: string }; remove?: never }
   | { remove: { itemId: string }; put?: never };
-/** WfeServiceReviseOntologyVersionBody; returns OntologyGenerationResponse. */
-export type ReviseOntologyVersionRequest = {
-  edits: OntologyEdit[];
-  dryRun?: boolean;
+/**
+ * v1OntologyPartition: a version's subgraphs and the home of every type, as
+ * the engine's Revise `partition` (contract 4.47.0, revise_request.json's
+ * `Plan`). `homes.types` names every type; a relation, rule or constraint
+ * left out keeps its home or is placed with what must share it.
+ */
+export type OntologyPartition = {
+  subgraphs: Record<
+    string,
+    { description: string; uses?: string[]; exports?: string[] }
+  >;
+  homes: {
+    types: Record<string, string>;
+    relations?: Record<string, string>;
+    rules?: Record<string, string>;
+    constraints?: Record<string, string>;
+  };
 };
+/**
+ * WfeServiceReviseOntologyVersionBody; returns OntologyGenerationResponse.
+ * One revision carries edits or a partition, never both; a partition while
+ * the deployment's flag is off is FAILED_PRECONDITION with reason
+ * FOUNDRY_SUBGRAPH_SPLIT_OFF.
+ */
+export type ReviseOntologyVersionRequest = (
+  | { edits: OntologyEdit[]; partition?: never }
+  | { partition: OntologyPartition; edits?: never }
+) & { dryRun?: boolean };
+/**
+ * revise_result.json's `Boundary` (contract 4.47.0): which rule of an
+ * ontology's subgraphs a finding is about. The site matches on it, never on
+ * a finding's words.
+ */
+export type BoundaryCode =
+  | "subgraph_name"
+  | "too_many_subgraphs"
+  | "subgraph_description_empty"
+  | "subgraph_description_too_long"
+  | "unknown_use"
+  | "uses_itself"
+  | "uses_cycle"
+  | "export_not_type"
+  | "export_elsewhere"
+  | "unknown_subgraph"
+  | "subgraph_without_subgraphs"
+  | "no_subgraph"
+  | "link_unbridged"
+  | "end_not_exported"
+  | "implies_across"
+  | "relation_across"
+  | "chain_step_hidden"
+  | "rule_reads_hidden"
+  | "rule_reads_private"
+  | "rule_shares_predicate"
+  | "rule_foreign_head"
+  | "mapping_spans_subgraphs"
+  | "mapping_creates_foreign"
+  | "mapping_resolves_hidden"
+  | "route_spans_subgraphs"
+  | "route_resolves_hidden"
+  | "enrichment_spans_subgraphs"
+  | "plan_unknown_item"
+  | "plan_unplaced"
+  | "more";
 /**
  * The engine's Revise JSON (engine 3.7.0's revise_result.json, as the backend stores it in
  * `revision.resultJson`, with no definition). `budget`: measuring on the load
@@ -2870,6 +2972,8 @@ export type OntologyReviseFinding = {
     | "budget";
   item_id: string | null;
   message: string;
+  // Set on a finding about the ontology's subgraphs; left out otherwise.
+  boundary?: BoundaryCode | null;
 };
 export type OntologyReviseCard = {
   item: string;
@@ -3067,9 +3171,16 @@ export type FoundryOntology = {
   // was made current since. Unset before any load finished.
   currentLoad?: {
     id: string;
+    // "foundry-v<n>", n the number of the version the load is read at.
     version?: string;
     finishedAt?: string | null;
+    // The version the load is read at: the one it was written with, until a
+    // set-current moved it to a version that differs in its subgraphs only.
+    versionId?: string;
   } | null;
+  // Its current version's subgraphs, in name order; empty, null or missing
+  // when it declares none, and for a caller who holds only part of its load.
+  subgraphs?: OntologyVersionSubgraph[] | null;
   // The newest load job (kind "load"), live or finished.
   lastLoad?: {
     jobId?: string;

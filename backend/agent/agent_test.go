@@ -481,7 +481,7 @@ var loadedAt = time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 
 func (s *memStore) GetFoundryLoad(_ context.Context, _, id string) (*model.FoundryLoad, error) {
 	s.versionReads++
-	return &model.FoundryLoad{ID: id, Status: model.FoundryLoadReady, VersionID: "ver2", Version: 2, CreatedAt: loadedAt}, nil
+	return &model.FoundryLoad{ID: id, Status: model.FoundryLoadReady, VersionID: "ver2", Version: 2, MarkerVersion: 2, CreatedAt: loadedAt}, nil
 }
 
 func (s *memStore) GetConnector(_ context.Context, workspaceID, id string) (*model.Connector, error) {

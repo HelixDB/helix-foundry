@@ -25,6 +25,7 @@ import type {
   DocumentReadOutcome,
   FoundryLoad,
   FoundryLoadConnector,
+  FoundryLoadMove,
   FoundryLoadSource,
   FoundryOntology,
   GraphJob,
@@ -91,6 +92,7 @@ import {
   tenantGraph,
 } from "./databases";
 import {
+  documentSets,
   dropExtractions,
   joinLoad,
   loadDocumentSets,
@@ -130,6 +132,7 @@ import {
   versionInputs,
   versionScope,
 } from "./ontology";
+import { fillGivenUp, fillMoving } from "./heal-fills";
 import { sourceId } from "./ontology-agent";
 
 // An ontology's loads, as the backend's foundry-graph-worker runs them. A
@@ -204,6 +207,15 @@ import { sourceId } from "./ontology-agent";
 // that don't fit the engine's schema; `readErrors` ({"derived:covers":
 // "budget"}, or "violations") fails that part of entity reads with that
 // code (budget, hub or invalid).
+//
+// Making a version current may move the current load to it in place
+// (moveCurrentLoad, the L2 contract's 4.4): when the two versions differ in
+// their subgraphs only, the load is read at the new version from then on,
+// with no job and nothing written to the graph. The graph's marker still
+// records the version the load was written at, so the load keeps that
+// (`markerVersionId`) and every later write into it carries that version's
+// label (engineLabel), as the backend sends the marker's; what people see
+// (a load's `version` and `versionId`) is the version it is read at.
 
 type Outcome = "succeed" | "fail" | "sources_changed" | "budget_exhausted";
 type Knobs = {
@@ -282,7 +294,11 @@ type StoredLoad = {
   workspaceId: string;
   ontologyId: string;
   tenantId: string;
+  // The version it is read at.
   versionId: string;
+  // The version the graph's marker records, set exactly while it differs
+  // from `versionId`: a set-current moved the load in place since.
+  markerVersionId?: string;
   clientToken: string;
   // user, or staged: written beside the current load and never made current
   // by its end; :set-current makes it user. The mock queues no refreshes.
@@ -467,6 +483,18 @@ export const stagedLoad = (ontologyId: string) => {
 };
 const versionName = (j: { ontologyId: string; versionId: string }) =>
   `foundry-v${ontologyVersion(j.ontologyId, j.versionId)?.version ?? 0}`;
+/**
+ * The label every write into a load carries, which its marker in the graph
+ * must hold (../graph/extract.ts markLoad): the version it was written at,
+ * which a move in place leaves behind the version it is read at.
+ */
+const engineLabel = (l: Pick<StoredLoad, "ontologyId" | "versionId" | "id">) =>
+  versionName({
+    ontologyId: l.ontologyId,
+    versionId: loadById(l.id)?.markerVersionId ?? l.versionId,
+  });
+/** A job's load, as engineLabel takes it: its own id is its job's. */
+const loadOf = (j: StoredJob) => ({ ...j, id: j.loadId });
 /**
  * Adds to a load the documents its version's scope holds now, or only
  * `documentId` of them.
@@ -724,7 +752,7 @@ function applyReleases(ontologyId: string, now = Date.now()) {
       const w = releaseReview(
         tenantGraph(l.tenantId).view(l.id),
         review.id,
-        versionName(l),
+        engineLabel(l),
         holdsOne(def, String(review.props.suggested_link)) ? d : undefined,
       );
       if (w) state.written.set(appliedKey(l.id, d.id), w);
@@ -990,6 +1018,87 @@ export const currentLoadVersionId = (ontologyId: string) =>
   loadById(currentLoadId(ontologyId) || "")?.versionId;
 
 /**
+ * What making version `to` current does with the ontology's current load
+ * (the L2 contract's 4.4, steps 3 to 6). Nothing to say (null) with no
+ * current load, with the load already read at the version, or when neither
+ * version declares subgraphs: an ontology nobody split answers as it always
+ * did. Else the load is kept where it is, with the first reason that holds
+ * (its status, a heal fill moving it, a fill's move given up, versions that
+ * differ in more than their subgraphs by `sameRoot`, other tables, table
+ * files or live document sets), or moved: it and its queued and running
+ * jobs are at `to` from now on, with no job queued and nothing written to
+ * the graph, whose marker keeps the version the load was written at.
+ */
+export function moveCurrentLoad(
+  ontologyId: string,
+  to: string,
+  // Whether two versions differ in their subgraphs only: one is the other's
+  // split, however many splits apart (./ontology.ts).
+  sameRoot: (a: string, b: string) => boolean,
+): FoundryLoadMove | null {
+  advanceLoads(ontologyId);
+  const l = loadById(currentLoadId(ontologyId) || ""),
+    target = ontologyVersion(ontologyId, to);
+  if (!l || !target || l.versionId === to) return null;
+  const from = l.versionId,
+    was = ontologyVersion(ontologyId, from);
+  if (!was?.subgraphs.length && !target.subgraphs.length) return null;
+  const m = target.version;
+  const kept = (
+    reason: "NEEDS_LOAD" | "BUSY",
+    message: string,
+  ): FoundryLoadMove => ({
+    loadId: l.id,
+    fromVersionId: from,
+    kept: { reason: `FOUNDRY_LOAD_KEPT_REASON_${reason}`, message },
+  });
+  if (l.status !== "ready" && l.status !== "partial")
+    return kept(
+      "NEEDS_LOAD",
+      `the current load is ${l.status}: load version ${m}`,
+    );
+  if (fillMoving(ontologyId))
+    return kept(
+      "BUSY",
+      `the current load is moving to another version: make version ${m} current again once it has`,
+    );
+  if (fillGivenUp(ontologyId))
+    return kept(
+      "NEEDS_LOAD",
+      `the current load's last move in place failed: load version ${m}`,
+    );
+  if (!sameRoot(from, to))
+    return kept(
+      "NEEDS_LOAD",
+      `the current load is version ${was?.version ?? 0}, which differs from version ${m} in more than its subgraphs: load version ${m}`,
+    );
+  // What each reads: its generation's tables and table files, and the sets
+  // of its scope the workspace still has. A version stores the sets live
+  // when it was stored, so a split made after one was deleted has a smaller
+  // stored scope, which must not stop the move, or the move back.
+  const sets = new Set(documentSets(l.workspaceId).map((x) => x.id));
+  const reads = (versionId: string) =>
+    JSON.stringify([
+      versionInputs(ontologyId, versionId),
+      versionScope(ontologyId, versionId)
+        .filter((id) => sets.has(id))
+        .sort(),
+    ]);
+  if (reads(from) !== reads(to))
+    return kept(
+      "NEEDS_LOAD",
+      `version ${m} reads other document sets or tables than the current load: load version ${m}`,
+    );
+  const marker = l.markerVersionId ?? from;
+  l.versionId = to;
+  for (const j of state.jobs)
+    if (j.loadId === l.id && live(j)) j.versionId = to;
+  if (to === marker) delete l.markerVersionId;
+  else l.markerVersionId = marker;
+  return { loadId: l.id, fromVersionId: from, moved: {} };
+}
+
+/**
  * For ./access.ts: an ontology's current load when it can be read (ready or
  * partial), and whether it applied People enrichment's profiles: every load
  * of a version that enriches has a step.
@@ -1028,6 +1137,7 @@ export function ontologyLoads(
           id: current.id,
           version: versionName(current),
           finishedAt: current.finishedAt,
+          versionId: current.versionId,
         }
       : null,
     lastLoad: last
@@ -1167,7 +1277,7 @@ function ingest(j: StoredJob) {
       : undefined;
   };
   const g = tenantGraph(j.tenantId).view(j.loadId),
-    ontologyVersionName = versionName(j);
+    ontologyVersionName = engineLabel(loadOf(j));
   const people = table("customers"),
     bills = table("invoices"),
     instants = invoiceInstants(mappings);
@@ -1772,6 +1882,8 @@ function purge(ontologyId: string, at: number) {
     finishedAt: null,
     decisions: decisionsFor(ontologyId),
     enrichment: undefined,
+    // A new load, written at the version this one is read at.
+    markerVersionId: undefined,
   };
   state.loads.unshift(l);
   joinScope(l);
@@ -1833,7 +1945,7 @@ function read(j: StoredJob, documentId: string, at: string) {
       name: doc.name,
       text: doc.text,
       markdown: doc.markdown,
-      ontologyVersion: versionName(j),
+      ontologyVersion: engineLabel(loadOf(j)),
     },
     ontology,
     scope,
@@ -2083,7 +2195,7 @@ function finish(j: StoredJob, status: JobStatus, at: number, error = "") {
   // What it wrote is swept: the load's violation records come up to date.
   if (j.kind !== "delete" && status !== "failed") {
     sweepViolations(rulesOf(j), "draft");
-    markLoad(tenantGraph(j.tenantId).view(j.loadId), versionName(j));
+    markLoad(tenantGraph(j.tenantId).view(j.loadId), engineLabel(loadOf(j)));
   }
   const wasCurrent = loadById(currentLoadId(j.ontologyId) || "")?.id;
   const l = loadById(j.loadId);
@@ -2212,7 +2324,10 @@ function advance(j: StoredJob) {
             due,
             "the tables were synced again while this load was written; start a new load",
           );
-        markLoad(tenantGraph(j.tenantId).view(j.loadId), versionName(j));
+        markLoad(
+          tenantGraph(j.tenantId).view(j.loadId),
+          engineLabel(loadOf(j)),
+        );
         ingest(j);
         j.queue = sendable(j);
         j.documentsTotal = j.queue.length;
@@ -2220,7 +2335,10 @@ function advance(j: StoredJob) {
         break;
       case "documents": {
         read(j, j.queue.shift()!, iso(due));
-        markLoad(tenantGraph(j.tenantId).view(j.loadId), versionName(j));
+        markLoad(
+          tenantGraph(j.tenantId).view(j.loadId),
+          engineLabel(loadOf(j)),
+        );
         j.documentsDone += 1;
         const spent =
           j.usdMicros >= LOAD_CAP_MICROS ||
@@ -2706,6 +2824,26 @@ function loadConnectors(
 
 const BASE =
   "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads" as const;
+
+/**
+ * A load of `versionId` written at once, whatever the knobs pace loads at:
+ * ready and current before the next read, for a fixture that starts loaded
+ * (../fixtures/subgraphs.ts).
+ */
+export function loadNow(o: StoredOntology, versionId: string): StoredLoad {
+  const l = queueLoad(o, versionId, `seed:${o.id}:${versionId}`);
+  if (!("clientToken" in l))
+    throw new Error(`version ${versionId} of ${o.id} can't be loaded`);
+  const job = state.jobs.find((j) => j.id === l.id)!;
+  job.plan = {
+    stepMs: 0,
+    outcome: "succeed",
+    documentOutcome: "succeed",
+    deleteOutcome: "succeed",
+  };
+  advanceLoads(o.id);
+  return l;
+}
 
 /**
  * Queues a load of `versionId` on `o` with `clientToken`, as the WFE's
