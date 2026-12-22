@@ -6,15 +6,15 @@ import {
   readSplit,
   stateOf,
   subgraphAccess,
-  without,
+  type Live,
   type Split,
 } from "../../mock/subgraph-claims";
 
 // What the mock's subgraph grants give (mock/subgraph-claims.ts), as the
 // backend's access.Claims and sourceaccess's versionReads work it out:
 // tables by their mappings, table files by the set they are in now (or
-// a move's), route sets, a source two subgraphs read only with both, and
-// the five states.
+// a move's), route sets, a source two subgraphs read only with both,
+// nothing of what is deleted since, and the five states.
 
 const table = (t: string) => ({
   kind: "KIND_TABLE" as const,
@@ -56,10 +56,23 @@ const split: Split = {
   files: ["doc_file"],
   scope: ["set_general"],
 };
-const where = (d: string) => ({ doc_file: "set_files" })[d];
+const live = (
+  over: Partial<{
+    connectors: string[];
+    sets: string[];
+    files: Record<string, { setId: string; deleted: boolean }>;
+  }> = {},
+): Live => ({
+  connectors: new Set(over.connectors || ["conn_stripe"]),
+  sets: new Set(
+    over.sets || ["set_files", "set_general", "set_notes", "set_board"],
+  ),
+  fileAt: (d) =>
+    (over.files || { doc_file: { setId: "set_files", deleted: false } })[d],
+});
 
 describe("subgraph claims", () => {
-  const claims = claimsOf(split, where);
+  const claims = claimsOf(split, live());
 
   it("gives a subgraph's own sources, a shared one only with every sharer", () => {
     expect(expand(claims, new Set(["billing"]))).toEqual([table("invoices")]);
@@ -75,16 +88,87 @@ describe("subgraph claims", () => {
   });
 
   it("reads a table file in the set a move puts it in", () => {
-    const moved = claimsOf(split, where, new Map([["doc_file", "set_board"]]));
+    const moved = claimsOf(split, live(), new Map([["doc_file", "set_board"]]));
     expect(expand(moved, new Set(["core"]))).toContainEqual(set("set_board"));
     expect(expand(moved, new Set(["core"]))).not.toContainEqual(
       set("set_files"),
     );
   });
 
-  it("drops what a change takes away", () => {
-    const gone = without(claims, (t) => t.table === "invoices");
+  const all = new Set(["billing", "core", "notes"]);
+
+  it("gives nothing of a deleted connector, and what is left as before", () => {
+    const gone = claimsOf(split, live({ connectors: [] }));
     expect(expand(gone, new Set(["billing"]))).toEqual([]);
+    expect(expand(gone, all)).toEqual([
+      set("set_files"),
+      set("set_general"),
+      set("set_notes"),
+    ]);
+    expect(gone.unresolved).toEqual(
+      new Map([
+        ["billing", 2],
+        ["core", 3],
+      ]),
+    );
+  });
+
+  it("gives nothing of a deleted set: a route naming it counts it gone, one reading every set doesn't", () => {
+    const gone = claimsOf(split, live({ sets: ["set_files"] }));
+    expect(expand(gone, all)).toEqual([
+      table("customers"),
+      table("events"),
+      table("invoices"),
+      set("set_files"),
+    ]);
+    expect(gone.unresolved).toEqual(
+      new Map([
+        ["core", 1],
+        ["notes", 1],
+      ]),
+    );
+  });
+
+  it("keeps a deleted table file's set its subgraph's, giving it to no one else", () => {
+    // core's file is in the set notes' route reads: only both read the set,
+    // before the file is deleted and after, since the load holds its rows.
+    const at = (deleted: boolean) =>
+      claimsOf(
+        split,
+        live({ files: { doc_file: { setId: "set_notes", deleted } } }),
+      );
+    for (const c of [at(false), at(true)]) {
+      expect(expand(c, new Set(["notes"]))).toEqual([]);
+      expect(expand(c, new Set(["notes", "core"]))).toContainEqual(
+        set("set_notes"),
+      );
+    }
+    expect(stateOf(split, at(true), "notes").state).toBe(
+      "FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE",
+    );
+    expect(stateOf(split, at(true), "core").unresolvedSources).toBe(2);
+    expect(subgraphAccess(split, at(true))[2]).toMatchObject({
+      name: "notes",
+      targets: [],
+      shared: [{ target: set("set_notes"), subgraphs: ["core", "notes"] }],
+    });
+    // Read by no live source, the set is no one's, and isn't listed.
+    const alone = claimsOf(
+      split,
+      live({ files: { doc_file: { setId: "set_files", deleted: true } } }),
+    );
+    expect(expand(alone, all)).not.toContainEqual(set("set_files"));
+    expect(
+      subgraphAccess(split, alone).flatMap((s) => s.targets),
+    ).not.toContainEqual(set("set_files"));
+    // Nothing moves a deleted file.
+    expect(
+      claimsOf(
+        split,
+        live({ files: { doc_file: { setId: "set_notes", deleted: true } } }),
+        new Map([["doc_file", "set_board"]]),
+      ),
+    ).toEqual(at(true));
   });
 
   it("states what a grant gives, failing closed", () => {
@@ -128,7 +212,7 @@ describe("subgraph claims", () => {
       shared: [{ target: table("events"), subgraphs: ["billing", "core"] }],
     });
     expect(subgraphAccess({ kind: "whole" }, claims)).toEqual([]);
-    expect(claimsOf({ kind: "unreadable" }, where).by.size).toBe(0);
+    expect(claimsOf({ kind: "unreadable" }, live()).by.size).toBe(0);
   });
 
   it("reads a version that stores no subgraphs, or isn't an agent bundle, as whole", () => {

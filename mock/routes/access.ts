@@ -40,8 +40,8 @@ import {
   readSplit,
   stateOf,
   subgraphAccess,
-  without,
   type Claims,
+  type Live,
   type Split,
 } from "../subgraph-claims";
 import type { HeldRows, Visibility } from "../graph/view";
@@ -73,7 +73,7 @@ import {
   documentSet,
   documentSets,
   documentSource,
-  liveDocumentSet,
+  fileAt,
   loadDocumentIds,
   setConnector,
 } from "./documents";
@@ -649,40 +649,39 @@ const targetKey = (t: FoundryAccessTarget) =>
   );
 
 /**
- * Whether targets give `set`, whatever its source shares (Grants.givesSet):
- * everything in the workspace gives every set, a document in no set aside,
- * but a connector's only while it is live (not in `dead`).
+ * Whether the reader's targets give `set`, whatever its source shares
+ * (Grants.givesSet): by its own grant, its connector's or everything's; one
+ * a connector owns, or owned, only while the connector is live, since its
+ * source says nothing of who reads its documents once it is deleted.
  */
-function givesSet(
-  targets: readonly FoundryAccessTarget[],
-  set: { setId: string; connectorId: string },
-  dead?: ReadonlySet<string>,
-) {
-  return (
-    !!set.setId &&
-    targets.some(
-      (t) =>
-        (t.kind === "KIND_WORKSPACE" && !dead?.has(set.connectorId)) ||
-        (t.kind === "KIND_DOCUMENT_SET" && t.documentSetId === set.setId) ||
-        (t.kind === "KIND_CONNECTOR" &&
-          !!set.connectorId &&
-          t.connectorId === set.connectorId),
-    )
+function givesSet(r: Reader, set: { setId: string; connectorId: string }) {
+  if (!set.setId || (set.connectorId && !r.live.has(set.connectorId)))
+    return false;
+  return r.targets.some(
+    (t) =>
+      t.kind === "KIND_WORKSPACE" ||
+      (t.kind === "KIND_DOCUMENT_SET" && t.documentSetId === set.setId) ||
+      (t.kind === "KIND_CONNECTOR" &&
+        !!set.connectorId &&
+        t.connectorId === set.connectorId),
   );
 }
 
 /**
- * Whether targets give a table, by its own grant, its connector's or
- * everything's while its connector is live (not in `dead`: Grants.givesTable).
+ * Whether the reader's targets give a table (Grants.givesTable): by its own
+ * grant, its connector's or everything's, only while its connector is live.
  */
-const givesTable = (
+const givesTable = (r: Reader, x: { connectorId: string; table: string }) =>
+  r.live.has(x.connectorId) && namesTable(r.targets, x);
+
+/** Whether targets name a table, by its own grant, its connector's or everything's. */
+const namesTable = (
   targets: readonly FoundryAccessTarget[],
   x: { connectorId: string; table: string },
-  dead?: ReadonlySet<string>,
 ) =>
   targets.some(
     (t) =>
-      (t.kind === "KIND_WORKSPACE" && !dead?.has(x.connectorId)) ||
+      t.kind === "KIND_WORKSPACE" ||
       (t.kind === "KIND_CONNECTOR" && t.connectorId === x.connectorId) ||
       (t.kind === "KIND_TABLE" &&
         t.connectorId === x.connectorId &&
@@ -703,7 +702,7 @@ export function holdsAll(
   const everything = targets.some((t) => t.kind === "KIND_WORKSPACE");
   return wanted.every((w) =>
     w.kind === "KIND_TABLE"
-      ? givesTable(targets, {
+      ? namesTable(targets, {
           connectorId: w.connectorId || "",
           table: w.table || "",
         })
@@ -795,14 +794,18 @@ const DIRECTORY_ITEM = "*directory";
  * A principal's grants as it reads them (access.Grants with its Sharing):
  * the targets, and its reach of each of the workspace's audienced
  * connectors, by id; a connector `sharing` doesn't name is narrowed by
- * grants alone; and the connectors a deletion leaves dead, whose tables and
- * sets a workspace grant no longer gives (Grants.WithoutConnector).
+ * grants alone; and the workspace's live connectors, since no grant gives
+ * anything of another, though a load still holds its tables and documents.
  */
 type Reader = {
   targets: readonly FoundryAccessTarget[];
   sharing: ReadonlyMap<string, Reach>;
-  dead?: ReadonlySet<string>;
+  live: ReadonlySet<string>;
 };
+
+/** The workspace's live connectors, by id. */
+const liveConnectors = (workspaceId: string): ReadonlySet<string> =>
+  new Set(workspaceConnectors(workspaceId).map((c) => c.id));
 
 /** A user's verified email in the form sources match it by; "" for none. */
 const userEmail = (userId: string) => {
@@ -813,13 +816,13 @@ const userEmail = (userId: string) => {
 /**
  * `targets` as `principal` reads them in the workspace (sourceaccess.Of): a
  * user as their verified email, trimmed and lowercased; a key or a team as
- * no one.
+ * no one. `live` are its live connectors, less one a preview deletes.
  */
 function readerOf(
   workspaceId: string,
   principal: Principal,
   targets: readonly FoundryAccessTarget[],
-  dead?: ReadonlySet<string>,
+  live: ReadonlySet<string> = liveConnectors(workspaceId),
 ): Reader {
   const person = principal.kind === "KIND_USER",
     email = person ? userEmail(principal.id) : "";
@@ -827,7 +830,7 @@ function readerOf(
   // Slack and SharePoint Server are the kinds whose sources report their
   // permissions (AUDIENCED).
   for (const c of workspaceConnectors(workspaceId)) {
-    if (!AUDIENCED.has(c.kind)) continue;
+    if (!AUDIENCED.has(c.kind) || !live.has(c.id)) continue;
     const a = connectorAudiences(c.id);
     if (!audiencesFresh(a)) {
       sharing.set(c.id, { known: false });
@@ -849,7 +852,7 @@ function readerOf(
       );
     sharing.set(c.id, { known: true, items, member });
   }
-  return { targets, sharing, dead };
+  return { targets, sharing, live };
 }
 
 /** Whether the reader reads any item of a connector (Sharing.some). */
@@ -864,11 +867,11 @@ function some(r: Reader, connectorId: string) {
  * documents may be of channels the last read didn't list.
  */
 const coversSet = (r: Reader, set: { setId: string; connectorId: string }) =>
-  givesSet(r.targets, set, r.dead) && !r.sharing.has(set.connectorId);
+  givesSet(r, set) && !r.sharing.has(set.connectorId);
 
 /** Whether they give some documents of `set` (Grants.ReachesSet). */
 const reachesSet = (r: Reader, set: { setId: string; connectorId: string }) =>
-  givesSet(r.targets, set, r.dead) && some(r, set.connectorId);
+  givesSet(r, set) && some(r, set.connectorId);
 
 /**
  * Whether the reader's grants cover a table (Grants.CoversTable): never an
@@ -876,7 +879,7 @@ const reachesSet = (r: Reader, set: { setId: string; connectorId: string }) =>
  * didn't list.
  */
 const coversTable = (r: Reader, x: { connectorId: string; table: string }) =>
-  givesTable(r.targets, x, r.dead) && !r.sharing.has(x.connectorId);
+  givesTable(r, x) && !r.sharing.has(x.connectorId);
 
 /**
  * What the reader holds of a table (Grants.table): all of it (covered, or
@@ -894,7 +897,7 @@ function tableHold(
       rule: Exclude<RowRule, { match: "directory" }>;
       items: string[];
     } {
-  if (!givesTable(r.targets, x, r.dead)) return { kind: "none" };
+  if (!givesTable(r, x)) return { kind: "none" };
   const reach = r.sharing.get(x.connectorId),
     rule = SLACK_ROWS[x.table];
   if (!reach) return { kind: "whole" };
@@ -947,7 +950,7 @@ function sees(r: Reader, i: Item) {
  */
 function readsDocument(r: Reader, documentId: string) {
   const set = documentSet(documentId);
-  if (!givesSet(r.targets, set, r.dead)) return false;
+  if (!givesSet(r, set)) return false;
   if (!r.sharing.has(set.connectorId)) return true;
   const i = itemOf(r, documentId);
   return !!i && sees(r, i);
@@ -1188,7 +1191,7 @@ const inputsOut = (i: Inputs): FoundryLoadAccessInputs => ({
  * workspace and People enrichment name neither, so stay.
  */
 function grantsOf(workspaceId: string) {
-  const connectors = new Set(workspaceConnectors(workspaceId).map((c) => c.id)),
+  const connectors = liveConnectors(workspaceId),
     sets = new Set(documentSets(workspaceId).map((s) => s.id));
   state.grants = state.grants.filter(
     (g) =>
@@ -1257,8 +1260,7 @@ function subgraphRowsOf(workspaceId: string) {
 function splitAt(workspaceId: string, ontologyId: string, versionId: string) {
   const v = ontologyVersion(ontologyId, versionId);
   if (!v) return { kind: "unreadable" } satisfies Split;
-  const drafted = versionInputs(ontologyId, versionId),
-    live = new Set(documentSets(workspaceId).map((x) => x.id));
+  const drafted = versionInputs(ontologyId, versionId);
   return readSplit({
     format: v.format,
     definition: v.definition,
@@ -1269,16 +1271,23 @@ function splitAt(workspaceId: string, ontologyId: string, versionId: string) {
       source: sourceId(t.connectorId || "", t.table || ""),
     })),
     files: drafted?.documents || [],
-    scope: versionScope(ontologyId, versionId).filter((x) => live.has(x)),
+    scope: versionScope(ontologyId, versionId),
   });
 }
+
+/** What the workspace has live, for what subgraphs read (ReadLive). */
+const liveIn = (workspaceId: string): Live => ({
+  connectors: liveConnectors(workspaceId),
+  sets: new Set(documentSets(workspaceId).map((s) => s.id)),
+  fileAt,
+});
 
 /**
  * Grants as one read sees them (sourceaccess.Snapshot): the workspace's
  * source grants and subgraph grants, and, by ontology a subgraph grant
  * names, what the version of its current load says of its subgraphs
- * (absent: no current load). `moves` and `gone` are a change a preview
- * asks about: a table file in its new set, a connector's targets gone.
+ * (absent: no current load), and what is live. `moves`, and a connector and
+ * its sets left out of `live`, are a change a preview asks about.
  */
 type Snap = {
   ws: string;
@@ -1286,7 +1295,7 @@ type Snap = {
   rows: StoredSubgraphGrant[];
   splits: Map<string, Split>;
   moves: Map<string, string>;
-  gone?: (t: FoundryAccessTarget) => boolean;
+  live: Live;
 };
 function snapshotOf(ws: string): Snap {
   const rows = subgraphRowsOf(ws),
@@ -1295,14 +1304,23 @@ function snapshotOf(ws: string): Snap {
     const load = servableLoad(o);
     if (load) splits.set(o, splitAt(ws, o, load.versionId));
   }
-  return { ws, grants: grantsOf(ws), rows, splits, moves: new Map() };
+  return {
+    ws,
+    grants: grantsOf(ws),
+    rows,
+    splits,
+    moves: new Map(),
+    live: liveIn(ws),
+  };
 }
+/** `ids` without those of `gone`. */
+const without = (ids: ReadonlySet<string>, gone: readonly string[]) =>
+  new Set([...ids].filter((id) => !gone.includes(id)));
 /** What an ontology's subgraphs read in the snapshot (Snapshot.Claims). */
 function snapClaims(s: Snap, ontologyId: string): Claims {
   const split = s.splits.get(ontologyId);
   if (!split) return { by: new Map(), unresolved: new Map() };
-  const c = claimsOf(split, liveDocumentSet, s.moves);
-  return s.gone ? without(c, s.gone) : c;
+  return claimsOf(split, s.live, s.moves);
 }
 /** What a subgraph grant gives in the snapshot. */
 const snapState = (s: Snap, row: StoredSubgraphGrant) =>
@@ -2111,7 +2129,7 @@ function ontologySubgraphAccess(
     "subgraphs" | "enrichesPeople" | "splitVersion"
   > = {};
   if (split.kind === "split") {
-    out.subgraphs = subgraphAccess(split, claimsOf(split, liveDocumentSet));
+    out.subgraphs = subgraphAccess(split, claimsOf(split, liveIn(workspaceId)));
     if (split.enriches) out.enrichesPeople = true;
   }
   const current = currentVersionOf(ontologyId),
@@ -2388,9 +2406,6 @@ export const accessRoutes: MockRoute[] = [
       // holds what it holds now.
       const after = new Map<string, Inputs>();
       let next: Snap;
-      // Connectors the change deletes: a workspace grant gives none of
-      // theirs after (Grants.WithoutConnector).
-      let dead: ReadonlySet<string> | undefined;
       if (change.loadVersion) {
         const { ontologyId, versionId } = change.loadVersion;
         const o = ontologyById(ontologyId);
@@ -2412,16 +2427,19 @@ export const accessRoutes: MockRoute[] = [
           .filter((s) => s.connector?.connectorId === connectorId)
           .map((s) => s.id);
         // Deleting a connector deletes its grants and its sets' grants, and
-        // no subgraph reads them after.
+        // no grant gives anything of it after, whatever loads still hold.
         const gone = (t: FoundryAccessTarget) =>
           (!!t.connectorId && t.connectorId === connectorId) ||
           owned.includes(t.documentSetId || "");
         next = {
           ...snap,
           grants: snap.grants.filter((g) => !gone(g.target)),
-          gone,
+          live: {
+            ...snap.live,
+            connectors: without(snap.live.connectors, [connectorId]),
+            sets: without(snap.live.sets, owned),
+          },
         };
-        dead = new Set([connectorId]);
       } else if (change.moveDocument) {
         const { documentId, documentSetId } = change.moveDocument;
         if (!documentSets(ws).some((s) => s.id === documentSetId))
@@ -2451,7 +2469,12 @@ export const accessRoutes: MockRoute[] = [
             {
               p,
               now: readerOf(ws, p, snapTargets(snap, own)),
-              then: readerOf(ws, p, snapTargets(next, own), dead),
+              then: readerOf(
+                ws,
+                p,
+                snapTargets(next, own),
+                next.live.connectors,
+              ),
             },
           ];
         }),
