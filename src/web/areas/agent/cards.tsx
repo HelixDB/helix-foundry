@@ -14,8 +14,14 @@ import {
 import type { FoundryAgentAction } from "../../../shared/wfe";
 import { SELF_HOSTED } from "../../../shared/deployment";
 import { isRecord } from "../../../shared/json";
-import { ApiError, sentence } from "../../api";
-import { Button, ButtonLink, StatusBadge, formatDate, useNow } from "../../kit";
+import { ApiError, errorText, sentence } from "../../api";
+import {
+  Button,
+  ButtonLink,
+  RelativeTime,
+  StatusBadge,
+  useNow,
+} from "../../kit";
 import { useWorkspace } from "../../ui";
 import { automationPaths } from "../automations/paths";
 import { parseSpec } from "../automations/model";
@@ -194,7 +200,7 @@ function PreparedCard({
       } else if (which === "refresh") await refreshAgentAction(ws, action.id);
       else await dismissAgentAction(ws, action);
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       // The card as the WFE now holds it: ran, refreshed, or why it wasn't.
       await settle();
@@ -283,9 +289,21 @@ function PreparedCard({
             </Button>
           </div>
           <p className="ag-card-muted">
-            {busy
-              ? "You can run it once Founder has finished."
-              : `Nothing runs until you click ${cardView(state.card).run}. Expires ${formatDate(action.expiresAt)}.`}
+            {busy ? (
+              "You can run it once Founder has finished."
+            ) : (
+              <>
+                Nothing runs until you click {cardView(state.card).run}.
+                {action.expiresAt && (
+                  <RelativeTime
+                    value={action.expiresAt}
+                    prefix=" Expires "
+                    suffix="."
+                    future
+                  />
+                )}
+              </>
+            )}
           </p>
         </>
       )}
@@ -406,7 +424,7 @@ function AutoCard({
       if (pathname === dashboardPaths.dashboard(made))
         navigate(dashboardPaths.dashboards(), { replace: true });
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(false);
     }

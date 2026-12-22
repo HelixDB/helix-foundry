@@ -2,13 +2,13 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleHelp, X } from "lucide-react";
 import type { OntologyGeneration } from "../../../shared/wfe";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import {
   Button,
   ConfirmDialog,
   Panel,
+  RelativeTime,
   formatDate,
-  formatRelative,
 } from "../../kit";
 import { canManage, useWorkspace } from "../../ui";
 import {
@@ -95,7 +95,14 @@ export function GenerationQuestions({
           before it drafts
         </span>
       }
-      subtitle={`${g.askedAt ? `Asked ${formatRelative(g.askedAt)}. ` : ""}It drafts on from your answers.${due}`}
+      subtitle={
+        <>
+          {g.askedAt && (
+            <RelativeTime value={g.askedAt} prefix="Asked " suffix=". " />
+          )}
+          It drafts on from your answers.{due}
+        </>
+      }
       actions={
         manage && (
           <Button
@@ -130,9 +137,7 @@ export function GenerationQuestions({
             error={
               !!answerError && (
                 <p className="hf-form-error" role="alert">
-                  <SettingsLinked
-                    text={sentence((answerError as Error).message)}
-                  />
+                  <SettingsLinked text={errorText(answerError)} />
                 </p>
               )
             }
@@ -173,7 +178,7 @@ export function GenerationQuestions({
         >
           {!!cancelError && (
             <p className="hf-form-error" role="alert">
-              {sentence((cancelError as Error).message)}
+              {errorText(cancelError)}
             </p>
           )}
         </ConfirmDialog>

@@ -817,3 +817,30 @@ export function batchReason(
       return `${head}.`;
   }
 }
+
+/**
+ * The batch's unticked cards after a shift-click on `key`: every card from
+ * the last one clicked (`anchor`) to it takes the state the click gave it
+ * (`on`, ticked). Without an anchor still listed, the click is that card's
+ * alone.
+ *
+ * @example
+ * tickRange(["a", "b", "c", "d"], new Set(["c"]), "a", "c", false);
+ * // Set { "c", "a", "b" }
+ */
+export function tickRange(
+  keys: readonly string[],
+  off: ReadonlySet<string>,
+  anchor: string | undefined,
+  key: string,
+  on: boolean,
+): Set<string> {
+  const to = keys.indexOf(key),
+    from = anchor === undefined ? -1 : keys.indexOf(anchor),
+    [lo, hi] = from < 0 ? [to, to] : [Math.min(from, to), Math.max(from, to)];
+  const next = new Set(off);
+  for (const k of keys.slice(lo, hi + 1))
+    if (on) next.delete(k);
+    else next.add(k);
+  return next;
+}

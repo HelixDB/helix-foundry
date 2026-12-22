@@ -27,9 +27,9 @@
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
   line-height: 1.4;
-  font-family: var(--hf-font-mono);
-  font-weight: 500;
-  letter-spacing: 0.05em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .au-list {
@@ -260,18 +260,27 @@
   --xy-connectionline-stroke-width: 1.5;
   --xy-handle-background-color: var(--hf-surface);
   --xy-attribution-background-color: transparent;
-  /* Translucent: the box drawn while dragging, and the one around the
-     steps it selected, sit over the cards. */
+  /* The box drawn on the pane: a quiet solid edge over a soft fill, over
+     the cards. */
   --xy-selection-background-color: color-mix(
     in srgb,
-    var(--hf-accent) 8%,
+    var(--hf-accent) 10%,
     transparent
   );
-  --xy-selection-border: 1px dashed var(--hf-accent);
+  --xy-selection-border: 1px solid
+    color-mix(in srgb, var(--hf-accent) 55%, transparent);
   position: absolute;
   inset: 0;
   overflow: hidden;
   background: var(--hf-sunken);
+}
+/* Focused by a click on the pane, for its keys; a keyboard focuses its
+   steps instead. */
+.au-flow:focus {
+  outline: none;
+}
+.au-flow .react-flow__selection {
+  border-radius: 3px;
 }
 .au-flow .react-flow__node {
   /* Our cards draw themselves. */
@@ -702,9 +711,10 @@
 }
 .au-outline-kind {
   color: var(--hf-muted);
-  font-family: var(--hf-font-mono);
   font-size: var(--hf-text-xs);
-  letter-spacing: 0.04em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .au-outline-problem {
@@ -867,30 +877,134 @@
   );
   color: var(--au-kind, var(--hf-accent));
 }
-/* The steps a drag selected are marked on their own cards; the box around
-   them stays clear so they show through. */
-.au-flow .react-flow__nodesselection-rect {
-  background: transparent;
+/* The steps a box selected are marked on their own cards, and a press on
+   any of them drags them all: React Flow's own box around them would only
+   catch the clicks meant for one. */
+.au-flow .react-flow__nodesselection {
+  display: none;
+}
+
+/* What a dragged or nudged step lines up with (canvas.tsx Guides), in
+   screen space over the canvas: 1 px lines with a × at each aligned point,
+   and equal gaps as a band with their distance in a pill. They fade in
+   quickly and out a little slower, at once with less motion. */
+.au-guides {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms cubic-bezier(0.4, 0, 1, 1);
+}
+.au-guides.is-on {
+  opacity: 1;
+  transition-duration: 80ms;
+  transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+.au-guides line,
+.au-guides path {
+  fill: none;
+  stroke: var(--hf-guide);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.au-guides path {
+  shape-rendering: auto;
+}
+.au-guide-band {
+  fill: color-mix(in srgb, var(--hf-guide) 13%, transparent);
+}
+.au-guide-pill rect {
+  fill: var(--hf-guide);
+}
+.au-guide-pill text {
+  fill: var(--hf-on-guide);
+  font: 600 11px var(--hf-font-sans);
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .au-guides {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .au-guides line,
+  .au-guides path {
+    stroke: Highlight;
+  }
+  .au-guide-pill rect {
+    fill: Highlight;
+  }
+  .au-guide-pill text {
+    fill: HighlightText;
+  }
+}
+
+/* Several steps selected, in the inspector (editor.tsx SelectionPanel). */
+.au-figures {
+  font-variant-numeric: tabular-nums;
+}
+.au-selection {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.au-selection-step {
+  display: flex;
+  gap: var(--hf-space-2);
+  align-items: center;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 var(--hf-space-2);
   border: 0;
+  border-radius: var(--hf-radius-sm);
+  background: none;
+  color: var(--hf-text);
+  font: inherit;
+  font-size: var(--hf-text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.au-selection-step svg {
+  flex: none;
+  color: var(--hf-muted);
+}
+.au-selection-step span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.au-selection-step:hover {
+  background: var(--hf-hover);
+}
+.au-selection-step:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: -2px;
+}
+.au-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--hf-space-2);
 }
 
 /* The runs' figures and chart (runs-overview.tsx). */
-.au-overview {
+.au-overview-body {
   display: grid;
   gap: var(--hf-space-15);
-  margin-bottom: var(--hf-space-3);
 }
-.au-overview-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--hf-space-1);
+/* Another window reading: the last one's numbers stay, a little quieter,
+   once it takes long enough to notice. */
+.au-overview-body :is(.au-stats, .au-chart) {
+  transition: opacity 160ms var(--hf-ease);
 }
-.au-overview-head h2 {
-  margin: 0;
-  font-size: var(--hf-text-md);
-  font-weight: 600;
+.au-overview-body[aria-busy="true"] :is(.au-stats, .au-chart) {
+  opacity: 0.6;
+  transition-delay: 200ms;
 }
 .au-stats {
   display: grid;
@@ -923,11 +1037,10 @@
   line-height: 1.25;
 }
 .au-stat-note {
-  overflow: hidden;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.45;
+  text-wrap: pretty;
 }
 .au-stat.is-failed .au-stat-value {
   color: var(--hf-danger-text);
@@ -995,23 +1108,6 @@
 .au-chart .recharts-tooltip-cursor {
   fill: var(--hf-hover);
 }
-.au-chart-tip {
-  display: grid;
-  gap: 1px;
-  padding: 6px 9px;
-  border-radius: var(--hf-radius-sm);
-  background: var(--hf-tooltip);
-  box-shadow: var(--hf-shadow-2);
-  color: var(--hf-on-tooltip-2);
-  font-size: var(--hf-text-sm);
-  line-height: 1.4;
-}
-.au-chart-tip-value {
-  color: var(--hf-on-tooltip);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
 /* An automation's page, as the Explorer's: the slim bar, then what fills
    the viewport under it (the canvas, the runs list, the inspector). */
 .au-page {
@@ -1220,10 +1316,12 @@
   flex: 1;
   min-height: 0;
 }
+/* The canvas keeps some room: the inspector and runs list give way first
+   (down to their least widths), and dragging them stops at STAGE_MIN. */
 .au-stage {
   position: relative;
   flex: 1;
-  min-width: 0;
+  min-width: 240px;
   background: var(--hf-sunken);
 }
 .au-stage.is-page {
@@ -1232,12 +1330,22 @@
 }
 /* The inspector: the page's right-hand sidebar, scrolling on its own. */
 .au-side {
-  flex: none;
-  width: 360px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  width: var(--au-side-width, 360px);
+  min-width: 280px;
   border-left: 1px solid var(--hf-border);
   background: var(--hf-sidebar);
+}
+/* The inspector and the runs list scroll inside their edge's handle (the
+   kit Splitter on the aside), which stays put. */
+:is(.au-side, .au-runs) > :is(.au-side-scroll, .au-runs-scroll) {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 .au-side-body {
@@ -1311,10 +1419,10 @@
 .au-side-section h3 {
   margin: 0;
   color: var(--hf-muted);
-  font-family: inherit;
   font-size: var(--hf-text-xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .au-side-section .au-link {
@@ -1325,6 +1433,11 @@
 .au-side-facts {
   padding-top: var(--hf-space-15);
   border-top: 1px solid var(--hf-border);
+}
+/* The next section draws the line under the facts. */
+.au-side-facts .hf-kv-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 .au-last-runs {
   display: grid;
@@ -1370,13 +1483,14 @@
 }
 /* The runs list beside the canvas. */
 .au-runs {
-  flex: none;
-  width: 300px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  width: var(--au-runs-width, 300px);
+  min-width: 220px;
   border-right: 1px solid var(--hf-border);
   background: var(--hf-sidebar);
-  scrollbar-width: thin;
 }
 .au-runs .hf-empty {
   margin: var(--hf-space-2);
@@ -1732,12 +1846,6 @@
   .au-stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .au-side {
-    width: 320px;
-  }
-  .au-runs {
-    width: 260px;
-  }
 }
 @media (max-width: 800px) {
   .au-page {
@@ -1765,12 +1873,18 @@
   }
   .au-runs {
     width: auto;
+    min-width: 0;
     max-height: 38%;
     border-right: 0;
     border-bottom: 1px solid var(--hf-border);
   }
   .au-stage {
+    min-width: 0;
     min-height: 0;
+  }
+  /* Stacked, the runs list's width is the page's. */
+  .au-runs > .hf-splitter {
+    display: none;
   }
 }
 @media (max-width: 640px) {
@@ -2013,6 +2127,7 @@
 }
 .au-wf {
   --au-wf-cols: minmax(0, clamp(150px, 34%, 300px)) minmax(0, 1fr) 52px;
+  container: au-wf / inline-size;
   display: grid;
   padding: 0 var(--hf-space-15);
 }
@@ -2052,6 +2167,12 @@
 }
 .au-wf-mark[data-edge="end"] {
   transform: translate(-100%, -50%);
+}
+/* A narrow track keeps every other mark, so none touch. */
+@container au-wf (max-width: 560px) {
+  .au-wf-mark:nth-child(even) {
+    display: none;
+  }
 }
 .au-wf-grid {
   position: absolute;

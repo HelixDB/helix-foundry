@@ -26,6 +26,9 @@ export function PreviewGrid({
       preview.columns.map((key) => ({
         key,
         type: source === "csv" || source === "tsv" ? "string" : undefined,
+        // A narrow least, so a file of a few columns fits its panel and
+        // only a wide one scrolls; the columns share what is left.
+        width: 100,
       })),
     [preview.columns, source],
   );
@@ -45,6 +48,8 @@ export function PreviewGrid({
         rows={preview.rows}
         columns={columns}
         emptyText="It holds no rows."
+        // The file's own nulls: data, not a missing value.
+        nullText="null"
       />
     </div>
   );

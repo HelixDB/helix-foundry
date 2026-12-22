@@ -1,9 +1,13 @@
 import { Component, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { Compass, RefreshCw, TriangleAlert } from "lucide-react";
+import { FOUNDER } from "../../shared/deployment";
 import { pageCrashed } from "../analytics";
 import { Button, ButtonLink, EmptyState, Page } from "../kit";
 import { useShell } from "./context";
+
+// "/" has no page of its own: it opens Ask, which a Founder build calls Founder.
+const HOME = FOUNDER ? "Open Founder" : "Open Analyst";
 
 // A lazy chunk from an older deploy is gone; reloading fetches the new build.
 const staleChunk = (e: Error) =>
@@ -44,8 +48,9 @@ export class RouteErrorBoundary extends Component<
             text={
               stale
                 ? "Reload to get the latest version of Helix Foundry."
-                : error.message ||
-                  "Something went wrong while showing this page."
+                : // The error itself goes to analytics (pageCrashed), never
+                  // on screen: its words are the code's, not the reader's.
+                  "Foundry couldn’t show this page. Try again, and if it keeps happening, tell us with Feedback in the sidebar."
             }
             action={
               <>
@@ -60,7 +65,7 @@ export class RouteErrorBoundary extends Component<
                 >
                   {stale ? "Reload" : "Try again"}
                 </Button>
-                <ButtonLink to="/">Go home</ButtonLink>
+                <ButtonLink to="/">{HOME}</ButtonLink>
               </>
             }
           />
@@ -115,7 +120,7 @@ export function NotFound() {
         action={
           <>
             <ButtonLink to="/" variant="primary">
-              Go home
+              {HOME}
             </ButtonLink>
             <Button onClick={() => shell.openPalette()}>Search</Button>
           </>

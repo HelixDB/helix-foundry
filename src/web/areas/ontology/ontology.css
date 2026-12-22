@@ -40,6 +40,37 @@
 .on-row-link:focus-visible {
   text-decoration: underline;
 }
+/* A page whose header holds its tabs: the header already spaces them from
+   the panel (as the Review page's .rv-tab). */
+.on-tabbed > .hf-tab-panel {
+  padding-top: 0;
+}
+/* A tab's own heading: it reads under the page's title, not as a second
+   one. */
+.on-tab-title {
+  margin: 0;
+  color: var(--hf-text);
+  font-family: var(--hf-font-sans);
+  font-size: var(--hf-text-lg);
+  font-weight: 600;
+  line-height: 1.4;
+}
+/* A panel whose actions go under its title where they don't fit beside it
+   (a phone), rather than squeezing it or running past the card. */
+.on-wrap-head > .hf-panel-head {
+  flex-wrap: wrap;
+}
+.on-wrap-head > .hf-panel-head > div:first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.on-wrap-head > .hf-panel-head > .hf-panel-actions {
+  flex-wrap: wrap;
+}
+/* A row link in a text column reads at the column's weight. */
+.on-row-link--plain {
+  font-weight: inherit;
+}
 /* Long text in a grid cell truncates instead of widening every column (the
    kit's grid sizes its flexible columns by their widest content). */
 .on-cell-text {
@@ -208,6 +239,11 @@
 .on-setup .on-card:not(.is-danger) .on-card-icon {
   display: none;
 }
+/* Flat in a step, its title reads under the step's own, not over it. */
+.on-setup .on-card:not(.is-danger) .on-card-text strong {
+  font-size: var(--hf-text-base);
+  font-weight: 500;
+}
 
 /* The current version over its graph. */
 .on-current-head {
@@ -232,7 +268,7 @@
   text-decoration: underline;
 }
 
-/* Graph: the schema, under a count of its types and links. */
+/* A file's head: its name or picker, and Copy. */
 .on-graph-bar {
   display: flex;
   flex-wrap: wrap;
@@ -241,7 +277,10 @@
   gap: 8px 16px;
   margin-bottom: 12px;
 }
+
+/* A split version's subgraphs and bridges, over their cards. */
 .on-graph-count {
+  margin: 0 0 12px;
   color: var(--hf-muted);
   font-size: var(--hf-text-sm);
 }
@@ -506,7 +545,9 @@
   border-top: 0;
   min-width: 180px;
 }
-.on-sources thead th small {
+/* The column's mappings or route under its source; a row count inside the
+   source line stays on that line. */
+.on-sources thead th > small {
   display: block;
   margin-top: 2px;
   color: var(--hf-muted);
@@ -1242,11 +1283,6 @@ button.on-stepper-button:hover {
   }
 }
 
-/* The Versions and Loads grids' actions column: the kit draws every
-   header's type icon, which means nothing over buttons. */
-.on-actions .hf-grid-type {
-  display: none;
-}
 /* A load's version and, beside it, its Current badge. */
 .on-load-version {
   display: inline-flex;
@@ -1319,6 +1355,13 @@ button.on-stepper-button:hover {
 }
 .on-overview-head .hf-page-header-title {
   flex: 1 1 360px;
+}
+/* At 800px and below the kit stacks the row into a column, where that basis
+   would be a 360px height: an empty block under the title. */
+@media (max-width: 800px) {
+  .on-overview-head .hf-page-header-title {
+    flex: none;
+  }
 }
 .on-overview-head h1 {
   overflow-wrap: break-word;
@@ -1453,6 +1496,11 @@ button.on-stepper-button:hover {
 .on-start-card > .on-card-text {
   min-width: 0;
 }
+/* Each path's drawing heads its card, on the text's left edge. */
+.on-start-card .on-start-art {
+  align-self: flex-start;
+  margin: 2px 0 4px;
+}
 .on-card.on-start-card > .hf-btn {
   align-self: flex-start;
   margin-top: auto;
@@ -1460,6 +1508,10 @@ button.on-stepper-button:hover {
 @media (max-width: 640px) {
   .on-start-cards {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* Both buttons stay above the fold. */
+  .on-start-card .on-start-art {
+    height: 56px;
   }
 }
 .on-start-sample {
@@ -1562,7 +1614,8 @@ button.on-stepper-button:hover {
    its frame, as wide as this box. The sample's nine types draw 638px tall
    at 810px wide, or as wide as the frame's inside (its width less a 1px
    border and 24px padding a side) up to 1080px, scaled to fit that inside;
-   the frame is at most the window less 200px (frameMax), within 320px and
+   the frame is that and 2 × 24px of padding and the zoom toolbar's 44px
+   strip, at most the window less 200px (frameMax), within 320px and
    900px. So the inside is 0.788 as tall as it is wide below 810px, 638px
    up to 1080px, then 0.591 as tall. Until the schema arrives, a box the
    frame's size holds the place, saying what comes. */
@@ -1575,7 +1628,7 @@ button.on-stepper-button:hover {
   min-height: calc(
     min(
         clamp(320px, var(--hf-viewport-height) - 200px, 900px),
-        max(min((100cqi - 50px) * 0.788, 638px), (100cqi - 50px) * 0.591) + 48px
+        max(min((100cqi - 50px) * 0.788, 638px), (100cqi - 50px) * 0.591) + 92px
       ) +
       31px
   );
@@ -1632,30 +1685,6 @@ button.on-stepper-button:hover {
   display: grid;
   gap: 6px;
   margin-top: 8px;
-}
-.on-progress-track {
-  position: relative;
-  height: 6px;
-  overflow: hidden;
-  border-radius: var(--hf-radius-pill);
-  background: var(--hf-sunken);
-}
-.on-progress-fill {
-  height: 100%;
-  border-radius: inherit;
-  background: var(--hf-accent);
-  transition: width 0.6s ease;
-}
-.on-progress-fill.is-indeterminate {
-  width: 100%;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    var(--hf-accent) 50%,
-    transparent 100%
-  );
-  background-size: 200% 100%;
-  animation: hf-shimmer 1.6s linear infinite;
 }
 .on-progress-line {
   display: flex;

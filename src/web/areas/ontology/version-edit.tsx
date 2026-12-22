@@ -11,7 +11,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DatabaseZap, UserSearch } from "lucide-react";
 import * as toml from "smol-toml";
 import type * as wfe from "../../../shared/wfe";
-import { capitalised, sentence } from "../../api";
+import { errorText, sentence } from "../../api";
 import { Button, ButtonLink, Select, Tag } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
@@ -28,12 +28,7 @@ import {
   revisionKind,
   type AgentBundle,
 } from "./model";
-import {
-  CardFields,
-  EnrichmentNotes,
-  EvidenceFields,
-  EvidenceWithheld,
-} from "./version-parts";
+import { CardFields, EnrichmentNotes, EvidenceWithheld } from "./version-parts";
 import {
   HAND_EDITED,
   batchBoundaryProblems,
@@ -61,6 +56,9 @@ import {
   stageEnrichment,
   undoEdit,
   validateEdit,
+  refusalText,
+  FINDING_TEXT,
+  VERDICT_TEXT,
   type EditKind,
   type EnrichmentForm,
 } from "./edit-model";
@@ -157,15 +155,18 @@ export function RevisionEvidence({
       {result?.findings.map((finding, i) => (
         <div className="on-item" key={i}>
           <strong>
-            Finding {i + 1}: {finding.code}
+            {finding.item_id && (
+              <span className="hf-mono">{finding.item_id} · </span>
+            )}
+            {FINDING_TEXT[finding.code]}
           </strong>
-          <EvidenceFields value={finding} />
+          {finding.message && <p>{refusalText(finding.message)}</p>}
         </div>
       ))}
       {result?.cards.map((card, i) => (
         <div className="on-item" key={i}>
           <strong>
-            {card.item} · {card.verdict}
+            {card.item} · {VERDICT_TEXT[card.verdict]}
           </strong>
           <CardFields card={card.card} />
         </div>
@@ -331,7 +332,7 @@ export function AgentEdit({
       if (isPlanLive(e)) {
         setPlanRefused(true);
         void qc.invalidateQueries({ queryKey: [ws, "ontology", o] });
-      } else setError((e as Error).message);
+      } else setError(errorText(e));
       if (save) setRun(null);
     } finally {
       setPending(false);
@@ -364,7 +365,7 @@ export function AgentEdit({
     JSON.stringify(edits.filter((e) => ids(editItem(e))));
   return (
     <div className="on-stack">
-      <h2>Edit version</h2>
+      <h2 className="on-tab-title">Edit version</h2>
       <p>
         Change document routes, identifiers, People enrichment, rules and
         constraints. Preview the edits, then create a new version. Ask the agent
@@ -542,7 +543,7 @@ export function AgentEdit({
       {planHeld && <PlanLiveNote plan={planLive} />}
       {(error || query.error) && (
         <p role="alert" className="hf-form-error">
-          {error || query.error?.message}
+          {error || errorText(query.error)}
         </p>
       )}
       <div className="hf-form-actions">
@@ -620,10 +621,7 @@ function SaveStatus({
     <div className="on-stack">
       <p role="alert" className="hf-form-error">
         Couldn’t save:{" "}
-        {(finding?.message || g.error || "the revision failed.").replace(
-          /^[A-Za-z]+: /,
-          "",
-        )}
+        {refusalText(finding?.message || g.error || "the revision failed.")}
       </p>
       <ButtonLink to={paths.generation(o, g.id)} size="sm">
         View revision
@@ -671,7 +669,12 @@ function SavedVersion({ versionId }: { versionId: string }) {
   );
   const makeCurrent = async () => {
     setPending(true);
-    if (!(await access.check({ loadVersion: { ontologyId: o, versionId } })))
+    if (
+      !(await access.check(
+        { loadVersion: { ontologyId: o, versionId } },
+        n ? `Make v${n} current` : "Make current",
+      ))
+    )
       return setPending(false);
     try {
       await setCurrentVersion(ws, o, {
@@ -682,7 +685,7 @@ function SavedVersion({ versionId }: { versionId: string }) {
       // The new version's page opens its load dialog.
       navigate(paths.version(o, versionId), { state: { openLoad: true } });
     } catch (e) {
-      notify(capitalised((e as Error).message), true);
+      notify(errorText(e), true);
       await qc.invalidateQueries({ queryKey: [ws, "ontology", o] });
     } finally {
       setPending(false);
@@ -818,10 +821,12 @@ export function EnrichPeople({
   const save = () => {
     if (form.on) {
       if (!form.clues.email && !form.clues.linkedinUrl)
-        return setError("pick the field an email or LinkedIn URL comes from.");
+        return setError(
+          "Choose the field that holds an email or LinkedIn URL.",
+        );
       const props = form.fields.map((f) => f.prop);
       if (new Set(props).size !== props.length)
-        return setError("each profile field needs a field of its own.");
+        return setError("Give each profile field a field of its own.");
     }
     const batch = stageEnrichment(bundle, edits, type, form, before);
     // Then what the batch would break of a split version's subgraphs: a
@@ -829,7 +834,7 @@ export function EnrichPeople({
     const problem =
       batch.map((e) => validateEdit(bundle, e, batch)).find(Boolean) ??
       batchBoundaryProblems(bundle, batch)[0]?.message;
-    if (problem) setError(problem.replace(/^[A-Za-z]+: /, ""));
+    if (problem) setError(refusalText(problem));
     else onSave(batch);
   };
   const clueHint = (prop: string | undefined, other: string | undefined) =>
@@ -1192,7 +1197,7 @@ function ItemEditor({
         : sets
           ? routeSetRefusal(edit, sets)
           : "The document sets are still loading. Stage the route again in a moment.");
-    if (problem) setError(problem);
+    if (problem) setError(refusalText(problem));
     else onSave(edit);
   };
   const type = bundle.ontology.ok

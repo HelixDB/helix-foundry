@@ -7,13 +7,7 @@ import type {
   AutomationSpec,
   AutomationTrigger,
 } from "../../../shared/wfe";
-import {
-  Button,
-  Segmented,
-  Select,
-  formatDate,
-  type SelectOption,
-} from "../../kit";
+import { Button, Segmented, Select, type SelectOption } from "../../kit";
 import {
   KIND_HEADS,
   LIMITS,
@@ -30,7 +24,7 @@ import {
   wholeNumber,
   type Weekday,
 } from "./model";
-import { nodeIcon, stepTitle } from "./parts";
+import { NextRun, nodeIcon, stepTitle } from "./parts";
 import { zoneCity, zoneLabel } from "../../../shared/time-zone";
 import type { useNames } from "./queries";
 
@@ -336,8 +330,11 @@ function TriggerFields({
           {validZone(t.time_zone) && (
             <p className="au-hint">
               Next:{" "}
-              {formatDate(new Date(nextFire(t, Date.now())).toISOString())}
-              {t.time_zone === here() ? "" : " your time"}.
+              <NextRun
+                at={new Date(nextFire(t, Date.now())).toISOString()}
+                zone={t.time_zone}
+              />
+              .
             </p>
           )}
         </>

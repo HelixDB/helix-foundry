@@ -1,6 +1,5 @@
-import { Copy, Sheet } from "lucide-react";
-import { Button } from "../../kit";
-import { useWorkspace } from "../../ui";
+import { Sheet } from "lucide-react";
+import { CopyButton } from "../../kit";
 import { Callout } from "../ontology/parts";
 import { clayBodyExample, eventSourceSendUrl } from "./event-source-prompt";
 
@@ -28,15 +27,9 @@ export function ClayGuide({
   keyColumn?: string;
   textField?: string;
 }) {
-  const { notify } = useWorkspace(),
-    url = eventSourceSendUrl({ eventsUrl, sourceId }),
+  const url = eventSourceSendUrl({ eventsUrl, sourceId }),
     body = clayBodyExample({ keyColumn, textField }),
     key = keyColumn?.trim();
-  const copy = (text: string, what: string) =>
-    navigator.clipboard
-      .writeText(text)
-      .then(() => notify(`Copied the ${what}.`))
-      .catch(() => notify(`Couldn’t copy the ${what}.`, true));
   return (
     <section className="dc-event-http" aria-label="Send from Clay">
       <Callout
@@ -62,15 +55,15 @@ export function ClayGuide({
           Method <strong>POST</strong>, to this endpoint:
           <figure className="dc-policy" aria-label="Endpoint">
             <pre>{url}</pre>
-            <Button
+            <CopyButton
               size="sm"
               variant="ghost"
-              icon={Copy}
               aria-label="Copy endpoint"
-              onClick={() => void copy(url, "endpoint")}
+              text={url}
+              what="the endpoint"
             >
               Copy
-            </Button>
+            </CopyButton>
           </figure>
         </li>
         <li>
@@ -79,15 +72,15 @@ export function ClayGuide({
           and a field stays the type it first arrived as.
           <figure className="dc-policy" aria-label="Body">
             <pre>{body}</pre>
-            <Button
+            <CopyButton
               size="sm"
               variant="ghost"
-              icon={Copy}
               aria-label="Copy body"
-              onClick={() => void copy(body, "body")}
+              text={body}
+              what="the body"
             >
               Copy
-            </Button>
+            </CopyButton>
           </figure>
         </li>
         <li>

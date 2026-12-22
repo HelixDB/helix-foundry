@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { LayoutDashboard } from "lucide-react";
 import type { FoundryDashboard } from "../../../shared/wfe";
 import { Button, ButtonLink, Dialog, Select, SkeletonText } from "../../kit";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import { useWorkspace } from "../../ui";
 import { useAreaAccess } from "../workspace/roles-access";
 import { MAX_NAME, dashboardName, dashboardRefusal } from "./model";
@@ -118,7 +118,7 @@ function PinDialog({
       keepDashboard(qc, ws, added);
       setDone(added);
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(false);
     }

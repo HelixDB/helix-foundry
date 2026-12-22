@@ -1599,12 +1599,12 @@ test("pairs a helper and runs new Founder threads on the owner's Claude subscrip
 
   // A one-time code, shown as the command that spends it.
   await panel.getByRole("button", { name: "Pair a helper" }).click();
-  const command = panel.getByRole("figure", { name: "pair command" });
+  const command = panel.getByRole("figure", { name: "Pair command" });
   await expect(command).toContainText(
     "npx -y @helixdb/foundry-agent-host@0.1.1 pair hxp_",
   );
   await expect(
-    panel.getByRole("figure", { name: "install command" }),
+    panel.getByRole("figure", { name: "Install command" }),
   ).toHaveText(/npx -y @helixdb\/foundry-agent-host@0\.1\.1 install/);
   await expect(panel.getByText(/in the next 10 minutes/)).toBeVisible();
   await expect(
@@ -1628,9 +1628,9 @@ test("pairs a helper and runs new Founder threads on the owner's Claude subscrip
     panel.getByText("Paired Ada's Mac. Now start it on that computer."),
   ).toBeVisible();
   await expect(
-    panel.getByRole("figure", { name: "install command" }),
+    panel.getByRole("figure", { name: "Install command" }),
   ).toHaveText(/npx -y @helixdb\/foundry-agent-host@0\.1\.1 install/);
-  await expect(panel.getByRole("figure", { name: "run command" })).toHaveText(
+  await expect(panel.getByRole("figure", { name: "Run command" })).toHaveText(
     /npx -y @helixdb\/foundry-agent-host@0\.1\.1 run/,
   );
   // Left and come back to, the choice still waits for its helper: this
@@ -1704,14 +1704,14 @@ test("pairs a helper and runs new Founder threads on the owner's Claude subscrip
   await row.getByRole("button", { name: "Revoke Ada's Mac" }).click();
   await page
     .getByRole("dialog", { name: "Revoke Ada's Mac?" })
-    .getByRole("button", { name: "Revoke" })
+    .getByRole("button", { name: "Revoke helper" })
     .click();
   await expect(page.getByText("Revoked Ada's Mac.")).toBeVisible();
   await expect(row).toHaveCount(0);
   await expect(dock).toContainText(
     "No helper running Claude Code is paired, so this thread can’t be sent. Pair one in Settings › AI models, then start it.",
   );
-  await expect(dock.getByRole("figure", { name: "run command" })).toHaveCount(
+  await expect(dock.getByRole("figure", { name: "Run command" })).toHaveCount(
     0,
   );
   await expect(
@@ -1809,7 +1809,7 @@ test("runs new Founder threads on the owner's Codex once they confirm what it ru
   await expect(
     panel.getByText(/On the computer where Claude Code or Codex is signed in/),
   ).toBeVisible();
-  const command = panel.getByRole("figure", { name: "pair command" });
+  const command = panel.getByRole("figure", { name: "Pair command" });
   const code = /pair (hxp_\S+)/.exec(await command.innerText())![1];
   const paired = await fetch(`${MOCK}/__mock/agent-host/pair`, {
     method: "POST",
@@ -1904,7 +1904,7 @@ test("says when a helper's Codex is too old to run Founder", async ({
     ),
   ).toBeVisible();
   await expect(
-    panel.getByRole("figure", { name: "update command" }),
+    panel.getByRole("figure", { name: "Update command" }),
   ).toHaveText(/npm i -g @openai\/codex@latest/);
 
   await openDock(page);
@@ -1913,7 +1913,7 @@ test("says when a helper's Codex is too old to run Founder", async ({
     "The Codex on Old laptop is 0.150.0, older than 0.169.0, so new threads can’t be sent. Update it there, then send again in a minute:",
   );
   await expect(
-    dock.getByRole("figure", { name: "update command" }),
+    dock.getByRole("figure", { name: "Update command" }),
   ).toBeVisible();
   await dock.getByRole("textbox", { name: "Message" }).fill("Hello");
   await dock.getByRole("button", { name: "Send", exact: true }).click();
@@ -1970,7 +1970,7 @@ test("says when a helper's Codex didn't start, not that it is too old", async ({
       { exact: false },
     ),
   ).toBeVisible();
-  await expect(panel.getByRole("figure", { name: "check command" })).toHaveText(
+  await expect(panel.getByRole("figure", { name: "Check command" })).toHaveText(
     /codex --version/,
   );
 
@@ -2070,7 +2070,7 @@ test("says how to start a helper that isn't running, and when its Claude Code is
     ),
   ).toBeVisible();
   await expect(
-    panel.getByRole("figure", { name: "run command" }),
+    panel.getByRole("figure", { name: "Run command" }),
   ).toBeVisible();
   // Started, new threads switch to it; stopped since, they can't be sent.
   await configure({
@@ -2097,7 +2097,7 @@ test("says how to start a helper that isn't running, and when its Claude Code is
     ),
   ).toBeVisible();
   await expect(
-    panel.getByRole("figure", { name: "run command" }),
+    panel.getByRole("figure", { name: "Run command" }),
   ).toBeVisible();
   const mac = panel.getByRole("listitem", { name: "Ada's Mac" });
   await expect(mac).toContainText("last seen 1h ago");

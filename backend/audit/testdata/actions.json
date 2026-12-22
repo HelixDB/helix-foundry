@@ -182,27 +182,27 @@
   {
     "key": "workflow_created",
     "area": "workflows",
-    "label": "Created a workflow"
+    "label": "Created a use case"
   },
   {
     "key": "workflow_deleted",
     "area": "workflows",
-    "label": "Deleted a workflow"
+    "label": "Deleted a use case"
   },
   {
     "key": "workflow_run_started",
     "area": "workflows",
-    "label": "Started a workflow run"
+    "label": "Started a use case run"
   },
   {
     "key": "workflow_run_finished",
     "area": "workflows",
-    "label": "Finished a workflow run"
+    "label": "Finished a use case run"
   },
   {
     "key": "workflow_run_assessed",
     "area": "workflows",
-    "label": "Assessed a workflow run"
+    "label": "Assessed a use case run"
   },
   {
     "key": "load_started",
@@ -337,42 +337,42 @@
   {
     "key": "automation_created",
     "area": "automations",
-    "label": "Created an automation"
+    "label": "Created an agent"
   },
   {
     "key": "automation_updated",
     "area": "automations",
-    "label": "Updated an automation"
+    "label": "Updated an agent"
   },
   {
     "key": "automation_deleted",
     "area": "automations",
-    "label": "Deleted an automation"
+    "label": "Deleted an agent"
   },
   {
     "key": "automation_approved",
     "area": "automations",
-    "label": "Approved an automation"
+    "label": "Approved an agent"
   },
   {
     "key": "automation_paused",
     "area": "automations",
-    "label": "Paused an automation"
+    "label": "Paused an agent"
   },
   {
     "key": "automation_resumed",
     "area": "automations",
-    "label": "Resumed an automation"
+    "label": "Resumed an agent"
   },
   {
     "key": "automation_run_started",
     "area": "automations",
-    "label": "Ran an automation"
+    "label": "Ran an agent"
   },
   {
     "key": "automation_run_cancelled",
     "area": "automations",
-    "label": "Cancelled an automation run"
+    "label": "Cancelled an agent run"
   },
   {
     "key": "enrichment_updated",
@@ -577,12 +577,12 @@
   {
     "key": "automation_run_triggered",
     "area": "automations",
-    "label": "Triggered an automation run"
+    "label": "Triggered an agent run"
   },
   {
     "key": "automations_paused_owner_left",
     "area": "automations",
-    "label": "Paused automations whose owner left"
+    "label": "Paused agents whose owner left"
   },
   {
     "key": "slack_uninstalled",

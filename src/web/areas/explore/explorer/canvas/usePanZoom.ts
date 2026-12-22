@@ -142,13 +142,44 @@ export function prefersReducedMotion(): boolean {
   return reducedMotion.matches;
 }
 
-interface Animation {
-  from: ViewTransform;
-  to: ViewTransform;
-  viewport: Viewport;
-  duration: number;
-  start: number | null;
+/** A pan let go at speed loses this share of its speed per millisecond less one: 1000 px/s carries 500 px. */
+export const GLIDE_RATE = 0.998;
+/** Below this speed (px/s) a release doesn't glide, and a glide ends. */
+export const GLIDE_MIN_SPEED = 50;
+
+/**
+ * How far a glide let go at (vx, vy) px/s has carried the view after `t` ms,
+ * and whether it has stopped: the closed form of a speed losing
+ * 1 − GLIDE_RATE of itself every millisecond, so a glide stopped mid-way
+ * needs no read of where it is.
+ */
+export function glideAt(vx: number, vy: number, t: number) {
+  const k = Math.log(GLIDE_RATE),
+    left = Math.pow(GLIDE_RATE, t),
+    reach = (left - 1) / k / 1000;
+  return {
+    dx: vx * reach,
+    dy: vy * reach,
+    done: Math.hypot(vx, vy) * left < GLIDE_MIN_SPEED,
+  };
 }
+
+type Animation =
+  | {
+      kind: "to";
+      from: ViewTransform;
+      to: ViewTransform;
+      viewport: Viewport;
+      duration: number;
+      start: number | null;
+    }
+  | {
+      kind: "glide";
+      from: ViewTransform;
+      vx: number;
+      vy: number;
+      start: number | null;
+    };
 
 export interface PanZoom {
   /** The live transform. Read it; change it through the methods below. */
@@ -163,6 +194,12 @@ export interface PanZoom {
     target: ViewTransform,
     opts: { viewport: Viewport; animate?: boolean; duration?: number },
   ): void;
+  /**
+   * Lets a pan go at (vx, vy) px/s: the view glides on, slowing, until it
+   * stops or anything else moves it. Nothing under GLIDE_MIN_SPEED, or when
+   * the user prefers reduced motion.
+   */
+  glide(vx: number, vy: number): void;
   cancelAnimation(): void;
   /** Advances the running animation to `now`. True while it needs more frames. */
   step(now: number): boolean;
@@ -223,10 +260,24 @@ export function createPanZoom(
         return;
       }
       animation = {
+        kind: "to",
         from: transformRef.current,
         to,
         viewport,
         duration,
+        start: null,
+      };
+      notify();
+    },
+    glide(vx, vy) {
+      animation = null;
+      if (Math.hypot(vx, vy) < GLIDE_MIN_SPEED || prefersReducedMotion())
+        return;
+      animation = {
+        kind: "glide",
+        from: transformRef.current,
+        vx,
+        vy,
         start: null,
       };
       notify();
@@ -238,6 +289,17 @@ export function createPanZoom(
       const a = animation;
       if (!a) return false;
       if (a.start === null) a.start = now;
+      if (a.kind === "glide") {
+        const g = glideAt(a.vx, a.vy, now - a.start);
+        transformRef.current = {
+          ...a.from,
+          tx: a.from.tx + g.dx,
+          ty: a.from.ty + g.dy,
+        };
+        version++;
+        if (g.done) animation = null;
+        return !g.done;
+      }
       const t = Math.min(1, (now - a.start) / a.duration);
       const next = interpolateTransform(
         a.from,
@@ -254,7 +316,13 @@ export function createPanZoom(
       return true;
     },
     isAnimating: () => animation !== null,
-    destination: () => animation?.to ?? transformRef.current,
+    destination: () => {
+      const a = animation;
+      if (!a) return transformRef.current;
+      if (a.kind === "to") return a.to;
+      const g = glideAt(a.vx, a.vy, Infinity);
+      return { ...a.from, tx: a.from.tx + g.dx, ty: a.from.ty + g.dy };
+    },
   };
 }
 

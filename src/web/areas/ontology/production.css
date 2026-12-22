@@ -44,6 +44,7 @@
   flex: none;
   color: var(--hf-muted);
   font-size: var(--hf-text-sm);
+  font-variant-numeric: tabular-nums;
 }
 .pd-card-chevron {
   flex: none;

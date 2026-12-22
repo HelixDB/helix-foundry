@@ -1,6 +1,13 @@
 /* Workspace UI kit. Every rule reads the --hf-* tokens from workspace.css. */
 
-/* Buttons */
+/* Buttons. Every state answers: hover only where a pointer hovers, a press
+   that sinks in 100 ms and eases back, a busy state that keeps the width,
+   place and focus (aria-busy, with a spinner after 100 ms), and a disabled
+   one that can say why (aria-disabled, with a tooltip it is described by). */
+:where(.hf-btn) {
+  /* :where, so a caller placing a button (absolute, sticky) still wins. */
+  position: relative;
+}
 .hf-btn {
   display: inline-flex;
   align-items: center;
@@ -14,11 +21,15 @@
   white-space: nowrap;
   cursor: pointer;
   text-decoration: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
   transition:
     background var(--hf-duration) var(--hf-ease),
     border-color var(--hf-duration) var(--hf-ease),
     color var(--hf-duration) var(--hf-ease),
-    box-shadow var(--hf-duration) var(--hf-ease);
+    box-shadow var(--hf-duration) var(--hf-ease),
+    filter var(--hf-duration) var(--hf-ease),
+    transform 220ms cubic-bezier(0.2, 0, 0, 1);
 }
 .hf-btn--sm {
   height: 28px;
@@ -53,43 +64,169 @@
   color: var(--hf-on-ink);
   box-shadow: var(--hf-shadow-1);
 }
-.hf-btn--primary:hover:not(:disabled) {
-  background: var(--hf-ink-hover);
-}
 .hf-btn--secondary {
   background: var(--hf-raised);
   border-color: var(--hf-border-strong);
   color: var(--hf-text);
   box-shadow: var(--hf-shadow-1);
 }
-.hf-btn--secondary:hover:not(:disabled) {
-  background: var(--hf-hover);
-}
 .hf-btn--ghost {
   background: transparent;
   color: var(--hf-text-2);
-}
-.hf-btn--ghost:hover:not(:disabled) {
-  background: var(--hf-hover);
-  color: var(--hf-text);
 }
 .hf-btn--accent {
   background: var(--hf-accent);
   color: var(--hf-on-accent);
 }
-.hf-btn--accent:hover:not(:disabled) {
-  background: var(--hf-accent-strong);
-}
 .hf-btn--danger {
   background: var(--hf-danger);
   color: var(--hf-on-danger);
 }
-.hf-btn--danger:hover:not(:disabled) {
-  filter: brightness(0.94);
+/* Hover is a pointer's: on a touch screen it would stay after the tap. */
+@media (hover: hover) {
+  .hf-btn--primary:hover:not(:disabled, [aria-disabled="true"]) {
+    background: var(--hf-ink-hover);
+  }
+  .hf-btn--secondary:hover:not(:disabled, [aria-disabled="true"]) {
+    background: var(--hf-hover);
+  }
+  .hf-btn--ghost:hover:not(:disabled, [aria-disabled="true"]) {
+    background: var(--hf-hover);
+    color: var(--hf-text);
+  }
+  .hf-btn--accent:hover:not(:disabled, [aria-disabled="true"]) {
+    background: var(--hf-accent-strong);
+  }
+  .hf-btn--danger:hover:not(:disabled, [aria-disabled="true"]) {
+    filter: brightness(0.94);
+  }
 }
-.hf-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+/* Press: down in 100 ms, back up over the base 220 ms, never past rest.
+   An icon button is small, so it sinks further. */
+.hf-btn:active:not(:disabled, [aria-disabled="true"]) {
+  transform: scale(0.97);
+  transition-duration: 100ms;
+  transition-timing-function: cubic-bezier(0.3, 0.6, 0.3, 1);
+}
+.hf-btn--icon:active:not(:disabled, [aria-disabled="true"]) {
+  transform: scale(0.92);
+}
+.hf-btn--primary:active:not(:disabled, [aria-disabled="true"]) {
+  background: var(--hf-ink-hover);
+}
+.hf-btn--secondary:active:not(:disabled, [aria-disabled="true"]),
+.hf-btn--ghost:active:not(:disabled, [aria-disabled="true"]) {
+  background: var(--hf-selected);
+  color: var(--hf-text);
+}
+.hf-btn--accent:active:not(:disabled, [aria-disabled="true"]) {
+  background: var(--hf-accent-strong);
+}
+.hf-btn--danger:active:not(:disabled, [aria-disabled="true"]) {
+  filter: brightness(0.88);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hf-btn:active:not(:disabled, [aria-disabled="true"]) {
+    transform: none;
+  }
+}
+/* Off: dimmed, no hover or press, and no promise of a click. A filled
+   button goes quiet instead, so an empty form's Sign in doesn't outweigh
+   the buttons that work (half an ink fill reads as a grey slab). */
+.hf-btn:disabled,
+.hf-btn[aria-disabled="true"]:not([aria-busy="true"]) {
+  opacity: 0.45;
+  cursor: default;
+}
+:is(.hf-btn--primary, .hf-btn--accent, .hf-btn--danger):is(
+  :disabled,
+  [aria-disabled="true"]:not([aria-busy="true"])
+) {
+  opacity: 1;
+  border-color: var(--hf-border);
+  background: var(--hf-sunken);
+  color: var(--hf-muted);
+  box-shadow: none;
+  filter: none;
+}
+/* Busy: it keeps its look and its width. The spinner takes the icon's
+   place, or, with no icon, sits over the label, which stays (unseen) to
+   hold the width and name the button. */
+.hf-btn[aria-busy="true"] {
+  cursor: progress;
+}
+.hf-btn > :not(.hf-btn-spinner) {
+  transition: opacity 120ms var(--hf-ease);
+}
+.hf-btn.is-spinning {
+  -webkit-text-fill-color: transparent;
+}
+.hf-btn.is-spinning > :not(.hf-btn-spinner) {
+  opacity: 0;
+}
+.hf-btn-spinner {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  animation: hf-btn-spinner-in 240ms var(--hf-ease);
+}
+.hf-btn-spinner.is-inline {
+  position: static;
+  display: inline-grid;
+}
+@keyframes hf-btn-spinner-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+/* Why it is off (Button's useWhy): a tooltip in the top layer, placed from
+   the button's rect, so a clipping container or the button's dimming never
+   touches it. Shown while it has .is-open (a popover's own rule hides it
+   otherwise; this one too where there is no Popover API). */
+.hf-btn-why {
+  position: fixed;
+  inset: auto;
+  z-index: 70;
+  display: none;
+  width: max-content;
+  max-width: min(260px, calc(100vw - 16px));
+  margin: 0;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-tooltip);
+  box-shadow: var(--hf-shadow-2);
+  color: var(--hf-on-tooltip);
+  font-family: var(--hf-font-sans);
+  font-size: var(--hf-text-sm);
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  pointer-events: none;
+  animation: hf-btn-why-in 120ms var(--hf-ease);
+}
+.hf-btn-why.is-open {
+  display: block;
+}
+@keyframes hf-btn-why-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+/* A finger's target: a hit area around a small button, up to 4px each
+   side (sm 36px, md 42px), so buttons 8px apart never take each other's
+   taps. */
+@media (pointer: coarse) {
+  .hf-btn::before {
+    content: "";
+    position: absolute;
+    inset: max(-4px, min(0px, calc((100% - 44px) / 2)));
+  }
 }
 
 /* Page container and header */
@@ -116,6 +253,10 @@
 }
 .hf-page-header.has-tabs {
   margin-bottom: var(--hf-space-3);
+}
+/* The header's margin already spaces its tabs from their panel. */
+.hf-page-header.has-tabs + .hf-tab-panel {
+  padding-top: 0;
 }
 .hf-breadcrumbs ol {
   display: flex;
@@ -182,14 +323,20 @@
   color: var(--hf-text);
   overflow-wrap: anywhere;
 }
+/* The overline: small uppercase meta text, written in Sentence case. Put
+   .hf-overline on a label; a rule that can't (an element the kit draws) reads
+   the same --hf-overline-* tokens. .hf-eyebrow is PageHeader's. */
+.hf-overline,
 .hf-eyebrow {
-  margin-bottom: 6px;
   font-size: var(--hf-text-xs);
   color: var(--hf-muted);
-  font-family: var(--hf-font-mono);
-  font-weight: 500;
-  letter-spacing: 0.05em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
+}
+.hf-eyebrow {
+  margin-bottom: 6px;
 }
 .hf-page-header-subtitle {
   margin: 6px 0 0;
@@ -214,6 +361,10 @@
   justify-content: flex-end;
   gap: 8px;
   flex: none;
+}
+/* A loading header holds the actions row at a button's height. */
+.hf-page-header-actions.is-held {
+  min-height: 34px;
 }
 .hf-page-header-tabs {
   margin-top: var(--hf-space-3);
@@ -261,7 +412,7 @@
 }
 .hf-tab:disabled {
   opacity: 0.45;
-  cursor: not-allowed;
+  cursor: default;
 }
 .hf-tab-count {
   min-width: 20px;
@@ -374,6 +525,9 @@
   box-shadow: var(--hf-shadow-1);
   color: var(--hf-text-2);
 }
+.hf-empty-art {
+  margin-bottom: var(--hf-space-2);
+}
 .hf-empty--sm .hf-empty-icon {
   width: 36px;
   height: 36px;
@@ -404,27 +558,113 @@
   margin-top: var(--hf-space-2);
 }
 
+/* Line illustrations (illustrations/index.tsx): fine strokes in the
+   illustration ink at three tones; the pen draws them once and their dot
+   grid moves only where motion is welcome. */
+.hf-illustration {
+  display: block;
+  flex: none;
+  height: var(--hf-ill-h);
+  width: auto;
+  max-width: 100%;
+  color: var(--hf-illustration);
+  --hf-ill-primary: 0.6;
+  --hf-ill-secondary: 0.3;
+}
+.hf-ill-primary {
+  opacity: var(--hf-ill-primary);
+}
+.hf-ill-secondary {
+  opacity: var(--hf-ill-secondary);
+}
+.hf-ill-dot {
+  opacity: var(--b);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hf-illustration.is-animated .hf-ill-pen {
+    stroke-dasharray: 1 2;
+    animation: hf-ill-pen var(--d) cubic-bezier(0.4, 0, 0.6, 1) var(--t) both;
+  }
+  .hf-illustration.is-animated .hf-ill-matrix {
+    animation: hf-ill-in 0.4s ease var(--at) both;
+  }
+  .hf-illustration.is-animated .hf-ill-dot {
+    animation: hf-ill-dot var(--T) var(--o) infinite ease-in-out;
+  }
+  .hf-illustration.is-animated .hf-ill-matrix--wave .hf-ill-dot {
+    animation-name: hf-ill-wave;
+  }
+}
+@keyframes hf-ill-pen {
+  from {
+    stroke-dashoffset: 1.05;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes hf-ill-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes hf-ill-dot {
+  0%,
+  100% {
+    opacity: var(--b);
+  }
+  50% {
+    opacity: var(--p);
+  }
+}
+@keyframes hf-ill-wave {
+  0%,
+  40%,
+  100% {
+    opacity: var(--b);
+  }
+  18% {
+    opacity: var(--p);
+  }
+}
+
 /* Section and panel */
 .hf-section {
   margin-bottom: var(--hf-space-4);
 }
+/* A head wraps its actions under the title only once the title would
+   shrink past 12rem; on a line of their own they wrap too. */
 .hf-section-head,
 .hf-panel-head {
   display: flex;
-  align-items: flex-end;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: var(--hf-space-2);
+  gap: var(--hf-space-1) var(--hf-space-2);
 }
+.hf-section-head > div:first-child,
+.hf-panel-head > div:first-child {
+  flex: 1 1 0;
+  min-width: min(12rem, 100%);
+}
+/* A section's actions sit on its heading's baseline; a ghost one at the end
+   gives back its padding, so its words meet the content's right edge. */
 .hf-section-head {
+  align-items: baseline;
   margin-bottom: var(--hf-space-15);
+}
+.hf-section-actions > .hf-btn--ghost.hf-btn--sm:last-child {
+  margin-inline-end: -11px;
+}
+.hf-section-actions > .hf-btn--ghost.hf-btn--md:last-child {
+  margin-inline-end: -14px;
 }
 .hf-section-head h2 {
   margin: 0;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  font-family: var(--hf-font-mono);
-  font-weight: 500;
-  letter-spacing: 0.05em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .hf-section-head p,
@@ -437,9 +677,11 @@
 .hf-section-actions,
 .hf-panel-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .hf-panel {
   min-width: 0;
@@ -488,10 +730,23 @@
 .hf-kv-row {
   display: grid;
   grid-template-columns: minmax(96px, 38%) minmax(0, 1fr);
+  align-items: baseline;
   gap: var(--hf-space-15);
   padding: 9px 0;
   border-bottom: 1px solid var(--hf-border);
   font-size: var(--hf-text-base);
+}
+/* Rules go between rows: the last row (each column's, side by side) leaves
+   the edge to the panel or dialog around it. */
+.hf-kv-row:last-child {
+  border-bottom: 0;
+}
+@media (min-width: 801px) {
+  .hf-kv--2 > .hf-kv-row:nth-child(odd):nth-last-child(-n + 2),
+  .hf-kv--3 > .hf-kv-row:nth-child(3n + 1):nth-last-child(-n + 3),
+  .hf-kv--3 > .hf-kv-row:nth-child(3n + 1):nth-last-child(-n + 3) ~ .hf-kv-row {
+    border-bottom: 0;
+  }
 }
 .hf-kv dt {
   color: var(--hf-muted);
@@ -510,23 +765,80 @@
   color: var(--hf-muted);
 }
 
-/* Skeleton */
+/* Skeleton: one soft band of light sweeps every bone in step (its
+   background is fixed to the viewport, and Skeleton pins every sweep to the
+   document's clock). A bone fades in only past 300 ms, so
+   a fast load never flashes one. A line bone is one line box tall, its bar
+   centred in it, so lines of bones are exactly the text's height. */
 .hf-skeleton {
   display: inline-block;
   height: 12px;
   border-radius: var(--hf-radius-sm);
-  background: linear-gradient(
-    90deg,
-    var(--hf-sunken) 25%,
-    var(--hf-hover) 50%,
-    var(--hf-sunken) 75%
+  animation: hf-skeleton-in 200ms 300ms both;
+}
+.hf-skeleton:not(.is-line),
+.hf-skeleton.is-line::before {
+  background-color: var(--hf-bone);
+  background-image: linear-gradient(
+    100deg,
+    transparent 40%,
+    var(--hf-sheen) 50%,
+    transparent 60%
   );
-  background-size: 200% 100%;
-  animation: hf-shimmer 1.4s linear infinite;
+  background-size: 200vw 100%;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+  background-position: -120vw 0;
+}
+.hf-skeleton.is-line {
+  display: inline-flex;
+  align-items: center;
+  height: 1lh;
+  vertical-align: top;
+}
+.hf-skeleton.is-line::before {
+  content: "";
+  flex: 1;
+  height: 0.6em;
+  border-radius: 999px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hf-skeleton:not(.is-line) {
+    animation:
+      hf-skeleton-in 200ms 300ms both,
+      hf-sheen 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+  .hf-skeleton.is-line::before {
+    animation: hf-sheen 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hf-skeleton:not(.is-line),
+  .hf-skeleton.is-line::before {
+    background-image: none;
+  }
+}
+@keyframes hf-sheen {
+  from {
+    background-position: -120vw 0;
+  }
+  to {
+    background-position: 20vw 0;
+  }
+}
+@keyframes hf-skeleton-in {
+  from {
+    opacity: 0;
+  }
 }
 .hf-skeleton-text {
   display: grid;
-  gap: 9px;
+}
+.hf-skeleton-text > .hf-skeleton {
+  width: 100%;
+}
+.hf-skeleton-text > .hf-skeleton:last-child:not(:first-child) {
+  width: 60%;
 }
 
 /* Data grid */
@@ -569,6 +881,8 @@
 .hf-grid {
   overflow: auto;
   overscroll-behavior: contain;
+  /* A row focused by a scroll stops clear of the sticky header. */
+  scroll-padding-top: 36px;
 }
 /* The container's width, or the columns' widths (min-width, set inline) when
    wider; the fr tracks share what is left. max-content here would size every
@@ -586,9 +900,15 @@
 .hf-grid-head {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 2;
   height: 36px;
   background: var(--hf-sunken);
+  transition: box-shadow 0.12s var(--hf-ease);
+}
+/* Rows under the header: a soft shadow says the list goes on above. */
+.hf-grid-wrap.is-scrolled-top .hf-grid-head {
+  box-shadow: 0 6px 8px -6px
+    color-mix(in srgb, var(--hf-shadow-color) 28%, transparent);
 }
 .hf-grid-th {
   display: flex;
@@ -599,7 +919,8 @@
 .hf-grid-td:last-child {
   border-right: 0;
 }
-.hf-grid-th button {
+.hf-grid-th > button,
+.hf-grid-label {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -615,21 +936,52 @@
   text-align: left;
   cursor: pointer;
 }
-.hf-grid-th button:disabled {
+.hf-grid-label {
+  height: 100%;
   cursor: default;
 }
-.hf-grid-th button span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.hf-grid-th.is-right button {
+.hf-grid-th.is-right > :is(button, .hf-grid-label) {
   flex-direction: row-reverse;
   justify-content: flex-start;
 }
 .hf-grid-type {
   flex: none;
   color: var(--hf-muted);
+}
+/* One arrow per sortable header: it says the column sorts on hover, points
+   up ascending and turns over for descending; cleared, it fades out before
+   it turns back. */
+.hf-grid-sort {
+  flex: none;
+  color: var(--hf-text-2);
+  opacity: 0;
+  transition:
+    opacity 0.16s var(--hf-ease),
+    transform 0s 0.16s;
+}
+.hf-grid-th[aria-sort] .hf-grid-sort {
+  opacity: 1;
+  transition:
+    opacity 0.16s var(--hf-ease),
+    transform 0.2s var(--hf-ease);
+}
+.hf-grid-th[aria-sort="descending"] .hf-grid-sort {
+  transform: rotate(180deg);
+}
+.hf-grid-th:not([aria-sort]) button:focus-visible .hf-grid-sort {
+  opacity: 0.4;
+}
+@media (hover: hover) {
+  .hf-grid-th:not([aria-sort]) button:hover .hf-grid-sort {
+    opacity: 0.4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hf-grid-sort,
+  .hf-grid-th[aria-sort] .hf-grid-sort,
+  .hf-grid-head {
+    transition: none;
+  }
 }
 .hf-grid-td {
   display: flex;
@@ -639,6 +991,16 @@
   border-right: 1px solid var(--hf-border);
   color: var(--hf-text);
   font-size: var(--hf-text-base);
+  overflow: hidden;
+  white-space: nowrap;
+}
+/* A cell's content may shrink to its column; its text ends in an ellipsis
+   (a flex cell can't draw one itself). */
+.hf-grid-td > * {
+  min-width: 0;
+}
+.hf-grid-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -669,16 +1031,95 @@
 .hf-grid-row:focus-visible {
   outline-offset: -2px;
 }
+/* The first column held at the left edge while the rest scroll under it:
+   opaque in every row state, with an edge only once something is under. */
+.hf-grid-th.is-pinned,
+.hf-grid-td.is-pinned {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  transition: box-shadow 0.12s var(--hf-ease);
+}
+.hf-grid-th.is-pinned {
+  background: var(--hf-sunken);
+}
+.hf-grid-td.is-pinned {
+  background: var(--hf-raised);
+}
+.hf-grid-row.is-clickable:hover > .hf-grid-td.is-pinned {
+  background: var(--hf-hover);
+}
+.hf-grid-row.is-selected > .hf-grid-td.is-pinned {
+  background: var(--hf-accent-soft);
+}
+.hf-grid-wrap.is-scrolled-left :is(.hf-grid-th, .hf-grid-td).is-pinned {
+  box-shadow: 6px 0 8px -6px
+    color-mix(in srgb, var(--hf-shadow-color) 28%, transparent);
+}
+/* The row's focus ring passes over the pinned cell. */
+.hf-grid-row:focus-visible > .hf-grid-td.is-pinned {
+  box-shadow:
+    inset 2px 0 0 var(--hf-focus),
+    inset 0 2px 0 var(--hf-focus),
+    inset 0 -2px 0 var(--hf-focus);
+}
+/* The pinned column is the left edge: no fade over it. */
+.hf-grid-wrap.has-pin > .hf-grid-view::before {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hf-grid-th.is-pinned,
+  .hf-grid-td.is-pinned {
+    transition: none;
+  }
+}
 .hf-null {
   color: var(--hf-muted);
   font-style: italic;
   font-size: var(--hf-text-sm);
+}
+.hf-novalue {
+  color: var(--hf-muted);
 }
 .hf-grid-empty {
   padding: var(--hf-space-4);
   color: var(--hf-muted);
   text-align: center;
   font-size: var(--hf-text-base);
+}
+/* A refresh (the next page, a sort, a search) keeps the rows and runs a
+   line under the sticky header: DataGrid's `refreshing`. */
+.hf-grid-progress {
+  position: absolute;
+  top: 34px;
+  right: var(--hf-grid-bar-v, 0px);
+  left: 0;
+  z-index: 3;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  animation: hf-fade 120ms var(--hf-ease);
+}
+.hf-grid-progress::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--hf-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hf-grid-progress::before {
+    right: auto;
+    width: 40%;
+    animation: hf-grid-progress 1.1s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+}
+@keyframes hf-grid-progress {
+  from {
+    translate: -100% 0;
+  }
+  to {
+    translate: 250% 0;
+  }
 }
 .hf-grid-foot {
   display: flex;
@@ -789,8 +1230,17 @@
   color: var(--hf-muted);
   cursor: pointer;
 }
-.hf-search button:hover {
-  background: var(--hf-hover);
+@media (hover: hover) {
+  .hf-search button:hover {
+    background: var(--hf-hover);
+  }
+}
+@media (pointer: coarse) {
+  .hf-search button::before {
+    content: "";
+    position: absolute;
+    inset: -5px;
+  }
 }
 /* A <label>: the row direction is set, as the global label rule (style.css)
    makes labels columns. */
@@ -815,6 +1265,7 @@
   background: var(--hf-sunken);
 }
 .hf-segmented button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -837,6 +1288,23 @@
   background: var(--hf-raised);
   color: var(--hf-text);
   box-shadow: var(--hf-shadow-1);
+}
+/* Joined items answer with their fill only: one scaled item breaks the
+   row. A finger's target grows up and down, never into the next item. */
+@media (hover: hover) {
+  .hf-segmented button:hover:not(.is-active, :disabled) {
+    color: var(--hf-text);
+  }
+}
+.hf-segmented button:active:not(.is-active, :disabled) {
+  background: var(--hf-hover);
+}
+@media (pointer: coarse) {
+  .hf-segmented button::before {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
+  }
 }
 .hf-segmented button span {
   color: var(--hf-muted);
@@ -870,6 +1338,24 @@
 .hf-field small {
   color: var(--hf-muted);
 }
+/* The caption answers the focus; an invalid control says so in its border
+   and the line under it. Field (Field.tsx) keeps that line while it may
+   show an error, so one appearing moves nothing. */
+.hf-field > :is(span, label):first-child {
+  transition: color 160ms ease;
+}
+.hf-field:focus-within > :is(span, label):first-child {
+  color: var(--hf-text);
+}
+.hf-field :is(input, textarea, .hf-select-trigger)[aria-invalid="true"] {
+  border-color: var(--hf-danger);
+}
+.hf-field-line {
+  min-height: 1lh;
+}
+.hf-field-line.is-error {
+  color: var(--hf-danger-text);
+}
 
 /* Dialog */
 .hf-dialog {
@@ -883,9 +1369,31 @@
   color: var(--hf-text);
   overflow: visible;
 }
+/* The page dims behind a dialog with a tint, never a blur: a blur repaints the
+   whole page under it. Dialog.tsx fades it in and out with the card. */
 .hf-dialog::backdrop {
   background: var(--hf-overlay);
-  backdrop-filter: blur(2px);
+}
+/* A dialog's exit, after it left the modal top layer (Dialog.tsx): still drawn
+   where it was, over the page (a popover's top layer, else a z-index), with
+   its backdrop's tint, taking no pointer. A popover's own backdrop stays
+   clear: the tint fades with the card. */
+.hf-dialog[data-closing] {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: none;
+}
+.hf-dialog[data-closing]::backdrop {
+  background: none;
+}
+.hf-dialog[data-closing]::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--hf-overlay);
 }
 .hf-dialog--sm {
   width: 420px;
@@ -907,7 +1415,6 @@
   border-radius: var(--hf-radius-xl);
   background: var(--hf-raised);
   box-shadow: var(--hf-shadow-3);
-  animation: hf-pop 180ms var(--hf-ease);
   font-family: var(--hf-font-sans);
   overflow: clip;
 }
@@ -932,12 +1439,17 @@
   font-size: var(--hf-text-base);
   line-height: 1.5;
 }
+.hf-dialog-permanent {
+  display: block;
+  margin-top: 4px;
+}
 .hf-dialog-body {
   padding: var(--hf-space-2) var(--hf-space-3) var(--hf-space-3);
   overflow: auto;
 }
 .hf-dialog-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   padding: 14px var(--hf-space-3);
@@ -950,11 +1462,28 @@
   max-height: 100dvh;
   margin: 0 0 0 auto;
 }
+.hf-dialog--drawer[data-side="left"] {
+  margin: 0 auto 0 0;
+}
+/* A drawer's card follows a finger sideways (Dialog.tsx); the browser keeps
+   the vertical pan and pinch zoom, so what is inside still scrolls. A
+   touch's action is settled at the nearest scroller, so a drawer's content
+   that scrolls up and down says so too (the shell's drawers name theirs);
+   one that scrolls sideways keeps its own pan. */
+.hf-dialog--drawer :is(.hf-dialog-card, .hf-dialog-body) {
+  touch-action: pan-y pinch-zoom;
+}
 .hf-dialog--drawer .hf-dialog-card {
   height: 100%;
   max-height: none;
   border-radius: 0;
   border-width: 0 0 0 1px;
+}
+.hf-dialog--drawer[data-side="left"] .hf-dialog-card {
+  border-width: 0 1px 0 0;
+}
+.hf-dialog-card[data-dragging] {
+  user-select: none;
 }
 
 /* Dropdown menu */
@@ -966,11 +1495,16 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  cursor: pointer;
+}
+/* A bare trigger; one given a button's classes keeps its border, fill,
+   color and size. One class's weight, so a caller's triggerClassName (one
+   class, loaded later) restyles it. */
+.hf-menu-trigger:where(:not(.hf-btn)) {
   border: 0;
   background: none;
   color: inherit;
   font: inherit;
-  cursor: pointer;
 }
 /* Placed from the trigger's rect in the top layer (popover attribute), so a
    scrolling or clipped container (sidebar, table, dialog) never cuts it off. */
@@ -993,7 +1527,19 @@
   color: var(--hf-text);
   box-shadow: var(--hf-shadow-3);
   font-family: var(--hf-font-sans);
-  animation: hf-pop 140ms var(--hf-ease);
+  /* Grows from its trigger: Menu.tsx sets transform-origin where it was
+     placed, and plays the exit. */
+  animation: hf-surface-in 200ms var(--hf-ease-spring);
+}
+/* Leaving (Menu.tsx): a click goes to what is under it. */
+.hf-menu-popover[inert] {
+  pointer-events: none;
+}
+/* Under reduced motion a menu only fades: the change still shows. */
+@media (prefers-reduced-motion: reduce) {
+  :root .hf-menu-popover {
+    animation: hf-fade 150ms linear !important;
+  }
 }
 .hf-menu-item {
   display: flex;
@@ -1016,17 +1562,26 @@
   flex: none;
   color: var(--hf-muted);
 }
-.hf-menu-item:hover,
+@media (hover: hover) {
+  .hf-menu-item:hover {
+    background: var(--hf-hover);
+  }
+}
+/* The keyboard's item has a ring as well as the fill, so it never looks
+   like the item under the pointer; the transparent outline is what forced
+   colors draws. */
 .hf-menu-item:focus-visible {
   background: var(--hf-hover);
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--hf-focus);
 }
 .hf-menu-item.is-danger {
   color: var(--hf-danger-text);
 }
 .hf-menu-item[aria-disabled="true"] {
   opacity: 0.5;
-  cursor: not-allowed;
+  cursor: default;
 }
 .hf-menu-label {
   flex: 1;
@@ -1073,9 +1628,9 @@
   padding: 8px 9px 4px;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  font-family: var(--hf-font-mono);
-  font-weight: 500;
-  letter-spacing: 0.05em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 
@@ -1139,6 +1694,97 @@
   background: transparent;
   font-size: var(--hf-text-base);
 }
+/* On a phone a picker whose value names itself gives the pill to the value:
+   its label is read (the Select's own name) but not shown, so two pickers
+   never shrink to "Ontology C". */
+@media (max-width: 520px) {
+  .hf-filter-select.is-compact-label .hf-filter-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* DateRangeFilter.tsx: a range of days in a filter pill, its panel of
+   presets that end today, From and To, and the range said in words. */
+.hf-date-panel {
+  display: grid;
+  gap: 10px;
+  width: 316px;
+  padding: 10px;
+}
+.hf-date-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.hf-date-preset {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-pill);
+  background: none;
+  color: var(--hf-text-2);
+  font: inherit;
+  font-size: var(--hf-text-sm);
+  cursor: pointer;
+  transition:
+    background var(--hf-duration) var(--hf-ease),
+    border-color var(--hf-duration) var(--hf-ease),
+    color var(--hf-duration) var(--hf-ease);
+}
+@media (hover: hover) {
+  .hf-date-preset:hover {
+    background: var(--hf-hover);
+  }
+}
+.hf-date-preset[aria-pressed="true"] {
+  border-color: var(--hf-border-strong);
+  background: var(--hf-selected);
+  color: var(--hf-text);
+}
+.hf-date-preset:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 1px;
+}
+.hf-date-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.hf-date-fields label {
+  display: grid;
+  gap: 4px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+}
+.hf-date-fields input {
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--hf-border-strong);
+  border-radius: var(--hf-radius);
+  background: var(--hf-field);
+  color: var(--hf-text);
+  font: inherit;
+  font-size: var(--hf-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.hf-date-fields input:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 1px;
+}
+.hf-date-summary {
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--hf-border);
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
+}
 
 @media (max-width: 800px) {
   .hf-page {
@@ -1179,9 +1825,681 @@
   .hf-dialog--drawer .hf-dialog-card {
     max-height: none;
   }
-  /* iOS zooms into focused fields under 16px. */
+  /* iOS zooms into focused fields under 16px; a Select in a form stands
+     as tall as the fields beside it. */
   .hf-search input,
-  .hf-field :is(input, textarea) {
+  .hf-field :is(input, textarea, .hf-select-trigger) {
     font-size: 16px;
   }
+  .hf-field :is(input, .hf-select-trigger) {
+    min-height: 42px;
+  }
+}
+
+/* Toaster (./Toaster.tsx): one stack at the bottom right, in the top layer.
+   Every toast's box starts at the stack's foot; where it stands is its
+   transform (set inline), so nothing in the page moves. Its edge is the
+   gap to the screen's foot, which the star prompt's clearance adds too. */
+:root {
+  --hf-toast-edge: 20px;
+}
+.hf-toaster {
+  position: fixed;
+  inset: auto 20px calc(var(--hf-toast-edge) + var(--hf-toast-lift, 0px)) auto;
+  display: block;
+  width: min(400px, calc(100vw - 32px));
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--hf-on-ink);
+  overflow: visible;
+  font-family: var(--hf-font-sans);
+  font-size: var(--hf-text-base);
+  transition: bottom 300ms var(--hf-ease);
+}
+/* Its hit area: the gaps of a fanned-out stack keep it open. */
+/* A toast's text for screen readers, in its live region: generated content,
+   so the page holds the words once (Toaster.tsx). */
+.hf-said::before {
+  content: attr(data-say);
+}
+.hf-toast-list {
+  position: relative;
+  transition: height 400ms var(--hf-ease);
+}
+.hf-toast {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  overflow: hidden;
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-ink);
+  color: var(--hf-on-ink);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent),
+    var(--hf-shadow-3);
+  pointer-events: auto;
+  transform-origin: 50% 0;
+  translate: var(--hf-swipe, 0px) 0;
+  touch-action: pan-y;
+  transition:
+    transform 400ms var(--hf-ease),
+    translate 300ms var(--hf-ease),
+    opacity 200ms var(--hf-ease);
+  /* backwards: once in, its fill would hold translate over a swipe. */
+  animation: hf-toast-in 400ms var(--hf-ease) backwards;
+}
+.hf-toast.is-error {
+  background: var(--hf-danger);
+  color: var(--hf-on-danger);
+}
+.hf-toast:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 2px;
+}
+.hf-toast[data-swiping] {
+  transition: none;
+}
+.hf-toast[data-repeat] {
+  animation: none;
+}
+.hf-toast[data-waiting] {
+  visibility: hidden;
+  animation: none;
+}
+.hf-toast[data-exit] {
+  pointer-events: none;
+  animation: hf-toast-out 200ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+.hf-toast[data-exit="swipe"] {
+  animation-name: hf-toast-swipe;
+}
+.hf-toast-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 16px;
+  transition: opacity 200ms var(--hf-ease);
+}
+/* Behind the front one: its edge says there is more, not its words. */
+.hf-toast[data-behind] .hf-toast-body {
+  opacity: 0;
+}
+.hf-toast-icon {
+  flex: none;
+}
+.hf-toast-text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.hf-toast-count {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--hf-radius-pill);
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
+  vertical-align: 1px;
+}
+.hf-toast[data-repeat] .hf-toast-count {
+  animation: hf-toast-count 300ms var(--hf-ease);
+}
+.hf-toast-action {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--hf-radius-sm);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--hf-duration) var(--hf-ease);
+}
+.hf-toast-action kbd {
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: var(--hf-radius-sm);
+  font-family: var(--hf-font-mono);
+  font-size: var(--hf-text-xs);
+  line-height: 1.4;
+}
+.hf-toast-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--hf-radius-sm);
+  background: transparent;
+  color: inherit;
+  opacity: 0.75;
+  cursor: pointer;
+  transition: opacity var(--hf-duration) var(--hf-ease);
+}
+@media (hover: hover) {
+  .hf-toast-action:hover {
+    background: color-mix(in srgb, currentColor 24%, transparent);
+  }
+  .hf-toast-close:hover {
+    opacity: 1;
+  }
+}
+.hf-toast-action:focus-visible,
+.hf-toast-close:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+  opacity: 1;
+}
+/* An undoable toast's time, draining with its clock (set from script). */
+.hf-toast-ring {
+  flex: none;
+  rotate: -90deg;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+.hf-toast-ring circle:first-child {
+  opacity: 0.3;
+}
+.hf-toast-ring-fill {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+@keyframes hf-toast-in {
+  0% {
+    translate: 0 100%;
+    opacity: 0;
+  }
+  55% {
+    opacity: 1;
+  }
+  100% {
+    translate: 0 0;
+    opacity: 1;
+  }
+}
+@keyframes hf-toast-out {
+  to {
+    translate: 0 60%;
+    scale: 0.97;
+    opacity: 0;
+  }
+}
+@keyframes hf-toast-swipe {
+  to {
+    translate: 110% 0;
+    opacity: 0;
+  }
+}
+@keyframes hf-toast-count {
+  50% {
+    scale: 1.08;
+  }
+}
+@keyframes hf-toast-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes hf-toast-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@media (max-width: 800px) {
+  :root {
+    --hf-toast-edge: calc(12px + env(safe-area-inset-bottom));
+  }
+  .hf-toaster {
+    inset: auto 12px calc(var(--hf-toast-edge) + var(--hf-toast-lift, 0px)) 12px;
+    width: auto;
+  }
+}
+/* Less motion: toasts only fade, in place; positions change at once. The
+   ring still drains: it is the toast's time, not decoration. */
+@media (prefers-reduced-motion: reduce) {
+  .hf-toaster,
+  .hf-toast-list,
+  .hf-toast {
+    transition: opacity 150ms linear;
+  }
+  .hf-toast {
+    animation: hf-toast-fade 150ms linear backwards;
+  }
+  .hf-toast[data-exit] {
+    animation: hf-toast-fade-out 150ms linear forwards;
+  }
+  .hf-toast[data-repeat],
+  .hf-toast[data-repeat] .hf-toast-count {
+    animation: none;
+  }
+}
+
+/* Copy button (./CopyButton.tsx): its label and "Copied" share one grid
+   cell, so the wider sets the width; the old leaves before the new comes. */
+.hf-copy-swap {
+  display: inline-grid;
+}
+.hf-copy-rest,
+.hf-copy-done {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition:
+    opacity 120ms var(--hf-ease),
+    translate 220ms var(--hf-ease);
+}
+.hf-copy-done {
+  opacity: 0;
+  translate: 0 0.2em;
+}
+.hf-copy[data-copied] .hf-copy-rest {
+  opacity: 0;
+}
+.hf-copy[data-copied] .hf-copy-done {
+  opacity: 1;
+  translate: 0 0;
+  transition-delay: 120ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hf-copy-rest,
+  .hf-copy-done {
+    translate: none;
+    transition: opacity 120ms linear;
+  }
+}
+
+/* Splitter (./Splitter.tsx): a divider between two panes, on the pane's own
+   border. Its target is 12px wide (24px on a touch screen), centred on that
+   border and taking no room; its 2px bar shows only once the pointer stays
+   120ms, so sweeping across a layout doesn't flicker it, at once while it is
+   dragged, and in the focus colour for the keyboard. */
+.hf-splitter {
+  --hf-splitter-hit: 12px;
+  position: absolute;
+  z-index: 20;
+  touch-action: none;
+}
+.hf-splitter[aria-orientation="vertical"] {
+  top: 0;
+  bottom: 0;
+  width: var(--hf-splitter-hit);
+  cursor: col-resize;
+}
+.hf-splitter[aria-orientation="horizontal"] {
+  left: 0;
+  right: 0;
+  height: var(--hf-splitter-hit);
+  cursor: row-resize;
+}
+.hf-splitter[data-side="left"] {
+  left: calc(var(--hf-splitter-hit) / -2);
+}
+.hf-splitter[data-side="right"] {
+  right: calc(var(--hf-splitter-hit) / -2);
+}
+.hf-splitter[data-side="top"] {
+  top: calc(var(--hf-splitter-hit) / -2);
+}
+.hf-splitter[data-side="bottom"] {
+  bottom: calc(var(--hf-splitter-hit) / -2);
+}
+.hf-splitter::after {
+  content: "";
+  position: absolute;
+  border-radius: 1px;
+  background: var(--hf-border-strong);
+  opacity: 0;
+  transition:
+    opacity 150ms var(--hf-ease),
+    background-color 150ms var(--hf-ease);
+}
+.hf-splitter[aria-orientation="vertical"]::after {
+  top: 0;
+  bottom: 0;
+  left: calc(50% - 1px);
+  width: 2px;
+}
+.hf-splitter[aria-orientation="horizontal"]::after {
+  left: 0;
+  right: 0;
+  top: calc(50% - 1px);
+  height: 2px;
+}
+.hf-splitter:hover::after {
+  opacity: 1;
+  transition-delay: 120ms;
+}
+.hf-splitter[data-active]::after {
+  opacity: 1;
+  transition-delay: 0s;
+}
+.hf-app .hf-splitter:focus-visible {
+  outline: none;
+}
+.hf-splitter:focus-visible::after {
+  opacity: 1;
+  background: var(--hf-focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--hf-focus) 22%, transparent);
+  transition-delay: 0s;
+}
+@media (pointer: coarse) {
+  .hf-splitter {
+    --hf-splitter-hit: 24px;
+  }
+}
+@media (forced-colors: active) {
+  .hf-app .hf-splitter:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* The bar still waits for the pointer to stay; it just doesn't fade. */
+  .hf-splitter::after {
+    transition-duration: 0s;
+  }
+}
+/* While one is dragged (Splitter sets it on <html>): one cursor everywhere,
+   turned one way once the line can only go back, no text selected, and no
+   frame taking the pointer. */
+:root[data-hf-dragging] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+:root[data-hf-dragging="col"],
+:root[data-hf-dragging="col"] * {
+  cursor: col-resize !important;
+}
+:root[data-hf-dragging="row"],
+:root[data-hf-dragging="row"] * {
+  cursor: row-resize !important;
+}
+:root[data-hf-dragging="col-start"],
+:root[data-hf-dragging="col-start"] * {
+  cursor: e-resize !important;
+}
+:root[data-hf-dragging="col-end"],
+:root[data-hf-dragging="col-end"] * {
+  cursor: w-resize !important;
+}
+:root[data-hf-dragging="row-start"],
+:root[data-hf-dragging="row-start"] * {
+  cursor: s-resize !important;
+}
+:root[data-hf-dragging="row-end"],
+:root[data-hf-dragging="row-end"] * {
+  cursor: n-resize !important;
+}
+:root[data-hf-dragging] iframe {
+  pointer-events: none;
+}
+
+/* A shortcut's chip (Kbd), named as this computer names it. In a menu it
+   sits where the hint goes. */
+.hf-kbd {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-raised);
+  color: var(--hf-muted);
+  font-family: var(--hf-font-sans);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-align: center;
+  white-space: nowrap;
+}
+.hf-menu-hint .hf-kbd {
+  margin-left: 6px;
+}
+.hf-menu-hint .hf-kbd:first-child {
+  margin-left: 0;
+}
+
+/* A region's spinner (Spinner): it arrives, never pops. */
+.hf-spinner {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  animation: hf-spinner-in 200ms cubic-bezier(0.2, 0, 0, 1) backwards;
+}
+@keyframes hf-spinner-in {
+  from {
+    opacity: 0;
+    scale: 0.9;
+  }
+}
+
+/* ProgressLine (Progress.tsx): the fill is the track's width, moved by its
+   transform so its rounded leading edge and glow keep their shape. Finished,
+   the track fades and flattens where it is, keeping its space. */
+.hf-progress {
+  position: relative;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--hf-radius-pill);
+  background: var(--hf-sunken);
+  transition:
+    opacity 320ms cubic-bezier(0.65, 0, 0.25, 1),
+    transform 320ms cubic-bezier(0.65, 0, 0.25, 1);
+}
+.hf-progress.is-finished {
+  opacity: 0;
+  transform: scaleY(0);
+}
+.hf-progress-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--hf-accent);
+  transform: translateX(-100%);
+  will-change: transform;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hf-progress-fill::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    right: -6px;
+    width: 18px;
+    height: 18px;
+    margin-top: -9px;
+    border-radius: 50%;
+    background: radial-gradient(closest-side, var(--hf-accent), transparent);
+    opacity: 0.4;
+    animation: hf-progress-glow 1.2s ease-in-out infinite alternate;
+    transition: opacity 200ms;
+  }
+  .hf-progress[aria-busy] .hf-progress-fill::after {
+    opacity: 1;
+  }
+  .hf-progress:not([aria-busy]) .hf-progress-fill::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+@keyframes hf-progress-glow {
+  from {
+    filter: opacity(0.4);
+  }
+  to {
+    filter: opacity(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hf-progress {
+    transition: opacity 320ms;
+  }
+  .hf-progress.is-finished {
+    transform: none;
+  }
+}
+
+/* Sheet: a panel over the bottom of its container (Sheet.tsx moves it). */
+.hf-sheet-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  padding: 0;
+  border: 0;
+  background: var(--hf-overlay);
+  cursor: default;
+}
+/* Leaving (Sheet.tsx), a click goes to what is under it. */
+.hf-sheet-scrim[data-leaving] {
+  pointer-events: none;
+}
+.hf-sheet {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  height: 50%;
+  border-top: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-lg) var(--hf-radius-lg) 0 0;
+  background: var(--hf-raised);
+  box-shadow: var(--hf-shadow-3);
+}
+.hf-sheet[data-dragging] {
+  user-select: none;
+}
+/* Pulled past full height, its background goes on below it. */
+.hf-sheet[data-moving]::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 50%;
+  background: inherit;
+}
+.hf-sheet-grab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--hf-radius-lg) var(--hf-radius-lg) 0 0;
+  background: none;
+  cursor: grab;
+  touch-action: none;
+}
+.hf-sheet-grab::before {
+  content: "";
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--hf-border-strong);
+}
+.hf-sheet-grab:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: -2px;
+}
+.hf-sheet[data-dragging] .hf-sheet-grab {
+  cursor: grabbing;
+}
+
+/* A chart's tooltip (ChartTip): a muted header, then a row per value, the
+   value first in tabular figures, its series' name after it and a 10x2
+   line key in the series' colour. */
+.hf-chart-tip {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  row-gap: 2px;
+  max-width: 280px;
+  padding: 6px 10px 7px;
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-tooltip);
+  box-shadow: var(--hf-shadow-2);
+  color: var(--hf-on-tooltip-2);
+  font-size: var(--hf-text-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.hf-chart-tip-title,
+.hf-chart-tip-note {
+  grid-column: 1 / -1;
+  color: var(--hf-on-tooltip-muted);
+}
+.hf-chart-tip-title {
+  margin-bottom: 1px;
+  font-size: var(--hf-text-xs);
+}
+.hf-chart-tip-row {
+  display: contents;
+}
+.hf-chart-tip-key {
+  width: 0;
+  height: 2px;
+  border-radius: 1px;
+}
+.hf-chart-tip-key[style] {
+  width: 10px;
+  margin-right: 6px;
+}
+.hf-chart-tip-row strong {
+  margin-right: 8px;
+  color: var(--hf-on-tooltip);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+/* A rolling number (RollingNumber): each glyph in its slot, a digit as a
+   strip of 0-9 twice that moves under a window one line tall. The glyphs
+   are CSS content, so the text is read once, from the hidden copy. */
+.hf-roll {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hf-roll-glyphs {
+  white-space: pre;
+}
+.hf-roll-digit,
+.hf-roll-char {
+  position: relative;
+  display: inline-block;
+  clip-path: inset(0);
+}
+.hf-roll-digit::before {
+  content: attr(data-d);
+  visibility: hidden;
+}
+.hf-roll-char::before {
+  content: attr(data-c);
+}
+.hf-roll-strip {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  text-align: center;
+  white-space: pre;
+}
+.hf-roll-strip::before {
+  content: "0\A 1\A 2\A 3\A 4\A 5\A 6\A 7\A 8\A 9\A 0\A 1\A 2\A 3\A 4\A 5\A 6\A 7\A 8\A 9";
 }

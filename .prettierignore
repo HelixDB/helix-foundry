@@ -26,3 +26,6 @@ agent-host/dist
 integrations/zapier/build
 # Helm's templates: Go templates that render YAML, not YAML
 deploy/chart/foundry/templates
+# Vendored agent skills, installed by `npx skills` (skills-lock.json)
+.agents
+.claude/skills

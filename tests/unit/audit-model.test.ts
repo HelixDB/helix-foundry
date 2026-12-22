@@ -281,12 +281,15 @@ describe("actors", () => {
         onBehalfOfUserId: "u_ada",
         automationRunId: "run_1",
       }),
-    ).toEqual({ name: "Weekly digest", detail: "Automation for Ada Lovelace" });
+    ).toEqual({
+      name: "Weekly digest",
+      detail: "Foundry agent for Ada Lovelace",
+    });
     expect(
       actor({ kind: "FOUNDRY_AUDIT_ACTOR_KIND_AUTOMATION", id: "au_x" }),
     ).toEqual({
-      name: "Deleted automation (au_x)",
-      detail: "Automation",
+      name: "Deleted Foundry agent (au_x)",
+      detail: "Foundry agent",
     });
     expect(
       actor({ kind: "FOUNDRY_AUDIT_ACTOR_KIND_SYSTEM", id: "scheduler" }),

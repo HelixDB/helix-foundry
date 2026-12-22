@@ -53,7 +53,12 @@ function lowContrastText() {
     const own = [...el.childNodes].some(
       (n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim(),
     );
-    if (!own || el.closest("[aria-hidden=true], :disabled, svg, option"))
+    if (
+      !own ||
+      el.closest(
+        "[aria-hidden=true], :disabled, [aria-disabled=true], svg, option",
+      )
+    )
       continue;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 1 || rect.height <= 1) continue;

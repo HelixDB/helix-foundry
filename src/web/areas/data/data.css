@@ -172,6 +172,14 @@
   padding: 8px 10px;
   font-size: var(--hf-text-xs);
 }
+/* The tree couldn't be read: why, then Retry under it. */
+.dx .dx-failed {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 10px;
+  line-height: 1.5;
+}
 .dx .dc-upload {
   gap: 8px;
   padding: 8px 10px;
@@ -382,6 +390,8 @@
   cursor: pointer;
 }
 .dt-row:hover .dt-rename,
+.dt-row:focus-within .dt-rename,
+.dt-node:focus-visible > .dt-row .dt-rename,
 .dt-rename:focus-visible {
   opacity: 1;
 }
@@ -392,9 +402,16 @@
   outline: 2px solid var(--hf-focus);
   outline-offset: 1px;
 }
+/* A touch screen has no hover: the pencil always shows, at full contrast,
+   and takes a finger-sized hit area without moving the row. */
 @media (hover: none) {
   .dt-rename {
-    opacity: 0.55;
+    opacity: 1;
+  }
+  .dt-rename::before {
+    content: "";
+    position: absolute;
+    inset: -6px;
   }
 }
 .dt-name-input {
@@ -459,12 +476,30 @@
   border-radius: var(--hf-radius-lg);
   background: var(--hf-raised);
   overflow: clip;
+  container-type: inline-size;
 }
 .dt-sets li {
-  display: flex;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: 4px 10px;
+  padding: 12px 14px;
+}
+/* Narrow (a phone), whether ontologies read the set goes under its words
+   rather than squeezing them into a column beside it. */
+@container (max-width: 520px) {
+  .dt-sets li {
+    grid-template-columns: 16px minmax(0, 1fr);
+    align-items: start;
+  }
+  .dt-sets li > :first-child {
+    margin-top: 2px;
+  }
+  .dt-sets li > .hf-tag {
+    grid-column: 2;
+    justify-self: start;
+    margin-top: 4px;
+  }
 }
 .dt-sets li + li {
   border-top: 1px solid var(--hf-border);
@@ -481,8 +516,18 @@
   font-weight: 600;
 }
 .dt-set-text span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   color: var(--hf-muted);
   font-size: var(--hf-text-sm);
+  line-height: 1.5;
+}
+/* Over the empty page, the drawing's arrow and page come up to full ink. */
+.hf-empty.is-over .hf-illustration {
+  --hf-ill-primary: 1;
+  --hf-ill-secondary: 0.6;
 }
 :is(.dt-sets, .dt-sets li, .hf-empty).is-over {
   background: var(--hf-accent-soft);
@@ -555,6 +600,14 @@
 .dc-table-grid .hf-grid-wrap {
   border: 0;
   border-radius: 0 0 var(--hf-radius-lg) var(--hf-radius-lg);
+}
+/* With a note under it, the grid's last row is square and its border is
+   the note's rule. */
+.dc-table-grid .hf-grid-wrap:has(+ .dc-note) {
+  border-radius: 0;
+}
+.hf-grid-wrap + .dc-note {
+  border-top: 0;
 }
 .dc-key-panels {
   display: grid;
@@ -641,6 +694,11 @@
 }
 .connect-data .selection-row + .disclosure {
   margin-top: 0;
+}
+/* The form's grid spaces its rows; a disclosure's own margins would add
+   to that gap above and below Connection options. */
+.connect-data .form-grid > .disclosure {
+  margin-block: 0;
 }
 /* A guide step's action (Microsoft 365's Download Teams package), on a line
    of its own under the step's text. */
@@ -935,9 +993,41 @@
 .dc-tiles--compact {
   grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr));
 }
+/* A phone: compact tiles two across, not a column of them, and of the
+   overview's (featured first) only the first eight, Browse all saying how
+   many there are. */
+.dt-browse-count {
+  display: none;
+}
 .dc-tiles > [role="listitem"] {
   display: grid;
   min-width: 0;
+}
+@media (max-width: 520px) {
+  .dc-tiles--compact {
+    grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr));
+  }
+  /* After the list item's own display, which it must outrank. */
+  .dc-tiles--short > [role="listitem"]:nth-child(n + 9) {
+    display: none;
+  }
+  .dt-browse-count {
+    display: inline;
+  }
+  /* Two across, a name like Google Workspace wraps to a second line
+     rather than being cut to "Google Wor…". */
+  .dc-tiles .dc-tile--compact .dc-tile-text strong {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-height: 1.3;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .dc-tiles .dc-tile--compact {
+    gap: 4px 10px;
+    padding: 10px;
+  }
 }
 .dc-tile {
   display: grid;
@@ -963,13 +1053,21 @@
   border-color: var(--hf-border-strong);
   background: var(--hf-hover);
 }
+.dc-tile.is-bone,
+.dc-tile.is-bone:hover {
+  border-color: var(--hf-border);
+  background: var(--hf-raised);
+  cursor: default;
+}
 .dc-tile:focus-visible {
   outline: 2px solid var(--hf-focus);
   outline-offset: 2px;
 }
+/* Every compact tile is as tall as one that says it is connected, so a
+   row of them never steps. */
 .dc-tile--compact {
   align-items: center;
-  min-height: 52px;
+  min-height: 64px;
   padding: 10px 12px;
 }
 /* A kind's logo reads at a glance: the glyph fills most of its box. */
@@ -1192,4 +1290,57 @@
 .dc-slack-app {
   display: grid;
   gap: var(--hf-space-2);
+}
+
+/* A read table file's row count, its icon beside it. */
+.dc-rows-read {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.dc-rows-read svg {
+  flex: none;
+  color: var(--hf-muted);
+}
+
+/* A Copy button inside a guide's sentence (Helix's addresses): it sits on
+   the text's line without making that line taller than the others. */
+.dc-inline-copy.hf-btn {
+  height: 22px;
+  min-height: 0;
+  margin-block: -4px;
+  padding-inline: 6px;
+  vertical-align: baseline;
+}
+
+/* A guide's commands (connection-guides.tsx Code): the block, its Copy in
+   the top corner, clear of the first line's text. A guide's paragraphs,
+   lists and blocks are one rhythm apart. */
+.dc-code {
+  position: relative;
+  margin: 0 0 8px;
+}
+.connection-guide li .dc-code {
+  margin: 6px 0 0;
+}
+.dc-code pre {
+  margin: 0;
+  padding-right: 72px;
+}
+.dc-code .dc-code-copy {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+}
+
+/* A link inside a key panel's sentence (Snapshot's See recent syncs). */
+.dc-key-panels p a {
+  color: var(--hf-text-2);
+  text-decoration: underline;
+  text-decoration-color: var(--hf-border-strong);
+  text-underline-offset: 2px;
+}
+.dc-key-panels p a:hover {
+  color: var(--hf-text);
 }

@@ -1,0 +1,3 @@
+interface:
+  display_name: "Focus flow"
+  short_description: "Keyboard accessibility: focus that lands right, and announced, undoable keys for every common action"
