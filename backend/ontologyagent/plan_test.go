@@ -112,7 +112,7 @@ func TestPropose(t *testing.T) {
 		if err := json.Unmarshal([]byte(request), &req); err != nil {
 			t.Fatal(err)
 		}
-		if req.RequestID != "gen-plan" || req.Limits.MaxUSD != PlanMaxUSD || req.Split != nil || req.Draft.Goal != "Sales and signups" || req.Draft.UnitCap != 16 {
+		if req.RequestID != "gen-plan" || req.Limits.MaxUSD != minPlanUSD || req.Split != nil || req.Draft.Goal != "Sales and signups" || req.Draft.UnitCap != 16 {
 			t.Fatalf("request %s", request)
 		}
 		if plan, _ := req.Models["plan"].(map[string]any); plan["name"] != houseTurn().Draft.Name {
@@ -268,6 +268,56 @@ func TestPropose(t *testing.T) {
 			if f.Message != tc.message || f.Permanent != tc.permanent || f.Uncounted != tc.uncounted || f.Internal != tc.internal ||
 				string(result.Proposal) != tc.kept || len(h.agent.plans) != tc.calls || result.Plan != nil {
 				t.Fatalf("failure %+v, result %+v after %d calls", f, result, len(h.agent.plans))
+			}
+		})
+	}
+}
+
+// The agent prices a Plan call before it makes it, and refuses one over its
+// cap: the cap covers the widest plan on the draft model's own rates,
+// within what a whole draft may spend.
+func TestProposeCap(t *testing.T) {
+	// asked is what the agent prices a call over a prompt of bytes at
+	// (agent-server's plan::propose).
+	asked := func(r Rates, bytes uint64) float64 {
+		return float64(bytes/3*r.Input+16_384*r.Output) / 1e9
+	}
+	const widest = 400 << 10
+	refused := `{"status":"failed","error":"the plan's call would cost up to $15.18, over its $10.00 limit","usage":{"input":0,"cache_read":0,"cache_write":0,"output":0,"usd":0}}`
+	for _, tc := range []struct {
+		name    string
+		rates   Rates
+		affords uint64
+		max     float64
+		// hint is what a refused call's failure ends with.
+		hint string
+	}{
+		{name: "a free model", max: minPlanUSD, affords: widest},
+		{name: "a cheap model", rates: Rates{Input: 1_000, Output: 5_000}, max: minPlanUSD, affords: widest},
+		{name: "a dear model", rates: Rates{Input: 5_000, Output: 25_000}, max: 1.1, affords: widest},
+		{name: "an owner's higher rates", rates: Rates{Input: 30_000, Output: 120_000}, max: 6.1, affords: widest},
+		{name: "rates past a draft's cap", rates: Rates{Input: 75_000, Output: 300_000}, max: 10, affords: 40 << 10,
+			hint: ". Choose a less expensive model for drafting in Settings › AI models, or plan over fewer sources"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, gen := planHarness(t, func(string) (string, error) { return refused, nil })
+			h.ai.rates = tc.rates
+			_, err := h.generator.Propose(context.Background(), gen, 16, h.report)
+			if f := asFailure(t, err); !f.Permanent || f.Message != "the ontology agent could not propose a plan: the plan's call would cost up to $15.18, over its $10.00 limit"+tc.hint {
+				t.Fatalf("failure %q", f.Message)
+			}
+			var req struct {
+				Limits PlanLimits `json:"limits"`
+			}
+			if err := json.Unmarshal([]byte(h.agent.plans[0]), &req); err != nil {
+				t.Fatal(err)
+			}
+			got := req.Limits.MaxUSD
+			if got < asked(tc.rates, tc.affords) || got < minPlanUSD || got > tc.max {
+				t.Fatalf("capped at $%v: want at least $%v and at most $%v", got, asked(tc.rates, tc.affords), tc.max)
+			}
+			if reported := h.reported(); reported[0].MaxUSD != got {
+				t.Fatalf("reported a cap of $%v, sent $%v", reported[0].MaxUSD, got)
 			}
 		})
 	}

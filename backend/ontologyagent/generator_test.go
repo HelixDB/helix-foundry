@@ -109,6 +109,7 @@ const testKey = "sk-ant-api03-generator-sentinel-0123"
 type fakeDrafter struct {
 	mu        sync.Mutex
 	err       error
+	rates     Rates
 	providers [][]string
 }
 
@@ -119,7 +120,7 @@ func (d *fakeDrafter) Draft(_ context.Context, _ string, providers []string) (Dr
 	if d.err != nil {
 		return Draft{}, d.err
 	}
-	return Draft{Models: houseTurn(), Key: NewModelKey(testKey), Failure: func(_ context.Context, f ModelFailure) error {
+	return Draft{Models: houseTurn(), Key: NewModelKey(testKey), Rates: d.rates, Failure: func(_ context.Context, f ModelFailure) error {
 		return &ontologygen.Failure{Message: "the model failed: " + string(f), Permanent: f == ModelRefused}
 	}, CallFailure: func(c FailedCall) string { return fmt.Sprintf("the call failed: %s %d", c.Failure, c.HTTPStatus) }}, nil
 }
