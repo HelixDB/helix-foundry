@@ -896,6 +896,7 @@ const secretFields: Partial<Record<string, string>> = {
   google: "serviceAccountKey",
   bigquery: "serviceAccountKey",
   google_ads: "credentialsJson",
+  microsoft_ads: "credentialsJson",
   snowflake: "privateKey",
   salesforce: "consumerSecret",
   atlassian: "apiToken",
@@ -1008,6 +1009,8 @@ function responseConfig(
         ...settings.klaviyo,
       },
     };
+  if ("microsoftAds" in settings)
+    return { microsoftAds: { credentialsJson: "", ...settings.microsoftAds } };
   if ("googleAds" in settings)
     return { googleAds: { credentialsJson: "", ...settings.googleAds } };
   if ("amazonSeller" in settings)
@@ -2211,6 +2214,8 @@ export const dataRoutes: MockRoute[] = [
               const { url, auth } = JSON.parse(s.definitionJson);
               return JSON.stringify([new URL(url).origin, auth]);
             }
+            if ("microsoftAds" in settings)
+              return JSON.stringify([s.customerId, s.accountId]);
             return JSON.stringify([
               s.workspaceUrl,
               s.deploymentUrl,
@@ -2260,6 +2265,14 @@ export const dataRoutes: MockRoute[] = [
                 "a REST definition with a window can change only its request_limit, its allow_empty and the window's days; create a new REST connection for anything else",
               );
           }
+          if (
+            c.kind === "microsoft_ads" &&
+            target(tested.source.settings) !== target(c.source.settings)
+          )
+            return fail(
+              "INVALID_ARGUMENT",
+              "create a new connection to change the Microsoft Ads account",
+            );
           if (
             kept &&
             target(tested.source.settings) !== target(c.source.settings)

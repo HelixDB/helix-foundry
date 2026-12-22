@@ -323,6 +323,7 @@ export const kinds: MockKind[] = [
   { name: "klaviyo", displayName: "Klaviyo", requiresPro: false },
   { name: "meta_ads", displayName: "Meta Ads", requiresPro: false },
   { name: "google_ads", displayName: "Google Ads", requiresPro: false },
+  { name: "microsoft_ads", displayName: "Microsoft Ads", requiresPro: false },
   {
     name: "amazon_seller",
     displayName: "Amazon Seller Central",
@@ -398,6 +399,25 @@ const object = (
   columns,
   rows,
 });
+
+const microsoftAdsObjects = [
+  object(
+    "campaign_daily",
+    ["account_id", "campaign_id", "date"],
+    [
+      "account_id",
+      "campaign_id",
+      "campaign_name",
+      "date",
+      "currency_code",
+      "spend",
+      "impressions",
+      "clicks",
+      "conversions",
+    ],
+    90,
+  ),
+];
 
 const stripeObjects = [
   object(
@@ -12111,6 +12131,55 @@ export function prepare(
       return prepareMetaAds(raw, workspaceId);
     case "google_ads":
       return prepareGoogleAds(raw, workspaceId);
+    case "microsoft_ads": {
+      const clientId = String(raw.clientId || "")
+        .trim()
+        .toLowerCase();
+      const customerId = String(raw.customerId || "").trim();
+      const accountId = String(raw.accountId || "").trim();
+      const historyStart = String(raw.historyStart || "").trim();
+      if (
+        !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(clientId) ||
+        ![customerId, accountId].every(
+          (id) =>
+            /^[1-9][0-9]*$/.test(id) &&
+            BigInt(id) <= BigInt("9223372036854775807"),
+        )
+      ) {
+        return invalid(
+          "enter the Entra application ID and numeric Microsoft Advertising customer and account IDs",
+        );
+      }
+      const secret = String(raw.credentialsJson || "").trim();
+      try {
+        const grant = JSON.parse(secret);
+        if (
+          !["client_secret", "refresh_token", "developer_token"].every(
+            (key) =>
+              typeof grant?.[key] === "string" &&
+              /^[!-~]+$/.test(grant[key].trim()),
+          )
+        )
+          throw new Error();
+      } catch {
+        return invalid(
+          "enter the Microsoft Ads client secret, refresh token and developer token",
+        );
+      }
+      return {
+        kind,
+        settings: {
+          microsoftAds: {
+            clientId,
+            customerId,
+            accountId,
+            ...(historyStart ? { historyStart } : {}),
+          },
+        },
+        secret,
+        workspaceId,
+      };
+    }
     case "amazon_seller":
       return prepareAmazonSeller(raw, workspaceId);
     case "triple_whale":
@@ -12538,6 +12607,11 @@ export function discover(
   }
   if ("googleAds" in s)
     return discoverGoogleAds(s.googleAds, src.secret, forSync);
+  if ("microsoftAds" in s)
+    return {
+      discovery: apiDiscovery(microsoftAdsObjects, {}, () => true),
+      settings: s,
+    };
   if ("amazonSeller" in s) {
     const d = discoverAmazonSeller(s.amazonSeller, src.secret, forSync);
     return "code" in d ? d : { discovery: d, settings: s };
@@ -12986,6 +13060,7 @@ export function hint(src: Source) {
       : keyHint(src.secret, 0);
   }
   // The refresh token's prefix and last four characters, as
+  if (src.kind === "microsoft_ads") return "Microsoft Ads OAuth";
   // amazon_seller.go's Hint.
   if (src.kind === "amazon_seller") {
     const token = amazonSecretPair(src.secret).refreshToken;
@@ -13173,6 +13248,7 @@ export function syncTables(
           convex: convexTables.map((t) => object(t.name, "_id", [], t.rows)),
           shopify: shopifyTables(),
           meta_ads: metaAdsObjects,
+          microsoft_ads: microsoftAdsObjects,
           google_ads: googleAdsTables.map((t) =>
             object(t.name, t.key, t.columns, t.rows),
           ),

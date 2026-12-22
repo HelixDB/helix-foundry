@@ -163,6 +163,7 @@ describe("kinds and roles", () => {
       "klaviyo",
       "meta_ads",
       "google_ads",
+      "microsoft_ads",
       "amazon_seller",
       "triple_whale",
       "sevdesk",

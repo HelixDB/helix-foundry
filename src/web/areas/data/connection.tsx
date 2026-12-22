@@ -655,6 +655,17 @@ function details(
       },
     );
   }
+  if (config && "microsoftAds" in config) {
+    const m = config.microsoftAds;
+    items.push(
+      { label: "Manager customer ID", value: m.customerId || "", mono: true },
+      { label: "Advertiser account ID", value: m.accountId || "", mono: true },
+      {
+        label: "History from",
+        value: m.historyStart || "Last 90 settled days",
+      },
+    );
+  }
   if (config && "googleAds" in config) {
     const g = config.googleAds;
     items.push(

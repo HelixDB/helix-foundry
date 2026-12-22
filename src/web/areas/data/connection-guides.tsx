@@ -1608,6 +1608,50 @@ db.createUser({
       </li>
     </ol>
   ),
+  microsoft_ads: () => (
+    <ol>
+      <li>
+        Give the delegated Microsoft Advertising user the{" "}
+        <a
+          href="https://learn.microsoft.com/en-us/advertising/guides/account-hierarchy-permissions#user-roles-permissions"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Viewer role
+        </a>{" "}
+        on the advertiser account.
+      </li>
+      <li>
+        Register an{" "}
+        <a
+          href="https://learn.microsoft.com/en-us/advertising/guides/authentication-oauth-register"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Entra web app
+        </a>{" "}
+        with the redirect URI <code>http://localhost:31544</code> and obtain the
+        user's consent for <code>https://ads.microsoft.com/msads.manage</code>{" "}
+        and <code>offline_access</code>. Enter the client secret and the user's
+        refresh token.
+      </li>
+      <li>
+        Copy the{" "}
+        <a
+          href="https://learn.microsoft.com/en-us/advertising/guides/get-started#get-developer-token"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          production developer token
+        </a>{" "}
+        and the numeric customer and advertiser account IDs.
+      </li>
+      <li>
+        The default is 90 settled days, ending two days ago. Microsoft keeps 36
+        months of daily campaign reports.
+      </li>
+    </ol>
+  ),
   google_ads: (form) => {
     const oauth = form.kind === "google_ads" && form.auth === "oauth";
     return (

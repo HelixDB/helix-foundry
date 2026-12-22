@@ -1,0 +1,484 @@
+package connector
+
+import (
+	"archive/zip"
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/oauth2"
+)
+
+const (
+	microsoftAdsScope    = "https://ads.microsoft.com/msads.manage"
+	microsoftAdsPath     = "/Reporting/v13/GenerateReport/"
+	microsoftAdsZipLimit = 64 << 20
+	microsoftAdsCSVLimit = 256 << 20
+)
+
+// Microsoft Ads reads one account in monthly chunks without report segments.
+// A year at 100 campaigns/day is about 36,500 rows and 60 requests per sync
+// (assuming three polls per report); the default 90 days takes up to 20.
+// The full in-scope window is reread for late corrections. Rows the service
+// no longer reports inside it disappear on the next successful snapshot.
+type microsoftAdsKind struct {
+	base, login string
+	http, files *http.Client
+	pollEvery   time.Duration
+}
+
+type MicrosoftAdsSettings struct {
+	ClientID     string `json:"client_id"`
+	CustomerID   string `json:"customer_id"`
+	AccountID    string `json:"account_id"`
+	HistoryStart string `json:"history_start,omitempty"`
+}
+
+type microsoftAdsSecret struct {
+	ClientSecret   string `json:"client_secret"`
+	RefreshToken   string `json:"refresh_token"`
+	DeveloperToken string `json:"developer_token"`
+}
+
+func (*microsoftAdsKind) Name() string        { return "microsoft_ads" }
+func (*microsoftAdsKind) DisplayName() string { return "Microsoft Ads" }
+func (*microsoftAdsKind) Hint(string) string  { return "Microsoft Ads OAuth" }
+
+func microsoftAdsID(value string) bool {
+	id, err := strconv.ParseInt(value, 10, 64)
+	return err == nil && id > 0 && strconv.FormatInt(id, 10) == value
+}
+
+func microsoftAdsSettingsOf(raw json.RawMessage) (s MicrosoftAdsSettings, err error) {
+	if json.Unmarshal(raw, &s) != nil {
+		return s, invalid("enter Microsoft Ads settings")
+	}
+	s.ClientID = strings.ToLower(strings.TrimSpace(s.ClientID))
+	s.CustomerID, s.AccountID, s.HistoryStart = strings.TrimSpace(s.CustomerID), strings.TrimSpace(s.AccountID), strings.TrimSpace(s.HistoryStart)
+	if !entraGUIDRE.MatchString(s.ClientID) || !microsoftAdsID(s.CustomerID) || !microsoftAdsID(s.AccountID) {
+		return s, invalid("enter the Entra application ID and numeric Microsoft Advertising customer and account IDs")
+	}
+	return s, nil
+}
+
+func microsoftAdsCredentials(value string) (microsoftAdsSecret, error) {
+	var secret microsoftAdsSecret
+	if json.Unmarshal([]byte(value), &secret) != nil {
+		return secret, invalid("enter the Microsoft Ads client secret, refresh token and developer token")
+	}
+	for _, v := range []*string{&secret.ClientSecret, &secret.RefreshToken, &secret.DeveloperToken} {
+		*v = strings.TrimSpace(*v)
+		if *v == "" || strings.ContainsFunc(*v, func(r rune) bool { return r <= ' ' || r > '~' }) {
+			return secret, invalid("enter the Microsoft Ads client secret, refresh token and developer token")
+		}
+	}
+	return secret, nil
+}
+
+func (*microsoftAdsKind) Prepare(src Source) (json.RawMessage, error) {
+	s, err := microsoftAdsSettingsOf(src.Settings)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := s.window(time.Now()); err != nil {
+		return nil, err
+	}
+	if _, err := microsoftAdsCredentials(src.Secret); err != nil {
+		return nil, err
+	}
+	return json.Marshal(s)
+}
+
+func (*microsoftAdsKind) Target(raw json.RawMessage) (string, error) {
+	s, err := microsoftAdsSettingsOf(raw)
+	return s.CustomerID + "/" + s.AccountID, err
+}
+
+func (s MicrosoftAdsSettings) window(now time.Time) (time.Time, time.Time, error) {
+	today := now.UTC().Truncate(24 * time.Hour)
+	end := today.AddDate(0, 0, -2)
+	if s.HistoryStart == "" {
+		return end.AddDate(0, 0, -89), end, nil
+	}
+	start, err := time.Parse(time.DateOnly, s.HistoryStart)
+	if err != nil || start.After(end) {
+		return time.Time{}, time.Time{}, invalid("history start must be YYYY-MM-DD and at least two days ago")
+	}
+	return start, end, nil // already-stored rows before the retention floor stay
+}
+
+type microsoftAdsColumn struct {
+	field, column, kind string
+	nullable            bool
+}
+
+var microsoftAdsColumns = []microsoftAdsColumn{
+	{"AccountId", "account_id", "string", false},
+	{"CampaignId", "campaign_id", "string", false},
+	{"CampaignName", "campaign_name", "string", false},
+	{"TimePeriod", "date", "string", false},
+	{"CurrencyCode", "currency_code", "string", false},
+	{"Spend", "spend", "string", true},
+	{"Impressions", "impressions", "number", false},
+	{"Clicks", "clicks", "number", false},
+	{"ConversionsQualified", "conversions", "string", true},
+}
+
+func microsoftAdsTable() Table {
+	t := Table{Name: "campaign_daily", PrimaryKey: []string{"account_id", "campaign_id", "date"}}
+	for _, c := range microsoftAdsColumns {
+		t.Columns = append(t.Columns, Column{Name: c.column, Type: c.kind, Nullable: c.nullable})
+	}
+	return t
+}
+
+func (k *microsoftAdsKind) Discover(ctx context.Context, src Source) (Discovery, error) {
+	table := microsoftAdsTable()
+	if !src.ForSync {
+		c, err := k.client(src)
+		if err != nil {
+			return Discovery{}, err
+		}
+		_, end, err := c.settings.window(time.Now())
+		if err != nil {
+			return Discovery{}, err
+		}
+		err = c.read(ctx, end, end, func(row map[string]any) error {
+			if len(table.Preview) < 5 {
+				b, err := json.Marshal(row)
+				if err != nil {
+					return err
+				}
+				table.Preview = append(table.Preview, b)
+			}
+			return nil
+		})
+		if err != nil {
+			return Discovery{}, err
+		}
+	}
+	return Discovery{Tables: []Table{table}}, nil
+}
+
+func (k *microsoftAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
+	if table.Name != "campaign_daily" {
+		return table, invalid("Microsoft Ads has no such report")
+	}
+	c, err := k.client(src)
+	if err != nil {
+		return table, err
+	}
+	now := time.Now()
+	start, end, err := c.settings.window(now)
+	if err != nil {
+		return table, err
+	}
+	start = microsoftAdsLater(start, now.UTC().Truncate(24*time.Hour).AddDate(-3, 0, 1))
+	for from := start; !from.After(end); {
+		nextMonth := time.Date(from.Year(), from.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+		to := nextMonth.AddDate(0, 0, -1)
+		if to.After(end) {
+			to = end
+		}
+		if err := c.read(ctx, from, to, w.Write); err != nil {
+			return table, err
+		}
+		from = to.AddDate(0, 0, 1)
+	}
+	return table, keepUnwrittenBefore(w, start, "date")
+}
+
+func microsoftAdsLater(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+type microsoftAdsClient struct {
+	kind     *microsoftAdsKind
+	settings MicrosoftAdsSettings
+	secret   microsoftAdsSecret
+	oauth    oauth2.Config
+	token    *oauth2.Token
+}
+
+func (k *microsoftAdsKind) client(src Source) (*microsoftAdsClient, error) {
+	s, err := microsoftAdsSettingsOf(src.Settings)
+	if err != nil {
+		return nil, err
+	}
+	secret, err := microsoftAdsCredentials(src.Secret)
+	if err != nil {
+		return nil, err
+	}
+	return &microsoftAdsClient{kind: k, settings: s, secret: secret, oauth: oauth2.Config{
+		ClientID: s.ClientID, ClientSecret: secret.ClientSecret, Scopes: []string{microsoftAdsScope},
+		Endpoint: oauth2.Endpoint{TokenURL: k.login + "/common/oauth2/v2.0/token", AuthStyle: oauth2.AuthStyleInParams},
+	}, token: &oauth2.Token{RefreshToken: secret.RefreshToken}}, nil
+}
+
+func (c *microsoftAdsClient) access(ctx context.Context) error {
+	if c.token.AccessToken != "" && (c.token.Expiry.IsZero() || time.Until(c.token.Expiry) > entraTokenMargin) {
+		return nil
+	}
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, c.kind.http)
+	token, err := c.oauth.TokenSource(ctx, &oauth2.Token{RefreshToken: c.token.RefreshToken}).Token()
+	if err != nil {
+		var reply *oauth2.RetrieveError
+		if errors.As(err, &reply) && (reply.ErrorCode == "invalid_grant" || reply.ErrorCode == "invalid_client") {
+			return rejectedCredential(c.kind.DisplayName(), nil, "Microsoft rejected the delegated grant; check the app and renew consent")
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return refused(nil, "Microsoft Ads could not refresh its delegated access token")
+	}
+	c.token = token
+	return nil
+}
+
+func (c *microsoftAdsClient) call(ctx context.Context, action string, payload, out any) error {
+	poll := action == "Poll"
+	for attempt := 0; ; attempt++ {
+		if err := c.access(ctx); err != nil {
+			return err
+		}
+		endpoint := c.kind.base + microsoftAdsPath + action
+		header := make(http.Header)
+		header.Set("Authorization", "Bearer "+c.token.AccessToken)
+		header.Set("CustomerId", c.settings.CustomerID)
+		header.Set("CustomerAccountId", c.settings.AccountID)
+		header.Set("DeveloperToken", c.secret.DeveloperToken)
+		var status int
+		var data []byte
+		var err error
+		if poll {
+			body, encodeErr := json.Marshal(payload)
+			if encodeErr != nil {
+				return encodeErr
+			}
+			header.Set("Content-Type", "application/json")
+			status, _, data, err = fetchLimited(ctx, c.kind.http, time.Minute, nil, func() (*http.Request, error) {
+				req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
+				if err != nil {
+					return nil, err
+				}
+				req.Header = header.Clone()
+				readOnly(req)
+				return req, nil
+			})
+		} else {
+			// A refused or interrupted Submit is not replayed: the service
+			// can already have allocated a job and does not deduplicate it.
+			status, data, err = postJSON(ctx, c.kind.http, endpoint, header, payload)
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return refused(nil, "Microsoft Ads report %s could not be reached", action)
+		}
+		if poll && status == http.StatusUnauthorized && attempt == 0 {
+			c.token.AccessToken = ""
+			continue
+		}
+		switch status {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return rejectedCredential(c.kind.DisplayName(), nil, "Microsoft Ads refused report %s (HTTP %d); check account access and developer token", action, status)
+		case http.StatusOK:
+			if json.Unmarshal(data, out) != nil {
+				return refused(nil, "Microsoft Ads returned invalid report %s JSON", action)
+			}
+			return nil
+		default:
+			return refused(nil, "Microsoft Ads report %s failed (HTTP %d)", action, status)
+		}
+	}
+}
+
+func microsoftAdsDate(t time.Time) map[string]int {
+	return map[string]int{"Year": t.Year(), "Month": int(t.Month()), "Day": t.Day()}
+}
+
+func (c *microsoftAdsClient) read(ctx context.Context, start, end time.Time, write func(map[string]any) error) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	cols := make([]string, 0, len(microsoftAdsColumns))
+	for _, col := range microsoftAdsColumns {
+		cols = append(cols, col.field)
+	}
+	payload := map[string]any{
+		"Type": "CampaignPerformanceReportRequest", "Aggregation": "Daily",
+		"Format": "Csv", "FormatVersion": "2.0", "ExcludeColumnHeaders": false,
+		"ExcludeReportFooter": true, "ExcludeReportHeader": true, "ReturnOnlyCompleteData": true,
+		"Columns": cols, "Scope": map[string]any{"AccountIds": []string{c.settings.AccountID}},
+		"Time": map[string]any{"CustomDateRangeStart": microsoftAdsDate(start), "CustomDateRangeEnd": microsoftAdsDate(end)},
+	}
+	var job struct{ ReportRequestId string }
+	if err := c.call(ctx, "Submit", map[string]any{"ReportRequest": payload}, &job); err != nil {
+		return err
+	}
+	if job.ReportRequestId == "" || len(job.ReportRequestId) > 40 {
+		return refused(nil, "Microsoft Ads returned no valid report request ID")
+	}
+	for {
+		var out struct {
+			ReportRequestStatus struct {
+				Status            string
+				ReportDownloadUrl string
+			}
+		}
+		if err := c.call(ctx, "Poll", job, &out); err != nil {
+			return err
+		}
+		status := out.ReportRequestStatus
+		switch status.Status {
+		case "Success":
+			if status.ReportDownloadUrl == "" {
+				return nil
+			} // documented no data
+			return c.download(ctx, status.ReportDownloadUrl, start, end, write)
+		case "Pending":
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(c.kind.pollEvery):
+			}
+		default:
+			return refused(nil, "Microsoft Ads could not generate the campaign report")
+		}
+	}
+}
+
+func (c *microsoftAdsClient) download(ctx context.Context, target string, start, end time.Time, write func(map[string]any) error) error {
+	u, err := url.Parse(target)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return refused(nil, "Microsoft Ads returned an invalid report download URL")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return refused(nil, "Microsoft Ads returned an invalid report download URL")
+	}
+	res, err := c.kind.files.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return refused(nil, "Microsoft Ads report download could not be reached")
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return refused(nil, "Microsoft Ads report download failed (HTTP %d)", res.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, microsoftAdsZipLimit+1))
+	if err != nil {
+		return refused(nil, "Microsoft Ads report download was interrupted")
+	}
+	if len(data) > microsoftAdsZipLimit {
+		return tableLimit(nil, "Microsoft Ads campaign_daily ZIP exceeds 64 MiB")
+	}
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil || len(z.File) != 1 || z.File[0].FileInfo().IsDir() {
+		return refused(nil, "Microsoft Ads campaign report is not a single-file ZIP")
+	}
+	if z.File[0].UncompressedSize64 > microsoftAdsCSVLimit {
+		return tableLimit(nil, "Microsoft Ads campaign_daily CSV exceeds 256 MiB")
+	}
+	file, err := z.File[0].Open()
+	if err != nil {
+		return refused(nil, "Microsoft Ads campaign report cannot be unzipped")
+	}
+	defer file.Close()
+	return c.csv(ctx, file, start, end, write)
+}
+
+var microsoftAdsDecimal = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
+var microsoftAdsCurrency = regexp.MustCompile(`^[A-Z]{3}$`)
+
+func (c *microsoftAdsClient) csv(ctx context.Context, file io.Reader, start, end time.Time, write func(map[string]any) error) error {
+	buffer := bufio.NewReader(file)
+	if bom, _ := buffer.Peek(3); string(bom) == "\uFEFF" {
+		buffer.Discard(3)
+	}
+	reader := csv.NewReader(buffer)
+	reader.ReuseRecord = true
+	header, err := reader.Read()
+	if err != nil || len(header) != len(microsoftAdsColumns) {
+		return refused(nil, "Microsoft Ads report is missing the requested CSV columns")
+	}
+	order := make([]microsoftAdsColumn, len(header))
+	for _, col := range microsoftAdsColumns {
+		i := -1
+		for j, h := range header {
+			if h == col.field {
+				i = j
+				break
+			}
+		}
+		if i == -1 {
+			return refused(nil, "Microsoft Ads report is missing CSV column %s", col.field)
+		}
+		order[i] = col
+	}
+	keys := map[[2]string]struct{}{}
+	for line := 2; ; line++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		record, err := reader.Read()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return refused(nil, "Microsoft Ads report CSV is invalid at row %d", line)
+		}
+		row := make(map[string]any, len(record))
+		for i, col := range order {
+			v := record[i]
+			valid := utf8.ValidString(v) && !strings.ContainsRune(v, 0)
+			var value any = v
+			switch {
+			case col.nullable && (v == "" || v == "--"):
+				value = nil
+			case col.field == "AccountId":
+				valid = v == c.settings.AccountID
+			case col.field == "CampaignId":
+				valid = microsoftAdsID(v)
+			case col.field == "TimePeriod":
+				date, err := time.Parse(time.DateOnly, v)
+				valid = err == nil && !date.Before(start) && !date.After(end)
+			case col.field == "CurrencyCode":
+				valid = microsoftAdsCurrency.MatchString(v)
+			case col.kind == "number":
+				n, err := strconv.ParseInt(v, 10, 64)
+				valid, value = err == nil && n >= 0, n
+			case col.nullable:
+				valid = microsoftAdsDecimal.MatchString(v)
+			}
+			if !valid {
+				return refused(nil, "Microsoft Ads report has invalid %s at row %d", col.field, line)
+			}
+			row[col.column] = value
+		}
+		key := [2]string{row["campaign_id"].(string), row["date"].(string)}
+		if _, exists := keys[key]; exists {
+			return refused(nil, "Microsoft Ads report repeats a campaign/day at row %d", line)
+		}
+		keys[key] = struct{}{}
+		if err := write(row); err != nil {
+			return err
+		}
+	}
+}

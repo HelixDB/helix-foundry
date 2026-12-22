@@ -2015,6 +2015,29 @@ func TestMetaAdsConnectorConfig(t *testing.T) {
 	}
 }
 
+func TestMicrosoftAdsConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	want := &foundryv1.MicrosoftAdsConnectorConfig{
+		ClientId: "01234567-89ab-cdef-0123-456789abcdef", CustomerId: "101", AccountId: "202", HistoryStart: "2025-01-01",
+	}
+	input := proto.CloneOf(want)
+	input.CredentialsJson = `{"client_secret":"fixture-client","refresh_token":"fixture-refresh","developer_token":"fixture-developer"}`
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MicrosoftAds{
+		MicrosoftAds: input,
+	}})
+	if err != nil || kind.Name() != "microsoft_ads" || secretless || src.Secret != input.CredentialsJson {
+		t.Fatalf("Microsoft Ads credential did not reach the connector: %v", err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := configToProto(kind.Name(), settings)
+	if err != nil || !proto.Equal(out.GetMicrosoftAds(), want) {
+		t.Fatal("returned configuration did not match the non-secret settings")
+	}
+}
+
 // A Google Ads connector stores its manager account, its accounts as
 // 10 digits and its first day of history; the credential never comes back.
 func TestGoogleAdsConnectorConfig(t *testing.T) {

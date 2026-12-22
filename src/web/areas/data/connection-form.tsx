@@ -2395,6 +2395,82 @@ export function ConnectionForm({
             shopifyMoved={shopifyMoved}
           />
         )}
+        {form.kind === "microsoft_ads" && (
+          <>
+            <label className="span2">
+              Entra application (client) ID
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                value={form.clientId}
+                onChange={(e) => update("clientId", e.target.value)}
+              />
+            </label>
+            <label>
+              Manager customer ID
+              <input
+                required
+                inputMode="numeric"
+                pattern="[1-9][0-9]*"
+                readOnly={editing}
+                value={form.customerId}
+                onChange={(e) => update("customerId", e.target.value)}
+              />
+            </label>
+            <label>
+              Advertiser account ID
+              <input
+                required
+                inputMode="numeric"
+                pattern="[1-9][0-9]*"
+                readOnly={editing}
+                value={form.accountId}
+                onChange={(e) => update("accountId", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              First day of history (optional)
+              <input
+                type="date"
+                value={form.historyStart}
+                onChange={(e) => update("historyStart", e.target.value)}
+              />
+            </label>
+            {(
+              [
+                ["clientSecret", "Client secret"],
+                ["refreshToken", "Refresh token"],
+                ["developerToken", "Developer token"],
+              ] as const
+            ).map(([field, label]) => (
+              <label key={field}>
+                {label}
+                <input
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  {...(field === "clientSecret" ? keyFocus : {})}
+                  required={
+                    credentialRequired ||
+                    !!(
+                      form.clientSecret ||
+                      form.refreshToken ||
+                      form.developerToken
+                    )
+                  }
+                  placeholder={
+                    secretHint
+                      ? "Leave all three blank to keep credentials"
+                      : undefined
+                  }
+                  value={form[field]}
+                  onChange={(e) => update(field, e.target.value)}
+                />
+              </label>
+            ))}
+          </>
+        )}
         {form.kind === "google_ads" && (
           <>
             <div className="span2">
