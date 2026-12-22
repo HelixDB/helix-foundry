@@ -788,6 +788,14 @@ type GraphConfig struct {
 	// Apply makes a refresh bring the current load up to date in place,
 	// writing only what changed; off, every refresh builds a new load.
 	Apply bool `koanf:"apply"`
+	// RemapInPlace lets a subgraph reload (ReloadFoundryLoad with a
+	// version_id) move the current load in place to the ontology's current
+	// version, when that differs from the load's only inside the subgraphs
+	// reloaded (engine contract 4.50.0's remap;
+	// HELIX_FOUNDRY__GRAPH__REMAP_IN_PLACE). Off by default: a person loads
+	// the new version in full. It needs foundry.ontology.split_subgraphs,
+	// which every subgraph reload does.
+	RemapInPlace bool `koanf:"remap_in_place"`
 	// RebuildEvery is how long a load is applied to before an apply that
 	// brings it up to date queues a full load of the same snapshots, which is
 	// compared with it: drift is what applies left unlike a fresh load.
@@ -2464,6 +2472,9 @@ func (c *Config) Validate(roles Roles) error {
 		if err := check(); err != nil {
 			return err
 		}
+	}
+	if f.Graph.RemapInPlace && !f.Ontology.SplitSubgraphs {
+		return fmt.Errorf("foundry.graph.remap_in_place needs foundry.ontology.split_subgraphs")
 	}
 	if f.Events.MaxExtracted > f.Documents.MaxPerStream {
 		return fmt.Errorf("foundry.events.max_extracted is %d; it must be at most foundry.documents.max_per_stream (%d), the most a stream keeps",

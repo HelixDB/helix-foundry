@@ -20,3 +20,10 @@ written):
 
 revise-refused-split.json is contract 4.47.0's refused partition (the L2
 contract's section 3.4): six `Validation` findings, each with its `boundary`.
+
+subgraph_cases.json is the engine's case table of subgraphs
+(crates/agent/tests/fixtures/subgraph_cases.json), copied as it is: each
+`files` entry's `layout` (null for a whole version) or `findings`.
+ReadSubgraphMembers is held to every file of it (subgraphs_test.go), as the
+site's port is (tests/unit/subgraphs.test.ts). `ONTOLOGY_REPO=<engine checkout>
+scripts/sync-contract.sh` copies it again, and the site's copy from it.

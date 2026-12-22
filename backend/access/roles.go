@@ -334,6 +334,7 @@ var uses = map[string]Use{
 	foundryv1.FoundryService_SetCurrentFoundryLoad_FullMethodName:     EditOf(AreaOntologies),
 	foundryv1.FoundryService_DeleteFoundryLoad_FullMethodName:         EditOf(AreaOntologies),
 	foundryv1.FoundryService_CancelFoundryLoad_FullMethodName:         EditOf(AreaOntologies),
+	foundryv1.FoundryService_ReloadFoundryLoad_FullMethodName:         EditOf(AreaOntologies),
 	foundryv1.FoundryService_StopFoundryLoadEnrichment_FullMethodName: EditOf(AreaOntologies),
 	foundryv1.FoundryService_ResearchFoundryCompany_FullMethodName:    EditOf(AreaOntologies),
 	foundryv1.FoundryService_DraftFoundryGoal_FullMethodName:          EditOf(AreaOntologies),

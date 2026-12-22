@@ -1749,7 +1749,8 @@
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_CREATED",
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED",
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN",
-              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED"
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -2082,7 +2083,8 @@
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_CREATED",
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED",
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN",
-              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED"
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -5774,6 +5776,58 @@
             "required": true,
             "schema": {
               "$ref": "#/definitions/FoundryServiceCancelFoundryLoadBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads/{id}:reload": {
+      "post": {
+        "summary": "Subgraph reload (behind foundry.ontology.split_subgraphs; a remap also\nbehind foundry.graph.remap_in_place): brings subgraphs of the current\nload up to date in place.",
+        "operationId": "FoundryService_ReloadFoundryLoad",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryLoadResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "description": "The current load.",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceReloadFoundryLoadBody"
             }
           }
         ],
@@ -9876,6 +9930,27 @@
       "type": "object",
       "description": "RefreshFoundryAgentActionRequest prepares the caller's expired (or\nprepared) action again as the caller, with no model call."
     },
+    "FoundryServiceReloadFoundryLoadBody": {
+      "type": "object",
+      "properties": {
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "1 to 16 distinct subgraphs the version declares."
+        },
+        "versionId": {
+          "type": "string",
+          "description": "The ontology's current version, for a remap; unset (or the load's own)\nreloads at the load's version."
+        },
+        "clientToken": {
+          "type": "string",
+          "description": "1 to 64 characters; a retry with it returns the same reload."
+        }
+      },
+      "description": "ReloadFoundryLoadRequest brings subgraphs of the ontology's current load\nup to their tables' newest snapshots, every other table as the load holds\nit, in place: a reload job (kind reload) diffs them into the load, then\nreads the documents the load waits for. With version_id, the ontology's\ncurrent version, it also moves the load in place to that version when it\ndiffers from the load's only inside them (a remap; foundry.graph.\nremap_in_place). Each subgraph's status is the load's subgraphs.\nFAILED_PRECONDITION while reloading a subgraph is off, for a load that\nisn't the current one or isn't ready or partial, while a job of the\nontology is live, and for a version that can't be reloaded (its words say\nwhy: declares no subgraphs, enriches people, a table never synced or a\nsnapshot the load doesn't hold, ...); INVALID_ARGUMENT for a selection of\nno subgraphs, more than 16, one named twice, one the version doesn't\ndeclare, or a client_token another job used. The same client_token\nreturns the load the reload it queued writes."
+    },
     "FoundryServiceResearchFoundryCompanyBody": {
       "type": "object",
       "properties": {
@@ -13228,7 +13303,8 @@
         "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_CREATED",
         "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED",
         "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN",
-        "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED"
+        "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED",
+        "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED"
       ],
       "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED",
       "description": "FoundryAuditAction is what an audit event records: one value per kind of\nchange, named by its stored key (FOUNDRY_AUDIT_ACTION_ and the key in\ncapitals). Values are only ever added, never renumbered or renamed: a\nstored key outlives the release that wrote it. A key this release doesn't\nknow reads as UNSPECIFIED."
@@ -15016,11 +15092,18 @@
         },
         "kind": {
           "type": "string",
-          "description": "load, extract, apply, delete or resend (a person's decisions applied to\nthe load: approved claims' documents sent again from their saved\nextractions, and the load's value decisions)."
+          "description": "load, extract, apply, delete, resend (a person's decisions applied to\nthe load: approved claims' documents sent again from their saved\nextractions, and the load's value decisions) or reload (subgraphs of\nthe current load brought up to date in place, subgraphs naming them)."
         },
         "loadId": {
           "type": "string",
           "description": "The load it writes or deletes."
+        },
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "A reload's subgraphs, in name order; empty for every other kind."
         }
       },
       "description": "FoundryGraphJob is one job on an ontology's database: a load job creates a\nload (whose id is its own) from a version's tables, then the documents; an\nextract adds documents to a load; a delete removes one."
@@ -15522,6 +15605,18 @@
             "$ref": "#/definitions/v1FoundryLoadConnector"
           },
           "description": "How fresh each connector behind its sources is, one entry per connector\nin the order its sources first name it. Only GetFoundryLoad fills it,\nas it does document_sets. A grantee's names only the connectors of the\ntables its grants let it read, as its sources name only those tables. A\ndeleted connector has no entry."
+        },
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryLoadSubgraph"
+          },
+          "description": "The current load's subgraphs when its version declares them and the\ndeployment splits ontologies (foundry.ontology.split_subgraphs), in name\norder: where each stands, and whether it can be reloaded\n(ReloadFoundryLoad). Empty otherwise, on every other load, and for a\ngrantee."
+        },
+        "remapVersionId": {
+          "type": "string",
+          "description": "The ontology's current version, when this is the current load, its\nversion differs, both declare subgraphs and moving a load in place is on\n(foundry.graph.remap_in_place): ReloadFoundryLoad with it as version_id\nremaps the load. Unset otherwise, and for a grantee."
         }
       },
       "description": "FoundryLoad is one write of an approved version into an ontology's\ndatabase. Its id is the id of the load job that creates it, and every node\nand edge it writes carries that id as foundry_load, so loads of different\nversions sit side by side. Foundry keeps the current load, one ready or\npartial load to roll back to (at the end of the job that made a new load\ncurrent, the one it replaced; at any other job's end, the newest) and the\nnewest others, five in all, and deletes the rest in the background."
@@ -15830,6 +15925,81 @@
         }
       },
       "description": "FoundryLoadSource is the snapshot of one synced table a load holds."
+    },
+    "v1FoundryLoadSubgraph": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/v1FoundryLoadSubgraphStatus"
+        },
+        "jobId": {
+          "type": "string",
+          "description": "The covering job (for reloading, the live one)."
+        },
+        "jobKind": {
+          "type": "string",
+          "description": "load, apply or reload."
+        },
+        "loadedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Ready and partial: when the covering job ended."
+        },
+        "error": {
+          "type": "string",
+          "description": "Failed only: the covering job's error."
+        },
+        "tables": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The connector tables its mappings read, and how many of them have a\nnewer snapshot than the load holds."
+        },
+        "tablesBehind": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "documentsWaiting": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Its routes' documents the load waits for: never read, or owed a read\nagain by a remap."
+        },
+        "sharedWith": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The other subgraphs whose mappings read one of its tables: a reload of\nit diffs their streams of those too."
+        },
+        "blocked": {
+          "type": "string",
+          "description": "Why it can't be reloaded now, in words; unset when it can."
+        },
+        "unsettled": {
+          "type": "string",
+          "format": "uint64",
+          "description": "Rows the covering job's Ingest left waiting for entities another\nsubgraph removed."
+        },
+        "refreshLoadId": {
+          "type": "string",
+          "description": "Failed after it may have written: the full load Helix queued in its\nplace."
+        }
+      },
+      "description": "FoundryLoadSubgraph is one subgraph of the current load."
+    },
+    "v1FoundryLoadSubgraphStatus": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_LOAD_SUBGRAPH_STATUS_UNSPECIFIED",
+        "FOUNDRY_LOAD_SUBGRAPH_STATUS_READY",
+        "FOUNDRY_LOAD_SUBGRAPH_STATUS_PARTIAL",
+        "FOUNDRY_LOAD_SUBGRAPH_STATUS_FAILED",
+        "FOUNDRY_LOAD_SUBGRAPH_STATUS_RELOADING"
+      ],
+      "default": "FOUNDRY_LOAD_SUBGRAPH_STATUS_UNSPECIFIED",
+      "description": "FoundryLoadSubgraphStatus is where one subgraph of the current load\nstands, by the newest job that covers it (a reload selecting it, or a\nload or apply job, which covers every subgraph).\n\n - FOUNDRY_LOAD_SUBGRAPH_STATUS_READY: That job wrote it, and no document of its routes waits.\n - FOUNDRY_LOAD_SUBGRAPH_STATUS_PARTIAL: That job wrote it, but documents of its routes still wait to be read.\n - FOUNDRY_LOAD_SUBGRAPH_STATUS_FAILED: That job failed.\n - FOUNDRY_LOAD_SUBGRAPH_STATUS_RELOADING: A live job of the load covers it."
     },
     "v1FoundryLoadUnread": {
       "type": "object",

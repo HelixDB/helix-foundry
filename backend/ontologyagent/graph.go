@@ -54,17 +54,105 @@ type IngestRequest struct {
 	Sources   []Source `json:"sources"`
 	ChunkRows uint64   `json:"chunk_rows"`
 	// Reload is how a load that already exists is treated: ReloadDiff brings
-	// it up to Sources in place, writing only what changed. Empty refuses.
+	// it up to Sources in place, writing only what changed, and ReloadRemap
+	// moves it to OntologyVersion first. Nil (left out) refuses one.
 	Reload Reload `json:"reload,omitempty"`
 }
 
-// Reload is what Ingest does with a load the database already holds.
-type Reload string
+// Reload is what Ingest does with a load the database already holds:
+// ReloadDiff or ReloadRemap, the only types that implement it.
+type Reload interface {
+	json.Marshaler
+	reload()
+}
 
 // ReloadDiff diffs each stream against what the load holds by row key and
 // row hash: unchanged streams are skipped, changed rows retracted and
 // written again, and removed rows retracted with what they alone supported.
-const ReloadDiff Reload = "diff"
+type ReloadDiff struct{}
+
+// ReloadRemap moves a split load in place from the version its marker
+// records (From, with that version's files) to the request's, reloading
+// only Subgraphs, then diffs it as ReloadDiff does (contract 4.50.0). The
+// engine judges first whether the change stays inside Subgraphs and destroys
+// nothing (IngestNotConfined otherwise), then moves the marker and says so
+// (MarkerMovedEvent) before it writes anything else. From may be the
+// request's own version on a retry after the move.
+type ReloadRemap struct {
+	From             model.LoadLabel
+	FromOntologyTOML string
+	FromMappingsTOML string
+	// Subgraphs are 1 to model.MaxSubgraphs distinct names the request's
+	// ontology declares.
+	Subgraphs []string
+}
+
+func (ReloadDiff) reload()  {}
+func (ReloadRemap) reload() {}
+
+// MarshalJSON writes "diff".
+func (ReloadDiff) MarshalJSON() ([]byte, error) { return []byte(`"diff"`), nil }
+
+// MarshalJSON writes {"remap": {...}}, refusing a selection the engine
+// refuses: none, more than model.MaxSubgraphs, or a name twice.
+func (r ReloadRemap) MarshalJSON() ([]byte, error) {
+	if len(r.Subgraphs) == 0 || len(r.Subgraphs) > model.MaxSubgraphs {
+		return nil, fmt.Errorf("a remap reloads 1 to %d subgraphs, not %d", model.MaxSubgraphs, len(r.Subgraphs))
+	}
+	sorted := slices.Clone(r.Subgraphs)
+	slices.Sort(sorted)
+	if len(slices.Compact(sorted)) != len(r.Subgraphs) {
+		return nil, errors.New("a remap names a subgraph twice")
+	}
+	type remap struct {
+		FromVersion      model.LoadLabel `json:"from_version"`
+		FromOntologyTOML string          `json:"from_ontology_toml"`
+		FromMappingsTOML string          `json:"from_mappings_toml"`
+		Subgraphs        []string        `json:"subgraphs"`
+	}
+	return json.Marshal(struct {
+		Remap remap `json:"remap"`
+	}{remap{r.From, r.FromOntologyTOML, r.FromMappingsTOML, sorted}})
+}
+
+// MarkerMovedEvent is an Ingest's "marker_moved" event (contract 4.50.0): a
+// remap moved the load's marker from FromVersion to ToVersion, the
+// request's, before it wrote anything else, or found it there (Already, a
+// retry's). ReextractRoutes are the routes whose documents the caller sends
+// to Extract again, in either version (a route added, changed or removed, or
+// one that writes a changed item); SweptTypes the types whose rule breaks
+// the run sweeps again. The engine goes on without waiting for the caller.
+type MarkerMovedEvent struct {
+	FromVersion     model.LoadLabel `json:"from_version"`
+	ToVersion       model.LoadLabel `json:"to_version"`
+	Already         bool            `json:"already"`
+	ReextractRoutes []string        `json:"reextract_routes"`
+	SweptTypes      []string        `json:"swept_types"`
+}
+
+// DecodeMarkerMovedEvent reads a "marker_moved" event, refusing one that
+// lacks a field the contract requires.
+func DecodeMarkerMovedEvent(data []byte) (MarkerMovedEvent, error) {
+	var raw struct {
+		Event           string           `json:"event"`
+		FromVersion     *model.LoadLabel `json:"from_version"`
+		ToVersion       *model.LoadLabel `json:"to_version"`
+		Already         *bool            `json:"already"`
+		ReextractRoutes *[]string        `json:"reextract_routes"`
+		SweptTypes      *[]string        `json:"swept_types"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return MarkerMovedEvent{}, fmt.Errorf("read marker_moved event: %w", err)
+	}
+	if raw.Event != "marker_moved" || raw.FromVersion == nil || raw.ToVersion == nil || raw.Already == nil ||
+		raw.ReextractRoutes == nil || raw.SweptTypes == nil {
+		return MarkerMovedEvent{}, errors.New("a marker_moved event lacks what the contract requires")
+	}
+	return MarkerMovedEvent{
+		FromVersion: *raw.FromVersion, ToVersion: *raw.ToVersion, Already: *raw.Already,
+		ReextractRoutes: *raw.ReextractRoutes, SweptTypes: *raw.SweptTypes,
+	}, nil
+}
 
 // MediaType is how a document's text is written, for Extract.
 type MediaType string
@@ -336,7 +424,66 @@ const (
 	// IngestPositionMismatch is a changes source whose from_seq isn't where
 	// the load holds its stream; nothing was written for those streams.
 	IngestPositionMismatch IngestStatus = "position_mismatch"
+	// IngestNotConfined is a ReloadRemap whose change reaches past its
+	// subgraphs, or destroys what the load holds (contract 4.50.0): nothing
+	// was read or written, and Unconfined says why.
+	IngestNotConfined IngestStatus = "not_confined"
 )
+
+// UnconfinedKind is what keeps a remap's change from staying inside its
+// subgraphs (contract 4.50.0's UnconfinedKind).
+type UnconfinedKind string
+
+const (
+	// UnconfinedOutsideSelection is a subgraph the remap didn't select that
+	// the change reaches: selected too, the remap may confine.
+	UnconfinedOutsideSelection UnconfinedKind = "outside_selection"
+	UnconfinedTypeRemoved      UnconfinedKind = "type_removed"
+	UnconfinedLinkRemoved      UnconfinedKind = "link_removed"
+	UnconfinedKeyChanged       UnconfinedKind = "key_changed"
+	UnconfinedNamesChanged     UnconfinedKind = "names_changed"
+	UnconfinedIdentifiers      UnconfinedKind = "identifiers_changed"
+	UnconfinedPropRemoved      UnconfinedKind = "prop_removed"
+	UnconfinedPropRetyped      UnconfinedKind = "prop_retyped"
+	UnconfinedLinkEnds         UnconfinedKind = "link_ends_changed"
+	UnconfinedUses             UnconfinedKind = "uses_changed"
+	UnconfinedExports          UnconfinedKind = "exports_changed"
+	UnconfinedSubgraphAdded    UnconfinedKind = "subgraph_added"
+	UnconfinedSubgraphRemoved  UnconfinedKind = "subgraph_removed"
+	UnconfinedEnrichment       UnconfinedKind = "enrichment"
+	UnconfinedMappingHeader    UnconfinedKind = "mapping_header"
+	UnconfinedOther            UnconfinedKind = "other"
+)
+
+// unconfinedKinds are every kind the contract names.
+var unconfinedKinds = []UnconfinedKind{
+	UnconfinedOutsideSelection, UnconfinedTypeRemoved, UnconfinedLinkRemoved, UnconfinedKeyChanged, UnconfinedNamesChanged,
+	UnconfinedIdentifiers, UnconfinedPropRemoved, UnconfinedPropRetyped, UnconfinedLinkEnds, UnconfinedUses, UnconfinedExports,
+	UnconfinedSubgraphAdded, UnconfinedSubgraphRemoved, UnconfinedEnrichment, UnconfinedMappingHeader, UnconfinedOther,
+}
+
+// Unconfined is one reason a remap needs a full load: its kind, the item as a
+// dotted path of its table ("types.Invoice.props.amount_usd"), and the
+// subgraph it is homed in, nil for an item homed in none.
+type Unconfined struct {
+	Kind     UnconfinedKind `json:"kind"`
+	Item     string         `json:"item"`
+	Subgraph *string        `json:"subgraph"`
+}
+
+// Settled is what a ReloadDiff or ReloadRemap did beyond the rows that
+// changed (contract 4.50.0): rows staged again for what changed around them
+// over its rounds, facts and entities left without evidence and deleted,
+// and Unsettled, rows still waiting when settling ran out of rounds, which
+// the next apply or a new load states. Zeros for a load, and for a result
+// before 4.50.0.
+type Settled struct {
+	Restaged        uint64 `json:"restaged"`
+	Rounds          uint64 `json:"rounds"`
+	FactsDeleted    uint64 `json:"facts_deleted"`
+	EntitiesDeleted uint64 `json:"entities_deleted"`
+	Unsettled       uint64 `json:"unsettled"`
+}
 
 // AppliedStream is what a ReloadDiff did to one stream the request named:
 // zero counts for a stream it skipped as unchanged.
@@ -367,7 +514,8 @@ type SourceChange struct {
 
 // IngestResult is how an Ingest ended (schema/ingest_result.json). Which
 // fields are set follows Status: Report for done and cancelled, with Applied
-// for a done ReloadDiff; StoredVersion for load_mismatch, Label for
+// and Settled for a done ReloadDiff or ReloadRemap; Unconfined for
+// not_confined; StoredVersion for load_mismatch, Label for
 // indexes_pending, Streams for sources_changed, Errors for invalid_mappings,
 // Source for source_unavailable, Mapping, Pass, Chunk and Error for
 // outcome_unknown, Error for store_failed, Reason and Unsupported for
@@ -388,6 +536,8 @@ type IngestResult struct {
 	Reason        string
 	Unsupported   []string
 	Positions     []StoredPosition
+	Settled       Settled
+	Unconfined    []Unconfined
 }
 
 // DecodeIngestResult reads a result, refusing one whose status this contract
@@ -409,6 +559,8 @@ func DecodeIngestResult(data []byte) (IngestResult, error) {
 		Pass    *string         `json:"pass"`
 		Chunk   *uint32         `json:"chunk"`
 		Error   *string         `json:"error"`
+		Settled *Settled        `json:"settled"`
+		Why     *[]Unconfined   `json:"why"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return IngestResult{}, fmt.Errorf("read ingest result: %w", err)
@@ -422,6 +574,17 @@ func DecodeIngestResult(data []byte) (IngestResult, error) {
 	case IngestDone, IngestCancelled:
 		missing = len(raw.Report) == 0 || raw.Report[0] != '{'
 		r.Applied = raw.Applied
+		// The contract's default: a result before 4.50.0 has none.
+		if raw.Settled != nil {
+			r.Settled = *raw.Settled
+		}
+	case IngestNotConfined:
+		missing = raw.Why == nil || len(*raw.Why) == 0 || slices.ContainsFunc(*raw.Why, func(u Unconfined) bool {
+			return !slices.Contains(unconfinedKinds, u.Kind) || u.Item == ""
+		})
+		if !missing {
+			r.Unconfined = *raw.Why
+		}
 	case IngestLoadMismatch:
 		missing = raw.StoredVersion == nil
 		if !missing {

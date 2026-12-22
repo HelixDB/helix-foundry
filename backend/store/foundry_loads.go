@@ -987,6 +987,14 @@ func (s *mysqlDB) queueFoundryExtract(ctx context.Context, o *model.FoundryOntol
 	if err != nil {
 		return false, err
 	}
+	// Documents a remap owes a read again wait as the others do: an extract
+	// reads them (model.FoundryResendRemap). Only those it can send now
+	// count, so an extract never requeues itself for one it can't.
+	remap, err := s.countFoundryRemapOwed(ctx, loadID)
+	if err != nil {
+		return false, err
+	}
+	waiting += remap
 	removed, err := s.countRemovedFoundryDocuments(ctx, loadID)
 	if err != nil || waiting == 0 && removed == 0 {
 		return false, err

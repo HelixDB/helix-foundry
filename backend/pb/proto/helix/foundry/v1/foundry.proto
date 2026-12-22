@@ -655,6 +655,15 @@ service FoundryService {
       body: "*"
     };
   }
+  // Subgraph reload (behind foundry.ontology.split_subgraphs; a remap also
+  // behind foundry.graph.remap_in_place): brings subgraphs of the current
+  // load up to date in place.
+  rpc ReloadFoundryLoad(ReloadFoundryLoadRequest) returns (FoundryLoadResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}:reload"
+      body: "*"
+    };
+  }
   rpc ReadFoundryGraph(ReadFoundryGraphRequest) returns (ReadFoundryGraphResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{load_id}:read"
@@ -1662,6 +1671,7 @@ enum FoundryAuditAction {
   FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED = 125;
   FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN = 126;
   FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED = 127;
+  FOUNDRY_AUDIT_ACTION_LOAD_RELOADED = 128;
 }
 
 // FoundryAuditArea is the part of Foundry an action belongs to; each action
@@ -2908,6 +2918,35 @@ message CancelFoundryLoadRequest {
   string workspace_id = 1;
   string ontology_id = 2;
   string id = 3;
+}
+
+// ReloadFoundryLoadRequest brings subgraphs of the ontology's current load
+// up to their tables' newest snapshots, every other table as the load holds
+// it, in place: a reload job (kind reload) diffs them into the load, then
+// reads the documents the load waits for. With version_id, the ontology's
+// current version, it also moves the load in place to that version when it
+// differs from the load's only inside them (a remap; foundry.graph.
+// remap_in_place). Each subgraph's status is the load's subgraphs.
+// FAILED_PRECONDITION while reloading a subgraph is off, for a load that
+// isn't the current one or isn't ready or partial, while a job of the
+// ontology is live, and for a version that can't be reloaded (its words say
+// why: declares no subgraphs, enriches people, a table never synced or a
+// snapshot the load doesn't hold, ...); INVALID_ARGUMENT for a selection of
+// no subgraphs, more than 16, one named twice, one the version doesn't
+// declare, or a client_token another job used. The same client_token
+// returns the load the reload it queued writes.
+message ReloadFoundryLoadRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  // The current load.
+  string id = 3;
+  // 1 to 16 distinct subgraphs the version declares.
+  repeated string subgraphs = 4;
+  // The ontology's current version, for a remap; unset (or the load's own)
+  // reloads at the load's version.
+  optional string version_id = 5;
+  // 1 to 64 characters; a retry with it returns the same reload.
+  string client_token = 6;
 }
 
 // ReadFoundryGraphRequest reads a load of the ontology's database: entities

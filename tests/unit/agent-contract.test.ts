@@ -40,8 +40,8 @@ import * as splitModel from "@/web/areas/ontology/split-model";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the vendored agent contract", () => {
-  it("is 4.49.0, the engine that takes declared unique keys, says a provider's refusals, caps a question's reads, writes in a workspace's answer style, names the cap that stopped a question, groups by hour of day, day of week and time zone, declares subgraphs, routes a question through them and drafts and plans them one at a time", () => {
-    expect(AGENT_CONTRACT_VERSION).toBe("4.49.0 sha256:17ec92c28b0d0787");
+  it("is 4.50.0, the engine that takes declared unique keys, says a provider's refusals, caps a question's reads, writes in a workspace's answer style, names the cap that stopped a question, groups by hour of day, day of week and time zone, declares subgraphs, routes a question through them, drafts and plans them one at a time and moves a load to a version in place", () => {
+    expect(AGENT_CONTRACT_VERSION).toBe("4.50.0 sha256:32294c614654596b");
   });
 
   it("takes a question's scope as route, only or all, and refuses any other", () => {

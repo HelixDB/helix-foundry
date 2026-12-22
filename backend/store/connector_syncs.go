@@ -765,10 +765,27 @@ WHERE connector_id=? AND workspace_id=? FOR UPDATE`, connectorID, workspaceID)
 	return removed, nil
 }
 
-// ListReplacedSnapshots returns up to limit replaced snapshots recorded before before, oldest first.
+// ListReplacedSnapshots returns up to limit replaced snapshots recorded
+// before before, oldest first, leaving out those the current load of a live
+// ontology holds when that load's version declares subgraphs and the
+// snapshot's connector is live: a subgraph reload reads the tables outside
+// its selection at the snapshots the load holds, so the sweep keeps them.
+// The filter is SQL's, so a page of kept snapshots never stalls the sweep:
+// each row costs one probe of the connector's pins
+// (foundry_load_sources_connector_idx), and pins are bounded by the split
+// ontologies' mapped tables.
 func (s *mysqlDB) ListReplacedSnapshots(ctx context.Context, before time.Time, limit int) ([]*model.ReplacedSnapshot, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, connector_id, s3_key, replaced_at
-FROM connector_replaced_snapshots WHERE replaced_at < ? ORDER BY replaced_at, id LIMIT ?`, before.UTC(), limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT r.id, r.workspace_id, r.connector_id, r.s3_key, r.replaced_at
+FROM connector_replaced_snapshots r
+WHERE r.replaced_at < ?
+  AND NOT EXISTS (
+    SELECT 1 FROM foundry_load_sources s
+    JOIN foundry_ontologies o ON o.current_load_id = s.load_id AND o.deleted_at IS NULL
+    JOIN foundry_loads l ON l.id = s.load_id
+    JOIN foundry_ontology_versions v ON v.id = l.version_id AND v.subgraphs IS NOT NULL
+    JOIN connectors c ON c.id = s.connector_id AND c.deleted_at IS NULL
+    WHERE s.connector_id = r.connector_id AND s.s3_key = r.s3_key)
+ORDER BY r.replaced_at, r.id LIMIT ?`, before.UTC(), limit)
 	if err != nil {
 		return nil, err
 	}

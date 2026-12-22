@@ -18,7 +18,19 @@
 #                           model unless set), on the GPUs with
 #                           FOUNDRY_STACK_GPU=1, which the suite chooses in
 #                           Settings › AI models. Its models stay in the volume
-#                           helix-foundry-stack-ollama between runs.
+#                           helix-foundry-stack-ollama between runs;
+#   FOUNDRY_STACK_BEDROCK=1 Amazon Bedrock is the install's provider: the
+#                           long-term key FOUNDRY_BEDROCK_API_KEY in
+#                           FOUNDRY_BEDROCK_REGION, else both read from the
+#                           connector tests' secret in Secrets Manager
+#                           (foundry-connector-tests/bedrock, us-west-1), with
+#                           Claude Sonnet drafting, asking and verifying and
+#                           Claude Haiku extracting.
+# FOUNDRY_STACK_SUBGRAPHS=1 runs only tests/stack/subgraph-reload.spec.ts,
+# which needs a provider: the sample company split into subgraphs, with
+# foundry.ontology.split_subgraphs and foundry.graph.remap_in_place on
+# (tests/stack/subgraphs.yaml), in two runs of the suite around a change to
+# the sample's invoices and usage, which this script makes in its database.
 set -eu
 cd "$(dirname "$0")/../.."
 # Its own project, so wiping its volumes never touches an installation. The
@@ -35,6 +47,9 @@ if [ -z "${FOUNDRY_IMAGE:-}" ]; then
   docker build -t "$FOUNDRY_IMAGE" backend
 fi
 compose="docker compose -p helix-foundry-stack -f local/compose.yaml -f tests/stack/compose.yaml"
+if [ -n "${FOUNDRY_STACK_SUBGRAPHS:-}" ]; then
+  compose="$compose -f tests/stack/subgraphs.yaml"
+fi
 # Ollama's profile, overriding local/.env's.
 export COMPOSE_PROFILES=
 if [ -n "${FOUNDRY_STACK_OLLAMA:-}" ]; then
@@ -51,9 +66,24 @@ fi
 # without models, so drafts and uploads wait for one, nothing is billed, and
 # nothing on this machine (an Ollama, a key in this shell) is found instead;
 # with FOUNDRY_STACK_MODELS=1, Claude with the ANTHROPIC_API_KEY of this
-# shell. Either way none of another kind's fields from local/.env, which
-# Foundry refuses for Claude.
-if [ -n "${FOUNDRY_STACK_MODELS:-}" ]; then
+# shell; with FOUNDRY_STACK_BEDROCK=1, Bedrock. Either way none of another
+# kind's fields from local/.env, which Foundry refuses for Claude.
+if [ -n "${FOUNDRY_STACK_BEDROCK:-}" ]; then
+  if [ -z "${FOUNDRY_BEDROCK_API_KEY:-}" ]; then
+    bedrock=$(aws secretsmanager get-secret-value --region us-west-1 \
+      --secret-id foundry-connector-tests/bedrock --query SecretString --output text)
+    FOUNDRY_BEDROCK_API_KEY=$(printf '%s' "$bedrock" | jq -r .api_key)
+    FOUNDRY_BEDROCK_REGION="${FOUNDRY_BEDROCK_REGION:-$(printf '%s' "$bedrock" | jq -r .region)}"
+    unset bedrock
+  fi
+  export FOUNDRY_AI_PROVIDER=bedrock \
+    FOUNDRY_AI_API_KEY="$FOUNDRY_BEDROCK_API_KEY" \
+    FOUNDRY_AI_REGION="${FOUNDRY_BEDROCK_REGION:?FOUNDRY_STACK_BEDROCK needs FOUNDRY_BEDROCK_REGION}" \
+    FOUNDRY_AI_DRAFT_MODEL=us.anthropic.claude-sonnet-5-5 FOUNDRY_AI_ASK_MODEL=us.anthropic.claude-sonnet-5-5 \
+    FOUNDRY_AI_EXTRACT_MODEL=us.anthropic.claude-haiku-5-5 FOUNDRY_AI_VERIFY_MODEL=us.anthropic.claude-sonnet-5-5 \
+    FOUNDRY_AI_MODEL= FOUNDRY_AI_BASE_URL= FOUNDRY_AI_ENDPOINT= FOUNDRY_AI_API= \
+    FOUNDRY_AI_CONTEXT_TOKENS=
+elif [ -n "${FOUNDRY_STACK_MODELS:-}" ]; then
   export FOUNDRY_AI_PROVIDER=anthropic \
     FOUNDRY_AI_API_KEY="${ANTHROPIC_API_KEY:?FOUNDRY_STACK_MODELS needs ANTHROPIC_API_KEY}" \
     FOUNDRY_AI_DRAFT_MODEL=claude-opus-5-5 FOUNDRY_AI_ASK_MODEL=claude-sonnet-5-5 \
@@ -97,13 +127,36 @@ fi
 # Playwright clears its output directory first, which it can't do to a mount
 # point it doesn't own the parent of: the mount is the parent.
 mkdir -p test-results
-docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -v "$PWD":/src:ro -v "$PWD/test-results":/out \
-  -e FOUNDRY_STACK_OWNER_TOKEN -e FOUNDRY_INTEGRATION_URL=http://localhost:8081 \
-  -e FOUNDRY_URL=http://localhost:3000 -e FOUNDRY_STACK_MODELS="${FOUNDRY_STACK_MODELS:-}" \
-  -e FOUNDRY_STACK_OWN_KEY="${FOUNDRY_STACK_MODELS:+${ANTHROPIC_API_KEY:-}}" \
-  -e FOUNDRY_STACK_OLLAMA_MODEL="${FOUNDRY_STACK_OLLAMA:+$FOUNDRY_OLLAMA_MODEL}" \
-  mcr.microsoft.com/playwright:v1.62.0-noble \
-  sh -c 'mkdir /tmp/site && tar -C /src --exclude=./node_modules --exclude="./.next*" --exclude=./test-results -cf - . | tar -C /tmp/site -xf - &&
-    cd /tmp/site && corepack pnpm install --frozen-lockfile --silent &&
-    corepack pnpm exec playwright test -c playwright.stack.config.ts --output /out/stack'
+# suite PHASE [FILE...]: the suite, or FILEs of it, with
+# FOUNDRY_STACK_SUBGRAPHS_PHASE=PHASE (empty: the subgraph suite skips),
+# its results in test-results/stack, or test-results/stack-PHASE.
+suite() {
+  phase=$1
+  shift
+  docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD":/src:ro -v "$PWD/test-results":/out \
+    -e FOUNDRY_STACK_OWNER_TOKEN -e FOUNDRY_INTEGRATION_URL=http://localhost:8081 \
+    -e FOUNDRY_URL=http://localhost:3000 -e FOUNDRY_STACK_MODELS="${FOUNDRY_STACK_MODELS:-}" \
+    -e FOUNDRY_STACK_OWN_KEY="${FOUNDRY_STACK_MODELS:+${ANTHROPIC_API_KEY:-}}" \
+    -e FOUNDRY_STACK_OLLAMA_MODEL="${FOUNDRY_STACK_OLLAMA:+$FOUNDRY_OLLAMA_MODEL}" \
+    -e FOUNDRY_STACK_SUBGRAPHS_PHASE="$phase" \
+    mcr.microsoft.com/playwright:v1.62.0-noble \
+    sh -c 'mkdir /tmp/site && tar -C /src --exclude=./node_modules --exclude="./.next*" --exclude=./test-results -cf - . | tar -C /tmp/site -xf - &&
+      cd /tmp/site && corepack pnpm install --frozen-lockfile --silent &&
+      corepack pnpm exec playwright test -c playwright.stack.config.ts --output "/out/stack${FOUNDRY_STACK_SUBGRAPHS_PHASE:+-$FOUNDRY_STACK_SUBGRAPHS_PHASE}" "$@"' \
+    suite "$@"
+}
+if [ -z "${FOUNDRY_STACK_SUBGRAPHS:-}" ]; then
+  suite ""
+  exit 0
+fi
+# The subgraph suite: the sample loaded and split, then its invoices and
+# usage changed at the source (three unpaid invoices paid, one month's
+# active users one more), then the rest, which syncs and reloads them.
+suite split tests/stack/subgraph-reload.spec.ts
+$compose exec -T acme-db psql -U acme -d acme -v ON_ERROR_STOP=1 -c "
+  UPDATE invoices SET status = 'paid', paid_on = due_on
+    WHERE invoice_id IN (SELECT invoice_id FROM invoices WHERE status <> 'paid' ORDER BY invoice_id LIMIT 3);
+  UPDATE product_usage SET active_users = active_users + 1
+    WHERE (account_id, month) = (SELECT account_id, month FROM product_usage ORDER BY account_id, month LIMIT 1);"
+suite reload tests/stack/subgraph-reload.spec.ts

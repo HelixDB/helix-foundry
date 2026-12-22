@@ -16,6 +16,17 @@
 #   draft is cut into subgraphs: a plan's proposal, or a version's split) and
 #   its price table (catalog.json: the models it can price, per kind), from
 #   backend/;
+# - tests/unit/__fixtures__/subgraph-cases.json: the ontology agent's case
+#   table of subgraphs (the engine's crates/agent/tests/fixtures/
+#   subgraph_cases.json), which the site's and the backend's ports of its
+#   homing both run, from backend/ontologyagent/testdata/subgraph_cases.json;
+#   with ONTOLOGY_REPO, a checkout of the engine, that copy is first taken
+#   from it;
+# - tests/unit/__fixtures__/confined_cases.json: the engine's case table of
+#   remaps (crates/heal/tests/fixtures/confined_cases.json: which subgraphs a
+#   change between two split versions is homed in, and what refuses a remap
+#   in place), which the site's port in reload-model.ts runs; only with
+#   ONTOLOGY_REPO, else it stays as it is;
 # - contract/audit-actions.json: the audit log's actions, each key with its
 #   area (the golden file of backend/audit, which pins the stored keys), so
 #   the site's labels are checked against every action, from backend/;
@@ -38,7 +49,14 @@ for f in read_request.json read_result.json ask_request.json ask_event.json ask_
 done
 cp backend/audit/testdata/actions.json contract/audit-actions.json
 cp backend/access/testdata/role-uses.json contract/role-uses.json
-echo "contract/foundry.swagger.json, contract/directory.swagger.json, contract/audit-actions.json and contract/ontology_agent ($(cat contract/ontology_agent/VERSION)) copied from backend/"
+if [ -n "${ONTOLOGY_REPO:-}" ]; then
+  cp "$ONTOLOGY_REPO/crates/agent/tests/fixtures/subgraph_cases.json" backend/ontologyagent/testdata/subgraph_cases.json
+  echo "backend/ontologyagent/testdata/subgraph_cases.json copied from $ONTOLOGY_REPO"
+  cp "$ONTOLOGY_REPO/crates/heal/tests/fixtures/confined_cases.json" tests/unit/__fixtures__/confined_cases.json
+  echo "tests/unit/__fixtures__/confined_cases.json copied from $ONTOLOGY_REPO"
+fi
+cp backend/ontologyagent/testdata/subgraph_cases.json tests/unit/__fixtures__/subgraph-cases.json
+echo "contract/foundry.swagger.json, contract/directory.swagger.json, contract/audit-actions.json, tests/unit/__fixtures__/subgraph-cases.json and contract/ontology_agent ($(cat contract/ontology_agent/VERSION)) copied from backend/"
 if [ -z "${WFE_REPO:-}" ]; then
   echo "contract/wfe.swagger.json kept: WFE_REPO is not set"
   exit 0

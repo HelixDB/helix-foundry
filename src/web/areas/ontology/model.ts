@@ -2176,16 +2176,33 @@ const phaseLabels: Record<JobPhase, string> = {
  * extract (queued by an upload or by making a load current) only the
  * documents its load hasn't read, a resend applies a person's decisions
  * (the claims they approved, the values they chose), a delete removes the
- * load.
+ * load, an apply brings the tables a sync changed up to date in place, and
+ * a reload the tables of some subgraphs (by name when it is one).
+ *
+ * @example
+ * kindLabel({ id: "j", kind: "reload", subgraphs: ["billing"] }); // "Subgraphs: billing"
+ * kindLabel({ id: "j", kind: "reload", subgraphs: ["billing", "core"] }); // "2 subgraphs"
  */
-export const kindLabel = (j: GraphJob) =>
-  j.kind === "extract"
-    ? "New documents"
-    : j.kind === "resend"
-      ? "Decisions"
-      : j.kind === "delete"
-        ? "Delete"
-        : "Tables and documents";
+export const kindLabel = (j: GraphJob) => {
+  switch (j.kind) {
+    case "extract":
+      return "New documents";
+    case "resend":
+      return "Decisions";
+    case "delete":
+      return "Delete";
+    case "apply":
+      return "Changed tables";
+    case "reload": {
+      const [one, ...more] = j.subgraphs || [];
+      return one && !more.length
+        ? `Subgraphs: ${one}`
+        : plural((j.subgraphs || []).length, "subgraph");
+    }
+    default:
+      return "Tables and documents";
+  }
+};
 
 /** The step a job is at, in words. */
 export const phaseLabel = (j: GraphJob) =>
@@ -2468,7 +2485,11 @@ export function jobBadge(
             ? "Deleted"
             : j.kind === "resend"
               ? "Applied"
-              : "Loaded",
+              : j.kind === "reload"
+                ? "Reloaded"
+                : j.kind === "apply"
+                  ? "Updated"
+                  : "Loaded",
       };
     // Stopped before reading every document: a spending cap, the owner's
     // provider refusing its key or quota, or the model leaving some unread.
@@ -2815,6 +2836,14 @@ export function jobDuration(j: GraphJob, now: number) {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
 
+/** A reload's tables as its step names them: "billing’s tables", "3 subgraphs’ tables". */
+const reloadTables = (j: GraphJob) => {
+  const [one, ...more] = j.subgraphs || [];
+  return one && !more.length
+    ? `${one}’s tables`
+    : `${plural((j.subgraphs || []).length, "subgraph")}’ tables`;
+};
+
 export type LoadStep = { label: string; status: "pending" | "active" | "done" };
 /**
  * A load's steps for its data feed: picked up, the database (or, for a
@@ -2869,7 +2898,14 @@ export function loadSteps(
                   ? lookup
                   : `People enrichment · ${lookup}`,
           ),
-          step(1, `Loading ${tables} ${tables === 1 ? "table" : "tables"}`),
+          step(
+            1,
+            j.kind === "reload"
+              ? `Reloading ${reloadTables(j)}`
+              : j.kind === "apply"
+                ? "Updating the changed tables"
+                : `Loading ${tables} ${tables === 1 ? "table" : "tables"}`,
+          ),
         ]),
     step(
       2,

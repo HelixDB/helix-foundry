@@ -319,6 +319,15 @@ export type AnalyticsEvents = {
     reason: "budget" | "sources_changed" | "billing_paused" | "error";
   };
   load_refused: { reason: Refusal };
+  // Some subgraphs of the current load reloaded in place (Reload subgraphs,
+  // areas/ontology/loads.tsx): how many, and whether at the load's version
+  // (`same`) or moving it to the current one (`remap`); how the job ended,
+  // as a read of the loads sees it; the WFE refusing it. Never a name.
+  subgraph_reload_started: { subgraphs: number; mode: "same" | "remap" };
+  subgraph_reload_ended: {
+    status: "succeeded" | "failed" | "budget_exhausted" | "cancelled";
+  };
+  subgraph_reload_refused: { reason: Refusal };
   // A question, `via` the site (asked here) or Founder (its ask in a turn
   // this browser started). Ended (question_ended) is the funnel's step: an
   // answer, or the engine saying it can't answer from the load; answered
@@ -991,6 +1000,8 @@ export type Started =
   // its database was connected, so their ends also report sample_loaded and
   // sample_answered. A question Founder asked carries `via`.
   | { job: "load"; sample?: SampleJob; staged?: true }
+  // A reload job of some subgraphs (its id is the job's, not the load's).
+  | { job: "reload"; mode: "same" | "remap"; subgraphs: number }
   | { job: "question"; sample?: SampleJob; via?: "founder"; scope?: ScopeMode }
   // A message to the Assistant, from the section it was sent in, and where
   // its thread runs. One sent to a busy thread waits `held`: its start is
@@ -1057,6 +1068,8 @@ type Seen = {
       startedAt?: string | null;
     }[];
   };
+  // A load's job, as the loads list gives it.
+  reload: { id?: string; status?: JobStatus };
   question: {
     id?: string;
     status?: QuestionStatus;
@@ -1176,6 +1189,11 @@ function reportStart(s: Started) {
       return;
     case "load":
       return trackEvent("load_started", { staged: s.staged === true });
+    case "reload":
+      return trackEvent("subgraph_reload_started", {
+        subgraphs: s.subgraphs,
+        mode: s.mode,
+      });
     case "question":
       return trackEvent("question_asked", {
         via: s.via === "founder" ? "founder" : "site",
@@ -1350,6 +1368,15 @@ const ENDS: { [J in Job]: Partial<Record<Status[J], End<J> | null>> } = {
     },
     // Cancelled while it was written (load_cancelled said so): no end.
     deleting: null,
+  },
+  reload: {
+    succeeded: () =>
+      trackEvent("subgraph_reload_ended", { status: "succeeded" }),
+    failed: () => trackEvent("subgraph_reload_ended", { status: "failed" }),
+    budget_exhausted: () =>
+      trackEvent("subgraph_reload_ended", { status: "budget_exhausted" }),
+    cancelled: () =>
+      trackEvent("subgraph_reload_ended", { status: "cancelled" }),
   },
   question: {
     answered: (p, q) => {

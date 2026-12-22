@@ -557,6 +557,13 @@ export const papiRoutes = [
     method: "POST",
     path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads/{id}:cancel",
   },
+  // Reloading subgraphs of the current load in place (behind the
+  // deployment's split flag), at its version or moved to the current one.
+  {
+    area: "ontology",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads/{id}:reload",
+  },
   // Stopping a load's People enrichment lookups; the load goes on.
   {
     area: "ontology",

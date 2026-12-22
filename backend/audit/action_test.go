@@ -84,7 +84,7 @@ func TestActionSpecs(t *testing.T) {
 	if want := []Action{ActionAgentKeyUpdated}; !slices.Equal(host, want) {
 		t.Fatalf("host actions are %v, want %v", host, want)
 	}
-	if got := Actions(); len(got) != int(actionCount)-1 || got[0] != ActionPlanCheckoutStarted || got[len(got)-1] != ActionOntologySubgraphVerified {
+	if got := Actions(); len(got) != int(actionCount)-1 || got[0] != ActionPlanCheckoutStarted || got[len(got)-1] != ActionLoadReloaded {
 		t.Fatalf("Actions() = %d actions from %d to %d", len(got), got[0], got[len(got)-1])
 	}
 }

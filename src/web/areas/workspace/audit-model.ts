@@ -681,6 +681,10 @@ export const ACTION_LABELS: Record<
     label: "Verified a subgraph",
     area: "FOUNDRY_AUDIT_AREA_ONTOLOGY",
   },
+  FOUNDRY_AUDIT_ACTION_LOAD_RELOADED: {
+    label: "Reloaded subgraphs of a load",
+    area: "FOUNDRY_AUDIT_AREA_ONTOLOGY",
+  },
 };
 
 // ---------------------------------------------------------------- Keys

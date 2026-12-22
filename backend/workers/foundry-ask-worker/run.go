@@ -54,6 +54,8 @@ type store interface {
 	FoundrySlackBotScope(ctx context.Context, workspaceID, credentialID string) (model.SlackBotScope, error)
 	SourceSharingFor(ctx context.Context, workspaceID string, reader *connector.Email) ([]model.FoundrySourceSharing, error)
 	GetFoundryAnswerSettings(ctx context.Context, workspaceID string) (model.FoundryAnswerSettings, error)
+	ReconcileFoundryLoadMarker(ctx context.Context, loadID, storedVersion string) (bool, error)
+	FoundryLoadRemapLabel(ctx context.Context, loadID string) (string, error)
 }
 
 // agent is the sidecar; *ontologyagent.Client calls it.
@@ -106,6 +108,9 @@ type attempt struct {
 	// events are stored, and it is counted however it ended. One that never
 	// began is charged nothing.
 	began bool
+	// mismatch means the agent's result said the graph holds the load under
+	// another version than the request named (AskLoadMismatch).
+	mismatch bool
 }
 
 // runner runs one attempt of a question.
@@ -235,6 +240,11 @@ func (r *runner) run(ctx context.Context, q *model.FoundryQuestion, lost func())
 	}
 	if err := r.ask(ctx, q, body, resolved, lost, a); err != nil {
 		return a, err
+	}
+	if a.mismatch {
+		if err := r.askMoved(ctx, q, held, request, resolved, lost, a); err != nil {
+			return a, err
+		}
 	}
 	// A grantee whose grants were taken away while it ran gets no answer, and
 	// one who holds less of the load than it did gets none it could say more in.
@@ -682,6 +692,7 @@ func (r *runner) ask(ctx context.Context, q *model.FoundryQuestion, request []by
 		a.outcome.Status, a.outcome.Error = model.FoundryQuestionFailed, budgetMessage(result.Limit, q.MaxUSDMicros, r.cfg.Foundry.Ask, free)
 	default:
 		a.outcome.Status, a.outcome.Error = model.FoundryQuestionFailed, failureMessage(ctx, resolved, result.Failure)
+		a.mismatch = result.Failure == ontologyagent.AskLoadMismatch
 	}
 	return nil
 }
@@ -713,6 +724,71 @@ func budgetMessage(limit ontologyagent.AskLimit, maxUSDMicros int64, cfg config.
 		return fmt.Sprintf("the question reached its limit of $%.2f, %d steps or %d seconds",
 			float64(maxUSDMicros)/1e6, cfg.MaxSteps, cfg.MaxWallSecs) + narrower
 	}
+}
+
+// askMoved asks q once more after the agent found its load under another
+// version than the request named. The agent's result names no version, so
+// what the store can put right from is the load's own row, read again:
+//   - its label is no longer the one the request was built with: a fold or a
+//     remap moved the load, and recorded it, after the request was built;
+//   - its row and marker disagree (a foundry_load_moves row): a reload's fold
+//     moved the marker to the version the row names, and its job stopped
+//     before it dropped the move (DropFoundryLoadMove);
+//   - else a subgraph remap of the load from the version its row names
+//     (FoundryLoadRemapLabel; none while a fill from that version could be
+//     the marker's move instead) moved the marker before its job recorded it
+//     (RecordFoundryReloadRemap), its marker_moved lost or not handled yet.
+//
+// In the last two ReconcileFoundryLoadMarker puts the row right only when it
+// records such a move. Then q is asked again by the label the load's row now
+// names, in the same attempt, within what is left of its cap. Anything else
+// leaves the mismatch's failure as it is, as does a second mismatch.
+func (r *runner) askMoved(ctx context.Context, q *model.FoundryQuestion, held heldLoad, asked *ontologyagent.AskRequest,
+	resolved ai.Resolved, lost func(), a *attempt) error {
+	load, err := r.db.GetFoundryLoad(ctx, q.OntologyID, q.LoadID)
+	if err != nil {
+		return retry("could not read the load; Helix will retry", err)
+	}
+	if load.OntologyVersion() == asked.OntologyVersion {
+		stored := load.VersionLabel()
+		if load.MarkerVersion == load.Version {
+			if stored, err = r.db.FoundryLoadRemapLabel(ctx, load.ID); err != nil {
+				return retry("could not read the load's reloads; Helix will retry", err)
+			}
+			if stored == "" {
+				return nil
+			}
+		}
+		switch reconciled, err := r.db.ReconcileFoundryLoadMarker(ctx, load.ID, stored); {
+		case err != nil:
+			return retry("could not read the load's version; Helix will retry", err)
+		case !reconciled:
+			return nil
+		}
+	}
+	log.From(ctx).Info("foundry-ask-worker: the load moved to another version; asking again", "question", q.ID, "load", load.ID,
+		"asked", asked.OntologyVersion)
+	request, err := r.request(ctx, q, held)
+	if err != nil {
+		return err
+	}
+	first := a.outcome.Spend
+	request.Models, request.Database, request.Helix = asked.Models, asked.Database, asked.Helix
+	request.Limits.MaxUSD = max(0, asked.Limits.MaxUSD-float64(first.USDMicros)/1e6)
+	body, err := json.Marshal(request)
+	if err != nil {
+		return permanent("the question could not be sent to the agent", err)
+	}
+	// Until the second result says what it spent, the question's cap covers
+	// both: the second is asked within what the first left of it.
+	a.outcome, a.mismatch = model.FoundryQuestionOutcome{Spend: first}, false
+	err = r.ask(ctx, q, body, resolved, lost, a)
+	if len(a.outcome.Result) > 0 {
+		a.outcome.Spend.USDMicros += first.USDMicros
+		a.outcome.Spend.InputTokens += first.InputTokens
+		a.outcome.Spend.OutputTokens += first.OutputTokens
+	}
+	return err
 }
 
 // failureMessage words, for the user, why a question failed: a model call's

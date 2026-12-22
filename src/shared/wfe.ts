@@ -910,7 +910,8 @@ export type FoundryAuditAction =
   | "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_CREATED"
   | "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED"
   | "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN"
-  | "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED";
+  | "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED"
+  | "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED";
 
 /**
  * A system actor's id: its worker's key (foundry.proto's FoundryAuditWorker,
@@ -4414,7 +4415,17 @@ export type JobPhase =
  */
 // A resend applies a person's decisions to its load: approved claims'
 // documents, sent again from their saved extractions, and its chosen values.
-export type JobKind = "load" | "extract" | "delete" | "resend";
+// An apply brings the current load's tables up to their newest snapshots in
+// place (a refresh a sync owed); a reload does the same for the tables some
+// subgraphs read (ReloadFoundryLoad), every other table as the load holds
+// it. Neither writes a new load.
+export type JobKind =
+  | "load"
+  | "extract"
+  | "delete"
+  | "resend"
+  | "apply"
+  | "reload";
 
 /** v1FoundryGraphJob.progress */
 export type JobProgress = {
@@ -4444,6 +4455,8 @@ export type GraphJob = {
   createdAt?: string | null;
   startedAt?: string | null;
   finishedAt?: string | null;
+  // A reload's selection, in name order; unset on every other kind.
+  subgraphs?: string[];
 };
 
 /** Why a load was written: see `FoundryLoad.origin`. */
@@ -4488,6 +4501,18 @@ export type FoundryLoad = {
   // How fresh each connector its sources name is, in the order they first
   // name it. Only GetFoundryLoad fills it; a deleted connector has none.
   connectors?: FoundryLoadConnector[];
+  // The current load's subgraphs when its version declares them and the
+  // deployment splits ontologies, in name order: where each stands and
+  // whether it can be reloaded. Unset (or empty) on every other load, while
+  // the deployment doesn't split ontologies, and for a grantee. A site
+  // offers Reload only on a load that carries them, which a backend without
+  // reloads never sends.
+  subgraphs?: FoundryLoadSubgraph[];
+  // The ontology's current version, when this is the current load, its
+  // version differs, both declare subgraphs and moving a load in place is
+  // on: ReloadFoundryLoad with it as `versionId` remaps the load. Unset
+  // otherwise, and for a grantee.
+  remapVersionId?: string;
 };
 
 /** v1FoundryLoadSource: the snapshot of one table a load holds. */
@@ -4521,6 +4546,51 @@ export type FoundryLoadConnector = {
   // (int64) Its interval after the plan's limits; 0 when manual or pushed.
   syncEverySeconds?: string;
   pushed?: boolean;
+};
+
+/**
+ * v1FoundryLoadSubgraphStatus: where one subgraph of the current load
+ * stands, by the newest job that covers it (a reload selecting it, or a
+ * load or apply job, which covers every subgraph). RELOADING while a live
+ * job of the load covers it; else FAILED when that job failed, PARTIAL
+ * while documents of its routes still wait, READY once none does.
+ */
+export type FoundryLoadSubgraphStatus =
+  | "FOUNDRY_LOAD_SUBGRAPH_STATUS_UNSPECIFIED"
+  | "FOUNDRY_LOAD_SUBGRAPH_STATUS_READY"
+  | "FOUNDRY_LOAD_SUBGRAPH_STATUS_PARTIAL"
+  | "FOUNDRY_LOAD_SUBGRAPH_STATUS_FAILED"
+  | "FOUNDRY_LOAD_SUBGRAPH_STATUS_RELOADING";
+
+/** v1FoundryLoadSubgraph: one subgraph of the current load. */
+export type FoundryLoadSubgraph = {
+  name: string;
+  status?: FoundryLoadSubgraphStatus;
+  // The covering job (for RELOADING, the live one), and its kind.
+  jobId?: string;
+  jobKind?: Extract<JobKind, "load" | "apply" | "reload">;
+  // READY and PARTIAL: when the covering job ended.
+  loadedAt?: string | null;
+  // FAILED only: the covering job's error, for the customer.
+  error?: string;
+  // The connector tables its mappings read, and how many of them have a
+  // newer snapshot than the load holds.
+  tables?: number;
+  tablesBehind?: number;
+  // Its routes' documents the load waits for: never read, or owed a read
+  // again by a remap.
+  documentsWaiting?: number;
+  // The other subgraphs whose mappings read one of its tables: a reload of
+  // it diffs their streams of those too.
+  sharedWith?: string[];
+  // Why it can't be reloaded now, in words; unset when it can.
+  blocked?: string;
+  // (uint64) Rows the covering job's Ingest left waiting for entities
+  // another subgraph removed; "0" or unset for none.
+  unsettled?: string;
+  // FAILED after the reload may have written: the full load Helix queued
+  // in its place (its status is the loads list's).
+  refreshLoadId?: string;
 };
 
 /**
@@ -4592,6 +4662,30 @@ export type CreateLoadRequest = {
   versionId: string;
   clientToken: string;
   staged?: boolean;
+};
+
+/**
+ * FoundryServiceReloadFoundryLoadBody: POST .../loads/{id}:reload, on the
+ * ontology's current load (behind foundry.ontology.split_subgraphs). Queues
+ * a reload job that brings the tables 1 to 16 distinct subgraphs' mappings
+ * read up to their newest snapshots in place, every other table as the load
+ * holds it, then reads the documents the load waits for. `versionId`, the
+ * ontology's current version (its `remapVersionId`), also moves the load in
+ * place to it (a remap, behind foundry.graph.remap_in_place); unset, or the
+ * load's own, reloads at the load's version. It answers the load. The same
+ * `clientToken` (1 to 64 characters) with the same load, selection and
+ * version returns the same reload; with anything else, or used by another
+ * kind of job, INVALID_ARGUMENT. FAILED_PRECONDITION, in words for the
+ * person: the flag off, a load that isn't current or isn't ready or
+ * partial, a live job, a version that can't be reloaded, a table never
+ * synced, a snapshot the load doesn't hold, the month spent.
+ * INVALID_ARGUMENT for a selection of no subgraphs, more than 16, one named
+ * twice, or one the version doesn't declare.
+ */
+export type ReloadFoundryLoadRequest = {
+  subgraphs: string[];
+  versionId?: string;
+  clientToken: string;
 };
 
 /**

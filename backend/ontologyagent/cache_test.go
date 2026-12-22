@@ -555,6 +555,22 @@ func TestSnapshotCacheSharing(t *testing.T) {
 		if f := asFailure(t, err); !f.Permanent || !strings.Contains(f.Message, "synced again and are gone") {
 			t.Fatalf("failure %+v", f)
 		}
+		// It names the table the pin held, for a caller to say which data is gone.
+		var missing *MissingSnapshotError
+		if !errors.As(err, &missing) || missing.Key != "swept.jsonl.gz" || missing.ConnectorID != "conn-1" || missing.ConnectorName != "Stripe" ||
+			missing.Table != "t0" || !errors.Is(err, snapshot.ErrMissing) {
+			t.Fatalf("missing = %+v, err %v", missing, err)
+		}
+		if got := missing.Error(); !strings.Contains(got, "Stripe / t0") {
+			t.Fatalf("error = %q", got)
+		}
+	})
+	// A snapshot no pin names (the newest, swept under a fresh read) says its key.
+	t.Run("a missing snapshot no pin names says its key", func(t *testing.T) {
+		e := &MissingSnapshotError{Key: "k.jsonl.gz", Err: snapshot.ErrMissing}
+		if got := e.Error(); !strings.Contains(got, "k.jsonl.gz") || !errors.Is(e, snapshot.ErrMissing) {
+			t.Fatalf("error = %q", got)
+		}
 	})
 
 	// Attempts at once, each holding its files while it runs, under a budget

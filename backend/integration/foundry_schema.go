@@ -77,6 +77,13 @@ var foundryOperationDocs = []foundryOperationDoc{
 	{name: "set_current_load", doc: "{load_id}: a ready or partial load, a staged one included, becomes the one the Explorer, Records and questions read."},
 	{name: "cancel_load", doc: "{load_id}: stops a load still being written (queued or writing), a staged one included, and deletes what it wrote so far; the current load and version stay as they are. " +
 		"The current load, or one no job is writing, is refused."},
+	{name: "reload_subgraphs", doc: "{load_id, subgraphs, version_id}: brings 1 to 16 subgraphs of the ontology's current load up to their tables' newest sync in place, " +
+		"every other table as the load holds it, then reads the documents the load waits for; a person's, not an agent key's. Only where helix_foundry_get_load lists the load's subgraphs: " +
+		"each says its tables_behind, documents_waiting and why it is blocked, if it is. A subgraph that shares a table with another (shared_with) diffs that one's rows of it too. " +
+		"version_id (optional), the load's remap_version_id, also moves the load to the ontology's current version in place, when the versions differ only inside the subgraphs named and " +
+		"by changes that destroy nothing; otherwise the reload ends saying so. Offer a full load (create_load) instead when a subgraph is blocked, the version enriches people, " +
+		"a table was never synced, the load holds no snapshot of a table, or the reload failed: one that may have written part of its subgraphs queues a full load itself. " +
+		"Refused where reloading a subgraph is off, for a load that is not current or not ready or partial, and while a job of the ontology runs."},
 	{name: "delete_load", doc: "{load_id}: deletes a ready, partial or failed load that is not current, such as a staged load you won't make current, which frees the one staged slot. " +
 		"The current load, or one a job is writing (cancel_load stops that), is refused."},
 	{name: "revise_version", doc: "{version_id, edits, dry_run}: 1 to 100 edits, each {put: {item_id, toml}} with the item's whole TOML (such as item rule.overdue) or {remove: {item_id}}; dry_run previews without storing a version. " +

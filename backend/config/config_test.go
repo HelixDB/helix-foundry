@@ -44,6 +44,15 @@ func TestValidateRoles(t *testing.T) {
 	if c := valid(); c.Foundry.Reviews.Advise.Enabled {
 		t.Fatal("review advice is on by default")
 	}
+	// Moving a load in place is off by default, and on with split subgraphs.
+	if c := valid(); c.Foundry.Graph.RemapInPlace {
+		t.Fatal("remap in place is on by default")
+	}
+	remap := valid()
+	remap.Foundry.Ontology.SplitSubgraphs, remap.Foundry.Graph.RemapInPlace = true, true
+	if err := remap.Validate(every); err != nil {
+		t.Fatalf("remap in place with split subgraphs: %v", err)
+	}
 	// Off, the heal worker's settings aren't read; on, the defaults serve.
 	if c := valid(); c.Foundry.Heal.Enabled {
 		t.Fatal("heal is on by default")
@@ -92,10 +101,12 @@ func TestValidateRoles(t *testing.T) {
 		"the enrichment worker's key": {func(c *Config) { c.Foundry.Enrichment.Provider = EnrichmentContextDev }, Roles{EnrichmentWorker: true}, "api_key"},
 		"the shared plan catalog":     {func(c *Config) { c.Billing.Plans = nil }, Roles{}, "at least the Free plan"},
 		"a stream's extracts":         {func(c *Config) { c.Foundry.Events.MaxExtracted = c.Foundry.Documents.MaxPerStream + 1 }, Roles{}, "max_extracted"},
-		"the heal worker's lease":     {func(c *Config) { c.Foundry.Heal.Enabled, c.Foundry.Heal.Lease = true, time.Second }, Roles{HealWorker: true}, "foundry.heal.lease"},
-		"the agent worker's lease":    {func(c *Config) { c.Foundry.Agent.Enabled, c.Foundry.Agent.Lease = true, time.Second }, Roles{AgentWorker: true}, "foundry.agent"},
-		"the Assistant's month":       {func(c *Config) { c.Foundry.Agent.Enabled, c.Foundry.Agent.MonthlyUSD = true, 0.1 }, Roles{API: true}, "monthly_usd"},
-		"the agent worker's key":      {func(c *Config) { c.Foundry.AI.Default.APIKey = "" }, Roles{AgentWorker: true}, "api_key must be set"},
+		"remap without split subgraphs": {func(c *Config) { c.Foundry.Graph.RemapInPlace = true }, Roles{},
+			"foundry.graph.remap_in_place needs foundry.ontology.split_subgraphs"},
+		"the heal worker's lease":  {func(c *Config) { c.Foundry.Heal.Enabled, c.Foundry.Heal.Lease = true, time.Second }, Roles{HealWorker: true}, "foundry.heal.lease"},
+		"the agent worker's lease": {func(c *Config) { c.Foundry.Agent.Enabled, c.Foundry.Agent.Lease = true, time.Second }, Roles{AgentWorker: true}, "foundry.agent"},
+		"the Assistant's month":    {func(c *Config) { c.Foundry.Agent.Enabled, c.Foundry.Agent.MonthlyUSD = true, 0.1 }, Roles{API: true}, "monthly_usd"},
+		"the agent worker's key":   {func(c *Config) { c.Foundry.AI.Default.APIKey = "" }, Roles{AgentWorker: true}, "api_key must be set"},
 		"the probe's tool check": {func(c *Config) {
 			c.Foundry.Agent.Enabled, c.Foundry.AI.Probe.Lease = true, c.Foundry.AI.Probe.Timeout+AIProbeOverhead+AIToolCheckTimeout-time.Second
 		}, Roles{AskWorker: true}, "tool check"},

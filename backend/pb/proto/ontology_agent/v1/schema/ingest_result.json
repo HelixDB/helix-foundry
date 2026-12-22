@@ -19,6 +19,17 @@
           "type": "object",
           "additionalProperties": true
         },
+        "settled": {
+          "description": "For `reload: \"diff\"` and a remap, what it took back, deleted and stated again\nbeyond the rows that changed, and how many rows still wait for what changed around\nthem (`unsettled`) when settling ran out of rounds. Zeros for a load.",
+          "$ref": "#/$defs/Settled",
+          "default": {
+            "entities_deleted": 0,
+            "facts_deleted": 0,
+            "restaged": 0,
+            "rounds": 0,
+            "unsettled": 0
+          }
+        },
         "status": {
           "type": "string",
           "const": "done"
@@ -26,7 +37,30 @@
       },
       "required": [
         "status",
-        "report"
+        "report",
+        "settled"
+      ]
+    },
+    {
+      "description": "A remap (`reload: {\"remap\": ..}`) can't stay inside the subgraphs selected: nothing\nwas read or written, and a new load of the request's version is the way.",
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "not_confined"
+        },
+        "why": {
+          "description": "Each reason, in file then table order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Unconfined"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "status",
+        "why"
       ]
     },
     {
@@ -297,6 +331,50 @@
         }
       ]
     },
+    "Settled": {
+      "description": "What an apply did beyond the rows that changed.",
+      "type": "object",
+      "properties": {
+        "entities_deleted": {
+          "description": "Entities deleted, left without a row that creates them or a document that names them.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "facts_deleted": {
+          "description": "Facts deleted, left without evidence.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "restaged": {
+          "description": "Rows staged again for what changed around them, over every round.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "rounds": {
+          "description": "Rounds of them.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "unsettled": {
+          "description": "Rows still to state again, or still going, when settling stopped at its last round\n([`MAX_ROUNDS`]): they wait for what other rows changed around them, and the next apply\nor a new load states them as they land then. 0 when settling ran its course.",
+          "type": "integer",
+          "format": "uint",
+          "default": 0,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "restaged",
+        "rounds",
+        "facts_deleted",
+        "entities_deleted",
+        "unsettled"
+      ]
+    },
     "SourceChange": {
       "description": "A stream loaded from one snapshot and mapping version, asked to load from others.",
       "type": "object",
@@ -374,6 +452,146 @@
         "added",
         "changed",
         "removed"
+      ]
+    },
+    "SubgraphName": {
+      "description": "A subgraph's name: a lower-case letter, then lower-case letters, digits or `_`, at most 64 bytes, and not `all`, `auto`, `bridges`, `default`, `foundry`, `none` or `foundry_…`.",
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "not": {
+        "anyOf": [
+          {
+            "enum": [
+              "all",
+              "auto",
+              "bridges",
+              "default",
+              "foundry",
+              "none"
+            ]
+          },
+          {
+            "pattern": "^foundry_"
+          }
+        ]
+      },
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "Unconfined": {
+      "description": "One reason a remap needs a full load: its kind, the item as a dotted path of its table, and\nthe subgraph it is homed in, `to`'s, else `from`'s; none for an item homed in no subgraph.",
+      "type": "object",
+      "properties": {
+        "item": {
+          "description": "Where, as a dotted path of its table.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "What keeps it from confining.",
+          "$ref": "#/$defs/UnconfinedKind"
+        },
+        "subgraph": {
+          "description": "The subgraph it is homed in.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SubgraphName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "item",
+        "subgraph"
+      ]
+    },
+    "UnconfinedKind": {
+      "description": "What keeps a remap from confining to the subgraphs selected ([`Unconfined`]).",
+      "oneOf": [
+        {
+          "description": "A subgraph changed that isn't selected: reload it too.",
+          "type": "string",
+          "const": "outside_selection"
+        },
+        {
+          "description": "A type is gone.",
+          "type": "string",
+          "const": "type_removed"
+        },
+        {
+          "description": "A link is gone.",
+          "type": "string",
+          "const": "link_removed"
+        },
+        {
+          "description": "A type's `key`, or a link's `identity`, changed: what each entity or edge is.",
+          "type": "string",
+          "const": "key_changed"
+        },
+        {
+          "description": "A type's `names` changed.",
+          "type": "string",
+          "const": "names_changed"
+        },
+        {
+          "description": "A type's `identifiers` changed.",
+          "type": "string",
+          "const": "identifiers_changed"
+        },
+        {
+          "description": "A property of a type or a link is gone.",
+          "type": "string",
+          "const": "prop_removed"
+        },
+        {
+          "description": "A property of a type or a link changed type.",
+          "type": "string",
+          "const": "prop_retyped"
+        },
+        {
+          "description": "A link's `from` or `to` changed.",
+          "type": "string",
+          "const": "link_ends_changed"
+        },
+        {
+          "description": "A subgraph's `uses` changed.",
+          "type": "string",
+          "const": "uses_changed"
+        },
+        {
+          "description": "A subgraph's `exports` changed.",
+          "type": "string",
+          "const": "exports_changed"
+        },
+        {
+          "description": "A subgraph was added.",
+          "type": "string",
+          "const": "subgraph_added"
+        },
+        {
+          "description": "A subgraph was removed.",
+          "type": "string",
+          "const": "subgraph_removed"
+        },
+        {
+          "description": "The enrichment item was added, removed or changed.",
+          "type": "string",
+          "const": "enrichment"
+        },
+        {
+          "description": "The mappings' header changed: the ontology they name.",
+          "type": "string",
+          "const": "mapping_header"
+        },
+        {
+          "description": "Anything else, among it a writer homed in no subgraph that changed.",
+          "type": "string",
+          "const": "other"
+        }
       ]
     },
     "Unsupported": {

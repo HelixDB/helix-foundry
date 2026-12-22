@@ -124,6 +124,7 @@ import {
   scopeLine,
   scopeOptions,
   scopeRequest,
+  readNames,
   scopeTags,
   searchRest,
   searchRestRequest,
@@ -180,6 +181,8 @@ import { drawable, placeVisuals, visualPlan } from "./ask-visuals";
 import { PinVisual } from "../dashboards/pin-visual";
 import { OntologyPicker, ontologyName, useOntology } from "./scope";
 import { useSources } from "./sources";
+import { Ticked } from "./reload";
+import { scopeReloadNotes } from "./reload-model";
 import { recordQuestionAsked } from "../../shell/star-prompt";
 import { useAreaAccess, ViewOnly } from "../workspace/roles-access";
 
@@ -1750,12 +1753,28 @@ function SearchRestButton({ search }: { search: SearchTheRest }) {
 function ScopeRow({
   record,
   search,
+  loadId,
 }: {
   record?: AskScopeRecord | null;
   search?: SearchTheRest;
+  loadId?: string;
 }) {
+  const { id: ws, grantee } = useWorkspace(),
+    { id: o } = useOntology();
   const tags = scopeTags(record),
     secondary = search?.placement === "secondary" ? search : undefined;
+  // A subgraph it read whose current-load row is reloading, failed or
+  // partly read: said under the Tags, from the loads the page reads anyway.
+  const named = record && record.mode !== "all" ? readNames(record) : [];
+  const loads = useQuery({
+    ...ontologyQueries.loads(ws, o),
+    enabled: named.length > 0 && !grantee,
+  });
+  const notes = scopeReloadNotes(
+    named,
+    loads.data?.loads?.find((l) => l.current),
+    loadId,
+  );
   if (!tags.length && !secondary) return null;
   return (
     <div className="ak-scope">
@@ -1771,6 +1790,15 @@ function ScopeRow({
         </ul>
       )}
       {secondary && <SearchRestButton search={secondary} />}
+      {notes.length > 0 && (
+        <ul className="ak-scope-notes">
+          {notes.map((n) => (
+            <li key={n}>
+              <Ticked text={n} />
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -1813,7 +1841,9 @@ function Outcome({
     // Drafting a version is Ontologies' to change (Settings › Roles).
     drafts = useAreaAccess("ontologies") === "edit",
     readsPart = useReadsPart();
-  const where = <ScopeRow record={record} search={searchTheRest} />;
+  const where = (
+    <ScopeRow record={record} search={searchTheRest} loadId={q.loadId} />
+  );
   switch (view.kind) {
     case "waiting":
     case "held":

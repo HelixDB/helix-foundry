@@ -96,6 +96,10 @@ func (u Unimplemented) ReconcileFoundryLoadMarker(context.Context, string, strin
 	u.unimplemented("ReconcileFoundryLoadMarker")
 	return false, nil
 }
+func (u Unimplemented) FoundryLoadRemapLabel(context.Context, string) (string, error) {
+	u.unimplemented("FoundryLoadRemapLabel")
+	return "", nil
+}
 func (u Unimplemented) SetCurrentOntologyVersionFilling(context.Context, string, string, string, *string, string,
 	*model.FoundryGraphJob) (*model.FoundryHealFill, error) {
 	u.unimplemented("SetCurrentOntologyVersionFilling")
@@ -992,6 +996,32 @@ func (u Unimplemented) SetFoundryOntologyAutoRefresh(context.Context, string, st
 func (u Unimplemented) SetFoundryGraphJobSources(context.Context, string, string, []model.FoundryLoadSource) error {
 	u.unimplemented("SetFoundryGraphJobSources")
 	return nil
+}
+func (u Unimplemented) MarkFoundryGraphJobTouched(context.Context, string, string) error {
+	u.unimplemented("MarkFoundryGraphJobTouched")
+	return nil
+}
+func (u Unimplemented) DropFoundryLoadMove(context.Context, string, string, string) error {
+	u.unimplemented("DropFoundryLoadMove")
+	return nil
+}
+func (u Unimplemented) RecordFoundryReloadRemap(context.Context, string, string, string, model.FoundryRemapReread) error {
+	u.unimplemented("RecordFoundryReloadRemap")
+	return nil
+}
+func (u Unimplemented) ListFoundryRemapResends(context.Context, string, string) ([]*model.FoundryLoadResend, error) {
+	u.unimplemented("ListFoundryRemapResends")
+	return nil, nil
+}
+func (u Unimplemented) QueueFoundryReload(context.Context, string, string, string, *model.FoundryReloadPlan,
+	*model.FoundryGraphJob) (*model.FoundryGraphJob, error) {
+	u.unimplemented("QueueFoundryReload")
+	return nil, nil
+}
+func (u Unimplemented) ListFoundryLoadSubgraphs(context.Context, *model.FoundryOntology, *model.FoundryLoad,
+	model.FoundryReloadReads) ([]model.FoundryLoadSubgraph, error) {
+	u.unimplemented("ListFoundryLoadSubgraphs")
+	return nil, nil
 }
 func (u Unimplemented) GetFoundryEnrichmentConsent(context.Context, string) (*model.FoundryEnrichmentConsent, error) {
 	u.unimplemented("GetFoundryEnrichmentConsent")

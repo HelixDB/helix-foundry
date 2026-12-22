@@ -116,6 +116,11 @@ export const ontologyPaths = {
   // with its Load dialog open, and one of them.
   loads: (ontologyId: string) => at(ontologyId) + "#loads",
   newLoad: (ontologyId: string) => at(ontologyId) + "?new-load=1",
+  // The overview with its Load dialog open on Reload subgraphs, `subgraph`
+  // ticked (owners and admins, when the current load carries it; anyone
+  // else lands on the overview's loads).
+  reloadSubgraph: (ontologyId: string, subgraph: string) =>
+    at(ontologyId) + "?reload=" + enc(subgraph) + "#loads",
   load: (ontologyId: string, id: string) =>
     at(ontologyId) + "/loads/" + enc(id),
   // What a load's version's constraints found in it: one constraint's

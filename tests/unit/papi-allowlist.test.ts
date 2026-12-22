@@ -158,6 +158,22 @@ describe("papi allowlist", () => {
     ).toBeUndefined();
   });
 
+  // Reloading subgraphs of the current load in place: one POST on a load.
+  it("reaches subgraph reloads through one route", () => {
+    const O = "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}";
+    expect(
+      papiRoutes
+        .filter((r) => r.path.endsWith(":reload"))
+        .map((r) => `${r.area} ${r.method} ${r.path}`),
+    ).toEqual([`ontology POST ${O}/loads/{id}:reload`]);
+    const load = "/v1/workspaces/ws_1/foundry/ontologies/ont_1/loads/load_1";
+    expect(findPapiRoute("POST", `${load}:reload`)?.path).toBe(
+      `${O}/loads/{id}:reload`,
+    );
+    expect(findPapiRoute("GET", `${load}:reload`)).toBeUndefined();
+    expect(findPapiRoute("POST", `${load}/x:reload`)).toBeUndefined();
+  });
+
   it("matches one segment per parameter and nothing else", () => {
     expect(findPapiRoute("GET", "/v1/whoami")?.path).toBe("/v1/whoami");
     expect(findPapiRoute("get", "/v1/workspaces/ws_1")?.path).toBe(
