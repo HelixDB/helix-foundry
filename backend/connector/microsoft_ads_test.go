@@ -6,15 +6,28 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestMicrosoftAdsCampaignDaily(t *testing.T) {
-	day := time.Now().UTC().AddDate(0, 0, -2).Format(time.DateOnly)
-	for _, scenario := range []string{"renew_poll", "empty", "wrong_account", "duplicate", "refused", "private_download", "largest_day"} {
+	end := time.Now().UTC().AddDate(0, 0, -2)
+	day := end.Format(time.DateOnly)
+	firstOfMonth := time.Date(end.Year(), end.Month(), 1, 0, 0, 0, 0, time.UTC)
+	lastOfPriorMonth := firstOfMonth.AddDate(0, 0, -1)
+	for _, scenario := range []string{"renew_poll", "empty", "wrong_account", "duplicate", "refused", "private_download", "largest_day", "month_boundary", "late_failure"} {
 		t.Run(scenario, func(t *testing.T) {
+			start := end
+			wantSubmits := 1
+			if scenario == "month_boundary" || scenario == "late_failure" {
+				start = lastOfPriorMonth
+				wantSubmits = 2
+			}
+			formatDate := func(d time.Time) string {
+				return fmt.Sprint(map[string]int{"Year": d.Year(), "Month": int(d.Month()), "Day": d.Day()})
+			}
 			var tokens, submits, polls, files int
 			var srv *httptest.Server
 			srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -43,18 +56,30 @@ func TestMicrosoftAdsCampaignDaily(t *testing.T) {
 								Type, Aggregation      string
 								ReturnOnlyCompleteData bool
 								Scope                  struct{ AccountIds []string }
-								Time                   struct{ CustomDateRangeStart, CustomDateRangeEnd map[string]int }
+								Columns                []string
+								Time                   struct {
+									CustomDateRangeStart, CustomDateRangeEnd map[string]int
+									ReportTimeZone                           string
+								}
 							}
 						}
 						if json.NewDecoder(r.Body).Decode(&body) != nil {
 							t.Error("invalid submit JSON")
 						}
 						report := body.ReportRequest
-						y, m, d := time.Now().UTC().AddDate(0, 0, -2).Date()
-						dates := fmt.Sprint(map[string]int{"Year": y, "Month": int(m), "Day": d})
+						wantFrom, wantTo := start, end
+						if wantSubmits == 2 {
+							if submits == 1 {
+								wantTo = lastOfPriorMonth
+							} else {
+								wantFrom = firstOfMonth
+							}
+						}
 						if report.Type != "CampaignPerformanceReportRequest" || report.Aggregation != "Daily" ||
 							!report.ReturnOnlyCompleteData || fmt.Sprint(report.Scope.AccountIds) != "[202]" ||
-							fmt.Sprint(report.Time.CustomDateRangeStart) != dates || fmt.Sprint(report.Time.CustomDateRangeEnd) != dates {
+							fmt.Sprint(report.Time.CustomDateRangeStart) != formatDate(wantFrom) || fmt.Sprint(report.Time.CustomDateRangeEnd) != formatDate(wantTo) ||
+							report.Time.ReportTimeZone != "PacificTimeUSCanadaTijuana" ||
+							!slices.Contains(report.Columns, "ConversionsQualified") || !slices.Contains(report.Columns, "AllConversionsQualified") {
 							t.Errorf("unexpected report request: %#v", report)
 						}
 						if scenario == "refused" {
@@ -74,6 +99,8 @@ func TestMicrosoftAdsCampaignDaily(t *testing.T) {
 						w.WriteHeader(http.StatusUnauthorized)
 					case scenario == "renew_poll" && polls == 2:
 						fmt.Fprint(w, `{"ReportRequestStatus":{"Status":"Pending"}}`)
+					case scenario == "late_failure" && submits == 2:
+						fmt.Fprint(w, `{"ReportRequestStatus":{"Status":"Error"}}`)
 					case scenario == "empty":
 						fmt.Fprint(w, `{"ReportRequestStatus":{"Status":"Success","ReportDownloadUrl":null}}`)
 					default:
@@ -94,15 +121,19 @@ func TestMicrosoftAdsCampaignDaily(t *testing.T) {
 						t.Error(err)
 						return
 					}
-					fmt.Fprintln(csv, "CampaignName,CampaignId,TimePeriod,AccountId,CurrencyCode,Spend,Impressions,Clicks,ConversionsQualified")
-					line := fmt.Sprintf(`"Brand, exact",400,%s,%s,EUR,001.234500,42,7,--`, day, account)
+					fmt.Fprintln(csv, "CampaignName,CampaignId,TimePeriod,AccountId,CurrencyCode,Spend,Impressions,Clicks,ConversionsQualified,AllConversionsQualified")
+					reportDay := day
+					if wantSubmits == 2 && submits == 1 {
+						reportDay = lastOfPriorMonth.Format(time.DateOnly)
+					}
+					line := fmt.Sprintf(`"Brand, exact",400,%s,%s,EUR,001.234500,42,7,--,3.125`, reportDay, account)
 					fmt.Fprintln(csv, line)
 					if scenario == "duplicate" {
 						fmt.Fprintln(csv, line)
 					}
 					if scenario == "largest_day" {
 						for id := 401; id < 10400; id++ {
-							fmt.Fprintf(csv, "%s,%d,%s,%s,EUR,99999.123456,1234567,123456,123.123456\n",
+							fmt.Fprintf(csv, "%s,%d,%s,%s,EUR,99999.123456,1234567,123456,123.123456,--\n",
 								strings.Repeat("W", 128), id, day, account)
 						}
 					}
@@ -119,7 +150,7 @@ func TestMicrosoftAdsCampaignDaily(t *testing.T) {
 			if scenario == "private_download" {
 				kind.files = (Guard{}).HTTPClient()
 			}
-			src := Source{Settings: json.RawMessage(fmt.Sprintf(`{"client_id":"01234567-89ab-cdef-0123-456789abcdef","customer_id":"101","account_id":"202","history_start":%q}`, day)),
+			src := Source{Settings: json.RawMessage(fmt.Sprintf(`{"client_id":"01234567-89ab-cdef-0123-456789abcdef","customer_id":"101","account_id":"202","history_start":%q}`, start.Format(time.DateOnly))),
 				Secret: `{"client_secret":"synthetic-secret","refresh_token":"synthetic-refresh","developer_token":"synthetic-dev-token"}`, ForSync: true}
 			var err error
 			src.Settings, err = kind.Prepare(src)
@@ -132,8 +163,8 @@ func TestMicrosoftAdsCampaignDaily(t *testing.T) {
 			}
 			var sink rowSink
 			table, err := kind.Sync(t.Context(), src, d.Tables[0], &sink)
-			if submits != 1 {
-				t.Fatalf("submits = %d, want 1", submits)
+			if submits != wantSubmits {
+				t.Fatalf("submits = %d, want %d", submits, wantSubmits)
 			}
 			switch scenario {
 			case "renew_poll":
@@ -142,8 +173,17 @@ func TestMicrosoftAdsCampaignDaily(t *testing.T) {
 				}
 				row := sink.rows[0]
 				if row["spend"] != "001.234500" || row["account_id"] != "202" || row["campaign_id"] != "400" ||
-					row["date"] != day || row["clicks"] != float64(7) || row["conversions"] != nil || row["campaign_name"] != "Brand, exact" {
+					row["date"] != day || row["clicks"] != float64(7) || row["conversions"] != nil || row["all_conversions_qualified"] != "3.125" || row["campaign_name"] != "Brand, exact" {
 					t.Fatalf("unexpected row: %v", row)
+				}
+			case "month_boundary":
+				if err != nil || len(sink.rows) != 2 || sink.rows[0]["date"] != start.Format(time.DateOnly) ||
+					sink.rows[1]["date"] != day || sink.window != "before "+start.Format(time.DateOnly)+" date" {
+					t.Fatalf("month boundary: %v %+v", err, sink)
+				}
+			case "late_failure":
+				if err == nil || len(sink.rows) != 1 || sink.unwritten {
+					t.Fatalf("later failure did not abort: %v %+v", err, sink)
 				}
 			case "largest_day":
 				if err != nil || len(sink.rows) != 10000 {

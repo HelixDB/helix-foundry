@@ -414,6 +414,7 @@ const microsoftAdsObjects = [
       "impressions",
       "clicks",
       "conversions",
+      "all_conversions_qualified",
     ],
     90,
   ),

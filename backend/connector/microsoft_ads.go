@@ -133,6 +133,7 @@ var microsoftAdsColumns = []microsoftAdsColumn{
 	{"Impressions", "impressions", "number", false},
 	{"Clicks", "clicks", "number", false},
 	{"ConversionsQualified", "conversions", "string", true},
+	{"AllConversionsQualified", "all_conversions_qualified", "string", true},
 }
 
 func microsoftAdsTable() Table {
@@ -324,7 +325,10 @@ func (c *microsoftAdsClient) read(ctx context.Context, start, end time.Time, wri
 		"Format": "Csv", "FormatVersion": "2.0", "ExcludeColumnHeaders": false,
 		"ExcludeReportFooter": true, "ExcludeReportHeader": true, "ReturnOnlyCompleteData": true,
 		"Columns": cols, "Scope": map[string]any{"AccountIds": []string{c.settings.AccountID}},
-		"Time": map[string]any{"CustomDateRangeStart": microsoftAdsDate(start), "CustomDateRangeEnd": microsoftAdsDate(end)},
+		"Time": map[string]any{
+			"CustomDateRangeStart": microsoftAdsDate(start), "CustomDateRangeEnd": microsoftAdsDate(end),
+			"ReportTimeZone": "PacificTimeUSCanadaTijuana",
+		},
 	}
 	var job struct{ ReportRequestId string }
 	if err := c.call(ctx, "Submit", map[string]any{"ReportRequest": payload}, &job); err != nil {
