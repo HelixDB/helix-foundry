@@ -74,6 +74,15 @@ describe("connectAgentPrompt", () => {
     );
   });
 
+  it("routes an ontology with subgraphs, and asks of all of them after not_opened", () => {
+    expect(text).toContain(
+      "If its `current_load` lists `subgraphs`, leave `scope` out: the answer reads the subgraphs it needs.",
+    );
+    expect(text).toContain(
+      'One that ends `cannot_answer` with kind `not_opened` wasn’t found in what it read: ask again in its thread (`thread_id`) with `scope` `{"mode": "all"}`.',
+    );
+  });
+
   it("asks before each change, and never for a credential", () => {
     expect(text).toContain("Ask me before each change");
     expect(text).toContain("Make the change a step at a time, asking before");

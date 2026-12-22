@@ -8661,6 +8661,26 @@
         }
       }
     },
+    "FoundryQuestionScopeAll": {
+      "type": "object",
+      "description": "Every subgraph."
+    },
+    "FoundryQuestionScopeAuto": {
+      "type": "object",
+      "description": "The Analyst routes: it opens the subgraphs the question needs, and\nwidens on a miss."
+    },
+    "FoundryQuestionScopePick": {
+      "type": "object",
+      "properties": {
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Only these subgraphs, and those they use: 1 to 16 of the version's\nsubgraphs, each once."
+    },
     "FoundryReviewPrecisionBand": {
       "type": "object",
       "properties": {
@@ -8761,6 +8781,10 @@
         "validAt": {
           "type": "string",
           "description": "The day to answer as of, YYYY-MM-DD, not after today (UTC); empty for\nnow. Entities are read as they were then, history and changes to it, and\ndocuments dated after it are left out; reads that can only show the load\nas it is now (queries, searches for entities) aren't offered. A\nfollow-up is asked as of its thread's day: another is INVALID_ARGUMENT.\nFAILED_PRECONDITION for anyone who reads the load through grants, even\nall of it."
+        },
+        "scope": {
+          "$ref": "#/definitions/v1FoundryQuestionScope",
+          "description": "Where the Analyst reads, on a version with subgraphs: auto (it routes,\nand widens on a miss), pick (only these) or all. Unset keeps the\nthread's (a new thread routes); a sent auto starts routing afresh. A\nversion without subgraphs reads everything whatever is sent, and refuses\npick. Pick names subgraphs of the asked load's version; it is\nFAILED_PRECONDITION where choosing subgraphs is off\n(FoundryOntology.subgraph_scopes), and INVALID_ARGUMENT from one who\nreads part of the load through grants, as is a scope with no mode."
         }
       },
       "description": "AskFoundryQuestionRequest queues a question of a ready or partial load\n(FAILED_PRECONDITION otherwise, or when the workspace has spent this\nmonth's questions budget; RESOURCE_EXHAUSTED past its questions an hour).\nThe same client_token returns the question it queued."
@@ -15415,6 +15439,10 @@
             "$ref": "#/definitions/v1OntologyVersionSubgraph"
           },
           "description": "Its current version's subgraphs, in name order; empty when that version\ndeclares none or there is none. For a caller who reads through source\ngrants: those of the version its load is read at, and empty with\npartial_access."
+        },
+        "subgraphScopes": {
+          "type": "boolean",
+          "description": "Whether a question of a version with subgraphs may pick them\n(AskFoundryQuestionRequest.scope): the deployment's\nfoundry.ontology.split_subgraphs. Off, every question reads every\nsubgraph."
         }
       },
       "description": "FoundryOntology is a workspace's ontology, bound to one Helix database: a\ntenant of one of the workspace's projects. Statuses are the lowercase names\nthe Foundry contract fixes."
@@ -15690,6 +15718,10 @@
         "myRating": {
           "$ref": "#/definitions/v1FoundryQuestionRating",
           "description": "The caller's own rating of its answer (RateFoundryQuestion); unset until\nthey rate it."
+        },
+        "scope": {
+          "$ref": "#/definitions/v1FoundryQuestionScope",
+          "description": "The scope it was asked with, as sent; unset when none was, so it read\nwhere its thread did. Where it read is result_json's scope."
         }
       },
       "description": "FoundryQuestion is one question asked of one load of an ontology. The\nfoundry-ask-worker answers it with the ontology agent's read-only Ask; its\nrun streams events (ListFoundryQuestionEvents), then it ends with a result."
@@ -15784,6 +15816,21 @@
           "$ref": "#/definitions/v1FoundryQuestion"
         }
       }
+    },
+    "v1FoundryQuestionScope": {
+      "type": "object",
+      "properties": {
+        "auto": {
+          "$ref": "#/definitions/FoundryQuestionScopeAuto"
+        },
+        "pick": {
+          "$ref": "#/definitions/FoundryQuestionScopePick"
+        },
+        "all": {
+          "$ref": "#/definitions/FoundryQuestionScopeAll"
+        }
+      },
+      "description": "FoundryQuestionScope is where a question of a version with subgraphs\nreads (AskFoundryQuestionRequest.scope)."
     },
     "v1FoundryReadKind": {
       "type": "string",

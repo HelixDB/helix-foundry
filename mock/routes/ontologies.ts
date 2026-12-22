@@ -23,7 +23,11 @@ import {
 import { liveTenant } from "./databases";
 import { documentCount } from "./documents";
 import { ontologyDeleted, ontologyLoads } from "./loads";
-import { currentVersionOf, versionSubgraphs } from "./ontology";
+import {
+  currentVersionOf,
+  splitSubgraphsOn,
+  versionSubgraphs,
+} from "./ontology";
 import { manages } from "./workspaces";
 
 // A workspace's ontologies, as the backend's foundry_ontologies table
@@ -148,6 +152,9 @@ const toOntology = (o: StoredOntology): FoundryOntology => ({
   currentVersionId: currentVersionOf(o.id) || "",
   // Its current version's subgraphs: none for one that declares none.
   subgraphs: versionSubgraphs(o.id, currentVersionOf(o.id) || ""),
+  // Whether its questions may choose where they read: the deployment's
+  // flag, on every ontology as the WFE's builders set it.
+  ...(splitSubgraphsOn() ? { subgraphScopes: true } : {}),
   createdAt: o.createdAt,
   ...(o.deletedAt ? {} : ontologyLoads(o.id)),
   counts: { documents: documentCount(o.workspaceId, o.id) },
@@ -166,6 +173,7 @@ const granteeOntology = (
   createdAt: o.createdAt,
   currentLoad: ontologyLoads(o.id).currentLoad,
   ...(partial ? { partialAccess: true } : {}),
+  ...(splitSubgraphsOn() ? { subgraphScopes: true } : {}),
 });
 
 const BASE = "/v1/workspaces/{workspaceId}/foundry/ontologies" as const;

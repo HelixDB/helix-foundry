@@ -27,6 +27,7 @@ import { PAUSED_QUERIES } from "../shared/wfe";
 import { cannotAnswerKind } from "../shared/foundry-ask";
 import { LOCAL } from "../shared/deployment";
 import type { WizardStepId, WorkspaceGate } from "./areas/ontology/model";
+import type { ScopeChoice } from "./areas/ontology/ask-model";
 import { sampleAnswerTiming, sampleLoadTiming } from "./areas/ontology/sample";
 import type { AgentOperation } from "./areas/agent/model";
 import type { TemplateId } from "./areas/automations/model";
@@ -319,7 +320,10 @@ export type AnalyticsEvents = {
   // this browser started). Ended (question_ended) is the funnel's step: an
   // answer, or the engine saying it can't answer from the load; answered
   // and unanswered (a cannot_answer with its gap's kind, or failed) split it.
-  question_asked: { via: QuestionVia };
+  // A question of a version with subgraphs sent a `scope` says which kind
+  // (never the subgraphs it names); one sent none, which reads where its
+  // thread did, has no `scope`.
+  question_asked: { via: QuestionVia; scope?: ScopeMode };
   question_ended: { status: "answered" | "cannot_answer"; via: QuestionVia };
   question_answered: { via: QuestionVia };
   question_unanswered: {
@@ -365,6 +369,13 @@ export type AnalyticsEvents = {
   // Ontologies panel, the filter above a version, a card of its graph or a
   // row of the Subgraphs tab.
   subgraph_opened: { from: "panel" | "filter" | "graph" | "tab" };
+  // The Analyst's scope control (areas/ontology/ask.tsx): the asker chose
+  // another scope for the next question, by its kind, never its subgraphs;
+  // and Search the rest asked a question again of every subgraph, from a
+  // question not found in what it read (`primary`) or an answer that left
+  // subgraphs unopened (`secondary`), once the WFE took it.
+  analyst_scope_chosen: { scope: ScopeMode };
+  question_searched_rest: { placement: "primary" | "secondary" };
 
   // The Assistant (src/web/areas/agent): the dock opened, a message's turn
   // started and ended (its runtime, the section it was sent from, how it
@@ -932,7 +943,7 @@ export type Started =
   // its database was connected, so their ends also report sample_loaded and
   // sample_answered. A question Founder asked carries `via`.
   | { job: "load"; sample?: SampleJob; staged?: true }
-  | { job: "question"; sample?: SampleJob; via?: "founder" }
+  | { job: "question"; sample?: SampleJob; via?: "founder"; scope?: ScopeMode }
   // A message to the Assistant, from the section it was sent in, and where
   // its thread runs. One sent to a busy thread waits `held`: its start is
   // reported once a read sees it queued or running, and one removed from
@@ -952,6 +963,8 @@ type Job = Started["job"];
 export type SampleJob = { since?: string };
 /** Who asked a question: the site, or Founder in a turn this browser started. */
 export type QuestionVia = "site" | "founder";
+/** A question's scope by its kind: routed (auto), only some subgraphs (pick), or every one. */
+export type ScopeMode = ScopeChoice["kind"];
 
 /** What a read of each job gives: its status, and what its end reports. */
 type Seen = {
@@ -1098,6 +1111,7 @@ function reportStart(s: Started) {
     case "question":
       return trackEvent("question_asked", {
         via: s.via === "founder" ? "founder" : "site",
+        ...(s.scope && { scope: s.scope }),
       });
     case "agent_turn":
       return "continued" in s

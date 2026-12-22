@@ -86,6 +86,17 @@
       "description": "The question's id, the same on every attempt.",
       "type": "string"
     },
+    "scope": {
+      "description": "Where a question of a version with subgraphs reads: it routes from the index (`route`,\nwhat a request that leaves `scope` out gets), reads only some subgraphs (`only`), or\nreads them all (`all`). A version without subgraphs reads everything whatever the\nscope, and refuses `only`. Never security: it narrows only what the asker may read\nanyway (`visibility`), and is checked against the version as `visibility` leaves it.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AskScope"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "style": {
       "description": "How the workspace wants its answers written: shown in the question, never in the\nsystem prompt, so the version's cached prompt holds. Left out, answers read as they\nalways have.",
       "$ref": "#/$defs/AskStyle"
@@ -236,6 +247,71 @@
         }
       },
       "additionalProperties": false
+    },
+    "AskScope": {
+      "description": "Where a question of a split version reads ([`AskRequest::scope`]).",
+      "oneOf": [
+        {
+          "description": "Route: start from the subgraph index, open what the question needs and widen on a miss.",
+          "type": "object",
+          "properties": {
+            "route": {
+              "type": "object",
+              "properties": {
+                "start": {
+                  "description": "Subgraphs to open first, as hints: one that names no subgraph the asker can read is\nleft out and listed in the result's `scope.ignored`, never an error.",
+                  "type": "array",
+                  "default": [],
+                  "items": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "maxItems": 16
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "route"
+          ]
+        },
+        {
+          "description": "Only these subgraphs, and the subgraphs every other one uses; it never opens another.\nEach must be a subgraph of the version as the asker reads it.",
+          "type": "object",
+          "properties": {
+            "only": {
+              "description": "The subgraphs the question reads, with those every other subgraph uses: 1 to 16, each once.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SubgraphName"
+              },
+              "maxItems": 16,
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "only"
+          ]
+        },
+        {
+          "description": "Every subgraph.",
+          "type": "object",
+          "properties": {
+            "all": {
+              "type": "object",
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "all"
+          ]
+        }
+      ]
     },
     "AskStyle": {
       "description": "How a workspace wants its answers written: their language, their length and a note of its\nown. It shapes how an answer reads, never what it says or cites: every claim still cites a\nresult, `cannot_answer` still says why and names its gap, and data is still not\ninstructions. Every field may be left out; all left out (the default) changes nothing.",
@@ -863,6 +939,30 @@
       "maxLength": 300,
       "minLength": 1,
       "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]*[^\\s\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029][^\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]*$"
+    },
+    "SubgraphName": {
+      "description": "A subgraph's name: a lower-case letter, then lower-case letters, digits or `_`, at most 64 bytes, and not `all`, `auto`, `bridges`, `default`, `foundry`, `none` or `foundry_…`.",
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "not": {
+        "anyOf": [
+          {
+            "enum": [
+              "all",
+              "auto",
+              "bridges",
+              "default",
+              "foundry",
+              "none"
+            ]
+          },
+          {
+            "pattern": "^foundry_"
+          }
+        ]
+      },
+      "pattern": "^[a-z][a-z0-9_]*$"
     },
     "Visibility": {
       "description": "What a reader holds of a load, as whoever serves it works out from its grants.",

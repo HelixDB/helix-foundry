@@ -75,7 +75,12 @@ type AskRequest struct {
 	// Style is how the workspace wants its answers written (contract
 	// 4.40.0), sent only when its owners or admins set one that changes
 	// something (StyleOf): nil asks exactly as before.
-	Style  *AskStyle `json:"style,omitempty"`
+	Style *AskStyle `json:"style,omitempty"`
+	// Scope is where a question of a version with subgraphs reads (contract
+	// 4.48.0): AskRoute, AskOnly or AskAll; nil leaves it out, which routes
+	// with no start. A version without subgraphs reads everything whatever
+	// the scope, and the engine refuses AskOnly of one.
+	Scope  AskScope  `json:"scope,omitempty"`
 	Limits AskLimits `json:"limits"`
 	// Models is the question's model, resolved for the workspace; the key
 	// goes in the call's metadata.
@@ -471,6 +476,9 @@ type AskResult struct {
 	// be answered and what the ontology or the data would need.
 	Reason string
 	Gap    string
+	// Kind is a cannot_answer's kind of gap, empty in a result of a
+	// contract before 4.7.0.
+	Kind GapKind
 	// Failure is why a failed question failed.
 	Failure AskFailure
 	// Limit is the cap that ended a budget_exhausted question;
@@ -480,7 +488,39 @@ type AskResult struct {
 	// Queries are the typed queries the agent ran, by their results' evidence.
 	Queries []AskQuery
 	Usage   Usage
+	// Scope is where a question of a version with subgraphs read (contract
+	// 4.48.0), nil for a version without them and in a result of an earlier
+	// contract. A scope DecodeAskScopeRecord refuses never fails the
+	// question: Scope is nil and ScopeErr says why, for the worker to log.
+	Scope    *AskScopeRecord
+	ScopeErr error
 }
+
+// GapKind is what the load lacks that a cannot_answer question needs
+// (ask_result.json GapKind).
+type GapKind string
+
+const (
+	// GapUncovered is a time before what the load records begins.
+	GapUncovered GapKind = "uncovered"
+	// GapAfterAsOf is a time after the one the question is answered as of:
+	// its valid_at, else when it was asked.
+	GapAfterAsOf GapKind = "after_as_of"
+	// GapUndeclaredRelation and GapUndeclaredProperty are a link or a
+	// property the ontology doesn't declare.
+	GapUndeclaredRelation GapKind = "undeclared_relation"
+	GapUndeclaredProperty GapKind = "undeclared_property"
+	// GapAbsent is an entity in no source.
+	GapAbsent GapKind = "absent"
+	// GapNotOpened is not found in what the question read: it may be in a
+	// subgraph it didn't open. Only of a version with subgraphs, asked to
+	// route or to read only some (contract 4.48.0); asking again with AskAll
+	// reads the rest.
+	GapNotOpened GapKind = "not_opened"
+)
+
+// GapKinds are every kind of gap, in the schema's order.
+var GapKinds = []GapKind{GapUncovered, GapAfterAsOf, GapUndeclaredRelation, GapUndeclaredProperty, GapAbsent, GapNotOpened}
 
 // AskAnswer is an answer: plain text in blocks, with [cN] markers and no
 // links, images or HTML, and the query results it shows as tables or charts.
@@ -647,9 +687,13 @@ type AskQuery struct {
 // evidence or exactly one whole target (a row with a key, but a People
 // enrichment row without one; a version with its transaction, its time and
 // exactly one whole thing it is of), a marker cited twice, two queries of
-// one evidence, an output DecodeQueryOutput refuses, and a visual
-// checkVisuals refuses. A result of a
-// contract before 3.11.0 reads as one with no outputs and no visuals.
+// one evidence, an output DecodeQueryOutput refuses, a visual checkVisuals
+// refuses, and a gap's kind on another status or of a kind GapKinds lacks.
+// A result of a contract before 3.11.0 reads as one with no outputs and no
+// visuals, and one before 4.48.0 as one with no scope. A scope
+// DecodeAskScopeRecord refuses is left out (AskResult.ScopeErr), never
+// refused: the route is what the website shows of where it read, and the
+// answer stands without it.
 func DecodeAskResult(data []byte) (AskResult, error) {
 	var raw struct {
 		Status    *AskStatus      `json:"status"`
@@ -660,6 +704,8 @@ func DecodeAskResult(data []byte) (AskResult, error) {
 		Limit     json.RawMessage `json:"limit"`
 		Queries   *[]AskQuery     `json:"queries"`
 		Usage     *Usage          `json:"usage"`
+		Kind      *GapKind        `json:"kind"`
+		Scope     json.RawMessage `json:"scope"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return AskResult{}, fmt.Errorf("read ask result: %w", err)
@@ -673,8 +719,22 @@ func DecodeAskResult(data []byte) (AskResult, error) {
 		return AskResult{}, fmt.Errorf("ask result is %s with an answer", *raw.Status)
 	case *raw.Status != AskBudgetExhausted && !isNull(raw.Limit):
 		return AskResult{}, fmt.Errorf("ask result is %s with a limit", *raw.Status)
+	case raw.Kind != nil && *raw.Status != AskCannotAnswer:
+		return AskResult{}, fmt.Errorf("ask result is %s with a gap's kind", *raw.Status)
+	case raw.Kind != nil && !slices.Contains(GapKinds, *raw.Kind):
+		return AskResult{}, fmt.Errorf("ask result's gap is of an unknown kind %q", *raw.Kind)
 	}
 	r := AskResult{Status: *raw.Status, Queries: *raw.Queries, Usage: *raw.Usage}
+	if raw.Kind != nil {
+		r.Kind = *raw.Kind
+	}
+	if !isNull(raw.Scope) {
+		if scope, err := DecodeAskScopeRecord(raw.Scope); err != nil {
+			r.ScopeErr = err
+		} else {
+			r.Scope = &scope
+		}
+	}
 	switch r.Status {
 	case AskAnswered:
 		if raw.Answer == nil || len(raw.Answer.Blocks) == 0 || raw.Citations == nil {

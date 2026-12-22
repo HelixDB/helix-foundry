@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
   Boxes,
+  CornerDownRight,
   DatabaseZap,
   Split,
   TriangleAlert,
@@ -11,7 +12,15 @@ import {
 import type { OntologyGeneration, OntologyVersion } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
 import { capitalised, sentence } from "../../api";
-import { Button, DataGrid, EmptyState, Section, Tag } from "../../kit";
+import {
+  Button,
+  ButtonLink,
+  DataGrid,
+  EmptyState,
+  Section,
+  Tag,
+} from "../../kit";
+import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { loadVersion, type AgentBundle } from "./model";
 import { Callout } from "./parts";
@@ -28,7 +37,8 @@ import {
 
 // A version's Subgraphs tab: the subgraphs it declares, with what each
 // holds, uses and exports, and its bridges (the links whose ends sit in two
-// subgraphs). A row opens the version's types read through that subgraph.
+// subgraphs). A row opens the version's types read through that subgraph,
+// and its Ask about it asks about that subgraph (paths.ask's `subgraph`).
 // A whole version that can be split says so. Where the version can be split
 // now, by this viewer, it opens the split editor (`?split=edit`). A current
 // split version whose load is still read at another version says so, and
@@ -69,6 +79,7 @@ export function VersionSubgraphs({
   split?: SplitState;
 }) {
   const [params, setParams] = useSearchParams();
+  const { id: o } = useOntology();
   const { layout } = bundle;
   const edit = (open: boolean) => {
     if (open)
@@ -233,6 +244,35 @@ export function VersionSubgraphs({
               <span className="on-cell-text" title={r.exports.join(", ")}>
                 {r.exports.join(", ") || "—"}
               </span>
+            ),
+          },
+          {
+            key: "ask",
+            label: <span className="hf-sr-only">Ask</span>,
+            // No type icon: the column holds buttons, not values.
+            className: "on-actions",
+            width: 130,
+            sortable: false,
+            // Asks about the subgraph: the Analyst's page asks only it
+            // (`subgraph`) in a new thread (`new`, so a phone opens its
+            // composer, not the thread list), Founder's starts a chat about
+            // it (`about`). The name keeps the visible text.
+            render: (r) => (
+              <ButtonLink
+                size="sm"
+                variant="ghost"
+                icon={CornerDownRight}
+                aria-label={`Ask about it: ${r.name}`}
+                to={paths.ask(o, {
+                  subgraph: r.name,
+                  about: `the ${r.name} subgraph`,
+                  new: true,
+                })}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
+              >
+                Ask about it
+              </ButtonLink>
             ),
           },
         ]}

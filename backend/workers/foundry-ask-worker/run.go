@@ -42,6 +42,7 @@ type store interface {
 	ListFoundryDocumentsByID(ctx context.Context, workspaceID string, ids []string) (map[string]*model.FoundryDocument, error)
 	GetOntologyVersionScope(ctx context.Context, ontologyID, versionID string) ([]string, error)
 	ListFoundryQuestionHistory(ctx context.Context, q *model.FoundryQuestion, limit int) ([]*model.FoundryQuestion, error)
+	ListFoundryQuestionThreadScopes(ctx context.Context, q *model.FoundryQuestion, limit int) ([]model.ThreadScopeRow, error)
 	AppendFoundryQuestionEvents(ctx context.Context, id, workerID string, events []json.RawMessage) error
 	ReleaseFoundryQuestionReservation(ctx context.Context, id, workerID string) error
 	ListFoundryAccessGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessGrant, error)
@@ -138,7 +139,9 @@ type runner struct {
 //     claim reserved: a lease it loses, or a cancel, charges nothing.
 //  2. Read the load, which must still be ready or partial, its version's
 //     Definition, the generation's goal and tables, and the thread's history;
-//     take the question's focus as the entity it names.
+//     take the question's focus as the entity it names, and where it reads
+//     of a version with subgraphs (resolveScope): the scope it was sent, else
+//     its thread's, resolved again at each attempt.
 //  3. Bind the ontology's database and register the binding on the pod's
 //     read-only proxy until run returns; with foundry.graph.load_rate_limit
 //     set, lift the database's limit for the question first, without waiting
@@ -420,36 +423,62 @@ func (r *runner) request(ctx context.Context, q *model.FoundryQuestion, held hel
 	if err != nil {
 		return nil, retry("could not read the thread; Helix will retry", err)
 	}
+	// Where it reads, of a version with subgraphs: only a question sent no
+	// scope, of a version it may route in, reads its thread's.
+	split := make([]string, len(version.Subgraphs))
+	for i, s := range version.Subgraphs {
+		split[i] = s.Name
+	}
+	flagOn := r.cfg.Foundry.Ontology.SplitSubgraphs
+	var thread []model.ThreadScopeRow
+	if len(split) > 0 && flagOn && q.Scope == nil {
+		if thread, err = r.db.ListFoundryQuestionThreadScopes(ctx, q, ontologyagent.MaxAskHistory); err != nil {
+			return nil, retry("could not read the thread; Helix will retry", err)
+		}
+	}
 	// What the turns it's told of read, and the channels their documents were
 	// of: its answer can repeat them.
 	var told access.Inputs
 	var toldItems []access.ItemRef
-	if grants != nil && len(history) > 0 {
+	if grants != nil && len(history)+len(thread) > 0 {
 		// A grantee is told only what it said of loads its grants cover now, or
-		// of the part of one they still hold.
-		loadIDs := make([]string, len(history))
-		for i, h := range history {
-			loadIDs[i] = h.LoadID
+		// of the part of one they still hold, and its thread's scope is only
+		// theirs.
+		loadIDs := make([]string, 0, len(history)+len(thread))
+		for _, h := range history {
+			loadIDs = append(loadIDs, h.LoadID)
+		}
+		for _, row := range thread {
+			loadIDs = append(loadIDs, row.LoadID)
 		}
 		slices.Sort(loadIDs)
 		loads, err := r.db.ListFoundryLoadInputs(ctx, q.WorkspaceID, slices.Compact(loadIDs))
 		if err != nil {
 			return nil, retry("could not read the thread; Helix will retry", err)
 		}
+		// keeps is what a turn of loadID read, and whether the grantee may be
+		// told of it, as the API keeps a grantee's questions
+		// (readableQuestions).
+		keeps := func(loadID string, seen *access.Inputs, items []access.ItemRef) (access.Inputs, bool) {
+			l, ok := loads[loadID]
+			if seen == nil {
+				return l.Inputs, ok && grants.Covers(l.Inputs)
+			}
+			return *seen, ok && grants.Keeps(*seen, items)
+		}
 		history = slices.DeleteFunc(history, func(h *model.FoundryQuestion) bool {
-			l, ok := loads[h.LoadID]
-			read := l.Inputs
-			if h.Seen != nil {
-				read = *h.Seen
+			read, kept := keeps(h.LoadID, h.Seen, h.SeenItems)
+			if kept {
+				told, toldItems = told.Union(read), append(toldItems, h.SeenItems...)
 			}
-			// As the API keeps a grantee's questions (readableQuestions).
-			if !ok || h.Seen == nil && !grants.Covers(read) || h.Seen != nil && !grants.Keeps(read, h.SeenItems) {
-				return true
-			}
-			told, toldItems = told.Union(read), append(toldItems, h.SeenItems...)
-			return false
+			return !kept
+		})
+		thread = slices.DeleteFunc(thread, func(row model.ThreadScopeRow) bool {
+			_, kept := keeps(row.LoadID, row.Seen, row.SeenItems)
+			return !kept
 		})
 	}
+	req.Scope = resolveScope(split, flagOn, held.part != nil, q.Scope, thread)
 	switch {
 	case held.part != nil:
 		// What it reads of the load is what its answer can say; the answer reads
@@ -630,6 +659,11 @@ func (r *runner) ask(ctx context.Context, q *model.FoundryQuestion, request []by
 	result, err := ontologyagent.DecodeAskResult(raw)
 	if err != nil {
 		return retry("the agent's answer could not be read; Helix will retry", err)
+	}
+	if result.ScopeErr != nil {
+		// The result is stored as the agent sent it; the website reads its
+		// scope without trust and shows no route for one it can't read.
+		log.From(ctx).Warn("foundry-ask-worker: the agent's scope could not be read", "question", q.ID, "err", result.ScopeErr)
 	}
 	u := result.Usage
 	a.began = true

@@ -495,6 +495,18 @@ describe("jobs", () => {
     expect(local.values.has(PENDING)).toBe(false);
   });
 
+  it("reports the kind of scope a question was sent, and none for one that inherits its thread's", async () => {
+    const a = await load();
+    a.jobStarted({ job: "question", scope: "pick" }, "q_s1");
+    a.jobStarted({ job: "question", scope: "all" }, "q_s2");
+    a.jobStarted({ job: "question" }, "q_s3");
+    expect(sent()).toEqual([
+      ["question_asked", { via: "site", scope: "pick" }],
+      ["question_asked", { via: "site", scope: "all" }],
+      ["question_asked", { via: "site" }],
+    ]);
+  });
+
   it("reports a Founder turn's end with where its thread ran", async () => {
     const a = await load();
     a.jobStarted(
@@ -1157,6 +1169,7 @@ describe("jobs", () => {
     "undeclared_relation",
     "undeclared_property",
     "absent",
+    "not_opened",
   ])("reports only the known gap kind %s", async (kind) => {
     const a = await load();
     a.jobStarted({ job: "question" }, "q_kind");

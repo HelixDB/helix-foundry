@@ -156,7 +156,10 @@ export function FounderPage() {
     ...ontologyQueries.version(ws, o, load?.versionId || ""),
     enabled: grantee && !!load?.versionId && list?.length === 0,
   }).data?.version;
-  const suggestions = useMemo(() => askSuggestions(version), [version]);
+  const suggestions = useMemo(
+    () => askSuggestions(version).map((s) => s.question),
+    [version],
+  );
   // A card's prompt under the pointer or the focus, as the empty
   // composer's placeholder.
   const [preview, setPreview] = useState("");

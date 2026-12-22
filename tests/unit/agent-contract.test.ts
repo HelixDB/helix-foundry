@@ -36,8 +36,103 @@ import * as splitModel from "@/web/areas/ontology/split-model";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the vendored agent contract", () => {
-  it("is 4.47.0, the engine that takes declared unique keys, says a provider's refusals, caps a question's reads, writes in a workspace's answer style, names the cap that stopped a question, groups by hour of day, day of week and time zone and declares subgraphs", () => {
-    expect(AGENT_CONTRACT_VERSION).toBe("4.47.0 sha256:0c2df24c3d2908eb");
+  it("is 4.48.0, the engine that takes declared unique keys, says a provider's refusals, caps a question's reads, writes in a workspace's answer style, names the cap that stopped a question, groups by hour of day, day of week and time zone, declares subgraphs and routes a question through them", () => {
+    expect(AGENT_CONTRACT_VERSION).toBe("4.48.0 sha256:b45f3c1e5ccd8999");
+  });
+
+  it("takes a question's scope as route, only or all, and refuses any other", () => {
+    const scope = (s: unknown) =>
+      contractErrors("ask_request#/$defs/AskScope", s);
+    expect(scope({ route: { start: ["billing", "bilings"] } })).toEqual([]);
+    expect(scope({ route: {} })).toEqual([]);
+    expect(scope({ route: { start: Array(16).fill("é".repeat(64)) } })).toEqual(
+      [],
+    );
+    expect(scope({ only: ["core", "billing"] })).toEqual([]);
+    expect(scope({ all: {} })).toEqual([]);
+    for (const bad of [
+      { route: { start: Array(17).fill("core") } },
+      { route: { start: ["x".repeat(65)] } },
+      { route: { start: [], x: 1 } },
+      { only: [] },
+      { only: ["core", "core"] },
+      { only: ["Core"] },
+      { only: ["all"] },
+      { only: ["foundry_usage"] },
+      { all: { x: 1 } },
+      { route: {}, all: {} },
+      { pick: ["core"] },
+      "all",
+    ])
+      expect(scope(bad), JSON.stringify(bad)).not.toEqual([]);
+  });
+
+  it("records where a split question read, each mode with its own reasons, and a gap of what it didn't open", () => {
+    const record = (s: unknown) =>
+      contractErrors("ask_result#/$defs/ScopeRecord", s);
+    expect(
+      record({
+        mode: "route",
+        opened: [
+          { subgraph: "core", by: "base" },
+          { subgraph: "billing", by: "start" },
+          { subgraph: "accounts", by: "focus" },
+          { subgraph: "orders", by: "question" },
+          { subgraph: "usage", by: "route" },
+          { subgraph: "support", by: "widen" },
+        ],
+        unopened: ["hr"],
+        ignored: ["bilings"],
+      }),
+    ).toEqual([]);
+    expect(
+      record({
+        mode: "only",
+        opened: [
+          { subgraph: "core", by: "base" },
+          { subgraph: "billing", by: "pinned" },
+        ],
+        unopened: ["usage"],
+      }),
+    ).toEqual([]);
+    expect(
+      record({ mode: "all", opened: [{ subgraph: "core", by: "all" }] }),
+    ).toEqual([]);
+    for (const bad of [
+      {
+        mode: "only",
+        opened: [{ subgraph: "core", by: "widen" }],
+        unopened: [],
+      },
+      { mode: "all", opened: [{ subgraph: "core", by: "pinned" }] },
+      // Only a routed question's words open a subgraph.
+      {
+        mode: "only",
+        opened: [{ subgraph: "core", by: "question" }],
+        unopened: [],
+      },
+      { mode: "all", opened: [{ subgraph: "core", by: "question" }] },
+      { mode: "all", opened: [], unopened: [] },
+      { mode: "route", opened: [], unopened: [] },
+      { mode: "pick", opened: [] },
+      {
+        mode: "only",
+        opened: [{ subgraph: "Core", by: "base" }],
+        unopened: [],
+      },
+    ])
+      expect(record(bad), JSON.stringify(bad)).not.toEqual([]);
+    const gap = (kind: string) =>
+      contractErrors("ask_result", {
+        status: "cannot_answer",
+        reason: "r",
+        gap: "g",
+        kind,
+        queries: [],
+        usage: { input: 0, cache_read: 0, cache_write: 0, output: 0, usd: 0 },
+      });
+    expect(gap("not_opened")).toEqual([]);
+    expect(gap("out_of_scope")).not.toEqual([]);
   });
 
   it("takes an answer style, every field optional, and refuses one out of its bounds", () => {

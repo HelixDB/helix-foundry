@@ -77,6 +77,39 @@ type OntologyVersionSubgraph struct {
 	Types       int    `json:"types"`
 }
 
+const (
+	// MaxSubgraphs is the most subgraphs an ontology version declares, so
+	// the most names a question's scope gives (the engine's contract 4.48.0).
+	MaxSubgraphs = 16
+	// maxSubgraphNameBytes bounds a subgraph's name, in bytes.
+	maxSubgraphNameBytes = 64
+)
+
+// reservedSubgraphs are the words no subgraph is named: what a scope, a
+// filter or Foundry's own labels say. Every name starting foundry_ is
+// Foundry's too.
+var reservedSubgraphs = []string{"all", "auto", "bridges", "default", "foundry", "none"}
+
+// ValidSubgraphName reports whether name is a subgraph's name as the engine
+// reads one (ask_request.json $defs/SubgraphName): a lower-case letter, then
+// lower-case letters, digits or `_`, at most 64 bytes, and not `all`,
+// `auto`, `bridges`, `default`, `foundry`, `none` or `foundry_…`.
+//
+//	ValidSubgraphName("billing")    // true
+//	ValidSubgraphName("Billing")    // false
+//	ValidSubgraphName("foundry_x")  // false
+func ValidSubgraphName(name string) bool {
+	if name == "" || len(name) > maxSubgraphNameBytes || name[0] < 'a' || name[0] > 'z' {
+		return false
+	}
+	for _, c := range []byte(name) {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
+			return false
+		}
+	}
+	return !slices.Contains(reservedSubgraphs, name) && !strings.HasPrefix(name, "foundry_")
+}
+
 // OntologySubgraphs lists the subgraphs an ontology.toml declares, in name
 // order: each table under `subgraphs`, with its `description` when that is a
 // string and the count of `types.*` tables whose `subgraph` is its name. Nil

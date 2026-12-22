@@ -401,6 +401,7 @@ describe("mock source grants", () => {
           // The version the load is read at, which its loads name too.
           versionId: "ver_seed_3",
         },
+        subgraphScopes: true,
       },
     ]);
     expect((await eve("GET", O)).body.ontology).toEqual(list[0]);
@@ -2097,6 +2098,82 @@ describe("a grantee of part of an ontology split into subgraphs", () => {
         (s: wfe.OntologyVersionSubgraph) => s.name,
       ),
     ).toEqual(["billing", "core"]);
+  });
+
+  it("asks with auto or all, never a pick, routing in what it reads", async () => {
+    await grant(user("usr_eve"), [invoices]);
+    expect(
+      ((await eve("GET", AREAS)).body.ontology as wfe.FoundryOntology)
+        .subgraphScopes,
+    ).toBe(true);
+    const Q = `${AREAS}/questions`;
+    expect(
+      refusal(
+        await eve("POST", Q, {
+          question: "Which invoices?",
+          clientToken: "e1",
+          scope: { pick: { subgraphs: ["billing"] } },
+        }),
+      ),
+    ).toEqual([
+      400,
+      "you can ask about every subgraph you can read, or all of them; picking isn't offered with partial access",
+    ]);
+    // It asks of invoices, so its start opens billing, the one it holds them
+    // in: its own words name it.
+    const q = (
+      await eve("POST", Q, { question: "Which invoices?", clientToken: "e2" })
+    ).body.question as wfe.FoundryQuestion;
+    later(60_000);
+    const done = (await eve("GET", `${Q}/${q.id}`)).body
+      .question as wfe.FoundryQuestion;
+    expect(done.status).toBe("answered");
+    const result = JSON.parse(done.resultJson!);
+    expect(contractErrors("ask_result", result)).toEqual([]);
+    expect(result.queries[0].query.start.type).toBe("Invoice");
+    expect(result.citations[0].evidence_id).toBe("e3");
+    expect(result.scope).toEqual({
+      mode: "route",
+      opened: [
+        { subgraph: "core", by: "base" },
+        { subgraph: "billing", by: "question" },
+      ],
+      unopened: [],
+      ignored: [],
+    });
+    // Asked of all, it reads all it holds.
+    const all = (
+      await eve("POST", Q, {
+        question: "Which invoices?",
+        clientToken: "e3",
+        scope: { all: {} },
+      })
+    ).body.question as wfe.FoundryQuestion;
+    later(60_000);
+    expect(
+      JSON.parse((await eve("GET", `${Q}/${all.id}`)).body.question.resultJson)
+        .scope.mode,
+    ).toBe("all");
+  });
+
+  it("reads its customers from core, leaving billing unopened", async () => {
+    await grant(user("usr_eve"), [customers]);
+    const Q = `${AREAS}/questions`;
+    const q = (
+      await eve("POST", Q, { question: "Which customers?", clientToken: "e1" })
+    ).body.question as wfe.FoundryQuestion;
+    later(60_000);
+    const result = JSON.parse(
+      (await eve("GET", `${Q}/${q.id}`)).body.question.resultJson,
+    );
+    expect(contractErrors("ask_result", result)).toEqual([]);
+    expect(result.queries[0].query.start.type).toBe("Customer");
+    expect(result.scope).toEqual({
+      mode: "route",
+      opened: [{ subgraph: "core", by: "base" }],
+      unopened: ["billing"],
+      ignored: [],
+    });
   });
 
   it("reads the version's own subgraphs once it holds every source", async () => {

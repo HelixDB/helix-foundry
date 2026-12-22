@@ -132,6 +132,12 @@ type memStore struct {
 	version    *model.OntologyVersion
 	generation *model.OntologyGeneration
 	history    []*model.FoundryQuestion
+	// threadScopes are what the thread's earlier questions say of where the
+	// next reads, newest first; threadScopeErr fails reading them, and
+	// threadScopeReads counts the reads.
+	threadScopes     []model.ThreadScopeRow
+	threadScopeErr   error
+	threadScopeReads int
 	// holdings are what each load holds, document by document, and seen what
 	// each question that read part of its load read, and seenItems the
 	// channels its documents were of.
@@ -382,6 +388,14 @@ func (s *memStore) ListFoundryQuestionHistory(context.Context, *model.FoundryQue
 	return slices.Clone(s.history), nil
 }
 
+// ListFoundryQuestionThreadScopes answers a slice of its own too.
+func (s *memStore) ListFoundryQuestionThreadScopes(context.Context, *model.FoundryQuestion, int) ([]model.ThreadScopeRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.threadScopeReads++
+	return slices.Clone(s.threadScopes), s.threadScopeErr
+}
+
 func (s *memStore) AppendFoundryQuestionEvents(_ context.Context, _, workerID string, events []json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -612,7 +626,9 @@ func decodeAsk(t *testing.T, raw string) (ontologyagent.AskRequest, json.RawMess
 		t.Fatal(err)
 	}
 	models := fields["models"]
+	// The scope is an interface, which askedScope reads.
 	delete(fields, "models")
+	delete(fields, "scope")
 	rest, _ := json.Marshal(fields)
 	var req ontologyagent.AskRequest
 	if err := json.Unmarshal(rest, &req); err != nil {
@@ -966,6 +982,28 @@ func TestAnswer(t *testing.T) {
 		}
 	})
 
+	// A question of a split version records where it read (contract
+	// 4.48.0); the result is stored as sent, its scope with it, and one whose
+	// scope the backend can't read is answered all the same.
+	t.Run("keeps a result's scope, and its answer when the scope can't be read", func(t *testing.T) {
+		schema := contracttest.Schema(t, "ask_result.json")
+		for scope, readable := range map[string]bool{
+			`{"mode":"route","opened":[{"subgraph":"core","by":"base"}],"unopened":["hr"],"ignored":[]}`: true,
+			`{"mode":"only","opened":[{"subgraph":"core","by":"widen"}],"unopened":[]}`:                  false,
+		} {
+			result := strings.Replace(answeredResult, `"queries":[]`, `"queries":[],"scope":`+scope, 1)
+			if err := contracttest.Validate(t, schema, []byte(result)); (err == nil) != readable {
+				t.Fatalf("%s: %v", scope, err)
+			}
+			h := newHarness(t)
+			h.agent.ask = answer(result)
+			settled := h.run(t, question(1))
+			if len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered || string(settled[0].Result) != result {
+				t.Fatalf("%s: settled %+v", scope, settled)
+			}
+		}
+	})
+
 	// A question with no thread history and a version with no generation
 	// and no set still asks, with empty arrays where the schema needs them.
 	t.Run("asks without history or a generation", func(t *testing.T) {
@@ -983,7 +1021,7 @@ func TestAnswer(t *testing.T) {
 
 // A question of a load set-current moved in place names the load by the
 // label its graph records, not by the version the load is read at, whose
-// definition it still sends.
+// definition it still sends, and whose subgraphs its scope reads.
 func TestAnswerOfALoadMovedInPlace(t *testing.T) {
 	h := newHarness(t)
 	h.store.load.MarkerVersion = 2
@@ -995,6 +1033,33 @@ func TestAnswerOfALoadMovedInPlace(t *testing.T) {
 		t.Fatalf("asked load %s as %s with %q: want its marker's foundry-v2 and the definition of the version it is read at",
 			req.Load, req.OntologyVersion, req.OntologyTOML)
 	}
+	if got := askedScope(t, h); got != "" {
+		t.Fatalf("a whole version's question was sent scope %s", got)
+	}
+
+	// Split in place: the load keeps its marker, and ver-3, the version it is
+	// read at, has dropped `usage`, which the thread's pick named, so the
+	// pick becomes where a route starts.
+	t.Run("split in place, after a pick the split dropped", func(t *testing.T) {
+		h := splitHarness(t)
+		h.store.load.MarkerVersion = 2
+		h.store.version.Subgraphs = []model.OntologyVersionSubgraph{{Name: "billing"}, {Name: "core"}}
+		usage, err := model.NewScopePick([]string{"billing", "usage"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.store.threadScopes = []model.ThreadScopeRow{{ID: "q-1", LoadID: "load-1", Scope: usage}}
+		if settled := h.run(t, question(1)); len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered {
+			t.Fatalf("settled %+v", settled)
+		}
+		req, _ := decodeAsk(t, h.agent.calls()[0])
+		if req.OntologyVersion != "foundry-v2" {
+			t.Fatalf("asked as %s, want the marker's foundry-v2", req.OntologyVersion)
+		}
+		if got := askedScope(t, h); got != `{"route":{"start":["billing"]}}` {
+			t.Fatalf("scope %s, want a route from what the split kept", got)
+		}
+	})
 }
 
 func TestSharedReadProxy(t *testing.T) {
