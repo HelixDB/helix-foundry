@@ -761,6 +761,32 @@ JSON_EXTRACT(input, '$.revise') IS NULL AND (JSON_EXTRACT(input, '$.plan') IS NU
 		assert.Equal(t, running.ID, list[0].ID)
 	})
 
+	// The sweep ends what is due while a person's change holds another
+	// waiting plan's row: it takes no lock on a plan it doesn't end.
+	t.Run("expires past a plan someone is changing", func(t *testing.T) {
+		f := newPlanFixture(t, "EXPL")
+		due := f.newPlan("DUE")
+		require.NoError(t, f.db.CreateOntologyPlan(ctx, due))
+		waiting := &model.OntologyPlan{ID: id26("PLAN-EXPL-W"), WorkspaceID: f.ws, OntologyID: f.other.ID, Plan: twoEntries(), CreatedByUserID: planUser}
+		require.NoError(t, f.db.CreateOntologyPlan(ctx, waiting))
+		_, err := testDB.Exec(`UPDATE foundry_ontology_plans SET expires_at=NOW(6) - INTERVAL 1 HOUR WHERE id=?`, due.ID)
+		require.NoError(t, err)
+		tx, err := testDB.Begin()
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback() }()
+		var locked string
+		require.NoError(t, tx.QueryRow(`SELECT id FROM foundry_ontology_plans WHERE id=? FOR UPDATE`, waiting.ID).Scan(&locked))
+
+		sweep, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		n, err := f.db.ExpireOntologyPlans(sweep, time.Now())
+		require.NoError(t, err)
+		assert.Equal(t, 1, n)
+		got, err := f.db.GetOntologyPlan(ctx, due.OntologyID, due.ID)
+		require.NoError(t, err)
+		assert.Equal(t, model.PlanExpired, got.State)
+	})
+
 	// The sweep lists a running plan only once its steps have all ended. A
 	// run done with load_when_done makes its head current and queues its
 	// load in that transaction, over any version current; a live load

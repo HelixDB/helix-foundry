@@ -324,13 +324,34 @@ ORDER BY updated_at, id LIMIT ?`, limit)
 	return scanAll(rows, scanOntologyPlan)
 }
 
-// ExpireOntologyPlans ends every plan left proposed or holding past its
-// expiry as expired, freeing its ontology for another, and returns how many
-// it ended. A holding plan has no live step, so nothing else ends with it.
+// expirePlansBatch is how many plans one ExpireOntologyPlans ends at most.
+const expirePlansBatch = 500
+
+// ExpireOntologyPlans ends the plans left proposed or holding past their
+// expiry as expired, freeing their ontologies for others, at most
+// expirePlansBatch a call, and returns how many it ended. A holding plan has
+// no live step, so nothing else ends with it.
+//
+// It finds them without a lock, then ends them by id: an UPDATE that looked
+// for them itself would lock every plan left waiting, due or not, so the run
+// sweep would wait behind each person's change to one, and they behind it.
 func (s *mysqlDB) ExpireOntologyPlans(ctx context.Context, now time.Time) (int, error) {
+	const due = ` state IN ('proposed', 'holding') AND expires_at < ?`
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM foundry_ontology_plans WHERE`+due+` LIMIT ?`, now.UTC(), expirePlansBatch)
+	if err != nil {
+		return 0, err
+	}
+	ids, err := scanAll(rows, func(row rowScanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	})
+	if err != nil || len(ids) == 0 {
+		return 0, err
+	}
 	res, err := s.db.ExecContext(ctx, `UPDATE foundry_ontology_plans
 SET state='expired', live_key=NULL, hold_reason=NULL, hold_entry=NULL, hold_detail=NULL, expires_at=NULL, revision=revision+1
-WHERE state IN ('proposed', 'holding') AND expires_at < ?`, now.UTC())
+WHERE id IN (`+idPlaceholders(len(ids))+`) AND`+due, append(toAnySlice(ids), now.UTC())...)
 	if err != nil {
 		return 0, err
 	}
