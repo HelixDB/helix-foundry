@@ -11670,7 +11670,7 @@ export function prepare(
     case "amazon_seller":
       return prepareAmazonSeller(raw, workspaceId);
     case "triple_whale": {
-      const { shopId, currency, timezone, apiKey } = raw;
+      const { shopId, currency, timezone, apiKey, historyStart } = raw;
       if (
         !apiKey?.trim() ||
         !shopId?.trim() ||
@@ -11682,7 +11682,7 @@ export function prepare(
         );
       return {
         kind,
-        settings: { tripleWhale: { shopId, currency, timezone } },
+        settings: { tripleWhale: { shopId, currency, timezone, historyStart } },
         secret: apiKey.trim(),
         workspaceId,
       };

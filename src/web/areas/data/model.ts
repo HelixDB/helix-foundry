@@ -2352,6 +2352,7 @@ export type ConnectionForm =
       shopId: string;
       currency: string;
       timezone: string;
+      historyStart: string;
     }
   | {
       kind: "granola";
@@ -2729,7 +2730,14 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "apollo":
       return { kind, apiKey: "" };
     case "triple_whale":
-      return { kind, apiKey: "", shopId: "", currency: "", timezone: "" };
+      return {
+        kind,
+        apiKey: "",
+        shopId: "",
+        currency: "",
+        timezone: "",
+        historyStart: "",
+      };
     case "granola":
       return { kind, apiKey: "", transcripts: false };
     case "slack":
@@ -3101,6 +3109,7 @@ export function formFromConfig(
         shopId: tw.shopId,
         currency: tw.currency,
         timezone: tw.timezone,
+        historyStart: tw.historyStart ?? "",
       };
     }
     case "klaviyo": {
@@ -3957,6 +3966,7 @@ export function toConfig(
           shopId: form.shopId.trim(),
           currency: form.currency.trim(),
           timezone: form.timezone.trim(),
+          historyStart: form.historyStart || undefined,
         },
       };
     case "sevdesk":

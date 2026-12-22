@@ -998,6 +998,8 @@ message TripleWhaleConnectorConfig {
   string shop_id = 2;
   string currency = 3;
   string timezone = 4;
+  // First shop day to backfill (YYYY-MM-DD); defaults to two years ago.
+  string history_start = 5;
 }
 
 message ConnectorConfig {

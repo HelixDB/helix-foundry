@@ -1170,6 +1170,16 @@ export function ConnectionForm({
                 onChange={(e) => update("timezone", e.target.value)}
               />
             </label>
+            <label>
+              History start (optional)
+              <input
+                type="date"
+                min="2000-01-01"
+                value={form.historyStart}
+                onChange={(e) => update("historyStart", e.target.value)}
+              />
+              <small>Defaults to two years before setup.</small>
+            </label>
           </>
         )}
         {form.kind === "klaviyo" && (

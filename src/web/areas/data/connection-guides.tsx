@@ -717,9 +717,10 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       <External href="https://triplewhale.readme.io/reference/data-out-execute-custom-sql-query">
         Data Out reports
       </External>
-      , the shop ID, reporting currency and the shop’s IANA time zone. Foundry
-      rereads the last 14 completed shop days on each sync. First Click and Last
-      Click credit are separate views of the same orders.
+      , the shop ID, reporting currency and the shop’s IANA time zone. Set the
+      first day to backfill, or leave it blank for two years of history. Foundry
+      rereads recent days to catch corrections. Compare models separately; do
+      not sum order revenue across touches or models.
     </p>
   ),
   klaviyo: () => (

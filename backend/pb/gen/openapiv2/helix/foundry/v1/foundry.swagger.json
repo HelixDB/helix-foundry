@@ -20194,6 +20194,10 @@
         },
         "timezone": {
           "type": "string"
+        },
+        "historyStart": {
+          "type": "string",
+          "description": "First shop day to backfill (YYYY-MM-DD); defaults to two years ago."
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty.\nTripleWhaleConnectorConfig is one shop's checked read-only report window."

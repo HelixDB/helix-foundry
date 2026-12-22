@@ -1684,7 +1684,7 @@ func TestHubSpotConnectorConfig(t *testing.T) {
 // never comes back.
 func TestTripleWhaleConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
-	config := &foundryv1.TripleWhaleConnectorConfig{ApiKey: "fake-test-token", ShopId: "shop.example", Currency: "USD", Timezone: "America/New_York"}
+	config := &foundryv1.TripleWhaleConnectorConfig{ApiKey: "fake-test-token", ShopId: "shop.example", Currency: "USD", Timezone: "America/New_York", HistoryStart: "2025-01-01"}
 	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_TripleWhale{TripleWhale: config}})
 	if err != nil || kind.Name() != "triple_whale" || secretless || src.Secret != config.ApiKey {
 		t.Fatalf("invalid source for Triple Whale: %v", err)
@@ -1694,7 +1694,7 @@ func TestTripleWhaleConnectorConfig(t *testing.T) {
 		t.Fatal("Triple Whale did not prepare secret-free settings")
 	}
 	got, err := configToProto("triple_whale", settings)
-	want := &foundryv1.TripleWhaleConnectorConfig{ShopId: config.ShopId, Currency: config.Currency, Timezone: config.Timezone}
+	want := &foundryv1.TripleWhaleConnectorConfig{ShopId: config.ShopId, Currency: config.Currency, Timezone: config.Timezone, HistoryStart: config.HistoryStart}
 	if err != nil || !proto.Equal(got.GetTripleWhale(), want) {
 		t.Fatalf("Triple Whale settings did not roundtrip without the key: %v", err)
 	}

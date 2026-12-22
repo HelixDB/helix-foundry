@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -106,5 +110,136 @@ func TestTripleWhalePublicationGate(t *testing.T) {
 				t.Fatalf("the same source rows changed a repeated read: changed=%v err=%v", res.Changed, err)
 			}
 		})
+	}
+}
+
+func TestTripleWhaleChangesPublication(t *testing.T) {
+	now := time.Now().UTC()
+	oldDay, newDay := now.AddDate(0, 0, -94).Format(time.DateOnly), now.AddDate(0, 0, -1).Format(time.DateOnly)
+	var mode atomic.Value
+	mode.Store("")
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Query  string
+			Period struct{ StartDate, EndDate string }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			w.WriteHeader(400)
+			return
+		}
+		control, spend := strings.Contains(req.Query, "row_count"), strings.Contains(req.Query, "pixel_joined_tvf")
+		lastModel := strings.Contains(req.Query, "'Linear All'")
+		state := mode.Load().(string)
+		rows := []json.RawMessage{}
+		for _, day := range []string{oldDay, newDay} {
+			if day < req.Period.StartDate || day > req.Period.EndDate {
+				continue
+			}
+			if lastModel && day == newDay && state == "cancel" && !control {
+				cancel()
+				return
+			}
+			if lastModel && day == newDay && state == "http" && !control {
+				w.WriteHeader(501)
+				return
+			}
+			if lastModel && day == newDay && state == "invalid" && !control {
+				fmt.Fprint(w, "[")
+				return
+			}
+			if lastModel && day == newDay && state == "corrected" {
+				continue
+			}
+			amount := 1
+			if day == newDay && strings.Contains(req.Query, "Last Click") && state == "corrected" {
+				amount = 2
+			}
+			switch {
+			case control:
+				count := 1
+				if lastModel && day == newDay && state == "mismatch" {
+					count = 2
+				}
+				rows = append(rows, json.RawMessage(fmt.Sprintf(`{"day":%q,"row_count":%d}`, day, count)))
+			case spend:
+				rows = append(rows, json.RawMessage(fmt.Sprintf(`{"day":%q,"account_id":"a","channel":"search","amount":%d}`, day, amount)))
+			default:
+				rows = append(rows, json.RawMessage(fmt.Sprintf(`{"day":%q,"order_id":%q,"channel":"search","weight":1,"order_revenue":%d,"attributed_revenue":%d,"order_currency":"JPY"}`, day, day, amount, amount)))
+			}
+		}
+		if err := json.NewEncoder(w).Encode(rows); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	endpoints := connector.DefaultEndpoints()
+	endpoints.TripleWhale = server.URL
+	catalog := connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+	k, err := catalog.Kind("triple_whale")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newChangeFixture(t, k, "pro")
+	c := f.store.connectors["conn-1"]
+	c.Kind = "triple_whale"
+	c.Config = json.RawMessage(fmt.Sprintf(`{"shop_id":"test.example","currency":"JPY","timezone":"UTC","history_start":%q}`, oldDay))
+	f.syncer.Now = func() time.Time { return now }
+	run := func(id string) (Result, error) { return f.syncer.Run(context.Background(), newSync(id)) }
+	if _, err := run("sync-1"); err != nil {
+		t.Fatal(err)
+	}
+	priorCursor := string(c.ChangeCursor)
+	priorSpend, priorAttrib := f.store.tables["daily_spend"].S3Key, f.store.tables["order_attribution"].S3Key
+	if priorCursor == "" || len(f.snapshotRows(t, "order_attribution")) != 8 {
+		t.Fatalf("full read missed history or cursor: %s", priorCursor)
+	}
+	now = now.Add(time.Hour)
+	for _, state := range []string{"http", "invalid", "mismatch", "cancel"} {
+		mode.Store(state)
+		ctx := context.Background()
+		if state == "cancel" {
+			ctx = cancelCtx
+		}
+		res, err := f.syncer.Run(ctx, newSync("sync-"+state))
+		if err == nil || string(c.ChangeCursor) != priorCursor || f.store.tables["daily_spend"].S3Key != priorSpend || f.store.tables["order_attribution"].S3Key != priorAttrib {
+			t.Fatalf("%s changed a snapshot or cursor: %+v %v", state, res, err)
+		}
+	}
+	mode.Store("corrected")
+	res, err := run("sync-corrected")
+	if err != nil || res.Mode != model.ConnectorSyncChanges {
+		t.Fatalf("correction not applied by Changes: %+v %v", res, err)
+	}
+	rows := f.snapshotRows(t, "order_attribution")
+	if len(rows) != 7 {
+		t.Fatalf("source removal or old history lost: %v", rows)
+	}
+	for _, line := range rows {
+		var row struct {
+			Day, Model        string
+			AttributedRevenue int `json:"attributed_revenue"`
+		}
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			t.Fatal(err)
+		}
+		want := 1
+		if row.Day == newDay && row.Model == "Last Click" {
+			want = 2
+		}
+		if row.AttributedRevenue != want || row.Day == newDay && row.Model == "Linear All" {
+			t.Fatalf("wrong row after correction: %s", line)
+		}
+	}
+	var cursor map[string]any
+	if err := json.Unmarshal(c.ChangeCursor, &cursor); err != nil {
+		t.Fatal(err)
+	}
+	cursor["through"] = oldDay
+	c.ChangeCursor, _ = json.Marshal(cursor)
+	if res, err := run("sync-outage"); err != nil || res.Mode != model.ConnectorSyncFull || !slices.Equal(f.snapshotRows(t, "order_attribution"), rows) {
+		t.Fatalf("outage did not reread full history: %+v %v", res, err)
 	}
 }

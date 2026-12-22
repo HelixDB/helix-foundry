@@ -1960,6 +1960,7 @@ export type ConnectorConfig = (
         shopId: string;
         currency: string;
         timezone: string;
+        historyStart?: string;
       };
     }
   | { metaAds: MetaAdsConnectorConfig }

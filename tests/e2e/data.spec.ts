@@ -669,6 +669,7 @@ test("connects Triple Whale and syncs two report tables without returning the ke
   await form.getByLabel("Shop ID").fill("shop.example");
   await form.getByLabel("Reporting currency").fill("USD");
   await form.getByLabel("Shop time zone").fill("America/New_York");
+  await form.getByLabel("History start (optional)").fill("2025-01-01");
   await form.getByRole("button", { name: "Test connection" }).click();
   await form.getByRole("button", { name: "Connect and sync" }).click();
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
