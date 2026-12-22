@@ -608,3 +608,63 @@ func TestMergeBatches(t *testing.T) {
 		}
 	})
 }
+
+func TestMergeVersionedTimestampsAndOutOfOrderBatch(t *testing.T) {
+	runMerge := func(t *testing.T, prev string, set *ChangeSet, version string) (*Writer, Counts, []string) {
+		t.Helper()
+		w, err := NewWriter(t.TempDir(), 100, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = w.Close() })
+		w.SetKey([]string{"id"})
+		batch := newBatch(t)
+		counts, err := Merge(prev, set, w, batch, version, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w, counts, batchLines(t, batch)
+	}
+
+	t.Run("keeps newer RFC 3339 updated_at row", func(t *testing.T) {
+		prev := snapshotFile(t, `{"id":"gid://shopify/Order/1","status":"paid","updated_at":"2026-12-02T10:00:00Z"}`)
+		set, err := NewChangeSet(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = set.Close() })
+		if err := set.Upsert(map[string]any{
+			"id":         "gid://shopify/Order/1",
+			"status":     "pending",
+			"updated_at": "2026-12-01T10:00:00Z",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		w, counts, batch := runMerge(t, prev, set, "updated_at")
+		want := []string{`{"id":"gid://shopify/Order/1","status":"paid","updated_at":"2026-12-02T10:00:00Z"}`}
+		if counts.Changed() || len(batch) != 0 || !slices.Equal(writerLines(t, w), want) {
+			t.Fatalf("stale RFC 3339 row overwrote newer row: counts=%+v rows=%v batch=%v", counts, writerLines(t, w), batch)
+		}
+	})
+
+	t.Run("keeps newer version when older version follows in same ChangeSet", func(t *testing.T) {
+		prev := snapshotFile(t, `{"id":1,"n":"v4","v":4}`)
+		set, err := NewChangeSet(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = set.Close() })
+		if err := set.Upsert(map[string]any{"id": 1, "n": "v5", "v": 5}); err != nil {
+			t.Fatal(err)
+		}
+		if err := set.Upsert(map[string]any{"id": 1, "n": "v3", "v": 3}); err != nil {
+			t.Fatal(err)
+		}
+
+		w, counts, batch := runMerge(t, prev, set, "v")
+		want := []string{`{"id":1,"n":"v5","v":5}`}
+		if counts != (Counts{Updates: 1}) || len(batch) != 1 || !slices.Equal(writerLines(t, w), want) {
+			t.Fatalf("newer in-batch update lost: counts=%+v rows=%v batch=%v", counts, writerLines(t, w), batch)
+		}
+	})
+}
