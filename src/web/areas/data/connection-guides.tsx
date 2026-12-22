@@ -703,9 +703,11 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         Foundry only reads: orders with their lines, shipping lines,
         transactions, refunds, returns and fulfillments; customers; products,
         variants and inventory; discounts; locations; and Shopify Payments
-        payouts, balance transactions and disputes. It doesn’t read sessions
-        reports (ShopifyQL) or fulfillment orders’ lines yet. A table holds up
-        to 2,000,000 rows hosted, and as many as a local install’s{" "}
+        payouts, balance transactions and disputes. The payments_balances table
+        shows the current balance per currency and when it was read. Each sync
+        replaces that snapshot. It doesn’t read sessions reports (ShopifyQL) or
+        fulfillment orders’ lines yet. A table holds up to 2,000,000 rows
+        hosted, and as many as a local install’s{" "}
         <code>foundry.sync.max_rows_per_table</code> allows: order lines reach
         the cap first. Uninstall the app to revoke Foundry’s access.
       </li>

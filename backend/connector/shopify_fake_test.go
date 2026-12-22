@@ -68,6 +68,7 @@ type shopifyStore struct {
 	// Dashboard app enables bulk queries; probes counts a test's probes.
 	bulkOff        bool
 	probes         int
+	balances       string // JSON of the account balance list
 	noPayments     bool
 	deniedPayments bool
 	customer       string // the probe's customer node, JSON; "" for none
@@ -233,6 +234,13 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 			return `{"shopifyPaymentsAccount":null}`, `[{"message":"Access denied for shopifyPaymentsAccount field.","extensions":{"code":"ACCESS_DENIED"}}]`
 		case s.noPayments:
 			return `{"shopifyPaymentsAccount":null}`, ""
+		}
+		if strings.Contains(q, "balance { amount currencyCode }") {
+			balances := s.balances
+			if balances == "" {
+				balances = `[{"amount":"0.00","currencyCode":"USD"},{"amount":"9007199254740993.01","currencyCode":"EUR"}]`
+			}
+			return `{"shopifyPaymentsAccount":{"id":"gid://shopify/ShopifyPaymentsAccount/1","balance":` + balances + `}}`, ""
 		}
 		return `{"shopifyPaymentsAccount":{"id":"gid://shopify/ShopifyPaymentsAccount/1"}}`, ""
 	case strings.HasPrefix(q, "query Running"):

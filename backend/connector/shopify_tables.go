@@ -433,6 +433,11 @@ var shopifyTables = []shopifyTable{
 			{name: "async_usage_count", typ: "number", path: "discount.asyncUsageCount", sel: "-"},
 			{name: "codes_count", typ: "number", path: "discount.codesCount.count", sel: "-"},
 			{name: "applies_once_per_customer", typ: "boolean", path: "discount.appliesOncePerCustomer", sel: "-"}}},
+	// One account per store. MoneyV2 has no id, so each currency keys one
+	// row of the current snapshot, even when its amount is zero.
+	{name: "payments_balances", columns: []shopifyColumn{
+		shopifyStr("id", "currencyCode"), shopifyStr("currency_code", "currencyCode"),
+		shopifyStr("amount", "amount"), shopifyStr("observed_at", "observedAt")}},
 	{name: "payouts",
 		columns: []shopifyColumn{shopifyID, shopifyLegacyID, shopifyStr("issued_at", "issuedAt"), shopifyStr("status", "status"),
 			shopifyStr("transaction_type", "transactionType"), shopifyStr("net", "net.amount"), shopifyStr("currency_code", "net.currencyCode"),

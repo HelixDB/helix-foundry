@@ -2449,6 +2449,7 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   const form = addData(page);
   const guide = form.locator(".connection-guide");
   await expect(guide).toContainText("read_all_orders");
+  await expect(guide).toContainText("current balance per currency");
   await expect(guide).toContainText("Protected customer data");
   await expect(guide).toContainText("Enable bulk queries");
   await expect(
@@ -2479,6 +2480,7 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   await key.fill(secret("e2eShopifynoallnopayments"));
   await test();
   await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "payments_balances: the store doesn't use Shopify Payments",
     "payouts: the store doesn't use Shopify Payments",
     "balance_transactions: the store doesn't use Shopify Payments",
     "disputes: the store doesn't use Shopify Payments",

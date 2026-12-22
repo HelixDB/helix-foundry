@@ -84,14 +84,15 @@ func TestShopifyPrepare(t *testing.T) {
 func TestShopifyTablesAndQueries(t *testing.T) {
 	all := func(string) bool { return true }
 	t.Run("every table is filled by one read, and its columns are whole", func(t *testing.T) {
-		filled := map[string]int{}
+		// The store itself and its balances come from non-connection queries.
+		filled := map[string]int{"shop": 1, "payments_balances": 1}
 		for _, op := range shopifyOps {
 			for _, table := range op.tables() {
 				filled[table]++
 			}
 		}
 		for _, table := range shopifyTables {
-			if want := map[bool]int{true: 0, false: 1}[table.name == "shop"]; filled[table.name] != want {
+			if filled[table.name] != 1 {
 				t.Errorf("%s is filled by %d reads", table.name, filled[table.name])
 			}
 			names := map[string]bool{}
@@ -108,8 +109,8 @@ func TestShopifyTablesAndQueries(t *testing.T) {
 				shopifyTableNamed(fk.ReferencedTable) // panics on a table that isn't one
 			}
 		}
-		if len(filled) != len(shopifyTables)-1 {
-			t.Errorf("the reads fill %d tables, want %d", len(filled), len(shopifyTables)-1)
+		if len(filled) != len(shopifyTables) {
+			t.Errorf("the reads fill %d tables, want %d", len(filled), len(shopifyTables))
 		}
 	})
 	t.Run("every query is balanced and the same each time", func(t *testing.T) {
@@ -262,7 +263,7 @@ func TestShopifyDiscover(t *testing.T) {
 			t.Fatalf("tables = %v, unavailable = %v, warnings = %v", got, d.Unavailable, d.Warnings)
 		}
 		for name, want := range map[string]int{"shop": 1, "orders": 1, "order_lines": 1, "order_transactions": 1, "locations": 1,
-			"discounts": 1, "payouts": 1, "disputes": 1, "customers": 0, "shipping_lines": 0} {
+			"discounts": 1, "payments_balances": 2, "payouts": 1, "disputes": 1, "customers": 0, "shipping_lines": 0} {
 			if got := len(findTable(t, d, name).Preview); got != want {
 				t.Errorf("%s's preview has %d rows, want %d", name, got, want)
 			}
@@ -327,7 +328,7 @@ func TestShopifyDiscover(t *testing.T) {
 				"returns": shopifyLacks("read_returns"), "return_lines": shopifyLacks("read_returns")}},
 			{name: "no payments account", scopes: without("read_shopify_payments_accounts"), unavailable: map[string]string{
 				"payouts": shopifyLacks("read_shopify_payments_accounts"), "balance_transactions": "read_shopify_payments_accounts",
-				"disputes": "read_shopify_payments_accounts"}},
+				"disputes": "read_shopify_payments_accounts", "payments_balances": "read_shopify_payments_accounts"}},
 			{name: "the older payments scope", scopes: append(without("read_shopify_payments_accounts"), "read_shopify_payments")},
 			{name: "no payouts", scopes: without("read_shopify_payments_payouts"), unavailable: map[string]string{
 				"payouts": shopifyLacks("read_shopify_payments_payouts"), "balance_transactions": "read_shopify_payments_payouts"}},
@@ -370,7 +371,7 @@ func TestShopifyDiscover(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := reasons(d); len(got) != 3 || got["payouts"] != name || got["balance_transactions"] != name || got["disputes"] != name {
+			if got := reasons(d); len(got) != 4 || got["payments_balances"] != name || got["payouts"] != name || got["balance_transactions"] != name || got["disputes"] != name {
 				t.Errorf("unavailable = %v, want the payments tables: %s", got, name)
 			}
 		}
@@ -624,7 +625,7 @@ func TestShopifySync(t *testing.T) {
 		}
 		want := map[string]int{"shop": 1, "orders": 2, "order_lines": 1, "shipping_lines": 1, "order_transactions": 1, "refunds": 1,
 			"fulfillments": 1, "refund_lines": 1, "returns": 1, "return_lines": 1, "customers": 2, "products": 1, "product_variants": 1,
-			"inventory_items": 1, "inventory_levels": 1, "locations": 2, "discounts": 1, "payouts": 1, "balance_transactions": 1, "disputes": 1}
+			"inventory_items": 1, "inventory_levels": 1, "locations": 2, "discounts": 1, "payments_balances": 2, "payouts": 1, "balance_transactions": 1, "disputes": 1}
 		if fmt.Sprint(counts) != fmt.Sprint(want) {
 			t.Fatalf("rows = %v, want %v", counts, want)
 		}
@@ -964,7 +965,7 @@ func TestShopifyChanges(t *testing.T) {
 			}
 		}); !slices.Equal(got, []string{"discounts: the table is read in full", "disputes: the table is read in full",
 			"inventory_items: the table is read in full", "inventory_levels: the table is read in full",
-			"locations: the table is read in full", "shop: the table is read in full"}) {
+			"locations: the table is read in full", "payments_balances: the table is read in full", "shop: the table is read in full"}) {
 			t.Fatalf("resets = %q", got)
 		}
 		day := at.Add(-14 * time.Hour).Format(time.DateOnly)
@@ -1385,4 +1386,92 @@ func TestShopifyBulkOff(t *testing.T) {
 			t.Fatalf("err = %v, probes = %d, tables = %v", err, s.probes, tableNames(d))
 		}
 	})
+}
+
+func TestShopifyPaymentsBalances(t *testing.T) {
+	const name = "payments_balances"
+	t.Run("account scope alone, then a currency goes away", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.scopes = []string{"read_shopify_payments_accounts"}
+		k, src := shopifyTestKind(t, s), shopifySource(s)
+		d, err := k.Discover(context.Background(), src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(tableNames(d), []string{"shop", name}) || len(findTable(t, d, name).Preview) != 2 {
+			t.Fatalf("tables = %v, want the store and a two-currency preview", tableNames(d))
+		}
+		read := func() []map[string]any {
+			t.Helper()
+			rows, err := shopifySync(t, k, src, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return rows[name]
+		}
+		rows := read()
+		if len(rows) != 2 || rows[0]["id"] != "USD" || rows[0]["amount"] != "0.00" ||
+			rows[1]["currency_code"] != "EUR" || rows[1]["amount"] != "9007199254740993.01" {
+			t.Fatalf("balances = %v", rows)
+		}
+		if _, err := time.Parse(time.RFC3339Nano, shopifyString(rows[0]["observed_at"])); err != nil || rows[0]["observed_at"] != rows[1]["observed_at"] {
+			t.Errorf("want one observation time for both balances: %v", rows)
+		}
+		s.balances = `[{"amount":"-12.345","currencyCode":"USD"}]`
+		if got := read(); len(got) != 1 || got[0]["id"] != rows[0]["id"] || got[0]["amount"] != "-12.345" || k.Capture(src, name) != CaptureFull {
+			t.Fatalf("replacement snapshot = %v", got)
+		}
+		s.balances = "[]"
+		if got := read(); len(got) != 0 {
+			t.Errorf("empty account balance = %v", got)
+		}
+		for _, q := range s.queries {
+			if strings.Contains(q, "bankAccount") || strings.Contains(q, "payouts(") {
+				t.Errorf("read more than the balance: %s", q)
+			}
+		}
+	})
+	t.Run("an unselected balance is never read on sync", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		src := shopifySource(s)
+		src.ForSync = true
+		k := shopifyTestKind(t, s)
+		if _, err := k.Discover(context.Background(), src); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := shopifySync(t, k, src, "shop"); err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range s.queries {
+			if strings.Contains(q, "balance {") {
+				t.Errorf("read a balance the sync didn't ask for: %s", q)
+			}
+		}
+	})
+	for _, tc := range []struct {
+		name    string
+		prepare func(*shopifyStore)
+		want    string
+	}{
+		{"scope revoked", func(s *shopifyStore) { s.scopes = []string{"read_products"} }, "read_shopify_payments_accounts"},
+		{"denied", func(s *shopifyStore) { s.deniedPayments = true }, "read_shopify_payments_accounts"},
+		{"no account", func(s *shopifyStore) { s.noPayments = true }, "doesn't use Shopify Payments"},
+		{"missing list", func(s *shopifyStore) { s.balances = "null" }, "balance"},
+		{"duplicate currency", func(s *shopifyStore) {
+			s.balances = `[{"amount":"1","currencyCode":"USD"},{"amount":"2","currencyCode":"USD"}]`
+		}, "balance"},
+		{"invalid amount", func(s *shopifyStore) {
+			s.balances = `[{"amount":"0","currencyCode":"USD"},{"amount":"NaN","currencyCode":"EUR"}]`
+		}, "balance"},
+		{"missing currency", func(s *shopifyStore) { s.balances = `[{"amount":"2"}]` }, "balance"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := shopifyFullStore(t)
+			tc.prepare(s)
+			got, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), name)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || len(got[name]) != 0 {
+				t.Fatalf("balances = %v, error = %v, want a failed read containing %q", got, err, tc.want)
+			}
+		})
+	}
 }

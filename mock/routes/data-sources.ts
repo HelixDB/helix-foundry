@@ -190,7 +190,7 @@ import { layout, type Listed } from "./data-files";
 //   lacks read_returns, read_inventory and read_shopify_payments_payouts,
 //   "noprotected" isn't approved for protected customer data (the order
 //   tables and customers can't be read), "nopayments" is a store without
-//   Shopify Payments (payouts, balance transactions and disputes can't be
+//   Shopify Payments (balances, payouts, balance transactions and disputes can't be
 //   read), "hidden" reads customers without their names (the test warns),
 //   and "nothing" has none of the scopes Helix reads with (the test fails).
 // - Databases: the password "wrong" fails authentication, a host ending in
@@ -7407,6 +7407,7 @@ const shopifyObjects: [
   ],
   ["locations", 2, []],
   ["discounts", 12, []],
+  ["payments_balances", 2, []],
   ["payouts", 180, []],
   [
     "balance_transactions",
@@ -7577,6 +7578,7 @@ function discoverShopify(
   if (secret.includes("nopayments"))
     lack(
       "the store doesn't use Shopify Payments",
+      "payments_balances",
       "payouts",
       "balance_transactions",
       "disputes",
