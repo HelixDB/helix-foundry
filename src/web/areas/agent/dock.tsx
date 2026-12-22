@@ -567,7 +567,14 @@ export function Transcript({
       role="log"
       aria-label="Conversation"
       tabIndex={0}
-      onWheel={reading}
+      onWheel={(e) => {
+        reading();
+        // A wheel up is its reader moving up, whatever the scroll it
+        // starts says later: the turns growing before that scroll's event
+        // would follow the end again and undo it.
+        if (e.deltaY < 0 && e.currentTarget.scrollTop > 0)
+          stick.current = false;
+      }}
       onTouchMove={reading}
       onPointerDown={reading}
       onKeyDown={reading}

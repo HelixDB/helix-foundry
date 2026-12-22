@@ -499,6 +499,14 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 	if !errors.As(err, &f) {
 		f = &failure{Message: "the load failed; Helix will retry", Err: err}
 	}
+	// The agent holds the attempt's deadline too (gRPC carries it), so its
+	// end of a call can arrive the moment the deadline passes, before the
+	// timer has ended ctx: the client then reads its own deadline as passed
+	// and reports DeadlineExceeded with no cause yet. Past the deadline,
+	// ctx ends at once, so wait for it to say why.
+	if dl, ok := ctx.Deadline(); ok && !time.Now().Before(dl) {
+		<-ctx.Done()
+	}
 	if !f.Permanent && !f.Budget && errors.Is(context.Cause(ctx), errAttemptTimedOut) {
 		// The attempt's own deadline ended whatever call was running, which
 		// would otherwise read as that call's failure (an agent "unavailable").
