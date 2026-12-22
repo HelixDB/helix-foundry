@@ -1682,6 +1682,24 @@ func TestHubSpotConnectorConfig(t *testing.T) {
 // A sevdesk connector stores nothing of its token; its settings hold only
 // the tables it chose and what a test found unreadable, and the token
 // never comes back.
+func TestTripleWhaleConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	config := &foundryv1.TripleWhaleConnectorConfig{ApiKey: "fake-test-token", ShopId: "shop.example", Currency: "USD", Timezone: "America/New_York"}
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_TripleWhale{TripleWhale: config}})
+	if err != nil || kind.Name() != "triple_whale" || secretless || src.Secret != config.ApiKey {
+		t.Fatalf("invalid source for Triple Whale: %v", err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || strings.Contains(string(settings), config.ApiKey) {
+		t.Fatal("Triple Whale did not prepare secret-free settings")
+	}
+	got, err := configToProto("triple_whale", settings)
+	want := &foundryv1.TripleWhaleConnectorConfig{ShopId: config.ShopId, Currency: config.Currency, Timezone: config.Timezone}
+	if err != nil || !proto.Equal(got.GetTripleWhale(), want) {
+		t.Fatalf("Triple Whale settings did not roundtrip without the key: %v", err)
+	}
+}
+
 func TestSevdeskConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	token := strings.Repeat("0a1b", 8)

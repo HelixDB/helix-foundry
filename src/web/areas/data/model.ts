@@ -100,6 +100,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "meta_ads",
   "google_ads",
   "amazon_seller",
+  "triple_whale",
   "sevdesk",
   "dealhub",
   "apollo",
@@ -1743,6 +1744,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "triple_whale",
+    "Triple Whale",
+    "Daily advertising spend and order attribution by model",
+    "applications",
+  ],
+  [
     "sevdesk",
     "sevdesk",
     "Bookkeeping: contacts, invoices, vouchers, bank balances and transactions, and accounts",
@@ -2340,6 +2347,13 @@ export type ConnectionForm =
       apiKey: string;
     }
   | {
+      kind: "triple_whale";
+      apiKey: string;
+      shopId: string;
+      currency: string;
+      timezone: string;
+    }
+  | {
       kind: "granola";
       apiKey: string;
       // Each note's transcript as a document too, in a Transcripts set
@@ -2714,6 +2728,8 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "sevdesk":
     case "apollo":
       return { kind, apiKey: "" };
+    case "triple_whale":
+      return { kind, apiKey: "", shopId: "", currency: "", timezone: "" };
     case "granola":
       return { kind, apiKey: "", transcripts: false };
     case "slack":
@@ -3075,6 +3091,16 @@ export function formFromConfig(
         ...form,
         websiteIds: (d.websiteIds || []).join("\n"),
         historyDays: String(d.historyDays || 90),
+      };
+    }
+    case "triple_whale": {
+      const tw = (config as Extract<ConnectorConfig, { tripleWhale: unknown }>)
+        .tripleWhale;
+      return {
+        ...form,
+        shopId: tw.shopId,
+        currency: tw.currency,
+        timezone: tw.timezone,
       };
     }
     case "klaviyo": {
@@ -3924,6 +3950,15 @@ export function toConfig(
           predictiveAnalytics: form.predictiveAnalytics,
         },
       };
+    case "triple_whale":
+      return {
+        tripleWhale: {
+          apiKey: form.apiKey.trim(),
+          shopId: form.shopId.trim(),
+          currency: form.currency.trim(),
+          timezone: form.timezone.trim(),
+        },
+      };
     case "sevdesk":
       return {
         sevdesk: {
@@ -4578,6 +4613,8 @@ export function suggestedName(
         ? `${googleAdsCustomer(ids[0]!)} (Google Ads)`
         : "Google Ads";
     }
+    case "triple_whale":
+      return "Triple Whale";
     case "sevdesk":
       return "sevdesk";
     case "dealhub": {

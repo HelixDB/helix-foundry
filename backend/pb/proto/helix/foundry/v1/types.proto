@@ -992,6 +992,14 @@ message ApolloConnectorConfig {
 }
 
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
+// TripleWhaleConnectorConfig is one shop's checked read-only report window.
+message TripleWhaleConnectorConfig {
+  string api_key = 1;
+  string shop_id = 2;
+  string currency = 3;
+  string timezone = 4;
+}
+
 message ConnectorConfig {
   oneof kind {
     StripeConnectorConfig stripe = 1;
@@ -1036,6 +1044,7 @@ message ConnectorConfig {
     DealhubConnectorConfig dealhub = 42;
     ApolloConnectorConfig apollo = 43;
     ClayConnectorConfig clay = 44;
+    TripleWhaleConnectorConfig triple_whale = 45;
   }
   // Tables the connector leaves out, for a kind whose settings don't choose
   // tables (one with `tables` chooses them there) and that Helix reads (not

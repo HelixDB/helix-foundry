@@ -711,6 +711,17 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  triple_whale: () => (
+    <p>
+      Enter an API key that can read the shop’s{" "}
+      <External href="https://triplewhale.readme.io/reference/data-out-execute-custom-sql-query">
+        Data Out reports
+      </External>
+      , the shop ID, reporting currency and the shop’s IANA time zone. Foundry
+      rereads the last 14 completed shop days on each sync. First Click and Last
+      Click credit are separate views of the same orders.
+    </p>
+  ),
   klaviyo: () => (
     <ol>
       <li>

@@ -162,6 +162,7 @@ describe("kinds and roles", () => {
       "meta_ads",
       "google_ads",
       "amazon_seller",
+      "triple_whale",
       "sevdesk",
       "dealhub",
       "apollo",

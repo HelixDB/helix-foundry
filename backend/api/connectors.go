@@ -950,6 +950,10 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		name, secret = "amazon_seller", connector.AmazonSellerSecret(a.GetClientSecret(), a.GetRefreshToken())
 		settings = connector.AmazonSellerSettings{Region: a.GetRegion(), MarketplaceIDs: a.GetMarketplaceIds(), ClientID: a.GetClientId(),
 			HistoryStart: a.GetHistoryStart(), ExtraTables: a.GetExtraTables(), ReportMonths: int(a.GetReportMonths())}
+	case *foundryv1.ConnectorConfig_TripleWhale:
+		tw := k.TripleWhale
+		name, secret = "triple_whale", strings.TrimSpace(tw.GetApiKey())
+		settings = connector.TripleWhaleSettings{ShopID: strings.TrimSpace(tw.GetShopId()), Currency: strings.TrimSpace(tw.GetCurrency()), Timezone: strings.TrimSpace(tw.GetTimezone())}
 	case *foundryv1.ConnectorConfig_Sevdesk:
 		name, secret = "sevdesk", strings.TrimSpace(k.Sevdesk.GetApiKey())
 		settings = connector.SevdeskSettings{Tables: k.Sevdesk.GetTables()}
@@ -1282,6 +1286,12 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			Region: a.Region, MarketplaceIds: a.MarketplaceIDs, ClientId: a.ClientID, HistoryStart: a.HistoryStart,
 			ExtraTables: a.ExtraTables, ReportMonths: int32(a.ReportMonths),
 		}}}, nil
+	case "triple_whale":
+		var tw connector.TripleWhaleSettings
+		if err := json.Unmarshal(settings, &tw); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_TripleWhale{TripleWhale: &foundryv1.TripleWhaleConnectorConfig{ShopId: tw.ShopID, Currency: tw.Currency, Timezone: tw.Timezone}}}, nil
 	case "sevdesk":
 		var sv connector.SevdeskSettings
 		if err := json.Unmarshal(settings, &sv); err != nil {

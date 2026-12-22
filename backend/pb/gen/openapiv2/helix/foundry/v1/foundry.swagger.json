@@ -10589,12 +10589,14 @@
         "clay": {
           "$ref": "#/definitions/v1ClayConnectorConfig"
         },
+        "tripleWhale": {
+          "$ref": "#/definitions/v1TripleWhaleConnectorConfig"
+        },
         "excludedTables": {
           "$ref": "#/definitions/v1ConnectorExcludedTables",
           "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source, a Clay source or a SharePoint Server connection, nor\nSlack through Helix's Slack app): never read nor stored, and the next\nsync drops what a table held, with the documents written from it, and\nowes a refresh due now of each ontology with refresh on whose current\nload reads it, which takes its records out; one with refresh off keeps\nthem until its next load. Each name is one the connection's test lists, readable or not, or\none it leaves out already; at least one listed table stays. Tables only:\na table's columns can't be left out. On an update, unset keeps what is\nstored; set, even empty, replaces it, and a Slack connection's switch to\nHelix's Slack app clears it. A sign-in's start refuses it: leave tables\nout once it is connected."
         }
-      },
-      "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
+      }
     },
     "v1ConnectorDiscovery": {
       "type": "object",
@@ -20177,6 +20179,24 @@
           "description": "The settings as they would be stored, write-only fields empty."
         }
       }
+    },
+    "v1TripleWhaleConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "apiKey": {
+          "type": "string"
+        },
+        "shopId": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "timezone": {
+          "type": "string"
+        }
+      },
+      "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty.\nTripleWhaleConnectorConfig is one shop's checked read-only report window."
     },
     "v1WorkOSConnectorConfig": {
       "type": "object",

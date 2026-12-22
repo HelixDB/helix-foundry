@@ -321,6 +321,7 @@ export const kinds: MockKind[] = [
     displayName: "Amazon Seller Central",
     requiresPro: false,
   },
+  { name: "triple_whale", displayName: "Triple Whale", requiresPro: false },
   { name: "sevdesk", displayName: "sevdesk", requiresPro: false },
   { name: "dealhub", displayName: "DealHub", requiresPro: false },
   { name: "apollo", displayName: "Apollo", requiresPro: false },
@@ -9998,6 +9999,38 @@ function discoverAmazonSeller(
   return warnings.length ? { ...d, warnings } : d;
 }
 
+const tripleWhaleObjects = [
+  object(
+    "daily_spend",
+    ["shop_id", "account_id", "channel", "day"],
+    [
+      "shop_id",
+      "account_id",
+      "channel",
+      "day",
+      "amount",
+      "currency",
+      "timezone",
+    ],
+    14,
+  ),
+  object(
+    "order_attribution",
+    ["shop_id", "order_id", "model"],
+    [
+      "shop_id",
+      "order_id",
+      "model",
+      "day",
+      "channel",
+      "amount",
+      "currency",
+      "timezone",
+    ],
+    28,
+  ),
+];
+
 // ---------------------------------------------------------------- sevdesk
 
 // A sevdesk account's bookkeeping (sevdesk.go): its tables in
@@ -11636,6 +11669,24 @@ export function prepare(
       return prepareGoogleAds(raw, workspaceId);
     case "amazon_seller":
       return prepareAmazonSeller(raw, workspaceId);
+    case "triple_whale": {
+      const { shopId, currency, timezone, apiKey } = raw;
+      if (
+        !apiKey?.trim() ||
+        !shopId?.trim() ||
+        !/^[A-Z]{3}$/.test(currency) ||
+        !timezone?.trim()
+      )
+        return invalid(
+          "enter a Triple Whale API key, shop ID, currency and shop time zone",
+        );
+      return {
+        kind,
+        settings: { tripleWhale: { shopId, currency, timezone } },
+        secret: apiKey.trim(),
+        workspaceId,
+      };
+    }
     case "sevdesk": {
       // sevdesk.go's checks: 32 hexadecimal characters, and tables it has,
       // kept in its tables' order.
@@ -12310,6 +12361,11 @@ export function discover(
   }
   if ("hubspot" in s)
     return { discovery: discoverHubSpot(src.secret), settings: s };
+  if ("tripleWhale" in s)
+    return {
+      discovery: apiDiscovery(tripleWhaleObjects, {}, () => true),
+      settings: s,
+    };
   if ("sevdesk" in s) {
     const d = discoverSevdesk(src.secret, s.sevdesk.tables);
     return "code" in d ? d : { discovery: d, settings: s };
@@ -12440,6 +12496,7 @@ export function hint(src: Source) {
     src.kind === "attio" ||
     src.kind === "hubspot" ||
     src.kind === "meta_ads" ||
+    src.kind === "triple_whale" ||
     src.kind === "sevdesk" ||
     src.kind === "dealhub" ||
     src.kind === "apollo"
@@ -12642,6 +12699,7 @@ export function syncTables(
           microsoft365: [...m365Objects, ...m365TeamsObjects],
           powerbi: powerbiObjects(),
           hubspot: hubspotTables(),
+          triple_whale: tripleWhaleObjects,
           sevdesk: sevdeskObjects,
           dealhub: dealhubObjects,
           apollo: apolloObjects,

@@ -569,7 +569,8 @@ type Endpoints struct {
 	AmazonSeller string
 	AmazonLWA    string
 	// Sevdesk is sevdesk's API root, for German and Austrian accounts alike.
-	Sevdesk string
+	Sevdesk     string
+	TripleWhale string
 	// Dealhub is a DealHub instance's root, "{host}" where its host goes;
 	// tests give one without it, which every host's requests reach.
 	Dealhub string
@@ -607,6 +608,7 @@ func DefaultEndpoints() Endpoints {
 		Meta:           "https://graph.facebook.com",
 		AmazonSeller:   "https://sellingpartnerapi-{region}.amazon.com",
 		AmazonLWA:      "https://api.amazon.com/auth/o2/token",
+		TripleWhale:    "https://api.triplewhale.com",
 		Sevdesk:        "https://my.sevdesk.de/api/v1",
 		Dealhub:        "https://{host}",
 		Apollo:         "https://api.apollo.io",
@@ -682,6 +684,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&googleAdsKind{base: endpoints.GoogleAds, tokenURL: endpoints.GoogleToken,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
 		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
+		&tripleWhaleKind{base: endpoints.TripleWhale, http: saas},
 		&sevdeskKind{base: endpoints.Sevdesk, http: saas},
 		// An instance's host is the customer's choice, so its requests go
 		// through guard; DealHub may generate a quote's PDF as it is asked.

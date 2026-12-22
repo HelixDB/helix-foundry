@@ -1138,6 +1138,7 @@ export type ConnectorKindName =
   | "convex"
   | "shopify"
   | "klaviyo"
+  | "triple_whale"
   | "meta_ads"
   | "google_ads"
   | "amazon_seller"
@@ -1953,6 +1954,14 @@ export type ConnectorConfig = (
   | { convex: ConvexConnectorConfig }
   | { shopify: ShopifyConnectorConfig }
   | { klaviyo: KlaviyoConnectorConfig }
+  | {
+      tripleWhale: {
+        apiKey?: string;
+        shopId: string;
+        currency: string;
+        timezone: string;
+      };
+    }
   | { metaAds: MetaAdsConnectorConfig }
   | { googleAds: GoogleAdsConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }

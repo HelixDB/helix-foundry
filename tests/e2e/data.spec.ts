@@ -656,6 +656,32 @@ test("connects HubSpot with a service key and says which scopes a token lacks", 
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
+test("connects Triple Whale and syncs two report tables without returning the key", async ({
+  page,
+}) => {
+  const key = "test-key-not-a-vendor-credential";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await pickKind(page, "Triple Whale");
+  const form = addData(page);
+  await form.getByLabel("API key").fill(key);
+  await form.getByLabel("Shop ID").fill("shop.example");
+  await form.getByLabel("Reporting currency").fill("USD");
+  await form.getByLabel("Shop time zone").fill("America/New_York");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("daily_spend", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("order_attribution", { exact: true }),
+  ).toBeVisible();
+  expect(bodies.length).toBeGreaterThan(0);
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
 test("connects Klaviyo with a private key, a history start and segments, and says which tables wait for what", async ({
   page,
 }) => {

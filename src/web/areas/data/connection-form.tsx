@@ -164,6 +164,7 @@ const keyFields: Record<
   | "granola"
   | "attio"
   | "hubspot"
+  | "triple_whale"
   | "sevdesk"
   | "apollo",
   [label: string, placeholder: string]
@@ -175,6 +176,7 @@ const keyFields: Record<
   granola: ["API key", "grn_…"],
   attio: ["Access token", "64 characters"],
   hubspot: ["Service key or access token", "pat-na1-…"],
+  triple_whale: ["API key", "Triple Whale API key"],
   sevdesk: ["API token", "32 hexadecimal characters"],
   apollo: ["API key", "A scoped key, not a master key"],
 };
@@ -770,6 +772,7 @@ export function ConnectionForm({
           form.kind === "granola" ||
           form.kind === "attio" ||
           form.kind === "hubspot" ||
+          form.kind === "triple_whale" ||
           form.kind === "sevdesk" ||
           form.kind === "apollo") &&
           !noKey && (
@@ -1133,6 +1136,38 @@ export function ConnectionForm({
                 max={365}
                 value={form.historyDays}
                 onChange={(e) => update("historyDays", e.target.value)}
+              />
+            </label>
+          </>
+        )}
+        {form.kind === "triple_whale" && (
+          <>
+            <label>
+              Shop ID
+              <input
+                required
+                value={form.shopId}
+                placeholder="shop.example"
+                onChange={(e) => update("shopId", e.target.value)}
+              />
+            </label>
+            <label>
+              Reporting currency
+              <input
+                required
+                value={form.currency}
+                pattern="[A-Z]{3}"
+                placeholder="USD"
+                onChange={(e) => update("currency", e.target.value)}
+              />
+            </label>
+            <label>
+              Shop time zone
+              <input
+                required
+                value={form.timezone}
+                placeholder="America/New_York"
+                onChange={(e) => update("timezone", e.target.value)}
               />
             </label>
           </>

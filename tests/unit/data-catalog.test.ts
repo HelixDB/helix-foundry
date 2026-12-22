@@ -147,6 +147,7 @@ describe("the catalog", () => {
       "meta_ads",
       "google_ads",
       "amazon_seller",
+      "triple_whale",
       "sevdesk",
       "dealhub",
       "clay",
