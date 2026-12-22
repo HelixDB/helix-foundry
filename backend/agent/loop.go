@@ -35,6 +35,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/pkg/secretbox"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/reviewcards"
+	"github.com/helixdb/helix-foundry/backend/sourceaccess"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -94,7 +95,9 @@ type Store interface {
 	// Slack as its person (toolSlackSearch).
 	MarkFoundryAgentThreadSlackSearched(ctx context.Context, workspaceID, id string) error
 	FoundryTeamsOf(ctx context.Context, workspaceID, userID string) ([]string, error)
-	ListFoundryAccessGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessGrant, error)
+	// sourceaccess.TargetStore reads a restricted member's effective
+	// targets (threadReach).
+	sourceaccess.TargetStore
 	// FoundryLoadHoldings and GetFoundryQuestion tell what a grantee's
 	// call read (drew).
 	FoundryLoadHoldings(ctx context.Context, workspaceID, loadID string) (access.Holdings, error)
@@ -332,7 +335,9 @@ func threadReach(ctx context.Context, db Store, session integration.Session, tur
 			principals = append(principals, access.Principal{Kind: access.PrincipalTeam, ID: team})
 		}
 	}
-	grants, err := db.ListFoundryAccessGrants(ctx, turn.WorkspaceID, principals)
+	// What their grants give now, subgraph grants expanded at each
+	// ontology's current load, as the API reads them.
+	targets, _, err := sourceaccess.Targets(ctx, db, turn.WorkspaceID, principals)
 	if err != nil {
 		return threadView{}, retry(err)
 	}
@@ -340,10 +345,7 @@ func threadReach(ctx context.Context, db Store, session integration.Session, tur
 	if err != nil {
 		return threadView{}, retry(err)
 	}
-	view := threadView{targets: make([]access.Target, len(grants))}
-	for i, g := range grants {
-		view.targets[i] = g.Target
-	}
+	view := threadView{targets: targets}
 	for _, item := range mine.GetSourceItems() {
 		view.items = append(view.items, access.ItemRef{ConnectorID: item.GetConnectorId(), Item: item.GetItemKey()})
 	}

@@ -53,14 +53,39 @@ export type SchemaEntity = {
   id: string;
   name: string;
   description: string;
-  // Activity streams are drawn dashed in foundry; versions only hold records.
-  kind: "record" | "activity";
   // The key, as shown: "order_number, line_no".
   key: string;
+  // Its line under the name, in place of its key: a card that isn't a type
+  // ("3 types · exports Account").
+  meta?: string;
   // Rows in the tables it comes from, when known; 0 otherwise.
   rows: number;
   members: SchemaMember[];
   properties: string[];
+} & (
+  | { kind: "record" }
+  // Drawn dashed, as foundry draws an activity stream: here a type the
+  // schema shown only reaches, with where it lives as its tag ("In core").
+  | { kind: "activity"; tag: string }
+);
+/** What a schema's cards are, for its own words: a version's types, or its subgraphs. */
+type Cards = "types" | "subgraphs";
+const WORDS: Record<
+  Cards,
+  { heading: string; links: string; legend: string; link: string }
+> = {
+  types: {
+    heading: "Types",
+    links: "Links between types",
+    legend: "Open a type to see its properties and where it comes from.",
+    link: "Link",
+  },
+  subgraphs: {
+    heading: "Subgraphs",
+    links: "Bridges between subgraphs",
+    legend: "Open a subgraph to see its types and links.",
+    link: "Bridge",
+  },
 };
 export type SchemaLink = {
   id: string;
@@ -1199,10 +1224,16 @@ export function OntologySchema({
   entities,
   links,
   entityHref,
+  onOpen,
+  cards = "types",
 }: {
   entities: SchemaEntity[];
   links: SchemaLink[];
   entityHref?: (e: SchemaEntity) => string | undefined;
+  // A card's link was followed.
+  onOpen?: (e: SchemaEntity) => void;
+  // Subgraphs: the cards' own words, and no line of tables and sources.
+  cards?: Cards;
 }) {
   const uid = useId();
   // The hovered or focused type or link; its tip goes with the pointer.
@@ -1253,31 +1284,40 @@ export function OntologySchema({
   const sources = [
     ...new Set(entities.flatMap((e) => e.members.map((m) => m.source))),
   ];
+  const copy = WORDS[cards];
 
   return (
     <div ref={root} className="so-view is-readonly">
-      <div className="so-stats">
-        <span className="so-stack" aria-hidden>
-          {sources.map((s) => (
-            <SourceLogo key={s} source={s} />
-          ))}
-        </span>
-        <span>
-          {tables > 0 && (
-            <>
-              {plural(tables, "table")} from {plural(sources.length, "source")},
-              condensed into{" "}
-            </>
-          )}
-          <strong>{plural(entities.length, "type")}</strong>
-          {links.length > 0 && ` and ${plural(links.length, "link")}`}
-        </span>
-      </div>
+      {cards === "types" && (
+        <div className="so-stats">
+          <span className="so-stack" aria-hidden>
+            {sources.map((s) => (
+              <SourceLogo key={s} source={s} />
+            ))}
+          </span>
+          <span>
+            {tables > 0 && (
+              <>
+                {plural(tables, "table")} from{" "}
+                {plural(sources.length, "source")}, condensed into{" "}
+              </>
+            )}
+            <strong>
+              {plural(
+                // A type only reached isn't one of the schema's own.
+                entities.filter((e) => e.kind === "record").length,
+                "type",
+              )}
+            </strong>
+            {links.length > 0 && ` and ${plural(links.length, "link")}`}
+          </span>
+        </div>
+      )}
 
       {drawn && (
         <section className="so-canvas" aria-labelledby={`${uid}-schema`}>
           <h2 id={`${uid}-schema`} className="so-sr">
-            Types
+            {copy.heading}
           </h2>
           <SchemaFrame size={{ w: drawn.width, h: drawn.height }}>
             <svg
@@ -1321,6 +1361,7 @@ export function OntologySchema({
                     className={[
                       "so-node",
                       isMerged ? "is-merged" : "",
+                      e.kind === "activity" ? "is-activity" : "",
                       id === order[0] ? "is-hub" : "",
                       box.x + box.w / 2 > VW * 0.6 ? "is-right" : "",
                       linked || active === `e:${id}` ? "is-hot" : "",
@@ -1343,7 +1384,11 @@ export function OntologySchema({
                     <div className="so-node-head">
                       <h3>
                         {href ? (
-                          <Link className="so-name" to={href}>
+                          <Link
+                            className="so-name"
+                            to={href}
+                            onClick={onOpen && (() => onOpen(e))}
+                          >
                             <span title={e.name}>{e.name}</span>
                           </Link>
                         ) : (
@@ -1368,7 +1413,9 @@ export function OntologySchema({
                     </div>
                     <p className="so-meta">
                       {e.rows > 0 && <>{plural(e.rows, "row")} · </>}
-                      {e.key ? (
+                      {e.meta !== undefined ? (
+                        <span title={e.meta}>{e.meta}</span>
+                      ) : e.key ? (
                         <>
                           key <code>{e.key}</code>
                         </>
@@ -1384,6 +1431,11 @@ export function OntologySchema({
                       )}
                     </p>
                     <div className="so-members">
+                      {e.kind === "activity" && (
+                        <div className="so-tags">
+                          <span className="so-kind">{e.tag}</span>
+                        </div>
+                      )}
                       {isMerged && (
                         <div className="so-tags">
                           <span className="so-merged">
@@ -1411,7 +1463,7 @@ export function OntologySchema({
             <div
               className={`so-pills${active ? " has-hot" : ""}`}
               role="group"
-              aria-label="Links between types"
+              aria-label={copy.links}
             >
               {drawn.edges.map((e) => {
                 const l = e.link,
@@ -1455,16 +1507,18 @@ export function OntologySchema({
           </SchemaFrame>
           <div className="so-legend">
             <span>
-              Open a type to see its properties and where it comes from. Drag to
-              move; pinch, or hold Ctrl and scroll, to zoom.
+              {copy.legend} Drag to move; pinch, or hold Ctrl and scroll, to
+              zoom.
             </span>
             <span className="so-keys" aria-hidden>
               <span>
-                <i className="so-key-line" /> Link
+                <i className="so-key-line" /> {copy.link}
               </span>
-              <span>
-                <i className="so-key-merge" /> Merged across tables
-              </span>
+              {cards === "types" && (
+                <span>
+                  <i className="so-key-merge" /> Merged across tables
+                </span>
+              )}
             </span>
           </div>
         </section>

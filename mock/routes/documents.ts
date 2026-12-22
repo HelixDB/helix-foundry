@@ -643,6 +643,19 @@ export function readTableFiles(
 }
 
 /**
+ * An uploaded document of the workspace by id, for a plan step's checks:
+ * its name and whether it was read as a table; undefined for one deleted
+ * or never uploaded.
+ */
+export function uploadedFile(workspaceId: string, id: string) {
+  const d = documents.get(id);
+  if (!d || d.workspaceId !== workspaceId || d.status !== "uploaded")
+    return undefined;
+  const r = readOf(d);
+  return { name: d.name, readAsTable: !!r?.ok && "rows" in r };
+}
+
+/**
  * How many uploaded text documents `setIds` hold: Markdown, MDX and text,
  * and PDFs whose text is read.
  */
@@ -731,6 +744,14 @@ export function documentSource(documentId: string) {
   return d?.source && stream
     ? { stream, externalId: d.source.externalId }
     : undefined;
+}
+/**
+ * For ./access.ts: the set a document is in now, undefined for one that is
+ * deleted or never was (a subgraph's table file that is gone).
+ */
+export function liveDocumentSet(documentId: string) {
+  const d = documents.get(documentId);
+  return d && live(d) ? d.setId || undefined : undefined;
 }
 /** For ./access.ts: a set's connector, if a connector owns it. */
 export const setConnector = (setId: string) =>

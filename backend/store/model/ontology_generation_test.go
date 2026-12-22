@@ -1,8 +1,10 @@
 package model
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"testing"
 )
 
@@ -48,6 +50,118 @@ func TestOntologyEdits(t *testing.T) {
 		var edits OntologyEdits
 		if err := json.Unmarshal([]byte(raw), &edits); err == nil {
 			t.Errorf("accepted %s as %#v", raw, edits)
+		}
+	}
+}
+
+// workedPartition is the L2 contract's worked split (section 3.2), as the REST
+// body, the MCP payload, the stored input and the engine's partition write it.
+const workedPartition = `{
+  "subgraphs": {
+    "core":    { "description": "Accounts, their contacts and tickets, and what was said and promised to them.", "exports": ["Account"] },
+    "billing": { "description": "Plans, subscriptions and invoices.", "uses": ["core"] },
+    "usage":   { "description": "Each account's monthly product usage.", "uses": ["core"] }
+  },
+  "homes": {
+    "types": { "Account": "core", "Contact": "core", "Ticket": "core", "Conversation": "core", "Commitment": "core",
+               "Plan": "billing", "Subscription": "billing", "Invoice": "billing", "MonthlyUsage": "usage" }
+  }
+}`
+
+func ExampleOntologyPartition() {
+	revision := OntologyRevision{ParentVersionID: "v1", DryRun: true, Change: OntologyPartition{
+		Subgraphs: map[string]OntologySubgraphPlan{"core": {Description: "Accounts."}, "billing": {Description: "Invoices.", Uses: []string{"core"}}},
+		Homes:     OntologyHomes{Types: map[string]string{"Account": "core", "Invoice": "billing"}},
+	}}
+	raw, _ := json.Marshal(revision)
+	fmt.Println(string(raw))
+	var back OntologyRevision
+	_ = json.Unmarshal(raw, &back)
+	fmt.Println(back.Split(), back.DryRun)
+	// Output:
+	// {"parent_version_id":"v1","partition":{"subgraphs":{"billing":{"description":"Invoices.","uses":["core"]},"core":{"description":"Accounts."}},"homes":{"types":{"Account":"core","Invoice":"billing"}}},"dry_run":true}
+	// true true
+}
+
+func TestOntologyRevision(t *testing.T) {
+	// The worked partition writes the contract's JSON: no key added, none
+	// left out (subgraphs without uses or exports, homes with types only).
+	// Only the order of a map's keys differs: Go writes them sorted.
+	var worked OntologyPartition
+	if err := json.Unmarshal([]byte(workedPartition), &worked); err != nil {
+		t.Fatal(err)
+	}
+	if len(worked.Subgraphs) != 3 || worked.Subgraphs["billing"].Uses[0] != "core" || worked.Homes.Types["MonthlyUsage"] != "usage" || worked.Homes.Rules != nil {
+		t.Fatalf("read %+v", worked)
+	}
+	raw, err := json.Marshal(worked)
+	var contract, written any
+	_ = json.Unmarshal([]byte(workedPartition), &contract)
+	if err != nil || json.Unmarshal(raw, &written) != nil || !reflect.DeepEqual(written, contract) {
+		t.Fatalf("worked partition = %s, %v\nwant %s", raw, err, workedPartition)
+	}
+
+	// Both arms round-trip.
+	for name, revision := range map[string]OntologyRevision{
+		"edits":     {ParentVersionID: "v1", Change: OntologyEdits{OntologyRemove{ItemID: "rule.old"}}},
+		"partition": {ParentVersionID: "v1", DryRun: true, Change: worked},
+	} {
+		raw, err := json.Marshal(revision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var back OntologyRevision
+		if err := json.Unmarshal(raw, &back); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if again, _ := json.Marshal(back); !bytes.Equal(again, raw) || back.Split() != (name == "partition") || back.DryRun != revision.DryRun {
+			t.Fatalf("%s: %s read back as %s", name, raw, again)
+		}
+	}
+	// Empty plans write objects, and an empty partition is still one.
+	if raw, _ := json.Marshal(OntologyRevision{Change: OntologyPartition{}}); string(raw) != `{"parent_version_id":"","partition":{"subgraphs":{},"homes":{"types":{}}},"dry_run":false}` {
+		t.Fatalf("empty partition = %s", raw)
+	}
+	if _, err := json.Marshal(OntologyRevision{ParentVersionID: "v1"}); err == nil {
+		t.Fatal("wrote a revision with no change")
+	}
+
+	// A list's rows: neither key is no edits; a partition without its plan
+	// is still a split.
+	for raw, split := range map[string]bool{
+		`{"parent_version_id":"v1","dry_run":true}`:                   false,
+		`{"parent_version_id":"v1","partition":{},"dry_run":true}`:    true,
+		`{"parent_version_id":"v1","edits":null,"dry_run":false}`:     false,
+		`{"parent_version_id":"v1","partition":null,"dry_run":false}`: true,
+	} {
+		var r OntologyRevision
+		if err := json.Unmarshal([]byte(raw), &r); err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+		if r.Split() != split || r.ParentVersionID != "v1" || r.Change == nil {
+			t.Fatalf("%s read as %+v", raw, r)
+		}
+		if edits, ok := r.Change.(OntologyEdits); ok && len(edits) != 0 {
+			t.Fatalf("%s read edits %v", raw, edits)
+		}
+	}
+
+	// Both keys, an unknown key at any depth of the partition, or edits that
+	// don't read, are refused.
+	for _, raw := range []string{
+		`{"parent_version_id":"v1","edits":[],"partition":{}}`,
+		`{"parent_version_id":"v1","edits":[{"remove":{"item_id":"rule.x"}}],"partition":{"subgraphs":{}}}`,
+		`{"parent_version_id":"v1","partition":{"subgraphs":{},"homes":{"types":{}},"eval":{}}}`,
+		`{"parent_version_id":"v1","partition":{"subgraphs":{"core":{"description":"x","owner":"me"}}}}`,
+		`{"parent_version_id":"v1","partition":{"homes":{"types":{},"links":{}}}}`,
+		`{"parent_version_id":"v1","partition":{"subgraphs":[]}}`,
+		`{"parent_version_id":"v1","partition":"core"}`,
+		`{"parent_version_id":"v1","edits":[{}]}`,
+		`{"parent_version_id":"v1","edits":{}}`,
+	} {
+		var r OntologyRevision
+		if err := json.Unmarshal([]byte(raw), &r); err == nil {
+			t.Errorf("accepted %s as %+v", raw, r)
 		}
 	}
 }

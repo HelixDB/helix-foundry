@@ -672,7 +672,7 @@ func TestFoundryWorkflowTracking(t *testing.T) {
 			ID: "v-3", WorkspaceID: "ws-1", OntologyID: "ont-1", Version: 3, Format: foundrymodel.OntologyFormatAgentBundle, Definition: def,
 		})
 		foundry.loads = append(foundry.loads,
-			&foundrymodel.FoundryLoad{ID: "load-1", WorkspaceID: "ws-1", OntologyID: "ont-1", VersionID: "v-3", Version: 3, Status: foundrymodel.FoundryLoadReady})
+			&foundrymodel.FoundryLoad{ID: "load-1", WorkspaceID: "ws-1", OntologyID: "ont-1", VersionID: "v-3", Version: 3, MarkerVersion: 3, Status: foundrymodel.FoundryLoadReady})
 		reader := &fakeFoundryRead{result: `{"results":[{"ok":{}}]}`}
 		s.deps.FoundryRead = reader
 		store := newWorkflowStore(foundry)

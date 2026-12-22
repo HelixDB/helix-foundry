@@ -16,7 +16,9 @@ import {
   fileMapping,
   fieldText,
   foundryGraph,
+  generationKind,
   generationTitle,
+  revisionKind,
   isProbeRoute,
   leftOutBecause,
   leftOutBecauseText,
@@ -112,6 +114,11 @@ describe("Definition v1", () => {
     });
     expect(byDegree(graph)[0]!.name).toBe("Customer");
   });
+  it("reads every draft without subgraphs as whole", () => {
+    for (const def of [agentBundle, contractsBundle, null, {}])
+      expect(readAgentBundle(def).layout).toEqual({ kind: "whole" });
+  });
+
   it("skips what it cannot read rather than failing", () => {
     const view = readFoundry({
       entities: [
@@ -1666,6 +1673,90 @@ describe("generationTitle", () => {
   });
 });
 
+describe("a revision", () => {
+  it("is an edit, or a split into subgraphs", () => {
+    expect(revisionKind({ revision: { dryRun: true } })).toBe("edit");
+    expect(revisionKind({ revision: { split: false } })).toBe("edit");
+    expect(revisionKind({ revision: { split: true } })).toBe("split");
+    // Not a revision at all reads as an edit: no caller asks without one.
+    expect(revisionKind({})).toBe("edit");
+    expect(revisionKind({ revision: null })).toBe("edit");
+  });
+
+  it("is named by what it does, whatever its parent's goal and title", () => {
+    const named = (revision: { dryRun: boolean; split?: boolean }) =>
+      generationTitle({
+        revision,
+        title: "Late shipments",
+        goal: "Which orders ship late?",
+      });
+    expect(named({ dryRun: true })).toBe("Preview edits");
+    expect(named({ dryRun: false })).toBe("Edited version");
+    expect(named({ dryRun: true, split: true })).toBe("Preview split");
+    expect(named({ dryRun: false, split: true })).toBe("Split into subgraphs");
+    expect(named({ dryRun: false, split: false })).toBe("Edited version");
+  });
+});
+
+describe("a generation's kind", () => {
+  it("is a draft, a revision's preview or save, a plan's or a split's proposal, or a plan's step", () => {
+    expect(generationKind({})).toBe("draft");
+    expect(generationKind({ revision: null, propose: null })).toBe("draft");
+    expect(generationKind({ revision: { dryRun: true } })).toBe("preview");
+    expect(generationKind({ revision: { dryRun: false, split: true } })).toBe(
+      "save",
+    );
+    expect(generationKind({ propose: { kind: "draft" } })).toBe("plan");
+    // A proposal whose kind is missing proposes a plan.
+    expect(generationKind({ propose: {} })).toBe("plan");
+    expect(generationKind({ propose: { kind: "split", versionId: "v" } })).toBe(
+      "proposal",
+    );
+    // A step adding exports is a revision too: its step decides.
+    expect(
+      generationKind({
+        planStep: { mode: "exports" },
+        revision: { dryRun: false },
+      }),
+    ).toBe("step");
+    expect(generationKind({ planStep: { mode: "draft" } })).toBe("step");
+  });
+
+  it("names a plan's proposal and steps by the WFE's title, else as the backend does", () => {
+    expect(generationTitle({ propose: { kind: "draft" }, goal: "Trace" })).toBe(
+      "Plan subgraphs",
+    );
+    expect(generationTitle({ propose: { kind: "split" } })).toBe(
+      "Propose subgraphs",
+    );
+    const step = (mode?: "draft" | "redraft" | "exports" | "continue") =>
+      generationTitle({
+        planStep: { mode, subgraph: "sales" },
+        goal: "Trace orders",
+        ...(mode === "exports" && { revision: { dryRun: false } }),
+      });
+    expect(step("draft")).toBe("Draft sales");
+    expect(step("continue")).toBe("Draft sales");
+    expect(step(undefined)).toBe("Draft sales");
+    expect(step("redraft")).toBe("Redraft sales");
+    expect(step("exports")).toBe("Add exports to sales");
+    expect(generationTitle({ planStep: {} })).toBe("Draft a subgraph");
+    // The WFE's title wins: a continue keeps its step's.
+    expect(
+      generationTitle({
+        title: "Redraft sales",
+        planStep: { mode: "continue", subgraph: "sales" },
+      }),
+    ).toBe("Redraft sales");
+    expect(
+      generationTitle({
+        title: " Plan  subgraphs ",
+        propose: { kind: "draft" },
+      }),
+    ).toBe("Plan subgraphs");
+  });
+});
+
 describe("versionRows", () => {
   const day = (d: number) => `2026-10-${String(d).padStart(2, "0")}T00:00:00Z`;
   const ids = (rows: ReturnType<typeof versionRows>) =>
@@ -1691,6 +1782,44 @@ describe("versionRows", () => {
         ],
       ).map((r) => r.kind),
     ).toEqual(["failed", "version"]);
+  });
+
+  it("leaves a plan's failed proposals and steps to their pages", () => {
+    const failed = "ONTOLOGY_GENERATION_STATUS_FAILED" as const;
+    const rows = versionRows(
+      [{ id: "v1", createdAt: day(5), generationId: "g_step" }],
+      [
+        { id: "g_plan", status: failed, propose: { kind: "draft" } },
+        {
+          id: "g_split",
+          status: failed,
+          propose: { kind: "split", versionId: "v1" },
+        },
+        { id: "g_step2", status: failed, planStep: { mode: "redraft" } },
+        {
+          id: "g_exports",
+          status: failed,
+          planStep: { mode: "exports" },
+          revision: { dryRun: false },
+        },
+        {
+          id: "g_step",
+          status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
+          planStep: { mode: "draft", subgraph: "core" },
+          resultVersionId: "v1",
+        },
+        {
+          id: "g_save",
+          status: failed,
+          revision: { dryRun: false },
+          createdAt: day(6),
+        },
+      ],
+    );
+    expect(ids(rows)).toEqual(["failed g_save", "v1"]);
+    // A step's version is named by its step.
+    const [, v1] = rows;
+    expect(v1?.kind === "version" && v1.generation?.id).toBe("g_step");
   });
 
   it("puts failed generations among the versions, newest first", () => {
@@ -2033,6 +2162,13 @@ describe("Ask's path", () => {
     expect(ontologyPaths.ask("o", { focus: "Customer:k", new: true })).toBe(
       "/ask/o?focus=Customer%3Ak&new=1",
     );
+    // A subgraph's Ask about it: the Analyst's pick and Founder's message.
+    expect(
+      ontologyPaths.ask("o", {
+        subgraph: "billing",
+        about: "the billing subgraph",
+      }),
+    ).toBe("/ask/o?about=the+billing+subgraph&subgraph=billing");
   });
 });
 

@@ -2,14 +2,22 @@ import "./ontology.css";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, CircleCheck, LoaderCircle, X } from "lucide-react";
+import {
+  CircleAlert,
+  CircleCheck,
+  ListChecks,
+  LoaderCircle,
+  X,
+} from "lucide-react";
 import type {
   FoundryLoad,
+  FoundryOntology,
+  FoundryOntologyLivePlan,
   FoundryReviewSummary,
   OntologyGeneration,
 } from "../../../shared/wfe";
 import { ApiError } from "../../api";
-import { formatNumber } from "../../kit";
+import { formatNumber, useStoredState } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { liveRead } from "../documents/model";
@@ -20,8 +28,16 @@ import {
   useHeldJob,
   useLoadJobProgress,
 } from "./job-progress";
-import { generationTitle } from "./model";
-import { isBusyLoad, isLive, isLiveJob, ontologyQueries } from "./queries";
+import { generationKind, generationTitle, revisionKind } from "./model";
+import { newestReload, reloadJobText } from "./reload-model";
+import {
+  isBusyLoad,
+  isLive,
+  isLiveJob,
+  isWaiting,
+  ontologyQueries,
+} from "./queries";
+import { liveHoldLine } from "./plan-edit";
 import { ontologyName } from "./scope";
 import { useSampleOntology } from "./use-sample-ontology";
 import { useWatchedJobs } from "./use-watched-jobs";
@@ -46,9 +62,40 @@ export function JobDock() {
     { pathname } = useLocation(),
     jobs = useWatchedJobs(id),
     sample = useSampleOntology()?.id;
-  if (!jobs.length) return null;
+  // Subgraph plans waiting for a person, from the cached ontology list
+  // (the shell reads it): never read for the dock alone.
+  const holding = (
+    useQuery({ ...ontologyQueries.list(id), enabled: false }).data
+      ?.ontologies ?? []
+  ).flatMap((o) =>
+    o.livePlan?.state === "holding" ? [{ ontology: o, plan: o.livePlan }] : [],
+  );
+  const [dismissedText, setDismissed] = useStoredState(
+      `foundry.jobs.plan-holds.dismissed.v1:${id}`,
+      "",
+    ),
+    dismissed = dismissedText.split("\n").filter(Boolean),
+    holds = holding.filter(
+      (h) =>
+        !dismissed.includes(holdKey(h.plan)) &&
+        !pathname.startsWith(paths.plan(h.ontology.id, h.plan.id)),
+    );
+  if (!jobs.length && !holds.length) return null;
   return (
     <section className="on-job-dock" aria-label="Jobs in progress">
+      {holds.map((h) => (
+        <PlanHoldCard
+          key={"plan" + h.plan.id}
+          ontology={h.ontology}
+          plan={h.plan}
+          onDismiss={() =>
+            // The newest few: older holds have long moved on.
+            setDismissed(
+              [holdKey(h.plan), ...dismissed].slice(0, 20).join("\n"),
+            )
+          }
+        />
+      ))}
       {jobs.map((job) => {
         const hidden = shownOn(job, pathname, sample);
         return job.kind === "generation" ? (
@@ -62,6 +109,57 @@ export function JobDock() {
           <LoadCard key={job.kind + job.id} ws={id} job={job} hidden={hidden} />
         );
       })}
+    </section>
+  );
+}
+
+// A hold is dismissed until the plan holds again, for another reason or
+// another subgraph.
+const holdKey = (p: FoundryOntologyLivePlan) =>
+  `${p.id}:${p.holdReason}:${p.entryName || ""}`;
+
+/** A subgraph plan that waits for a person: why, and a way to it. */
+function PlanHoldCard({
+  ontology,
+  plan,
+  onDismiss,
+}: {
+  ontology: FoundryOntology;
+  plan: FoundryOntologyLivePlan;
+  onDismiss: () => void;
+}) {
+  const title = "A subgraph plan is waiting";
+  return (
+    <section
+      className="on-job-card is-waiting"
+      aria-label={title}
+      role="status"
+    >
+      <span className="on-job-card-icon" aria-hidden>
+        <ListChecks size={16} />
+      </span>
+      <div className="on-job-card-text">
+        <strong>{title}</strong>
+        <span className="on-job-card-name">{ontologyName(ontology)}</span>
+        <span>{liveHoldLine(plan)}</span>
+        <span className="on-job-card-links">
+          <Link
+            className="on-job-card-link"
+            to={paths.plan(ontology.id, plan.id)}
+          >
+            Open the plan
+          </Link>
+        </span>
+      </div>
+      <button
+        type="button"
+        className="hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon"
+        aria-label={`Dismiss ${title}`}
+        title="Dismiss"
+        onClick={onDismiss}
+      >
+        <X size={14} aria-hidden />
+      </button>
     </section>
   );
 }
@@ -82,10 +180,13 @@ function Card({
   name,
   title,
   ending,
+  progressTo,
   children,
 }: {
   ws: string;
   job: WatchedJob;
+  // Where View progress goes while it runs: its page, unless said.
+  progressTo?: string;
   // The page open shows the job: no card, and once it ends there, seen.
   hidden: boolean;
   name: string;
@@ -125,7 +226,7 @@ function Card({
         <span className="on-job-card-links">
           <Link
             className="on-job-card-link"
-            to={ending ? ending.go : jobPath(job)}
+            to={ending ? ending.go : progressTo || jobPath(job)}
             // Following it opens another page, which the keys then reach.
             onClick={
               ending ? () => unwatchJob(ws, job.kind, job.id) : undefined
@@ -221,10 +322,10 @@ function GenerationCard({
       job={job}
       hidden={hidden}
       name={name}
-      title={
-        g.revision
-          ? "Creating an edited version"
-          : `Drafting ${generationTitle(g, "") ? `“${generationTitle(g, "")}”` : "an ontology"}`
+      title={generationRunning(g)}
+      // A plan's step is followed on its plan.
+      progressTo={
+        g.planStep?.planId ? paths.plan(o, g.planStep.planId) : undefined
       }
       ending={handoff && !fresh ? null : generationEnding(g, o)}
     >
@@ -240,12 +341,97 @@ function GenerationCard({
   );
 }
 
-function generationEnding(g: OntologyGeneration, o: string): Ending | null {
+/** What a generation's card says while it runs, by its kind. */
+export function generationRunning(g: OntologyGeneration): string {
+  const sub = g.planStep?.subgraph ? `“${g.planStep.subgraph}”` : "a subgraph";
+  switch (generationKind(g)) {
+    case "plan":
+      return "Proposing subgraphs";
+    case "proposal":
+      return "Proposing a split into subgraphs";
+    case "step":
+      return g.planStep?.mode === "exports"
+        ? `Adding exports to ${sub}`
+        : g.planStep?.mode === "redraft"
+          ? `Redrafting ${sub}`
+          : `Drafting ${sub}`;
+    case "preview":
+    case "save":
+      return revisionKind(g) === "split"
+        ? "Splitting into subgraphs"
+        : "Creating an edited version";
+    case "draft":
+      return `Drafting ${generationTitle(g, "") ? `“${generationTitle(g, "")}”` : "an ontology"}`;
+  }
+}
+
+/**
+ * How a generation's card ends: what it made, or that it failed, and where
+ * to look. A plan's proposal opens the plan it stored (or the split editor
+ * on its cut); a plan's step opens its plan, which goes on or waits.
+ */
+export function generationEnding(
+  g: OntologyGeneration,
+  o: string,
+): Ending | null {
   if (isLive(g)) return null;
-  if (g.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED")
+  const succeeded = g.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
+    kind = generationKind(g);
+  if (kind === "plan" || kind === "proposal") {
+    const go =
+      succeeded && kind === "plan" && g.propose?.proposedPlanId
+        ? paths.plan(o, g.propose.proposedPlanId)
+        : succeeded && kind === "proposal" && g.propose?.versionId
+          ? paths.splitEditor(o, g.propose.versionId, g.id)
+          : paths.generation(o, g.id);
+    return succeeded
+      ? {
+          tone: "done",
+          title:
+            kind === "plan"
+              ? "Subgraph plan ready to review"
+              : "Split proposal ready",
+          go,
+          label: "Review it",
+        }
+      : {
+          tone: "failed",
+          title: "The proposal failed",
+          go,
+          label: "See why",
+        };
+  }
+  if (kind === "step") {
+    const sub = g.planStep?.subgraph
+        ? `“${g.planStep.subgraph}”`
+        : "A subgraph",
+      go = g.planStep?.planId
+        ? paths.plan(o, g.planStep.planId)
+        : paths.generation(o, g.id);
+    if (isWaiting(g))
+      return {
+        tone: "done",
+        title: `${sub} has questions for you`,
+        go: paths.generation(o, g.id),
+        label: "Answer them",
+      };
+    return succeeded
+      ? { tone: "done", title: `${sub} drafted`, go, label: "Open the plan" }
+      : {
+          tone: "failed",
+          title: `${sub} didn’t draft`,
+          go,
+          label: "Open the plan",
+        };
+  }
+  if (succeeded)
     return {
       tone: "done",
-      title: g.revision ? "Edited version ready" : "Draft ready to review",
+      title: g.revision
+        ? revisionKind(g) === "split"
+          ? "Split version ready"
+          : "Edited version ready"
+        : "Draft ready to review",
       go: g.resultVersionId
         ? paths.version(o, g.resultVersionId)
         : paths.generation(o, g.id),
@@ -253,7 +439,11 @@ function generationEnding(g: OntologyGeneration, o: string): Ending | null {
     };
   return {
     tone: "failed",
-    title: g.revision ? "The edited version failed" : "The draft failed",
+    title: g.revision
+      ? revisionKind(g) === "split"
+        ? "The split failed"
+        : "The edited version failed"
+      : "The draft failed",
     go: paths.generation(o, g.id),
     label: "See why",
   };
@@ -296,7 +486,13 @@ function LoadCard({
       job={job}
       hidden={hidden}
       name={name}
-      title={live?.status === "queued" ? "Load queued" : "Loading the database"}
+      title={
+        live?.kind === "reload"
+          ? `${reloadJobText(live, l)!.replace(/`/g, "")}${live.status === "queued" ? ": queued" : ""}`
+          : live?.status === "queued"
+            ? "Load queued"
+            : "Loading the database"
+      }
       ending={loadEnding(l, o, summary?.loadId === l.id ? summary : undefined)}
     >
       {progress && (
@@ -322,6 +518,19 @@ function loadEnding(
   counted: FoundryReviewSummary | undefined,
 ): Ending | null {
   if (isBusyLoad(l)) return null;
+  // A reload of some subgraphs ends by its own job: the load stays as it
+  // was, current, whatever came of it.
+  const reload = newestReload(l);
+  if (reload?.status === "failed" || reload?.status === "cancelled")
+    return {
+      tone: "failed",
+      title:
+        reload.status === "cancelled"
+          ? "The reload was cancelled"
+          : "The reload failed",
+      go: paths.load(o, l.id),
+      label: "See why",
+    };
   if (l.status !== "ready" && l.status !== "partial")
     return {
       tone: "failed",
@@ -335,7 +544,13 @@ function loadEnding(
     : counted?.indexing && "Review";
   return {
     tone: "done",
-    title: l.status === "ready" ? "Data loaded" : "Data loaded, in part",
+    title: reload
+      ? reload.status === "budget_exhausted"
+        ? "Subgraphs reloaded, in part"
+        : "Subgraphs reloaded"
+      : l.status === "ready"
+        ? "Data loaded"
+        : "Data loaded, in part",
     ...(l.current
       ? { go: paths.ask(o, { new: true }), label: "Ask about it" }
       : { go: paths.explore(o), label: "Explore it" }),

@@ -181,11 +181,13 @@ type OnboardingConfig struct {
 
 // CompanyResearchConfig bounds company research (api/company_research.go):
 // the API's model calls that read a company's website and draft a new
-// ontology's goal, at once, on the workspace's model. Each is counted
-// before it is made, and charged what it spent after, whatever came of it.
+// ontology's goal, at once, on the workspace's model; and, apart from
+// those, plan advice (foundry.ontology.plan_advice, AdviseOntologyPlan).
+// Each is counted before it is made, and charged what it spent after,
+// whatever came of it.
 type CompanyResearchConfig struct {
-	// PerUserPerHour is how many calls, research and goals together, one
-	// person makes in an hour.
+	// PerUserPerHour is how many calls one person makes in an hour:
+	// research and goals together, or advice alone.
 	PerUserPerHour int `koanf:"per_user_per_hour"`
 	// MonthlyUSD is a workspace's monthly budget for them, apart from every
 	// other: a call is made only while what the month spent plus the
@@ -196,12 +198,13 @@ type CompanyResearchConfig struct {
 // MonthlyMicros is MonthlyUSD in millionths of a US dollar.
 func (r CompanyResearchConfig) MonthlyMicros() int64 { return int64(math.Round(r.MonthlyUSD * 1e6)) }
 
-func (r CompanyResearchConfig) validate() error {
+// validate checks the limits at key, their place in the config.
+func (r CompanyResearchConfig) validate(key string) error {
 	switch {
 	case r.PerUserPerHour < 1:
-		return fmt.Errorf("foundry.onboarding.research.per_user_per_hour must be positive")
+		return fmt.Errorf("%s.per_user_per_hour must be positive", key)
 	case !(r.MonthlyUSD > 0) || math.IsInf(r.MonthlyUSD, 0):
-		return fmt.Errorf("foundry.onboarding.research.monthly_usd must be positive")
+		return fmt.Errorf("%s.monthly_usd must be positive", key)
 	}
 	return nil
 }
@@ -785,6 +788,14 @@ type GraphConfig struct {
 	// Apply makes a refresh bring the current load up to date in place,
 	// writing only what changed; off, every refresh builds a new load.
 	Apply bool `koanf:"apply"`
+	// RemapInPlace lets a subgraph reload (ReloadFoundryLoad with a
+	// version_id) move the current load in place to the ontology's current
+	// version, when that differs from the load's only inside the subgraphs
+	// reloaded (engine contract 4.50.0's remap;
+	// HELIX_FOUNDRY__GRAPH__REMAP_IN_PLACE). Off by default: a person loads
+	// the new version in full. It needs foundry.ontology.split_subgraphs,
+	// which every subgraph reload does.
+	RemapInPlace bool `koanf:"remap_in_place"`
 	// RebuildEvery is how long a load is applied to before an apply that
 	// brings it up to date queues a full load of the same snapshots, which is
 	// compared with it: drift is what applies left unlike a fresh load.
@@ -1580,6 +1591,25 @@ type OntologyConfig struct {
 	// hosted replica sized for one attempt at a time runs them.
 	RevisionLane bool        `koanf:"revision_lane"`
 	Agent        AgentConfig `koanf:"agent"`
+	// SplitSubgraphs lets :revise take a partition, which splits a version
+	// into subgraphs (HELIX_FOUNDRY__ONTOLOGY__SPLIT_SUBGRAPHS), a question
+	// pick the subgraphs it reads (its scope's pick; auto and all are taken
+	// either way), and subgraph drafting run: plans, their proposals, a
+	// version's split proposal, plan advice and verifying a subgraph
+	// (api/ontology_plans.go); off by default. It gates nothing else: a
+	// split or plan step already queued still runs, split versions still
+	// read and load, and making a version current still moves the load
+	// between versions that differ in subgraphs alone.
+	SplitSubgraphs bool `koanf:"split_subgraphs"`
+	// PlanAdvice bounds plan advice (AdviseOntologyPlan), which only runs
+	// while SplitSubgraphs is on: plan_advice.per_user_per_hour is one
+	// person's calls an hour (30; HELIX_FOUNDRY__ONTOLOGY__PLAN_ADVICE__PER_USER_PER_HOUR)
+	// and plan_advice.monthly_usd a workspace's month of them (1.0;
+	// HELIX_FOUNDRY__ONTOLOGY__PLAN_ADVICE__MONTHLY_USD). They count the
+	// rows of kind plan_advice in company research's ledger, apart from its
+	// research and goals, which never count advice. A call past either
+	// answers one draft with no reason, as any failure of advice does.
+	PlanAdvice CompanyResearchConfig `koanf:"plan_advice"`
 }
 
 // AnswerWait is AnswerDays as a duration.
@@ -2443,6 +2473,9 @@ func (c *Config) Validate(roles Roles) error {
 			return err
 		}
 	}
+	if f.Graph.RemapInPlace && !f.Ontology.SplitSubgraphs {
+		return fmt.Errorf("foundry.graph.remap_in_place needs foundry.ontology.split_subgraphs")
+	}
 	if f.Events.MaxExtracted > f.Documents.MaxPerStream {
 		return fmt.Errorf("foundry.events.max_extracted is %d; it must be at most foundry.documents.max_per_stream (%d), the most a stream keeps",
 			f.Events.MaxExtracted, f.Documents.MaxPerStream)
@@ -2696,7 +2729,10 @@ func (c *Config) validateRoles(roles Roles) error {
 		}
 	}
 	if roles.API {
-		if err := f.Onboarding.Research.validate(); err != nil {
+		if err := f.Onboarding.Research.validate("foundry.onboarding.research"); err != nil {
+			return err
+		}
+		if err := f.Ontology.PlanAdvice.validate("foundry.ontology.plan_advice"); err != nil {
 			return err
 		}
 	}
@@ -2901,6 +2937,9 @@ func Defaults() Config {
 		MaxTables:    200,
 		PerHour:      10,
 		AnswerDays:   7,
+		// PlanAdvice is 30 calls a person an hour and $1 a workspace a
+		// month: one cheap call per settled goal and sources.
+		PlanAdvice: CompanyResearchConfig{PerUserPerHour: 30, MonthlyUSD: 1},
 		// MaxQuestionRounds is 3: a draft rarely needs more, and a fourth
 		// ask means the goal is too thin to draft from.
 		MaxQuestionRounds: 3,

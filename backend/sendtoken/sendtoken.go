@@ -383,8 +383,11 @@ func (a *Admission[B]) Unauthenticated(address string, now time.Time) Outcome[B]
 // left: one per revoked token per pod, however many requests saw it refused.
 func (a *Admission[B]) Revoked(address, token string, now time.Time) {
 	hash := Hash(token)
+	// Only the call that takes the token out of live spends: checking and
+	// taking it under one lock, so concurrent refusals can't both find it.
 	a.mu.Lock()
 	_, held := a.live[hash]
+	delete(a.live, hash)
 	a.mu.Unlock()
 	a.bury(hash, now)
 	if held {

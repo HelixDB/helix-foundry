@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Minus, PenLine, Plus } from "lucide-react";
@@ -211,6 +211,7 @@ export function RemovedDialog({
   pending,
   onConfirm,
   onCancel,
+  children,
 }: {
   version: OntologyVersion;
   current: OntologyVersion;
@@ -218,6 +219,8 @@ export function RemovedDialog({
   pending: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  // Said below the list: what else the version makes current.
+  children?: ReactNode;
 }) {
   const next = `v${version.version ?? "?"}`,
     now = `v${current.version ?? "?"}`,
@@ -246,6 +249,7 @@ export function RemovedDialog({
       <div className="on-changes-removed">
         <ChangeList items={removed} removed />
       </div>
+      {children}
     </Dialog>
   );
 }

@@ -132,6 +132,12 @@ type memStore struct {
 	version    *model.OntologyVersion
 	generation *model.OntologyGeneration
 	history    []*model.FoundryQuestion
+	// threadScopes are what the thread's earlier questions say of where the
+	// next reads, newest first; threadScopeErr fails reading them, and
+	// threadScopeReads counts the reads.
+	threadScopes     []model.ThreadScopeRow
+	threadScopeErr   error
+	threadScopeReads int
 	// holdings are what each load holds, document by document, and seen what
 	// each question that read part of its load read, and seenItems the
 	// channels its documents were of.
@@ -165,8 +171,11 @@ type memStore struct {
 	aiConfig *model.FoundryAIConfig
 	// grants and currentLoads are what a grantee's question is checked
 	// against: the workspace's grants, and each ontology's current load.
-	grants       []model.FoundryAccessGrant
-	currentLoads map[string]model.FoundryLoadInputs
+	grants []model.FoundryAccessGrant
+	// subgraphGrants are the workspace's subgraph grants, expanded at the
+	// version of each ontology's current load (currentLoads).
+	subgraphGrants []model.FoundryAccessSubgraphGrant
+	currentLoads   map[string]model.FoundryLoadInputs
 	// teams are each user's teams.
 	teams map[string][]string
 	// slack adds a Slack connection, conn-slack, whose source's permissions
@@ -183,6 +192,43 @@ type memStore struct {
 	// defaults); answerErr fails reading them.
 	answerSettings map[string]model.FoundryAnswerSettings
 	answerErr      error
+	// reconciles are the versions ReconcileFoundryLoadMarker puts the load
+	// at (a move it records), and reconciled the versions it was asked for.
+	reconciles map[string]bool
+	reconciled []string
+	// remaps are the versions the load's subgraph remaps from the version
+	// its row names move it to, oldest first, in whatever state; filling
+	// says a fill of the load moves it from that version too.
+	// FoundryLoadRemapLabel answers the newest remap's version, "" when there
+	// is none or a fill could be the marker's move instead, as the store
+	// does; remapErr fails it.
+	remaps   []string
+	filling  bool
+	remapErr error
+}
+
+// ReconcileFoundryLoadMarker answers reconciles, putting the load's row and
+// marker at the version asked for, as the store drops a fold's lost move or
+// follows a remap whose record was lost.
+func (s *memStore) ReconcileFoundryLoadMarker(_ context.Context, loadID, storedVersion string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reconciled = append(s.reconciled, storedVersion)
+	ok := s.reconciles[storedVersion]
+	var n int
+	if _, err := fmt.Sscanf(storedVersion, "foundry-v%d", &n); ok && err == nil && s.load != nil && s.load.ID == loadID {
+		s.load.Version, s.load.MarkerVersion = n, n
+	}
+	return ok, nil
+}
+
+func (s *memStore) FoundryLoadRemapLabel(context.Context, string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.remapErr != nil || s.filling || len(s.remaps) == 0 {
+		return "", s.remapErr
+	}
+	return s.remaps[len(s.remaps)-1], nil
 }
 
 func (s *memStore) GetFoundryAnswerSettings(_ context.Context, workspaceID string) (model.FoundryAnswerSettings, error) {
@@ -271,6 +317,15 @@ func (s *memStore) GetOntologyVersion(_ context.Context, ontologyID, id string) 
 	return s.version, nil
 }
 
+// GetOntologyVersionSubgraphs is the list the version was stored with.
+func (s *memStore) GetOntologyVersionSubgraphs(ctx context.Context, ontologyID, id string) ([]model.OntologyVersionSubgraph, error) {
+	v, err := s.GetOntologyVersion(ctx, ontologyID, id)
+	if err != nil {
+		return nil, err
+	}
+	return v.Subgraphs, nil
+}
+
 func (s *memStore) GetOntologyGeneration(_ context.Context, _, id string) (*model.OntologyGeneration, error) {
 	if s.generation == nil || s.generation.ID != id {
 		return nil, foundrystore.ErrNotFound
@@ -311,6 +366,30 @@ func (s *memStore) GetOntologyVersionScope(_ context.Context, ontologyID, id str
 		return []string{}, nil
 	}
 	return *s.version.DocumentSetIDs, nil
+}
+
+func (s *memStore) ListFoundryAccessSubgraphGrants(_ context.Context, _ string, principals []access.Principal) ([]model.FoundryAccessSubgraphGrant, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []model.FoundryAccessSubgraphGrant
+	for _, g := range s.subgraphGrants {
+		if slices.Contains(principals, g.Principal) {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+func (s *memStore) ListFoundryCurrentLoadVersions(_ context.Context, _ string, ontologyIDs []string) (map[string]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string]string{}
+	for _, o := range ontologyIDs {
+		if l, ok := s.currentLoads[o]; ok {
+			out[o] = l.VersionID
+		}
+	}
+	return out, nil
 }
 
 func (s *memStore) ListFoundryAccessGrants(_ context.Context, _ string, principals []access.Principal) ([]model.FoundryAccessGrant, error) {
@@ -380,6 +459,14 @@ func (s *memStore) FoundryTeamsOf(_ context.Context, _, userID string) ([]string
 // the runner drops turns from what it is given.
 func (s *memStore) ListFoundryQuestionHistory(context.Context, *model.FoundryQuestion, int) ([]*model.FoundryQuestion, error) {
 	return slices.Clone(s.history), nil
+}
+
+// ListFoundryQuestionThreadScopes answers a slice of its own too.
+func (s *memStore) ListFoundryQuestionThreadScopes(context.Context, *model.FoundryQuestion, int) ([]model.ThreadScopeRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.threadScopeReads++
+	return slices.Clone(s.threadScopes), s.threadScopeErr
 }
 
 func (s *memStore) AppendFoundryQuestionEvents(_ context.Context, _, workerID string, events []json.RawMessage) error {
@@ -522,7 +609,7 @@ func newHarness(t *testing.T) *harness {
 	store := &memStore{
 		ontology: &model.FoundryOntology{ID: "ont-1", WorkspaceID: "ws-1", TenantID: "tenant-1", ProjectID: "proj-1"},
 		tenant:   &ports.Database{TenantID: "tenant-1", WorkspaceID: "ws-1", ProjectID: "proj-1"},
-		load:     &model.FoundryLoad{ID: "load-1", OntologyID: "ont-1", VersionID: "ver-3", Version: 3, Status: model.FoundryLoadReady},
+		load:     &model.FoundryLoad{ID: "load-1", OntologyID: "ont-1", VersionID: "ver-3", Version: 3, MarkerVersion: 3, Status: model.FoundryLoadReady},
 		// The catalog names the sets of the load's version's scope, which
 		// may be more than its generation picked (a revision's routes).
 		version: &model.OntologyVersion{
@@ -612,7 +699,9 @@ func decodeAsk(t *testing.T, raw string) (ontologyagent.AskRequest, json.RawMess
 		t.Fatal(err)
 	}
 	models := fields["models"]
+	// The scope is an interface, which askedScope reads.
 	delete(fields, "models")
+	delete(fields, "scope")
 	rest, _ := json.Marshal(fields)
 	var req ontologyagent.AskRequest
 	if err := json.Unmarshal(rest, &req); err != nil {
@@ -966,6 +1055,28 @@ func TestAnswer(t *testing.T) {
 		}
 	})
 
+	// A question of a split version records where it read (contract
+	// 4.48.0); the result is stored as sent, its scope with it, and one whose
+	// scope the backend can't read is answered all the same.
+	t.Run("keeps a result's scope, and its answer when the scope can't be read", func(t *testing.T) {
+		schema := contracttest.Schema(t, "ask_result.json")
+		for scope, readable := range map[string]bool{
+			`{"mode":"route","opened":[{"subgraph":"core","by":"base"}],"unopened":["hr"],"ignored":[]}`: true,
+			`{"mode":"only","opened":[{"subgraph":"core","by":"widen"}],"unopened":[]}`:                  false,
+		} {
+			result := strings.Replace(answeredResult, `"queries":[]`, `"queries":[],"scope":`+scope, 1)
+			if err := contracttest.Validate(t, schema, []byte(result)); (err == nil) != readable {
+				t.Fatalf("%s: %v", scope, err)
+			}
+			h := newHarness(t)
+			h.agent.ask = answer(result)
+			settled := h.run(t, question(1))
+			if len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered || string(settled[0].Result) != result {
+				t.Fatalf("%s: settled %+v", scope, settled)
+			}
+		}
+	})
+
 	// A question with no thread history and a version with no generation
 	// and no set still asks, with empty arrays where the schema needs them.
 	t.Run("asks without history or a generation", func(t *testing.T) {
@@ -981,6 +1092,218 @@ func TestAnswer(t *testing.T) {
 	})
 }
 
+// A question of a load set-current moved in place names the load by the
+// label its graph records, not by the version the load is read at, whose
+// definition it still sends, and whose subgraphs its scope reads.
+func TestAnswerOfALoadMovedInPlace(t *testing.T) {
+	h := newHarness(t)
+	h.store.load.MarkerVersion = 2
+	if settled := h.run(t, question(1)); len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered {
+		t.Fatalf("settled %+v", settled)
+	}
+	req, _ := decodeAsk(t, h.agent.calls()[0])
+	if req.Load != "load-1" || req.OntologyVersion != "foundry-v2" || req.OntologyTOML != "version = \"draft\"\n" {
+		t.Fatalf("asked load %s as %s with %q: want its marker's foundry-v2 and the definition of the version it is read at",
+			req.Load, req.OntologyVersion, req.OntologyTOML)
+	}
+	if got := askedScope(t, h); got != "" {
+		t.Fatalf("a whole version's question was sent scope %s", got)
+	}
+
+	// Split in place: the load keeps its marker, and ver-3, the version it is
+	// read at, has dropped `usage`, which the thread's pick named, so the
+	// pick becomes where a route starts.
+	t.Run("split in place, after a pick the split dropped", func(t *testing.T) {
+		h := splitHarness(t)
+		h.store.load.MarkerVersion = 2
+		h.store.version.Subgraphs = []model.OntologyVersionSubgraph{{Name: "billing"}, {Name: "core"}}
+		usage, err := model.NewScopePick([]string{"billing", "usage"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.store.threadScopes = []model.ThreadScopeRow{{ID: "q-1", LoadID: "load-1", Scope: usage}}
+		if settled := h.run(t, question(1)); len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered {
+			t.Fatalf("settled %+v", settled)
+		}
+		req, _ := decodeAsk(t, h.agent.calls()[0])
+		if req.OntologyVersion != "foundry-v2" {
+			t.Fatalf("asked as %s, want the marker's foundry-v2", req.OntologyVersion)
+		}
+		if got := askedScope(t, h); got != `{"route":{"start":["billing"]}}` {
+			t.Fatalf("scope %s, want a route from what the split kept", got)
+		}
+	})
+}
+
+// A load whose reload folded its marker and stopped before its move was
+// dropped: the agent finds it under the version it is read at, the store
+// puts its row right, and the question is asked once more by that label.
+func TestAnswerAfterALostFold(t *testing.T) {
+	mismatch := failedResult(ontologyagent.AskLoadMismatch)
+	// asks answers each call with the next of results.
+	asks := func(results ...string) func(string, agentv1.Agent_AskServer) error {
+		n := 0
+		return func(req string, stream agentv1.Agent_AskServer) error {
+			n++
+			return answer(results[min(n, len(results))-1])(req, stream)
+		}
+	}
+	t.Run("asks again once the store put the load right", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.load.MarkerVersion = 2
+		h.store.reconciles = map[string]bool{"foundry-v3": true}
+		h.agent.ask = asks(mismatch, answeredResult)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered || string(settled[0].Result) != answeredResult {
+			t.Fatalf("settled %+v", settled)
+		}
+		// Charged both: what the first spent, and the second's answer.
+		if got := settled[0].Spend; got.USDMicros != 4_000+31_000 || got.InputTokens != 10+1500 || got.OutputTokens != 5+400 {
+			t.Fatalf("spend %+v", got)
+		}
+		calls := h.agent.calls()
+		if len(calls) != 2 {
+			t.Fatalf("%d asks", len(calls))
+		}
+		first, _ := decodeAsk(t, calls[0])
+		second, _ := decodeAsk(t, calls[1])
+		if first.OntologyVersion != "foundry-v2" || second.OntologyVersion != "foundry-v3" || second.RequestID != first.RequestID {
+			t.Fatalf("asked as %s, then %s", first.OntologyVersion, second.OntologyVersion)
+		}
+		if got := second.Limits.MaxUSD; got < 0.4959 || got > 0.4961 {
+			t.Fatalf("the second ask's cap is $%v: want what the first left of $0.50", second.Limits.MaxUSD)
+		}
+		if !slices.Equal(h.store.reconciled, []string{"foundry-v3"}) {
+			t.Fatalf("reconciled %v", h.store.reconciled)
+		}
+	})
+	t.Run("fails on a second mismatch", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.load.MarkerVersion = 2
+		h.store.reconciles = map[string]bool{"foundry-v3": true}
+		h.agent.ask = asks(mismatch)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || settled[0].RetryAt != nil ||
+			!strings.Contains(settled[0].Error, "another version") || settled[0].Spend.USDMicros != 8_000 {
+			t.Fatalf("settled %+v", settled)
+		}
+		if calls := h.agent.calls(); len(calls) != 2 {
+			t.Fatalf("%d asks, want one more and no further", len(calls))
+		}
+	})
+	t.Run("asks again once a remap whose record was lost is put right", func(t *testing.T) {
+		// The remap moved the marker from v3 to v5 and its job crashed before
+		// recording it: the row names v3, with no move of its own.
+		h := newHarness(t)
+		h.store.remaps = []string{"foundry-v5"}
+		h.store.reconciles = map[string]bool{"foundry-v5": true}
+		h.agent.ask = asks(mismatch, answeredResult)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered {
+			t.Fatalf("settled %+v", settled)
+		}
+		calls := h.agent.calls()
+		if len(calls) != 2 {
+			t.Fatalf("%d asks", len(calls))
+		}
+		first, _ := decodeAsk(t, calls[0])
+		second, _ := decodeAsk(t, calls[1])
+		if first.OntologyVersion != "foundry-v3" || second.OntologyVersion != "foundry-v5" {
+			t.Fatalf("asked as %s, then %s", first.OntologyVersion, second.OntologyVersion)
+		}
+		if !slices.Equal(h.store.reconciled, []string{"foundry-v5"}) {
+			t.Fatalf("reconciled %v", h.store.reconciled)
+		}
+	})
+	t.Run("asks again by the label the load moved to meanwhile", func(t *testing.T) {
+		// A fold or remap moved the load, and recorded it, after the request
+		// was built: nothing is left to put right.
+		h := newHarness(t)
+		first := asks(mismatch)
+		calls := 0
+		h.agent.ask = func(req string, stream agentv1.Agent_AskServer) error {
+			calls++
+			if calls == 1 {
+				h.store.mu.Lock()
+				h.store.load.Version, h.store.load.MarkerVersion = 4, 4
+				h.store.mu.Unlock()
+				return first(req, stream)
+			}
+			return answer(answeredResult)(req, stream)
+		}
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered {
+			t.Fatalf("settled %+v", settled)
+		}
+		asked := h.agent.calls()
+		second, _ := decodeAsk(t, asked[len(asked)-1])
+		if len(asked) != 2 || second.OntologyVersion != "foundry-v4" {
+			t.Fatalf("%d asks, the last as %s", len(asked), second.OntologyVersion)
+		}
+		if len(h.store.reconciled) != 0 {
+			t.Fatalf("reconciled %v: the row had moved already", h.store.reconciled)
+		}
+	})
+	t.Run("a remap the store doesn't record is not asked again", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.remaps = []string{"foundry-v5"}
+		h.agent.ask = asks(mismatch, answeredResult)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || len(h.agent.calls()) != 1 {
+			t.Fatalf("settled %+v after %d asks", settled, len(h.agent.calls()))
+		}
+		if !slices.Equal(h.store.reconciled, []string{"foundry-v5"}) {
+			t.Fatalf("reconciled %v", h.store.reconciled)
+		}
+	})
+	t.Run("a fill's marker ahead of its row after a failed remap moves nothing", func(t *testing.T) {
+		// A remap from v3 to v5 ended not_confined, its marker never moved; a
+		// fill from v3 then moved the marker ahead of the row, which still
+		// names v3. The store would follow the remap's version if asked, so
+		// with the fill beside it the worker gets no guess to hand it.
+		h := newHarness(t)
+		h.store.remaps, h.store.filling = []string{"foundry-v5"}, true
+		h.store.reconciles = map[string]bool{"foundry-v5": true}
+		h.agent.ask = asks(mismatch, answeredResult)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || !strings.Contains(settled[0].Error, "another version") {
+			t.Fatalf("settled %+v", settled)
+		}
+		if calls := h.agent.calls(); len(calls) != 1 {
+			t.Fatalf("%d asks, want the mismatch's failure as it is", len(calls))
+		}
+		if len(h.store.reconciled) != 0 || h.store.load.Version != 3 {
+			t.Fatalf("reconciled %v, the row at v%d: want it left at v3", h.store.reconciled, h.store.load.Version)
+		}
+	})
+	t.Run("a failed read of the load's reloads is retried", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.remapErr = errors.New("db blip")
+		h.agent.ask = asks(mismatch, answeredResult)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].RetryAt == nil {
+			t.Fatalf("settled %+v", settled)
+		}
+	})
+	for name, setup := range map[string]func(h *harness){
+		"a load whose row and marker agree": func(*harness) {},
+		"a move the store doesn't record":   func(h *harness) { h.store.load.MarkerVersion = 2 },
+	} {
+		t.Run(name+" is not asked again", func(t *testing.T) {
+			h := newHarness(t)
+			setup(h)
+			h.agent.ask = asks(mismatch, answeredResult)
+			settled := h.run(t, question(1))
+			if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || !strings.Contains(settled[0].Error, "another version") {
+				t.Fatalf("settled %+v", settled)
+			}
+			if calls := h.agent.calls(); len(calls) != 1 {
+				t.Fatalf("%d asks", len(calls))
+			}
+		})
+	}
+}
+
 func TestSharedReadProxy(t *testing.T) {
 	// The pod's questions share its one read-only proxy, each with a token of
 	// its own: a question's reads reach only its own ontology's database
@@ -992,7 +1315,7 @@ func TestSharedReadProxy(t *testing.T) {
 		b.task.runner.proxy = a.task.runner.proxy
 		b.store.ontology = &model.FoundryOntology{ID: "ont-2", WorkspaceID: "ws-1", TenantID: "tenant-2", ProjectID: "proj-1"}
 		b.store.tenant = &ports.Database{TenantID: "tenant-2", WorkspaceID: "ws-1", ProjectID: "proj-1"}
-		b.store.load = &model.FoundryLoad{ID: "load-2", OntologyID: "ont-2", VersionID: "ver-3", Version: 3, Status: model.FoundryLoadReady}
+		b.store.load = &model.FoundryLoad{ID: "load-2", OntologyID: "ont-2", VersionID: "ver-3", Version: 3, MarkerVersion: 3, Status: model.FoundryLoadReady}
 		b.store.version.OntologyID = "ont-2"
 		qb := question(1)
 		qb.ID, qb.OntologyID, qb.LoadID = "q-b", "ont-2", "load-2"

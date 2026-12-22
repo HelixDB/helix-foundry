@@ -20,6 +20,31 @@ export const decisionsFor = (o: string): FoundryReviewDecision[] =>
   (decisions.get(o) || []).filter((d) => d.kind !== "reject");
 onReset(() => decisions.clear());
 /**
+ * The documents each decision's value came from, by decision id (the
+ * backend's foundry_review_decision_documents): those its review quoted, each
+ * time it was settled. Added to, never removed, not even with the decision:
+ * a load's copy of a decision shares its id, so it reads them too. A prop
+ * decision with none is one a grantee can't cover.
+ */
+export const decisionDocuments = new Map<string, string[]>();
+onReset(() => decisionDocuments.clear());
+/** Records `documentIds` among a decision's documents (INSERT IGNORE). */
+export function recordDocuments(decisionId: string, documentIds: string[]) {
+  const had = decisionDocuments.get(decisionId) || [];
+  const added = documentIds.filter((d) => d && !had.includes(d));
+  if (added.length)
+    decisionDocuments.set(decisionId, [...had, ...new Set(added)]);
+}
+/**
+ * Gives a decision the documents of the decisions it replaces (the
+ * backend's SettleFoundryValue and carryFoundryValues), never its own.
+ */
+export function inheritDocuments(decisionId: string, from: string[]) {
+  for (const id of from)
+    if (id !== decisionId)
+      recordDocuments(decisionId, decisionDocuments.get(id) || []);
+}
+/**
  * Labels of claims, by ontology (the backend's foundry_review_labels): a
  * person's word on a claim the review queue drew at random, or a second
  * person's re-check, kept to measure precision and read into nothing else.

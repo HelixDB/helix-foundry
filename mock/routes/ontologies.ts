@@ -10,6 +10,8 @@ import {
   now,
   ok,
   type MockReply,
+  type MockGrantee,
+  type MockGranteeLoad,
   type MockRequest,
   type MockRoute,
 } from "../http";
@@ -21,9 +23,14 @@ import {
   type Membership,
 } from "../state";
 import { liveTenant } from "./databases";
+import { livePlanOf } from "./ontology-plans";
 import { documentCount } from "./documents";
 import { ontologyDeleted, ontologyLoads } from "./loads";
-import { currentVersionOf } from "./ontology";
+import {
+  currentVersionOf,
+  splitSubgraphsOn,
+  versionSubgraphs,
+} from "./ontology";
 import { manages } from "./workspaces";
 
 // A workspace's ontologies, as the backend's foundry_ontologies table
@@ -93,6 +100,11 @@ onReset(() => {
   ];
 });
 
+/** Adds a fixture's ontology, for seeds that span areas (../fixtures/subgraphs.ts). */
+export function seedOntology(o: StoredOntology) {
+  state.ontologies.push(o);
+}
+
 /** A live ontology by id, for other mocks. */
 export const ontologyById = (ontologyId: string) =>
   state.ontologies.find((o) => o.id === ontologyId && !o.deletedAt);
@@ -141,6 +153,13 @@ const toOntology = (o: StoredOntology): FoundryOntology => ({
         databaseName: o.databaseName,
       }),
   currentVersionId: currentVersionOf(o.id) || "",
+  // Its current version's subgraphs: none for one that declares none.
+  subgraphs: versionSubgraphs(o.id, currentVersionOf(o.id) || ""),
+  // Whether its questions may choose where they read: the deployment's
+  // flag, on every ontology as the WFE's builders set it.
+  ...(splitSubgraphsOn() ? { subgraphScopes: true } : {}),
+  // Its live subgraph plan, only while it has one.
+  ...(livePlanOf(o.id) ? { livePlan: livePlanOf(o.id) } : {}),
   createdAt: o.createdAt,
   ...(o.deletedAt ? {} : ontologyLoads(o.id)),
   counts: { documents: documentCount(o.workspaceId, o.id) },
@@ -148,18 +167,33 @@ const toOntology = (o: StoredOntology): FoundryOntology => ({
 
 /**
  * An ontology as a grantee sees it (./access.ts): its name and the load its
- * grants hold, without its database, versions, jobs or counts.
+ * grants hold, without its database, versions, jobs or counts. One who holds
+ * the whole load is told the subgraphs of the version it is read at; one
+ * who holds part of it only those its subgraph grants give anything of
+ * (granteeSubgraphs), since a subgraph's name and description may be of
+ * what is withheld: none with source grants alone.
  */
 const granteeOntology = (
   o: StoredOntology,
-  partial: boolean | undefined,
-): FoundryOntology => ({
-  id: o.id,
-  name: o.name,
-  createdAt: o.createdAt,
-  currentLoad: ontologyLoads(o.id).currentLoad,
-  ...(partial ? { partialAccess: true } : {}),
-});
+  grantee: MockGrantee,
+  load: MockGranteeLoad | undefined,
+): FoundryOntology => {
+  const told = new Set(load?.partial ? grantee.subgraphs(o.id) : []),
+    subgraphs = load
+      ? versionSubgraphs(o.id, load.versionId).filter(
+          (sg) => !load.partial || told.has(sg.name || ""),
+        )
+      : [];
+  return {
+    id: o.id,
+    name: o.name,
+    createdAt: o.createdAt,
+    currentLoad: ontologyLoads(o.id).currentLoad,
+    ...(load?.partial ? { partialAccess: true } : {}),
+    ...(subgraphs.length ? { subgraphs } : {}),
+    ...(splitSubgraphsOn() ? { subgraphScopes: true } : {}),
+  };
+};
 
 const BASE = "/v1/workspaces/{workspaceId}/foundry/ontologies" as const;
 const PAGE = 50;
@@ -176,7 +210,7 @@ export const ontologiesRoutes: MockRoute[] = [
         return ok({
           ontologies: workspaceOntologies(m.workspaceId)
             .filter((o) => grantee.covered.has(o.id))
-            .map((o) => granteeOntology(o, grantee.covered.get(o.id)?.partial)),
+            .map((o) => granteeOntology(o, grantee, grantee.covered.get(o.id))),
           nextPageToken: "",
         } satisfies ListOntologiesResponse);
       const all = workspaceOntologies(m.workspaceId);
@@ -184,6 +218,7 @@ export const ontologiesRoutes: MockRoute[] = [
       return ok({
         ontologies: all.slice(from, from + PAGE).map(toOntology),
         nextPageToken: from + PAGE < all.length ? String(from + PAGE) : "",
+        subgraphPlans: splitSubgraphsOn(),
       } satisfies ListOntologiesResponse);
     },
   },
@@ -241,7 +276,7 @@ export const ontologiesRoutes: MockRoute[] = [
       if (!isScope(s)) return s;
       return ok({
         ontology: req.grantee
-          ? granteeOntology(s.o, req.grantee.load?.partial)
+          ? granteeOntology(s.o, req.grantee, req.grantee.load)
           : toOntology(s.o),
       } satisfies OntologyResponse);
     },

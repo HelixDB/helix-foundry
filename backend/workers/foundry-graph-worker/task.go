@@ -281,10 +281,19 @@ func (t *Task) process(ctx context.Context, job *model.FoundryGraphJob) {
 	// A job claimed again after its lease ran out has had no outcome for that
 	// attempt; one that keeps killing the pod stops here rather than loop.
 	if job.Attempts > t.cfg.MaxAttempts {
-		t.finish(ctx, job, model.FoundryGraphJobOutcome{
+		outcome := model.FoundryGraphJobOutcome{
 			Status: model.FoundryGraphJobFailed, Progress: job.Progress,
 			Error: fmt.Sprintf("the load stopped without finishing %d times; Helix gave up", job.Attempts-1),
-		})
+		}
+		// A reload no attempt marked touched never sent an Ingest: its load
+		// is as it was. One that did is loaded again in full.
+		if job.Kind == model.FoundryGraphJobReload {
+			outcome.GraphUntouched = job.GraphTouchedAt == nil
+			if !outcome.GraphUntouched {
+				outcome.Error = reloadStopped(0)
+			}
+		}
+		t.finish(ctx, job, outcome)
 		return
 	}
 	runCtx, cancel := context.WithTimeoutCause(context.WithoutCancel(ctx), t.cfg.Timeout, errAttemptTimedOut)
@@ -306,15 +315,20 @@ func (t *Task) process(ctx context.Context, job *model.FoundryGraphJob) {
 
 	var wait *parked
 	ended := "parked"
+	var outcome model.FoundryGraphJobOutcome
 	if errors.As(err, &wait) {
 		t.park(ctx, job, wait.until)
 	} else {
-		ended = t.finish(ctx, job, t.outcome(runCtx, job, a, err, ctx.Err() != nil))
+		outcome = t.outcome(runCtx, job, a, err, ctx.Err() != nil)
+		ended = t.finish(ctx, job, outcome)
 	}
 	seconds := t.now().Sub(start).Seconds()
 	jobSeconds.WithLabelValues(string(job.Kind), string(job.Origin), ended).Observe(seconds)
-	if job.Kind == model.FoundryGraphJobApply {
+	switch job.Kind {
+	case model.FoundryGraphJobApply:
 		countApply(ended, a, err)
+	case model.FoundryGraphJobReload:
+		countReload(ended, a, outcome)
 	}
 	log.From(ctx).Info("graph job attempt ended", "job", job.ID, "kind", job.Kind, "origin", job.Origin, "outcome", ended,
 		"seconds", seconds, "rows", a.rows, "chunks", a.progress.ChunksDone, "documents", a.progress.DocumentsDone)
@@ -499,6 +513,14 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 	if !errors.As(err, &f) {
 		f = &failure{Message: "the load failed; Helix will retry", Err: err}
 	}
+	// The agent holds the attempt's deadline too (gRPC carries it), so its
+	// end of a call can arrive the moment the deadline passes, before the
+	// timer has ended ctx: the client then reads its own deadline as passed
+	// and reports DeadlineExceeded with no cause yet. Past the deadline,
+	// ctx ends at once, so wait for it to say why.
+	if dl, ok := ctx.Deadline(); ok && !time.Now().Before(dl) {
+		<-ctx.Done()
+	}
 	if !f.Permanent && !f.Budget && errors.Is(context.Cause(ctx), errAttemptTimedOut) {
 		// The attempt's own deadline ended whatever call was running, which
 		// would otherwise read as that call's failure (an agent "unavailable").
@@ -583,6 +605,17 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 		outcome.RetryAt, outcome.Error = &retryAt, f.Message
 	default:
 		outcome.Status, outcome.Error = model.FoundryGraphJobFailed, fmt.Sprintf("%s (gave up after %d attempts)", f.Message, job.Attempts)
+	}
+	// A reload that ends failed with its tables not in either left its load
+	// as it was, or may have written part of it, which a full refresh then
+	// replaces (FinishFoundryGraphJob), whatever the attempt failed for.
+	if job.Kind == model.FoundryGraphJobReload && outcome.Status == model.FoundryGraphJobFailed && outcome.RetryAt == nil && !outcome.IngestDone {
+		if reloadUntouched(job, a) {
+			outcome.GraphUntouched = true
+		} else {
+			logger.Warn("graph job: a reload stopped part way; a full load replaces it", "failure", outcome.Error)
+			outcome.Error = reloadStopped(a.version)
+		}
 	}
 	return outcome
 }

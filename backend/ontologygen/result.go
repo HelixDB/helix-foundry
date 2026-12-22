@@ -27,6 +27,15 @@ type Result struct {
 	ModelProvider string
 	InputTokens   int
 	OutputTokens  int
+	// SpentUSDMicros is what the attempt's turn spent, as the agent priced
+	// it, whatever the attempt ended as.
+	SpentUSDMicros int64
+	// Proposal is a planning generation's result (Input.Propose): the
+	// agent's Plan result as it wrote it, stored with the generation's end.
+	Proposal json.RawMessage
+	// Plan is the plan a draft proposal proposes, read from Proposal; nil
+	// for a split's proposal and any other generation.
+	Plan *model.DraftPlan
 	// Progress is what the attempt's turn did, nil for an attempt that never
 	// reached the agent; set even when the attempt fails. Its Resume is set
 	// exactly with State.

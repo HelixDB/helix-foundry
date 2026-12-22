@@ -94,7 +94,9 @@ func (s *Service) ListFoundrySourceAudiences(ctx context.Context, req *foundryv1
 
 // narrowedUsers are the users of the workspace whom sources' permissions
 // narrow, sorted: its restricted members, and the members of its teams with
-// grants.
+// grants. A team holds grants while it holds any row, a source grant or a
+// subgraph grant, as stored: one whose subgraph grants give nothing now
+// still narrows its members.
 func (s *Service) narrowedUsers(ctx context.Context, ws string) ([]string, error) {
 	restricted, err := s.deps.DB.ListFoundryRestrictedMembers(ctx, ws)
 	if err != nil {
@@ -104,15 +106,24 @@ func (s *Service) narrowedUsers(ctx context.Context, ws string) ([]string, error
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read grants: %v", err)
 	}
+	subgraphGrants, err := s.deps.DB.ListFoundryAccessSubgraphGrants(ctx, ws, nil)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read subgraph grants: %v", err)
+	}
+	holding := map[access.Principal]bool{}
+	for _, g := range grants {
+		holding[g.Principal] = true
+	}
+	for _, g := range subgraphGrants {
+		holding[g.Principal] = true
+	}
 	teams, err := s.deps.DB.ListFoundryTeams(ctx, ws)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read teams: %v", err)
 	}
 	users := slices.Clone(restricted)
 	for _, t := range teams {
-		if slices.ContainsFunc(grants, func(g foundrymodel.FoundryAccessGrant) bool {
-			return g.Principal == access.Principal{Kind: access.PrincipalTeam, ID: t.ID}
-		}) {
+		if holding[access.Principal{Kind: access.PrincipalTeam, ID: t.ID}] {
 			users = append(users, t.MemberUserIDs...)
 		}
 	}

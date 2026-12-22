@@ -148,6 +148,11 @@ const (
 	// sections a search, in document order, oldest first) or by its set's name, never by the
 	// document's own name.
 	askDocumentText = "To ask about a document added just now, quote its heading or a phrase from it, and name its document set."
+	// askScopeText is the ask tool's alone: HTTP Ask takes no scope, so it routes (or, where
+	// choosing subgraphs is off, reads all), as a question sent none starting a thread does.
+	askScopeText = "On an ontology with subgraphs (" + toolFoundryGetOntology + "'s current_load.subgraphs), scope picks where the answer reads: " +
+		"auto (the default; it routes and widens on a miss), pick (only these) or all. Leave it out in a thread to keep the thread's. " +
+		"An answer that ends cannot_answer with kind not_opened wasn't found in the subgraphs it read (result.scope names them): ask again with all to read the rest."
 	// generationStatesText is what status, attempts and error say together. Answering a
 	// generation's questions queues it with attempts 0 again, and an attempt Helix stopped
 	// itself before its turn began is given back, so an error, not attempts, is what says a queued one runs again.
@@ -262,6 +267,59 @@ type AskFoundryInput struct {
 	LoadID        string              `json:"load_id,omitempty" jsonschema:"Load to ask; the ontology's current load when empty."`
 	WorkflowRunID string              `json:"use_case_run_id,omitempty" jsonschema:"An open run of a use case (helix_foundry_start_use_case_run) to record this call under; empty for none."`
 	ValidAt       string              `json:"valid_at,omitempty" jsonschema:"Answer as of this day, YYYY-MM-DD, not after today (UTC); empty for now. Entities are read as they were then and documents dated after it are left out; reads that can only show the load as it is now (queries, searches for entities) are refused, never answered as of now instead. A follow-up takes its thread's day; anyone who reads the load through grants can't ask as of a day."`
+	Scope         *FoundryScopeIO     `json:"scope,omitempty" jsonschema:"Which subgraphs the answer reads, on an ontology whose load's version declares them (helix_foundry_get_ontology's current_load.subgraphs). Leave it out to keep the thread's, or, starting a thread, to route."`
+}
+
+// The modes of a question's scope (FoundryScopeIO.Mode).
+const (
+	scopeAuto = "auto"
+	scopePick = "pick"
+	scopeAll  = "all"
+)
+
+// FoundryScopeIO is a question's scope as helix_foundry_ask takes it and a question returns it
+// as sent: auto, all, or pick with the subgraphs it names. Only pick names subgraphs (askScope).
+type FoundryScopeIO struct {
+	Mode      string   `json:"mode" jsonschema:"auto: the answer starts from the subgraphs it needs and reads others when it misses; pick: it reads only the subgraphs named; all: it reads every subgraph."`
+	Subgraphs []string `json:"subgraphs,omitempty" jsonschema:"With mode pick only: the subgraphs to read, 1 to 16 names of the load's version's, each once."`
+}
+
+// errScopeSubgraphs refuses subgraphs sent with auto or all, or a pick that names none.
+var errScopeSubgraphs = detailedToolError{code: errCodeInvalidArguments, message: `scope.subgraphs goes with mode "pick" only`}
+
+// askScope is in as the API takes it: nil when none is sent, which keeps the thread's. The API
+// checks a pick's names against the load's version; only their pairing with the mode is
+// checked here, as the API's oneof can't say it.
+func askScope(in *FoundryScopeIO) (*foundryv1.FoundryQuestionScope, error) {
+	if in == nil {
+		return nil, nil
+	}
+	if pick := in.Mode == scopePick; pick && len(in.Subgraphs) == 0 || !pick && in.Subgraphs != nil {
+		return nil, errScopeSubgraphs
+	}
+	switch in.Mode {
+	case scopeAuto:
+		return &foundryv1.FoundryQuestionScope{Mode: &foundryv1.FoundryQuestionScope_Auto_{Auto: &foundryv1.FoundryQuestionScope_Auto{}}}, nil
+	case scopeAll:
+		return &foundryv1.FoundryQuestionScope{Mode: &foundryv1.FoundryQuestionScope_All_{All: &foundryv1.FoundryQuestionScope_All{}}}, nil
+	case scopePick:
+		return &foundryv1.FoundryQuestionScope{Mode: &foundryv1.FoundryQuestionScope_Pick_{
+			Pick: &foundryv1.FoundryQuestionScope_Pick{Subgraphs: in.Subgraphs}}}, nil
+	}
+	return nil, detailedToolError{code: errCodeInvalidArguments, message: `scope.mode is "auto", "pick" or "all"`}
+}
+
+// questionScope is the scope a question was sent, as a question returns it; nil when none was.
+func questionScope(scope *foundryv1.FoundryQuestionScope) *FoundryScopeIO {
+	switch mode := scope.GetMode().(type) {
+	case *foundryv1.FoundryQuestionScope_Auto_:
+		return &FoundryScopeIO{Mode: scopeAuto}
+	case *foundryv1.FoundryQuestionScope_All_:
+		return &FoundryScopeIO{Mode: scopeAll}
+	case *foundryv1.FoundryQuestionScope_Pick_:
+		return &FoundryScopeIO{Mode: scopePick, Subgraphs: mode.Pick.GetSubgraphs()}
+	}
+	return nil
 }
 
 type GetFoundryQuestionInput struct {
@@ -336,6 +394,10 @@ type FoundryLoadRefOutput struct {
 	ID         string `json:"id"`
 	Version    string `json:"version"`
 	FinishedAt string `json:"finished_at,omitempty"`
+	// Subgraphs are the load's version's, which a question of the load is asked with: it may
+	// not be the current version. Only get_ontology reads that version, and names to a caller
+	// with partial access only the subgraphs its subgraph grants give, which it picks among.
+	Subgraphs []string `json:"subgraphs,omitempty" jsonschema:"The names of the subgraphs the load's version declares, in name order: what helix_foundry_ask's scope may pick from when it asks this load. Only helix_foundry_get_ontology returns it; absent when the version declares none. With partial_access it lists only the subgraphs the caller's subgraph grants give, and a pick may name only those (absent when none do: ask with auto or all)."`
 }
 
 type FoundryLastLoadOutput struct {
@@ -366,6 +428,8 @@ type FoundryOntologyOutput struct {
 	DatabaseName     string `json:"database_name,omitempty"`
 	ProjectID        string `json:"project_id,omitempty"`
 	CurrentVersionID string `json:"current_version_id,omitempty"`
+	// Subgraphs are its current version's.
+	Subgraphs []FoundrySubgraphOutput `json:"subgraphs,omitempty" jsonschema:"The subgraphs its current version declares (for a grantee, its load's version), in name order; absent when it declares none."`
 	// PartialAccess: source grants give the caller only some of what the current load holds. Its
 	// reads see that part, and refuse to filter, order, group or count by the rest.
 	PartialAccess bool                    `json:"partial_access,omitempty"`
@@ -396,7 +460,10 @@ type FoundryVersionOutput struct {
 	CreatedAt    string `json:"created_at"`
 	// DocumentSetIDs is its scope: the document sets it was given, whose documents its loads
 	// hold. Which of them its loads read for facts is DocumentReads.
-	DocumentSetIDs []string `json:"document_set_ids"`
+	DocumentSetIDs []string                `json:"document_set_ids"`
+	Subgraphs      []FoundrySubgraphOutput `json:"subgraphs,omitempty" jsonschema:"The subgraphs it declares, in name order: named parts of the ontology each of its types, relations, rules and constraints belongs to. Absent when it declares none."`
+	// SplitAvailable is set only on a version read whole, as LoadRefusal is.
+	SplitAvailable bool `json:"split_available,omitempty" jsonschema:"revise_version takes a partition of this version into subgraphs: the stamp splits ontologies, and it is a finished agent draft. Only a version read whole says it; absent otherwise."`
 	// DocumentReads says which sets of the scope its extraction routes read. Like the
 	// definition, it is set only on an agent bundle read whole: a listed version has none
 	// whatever it reads, and so has one whose mappings can't be read.
@@ -441,6 +508,14 @@ type FoundryDefinitionItemOutput struct {
 	Name string `json:"name" jsonschema:"Its name; a prop's is Type.prop."`
 }
 
+// FoundrySubgraphOutput is one subgraph a version declares, with how many of its types belong
+// to it.
+type FoundrySubgraphOutput struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Types       int32  `json:"types"`
+}
+
 // FoundryVersionReadsOutput splits a version's scope by whether an extraction route of its
 // mappings reads the set.
 type FoundryVersionReadsOutput struct {
@@ -474,6 +549,29 @@ type FoundryLoadOutput struct {
 	IngestViolations *uint64 `json:"ingest_violations,omitempty"`
 	// Unread is its documents the model failed; absent when it failed none.
 	Unread *FoundryLoadUnreadOutput `json:"unread,omitempty" jsonschema:"Documents the model failed to read: absent when it failed none. They are not in the graph (no names or facts of them), so a load with unread documents is not complete: say how many went unread and why. A ready or partial load with them reads as ready, N documents not read (reason). A load whose every document the model failed is failed, its load job's error saying so."`
+	// Subgraphs is where each subgraph of the current load stands; absent on every other load.
+	Subgraphs []FoundryLoadSubgraphOutput `json:"subgraphs,omitempty" jsonschema:"Only on the current load whose version declares subgraphs, where the deployment splits ontologies: each subgraph, where it stands and whether reload_subgraphs can bring it up to date. Absent on every other load, and to a caller reading through source grants."`
+	// SubgraphsCut is how many subgraphs were left out to keep the result small.
+	SubgraphsCut int `json:"subgraphs_cut,omitempty" jsonschema:"How many subgraphs were left out of subgraphs to keep the result small (their shared_with is dropped first); the site's Loads page lists them all."`
+	// RemapVersionID is the version reload_subgraphs can move the load to in place.
+	RemapVersionID string `json:"remap_version_id,omitempty" jsonschema:"The ontology's current version, when it differs from this current load's, both declare subgraphs and moving a load in place is on: reload_subgraphs with it as version_id moves the load to it, when the versions differ only inside the subgraphs reloaded. Absent otherwise: load the version in full."`
+}
+
+// FoundryLoadSubgraphOutput is one subgraph of the current load.
+type FoundryLoadSubgraphOutput struct {
+	Name             string   `json:"name"`
+	Status           string   `json:"status" jsonschema:"ready (the newest job that covers it wrote it, nothing waits), partial (documents of its routes still wait to be read), failed (that job failed: error says why) or reloading (a live job covers it)."`
+	JobID            string   `json:"job_id,omitempty" jsonschema:"The job that covers it: the newest load, apply or reload of it, or the live one."`
+	JobKind          string   `json:"job_kind,omitempty" jsonschema:"load, apply or reload."`
+	LoadedAt         string   `json:"loaded_at,omitempty"`
+	Error            string   `json:"error,omitempty"`
+	Tables           int32    `json:"tables" jsonschema:"The connector tables its mappings read."`
+	TablesBehind     int32    `json:"tables_behind" jsonschema:"How many of them were synced since the load read them: reload_subgraphs brings them up to date."`
+	DocumentsWaiting int32    `json:"documents_waiting" jsonschema:"Its routes' documents the load waits for."`
+	SharedWith       []string `json:"shared_with,omitempty" jsonschema:"Other subgraphs whose mappings read one of its tables: reloading it diffs their rows of those tables too."`
+	Blocked          string   `json:"blocked,omitempty" jsonschema:"Why it can't be reloaded now, in words: offer a full load (create_load) instead. Absent when it can."`
+	Unsettled        uint64   `json:"unsettled,omitempty" jsonschema:"Rows the covering job left waiting for entities another subgraph removed: reloading the subgraphs it uses settles them."`
+	RefreshLoadID    string   `json:"refresh_load_id,omitempty" jsonschema:"A failed reload that may have written part of its subgraphs: the full load Helix queued in its place."`
 }
 
 // FoundryLoadUnreadOutput is a load's documents the model failed.
@@ -488,8 +586,10 @@ type FoundryLoadUnreadOutput struct {
 // documents to it, or the delete that removes it.
 type FoundryJobOutput struct {
 	ID string `json:"id"`
-	// Kind is load, extract, apply, resend or delete.
-	Kind string `json:"kind" jsonschema:"load (writes the load: its tables, then its documents), extract (adds documents to it), apply (brings its tables up to their newest sync in place), resend (sends documents it holds again after a review decision) or delete (removes it)."`
+	// Kind is load, extract, apply, resend, reload or delete.
+	Kind string `json:"kind" jsonschema:"load (writes the load: its tables, then its documents), extract (adds documents to it), apply (brings its tables up to their newest sync in place), resend (sends documents it holds again after a review decision), reload (brings the subgraphs it names up to their tables' newest sync in place) or delete (removes it)."`
+	// Subgraphs are a reload's selection.
+	Subgraphs []string `json:"subgraphs,omitempty" jsonschema:"A reload's subgraphs; absent on every other kind."`
 	// Status is queued, running, succeeded, budget_exhausted, failed or cancelled.
 	Status string `json:"status"`
 	// Phase is provisioning, ingest, documents or finishing; deleting for a
@@ -689,6 +789,8 @@ type FoundryQuestionAnswerOutput struct {
 type FoundryRevisionOutput struct {
 	ParentVersionID string `json:"parent_version_id"`
 	DryRun          bool   `json:"dry_run"`
+	// Split is set for a partition into subgraphs, whose result is never withheld.
+	Split bool `json:"split,omitempty"`
 	// See FoundryVersionOutput.Definition: the description keeps the schema an object.
 	Result any `json:"result,omitempty" jsonschema:"Untrusted engine result once the revision ended: its status, findings and cards. Only helix_foundry_get_generation returns it."`
 	// ResultWithheld replaces the result for a caller who can't query the ontology's database:
@@ -1079,6 +1181,8 @@ type FoundryQuestionOutput struct {
 	Question     string `json:"question"`
 	// ValidAt is the day it is answered as of, YYYY-MM-DD; empty for when it was asked.
 	ValidAt string `json:"valid_at,omitempty"`
+	// Scope is the scope it was sent; where it read is result.scope.
+	Scope *FoundryScopeIO `json:"scope,omitempty" jsonschema:"The scope it was asked with, as sent; absent when none was, so it took its thread's. Which subgraphs it read, and why, is result.scope."`
 	// Status is queued, running, answered, cannot_answer, failed or cancelled; done says
 	// it will not change, otherwise call helix_foundry_get_question again.
 	Status string `json:"status"`
@@ -1261,7 +1365,9 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				askTodayText + " A follow-up is read the same way, as of its thread's valid_at day if it has one, whatever its thread said. " + askDocumentText + " " +
 				"Waits up to " + waitWords(s.questionWait()) + " for it to end; until the question is done, call " + toolFoundryGetQuestion + ". " +
 				"Each question counts against the workspace's question limits: questions an hour, running at once, and, on a priced model, a monthly budget. " +
-				"A question may be tried again after an attempt stops; on a priced model, an attempt that stopped before its result is charged the question's cap.",
+				"A question may be tried again after an attempt stops; on a priced model, an attempt that stopped before its result is charged the question's cap. " +
+				askScopeText,
+			InputSchema: askInputSchema(),
 			Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no},
 			Meta:        answerApp,
 		}, s.AskFoundryQuestion)
@@ -1550,6 +1656,14 @@ func (s *Service) GetFoundryOntology(
 	for _, load := range loads.GetLoads() {
 		out.Loads = append(out.Loads, s.FoundryLoad(ws, id, load))
 	}
+	if out.Ontology.CurrentLoad != nil {
+		loaded, err := s.loadVersion(ctx, identity, req, ontology.GetOntology().GetCurrentLoad().GetVersionId(),
+			append([]*foundryv1.OntologyVersion{current.GetVersion()}, versions.GetVersions()...))
+		if err != nil {
+			return GetFoundryOntologyOutput{}, 0, err
+		}
+		out.Ontology.CurrentLoad.Subgraphs = subgraphNames(loaded)
+	}
 	sources, err := s.EventSourceIDs(ctx, identity, ws, sets, generations.GetGenerations()...)
 	if err != nil {
 		return GetFoundryOntologyOutput{}, 0, FoundryError(err)
@@ -1599,7 +1713,44 @@ func (s *Service) granteeFoundryOntology(ctx context.Context, identity *Identity
 	}
 	current := s.FoundryVersion(ws, id, version.GetVersion(), false)
 	out.CurrentVersion = &current
+	// Projected to what the grantee holds, as its current_version is: one that holds part of
+	// the load is told only the subgraphs its subgraph grants give, and picks among those (the
+	// API refuses any other), so one holding part by source grants alone has none to pick.
+	if out.Ontology.CurrentLoad != nil {
+		out.Ontology.CurrentLoad.Subgraphs = subgraphNames(version.GetVersion())
+	}
 	return out, 1, nil
+}
+
+// loadVersion is the current load's version, versionID: among read, the versions get_ontology
+// has read already (the current one and the newest), else read on its own, as it is when the
+// load is of an older version than those. Nil when the load names none.
+func (s *Service) loadVersion(ctx context.Context, identity *Identity, ontology *foundryv1.GetFoundryOntologyRequest, versionID string,
+	read []*foundryv1.OntologyVersion) (*foundryv1.OntologyVersion, error) {
+	if versionID == "" {
+		return nil, nil
+	}
+	if i := slices.IndexFunc(read, func(v *foundryv1.OntologyVersion) bool { return v.GetId() == versionID }); i >= 0 {
+		return read[i], nil
+	}
+	req := &foundryv1.GetOntologyVersionRequest{WorkspaceId: ontology.GetWorkspaceId(), OntologyId: ontology.GetOntologyId(), Id: versionID}
+	if err := s.AuthorizeFoundry(ctx, identity, req, QueryRead, "GetOntologyVersion"); err != nil {
+		return nil, err
+	}
+	version, err := s.Foundry.GetOntologyVersion(ctx, req)
+	if err != nil {
+		return nil, FoundryError(err)
+	}
+	return version.GetVersion(), nil
+}
+
+// subgraphNames is the names of the subgraphs v declares, in its order; nil for none.
+func subgraphNames(v *foundryv1.OntologyVersion) []string {
+	var names []string
+	for _, sg := range v.GetSubgraphs() {
+		names = append(names, sg.GetName())
+	}
+	return names
 }
 
 func (s *Service) GetFoundryVersion(
@@ -1858,9 +2009,13 @@ func (s *Service) AskFoundryQuestion(
 		strings.TrimSpace(input.Question) == "" || input.ClientToken == "" {
 		return FoundryQuestionOutput{}, 0, errCodeInvalidArguments
 	}
+	scope, err := askScope(input.Scope)
+	if err != nil {
+		return FoundryQuestionOutput{}, 0, err
+	}
 	req := &foundryv1.AskFoundryQuestionRequest{
 		WorkspaceId: input.WorkspaceID, OntologyId: input.OntologyID, LoadId: input.LoadID, ThreadId: input.ThreadID,
-		Question: input.Question, ClientToken: input.ClientToken, WorkflowRunId: input.WorkflowRunID, ValidAt: input.ValidAt,
+		Question: input.Question, ClientToken: input.ClientToken, WorkflowRunId: input.WorkflowRunID, ValidAt: input.ValidAt, Scope: scope,
 	}
 	if input.Focus != nil {
 		focus, err := json.Marshal(input.Focus)
@@ -2154,7 +2309,7 @@ func (s *Service) GetFoundryLoad(
 		out.Jobs = append(out.Jobs, FoundryJobOutput{
 			ID: job.GetId(), Kind: job.GetKind(), Status: job.GetStatus(), Phase: job.GetPhase(), Progress: FoundryJobProgress(job.GetProgress()),
 			Error: job.GetError(), USDMicros: job.GetUsdMicros(), CreatedAt: protoTimestamp(job.GetCreatedAt()),
-			StartedAt: protoTimestamp(job.GetStartedAt()), FinishedAt: protoTimestamp(job.GetFinishedAt()),
+			StartedAt: protoTimestamp(job.GetStartedAt()), FinishedAt: protoTimestamp(job.GetFinishedAt()), Subgraphs: job.GetSubgraphs(),
 		})
 	}
 	return out, 1, nil
@@ -2579,6 +2734,16 @@ func (s *Service) FoundryOntology(identity *Identity, workspaceID string, o *fou
 	if job := o.GetActiveJob(); job != nil {
 		out.ActiveJob = &FoundryActiveJobOutput{Kind: job.GetKind(), LoadID: job.GetLoadId(), Phase: job.GetPhase(), Progress: FoundryJobProgress(job.GetProgress())}
 	}
+	out.Subgraphs = foundrySubgraphs(o.GetSubgraphs())
+	return out
+}
+
+// foundrySubgraphs is nil for none, so an output without them leaves the field out.
+func foundrySubgraphs(subgraphs []*foundryv1.OntologyVersionSubgraph) []FoundrySubgraphOutput {
+	var out []FoundrySubgraphOutput
+	for _, sg := range subgraphs {
+		out = append(out, FoundrySubgraphOutput{Name: sg.GetName(), Description: sg.GetDescription(), Types: sg.GetTypes()})
+	}
 	return out
 }
 
@@ -2647,7 +2812,7 @@ func (s *Service) FoundryVersion(workspaceID, ontologyID string, v *foundryv1.On
 	out := FoundryVersionOutput{
 		ID: v.GetId(), URL: s.FoundryLink(workspaceID, "ontology", ontologyID, "versions", v.GetId()), Version: v.GetVersion(), Format: "foundry_v1", Source: EnumName(v.GetSource().String(), "ONTOLOGY_SOURCE_"),
 		GenerationID: v.GetGenerationId(), Current: v.GetIsCurrent(), CreatedAt: protoTimestamp(v.GetCreatedAt()),
-		DocumentSetIDs: append([]string{}, v.GetDocumentSetIds()...),
+		DocumentSetIDs: append([]string{}, v.GetDocumentSetIds()...), Subgraphs: foundrySubgraphs(v.GetSubgraphs()), SplitAvailable: v.GetSplitAvailable(),
 	}
 	// A version from before formats is Definition v1.
 	if v.GetFormat() == foundryv1.OntologyFormat_ONTOLOGY_FORMAT_AGENT_BUNDLE {
@@ -2712,11 +2877,48 @@ func (s *Service) FoundryVersion(workspaceID, ontologyID string, v *foundryv1.On
 }
 
 func (s *Service) FoundryLoad(workspaceID, ontologyID string, load *foundryv1.FoundryLoad) FoundryLoadOutput {
-	return FoundryLoadOutput{
+	out := FoundryLoadOutput{
 		ID: load.GetId(), URL: s.FoundryLink(workspaceID, "ontology", ontologyID, "loads", load.GetId()), VersionID: load.GetVersionId(), Version: load.GetVersion(), Status: load.GetStatus(), Current: load.GetCurrent(),
 		Origin: load.GetOrigin(), CreatedAt: protoTimestamp(load.GetCreatedAt()), FinishedAt: protoTimestamp(load.GetFinishedAt()),
 		USDMicros: load.GetUsdMicros(), IngestViolations: load.IngestViolations, Unread: foundryLoadUnread(load.GetUnread()),
 	}
+	if load.GetCurrent() {
+		out.Subgraphs, out.SubgraphsCut = FoundryLoadSubgraphs(load.GetSubgraphs())
+		out.RemapVersionID = load.GetRemapVersionId()
+	}
+	return out
+}
+
+// maxLoadSubgraphsBytes bounds a load's subgraphs as JSON, so a split ontology's load stays a
+// small tool result (the ontology agent's own cap on one).
+const maxLoadSubgraphsBytes = 6144
+
+// FoundryLoadSubgraphs is the current load's subgraphs as a tool result says them, within
+// maxLoadSubgraphsBytes: past it, every subgraph's shared_with is dropped first, then the last
+// subgraphs until the rest fit, cut counting those left out.
+func FoundryLoadSubgraphs(rows []*foundryv1.FoundryLoadSubgraph) (out []FoundryLoadSubgraphOutput, cut int) {
+	for _, row := range rows {
+		out = append(out, FoundryLoadSubgraphOutput{
+			Name: row.GetName(), Status: EnumName(row.GetStatus().String(), "FOUNDRY_LOAD_SUBGRAPH_STATUS_"), JobID: row.GetJobId(),
+			JobKind: row.GetJobKind(), LoadedAt: protoTimestamp(row.GetLoadedAt()), Error: row.GetError(), Tables: row.GetTables(),
+			TablesBehind: row.GetTablesBehind(), DocumentsWaiting: row.GetDocumentsWaiting(), SharedWith: row.GetSharedWith(),
+			Blocked: row.GetBlocked(), Unsettled: row.GetUnsettled(), RefreshLoadID: row.GetRefreshLoadId(),
+		})
+	}
+	size := func() int {
+		b, _ := json.Marshal(out)
+		return len(b)
+	}
+	if size() <= maxLoadSubgraphsBytes {
+		return out, 0
+	}
+	for i := range out {
+		out[i].SharedWith = nil
+	}
+	for len(out) > 0 && size() > maxLoadSubgraphsBytes {
+		out, cut = out[:len(out)-1], cut+1
+	}
+	return out, cut
 }
 
 // foundryLoadUnread is what the model left unread of a load, nil when nothing.
@@ -2766,7 +2968,7 @@ func (s *Service) FoundryGeneration(workspaceID, ontologyID string, gen *foundry
 	out.AskedAt, out.QuestionRound, out.AnswersDueAt = protoTimestamp(gen.GetAskedAt()), gen.GetQuestionRound(), protoTimestamp(gen.GetAnswersDueAt())
 	if revision := gen.GetRevision(); revision != nil {
 		out.Revision = &FoundryRevisionOutput{
-			ParentVersionID: revision.GetParentVersionId(), DryRun: revision.GetDryRun(), ResultWithheld: revision.GetResultWithheld(),
+			ParentVersionID: revision.GetParentVersionId(), DryRun: revision.GetDryRun(), Split: revision.GetSplit(), ResultWithheld: revision.GetResultWithheld(),
 		}
 		if revision.GetResultJson() != "" {
 			out.Revision.Result = UntrustedJSON(revision.GetResultJson())
@@ -2931,7 +3133,7 @@ func FoundrySync(sync *foundryv1.ConnectorSync) FoundrySyncOutput {
 func FoundryQuestion(q *foundryv1.FoundryQuestion) FoundryQuestionOutput {
 	out := FoundryQuestionOutput{
 		ContentTrust: contentTrustUntrusted, ID: q.GetId(), ThreadID: q.GetThreadId(), LoadID: q.GetLoadId(), Question: q.GetQuestion(),
-		ValidAt: q.GetValidAt(), Status: q.GetStatus(), Done: QuestionDone(q.GetStatus()), Error: q.GetError(), Attempts: q.GetAttempts(), USDMicros: q.GetUsdMicros(),
+		ValidAt: q.GetValidAt(), Scope: questionScope(q.GetScope()), Status: q.GetStatus(), Done: QuestionDone(q.GetStatus()), Error: q.GetError(), Attempts: q.GetAttempts(), USDMicros: q.GetUsdMicros(),
 		EarlierAttemptsUSDMicros: earlierAttemptsMicros(q),
 		CreatedAt:                protoTimestamp(q.GetCreatedAt()), FinishedAt: protoTimestamp(q.GetFinishedAt()),
 	}

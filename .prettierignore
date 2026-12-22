@@ -14,6 +14,10 @@ tests/unit/__fixtures__/event-render
 # The backend's reminder schedule goldens, byte for byte
 tests/unit/__fixtures__/reminder-addresses.json
 tests/unit/__fixtures__/reminder-schedule.json
+# The engine's subgraph case table, byte for byte
+tests/unit/__fixtures__/subgraph-cases.json
+# The engine's remap case table, byte for byte
+tests/unit/__fixtures__/confined_cases.json
 # The Go module: gofmt formats it, and its testdata is byte for byte
 backend
 # The helper's build

@@ -32,7 +32,7 @@ import {
 } from "./explorer/DatabaseExplorer";
 import type { GraphNode, LabelExclusion } from "./explorer/lib/types";
 import { entityRow } from "./model";
-import { isInternal, readable } from "./naming";
+import { groupsOf, isInternal, readable } from "./naming";
 import { useTenantReads } from "./tenant-reads";
 import { ExplorerTop } from "./top-bar";
 import { useNaming } from "./use-naming";
@@ -112,6 +112,8 @@ function LoadExplorer({
     ontology.currentVersionId ||
     "";
   const { naming } = useNaming(versionId);
+  // A version split into subgraphs lists its labels by subgraph.
+  const labelGroups = useMemo(() => groupsOf(naming) ?? undefined, [naming]);
   const version = useQuery({
     ...ontologyQueries.version(ws, o, versionId),
     enabled: !!versionId,
@@ -197,6 +199,7 @@ function LoadExplorer({
       target={target}
       scope={scope}
       layout={layout}
+      labelGroups={labelGroups}
       limiter={limiter}
       textOverFetch={loads.length + 1}
       provenance={provenance}

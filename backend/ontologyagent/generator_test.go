@@ -50,6 +50,25 @@ type fakeAgent struct {
 	keys    [][]string
 	info    *agentv1.GetInfoResponse
 	infoErr error
+	// plan answers each Plan call, given its request; plans are the
+	// requests, and planKeys each call's model key metadata.
+	plan     func(request string) (string, error)
+	plans    []string
+	planKeys [][]string
+}
+
+func (f *fakeAgent) Plan(ctx context.Context, req *agentv1.PlanRequest) (*agentv1.PlanResponse, error) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	f.mu.Lock()
+	f.plans = append(f.plans, req.GetRequestJson())
+	f.planKeys = append(f.planKeys, md.Get(ModelKeyHeader))
+	answer := f.plan
+	f.mu.Unlock()
+	result, err := answer(req.GetRequestJson())
+	if err != nil {
+		return nil, err
+	}
+	return &agentv1.PlanResponse{ResultJson: result}, nil
 }
 
 func (f *fakeAgent) Turn(req *agentv1.TurnRequest, stream agentv1.Agent_TurnServer) error {
@@ -421,7 +440,7 @@ func TestGenerator(t *testing.T) {
 			t.Fatal(err)
 		}
 		if result.Format != model.OntologyFormatAgentBundle || result.Model != "claude-opus-5-5" || result.ModelProvider != "anthropic" ||
-			result.InputTokens != 1500 || result.OutputTokens != 400 {
+			result.InputTokens != 1500 || result.OutputTokens != 400 || result.SpentUSDMicros != 1_250_000 {
 			t.Fatalf("result = %+v", result)
 		}
 		var def Definition
@@ -787,7 +806,7 @@ func TestGenerator(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		base, err := BaseOf(acmeDefinition(t))
+		base, err := BaseOf(acmeDefinition(t), false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1087,7 +1106,7 @@ func TestGenerator(t *testing.T) {
 
 	// Readers fetch a version through gRPC clients with a 4 MiB limit.
 	t.Run("fails a draft too large to store", func(t *testing.T) {
-		big := strings.Replace(testResult(`"done"`, 1), `"summary":"built a draft"`, `"summary":"`+strings.Repeat("x", maxDefinitionBytes)+`"`, 1)
+		big := strings.Replace(testResult(`"done"`, 1), `"summary":"built a draft"`, `"summary":"`+strings.Repeat("x", MaxDefinitionBytes)+`"`, 1)
 		h := newHarness(t, func(stream agentv1.Agent_TurnServer) error { return send(stream, testEvents, big) })
 		result, err := h.generator.Run(ctx, generation(), h.report)
 		if f := asFailure(t, err); !f.Permanent || !strings.Contains(f.Message, "up to 3 MiB") || result.Definition != nil {
@@ -1163,7 +1182,7 @@ func TestGenerator(t *testing.T) {
 		}
 	})
 
-	// A failed attempt is still billed: its tokens come from the agent's last usage event.
+	// A failed attempt is still billed: its tokens and spend come from the agent's last usage event.
 	t.Run("counts a failed attempt's tokens", func(t *testing.T) {
 		h := newHarness(t, func(stream agentv1.Agent_TurnServer) error {
 			if err := send(stream, testEvents[:4], ""); err != nil {
@@ -1172,7 +1191,7 @@ func TestGenerator(t *testing.T) {
 			return status.Error(codes.Unavailable, "shutting down")
 		})
 		result, err := h.generator.Run(ctx, generation(), h.report)
-		if err == nil || result.InputTokens != 10 || result.OutputTokens != 5 {
+		if err == nil || result.InputTokens != 10 || result.OutputTokens != 5 || result.SpentUSDMicros != 500_000 {
 			t.Fatalf("result %+v, err %v", result, err)
 		}
 	})

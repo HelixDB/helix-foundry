@@ -217,7 +217,7 @@ ORDER BY l.created_at, l.id FOR UPDATE`, o.ID, current, writing, setID, expired[
 				WorkspaceID: o.WorkspaceID, Action: audit.ActionLoadRetentionDeleted, Actor: audit.System{Worker: audit.WorkerGraph},
 				Resource: audit.Resource{Type: audit.ResourceTypeLoad, ID: loadID}, OntologyID: o.ID,
 				Details: audit.Details{Fields: map[string]string{
-					"version": (&model.FoundryLoad{Version: versions[loadID]}).OntologyVersion(), "reason": retentionSourceWindow}},
+					"version": (&model.FoundryLoad{Version: versions[loadID]}).VersionLabel(), "reason": retentionSourceWindow}},
 			}); err != nil {
 				return err
 			}

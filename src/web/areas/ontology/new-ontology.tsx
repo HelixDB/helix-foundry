@@ -58,6 +58,8 @@ import {
   type EventChoices,
 } from "./generate-parts";
 import { goalData } from "./goal-prompt";
+import { PlanAdvice } from "./plan-advice";
+import { adviceRequest } from "./plan-forms";
 import {
   WORKSPACE_GATES,
   STEP_COPY,
@@ -87,6 +89,7 @@ import {
   generateOntology,
   isUnderWay,
   ontologyQueries,
+  proposeOntologyPlan,
   researchCompany,
 } from "./queries";
 
@@ -130,6 +133,14 @@ import {
 // forwarded from its Data page by main.tsx) opens its send panel over the
 // wizard once, at whatever step it is on: a link from an agent opens a new
 // tab, whose wizard (kept per tab) starts afresh.
+//
+// Where the deployment drafts subgraphs (the ontologies list's
+// subgraphPlans), the review asks how to draft it, One draft or Plan
+// subgraphs first (never chosen for the user, whatever the data's size;
+// kept as `planMode`), with the advice on planning for the goal
+// (./plan-advice.tsx). Planning creates the ontology, then has the agent
+// propose its plan (plans:propose, loaded once the plan is done as the
+// first draft is), and opens the proposal's page.
 
 type Saved = {
   // The company's domain as typed, and its research with what it does (as
@@ -155,10 +166,14 @@ type Saved = {
   token: string;
   // What an earlier attempt created, for a retry to reuse (databasePlan).
   made: MadeResources;
+  // How its first draft is made: whole (`draft`), or by a plan of
+  // subgraphs the agent proposes first (`plan`).
+  planMode: PlanMode;
   // Set once the ontology exists and its generation didn't start: the
   // choices are its overview's to carry on from, not a new ontology's.
   ontologyId?: string;
 };
+type PlanMode = "draft" | "plan";
 const savedKey = (ws: string) => "foundry.new-ontology.v1:" + ws;
 // Where a sign-in started here returns: the sources step, its choices kept
 // in this tab.
@@ -322,6 +337,7 @@ export function readNewOntology(ws: string): Saved | null {
             }
           : {}),
       },
+      planMode: s.planMode === "plan" ? "plan" : "draft",
       ontologyId: text(s.ontologyId) || undefined,
     };
   } catch {
@@ -421,6 +437,7 @@ export function NewOntologyPage() {
           goal: "",
           token: crypto.randomUUID(),
           made: {},
+          planMode: "draft",
         };
   });
   // The company step and the goal, with the research and the goal's draft
@@ -457,7 +474,8 @@ export function NewOntologyPage() {
     [chosenSets, setChosenSets] = useState<Set<string> | null>(
       new Set(saved.setIds),
     ),
-    [made, setMade] = useState(saved.made);
+    [made, setMade] = useState(saved.made),
+    [planMode, setPlanMode] = useState<PlanMode>(saved.planMode);
   const [pending, setPending] = useState(false),
     [error, setError] = useState<unknown>(null),
     // Advanced: name and database, open on the review.
@@ -489,10 +507,12 @@ export function NewOntologyPage() {
     goal,
     token: saved.token,
     made,
+    planMode,
   };
   useEffect(() => {
     if (!created.current) keep(id, entry);
   }, [
+    planMode,
     id,
     domain,
     company,
@@ -506,6 +526,9 @@ export function NewOntologyPage() {
     made,
   ]);
 
+  // Planning subgraphs first, where the deployment drafts subgraphs.
+  const plans = !!ontologies.data?.subgraphPlans,
+    planning = plans && planMode === "plan";
   // The workspace's first ontology of its own: none but the sample's.
   const first =
     onboarding ||
@@ -756,10 +779,20 @@ export function NewOntologyPage() {
         arrival: Arrival = { newDatabase: pick.kind === "new" };
       // Until its generation starts, the choices are the ontology's.
       keep(id, { ...entry, ontologyId: o });
-      const [to, state] = await generateOntology(id, o, {
-        ...request.generate,
-        loadWhenReady: true,
-      }).then(
+      // Planned, its plan's last version is loaded once done, as a first
+      // draft is once drafted.
+      const started = planning
+        ? proposeOntologyPlan(
+            id,
+            o,
+            { ...request.generate, loadWhenDone: true },
+            "wizard",
+          )
+        : generateOntology(id, o, {
+            ...request.generate,
+            loadWhenReady: true,
+          });
+      const [to, state] = await started.then(
         (res): [string, Arrival] => [
           paths.generation(o, res.generation!.id),
           arrival,
@@ -898,6 +931,26 @@ export function NewOntologyPage() {
       case "review":
         return (
           <>
+            {plans && (
+              <div className="on-generate-modes">
+                <Segmented
+                  label="How to draft it"
+                  value={planMode}
+                  onChange={(v) => setPlanMode(v as PlanMode)}
+                  options={[
+                    { value: "draft", label: "One draft" },
+                    { value: "plan", label: "Plan subgraphs first" },
+                  ]}
+                />
+                <PlanAdvice
+                  request={
+                    wizard.request
+                      ? adviceRequest(goal, wizard.request.generate)
+                      : null
+                  }
+                />
+              </div>
+            )}
             <p className="on-muted">
               Foundry creates {ontologyName || "the ontology"} on{" "}
               {database?.kind === "existing"
@@ -905,9 +958,9 @@ export function NewOntologyPage() {
                 : gate
                   ? "a database that takes queries"
                   : "a new Helix database"}
-              , then its agent drafts it from what you chose. Once the draft is
-              ready, Foundry makes it current and loads it
-              {mailed ? ", and emails you when you can ask it questions." : "."}
+              {planning
+                ? ", then its agent proposes subgraphs to draft it in, one at a time. You review the plan before anything is drafted. Once the last subgraph is drafted, Foundry makes it current and loads it."
+                : `, then its agent drafts it from what you chose. Once the draft is ready, Foundry makes it current and loads it${mailed ? ", and emails you when you can ask it questions." : "."}`}
             </p>
             <details
               className="on-advanced"
@@ -1197,7 +1250,11 @@ export function NewOntologyPage() {
                     disabled={!wizard.request || drafting}
                     onClick={() => void create()}
                   >
-                    {aiReady === false ? "Create" : "Create and generate"}
+                    {aiReady === false
+                      ? "Create"
+                      : planning
+                        ? "Create and plan"
+                        : "Create and generate"}
                   </Button>
                 )}
               </div>

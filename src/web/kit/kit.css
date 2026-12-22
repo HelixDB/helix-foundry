@@ -1280,6 +1280,10 @@
   font-weight: 500;
   cursor: pointer;
 }
+.hf-segmented button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .hf-segmented button.is-active {
   background: var(--hf-raised);
   color: var(--hf-text);

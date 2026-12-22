@@ -163,6 +163,23 @@ describe("a load job's bar", () => {
     ).toMatchObject({ fraction: expect.closeTo(0.9), remainingMs: 0 });
   });
 
+  it("moves an apply and a reload through their tables as a load does", () => {
+    for (const kind of ["apply", "reload"] as const)
+      expect(
+        loadProgress(job({ kind, phase: "documents" }), undefined, T0).fraction,
+      ).toBe(
+        loadProgress(job({ kind: "load", phase: "documents" }), undefined, T0)
+          .fraction,
+      );
+    expect(
+      loadProgress(job({ kind: "reload", phase: "documents" }), undefined, T0)
+        .fraction,
+    ).not.toBe(
+      loadProgress(job({ kind: "extract", phase: "documents" }), undefined, T0)
+        .fraction,
+    );
+  });
+
   it("gives an extract's documents most of its bar", () => {
     expect(PHASE_SHARE.documents.ingest).toBeUndefined();
     expect(
@@ -268,6 +285,69 @@ describe("a generation's bar", () => {
         T0,
       ).step,
     ).toBe("Creating the edited version");
+    // A split into subgraphs says so.
+    expect(
+      generationProgress(
+        gen({ revision: { parentVersionId: "v", dryRun: true, split: true } }),
+        MIN,
+        T0,
+      ).step,
+    ).toBe("Checking the split");
+    expect(
+      generationProgress(
+        gen({ revision: { parentVersionId: "v", dryRun: false, split: true } }),
+        MIN,
+        T0,
+      ).step,
+    ).toBe("Creating the split version");
+  });
+
+  it("times a plan's steps as drafts and its proposals as revisions, each against its own kind", () => {
+    const step = gen({ planStep: { planId: "p", mode: "draft" } }),
+      plan = gen({ propose: { kind: "draft" } }),
+      split = gen({ propose: { kind: "split", versionId: "v" } });
+    // No history of its kind: a step a draft's time, a proposal a revision's.
+    expect(expectedDuration(step, [took("a", 9)], false)).toBe(
+      USUAL_DRAFT_MS.hosted,
+    );
+    expect(expectedDuration(step, [], true)).toBe(USUAL_DRAFT_MS.local);
+    expect(expectedDuration(plan, [took("a", 9)], false)).toBe(
+      USUAL_REVISION_MS,
+    );
+    const history = [
+      took("a", 9),
+      took("s", 4, { planStep: { planId: "p", mode: "redraft" } }),
+      took("p", 3, { propose: { kind: "draft" } }),
+      took("x", 1, { propose: { kind: "split" } }),
+    ];
+    expect(expectedDuration(step, history, false)).toBe(4 * MIN);
+    expect(expectedDuration(plan, history, false)).toBe(3 * MIN);
+    expect(expectedDuration(split, history, false)).toBe(1 * MIN);
+    expect(expectedDuration(gen({}), history, false)).toBe(9 * MIN);
+  });
+
+  it("says what a plan's proposal or exports step is doing", () => {
+    const step = (over: Partial<OntologyGeneration>) =>
+      generationProgress(gen(over), MIN, T0).step;
+    expect(step({ propose: { kind: "draft" } })).toBe(
+      "Proposing subgraphs to draft in turn",
+    );
+    expect(step({ propose: { kind: "split", versionId: "v" } })).toBe(
+      "Proposing a split into subgraphs",
+    );
+    expect(
+      step({
+        planStep: { mode: "exports", subgraph: "sales" },
+        revision: { parentVersionId: "v", dryRun: false },
+      }),
+    ).toBe("Adding exports to sales");
+    expect(step({ planStep: { mode: "exports" } })).toBe(
+      "Adding exports to the subgraph",
+    );
+    // A step that drafts says what its agent is doing, as a draft does.
+    expect(step({ planStep: { mode: "draft", subgraph: "sales" } })).toBe(
+      "Drafting types, links and mappings",
+    );
   });
 
   it("waits while queued, or to retry", () => {

@@ -96,6 +96,7 @@ type ReadStore interface {
 
 	// Foundry connectors
 	GetConnector(ctx context.Context, workspaceID, id string) (*model.Connector, error)
+	GetConnectorName(ctx context.Context, workspaceID, id string) (string, error)
 	ListConnectors(ctx context.Context, workspaceID string) ([]*model.Connector, error)
 	// ListConnectorAccounts is every provider account the workspace holds:
 	// its live signed-in connectors', those waiting to be purged (deleted
@@ -157,6 +158,15 @@ type ReadStore interface {
 	GetOntologyGeneration(ctx context.Context, ontologyID, id string) (*model.OntologyGeneration, error)
 	CountOntologyGenerationsAhead(ctx context.Context, gen *model.OntologyGeneration, lane model.OntologyGenerationLane) (int, error)
 	ListOntologyGenerations(ctx context.Context, ontologyID string, limit int) ([]*model.OntologyGeneration, error)
+	// Subgraph plans and their steps, and subgraph reviews (ontology_plans.go, subgraph_reviews.go).
+	GetOntologyPlan(ctx context.Context, ontologyID, id string) (*model.OntologyPlan, error)
+	LiveOntologyPlan(ctx context.Context, ontologyID string) (*model.OntologyPlan, error)
+	ListPlanSteps(ctx context.Context, planID string) ([]*model.OntologyGeneration, error)
+	ListPlanStepResults(ctx context.Context, planID string) ([]model.PlanStepResult, error)
+	ListOntologyRateSamples(ctx context.Context, workspaceID string, limit int) ([]model.OntologyRateSample, error)
+	ListOntologyStepRateSamples(ctx context.Context, workspaceID string, limit int) ([]model.OntologyRateSample, error)
+	ListRunningPlans(ctx context.Context, limit int) ([]*model.OntologyPlan, error)
+	ListSubgraphReviews(ctx context.Context, ontologyID string) ([]model.OntologySubgraphReview, error)
 
 	ListFoundryLoadDecisions(ctx context.Context, loadID, afterID string, documentIDs []string, limit int) ([]*model.FoundryReviewDecision, error)
 	ListFoundryLoadAliasesNamed(ctx context.Context, loadID string, keys []int64) ([]*model.FoundryReviewDecision, error)
@@ -203,6 +213,7 @@ type ReadStore interface {
 	GetOntologyVersionScope(ctx context.Context, ontologyID, versionID string) ([]string, error)
 	GetOntologyVersionSources(ctx context.Context, ontologyID, versionID string) (*model.OntologyVersionSources, error)
 	GetOntologyVersionMappings(ctx context.Context, ontologyID, versionID string) (string, error)
+	GetOntologyVersionSubgraphs(ctx context.Context, ontologyID, versionID string) ([]model.OntologyVersionSubgraph, error)
 	ListFoundryOntologyDocuments(ctx context.Context, workspaceID, currentLoadID string, scope []string, held *[]string, filter model.FoundryDocumentFilter,
 		pageToken string, limit int) ([]*model.FoundryDocument, string, error)
 	FoundryLoadHoldsDocument(ctx context.Context, loadID, documentID string) (bool, error)
@@ -223,6 +234,7 @@ type ReadStore interface {
 	GetFoundryQuestionByClientToken(ctx context.Context, ontologyID, clientToken string) (*model.FoundryQuestion, error)
 	ListFoundryQuestions(ctx context.Context, ontologyID, threadID, pageToken string, limit int, grantee *access.Principal) ([]*model.FoundryQuestion, string, error)
 	ListFoundryQuestionHistory(ctx context.Context, q *model.FoundryQuestion, limit int) ([]*model.FoundryQuestion, error)
+	ListFoundryQuestionThreadScopes(ctx context.Context, q *model.FoundryQuestion, limit int) ([]model.ThreadScopeRow, error)
 	ListFoundryQuestionEvents(ctx context.Context, questionID string, afterSeq, limit int) ([]model.FoundryQuestionEvent, error)
 	SumFoundryQuestionSpend(ctx context.Context, workspaceID string, since time.Time) (model.FoundryQuestionSpend, error)
 	// What loads and questions spent on each UTC day from since on (Settings › Usage's days).
@@ -250,6 +262,11 @@ type ReadStore interface {
 	ListFoundryAccessGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessGrant, error)
 	ListFoundryAccessWorkflowsOff(ctx context.Context, workspaceID string, principals []access.Principal) ([]access.Principal, error)
 	ListFoundryAccessSyncsOn(ctx context.Context, workspaceID string, principals []access.Principal) ([]access.Principal, error)
+	// Subgraph grants as stored (not expanded), and the version of each
+	// ontology's current load, which their expansion reads them at.
+	ListFoundryAccessSubgraphGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessSubgraphGrant, error)
+	ListFoundryCurrentLoadVersions(ctx context.Context, workspaceID string, ontologyIDs []string) (map[string]string, error)
+	ListFoundryOntologySplits(ctx context.Context, workspaceID string, ontologyIDs []string) (map[string]model.FoundryOntologySplits, error)
 	ListFoundryCurrentLoadInputs(ctx context.Context, workspaceID string, ontologyIDs []string) (map[string]model.FoundryLoadInputs, error)
 	ListFoundryLoadInputs(ctx context.Context, workspaceID string, loadIDs []string) (map[string]model.FoundryLoadInputs, error)
 	FoundryLoadHoldings(ctx context.Context, workspaceID, loadID string) (access.Holdings, error)
@@ -487,8 +504,14 @@ type Store interface {
 	DeleteFoundryOntology(ctx context.Context, workspaceID, id, deleteJobID string) error
 	ResumeFoundryOntologyDrain(ctx context.Context, workspaceID, id, deleteJobID string) error
 	CreateOntologyVersion(ctx context.Context, v *model.OntologyVersion) error
-	SetCurrentOntologyVersion(ctx context.Context, ontologyID, versionID string, expected *string) error
+	SetCurrentOntologyVersion(ctx context.Context, workspaceID, ontologyID, versionID string, expected, by *string) (*model.FoundryLoadMove, error)
+	SameFoundrySplitRoot(ctx context.Context, ontologyID, a, b string) (bool, error)
 	EnqueueOntologyGeneration(ctx context.Context, gen *model.OntologyGeneration, perHour int) error
+	CreateOntologyPlan(ctx context.Context, p *model.OntologyPlan) error
+	UpdateOntologyPlan(ctx context.Context, edit model.OntologyPlanEdit) (*model.OntologyPlan, error)
+	AdvanceOntologyPlan(ctx context.Context, args model.AdvanceArgs) (*model.OntologyPlan, error)
+	ExpireOntologyPlans(ctx context.Context, now time.Time) (int, error)
+	VerifySubgraph(ctx context.Context, r *model.OntologySubgraphReview) error
 	SetOntologyGenerationTitle(ctx context.Context, id, title string) error
 	ClaimOntologyGeneration(ctx context.Context, workerID string, lease time.Duration, lane model.OntologyGenerationLane) (*model.OntologyGeneration, error)
 	SetOntologyGenerationProgress(ctx context.Context, id, workerID string, progress model.OntologyGenerationProgress) error
@@ -508,6 +531,7 @@ type Store interface {
 	EndFoundryLoadResend(ctx context.Context, jobID, workerID string, end model.FoundryResendEnd) error
 	RecordFoundryReleaseOutcomes(ctx context.Context, jobID, workerID, docID string, outcomes []model.FoundryReleaseOutcome, names []model.FoundryDocumentName) error
 	ReconcileFoundryLoadMarker(ctx context.Context, loadID, storedVersion string) (bool, error)
+	FoundryLoadRemapLabel(ctx context.Context, loadID string) (string, error)
 	SetCurrentOntologyVersionFilling(ctx context.Context, workspaceID, ontologyID, versionID string, expected *string, fingerprint string,
 		resend *model.FoundryGraphJob) (*model.FoundryHealFill, error)
 	FoundryLoadMoveOwed(ctx context.Context, loadID string) (*model.FoundryHealFill, error)
@@ -575,6 +599,14 @@ type Store interface {
 	OweFoundryRefreshes(ctx context.Context, workspaceID, connectorID, syncID string, tables []string, refreshEvery time.Duration) error
 	SetFoundryOntologyAutoRefresh(ctx context.Context, workspaceID, id string, on bool) error
 	SetFoundryGraphJobSources(ctx context.Context, id, workerID string, sources []model.FoundryLoadSource) error
+	MarkFoundryGraphJobTouched(ctx context.Context, id, workerID string) error
+	DropFoundryLoadMove(ctx context.Context, jobID, workerID, loadID string) error
+	RecordFoundryReloadRemap(ctx context.Context, jobID, workerID, toVersionID string, reread model.FoundryRemapReread) error
+	ListFoundryRemapResends(ctx context.Context, jobID, workerID string) ([]*model.FoundryLoadResend, error)
+	QueueFoundryReload(ctx context.Context, workspaceID, ontologyID, loadID string, plan *model.FoundryReloadPlan,
+		job *model.FoundryGraphJob) (*model.FoundryGraphJob, error)
+	ListFoundryLoadSubgraphs(ctx context.Context, o *model.FoundryOntology, load *model.FoundryLoad,
+		reads model.FoundryReloadReads) ([]model.FoundryLoadSubgraph, error)
 	SetCurrentFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID string, extract, resend *model.FoundryGraphJob,
 		budget model.FoundryGraphBudget) (bool, error)
 	DeleteFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID, deleteJobID string) error
@@ -587,6 +619,7 @@ type Store interface {
 	RecordFoundryDocumentRemoval(ctx context.Context, jobID, workerID, documentID string) error
 	FinishFoundryGraphJob(ctx context.Context, jobID, workerID string, outcome model.FoundryGraphJobOutcome) (model.FoundryGraphJobFinish, error)
 	SetFoundryAccessGrants(ctx context.Context, workspaceID string, principal access.Principal, targets []access.Target, byUserID *string) error
+	SetFoundryAccessSubgraphGrants(ctx context.Context, workspaceID string, principal access.Principal, refs []model.SubgraphRef, byUserID *string) error
 	DeleteFoundryAccessPrincipal(ctx context.Context, workspaceID string, principal access.Principal) error
 	SetFoundryAccessWorkflows(ctx context.Context, workspaceID string, principal access.Principal, on bool, byUserID *string) error
 	SetFoundryAccessSyncs(ctx context.Context, workspaceID string, principal access.Principal, on bool, byUserID *string) error

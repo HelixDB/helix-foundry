@@ -358,6 +358,16 @@ test("names what a load holds by the load's version", async ({ page }) => {
     .getByRole("dialog", { name: "Make version 1 current?" })
     .getByRole("button", { name: "Make current" })
     .click();
+  // Eve reads the contract's part of the load through General, which
+  // version 1 doesn't read: the access check says she would stop reading
+  // it, as the backend's preview does for a reader of part.
+  const warning = page.getByRole("dialog", {
+    name: "Make v1 current? Some people stop reading",
+  });
+  await expect(
+    warning.getByRole("list", { name: "Who stops reading" }),
+  ).toHaveText("Eve Adler: Customer contracts");
+  await warning.getByRole("button", { name: "Make v1 current" }).click();
   await expect(page.getByText("Version 1 is now current.")).toBeVisible();
   await page.goto(`${X}?node=${link}`);
   await expect(inspector.locator(".ex-subject-title")).toHaveText("Hooli Inc", {
