@@ -3,6 +3,7 @@ package connector
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,8 +11,10 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -19,20 +22,67 @@ import (
 	"golang.org/x/time/rate"
 )
 
-var _ PassKind = (*tripleWhaleKind)(nil)
-var _ ChangeReader = (*tripleWhaleKind)(nil)
+// The triple_whale kind reads one shop's reports through Triple Whale's
+// read-only SQL API (POST /api/v2/orcabase/api/sql), with an API key sent as
+// x-api-key. Triple Whale documents a 401 for a key that is missing,
+// expired (90 days unless made otherwise) or revoked, a 403 for a missing or
+// malformed shop ID, and a 500 for one that matches no store the key reaches.
+//
+//   - daily_spend: what each ad account of a channel spent on a shop day.
+//   - order_attribution: one row per touch an order is attributed to, under
+//     each of four attribution models. The models are views of the same
+//     orders, so their rows are never added together.
+//
+// What a row's order_revenue means depends on its model, so it is stored
+// under two names. First Click and Last Click give an order one row with all
+// of its revenue, and Linear All scales each row to the touch's share, so
+// for these attributed_revenue and attributed_orders add up within one
+// model. Every Triple Attribution row carries the whole order, so its amount
+// is full_order_revenue, which repeats on each row of the order and is never
+// added up over them. Nothing is multiplied by a weight.
+//
+// Reports are read for whole shop days, up to yesterday, a calendar month at
+// a time. Triple Whale documents no limit on a reply, so each window's rows
+// are counted per day by a query of their own, and rows that don't match the
+// counts are read again (tripleWhaleReads) before the read fails. A read
+// that fails stores nothing. triple-whale.md says more.
+var (
+	_ PassKind      = (*tripleWhaleKind)(nil)
+	_ ChangeReader  = (*tripleWhaleKind)(nil)
+	_ IntervalFloor = (*tripleWhaleKind)(nil)
+)
 
-var errTripleWhaleCap = errors.New("Triple Whale report exceeds its row or byte limit")
+// errTripleWhaleMoved is a window whose rows and counts disagree: a row came
+// or went between the queries, or the reply was cut short.
+var errTripleWhaleMoved = errors.New("triple whale: a report's rows don't match its counts")
+
+// tripleWhalePage is the most rows one query asks for, and about the most
+// one window of several days holds: a larger one is split down to its days,
+// and a day is read in pages. Tests lower it.
+var tripleWhalePage = 10_000
+
+// tripleWhalePace keeps a connector under Triple Whale's 600 queries a
+// minute. Tests raise it.
+var tripleWhalePace = rate.Limit(8)
 
 const (
-	tripleWhaleDays       = 90
-	tripleWhaleMaxRows    = 10_000
-	tripleWhaleMaxReply   = 1 << 20
-	tripleWhaleMaxStage   = 4 << 30
-	tripleWhalePath       = "/api/v2/orcabase/api/sql"
+	// tripleWhaleDays are the days before the last read a change read reads again.
+	tripleWhaleDays = 90
+	// tripleWhaleReads are the times a window is read before rows that don't
+	// match their counts fail the read.
+	tripleWhaleReads    = 4
+	tripleWhaleMaxStage = 4 << 30
+	tripleWhalePath     = "/api/v2/orcabase/api/sql"
+	// tripleWhaleNone is the account or channel of rows Triple Whale gives none.
+	tripleWhaleNone       = "(none)"
 	tripleWhaleDateFilter = "event_date BETWEEN @startDate AND @endDate"
 	tripleWhaleSpend      = " FROM pixel_joined_tvf WHERE " + tripleWhaleDateFilter +
 		" AND model = 'First Click' AND attribution_window = '1_day'"
+	// tripleWhaleAccounts groups spend, with a null account or channel and an
+	// empty one in one group. No alias is a source column's name, which
+	// ClickHouse would read in its place.
+	tripleWhaleAccounts = "event_date AS day, COALESCE(channel, '') AS spend_channel, COALESCE(account_id, '') AS spend_account"
+	tripleWhaleGroups   = " GROUP BY event_date, COALESCE(channel, ''), COALESCE(account_id, '')"
 )
 
 var tripleWhaleShop = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$`)
@@ -55,6 +105,10 @@ func (*tripleWhaleKind) DisplayName() string       { return "Triple Whale" }
 func (*tripleWhaleKind) Hint(secret string) string { return keyHint(strings.TrimSpace(secret), 0) }
 func (*tripleWhaleKind) Streams(Source) []Stream   { return nil }
 
+// MinInterval keeps a connector to one scheduled sync an hour: the reports
+// end yesterday, and every change read reads 90 days of them again.
+func (*tripleWhaleKind) MinInterval(Source) time.Duration { return time.Hour }
+
 func (*tripleWhaleKind) Prepare(src Source) (json.RawMessage, error) {
 	if key := strings.TrimSpace(src.Secret); key == "" || strings.ContainsAny(key, " \r\n\t") {
 		return nil, invalid("enter a Triple Whale API key")
@@ -65,15 +119,19 @@ func (*tripleWhaleKind) Prepare(src Source) (json.RawMessage, error) {
 	if err := d.Decode(&s); err != nil || !json.Valid(orEmpty(src.Settings)) {
 		return nil, invalid("Triple Whale takes a shop ID, currency, shop time zone and history start")
 	}
-	if !tripleWhaleShop.MatchString(s.ShopID) || !tripleWhaleCurrency.MatchString(s.Currency) {
-		return nil, invalid("enter a Triple Whale shop ID and a three-letter uppercase currency")
+	s.ShopID = strings.TrimSpace(s.ShopID)
+	if !tripleWhaleShop.MatchString(s.ShopID) {
+		return nil, invalid("enter the shop ID as Triple Whale's address shows it after shop-id=, such as example.myshopify.com")
+	}
+	if !tripleWhaleCurrency.MatchString(s.Currency) {
+		return nil, invalid("enter the reporting currency as a three-letter uppercase code, such as USD")
 	}
 	zone, zoneErr := time.LoadLocation(s.Timezone)
 	if zoneErr != nil || s.Timezone == "" || s.Timezone == "Local" {
 		return nil, invalid("enter the shop's IANA time zone (for example America/New_York)")
 	}
 	if s.HistoryStart == "" {
-		s.HistoryStart = time.Now().In(zone).AddDate(-2, 0, 0).Format(time.DateOnly)
+		s.HistoryStart = time.Now().In(zone).AddDate(-1, 0, 0).Format(time.DateOnly)
 	}
 	if start, err := time.Parse(time.DateOnly, s.HistoryStart); err != nil || start.Year() < 2000 || s.HistoryStart > time.Now().In(zone).Format(time.DateOnly) {
 		return nil, invalid("enter a Triple Whale history start between 2000-01-01 and today (YYYY-MM-DD)")
@@ -81,31 +139,49 @@ func (*tripleWhaleKind) Prepare(src Source) (json.RawMessage, error) {
 	return json.Marshal(s)
 }
 
+// Discover lists the two tables. A test also reads yesterday's rows of every
+// report, which proves the key, the shop and each query, and counts each
+// table's rows since the history start (EstimatedRows).
 func (k *tripleWhaleKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	tables := []Table{
-		{Name: "daily_spend", PrimaryKey: []string{"shop_id", "account_id", "channel", "day"}},
-		{Name: "order_attribution", PrimaryKey: []string{"shop_id", "day", "order_id", "model", "touch_key"}},
+		{Name: "daily_spend", PrimaryKey: []string{"shop_id", "account_id", "channel", "day"},
+			Columns: []Column{{Name: "currency", Type: "string"}, {Name: "timezone", Type: "string"}, {Name: "amount", Type: "number"}}},
+		{Name: "order_attribution", PrimaryKey: []string{"shop_id", "day", "order_id", "model", "touch_key"},
+			Columns: []Column{{Name: "currency", Type: "string"}, {Name: "timezone", Type: "string"}, {Name: "channel", Type: "string"},
+				{Name: "attributed_revenue", Type: "number", Nullable: true}, {Name: "attributed_orders", Type: "number", Nullable: true},
+				{Name: "full_order_revenue", Type: "number", Nullable: true}, {Name: "order_currency", Type: "string", Nullable: true},
+				{Name: "is_new_customer", Type: "boolean", Nullable: true}}},
 	}
-	for i := range tables {
-		t := &tables[i]
-		names := append(slices.Clone(t.PrimaryKey), "currency", "timezone")
-		if t.Name == "order_attribution" {
-			names = append(names, "channel", "weight", "attributed_revenue", "order_revenue", "order_currency", "is_new_customer")
-			names = append(names, tripleWhaleTouchFields...)
-		} else {
-			names = append(names, "amount")
+	for _, name := range tripleWhaleTouchFields {
+		tables[1].Columns = append(tables[1].Columns, Column{Name: name, Type: "string", Nullable: true})
+	}
+	for i, t := range tables {
+		var key []Column
+		for _, name := range t.PrimaryKey {
+			key = append(key, Column{Name: name, Type: "string"})
 		}
-		for _, name := range names {
-			t.Columns = append(t.Columns, Column{Name: name})
-		}
+		tables[i].Columns = append(key, t.Columns...)
 	}
 	if !src.ForSync {
 		writers := make(map[string]RowWriter, len(tables))
 		for i := range tables {
 			writers[tables[i].Name] = tripleWhalePreview{&tables[i]}
 		}
-		if err := k.read(ctx, src, time.Now(), 1, writers); err != nil {
+		now := time.Now()
+		if err := k.read(ctx, src, now, 1, writers); err != nil {
 			return Discovery{}, err
+		}
+		s, first, today, err := tripleWhaleDates(src, now)
+		if err != nil {
+			return Discovery{}, err
+		}
+		c := k.client(src, s)
+		for i := range tables {
+			rows, err := c.tableRows(ctx, tables[i].Name, first, today)
+			if err != nil {
+				return Discovery{}, err
+			}
+			tables[i].EstimatedRows = &rows
 		}
 	}
 	return Discovery{Tables: tables}, nil
@@ -137,14 +213,16 @@ func (k *tripleWhaleKind) SyncPass(ctx context.Context, src Source, tables []Tab
 	return tables, k.read(ctx, src, time.Now(), 0, rows)
 }
 
-type tripleWhaleReport struct{ table, model, key, query, control string }
+// tripleWhaleReport is one query's rows: a table's, of one attribution model
+// for order_attribution. control counts them per day.
+type tripleWhaleReport struct{ table, model, query, control string }
 
 var tripleWhaleTouchFields = []string{"campaign_id", "adset_id", "ad_id", "campaign_name", "adset_name", "ad_name", "click_ts"}
 
 var tripleWhaleReports = []tripleWhaleReport{
-	{"daily_spend", "", "account_id",
-		"SELECT event_date AS day, channel, account_id, SUM(spend) AS amount" + tripleWhaleSpend + " GROUP BY event_date, channel, account_id",
-		"SELECT day, COUNT(*) AS row_count FROM (SELECT event_date AS day, channel, account_id" + tripleWhaleSpend + " GROUP BY event_date, channel, account_id) AS accounts GROUP BY day"},
+	{"daily_spend", "",
+		"SELECT " + tripleWhaleAccounts + ", SUM(spend) AS amount" + tripleWhaleSpend + tripleWhaleGroups,
+		"SELECT day, COUNT(*) AS row_count FROM (SELECT " + tripleWhaleAccounts + tripleWhaleSpend + tripleWhaleGroups + ") AS accounts GROUP BY day"},
 	tripleWhaleAttribution("First Click"),
 	tripleWhaleAttribution("Last Click"),
 	tripleWhaleAttribution("Triple Attribution"),
@@ -153,10 +231,36 @@ var tripleWhaleReports = []tripleWhaleReport{
 
 func tripleWhaleAttribution(model string) tripleWhaleReport {
 	from := " FROM pixel_orders_table WHERE " + tripleWhaleDateFilter + " AND attribution_window = 'lifetime' AND model = '" + model + "'"
-	return tripleWhaleReport{"order_attribution", model, "order_id",
+	return tripleWhaleReport{"order_attribution", model,
 		"SELECT event_date AS day, order_id, channel, " + strings.Join(tripleWhaleTouchFields, ", ") +
-			", is_new_customer, currency AS order_currency, linear_weight AS weight, order_revenue, order_revenue * linear_weight AS attributed_revenue" + from,
+			", is_new_customer, currency AS order_currency, order_revenue, orders_quantity" + from,
 		"SELECT event_date AS day, COUNT(*) AS row_count" + from + " GROUP BY event_date"}
+}
+
+// page reads the report's rows from offset, ordered by every column it
+// selects: rows that tie are the same row, so pages of one report line up.
+func (r tripleWhaleReport) page(offset int) string {
+	columns := 4
+	if r.model != "" {
+		columns = 7 + len(tripleWhaleTouchFields)
+	}
+	order := make([]string, columns)
+	for i := range order {
+		order[i] = strconv.Itoa(i + 1)
+	}
+	return fmt.Sprintf("%s ORDER BY %s LIMIT %d OFFSET %d", r.query, strings.Join(order, ", "), tripleWhalePage, offset)
+}
+
+// window names the report and days (inclusive) in a refusal.
+func (r tripleWhaleReport) window(first, last string) string {
+	name := r.table + " report"
+	if r.model != "" {
+		name += " (" + r.model + ")"
+	}
+	if first == last {
+		return name + " for " + first
+	}
+	return name + " for " + first + " to " + last
 }
 
 func tripleWhaleDates(src Source, now time.Time) (TripleWhaleSettings, time.Time, time.Time, error) {
@@ -170,7 +274,7 @@ func tripleWhaleDates(src Source, now time.Time) (TripleWhaleSettings, time.Time
 	}
 	today, _ := time.Parse(time.DateOnly, now.In(zone).Format(time.DateOnly))
 	if s.HistoryStart == "" {
-		s.HistoryStart = today.AddDate(-2, 0, 0).Format(time.DateOnly)
+		s.HistoryStart = today.AddDate(-1, 0, 0).Format(time.DateOnly)
 	}
 	first, err := time.Parse(time.DateOnly, s.HistoryStart)
 	return s, first, today, err
@@ -188,7 +292,7 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 	// writer, even if an earlier report would have hit a writer cap.
 	staged := make(map[string]*tripleWhaleStage, len(writers))
 	for name := range writers {
-		file, err := os.CreateTemp("", "foundry-triple-whale-*")
+		file, err := os.CreateTemp(src.Limits.TempDir, "foundry-triple-whale-*")
 		if err != nil {
 			return err
 		}
@@ -196,7 +300,7 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 		defer file.Close()
 		staged[name] = &tripleWhaleStage{file: file, buffer: bufio.NewWriter(file)}
 	}
-	if err := k.readRange(ctx, src, s, first, today, func(table string, row map[string]any) error {
+	if err := k.client(src, s).readRange(ctx, first, today, func(table string, row map[string]any) error {
 		enc := json.NewEncoder(staged[table])
 		enc.SetEscapeHTML(false)
 		return enc.Encode(row)
@@ -227,7 +331,7 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 			}
 		}
 		if stage.size > tripleWhaleMaxStage {
-			return fmt.Errorf("Triple Whale staged table exceeds 4 GiB")
+			return tableLimit(nil, "table %s holds more than %s, the most Helix reads of it at once", name, FormatBytes(tripleWhaleMaxStage))
 		}
 	}
 	return nil
@@ -250,9 +354,21 @@ func (s *tripleWhaleStage) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (k *tripleWhaleKind) readRange(ctx context.Context, src Source, s TripleWhaleSettings, first, until time.Time,
+// tripleWhaleClient reads one connector's reports.
+type tripleWhaleClient struct {
+	base, key string
+	http      *http.Client
+	pacer     *rate.Limiter
+	s         TripleWhaleSettings
+}
+
+func (k *tripleWhaleKind) client(src Source, s TripleWhaleSettings) *tripleWhaleClient {
+	return &tripleWhaleClient{base: k.base, key: strings.TrimSpace(src.Secret), http: k.http, pacer: rate.NewLimiter(tripleWhalePace, 1), s: s}
+}
+
+// readRange writes the selected tables' rows of the days from first up to until.
+func (c *tripleWhaleClient) readRange(ctx context.Context, first, until time.Time,
 	write func(string, map[string]any) error, selected func(string) bool) error {
-	pacer := rate.NewLimiter(8, 1)
 	for start := first; start.Before(until); {
 		next := time.Date(start.Year(), start.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 		if next.After(until) {
@@ -260,12 +376,8 @@ func (k *tripleWhaleKind) readRange(ctx context.Context, src Source, s TripleWha
 		}
 		for _, report := range tripleWhaleReports {
 			if selected(report.table) {
-				if err := k.readWindow(ctx, src, s, pacer, report, start, next, write); err != nil {
-					label := report.table
-					if report.model != "" {
-						label += " " + report.model
-					}
-					return fmt.Errorf("Triple Whale %s %s: %w", label, start.Format(time.DateOnly), err)
+				if err := c.readWindow(ctx, report, start, next, write); err != nil {
+					return err
 				}
 			}
 		}
@@ -274,135 +386,223 @@ func (k *tripleWhaleKind) readRange(ctx context.Context, src Source, s TripleWha
 	return ctx.Err()
 }
 
-func (k *tripleWhaleKind) readWindow(ctx context.Context, src Source, s TripleWhaleSettings, pacer *rate.Limiter,
-	r tripleWhaleReport, start, until time.Time, write func(string, map[string]any) error) error {
-	rows, err := k.checkedWindow(ctx, src, s, pacer, r, start.Format(time.DateOnly), until.AddDate(0, 0, -1).Format(time.DateOnly))
-	if days := int(until.Sub(start) / (24 * time.Hour)); errors.Is(err, errTripleWhaleCap) && days > 1 {
-		mid := start.AddDate(0, 0, days/2)
-		if err := k.readWindow(ctx, src, s, pacer, r, start, mid, write); err != nil {
-			return err
-		}
-		return k.readWindow(ctx, src, s, pacer, r, mid, until, write)
-	}
-	if err != nil {
-		return err
-	}
-	// The source has no touch ID. Preserve multiplicity for equal grain;
-	// sorting by the projected row makes suffix assignment replayable.
-	if r.model != "" {
-		slices.SortFunc(rows, func(a, b map[string]any) int {
-			return strings.Compare(a["sort_key"].(string), b["sort_key"].(string))
-		})
-	}
-	seen := map[string]int{}
-	for _, row := range rows {
-		key := row["row_key"].(string)
-		delete(row, "row_key")
-		delete(row, "sort_key")
-		if r.model == "" {
-			if seen[key] != 0 {
-				return fmt.Errorf("duplicate report key")
+func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport, start, until time.Time,
+	write func(string, map[string]any) error) error {
+	first, last := start.Format(time.DateOnly), until.AddDate(0, 0, -1).Format(time.DateOnly)
+	for read := range tripleWhaleReads {
+		if read > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(retryBackoff(read, "")):
 			}
-		} else {
-			row["touch_key"] = fmt.Sprintf("%s:%d", key, seen[key])
 		}
-		seen[key]++
-		if err := write(r.table, row); err != nil {
+		counts, total, err := c.count(ctx, r, first, last)
+		if err != nil {
 			return err
 		}
+		if days := int(until.Sub(start) / (24 * time.Hour)); total > int64(tripleWhalePage) && days > 1 {
+			mid := start.AddDate(0, 0, days/2)
+			if err := c.readWindow(ctx, r, start, mid, write); err != nil {
+				return err
+			}
+			return c.readWindow(ctx, r, mid, until, write)
+		}
+		rows, err := c.rows(ctx, r, first, last, counts, total)
+		if errors.Is(err, errTripleWhaleMoved) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if err := write(r.table, row); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
-	return nil
+	return refused(errTripleWhaleMoved, "Triple Whale's %s kept changing while Helix read it, %d times, so Helix kept what it had; Helix will retry",
+		r.window(first, last), tripleWhaleReads)
 }
 
-func (k *tripleWhaleKind) checkedWindow(ctx context.Context, src Source, s TripleWhaleSettings, pacer *rate.Limiter, r tripleWhaleReport, first, last string) ([]map[string]any, error) {
-	query := func(sql string) ([]map[string]any, error) {
-		return k.query(ctx, pacer, src.Secret, s, first, last, sql)
+// tableRows counts a table's rows of the days from first up to until.
+func (c *tripleWhaleClient) tableRows(ctx context.Context, table string, first, until time.Time) (int64, error) {
+	var rows int64
+	if !first.Before(until) {
+		return 0, nil
 	}
-	control, err := query(r.control)
+	for _, r := range tripleWhaleReports {
+		if r.table != table {
+			continue
+		}
+		_, n, err := c.count(ctx, r, first.Format(time.DateOnly), until.AddDate(0, 0, -1).Format(time.DateOnly))
+		if err != nil {
+			return 0, err
+		}
+		rows += n
+	}
+	return rows, nil
+}
+
+// count is the report's rows per day, and in all.
+func (c *tripleWhaleClient) count(ctx context.Context, r tripleWhaleReport, first, last string) (map[string]int64, int64, error) {
+	what := r.window(first, last)
+	control, err := c.query(ctx, what, first, last, r.control)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	counts := map[string]int64{}
 	var total int64
 	for _, row := range control {
 		day, valid := tripleWhaleDay(row["day"], first, last)
-		count, ok := row["row_count"].(json.Number)
-		n, err := count.Int64()
-		_, dup := counts[day]
-		if !valid || !ok || err != nil || n < 0 || dup {
-			return nil, fmt.Errorf("invalid daily row-count control")
-		}
-		if n > tripleWhaleMaxRows || total+n > tripleWhaleMaxRows {
-			return nil, errTripleWhaleCap
+		number, ok := tripleWhaleNumber(row["row_count"])
+		n, err := number.Int64()
+		if _, dup := counts[day]; !valid || !ok || err != nil || n < 0 || dup {
+			return nil, 0, tripleWhaleUnread(what, "a day's row count")
 		}
 		counts[day] = n
 		total += n
 	}
-	rows, err := query(fmt.Sprintf("%s LIMIT %d", r.query, tripleWhaleMaxRows+1))
-	if err != nil {
-		return nil, err
+	return counts, total, nil
+}
+
+// tripleWhaleUnread refuses an answer Helix can't read, naming the part and
+// nothing the answer held.
+func tripleWhaleUnread(what, part string) error {
+	return refused(nil, "Triple Whale sent its %s with %s Helix can't read; Helix will retry", what, part)
+}
+
+// rows reads a window whole, a page at a time, and returns its rows as
+// stored once they match its counts, else errTripleWhaleMoved. A page starts
+// on the last row of the one before, which must come again as it was, and
+// a reply shorter than a page goes on from what came.
+func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first, last string, counts map[string]int64, total int64) ([]map[string]any, error) {
+	what := r.window(first, last)
+	var inputs []map[string]any
+	for {
+		page, err := c.query(ctx, what, first, last, r.page(max(len(inputs)-1, 0)))
+		if err != nil {
+			return nil, err
+		}
+		if n := len(inputs); n > 0 {
+			if len(page) == 0 || !reflect.DeepEqual(page[0], inputs[n-1]) {
+				return nil, errTripleWhaleMoved
+			}
+			page = page[1:]
+		}
+		inputs = append(inputs, page...)
+		if len(page) == 0 || int64(len(inputs)) >= total {
+			break
+		}
 	}
-	if int64(len(rows)) != total {
-		return nil, fmt.Errorf("row-count control mismatch")
+	if int64(len(inputs)) != total {
+		return nil, errTripleWhaleMoved
 	}
-	for i, input := range rows {
-		row := map[string]any{}
-		for _, key := range []string{"day", r.key, "channel", "amount", "weight", "order_revenue", "attributed_revenue", "order_currency", "is_new_customer"} {
-			if value, ok := input[key]; ok {
-				row[key] = value
-			}
+	type stored struct {
+		key, sort string
+		row       map[string]any
+	}
+	rows := make([]stored, 0, len(inputs))
+	for _, input := range inputs {
+		day, valid := tripleWhaleDay(input["day"], first, last)
+		if !valid {
+			return nil, tripleWhaleUnread(what, "a day")
 		}
-		for _, key := range tripleWhaleTouchFields {
-			if value, ok := input[key]; ok && r.model != "" {
-				row[key] = value
-			}
+		if counts[day]--; counts[day] < 0 {
+			return nil, errTripleWhaleMoved
 		}
-		for _, value := range row {
-			switch value.(type) {
-			case nil, string, bool, json.Number:
-			default:
-				return nil, fmt.Errorf("invalid non-scalar report field")
-			}
-		}
-		rows[i] = row
-		day, valid := tripleWhaleDay(row["day"], first, last)
-		id := tripleWhaleID(row[r.key])
-		channel, _ := row["channel"].(string)
-		if !valid || id == "" || channel == "" || counts[day] <= 0 {
-			return nil, fmt.Errorf("invalid report row or daily row-count control mismatch")
-		}
-		counts[day]--
-		row[r.key], row["shop_id"], row["currency"], row["timezone"] = id, s.ShopID, s.Currency, s.Timezone
-		grain := []any{day, id, channel}
+		row := map[string]any{"shop_id": c.s.ShopID, "day": day, "currency": c.s.Currency, "timezone": c.s.Timezone}
 		if r.model == "" {
-			if _, ok := row["amount"].(json.Number); !ok {
-				return nil, fmt.Errorf("invalid spend amount")
+			account, channel := tripleWhaleID(input["spend_account"]), tripleWhaleID(input["spend_channel"])
+			amount, ok := tripleWhaleNumber(input["amount"])
+			if input["amount"] == nil {
+				amount, ok = "0", true
 			}
-		} else {
-			for _, name := range []string{"weight", "order_revenue", "attributed_revenue"} {
-				if _, ok := row[name].(json.Number); !ok {
-					return nil, fmt.Errorf("invalid attribution %s", name)
-				}
+			spent, err := amount.Float64()
+			if !ok || err != nil {
+				return nil, tripleWhaleUnread(what, "an amount")
 			}
-			row["model"] = r.model
-			for i, field := range []string{"campaign_id", "adset_id", "ad_id"} {
-				value := tripleWhaleID(row[field])
-				if value == "" {
-					grain = append(grain, nil, row[tripleWhaleTouchFields[3+i]])
-					row[field] = nil
-				} else {
-					grain = append(grain, value)
-					row[field] = value
-				}
+			// Channels without ads, such as Direct, have rows of no account and no spend.
+			if account == "" && spent == 0 {
+				continue
 			}
-			grain = append(grain, row["click_ts"], row["is_new_customer"], row["order_currency"])
-			raw, _ := json.Marshal(row)
-			row["sort_key"] = string(raw)
+			row["account_id"], row["channel"], row["amount"] = cmp.Or(account, tripleWhaleNone), cmp.Or(channel, tripleWhaleNone), amount
+			key, _ := json.Marshal([]any{day, account, channel}) // strings always encode
+			rows = append(rows, stored{key: string(key), row: row})
+			continue
 		}
-		key, _ := json.Marshal(grain)
-		row["row_key"] = string(key)
+		order := tripleWhaleID(input["order_id"])
+		if order == "" {
+			return nil, tripleWhaleUnread(what, "an order without its ID")
+		}
+		row["order_id"], row["model"], row["channel"] = order, r.model, cmp.Or(tripleWhaleID(input["channel"]), tripleWhaleNone)
+		grain := []any{day, order, row["channel"]}
+		for i, field := range []string{"campaign_id", "adset_id", "ad_id"} {
+			name := tripleWhaleTouchFields[3+i]
+			row[field], row[name] = nil, nil
+			if text := tripleWhaleID(input[name]); text != "" {
+				row[name] = text
+			}
+			if id := tripleWhaleID(input[field]); id != "" {
+				row[field] = id
+				grain = append(grain, id)
+			} else {
+				grain = append(grain, nil, row[name])
+			}
+		}
+		row["click_ts"], row["order_currency"], row["is_new_customer"] = nil, nil, nil
+		for _, field := range []string{"click_ts", "order_currency"} {
+			if text := tripleWhaleID(input[field]); text != "" {
+				row[field] = text
+			}
+		}
+		switch fmt.Sprint(input["is_new_customer"]) {
+		case "true", "1":
+			row["is_new_customer"] = true
+		case "false", "0":
+			row["is_new_customer"] = false
+		}
+		grain = append(grain, row["click_ts"], row["is_new_customer"], row["order_currency"])
+		// Every Triple Attribution row carries the whole order; the other
+		// models' rows carry their own share.
+		row["attributed_revenue"], row["attributed_orders"], row["full_order_revenue"] = nil, nil, nil
+		amounts := map[string]string{"order_revenue": "attributed_revenue", "orders_quantity": "attributed_orders"}
+		if r.model == "Triple Attribution" {
+			amounts = map[string]string{"order_revenue": "full_order_revenue"}
+		}
+		for from, to := range amounts {
+			value, sent := input[from]
+			number, ok := tripleWhaleNumber(value)
+			if !sent || value != nil && !ok {
+				return nil, tripleWhaleUnread(what, "an amount")
+			}
+			if ok {
+				row[to] = number
+			}
+		}
+		key, _ := json.Marshal(grain) // strings, booleans and nulls always encode
+		whole, err := json.Marshal(row)
+		if err != nil {
+			return nil, tripleWhaleUnread(what, "a row")
+		}
+		rows = append(rows, stored{key: string(key), sort: string(whole), row: row})
 	}
-	return rows, nil
+	// Triple Whale names no touch, so touches alike in all it says of them
+	// are numbered. Such a window holds each day whole, and sorting by the
+	// row makes a replay number them the same.
+	slices.SortStableFunc(rows, func(a, b stored) int { return strings.Compare(a.sort, b.sort) })
+	seen, out := map[string]int{}, make([]map[string]any, len(rows))
+	for i, s := range rows {
+		if r.model != "" {
+			s.row["touch_key"] = fmt.Sprintf("%s:%d", s.key, seen[s.key])
+		} else if seen[s.key] > 0 {
+			return nil, tripleWhaleUnread(what, "an ad account twice in a day")
+		}
+		seen[s.key]++
+		out[i] = s.row
+	}
+	return out, nil
 }
 
 func tripleWhaleDay(v any, first, last string) (string, bool) {
@@ -411,83 +611,94 @@ func tripleWhaleDay(v any, first, last string) (string, bool) {
 	return day, ok && err == nil && day >= first && day <= last
 }
 
+// tripleWhaleID is an ID or a name as text, "" for none.
 func tripleWhaleID(v any) string {
 	switch id := v.(type) {
 	case string:
-		return strings.TrimSpace(id)
+		return id
 	case json.Number:
-		if !strings.ContainsAny(id.String(), ".-+eE") {
-			return id.String()
-		}
+		return id.String()
 	}
 	return ""
 }
 
-func (k *tripleWhaleKind) query(ctx context.Context, pacer *rate.Limiter, key string, s TripleWhaleSettings, first, last, sql string) ([]map[string]any, error) {
-	body, err := json.Marshal(map[string]any{"shopId": s.ShopID, "currency": s.Currency, "query": sql,
+// tripleWhaleNumber reads a number, or its text: ClickHouse writes 64-bit
+// integers and decimals as either.
+func tripleWhaleNumber(v any) (json.Number, bool) {
+	text := strings.TrimSpace(tripleWhaleID(v))
+	if text == "" || text[0] != '-' && (text[0] < '0' || text[0] > '9') || !json.Valid([]byte(text)) {
+		return "0", false
+	}
+	return json.Number(text), true
+}
+
+// query runs sql over the days first to last (inclusive) for the report
+// what names. Its refusals never carry what Triple Whale answered.
+func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql string) ([]map[string]any, error) {
+	body, err := json.Marshal(map[string]any{"shopId": c.s.ShopID, "currency": c.s.Currency, "query": sql,
 		"period": map[string]string{"startDate": first, "endDate": last}})
 	if err != nil {
 		return nil, err
 	}
-	status, header, raw, err := fetchWithHeader(ctx, k.http, func() (*http.Request, error) {
-		if err := pacer.Wait(ctx); err != nil {
+	status, header, raw, err := fetchWithHeader(ctx, c.http, func() (*http.Request, error) {
+		if err := c.pacer.Wait(ctx); err != nil {
 			return nil, err
 		}
-		req, err := http.NewRequest(http.MethodPost, k.base+tripleWhalePath, bytes.NewReader(body))
+		req, err := http.NewRequest(http.MethodPost, c.base+tripleWhalePath, bytes.NewReader(body))
 		if err != nil {
 			return nil, err
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("x-api-key", strings.TrimSpace(key))
+		req.Header.Set("x-api-key", c.key)
 		readOnly(req)
 		return req, nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	switch status {
-	case http.StatusOK:
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return nil, refused(nil, "Triple Whale refused to read this shop's reports; check the key and its access")
-	case http.StatusTooManyRequests:
-		return nil, rateLimitOf(header)
-	default:
-		if status >= 400 && status < 500 {
-			var reply struct {
-				Message string `json:"message"`
-			}
-			// Surface only a known code, never the vendor's message or data.
-			if json.Unmarshal(raw, &reply) == nil && strings.Contains(reply.Message, "Code: 47.") {
-				return nil, fmt.Errorf("report read returned HTTP %d (vendor code 47)", status)
-			}
+	switch {
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case err != nil:
+		return nil, refused(err, "Helix could not read Triple Whale's %s; Helix will retry", what)
+	case status == http.StatusUnauthorized:
+		return nil, rejectedCredential("Triple Whale", nil, "Triple Whale rejected the API key; check that it hasn't expired "+
+			"(keys last 90 days unless made otherwise) or been revoked under Data › APIs, and enter a current one")
+	case status == http.StatusForbidden:
+		return nil, refused(nil, "Triple Whale refused the shop ID %q; copy it from Triple Whale's address, after shop-id=, such as example.myshopify.com", c.s.ShopID)
+	case status == http.StatusTooManyRequests:
+		return nil, refused(rateLimitOf(header), "Triple Whale is limiting this account's requests; Helix will retry when the limit lifts")
+	case status >= http.StatusInternalServerError:
+		return nil, refused(nil, "Triple Whale failed its %s (HTTP %d); check that the shop ID %q is a store this API key's account has connected, else Helix will retry",
+			what, status, c.s.ShopID)
+	case status != http.StatusOK:
+		why := fmt.Sprintf("HTTP %d", status)
+		var reply struct {
+			Message string `json:"message"`
 		}
-		return nil, fmt.Errorf("report read returned HTTP %d", status)
+		// ClickHouse's code for a column it doesn't know is all that is said of the answer.
+		if json.Unmarshal(raw, &reply) == nil && strings.Contains(reply.Message, "Code: 47.") {
+			why += ", code 47"
+		}
+		return nil, refused(nil, "Triple Whale refused Helix's query for its %s (%s)", what, why)
 	}
 	part := bytes.TrimSpace(raw)
-	if len(raw) >= tripleWhaleMaxReply {
-		return nil, errTripleWhaleCap
-	}
 	if len(part) > 0 && part[0] == '{' {
 		var reply struct {
 			Success bool            `json:"success"`
 			Data    json.RawMessage `json:"data"`
 		}
-		if err := json.Unmarshal(part, &reply); err != nil || !reply.Success {
-			return nil, fmt.Errorf("invalid or unsuccessful report reply")
+		if err := json.Unmarshal(part, &reply); err != nil {
+			return nil, tripleWhaleUnread(what, "an answer")
+		}
+		if !reply.Success {
+			return nil, refused(nil, "Triple Whale did not run its %s; Helix will retry", what)
 		}
 		part = bytes.TrimSpace(reply.Data)
-	}
-	if len(part) == 0 || part[0] != '[' || !json.Valid(part) {
-		return nil, fmt.Errorf("invalid report reply; expected a JSON array")
 	}
 	var rows []map[string]any
 	d := json.NewDecoder(bytes.NewReader(part))
 	d.UseNumber()
-	if err := d.Decode(&rows); err != nil || slices.ContainsFunc(rows, func(row map[string]any) bool { return row == nil }) {
-		return nil, fmt.Errorf("invalid or over-limit report rows")
-	}
-	if len(rows) > tripleWhaleMaxRows {
-		return nil, errTripleWhaleCap
+	if len(part) == 0 || part[0] != '[' || !json.Valid(part) || d.Decode(&rows) != nil ||
+		slices.ContainsFunc(rows, func(row map[string]any) bool { return row == nil }) {
+		return nil, tripleWhaleUnread(what, "an answer")
 	}
 	return rows, nil
 }

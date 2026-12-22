@@ -1679,12 +1679,11 @@ func TestHubSpotConnectorConfig(t *testing.T) {
 	}
 }
 
-// A sevdesk connector stores nothing of its token; its settings hold only
-// the tables it chose and what a test found unreadable, and the token
-// never comes back.
+// A Triple Whale connector's settings are its shop, currency, time zone and
+// first day; its key never comes back.
 func TestTripleWhaleConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
-	config := &foundryv1.TripleWhaleConnectorConfig{ApiKey: "fake-test-token", ShopId: "shop.example", Currency: "USD", Timezone: "America/New_York", HistoryStart: "2025-01-01"}
+	config := &foundryv1.TripleWhaleConnectorConfig{ApiKey: "fake-test-token", ShopId: "example.myshopify.com", Currency: "USD", Timezone: "America/New_York", HistoryStart: "2025-01-01"}
 	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_TripleWhale{TripleWhale: config}})
 	if err != nil || kind.Name() != "triple_whale" || secretless || src.Secret != config.ApiKey {
 		t.Fatalf("invalid source for Triple Whale: %v", err)
@@ -1700,6 +1699,9 @@ func TestTripleWhaleConnectorConfig(t *testing.T) {
 	}
 }
 
+// A sevdesk connector stores nothing of its token; its settings hold only
+// the tables it chose and what a test found unreadable, and the token
+// never comes back.
 func TestSevdeskConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	token := strings.Repeat("0a1b", 8)

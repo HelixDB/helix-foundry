@@ -1,14 +1,38 @@
 # Triple Whale reports
 
-Use a key allowed to read [Data Out SQL](https://triplewhale.readme.io/reference/data-out-execute-custom-sql-query), a shop ID, a reporting currency, and the shop's IANA time zone. Set the first shop day to backfill (`history_start`, YYYY-MM-DD); the default is two years before setup. Reads stop before the current shop day. Foundry requests the reporting currency; it does not convert values locally.
+The connector reads one shop through Triple Whale's read-only [SQL API](https://triplewhale.readme.io/reference/data-out-execute-custom-sql-query) with four settings beside its API key: the shop ID (the `shop-id` in Triple Whale's address, such as `example.myshopify.com`), the currency amounts are reported in, the shop's IANA time zone, and the first shop day to keep (`history_start`, a year before setup when empty). Any active key works, whatever its scopes; keys expire after 90 days unless made otherwise. Reads end with yesterday, in the shop's time zone.
 
-- `daily_spend`: one vendor spend amount per shop, account, channel and shop day ([Pixel Joined](https://triplewhale.readme.io/docs/pixel-joined-table); First Click, 1-day window). The query leaves the date mode unset, so Pixel Joined's `event_date` defaults to the purchase date.
-- `order_attribution`: one row per touch per shop, day, order and model (Pixel Orders; lifetime). First Click, Last Click, Triple Attribution and Linear All are different views of the same orders. Sum `weight` for credit and `attributed_revenue` for credited revenue **within one model**. Triple Attribution weights need not sum to one per order. `order_revenue` is the order total repeated across touches and models, **not additive**. `currency` is the reporting currency of both revenue fields; `order_currency` is the original order currency label, not a second amount. Source IDs/names and the new-customer flag do not come from Foundry inference. No buyer fields are read.
+**Not tested against a real shop.** Everything here follows Triple Whale's documentation. Before relying on the data, compare counts and amounts with Triple Whale's own pages in a shop you may read.
 
-A touch key uses source grain (including click time when available), with names used to distinguish touches with missing IDs. Repeated indistinguishable touches get occurrence suffixes rather than being collapsed. These suffixes are stable for a replay of the same projected rows, not durable vendor touch identifiers.
+## Tables
 
-Full syncs read from the configured start. Cursor-enabled plans replace days from 90 days before the last completed read, retaining older days until a full reconciliation. A source row removed from one of the replaced days leaves the snapshot. An outage over 90 days, an unusable cursor, or changed settings triggers a full read. A failed read does not record progress inside a full backfill; retry begins from history start, not a month checkpoint.
+- `daily_spend`: what each ad account of a channel spent on a shop day (`amount`), from [Pixel Joined](https://triplewhale.readme.io/docs/pixel-joined-table). Keyed by `shop_id`, `account_id`, `channel` and `day`. An account or channel Triple Whale leaves out is `(none)`; a row of no account and no spend, such as Direct's, isn't kept.
+- `order_attribution`: one row per touch an order is attributed to, by shop, day, order and model, from [Pixel Orders](https://triplewhale.readme.io/docs/pixel-orders-table) with the lifetime window. Keyed by `shop_id`, `day`, `order_id`, `model` and `touch_key`. No buyer field is read.
 
-Each selected report starts with a calendar month (or the remaining part of it), with independent grouped daily row counts. The connector compares counts per day and accepts an empty day only if neither query returned rows for it or the control explicitly says zero. Windows over 10,000 rows or with a reply of 1 MiB or more are split down to individual days. A day still over limit fails the read, as do missing counts for returned rows, invalid data and source errors. A 24-month backfill aligned to month boundaries starts with 240 requests before splits and retries, paced at eight requests per second per pass. A Foundry snapshot limit is a separate per-table failure; other tables may advance.
+`currency` is the currency of every amount; `order_currency` only names the one the order was paid in.
 
-Not live-tested. Before relying on the data, verify the SQL fields, counts and amounts against the source in an authorized test shop. No caller-supplied SQL or write endpoint is supported.
+## What the revenue columns mean
+
+The models are four views of the same orders: filter to one `model`, and never add two together.
+
+| Model | Rows an order has | `attributed_revenue`, `attributed_orders` | `full_order_revenue` |
+| --- | --- | --- | --- |
+| First Click, Last Click | one | the whole order; add up | empty |
+| Linear All | one per touch | the touch's share, as Triple Whale scales it; add up to the order | empty |
+| Triple Attribution | one per touch | empty | the whole order, repeated on every row; never add it up over an order's rows |
+
+Grouping Triple Attribution's `full_order_revenue` by channel gives each channel the full value of the orders it touched, so the channels add up to more than the shop's revenue. Order revenue is before refunds. No amount is multiplied by a weight: Triple Whale has already applied each model.
+
+## Touch keys
+
+Triple Whale gives a touch no ID. `touch_key` is the day, order, channel, campaign, ad set and ad (by name where there is no ID), click time, new-customer flag and order currency, then a number that tells touches alike in all of these apart, so none replaces another. The same rows get the same keys at every read; the key isn't an ID of Triple Whale's.
+
+## How it reads
+
+Each report is read a calendar month at a time: one query counts its rows per day, another reads them. A window of more than 10,000 rows is split down to single days, and a larger day is read in pages, in a fixed order, each starting on the last row of the one before. Rows that don't match their counts, because something changed in between or the reply was cut short, are read again up to four times; then the read fails and the next sync tries again. A read that fails stores nothing. Two years are 240 requests before splits and pages, at most eight a second.
+
+A sync runs at most once an hour. Plans that follow changes replace the 90 days before the last read, and the daily full read catches what changed further back. A cursor older than that, or of other settings, reads everything again.
+
+## Large shops
+
+A table holds at most 2,000,000 rows on Helix Cloud. `order_attribution` has at least four rows an order, more with several touches, so a year of about 1,300 orders a day can pass it; a test says how many rows each table would have. A table over the limit fails alone and keeps what it held, while the other goes on. Its changes aren't followed meanwhile: each sync reads it in full, up to the limit, until it fits, so it never shows a history with days missing. A later first day makes it fit.

@@ -569,7 +569,8 @@ type Endpoints struct {
 	AmazonSeller string
 	AmazonLWA    string
 	// Sevdesk is sevdesk's API root, for German and Austrian accounts alike.
-	Sevdesk     string
+	Sevdesk string
+	// TripleWhale is Triple Whale's API root.
 	TripleWhale string
 	// Dealhub is a DealHub instance's root, "{host}" where its host goes;
 	// tests give one without it, which every host's requests reach.
