@@ -182,9 +182,9 @@ func (*restKind) Prepare(src Source) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	user, password, basic := strings.Cut(src.Secret, ":")
+	user, _, basic := strings.Cut(src.Secret, ":")
 	if src.Secret == "" || len(src.Secret) > 4096 || strings.ContainsFunc(src.Secret, unicode.IsControl) ||
-		s.Auth == "basic" && (!basic || user == "" || password == "") ||
+		s.Auth == "basic" && (!basic || user == "") ||
 		s.Auth == "bearer" && strings.ContainsFunc(src.Secret, unicode.IsSpace) {
 		return nil, invalid("enter a read-only bearer token or a basic username:password credential")
 	}

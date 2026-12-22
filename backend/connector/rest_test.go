@@ -55,8 +55,12 @@ func TestRESTDiscoveryChecksChildRows(t *testing.T) {
 func TestRESTBasicAndRateLimit(t *testing.T) {
 	for _, status := range []int{http.StatusOK, http.StatusUnauthorized, http.StatusTooManyRequests} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
+			wantPassword := "synthetic:pass"
+			if status == http.StatusOK {
+				wantPassword = ""
+			}
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if name, password, ok := r.BasicAuth(); !ok || name != "reader" || password != "synthetic:pass" {
+				if name, password, ok := r.BasicAuth(); !ok || name != "reader" || password != wantPassword {
 					t.Error("expected HTTP basic authentication")
 					w.WriteHeader(http.StatusBadRequest)
 					return
@@ -71,7 +75,7 @@ func TestRESTBasicAndRateLimit(t *testing.T) {
 			kind := &restKind{http: server.Client()}
 			src := Source{
 				Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"basic","root":{"name":"tickets","path":"/tickets","rows":"","key":["id"]}}`),
-				Secret:   "reader:synthetic:pass",
+				Secret:   "reader:" + wantPassword,
 			}
 			var err error
 			src.Settings, err = kind.Prepare(src)

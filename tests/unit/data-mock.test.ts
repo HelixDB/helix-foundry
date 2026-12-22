@@ -277,6 +277,26 @@ describe("connector kinds", () => {
 });
 
 describe("testing and creating", () => {
+  it("refuses a REST child without a key", () => {
+    const reply = call("POST", `${base()}/connectors:test`, {
+      config: {
+        rest: {
+          credential: "synthetic-read-key",
+          definitionJson: JSON.stringify({
+            url: "https://helpdesk.example",
+            auth: "bearer",
+            root: { name: "tickets", path: "/tickets", key: ["id"] },
+            child: { name: "messages", path: "/tickets/{id}/messages" },
+          }),
+        },
+      },
+    });
+    expect(refusal(reply)).toEqual({
+      status: 400,
+      message: "enter a REST definition with an HTTPS origin and a keyed table",
+    });
+  });
+
   it("tests a Stripe key without echoing it", () => {
     const reply = call("POST", `${base()}/connectors:test`, {
       config: { stripe: { apiKey: ` ${stripeKey} ` } },

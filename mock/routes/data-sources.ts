@@ -11730,6 +11730,14 @@ export function prepare(
       try {
         const definition = JSON.parse(raw.definitionJson);
         const url = new URL(definition.url);
+        const keyed = (
+          table: { name?: unknown; key?: unknown; columns?: unknown } | null,
+        ) =>
+          typeof table?.name === "string" &&
+          table.name.length > 0 &&
+          Array.isArray(table.key) &&
+          table.key.length > 0 &&
+          (table.columns == null || Array.isArray(table.columns));
         if (
           url.protocol !== "https:" ||
           url.username ||
@@ -11737,9 +11745,8 @@ export function prepare(
           url.pathname !== "/" ||
           url.search ||
           url.hash ||
-          !definition.root?.name ||
-          !Array.isArray(definition.root?.key) ||
-          !definition.root.key.length ||
+          !keyed(definition.root) ||
+          (definition.child != null && !keyed(definition.child)) ||
           !["bearer", "basic"].includes(definition.auth)
         ) {
           return invalid(
@@ -11748,7 +11755,7 @@ export function prepare(
         }
         if (
           !secret ||
-          (definition.auth === "basic" && !/^[^:]+:.+$/.test(secret))
+          (definition.auth === "basic" && !/^[^:]+:.*$/.test(secret))
         )
           return invalid("enter a read-only credential");
         return {
