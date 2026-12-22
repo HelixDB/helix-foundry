@@ -15,6 +15,7 @@ import (
 func TestShopifyPrepare(t *testing.T) {
 	k := newShopifyKind(DefaultEndpoints().Shopify, Guard{})
 	secret := "fake-client-secret-0000"
+	defaultStart := time.Now().UTC().AddDate(-2, 0, 0).Format(time.DateOnly)
 	for _, c := range []struct {
 		name, settings, secret, want, err string
 	}{
@@ -26,6 +27,14 @@ func TestShopifyPrepare(t *testing.T) {
 			want: `{"shop":"acme.myshopify.com"}`},
 		{name: "a Dev Dashboard app", settings: `{"shop":"acme","client_id":" abc123 "}`, secret: " " + secret + " ",
 			want: `{"shop":"acme.myshopify.com","client_id":"abc123"}`},
+		{name: "an explicit history start", settings: `{"shop":"acme","history_start":" 2024-12-01 "}`, secret: shopifyTestToken,
+			want: `{"shop":"acme.myshopify.com","history_start":"2024-12-01"}`},
+		{name: "an invalid history start", settings: `{"shop":"acme","history_start":"2024-02-30"}`, secret: shopifyTestToken,
+			err: "the Shopify sessions history start must be a date"},
+		{name: "before Shopify retains sessions", settings: `{"shop":"acme","history_start":"2022-09-30"}`, secret: shopifyTestToken,
+			err: "the Shopify sessions history start must be a date"},
+		{name: "a future history start", settings: `{"shop":"acme","history_start":"9999-12-31"}`, secret: shopifyTestToken,
+			err: "the Shopify sessions history start must be a date"},
 		{name: "a custom domain", settings: `{"shop":"shop.acme.com"}`, secret: shopifyTestToken, err: "not a custom domain"},
 		{name: "http", settings: `{"shop":"http://acme.myshopify.com"}`, secret: shopifyTestToken, err: "not a custom domain"},
 		{name: "a port", settings: `{"shop":"https://acme.myshopify.com:8443"}`, secret: shopifyTestToken, err: "not a custom domain"},
@@ -55,6 +64,9 @@ func TestShopifyPrepare(t *testing.T) {
 					t.Fatalf("the error names the secret: %v", err)
 				}
 				return
+			}
+			if !strings.Contains(c.want, `"history_start"`) {
+				c.want = strings.TrimSuffix(c.want, "}") + fmt.Sprintf(`,"history_start":%q}`, defaultStart)
 			}
 			if err != nil || string(got) != c.want {
 				t.Fatalf("Prepare = %s, %v; want %s", got, err, c.want)
@@ -601,6 +613,21 @@ func TestShopifyAnswers(t *testing.T) {
 		var limit *RateLimitError
 		if !errors.As(err, &limit) || time.Until(limit.Until) < time.Hour {
 			t.Fatalf("error = %v, want a RateLimitError hours away", err)
+		}
+	})
+	t.Run("ShopifyQL throttle uses its own retry interval", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		c, err := shopifyTestKind(t, s).client(shopifySource(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.scopes = []string{"read_reports"}
+		s.throttled, s.retryAfterSeconds = 1, 180
+		last := shopifyLastCompleteDay(time.Now())
+		err = c.sessions(ctx, last, last, func(string, map[string]any) error { return nil })
+		var limit *RateLimitError
+		if !errors.As(err, &limit) || time.Until(limit.Until) < 179*time.Second || len(s.queries) != 1 {
+			t.Fatalf("error = %v, calls = %d, want a RateLimitError three minutes away after one call", err, len(s.queries))
 		}
 	})
 	t.Run("a store that can't be reached", func(t *testing.T) {

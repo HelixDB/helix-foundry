@@ -2247,6 +2247,17 @@ export function ConnectionForm({
                 onChange={(e) => update("apiKey", e.target.value)}
               />
             </label>
+            <label>
+              Sessions history start (optional)
+              <input
+                type="date"
+                value={form.historyStart}
+                onChange={(e) => update("historyStart", e.target.value)}
+              />
+              <small>
+                Defaults to two years back; only daily sessions use this date.
+              </small>
+            </label>
           </>
         )}
         {form.kind === "google_ads" && (

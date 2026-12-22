@@ -952,6 +952,7 @@ function responseConfig(
       shopify: {
         shop: settings.shopify.shop || "",
         clientId: settings.shopify.clientId || "",
+        historyStart: settings.shopify.historyStart || "",
         apiKey: "",
       },
     };

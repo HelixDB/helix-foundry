@@ -1915,7 +1915,12 @@ describe("testing and creating", () => {
       [prefix, word + "x".repeat(28 - word.length) + "4f2a"].join("_");
     const token = (word = "") => secret(word, "shp" + "at");
     const app = (word = "", shop = "acme") => ({
-      shopify: { shop, clientId: "abc123", apiKey: secret(word) },
+      shopify: {
+        shop,
+        clientId: "abc123",
+        apiKey: secret(word),
+        historyStart: "2024-12-01",
+      },
     });
     const domain =
       "enter the store's myshopify.com domain, such as acme.myshopify.com (Settings › Domains), not a custom domain";
@@ -1985,10 +1990,16 @@ describe("testing and creating", () => {
         shop: " https://admin.shopify.com/store/Acme/orders ",
         clientId: " abc123 ",
         apiKey: ` ${secret()}\n`,
+        historyStart: " 2024-12-01 ",
       },
     });
     expect(all.config).toEqual({
-      shopify: { shop: "acme.myshopify.com", clientId: "abc123", apiKey: "" },
+      shopify: {
+        shop: "acme.myshopify.com",
+        clientId: "abc123",
+        apiKey: "",
+        historyStart: "2024-12-01",
+      },
     });
     expect(all.discovery.unavailable).toEqual([
       expect.stringContaining(
@@ -2034,7 +2045,12 @@ describe("testing and creating", () => {
       tested({ shopify: { shop: "acme.myshopify.com", apiKey: token() } })
         .config,
     ).toEqual({
-      shopify: { shop: "acme.myshopify.com", clientId: "", apiKey: "" },
+      shopify: {
+        shop: "acme.myshopify.com",
+        clientId: "",
+        apiKey: "",
+        historyStart: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      },
     });
 
     const lacking = (word: string) =>
@@ -2107,7 +2123,12 @@ describe("testing and creating", () => {
     const c = create(app(), "Shopify", GLOBEX);
     expect(c.secretHint).toBe("shpss…4f2a");
     expect(c.config).toEqual({
-      shopify: { shop: "acme.myshopify.com", clientId: "abc123", apiKey: "" },
+      shopify: {
+        shop: "acme.myshopify.com",
+        clientId: "abc123",
+        apiKey: "",
+        historyStart: "2024-12-01",
+      },
     });
     syncOf(c.id, GLOBEX);
     vi.advanceTimersByTime(3000);

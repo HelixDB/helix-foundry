@@ -1664,6 +1664,8 @@ export type ShopifyConnectorConfig = {
   // Write-only: the app's Client secret, or the custom app's Admin API
   // access token.
   apiKey?: string;
+  // First UTC day of daily_sessions, YYYY-MM-DD. Blank defaults to two years back.
+  historyStart?: string;
 };
 /**
  * v1KlaviyoConnectorConfig: a Klaviyo account read with a private API key

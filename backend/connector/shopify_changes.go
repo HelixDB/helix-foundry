@@ -29,9 +29,10 @@ var shopifyDeletesCap = 1_000
 // when the order tables were last read in full: without it they hold what
 // Shopify showed of the last 60 days, and the orders kept from before.
 type shopifyCursor struct {
-	Shop      string               `json:"shop"`
-	Tables    map[string]time.Time `json:"tables"`
-	AllOrders bool                 `json:"all_orders"`
+	Shop         string               `json:"shop"`
+	Tables       map[string]time.Time `json:"tables"`
+	AllOrders    bool                 `json:"all_orders"`
+	HistoryStart string               `json:"history_start,omitempty"`
 }
 
 // shopifyCursorAt is the cursor time of a read starting at start.
@@ -44,6 +45,9 @@ func shopifyCursorAt(start time.Time) time.Time {
 // transactions); the store, inventory, locations, discounts and disputes,
 // which are small or move without a date that says so, are read in full.
 func (k *shopifyKind) Capture(_ Source, table string) Capture {
+	if table == shopifySessions {
+		return CaptureCursor
+	}
 	if op, ok := shopifyOpOf(table); ok && op.since != nil {
 		return CaptureCursor
 	}
@@ -61,9 +65,14 @@ func (k *shopifyKind) Start(ctx context.Context, src Source, tables []Table) (St
 		return Start{}, err
 	}
 	cursor := shopifyCursor{Shop: shopifyString(shop["id"]), Tables: map[string]time.Time{}, AllOrders: c.granted("read_all_orders")}
-	since := shopifyCursorAt(time.Now())
+	now := time.Now()
 	for _, t := range tables {
-		cursor.Tables[t.Name] = since
+		if t.Name == shopifySessions {
+			cursor.Tables[t.Name] = shopifyLastCompleteDay(now)
+			cursor.HistoryStart = c.s.HistoryStart
+		} else {
+			cursor.Tables[t.Name] = shopifyCursorAt(now)
+		}
 	}
 	raw, err := json.Marshal(cursor)
 	return Start{Cursor: raw}, err
@@ -104,8 +113,8 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 	if err := json.Unmarshal(cursor, &prev); err != nil || prev.Shop != id {
 		return nil, fmt.Errorf("shopify change cursor of another store or unreadable: %w", ErrCursorExpired)
 	}
-	for _, at := range prev.Tables {
-		if now.Sub(at) > shopifyEventsKept {
+	for table, at := range prev.Tables {
+		if table != shopifySessions && now.Sub(at) > shopifyEventsKept {
 			return nil, fmt.Errorf("shopify change cursor at %s is older than Shopify keeps events: %w", at, ErrCursorExpired)
 		}
 	}
@@ -115,9 +124,30 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 	since := map[string]time.Time{} // each op's, by name: its tables' oldest
 	var oldest time.Time
 	for _, t := range tables {
+		at, held := prev.Tables[t.Name]
+		if t.Name == shopifySessions {
+			last := shopifyLastCompleteDay(now)
+			out.Tables[t.Name] = last
+			out.HistoryStart = c.s.HistoryStart
+			if !held || prev.HistoryStart != out.HistoryStart || at.After(last) || !at.Equal(at.UTC().Truncate(24*time.Hour)) {
+				w.Reset(t.Name, "the daily sessions report needs a new history read")
+				continue
+			}
+			start, err := c.s.sessionsStart(now)
+			if err != nil {
+				return nil, err
+			}
+			first := at.AddDate(0, 0, 1-shopifySessionsOverlap)
+			if first.Before(start) {
+				first = start
+			}
+			if err := c.sessions(ctx, first, last, w.Upsert); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		out.Tables[t.Name] = next
 		op, ok := shopifyOpOf(t.Name)
-		at, held := prev.Tables[t.Name]
 		switch {
 		case !ok || op.since == nil:
 			w.Reset(t.Name, "the table is read in full")

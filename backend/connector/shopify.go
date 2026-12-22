@@ -49,7 +49,7 @@ import (
 // cursor notes whether its full read had the scope (shopifyCursor.AllOrders):
 // once Shopify grants it, the next change read resets the order tables, so
 // they are read in full, every order with them. The scoped ShopifyQL
-// daily_sessions report replaces its two-day UTC snapshot on each full read.
+// daily_sessions reads complete UTC days from the configured history start.
 var (
 	_ PassKind     = (*shopifyKind)(nil)
 	_ ChangeReader = (*shopifyKind)(nil)
@@ -72,9 +72,9 @@ var shopifyShopRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,61}\.myshopify\.com
 // Client secret when ClientID is set, else a custom app's Admin API access
 // token.
 type ShopifySettings struct {
-	// Shop is the store's permanent domain, <name>.myshopify.com, in lower case.
-	Shop     string `json:"shop"`
-	ClientID string `json:"client_id,omitempty"`
+	Shop         string `json:"shop"`
+	ClientID     string `json:"client_id,omitempty"`
+	HistoryStart string `json:"history_start,omitempty"`
 }
 
 // name is the store's name, the domain's first label.
@@ -111,13 +111,19 @@ func (k *shopifyKind) Prepare(src Source) (json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(orEmpty(src.Settings)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&s); err != nil {
-		return nil, invalid("this connector takes a store and, for a Dev Dashboard app, its Client ID")
+		return nil, invalid("this connector takes a store and, for a Dev Dashboard app, its Client ID, plus an optional sessions history start")
 	}
 	shop, err := shopifyShop(s.Shop)
 	if err != nil {
 		return nil, err
 	}
 	s.Shop, s.ClientID = shop, strings.TrimSpace(s.ClientID)
+	s.HistoryStart = strings.TrimSpace(s.HistoryStart)
+	start, err := s.sessionsStart(time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	s.HistoryStart = start.Format(time.DateOnly)
 	secret := strings.TrimSpace(src.Secret)
 	switch {
 	case strings.ContainsFunc(s.ClientID, shopifySpace):
@@ -264,7 +270,8 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	report := shopifySessionsTable()
 	reason := why[report.Name]
 	if reason == "" && !src.ForSync {
-		if err := c.sessions(ctx, func(_ string, row map[string]any) error {
+		last := shopifyLastCompleteDay(time.Now())
+		if err := c.sessions(ctx, last.AddDate(0, 0, -1), last, func(_ string, row map[string]any) error {
 			raw, err := json.Marshal(row)
 			if err == nil {
 				report.Preview = append(report.Preview, raw)
@@ -415,7 +422,12 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		}
 	}
 	if asked[shopifySessions] {
-		if err := c.sessions(ctx, write); err != nil {
+		now := time.Now().UTC()
+		first, err := c.s.sessionsStart(now)
+		if err != nil {
+			return tables, err
+		}
+		if err := c.sessions(ctx, first, shopifyLastCompleteDay(now), write); err != nil {
 			return tables, err
 		}
 	}

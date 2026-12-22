@@ -23,16 +23,52 @@ func shopifySessionsTable() Table {
 	}
 }
 
-// sessions replaces a two-day UTC snapshot, not an accumulating history. The
-// third row is an overflow sentinel: two distinct complete day buckets must fit.
-func (c *shopifyClient) sessions(ctx context.Context, write func(string, map[string]any) error) error {
+// Keep the ShopifyQL complexity and response size bounded independently of
+// the history length. Re-read two completed buckets for late corrections.
+const (
+	shopifySessionsWindow  = 31
+	shopifySessionsOverlap = 2
+)
+
+func shopifyLastCompleteDay(now time.Time) time.Time {
+	return now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)
+}
+
+func (s ShopifySettings) sessionsStart(now time.Time) (time.Time, error) {
+	today := now.UTC().Truncate(24 * time.Hour)
+	if s.HistoryStart == "" {
+		return today.AddDate(-2, 0, 0), nil
+	}
+	start, err := time.Parse(time.DateOnly, s.HistoryStart)
+	// Shopify Analytics has no session metrics before 2022-10-01.
+	if err != nil || s.HistoryStart < "2022-10-01" || start.After(today) {
+		return time.Time{}, invalid("the Shopify sessions history start must be a date from 2022-10-01 to today (UTC), in YYYY-MM-DD format")
+	}
+	return start, nil
+}
+
+func (c *shopifyClient) sessions(ctx context.Context, first, last time.Time, write func(string, map[string]any) error) error {
 	if !c.granted("read_reports") {
 		return refused(nil, "%s", shopifyLacks("read_reports"))
 	}
-	now := time.Now().UTC()
-	first := now.AddDate(0, 0, -2).Format(time.DateOnly)
-	last := now.AddDate(0, 0, -1).Format(time.DateOnly)
-	query := fmt.Sprintf("FROM sessions SHOW sessions TIMESERIES day WITH TIMEZONE 'UTC' SINCE %s UNTIL %s LIMIT 3", first, last)
+	for day := first; !day.After(last); {
+		end := day.AddDate(0, 0, shopifySessionsWindow-1)
+		if end.After(last) {
+			end = last
+		}
+		if err := c.sessionsWindow(ctx, day, end, write); err != nil {
+			return err
+		}
+		day = end.AddDate(0, 0, 1)
+	}
+	return nil
+}
+
+func (c *shopifyClient) sessionsWindow(ctx context.Context, from, until time.Time, write func(string, map[string]any) error) error {
+	first, last := from.Format(time.DateOnly), until.Format(time.DateOnly)
+	days := int(until.Sub(from)/(24*time.Hour)) + 1
+	// An extra row makes truncation or duplicate buckets fail closed.
+	query := fmt.Sprintf("FROM sessions SHOW sessions TIMESERIES day WITH TIMEZONE 'UTC' SINCE %s UNTIL %s LIMIT %d", first, last, days+1)
 	var response struct {
 		ShopifyQL *struct {
 			ParseErrors []string
@@ -58,8 +94,8 @@ func (c *shopifyClient) sessions(ctx context.Context, write func(string, map[str
 		return refused(nil, "Shopify returned no daily sessions report")
 	}
 	data := result.TableData
-	if len(data.Rows) != 2 {
-		return refused(nil, "Shopify returned an incomplete or capped daily sessions report: expected 2 daily buckets, got %d", len(data.Rows))
+	if len(data.Rows) != days {
+		return refused(nil, "Shopify returned an incomplete or capped daily sessions report for %s through %s: expected %d daily buckets, got %d", first, last, days, len(data.Rows))
 	}
 	fields := map[string]string{}
 	for _, col := range data.Columns {
@@ -73,12 +109,14 @@ func (c *shopifyClient) sessions(ctx context.Context, write func(string, map[str
 		day := row["day"]
 		count, err := strconv.ParseInt(row["sessions"], 10, 64)
 		_, duplicate := counts[day]
-		if (day != first && day != last) || duplicate || err != nil || count < 0 {
+		when, dateErr := time.Parse(time.DateOnly, day)
+		if dateErr != nil || when.Format(time.DateOnly) != day || when.Before(from) || when.After(until) || duplicate || err != nil || count < 0 {
 			return refused(nil, "Shopify returned an invalid daily sessions bucket")
 		}
 		counts[day] = count
 	}
-	for _, day := range []string{first, last} {
+	for at := from; !at.After(until); at = at.AddDate(0, 0, 1) {
+		day := at.Format(time.DateOnly)
 		if err := write(shopifySessions, map[string]any{"day": day, "sessions": counts[day]}); err != nil {
 			return err
 		}

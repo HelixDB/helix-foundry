@@ -40,6 +40,8 @@ type shopifyFakeStore struct {
 	reports                     bool
 	reportMode                  string
 	reportCalls                 int
+	reportWindows               [][2]string
+	failReportAt                int
 	mu                          sync.Mutex
 	orders, customers, products map[int]shopifyObject
 	events                      []string // "PRODUCT 3"
@@ -161,14 +163,32 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 				`{"accessScopes":[{"handle":"read_orders"},` + all + `{"handle":"read_customers"},{"handle":"read_products"}]}}`
 		case strings.Contains(q, "shopifyqlQuery"):
 			s.reportCalls++
-			now := time.Now().UTC()
-			day := now.AddDate(0, 0, -2).Format(time.DateOnly)
-			yesterday := now.AddDate(0, 0, -1).Format(time.DateOnly)
-			report := fmt.Sprintf("FROM sessions SHOW sessions TIMESERIES day WITH TIMEZONE 'UTC' SINCE %s UNTIL %s LIMIT 3", day, yesterday)
-			if !s.reports || body.Variables["query"] != report {
+			query, _ := body.Variables["query"].(string)
+			var day, until string
+			var limit int
+			_, scanErr := fmt.Sscanf(query, "FROM sessions SHOW sessions TIMESERIES day WITH TIMEZONE 'UTC' SINCE %s UNTIL %s LIMIT %d", &day, &until, &limit)
+			first, firstErr := time.Parse(time.DateOnly, day)
+			last, lastErr := time.Parse(time.DateOnly, until)
+			if !s.reports || scanErr != nil || firstErr != nil || lastErr != nil || limit < 2 || limit > 32 ||
+				last.Sub(first) != time.Duration(limit-2)*24*time.Hour {
 				t.Errorf("unexpected ShopifyQL request: %v", body.Variables)
+				http.Error(w, "bad report", http.StatusBadRequest)
+				return
 			}
-			rows := fmt.Sprintf(`[{"day":%q,"sessions":"4"},{"day":%q,"sessions":"6"}]`, day, yesterday)
+			s.reportWindows = append(s.reportWindows, [2]string{day, until})
+			var buckets []map[string]string
+			for at := first; !at.After(last); at = at.AddDate(0, 0, 1) {
+				count := "4"
+				if at.Equal(last) {
+					count = "6"
+				}
+				buckets = append(buckets, map[string]string{"day": at.Format(time.DateOnly), "sessions": count})
+			}
+			encoded, _ := json.Marshal(buckets)
+			rows := string(encoded)
+			if s.reportCalls == s.failReportAt {
+				data = `{"shopifyqlQuery":{"parseErrors":["later window failed"],"tableData":null}}`
+			}
 			switch s.reportMode {
 			case "changed":
 				rows = strings.Replace(rows, `"4"`, `"8"`, 1)
@@ -712,9 +732,61 @@ func TestPassWriterKeepUnwritten(t *testing.T) {
 
 func TestShopifySessionsReport(t *testing.T) {
 	s := &shopifyFakeStore{reports: true}
+	f := shopifyFixture(t, "pro", s)
+	f.syncer.MaxRows = 1_000
+	const historyDays = 751
+	start := time.Now().UTC().AddDate(0, 0, -historyDays)
+	f.store.connectors["conn-1"].Config = fmt.Appendf(nil, `{"shop":"acme.myshopify.com","history_start":%q,"tables":["daily_sessions"]}`, start.Format(time.DateOnly))
+	f.run(t, "initial")
+	if f.store.tables["daily_sessions"] == nil {
+		t.Fatal("sync did not publish the daily sessions report")
+	}
+	const table = "daily_sessions"
+	initial := f.snapshotRows(t, table)
+	day := func(offset int) string { return start.AddDate(0, 0, offset).Format(time.DateOnly) }
+	last := historyDays - 1
+	initialCalls := len(s.reportWindows)
+	if len(initial) != historyDays || initialCalls != 25 || s.reportWindows[0] != [2]string{day(0), day(30)} ||
+		s.reportWindows[24] != [2]string{day(744), day(last)} {
+		t.Fatalf("initial report has %d rows, windows = %v; want %d rows across 25 windows", len(initial), s.reportWindows, historyDays)
+	}
+
+	// Simulate a cursor from the day before yesterday without advancing wall time.
+	conn := f.store.connectors["conn-1"]
+	var cursor map[string]json.RawMessage
+	if err := json.Unmarshal(conn.ChangeCursor, &cursor); err != nil {
+		t.Fatal(err)
+	}
+	cursor["tables"] = fmt.Appendf(nil, `{"daily_sessions":%q}`, day(last-1)+"T00:00:00Z")
+	conn.ChangeCursor, _ = json.Marshal(cursor)
+	s.reportMode = "changed"
+	if res := f.run(t, "routine"); res.Mode != model.ConnectorSyncChanges {
+		t.Fatalf("routine mode = %s", res.Mode)
+	}
+	good := f.snapshotRows(t, table)
+	if want := [][2]string{{day(last - 2), day(last)}}; len(good) != historyDays ||
+		!slices.Contains(good, fmt.Sprintf(`{"day":%q,"sessions":8}`, day(last-2))) ||
+		!slices.Equal(s.reportWindows[initialCalls:], want) || !slices.Contains(good, fmt.Sprintf(`{"day":%q,"sessions":4}`, day(0))) {
+		t.Fatalf("routine report has %d rows, windows = %v; want old rows, a corrected overlap bucket and %v", len(good), s.reportWindows[initialCalls:], want)
+	}
+
+	s.failReportAt = s.reportCalls + 2
+	full := newSync("failed-full")
+	full.Mode = model.ConnectorSyncFull
+	stored := string(conn.ChangeCursor)
+	if _, err := f.syncer.Run(context.Background(), full); err == nil || !strings.Contains(err.Error(), "could not parse") {
+		t.Fatalf("later window error = %v", err)
+	}
+	if got := f.snapshotRows(t, table); !slices.Equal(got, good) || string(conn.ChangeCursor) != stored || s.reportCalls != s.failReportAt {
+		t.Fatalf("failed full read changed the last good rows or cursor, or did not reach the later window")
+	}
+}
+
+func TestShopifySessionsReportFailures(t *testing.T) {
+	s := &shopifyFakeStore{reports: true}
 	f := shopifyFixture(t, "free", s)
 	const table = "daily_sessions"
-	f.store.connectors["conn-1"].Config = json.RawMessage(`{"shop":"acme.myshopify.com","tables":["daily_sessions"]}`)
+	f.store.connectors["conn-1"].Config = fmt.Appendf(nil, `{"shop":"acme.myshopify.com","history_start":%q,"tables":["daily_sessions"]}`, time.Now().UTC().AddDate(0, 0, -2).Format(time.DateOnly))
 	f.run(t, "initial")
 	if f.store.tables[table] == nil {
 		t.Fatal("sync did not publish the daily sessions report")

@@ -25,6 +25,7 @@ import type {
   ConvexConnectorConfig,
   NotionConnectorConfig,
   KlaviyoConnectorConfig,
+  ShopifyConnectorConfig,
   MetaAdsConnectorConfig,
   GoogleAdsConnectorConfig,
   AmazonSellerConnectorConfig,
@@ -7479,7 +7480,7 @@ function shopifyShop(typed: string): string {
 // trimmed; and a secret with no space, whose prefix only catches a field
 // swapped (an access token as a Client secret, a Client secret alone).
 function prepareShopify(
-  raw: { shop?: string; clientId?: string; apiKey?: string },
+  raw: ShopifyConnectorConfig,
   workspaceId: string,
 ): Source | SourceError {
   const refuse = invalid(
@@ -7491,6 +7492,20 @@ function prepareShopify(
     // shopify.go's shopifySpace: a space or control character.
     spaced = (t: string) => [...t].some((c) => c <= " " || c === "\x7f");
   if (!shop) return refuse;
+  const today = new Date();
+  const historyStart =
+    String(raw.historyStart || "").trim() || isoDay(yearsBack(today, 2));
+  const date = new Date(`${historyStart}T00:00:00Z`);
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(historyStart) ||
+    isNaN(date.getTime()) ||
+    isoDay(date) !== historyStart ||
+    historyStart < "2022-10-01" ||
+    historyStart > isoDay(today)
+  )
+    return invalid(
+      "the Shopify sessions history start must be a date from 2022-10-01 to today (UTC), in YYYY-MM-DD format",
+    );
   if (spaced(clientId))
     return invalid(
       "the Client ID has a space in it: copy it again from the app's Settings in the Dev Dashboard",
@@ -7516,6 +7531,7 @@ function prepareShopify(
     settings: {
       shopify: {
         shop,
+        historyStart,
         ...(clientId ? { clientId } : {}),
       },
     },

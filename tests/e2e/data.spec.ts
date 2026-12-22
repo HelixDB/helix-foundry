@@ -2464,6 +2464,7 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
     form.getByLabel("Client secret or access token", { exact: true }),
   ).toBeVisible();
   await form.getByLabel("Client ID", { exact: true }).fill("abc123");
+  await form.getByLabel(/^Sessions history start/).fill("2024-12-01");
   const key = form.getByLabel("Client secret", { exact: true });
   const test = () =>
     form.getByRole("button", { name: "Test connection" }).click();
@@ -2496,6 +2497,9 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
   );
+  expect(
+    bodies.some((body) => body.includes('"historyStart":"2024-12-01"')),
+  ).toBe(true);
   for (const body of bodies) expect(body).not.toContain("e2eShopify");
 });
 

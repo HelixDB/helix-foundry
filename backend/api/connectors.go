@@ -928,7 +928,7 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 	case *foundryv1.ConnectorConfig_Shopify:
 		s := k.Shopify
 		name, secret = "shopify", strings.TrimSpace(s.GetApiKey())
-		settings = connector.ShopifySettings{Shop: s.GetShop(), ClientID: s.GetClientId()}
+		settings = connector.ShopifySettings{Shop: s.GetShop(), ClientID: s.GetClientId(), HistoryStart: s.GetHistoryStart()}
 	case *foundryv1.ConnectorConfig_Klaviyo:
 		c := k.Klaviyo
 		name, secret = "klaviyo", strings.TrimSpace(c.GetApiKey())
@@ -1245,7 +1245,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			return nil, err
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{Shopify: &foundryv1.ShopifyConnectorConfig{
-			Shop: s.Shop, ClientId: s.ClientID,
+			Shop: s.Shop, ClientId: s.ClientID, HistoryStart: s.HistoryStart,
 		}}}, nil
 	case "klaviyo":
 		var c connector.KlaviyoSettings

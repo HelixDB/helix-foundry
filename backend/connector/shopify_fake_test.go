@@ -54,7 +54,8 @@ type shopifyStore struct {
 	// statuses answer the next GraphQL calls with these HTTP statuses.
 	statuses []int
 	// throttled answers the next n GraphQL calls THROTTLED.
-	throttled int
+	throttled         int
+	retryAfterSeconds int
 	// restore is the throttle status's restore rate (points a second).
 	restore float64
 
@@ -178,9 +179,9 @@ func (s *shopifyStore) graphql(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.throttled > 0 {
 		s.throttled--
-		_, _ = fmt.Fprintf(w, `{"errors":[{"message":"Throttled","extensions":{"code":"THROTTLED"}}],`+
+		_, _ = fmt.Fprintf(w, `{"errors":[{"message":"Throttled","extensions":{"code":"THROTTLED","retryAfterSeconds":%d}}],`+
 			`"extensions":{"cost":{"requestedQueryCost":50,"actualQueryCost":null,"throttleStatus":`+
-			`{"maximumAvailable":2000,"currentlyAvailable":0,"restoreRate":%g}}}}`, s.restore)
+			`{"maximumAvailable":2000,"currentlyAvailable":0,"restoreRate":%g}}}}`, s.retryAfterSeconds, s.restore)
 		return
 	}
 	data, errs := s.answer(q, body.Variables)

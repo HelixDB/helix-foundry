@@ -158,7 +158,8 @@ type shopifyQueryError struct{ Errors []shopifyGraphQLError }
 type shopifyGraphQLError struct {
 	Message    string `json:"message"`
 	Extensions struct {
-		Code string `json:"code"`
+		Code              string `json:"code"`
+		RetryAfterSeconds int64  `json:"retryAfterSeconds"`
 	} `json:"extensions"`
 }
 
@@ -325,6 +326,12 @@ func (c *shopifyClient) graphql(ctx context.Context, query string, variables map
 				if cost.Throttle.Restore > 0 {
 					need := max(cost.Requested-cost.Throttle.Available, 0) / cost.Throttle.Restore
 					wait = max(wait, time.Duration(math.Ceil(need*1000))*time.Millisecond)
+				}
+				for _, item := range qe.Errors {
+					if item.Extensions.Code == "THROTTLED" && item.Extensions.RetryAfterSeconds > 0 {
+						seconds := min(item.Extensions.RetryAfterSeconds, int64(math.MaxInt32))
+						wait = max(wait, time.Duration(seconds)*time.Second)
+					}
 				}
 				seconds := strconv.FormatInt(int64(math.Ceil(wait.Seconds())), 10)
 				if attempt >= maxRetries || longWait(ctx, seconds) {
