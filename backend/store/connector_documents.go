@@ -46,6 +46,16 @@ ON DUPLICATE KEY UPDATE name=VALUES(name), description=VALUES(description)`,
 	return id, err
 }
 
+// SetConnectorDocumentsOverCap records the last full read's excess only
+// while the worker holds a sync of the connector that owns this live set.
+func (s *mysqlDB) SetConnectorDocumentsOverCap(ctx context.Context, workspaceID, setID string, count int64, syncID, workerID string) error {
+	return s.withConnectorSyncLease(ctx, syncID, workerID, func(tx *sql.Tx) error {
+		return execOrNotFound(ctx, tx, `UPDATE foundry_document_sets
+SET over_cap=? WHERE id=? AND workspace_id=? AND live_key=1
+AND connector_id=(SELECT connector_id FROM connector_syncs WHERE id=?)`, count, setID, workspaceID, syncID)
+	})
+}
+
 // ListConnectorDocuments returns a page of a connector set's live index:
 // its uploaded documents whose external id sorts after after ("" for the
 // first page), by external id, at most limit, each with its time at the

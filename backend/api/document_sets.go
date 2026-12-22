@@ -355,7 +355,7 @@ func (s *Service) foundryDocumentSetProtos(ctx context.Context, workspaceID stri
 		}
 		c := &foundryv1.FoundryDocumentSetConnector{
 			ConnectorId: owner.ConnectorID, Stream: owner.Stream, MaxDocuments: int32(cfg.Documents.MaxPerStream), ConnectorName: owner.ConnectorName,
-			ConnectorKind: owner.ConnectorKind,
+			ConnectorKind: owner.ConnectorKind, OverCap: owner.OverCap,
 		}
 		if foundrymodel.TakesPieces(owner.ConnectorKind) {
 			c.MaxDocuments = int32(cfg.Events.MaxExtracted)

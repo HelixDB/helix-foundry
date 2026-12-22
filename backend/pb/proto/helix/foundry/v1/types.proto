@@ -2159,6 +2159,9 @@ message FoundryDocumentSetConnector {
   // starts, and a sync a person starts still writes them. False for a set
   // without an allowance.
   bool paused = 8;
+  // Documents the last full read of this stream offered past its limit.
+  // A sync of changes leaves this count alone.
+  int64 over_cap = 9;
 }
 
 // FoundryDocumentSetReader is an ontology that reads a document set.

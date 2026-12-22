@@ -400,7 +400,7 @@ func TestFoundryDocumentSetRPCs(t *testing.T) {
 		s, store, _ := foundryService(t)
 		s.deps.Cfg.Foundry.Documents.MaxPerStream = 250
 		store.sets = append(store.sets, &foundrymodel.FoundryDocumentSet{ID: "set-notes", WorkspaceID: "ws-1", Name: "Notes",
-			Owner: &foundrymodel.FoundryDocumentSetOwner{ConnectorID: "conn-1", ConnectorName: "Team Granola", Stream: "notes"}})
+			Owner: &foundrymodel.FoundryDocumentSetOwner{ConnectorID: "conn-1", ConnectorName: "Team Granola", Stream: "notes", OverCap: 37}})
 		at := time.Date(2026, 10, 1, 9, 30, 0, 0, time.UTC)
 		store.documents = append(store.documents,
 			&foundrymodel.FoundryDocument{ID: "note-1", WorkspaceID: "ws-1", SetID: "set-notes", Name: "Standup", Status: foundrymodel.FoundryDocumentUploaded,
@@ -414,7 +414,7 @@ func TestFoundryDocumentSetRPCs(t *testing.T) {
 		if err != nil || len(sets.GetSets()) != 2 {
 			t.Fatalf("sets = (%v, %v)", sets, err)
 		}
-		want := &foundryv1.FoundryDocumentSetConnector{ConnectorId: "conn-1", Stream: "notes", MaxDocuments: 250, ConnectorName: "Team Granola"}
+		want := &foundryv1.FoundryDocumentSetConnector{ConnectorId: "conn-1", Stream: "notes", MaxDocuments: 250, ConnectorName: "Team Granola", OverCap: 37}
 		if general, notes := sets.GetSets()[0], sets.GetSets()[1]; general.GetConnector() != nil || !proto.Equal(notes.GetConnector(), want) ||
 			notes.GetName() != "Notes" {
 			t.Fatalf("General's connector = %v, Notes' = %v (%q), want none and %v", general.GetConnector(), notes.GetConnector(), notes.GetName(), want)

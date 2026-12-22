@@ -1520,6 +1520,18 @@ export function setHolding(s: FoundryDocumentSet) {
   return max ? `${held} of ${formatNumber(max)}` : held;
 }
 
+/** A change sync can take a set past its limit without dropping anything.
+ * Only the last full read can say how many documents it left out. */
+export function setLimitNotice(s: FoundryDocumentSet, held = s.documents || 0) {
+  const over = Number(s.connector?.overCap || 0),
+    max = s.connector?.maxDocuments;
+  if (over > 0) {
+    const limit = max ? ` (current limit ${formatNumber(max)})` : "";
+    return `Last full sync left out ${plural(over, "document")}${limit}`;
+  }
+  return max && held >= max ? `Keeps the newest ${formatNumber(max)}` : "";
+}
+
 // ---------------------------------------------------------------- Catalog
 
 /**

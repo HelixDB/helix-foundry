@@ -79,7 +79,8 @@ type documents struct {
 // stream is one on stream of the sync.
 type stream struct {
 	connector.Stream
-	setID string
+	setID   string
+	overCap int64 // last full read, kept across change reads and pauses
 	// key is the column of its table's rows that holds a document's external id.
 	key string
 	// held is the set's live index by external id, kept as each flush publishes.
@@ -199,7 +200,7 @@ func (r *run) openDocuments(ctx context.Context, tables []connector.Table) (*doc
 			return nil, d.fail(&connector.DocumentError{Stream: s.Name, Reason: problem})
 		}
 		st := &stream{Stream: s, key: tables[i].PrimaryKey[0]}
-		if st.setID, err = d.ensure(ctx, s); err != nil {
+		if err := d.ensure(ctx, st); err != nil {
 			return nil, err
 		}
 		if st.held, err = d.index(ctx, st.setID); err != nil {
@@ -282,12 +283,17 @@ func (d *documents) catchUp() bool {
 	return false
 }
 
-// ensure returns the id of s's set, writing it only when it has none or
-// the stream's title or description changed.
-func (d *documents) ensure(ctx context.Context, s connector.Stream) (string, error) {
+// ensure fills in the stream's set id and last count, writing the set only
+// when it has none or the stream's title or description changed.
+func (d *documents) ensure(ctx context.Context, s *stream) error {
 	for _, set := range d.sets {
-		if set.Owner.Stream == s.Name && set.Name == s.Title && set.Description == s.Description {
-			return set.ID, nil
+		if set.Owner.Stream != s.Name {
+			continue
+		}
+		s.overCap = set.Owner.OverCap
+		if set.Name == s.Title && set.Description == s.Description {
+			s.setID = set.ID
+			return nil
 		}
 	}
 	setID, err := d.r.s.DB.EnsureConnectorDocumentSet(ctx, &model.FoundryDocumentSet{
@@ -295,9 +301,10 @@ func (d *documents) ensure(ctx context.Context, s connector.Stream) (string, err
 		Owner: &model.FoundryDocumentSetOwner{ConnectorID: d.r.sync.ConnectorID, Stream: s.Name},
 	}, d.r.sync.ID, leaseOwner(d.r.sync))
 	if err != nil {
-		return "", published(err, "keep the "+s.Name+" document set")
+		return published(err, "keep the "+s.Name+" document set")
 	}
-	return setID, nil
+	s.setID = setID
+	return nil
 }
 
 // index reads a set's live index, a page at a time.
@@ -720,6 +727,18 @@ func (d *documents) finish(ctx context.Context, table string, key []string, pair
 		}
 		if err := d.remove(ctx, s, gone); err != nil {
 			return err
+		}
+		if s.reading == readingFull && s.pause != paused {
+			// Count offers, not the size of the set: a document within the
+			// limit may have failed to download or been too large to keep.
+			over := int64(max(0, s.offers-cmp.Or(s.Keep.Newest(), d.r.s.MaxPerStream)))
+			if over != s.overCap {
+				sync := d.r.sync
+				if err := d.r.s.DB.SetConnectorDocumentsOverCap(ctx, sync.WorkspaceID, s.setID, over, sync.ID, leaseOwner(sync)); err != nil {
+					return d.fail(published(err, "record documents past the "+s.Name+" limit"))
+				}
+				s.overCap = over
+			}
 		}
 		if s.pause == catchingUp && s.reading == readingFull {
 			sync := d.r.sync

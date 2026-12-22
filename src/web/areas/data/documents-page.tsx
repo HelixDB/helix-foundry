@@ -22,6 +22,7 @@ import {
 import { FORMAT_NAMES, readersText, setLabel } from "../documents/model";
 import { SetDialog, useOntologyNames } from "../documents/sets";
 import { connectorsQuery } from "./data-api";
+import { setLimitNotice } from "./model";
 import { useDataUpload } from "./upload";
 
 // /data/documents: the workspace's document sets, those people made, then
@@ -128,6 +129,7 @@ export function DocumentsPage() {
               const label = setLabel(s),
                 held =
                   s.documents ?? docs.filter((d) => d.setId === s.id).length,
+                limit = setLimitNotice(s, held),
                 readers = s.readBy || [],
                 kind = connectors.data?.connectors?.find(
                   (c) => c.id === s.connector?.connectorId,
@@ -147,7 +149,7 @@ export function DocumentsPage() {
                   <span className="dt-set-text">
                     <strong>{label}</strong>
                     <span title={s.description || undefined}>
-                      {plural(held, "document")} ·{" "}
+                      {plural(held, "document")} · {limit && `${limit} · `}
                       {readersText(label, readers, name)}
                       {s.description ? ` ${s.description}` : ""}
                     </span>

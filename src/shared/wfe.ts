@@ -3591,6 +3591,8 @@ export type DocumentSetConnector = {
   // A sync of changes may add past it until the next one, except in an API
   // source's set, which never holds more.
   maxDocuments?: number;
+  // int64: documents offered past the limit on the stream's last full read.
+  overCap?: string;
   // The connector's name when the set was read.
   connectorName?: string;
   // The connector's kind (granola, events); it never changes.

@@ -14055,6 +14055,11 @@
         "paused": {
           "type": "boolean",
           "description": "Whether the set's syncs write no documents now: it holds some, and work\nno person started can spend no more extracting it this UTC month (its\nallowance, its workspace's for all its API sources, or the workspace's\nmonth's share for such work is spent). The graph keeps the pieces it\nextracted; the newest wait for next month, or for a load a person\nstarts, and a sync a person starts still writes them. False for a set\nwithout an allowance."
+        },
+        "overCap": {
+          "type": "string",
+          "format": "int64",
+          "description": "Documents the last full read of this stream offered past its limit.\nA sync of changes leaves this count alone."
         }
       },
       "description": "FoundryDocumentSetConnector is the connector and stream a set holds the\ndocuments of: one set per connector and stream, for as long as the\nconnector lives. The set and its documents are the connector's: changing\nor deleting the set, and uploading, moving or deleting its documents, is\nFAILED_PRECONDITION; what it holds changes with the connection's\nsettings. Its name is the stream's title (\"Notes\"), and the user calls it\n\"\u003cconnector_name\u003e / \u003cname\u003e\". It takes no place among the workspace's\ndocument sets or their names, and its documents none in the workspace's\nuploads; a generation's pick of sets counts it."
