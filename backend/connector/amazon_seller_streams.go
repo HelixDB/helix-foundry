@@ -12,7 +12,7 @@ import (
 
 // The amazon_seller kind's optional tables (settings.extra_tables): a flat
 // table of every transaction's fee breakdowns, and report streams Amazon
-// builds for fees, storage, reimbursements, removals, stranded inventory,
+// builds for fees, storage, inventory, reimbursements, removals,
 // replacements and the seller's service metrics. None is read until the
 // owner chooses it, so a connector that chooses none asks Amazon for no
 // more than before.
@@ -30,7 +30,8 @@ import (
 //
 // Each chosen stream adds its reports to every full read, at Amazon's pace
 // of about one a minute: report_months a dated stream and one a snapshot
-// stream (amazonFirstReadWarning counts them). The breakdowns read no
+// stream (the inventory ledger needs its own set per marketplace;
+// amazonFirstReadWarning counts them). The breakdowns read no
 // report: they read Finances' listTransactions a second time, whose quota
 // is its own.
 
@@ -47,6 +48,7 @@ const (
 
 const (
 	amazonFeePreview        = "GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA"
+	amazonLedger            = "GET_LEDGER_SUMMARY_VIEW_DATA"
 	amazonStorageFees       = "GET_FBA_STORAGE_FEE_CHARGES_DATA"
 	amazonLongTermStorage   = "GET_FBA_FULFILLMENT_LONGTERM_STORAGE_FEE_CHARGES_DATA"
 	amazonStorageOverage    = "GET_FBA_OVERAGE_FEE_CHARGES_DATA"
@@ -126,6 +128,19 @@ func (r *amazonRead) streamSpecs(t amazonTable, from, now time.Time) []amazonRep
 		return []amazonReportSpec{spec}
 	}
 	var specs []amazonReportSpec
+	if t.report == amazonLedger {
+		// A day closes at midnight UTC. createReport sends the inclusive
+		// last second. Ask separately so each row has a known marketplace,
+		// even when two marketplaces hold stock in the same country.
+		end := now.UTC().Truncate(24 * time.Hour)
+		first := maxTime(amazonMonthOf(from), r.historyStart.UTC().Truncate(24*time.Hour))
+		for _, m := range amazonMonths(first, end) {
+			for _, id := range r.ids() {
+				specs = append(specs, amazonReportSpec{Type: t.report, Marketplaces: []string{id}, Start: maxTime(first, m[0]), End: m[1]})
+			}
+		}
+		return specs
+	}
 	for _, m := range amazonMonths(from, now) {
 		specs = append(specs, amazonReportSpec{Type: t.report, Marketplaces: r.ids(), Start: m[0], End: m[1]})
 	}
@@ -136,9 +151,26 @@ func (r *amazonRead) streamSpecs(t amazonTable, from, now time.Time) []amazonRep
 // month, each key once.
 func (r *amazonRead) stream(ctx context.Context, t amazonTable, from, now time.Time, write func(map[string]any) error) error {
 	dedupe, ids := amazonDedupe(t.key, write), r.ids()
-	return r.client.reports(ctx, r.streamSpecs(t, from, now), func(spec amazonReportSpec, row map[string]any) error {
+	specs := r.streamSpecs(t, from, now)
+	type ledgerDay struct {
+		market, date string
+	}
+	seen := map[ledgerDay]bool{}
+	err := r.client.reports(ctx, specs, func(spec amazonReportSpec, row map[string]any) error {
+		if spec.Type == amazonLedger {
+			date, ok := amazonLedgerDate(amazonString(row["date"]), spec)
+			if !ok {
+				return refused(nil, "Amazon's inventory ledger for %s has a missing or invalid day in %s; Helix will retry", spec.Marketplaces[0], spec)
+			}
+			market := spec.Marketplaces[0]
+			if id := amazonString(row["marketplace_id"]); id != "" && id != market {
+				return refused(nil, "Amazon's inventory ledger for %s includes another marketplace; Helix will retry", market)
+			}
+			row["marketplace_id"], row["date"] = market, date
+			seen[ledgerDay{market, date}] = true
+		}
 		if t.span == amazonMonthly {
-			row["month"] = spec.Start.Format(time.DateOnly)
+			row["month"] = amazonMonthOf(spec.Start).Format(time.DateOnly)
 		}
 		if m, ok := row["marketplace_id"].(string); ok && !slices.Contains(ids, m) {
 			return nil // a marketplace the connector doesn't read
@@ -150,6 +182,32 @@ func (r *amazonRead) stream(ctx context.Context, t amazonTable, from, now time.T
 		}
 		return dedupe(spec, row)
 	})
+	if err != nil || t.report != amazonLedger {
+		return err
+	}
+	// A cancelled report, an empty document and an omitted day all leave
+	// a gap. Don't commit an incomplete replacement or advance the cursor.
+	for _, spec := range specs {
+		for day := spec.Start; day.Before(spec.End); day = day.AddDate(0, 0, 1) {
+			key := ledgerDay{spec.Marketplaces[0], day.Format(time.DateOnly)}
+			if !seen[key] {
+				return refused(nil, "Amazon's inventory ledger for %s is incomplete: no rows for %s; check the history start and report months", key.market, key.date)
+			}
+		}
+	}
+	return nil
+}
+
+// amazonLedgerDate gives the same day one key across report formats.
+// A report spans at most one calendar month, so its bounds distinguish
+// month-first and day-first dates without guessing from the marketplace.
+func amazonLedgerDate(raw string, spec amazonReportSpec) (string, bool) {
+	for _, layout := range []string{time.DateOnly, "1/2/2006", "2/1/2006", "1/2/06", "2/1/06", "1-2-2006", "2-1-2006", "2.1.2006"} {
+		if day, err := time.Parse(layout, raw); err == nil && !day.Before(spec.Start) && day.Before(spec.End) {
+			return day.Format(time.DateOnly), true
+		}
+	}
+	return "", false
 }
 
 // replacementsServed is whether Amazon serves the replacements report to

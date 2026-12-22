@@ -1668,6 +1668,13 @@ db.createUser({
         months before as first read, so each one ticked adds a few reports, and
         a few minutes, to every full read.
       </li>
+      <li>
+        The FBA inventory ledger asks for a separate report per marketplace each
+        month. It shows opening stock, movements and closing stock for each
+        completed UTC day by country, FNSKU, merchant SKU and disposition. If
+        Amazon leaves out a day, the read fails. Check the history start and
+        report months if the range predates your inventory.
+      </li>
     </ol>
   ),
   snowflake: () => (

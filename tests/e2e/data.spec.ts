@@ -2627,6 +2627,10 @@ test("connects an Amazon seller with a private app's credentials, keeping the pa
     /^financial_event_groups: /,
     /^settlement_lines: /,
   ]);
+  const ledger = form.getByRole("checkbox", { name: /^FBA inventory ledger/ });
+  await expect(ledger).not.toBeChecked();
+  await ledger.check();
+  await form.getByLabel("Months of monthly reports (optional)").fill("2");
   await refreshToken.fill(token("e2eAmazonToken"));
   await test();
   await form.getByRole("button", { name: /^Connect and sync/ }).click();

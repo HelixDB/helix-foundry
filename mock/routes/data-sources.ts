@@ -9662,6 +9662,20 @@ const amazonTables: {
   ...(
     [
       ["fba_fee_estimates", ["sku", "amazon_store"], "snapshot", 96],
+      [
+        "fba_inventory_ledger",
+        [
+          "marketplace_id",
+          "date",
+          "location",
+          "fnsku",
+          "msku",
+          "disposition",
+          "store",
+        ],
+        "dated",
+        4500,
+      ],
       ["storage_fees", ["month", "fnsku", "fulfillment_center"], "dated", 240],
       [
         "long_term_storage_fees",
@@ -9729,6 +9743,7 @@ const amazonForeignKeys: Record<string, ConnectorForeignKey[]> = {
     [
       "order_items",
       "fba_inventory",
+      "fba_inventory_ledger",
       "listings",
       "catalog_items",
       "sales_traffic_daily",
@@ -9983,7 +9998,11 @@ function discoverAmazonSeller(
   let reports = 0;
   for (const t of amazonTables) {
     if (!ok.has(t.name)) continue;
-    if (t.optional === "dated") reports += streamMonths;
+    if (t.name === "fba_inventory_ledger")
+      reports +=
+        markets.length *
+        Math.max(0, streamMonths - (now.getUTCDate() === 1 ? 1 : 0));
+    else if (t.optional === "dated") reports += streamMonths;
     else if (t.optional === "snapshot") reports += 1;
     else if (t.windowDays) reports += Math.ceil(days / t.windowDays);
     else if (t.name === "listings" || t.name === "catalog_items")

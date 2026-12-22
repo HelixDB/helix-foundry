@@ -10069,7 +10069,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Optional tables to read, none by default: transaction_breakdowns\n(each transaction's fees and charges, a row each), the FBA report\nstreams fba_fee_estimates, storage_fees, long_term_storage_fees,\nstorage_overage_fees, reimbursements, removal_orders,\nremoval_shipments, stranded_inventory and replacements (North America\nand India), and the Selling Partner Insights streams seller_feedback\nand seller_performance. Each report stream adds reports to every full\nread, at Amazon's pace of about one a minute."
+          "description": "Optional tables to read, none by default: transaction_breakdowns\n(each transaction's fees and charges, a row each), the FBA report\nstreams fba_fee_estimates, fba_inventory_ledger (daily by country,\none report a month per marketplace), storage_fees, long_term_storage_fees,\nstorage_overage_fees, reimbursements, removal_orders,\nremoval_shipments, stranded_inventory and replacements (North America\nand India), and the Selling Partner Insights streams seller_feedback\nand seller_performance. Each report stream adds reports to every full\nread, at Amazon's pace of about one a minute."
         },
         "reportMonths": {
           "type": "integer",

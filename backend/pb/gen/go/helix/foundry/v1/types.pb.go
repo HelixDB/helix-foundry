@@ -7447,7 +7447,8 @@ type AmazonSellerConnectorConfig struct {
 	HistoryStart string `protobuf:"bytes,6,opt,name=history_start,json=historyStart,proto3" json:"history_start,omitempty"`
 	// Optional tables to read, none by default: transaction_breakdowns
 	// (each transaction's fees and charges, a row each), the FBA report
-	// streams fba_fee_estimates, storage_fees, long_term_storage_fees,
+	// streams fba_fee_estimates, fba_inventory_ledger (daily by country,
+	// one report a month per marketplace), storage_fees, long_term_storage_fees,
 	// storage_overage_fees, reimbursements, removal_orders,
 	// removal_shipments, stranded_inventory and replacements (North America
 	// and India), and the Selling Partner Insights streams seller_feedback

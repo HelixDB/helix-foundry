@@ -2475,6 +2475,7 @@ describe("credential forms", () => {
     expect(AMAZON_OPTIONAL_TABLES.map(([t]) => t)).toEqual([
       "transaction_breakdowns",
       "fba_fee_estimates",
+      "fba_inventory_ledger",
       "storage_fees",
       "long_term_storage_fees",
       "storage_overage_fees",
@@ -2486,6 +2487,7 @@ describe("credential forms", () => {
       "seller_feedback",
       "seller_performance",
     ]);
+    expect(amazonDated("fba_inventory_ledger")).toBe(true);
     expect(amazonDated("storage_fees")).toBe(true);
     expect(amazonDated("seller_performance")).toBe(false);
     expect(amazonDated("transaction_breakdowns")).toBe(false);

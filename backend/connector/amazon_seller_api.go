@@ -589,6 +589,7 @@ var amazonReportRoles = map[string][]string{
 	amazonMerchantReturns:   {amazonRoleOrders},
 	amazonListings:          {amazonRoleListing, amazonRoleOrders, amazonRolePricing},
 	amazonFeePreview:        {amazonRoleFulfillment},
+	amazonLedger:            {amazonRoleFulfillment},
 	amazonStorageFees:       {amazonRoleFulfillment},
 	amazonLongTermStorage:   {amazonRoleFulfillment},
 	amazonStorageOverage:    {amazonRoleFulfillment},
@@ -647,6 +648,10 @@ func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, ea
 // createReport asks Amazon to build spec's report and returns its id.
 func (c *amazonClient) createReport(ctx context.Context, spec amazonReportSpec) (string, error) {
 	body := map[string]any{"reportType": spec.Type, "marketplaceIds": spec.Marketplaces}
+	if spec.Type == amazonLedger {
+		// Without both options the Summary View defaults to monthly totals.
+		body["reportOptions"] = map[string]string{"aggregateByLocation": "COUNTRY", "aggregatedByTimePeriod": "DAILY"}
+	}
 	if !spec.Start.IsZero() {
 		body["dataStartTime"], body["dataEndTime"] = amazonTime(spec.Start), amazonTime(spec.End.Add(-time.Second))
 	}
