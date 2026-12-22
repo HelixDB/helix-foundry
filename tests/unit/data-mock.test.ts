@@ -398,7 +398,11 @@ describe("testing and creating", () => {
       call("PATCH", `${base()}/connectors/${id}`, {
         config: { ...restConfig(definition, credential), ...more },
       });
-    const { id } = create(restConfig(helpdesk));
+    const { id, config } = create(restConfig(helpdesk));
+    // Given back indented, as the backend gives it, to be edited by hand.
+    expect(config).toEqual({
+      rest: { definitionJson: JSON.stringify(helpdesk, null, 2) },
+    });
     for (const moved of [{ url: "https://other.example" }, { auth: "basic" }])
       expect(refusal(edit(id, { ...helpdesk, ...moved })).status).toBe(400);
     expect(

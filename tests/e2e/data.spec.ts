@@ -2480,6 +2480,10 @@ test("a REST source that changes mid-read keeps its schedule, and a windowed one
   await expect(edit).toContainText(
     "only its request_limit and the window’s days can change",
   );
+  // The stored definition reads as a person writes one.
+  await expect(edit.getByLabel("REST definition (JSON)")).toHaveValue(
+    JSON.stringify(JSON.parse(definition(7)), null, 2),
+  );
   await edit
     .getByLabel("REST definition (JSON)")
     .fill(definition(7, "/archive"));

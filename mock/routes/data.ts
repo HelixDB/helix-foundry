@@ -968,7 +968,16 @@ function responseConfig(
     };
   if ("apollo" in settings) return { apollo: { apiKey: "" } };
   if ("rest" in settings)
-    return { rest: { definitionJson: settings.rest.definitionJson } };
+    // Indented, as rest.go's RESTDefinition writes it.
+    return {
+      rest: {
+        definitionJson: JSON.stringify(
+          JSON.parse(settings.rest.definitionJson || "{}"),
+          null,
+          2,
+        ),
+      },
+    };
   if ("convex" in settings)
     return { convex: { apiKey: "", tables: [], ...settings.convex } };
   if ("shopify" in settings)
