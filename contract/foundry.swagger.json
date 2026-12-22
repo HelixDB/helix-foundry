@@ -10589,9 +10589,12 @@
         "clay": {
           "$ref": "#/definitions/v1ClayConnectorConfig"
         },
+        "rest": {
+          "$ref": "#/definitions/v1RESTConnectorConfig"
+        },
         "excludedTables": {
           "$ref": "#/definitions/v1ConnectorExcludedTables",
-          "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source, a Clay source or a SharePoint Server connection, nor\nSlack through Helix's Slack app): never read nor stored, and the next\nsync drops what a table held, with the documents written from it, and\nowes a refresh due now of each ontology with refresh on whose current\nload reads it, which takes its records out; one with refresh off keeps\nthem until its next load. Each name is one the connection's test lists, readable or not, or\none it leaves out already; at least one listed table stays. Tables only:\na table's columns can't be left out. On an update, unset keeps what is\nstored; set, even empty, replaces it, and a Slack connection's switch to\nHelix's Slack app clears it. A sign-in's start refuses it: leave tables\nout once it is connected."
+          "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source, a Clay source or a SharePoint Server connection, nor\nSlack through Helix's Slack app, nor a declarative REST connection): never read nor stored, and the next\nsync drops what a table held, with the documents written from it, and\nowes a refresh due now of each ontology with refresh on whose current\nload reads it, which takes its records out; one with refresh off keeps\nthem until its next load. Each name is one the connection's test lists, readable or not, or\none it leaves out already; at least one listed table stays. Tables only:\na table's columns can't be left out. On an update, unset keeps what is\nstored; set, even empty, replaces it, and a Slack connection's switch to\nHelix's Slack app clears it. A sign-in's start refuses it: leave tables\nout once it is connected."
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -10664,7 +10667,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, sevdesk, dealhub, apollo, clay or\nevents."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, sevdesk, dealhub, apollo, rest, clay or\nevents."
         },
         "displayName": {
           "type": "string"
@@ -19630,6 +19633,20 @@
           "$ref": "#/definitions/v1FoundrySlackLinkRefusal"
         }
       }
+    },
+    "v1RESTConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "definitionJson": {
+          "type": "string",
+          "description": "A non-secret JSON definition (origin, auth mode, root table, optional\nchild and date window). See the REST API connector guide."
+        },
+        "credential": {
+          "type": "string",
+          "description": "A read-only bearer token or basic username:password. Write-only."
+        }
+      },
+      "description": "RESTConnectorConfig reads JSON from one public HTTPS origin."
     },
     "v1ReadFoundryGraphResponse": {
       "type": "object",

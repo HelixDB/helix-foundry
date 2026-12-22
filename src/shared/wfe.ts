@@ -1144,6 +1144,7 @@ export type ConnectorKindName =
   | "sevdesk"
   | "dealhub"
   | "apollo"
+  | "rest"
   | "clay";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
@@ -1950,6 +1951,7 @@ export type ConnectorConfig = (
   | { redshift: RedshiftConnectorConfig }
   | { databricks: DatabricksConnectorConfig }
   | { sapHana: SapHanaConnectorConfig }
+  | { rest: { definitionJson?: string; credential?: string } }
   | { convex: ConvexConnectorConfig }
   | { shopify: ShopifyConnectorConfig }
   | { klaviyo: KlaviyoConnectorConfig }

@@ -2376,6 +2376,38 @@ test("connects MongoDB from a connection string, keeping its password apart", as
   for (const body of bodies) expect(body).not.toContain("e2eMongoSecret");
 });
 
+test("connects a public REST source without returning its credential", async ({
+  page,
+}) => {
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await pickKind(page, "REST API");
+  const form = addData(page);
+  await form.getByLabel("REST definition (JSON)").fill(
+    JSON.stringify({
+      url: "https://helpdesk.example",
+      auth: "bearer",
+      root: { name: "tickets", path: "/tickets", rows: "data", key: ["id"] },
+    }),
+  );
+  const credential = form.getByLabel("Read-only credential");
+  await credential.fill("e2eSyntheticReadToken");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await form
+    .getByRole("button", { name: "Connect and sync", exact: true })
+    .click();
+  await expect(header(page)).toContainText("https://helpdesk.example");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByText("tickets", { exact: true }).first(),
+  ).toBeVisible();
+  for (const body of bodies)
+    expect(body).not.toContain("e2eSyntheticReadToken");
+});
+
 test("connects a Convex deployment with a deploy key and the tables chosen", async ({
   page,
 }) => {

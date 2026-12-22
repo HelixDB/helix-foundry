@@ -46,6 +46,7 @@ import {
   canLeaveTablesOut,
   cdcMethod,
   convexHost,
+  restTarget,
   exclusionChoices,
   exclusionProblem,
   leftOutTables,
@@ -655,6 +656,12 @@ export function ConnectionForm({
       !!storedConvex &&
       convexHost(form.deploymentUrl) !==
         convexHost(storedConvex.deploymentUrl || "");
+  const restMoved =
+    form.kind === "rest" &&
+    stored &&
+    "rest" in stored &&
+    JSON.stringify(restTarget(form.definitionJson)) !==
+      JSON.stringify(restTarget(stored.rest.definitionJson || ""));
   // A Shopify secret is one app's on one store: another store or app takes
   // its own.
   const storedShopify =
@@ -694,6 +701,7 @@ export function ConnectionForm({
       (form.kind === "slack" && storedApp) ||
       databricksMoved ||
       convexMoved ||
+      restMoved ||
       shopifyMoved ||
       amazonMoved,
     // An OAuth grant's parts go together: once one is set, all are needed.
@@ -2157,6 +2165,40 @@ export function ConnectionForm({
             onChange={change}
           />
         )}
+        {form.kind === "rest" && (
+          <>
+            <label className="span2">
+              REST definition (JSON)
+              <textarea
+                autoComplete="off"
+                spellCheck={false}
+                required
+                placeholder={
+                  '{"url":"https://api.example.com","auth":"bearer","root":{"name":"tickets","path":"/tickets","rows":"data","key":["id"]}}'
+                }
+                value={form.definitionJson}
+                onChange={(e) => update("definitionJson", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Read-only credential
+              <input
+                type="password"
+                autoComplete="new-password"
+                required={!!credentialRequired}
+                placeholder={
+                  secretHint && !restMoved
+                    ? "Leave blank to keep the stored credential"
+                    : "Bearer token or username:password"
+                }
+                {...keyFocus}
+                value={form.apiKey}
+                onChange={(e) => update("apiKey", e.target.value)}
+              />
+            </label>
+          </>
+        )}
+
         {form.kind === "convex" && (
           <>
             <label className="span2">

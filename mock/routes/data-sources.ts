@@ -324,6 +324,7 @@ export const kinds: MockKind[] = [
   { name: "sevdesk", displayName: "sevdesk", requiresPro: false },
   { name: "dealhub", displayName: "DealHub", requiresPro: false },
   { name: "apollo", displayName: "Apollo", requiresPro: false },
+  { name: "rest", displayName: "REST API", requiresPro: true },
   { name: "clay", displayName: "Clay", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
@@ -10826,6 +10827,27 @@ const apolloScopes: Record<string, string> = {
 // lacks the tasks and outreach emails endpoints, "big" a team with more
 // contacts than one search shows, and "lowbudget" one with 40 of the day's
 // 600 requests left.
+// Mock only: no outbound requests; the fixture has one row per table.
+function restTables(definitionJson = "{}") {
+  const { root, child } = JSON.parse(definitionJson);
+  const primaryKey = child
+    ? root.key.map((key: string) => "parent_" + key)
+    : [];
+  return [
+    object(root.name, root.key, root.columns || root.key, 1),
+    ...(child
+      ? [
+          object(
+            child.name,
+            [...primaryKey, ...child.key],
+            [...primaryKey, ...(child.columns || child.key)],
+            1,
+          ),
+        ]
+      : []),
+  ];
+}
+
 function discoverApollo(secret: string): ConnectorDiscovery | SourceError {
   if (secret.includes("deactivated"))
     return invalid(
@@ -11703,6 +11725,42 @@ export function prepare(
         workspaceId,
       };
     }
+    case "rest": {
+      const secret = String(raw.credential || "");
+      try {
+        const definition = JSON.parse(raw.definitionJson);
+        const url = new URL(definition.url);
+        if (
+          url.protocol !== "https:" ||
+          url.username ||
+          url.password ||
+          url.pathname !== "/" ||
+          url.search ||
+          url.hash ||
+          !definition.root?.name ||
+          !Array.isArray(definition.root?.key) ||
+          !definition.root.key.length ||
+          !["bearer", "basic"].includes(definition.auth)
+        ) {
+          return invalid(
+            "enter a REST definition with an HTTPS origin and a keyed table",
+          );
+        }
+        if (
+          !secret ||
+          (definition.auth === "basic" && !/^[^:]+:.+$/.test(secret))
+        )
+          return invalid("enter a read-only credential");
+        return {
+          kind,
+          settings: { rest: { definitionJson: raw.definitionJson } },
+          secret,
+          workspaceId,
+        };
+      } catch {
+        return invalid("enter a valid REST definition");
+      }
+    }
     case "apollo": {
       // apollo.go's check: printable ASCII, no space, of a sane length.
       const key = String(raw.apiKey || "").trim();
@@ -12081,6 +12139,7 @@ export function discover(
               "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again",
             sevdesk:
               "sevdesk rejected the API token; copy the current one from Erweiterungen › API",
+            rest: "REST source denied access; check the credential and read scope",
             apollo:
               "Apollo rejected the API key; make a new one in Settings › Integrations › API Keys and enter it",
             salesforce:
@@ -12314,6 +12373,26 @@ export function discover(
     const d = discoverSevdesk(src.secret, s.sevdesk.tables);
     return "code" in d ? d : { discovery: d, settings: s };
   }
+  if ("rest" in s) {
+    const { root, child } = JSON.parse(s.rest.definitionJson || "{}");
+    const refs = child
+      ? {
+          [child.name]: root.key.map((key: string) => ({
+            column: "parent_" + key,
+            referencedTable: root.name,
+            referencedColumn: key,
+          })),
+        }
+      : {};
+    return {
+      discovery: apiDiscovery(
+        restTables(s.rest.definitionJson),
+        refs,
+        () => true,
+      ),
+      settings: s,
+    };
+  }
   if ("apollo" in s) {
     const d = discoverApollo(src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
@@ -12450,6 +12529,7 @@ export function hint(src: Source) {
     return /^(dapi|dose)/.test(src.secret) && src.secret.length >= 12
       ? src.secret.slice(0, 4) + "…" + src.secret.slice(-4)
       : keyHint(src.secret, 0);
+  if (src.kind === "rest") return "Configured";
   if (src.kind === "mongodb")
     return src.secret ? "password set" : "no password";
   // A service account's email and its key id's last four characters, or
@@ -12645,6 +12725,7 @@ export function syncTables(
           sevdesk: sevdeskObjects,
           dealhub: dealhubObjects,
           apollo: apolloObjects,
+          ...("rest" in s && { rest: restTables(s.rest.definitionJson) }),
           mongodb: mongoShop.map((c) =>
             object(`shop.${c.name}`, "_id", [], c.rows),
           ),

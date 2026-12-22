@@ -103,6 +103,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "sevdesk",
   "dealhub",
   "apollo",
+  "rest",
   "clay",
   "events",
   "sharepoint_server",
@@ -611,7 +612,8 @@ export const canLeaveTablesOut = (kind: string) =>
   isKnownKind(kind) &&
   !hasTableChoice(kind) &&
   !isEventSource(kind) &&
-  kind !== "sharepoint_server";
+  kind !== "sharepoint_server" &&
+  kind !== "rest";
 
 /**
  * The tables a connection leaves out, sorted.
@@ -1712,6 +1714,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     "Sales engagement: contacts, accounts, deals, lists, sequences, outreach emails and tasks",
     "applications",
   ],
+  ["rest", "REST API", "Read JSON from a public HTTPS API", "applications"],
   [
     "shopify",
     "Shopify",
@@ -2617,6 +2620,11 @@ export type ConnectionForm =
       ca: string;
     }
   | {
+      kind: "rest";
+      definitionJson: string;
+      apiKey: string;
+    }
+  | {
       kind: "convex";
       // https://<name>.convex.cloud, a bare host, or a self-hosted origin.
       deploymentUrl: string;
@@ -2868,6 +2876,8 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         sampleSize: "",
         ca: "",
       };
+    case "rest":
+      return { kind, definitionJson: "", apiKey: "" };
     case "convex":
       return { kind, deploymentUrl: "", apiKey: "" };
     case "shopify":
@@ -3268,6 +3278,12 @@ export function formFromConfig(
         ca: m.ca || "",
       };
     }
+    case "rest":
+      return {
+        ...form,
+        definitionJson:
+          "rest" in config ? config.rest.definitionJson || "" : "",
+      };
     case "convex": {
       const c = (config as { convex: ConvexConnectorConfig }).convex;
       return { ...form, deploymentUrl: c.deploymentUrl || "" };
@@ -3946,6 +3962,13 @@ export function toConfig(
       };
     case "apollo":
       return { apollo: { apiKey: form.apiKey.trim() } };
+    case "rest":
+      return {
+        rest: {
+          definitionJson: form.definitionJson.trim(),
+          credential: form.apiKey,
+        },
+      };
     case "granola":
       return {
         granola: {
@@ -4439,6 +4462,8 @@ export function credentialName(form: ConnectionForm): string {
       return "the client secret's value";
     case "s3":
       return "the secret access key";
+    case "rest":
+      return "the read-only credential";
     case "convex":
       return "the deploy key";
     case "notion":
@@ -4588,6 +4613,8 @@ export function suggestedName(
     }
     case "apollo":
       return "Apollo";
+    case "rest":
+      return "REST API";
     case "slack":
       return "Slack";
     case "notion":
@@ -4694,6 +4721,18 @@ export function suggestedName(
  * "s3://acme-exports/foundry/" or a GitHub connection's repositories. Never
  * includes a credential.
  */
+export function restTarget(
+  definition: string,
+): { origin: string; auth: string } | undefined {
+  try {
+    const { url, auth } = JSON.parse(definition);
+    const origin = new URL(url).origin;
+    return { origin, auth };
+  } catch {
+    return undefined;
+  }
+}
+
 export function sourceSummary(c: Connector): string {
   const config = c.config;
   if (!config) return c.secretHint || "";
@@ -4719,6 +4758,8 @@ export function sourceSummary(c: Connector): string {
       ? `${where} · IAM role`
       : `${r.password?.user ? r.password.user + "@" : ""}${where}`;
   }
+  if ("rest" in config)
+    return restTarget(config.rest.definitionJson || "")?.origin || "";
   if ("convex" in config) return convexHost(config.convex.deploymentUrl || "");
   if ("shopify" in config) return config.shopify.shop || "";
   if ("googleAds" in config) {

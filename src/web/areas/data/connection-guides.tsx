@@ -1458,6 +1458,18 @@ db.createUser({
       )}
     </>
   ),
+  rest: () => (
+    <>
+      <p>
+        Use a read-only credential for one public HTTPS origin. Put only
+        non-secret request and table settings in the JSON definition.
+      </p>
+      <p>
+        GET is the default. Use <code>REPORT_POST</code> only for documented
+        query-only endpoints. Foundry never follows redirects.
+      </p>
+    </>
+  ),
   convex: () => (
     <ol>
       <li>

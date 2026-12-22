@@ -165,6 +165,7 @@ describe("kinds and roles", () => {
       "sevdesk",
       "dealhub",
       "apollo",
+      "rest",
       "clay",
       "events",
       "sharepoint_server",

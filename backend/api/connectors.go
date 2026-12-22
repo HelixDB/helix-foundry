@@ -350,6 +350,12 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 			if err != nil {
 				return nil, connectorError(ctx, err)
 			}
+			// A rolling snapshot retains old rows; don't combine them with
+			// rows read under a different report definition or origin.
+			if kind.Name() == "rest" && !sameJSON(current.Config, prepared) &&
+				(connector.RESTWindowed(current.Config) || connector.RESTWindowed(prepared)) {
+				return nil, status.Error(codes.InvalidArgument, "create a new REST connection to change a rolling window definition")
+			}
 			was, errWas := targeted.Target(current.Config)
 			now, errNow := targeted.Target(prepared)
 			moved = errWas != nil || errNow != nil || was != now
@@ -957,6 +963,13 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		d := k.Dealhub
 		name, secret = "dealhub", strings.TrimSpace(d.GetClientSecret())
 		settings = connector.DealhubSettings{Host: d.GetHost(), ClientID: d.GetClientId()}
+	case *foundryv1.ConnectorConfig_Rest:
+		name, secret = "rest", k.Rest.GetCredential()
+		definition := json.RawMessage(k.Rest.GetDefinitionJson())
+		if !json.Valid(definition) {
+			return nil, connector.Source{}, false, status.Error(codes.InvalidArgument, "valid REST definition JSON is required")
+		}
+		settings = definition
 	case *foundryv1.ConnectorConfig_Apollo:
 		name, settings, secret = "apollo", struct{}{}, strings.TrimSpace(k.Apollo.GetApiKey())
 	case *foundryv1.ConnectorConfig_SharepointServer:
@@ -1297,6 +1310,10 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Dealhub{Dealhub: &foundryv1.DealhubConnectorConfig{
 			Host: d.Host, ClientId: d.ClientID}}}, nil
+	case "rest":
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Rest{
+			Rest: &foundryv1.RESTConnectorConfig{DefinitionJson: string(settings)},
+		}}, nil
 	case "apollo":
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Apollo{Apollo: &foundryv1.ApolloConnectorConfig{}}}, nil
 	case foundrymodel.ConnectorKindSharePointServer:
@@ -1518,6 +1535,9 @@ func exclusionAllowed(kind connector.Kind, cfg *foundryv1.ConnectorConfig) error
 	}
 	if cfg.GetSlack().GetHelixApp() != nil {
 		return status.Error(codes.InvalidArgument, slackAppReadsEveryTable)
+	}
+	if kind.Name() == "rest" {
+		return status.Error(codes.InvalidArgument, "REST chooses its related tables in its definition")
 	}
 	if _, pushed := kind.(connector.Pushed); pushed {
 		return status.Errorf(codes.InvalidArgument, "%s connections have no tables to leave out", kind.DisplayName())

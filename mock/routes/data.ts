@@ -452,6 +452,11 @@ function checkLeftOut(
   stored: readonly string[] = [],
 ): string[] | MockReply {
   if (!leftOut) return [...stored];
+  if (kind === "rest" && leftOut.length)
+    return fail(
+      "INVALID_ARGUMENT",
+      "REST chooses its related tables in its definition",
+    );
   const readable = (d.tables || []).map((t) => t.name),
     listed = new Set([
       ...readable,
@@ -860,6 +865,7 @@ export function queueEventSync(c: StoredConnector) {
 // The field of a kind's config that holds its secret, where a kept one goes
 // back in on an edit; apiKey for any other kind.
 const secretFields: Partial<Record<string, string>> = {
+  rest: "credential",
   postgres: "password",
   mysql: "password",
   sqlserver: "password",
@@ -945,6 +951,8 @@ function responseConfig(
       },
     };
   if ("apollo" in settings) return { apollo: { apiKey: "" } };
+  if ("rest" in settings)
+    return { rest: { definitionJson: settings.rest.definitionJson } };
   if ("convex" in settings)
     return { convex: { apiKey: "", tables: [], ...settings.convex } };
   if ("shopify" in settings)
@@ -2166,6 +2174,10 @@ export const dataRoutes: MockRoute[] = [
             const s: Record<string, any> = Object.values(settings)[0] || {};
             // DealHub's token goes to its host alone, whatever its client ID.
             if ("dealhub" in settings) return JSON.stringify([s.host]);
+            if ("rest" in settings) {
+              const { url, auth } = JSON.parse(s.definitionJson);
+              return JSON.stringify([new URL(url).origin, auth]);
+            }
             return JSON.stringify([
               s.workspaceUrl,
               s.deploymentUrl,
@@ -2189,6 +2201,22 @@ export const dataRoutes: MockRoute[] = [
                 : undefined,
             ]);
           };
+          if ("rest" in tested.source.settings && "rest" in c.source.settings) {
+            const next = JSON.parse(
+              tested.source.settings.rest.definitionJson || "{}",
+            );
+            const previous = JSON.parse(
+              c.source.settings.rest.definitionJson || "{}",
+            );
+            if (
+              (next.window || previous.window) &&
+              JSON.stringify(next) !== JSON.stringify(previous)
+            )
+              return fail(
+                "INVALID_ARGUMENT",
+                "create a new REST connection to change a rolling window definition",
+              );
+          }
           if (
             kept &&
             target(tested.source.settings) !== target(c.source.settings)

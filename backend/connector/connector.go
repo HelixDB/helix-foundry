@@ -688,6 +688,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&dealhubKind{base: endpoints.Dealhub,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
 		&apolloKind{base: endpoints.Apollo, http: saas},
+		&restKind{http: (Guard{Resolver: guard.Resolver}).HTTPClient()},
 		// Clay's rows arrive as an API source's pieces do, under its own name.
 		&eventsKind{EventsOptions: pushed, clay: true},
 		&eventsKind{EventsOptions: pushed},
