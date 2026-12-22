@@ -196,6 +196,16 @@ func keepWhere(w RowWriter, column string, value any) error {
 	return nil
 }
 
+// TableFailer is the RowWriter of a table a PassKind reads beside others,
+// which the kind tells that this table alone can't be read this time: the
+// rows written are dropped, the table keeps its last snapshot, and the pass
+// goes on with the others.
+type TableFailer interface {
+	// FailTable fails the table with why. It returns the writer's own
+	// failure, which is every table's, when that is what stopped the read.
+	FailTable(why *TableLimitError) error
+}
+
 // UnwrittenKeeper is the RowWriter of a keyed table read in full, which a
 // kind tells that the source shows only some of its rows this time while
 // the rest still stand (a Shopify app without read_all_orders sees the last
@@ -449,7 +459,9 @@ func refused(err error, format string, args ...any) error {
 
 // TableLimitError is one table that a source's own limit keeps from being
 // read whole: the source would leave rows out (Meta's catalog products past
-// an ad's product_id_limit), so the read can't store the table as complete.
+// an ad's product_id_limit), or reading it would take more than one sync
+// spends on it, so the read can't store the table as complete. A kind also
+// words so a table it gives up on by itself (tableAlone, TableFailer).
 // The syncer fails that table alone, as it fails one over Foundry's row
 // limit: it keeps its snapshot, the other tables go on, and a followed
 // table is read in full again no sooner than a reconcile interval. Message
@@ -470,6 +482,29 @@ func (e *TableLimitError) Unwrap() error { return e.Err }
 
 func tableLimit(err error, format string, args ...any) error {
 	return &TableLimitError{Message: fmt.Sprintf(format, args...), Err: err}
+}
+
+// tableAlone makes err, which stopped the read of table, that table's
+// alone (a TableLimitError): for a table the connection can do without, so
+// one the source won't give, or gives too slowly, never stops the others.
+// An attempt that ended (ctx) and a credential the source rejected are
+// every table's, and come back as they are.
+func tableAlone(ctx context.Context, table string, err error) error {
+	var (
+		limit      *TableLimitError
+		auth       *AuthError
+		refusal    *RefusedError
+		invalidErr *InvalidError
+	)
+	switch {
+	case err == nil || ctx.Err() != nil || errors.As(err, &auth) || errors.As(err, &limit):
+		return err
+	case errors.As(err, &refusal):
+		return tableLimit(err, "table %s can't be synced: %s", table, strings.TrimSuffix(refusal.Message, "; try again"))
+	case errors.As(err, &invalidErr):
+		return tableLimit(err, "table %s can't be synced: %s", table, invalidErr.Message)
+	}
+	return tableLimit(err, "table %s can't be synced: its source gave no answer Helix could read; Helix will read it again", table)
 }
 
 // AuthError is the provider rejecting the credential itself, not one

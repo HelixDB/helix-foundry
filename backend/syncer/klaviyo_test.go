@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -21,10 +22,12 @@ import (
 
 // klaviyoAccount is a Klaviyo account a test edits between syncs: its
 // profiles by id, one list holding the first, one Placed Order metric with
-// an event this week, and the reports it was asked for by path.
+// an event this week, the paths it refuses, and what it was asked for by
+// path: reports, and coupons' codes.
 type klaviyoAccount struct {
 	mu       sync.Mutex
 	profiles map[string]klaviyoProfile
+	refused  map[string]bool
 	reports  map[string]int
 }
 
@@ -77,6 +80,10 @@ func (a *klaviyoAccount) serve(t *testing.T) string {
 			Relationships map[string]any `json:"relationships,omitempty"`
 		}
 		var data []resource
+		if a.refused[r.URL.Path] {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
 		switch r.URL.Path {
 		case "/api/accounts":
 			data = []resource{{"account", "ACCT1", map[string]any{"contact_information": map[string]any{"organization_name": "Acme"},
@@ -101,6 +108,7 @@ func (a *klaviyoAccount) serve(t *testing.T) string {
 		case "/api/coupons":
 			data = []resource{{"coupon", "SPRING", map[string]any{"external_id": "SPRING"}, nil}}
 		case "/api/coupons/SPRING/coupon-codes":
+			a.reports[r.URL.Path]++
 			data = []resource{{"coupon-code", "ABC-SPRING", map[string]any{"unique_code": "ABC", "status": "USED"},
 				map[string]any{"profile": map[string]any{"data": map[string]string{"type": "profile", "id": "P1"}}}}}
 		case "/api/segments", "/api/campaigns", "/api/campaign-messages", "/api/flows", "/api/coupon-codes":
@@ -225,6 +233,99 @@ func TestKlaviyoSyncs(t *testing.T) {
 		}
 		if rows := f.snapshotRows(t, "events"); len(rows) != 1 {
 			t.Fatalf("events = %v", rows)
+		}
+	})
+
+	extras := []string{"metric_channel_daily", "metric_message_monthly", "coupons", "coupon_codes"}
+	const codes = "/api/coupons/SPRING/coupon-codes"
+	reporting := []string{"/api/flow-series-reports", "/api/campaign-values-reports", "/api/segment-series-reports"}
+	// before is a Pro connection that synced before Foundry read the extras.
+	before := func(t *testing.T) (*klaviyoAccount, fixture) {
+		a := account()
+		f := klaviyoFixture(t, "pro", a)
+		f.run(t, "sync-1")
+		for _, name := range extras {
+			delete(f.store.tables, name)
+		}
+		a.took()
+		return a, f
+	}
+
+	t.Run("a connection that syncs already gains the new tables without reading the others again", func(t *testing.T) {
+		t.Parallel()
+		a, f := before(t)
+		if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges || !slices.Equal(slices.Sorted(maps.Keys(f.store.tables)), klaviyoTableNames) {
+			t.Fatalf("mode = %s, tables = %v", res.Mode, slices.Sorted(maps.Keys(f.store.tables)))
+		}
+		took := a.took()
+		if slices.ContainsFunc(reporting, func(p string) bool { return took[p] != 0 }) || took[codes] != 1 {
+			t.Fatalf("asked for %v", took)
+		}
+	})
+
+	t.Run("a new table Klaviyo won't give fails alone, whatever the plan, and spends no report", func(t *testing.T) {
+		for _, code := range []string{"free", "pro"} {
+			t.Run(code, func(t *testing.T) {
+				t.Parallel()
+				a, f := account(), fixture{}
+				if code == "pro" {
+					a, f = before(t)
+				} else {
+					f = klaviyoFixture(t, code, a)
+				}
+				a.refused = map[string]bool{codes: true}
+				for _, id := range []string{"sync-2", "sync-3"} {
+					a.took()
+					_, err := f.syncer.Run(context.Background(), newSync(id))
+					if fl := failure(t, err); !fl.TablesFailed || fl.Permanent || fl.Message != "table coupon_codes can't be synced: Klaviyo returned HTTP 409 for "+codes+"; the other tables synced" {
+						t.Fatalf("%s: %+v", id, fl)
+					}
+					if len(f.store.tables) != len(klaviyoTableNames)-1 {
+						t.Fatalf("%s: tables %v", id, slices.Sorted(maps.Keys(f.store.tables)))
+					}
+					took := a.took()
+					for _, path := range reporting {
+						if most := map[string]int{"free": 1, "pro": 0}[code]; took[path] > most {
+							t.Fatalf("%s asked for %v", id, took)
+						}
+					}
+				}
+				a.refused = nil
+				if f.run(t, "sync-4"); len(f.store.tables) != len(klaviyoTableNames) {
+					t.Fatalf("tables %v", slices.Sorted(maps.Keys(f.store.tables)))
+				}
+			})
+		}
+	})
+
+	t.Run("pro reads every code once a day, and what it can't read again keeps its rows", func(t *testing.T) {
+		t.Parallel()
+		a := account()
+		f := klaviyoFixture(t, "pro", a)
+		at := time.Now()
+		f.syncer.Now = func() time.Time { return at }
+		f.run(t, "sync-1")
+		a.took()
+		for i, step := range []struct {
+			after time.Duration
+			reads int
+		}{{time.Hour, 0}, {22 * time.Hour, 0}, {2 * time.Hour, 1}} {
+			at = at.Add(step.after)
+			f.run(t, fmt.Sprint("sync-", i+2))
+			if took := a.took(); took[codes] != step.reads {
+				t.Fatalf("step %d: %d reads of the codes, want %d", i, took[codes], step.reads)
+			}
+			if _, ok := f.store.tables["coupon_codes"]; !ok {
+				t.Fatalf("step %d dropped the codes", i)
+			}
+		}
+		at = at.Add(25 * time.Hour)
+		a.refused = map[string]bool{codes: true}
+		if _, err := f.syncer.Run(context.Background(), newSync("sync-9")); !failure(t, err).TablesFailed {
+			t.Fatalf("err = %v", err)
+		}
+		if rows := f.snapshotRows(t, "coupon_codes"); len(rows) != 1 {
+			t.Fatalf("codes = %v", rows)
 		}
 	})
 }

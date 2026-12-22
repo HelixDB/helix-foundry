@@ -993,7 +993,9 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			_ = w.Close() // best-effort: removes the temp file
 		}
 	}()
-	// Each pass that goes round again reads one table fewer than the last.
+	// Each pass that goes round again reads one table fewer than the last. A
+	// table the kind gives up on by itself (connector.TableFailer) leaves the
+	// pass whole, so nothing is read twice for it.
 	for len(read) > 0 {
 		writers := map[string]*passWriter{}
 		for _, table := range read {
@@ -1073,6 +1075,21 @@ type passWriter struct {
 	keptErr  error
 	// progress notes each row the source gave (run.progress).
 	progress *progress
+}
+
+// FailTable stops this table alone, as a limit does (connector.TableFailer):
+// limitFailure reads err once the pass ends. A writer that already met a
+// limit fails by that one; one that failed otherwise, such as on a full
+// disk, fails the pass.
+func (w *passWriter) FailTable(why *connector.TableLimitError) error {
+	if w.err == nil {
+		w.err = why
+	}
+	var limit *connector.TableLimitError
+	if errors.As(w.err, &limit) || errors.Is(w.err, snapshot.ErrRowLimit) || errors.Is(w.err, snapshot.ErrByteLimit) {
+		return nil
+	}
+	return w.err
 }
 
 func (w *passWriter) KeepWhere(column string, value any) error {
@@ -1166,9 +1183,14 @@ type discard struct{ progress *progress }
 func (d discard) Write(map[string]any) error { d.progress.read(); return nil }
 func (d discard) WriteJSON([]byte) error     { d.progress.read(); return nil }
 
+// FailTable drops nothing: the table is already published.
+func (d discard) FailTable(*connector.TableLimitError) error { return nil }
+
 // readChanges reads every followed table's changes in one pass, merges each
 // into its snapshot, and reads in full the tables the kind can't follow or
-// asked to reset, and those whose reconcile is due. Reading a table in full
+// asked to reset, and those whose reconcile is due. A table the kind spaces
+// the full reads of (connector.FullReadSpacer) stays as it is until its
+// next is due. Reading a table in full
 // after the change read is safe: the next change read starts at or before
 // the full read's moment, and reading a change twice changes nothing.
 func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, tables []connector.Table,
@@ -1206,11 +1228,20 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 	if w.err != nil {
 		return nil, retryable(fmt.Errorf("spool changes: %w", w.err))
 	}
+	spacer, spaces := reader.(connector.FullReadSpacer)
+	// fresh reports a table whose next full read isn't due. One over a limit
+	// counts from the read that stopped there (failTable).
+	fresh := func(table string) bool {
+		p := r.previous[table]
+		return spaces && p != nil && p.ReconciledAt != nil && r.s.now().Sub(*p.ReconciledAt) < spacer.FullReadEvery(table)
+	}
 	// The tables read in full go last, together: a PassKind reads them in one pass.
 	var full []connector.Table
 	for _, table := range tables {
 		set := w.sets[table.Name]
 		switch {
+		case !followed[table.Name] && fresh(table.Name):
+			r.keep(r.previous[table.Name])
 		case !followed[table.Name] || w.resets[table.Name] || reconcile[table.Name]:
 			full = append(full, table)
 		case set == nil || set.Empty():

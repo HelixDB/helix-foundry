@@ -838,7 +838,7 @@ func TestKlaviyoSync(t *testing.T) {
 			t.Fatalf("posts = %v", posts)
 		}
 	})
-	t.Run("Klaviyo's message metrics and the attributed conversions by message and whole month, a month a request", func(t *testing.T) {
+	t.Run("Klaviyo's message metrics and the attributed conversions by message and whole month, months a request", func(t *testing.T) {
 		f := newKlaviyoFake(t)
 		f.seed()
 		f.listings["/api/accounts"][0].Attributes["timezone"] = "Europe/London"
@@ -852,11 +852,15 @@ func TestKlaviyoSync(t *testing.T) {
 				t.Errorf("a month from %s", start)
 			}
 			// Each month a different number of uniques, so none is a sum.
-			unique := float64(first.Month())
-			return map[string]any{"data": map[string]any{"attributes": map[string]any{
-				"dates": []string{first.UTC().Format("2006-01-02T15:04:05+00:00")},
-				"data": []any{map[string]any{"dimensions": []any{"M1"}, "measurements": map[string]any{"count": []any{unique * 2}, "sum_value": []any{0.0},
-					"unique": []any{unique}}}}}}}
+			var dates []string
+			var counts, sums, uniques []any
+			for m := first; m.Before(first.AddDate(0, 3, 0)); m = m.AddDate(0, 1, 0) {
+				dates = append(dates, m.UTC().Format("2006-01-02T15:04:05+00:00"))
+				counts, sums, uniques = append(counts, float64(m.Month())*2), append(sums, 0.0), append(uniques, float64(m.Month()))
+			}
+			return map[string]any{"data": map[string]any{"attributes": map[string]any{"dates": dates,
+				"data": []any{map[string]any{"dimensions": []any{"M1"}, "measurements": map[string]any{"count": counts, "sum_value": sums,
+					"unique": uniques}}}}}}
 		}
 		klaviyoPin(t, time.Date(2025, 6, 15, 12, 0, 0, 0, time.UTC))
 		rows, err := klaviyoSync(t, f, `{"history_start":"2025-03-15","conversion_metric_id":"MSHOP"}`, "metric_message_monthly")
@@ -870,8 +874,8 @@ func TestKlaviyoSync(t *testing.T) {
 			t.Fatalf("rows = %v", got)
 		}
 		posts := f.posts["/api/metric-aggregates"]
-		if len(posts) != 6 || posts[0]["interval"] != "month" || posts[0]["timezone"] != "Europe/London" ||
-			fmt.Sprint(posts[0]["filter"]) != "[greater-or-equal(datetime,2025-04-01T00:00:00) less-than(datetime,2025-05-01T00:00:00)]" {
+		if len(posts) != 2 || posts[0]["interval"] != "month" || posts[0]["timezone"] != "Europe/London" ||
+			fmt.Sprint(posts[0]["filter"]) != "[greater-or-equal(datetime,2025-04-01T00:00:00) less-than(datetime,2025-07-01T00:00:00)]" {
 			t.Fatalf("posts = %v", posts)
 		}
 	})
@@ -908,7 +912,7 @@ func TestKlaviyoSync(t *testing.T) {
 				listed++
 			}
 		}
-		if listed != 2 { // a page a coupon
+		if listed != 4 { // a page a coupon, for each of the two tables
 			t.Fatalf("gets = %v", f.gets)
 		}
 	})
@@ -1396,15 +1400,15 @@ func TestKlaviyoErrors(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a metric aggregate in pages is refused, never read in part", func(t *testing.T) {
+	t.Run("a metric aggregate's page link to another host is never followed", func(t *testing.T) {
 		f := newKlaviyoFake(t)
 		f.seed()
 		f.reports["/api/metric-aggregates"] = func(map[string]any) any {
 			return map[string]any{"data": map[string]any{"attributes": map[string]any{"dates": []string{}, "data": []any{}}},
-				"links": map[string]any{"next": f.url + "/api/metric-aggregates?page_cursor=p2"}}
+				"links": map[string]any{"next": "https://elsewhere.example/api/metric-aggregates?page_cursor=p2"}}
 		}
 		_, err := klaviyoSync(t, f, settings, "metric_daily")
-		refusal(t, err, "Klaviyo answered /api/metric-aggregates in more than one page, which Helix doesn't read; nothing of it was written")
+		refusal(t, err, "Klaviyo sent a page link to another host")
 	})
 	t.Run("a page without data fails the read", func(t *testing.T) {
 		f := newKlaviyoFake(t)

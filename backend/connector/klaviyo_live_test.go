@@ -108,7 +108,7 @@ func TestKlaviyoLive(t *testing.T) {
 				months[klaviyoText(row["month"])] += row["count"].(float64)
 			}
 		}
-		first := klaviyoFirstMonth(s.start()).Format("2006-01")
+		first := max(klaviyoFirstMonth(s.start()).Format("2006-01"), time.Now().UTC().AddDate(0, 1-klaviyoMessageMonths, 0).Format("2006-01"))
 		for month, n := range days {
 			if month >= first && months[month] != n {
 				t.Errorf("%s: %v conversions by message, %v by day", month, months[month], n)

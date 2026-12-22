@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	_ "time/tzdata" // the accounts' time zones, wherever Helix runs
 
@@ -35,19 +36,26 @@ import (
 // chosen and conversion metrics' by day and the channel Klaviyo
 // attributes them to, and Klaviyo's own message metrics (and the
 // conversion metric, by the message it is attributed to) by message and
-// calendar month. A report is read page by page.
+// calendar month. A report and an aggregate are read page by page.
 //
 // Objects are followed by their last change (klaviyo_changes.go). Klaviyo
 // lists no deletes, so a deleted profile, campaign or flow, and a profile
 // that leaves a list or segment, stays until the next full read (the
-// daily reconcile on Pro and Max); coupons and their codes, which Klaviyo
-// filters by no change, are read in full on every sync. Events and reports
-// are read again for the last 30 days on every change read (a monthly
-// report from the first of the month 30 days back), the three reports of Klaviyo's
+// daily reconcile on Pro and Max). Events and reports are read again for
+// the last 30 days on every change read, the three reports of Klaviyo's
 // Reporting API at most every six hours: those allow an account 225 calls
 // a day, shared with its other integrations. Klaviyo keeps segment reports
 // from 2023-06-01 only, so segment_daily starts there at the earliest.
-var _ ChangeReader = (*klaviyoKind)(nil)
+//
+// Coupons, their codes and the aggregates by channel and by message
+// (klaviyoExtras) grow with an account past what the rest does, and
+// Klaviyo filters coupons by no change: each is read whole, no oftener than
+// its own interval, after every other table, within its own allowance of
+// requests, and one that can't be read fails alone.
+var (
+	_ PassKind       = (*klaviyoKind)(nil)
+	_ FullReadSpacer = (*klaviyoKind)(nil)
+)
 
 // klaviyoRevision is the dated revision of Klaviyo's API every request
 // names. Requests opt out of falling forward to a newer revision once it
@@ -75,6 +83,14 @@ const (
 	// klaviyoAggregateDays are the days one metric aggregate reads: Klaviyo
 	// reads at most a year.
 	klaviyoAggregateDays = 365
+	// klaviyoGroups are the groups one page of a metric aggregate holds.
+	klaviyoGroups = 500
+	// klaviyoMessageMonths are the whole months before this one that
+	// metric_message_monthly reads: a full read keeps the older ones it holds.
+	klaviyoMessageMonths = 24
+	// klaviyoAggregateMonths are the months one aggregate by month reads:
+	// twelve pass Klaviyo's year when they hold a 29 February.
+	klaviyoAggregateMonths = 11
 	// klaviyoBatchSpan is the most days between the first and last sends of
 	// one campaign report's messages, whose timeframe, from the day before
 	// the first, stays within Klaviyo's year.
@@ -356,8 +372,11 @@ var klaviyoTables = func() []klaviyoTable {
 		// ($attributed_message), by calendar month in the account's time zone:
 		// a month's uniques are its own, never a sum of shorter windows'. A
 		// message_id of "" holds the month's events no message names.
+		// metric_month, the metric and the month, is what a full read keeps
+		// the months before its window by: a metric's id is its account's
+		// alone, so a key of another account keeps none of them.
 		{"metric_message_monthly", []string{"metric_id", "message_id", "month"},
-			klaviyoColumns([]string{"metric_id", "message_id", "month"}, append([]string{"grouping"}, klaviyoNumbers(klaviyoMeasurements)...)...),
+			klaviyoColumns([]string{"metric_id", "message_id", "month", "metric_month"}, append([]string{"grouping"}, klaviyoNumbers(klaviyoMeasurements)...)...),
 			needs(klaviyoMetrics), []ForeignKey{foreignKey("metric_id", "metrics", "id")}},
 		{"segment_daily", []string{"segment_id", "date"}, klaviyoColumns([]string{"segment_id", "date"},
 			klaviyoNumbers(klaviyoSegmentStatistics)...), needs(klaviyoSegments), []ForeignKey{foreignKey("segment_id", "segments", "id")}},
@@ -531,7 +550,9 @@ var klaviyoPreviewOf = map[klaviyoScope]struct {
 // conversion metrics with the account's Placed Order metrics, and checks
 // that the metrics and segments chosen are the account's. A test (not a
 // sync) shows the first rows of each object's table, and none of a
-// report's: a test never spends the account's 225 reports a day.
+// report's: a test never spends the account's 225 reports a day. A listing
+// that only extra tables need and that fails in any other way makes those
+// unavailable too, rather than fail the test or the sync.
 func (k *klaviyoKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	s, err := klaviyoSettingsOf(src.Settings)
 	if err != nil {
@@ -550,6 +571,8 @@ func (k *klaviyoKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		mu       sync.Mutex
 		readable = map[klaviyoScope]bool{klaviyoAccounts: true}
 		pages    = map[klaviyoScope]klaviyoPage{}
+		// failed are why the listings only extra tables need gave no answer.
+		failed = map[klaviyoScope]string{}
 	)
 	g, gctx := errgroup.WithContext(ctx)
 	for scope, path := range klaviyoProbes {
@@ -566,11 +589,22 @@ func (k *klaviyoKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			if errors.Is(err, errKlaviyoDenied) {
 				return nil
 			}
-			if err != nil {
-				return err
-			}
 			mu.Lock()
 			defer mu.Unlock()
+			if err != nil {
+				var (
+					refusal *RefusedError
+					auth    *AuthError
+				)
+				if scope != klaviyoCoupons && scope != klaviyoCouponCodes || gctx.Err() != nil || errors.As(err, &auth) {
+					return err
+				}
+				failed[scope] = "Klaviyo gave no answer Helix could read; Helix will ask again"
+				if errors.As(err, &refusal) {
+					failed[scope] = refusal.Message
+				}
+				return nil
+			}
 			readable[scope], pages[scope] = true, page
 			return nil
 		})
@@ -597,6 +631,13 @@ func (k *klaviyoKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		}
 	}
 	reasons := klaviyoReasons(readable, s)
+	for _, t := range klaviyoTables {
+		for _, scope := range t.needs {
+			if why := failed[scope]; why != "" {
+				reasons[t.name] = why
+			}
+		}
+	}
 	var d Discovery
 	for _, t := range klaviyoTables {
 		if why := reasons[t.name]; why != "" {
@@ -725,23 +766,78 @@ func klaviyoListing(table string) string {
 		return "campaign_messages"
 	case "flow_actions", "flow_messages":
 		return "flows"
-	case "coupon_codes":
-		return "coupons"
 	}
 	return table
+}
+
+// klaviyoExtra is a table a connection can do without, whose read grows
+// with the account past what one sync should spend on it. It is read whole
+// or not at all: no change read follows it (CaptureFull), a sync that reads
+// changes keeps it until every has passed since its last full read, and a
+// read that would take more than requests, or that Klaviyo refuses, fails
+// the table alone (tableAlone).
+type klaviyoExtra struct {
+	name     string
+	every    time.Duration
+	requests int
+}
+
+// klaviyoExtras are those tables, in the order they are read, after every
+// other. At the pace Klaviyo allows, the aggregates' 1,000 requests take 19
+// minutes each and the coupons' 3,000, of 100 records, under 5. Tests lower
+// their allowances.
+var klaviyoExtras = []klaviyoExtra{
+	{"metric_channel_daily", klaviyoReportEvery, 1000},
+	{"metric_message_monthly", klaviyoReportEvery, 1000},
+	{"coupons", 0, 3000},
+	{"coupon_codes", 24 * time.Hour, 3000},
+}
+
+func klaviyoExtraOf(table string) (klaviyoExtra, bool) {
+	i := slices.IndexFunc(klaviyoExtras, func(e klaviyoExtra) bool { return e.name == table })
+	if i < 0 {
+		return klaviyoExtra{}, false
+	}
+	return klaviyoExtras[i], true
+}
+
+// klaviyoAllowance is what one read of an extra table may still spend: its
+// requests, and the time it must end by (zero: none). Every other table's
+// is nil, and unlimited.
+type klaviyoAllowance struct {
+	extra klaviyoExtra
+	left  int
+	until time.Time
+}
+
+// spend takes one request, or refuses it for good once the table has had
+// its share.
+func (a *klaviyoAllowance) spend() error {
+	switch {
+	case a == nil:
+		return nil
+	case !a.until.IsZero() && time.Now().After(a.until):
+		return tableLimit(nil, "table %s can't be synced: reading it takes longer than a sync has left after the other tables; leave it out in the connection's settings if you don't need it", a.extra.name)
+	case a.left == 0:
+		return tableLimit(nil, "table %s can't be synced: reading it takes more than %d requests to Klaviyo, the most one sync spends on it; leave it out in the connection's settings if you don't need it", a.extra.name, a.extra.requests)
+	}
+	a.left--
+	return nil
 }
 
 // SyncPass writes every row of each table: an object's every record, a
 // group's every member, the events of the chosen metrics and every report
 // from the history start, paging each listing once however many of its
 // tables are asked for. A page Klaviyo refuses fails the read, so a part is
-// never published.
+// never published. The extra tables (klaviyoExtras) come last, sharing at
+// most half the time the attempt has left, which leaves the rest to publish
+// what was read, and one that fails, fails alone (TableFailer).
 func (k *klaviyoKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
 	s, err := klaviyoSettingsOf(src.Settings)
 	if err != nil {
 		return tables, err
 	}
-	r := klaviyoRead{c: k.client(src), s: s, now: klaviyoNow().UTC(), write: map[string]func(map[string]any) error{}}
+	r := klaviyoRead{c: k.client(src), s: s, now: klaviyoNow().UTC(), write: map[string]func(map[string]any) error{}, rows: rows}
 	for _, t := range tables {
 		if _, ok := klaviyoTableOf(t.Name); !ok {
 			return tables, invalid("Klaviyo has no table %q", t.Name)
@@ -752,7 +848,7 @@ func (k *klaviyoKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 	}
 	read := map[string]bool{}
 	for _, t := range tables {
-		if r.write[t.Name] == nil || read[klaviyoListing(t.Name)] {
+		if _, extra := klaviyoExtraOf(t.Name); extra || r.write[t.Name] == nil || read[klaviyoListing(t.Name)] {
 			continue
 		}
 		read[klaviyoListing(t.Name)] = true
@@ -760,18 +856,57 @@ func (k *klaviyoKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			return tables, err
 		}
 	}
-	return tables, nil
+	return tables, r.extras(ctx)
+}
+
+// extras reads each extra table r writes. One that can't be read is told to
+// its writer, and the others go on; an attempt that ended, a rejected key,
+// and a writer that takes no failure of its own stop the read.
+func (r klaviyoRead) extras(ctx context.Context) error {
+	var until time.Time
+	spare, cancel := ctx, func() {}
+	if end, ok := ctx.Deadline(); ok {
+		now := time.Now()
+		until = now.Add(end.Sub(now) / 2)
+		spare, cancel = context.WithDeadline(ctx, until)
+	}
+	defer cancel()
+	for _, extra := range klaviyoExtras {
+		if r.write[extra.name] == nil {
+			continue
+		}
+		r.allowance = &klaviyoAllowance{extra: extra, left: extra.requests, until: until}
+		err := r.full(spare, extra.name)
+		if err != nil && spare.Err() != nil {
+			err = cmp.Or(r.allowance.spend(), err) // in the allowance's words, once its time is up
+		}
+		if err = tableAlone(ctx, extra.name, err); err == nil {
+			continue
+		}
+		var limit *TableLimitError
+		writer, ok := r.rows[extra.name].(TableFailer)
+		if !ok || !errors.As(err, &limit) {
+			return err
+		}
+		if err := writer.FailTable(limit); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // klaviyoRead is one read of some tables: its settings, its moment, each
-// table's writer (a table without one isn't written) and, in a change
-// read, where its deletes go.
+// table's writer (a table without one isn't written); in a full read, the
+// writers themselves, which keep stored rows, and what the extra table
+// being read may spend; and in a change read, where its deletes go.
 type klaviyoRead struct {
-	c       *klaviyoClient
-	s       KlaviyoSettings
-	now     time.Time
-	write   map[string]func(map[string]any) error
-	changes ChangeWriter
+	c         *klaviyoClient
+	s         KlaviyoSettings
+	now       time.Time
+	write     map[string]func(map[string]any) error
+	rows      map[string]RowWriter
+	allowance *klaviyoAllowance
+	changes   ChangeWriter
 }
 
 // put writes row to table when the read writes it.
@@ -822,11 +957,13 @@ func (r klaviyoRead) full(ctx context.Context, table string) error {
 	case "metric_daily":
 		return r.metricDaily(ctx, r.s.start())
 	case "metric_channel_daily":
-		return r.metricChannelDaily(ctx, r.s.start())
+		return r.metricChannelDaily(ctx)
 	case "metric_message_monthly":
-		return r.messageMonthly(ctx, klaviyoFirstMonth(r.s.start()))
-	case "coupons", "coupon_codes":
-		return r.coupons(ctx)
+		return r.messageMonthly(ctx)
+	case "coupons":
+		return r.coupons(ctx, func(c klaviyoResource) error { return r.put("coupons", klaviyoCouponRow(c)) })
+	case "coupon_codes":
+		return r.couponCodes(ctx)
 	case "campaign_message_stats":
 		return r.campaignStats(ctx, r.s.start())
 	case "flow_message_daily":
@@ -1147,9 +1284,10 @@ func klaviyoZone(acct klaviyoAccount) (string, *time.Location) {
 	return name, zone
 }
 
-// klaviyoAggregate is one metric aggregate's answer: its dates, and each
-// group's dimensions (the values of the by it was asked by) and series of
-// measurements.
+// klaviyoAggregate is one page of a metric aggregate's answer: its dates,
+// each group's dimensions (the values of the by it was asked by) and series
+// of measurements, and the next page's link, which Klaviyo's reference
+// leaves out of the answer it describes and its API gives at the top.
 type klaviyoAggregate struct {
 	Data struct {
 		Attributes struct {
@@ -1159,7 +1297,9 @@ type klaviyoAggregate struct {
 				Measurements map[string][]any `json:"measurements"`
 			} `json:"data"`
 		} `json:"attributes"`
+		Links klaviyoLinks `json:"links"`
 	} `json:"data"`
+	Links klaviyoLinks `json:"links"`
 }
 
 // aggregate reads metric's count, value and uniques from the midnight of
@@ -1167,8 +1307,9 @@ type klaviyoAggregate struct {
 // ("day" or "month") and by the dimensions by names (none: one group),
 // handing each to each: the group's dimensions ("" for each it lacks), the
 // date of its interval's first day in the zone (YYYY-MM-DD, from to to),
-// and each measurement's value. A date with nothing is left out.
-func (c *klaviyoClient) aggregate(ctx context.Context, metric string, by []string, interval string, from, to time.Time,
+// and each measurement's value. A date with nothing is left out. Each page
+// is a request of allowance.
+func (c *klaviyoClient) aggregate(ctx context.Context, allowance *klaviyoAllowance, metric string, by []string, interval string, from, to time.Time,
 	each func(dims []string, date string, values map[string]any) error) error {
 	acct, err := c.account(ctx)
 	if err != nil {
@@ -1177,18 +1318,23 @@ func (c *klaviyoClient) aggregate(ctx context.Context, metric string, by []strin
 	name, zone := klaviyoZone(acct)
 	attributes := map[string]any{"metric_id": metric, "measurements": klaviyoMeasurements, "interval": interval,
 		"filter":   []string{"greater-or-equal(datetime," + klaviyoDay(from) + ")", "less-than(datetime," + klaviyoDay(to) + ")"},
-		"timezone": name, "page_size": 500}
+		"timezone": name, "page_size": klaviyoGroups}
 	if len(by) > 0 {
 		attributes["by"] = by
 	}
-	var out klaviyoAggregate
-	if err := c.post(ctx, "/api/metric-aggregates", "metric-aggregate", attributes, &out); err != nil {
-		return err
-	}
-	for _, group := range out.Data.Attributes.Data {
-		dims := make([]string, len(by))
+	return c.aggregatePages(ctx, allowance, attributes, func(page klaviyoAggregate) error {
+		return page.each(len(by), from, to, zone, each)
+	})
+}
+
+// each hands on every group's values at each of the page's dates from from
+// to to, as aggregate says, a group naming dimensions of them.
+func (a klaviyoAggregate) each(dimensions int, from, to time.Time, zone *time.Location,
+	each func(dims []string, date string, values map[string]any) error) error {
+	for _, group := range a.Data.Attributes.Data {
+		dims := make([]string, dimensions)
 		copy(dims, group.Dimensions)
-		for i, at := range out.Data.Attributes.Dates {
+		for i, at := range a.Data.Attributes.Dates {
 			// Klaviyo names each interval by its first midnight in the zone
 			// asked for, as a UTC time (London's 1 September is
 			// 2026-08-31T23:00:00+00:00).
@@ -1210,6 +1356,85 @@ func (c *klaviyoClient) aggregate(ctx context.Context, metric string, by []strin
 		}
 	}
 	return nil
+}
+
+// aggregatePages hands every page of a metric aggregate to each: the same
+// request with the cursor its next page's link names (page_cursor). A page
+// without dates shares those of the page before it.
+//
+// A full first page that names no next one either holds every group or
+// hides the rest. The answer says nothing of which, so the first such page
+// a client meets is asked for again a group smaller: a next page then shows
+// that Klaviyo names one when there is one, and that the full page was the
+// whole answer. An answer that hides groups is refused, never read in part.
+func (c *klaviyoClient) aggregatePages(ctx context.Context, allowance *klaviyoAllowance, attributes map[string]any, each func(klaviyoAggregate) error) error {
+	read := func(attributes map[string]any) (klaviyoAggregate, string, error) {
+		var page klaviyoAggregate
+		if err := allowance.spend(); err != nil {
+			return page, "", err
+		}
+		if err := c.post(ctx, "/api/metric-aggregates", "metric-aggregate", attributes, &page); err != nil {
+			return page, "", err
+		}
+		next, err := c.cursor(cmp.Or(page.Links.Next, page.Data.Links.Next))
+		if next != "" {
+			c.named.Store(true)
+		}
+		return page, next, err
+	}
+	var (
+		dates  []string
+		cursor string
+	)
+	attributes = maps.Clone(attributes)
+	for {
+		page, next, err := read(attributes)
+		if err != nil {
+			return err
+		}
+		if next == "" && len(page.Data.Attributes.Data) >= klaviyoGroups && !c.named.Load() {
+			smaller := maps.Clone(attributes)
+			smaller["page_size"] = klaviyoGroups - 1
+			_, more, err := read(smaller)
+			if err != nil {
+				return err
+			}
+			if more == "" {
+				return refused(nil, "Klaviyo answered %d groups of a metric and didn't say whether it holds more; nothing of it was written", klaviyoGroups)
+			}
+		}
+		if len(page.Data.Attributes.Dates) == 0 {
+			page.Data.Attributes.Dates = dates
+		}
+		dates = page.Data.Attributes.Dates
+		if err := each(page); err != nil {
+			return err
+		}
+		switch next {
+		case "":
+			return nil
+		case cursor:
+			return refused(nil, "Klaviyo named the same page of a metric twice; nothing of it was written")
+		}
+		cursor, attributes["page_cursor"] = next, next
+	}
+}
+
+// cursor is the page cursor a next page's link names, "" without a link.
+func (c *klaviyoClient) cursor(link string) (string, error) {
+	target, err := c.next(link)
+	if err != nil || target == "" {
+		return "", err
+	}
+	next, err := url.Parse(target)
+	if err != nil {
+		return "", refused(err, "Klaviyo sent a page link Helix can't read")
+	}
+	cursor := cmp.Or(next.Query().Get("page[cursor]"), next.Query().Get("page_cursor"))
+	if cursor == "" {
+		return "", refused(nil, "Klaviyo sent a page link without a cursor")
+	}
+	return cursor, nil
 }
 
 // metricDaily writes every metric's count, value and uniques by day, from
@@ -1245,11 +1470,11 @@ func klaviyoChannelMetrics(s KlaviyoSettings) []string {
 
 // metricChannelDaily writes the chosen and conversion metrics' count, value
 // and uniques by day and by the channel Klaviyo attributes each event to
-// ($attributed_channel: email, sms, push…), from from's day, a year a
-// request. Klaviyo groups no unattributed event there, so a day's rows sum
+// ($attributed_channel: email, sms, push…), from the history start, a year
+// a request. Klaviyo groups no unattributed event there, so a day's rows sum
 // to its attributed part of metric_daily.
-func (r klaviyoRead) metricChannelDaily(ctx context.Context, from time.Time) error {
-	return r.daily(ctx, from, klaviyoChannelMetrics(r.s), []string{"$attributed_channel"},
+func (r klaviyoRead) metricChannelDaily(ctx context.Context) error {
+	return r.daily(ctx, r.s.start(), klaviyoChannelMetrics(r.s), []string{"$attributed_channel"},
 		func(metric string, dims []string, date string, row map[string]any) error {
 			row["metric_id"], row["date"], row["channel"] = metric, date, dims[0]
 			return r.put("metric_channel_daily", row)
@@ -1265,7 +1490,7 @@ func (r klaviyoRead) daily(ctx context.Context, from time.Time, metrics, by []st
 	for _, metric := range metrics {
 		for day := first; day.Before(end); day = day.AddDate(0, 0, klaviyoAggregateDays) {
 			last := klaviyoEarlier(day.AddDate(0, 0, klaviyoAggregateDays), end)
-			err := r.c.aggregate(ctx, metric, by, "day", day, last, func(dims []string, date string, values map[string]any) error {
+			err := r.c.aggregate(ctx, r.allowance, metric, by, "day", day, last, func(dims []string, date string, values map[string]any) error {
 				return write(metric, dims, date, values)
 			})
 			if err != nil {
@@ -1286,20 +1511,17 @@ func klaviyoFirstMonth(day time.Time) time.Time {
 	return month
 }
 
-// klaviyoMonthOf is the first of the month day is in.
-func klaviyoMonthOf(day time.Time) time.Time {
-	return time.Date(day.Year(), day.Month(), 1, 0, 0, 0, 0, time.UTC)
-}
-
 // messageMonthly writes, by message and calendar month in the account's
-// time zone from month (a first of the month) to this month, the count,
-// value and uniques of each of Klaviyo's own metrics (Received, Opened,
-// Clicked Email and the rest) by the message an event names ($message), and
-// of the conversion metric, when it isn't one of them, by the message
-// Klaviyo attributes it to ($attributed_message). Each request reads one
-// month of one metric, so Klaviyo's 500 groups an answer hold a month's
-// messages; this month's rows are its days so far.
-func (r klaviyoRead) messageMonthly(ctx context.Context, month time.Time) error {
+// time zone, the count, value and uniques of each of Klaviyo's own metrics
+// (Received, Opened, Clicked Email and the rest) by the message an event
+// names ($message), and of the conversion metric, when it isn't one of
+// them, by the message Klaviyo attributes it to ($attributed_message). It
+// reads this month, whose rows are its days so far, and the
+// klaviyoMessageMonths before it, from the history start's first whole
+// month on: up to klaviyoAggregateMonths a request, however far back the
+// history goes. Older months stay as the table holds them (keepWhere); a
+// connection or a conversion metric new to Foundry has none.
+func (r klaviyoRead) messageMonthly(ctx context.Context) error {
 	type read struct{ metric, by string }
 	var reads []read
 	err := r.c.list(ctx, "/api/metrics", nil, func(p klaviyoPage) error {
@@ -1323,11 +1545,23 @@ func (r klaviyoRead) messageMonthly(ctx context.Context, month time.Time) error 
 	_, zone := klaviyoZone(acct)
 	now := r.now.In(zone)
 	this := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	first, end := this.AddDate(0, -klaviyoMessageMonths, 0), this.AddDate(0, 1, 0)
+	start := klaviyoFirstMonth(r.s.start())
+	if start.After(first) {
+		first = start
+	}
 	for _, x := range reads {
-		for m := month; !m.After(this); m = m.AddDate(0, 1, 0) {
-			err := r.c.aggregate(ctx, x.metric, []string{x.by}, "month", m, m.AddDate(0, 1, 0),
+		for m := start; m.Before(first); m = m.AddDate(0, 1, 0) {
+			if err := keepWhere(r.rows["metric_message_monthly"], "metric_month", x.metric+":"+m.Format("2006-01")); err != nil {
+				return err
+			}
+		}
+		for m := first; m.Before(end); m = m.AddDate(0, klaviyoAggregateMonths, 0) {
+			err := r.c.aggregate(ctx, r.allowance, x.metric, []string{x.by}, "month", m, klaviyoEarlier(m.AddDate(0, klaviyoAggregateMonths, 0), end),
 				func(dims []string, date string, row map[string]any) error {
-					row["metric_id"], row["message_id"], row["month"], row["grouping"] = x.metric, dims[0], date[:7], x.by
+					month := date[:7]
+					row["metric_id"], row["message_id"], row["month"], row["grouping"] = x.metric, dims[0], month, x.by
+					row["metric_month"] = x.metric + ":" + month
 					return r.put("metric_message_monthly", row)
 				})
 			if err != nil {
@@ -1338,26 +1572,40 @@ func (r klaviyoRead) messageMonthly(ctx context.Context, month time.Time) error 
 	return nil
 }
 
-// coupons writes every coupon and, when r writes coupon_codes, each
-// coupon's codes. A coupon deleted while it is read is skipped: its codes
-// leave with the read.
-func (r klaviyoRead) coupons(ctx context.Context) error {
-	var ids []string
-	err := r.c.list(ctx, "/api/coupons", url.Values{"page[size]": {fmt.Sprint(min(100, klaviyoPageCap))}}, func(p klaviyoPage) error {
+// coupons hands every coupon to each. Each page is a request of the read's
+// allowance.
+func (r klaviyoRead) coupons(ctx context.Context, each func(klaviyoResource) error) error {
+	return r.c.list(ctx, "/api/coupons", url.Values{"page[size]": {fmt.Sprint(min(100, klaviyoPageCap))}}, func(p klaviyoPage) error {
+		if err := r.allowance.spend(); err != nil {
+			return err
+		}
 		for _, c := range p.Data {
-			ids = append(ids, c.ID)
-			if err := r.put("coupons", klaviyoCouponRow(c)); err != nil {
+			if err := each(c); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-	if err != nil || r.write["coupon_codes"] == nil {
+}
+
+// couponCodes writes every coupon's codes. Klaviyo lists codes a coupon at
+// a time, neither sorted nor counted, so only reading them says how many
+// there are: each page is a request of the read's allowance. A coupon
+// deleted while it is read is skipped: its codes leave with the read.
+func (r klaviyoRead) couponCodes(ctx context.Context) error {
+	var ids []string
+	if err := r.coupons(ctx, func(c klaviyoResource) error {
+		ids = append(ids, c.ID)
+		return nil
+	}); err != nil {
 		return err
 	}
 	for _, id := range ids {
 		err := r.c.list(ctx, "/api/coupons/"+url.PathEscape(id)+"/coupon-codes",
 			url.Values{"page[size]": {fmt.Sprint(min(100, klaviyoPageCap))}}, func(p klaviyoPage) error {
+				if err := r.allowance.spend(); err != nil {
+					return err
+				}
 				for _, code := range p.Data {
 					if err := r.put("coupon_codes", klaviyoCouponCodeRow(id, code)); err != nil {
 						return err
@@ -1679,6 +1927,8 @@ type klaviyoClient struct {
 	pace [klaviyoFamilies]*rate.Limiter
 	mu   sync.Mutex
 	acct *klaviyoAccount
+	// named says an aggregate's answer has named a next page (aggregatePages).
+	named atomic.Bool
 }
 
 func (k *klaviyoKind) client(src Source) *klaviyoClient {
@@ -1921,24 +2171,14 @@ func (c *klaviyoClient) report(ctx context.Context, path, typ string, attributes
 	return nil
 }
 
-// post reads one metric aggregate of path into out. An aggregate is one
-// page; an answer with a next page is refused rather than read in part.
+// post reads one page of path, a POST that only reads, into out.
 func (c *klaviyoClient) post(ctx context.Context, path, typ string, attributes map[string]any, out any) error {
 	raw, err := c.do(ctx, http.MethodPost, path, map[string]any{"data": map[string]any{"type": typ, "attributes": attributes}})
 	if err != nil {
 		return err
 	}
-	var paged struct {
-		Links klaviyoLinks `json:"links"`
-	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return fmt.Errorf("decode klaviyo %s: %w", path, err)
-	}
-	if err := json.Unmarshal(raw, &paged); err != nil {
-		return fmt.Errorf("decode klaviyo %s: %w", path, err)
-	}
-	if paged.Links.Next != "" {
-		return refused(nil, "Klaviyo answered %s in more than one page, which Helix doesn't read; nothing of it was written", path)
 	}
 	return nil
 }
