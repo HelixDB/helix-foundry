@@ -61,8 +61,8 @@ message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
   // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
-  // meta_ads, google_ads, amazon_seller, sevdesk, dealhub, apollo, clay or
-  // events.
+  // meta_ads, google_ads, amazon_seller, triple_whale, sevdesk, dealhub,
+  // apollo, clay or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -991,17 +991,24 @@ message ApolloConnectorConfig {
   string api_key = 1;
 }
 
-// ConnectorConfig is a connector's settings. Write-only fields come back empty.
-// TripleWhaleConnectorConfig is one shop's checked read-only report window.
+// TripleWhaleConnectorConfig is one Triple Whale shop's daily ad spend and
+// order attribution, read with an API key through its SQL API up to
+// yesterday.
 message TripleWhaleConnectorConfig {
+  // Triple Whale API key, made under Data › APIs; write-only.
   string api_key = 1;
+  // The shop ID as Triple Whale's address shows it, such as
+  // example.myshopify.com.
   string shop_id = 2;
+  // The three-letter currency amounts are reported in, such as USD.
   string currency = 3;
+  // The shop's IANA time zone, whose days the reports are by.
   string timezone = 4;
-  // First shop day to backfill (YYYY-MM-DD); defaults to two years ago.
+  // The first shop day kept (YYYY-MM-DD); a year before today when empty.
   string history_start = 5;
 }
 
+// ConnectorConfig is a connector's settings. Write-only fields come back empty.
 message ConnectorConfig {
   oneof kind {
     StripeConnectorConfig stripe = 1;
@@ -1046,7 +1053,7 @@ message ConnectorConfig {
     DealhubConnectorConfig dealhub = 42;
     ApolloConnectorConfig apollo = 43;
     ClayConnectorConfig clay = 44;
-    TripleWhaleConnectorConfig triple_whale = 45;
+    TripleWhaleConnectorConfig triple_whale = 47;
   }
   // Tables the connector leaves out, for a kind whose settings don't choose
   // tables (one with `tables` chooses them there) and that Helix reads (not

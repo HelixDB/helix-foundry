@@ -11223,7 +11223,8 @@
           "$ref": "#/definitions/v1ConnectorExcludedTables",
           "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source, a Clay source or a SharePoint Server connection, nor\nSlack through Helix's Slack app): never read nor stored, and the next\nsync drops what a table held, with the documents written from it, and\nowes a refresh due now of each ontology with refresh on whose current\nload reads it, which takes its records out; one with refresh off keeps\nthem until its next load. Each name is one the connection's test lists, readable or not, or\none it leaves out already; at least one listed table stays. Tables only:\na table's columns can't be left out. On an update, unset keeps what is\nstored; set, even empty, replaces it, and a Slack connection's switch to\nHelix's Slack app clears it. A sign-in's start refuses it: leave tables\nout once it is connected."
         }
-      }
+      },
+      "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
     },
     "v1ConnectorDiscovery": {
       "type": "object",
@@ -11293,7 +11294,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, sevdesk, dealhub, apollo, clay or\nevents."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, triple_whale, sevdesk, dealhub,\napollo, clay or events."
         },
         "displayName": {
           "type": "string"
@@ -21851,23 +21852,27 @@
       "type": "object",
       "properties": {
         "apiKey": {
-          "type": "string"
+          "type": "string",
+          "description": "Triple Whale API key, made under Data › APIs; write-only."
         },
         "shopId": {
-          "type": "string"
+          "type": "string",
+          "description": "The shop ID as Triple Whale's address shows it, such as\nexample.myshopify.com."
         },
         "currency": {
-          "type": "string"
+          "type": "string",
+          "description": "The three-letter currency amounts are reported in, such as USD."
         },
         "timezone": {
-          "type": "string"
+          "type": "string",
+          "description": "The shop's IANA time zone, whose days the reports are by."
         },
         "historyStart": {
           "type": "string",
-          "description": "First shop day to backfill (YYYY-MM-DD); defaults to two years ago."
+          "description": "The first shop day kept (YYYY-MM-DD); a year before today when empty."
         }
       },
-      "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty.\nTripleWhaleConnectorConfig is one shop's checked read-only report window."
+      "description": "TripleWhaleConnectorConfig is one Triple Whale shop's daily ad spend and\norder attribution, read with an API key through its SQL API up to\nyesterday."
     },
     "v1WorkOSConnectorConfig": {
       "type": "object",

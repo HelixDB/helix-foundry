@@ -3553,8 +3553,8 @@ type ConnectorKind struct {
 	// stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
 	// google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
 	// hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
-	// meta_ads, google_ads, amazon_seller, sevdesk, dealhub, apollo, clay or
-	// events.
+	// meta_ads, google_ads, amazon_seller, triple_whale, sevdesk, dealhub,
+	// apollo, clay or events.
 	Kind        string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	DisplayName string `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	RequiresPro bool   `protobuf:"varint,3,opt,name=requires_pro,json=requiresPro,proto3" json:"requires_pro,omitempty"`
@@ -7965,18 +7965,24 @@ func (x *ApolloConnectorConfig) GetApiKey() string {
 	return ""
 }
 
-// ConnectorConfig is a connector's settings. Write-only fields come back empty.
-// TripleWhaleConnectorConfig is one shop's checked read-only report window.
+// TripleWhaleConnectorConfig is one Triple Whale shop's daily ad spend and
+// order attribution, read with an API key through its SQL API up to
+// yesterday.
 type TripleWhaleConnectorConfig struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
 	unknownFields protoimpl.UnknownFields
 
-	ApiKey   string `protobuf:"bytes,1,opt,name=api_key,json=apiKey,proto3" json:"api_key,omitempty"`
-	ShopId   string `protobuf:"bytes,2,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	// Triple Whale API key, made under Data › APIs; write-only.
+	ApiKey string `protobuf:"bytes,1,opt,name=api_key,json=apiKey,proto3" json:"api_key,omitempty"`
+	// The shop ID as Triple Whale's address shows it, such as
+	// example.myshopify.com.
+	ShopId string `protobuf:"bytes,2,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	// The three-letter currency amounts are reported in, such as USD.
 	Currency string `protobuf:"bytes,3,opt,name=currency,proto3" json:"currency,omitempty"`
+	// The shop's IANA time zone, whose days the reports are by.
 	Timezone string `protobuf:"bytes,4,opt,name=timezone,proto3" json:"timezone,omitempty"`
-	// First shop day to backfill (YYYY-MM-DD); defaults to two years ago.
+	// The first shop day kept (YYYY-MM-DD); a year before today when empty.
 	HistoryStart string `protobuf:"bytes,5,opt,name=history_start,json=historyStart,proto3" json:"history_start,omitempty"`
 }
 
@@ -8045,6 +8051,7 @@ func (x *TripleWhaleConnectorConfig) GetHistoryStart() string {
 	return ""
 }
 
+// ConnectorConfig is a connector's settings. Write-only fields come back empty.
 type ConnectorConfig struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
@@ -8619,7 +8626,7 @@ type ConnectorConfig_Clay struct {
 }
 
 type ConnectorConfig_TripleWhale struct {
-	TripleWhale *TripleWhaleConnectorConfig `protobuf:"bytes,45,opt,name=triple_whale,json=tripleWhale,proto3,oneof"`
+	TripleWhale *TripleWhaleConnectorConfig `protobuf:"bytes,47,opt,name=triple_whale,json=tripleWhale,proto3,oneof"`
 }
 
 func (*ConnectorConfig_Stripe) isConnectorConfig_Kind() {}
@@ -31393,7 +31400,7 @@ var file_helix_foundry_v1_types_proto_rawDesc = []byte{
 	0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31,
 	0x2e, 0x43, 0x6c, 0x61, 0x79, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f,
 	0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x04, 0x63, 0x6c, 0x61, 0x79, 0x12, 0x51, 0x0a, 0x0c,
-	0x74, 0x72, 0x69, 0x70, 0x6c, 0x65, 0x5f, 0x77, 0x68, 0x61, 0x6c, 0x65, 0x18, 0x2d, 0x20, 0x01,
+	0x74, 0x72, 0x69, 0x70, 0x6c, 0x65, 0x5f, 0x77, 0x68, 0x61, 0x6c, 0x65, 0x18, 0x2f, 0x20, 0x01,
 	0x28, 0x0b, 0x32, 0x2c, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64,
 	0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x54, 0x72, 0x69, 0x70, 0x6c, 0x65, 0x57, 0x68, 0x61, 0x6c,
 	0x65, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67,
