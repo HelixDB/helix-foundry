@@ -645,7 +645,9 @@ func (s *Syncer) ReleaserKinds() []string {
 // kind's followed table was never read in full (its full read needs the
 // Source its Start returns). A followed table whose reconcile is due keeps
 // the sync a change read, which reads that table in full (reconcileDue),
-// as it reads every table it doesn't follow, new ones included.
+// as it reads every table it doesn't follow, new ones included. A new
+// followed table can also reconcile here if it doesn't need Start and
+// another table already has a baseline.
 func (s *Syncer) readMode(sync *model.ConnectorSync, c *model.Connector, plan *foundryplan.Plan, tables []connector.Table,
 	previous map[string]*model.ConnectorTable, followed map[string]bool, pushed bool) model.ConnectorSyncMode {
 	if sync.Mode == model.ConnectorSyncFull || c.ChangeCursor == nil || plan.Sync.ReconcileEvery <= 0 && !pushed {
@@ -656,8 +658,11 @@ func (s *Syncer) readMode(sync *model.ConnectorSync, c *model.Connector, plan *f
 		if !followed[t.Name] {
 			continue
 		}
-		anyFollowed = true
 		p := previous[t.Name]
+		if p == nil && t.ReconcileWithoutStart && !pushed {
+			continue
+		}
+		anyFollowed = true
 		if p == nil || p.ContentDigest == nil || pushed && p.ReconciledAt == nil {
 			return model.ConnectorSyncFull
 		}

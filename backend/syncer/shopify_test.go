@@ -42,6 +42,7 @@ type shopifyFakeStore struct {
 	reportCalls                 int
 	reportWindows               [][2]string
 	failReportAt                int
+	failReportFrom              string
 	mu                          sync.Mutex
 	orders, customers, products map[int]shopifyObject
 	events                      []string // "PRODUCT 3"
@@ -186,7 +187,7 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			}
 			encoded, _ := json.Marshal(buckets)
 			rows := string(encoded)
-			if s.reportCalls == s.failReportAt {
+			if s.reportCalls == s.failReportAt || day == s.failReportFrom {
 				data = `{"shopifyqlQuery":{"parseErrors":["later window failed"],"tableData":null}}`
 			}
 			switch s.reportMode {
@@ -799,8 +800,9 @@ func TestShopifySessionsReportParseErrorWithOtherTables(t *testing.T) {
 	s := &shopifyFakeStore{reports: true, products: map[int]shopifyObject{1: {"Mug", time.Now()}}}
 	f := shopifyFixture(t, "pro", s)
 	conn := f.store.connectors["conn-1"]
+	start := time.Now().UTC().AddDate(0, 0, -32).Format(time.DateOnly)
 	config := func(tables string) json.RawMessage {
-		return fmt.Appendf(nil, `{"shop":"acme.myshopify.com","history_start":%q,"tables":%s}`, time.Now().UTC().AddDate(0, 0, -32).Format(time.DateOnly), tables)
+		return fmt.Appendf(nil, `{"shop":"acme.myshopify.com","history_start":%q,"tables":%s}`, start, tables)
 	}
 	conn.Config = config(`["products"]`)
 	s.reportMode = "parse"
@@ -818,7 +820,7 @@ func TestShopifySessionsReportParseErrorWithOtherTables(t *testing.T) {
 	conn.Config = config(`["products","daily_sessions"]`)
 	s.reportMode = ""
 	s.products[1] = shopifyObject{"Blue mug", time.Now()}
-	s.failReportAt = s.reportCalls + 3
+	s.failReportFrom = start
 	_, err = f.syncer.Run(context.Background(), newSync("first-report-window-failure"))
 	if fl := failure(t, err); !fl.TablesFailed || !strings.Contains(fl.Message, "could not parse") || f.store.tables["daily_sessions"] != nil {
 		t.Fatalf("first report failure = %+v, report = %+v", fl, f.store.tables["daily_sessions"])
@@ -826,6 +828,7 @@ func TestShopifySessionsReportParseErrorWithOtherTables(t *testing.T) {
 	if got := f.snapshotRows(t, "products"); len(got) != 1 || !strings.Contains(got[0], `"title":"Blue mug"`) {
 		t.Fatalf("products while the first report failed = %v", got)
 	}
+	s.failReportFrom = ""
 	f.run(t, "initial-report")
 	good := f.snapshotRows(t, "daily_sessions")
 
@@ -854,6 +857,53 @@ func TestShopifySessionsReportParseErrorWithOtherTables(t *testing.T) {
 		}
 		if got := f.snapshotRows(t, "daily_sessions"); !slices.Equal(got, good) || f.store.tables["daily_sessions"].ReconciledAt != nil {
 			t.Errorf("%s replaced the last good report or did not mark it for a full retry", step.title)
+		}
+	}
+}
+
+func TestShopifySessionsReportRetriesInitialHistory(t *testing.T) {
+	now := time.Now().UTC()
+	const days = 65
+	start := now.AddDate(0, 0, -days).Format(time.DateOnly)
+	s := &shopifyFakeStore{reports: true, failReportFrom: start, products: map[int]shopifyObject{1: {"Mug", now}}}
+	f := shopifyFixture(t, "pro", s)
+	f.store.connectors["conn-1"].Config = fmt.Appendf(nil, `{"shop":"acme.myshopify.com","history_start":%q,"tables":["products","daily_sessions"]}`, start)
+
+	for i := range 3 {
+		id := fmt.Sprintf("report-fails-%d", i)
+		s.products[1] = shopifyObject{id, time.Now()}
+		before, filters, bulk := len(s.reportWindows), len(s.filters), len(s.files)
+		res, err := f.syncer.Run(context.Background(), newSync(id))
+		if fl := failure(t, err); !fl.TablesFailed || !strings.Contains(fl.Message, "could not parse") || f.store.tables["daily_sessions"] != nil {
+			t.Fatalf("%s: failure = %+v, report = %+v", id, fl, f.store.tables["daily_sessions"])
+		}
+		if windows := s.reportWindows[before:]; len(windows) == 0 || windows[len(windows)-1][0] != start {
+			t.Fatalf("%s: did not retry the first history window: %v", id, windows)
+		}
+		if i > 0 {
+			got := s.filters[filters:]
+			if res.Mode != model.ConnectorSyncChanges || len(s.files)-bulk != 1 ||
+				!slices.ContainsFunc(got, func(f string) bool { return strings.HasPrefix(f, `"updated_at:>='`) }) {
+				t.Errorf("%s: products used %s mode, %d bulk reads and filters %q; want one filtered bulk read", id, res.Mode, len(s.files)-bulk, got)
+			}
+		}
+		if got := f.snapshotRows(t, "products"); len(got) != 1 || !strings.Contains(got[0], fmt.Sprintf(`"title":%q`, id)) {
+			t.Fatalf("%s: products = %v", id, got)
+		}
+	}
+
+	s.failReportFrom = ""
+	if res := f.run(t, "report-recovers"); res.Mode != model.ConnectorSyncChanges {
+		t.Errorf("recovery read products in %s mode, want changes", res.Mode)
+	}
+	rows := f.snapshotRows(t, "daily_sessions")
+	if len(rows) != days {
+		t.Fatalf("recovered report has %d rows, want %d", len(rows), days)
+	}
+	for i := range days {
+		day := now.AddDate(0, 0, i-days).Format(time.DateOnly)
+		if !slices.ContainsFunc(rows, func(row string) bool { return strings.HasPrefix(row, fmt.Sprintf(`{"day":%q,`, day)) }) {
+			t.Errorf("recovered report is missing %s", day)
 		}
 	}
 }

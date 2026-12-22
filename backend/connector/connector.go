@@ -310,6 +310,9 @@ type Table struct {
 	// absent: a change read's merge pads the stored rows to the columns the
 	// read declares (ColumnWriter), and stores those columns.
 	Dense bool
+	// ReconcileWithoutStart lets a change read take this table's first full
+	// snapshot after taking its cursor in Changes, without calling Start.
+	ReconcileWithoutStart bool
 }
 
 // WindowedTable reports whether a kind's table holds only a recent window

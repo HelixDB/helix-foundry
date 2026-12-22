@@ -19,7 +19,8 @@ func shopifyReportDenied(err error) bool {
 func shopifySessionsTable() Table {
 	return Table{
 		Name: shopifySessions, PrimaryKey: []string{"day"}, Dense: true,
-		Columns: []Column{{Name: "day", Type: "date"}, {Name: "sessions", Type: "integer"}},
+		Columns:               []Column{{Name: "day", Type: "date"}, {Name: "sessions", Type: "integer"}},
+		ReconcileWithoutStart: true,
 	}
 }
 
