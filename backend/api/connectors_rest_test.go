@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -74,5 +75,59 @@ func TestRESTCredentialStaysWithOrigin(t *testing.T) {
 	})
 	if status.Code(err) != codes.InvalidArgument || probe.calls != before {
 		t.Fatalf("switching to windowed reads would retain unrelated old rows: %v", err)
+	}
+
+	// No table of a definition can be left out of it.
+	excluded := config("https://helpdesk.example", "")
+	excluded.ExcludedTables = &foundryv1.ConnectorExcludedTables{Tables: []string{"tickets"}}
+	if _, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: c.GetId(), Config: excluded}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("excluded tables: %v", err)
+	}
+	// Another auth mode sends the credential another way, so it is entered again.
+	basic := config("https://helpdesk.example", "")
+	basic.GetRest().DefinitionJson = strings.Replace(basic.GetRest().GetDefinitionJson(), `"bearer"`, `"basic"`, 1)
+	if _, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: c.GetId(), Config: basic}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("another auth mode kept the credential: %v", err)
+	}
+	broken := config("https://helpdesk.example", "")
+	broken.GetRest().DefinitionJson = "{\n  \"url\": \"https://helpdesk.example\",\n  \"auth\": pasted-secret\n}"
+	_, err = s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: c.GetId(), Config: broken})
+	if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "check line 3") || strings.Contains(err.Error(), "pasted") {
+		t.Fatalf("a definition that isn't JSON: %v", err)
+	}
+}
+
+// A windowed connection keeps rows older than its window, so an edit may
+// change how much it reads but never what a row is.
+func TestRESTWindowEdits(t *testing.T) {
+	s, _, _ := connectorService(t, "http://unused", proPlan)
+	k, err := s.deps.ConnectorCatalog.Kind("rest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.deps.ConnectorCatalog = connector.NewCatalogOf(&offlineREST{Kind: k, Targeted: k.(connector.Targeted)})
+	definition := func(path string, days, limit int) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Rest{Rest: &foundryv1.RESTConnectorConfig{
+			DefinitionJson: fmt.Sprintf(`{"url":"https://helpdesk.example","auth":"bearer","request_limit":%d,
+			  "root":{"name":"tickets","path":%q,"key":["id"],"query":{"start":"{from}","end":"{to}"}},"window":{"column":"date","days":%d}}`, limit, path, days),
+			Credential: "synthetic-read-key",
+		}}}
+	}
+	ctx := t.Context()
+	created, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{
+		WorkspaceId: "ws-1", Name: "REST", Config: definition("/tickets", 7, 1000), SyncEverySeconds: proto.Int64(-1),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := func(config *foundryv1.ConnectorConfig) (string, error) {
+		updated, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: created.GetConnector().GetId(), Config: config})
+		return updated.GetConnector().GetConfig().GetRest().GetDefinitionJson(), err
+	}
+	if _, err := change(definition("/archive", 7, 1000)); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "request_limit") {
+		t.Fatalf("another path under a window: %v", err)
+	}
+	if stored, err := change(definition("/tickets", 30, 5000)); err != nil || !strings.Contains(stored, `"days":30`) || !strings.Contains(stored, `"request_limit":5000`) {
+		t.Fatalf("request_limit and days under a window: %s, %v", stored, err)
 	}
 }

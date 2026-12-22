@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -51,6 +52,134 @@ func restFixture(t *testing.T, handler http.HandlerFunc, definition string) fixt
 	return f
 }
 
+// refuses runs a sync that must fail saying want, for good (which pauses the
+// connection) or to be retried, and leave every published table as it was.
+func (f fixture) refuses(t *testing.T, id, want string, permanent bool) {
+	t.Helper()
+	before := f.published()
+	_, err := f.syncer.Run(context.Background(), newSync(id))
+	var failure *Failure
+	if !errors.As(err, &failure) || !strings.Contains(failure.Message, want) {
+		t.Fatalf("sync %s = %v, want %q", id, err, want)
+	}
+	if failure.Permanent != permanent {
+		t.Fatalf("%q: permanent = %t, want %t", failure.Message, failure.Permanent, permanent)
+	}
+	if !reflect.DeepEqual(f.published(), before) {
+		t.Fatalf("sync %s failed and changed a published table", id)
+	}
+}
+
+// storedColumns are the names connector_tables keeps for a table.
+func (f fixture) storedColumns(t *testing.T, table string) []string {
+	t.Helper()
+	var columns []connector.Column
+	if err := json.Unmarshal(f.store.tables[table].Columns, &columns); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, c := range columns {
+		names = append(names, c.Name)
+	}
+	return names
+}
+
+// What the source answers may differ at the next read, so those failures are
+// retried; what only an edit of the definition fixes pauses the connection.
+func TestRESTFailuresRetryOrPause(t *testing.T) {
+	const numbered = `"pagination":{"page_param":"page","page_path":"page","total_pages":"pages"},"total_rows":"total"`
+	const cursor = `"cursor_path":"next","cursor_param":"page"`
+	page := func(ids string, number, pages, total int) string {
+		return fmt.Sprintf(`{"data":[%s],"page":%d,"pages":%d,"total":%d}`, ids, number, pages, total)
+	}
+	numberedPages := []string{page(`{"id":1}`, 1, 2, 2), page(`{"id":2}`, 2, 2, 2)}
+	cursorPages := []string{`{"data":[{"id":1}],"next":"2"}`, `{"data":[{"id":2}],"next":null}`}
+	for _, tc := range []struct {
+		name, root string
+		good, bad  []string
+		want       string
+		permanent  bool
+	}{
+		{"a row moves to the next page", numbered, numberedPages, []string{numberedPages[0], page(`{"id":1}`, 2, 2, 2)}, "changed while Helix read it (it repeats a row key)", false},
+		{"the total changes", numbered, numberedPages, []string{numberedPages[0], page(`{"id":2}`, 2, 2, 3)}, "total row count changed", false},
+		{"the page count changes", numbered, numberedPages, []string{numberedPages[0], page(`{"id":2}`, 2, 3, 2)}, "total page count changed", false},
+		{"the total is not the rows'", numbered, numberedPages, []string{page(`{"id":1}`, 1, 2, 3), page(`{"id":2}`, 2, 2, 3)}, "total row count does not match", false},
+		{"one page of more rows than the total", numbered, numberedPages, []string{page(`{"id":1},{"id":2}`, 1, 1, 1)}, "total row count does not match", false},
+		{"the first page is another", numbered, numberedPages, []string{page(`{"id":1}`, 0, 2, 2)}, "requested page number", false},
+		{"a later page is another", numbered, numberedPages, []string{numberedPages[0], page(`{"id":2}`, 1, 2, 2)}, "requested page number", false},
+		{"a page past the last", numbered, numberedPages, []string{page(`{"id":1}`, 1, 0, 1)}, "requested page number", false},
+		{"an empty page in the middle", numbered, numberedPages, []string{page(`{"id":1}`, 1, 3, 2), page("", 2, 3, 2)}, "requested page number", false},
+		{"a maintenance page", numbered, numberedPages, []string{"<html>back soon</html>"}, "not complete JSON", false},
+		{"a page cut short", numbered, numberedPages, []string{numberedPages[0], numberedPages[1][:20]}, "not complete JSON", false},
+		{"a page over the limit", numbered, numberedPages, []string{numberedPages[0], strings.Repeat(" ", 64<<20)}, "a page over 64 MB", false},
+		{"an error in place of a later page", numbered, numberedPages, []string{numberedPages[0], `{"error":"busy"}`}, "without an array of rows", false},
+		{"a later page without its total", numbered, numberedPages, []string{numberedPages[0], `{"data":[{"id":2}],"page":2,"pages":2}`}, "no whole number where total_rows says", false},
+		{"a cursor repeats", cursor, cursorPages, []string{cursorPages[0], `{"data":[{"id":2}],"next":"2"}`}, "repeats a cursor", false},
+		{"a later page without its cursor", cursor, cursorPages, []string{cursorPages[0], `{"data":[{"id":2}]}`}, "valid cursor or explicit null", false},
+		{"no rows", cursor, cursorPages, []string{`{"data":[],"next":null}`}, "came back with no rows", false},
+		{"rows elsewhere", numbered, numberedPages, []string{`{"items":[{"id":1}],"page":1,"pages":1,"total":1}`}, "without an array of rows", true},
+		{"no page number", numbered, numberedPages, []string{`{"data":[{"id":1}],"pages":1,"total":1}`}, "page_path and total_pages", true},
+		{"no total", numbered, numberedPages, []string{`{"data":[{"id":1}],"page":1,"pages":1}`}, "no whole number where total_rows says", true},
+		{"no cursor", cursor, cursorPages, []string{`{"data":[{"id":1}]}`}, "valid cursor or explicit null", true},
+		{"a row without its key", numbered, numberedPages, []string{page(`{"name":"a"}`, 1, 1, 1)}, "without a usable key: id", true},
+		{"a row that is no object", numbered, numberedPages, []string{page(`[1]`, 1, 1, 1)}, "not a JSON object", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var pages atomic.Pointer[[]string]
+			pages.Store(&tc.good)
+			f := restFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				number := 1
+				if at := r.URL.Query().Get("page"); at != "" {
+					if _, err := fmt.Sscan(at, &number); err != nil {
+						t.Errorf("page = %q", at)
+					}
+				}
+				if served := *pages.Load(); number <= len(served) {
+					fmt.Fprint(w, served[number-1])
+				} else {
+					t.Errorf("page %d was asked for", number)
+				}
+			}, `{"url":"https://helpdesk.example","auth":"bearer","root":{"name":"tickets","path":"/tickets","rows":"data","key":["id"],`+tc.root+`}}`)
+			f.run(t, "good")
+			pages.Store(&tc.bad)
+			f.refuses(t, "bad", tc.want, tc.permanent)
+			pages.Store(&tc.good)
+			f.run(t, "again")
+			if got := f.snapshotRows(t, "tickets"); !reflect.DeepEqual(got, []string{`{"id":1}`, `{"id":2}`}) {
+				t.Fatalf("tickets = %v", got)
+			}
+		})
+	}
+}
+
+// A definition that takes no rows as an answer lets a root empty its table.
+func TestRESTAllowsAnEmptyRoot(t *testing.T) {
+	var empty atomic.Bool
+	const definition = `{"url":"https://helpdesk.example","auth":"bearer","root":{"name":"tickets","path":"/tickets","key":["id"]},
+	  "child":{"name":"messages","path":"/tickets/{id}/messages","key":["id"]}}`
+	f := restFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		if empty.Load() {
+			fmt.Fprint(w, `[]`)
+		} else {
+			fmt.Fprint(w, `[{"id":1}]`)
+		}
+	}, definition)
+	f.run(t, "one")
+	empty.Store(true)
+	f.refuses(t, "none", "came back with no rows", false)
+	cfg := f.store.connectors["conn-1"]
+	cfg.Config = json.RawMessage(strings.Replace(definition, `"auth"`, `"allow_empty":true,"auth"`, 1))
+	f.run(t, "allowed")
+	for table, want := range map[string][]string{"tickets": {"id"}, "messages": {"id", "parent_id"}} {
+		if got := f.snapshotRows(t, table); !reflect.DeepEqual(got, []string{""}) {
+			t.Errorf("%s = %q", table, got)
+		}
+		if got := f.storedColumns(t, table); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s columns = %v, want %v", table, got, want)
+		}
+	}
+}
+
 func TestRESTHelpdeskSync(t *testing.T) {
 	var phase atomic.Int32
 	f := restFixture(t, func(w http.ResponseWriter, r *http.Request) {
@@ -63,9 +192,9 @@ func TestRESTHelpdeskSync(t *testing.T) {
 		case "/tickets":
 			switch r.URL.Query().Get("page") {
 			case "":
-				fmt.Fprint(w, `{"data":[{"id":1}],"next":"second"}`)
+				fmt.Fprint(w, `{"data":[{"id":1,"subject":"a"}],"next":"second"}`)
 			case "second":
-				fmt.Fprint(w, `{"data":[{"id":2}],"next":null}`)
+				fmt.Fprint(w, `{"data":[{"id":2,"open":true}],"next":null}`)
 			default:
 				t.Error("unexpected ticket cursor")
 				w.WriteHeader(http.StatusBadRequest)
@@ -114,7 +243,11 @@ func TestRESTHelpdeskSync(t *testing.T) {
 	if got := f.snapshotRows(t, "messages"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("messages = %v, want %v", got, want)
 	}
-	before := f.published()
+	for table, want := range map[string][]string{"tickets": {"id", "open", "subject"}, "messages": {"id", "parent_id"}} {
+		if got := f.storedColumns(t, table); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s columns = %v, want %v", table, got, want)
+		}
+	}
 	for _, failure := range []struct {
 		phase int32
 		want  string
@@ -126,12 +259,7 @@ func TestRESTHelpdeskSync(t *testing.T) {
 		{7, "HTTP 404"},
 	} {
 		phase.Store(failure.phase)
-		if _, err := f.syncer.Run(ctx, newSync(fmt.Sprintf("failed-%d", failure.phase))); err == nil || !strings.Contains(err.Error(), failure.want) {
-			t.Fatalf("page failure %d: %v", failure.phase, err)
-		}
-		if !reflect.DeepEqual(f.published(), before) {
-			t.Fatal("incomplete page changed a published table")
-		}
+		f.refuses(t, fmt.Sprintf("failed-%d", failure.phase), failure.want, false)
 	}
 	phase.Store(3)
 	f.run(t, "retry")
@@ -139,7 +267,7 @@ func TestRESTHelpdeskSync(t *testing.T) {
 	if got := f.snapshotRows(t, "messages"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("retry messages = %v, want %v", got, want)
 	}
-	before = f.published()
+	before := f.published()
 	f.run(t, "replay")
 	if !reflect.DeepEqual(f.published(), before) {
 		t.Fatal("identical replay published new snapshots")
@@ -225,12 +353,7 @@ func TestRESTCompositeCursorSync(t *testing.T) {
 	}
 	for i, want := range []string{"valid cursor", "repeats a row key", "repeats a cursor", "has_more", "denied access"} {
 		phase.Store(int32(i + 1))
-		if _, err := f.syncer.Run(context.Background(), newSync(fmt.Sprintf("failed-%d", i))); err == nil || !strings.Contains(err.Error(), want) {
-			t.Fatalf("expected %q, got %v", want, err)
-		}
-		if !reflect.DeepEqual(f.published(), before) {
-			t.Fatal("incomplete read changed the previous snapshots")
-		}
+		f.refuses(t, fmt.Sprintf("failed-%d", i), want, want == "denied access")
 	}
 	phase.Store(6)
 	f.run(t, "missing")
@@ -251,6 +374,10 @@ func TestRESTNumberedPagesAndChildBudget(t *testing.T) {
 			t.Error("unexpected Resolvia route")
 			w.WriteHeader(http.StatusBadRequest)
 			return
+		}
+		// Rows move between the root's pages the longer they stay open.
+		if children.Load() != 0 {
+			t.Error("a root page was read after a child")
 		}
 		page := 0
 		if n, _ := fmt.Sscan(r.URL.Query().Get("page"), &page); n != 1 || page < 1 || page > 11 {
@@ -282,20 +409,15 @@ func TestRESTNumberedPagesAndChildBudget(t *testing.T) {
 	if got := f.snapshotRows(t, "return_items"); len(got) != 1001 || children.Load() != 1001 {
 		t.Fatalf("items=%d child requests=%d", len(got), children.Load())
 	}
-	before := f.published()
 	phase.Store(1)
-	if _, err := f.syncer.Run(context.Background(), newSync("changed-total")); err == nil || !strings.Contains(err.Error(), "total row count changed") {
-		t.Fatalf("changed count: %v", err)
-	}
+	children.Store(0)
+	f.refuses(t, "changed-total", "total row count changed", false)
 	phase.Store(0)
 	cfg := f.store.connectors["conn-1"]
 	cfg.Config = json.RawMessage(strings.Replace(string(cfg.Config), `"request_limit":1012`, `"request_limit":1011`, 1))
-	children.Store(0)
-	if _, err := f.syncer.Run(context.Background(), newSync("budget")); err == nil || !strings.Contains(err.Error(), "page budget exhausted") {
-		t.Fatalf("exhausted budget: %v", err)
-	}
-	if children.Load() != 1000 || !reflect.DeepEqual(f.published(), before) {
-		t.Fatal("budget did not bound the walk or a failed read replaced the previous snapshots")
+	f.refuses(t, "budget", "page budget exhausted", true)
+	if children.Load() != 0 {
+		t.Fatal("a read whose parents outnumber its requests still read children")
 	}
 }
 
@@ -356,15 +478,9 @@ func TestRESTProjectedCalendarReportSync(t *testing.T) {
 	if got := f.snapshotRows(t, "source_daily"); !reflect.DeepEqual(got, []string{want}) {
 		t.Fatalf("projected report = %v, want %s", got, want)
 	}
-	before := f.published()
 	for i, want := range []string{"total row count", "projected column"} {
 		phase.Store(int32(i + 1))
-		if _, err := f.syncer.Run(context.Background(), newSync(fmt.Sprintf("failed-%d", i))); err == nil || !strings.Contains(err.Error(), want) {
-			t.Fatalf("expected %q, got %v", want, err)
-		}
-		if !reflect.DeepEqual(f.published(), before) {
-			t.Fatal("incomplete report changed the previous snapshot")
-		}
+		f.refuses(t, fmt.Sprintf("failed-%d", i), want, want == "projected column")
 	}
 	phase.Store(3)
 	f.run(t, "empty")
@@ -436,12 +552,12 @@ func TestRESTWindowKeepsChildrenOfOlderParents(t *testing.T) {
 				t.Error("unexpected query window")
 				w.WriteHeader(http.StatusBadRequest)
 			} else if from == yesterday {
-				fmt.Fprintf(w, `[{"id":1,"date":%q},{"id":2,"date":%q}]`, yesterday, today)
+				fmt.Fprintf(w, `[{"id":1,"date":%q,"legacy":true},{"id":2,"date":%q}]`, yesterday, today)
 			} else {
-				fmt.Fprintf(w, `[{"id":2,"date":%q}]`, today)
+				fmt.Fprintf(w, `[{"id":2,"date":%q,"new":true}]`, today)
 			}
 		case "/tickets/1/messages":
-			fmt.Fprint(w, `[{"id":1}]`)
+			fmt.Fprint(w, `[{"id":1,"note":"a"}]`)
 		case "/tickets/2/messages":
 			// The second scan removes the current parent's message.
 			if r.URL.Query().Get("start") == yesterday {
@@ -465,8 +581,14 @@ func TestRESTWindowKeepsChildrenOfOlderParents(t *testing.T) {
 	cfg := f.store.connectors["conn-1"]
 	cfg.Config = json.RawMessage(strings.Replace(string(cfg.Config), `"days":2`, `"days":1`, 1))
 	f.run(t, "reread")
-	want := []string{`{"id":1,"parent_id":1}`}
+	want := []string{`{"id":1,"note":"a","parent_id":1}`}
 	if got := f.snapshotRows(t, "messages"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("reread messages = %v, want %v", got, want)
+	}
+	// The columns are those of the rows read and of the older ones kept.
+	for table, want := range map[string][]string{"tickets": {"date", "id", "legacy", "new"}, "messages": {"id", "note", "parent_id"}} {
+		if got := f.storedColumns(t, table); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s columns = %v, want %v", table, got, want)
+		}
 	}
 }

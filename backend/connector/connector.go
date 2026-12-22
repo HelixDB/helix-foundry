@@ -303,6 +303,10 @@ type Table struct {
 	// Version names the column whose larger value marks the newer row: a
 	// change read never replaces or deletes a stored row with an older one.
 	Version string
+	// Learned is a table whose columns are known only from the rows read: its
+	// kind returns those of the rows it wrote, and the columns of the stored
+	// rows the read kept (WindowKeeper) are added to them.
+	Learned bool
 	// Dense is a table whose every row carries every column, null when
 	// absent: a change read's merge pads the stored rows to the columns the
 	// read declares (ColumnWriter), and stores those columns.

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -352,9 +353,9 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 			}
 			// A rolling snapshot retains old rows; don't combine them with
 			// rows read under a different report definition or origin.
-			if kind.Name() == "rest" && !sameJSON(current.Config, prepared) &&
-				(connector.RESTWindowed(current.Config) || connector.RESTWindowed(prepared)) {
-				return nil, status.Error(codes.InvalidArgument, "create a new REST connection to change a rolling window definition")
+			if kind.Name() == "rest" && connector.RESTWindowChanged(current.Config, prepared) {
+				return nil, status.Error(codes.InvalidArgument,
+					"a REST definition with a window can change only its request_limit and the window's days; create a new REST connection for anything else")
 			}
 			was, errWas := targeted.Target(current.Config)
 			now, errNow := targeted.Target(prepared)
@@ -965,11 +966,13 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		settings = connector.DealhubSettings{Host: d.GetHost(), ClientID: d.GetClientId()}
 	case *foundryv1.ConnectorConfig_Rest:
 		name, secret = "rest", k.Rest.GetCredential()
-		definition := json.RawMessage(k.Rest.GetDefinitionJson())
-		if !json.Valid(definition) {
-			return nil, connector.Source{}, false, status.Error(codes.InvalidArgument, "valid REST definition JSON is required")
+		definition := []byte(k.Rest.GetDefinitionJson())
+		var syntax *json.SyntaxError
+		if errors.As(json.Unmarshal(definition, new(json.RawMessage)), &syntax) {
+			return nil, connector.Source{}, false, status.Errorf(codes.InvalidArgument,
+				"the REST definition is not valid JSON; check line %d", 1+bytes.Count(definition[:min(syntax.Offset, int64(len(definition)))], []byte("\n")))
 		}
-		settings = definition
+		settings = json.RawMessage(definition)
 	case *foundryv1.ConnectorConfig_Apollo:
 		name, settings, secret = "apollo", struct{}{}, strings.TrimSpace(k.Apollo.GetApiKey())
 	case *foundryv1.ConnectorConfig_SharepointServer:
