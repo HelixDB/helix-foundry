@@ -2725,6 +2725,7 @@ describe("credential forms", () => {
       adAccountIds: "",
       historyStart: "",
       productInsights: false,
+      monthlyInvoices: false,
       productMonths: "",
       breakdowns: [],
       catalogIds: "",

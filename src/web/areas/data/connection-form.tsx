@@ -1364,6 +1364,27 @@ export function ConnectionForm({
                 </span>
               </label>
             </div>
+            <div className="span2 selection-row">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.monthlyInvoices}
+                  onChange={(e) => {
+                    const monthlyInvoices = e.target.checked;
+                    setForm((f) => ({ ...f, monthlyInvoices }) as Form);
+                    setDirty(true);
+                  }}
+                />
+                <span>
+                  Monthly invoices
+                  <small>
+                    Read invoice and credit memo records for business-linked ad
+                    accounts. Documents covering unselected accounts are
+                    omitted.
+                  </small>
+                </span>
+              </label>
+            </div>
             {form.productInsights && (
               <label className="span2">
                 Months of product insights (optional)
