@@ -153,11 +153,14 @@ func splitGeneration(id string) *model.OntologyGeneration {
 }
 
 // splitStore is a store whose ontology ont-1 has a current load at v1, the
-// split version; doc-orders is in set-orders.
+// split version; doc-orders is in set-orders, and every connector and set the
+// version reads is live.
 func splitStore(t *testing.T) *fakeStore {
 	t.Helper()
 	sourceaccess.ForgetVersions()
 	s := newStore()
+	s.connectors = []*model.Connector{{ID: "stripe", Kind: "stripe"}, {ID: "posthog", Kind: "posthog"}}
+	s.sets = []*model.FoundryDocumentSet{{ID: "set-orders"}, {ID: "set-contracts"}, {ID: "set-notes"}}
 	s.current = map[string]string{"ont-1": "v1"}
 	s.versions = map[string]*model.OntologyVersion{"v1": splitVersion(t, "v1", "ont-1", "gen-1", splitOntology, splitMappings("billing"))}
 	s.generations = map[string]*model.OntologyGeneration{"gen-1": splitGeneration("gen-1")}
@@ -381,6 +384,133 @@ func TestTargetsCountSourcesGone(t *testing.T) {
 	})
 }
 
+// fileInCoresSet is splitStore with billing's orders file in the set core's
+// route reads.
+func fileInCoresSet(t *testing.T) *fakeStore {
+	t.Helper()
+	s := splitStore(t)
+	s.documents["doc-orders"].SetID = "set-contracts"
+	return s
+}
+
+// A table file deleted leaves its rows in the current load, held by whoever
+// holds the set it was in: the set stays its subgraph's, so another
+// subgraph's grantee never starts reading them.
+func TestTargetsAfterATableFileIsDeleted(t *testing.T) {
+	ctx := context.Background()
+	s := fileInCoresSet(t)
+	s.grant(ada, "ont-1", "core")
+	s.grant(bob, "ont-1", "core")
+	s.grant(bob, "ont-1", "billing")
+	read := func(p access.Principal) []access.Target {
+		targets, _, err := sourceaccess.Targets(ctx, s, "ws-1", []access.Principal{p})
+		require.NoError(t, err)
+		return targets
+	}
+	require.Empty(t, read(ada), "core alone, the file there")
+	require.Equal(t, []access.Target{customers, invoices, setDeals}, read(bob))
+
+	gone := time.Now()
+	s.documents["doc-orders"].DeletedAt = &gone // DeleteFoundryDocument
+	assert.Empty(t, read(ada), "core alone, the file deleted: its rows are in the load still")
+	assert.Equal(t, []access.Target{customers, invoices, setDeals}, read(bob), "a holder of both keeps the set")
+	v, err := sourceaccess.VersionClaims(ctx, s, liveIn(t, s), "ws-1", "ont-1", "v1")
+	require.NoError(t, err)
+	assert.Equal(t, access.Subgraphs("billing", "core"), v.Claims.By[setDeals], "Access still shows it shared")
+	assert.Equal(t, access.SubgraphUnresolved{Sources: 1}, v.Claims.StateOf("billing"))
+	assert.Equal(t, access.SubgraphActive{}, v.Claims.StateOf("core"))
+
+	// A move of a deleted file is refused, so its preview gives no one more.
+	snap, err := sourceaccess.ReadSnapshot(ctx, s, "ws-1", nil)
+	require.NoError(t, err)
+	assert.Empty(t, snap.Gains(snap.WithMove("doc-orders", "set-orders")))
+}
+
+// A connector deleted gives a subgraph's grantee nothing, though the version
+// still maps its tables and reads its sets and the load holds them; every
+// other source of the subgraph stays.
+func TestTargetsAfterAConnectorIsDeleted(t *testing.T) {
+	ctx := context.Background()
+	messages := access.TableTarget("conn-slack", "messages")
+	setup := func(t *testing.T) *fakeStore {
+		s := splitStore(t)
+		s.connectors = append(s.connectors, &model.Connector{ID: "conn-slack", Kind: "slack"})
+		s.sets = append(s.sets, &model.FoundryDocumentSet{ID: "set-conv", Owner: &model.FoundryDocumentSetOwner{ConnectorID: "conn-slack"}})
+		s.generations["gen-1"].Input.Tables = append(s.generations["gen-1"].Input.Tables, model.OntologyGenerationTable{ConnectorID: "conn-slack", Table: "messages"})
+		s.versions["v1"] = splitVersion(t, "v1", "ont-1", "gen-1", splitOntology, splitMappings("billing")+fmt.Sprintf(`
+[mappings.messages]
+source = %q
+[mappings.messages.bind.month]
+type = "Month"
+props = { label = "text" }
+missing = "create"
+
+[extractions.conversations]
+documents = ["set-conv"]
+[extractions.conversations.types.Month]
+props = ["label"]
+`, src("conn-slack", "messages")))
+		s.versions["v1"].DocumentSetIDs = &[]string{"set-notes", "set-conv"}
+		s.sharing["ada@example.com"] = shared("C1")
+		s.grant(ada, "ont-1", "usage")
+		return s
+	}
+	s := setup(t)
+	before, err := sourceaccess.ReadSnapshot(ctx, s, "ws-1", nil)
+	require.NoError(t, err)
+	require.Equal(t, []access.Target{messages, events, access.DocumentSetTarget("set-conv"), setNotes}, before.Of(ada))
+
+	preview := before.WithoutConnector("conn-slack", []string{"set-conv"})
+	s.connectors, s.sets = s.connectors[:2], s.sets[:3] // DeleteConnector
+	after, err := sourceaccess.ReadSnapshot(ctx, s, "ws-1", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []access.Target{events, setNotes}, after.Of(ada), "its live sources, nothing of Slack")
+	assert.Equal(t, []access.SubgraphState{access.SubgraphUnresolved{Sources: 2}}, statesOf(after.States()), "its messages and Conversations route")
+	assert.Equal(t, after.Of(ada), preview.Of(ada), "the preview says what the deletion then does")
+	assert.Equal(t, after.States(), preview.States())
+
+	var asked int
+	g, err := sourceaccess.New(s, people{asked: &asked}, now).Grants(ctx, access.Grantee{WorkspaceID: "ws-1", Principal: ada})
+	require.NoError(t, err)
+	part := g.Part(access.Holdings{
+		Tables:    []access.TableRef{{ConnectorID: "conn-slack", Table: "messages"}, {ConnectorID: "posthog", Table: "events"}},
+		Documents: []access.DocumentRef{{ID: "d1", Set: conv, Stream: "conversations", ExternalID: "C1:2026-11-01"}, {ID: "d2", Set: access.SetRef{SetID: "set-notes"}}},
+	})
+	assert.Equal(t, []access.TableRef{{ConnectorID: "posthog", Table: "events"}}, part.Tables)
+	assert.Equal(t, []string{"d2"}, part.Documents)
+	assert.Empty(t, part.Rows)
+}
+
+// Grants read just before a connector is deleted give nothing of it: what
+// they give is checked against the connectors live as they are used.
+func TestSourceGrantsOfADeletedConnector(t *testing.T) {
+	ctx := context.Background()
+	for _, target := range []access.Target{access.ConnectorTarget("conn-slack"), access.TableTarget("conn-slack", "messages"), access.DocumentSetTarget("set-conv")} {
+		s := newStore(target, access.ConnectorTarget("conn-stripe"))
+		s.connectors = s.connectors[:1] // DeleteConnector, its grants read before
+		g, err := sourceaccess.New(s, nil, now).Grants(ctx, access.Grantee{WorkspaceID: "ws-1", Principal: key})
+		require.NoError(t, err)
+		assert.False(t, g.ReadsTable(access.TableRef{ConnectorID: "conn-slack", Table: "messages"}), "%v", target)
+		assert.False(t, g.ReachesSet(conv), "%v", target)
+		assert.True(t, g.CoversTable(access.TableRef{ConnectorID: "conn-stripe", Table: "customers"}), "%v: a live connector", target)
+	}
+}
+
+// An uploaded set deleted is given by no subgraph; its named route counts
+// unresolved, a route reading every set reads the others.
+func TestTargetsAfterASetIsDeleted(t *testing.T) {
+	ctx := context.Background()
+	s := splitStore(t)
+	s.versions["v1"].DocumentSetIDs = &[]string{"set-notes", "set-contracts"}
+	s.sets = slices.DeleteFunc(s.sets, func(set *model.FoundryDocumentSet) bool { return set.ID == "set-contracts" })
+	s.grant(ada, "ont-1", "core")
+	s.grant(ada, "ont-1", "usage")
+	targets, states, err := sourceaccess.Targets(ctx, s, "ws-1", []access.Principal{ada})
+	require.NoError(t, err)
+	assert.Equal(t, []access.Target{events, setNotes}, targets)
+	assert.Equal(t, []access.SubgraphState{access.SubgraphUnresolved{Sources: 1}, access.SubgraphActive{}}, statesOf(states))
+}
+
 // A grant that can't be expanded gives nothing, never everything.
 func TestTargetsFailClosed(t *testing.T) {
 	ctx := context.Background()
@@ -459,7 +589,7 @@ func TestTargetsFollowTheCurrentLoad(t *testing.T) {
 }
 
 // Several ontologies' grants are read in one call: one current-load read,
-// one read of every table file, each version (its subgraphs list, then the
+// one read of every table file and of what is live, each version (its subgraphs list, then the
 // whole) once, then from the cache.
 func TestTargetsReadEachVersionOnce(t *testing.T) {
 	ctx := context.Background()
@@ -474,7 +604,8 @@ func TestTargetsReadEachVersionOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []access.Target{customers, invoices, setDeals, setOrders, events, setNotes}, targets)
 	assert.Len(t, states, 3)
-	assert.Equal(t, map[string]int{"grants": 1, "subgraph grants": 1, "current": 1, "subgraphs": 2, "version": 2, "generation": 2, "documents": 1}, s.asked)
+	assert.Equal(t, map[string]int{"grants": 1, "subgraph grants": 1, "current": 1, "subgraphs": 2, "version": 2, "generation": 2, "documents": 1,
+		"connectors": 1, "sets": 1}, s.asked)
 
 	// The same call reads nothing again, whatever the principals' order, and
 	// hands out copies.
@@ -487,7 +618,8 @@ func TestTargetsReadEachVersionOnce(t *testing.T) {
 	// Another call reads the grants and loads again, never the versions.
 	_, _, err = sourceaccess.New(s, nil, now).Targets(ctx, "ws-1", []access.Principal{ada})
 	require.NoError(t, err)
-	assert.Equal(t, map[string]int{"grants": 2, "subgraph grants": 2, "current": 2, "subgraphs": 2, "version": 2, "generation": 2, "documents": 2}, s.asked)
+	assert.Equal(t, map[string]int{"grants": 2, "subgraph grants": 2, "current": 2, "subgraphs": 2, "version": 2, "generation": 2, "documents": 2,
+		"connectors": 2, "sets": 2}, s.asked)
 }
 
 // Grants (what every check of a grantee reads) are built from the effective
@@ -505,7 +637,7 @@ func TestGrantsHoldWhatSubgraphGrantsGive(t *testing.T) {
 
 func TestTargetsSayWhyTheyCantBeRead(t *testing.T) {
 	ctx := context.Background()
-	for _, read := range []string{"grants", "subgraph grants", "current", "version", "generation", "documents"} {
+	for _, read := range []string{"grants", "subgraph grants", "current", "version", "generation", "documents", "connectors", "sets"} {
 		t.Run(read, func(t *testing.T) {
 			s := splitStore(t)
 			s.grant(ada, "ont-1", "billing")
@@ -553,26 +685,31 @@ func TestTargetsSayWhyTheyCantBeRead(t *testing.T) {
 	})
 }
 
-// VersionClaims is what a version's subgraphs read, with a table file moved
-// where a preview asks.
+// liveIn is what s has live.
+func liveIn(t *testing.T, s *fakeStore) sourceaccess.Live {
+	t.Helper()
+	live, err := sourceaccess.ReadLive(context.Background(), s, "ws-1")
+	require.NoError(t, err)
+	return live
+}
+
+// VersionClaims is what a version's subgraphs read, of what is live.
 func TestVersionClaims(t *testing.T) {
 	ctx := context.Background()
 	s := splitStore(t)
-	v, err := sourceaccess.VersionClaims(ctx, s, "ws-1", "ont-1", "v1", nil)
+	v, err := sourceaccess.VersionClaims(ctx, s, liveIn(t, s), "ws-1", "ont-1", "v1")
 	require.NoError(t, err)
 	require.NotNil(t, v.Members)
 	assert.False(t, v.Enriches)
 	assert.Equal(t, []access.Target{setDeals}, v.Claims.Expand(access.Subgraphs("core")))
 
-	moved, err := sourceaccess.VersionClaims(ctx, s, "ws-1", "ont-1", "v1", map[string]string{"doc-orders": "set-contracts"})
+	none, err := sourceaccess.VersionClaims(ctx, s, sourceaccess.Live{}, "ws-1", "ont-1", "v1")
 	require.NoError(t, err)
-	assert.Empty(t, moved.Claims.Expand(access.Subgraphs("core")), "moved where core's route reads")
-	assert.Equal(t, access.SubgraphSet{"billing": {}, "core": {}}, moved.Claims.By[setDeals])
-	assert.Equal(t, "set-orders", s.documents["doc-orders"].SetID, "the file itself stays")
+	assert.Empty(t, none.Claims.Expand(access.Subgraphs("billing", "core", "usage")), "nothing live, nothing given")
 
 	s.versions["v-enriched"] = splitVersion(t, "v-enriched", "ont-1", "gen-1", splitOntology,
 		splitMappings("billing")+"\n[enrichments.people]\ntype = \"Account\"\nclues = { email = \"name\" }\n")
-	enriched, err := sourceaccess.VersionClaims(ctx, s, "ws-1", "ont-1", "v-enriched", nil)
+	enriched, err := sourceaccess.VersionClaims(ctx, s, liveIn(t, s), "ws-1", "ont-1", "v-enriched")
 	require.NoError(t, err)
 	assert.True(t, enriched.Enriches)
 	for _, set := range enriched.Claims.By {
@@ -580,15 +717,15 @@ func TestVersionClaims(t *testing.T) {
 	}
 	assert.NotContains(t, enriched.Claims.Expand(access.Subgraphs("billing", "core", "usage")), access.EnrichmentTarget())
 
-	_, err = sourceaccess.VersionClaims(ctx, s, "ws-1", "ont-1", "v-missing", nil)
+	_, err = sourceaccess.VersionClaims(ctx, s, liveIn(t, s), "ws-1", "ont-1", "v-missing")
 	assert.ErrorIs(t, err, sourceaccess.ErrSubgraphsUnreadable)
-	_, err = sourceaccess.VersionClaims(ctx, s, "ws-1", "ont-2", "v1", nil)
+	_, err = sourceaccess.VersionClaims(ctx, s, liveIn(t, s), "ws-1", "ont-2", "v1")
 	assert.ErrorIs(t, err, sourceaccess.ErrSubgraphsUnreadable, "another ontology's version")
 	s.err["documents"] = errors.New("down")
-	_, err = sourceaccess.VersionClaims(ctx, s, "ws-1", "ont-1", "v1", nil)
+	_, err = sourceaccess.VersionClaims(ctx, s, liveIn(t, s), "ws-1", "ont-1", "v1")
 	assert.ErrorContains(t, err, "down")
 	s.err["version"] = errors.New("down")
-	_, err = sourceaccess.VersionClaims(ctx, s, "ws-1", "ont-1", "v-new", nil)
+	_, err = sourceaccess.VersionClaims(ctx, s, liveIn(t, s), "ws-1", "ont-1", "v-new")
 	assert.ErrorContains(t, err, "down")
 }
 
@@ -599,15 +736,15 @@ func TestVersionCacheKeepsTheNewest(t *testing.T) {
 	for i := range sourceaccess.VersionCacheCap + 3 {
 		id := fmt.Sprintf("v-%d", i)
 		s.versions[id] = splitVersion(t, id, "ont-1", "gen-1", splitOntology, splitMappings("billing"))
-		_, err := sourceaccess.VersionClaims(ctx, s, "ws-1", "ont-1", id, nil)
+		_, err := sourceaccess.VersionClaims(ctx, s, liveIn(t, s), "ws-1", "ont-1", id)
 		require.NoError(t, err)
 	}
 	assert.Equal(t, sourceaccess.VersionCacheCap, sourceaccess.CachedVersions())
 	before := s.asked["version"]
-	_, err := sourceaccess.VersionClaims(ctx, s, "ws-1", "ont-1", fmt.Sprintf("v-%d", sourceaccess.VersionCacheCap+2), nil)
+	_, err := sourceaccess.VersionClaims(ctx, s, liveIn(t, s), "ws-1", "ont-1", fmt.Sprintf("v-%d", sourceaccess.VersionCacheCap+2))
 	require.NoError(t, err)
 	assert.Equal(t, before, s.asked["version"], "the newest is kept")
-	_, err = sourceaccess.VersionClaims(ctx, s, "ws-1", "ont-1", "v-0", nil)
+	_, err = sourceaccess.VersionClaims(ctx, s, liveIn(t, s), "ws-1", "ont-1", "v-0")
 	require.NoError(t, err)
 	assert.Equal(t, before+1, s.asked["version"], "the oldest was dropped")
 }
@@ -622,7 +759,7 @@ func TestWholeVersionsAreNotRead(t *testing.T) {
 	s.versions["v-whole"].Subgraphs = nil
 	cached := sourceaccess.CachedVersions()
 	for range 2 {
-		v, err := sourceaccess.VersionClaims(ctx, s, "ws-1", "ont-1", "v-whole", nil)
+		v, err := sourceaccess.VersionClaims(ctx, s, liveIn(t, s), "ws-1", "ont-1", "v-whole")
 		require.NoError(t, err)
 		assert.Nil(t, v.Members)
 		assert.Empty(t, v.Claims.By)

@@ -42,6 +42,7 @@ type fakeStore struct {
 	generations    map[string]*model.OntologyGeneration
 	documents      map[string]*model.FoundryDocument
 	connectors     []*model.Connector
+	sets           []*model.FoundryDocumentSet
 	sharing        map[string][]model.FoundrySourceSharing
 	err            map[string]error
 	asked          map[string]int
@@ -77,6 +78,11 @@ func (s *fakeStore) ListFoundryAccessGrants(_ context.Context, _ string, princip
 func (s *fakeStore) ListConnectors(context.Context, string) ([]*model.Connector, error) {
 	s.asked["connectors"]++
 	return s.connectors, s.err["connectors"]
+}
+
+func (s *fakeStore) ListFoundryDocumentSets(context.Context, string) ([]*model.FoundryDocumentSet, error) {
+	s.asked["sets"]++
+	return s.sets, s.err["sets"]
 }
 
 func (s *fakeStore) SourceSharingFor(_ context.Context, _ string, reader *connector.Email) ([]model.FoundrySourceSharing, error) {

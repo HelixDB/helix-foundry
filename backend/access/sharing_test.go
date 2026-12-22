@@ -209,7 +209,7 @@ func TestGrantsKeeps(t *testing.T) {
 	now := time.Now()
 	conversations := access.SetRef{SetID: "conv", ConnectorID: "slack"}
 	g := access.NewGrants([]access.Target{access.ConnectorTarget("slack"), access.ConnectorTarget("stripe")}).
-		WithSharing(access.NewSharing([]string{"slack"}, map[string]access.SourceReach{"slack": access.ReachOf(&now, nil, access.Shared{Items: []string{"C1", "C3"}}, now)}, kinds))
+		WithSharing(access.NewSharing([]string{"slack", "stripe"}, map[string]access.SourceReach{"slack": access.ReachOf(&now, nil, access.Shared{Items: []string{"C1", "C3"}}, now)}, kinds))
 	c1, c2, c3 := access.ItemRef{ConnectorID: "slack", Item: "C1"}, access.ItemRef{ConnectorID: "slack", Item: "C2"},
 		access.ItemRef{ConnectorID: "slack", Item: "C3"}
 	for name, tc := range map[string]struct {

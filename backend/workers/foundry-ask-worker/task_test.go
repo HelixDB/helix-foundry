@@ -180,7 +180,10 @@ type memStore struct {
 	teams map[string][]string
 	// slack adds a Slack connection, conn-slack, whose source's permissions
 	// sharing says, by reader's email ("agent" for no one).
-	slack   bool
+	slack bool
+	// crm says conn-crm, a connection the ontology read deals from, is live;
+	// it is deleted otherwise, though the load still holds them.
+	crm     bool
 	sharing map[string][]model.FoundrySourceSharing
 	// botScopes are the scopes of the workspace's Slack bot, by its key;
 	// botErr fails reading them, and onBotScope runs first at each read (a
@@ -335,6 +338,9 @@ func (s *memStore) GetOntologyGeneration(_ context.Context, _, id string) (*mode
 
 func (s *memStore) ListConnectors(context.Context, string) ([]*model.Connector, error) {
 	out := []*model.Connector{{ID: "conn-1", WorkspaceID: "ws-1", Kind: "stripe", Name: "Stripe"}}
+	if s.crm {
+		out = append(out, &model.Connector{ID: "conn-crm", WorkspaceID: "ws-1", Kind: "postgres", Name: "CRM"})
+	}
 	if s.slack {
 		out = append(out, &model.Connector{ID: "conn-slack", WorkspaceID: "ws-1", Kind: "slack", Name: "Slack"})
 	}
@@ -617,7 +623,7 @@ func newHarness(t *testing.T) *harness {
 			DocumentSetIDs: &[]string{"set-1", "set-notes", "set-gone"},
 		},
 		generation: &model.OntologyGeneration{ID: gen, OntologyID: "ont-1", Goal: &goal, Input: model.OntologyGenerationInput{
-			Tables:         []model.OntologyGenerationTable{{ConnectorID: "conn-1", Table: "customers"}, {ConnectorID: "conn-gone", Table: "deals"}},
+			Tables:         []model.OntologyGenerationTable{{ConnectorID: "conn-1", Table: "customers"}, {ConnectorID: "conn-crm", Table: "deals"}},
 			DocumentSetIDs: []string{"set-1"},
 			Documents:      []model.OntologyGenerationDocument{{ID: "doc-csv", SetID: "set-1"}, {ID: "doc-gone", SetID: "set-1"}},
 		}},
@@ -856,7 +862,7 @@ func TestAnswer(t *testing.T) {
 		}
 		catalog := []ontologyagent.CatalogEntry{
 			{ID: ontologyagent.TableSourceID("conn-1", "customers"), Kind: ontologyagent.CatalogTable, Name: "Stripe / customers"},
-			{ID: ontologyagent.TableSourceID("conn-gone", "deals"), Kind: ontologyagent.CatalogTable, Name: "conn-gone / deals"},
+			{ID: ontologyagent.TableSourceID("conn-crm", "deals"), Kind: ontologyagent.CatalogTable, Name: "conn-crm / deals"},
 			{ID: "doc-csv", Kind: ontologyagent.CatalogTable, Name: "Contracts / orders.csv"},
 			{ID: "doc-gone", Kind: ontologyagent.CatalogTable, Name: "doc-gone"},
 			{ID: "set-1", Kind: ontologyagent.CatalogDocumentSet, Name: "Contracts"},

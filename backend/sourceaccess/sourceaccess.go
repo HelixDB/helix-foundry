@@ -22,7 +22,6 @@ import (
 // Store is what grants and sharing are read from.
 type Store interface {
 	TargetStore
-	ListConnectors(ctx context.Context, workspaceID string) ([]*model.Connector, error)
 	SourceSharingFor(ctx context.Context, workspaceID string, reader *connector.Email) ([]model.FoundrySourceSharing, error)
 }
 
@@ -66,8 +65,8 @@ func (r *Reads) Grants(ctx context.Context, g access.Grantee) (access.Grants, er
 }
 
 // Of is targets, given in workspaceID, as reader reads them: narrowed by
-// what each audienced source shares with it, and a workspace grant to the
-// workspace's live connectors. A user reads as their verified
+// what each audienced source shares with it, and to the workspace's live
+// connectors. A user reads as their verified
 // email: one the source has no account for, or no email at all, reads only
 // the items that list them (none), and with no way to tell emails (people
 // nil) the sources' items are unknown. A service credential (an agent's key)
@@ -120,6 +119,18 @@ func (r *Reads) Email(ctx context.Context, workspaceID, userID string) (connecto
 	r.emails[key] = email
 	r.mu.Unlock()
 	return email, nil
+}
+
+// callStore is a Reads' store, its connectors read once for the call: what
+// subgraph grants give (Targets) and what sources share (Of) then know the
+// same connectors live.
+type callStore struct {
+	Store
+	reads *Reads
+}
+
+func (s callStore) ListConnectors(ctx context.Context, workspaceID string) ([]*model.Connector, error) {
+	return s.reads.liveConnectors(ctx, workspaceID)
 }
 
 // liveConnectors are workspaceID's live connectors, read once per call.

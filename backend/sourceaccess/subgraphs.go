@@ -20,8 +20,10 @@ import (
 // they give: a grant of subgraph S of ontology O gives, of the version of
 // O's current load, the tables S's mappings read, the sets its table files
 // are in now and the sets its routes read, each only while every subgraph
-// that reads it is held too. Nothing of it is stored: a new current load,
-// or a table file moved, changes what a grant gives with no grant changed.
+// that reads it is held too, and nothing of a connector or set deleted
+// since, though the load still holds it. Nothing of it is stored: a new
+// current load, or a table file moved, changes what a grant gives with no
+// grant changed.
 //
 // Effective targets are a principal set's source grants and that
 // expansion. Every check of what a grantee reads takes them (Targets);
@@ -30,8 +32,8 @@ import (
 // TargetStore is what effective targets are read from. A split version's
 // files and its generation are read only once per version (versionCache),
 // and a version that declares no subgraphs only by its stored list; the grants,
-// which ontologies have a current load at which version, and where the table
-// files are now are read at every call.
+// which ontologies have a current load at which version, which connectors and
+// sets are live, and where the table files are now are read at every call.
 type TargetStore interface {
 	ListFoundryAccessGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessGrant, error)
 	ListFoundryAccessSubgraphGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessSubgraphGrant, error)
@@ -40,6 +42,44 @@ type TargetStore interface {
 	GetOntologyVersion(ctx context.Context, ontologyID, id string) (*model.OntologyVersion, error)
 	GetOntologyGeneration(ctx context.Context, ontologyID, id string) (*model.OntologyGeneration, error)
 	ListFoundryDocumentsByID(ctx context.Context, workspaceID string, ids []string) (map[string]*model.FoundryDocument, error)
+	ListConnectors(ctx context.Context, workspaceID string) ([]*model.Connector, error)
+	ListFoundryDocumentSets(ctx context.Context, workspaceID string) ([]*model.FoundryDocumentSet, error)
+}
+
+// Live are a workspace's live connectors and document sets, by id: what a
+// subgraph reads of any other, deleted since, it gives no one. The zero Live
+// knows none, so a subgraph gives nothing under it. Read it with ReadLive.
+type Live struct{ connectors, sets map[string]bool }
+
+// ReadLive reads which of workspaceID's connectors and sets are live.
+func ReadLive(ctx context.Context, db TargetStore, workspaceID string) (Live, error) {
+	connectors, err := db.ListConnectors(ctx, workspaceID)
+	if err != nil {
+		return Live{}, fmt.Errorf("read connectors: %w", err)
+	}
+	sets, err := db.ListFoundryDocumentSets(ctx, workspaceID)
+	if err != nil {
+		return Live{}, fmt.Errorf("read document sets: %w", err)
+	}
+	out := Live{connectors: make(map[string]bool, len(connectors)), sets: make(map[string]bool, len(sets))}
+	for _, c := range connectors {
+		out.connectors[c.ID] = true
+	}
+	for _, s := range sets {
+		out.sets[s.ID] = true
+	}
+	return out, nil
+}
+
+// without is l once connectorID, which owns sets, is deleted with them; l is
+// left as it is.
+func (l Live) without(connectorID string, sets []string) Live {
+	out := Live{connectors: maps.Clone(l.connectors), sets: maps.Clone(l.sets)}
+	delete(out.connectors, connectorID)
+	for _, id := range sets {
+		delete(out.sets, id)
+	}
+	return out
 }
 
 // SubgraphGrantState is one subgraph grant and what it gives now.
@@ -65,12 +105,11 @@ type Version struct {
 	Claims    access.Claims
 }
 
-// VersionClaims is what versionID of ontologyID, in workspaceID, says of
-// its subgraphs, with each table file it maps in the set moves names for it
-// (a move a preview asks about), else in the set it is in now. A version
-// whose subgraphs can't be read, or that ontologyID doesn't have, is
-// ErrSubgraphsUnreadable.
-func VersionClaims(ctx context.Context, db TargetStore, workspaceID, ontologyID, versionID string, moves map[string]string) (Version, error) {
+// VersionClaims is what versionID of ontologyID, in workspaceID, whose live
+// connectors and sets are live, says of its subgraphs, with each table file
+// it maps in the set it is in now. A version whose subgraphs can't be read,
+// or that ontologyID doesn't have, is ErrSubgraphsUnreadable.
+func VersionClaims(ctx context.Context, db TargetStore, live Live, workspaceID, ontologyID, versionID string) (Version, error) {
 	read, err := readVersion(ctx, db, ontologyID, versionID)
 	if err != nil {
 		return Version{}, err
@@ -80,7 +119,7 @@ func VersionClaims(ctx context.Context, db TargetStore, workspaceID, ontologyID,
 		return Version{}, err
 	}
 	return Version{Members: read.members, Subgraphs: slices.Clone(read.subgraphs), Enriches: read.enriches,
-		Claims: read.claims(docs, moves)}, nil
+		Claims: read.claims(live, docs, nil)}, nil
 }
 
 // Targets are what principals, in workspaceID, read: their source grants,
@@ -99,7 +138,8 @@ func Targets(ctx context.Context, db TargetStore, workspaceID string, principals
 // Snapshot is grants as one read sees them: the source grants and subgraph
 // grants of the principals read, and, for each ontology a subgraph grant
 // names, what the version of its current load says of its subgraphs, with
-// its table files where they are now. Read one with ReadSnapshot; WithVersion,
+// its table files where they are now and the connectors and sets live now.
+// Read one with ReadSnapshot; WithVersion,
 // WithMove and WithoutConnector are it as a change would leave it, for a
 // preview. A Snapshot is never changed once made.
 type Snapshot struct {
@@ -116,9 +156,9 @@ type Snapshot struct {
 	// the sets a change puts some of them in.
 	docs  map[string]*model.FoundryDocument
 	moves map[string]string
-	// gone is a target a change takes away (a deleted connector's), nil for
-	// none.
-	gone func(access.Target) bool
+	// live are the workspace's live connectors and sets, less those a change
+	// deletes.
+	live Live
 	// claims are what each ontology of reads gives, worked out once as the
 	// snapshot is made (withClaims): every row's state, every principal's
 	// targets and every loss or gain reads them, and a version's claims are
@@ -129,7 +169,8 @@ type Snapshot struct {
 // ReadSnapshot reads principals' grants in workspaceID, every principal's
 // for none, and what each ontology their subgraph grants name says of its
 // subgraphs at its current load: a version is read once (versionCache),
-// which load is current and where the table files are at every call.
+// which load is current, what is live and where the table files are at every
+// call.
 func ReadSnapshot(ctx context.Context, db TargetStore, workspaceID string, principals []access.Principal) (*Snapshot, error) {
 	grants, err := db.ListFoundryAccessGrants(ctx, workspaceID, principals)
 	if err != nil {
@@ -161,6 +202,9 @@ func ReadSnapshot(ctx context.Context, db TargetStore, workspaceID string, princ
 			snap.reads[o] = r
 			files = append(files, r.fileSources()...)
 		}
+	}
+	if snap.live, err = ReadLive(ctx, db, workspaceID); err != nil {
+		return nil, err
 	}
 	if snap.docs, err = tableFiles(ctx, db, workspaceID, files); err != nil {
 		return nil, err
@@ -215,31 +259,26 @@ func (s *Snapshot) WithMove(documentID, setID string) *Snapshot {
 
 // WithoutConnector is the snapshot as deleting connectorID, which owns
 // sets, would leave it: the connector's grants and its tables', and the
-// grants of its sets, are gone, and no subgraph gives any of them.
+// grants of its sets, are gone, and no subgraph gives any of them, as a
+// snapshot read after the deletion says.
 func (s *Snapshot) WithoutConnector(connectorID string, sets []string) *Snapshot {
 	next := s.clone()
-	gone := func(t access.Target) bool {
-		return t.ConnectorID() == connectorID || slices.Contains(sets, t.DocumentSetID())
-	}
-	next.gone = gone
-	next.grants = slices.DeleteFunc(next.grants, func(g model.FoundryAccessGrant) bool { return gone(g.Target) })
+	next.live = s.live.without(connectorID, sets)
+	next.grants = slices.DeleteFunc(next.grants, func(g model.FoundryAccessGrant) bool {
+		return g.Target.ConnectorID() == connectorID || slices.Contains(sets, g.Target.DocumentSetID())
+	})
 	return next.withClaims()
 }
 
 // withClaims is s with each read ontology's claims worked out, as its
-// reads, docs, moves and gone leave them: the last step of making a
+// reads, docs, moves and live leave them: the last step of making a
 // snapshot, which is never changed after.
 func (s *Snapshot) withClaims() *Snapshot {
 	s.claims = make(map[string]access.Claims, len(s.reads))
 	for o, r := range s.reads {
-		if r.members == nil {
-			continue
+		if r.members != nil {
+			s.claims[o] = r.claims(s.live, s.docs, s.moves)
 		}
-		c := r.claims(s.docs, s.moves)
-		if s.gone != nil {
-			c = c.Without(s.gone)
-		}
-		s.claims[o] = c
 	}
 	return s
 }
@@ -446,7 +485,7 @@ func (r *Reads) Targets(ctx context.Context, workspaceID string, principals []ac
 	if ok {
 		return slices.Clone(memo.targets), slices.Clone(memo.states), nil
 	}
-	targets, states, err := Targets(ctx, r.db, workspaceID, principals)
+	targets, states, err := Targets(ctx, callStore{Store: r.db, reads: r}, workspaceID, principals)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -506,13 +545,17 @@ func (v versionReads) fileSources() []string {
 	return slices.Compact(out)
 }
 
-// claims are what the version's subgraphs read: a mapping's table, the set
-// a table file is in (as moves has it, else docs, the files as they are
-// now), a route's sets, every set of the scope for a route reading all. A
-// source that resolves to nothing (no generation table, a table file gone)
-// is counted unresolved for its subgraph, and its mapping reads nothing.
-// People enrichment, a connector whole and the workspace are never claimed.
-func (v versionReads) claims(docs map[string]*model.FoundryDocument, moves map[string]string) access.Claims {
+// claims are what the version's subgraphs read, in a workspace whose live
+// connectors and sets are live: a mapping's table, the set a table file is
+// in (as moves has it, else docs, the files as they are now), a route's
+// sets, every live set of the scope for a route reading all. A source that
+// resolves to nothing (no generation table, a connector, table file or set
+// gone) is counted unresolved for its subgraph, and gives nothing. The set
+// of a deleted table file stays its subgraph's all the same
+// (access.Claims.ClaimDeleted): the load still holds the file's rows, which
+// whoever is given the set reads. People enrichment, a connector whole and
+// the workspace are never claimed.
+func (v versionReads) claims(live Live, docs map[string]*model.FoundryDocument, moves map[string]string) access.Claims {
 	var c access.Claims
 	if v.members == nil {
 		return c
@@ -520,25 +563,43 @@ func (v versionReads) claims(docs map[string]*model.FoundryDocument, moves map[s
 	for _, m := range v.members.Members() {
 		for _, src := range m.Sources {
 			ref, table := v.tables[src]
-			set, moved := moves[src]
-			if d := docs[src]; !moved && d != nil && d.DeletedAt == nil {
-				set = d.SetID
+			file := docs[src]
+			if !v.files[src] {
+				file = nil
 			}
 			switch {
-			case table:
+			case table && live.connectors[ref.ConnectorID]:
 				c.Claim(access.TableTarget(ref.ConnectorID, ref.Table), m.Name)
-			case v.files[src] && set != "":
-				c.Claim(access.DocumentSetTarget(set), m.Name)
+			case table || file == nil:
+				c.Unresolve(m.Name)
+			case file.DeletedAt != nil:
+				// It is in the set it was deleted in: nothing moves it.
+				c.ClaimDeleted(access.DocumentSetTarget(file.SetID), m.Name)
 			default:
+				set, moved := moves[src]
+				if !moved {
+					set = file.SetID
+				}
+				if live.sets[set] {
+					c.Claim(access.DocumentSetTarget(set), m.Name)
+				} else {
+					c.Unresolve(m.Name)
+				}
+			}
+		}
+		for _, set := range m.Sets {
+			if live.sets[set] {
+				c.Claim(access.DocumentSetTarget(set), m.Name)
+			} else {
 				c.Unresolve(m.Name)
 			}
 		}
-		sets := m.Sets
 		if m.AllSets {
-			sets = append(sets, v.scope...)
-		}
-		for _, set := range sets {
-			c.Claim(access.DocumentSetTarget(set), m.Name)
+			for _, set := range v.scope {
+				if live.sets[set] {
+					c.Claim(access.DocumentSetTarget(set), m.Name)
+				}
+			}
 		}
 	}
 	return c

@@ -19,22 +19,23 @@ import (
 )
 
 // granteeHarness is the harness with a question an agent's key asked
-// through its grants: Stripe's customers, every table of conn-gone and the
+// through its grants: Stripe's customers, every table of conn-crm and the
 // Contracts set, which cover load-1, the current load. It doesn't hold the
 // Notes set Stripe's connection owns, only its customers table.
 func granteeHarness(t *testing.T) (*harness, *model.FoundryQuestion) {
 	t.Helper()
 	h := newHarness(t)
+	h.store.crm = true
 	key := access.Principal{Kind: access.PrincipalServiceCredential, ID: "cred-1"}
-	for _, target := range []access.Target{access.TableTarget("conn-1", "customers"), access.ConnectorTarget("conn-gone"), access.DocumentSetTarget("set-1")} {
+	for _, target := range []access.Target{access.TableTarget("conn-1", "customers"), access.ConnectorTarget("conn-crm"), access.DocumentSetTarget("set-1")} {
 		h.store.grants = append(h.store.grants, model.FoundryAccessGrant{WorkspaceID: "ws-1", Principal: key, Target: target})
 	}
 	h.store.currentLoads = map[string]model.FoundryLoadInputs{"ont-1": {LoadID: "load-1", VersionID: "ver-3", Inputs: access.Inputs{
-		Tables: []access.TableRef{{ConnectorID: "conn-1", Table: "customers"}, {ConnectorID: "conn-gone", Table: "deals"}},
+		Tables: []access.TableRef{{ConnectorID: "conn-1", Table: "customers"}, {ConnectorID: "conn-crm", Table: "deals"}},
 		Sets:   []access.SetRef{{SetID: "set-1"}},
 	}}}
 	h.store.holdings = map[string]access.Holdings{"load-1": {
-		Tables:    []access.TableRef{{ConnectorID: "conn-1", Table: "customers"}, {ConnectorID: "conn-gone", Table: "deals"}},
+		Tables:    []access.TableRef{{ConnectorID: "conn-1", Table: "customers"}, {ConnectorID: "conn-crm", Table: "deals"}},
 		Documents: []access.DocumentRef{{ID: "doc-1", Set: access.SetRef{SetID: "set-1"}}},
 	}}
 	q := question(1)
@@ -52,11 +53,11 @@ func partHarness(t *testing.T) (*harness, *model.FoundryQuestion) {
 		{WorkspaceID: "ws-1", Principal: *q.Grantee, Target: access.DocumentSetTarget("set-1")},
 	}
 	h.store.currentLoads = map[string]model.FoundryLoadInputs{"ont-1": {LoadID: "load-1", VersionID: "ver-3", Inputs: access.Inputs{
-		Tables: []access.TableRef{{ConnectorID: "conn-1", Table: "customers"}, {ConnectorID: "conn-gone", Table: "deals"}},
+		Tables: []access.TableRef{{ConnectorID: "conn-1", Table: "customers"}, {ConnectorID: "conn-crm", Table: "deals"}},
 		Sets:   []access.SetRef{{SetID: "set-1"}, {SetID: "set-other"}},
 	}}}
 	h.store.holdings = map[string]access.Holdings{"load-1": {
-		Tables:    []access.TableRef{{ConnectorID: "conn-1", Table: "customers"}, {ConnectorID: "conn-gone", Table: "deals"}},
+		Tables:    []access.TableRef{{ConnectorID: "conn-1", Table: "customers"}, {ConnectorID: "conn-crm", Table: "deals"}},
 		Documents: []access.DocumentRef{{ID: "doc-1", Set: access.SetRef{SetID: "set-1"}}, {ID: "doc-2", Set: access.SetRef{SetID: "set-other"}}},
 	}}
 	return h, q
@@ -93,7 +94,7 @@ func TestGranteeQuestions(t *testing.T) {
 		req := askedWithin(t, h)
 		catalog := []ontologyagent.CatalogEntry{
 			{ID: ontologyagent.TableSourceID("conn-1", "customers"), Kind: ontologyagent.CatalogTable, Name: "Stripe / customers"},
-			{ID: ontologyagent.TableSourceID("conn-gone", "deals"), Kind: ontologyagent.CatalogTable, Name: "conn-gone / deals"},
+			{ID: ontologyagent.TableSourceID("conn-crm", "deals"), Kind: ontologyagent.CatalogTable, Name: "CRM / deals"},
 			{ID: "doc-csv", Kind: ontologyagent.CatalogTable, Name: "Contracts / orders.csv"},
 			{ID: "doc-gone", Kind: ontologyagent.CatalogTable, Name: "doc-gone"},
 			{ID: "set-1", Kind: ontologyagent.CatalogDocumentSet, Name: "Contracts"},
@@ -214,14 +215,14 @@ func TestGranteeQuestions(t *testing.T) {
 			q.Attempts--
 		}
 		q.Attempts++
-		// Its grant of conn-gone's tables is taken away before the retry.
-		h.store.grants = slices.DeleteFunc(h.store.grants, func(g model.FoundryAccessGrant) bool { return g.Target == access.ConnectorTarget("conn-gone") })
+		// Its grant of conn-crm's tables is taken away before the retry.
+		h.store.grants = slices.DeleteFunc(h.store.grants, func(g model.FoundryAccessGrant) bool { return g.Target == access.ConnectorTarget("conn-crm") })
 		h.agent.ask = answer(answeredResult)
 		if settled := h.run(t, q); len(settled) != 2 || settled[1].Status != model.FoundryQuestionAnswered {
 			t.Fatalf("settled %+v", settled)
 		}
 		got := h.store.seen[q.ID]
-		if got == nil || !slices.Contains(got.Tables, access.TableRef{ConnectorID: "conn-gone", Table: "deals"}) ||
+		if got == nil || !slices.Contains(got.Tables, access.TableRef{ConnectorID: "conn-crm", Table: "deals"}) ||
 			!slices.Contains(got.Tables, access.TableRef{ConnectorID: "conn-1", Table: "customers"}) {
 			t.Fatalf("seen %+v", got)
 		}
@@ -290,7 +291,7 @@ func TestGranteeQuestions(t *testing.T) {
 	// Its answer can repeat a turn it's told of, so it reads only while grants
 	// hold what that turn read, also when this load holds none of it.
 	t.Run("what its earlier turns read stays with the question", func(t *testing.T) {
-		old := access.TableRef{ConnectorID: "conn-gone", Table: "old"}
+		old := access.TableRef{ConnectorID: "conn-crm", Table: "old"}
 		h, q := partHarness(t)
 		h.store.grants = append(h.store.grants, model.FoundryAccessGrant{WorkspaceID: "ws-1", Principal: *q.Grantee, Target: access.TableTarget(old.ConnectorID, old.Table)})
 		read := access.Inputs{Tables: []access.TableRef{old}}

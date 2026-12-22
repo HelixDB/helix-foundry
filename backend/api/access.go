@@ -458,6 +458,10 @@ func (s *Service) ListFoundryAccess(ctx context.Context, req *foundryv1.ListFoun
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read the ontologies' subgraphs: %v", err)
 	}
+	live, err := sourceaccess.ReadLive(ctx, s.deps.DB, req.GetWorkspaceId())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read what is live: %v", err)
+	}
 	teams, err := s.deps.DB.ListFoundryTeams(ctx, req.GetWorkspaceId())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read teams: %v", err)
@@ -500,8 +504,8 @@ func (s *Service) ListFoundryAccess(ctx context.Context, req *foundryv1.ListFoun
 	}
 	for _, ontologyID := range slices.Sorted(maps.Keys(loads)) {
 		l := loads[ontologyID]
-		split, live := splits[ontologyID]
-		if !live {
+		split, servable := splits[ontologyID]
+		if !servable {
 			// Deleted, or its load no longer servable, since its load was read.
 			continue
 		}
@@ -515,7 +519,7 @@ func (s *Service) ListFoundryAccess(ctx context.Context, req *foundryv1.ListFoun
 				out.PartialReaders = append(out.PartialReaders, principalToProto(p))
 			}
 		}
-		if err := s.ontologySubgraphAccess(ctx, req.GetWorkspaceId(), l, split, out); err != nil {
+		if err := s.ontologySubgraphAccess(ctx, req.GetWorkspaceId(), live, l, split, out); err != nil {
 			return nil, err
 		}
 		resp.Ontologies = append(resp.Ontologies, out)
@@ -843,7 +847,7 @@ func (s *Service) PreviewFoundryAccessChange(ctx context.Context, req *foundryv1
 		// Deleting a connector deletes its grants and its sets' grants, and
 		// no subgraph reads them after.
 		next = snap.WithoutConnector(connector.ID, owned)
-		// A workspace grant stays, and gives none of its tables and sets.
+		// No grant left (a workspace's) gives any of its tables and sets.
 		deleted = connector.ID
 	case *foundryv1.FoundryAccessChange_MoveDocument_:
 		set, err := s.deps.DB.GetFoundryDocumentSet(ctx, ws, change.MoveDocument.GetDocumentSetId())

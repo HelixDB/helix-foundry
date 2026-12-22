@@ -39,17 +39,44 @@ func (s SubgraphSet) Names() []string { return slices.Sorted(maps.Keys(s)) }
 // subgraphs' writers (a mapping's table, a table file's set, a route's
 // sets) reads, with every subgraph whose writers read it, and, per
 // subgraph, how many of its writers' sources resolved to nothing (a table
-// not among the version's generation tables, a deleted table file). A
-// writer that belongs to no subgraph claims nothing, so a target only it
-// reads is in no subgraph. Build one with Claim and Unresolve; the zero
-// value claims nothing.
+// not among the version's generation tables or of a deleted connector, a
+// deleted table file or set). A writer that belongs to no subgraph claims
+// nothing, so a target only it reads is in no subgraph. Build one with Claim,
+// ClaimDeleted and Unresolve; the zero value claims nothing.
 type Claims struct {
 	By         map[Target]SubgraphSet
 	Unresolved map[string]int
+	// live are the targets of By that a source not deleted is read in
+	// (Claim): only those are given. One claimed only by sources deleted
+	// since (ClaimDeleted) is in no one's hands.
+	live map[Target]bool
 }
 
 // Claim records that subgraph's writers read t.
 func (c *Claims) Claim(t Target, subgraph string) {
+	c.claim(t, subgraph)
+	if c.live == nil {
+		c.live = map[Target]bool{}
+	}
+	c.live[t] = true
+}
+
+// ClaimDeleted records that one of subgraph's writers reads a source of t
+// deleted since (a table file of set t), and that the source resolves to
+// nothing. A load still holds what that source wrote, and whoever is given t
+// reads it, so t stays subgraph's too: deleting the source never gives t to a
+// holder of only the others reading it. It gives t to no one by itself.
+//
+//	var c access.Claims
+//	c.Claim(access.DocumentSetTarget("general"), "billing")
+//	c.ClaimDeleted(access.DocumentSetTarget("general"), "core") // core's file of it, deleted
+//	c.Expand(access.Subgraphs("billing"))                       // nothing, as while the file was there
+func (c *Claims) ClaimDeleted(t Target, subgraph string) {
+	c.claim(t, subgraph)
+	c.Unresolve(subgraph)
+}
+
+func (c *Claims) claim(t Target, subgraph string) {
 	if c.By == nil {
 		c.By = map[Target]SubgraphSet{}
 	}
@@ -68,10 +95,10 @@ func (c *Claims) Unresolve(subgraph string) {
 }
 
 // Expand is the targets a holder of the subgraphs held reads: each target
-// every subgraph claiming it is held, sorted by kind and id. A target two
-// subgraphs share is withheld from a holder of only one, since the engine
-// shows a writer whenever its source is visible: giving it would show the
-// other subgraph's writers too.
+// read through a source not deleted, every subgraph claiming it held, sorted
+// by kind and id. A target two subgraphs share is withheld from a holder of
+// only one, since the engine shows a writer whenever its source is visible:
+// giving it would show the other subgraph's writers too.
 //
 //	var c access.Claims
 //	c.Claim(access.TableTarget("stripe", "invoices"), "billing")
@@ -90,30 +117,11 @@ func (c Claims) Expand(held SubgraphSet) []Target {
 	}
 	var out []Target
 	for t, by := range c.By {
-		if within(by) {
+		if c.live[t] && within(by) {
 			out = append(out, t)
 		}
 	}
 	slices.SortFunc(out, CompareTargets)
-	return out
-}
-
-// Without is c with no target gone says is gone: what a subgraph reads once
-// a connector it reads is deleted. The subgraphs' unresolved counts stay.
-//
-//	var c access.Claims
-//	c.Claim(access.TableTarget("stripe", "invoices"), "billing")
-//	c.Claim(access.DocumentSetTarget("set-1"), "billing")
-//	c.Without(func(t access.Target) bool { return t.ConnectorID() == "stripe" }) // set-1 alone
-func (c Claims) Without(gone func(Target) bool) Claims {
-	out := Claims{Unresolved: c.Unresolved}
-	for t, by := range c.By {
-		if !gone(t) {
-			for s := range by {
-				out.Claim(t, s)
-			}
-		}
-	}
 	return out
 }
 
