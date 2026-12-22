@@ -66,12 +66,13 @@ var tripleWhalePage = 10_000
 var tripleWhalePace = rate.Limit(8)
 
 const (
-	// tripleWhaleDays are the days before the last read a change read reads again.
+	// tripleWhaleDays are the days before a table was sized that a change read reads again.
 	tripleWhaleDays = 90
 	// tripleWhaleReads are the times a window is read before rows that don't
 	// match their counts fail the read.
-	tripleWhaleReads    = 4
-	tripleWhaleMaxStage = 4 << 30
+	tripleWhaleReads = 4
+	// tripleWhaleCounting is the longest a test counts the history's rows.
+	tripleWhaleCounting = 15 * time.Second
 	tripleWhalePath     = "/api/v2/orcabase/api/sql"
 	// tripleWhaleNone is the account or channel of rows Triple Whale gives none.
 	tripleWhaleNone       = "(none)"
@@ -141,7 +142,8 @@ func (*tripleWhaleKind) Prepare(src Source) (json.RawMessage, error) {
 
 // Discover lists the two tables. A test also reads yesterday's rows of every
 // report, which proves the key, the shop and each query, and counts each
-// table's rows since the history start (EstimatedRows).
+// table's rows since the history start (EstimatedRows), where Triple Whale
+// answers that in time.
 func (k *tripleWhaleKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	tables := []Table{
 		{Name: "daily_spend", PrimaryKey: []string{"shop_id", "account_id", "channel", "day"},
@@ -176,12 +178,16 @@ func (k *tripleWhaleKind) Discover(ctx context.Context, src Source) (Discovery, 
 			return Discovery{}, err
 		}
 		c := k.client(src, s)
+		counting, cancel := context.WithTimeout(ctx, tripleWhaleCounting)
+		defer cancel()
 		for i := range tables {
-			rows, err := c.tableRows(ctx, tables[i].Name, first, today)
-			if err != nil {
-				return Discovery{}, err
+			// A hint only: the reads above proved the connection.
+			if rows, err := c.tableRows(counting, tables[i].Name, first, today); err == nil {
+				tables[i].EstimatedRows = &rows
 			}
-			tables[i].EstimatedRows = &rows
+		}
+		if err := ctx.Err(); err != nil {
+			return Discovery{}, err
 		}
 	}
 	return Discovery{Tables: tables}, nil
@@ -288,8 +294,9 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 	if days > 0 {
 		first = today.AddDate(0, 0, -days)
 	}
-	// Stage on disk so a later report error never reaches either snapshot
-	// writer, even if an earlier report would have hit a writer cap.
+	// Stage on disk so a later report's error never reaches a snapshot
+	// writer. A table over a limit is read no further: its stage holds the
+	// row that went over, for its writer to report.
 	staged := make(map[string]*tripleWhaleStage, len(writers))
 	for name := range writers {
 		file, err := os.CreateTemp(src.Limits.TempDir, "foundry-triple-whale-*")
@@ -298,13 +305,11 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 		}
 		defer os.Remove(file.Name())
 		defer file.Close()
-		staged[name] = &tripleWhaleStage{file: file, buffer: bufio.NewWriter(file)}
+		staged[name] = &tripleWhaleStage{limits: src.Limits, file: file, buffer: bufio.NewWriter(file)}
 	}
-	if err := k.client(src, s).readRange(ctx, first, today, func(table string, row map[string]any) error {
-		enc := json.NewEncoder(staged[table])
-		enc.SetEscapeHTML(false)
-		return enc.Encode(row)
-	}, func(table string) bool { return staged[table] != nil }); err != nil {
+	if err := k.client(src, s).readRange(ctx, first, today,
+		func(table string, row map[string]any) error { return staged[table].write(row) },
+		func(table string) bool { return staged[table] != nil && !staged[table].over() }); err != nil {
 		return err
 	}
 	for name, stage := range staged {
@@ -330,28 +335,36 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 				return err
 			}
 		}
-		if stage.size > tripleWhaleMaxStage {
-			return tableLimit(nil, "table %s holds more than %s, the most Helix reads of it at once", name, FormatBytes(tripleWhaleMaxStage))
-		}
 	}
 	return nil
 }
 
+// tripleWhaleStage counts a table's rows and their bytes as its snapshot
+// will, and spools them.
 type tripleWhaleStage struct {
-	file   *os.File
-	buffer *bufio.Writer
-	size   int64
+	limits     Limits
+	file       *os.File
+	buffer     *bufio.Writer
+	rows, size int64
 }
 
-func (s *tripleWhaleStage) Write(p []byte) (int, error) {
-	// Keep the first row over the native cap so its writer reports the table
-	// limit, but continue validating every report before replaying the spool.
-	if s.size > tripleWhaleMaxStage {
-		return len(p), nil
+func (s *tripleWhaleStage) over() bool {
+	return s.limits.MaxRows > 0 && s.rows > s.limits.MaxRows || s.limits.MaxBytes > 0 && s.size > s.limits.MaxBytes
+}
+
+func (s *tripleWhaleStage) write(row map[string]any) error {
+	if s.over() {
+		return nil
 	}
-	n, err := s.buffer.Write(p)
-	s.size += int64(n)
-	return n, err
+	var line bytes.Buffer
+	enc := json.NewEncoder(&line)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(row); err != nil {
+		return err
+	}
+	s.rows, s.size = s.rows+1, s.size+int64(line.Len())
+	_, err := s.buffer.Write(line.Bytes())
+	return err
 }
 
 // tripleWhaleClient reads one connector's reports.
@@ -366,19 +379,18 @@ func (k *tripleWhaleKind) client(src Source, s TripleWhaleSettings) *tripleWhale
 	return &tripleWhaleClient{base: k.base, key: strings.TrimSpace(src.Secret), http: k.http, pacer: rate.NewLimiter(tripleWhalePace, 1), s: s}
 }
 
-// readRange writes the selected tables' rows of the days from first up to until.
+// readRange writes the rows of the days from first up to until of the tables
+// wanted, asking before each window whether one still is.
 func (c *tripleWhaleClient) readRange(ctx context.Context, first, until time.Time,
-	write func(string, map[string]any) error, selected func(string) bool) error {
+	write func(string, map[string]any) error, wanted func(string) bool) error {
 	for start := first; start.Before(until); {
 		next := time.Date(start.Year(), start.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 		if next.After(until) {
 			next = until
 		}
 		for _, report := range tripleWhaleReports {
-			if selected(report.table) {
-				if err := c.readWindow(ctx, report, start, next, write); err != nil {
-					return err
-				}
+			if err := c.readWindow(ctx, report, start, next, write, wanted); err != nil {
+				return err
 			}
 		}
 		start = next
@@ -387,7 +399,10 @@ func (c *tripleWhaleClient) readRange(ctx context.Context, first, until time.Tim
 }
 
 func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport, start, until time.Time,
-	write func(string, map[string]any) error) error {
+	write func(string, map[string]any) error, wanted func(string) bool) error {
+	if !wanted(r.table) {
+		return nil
+	}
 	first, last := start.Format(time.DateOnly), until.AddDate(0, 0, -1).Format(time.DateOnly)
 	for read := range tripleWhaleReads {
 		if read > 0 {
@@ -403,10 +418,10 @@ func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport,
 		}
 		if days := int(until.Sub(start) / (24 * time.Hour)); total > int64(tripleWhalePage) && days > 1 {
 			mid := start.AddDate(0, 0, days/2)
-			if err := c.readWindow(ctx, r, start, mid, write); err != nil {
+			if err := c.readWindow(ctx, r, start, mid, write, wanted); err != nil {
 				return err
 			}
-			return c.readWindow(ctx, r, mid, until, write)
+			return c.readWindow(ctx, r, mid, until, write, wanted)
 		}
 		rows, err := c.rows(ctx, r, first, last, counts, total)
 		if errors.Is(err, errTripleWhaleMoved) {
@@ -426,21 +441,25 @@ func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport,
 		r.window(first, last), tripleWhaleReads)
 }
 
-// tableRows counts a table's rows of the days from first up to until.
+// tableRows counts a table's rows of the days from first up to until, three
+// months a query.
 func (c *tripleWhaleClient) tableRows(ctx context.Context, table string, first, until time.Time) (int64, error) {
 	var rows int64
-	if !first.Before(until) {
-		return 0, nil
-	}
-	for _, r := range tripleWhaleReports {
-		if r.table != table {
-			continue
+	for start := first; start.Before(until); start = start.AddDate(0, 3, 0) {
+		last := start.AddDate(0, 3, 0)
+		if last.After(until) {
+			last = until
 		}
-		_, n, err := c.count(ctx, r, first.Format(time.DateOnly), until.AddDate(0, 0, -1).Format(time.DateOnly))
-		if err != nil {
-			return 0, err
+		for _, r := range tripleWhaleReports {
+			if r.table != table {
+				continue
+			}
+			_, n, err := c.count(ctx, r, start.Format(time.DateOnly), last.AddDate(0, 0, -1).Format(time.DateOnly))
+			if err != nil {
+				return 0, err
+			}
+			rows += n
 		}
-		rows += n
 	}
 	return rows, nil
 }

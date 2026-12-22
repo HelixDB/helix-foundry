@@ -405,25 +405,160 @@ func TestTripleWhalePrepareAndInterval(t *testing.T) {
 	}
 }
 
-// A test reads yesterday, shows its rows and counts the whole history.
+// A test reads yesterday, shows its rows and counts the whole history three
+// months a query. A count Triple Whale fails leaves its table without an
+// estimate and fails no test.
 func TestTripleWhaleDiscover(t *testing.T) {
-	zone, err := time.LoadLocation("Asia/Tokyo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().In(zone)
-	yesterday, old := now.AddDate(0, 0, -1).Format(time.DateOnly), now.AddDate(0, -5, 0).Format(time.DateOnly)
+	yesterday, old := whaleDaysAgo(t, 1), whaleDaysAgo(t, 150)
 	f := &fakeWhale{rows: map[string][]string{
 		"":            {whaleSpend(yesterday, "search", "a", "1"), whaleSpend(old, "search", "a", "1")},
 		"Linear All":  {whaleTouch(yesterday, "o1", "a", "1", "1"), whaleTouch(old, "o2", "a", "1", "1"), whaleTouch(old, "o3", "a", "1", "1")},
 		"First Click": {whaleTouch(yesterday, "o1", "a", "1", "1")},
 	}}
-	d, err := f.kind(t).Discover(context.Background(), whaleSource(now.AddDate(-1, 0, 0).Format(time.DateOnly)))
+	k := f.kind(t)
+	for _, failing := range []bool{false, true} {
+		f.before = func(w http.ResponseWriter, r whaleRequest) bool {
+			first, _ := time.Parse(time.DateOnly, r.Period.StartDate)
+			last, _ := time.Parse(time.DateOnly, r.Period.EndDate)
+			if last.Sub(first) > 92*24*time.Hour {
+				t.Errorf("a query over %s to %s", r.Period.StartDate, r.Period.EndDate)
+			}
+			if !failing || r.report() != "Linear All" || first.Equal(last) {
+				return false
+			}
+			w.WriteHeader(http.StatusInternalServerError)
+			return true
+		}
+		d, err := k.Discover(context.Background(), whaleSource(whaleDaysAgo(t, 366)))
+		if err != nil || len(d.Tables[0].Preview) != 1 || len(d.Tables[1].Preview) != 2 || d.Tables[0].EstimatedRows == nil || *d.Tables[0].EstimatedRows != 2 {
+			t.Fatalf("tables = %+v, %v", d.Tables, err)
+		}
+		if rows := d.Tables[1].EstimatedRows; failing && rows != nil || !failing && (rows == nil || *rows != 4) {
+			t.Errorf("failing counts %v: order_attribution's estimate = %v", failing, rows)
+		}
+	}
+}
+
+// whaleDaysAgo is a day of whaleSource's shop, which is in Tokyo.
+func whaleDaysAgo(t *testing.T, days int) string {
+	t.Helper()
+	zone, err := time.LoadLocation("Asia/Tokyo")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(d.Tables[0].Preview) != 1 || len(d.Tables[1].Preview) != 2 || *d.Tables[0].EstimatedRows != 2 || *d.Tables[1].EstimatedRows != 4 {
-		t.Errorf("tables = %+v", d.Tables)
+	return time.Now().In(zone).AddDate(0, 0, -days).Format(time.DateOnly)
+}
+
+// A table over a limit is asked for no further month: its writer gets the
+// row that went over, and the other table is read whole.
+func TestTripleWhaleStopsAtALimit(t *testing.T) {
+	for want, limits := range map[int]Limits{4: {MaxRows: 3}, 1: {MaxBytes: 300}} {
+		f := &fakeWhale{rows: map[string][]string{}}
+		for month := time.Date(2025, 8, 1, 0, 0, 0, 0, time.UTC); month.Before(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)); month = month.AddDate(0, 1, 0) {
+			day := month.Format(time.DateOnly)
+			f.rows[""] = append(f.rows[""], whaleSpend(day, "search", "a", "1"))
+			f.rows["First Click"] = append(f.rows["First Click"], whaleTouch(day, "o1", "a", "1", "1"), whaleTouch(day, "o2", "a", "1", "1"))
+		}
+		// The spend's 6 rows are over the limit too, so it is read apart.
+		src := whaleSource("2025-08-01")
+		k := f.kind(t)
+		spend, _, err := k.testRead(src)
+		if err != nil || len(spend) != 6 {
+			t.Fatalf("%d spend rows: %v", len(spend), err)
+		}
+		f.requests, src.Limits = nil, limits
+		_, attribution, err := k.testRead(src)
+		if err != nil || len(attribution) != want {
+			t.Errorf("limits %+v: %d rows, want %d: %v", limits, len(attribution), want, err)
+		}
+		for _, r := range f.requests {
+			if r.report() != "" && r.Period.StartDate > "2025-09-01" {
+				t.Errorf("limits %+v: asked for %s from %s, past the limit", limits, r.report(), r.Period.StartDate)
+			}
+		}
+	}
+}
+
+// A table is followed only from a day it was sized and fits, from 90 days
+// before that day, whatever was stored since; else it is sized or, known
+// over a limit that day, read in full.
+func TestTripleWhaleChanges(t *testing.T) {
+	day := func(days int) string { return whaleDaysAgo(t, days) }
+	src := whaleSource(day(200))
+	settings, _, _, err := tripleWhaleDates(src, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		sized  tripleWhaleSized
+		limits Limits
+		want   tripleWhaleSized
+		// upserts are the rows a change read gives; none for a table it resets.
+		upserts int
+		// asks is whether anything is asked of Triple Whale.
+		asks bool
+	}{
+		"never sized":              {want: tripleWhaleSized{day(0), true}, asks: true},
+		"sized today":              {sized: tripleWhaleSized{day(0), true}, want: tripleWhaleSized{day(0), true}, upserts: 1, asks: true},
+		"sized 30 days ago":        {sized: tripleWhaleSized{day(30), true}, want: tripleWhaleSized{day(30), true}, upserts: 2, asks: true},
+		"sized 31 days ago":        {sized: tripleWhaleSized{day(31), true}, want: tripleWhaleSized{day(0), true}, asks: true},
+		"sized in days to come":    {sized: tripleWhaleSized{day(-2), true}, want: tripleWhaleSized{day(0), true}, asks: true},
+		"over since today":         {sized: tripleWhaleSized{day(0), false}, want: tripleWhaleSized{day(0), false}},
+		"over since yesterday":     {sized: tripleWhaleSized{day(1), false}, want: tripleWhaleSized{day(0), true}, asks: true},
+		"over the rows":            {limits: Limits{MaxRows: 2, MaxBytes: 1 << 20}, want: tripleWhaleSized{day(0), false}, asks: true},
+		"over the bytes":           {limits: Limits{MaxRows: 100, MaxBytes: 1_000}, want: tripleWhaleSized{day(0), false}, asks: true},
+		"as many rows as may be":   {limits: Limits{MaxRows: 3, MaxBytes: 1 << 20}, want: tripleWhaleSized{day(0), true}, asks: true},
+		"outgrown since it fitted": {sized: tripleWhaleSized{day(30), true}, limits: Limits{MaxRows: 2, MaxBytes: 1 << 20}, want: tripleWhaleSized{day(30), true}, upserts: 2, asks: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeWhale{rows: map[string][]string{"First Click": {whaleTouch(day(2), "new", "a", "1", "1"),
+				whaleTouch(day(119), "between", "a", "1", "1"), whaleTouch(day(150), "old", "a", "1", "1")}}}
+			prev := tripleWhaleCursorOf(settings)
+			if tc.sized.Day != "" {
+				prev.Sized = map[string]tripleWhaleSized{"order_attribution": tc.sized}
+			}
+			cursor, err := json.Marshal(prev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := src
+			src.Limits = tc.limits
+			w := newAmazonChanges()
+			raw, err := f.kind(t).Changes(context.Background(), src, []Table{{Name: "order_attribution"}}, cursor, w)
+			var next tripleWhaleCursor
+			if err == nil {
+				err = json.Unmarshal(raw, &next)
+			}
+			if err != nil || next.Sized["order_attribution"] != tc.want {
+				t.Fatalf("cursor = %s, %v; want %+v", raw, err, tc.want)
+			}
+			if got := len(w.rows["order_attribution"]); got != tc.upserts || slices.Equal(w.resets, []string{"order_attribution"}) != (tc.upserts == 0) {
+				t.Errorf("%d upserts, resets = %v; want %d", got, w.resets, tc.upserts)
+			}
+			if tc.upserts > 0 {
+				first, _ := time.Parse(time.DateOnly, tc.want.Day)
+				if want := "order_attribution.day=" + first.AddDate(0, 0, -90).Format(time.DateOnly); w.deletes[0] != want ||
+					w.deletes[len(w.deletes)-1] != "order_attribution.day="+day(1) {
+					t.Errorf("replaced %s to %s, want from %s to yesterday", w.deletes[0], w.deletes[len(w.deletes)-1], want)
+				}
+			} else if len(w.deletes) > 0 {
+				t.Errorf("a table read in full had days deleted: %v", w.deletes)
+			}
+			if (len(f.requests) > 0) != tc.asks {
+				t.Errorf("%d requests, want any: %v", len(f.requests), tc.asks)
+			}
+		})
+	}
+	other := settings
+	other.Currency = "USD"
+	cursor, err := json.Marshal(tripleWhaleCursorOf(other))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cursor := range []string{string(cursor), `"unreadable"`} {
+		if _, err := (&tripleWhaleKind{}).Changes(context.Background(), src, nil, json.RawMessage(cursor), newAmazonChanges()); !errors.Is(err, ErrCursorExpired) {
+			t.Errorf("cursor %s: %v, want it expired", cursor, err)
+		}
 	}
 }
 
