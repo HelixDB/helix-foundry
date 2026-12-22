@@ -2,6 +2,7 @@ import { Fragment, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRight,
+  Boxes,
   Check,
   CircleHelp,
   FileText,
@@ -173,6 +174,11 @@ export function AgentTypes({
     ? bundle.enrichments.value[0]
     : undefined;
   const filled = new Set(enrichment?.props.map(([p]) => p));
+  // A split version's types say their subgraph, and whether it exports them.
+  const { layout } = bundle;
+  const exported = new Set(
+    layout.kind === "split" ? layout.subgraphs.flatMap((s) => s.exports) : [],
+  );
   return (
     <TypeCards
       sources={sources}
@@ -183,6 +189,10 @@ export function AgentTypes({
           description: t.description,
           badges: (
             <>
+              {layout.kind === "split" && layout.homes.types.has(t.name) && (
+                <Tag icon={Boxes}>{layout.homes.types.get(t.name)}</Tag>
+              )}
+              {exported.has(t.name) && <Tag tone="info">Exported</Tag>}
               {t.key.length ? (
                 <Tag tone="accent" icon={KeyRound}>
                   {t.key.join(", ")}
@@ -277,6 +287,9 @@ export function AgentLinks({ bundle }: { bundle: AgentBundle }) {
   if (!bundle.ontology.ok)
     return <ParseProblem file="ontology.toml" error={bundle.ontology.error} />;
   const { links } = bundle.ontology.value;
+  // A split version's links say where they live (derived from their ends,
+  // never written) and which join two subgraphs.
+  const { layout } = bundle;
   return (
     <DataGrid
       label="Links"
@@ -284,6 +297,9 @@ export function AgentLinks({ bundle }: { bundle: AgentBundle }) {
         ...l,
         endpoints: `${l.from} → ${l.to}`,
         why: bundle.items[`link.${l.name}`]?.rationale || "",
+        subgraph:
+          (layout.kind === "split" && layout.homes.links.get(l.name)) || "",
+        bridge: layout.kind === "split" && layout.bridges.includes(l.name),
       }))}
       getRowKey={(r) => r.name}
       rowHeight={44}
@@ -306,6 +322,21 @@ export function AgentLinks({ bundle }: { bundle: AgentBundle }) {
             </span>
           ),
         },
+        ...(layout.kind === "split"
+          ? [
+              {
+                key: "subgraph",
+                label: "Subgraph",
+                width: 150,
+                render: (r: { subgraph: string; bridge: boolean }) => (
+                  <span className="on-endpoints">
+                    <span className="hf-mono">{r.subgraph || "—"}</span>
+                    {r.bridge && <Tag tone="info">Bridge</Tag>}
+                  </span>
+                ),
+              },
+            ]
+          : []),
         {
           key: "cardinality",
           label: "Cardinality",

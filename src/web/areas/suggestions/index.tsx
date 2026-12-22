@@ -26,7 +26,9 @@ import {
 import { paths } from "../../paths";
 import { RefreshFailed, canManage, useWorkspace } from "../../ui";
 import { documentSetQueries } from "../documents/documents-api";
+import { useMakeCurrentConfirm } from "../ontology/make-current";
 import { setCurrentVersion } from "../ontology/queries";
+import { PlanLiveNote, usePlanLive } from "../ontology/plan-live";
 import { useOntology } from "../ontology/scope";
 import { stateText } from "./add-link";
 import { dismissSuggestion, suggestionQueries } from "./api";
@@ -216,6 +218,11 @@ function SuggestionCard({
   const state = s.state,
     open = !state || state.kind === "open",
     line = state && stateText(state);
+  // The covering version's subgraphs nobody verified are said first.
+  const confirm = useMakeCurrentConfirm(
+    state?.kind === "covered" ? state.versionId : "",
+    "Make the version that adds this link current?",
+  );
   // Covered: make the version that adds the link current, moving the load.
   const makeCurrent = async (versionId: string) => {
     setPending(true);
@@ -238,7 +245,11 @@ function SuggestionCard({
   // quotes the data. Add this link opens Generate with the goal filled in.
   const titleId = `sg-title-${s.fingerprint}`,
     examplesId = `sg-examples-${s.fingerprint}`,
-    manager = canManage(role);
+    manager = canManage(role),
+    // A subgraph plan runs or holds: nothing drafts over it, so the ways
+    // to add the link wait, saying why.
+    planLive = usePlanLive(),
+    adds = open && (!!s.goal || (!!s.addLink && !!ontology.currentVersionId));
   return (
     <Panel
       title={<span id={titleId}>{s.title}</span>}
@@ -246,7 +257,18 @@ function SuggestionCard({
       actions={
         manager && (
           <>
-            {open && s.addLink && ontology.currentVersionId && (
+            {planLive && adds && (
+              <Button
+                size="sm"
+                icon={Link2}
+                disabled
+                title="A subgraph plan is running: open it."
+                aria-describedby={titleId}
+              >
+                Add this link
+              </Button>
+            )}
+            {!planLive && open && s.addLink && ontology.currentVersionId && (
               <ButtonLink
                 size="sm"
                 icon={Link2}
@@ -259,7 +281,7 @@ function SuggestionCard({
                 Add this link
               </ButtonLink>
             )}
-            {open && s.goal && (
+            {!planLive && open && s.goal && (
               <ButtonLink
                 size="sm"
                 variant={s.addLink ? "ghost" : undefined}
@@ -273,13 +295,14 @@ function SuggestionCard({
             {state?.kind === "covered" && state.versionId && (
               <Button
                 size="sm"
-                pending={pending}
-                onClick={() => void makeCurrent(state.versionId)}
+                pending={pending || confirm.checking}
+                onClick={() => confirm.ask(() => makeCurrent(state.versionId))}
                 aria-describedby={titleId}
               >
                 Make it current
               </Button>
             )}
+            {confirm.dialog}
             {state?.kind === "needs_load" && state.versionId && (
               <Button
                 size="sm"
@@ -322,6 +345,7 @@ function SuggestionCard({
             {line}
           </p>
         )}
+        {manager && planLive && adds && <PlanLiveNote plan={planLive} />}
         {manager && open && s.goal && s.support > 0 && (
           // Support is the reviews behind it: each a claim a document
           // states that no link let a load store.

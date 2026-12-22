@@ -101,7 +101,7 @@ var documentsRemoved = promauto.NewCounter(prometheus.CounterOpts{
 
 var rebuilds = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "helix_foundry_graph_rebuilds_total",
-	Help: "Refresh loads that replaced a load applies had brought up to date, by what comparing the two found: equal, drifted (alert on it), held (only the claims documents held back differ) or failed.",
+	Help: "Refresh loads that replaced a load applies had brought up to date, by what comparing the two found: equal, drifted (alert on it), held (only the claims documents held back differ) or failed, or skipped (not compared: the replaced load was moved in place between versions, so the two record different version labels).",
 }, []string{"outcome"})
 
 var applyDrift = promauto.NewCounterVec(prometheus.CounterOpts{
@@ -140,3 +140,22 @@ var fillOutcomes = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "helix_foundry_fill_documents_total",
 	Help: "Documents a fill sent ended, by outcome (written, nothing, native, refused) and a refusal's reason.",
 }, []string{"outcome", "reason"})
+
+var reloads = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "helix_foundry_reloads_total",
+	Help: "Subgraph reload jobs that ended, by outcome: done (the selection's tables are up to date), untouched (refused before anything " +
+		"was written: the load is as it was) or touched (stopped after an Ingest was sent: a full refresh load replaces it).",
+}, []string{"outcome"})
+
+var reloadUnsettled = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "helix_foundry_reload_unsettled_rows_total",
+	Help: "Rows an apply's or a subgraph reload's Ingest left waiting for what changed around them when settling ran out of rounds " +
+		"(contract 4.50.0 settled.unsettled), by job kind: the next apply or a new load states them.",
+}, []string{"kind"})
+
+var reloadRows = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "helix_foundry_reload_rows_total",
+	Help: "Table rows a subgraph reload's Ingest added, changed or removed, by where the stream's mapping sits: inside (a mapping of a " +
+		"subgraph reloaded), cascade (one that reads a table the reload read afresh, or looks up into a stream that changed) or other " +
+		"(neither: alert on it).",
+}, []string{"where"})

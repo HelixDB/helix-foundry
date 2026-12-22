@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import {
   Eye,
   EyeOff,
@@ -27,6 +27,13 @@ import {
 export interface LabelFocus {
   target: ElementTarget;
   label: string;
+}
+
+/** Labels listed under one heading: a subgraph's types and links, say. */
+export interface LabelHeading {
+  title: string;
+  nodes: ReadonlySet<string>;
+  edges: ReadonlySet<string>;
 }
 
 export interface LabelRailProps {
@@ -65,6 +72,11 @@ export interface LabelRailProps {
     onShownChange: (shown: boolean) => void;
     isInternal: (target: ElementTarget, label: string) => boolean;
   };
+  /**
+   * Headings to list the data's labels under, in order, with "Other" for a
+   * label under none. Omit for one list.
+   */
+  groups?: readonly LabelHeading[];
   /** Collapse button in the header (desktop); omitted in sheets, which have their own close. */
   onCollapse?: () => void;
   /** "close" (an X) for sheets and flyouts; "panel" for the docked rail. */
@@ -93,6 +105,7 @@ export function LabelRail({
   onToggleHidden,
   onShowAll,
   internals,
+  groups,
   onCollapse,
   collapseIcon = "panel",
   touch = false,
@@ -204,6 +217,7 @@ export function LabelRail({
               onLoad={onLoad}
               onToggleHidden={onToggleHidden}
               isInternal={internals?.isInternal}
+              groups={groups}
               touch={touch}
             />
             <LabelGroup
@@ -221,6 +235,7 @@ export function LabelRail({
               onLoad={onLoad}
               onToggleHidden={onToggleHidden}
               isInternal={internals?.isInternal}
+              groups={groups}
               touch={touch}
             />
           </>
@@ -282,6 +297,7 @@ function LabelGroup({
   onLoad,
   onToggleHidden,
   isInternal,
+  groups,
   touch,
 }: {
   title: string;
@@ -302,6 +318,7 @@ function LabelGroup({
     hidden: boolean,
   ) => void;
   isInternal?: (target: ElementTarget, label: string) => boolean;
+  groups?: readonly LabelHeading[];
   touch: boolean;
 }) {
   if (entries.length === 0 && !filtered) return null;
@@ -327,6 +344,27 @@ function LabelGroup({
       touch={touch}
     />
   );
+  // The data's labels under their headings, each once (under the first that
+  // lists it), then the ones no heading lists.
+  const under = (heading: LabelHeading) =>
+    target === "node" ? heading.nodes : heading.edges;
+  const headed =
+    groups &&
+    [
+      ...groups.map((heading, index) => ({
+        title: heading.title,
+        entries: own.filter(
+          (entry) =>
+            groups.findIndex((g) => under(g).has(entry.label)) === index,
+        ),
+      })),
+      {
+        title: "Other",
+        entries: own.filter(
+          (entry) => !groups.some((g) => under(g).has(entry.label)),
+        ),
+      },
+    ].filter((heading) => heading.entries.length > 0);
   return (
     <section className="ex-label-group">
       <h3>{title}</h3>
@@ -334,7 +372,16 @@ function LabelGroup({
         <p className="ex-empty-note">No matches</p>
       ) : (
         <>
-          {own.length > 0 && <ul>{own.map(row)}</ul>}
+          {headed
+            ? headed.map((heading) => (
+                <Fragment key={heading.title}>
+                  <h4 className="ex-label-subhead is-group">{heading.title}</h4>
+                  <ul aria-label={`${heading.title} ${target} labels`}>
+                    {heading.entries.map(row)}
+                  </ul>
+                </Fragment>
+              ))
+            : own.length > 0 && <ul>{own.map(row)}</ul>}
           {foundry.length > 0 && (
             <>
               <h4 className="ex-label-subhead">Foundry internals</h4>

@@ -686,7 +686,7 @@ func (s *foundryStore) CreateFoundryLoad(ctx context.Context, job *foundrymodel.
 		origin = foundrymodel.FoundryLoadByUser
 	}
 	s.loads = append(s.loads, &foundrymodel.FoundryLoad{
-		ID: job.LoadID, WorkspaceID: job.WorkspaceID, OntologyID: job.OntologyID, VersionID: job.VersionID, Version: version,
+		ID: job.LoadID, WorkspaceID: job.WorkspaceID, OntologyID: job.OntologyID, VersionID: job.VersionID, Version: version, MarkerVersion: version,
 		Status: foundrymodel.FoundryLoadWriting, CreatedAt: time.Now(), Origin: origin,
 	})
 	copied := *job
@@ -771,6 +771,21 @@ func (s *foundryStore) GetFoundryGraphJobByClientToken(_ context.Context, ontolo
 		}
 	}
 	return nil, foundrystore.ErrNotFound
+}
+
+// lateLoadTokenStore misses a load's client token on its first lookup, as a
+// create does that races the click it repeats.
+type lateLoadTokenStore struct {
+	*foundryStore
+	misses int
+}
+
+func (s *lateLoadTokenStore) GetFoundryGraphJobByClientToken(ctx context.Context, ontologyID, token string) (*foundrymodel.FoundryGraphJob, error) {
+	if s.misses > 0 {
+		s.misses--
+		return nil, foundrystore.ErrNotFound
+	}
+	return s.foundryStore.GetFoundryGraphJobByClientToken(ctx, ontologyID, token)
 }
 
 func (s *foundryStore) GetFoundryGraphJob(_ context.Context, ontologyID, id string) (*foundrymodel.FoundryGraphJob, error) {
@@ -1047,6 +1062,69 @@ func TestFoundryOntologyLifecycle(t *testing.T) {
 		}
 		if _, err := s.GetFoundryOntology(ctx, &foundryv1.GetFoundryOntologyRequest{WorkspaceId: "ws-2", OntologyId: "ont-1"}); status.Code(err) != codes.NotFound {
 			t.Fatalf("another workspace's ontology: %v", err)
+		}
+	})
+
+	// An ontology says its current version's subgraphs, whatever version
+	// its load is read at, and none while it has no current version or that
+	// version declares none.
+	t.Run("says its current version's subgraphs", func(t *testing.T) {
+		s, store, _ := foundryService(t)
+		said := func(o *foundryv1.FoundryOntology) []string {
+			out := []string{}
+			for _, sg := range o.GetSubgraphs() {
+				out = append(out, fmt.Sprintf("%s (%s) %d", sg.GetName(), sg.GetDescription(), sg.GetTypes()))
+			}
+			return out
+		}
+		named := func() []string {
+			t.Helper()
+			got, err := s.GetFoundryOntology(ctx, &foundryv1.GetFoundryOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, err := s.ListFoundryOntologies(ctx, &foundryv1.ListFoundryOntologiesRequest{WorkspaceId: "ws-1"})
+			if err != nil || len(list.GetOntologies()) != 1 || !slices.Equal(said(list.GetOntologies()[0]), said(got.GetOntology())) {
+				t.Fatalf("the list says %+v, %v", list, err)
+			}
+			return said(got.GetOntology())
+		}
+		if got := named(); len(got) != 0 {
+			t.Fatalf("with no current version: %v", got)
+		}
+		store.versions = append(store.versions,
+			&foundrymodel.OntologyVersion{ID: "whole", WorkspaceID: "ws-1", OntologyID: "ont-1", Format: foundrymodel.OntologyFormatAgentBundle,
+				Definition: json.RawMessage(`{}`), DocumentSetIDs: &[]string{}},
+			&foundrymodel.OntologyVersion{ID: "split", WorkspaceID: "ws-1", OntologyID: "ont-1", Format: foundrymodel.OntologyFormatAgentBundle,
+				Definition: json.RawMessage(`{}`), DocumentSetIDs: &[]string{}, Subgraphs: []foundrymodel.OntologyVersionSubgraph{
+					{Name: "billing", Description: "Invoices.", Types: 3}, {Name: "core", Description: "Accounts.", Types: 5}}})
+		whole, split, loadID := "whole", "split", "load-1"
+		store.ontologies["ont-1"].CurrentVersionID = &whole
+		if got := named(); len(got) != 0 {
+			t.Fatalf("a current version that declares none: %v", got)
+		}
+		// Its load is still read at the unsplit version: the list is the current version's.
+		store.loads = append(store.loads, &foundrymodel.FoundryLoad{ID: loadID, OntologyID: "ont-1", VersionID: whole, Version: 1, MarkerVersion: 1, Status: foundrymodel.FoundryLoadReady})
+		store.ontologies["ont-1"].CurrentVersionID, store.ontologies["ont-1"].CurrentLoadID = &split, &loadID
+		if got, want := named(), []string{"billing (Invoices.) 3", "core (Accounts.) 5"}; !slices.Equal(got, want) {
+			t.Fatalf("subgraphs = %v, want %v", got, want)
+		}
+	})
+
+	// Whether a question may pick subgraphs is the deployment's flag, said by
+	// the one ontology and the list alike, with or without a current version.
+	t.Run("says whether questions may pick subgraphs", func(t *testing.T) {
+		s, _, _ := foundryService(t)
+		for _, flag := range []bool{false, true} {
+			s.deps.Cfg.Foundry.Ontology.SplitSubgraphs = flag
+			got, err := s.GetFoundryOntology(ctx, &foundryv1.GetFoundryOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+			if err != nil || got.GetOntology().GetSubgraphScopes() != flag {
+				t.Fatalf("flag %t: get says %t, %v", flag, got.GetOntology().GetSubgraphScopes(), err)
+			}
+			list, err := s.ListFoundryOntologies(ctx, &foundryv1.ListFoundryOntologiesRequest{WorkspaceId: "ws-1"})
+			if err != nil || len(list.GetOntologies()) != 1 || list.GetOntologies()[0].GetSubgraphScopes() != flag {
+				t.Fatalf("flag %t: the list says %+v, %v", flag, list, err)
+			}
 		}
 	})
 
@@ -2050,6 +2128,82 @@ func TestFoundryLoadRPCs(t *testing.T) {
 		}
 	})
 
+	// A load job requeued for uploads that arrived while it ran is live
+	// while its load is current, so making a split of its version current
+	// moves the job with the load. The same click sent again still names the
+	// version it was sent for, and gets its load: a job at a version that
+	// differs from it only in its subgraphs is the same create. Any other
+	// version is another's, as before, also when the create raced the
+	// token's commit (replayedFoundryLoad).
+	t.Run("returns the load of a create replayed after its job moved to a split", func(t *testing.T) {
+		for _, raced := range []bool{false, true} {
+			s, store, _ := foundryService(t)
+			split, edit := draft("done"), draft("done")
+			split.ID, split.Version, edit.ID, edit.Version = "v-split", 4, "v-edit", 5
+			store.versions = append(store.versions, draft("done"), split, edit)
+			store.splitOf = map[string]string{"v-split": "v-done"}
+			first, err := load(s, "v-done", "load-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := first.GetLoad().GetId()
+			ended(store, id, foundrymodel.FoundryLoadReady, true)
+			// Requeued, merged, then moved with its load to the split.
+			store.jobs[0].Status, store.jobs[0].VersionID = foundrymodel.FoundryGraphJobQueued, "v-split"
+			store.load(id).VersionID, store.load(id).Version = "v-split", 4
+			if raced {
+				// The token is not seen until the create conflicts with it.
+				s.deps.DB = &lateLoadTokenStore{foundryStore: store, misses: 1}
+			}
+			again, err := load(s, "v-done", "load-1")
+			if err != nil || again.GetLoad().GetId() != id || again.GetLoad().GetVersionId() != "v-split" || len(store.loads) != 1 {
+				t.Fatalf("raced %v: a replay for the version it was created at = (%+v, %v), %d loads", raced, again.GetLoad(), err, len(store.loads))
+			}
+			if raced {
+				s.deps.DB = &lateLoadTokenStore{foundryStore: store, misses: 1}
+			}
+			// Raced or not, the token's job is at another version than this
+			// click names: the replay refuses it, as any other version.
+			_, err = load(s, "v-edit", "load-1")
+			if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() != "client_token was already used for another version" {
+				t.Fatalf("raced %v: the token for an edit: %v", raced, err)
+			}
+		}
+	})
+
+	// A load set-current moved in place between versions is named by the
+	// version it is read at, by id and by number, wherever people see it:
+	// the label its graph still records is the engine's alone.
+	t.Run("names a load by the version it is read at", func(t *testing.T) {
+		s, store, _ := foundryService(t)
+		loadID := "load-1"
+		store.loads = append(store.loads, &foundrymodel.FoundryLoad{ID: loadID, WorkspaceID: "ws-1", OntologyID: "ont-1", VersionID: "v-split", Version: 5,
+			MarkerVersion: 4, Status: foundrymodel.FoundryLoadReady})
+		store.versions = append(store.versions, &foundrymodel.OntologyVersion{ID: "v-split", WorkspaceID: "ws-1", OntologyID: "ont-1", Version: 5,
+			Format: foundrymodel.OntologyFormatAgentBundle, Definition: json.RawMessage(`{}`), DocumentSetIDs: &[]string{}})
+		store.ontologies["ont-1"].CurrentLoadID = &loadID
+		list, err := s.ListFoundryLoads(ctx, &foundryv1.ListFoundryLoadsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		if err != nil || len(list.GetLoads()) != 1 {
+			t.Fatalf("list = (%+v, %v)", list, err)
+		}
+		one, err := s.GetFoundryLoad(ctx, &foundryv1.GetFoundryLoadRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: loadID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range []*foundryv1.FoundryLoad{list.GetLoads()[0], one.GetLoad()} {
+			if l.GetVersionId() != "v-split" || l.GetVersion() != "foundry-v5" || !l.GetCurrent() {
+				t.Fatalf("load = %+v: want it read at v-split, foundry-v5", l)
+			}
+		}
+		o, err := s.GetFoundryOntology(ctx, &foundryv1.GetFoundryOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c := o.GetOntology().GetCurrentLoad(); c.GetId() != loadID || c.GetVersionId() != "v-split" || c.GetVersion() != "foundry-v5" {
+			t.Fatalf("current load = %+v: want it read at v-split, foundry-v5", c)
+		}
+	})
+
 	// A current load gains an extract per upload for as long as it is
 	// current: the Loads page, which polls, gets the newest of them and the
 	// count and spend of all, so its rows stay small.
@@ -2534,7 +2688,7 @@ func TestFoundryOntologyRefreshSetting(t *testing.T) {
 
 // The loads list tells a refresh from a load someone started.
 func TestFoundryLoadOrigin(t *testing.T) {
-	load := &foundrymodel.FoundryLoad{ID: "l1", Version: 2, Status: foundrymodel.FoundryLoadReady, Origin: foundrymodel.FoundryLoadByRefresh, CreatedAt: time.Now()}
+	load := &foundrymodel.FoundryLoad{ID: "l1", Version: 2, MarkerVersion: 2, Status: foundrymodel.FoundryLoadReady, Origin: foundrymodel.FoundryLoadByRefresh, CreatedAt: time.Now()}
 	if got := foundryLoadToProto(load, &foundrymodel.FoundryOntology{}, foundrymodel.FoundryLoadJobs{}, nil, nil, foundrymodel.FoundryLoadUnread{}, false).GetOrigin(); got != "refresh" {
 		t.Fatalf("origin = %q", got)
 	}

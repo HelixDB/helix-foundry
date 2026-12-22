@@ -175,7 +175,7 @@ func newTask(q *queue, g generatorFunc) *Task {
 	return &Task{
 		cfg: cfg, lanes: lanes(cfg),
 		graph: config.GraphConfig{MonthlyUSD: 100, MaxJobUSD: 20},
-		queue: q, generator: g, workerID: "worker-1", now: func() time.Time { return now },
+		queue: q, generator: g, plans: noPlans{}, workerID: "worker-1", now: func() time.Time { return now },
 	}
 }
 

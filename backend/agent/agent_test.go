@@ -90,6 +90,10 @@ type memStore struct {
 	// grants are the workspace's source grants; teams each user's teams.
 	grants []model.FoundryAccessGrant
 	teams  map[string][]string
+	// subgraphGrants are the workspace's subgraph grants, and current each
+	// ontology's current load's version: none unless a test says.
+	subgraphGrants []model.FoundryAccessSubgraphGrant
+	current        map[string]string
 	// holdings are what each load holds, by id; questions the Analyst's, by
 	// id: none unless a test says.
 	holdings  map[string]access.Holdings
@@ -209,6 +213,36 @@ func (s *memStore) ListFoundryAccessGrants(_ context.Context, _ string, principa
 	for _, g := range s.grants {
 		if slices.Contains(principals, g.Principal) {
 			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+func (s *memStore) ListFoundryAccessSubgraphGrants(_ context.Context, _ string, principals []access.Principal) ([]model.FoundryAccessSubgraphGrant, error) {
+	var out []model.FoundryAccessSubgraphGrant
+	for _, g := range s.subgraphGrants {
+		if slices.Contains(principals, g.Principal) {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+func (s *memStore) ListFoundryCurrentLoadVersions(_ context.Context, _ string, ontologyIDs []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, o := range ontologyIDs {
+		if v, ok := s.current[o]; ok {
+			out[o] = v
+		}
+	}
+	return out, nil
+}
+
+func (s *memStore) ListFoundryDocumentsByID(_ context.Context, _ string, ids []string) (map[string]*model.FoundryDocument, error) {
+	out := map[string]*model.FoundryDocument{}
+	for _, d := range s.documents {
+		if slices.Contains(ids, d.ID) {
+			out[d.ID] = d
 		}
 	}
 	return out, nil
@@ -467,6 +501,18 @@ func (s *memStore) GetOntologyVersion(_ context.Context, _, id string) (*model.O
 	return &model.OntologyVersion{ID: id, Version: n}, nil
 }
 
+// GetOntologyVersionSubgraphs is the list versions' of id was stored with;
+// every other version declares none.
+func (s *memStore) GetOntologyVersionSubgraphs(_ context.Context, _, id string) ([]model.OntologyVersionSubgraph, error) {
+	if v, ok := s.versions[id]; ok {
+		return v.Subgraphs, nil
+	}
+	if id == "gone" {
+		return nil, foundrystore.ErrNotFound
+	}
+	return nil, nil
+}
+
 func (s *memStore) GetOntologyGeneration(_ context.Context, ontologyID, id string) (*model.OntologyGeneration, error) {
 	for _, g := range s.generations {
 		if g.OntologyID == ontologyID && g.ID == id {
@@ -481,7 +527,7 @@ var loadedAt = time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 
 func (s *memStore) GetFoundryLoad(_ context.Context, _, id string) (*model.FoundryLoad, error) {
 	s.versionReads++
-	return &model.FoundryLoad{ID: id, Status: model.FoundryLoadReady, VersionID: "ver2", Version: 2, CreatedAt: loadedAt}, nil
+	return &model.FoundryLoad{ID: id, Status: model.FoundryLoadReady, VersionID: "ver2", Version: 2, MarkerVersion: 2, CreatedAt: loadedAt}, nil
 }
 
 func (s *memStore) GetConnector(_ context.Context, workspaceID, id string) (*model.Connector, error) {
@@ -1414,7 +1460,7 @@ func TestPromptKeepsWhatAModelNeeds(t *testing.T) {
 func TestPromptOffersEveryRuntimeAnOwnerMayChoose(t *testing.T) {
 	// An owner who confirmed Codex asks for it: the Assistant must know it is a runtime.
 	assert.Contains(t, systemPrompt, "{runtime}: api, claude_code or codex (codex only once the owner confirmed it in Settings › AI models")
-	assert.Equal(t, "assistant-25", PromptVersion)
+	assert.Equal(t, "assistant-26", PromptVersion)
 }
 
 func TestTitle(t *testing.T) {

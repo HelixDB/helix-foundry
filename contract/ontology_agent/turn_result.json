@@ -30,6 +30,17 @@
         }
       ]
     },
+    "scoped": {
+      "description": "A scoped session's turn (contract 4.49.0): its subgraph, the base's hash, its items,\nthose of the base it removed and what it wanted of other subgraphs. Every other item\nis the base's, byte for byte, which the engine checked first: a turn that changed one\nfails instead, with none of this. Absent for a whole session's turn.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Scoped"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "state": {
       "description": "The state to send with the next turn: opaque, bounded at about 1 MB.",
       "type": "object",
@@ -453,7 +464,7 @@
       ]
     },
     "DraftView": {
-      "description": "A draft with its rendered files.",
+      "description": "A draft with its rendered files and, for a split draft, its subgraphs.",
       "type": "object",
       "properties": {
         "draft": {
@@ -467,6 +478,13 @@
         "ontology_toml": {
           "description": "`ontology.toml`, version `\"draft\"`.",
           "type": "string"
+        },
+        "subgraphs": {
+          "description": "Each subgraph the draft declares, in name order, with its digest and sources (contract\n4.49.0; [`SubgraphView`](crate::SubgraphView)); empty, and not written, for a draft that declares\nnone. Derived from the items whenever the view is made: [`Draft::from_view`] reads none\nof it, so a stored view's are never trusted.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SubgraphView"
+          }
         }
       },
       "required": [
@@ -562,6 +580,11 @@
           "description": "The session state would pass its size bound.",
           "type": "string",
           "const": "too_large"
+        },
+        {
+          "description": "A scoped turn may not write it: it belongs to another subgraph or none, the write would\nmove it out of the turn's subgraph or drop what another subgraph reads, or it needs an\nexport or a use only another subgraph's draft can add (contract 4.49.0).",
+          "type": "string",
+          "const": "out_of_scope"
         }
       ]
     },
@@ -823,7 +846,7 @@
       ]
     },
     "ItemId": {
-      "description": "One item of a draft: a piece of `ontology.toml` or `mappings.toml`, or a competency question\nor gap of the review. Together the items cover both files, each piece in exactly one item:\n\n| Item | Owns |\n|---|---|\n| `type.T` | all of `[types.T]` |\n| `link.l` | `from`, `to`, `description`, `props` and `identity` of `[links.l]` |\n| `link.l.cardinality` | `cardinality = \"one\"` (the default `many` is no item) |\n| `link.l.required` | `required = true` |\n| `link.l.implies.t` | `t` in `implies` |\n| `link.l.inverse_of` | `inverse_of` |\n| `link.l.symmetric`, `link.l.transitive` | `symmetric = true`, `transitive = true` |\n| `link.l.chain.a.b` | the chain `[\"a\", \"b\"]` in `chain` |\n| `relation.r` | `description` of `[relations.r]`; its declarations are `relation.r.implies.t` and so on, as for links |\n| `rule.r`, `constraint.c` | all of `[rules.r]`, `[constraints.c]` |\n| `mapping.m` | all of `[mappings.m]`, its bindings included |\n| `extraction.name` | all of `[extractions.name]`, its document selector, types and links |\n| `enrichment.name` | all of `[enrichments.name]`: People enrichment of one type |\n| `cq.ID`, `gap.ID` | a competency question, a gap (review data, in no file) |\n\nThe file headers (`version`, and `ontology` in `mappings.toml`) belong to no item: the\nharness sets them.",
+      "description": "One item of a draft: a piece of `ontology.toml` or `mappings.toml`, or a competency question\nor gap of the review. Together the items cover both files, each piece in exactly one item:\n\n| Item | Owns |\n|---|---|\n| `subgraph.S` | all of `[subgraphs.S]` |\n| `type.T` | all of `[types.T]` |\n| `link.l` | `from`, `to`, `description`, `props` and `identity` of `[links.l]` |\n| `link.l.cardinality` | `cardinality = \"one\"` (the default `many` is no item) |\n| `link.l.required` | `required = true` |\n| `link.l.implies.t` | `t` in `implies` |\n| `link.l.inverse_of` | `inverse_of` |\n| `link.l.symmetric`, `link.l.transitive` | `symmetric = true`, `transitive = true` |\n| `link.l.chain.a.b` | the chain `[\"a\", \"b\"]` in `chain` |\n| `relation.r` | `description` of `[relations.r]`; its declarations are `relation.r.implies.t` and so on, as for links |\n| `rule.r`, `constraint.c` | all of `[rules.r]`, `[constraints.c]` |\n| `mapping.m` | all of `[mappings.m]`, its bindings included |\n| `extraction.name` | all of `[extractions.name]`, its document selector, types and links |\n| `enrichment.name` | all of `[enrichments.name]`: People enrichment of one type |\n| `cq.ID`, `gap.ID` | a competency question, a gap (review data, in no file) |\n\nThe file headers (`version`, and `ontology` in `mappings.toml`) belong to no item: the\nharness sets them.",
       "type": "string"
     },
     "ItemRepr": {
@@ -954,6 +977,17 @@
         "reason": {
           "description": "Why.",
           "type": "string"
+        },
+        "subgraph": {
+          "description": "The subgraph whose scoped turn wrote it (contract 4.49.0): a scoped turn's `finish`\nreplaces only the entries its subgraph owns, and writes its own with it. Absent for an\nentry an unscoped turn wrote.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SubgraphName"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "what": {
           "description": "What: a source id, then an object and field when it is one of those.",
@@ -1200,9 +1234,62 @@
         }
       ]
     },
+    "Scoped": {
+      "description": "What a scoped turn's result says of its subgraph (`TurnResult.scoped`, contract 4.49.0):\nthe subgraph, the base's hash (none for a Start without a base), the subgraph's items at\nthe turn's end (`owned`, its `subgraph.<S>` table included), its items of the base the turn\nremoved (`removed`), and what it wanted of the subgraphs it uses ([`Wanted`], written only\nonce there is something). Every other item is the base's, byte for byte, with its verdict:\nthe engine checked that before writing the result.",
+      "type": "object",
+      "properties": {
+        "base_sha256": {
+          "description": "The base's `sha256`; null for a Start without a base.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256Digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "owned": {
+          "description": "The subgraph's items at the turn's end.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "uniqueItems": true
+        },
+        "removed": {
+          "description": "The subgraph's items of the base that the turn removed.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "uniqueItems": true
+        },
+        "subgraph": {
+          "description": "The subgraph the turn drafted.",
+          "$ref": "#/$defs/SubgraphName"
+        },
+        "wanted": {
+          "description": "What the turn wanted of the subgraphs it uses.",
+          "$ref": "#/$defs/Wanted"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "subgraph",
+        "base_sha256",
+        "owned",
+        "removed"
+      ]
+    },
     "Serves": {
       "description": "What an item is for: a competency question, an entity key, a join between sources, or what\na draft-time probe found documents state. Every type, link and mapping traces to at least\none ([`Check::Untraced`](crate::Check)).",
       "type": "string"
+    },
+    "Sha256Digest": {
+      "description": "A SHA-256 digest: 64 lower-case hex digits.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
     },
     "Status": {
       "description": "How a turn ended.",
@@ -1303,7 +1390,87 @@
           "description": "The input was for another revision: nothing changed.",
           "type": "string",
           "const": "stale_draft"
+        },
+        {
+          "description": "The engine failed the turn (contract 4.49.0): a scoped turn changed something outside\nits subgraph (`internal: a scoped turn changed items outside <S>`). Its draft is not to\nbe used and it approves nothing; the same state fails every later turn too.",
+          "type": "object",
+          "properties": {
+            "failed": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "description": "Why.",
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "error"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "failed"
+          ]
         }
+      ]
+    },
+    "SubgraphDigest": {
+      "description": "A subgraph's digest: `sha256:` and 64 lower-case hex digits.",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "SubgraphName": {
+      "description": "A subgraph's name: a lower-case letter, then lower-case letters, digits or `_`, at most 64 bytes, and not `all`, `auto`, `bridges`, `default`, `foundry`, `none` or `foundry_…`.",
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "not": {
+        "anyOf": [
+          {
+            "enum": [
+              "all",
+              "auto",
+              "bridges",
+              "default",
+              "foundry",
+              "none"
+            ]
+          },
+          {
+            "pattern": "^foundry_"
+          }
+        ]
+      },
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "SubgraphView": {
+      "description": "One subgraph of a split draft as the draft's view lists it (`DraftView.subgraphs`, contract\n4.49.0): its name, its [digest](SubgraphDigest) and the sources it reads.\n\n- `digest` is `sha256:` and the hex SHA-256 of the compact JSON\n  `{\"description\": …, \"interface\": […], \"items\": […]}`, its keys in that order: the\n  subgraph's description, then the TOML of every type exported by a subgraph it uses\n  (directly, as L2 lets it see them), then the TOML of each of its own items by L2's\n  homes but its `subgraph.<name>` table, each list in id order and each TOML without its\n  `subgraph` key. The subgraph's own name, and the names of the subgraphs it uses, are in\n  none of it, so renaming a subgraph keeps its digest and its dependents'; a change to a\n  type a used subgraph exports, or to what it exports, changes the digest of every\n  subgraph that uses it. What the subgraph exports isn't in its own digest: it reaches the\n  digests of the subgraphs that read it.\n- `sources` are the source ids its mappings read (a nested mapping's, through its root) and\n  the sets its routes list; a route of every set (`documents = \"all\"`) names none.",
+      "type": "object",
+      "properties": {
+        "digest": {
+          "description": "What it holds, as a hash.",
+          "$ref": "#/$defs/SubgraphDigest"
+        },
+        "name": {
+          "description": "The subgraph.",
+          "$ref": "#/$defs/SubgraphName"
+        },
+        "sources": {
+          "description": "The sources its mappings and routes read.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "digest",
+        "sources"
       ]
     },
     "Unmeasured": {
@@ -1414,6 +1581,48 @@
         "severity",
         "before",
         "after"
+      ]
+    },
+    "Wanted": {
+      "description": "What a scoped turn's writes needed of the subgraphs it uses, which it can't change: each\ntype it wanted another subgraph to export, and each subgraph it wanted its own to use. A\nput to another subgraph's `exports` records the types it adds there, and a boundary error\non one of the turn's own items records the export or the use that would end it. Foundry\noffers to add them after the step (contract 4.49.0); the session keeps them, each once.",
+      "type": "object",
+      "properties": {
+        "exports": {
+          "description": "The types the turn wanted exported, each with the subgraph that would export it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WantedExport"
+          },
+          "uniqueItems": true
+        },
+        "uses": {
+          "description": "The subgraphs the turn wanted its own to use.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SubgraphName"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "WantedExport": {
+      "description": "A type a scoped turn wanted another subgraph to export. See [`Wanted`].",
+      "type": "object",
+      "properties": {
+        "subgraph": {
+          "description": "The subgraph whose type it is.",
+          "$ref": "#/$defs/SubgraphName"
+        },
+        "type": {
+          "description": "The type.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "subgraph",
+        "type"
       ]
     }
   }

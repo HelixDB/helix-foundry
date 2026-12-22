@@ -926,30 +926,46 @@ func TestS3Sync(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
-	// A chained session lasts an hour at most, so a long sync renews it.
+	// A chained session lasts an hour at most, so a long sync renews it:
+	// once a session is within the renewal window (here from its start, as
+	// an hour's session is once the sync has run that long), the next
+	// request takes a new one, and a session with time left is kept.
 	t.Run("renews the role's session during a long sync", func(t *testing.T) {
 		for _, tc := range []struct {
-			expiry, window time.Duration
-			sessions       int
-		}{{3 * time.Second, time.Second, 2}, {time.Hour, 5 * time.Minute, 1}} {
+			lives    []time.Duration
+			sessions int
+		}{{[]time.Duration{time.Minute}, 2}, {nil, 1}} {
 			h := newS3Harness(t, nil)
 			for i := range 12 {
 				h.s3.put(fmt.Sprintf("e2e/t/%02d.csv", i), "a\n1\n")
 			}
 			src, table := h.discovered(t, h.roleSource(t, `,"region":"eu-west-2"`), "t")
 			h.sts.mu.Lock()
-			h.sts.calls, h.sts.expiry = nil, tc.expiry
+			h.sts.calls, h.sts.expiry, h.sts.lives = nil, time.Hour, tc.lives
 			h.sts.mu.Unlock()
-			h.kind.timeouts.expiry, h.kind.timeouts.header = tc.window, 5*time.Second
-			h.s3.fail = func(*http.Request, string) (int, string) {
-				time.Sleep(1500 * time.Millisecond)
-				return 0, ""
-			}
+			h.s3.mu.Lock()
+			h.s3.requests = nil
+			h.s3.mu.Unlock()
+			h.kind.timeouts.expiry = 5 * time.Minute
 			if _, err := h.kind.Sync(ctx, src, table, &rowSink{}); err != nil {
 				t.Fatal(err)
 			}
-			if got := len(h.sts.sessions()); got != tc.sessions {
-				t.Fatalf("expiry %s: %d sessions, want %d", tc.expiry, got, tc.sessions)
+			sessions := h.sts.sessions()
+			if len(sessions) != tc.sessions {
+				t.Fatalf("lives %v: %d sessions, want %d", tc.lives, len(sessions), tc.sessions)
+			}
+			// Every object is read with the session the sync kept.
+			last := ""
+			for _, r := range h.s3.seen() {
+				if r.method == http.MethodGet && r.key != "" {
+					if last != "" && r.accessKey != last {
+						t.Fatalf("lives %v: objects read with %q and %q", tc.lives, last, r.accessKey)
+					}
+					last = r.accessKey
+				}
+			}
+			if last == "" {
+				t.Fatalf("lives %v: no object read", tc.lives)
 			}
 		}
 	})

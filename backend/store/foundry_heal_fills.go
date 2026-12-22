@@ -29,6 +29,45 @@ const foundryHealFillFrom = ` FROM foundry_heal_fills f JOIN foundry_ontology_ve
 // version_id in one transaction (moveFoundryLoadVersion); a crash between
 // leaves the marker ahead, which ReconcileFoundryLoadMarker puts right from
 // the recorded row, never from a marker no row records.
+//
+// Set-current moves a load in place too, between versions that differ only
+// in subgraph membership, without the engine: the marker stays, and a
+// foundry_load_moves row says which version it records. Once the engine has
+// moved the marker to the version the load's row names, the two agree again
+// and that row goes (dropFoundryLoadMove).
+
+// dropFoundryLoadMove forgets that load loadID is read at another version
+// than its marker's: the engine moved the marker to the version the load's
+// row now names. In the transaction that moves the row.
+func (s *mysqlDB) dropFoundryLoadMove(ctx context.Context, loadID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM foundry_load_moves WHERE load_id=?`, loadID)
+	return err
+}
+
+// DropFoundryLoadMove forgets load loadID's foundry_load_moves row once job
+// jobID's fold moved the load's marker to the version the load's row names
+// (a reload's first step on a load set-current moved), while workerID holds
+// the job's lease and the job is of that load; ErrNotFound means the lease
+// was lost, and nothing was written. No row, nothing to forget. Set-current
+// writes no row while a reload of the load is live (moveCurrentFoundryLoad),
+// so the job's row lock is all it takes, as RecordFoundryLoadMove.
+func (s *mysqlDB) DropFoundryLoadMove(ctx context.Context, jobID, workerID, loadID string) error {
+	return s.WithTx(ctx, func(txDB Store) error {
+		tx := txDB.(*mysqlDB)
+		var jobLoad string
+		if err := tx.db.QueryRowContext(ctx, `SELECT load_id FROM foundry_load_jobs`+ownedFoundryGraphJob+` FOR UPDATE`,
+			jobID, workerID).Scan(&jobLoad); err != nil {
+			if err == sql.ErrNoRows {
+				return ErrNotFound
+			}
+			return err
+		}
+		if jobLoad != loadID {
+			return fmt.Errorf("foundry graph job %s writes load %s, not %s", jobID, jobLoad, loadID)
+		}
+		return tx.dropFoundryLoadMove(ctx, loadID)
+	})
+}
 
 // moveFoundryLoadVersion moves load loadID from version from to version to,
 // with its jobs that are queued or running at from, so no attempt runs at a
@@ -122,7 +161,17 @@ WHERE load_id=? AND document_id='' AND reason=? AND status='owed'`, job.ID, job.
 // right. Such a row is moving again, its move owed: sent again, the engine
 // says moved at the new version and what the load gained, which records the
 // links the load's Extracts ask apart. reconciled reports the load moved here;
-// the caller retries what met the mismatch once.
+// the caller retries what met the mismatch once. The load's row then names
+// the version its marker records, so its foundry_load_moves row, if
+// set-current had moved it, goes. With no such fill row, a marker that
+// records the version the load's row names while a foundry_load_moves row
+// says otherwise is a fold whose drop was lost (DropFoundryLoadMove): the row
+// goes, and reconciled reports it. Before that, a subgraph remap of the load
+// from its version to storedVersion's (a reload job's
+// model.FoundryReload.RemapFrom, in whatever state) is a remap whose marker
+// moved before its job recorded it (RecordFoundryReloadRemap): the load's row
+// moves to the remap's version, its foundry_load_moves row goes, and the
+// documents only that version's scope reads join it.
 func (s *mysqlDB) ReconcileFoundryLoadMarker(ctx context.Context, loadID, storedVersion string) (reconciled bool, err error) {
 	err = s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
@@ -147,12 +196,53 @@ JOIN foundry_ontology_versions v ON v.id=f.to_version_id
 WHERE f.load_id=? AND CONCAT('foundry-v', v.version)=?
 ORDER BY f.created_at DESC, f.id DESC LIMIT 1`, loadID, storedVersion).Scan(&id, &from, &to, &state)
 		if err == sql.ErrNoRows {
-			return nil
+			// A remap moved the marker to the version it reloads into, and
+			// its job didn't record it (its marker_moved event lost, or not
+			// handled yet): the row follows, as the job's record would move
+			// it. The documents the remap reads again are owed by its next
+			// attempt, which the engine tells again (already).
+			var to string
+			err := tx.db.QueryRowContext(ctx, `SELECT j.version_id FROM foundry_load_jobs j
+JOIN foundry_loads l ON l.id=j.load_id AND l.version_id=j.remap_from_version_id
+JOIN foundry_ontology_versions v ON v.id=j.version_id
+WHERE j.load_id=? AND j.kind=? AND CONCAT('foundry-v', v.version)=?
+ORDER BY j.created_at DESC, j.id DESC LIMIT 1`, loadID, string(model.FoundryGraphJobReload), storedVersion).Scan(&to)
+			switch {
+			case err == nil:
+				var from string
+				if err := tx.db.QueryRowContext(ctx, `SELECT version_id FROM foundry_loads WHERE id=?`, loadID).Scan(&from); err != nil {
+					return err
+				}
+				if reconciled, err = tx.moveFoundryLoadVersion(ctx, loadID, from, to); err != nil || !reconciled {
+					return err
+				}
+				if err := tx.dropFoundryLoadMove(ctx, loadID); err != nil {
+					return err
+				}
+				return tx.snapshotFoundryLoadDocuments(ctx, loadID)
+			case err != sql.ErrNoRows:
+				return err
+			}
+			// A reload's fold moved the marker to the version the load's
+			// row names, and its job lost the row's drop: the two agree.
+			res, err := tx.db.ExecContext(ctx, `DELETE m FROM foundry_load_moves m
+JOIN foundry_loads l ON l.id=m.load_id
+JOIN foundry_ontology_versions v ON v.id=l.version_id
+WHERE m.load_id=? AND CONCAT('foundry-v', v.version)=?`, loadID, storedVersion)
+			if err != nil {
+				return err
+			}
+			n, err := res.RowsAffected()
+			reconciled = n > 0
+			return err
 		}
 		if err != nil {
 			return err
 		}
 		if reconciled, err = tx.moveFoundryLoadVersion(ctx, loadID, from, to); err != nil || !reconciled {
+			return err
+		}
+		if err := tx.dropFoundryLoadMove(ctx, loadID); err != nil {
 			return err
 		}
 		if state == string(model.FoundryFillMoving) || state == string(model.FoundryFillMoved) {
@@ -165,6 +255,33 @@ ORDER BY f.created_at DESC, f.id DESC LIMIT 1`, loadID, storedVersion).Scan(&id,
 		return tx.oweFoundryResends(ctx, loadID, model.FoundryResendMove, []string{""})
 	})
 	return reconciled, err
+}
+
+// FoundryLoadRemapLabel is the label ("foundry-v<N>") of the version the
+// newest subgraph remap of load loadID moves it to from the version its row
+// names now (a reload job's model.FoundryReload.RemapFrom, in whatever
+// state: a remap that ended may have moved the marker unrecorded, its
+// marker_moved lost to a crash on its last attempt, or not handled), ""
+// when none does: what a reader that met a load_mismatch, whose result names
+// no version, hands ReconcileFoundryLoadMarker for a remap that moved the
+// marker before its job recorded it. It is "" too while a fill row of the
+// load moves it from that version, in whatever state: that fill's move may
+// be the marker's (its marker ahead of its row), so the remap is no longer
+// the one move that explains the mismatch, and a guess could put the row at
+// a version its marker never held. Only a reader with the engine's word
+// (Read, a fold, the heal worker) puts such a load right.
+func (s *mysqlDB) FoundryLoadRemapLabel(ctx context.Context, loadID string) (string, error) {
+	var label string
+	err := s.db.QueryRowContext(ctx, `SELECT CONCAT('foundry-v', v.version) FROM foundry_load_jobs j
+JOIN foundry_loads l ON l.id=j.load_id AND l.version_id=j.remap_from_version_id
+JOIN foundry_ontology_versions v ON v.id=j.version_id
+WHERE j.load_id=? AND j.kind=?
+  AND NOT EXISTS (SELECT 1 FROM foundry_heal_fills f WHERE f.load_id=l.id AND f.from_version_id=l.version_id)
+ORDER BY j.created_at DESC, j.id DESC LIMIT 1`, loadID, string(model.FoundryGraphJobReload)).Scan(&label)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return label, err
 }
 
 // FillRefusal is a press of a suggestion's "Add this link" that can't move
@@ -187,8 +304,9 @@ func (r *FillRefusal) Error() string { return r.Why }
 // needs_load, why saying what, and nothing is owed; the engine judges the
 // rest when the move is sent (FoundryFoldWhy). The same suggestion pressed
 // again replaces its row only where that row needs a load and no fold of it
-// failed (FillRefusal otherwise), and no press goes through while a move of
-// the load is under way: a fold that may have moved the marker keeps the
+// failed (FillRefusal otherwise), and no press goes through while a
+// subgraph reload of the load is queued or running, or a move of the load
+// is under way: a fold that may have moved the marker keeps the
 // versions repair reads (ReconcileFoundryLoadMarker). The returned row is nil
 // when there is no load to move.
 func (s *mysqlDB) SetCurrentOntologyVersionFilling(ctx context.Context, workspaceID, ontologyID, versionID string, expected *string,
@@ -220,6 +338,9 @@ func (s *mysqlDB) SetCurrentOntologyVersionFilling(ctx context.Context, workspac
 		}
 		if o.CurrentLoadID == nil {
 			return nil
+		}
+		if live != nil && live.Kind == model.FoundryGraphJobReload && live.LoadID == *o.CurrentLoadID {
+			return &FillRefusal{Why: "a subgraph reload of this load is running; try once it ends"}
 		}
 		load, err := tx.GetFoundryLoad(ctx, ontologyID, *o.CurrentLoadID)
 		if err != nil {
@@ -260,7 +381,7 @@ func (s *mysqlDB) SetCurrentOntologyVersionFilling(ctx context.Context, workspac
 			fill, err = tx.joinFoundryLoadMove(ctx, ontologyID, load.ID, fingerprint)
 			return err
 		}
-		why, err := tx.foundryMoveRefusals(ctx, ontologyID, load.VersionID, versionID)
+		why, err := tx.foundryMoveRefusals(ctx, ontologyID, load.VersionID, versionID, scopeStored)
 		if err != nil {
 			return err
 		}
@@ -337,11 +458,29 @@ func sameVersion(current, expected *string) bool {
 	return *current == *expected
 }
 
+// scopeCompare is how foundryMoveRefusals compares the document sets two
+// versions read.
+type scopeCompare int
+
+const (
+	// scopeStored compares the scopes as the versions store them: a heal
+	// move adds a link, and the engine extracts for it, so the version moved
+	// to must read exactly what the load's does.
+	scopeStored scopeCompare = iota
+	// scopeLive compares the sets each version reads now
+	// (GetOntologyVersionScope) that are still live: for a move between a
+	// version and a split of it, which reads what its parent does. A version
+	// stores only the sets live when it was stored, so a split made after a
+	// set of its parent's scope was deleted stores a smaller scope, and a
+	// legacy parent's is NULL; neither reads anything the other doesn't.
+	scopeLive
+)
+
 // foundryMoveRefusals is what keeps a load of version from from moving to
 // version to that Foundry can tell without the engine: the document sets
-// the versions read, and the tables and table files their generations read.
-// None when it may be sent.
-func (s *mysqlDB) foundryMoveRefusals(ctx context.Context, ontologyID, from, to string) ([]model.FoundryFoldWhy, error) {
+// the versions read, compared as compare says, and the tables and table
+// files their generations read. None when it may move.
+func (s *mysqlDB) foundryMoveRefusals(ctx context.Context, ontologyID, from, to string, compare scopeCompare) ([]model.FoundryFoldWhy, error) {
 	var why []model.FoundryFoldWhy
 	read := func(id string) (*model.OntologyVersion, *model.OntologyGeneration, error) {
 		v, err := s.GetOntologyVersion(ctx, ontologyID, id)
@@ -365,19 +504,48 @@ func (s *mysqlDB) foundryMoveRefusals(ctx context.Context, ontologyID, from, to 
 	if err != nil {
 		return nil, err
 	}
-	sets := func(v *model.OntologyVersion) []string {
-		if v.DocumentSetIDs == nil {
-			return nil
+	sets := func(v *model.OntologyVersion) ([]string, error) {
+		var out []string
+		switch compare {
+		case scopeStored:
+			if v.DocumentSetIDs == nil {
+				return nil, nil
+			}
+			out = slices.Clone(*v.DocumentSetIDs)
+		case scopeLive:
+			scope, err := s.GetOntologyVersionScope(ctx, ontologyID, v.ID)
+			if err != nil || len(scope) == 0 {
+				return nil, err
+			}
+			rows, err := s.db.QueryContext(ctx, `SELECT s.id FROM foundry_document_sets s
+WHERE s.workspace_id=? AND s.live_key=1 AND s.id IN (`+idPlaceholders(len(scope))+`) AND`+foundrySetOwnerLive,
+				append([]any{v.WorkspaceID}, toAnySlice(scope)...)...)
+			if err != nil {
+				return nil, err
+			}
+			if out, err = scanAll(rows, func(r rowScanner) (string, error) {
+				var id string
+				return id, r.Scan(&id)
+			}); err != nil {
+				return nil, err
+			}
 		}
-		out := slices.Clone(*v.DocumentSetIDs)
 		slices.Sort(out)
-		return out
+		return out, nil
 	}
 	if tv.Format != model.OntologyFormatAgentBundle || tg == nil || fg == nil {
 		why = append(why, model.FoundryFoldWhy{Kind: "not_a_draft", Item: "version"})
 		return why, nil
 	}
-	if !slices.Equal(sets(fv), sets(tv)) {
+	fromSets, err := sets(fv)
+	if err != nil {
+		return nil, err
+	}
+	toSets, err := sets(tv)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Equal(fromSets, toSets) {
 		why = append(why, model.FoundryFoldWhy{Kind: "document_sets", Item: "document_set_ids"})
 	}
 	same := func(a, b any) (bool, error) {
@@ -436,7 +604,9 @@ ORDER BY f.to_version_id=l.version_id DESC, f.from_version_id=l.version_id DESC,
 // marker at a version no move of Foundry's records, needs_load with why. A
 // move the load already made (its row at the new version, as after a
 // reconcile) records the links alone; a load whose row records neither
-// version records nothing (ErrConflict), for the job to try again. Every
+// version records nothing (ErrConflict), for the job to try again. Moved,
+// the marker is at the version the load's row names: its foundry_load_moves
+// row, if set-current had moved it, goes with it. Every
 // other row moving from the same version is answered too: moved where it was
 // to the same version, else needs_load (the load moved elsewhere, why
 // load_moved and the version). The move's request ends once no row moves.
@@ -468,6 +638,9 @@ func (s *mysqlDB) RecordFoundryLoadMove(ctx context.Context, jobID, workerID str
 				if at != fill.ToVersionID {
 					return fmt.Errorf("%w: load %s records version %s, neither of its move's", ErrConflict, loadID, at)
 				}
+			}
+			if err := tx.dropFoundryLoadMove(ctx, loadID); err != nil {
+				return err
 			}
 			links, err := json.Marshal(outcome.LinksAdded)
 			if err != nil {

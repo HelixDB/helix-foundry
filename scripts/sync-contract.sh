@@ -10,9 +10,23 @@
 # - contract/ontology_agent: the agent's Read and Ask JSON Schemas, which
 #   Foundry carries as JSON strings, its Probe result (the model failures and
 #   probe details Settings › AI models names), its Assess result (a workflow
-#   run's assessment), its Turn result (a draft and the questions it asks)
-#   and its price table
-#   (catalog.json: the models it can price, per kind), from backend/;
+#   run's assessment), its Turn result (a draft and the questions it asks),
+#   its Revise request and result (an edit or a partition into subgraphs,
+#   and the findings that refuse one), its Plan request and result (how a
+#   draft is cut into subgraphs: a plan's proposal, or a version's split) and
+#   its price table (catalog.json: the models it can price, per kind), from
+#   backend/;
+# - tests/unit/__fixtures__/subgraph-cases.json: the ontology agent's case
+#   table of subgraphs (the engine's crates/agent/tests/fixtures/
+#   subgraph_cases.json), which the site's and the backend's ports of its
+#   homing both run, from backend/ontologyagent/testdata/subgraph_cases.json;
+#   with ONTOLOGY_REPO, a checkout of the engine, that copy is first taken
+#   from it;
+# - tests/unit/__fixtures__/confined_cases.json: the engine's case table of
+#   remaps (crates/heal/tests/fixtures/confined_cases.json: which subgraphs a
+#   change between two split versions is homed in, and what refuses a remap
+#   in place), which the site's port in reload-model.ts runs; only with
+#   ONTOLOGY_REPO, else it stays as it is;
 # - contract/audit-actions.json: the audit log's actions, each key with its
 #   area (the golden file of backend/audit, which pins the stored keys), so
 #   the site's labels are checked against every action, from backend/;
@@ -30,12 +44,19 @@ cp backend/pb/gen/openapiv2/helix/foundry/v1/foundry.swagger.json contract/found
 cp backend/pb/gen/openapiv2/helix/foundry/directory/v1/directory.swagger.json contract/directory.swagger.json
 schemas=backend/pb/proto/ontology_agent/v1/schema
 mkdir -p contract/ontology_agent
-for f in read_request.json read_result.json ask_request.json ask_event.json ask_result.json probe_result.json audit_result.json check_result.json assess_result.json turn_result.json catalog.json VERSION; do
+for f in read_request.json read_result.json ask_request.json ask_event.json ask_result.json probe_result.json audit_result.json check_result.json assess_result.json turn_result.json revise_request.json revise_result.json plan_request.json plan_result.json catalog.json VERSION; do
   cp "$schemas/$f" "contract/ontology_agent/$f"
 done
 cp backend/audit/testdata/actions.json contract/audit-actions.json
 cp backend/access/testdata/role-uses.json contract/role-uses.json
-echo "contract/foundry.swagger.json, contract/directory.swagger.json, contract/audit-actions.json and contract/ontology_agent ($(cat contract/ontology_agent/VERSION)) copied from backend/"
+if [ -n "${ONTOLOGY_REPO:-}" ]; then
+  cp "$ONTOLOGY_REPO/crates/agent/tests/fixtures/subgraph_cases.json" backend/ontologyagent/testdata/subgraph_cases.json
+  echo "backend/ontologyagent/testdata/subgraph_cases.json copied from $ONTOLOGY_REPO"
+  cp "$ONTOLOGY_REPO/crates/heal/tests/fixtures/confined_cases.json" tests/unit/__fixtures__/confined_cases.json
+  echo "tests/unit/__fixtures__/confined_cases.json copied from $ONTOLOGY_REPO"
+fi
+cp backend/ontologyagent/testdata/subgraph_cases.json tests/unit/__fixtures__/subgraph-cases.json
+echo "contract/foundry.swagger.json, contract/directory.swagger.json, contract/audit-actions.json, tests/unit/__fixtures__/subgraph-cases.json and contract/ontology_agent ($(cat contract/ontology_agent/VERSION)) copied from backend/"
 if [ -z "${WFE_REPO:-}" ]; then
   echo "contract/wfe.swagger.json kept: WFE_REPO is not set"
   exit 0

@@ -341,6 +341,13 @@ type memStore struct {
 	// reconciles are the versions a move of the load in place records, which
 	// ReconcileFoundryLoadMarker puts the load at.
 	reconciles map[string]bool
+	// touched are the jobs MarkFoundryGraphJobTouched marked, touchErr its
+	// answer; dropped are the loads whose move row DropFoundryLoadMove
+	// dropped, dropErr its answer.
+	touched  []string
+	touchErr error
+	dropped  []string
+	dropErr  error
 	// versions are versions beside version, by id.
 	versions map[string]*model.OntologyVersion
 	// moveOwed is the move in place the load owes, and moves what the jobs
@@ -470,6 +477,73 @@ type memStore struct {
 	asked      []string
 	held       map[string]*model.FoundryDocument
 	notCurrent bool
+	// remapped are the moves RecordFoundryReloadRemap recorded, remapErr
+	// its answer; members are the load's documents, which a recorded move
+	// owes a read again by set (remapOwed, which ListFoundryRemapResends
+	// lists and remapListErr fails), and joins those of sets only the
+	// version it moves to reads, which join pending as the move records.
+	remapped     []remapRecord
+	remapErr     error
+	remapListErr error
+	remapOwed    []*model.FoundryLoadResend
+	members      []*model.FoundryDocument
+	joins        []*model.FoundryDocument
+}
+
+// remapRecord is one move RecordFoundryReloadRemap recorded.
+type remapRecord struct {
+	jobID, to string
+	reread    model.FoundryRemapReread
+}
+
+// RecordFoundryReloadRemap is the store's: load-0's row moves to version to
+// (version or one of versions), the documents of joins join it as pending,
+// and each member reread names is owed a read again, but for one the job
+// read again already (its row ended with the job's id).
+func (s *memStore) RecordFoundryReloadRemap(_ context.Context, jobID, _ string, to string, reread model.FoundryRemapReread) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.remapErr != nil {
+		return s.remapErr
+	}
+	s.remapped = append(s.remapped, remapRecord{jobID: jobID, to: to, reread: reread})
+	v := s.versions[to]
+	if s.version.ID == to {
+		v = s.version
+	}
+	if load := s.loads["load-0"]; v != nil && load.VersionID != to {
+		load.VersionID, load.Version, load.MarkerVersion = to, v.Version, v.Version
+		s.pending = append(s.pending, s.joins...)
+		s.members = append(s.members, s.joins...)
+	}
+	for _, doc := range s.members {
+		if reread.None() || !reread.All() && !slices.Contains(reread.Sets(), doc.SetID) || slices.ContainsFunc(s.ended, func(e model.FoundryResendEnd) bool {
+			return e.DocumentID == doc.ID && e.Reason == model.FoundryResendRemap
+		}) {
+			continue
+		}
+		if i := slices.IndexFunc(s.remapOwed, func(o *model.FoundryLoadResend) bool { return o.DocumentID == doc.ID }); i >= 0 {
+			s.remapOwed[i].Requests++
+			continue
+		}
+		s.remapOwed = append(s.remapOwed, &model.FoundryLoadResend{LoadID: "load-0", DocumentID: doc.ID, Reason: model.FoundryResendRemap,
+			Requests: 1, Document: doc})
+	}
+	return nil
+}
+
+func (s *memStore) ListFoundryRemapResends(context.Context, string, string) ([]*model.FoundryLoadResend, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.remapListErr != nil {
+		return nil, s.remapListErr
+	}
+	out := make([]*model.FoundryLoadResend, 0, len(s.remapOwed))
+	for _, o := range s.remapOwed {
+		c := *o
+		out = append(out, &c)
+	}
+	return out, nil
 }
 
 func (s *memStore) FoundryLoadDecisionsOwed(context.Context, string) (*model.FoundryLoadResend, error) {
@@ -521,10 +595,41 @@ func (s *memStore) OweFoundryAskingResends(_ context.Context, job *model.Foundry
 	return true, nil
 }
 
-func (s *memStore) ReconcileFoundryLoadMarker(_ context.Context, _, storedVersion string) (bool, error) {
+// ReconcileFoundryLoadMarker answers reconciles; a marker reconciled at the
+// version the load's row names is a fold whose drop was lost, whose move row
+// goes, as the store drops it.
+func (s *memStore) ReconcileFoundryLoadMarker(_ context.Context, loadID, storedVersion string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.reconciles[storedVersion], nil
+	reconciled := s.reconciles[storedVersion]
+	if load := s.loads[loadID]; reconciled && load != nil && load.VersionLabel() == storedVersion {
+		load.MarkerVersion = load.Version
+	}
+	return reconciled, nil
+}
+
+func (s *memStore) MarkFoundryGraphJobTouched(_ context.Context, id, _ string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.touchErr != nil {
+		return s.touchErr
+	}
+	s.touched = append(s.touched, id)
+	return nil
+}
+
+// DropFoundryLoadMove drops the load's move row: its marker is at its version.
+func (s *memStore) DropFoundryLoadMove(_ context.Context, _, _, loadID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dropErr != nil {
+		return s.dropErr
+	}
+	s.dropped = append(s.dropped, loadID)
+	if load := s.loads[loadID]; load != nil {
+		load.MarkerVersion = load.Version
+	}
+	return nil
 }
 
 func (s *memStore) EndFoundryLoadResend(_ context.Context, _, _ string, end model.FoundryResendEnd) error {
@@ -534,6 +639,11 @@ func (s *memStore) EndFoundryLoadResend(_ context.Context, _, _ string, end mode
 		return s.endErr
 	}
 	s.ended = append(s.ended, end)
+	if end.Reason == model.FoundryResendRemap {
+		s.remapOwed = slices.DeleteFunc(s.remapOwed, func(o *model.FoundryLoadResend) bool {
+			return o.DocumentID == end.DocumentID && o.Requests == end.Requests
+		})
+	}
 	return nil
 }
 
@@ -690,13 +800,18 @@ func (s *memStore) FoundryLoadMoveOwed(context.Context, string) (*model.FoundryH
 	return s.moveOwed, nil
 }
 
-func (s *memStore) RecordFoundryLoadMove(_ context.Context, _, _ string, _ *model.FoundryHealFill, outcome model.FoundryFoldOutcome) error {
+// RecordFoundryLoadMove records the outcome and, moved, puts the load at the
+// version it moved to, where the engine put its marker, as the store does.
+func (s *memStore) RecordFoundryLoadMove(_ context.Context, _, _ string, fill *model.FoundryHealFill, outcome model.FoundryFoldOutcome) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.moveErr != nil {
 		return s.moveErr
 	}
 	s.moves, s.moveOwed = append(s.moves, outcome), nil
+	if load := s.loads[fill.LoadID]; load != nil && outcome.State == model.FoundryFillMoved {
+		load.VersionID, load.Version, load.MarkerVersion = fill.ToVersionID, fill.ToVersion, fill.ToVersion
+	}
 	return nil
 }
 
@@ -1217,6 +1332,12 @@ func newHarness(t *testing.T) *harness {
 			SyncID: firstPin.SyncID, SyncedAt: firstPin.SyncedAt, ChangeSeq: firstPin.ChangeSeq}},
 		extractions: map[string]*model.FoundryDocumentExtraction{}, kept: map[string]bool{},
 		enrich: enrichmentState{steps: map[string]*model.FoundryLoadEnrichment{}},
+		// The load a load job creates (job-1) and the one the other jobs
+		// write (load-0), each at the version it was written at.
+		loads: map[string]*model.FoundryLoad{
+			"job-1":  {ID: "job-1", OntologyID: "ont-1", VersionID: "ver-3", Version: 3, MarkerVersion: 3},
+			"load-0": {ID: "load-0", OntologyID: "ont-1", VersionID: "ver-3", Version: 3, MarkerVersion: 3},
+		},
 	}
 	b := &bucket{objects: map[string][]byte{
 		"ws/ws-1/connectors/conn-1/customers/s1.jsonl.gz": gz(t, `{"id":"cus_1","name":"Acme"}`+"\n"),
@@ -2881,7 +3002,8 @@ func TestSetAllowance(t *testing.T) {
 		job := loadJob()
 		job.Origin = model.FoundryLoadByRefresh
 		h.store.loads = map[string]*model.FoundryLoad{job.LoadID: {
-			ID: job.LoadID, OntologyID: "ont-1", Origin: model.FoundryLoadByRefresh, RefreshesLoadID: refreshes,
+			ID: job.LoadID, OntologyID: "ont-1", VersionID: "ver-3", Version: 3, MarkerVersion: 3, Origin: model.FoundryLoadByRefresh,
+			RefreshesLoadID: refreshes,
 		}}
 		return job
 	}
@@ -2997,20 +3119,22 @@ func TestSetAllowance(t *testing.T) {
 			free      []string
 			loadReads int
 		}{
-			"a refresh": {func(h *harness) *model.FoundryGraphJob { return refresh(h, new("load-0")) }, replaced, []string{"set-a-p0"}, 1},
+			// Every job reads its load once for the label its calls send; a
+			// refresh reads it again for the load it replaces.
+			"a refresh": {func(h *harness) *model.FoundryGraphJob { return refresh(h, new("load-0")) }, replaced, []string{"set-a-p0"}, 2},
 			"a refresh of a load that recorded none of them, though another ontology's did": {
-				func(h *harness) *model.FoundryGraphJob { return refresh(h, new("load-0")) }, otherOntology, nil, 1},
-			"a refresh of no load": {func(h *harness) *model.FoundryGraphJob { return refresh(h, nil) }, replaced, nil, 1},
+				func(h *harness) *model.FoundryGraphJob { return refresh(h, new("load-0")) }, otherOntology, nil, 2},
+			"a refresh of no load": {func(h *harness) *model.FoundryGraphJob { return refresh(h, nil) }, replaced, nil, 2},
 			"an extract into a refresh": {func(*harness) *model.FoundryGraphJob {
 				job := extractJob()
 				job.Origin = model.FoundryLoadByRefresh
 				return job
-			}, replaced, nil, 0},
+			}, replaced, nil, 1},
 			"a load no one asked for that no refresh queued": {func(*harness) *model.FoundryGraphJob {
 				job := loadJob()
 				job.Origin = model.FoundryLoadByUser
 				return job
-			}, replaced, nil, 0},
+			}, replaced, nil, 1},
 		} {
 			t.Run(name, func(t *testing.T) {
 				h := newHarness(t)

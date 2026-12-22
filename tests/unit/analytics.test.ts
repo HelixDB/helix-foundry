@@ -495,6 +495,50 @@ describe("jobs", () => {
     expect(local.values.has(PENDING)).toBe(false);
   });
 
+  it("reports the kind of scope a question was sent, and none for one that inherits its thread's", async () => {
+    const a = await load();
+    a.jobStarted({ job: "question", scope: "pick" }, "q_s1");
+    a.jobStarted({ job: "question", scope: "all" }, "q_s2");
+    a.jobStarted({ job: "question" }, "q_s3");
+    expect(sent()).toEqual([
+      ["question_asked", { via: "site", scope: "pick" }],
+      ["question_asked", { via: "site", scope: "all" }],
+      ["question_asked", { via: "site" }],
+    ]);
+  });
+
+  it("reports a subgraph reload's start by number and mode, and its end", async () => {
+    const a = await load();
+    a.jobStarted({ job: "reload", mode: "same", subgraphs: 1 }, "job_r1");
+    a.jobStarted({ job: "reload", mode: "remap", subgraphs: 3 }, "job_r2");
+    a.jobStarted({ job: "reload", mode: "same", subgraphs: 2 }, "job_r3");
+    a.jobStarted({ job: "reload", mode: "same", subgraphs: 2 }, "job_r4");
+    // A job without an id (the WFE answered none live) starts nothing.
+    a.jobStarted({ job: "reload", mode: "same", subgraphs: 1 }, undefined);
+    a.jobSeen("reload", [
+      { id: "job_r1", status: "running" },
+      { id: "job_r2", status: "failed" },
+      // Another kind of job, or one this browser didn't start, says nothing.
+      { id: "job_other", status: "succeeded" },
+    ]);
+    a.jobSeen("reload", [
+      { id: "job_r1", status: "succeeded" },
+      { id: "job_r3", status: "budget_exhausted" },
+      { id: "job_r4", status: "cancelled" },
+    ]);
+    expect(sent()).toEqual([
+      ["subgraph_reload_started", { subgraphs: 1, mode: "same" }],
+      ["subgraph_reload_started", { subgraphs: 3, mode: "remap" }],
+      ["subgraph_reload_started", { subgraphs: 2, mode: "same" }],
+      ["subgraph_reload_started", { subgraphs: 2, mode: "same" }],
+      ["subgraph_reload_ended", { status: "failed" }],
+      ["subgraph_reload_ended", { status: "succeeded" }],
+      ["subgraph_reload_ended", { status: "budget_exhausted" }],
+      ["subgraph_reload_ended", { status: "cancelled" }],
+    ]);
+    expect(local.values.has(PENDING)).toBe(false);
+  });
+
   it("reports a Founder turn's end with where its thread ran", async () => {
     const a = await load();
     a.jobStarted(
@@ -915,6 +959,163 @@ describe("jobs", () => {
     expect(local.values.has(PENDING)).toBe(false);
   });
 
+  it("reports a split's start and end with its mode and size, apart from revisions", async () => {
+    const a = await load();
+    a.jobStarted({ job: "split", mode: "preview", subgraphs: "2-9" }, "gen_1");
+    a.jobStarted({ job: "split", mode: "save", subgraphs: "2-9" }, "gen_2");
+    a.jobStarted({ job: "split", mode: "preview", subgraphs: "1" }, "gen_3");
+    a.jobStarted({ job: "revision", mode: "save" }, "gen_4");
+    expect(JSON.parse(local.values.get(PENDING)!).gen_1).toMatchObject({
+      job: "split",
+      mode: "preview",
+      subgraphs: "2-9",
+    });
+    // A split is a generation and a revision: a read of them sees it too.
+    const seen = [
+      { id: "gen_1", status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" },
+      { id: "gen_2", status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" },
+      // A cut the engine refused: its Check failed.
+      { id: "gen_3", status: "ONTOLOGY_GENERATION_STATUS_FAILED" },
+      { id: "gen_4", status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" },
+    ] as const;
+    a.jobSeen("generation", seen);
+    a.jobSeen("revision", seen);
+    a.jobSeen("split", seen);
+    a.jobSeen("split", seen);
+    expect(sent()).toEqual([
+      ["split_started", { mode: "preview", subgraphs: "2-9" }],
+      ["split_started", { mode: "save", subgraphs: "2-9" }],
+      ["split_started", { mode: "preview", subgraphs: "1" }],
+      ["revision_started", { mode: "save" }],
+      ["revision_succeeded", { mode: "save" }],
+      ["split_succeeded", { mode: "preview", subgraphs: "2-9" }],
+      ["split_succeeded", { mode: "save", subgraphs: "2-9" }],
+      ["split_failed", { mode: "preview", subgraphs: "1" }],
+    ]);
+    expect(local.values.has(PENDING)).toBe(false);
+  });
+
+  it("reports a proposal's end by its kind, never its start, and none when cancelled", async () => {
+    const a = await load();
+    a.jobStarted({ job: "proposal", kind: "plan" }, "gen_1", false);
+    a.jobStarted({ job: "proposal", kind: "split" }, "gen_2", false);
+    a.jobStarted({ job: "proposal", kind: "plan" }, "gen_3", false);
+    // A proposal is a generation: the other kinds' reads leave it alone.
+    const seen = [
+      { id: "gen_1", status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" },
+      { id: "gen_2", status: "ONTOLOGY_GENERATION_STATUS_FAILED" },
+      { id: "gen_3", status: "ONTOLOGY_GENERATION_STATUS_CANCELLED" },
+    ] as const;
+    a.jobSeen("generation", seen);
+    a.jobSeen("step", seen);
+    a.jobSeen("proposal", seen);
+    a.jobSeen("proposal", seen);
+    expect(sent()).toEqual([
+      ["plan_proposal_ended", { kind: "plan", status: "succeeded" }],
+      ["plan_proposal_ended", { kind: "split", status: "failed" }],
+    ]);
+    expect(local.values.has(PENDING)).toBe(false);
+  });
+
+  it("reports a plan's run holding with its reason and done, once each, as reads see them", async () => {
+    const a = await load();
+    a.jobStarted({ job: "plan" }, "plan_1", false);
+    a.jobStarted({ job: "plan" }, "plan_2", false);
+    a.jobStarted({ job: "plan" }, "plan_3", false);
+    a.jobStarted({ job: "plan" }, "plan_4", false);
+    a.jobSeen("plan", [
+      { id: "plan_1", status: "running" },
+      { id: "plan_2", status: "holding", holdReason: "review" },
+      // A hold without its reason reports nothing.
+      { id: "plan_4", status: "holding", holdReason: "" },
+    ]);
+    a.jobSeen("plan", [
+      { id: "plan_1", status: "done" },
+      { id: "plan_2", status: "holding", holdReason: "review" },
+      { id: "plan_3", status: "cancelled" },
+    ]);
+    // Continued here, it is followed again, to its next hold.
+    a.jobStarted({ job: "plan" }, "plan_2", false);
+    a.jobSeen("plan", [
+      { id: "plan_2", status: "holding", holdReason: "ceiling" },
+    ]);
+    expect(sent()).toEqual([
+      ["plan_held", { reason: "review" }],
+      ["plan_done", undefined],
+      ["plan_held", { reason: "ceiling" }],
+    ]);
+    expect(local.values.has(PENDING)).toBe(false);
+  });
+
+  it("reports a plan's step by its mode, read back checked, once it ends", async () => {
+    const a = await load();
+    a.jobStarted({ job: "step", mode: "redraft" }, "gen_1", false);
+    a.jobStarted({ job: "step", mode: "exports" }, "gen_2", false);
+    a.jobStarted({ job: "step", mode: "draft" }, "gen_3", false);
+    a.jobStarted({ job: "step", mode: "continue" }, "gen_4", false);
+    a.jobStarted({ job: "step", mode: "draft" }, "gen_5", false);
+    const kept = JSON.parse(local.values.get(PENDING)!);
+    local.values.set(
+      PENDING,
+      JSON.stringify({ ...kept, gen_5: { ...kept.gen_5, mode: "sales" } }),
+    );
+    a.jobSeen("step", [
+      { id: "gen_1", status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" },
+      { id: "gen_2", status: "ONTOLOGY_GENERATION_STATUS_FAILED" },
+      { id: "gen_3", status: "ONTOLOGY_GENERATION_STATUS_NEEDS_INPUT" },
+      { id: "gen_4", status: "ONTOLOGY_GENERATION_STATUS_CANCELLED" },
+      { id: "gen_5", status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" },
+    ]);
+    expect(sent()).toEqual([
+      ["plan_step_ended", { mode: "redraft", status: "succeeded" }],
+      ["plan_step_ended", { mode: "exports", status: "failed" }],
+      ["plan_step_ended", { mode: "draft", status: "needs_input" }],
+      // A tampered mode reads as a draft.
+      ["plan_step_ended", { mode: "draft", status: "succeeded" }],
+    ]);
+    expect(local.values.has(PENDING)).toBe(false);
+  });
+
+  it("reads a pending proposal's kind back checked: anything but a split is a plan", async () => {
+    const a = await load();
+    a.jobStarted({ job: "proposal", kind: "split" }, "gen_1", false);
+    const kept = JSON.parse(local.values.get(PENDING)!);
+    local.values.set(
+      PENDING,
+      JSON.stringify({ gen_1: { ...kept.gen_1, kind: "both" } }),
+    );
+    a.jobSeen("proposal", [
+      { id: "gen_1", status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" },
+    ]);
+    expect(sent()).toEqual([
+      ["plan_proposal_ended", { kind: "plan", status: "succeeded" }],
+    ]);
+  });
+
+  it("reads a pending split back checked: a tampered size is 0, a tampered mode a save", async () => {
+    const a = await load();
+    a.jobStarted({ job: "split", mode: "preview", subgraphs: "2-9" }, "gen_1");
+    a.jobStarted({ job: "split", mode: "preview", subgraphs: "2-9" }, "gen_2");
+    const kept = JSON.parse(local.values.get(PENDING)!);
+    local.values.set(
+      PENDING,
+      JSON.stringify({
+        ...kept,
+        gen_1: { ...kept.gen_1, subgraphs: "billing, core and usage" },
+        gen_2: { ...kept.gen_2, subgraphs: ["2-9"], mode: "sideways" },
+      }),
+    );
+    sdk.track.mockClear();
+    a.jobSeen("split", [
+      { id: "gen_1", status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" },
+      { id: "gen_2", status: "ONTOLOGY_GENERATION_STATUS_FAILED" },
+    ]);
+    expect(sent()).toEqual([
+      ["split_succeeded", { mode: "preview", subgraphs: "0" }],
+      ["split_failed", { mode: "save", subgraphs: "0" }],
+    ]);
+  });
+
   it("reports a ready or partial load, and a failed one with why", async () => {
     const a = await load();
     const ids = ["load_1", "load_2", "load_3", "load_4", "load_5", "load_6"];
@@ -1097,6 +1298,7 @@ describe("jobs", () => {
     "undeclared_relation",
     "undeclared_property",
     "absent",
+    "not_opened",
   ])("reports only the known gap kind %s", async (kind) => {
     const a = await load();
     a.jobStarted({ job: "question" }, "q_kind");

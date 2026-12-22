@@ -1,0 +1,13 @@
+# Added by tests/stack/run.sh with FOUNDRY_STACK_SUBGRAPHS=1 or
+# FOUNDRY_STACK_ACCESS=1, for tests/stack/subgraph-reload.spec.ts and
+# tests/stack/zz-subgraph-access.spec.ts: splitting an ontology into subgraphs
+# and moving a load to another version in place, both off by default (the
+# access suite turns both off for one phase with FOUNDRY_STACK_SPLIT=false,
+# as the second needs the first), and a short grace for replaced snapshots,
+# so the sweeper runs while the suite waits on it. Test-only.
+services:
+  foundry:
+    environment:
+      HELIX_FOUNDRY__ONTOLOGY__SPLIT_SUBGRAPHS: "${FOUNDRY_STACK_SPLIT:-true}"
+      HELIX_FOUNDRY__GRAPH__REMAP_IN_PLACE: "${FOUNDRY_STACK_SPLIT:-true}"
+      HELIX_FOUNDRY__SYNC__REPLACED_SNAPSHOT_GRACE: 2m

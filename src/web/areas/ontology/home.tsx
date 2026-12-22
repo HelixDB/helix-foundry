@@ -22,7 +22,7 @@ import type {
   OntologyVersion,
 } from "../../../shared/wfe";
 import { paths } from "../../paths";
-import { RefreshFailed, useWorkspace } from "../../ui";
+import { RefreshFailed, canManage, useWorkspace } from "../../ui";
 import { PartNote } from "../explore/part-note";
 import { ReviewNotice } from "../reviews/notice";
 import { liveRead } from "../documents/model";
@@ -36,6 +36,7 @@ import {
   loadVersion,
   readAgentBundle,
   readFoundry,
+  type AgentBundle,
   type Graph,
 } from "./model";
 import { AskStart } from "./ask-start";
@@ -46,12 +47,21 @@ import {
   lastLoadBadge,
   sourceLabel,
 } from "./parts";
-import { LiveLoad, LoadButton, LoadsSection, NotLoaded } from "./loads";
+import {
+  LiveLoad,
+  LoadButton,
+  LoadsSection,
+  NotLoaded,
+  loadOffered,
+} from "./loads";
+import { useReloadParam } from "./reload-param";
 import { DeleteOntology } from "./ontologies";
+import { PlanCallout } from "./plan-live";
 import { ontologyQueries } from "./queries";
 import { ontologyName, useOntology, useOntologySetup } from "./scope";
 import { ReadyToReview, SetupFlow } from "./setup";
 import { useSources } from "./sources";
+import { SubgraphFilter, useSubgraphParam } from "./use-subgraph";
 import { VersionsSection } from "./versions";
 import { errorText } from "../../api";
 
@@ -74,11 +84,33 @@ export function OntologyHome() {
   return useWorkspace().grantee ? <SharedOntologyHome /> : <OntologyOverview />;
 }
 
-/** A version's graph, in either format. */
-const graphOf = (v: OntologyVersion): Graph =>
-  versionFormat(v) === "agent_bundle"
-    ? agentGraph(readAgentBundle(v.definition))
-    : foundryGraph(readFoundry(v.definition));
+/**
+ * A version's graph, in either format, with an agent draft's bundle: its
+ * subgraphs, when it is split into any, are how its graph is drawn.
+ */
+const drawingOf = (
+  v: OntologyVersion,
+): { graph: Graph; bundle?: AgentBundle } => {
+  if (versionFormat(v) !== "agent_bundle")
+    return { graph: foundryGraph(readFoundry(v.definition)) };
+  const bundle = readAgentBundle(v.definition);
+  return { graph: agentGraph(bundle), bundle };
+};
+
+/**
+ * The version drawn, read through `?subgraph=`: the filter above the graph
+ * (nothing for a version without subgraphs) and the graph. `v` is undefined
+ * while it is being read, and null when there is none.
+ */
+function useDrawing(v: OntologyVersion | null | undefined) {
+  const drawing = useMemo(() => (v ? drawingOf(v) : undefined), [v]);
+  const [subgraph, setSubgraph] = useSubgraphParam(
+    v === undefined
+      ? undefined
+      : (drawing?.bundle?.layout ?? { kind: "whole" }),
+  );
+  return { drawing, subgraph, setSubgraph };
+}
 
 /**
  * A grantee's overview: the types and links of the version its shared load
@@ -102,7 +134,7 @@ function SharedOntologyHome() {
   });
   const sources = useSources();
   const v = version.data?.version;
-  const graph = useMemo(() => v && graphOf(v), [v]);
+  const { drawing, subgraph, setSubgraph } = useDrawing(v || undefined);
   const failed = loads.error || version.error;
   return (
     <Page width="wide">
@@ -132,13 +164,24 @@ function SharedOntologyHome() {
       />
       <PartNote />
       <SourceFreshness connectors={alone.data?.load.connectors} />
-      {graph && v ? (
-        <GraphView
-          graph={graph}
-          sources={sources}
-          versionId={v.id}
-          tab={versionFormat(v) === "agent_bundle" ? "types" : "entities"}
-        />
+      {drawing && v ? (
+        <>
+          {drawing.bundle && (
+            <SubgraphFilter
+              layout={drawing.bundle.layout}
+              value={subgraph}
+              onChange={setSubgraph}
+            />
+          )}
+          <GraphView
+            graph={drawing.graph}
+            sources={sources}
+            versionId={v.id}
+            tab={versionFormat(v) === "agent_bundle" ? "types" : "entities"}
+            bundle={drawing.bundle}
+            subgraph={subgraph}
+          />
+        </>
       ) : failed ? (
         <EmptyState
           icon={Shapes}
@@ -204,7 +247,7 @@ function SourceFreshness({
 }
 
 function OntologyOverview() {
-  const { id } = useWorkspace(),
+  const { id, role } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     { hash } = useLocation(),
     [params, setParams] = useSearchParams(),
@@ -250,7 +293,26 @@ function OntologyOverview() {
     enabled: !!v?.generationId,
   });
   const sources = useSources(generation.data?.generation?.tables);
-  const graph = useMemo(() => v && graphOf(v), [v]);
+  // `?reload=<name>` (a subgraph row's Reload, the version page's link)
+  // opens the header's Load dialog on Reload subgraphs, once the loads and
+  // the current version are read.
+  const reloadContext = useMemo(
+    () =>
+      loads.isSuccess && (!currentId || current.isSuccess)
+        ? {
+            canManage: canManage(role),
+            load: currentLoad,
+            offersLoad: loadOffered(v),
+            live: liveRead(loads.data.loads),
+          }
+        : null,
+    [loads.data, loads.isSuccess, current.isSuccess, currentId, v, role],
+  );
+  const reload = useReloadParam(reloadContext);
+  // No current version: nothing to read by subgraph.
+  const { drawing, subgraph, setSubgraph } = useDrawing(
+    currentId ? v || undefined : null,
+  );
   const list = versions.data?.versions || [];
   // #versions and #loads name sections that show once their lists and the
   // graph above them are in: scroll to them then.
@@ -319,6 +381,7 @@ function OntologyOverview() {
                 version={{ ...v, isCurrent: true }}
                 variant="secondary"
                 opened={newLoad}
+                reload={reload}
               />
             )}
             {setup && setup.step !== "draft" && <GenerateButton />}
@@ -329,6 +392,9 @@ function OntologyOverview() {
       <div className="on-stack">
         <ArrivalNotes />
         {/* What the setup's open step shows, it shows there instead. */}
+        {ontology.livePlan && setup && setup.step !== "draft" && (
+          <PlanCallout plan={ontology.livePlan} />
+        )}
         {setup?.step !== "draft" && <LiveGeneration />}
         {setup?.step !== "load" && <LiveLoad />}
         {v && setup?.step !== "load" && <NotLoaded version={v} />}
@@ -360,7 +426,7 @@ function OntologyOverview() {
               <Button onClick={() => void current.refetch()}>Retry</Button>
             }
           />
-        ) : v && graph ? (
+        ) : v && drawing ? (
           <section aria-labelledby="on-current-title">
             <div className="on-current-head">
               <h2 id="on-current-title">
@@ -373,11 +439,20 @@ function OntologyOverview() {
                 {v.createdAt && <RelativeTime value={v.createdAt} />}
               </span>
             </div>
+            {drawing.bundle && (
+              <SubgraphFilter
+                layout={drawing.bundle.layout}
+                value={subgraph}
+                onChange={setSubgraph}
+              />
+            )}
             <GraphView
-              graph={graph}
+              graph={drawing.graph}
               sources={sources}
               versionId={v.id}
               tab={versionFormat(v) === "agent_bundle" ? "types" : "entities"}
+              bundle={drawing.bundle}
+              subgraph={subgraph}
             />
           </section>
         ) : (

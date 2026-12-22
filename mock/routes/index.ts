@@ -1,4 +1,5 @@
 import type { MockRoute } from "../http";
+import { config, onConfig, onReset } from "../state";
 import { accessRoutes, directoryRoutes, guarded } from "./access";
 import { agentRoutes, whileOn } from "./agent";
 import { agentHostRoutes } from "./agent-hosts";
@@ -27,11 +28,29 @@ import { slackRoutes } from "./slack";
 import { loadRoutes } from "./loads";
 import { ontologiesRoutes } from "./ontologies";
 import { ontologyRoutes } from "./ontology";
+import { ontologyPlanRoutes } from "./ontology-plans";
 import { questionRoutes } from "./questions";
 import { suggestionRoutes } from "./suggestions";
 import { usageRoutes } from "./usage";
 import { workflowRoutes } from "./workflows";
 import { workspaceRoutes } from "./workspaces";
+// Last: it seeds through the areas above, once they are all read.
+import { seedReloadFixture, seedSubgraphFixture } from "../fixtures/subgraphs";
+
+// A seed that spans areas runs after every area's own reset, which the
+// imports above registered: "Contracts by area" is an ontology, its
+// database and its versions (../fixtures/subgraphs.ts).
+onReset(() => {
+  if (process.env.MOCK_SUBGRAPH_FIXTURES) seedSubgraphFixture();
+});
+onConfig(() => {
+  const seeds = config as {
+    subgraphFixture?: boolean;
+    reloadFixture?: boolean;
+  };
+  if (seeds.reloadFixture) seedReloadFixture();
+  else if (seeds.subgraphFixture) seedSubgraphFixture();
+});
 
 // Every WFE route the mock serves. An area adds a module next to these
 // (e.g. ./connectors.ts exporting connectorRoutes) and spreads it in here.
@@ -51,6 +70,7 @@ export const routes: MockRoute[] = [
   ...eventSourceRoutes,
   ...ontologiesRoutes,
   ...ontologyRoutes,
+  ...ontologyPlanRoutes,
   ...companyResearchRoutes,
   ...documentRoutes,
   ...reviewRoutes,

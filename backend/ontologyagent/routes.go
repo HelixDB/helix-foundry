@@ -26,6 +26,22 @@ type DocumentRoutes struct {
 // [extractions] route nothing. A documents value that is neither "all" nor
 // a list of set ids is an error.
 func ParseDocumentRoutes(mappingsTOML string) (DocumentRoutes, error) {
+	return parseDocumentRoutes(mappingsTOML, func(string) bool { return true })
+}
+
+// RouteSets reads the sets the routes named of a mappings.toml read, as
+// ParseDocumentRoutes reads them all: what a remap's marker_moved names to
+// read again (contract 4.50.0). A name the file has no route of reads
+// nothing: a route added or removed is named whichever version lacks it
+// (ExampleRouteSets).
+func RouteSets(mappingsTOML string, names []string) (DocumentRoutes, error) {
+	return parseDocumentRoutes(mappingsTOML, func(name string) bool { return slices.Contains(names, name) })
+}
+
+// All reports whether a route reads every set's documents.
+func (r DocumentRoutes) All() bool { return r.all }
+
+func parseDocumentRoutes(mappingsTOML string, keep func(name string) bool) (DocumentRoutes, error) {
 	var mappings map[string]any
 	if _, err := toml.Decode(mappingsTOML, &mappings); err != nil {
 		return DocumentRoutes{}, fmt.Errorf("read mappings: %w", err)
@@ -36,6 +52,9 @@ func ParseDocumentRoutes(mappingsTOML string) (DocumentRoutes, error) {
 		return DocumentRoutes{}, fmt.Errorf("extractions must be a table of routes")
 	}
 	for name, value := range extractions {
+		if !keep(name) {
+			continue
+		}
 		route, ok := value.(map[string]any)
 		if !ok {
 			return DocumentRoutes{}, fmt.Errorf("extractions.%s must be a table", name)
