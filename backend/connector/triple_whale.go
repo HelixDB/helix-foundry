@@ -32,7 +32,7 @@ const (
 	tripleWhalePath       = "/api/v2/orcabase/api/sql"
 	tripleWhaleDateFilter = "event_date BETWEEN @startDate AND @endDate"
 	tripleWhaleSpend      = " FROM pixel_joined_tvf WHERE " + tripleWhaleDateFilter +
-		" AND model = 'First Click' AND attribution_window = '1_day' AND use_click_date = false"
+		" AND model = 'First Click' AND attribution_window = '1_day'"
 )
 
 var tripleWhaleShop = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$`)
@@ -261,7 +261,11 @@ func (k *tripleWhaleKind) readRange(ctx context.Context, src Source, s TripleWha
 		for _, report := range tripleWhaleReports {
 			if selected(report.table) {
 				if err := k.readWindow(ctx, src, s, pacer, report, start, next, write); err != nil {
-					return fmt.Errorf("Triple Whale %s %s %s: %w", report.table, report.model, start.Format(time.DateOnly), err)
+					label := report.table
+					if report.model != "" {
+						label += " " + report.model
+					}
+					return fmt.Errorf("Triple Whale %s %s: %w", label, start.Format(time.DateOnly), err)
 				}
 			}
 		}
@@ -448,6 +452,15 @@ func (k *tripleWhaleKind) query(ctx context.Context, pacer *rate.Limiter, key st
 	case http.StatusTooManyRequests:
 		return nil, rateLimitOf(header)
 	default:
+		if status >= 400 && status < 500 {
+			var reply struct {
+				Message string `json:"message"`
+			}
+			// Surface only a known code, never the vendor's message or data.
+			if json.Unmarshal(raw, &reply) == nil && strings.Contains(reply.Message, "Code: 47.") {
+				return nil, fmt.Errorf("report read returned HTTP %d (vendor code 47)", status)
+			}
+		}
 		return nil, fmt.Errorf("report read returned HTTP %d", status)
 	}
 	part := bytes.TrimSpace(raw)

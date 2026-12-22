@@ -22,7 +22,7 @@ func (w *whaleRows) Write(row map[string]any) error {
 func (w *whaleRows) WriteJSON([]byte) error { panic("expected typed rows") }
 
 func TestTripleWhaleCheckedReports(t *testing.T) {
-	for _, scenario := range []string{"ok", "zero", "missing-control", "mismatched-control", "http", "envelope", "invalid-reply", "truncation", "over-row-cap", "over-byte-cap"} {
+	for _, scenario := range []string{"ok", "zero", "missing-control", "mismatched-control", "http", "http-vendor-code", "http-unrecognized-code", "envelope", "invalid-reply", "truncation", "over-row-cap", "over-byte-cap"} {
 		t.Run(scenario, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var req struct {
@@ -37,6 +37,12 @@ func TestTripleWhaleCheckedReports(t *testing.T) {
 				control := strings.Contains(req.Query, "row_count")
 				spend := strings.Contains(req.Query, "pixel_joined_tvf")
 				switch {
+				case spend && (strings.Contains(req.Query, "use_click_date") || scenario == "http-vendor-code"):
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, `{"success":false,"message":"Code: 47. Unknown identifier; shop=test.example key=fake-key"}`)
+				case spend && scenario == "http-unrecognized-code":
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, `{"success":false,"message":"Code: 123456. shop=test.example key=fake-key"}`)
 				case spend && control:
 					fmt.Fprint(w, `{"success":true,"data":[{"day":"2026-01-02","row_count":1}]}`)
 				case spend:
@@ -103,6 +109,15 @@ func TestTripleWhaleCheckedReports(t *testing.T) {
 			default:
 				if err == nil || len(spend)+len(attribution) != 0 {
 					t.Fatalf("invalid source published partial rows: %v %v %v", spend, attribution, err)
+				}
+				if scenario == "http-vendor-code" || scenario == "http-unrecognized-code" {
+					want := "Triple Whale daily_spend 2026-01-02: report read returned HTTP 400"
+					if scenario == "http-vendor-code" {
+						want += " (vendor code 47)"
+					}
+					if err.Error() != want {
+						t.Fatalf("unexpected report error: %v, want %q", err, want)
+					}
 				}
 			}
 		})
