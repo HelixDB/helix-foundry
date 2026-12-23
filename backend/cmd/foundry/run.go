@@ -39,6 +39,8 @@ import (
 	"github.com/helixdb/helix-foundry/backend/local/directory"
 	"github.com/helixdb/helix-foundry/backend/local/relay"
 	"github.com/helixdb/helix-foundry/backend/local/signin"
+	"github.com/helixdb/helix-foundry/backend/objectstore"
+	"github.com/helixdb/helix-foundry/backend/objectstore/azureblob"
 	directoryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/directory/v1"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/helixgateway"
@@ -168,7 +170,12 @@ func run(parent context.Context, cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	// AWS S3's bucket is the install's to use, not to make.
+	objects, err := newObjects(cfg)
+	if err != nil {
+		return err
+	}
+	// AWS S3's bucket and Azure's container are the install's to use, not to
+	// make.
 	if !cfg.Local.S3.AWS() {
 		if err := local.CreateBucket(ctx, s3.NewFromConfig(awsCfg), fcfg.Foundry.Sync.DataBucket); err != nil {
 			return err
@@ -196,7 +203,7 @@ func run(parent context.Context, cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	f, err := newFront(ctx, cfg, logger, probes, directorySvc, dir, st, awsCfg, detector, link)
+	f, err := newFront(ctx, cfg, logger, probes, directorySvc, dir, st, awsCfg, objects, detector, link)
 	if err != nil {
 		return err
 	}
@@ -205,7 +212,7 @@ func run(parent context.Context, cfg *Config) error {
 	if link != nil {
 		relayed = link.Transport()
 	}
-	parts, err := buildWorkers(fcfg, logger, probes, st, awsCfg, dbs, local.People{Directory: dir, Team: team}, f.sessions, relayed, mailer)
+	parts, err := buildWorkers(fcfg, logger, probes, st, awsCfg, objects, dbs, local.People{Directory: dir, Team: team}, f.sessions, relayed, mailer)
 	if err != nil {
 		_ = f.Stop(ctx)
 		return err
@@ -274,16 +281,18 @@ func newDetector(fcfg *foundryconfig.Config, logger *slog.Logger, getenv func(st
 }
 
 // openInstallDB opens the install's database: db.dsn, with its credentials
-// from local.aws_secrets.db when that names them.
+// from the cloud's db secret (local.aws_secrets.db or
+// local.azure_key_vault.db) when that names them.
 func openInstallDB(ctx context.Context, cfg *Config) (*sql.DB, error) {
-	if cfg.Local.AWSSecrets.DB == "" {
+	cloud := cfg.cloudSecrets()
+	if cloud.db == "" {
 		return openDB(ctx, cfg.DB.DSN)
 	}
-	secrets, err := newAWSSecrets(ctx, cfg.AWS.Region)
+	secrets, err := cloud.open(ctx)
 	if err != nil {
 		return nil, err
 	}
-	creds := &awssecrets.DBCredentials{Secrets: secrets, ID: cfg.Local.AWSSecrets.DB, TTL: dbCredentialsTTL}
+	creds := &awssecrets.DBCredentials{Secrets: secrets, ID: cloud.db, TTL: dbCredentialsTTL}
 	return openDBWith(ctx, cfg.DB.DSN, func(mc *gomysql.Config) (driver.Connector, error) {
 		return rotatingConnector{cfg: mc, creds: creds}, nil
 	})
@@ -350,14 +359,15 @@ type front struct {
 const sweepUnclaimedEvery = 30 * time.Second
 
 // newFront builds the front end over the install's directory and Foundry's
-// store, its objects kept in the install's bucket (foundry.sync.data_bucket),
+// store, its objects kept in the install's bucket (foundry.sync.data_bucket;
+// objects, on Azure, else the store awsCfg reaches),
 // with the look for an AI default, if the install has one, and its link to
 // Helix's Slack relay, if Slack is on (link).
 // The site token's interceptor sets each call's Actor, so FoundryService is
 // served without api.ActorInterceptor: nothing stands between the site and
 // it.
 func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *probes, directorySvc *directory.Service, dir *directory.Store,
-	st store.Store, awsCfg aws.Config, detector *detect.Detector, link *relay.Relay) (*front, error) {
+	st store.Store, awsCfg aws.Config, objects *objectstore.Store, detector *detect.Detector, link *relay.Relay) (*front, error) {
 	auth, err := local.NewAuthenticator(cfg.Local.SiteToken, dir, st, logger.With("component", "auth"))
 	if err != nil {
 		return nil, err
@@ -400,8 +410,8 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 		linker = link
 	}
 	foundrySvc, err := api.New(api.Deps{
-		Cfg: fcfg, Logger: logger.With("service", "foundry"), DB: st, AWS: awsCfg,
-		Documents: document.New(s3.NewFromConfig(awsCfg), fcfg.Foundry.Sync.DataBucket),
+		Cfg: fcfg, Logger: logger.With("service", "foundry"), DB: st, AWS: awsCfg, Objects: objects,
+		Documents: document.On(objectstore.Or(objects, awsCfg), fcfg.Foundry.Sync.DataBucket),
 		Databases: dbs,
 		Graph:     local.GraphReader{Directory: directorySvc}, People: local.People{Directory: dir, Team: team},
 		LocalAI: detector, AgentSessions: sessions, AgentHosts: dir,
@@ -467,7 +477,7 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 	if team {
 		signIn, err := signin.New(signin.Config{
 			Issuer: cfg.Local.Team.OIDC.Issuer, ClientID: cfg.Local.Team.OIDC.ClientID, ClientSecret: cfg.oidcClientSecret(),
-			SecretName: cfg.Local.AWSSecrets.OIDCClientSecret, Scopes: cfg.Local.Team.OIDC.Scopes, SiteOrigin: cfg.Local.SiteOrigin,
+			SecretName: cfg.cloudSecrets().oidcClientSecret, Scopes: cfg.Local.Team.OIDC.Scopes, SiteOrigin: cfg.Local.SiteOrigin,
 			SiteToken: cfg.Local.SiteToken, SessionMax: cfg.Local.Team.SessionMax, Policy: cfg.teamPolicy(), Store: dir,
 			Logger: logger.With("component", "signin"),
 		})
@@ -567,14 +577,15 @@ func (f *front) Stop(ctx context.Context) error {
 
 // buildWorkers builds foundry-read and the workers from what the install
 // provides them: Foundry's configuration, the logger, the health, the store,
-// the object store, the databases, who the install's people are (people:
-// the ask worker matches a grantee to its sources by email), and, with Slack
-// on, the way to Slack through Helix's relay (relayed), for the Slack bot
-// and the Slack data connector's syncs, and with local.mail, the mail, for
-// the foundry-notify-worker, which runs only then. Nothing else is
+// the object store (objects on Azure, else awsCfg's), the databases, who the
+// install's people are (people: the ask worker matches a grantee to its
+// sources by email), and, with Slack on, the way to Slack through Helix's
+// relay (relayed), for the Slack bot and the Slack data connector's syncs,
+// and with local.mail, the mail, for the foundry-notify-worker, which runs
+// only then. Nothing else is
 // provided, so the optional ports an install lacks are nil: no plan is sold
 // (PlanReader) and nothing is boosted (Boosts).
-func buildWorkers(cfg *foundryconfig.Config, logger *slog.Logger, probes *probes, st store.Store, awsCfg aws.Config,
+func buildWorkers(cfg *foundryconfig.Config, logger *slog.Logger, probes *probes, st store.Store, awsCfg aws.Config, objects *objectstore.Store,
 	dbs ports.Databases, people ports.People, sessions integration.SessionHost, relayed *slackbot.Relayed, mail ports.Mail) ([]component, error) {
 	c := dig.New()
 	for _, provide := range []any{
@@ -588,6 +599,13 @@ func buildWorkers(cfg *foundryconfig.Config, logger *slog.Logger, probes *probes
 		func() integration.SessionHost { return sessions },
 	} {
 		if err := c.Provide(provide); err != nil {
+			return nil, err
+		}
+	}
+	// On Azure the workers keep their objects in its container; elsewhere
+	// they reach the store awsCfg addresses (objectstore.Or).
+	if objects != nil {
+		if err := c.Provide(func() *objectstore.Store { return objects }); err != nil {
 			return nil, err
 		}
 	}
@@ -687,4 +705,23 @@ func serve(ctx context.Context, logger *slog.Logger, probes *probes, healthLn ne
 		return err
 	}
 	return nil
+}
+
+// newObjects is the install's bucket on Azure (local.azure_blob): the
+// container foundry.sync.data_bucket names, reached as the pod's workload
+// identity. nil elsewhere: the bucket is the store the AWS configuration
+// reaches.
+func newObjects(cfg *Config) (*objectstore.Store, error) {
+	if cfg.Local.AzureBlob.URL == "" {
+		return nil, nil
+	}
+	cred, err := azureCredential()
+	if err != nil {
+		return nil, err
+	}
+	client, err := azureblob.New(cfg.Local.AzureBlob.URL, cfg.Foundry.Sync.DataBucket, cred)
+	if err != nil {
+		return nil, fmt.Errorf("local.azure_blob: %w", err)
+	}
+	return client.Store(), nil
 }
