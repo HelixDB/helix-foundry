@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -492,6 +494,122 @@ func TestRESTProjectedCalendarReportSync(t *testing.T) {
 	f.run(t, "empty")
 	if got := f.snapshotRows(t, "source_daily"); !reflect.DeepEqual(got, []string{""}) {
 		t.Fatalf("a checked empty report retained in-window rows: %q", got)
+	}
+}
+
+// A table over a limit keeps its last snapshot and names itself and the
+// limit. The other table goes on, except a windowed root's child, which keeps
+// its older rows by the root's: it fails with the root.
+func TestRESTTableOverALimit(t *testing.T) {
+	now := time.Now().UTC()
+	today, yesterday := now.Format(time.DateOnly), now.AddDate(0, 0, -1).Format(time.DateOnly)
+	ticket := func(id int, date, note string) string {
+		return fmt.Sprintf(`{"date":%q,"id":%d,"note":%q}`, date, id, note)
+	}
+	message := func(parent int, note string) string {
+		return fmt.Sprintf(`{"id":7,"note":%q,"parent_id":%d}`, note, parent)
+	}
+	long := strings.Repeat("x", 300)
+	const (
+		bytes = " holds more than 300 bytes, the most one table may hold"
+		rows  = " has more than 2 rows, the most one table may hold"
+		child = "; table messages can't be synced without table tickets, whose window decides which older rows it keeps"
+	)
+	old := map[string][]string{
+		"tickets":  {ticket(1, yesterday, "old"), ticket(2, today, "old")},
+		"messages": {message(1, "old"), message(2, "old")},
+	}
+	for _, tc := range []struct {
+		name            string
+		windowed, first bool // first is a connection's first sync
+		// What the source answers next: its tickets, and the note of each message.
+		tickets []string
+		note    string
+		// The whole failure, and the tables that published all the same.
+		want      string
+		published []string
+	}{
+		{"a windowed root over the byte limit", true, false, []string{ticket(2, today, long)}, "new", "table tickets" + bytes + child, nil},
+		{"a windowed root over the row limit", true, false, []string{ticket(2, today, "new"), ticket(3, today, "new"), ticket(4, today, "new")}, "new", "table tickets" + rows + child, nil},
+		{"a windowed root over the limit at its first sync", true, true, []string{ticket(2, today, long)}, "new", "table tickets" + bytes + child, nil},
+		{"a windowed root's child over the limit", true, false, []string{ticket(2, today, "new")}, long, "table messages" + bytes, []string{"tickets"}},
+		{"a root over the limit without a window", false, false, []string{ticket(2, today, long)}, "new", "table tickets" + bytes, []string{"messages"}},
+		{"a child over the limit without a window", false, false, []string{ticket(2, today, "new")}, long, "table messages" + bytes, []string{"tickets"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var next atomic.Bool
+			next.Store(tc.first)
+			query, window := "", ""
+			if tc.windowed {
+				query, window = `,"query":{"start":"{from}","end":"{to}"}`, `,"window":{"days":2,"column":"date"}`
+			}
+			f := restFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				tickets, note := old["tickets"], "old"
+				if next.Load() {
+					tickets, note = tc.tickets, tc.note
+				}
+				if r.URL.Path == "/tickets" {
+					fmt.Fprintf(w, "[%s]", strings.Join(tickets, ","))
+				} else {
+					fmt.Fprintf(w, `[{"id":7,"note":%q}]`, note)
+				}
+			}, `{"url":"https://helpdesk.example","auth":"bearer",
+			  "root":{"name":"tickets","path":"/tickets","key":["id"]`+query+`},
+			  "child":{"name":"messages","path":"/tickets/{id}/messages","key":["id"]}`+window+`}`)
+			held := func() map[string][]string {
+				tables := map[string][]string{}
+				for table := range f.store.tables {
+					tables[table] = f.snapshotRows(t, table)
+				}
+				return tables
+			}
+			want := map[string][]string{}
+			if !tc.first {
+				f.run(t, "good")
+				want = maps.Clone(old)
+			}
+			// What the source answers next is of today alone, as is the window.
+			next.Store(true)
+			cfg := f.store.connectors["conn-1"]
+			cfg.Config = json.RawMessage(strings.Replace(string(cfg.Config), `"days":2`, `"days":1`, 1))
+			read := map[string][]string{"tickets": slices.Clone(tc.tickets)}
+			for _, row := range tc.tickets {
+				var parent struct{ ID int }
+				if err := json.Unmarshal([]byte(row), &parent); err != nil {
+					t.Fatal(err)
+				}
+				read["messages"] = append(read["messages"], message(parent.ID, tc.note))
+			}
+			for table := range read {
+				if tc.windowed && !tc.first {
+					read[table] = append(read[table], old[table][0])
+				}
+				slices.Sort(read[table])
+			}
+			for _, table := range tc.published {
+				want[table] = read[table]
+			}
+
+			maxRows, maxBytes := f.syncer.MaxRows, f.syncer.MaxBytes
+			f.syncer.MaxRows, f.syncer.MaxBytes = 2, 300
+			_, err := f.syncer.Run(context.Background(), newSync("over"))
+			fl := failure(t, err)
+			if message, other := strings.CutSuffix(fl.Message, "; the other tables synced"); message != tc.want || other != (tc.published != nil) {
+				t.Errorf("failure = %q, want %q", fl.Message, tc.want)
+			}
+			// A sync that published nothing pauses the connection.
+			if fl.Permanent != (tc.published == nil) || fl.TablesFailed != (tc.published != nil) {
+				t.Errorf("permanent = %t, tables failed = %t", fl.Permanent, fl.TablesFailed)
+			}
+			if got := held(); !reflect.DeepEqual(got, want) {
+				t.Errorf("after the limit = %v, want %v", got, want)
+			}
+			f.syncer.MaxRows, f.syncer.MaxBytes = maxRows, maxBytes
+			f.run(t, "under")
+			if got := held(); !reflect.DeepEqual(got, read) {
+				t.Errorf("once under the limit = %v, want %v", got, read)
+			}
+		})
 	}
 }
 
