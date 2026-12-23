@@ -234,7 +234,7 @@ function PlanView({
     qc = useQueryClient();
   const now = useNow(60_000);
   // The version the plan was made over, read whole: its subgraphs are the
-  // plan's base. None for a plan over no version.
+  // plan's base. None for a plan over no finished version.
   const baseVersion = useQuery({
     ...ontologyQueries.version(id, o, plan.baseVersionId || ""),
     enabled: !!plan.baseVersionId,
@@ -588,7 +588,7 @@ function ProposedPlan({
     <>
       <p className="on-muted on-plan-intro">
         {plan.baseVersionId
-          ? "Each subgraph is drafted in its turn over the newest version, every other subgraph kept as it is. Each step makes a version, the next step’s base."
+          ? "Each subgraph is drafted in its turn over the version the plan was made on, every other subgraph kept as it is. Each step makes a version, the next step’s base."
           : "The agent proposed drafting this ontology in parts. Each subgraph is drafted in its turn, every earlier one kept as it is. Each step makes a version, the next step’s base."}
       </p>
       <Panel

@@ -585,6 +585,62 @@ test("accepts all like this from a ticked list: untick one, see it go, then take
   );
 });
 
+test("closing Accept all like this while it sends stops it and stays to say what was saved and what wasn't, with Undo", async ({
+  page,
+}) => {
+  await walk(
+    page,
+    [file("variant.md", HEDGED), file("second.md", SECOND)],
+    MEASURED(80),
+  );
+  await mock.configure({ settleRefusals: 2 });
+  // The batch's request waits, so it is still sending while it is closed.
+  let send = () => {};
+  const held = new Promise<void>((resolve) => (send = resolve));
+  await page.route(/\/reviews:batchSettle$/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const dialog = page.getByRole("dialog", { name: "Accept all like this" });
+  await page.keyboard.press("g");
+  const sent = page.waitForRequest(isBatch);
+  await dialog.getByRole("button", { name: "Approve 4" }).click();
+  await sent;
+  for (const close of [
+    () => page.keyboard.press("Escape"),
+    () => page.keyboard.press("Escape"),
+    () => dialog.getByRole("button", { name: "Close" }).click(),
+    () => page.mouse.click(5, 5),
+  ]) {
+    await close();
+    await expect(dialog).toContainText("Accepting 0 of 4");
+    await expect(page.locator("dialog[data-closing]")).toHaveCount(0);
+  }
+  send();
+  // What was in flight landed: two saved, which Undo takes back, two refused
+  // and why.
+  await expect(dialog.getByRole("status")).toHaveText("Saved 2 choices.");
+  await expect(
+    dialog.getByRole("list", { name: "Not saved" }).getByRole("listitem"),
+  ).toHaveCount(2);
+  await expect(
+    dialog.getByRole("button", { name: "Undo these 2" }),
+  ).toBeVisible();
+  // Nothing sending, it closes, the card the walk shows has the focus, and
+  // it opens again from a refused one, on the two still to decide.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(heading(page)).toBeFocused();
+  await page
+    .getByRole("navigation", { name: "Next cards" })
+    .getByRole("button", { name: /Held claim/ })
+    .first()
+    .click();
+  await expect(heading(page)).toContainText("signed_with");
+  await page.keyboard.press("g");
+  await expect(dialog.getByRole("button", { name: "Approve 2" })).toBeFocused();
+});
+
 test("puts a refused choice back next, saying why, to choose again", async ({
   page,
 }) => {

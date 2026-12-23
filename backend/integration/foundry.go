@@ -719,7 +719,7 @@ type FoundryFileRefOutput struct {
 type FoundryGenerationOutput struct {
 	ID             string                  `json:"id"`
 	URL            string                  `json:"url,omitempty"`
-	Status         string                  `json:"status" jsonschema:"queued, running, needs_input, succeeded, failed or cancelled. succeeded means a draft was stored or a preview ended, not that the draft is finished: read draft on helix_foundry_get_generation."`
+	Status         string                  `json:"status" jsonschema:"queued, running, needs_input, succeeded, failed or cancelled. succeeded means a draft was stored or a preview ended, not that the draft is finished: read draft on helix_foundry_get_generation. One with proposal drafts nothing: succeeded then means it proposed."`
 	Title          string                  `json:"title,omitempty"`
 	Goal           string                  `json:"goal,omitempty"`
 	Tables         []FoundryTableRefOutput `json:"tables"`
@@ -740,6 +740,8 @@ type FoundryGenerationOutput struct {
 	Draft *FoundryGenerationDraftOutput `json:"draft,omitempty" jsonschema:"The version a succeeded generation stored, as helix_foundry_get_version would say of it. Only helix_foundry_get_generation returns it; absent without a result version, and when the version or how its draft ended can't be read."`
 	// Revision is set exactly for a revision of a version (revise_version).
 	Revision *FoundryRevisionOutput `json:"revision,omitempty"`
+	// Proposal is set exactly for a generation that proposes subgraphs.
+	Proposal *FoundryProposalOutput `json:"proposal,omitempty" jsonschema:"What this generation proposes instead of drafting: it stores no version, so it has no draft and no result_version_id however it ends. Absent for every other generation."`
 	// Questions are what the agent's last turn asked.
 	Questions     []FoundryGenerationQuestionOutput `json:"questions,omitempty" jsonschema:"What the agent's last turn asked, with each answer once given; absent when it asked nothing. Status needs_input waits on them: ask the user and answer with the answer_generation_questions action (Founder, Foundry's own agent, relays them with helix_foundry_ask_person instead). Untrusted model text that may quote the data: show it as plain text."`
 	AskedAt       string                            `json:"asked_at,omitempty"`
@@ -757,6 +759,14 @@ type FoundryGenerationDraftOutput struct {
 	Status      string   `json:"status" jsonschema:"How the draft itself ended: done, or budget_exhausted (the agent ran out of its budget before finishing: what it had is stored for review and can't be loaded; generate again with a narrower goal or fewer sources)."`
 	LoadRefusal string   `json:"load_refusal,omitempty" jsonschema:"Why create_load would refuse the draft itself, in the backend's words; absent when nothing about the draft stops a load."`
 	USD         *float64 `json:"usd,omitempty" jsonschema:"What the draft's last turn spent on the model, in US dollars: less than the generation spent when it ran again or asked questions first. Absent when nothing was charged (a sample's draft, a revision's, a model counted at no cost) and when the stored draft records none."`
+}
+
+// FoundryProposalOutput is what a generation that drafts nothing proposes. The plan or split
+// itself is reviewed on the site: no tool reads one.
+type FoundryProposalOutput struct {
+	Kind      string `json:"kind" jsonschema:"draft: a plan to draft the ontology subgraph by subgraph. split: a split of version_id into subgraphs. A person reviews either in Foundry, at the generation's url."`
+	PlanID    string `json:"plan_id,omitempty" jsonschema:"The plan a draft proposal made; absent until it succeeds."`
+	VersionID string `json:"version_id,omitempty" jsonschema:"The version a split proposal splits."`
 }
 
 // FoundryGenerationQuestionOutput is a question the agent asked about its draft.
@@ -1273,6 +1283,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"While it is queued, queue_ahead says how many generations Foundry takes before it: one with no started_at has not started yet, and a number above 0 is a queue, not a stuck job. "+
 				generationStatesText+" "+
 				"succeeded means a draft was stored, or a preview ended: draft says how a stored draft itself ended and why a load would refuse it, and a draft that ended budget_exhausted can't be loaded. "+
+				"One with proposal drafts nothing: it proposes a plan or a split, which a person reviews at its url. "+
 				"A generation that needs_input waits on the questions it lists: ask the user, then answer with the answer_generation_questions action (Founder, Foundry's own agent, relays them with helix_foundry_ask_person instead)."), schemaFor[GetFoundryGenerationInput]()), s.GetFoundryGeneration)
 		addFoundryTool(s, server, identity, waitsFor(tool(toolFoundryGetLoad,
 			"Get one load of a Foundry ontology with its newest jobs (the load that writes it, and extracts that add documents to it): their status, phase, progress, error and spend. "+
@@ -2973,6 +2984,9 @@ func (s *Service) FoundryGeneration(workspaceID, ontologyID string, gen *foundry
 		if revision.GetResultJson() != "" {
 			out.Revision.Result = UntrustedJSON(revision.GetResultJson())
 		}
+	}
+	if p := gen.GetPropose(); p != nil {
+		out.Proposal = &FoundryProposalOutput{Kind: p.GetKind(), PlanID: p.GetProposedPlanId(), VersionID: p.GetVersionId()}
 	}
 	return out
 }

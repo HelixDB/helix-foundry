@@ -398,6 +398,16 @@ JSON_EXTRACT(input, '$.revise') IS NULL AND (JSON_EXTRACT(input, '$.plan') IS NU
 		require.ErrorIs(t, err, store.ErrPlanBaseMoved, "a base that is not the newest")
 		_, err = testDB.Exec(`UPDATE foundry_ontology_plans SET base_version_id=? WHERE id=?`, id26("PVER-P1"), p.ID)
 		require.NoError(t, err)
+		// A draft that stopped early since is no base: it moves nothing.
+		stopped := person("P2")
+		stopped.Definition = f.version("", "P2", "budget_exhausted").Definition
+		require.NoError(t, f.db.CreateOntologyVersion(ctx, stopped))
+		newest, err := f.db.NewestFinishedOntologyVersion(ctx, f.o.ID)
+		require.NoError(t, err)
+		assert.Equal(t, id26("PVER-P1"), newest)
+		none, err := f.db.NewestFinishedOntologyVersion(ctx, f.other.ID)
+		require.NoError(t, err)
+		assert.Empty(t, none)
 		p = f.confirm(t, p, nil)
 		check := func(when string) {
 			t.Helper()
@@ -417,6 +427,64 @@ JSON_EXTRACT(input, '$.revise') IS NULL AND (JSON_EXTRACT(input, '$.plan') IS NU
 			Update: model.PlanUpdate{State: model.PlanCancelled}})
 		require.NoError(t, err)
 		require.NoError(t, f.db.EnqueueOntologyGeneration(ctx, f.draft("AFTER", f.o), 10), "a cancelled plan lets Generate go")
+	})
+
+	// What commits while a confirm waits for its locks is what it checks: a
+	// newer finished version moves its base on, and the hour's last counted
+	// generation refuses its first step.
+	t.Run("a confirm sees what committed while it waited", func(t *testing.T) {
+		for tag, tc := range map[string]struct {
+			write string
+			args  func(f *planFixture) []any
+			gen   func(f *planFixture, p *model.OntologyPlan) *model.OntologyGeneration
+			want  error
+		}{
+			"BASE": {
+				write: `INSERT INTO foundry_ontology_versions (id, workspace_id, ontology_id, version, format, definition, source)
+VALUES (?, ?, ?, 1, 'agent_bundle', '{"format":"agent_bundle","status":"done"}', 'manual')`,
+				args: func(f *planFixture) []any { return []any{id26("PVER-WAITED"), f.ws, f.o.ID} },
+				gen:  func(*planFixture, *model.OntologyPlan) *model.OntologyGeneration { return nil },
+				want: store.ErrPlanBaseMoved,
+			},
+			"HOUR": {
+				write: `INSERT INTO foundry_ontology_generations (id, workspace_id, ontology_id, status, input) VALUES (?, ?, ?, 'cancelled', '{}')`,
+				args:  func(f *planFixture) []any { return []any{id26("PGEN-WAITED"), f.ws, f.o.ID} },
+				gen: func(f *planFixture, p *model.OntologyPlan) *model.OntologyGeneration {
+					return f.step("WAITED", p.ID, 0, model.PlanStepDraft, true, "")
+				},
+				want: store.ErrLimitExceeded,
+			},
+		} {
+			t.Run(tag, func(t *testing.T) {
+				f := newPlanFixture(t, "WAITED-"+tag)
+				p := f.newPlan("W-" + tag)
+				require.NoError(t, f.db.CreateOntologyPlan(ctx, p))
+				tx, err := testDB.BeginTx(ctx, nil)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = tx.Rollback() })
+				var locked string
+				require.NoError(t, tx.QueryRow(`SELECT id FROM foundry_ontologies WHERE id=? FOR UPDATE`, f.o.ID).Scan(&locked))
+				done := make(chan error, 1)
+				go func() {
+					_, err := f.db.AdvanceOntologyPlan(ctx, model.AdvanceArgs{PlanID: p.ID, From: []model.PlanState{model.PlanProposed},
+						Revision: p.Revision, Gen: tc.gen(f, p), PerHour: 1, Update: model.PlanUpdate{State: model.PlanRunning, Confirm: true}})
+					done <- err
+				}()
+				require.Eventually(t, func() bool {
+					var waiting int
+					_ = testDB.QueryRow(`SELECT COUNT(*) FROM information_schema.innodb_trx
+WHERE trx_state='LOCK WAIT' AND trx_query LIKE '%foundry_ontologies%'`).Scan(&waiting)
+					return waiting > 0
+				}, 10*time.Second, 200*time.Millisecond, "the confirm waits for the ontology")
+				_, err = tx.Exec(tc.write, tc.args(f)...)
+				require.NoError(t, err)
+				require.NoError(t, tx.Commit())
+				require.ErrorIs(t, <-done, tc.want)
+				still, err := f.db.GetOntologyPlan(ctx, f.o.ID, p.ID)
+				require.NoError(t, err)
+				assert.Equal(t, model.PlanProposed, still.State, "nothing written")
+			})
+		}
 	})
 
 	// A plan's advance and a Generate take the same locks in the same order:
@@ -759,6 +827,32 @@ JSON_EXTRACT(input, '$.revise') IS NULL AND (JSON_EXTRACT(input, '$.plan') IS NU
 		require.NoError(t, err)
 		require.Len(t, list, 1)
 		assert.Equal(t, running.ID, list[0].ID)
+	})
+
+	// The sweep ends what is due while a person's change holds another
+	// waiting plan's row: it takes no lock on a plan it doesn't end.
+	t.Run("expires past a plan someone is changing", func(t *testing.T) {
+		f := newPlanFixture(t, "EXPL")
+		due := f.newPlan("DUE")
+		require.NoError(t, f.db.CreateOntologyPlan(ctx, due))
+		waiting := &model.OntologyPlan{ID: id26("PLAN-EXPL-W"), WorkspaceID: f.ws, OntologyID: f.other.ID, Plan: twoEntries(), CreatedByUserID: planUser}
+		require.NoError(t, f.db.CreateOntologyPlan(ctx, waiting))
+		_, err := testDB.Exec(`UPDATE foundry_ontology_plans SET expires_at=NOW(6) - INTERVAL 1 HOUR WHERE id=?`, due.ID)
+		require.NoError(t, err)
+		tx, err := testDB.Begin()
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback() }()
+		var locked string
+		require.NoError(t, tx.QueryRow(`SELECT id FROM foundry_ontology_plans WHERE id=? FOR UPDATE`, waiting.ID).Scan(&locked))
+
+		sweep, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		n, err := f.db.ExpireOntologyPlans(sweep, time.Now())
+		require.NoError(t, err)
+		assert.Equal(t, 1, n)
+		got, err := f.db.GetOntologyPlan(ctx, due.OntologyID, due.ID)
+		require.NoError(t, err)
+		assert.Equal(t, model.PlanExpired, got.State)
 	})
 
 	// The sweep lists a running plan only once its steps have all ended. A

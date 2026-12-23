@@ -66,7 +66,8 @@ type syncQueue interface {
 	GetConnector(ctx context.Context, workspaceID, id string) (*model.Connector, error)
 	GetConnectorSync(ctx context.Context, workspaceID, id string) (*model.ConnectorSync, error)
 	GetActiveConnectorSync(ctx context.Context, workspaceID, connectorID string) (*model.ConnectorSync, error)
-	ListReplacedSnapshots(ctx context.Context, before time.Time, limit int) ([]*model.ReplacedSnapshot, error)
+	ListReplacedSnapshots(ctx context.Context, before time.Time, after model.ReplacedSnapshotCursor, limit int) (
+		[]*model.ReplacedSnapshot, model.ReplacedSnapshotCursor, error)
 	DeleteReplacedSnapshot(ctx context.Context, id string) error
 	ListPinnedSnapshotKeys(ctx context.Context) ([]string, error)
 	ListExpiredChangeBatches(ctx context.Context, before time.Time, limit int) ([]*model.ConnectorChangeBatch, error)
@@ -173,6 +174,9 @@ type Task struct {
 	releaseKinds []string
 	// spacing is how long an event source waits between syncs (foundry.events).
 	spacing model.EventSyncSpacing
+	// snapshotsSwept is where the sweep's pass over the replaced snapshots
+	// stands (sweepSnapshots).
+	snapshotsSwept model.ReplacedSnapshotCursor
 	// sourcesPurged is the last deleted event source the purge is done
 	// with, every one deleted before it done too (purgeEvents).
 	sourcesPurged model.FoundryEventSourcePurge
@@ -763,42 +767,60 @@ func (t *Task) reread(ctx context.Context) {
 	}
 }
 
-// sweep deletes purged documents (purge), then replaced snapshots that are
-// past the grace and pinned by no live load job (a deleted connector's
-// tables are among them), then change batches past their retention or of a
-// deleted connector.
+// sweep deletes purged documents (purge), then replaced snapshots
+// (sweepSnapshots), then change batches (sweepChangeBatches). Each logs its
+// failure and leaves the next to run.
 func (t *Task) sweep(ctx context.Context) {
 	t.purge(ctx)
-	replaced, err := t.queue.ListReplacedSnapshots(ctx, t.now().Add(-t.cfg.ReplacedSnapshotGrace), sweepBatch)
+	t.sweepSnapshots(ctx)
+	t.sweepChangeBatches(ctx)
+}
+
+// sweepSnapshots deletes the replaced snapshots of the next sweepBatch past
+// the grace that nothing reads (a deleted connector's tables are among them):
+// no live load job, and no current load whose subgraphs a reload may leave as
+// they are (ListReplacedSnapshots). It goes through them all a page a tick,
+// from where the last tick stopped, then starts over, so those it keeps, or
+// fails to delete, never hold back the rest. The cursor lives in memory: a
+// new worker starts from the oldest. Only this tick reads or moves it.
+//
+// The live jobs' snapshots are read first: a job that ends in between has
+// left its snapshots to its load, which the list then keeps.
+func (t *Task) sweepSnapshots(ctx context.Context) {
+	keys, err := t.queue.ListPinnedSnapshotKeys(ctx)
+	if err != nil {
+		log.From(ctx).Error("list pinned snapshots failed", "err", err)
+		return
+	}
+	pinned := map[string]bool{}
+	for _, k := range keys {
+		pinned[k] = true
+	}
+	replaced, next, err := t.queue.ListReplacedSnapshots(ctx, t.now().Add(-t.cfg.ReplacedSnapshotGrace), t.snapshotsSwept, sweepBatch)
 	if err != nil {
 		log.From(ctx).Error("list replaced snapshots failed", "err", err)
 		return
 	}
-	if len(replaced) > 0 {
-		keys, err := t.queue.ListPinnedSnapshotKeys(ctx)
-		if err != nil {
-			log.From(ctx).Error("list pinned snapshots failed", "err", err)
-			return
+	t.snapshotsSwept = next
+	for _, r := range replaced {
+		if pinned[r.S3Key] {
+			continue
 		}
-		pinned := map[string]bool{}
-		for _, k := range keys {
-			pinned[k] = true
+		if err := t.snapshots.Delete(ctx, r.S3Key); err != nil {
+			log.From(ctx).Warn("delete replaced snapshot failed", "key", r.S3Key, "err", err)
+			continue
 		}
-		for _, r := range replaced {
-			if pinned[r.S3Key] {
-				continue
-			}
-			if err := t.snapshots.Delete(ctx, r.S3Key); err != nil {
-				log.From(ctx).Warn("delete replaced snapshot failed", "key", r.S3Key, "err", err)
-				continue
-			}
-			if err := t.queue.DeleteReplacedSnapshot(ctx, r.ID); err != nil {
-				log.From(ctx).Warn("forget replaced snapshot failed", "id", r.ID, "err", err)
-				continue
-			}
-			snapshotsSwept.Inc()
+		if err := t.queue.DeleteReplacedSnapshot(ctx, r.ID); err != nil {
+			log.From(ctx).Warn("forget replaced snapshot failed", "id", r.ID, "err", err)
+			continue
 		}
+		snapshotsSwept.Inc()
 	}
+}
+
+// sweepChangeBatches deletes change batches past their retention or of a
+// deleted connector.
+func (t *Task) sweepChangeBatches(ctx context.Context) {
 	expired, err := t.queue.ListExpiredChangeBatches(ctx, t.now().Add(-t.cfg.ChangeRetention), sweepBatch)
 	if err != nil {
 		log.From(ctx).Error("list expired change batches failed", "err", err)

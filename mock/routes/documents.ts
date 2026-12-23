@@ -309,6 +309,9 @@ type StoredSet = {
 };
 // In creation order: oldest first.
 const sets = new Map<string, StoredSet>();
+// The connector each set deleted with its connector belonged to, as the
+// backend's deleted rows still say.
+const deletedSets = new Map<string, string>();
 export const MAX_SET_NAME = 120,
   MAX_SET_DESCRIPTION = 1000,
   MAX_SETS = 20,
@@ -731,7 +734,7 @@ export function loadDocuments(loadId: string) {
  */
 export function documentSet(documentId: string) {
   const setId = documents.get(documentId)?.setId || "";
-  return { setId, connectorId: sets.get(setId)?.connector?.connectorId || "" };
+  return { setId, connectorId: setConnector(setId) };
 }
 /**
  * For ./access.ts: a connector's document's stream and its row's key
@@ -746,16 +749,20 @@ export function documentSource(documentId: string) {
     : undefined;
 }
 /**
- * For ./access.ts: the set a document is in now, undefined for one that is
- * deleted or never was (a subgraph's table file that is gone).
+ * For ./access.ts: the set a subgraph's table file is in now, or was deleted
+ * in; undefined for one that never was.
  */
-export function liveDocumentSet(documentId: string) {
+export function fileAt(documentId: string) {
   const d = documents.get(documentId);
-  return d && live(d) ? d.setId || undefined : undefined;
+  return d?.setId ? { setId: d.setId, deleted: !live(d) } : undefined;
 }
-/** For ./access.ts: a set's connector, if a connector owns it. */
+/**
+ * For ./access.ts: a set's connector, if a connector owns it, or owned it
+ * when both were deleted: a load still holds the set's documents then, and
+ * they are no uploads.
+ */
 export const setConnector = (setId: string) =>
-  sets.get(setId)?.connector?.connectorId || "";
+  sets.get(setId)?.connector?.connectorId || deletedSets.get(setId) || "";
 /** For ./access.ts: every document a load holds, by id. */
 export const loadDocumentIds = (loadId: string) => [
   ...(members.get(loadId)?.keys() || []),
@@ -1317,6 +1324,7 @@ export function dropConnectorDocuments(connectorId: string) {
       for (const d of documents.values())
         if (d.setId === s.id && live(d)) removeSourceDocument(d);
       sets.delete(s.id);
+      deletedSets.set(s.id, connectorId);
     }
 }
 
@@ -2263,6 +2271,7 @@ const FIXTURES: {
 onReset(() => {
   documents.clear();
   sets.clear();
+  deletedSets.clear();
   contents.clear();
   reads.clear();
   waking.clear();

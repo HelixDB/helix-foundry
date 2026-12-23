@@ -827,3 +827,41 @@ WHERE workspace_id=? AND status<>'deleted' AND MOD(CRC32(id), 5)=?`, ws, round)
 	require.NoError(t, rows.Err())
 	assert.Equal(t, "foundry_documents_live_external_uq", keys["cd"], "the plan: %v", keys)
 }
+
+// The ids of the live sets are those the list returns, a connector's sets
+// among them and a set gone in either way not, and reading them reads no
+// document: a subgraph grantee's every call reads them.
+func TestListFoundryLiveDocumentSetIDs(t *testing.T) {
+	ctx := context.Background()
+	f := newFoundryFixture(t, "LSET1")
+	other := sampleOntology(t, f.db, id26("FWS-LSET2"), "LSET2")
+	ws := f.ontology.WorkspaceID
+	made, gone := f.documentSet("LSET1-made"), f.documentSet("LSET1-gone")
+	require.NoError(t, f.db.CreateFoundryDocumentSet(ctx, made, 20))
+	require.NoError(t, f.db.CreateFoundryDocumentSet(ctx, gone, 20))
+	require.NoError(t, f.db.DeleteFoundryDocumentSet(ctx, ws, gone.ID))
+	f.created(t, f.documentIn("LSET1-doc", made.ID))
+	hidden, _ := f.hidden(t, "LSET1-hidden")
+	notes := f.connectorSet(t, "LSET1-notes", "Team Granola")
+
+	ids, err := f.db.ListFoundryLiveDocumentSetIDs(ctx, ws)
+	require.NoError(t, err)
+	assert.Subset(t, ids, []string{generalSetID(f.ontology.ID), made.ID, notes.ID})
+	assert.NotContains(t, ids, gone.ID, "deleted")
+	assert.NotContains(t, ids, hidden, "a deleted ontology's, from before sets were the workspace's")
+	listed, err := f.db.ListFoundryDocumentSets(ctx, ws)
+	require.NoError(t, err)
+	var want []string
+	for _, set := range listed {
+		want = append(want, set.ID)
+	}
+	assert.ElementsMatch(t, want, ids, "the sets the list returns")
+	elsewhere, err := f.db.ListFoundryLiveDocumentSetIDs(ctx, other.WorkspaceID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{generalSetID(other.ID)}, elsewhere)
+
+	var plan string
+	require.NoError(t, testDB.QueryRow("EXPLAIN FORMAT=JSON "+store.FoundryLiveDocumentSetIDs, ws).Scan(&plan))
+	assert.Contains(t, plan, `"table_name": "s"`)
+	assert.NotContains(t, plan, "foundry_documents", "it counts no document")
+}

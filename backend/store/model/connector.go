@@ -275,6 +275,14 @@ type ReplacedSnapshot struct {
 	ReplacedAt  time.Time
 }
 
+// ReplacedSnapshotCursor is where the sweep's pass over the replaced
+// snapshots stands: the last one it looked at, whether it was listed or
+// kept. The zero cursor starts a pass from the oldest.
+type ReplacedSnapshotCursor struct {
+	ReplacedAt time.Time
+	ID         string
+}
+
 // FoundryLoadSource is one snapshot a load job reads, pinned on its first
 // attempt. SyncID, SyncedAt and ChangeSeq come from the same ConnectorTable
 // row as S3Key: the sync that last observed the snapshot, when, and the

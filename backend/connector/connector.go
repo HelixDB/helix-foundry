@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/filesource"
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/time/rate"
 )
 
 // Source is one connector's settings and its decrypted credential. Settings
@@ -196,6 +198,16 @@ func keepWhere(w RowWriter, column string, value any) error {
 	return nil
 }
 
+// TableFailer is the RowWriter of a table a PassKind reads beside others,
+// which the kind tells that this table alone can't be read this time: the
+// rows written are dropped, the table keeps its last snapshot, and the pass
+// goes on with the others.
+type TableFailer interface {
+	// FailTable fails the table with why. It returns the writer's own
+	// failure, which is every table's, when that is what stopped the read.
+	FailTable(why *TableLimitError) error
+}
+
 // UnwrittenKeeper is the RowWriter of a keyed table read in full, which a
 // kind tells that the source shows only some of its rows this time while
 // the rest still stand (a Shopify app without read_all_orders sees the last
@@ -265,6 +277,9 @@ type Discovery struct {
 	Tables []Table
 	// Unavailable are objects the source has but the connector cannot read.
 	Unavailable []Unavailable
+	// Passing names the Unavailable tables whose source gave no answer about
+	// them this time (oneTables): the next discovery may well list them.
+	Passing []string
 	// Settings replaces the stored settings when discovery decided a value,
 	// such as the PostHog project; nil keeps them.
 	Settings json.RawMessage
@@ -453,7 +468,9 @@ func refused(err error, format string, args ...any) error {
 
 // TableLimitError is one table that a source's own limit keeps from being
 // read whole: the source would leave rows out (Meta's catalog products past
-// an ad's product_id_limit), so the read can't store the table as complete.
+// an ad's product_id_limit), or reading it would take more than one sync
+// spends on it, so the read can't store the table as complete. A kind also
+// words so a table it gives up on by itself (tableAlone, TableFailer).
 // The syncer fails that table alone, as it fails one over Foundry's row
 // limit: it keeps its snapshot, the other tables go on, and a followed
 // table is read in full again no sooner than a reconcile interval. Message
@@ -461,6 +478,11 @@ func refused(err error, format string, args ...any) error {
 type TableLimitError struct {
 	Message string
 	Err     error
+	// Passing says the source may well give the table the next time it is
+	// asked (an outage, a rate limit, too little time left): what failed is
+	// this read, not the table. A limit isn't, and comes back until the
+	// source or the connection changes.
+	Passing bool
 }
 
 func (e *TableLimitError) Error() string {
@@ -474,6 +496,59 @@ func (e *TableLimitError) Unwrap() error { return e.Err }
 
 func tableLimit(err error, format string, args ...any) error {
 	return &TableLimitError{Message: fmt.Sprintf(format, args...), Err: err}
+}
+
+// tableAlone makes err, which stopped the read of table, that table's
+// alone (a TableLimitError): for a table the connection can do without, so
+// one the source won't give, or gives too slowly, never stops the others.
+// What is every table's (oneTables) comes back as it is.
+func tableAlone(ctx context.Context, table string, err error) error {
+	var (
+		limit      *TableLimitError
+		invalidErr *InvalidError
+	)
+	why, alone := oneTables(ctx, err)
+	if !alone || errors.As(err, &limit) {
+		return err
+	}
+	return &TableLimitError{Message: fmt.Sprintf("table %s can't be synced: %s", table, strings.TrimSuffix(why, "; try again")), Err: err,
+		Passing: !errors.As(err, &invalidErr)}
+}
+
+// oneTables says whether err, met reading or probing one table, is that
+// table's and no other's, and why in the customer's words. An attempt that
+// ended (ctx), or whose next request would come after its end, and a
+// credential the source rejected are every table's.
+func oneTables(ctx context.Context, err error) (why string, alone bool) {
+	var (
+		auth       *AuthError
+		refusal    *RefusedError
+		invalidErr *InvalidError
+	)
+	switch {
+	case err == nil || ctx.Err() != nil || errors.Is(err, errOutOfTime) || errors.As(err, &auth):
+		return "", false
+	case errors.As(err, &refusal):
+		return refusal.Message, true
+	case errors.As(err, &invalidErr):
+		return invalidErr.Message, true
+	}
+	return "its source gave no answer Helix could read; Helix will read it again", true
+}
+
+// errOutOfTime is a request whose turn (awaitTurn) comes after the read's
+// deadline: the time ran out, whatever the source would have answered.
+var errOutOfTime = fmt.Errorf("the next request's turn comes after the read must end: %w", context.DeadlineExceeded)
+
+// awaitTurn waits for one request's turn under pace. A limiter refuses a
+// turn past ctx's deadline as soon as it is asked, while ctx still stands
+// and in words of its own: that is errOutOfTime here, so no caller takes it
+// for the source being out of reach.
+func awaitTurn(ctx context.Context, pace *rate.Limiter) error {
+	if err := pace.Wait(ctx); err != nil {
+		return cmp.Or(ctx.Err(), errOutOfTime)
+	}
+	return nil
 }
 
 // AuthError is the provider rejecting the credential itself, not one
