@@ -383,19 +383,22 @@ func (s *mysqlDB) AdvanceOntologyPlan(ctx context.Context, args model.AdvanceArg
 			return nil, fmt.Errorf("a plan's exports step, and only it, is a revision")
 		}
 	}
+	// A plan's workspace and ontology never change, so they are read before
+	// the locks they name, and outside the transaction: its first plain read
+	// fixes the snapshot every later one sees, so it must come once the locks
+	// are held, or what committed while they were waited for (a newer finished
+	// version, a generation of the hour) would go unseen.
+	var workspaceID, ontologyID string
+	if err := s.db.QueryRowContext(ctx, `SELECT workspace_id, ontology_id FROM foundry_ontology_plans WHERE id=?`, args.PlanID).
+		Scan(&workspaceID, &ontologyID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
 	var out *model.OntologyPlan
 	err := s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
-		// A plan's workspace and ontology never change, so they are read
-		// before the locks they name.
-		var workspaceID, ontologyID string
-		if err := tx.db.QueryRowContext(ctx, `SELECT workspace_id, ontology_id FROM foundry_ontology_plans WHERE id=?`, args.PlanID).
-			Scan(&workspaceID, &ontologyID); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrNotFound
-			}
-			return err
-		}
 		if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
 			return err
 		}
