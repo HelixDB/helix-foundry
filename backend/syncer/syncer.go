@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/connector"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/pkg/secretbox"
@@ -1430,7 +1431,8 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 // publishFull copies in the stored rows the read kept (keepRows), hashes a
 // table read in full, finishes its streams' documents against the hashes,
 // and compares it with its snapshot: a table that did not change keeps it,
-// one that did publishes a new one.
+// one that did publishes a new one, a Learned table's with its columns shown
+// in the rows the ontology engine learns them from (snapshot.Writer.ShowColumns).
 func (r *run) publishFull(ctx context.Context, table, written connector.Table, pw *passWriter) error {
 	s := r.s
 	if err := r.keepRows(ctx, table.Name, pw); err != nil {
@@ -1505,6 +1507,11 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 		if !counts.Changed() {
 			// Rows moved out of a window without any changing.
 			batch, file = nil, nil
+		}
+	}
+	if table.Learned {
+		if err := w.ShowColumns(ontologyagent.CatalogRows); err != nil {
+			return retryable(fmt.Errorf("show table %s's columns: %w", table.Name, err))
 		}
 	}
 	return r.publish(ctx, row, w, batch, file)

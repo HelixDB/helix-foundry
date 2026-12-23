@@ -10,12 +10,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/connector"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // Route the synthetic public HTTPS origin to the local TLS fixture, without
@@ -591,6 +594,103 @@ func TestRESTReportSync(t *testing.T) {
 	}
 	if got := f.snapshotRows(t, "daily"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("report = %v, want %v", got, want)
+	}
+}
+
+// The ontology engine learns a file's columns, and which hold objects, from
+// its first ontologyagent.CatalogRows records, so a table of plain objects
+// starts with rows that hold the fields its first ones leave out.
+func TestRESTSparseFields(t *testing.T) {
+	var served []map[string]any
+	for i := range ontologyagent.CatalogRows + 1 {
+		served = append(served, map[string]any{"id": i + 1})
+	}
+	served[4]["closed"] = nil
+	served[ontologyagent.CatalogRows]["closed"] = map[string]any{"reason": "fixed"}
+	f := restFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(served)
+	}, `{"url":"https://helpdesk.example","auth":"bearer","allow_empty":true,"root":{"name":"tickets","path":"/tickets","key":["id"]}}`)
+	// The table is as large as one may be.
+	f.syncer.MaxRows, f.syncer.MaxBytes = int64(len(served)), 0
+	for _, row := range served {
+		line, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.syncer.MaxBytes += int64(len(line)) + 1
+	}
+	rows := func() []string { return lines(t, f.snapshots.objects[f.store.tables["tickets"].S3Key]) }
+	batches := func() []*model.ConnectorChangeBatch { return f.store.batches["tickets"] }
+
+	f.run(t, "initial")
+	if got, want := rows()[:3], []string{`{"id":1}`, `{"closed":{"reason":"fixed"},"id":1001}`, `{"id":2}`}; !slices.Equal(got, want) {
+		t.Fatalf("first rows = %s, want %s", got, want)
+	}
+	if n := len(rows()); n != ontologyagent.CatalogRows+1 || f.store.tables["tickets"].RowCount != int64(n) {
+		t.Fatalf("rows = %d, recorded as %d", n, f.store.tables["tickets"].RowCount)
+	}
+
+	// The same rows again, and in another order, are no change.
+	before := f.published()
+	f.run(t, "replay")
+	slices.Reverse(served)
+	f.run(t, "reordered")
+	if !slices.Equal(f.published(), before) || len(batches()) != 1 {
+		t.Fatal("unchanged rows published a new snapshot")
+	}
+
+	// A new field of the last row updates that row alone, as the snapshot
+	// writes it.
+	f.syncer.MaxBytes += int64(len(`,"owner":"ada"`))
+	served[ontologyagent.CatalogRows]["owner"] = "ada"
+	f.run(t, "new-field")
+	if got, want := rows()[:3], []string{`{"closed":{"reason":"fixed"},"id":1001}`, `{"id":1,"owner":"ada"}`, `{"id":1000}`}; !slices.Equal(got, want) {
+		t.Fatalf("first rows = %s, want %s", got, want)
+	}
+	b := batches()[1]
+	if b.Kind != model.ConnectorChangesBatch || b.Inserts != 0 || b.Updates != 1 || b.Deletes != 0 {
+		t.Fatalf("a new field's batch = %+v", b)
+	}
+	if got, want := lines(t, f.snapshots.objects[*b.S3Key]), []string{`{"op":"upsert","key":{"id":1},"row":{"id":1,"owner":"ada"}}`}; !slices.Equal(got, want) {
+		t.Fatalf("a new field's changes = %v, want %v", got, want)
+	}
+
+	served = []map[string]any{}
+	f.run(t, "emptied")
+	if got := f.storedColumns(t, "tickets"); f.store.tables["tickets"].RowCount != 0 || !slices.Equal(got, []string{"id"}) {
+		t.Fatalf("an emptied table = %+v, columns %v", f.store.tables["tickets"], got)
+	}
+}
+
+// The stored rows a window keeps go last, and may alone hold a field.
+func TestRESTSparseFieldsOfKeptRows(t *testing.T) {
+	now := time.Now().UTC()
+	today, yesterday := now.Format(time.DateOnly), now.AddDate(0, 0, -1).Format(time.DateOnly)
+	f := restFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		served := []map[string]any{{"id": 0, "date": yesterday, "legacy": map[string]any{"code": 7}}}
+		if r.URL.Query().Get("start") != yesterday {
+			served = nil
+			for i := range ontologyagent.CatalogRows {
+				served = append(served, map[string]any{"id": i + 1, "date": today})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(served)
+	}, `{"url":"https://helpdesk.example","auth":"bearer","window":{"days":2,"column":"date"},
+	  "root":{"name":"tickets","path":"/tickets","key":["id"],"query":{"start":"{from}","end":"{to}"}}}`)
+	f.syncer.MaxRows = ontologyagent.CatalogRows + 1
+	f.run(t, "initial")
+	cfg := f.store.connectors["conn-1"]
+	cfg.Config = json.RawMessage(strings.Replace(string(cfg.Config), `"days":2`, `"days":1`, 1))
+	f.run(t, "reread")
+	rows := lines(t, f.snapshots.objects[f.store.tables["tickets"].S3Key])
+	want := []string{fmt.Sprintf(`{"date":%q,"id":1}`, today), fmt.Sprintf(`{"date":%q,"id":0,"legacy":{"code":7}}`, yesterday)}
+	if len(rows) != ontologyagent.CatalogRows+1 || !slices.Equal(rows[:2], want) {
+		t.Fatalf("%d rows, the first %s, want %s", len(rows), rows[:2], want)
+	}
+	before := f.published()
+	f.run(t, "replay")
+	if !slices.Equal(f.published(), before) {
+		t.Fatal("an identical read of the window published a new snapshot")
 	}
 }
 

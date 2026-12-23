@@ -320,7 +320,10 @@ type Table struct {
 	Version string
 	// Learned is a table whose columns are known only from the rows read: its
 	// kind returns those of the rows it wrote, and the columns of the stored
-	// rows the read kept (WindowKeeper) are added to them.
+	// rows the read kept (WindowKeeper) are added to them. A row may leave
+	// out a field: the snapshot starts with rows that hold the fields its
+	// first ones would leave out, since the ontology engine learns a file's
+	// columns from those (ontologyagent.CatalogRows).
 	Learned bool
 	// Dense is a table whose every row carries every column, null when
 	// absent: a change read's merge pads the stored rows to the columns the
