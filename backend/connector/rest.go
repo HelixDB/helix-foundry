@@ -32,11 +32,14 @@ const (
 	restMaxFields  = 1000
 	// restMaxName is connector_tables.table_name's length.
 	restMaxName = 255
-	// restMaxPath bounds a path inside a response, whose every step is
-	// another pass over the page, and restMaxTarget a child's path, held
-	// with its parent's key until the root is read.
+	// restMaxPath bounds a path inside a response, and restMaxTarget a
+	// child's path, held with its parent's key until the root is read.
 	restMaxPath   = 255
 	restMaxTarget = 8 << 10
+	// restMaxSteps bounds the fields a response path goes through, each
+	// another pass over the page, and restMaxCursors a page's cursor_params.
+	restMaxSteps   = 16
+	restMaxCursors = 8
 	// restMinInterval is the least time between two scheduled syncs: each
 	// reads the whole definition again, on a quota the customer's other
 	// tools share.
@@ -228,12 +231,16 @@ func (s restStream) validate(at string, parentKey []string) error {
 	}
 	for _, column := range slices.Sorted(maps.Keys(s.Project)) {
 		if !restResponsePath(s.Project[column]) {
-			return invalid("REST definition field %s.project.%s must be a path inside a response row, such as metrics.0", at, column)
+			return invalid("REST definition field %s.project.%s must be a path of at most %d steps inside a response row, such as metrics.0", at, column, restMaxSteps)
 		}
 	}
-	for _, field := range [][2]string{{"rows", s.Rows}, {"cursor_path", s.CursorPath}, {"total_rows", s.TotalRows}} {
+	fields := [][2]string{{"rows", s.Rows}, {"cursor_path", s.CursorPath}, {"total_rows", s.TotalRows}}
+	if p := s.Pagination; p != nil {
+		fields = append(fields, [2]string{"pagination.has_more", p.HasMore}, [2]string{"pagination.page_path", p.PagePath}, [2]string{"pagination.total_pages", p.TotalPages})
+	}
+	for _, field := range fields {
 		if field[1] != "" && !restResponsePath(field[1]) {
-			return invalid("REST definition field %s.%s must be a path inside the response, such as data.items", at, field[0])
+			return invalid("REST definition field %s.%s must be a path of at most %d steps inside the response, such as data.items", at, field[0], restMaxSteps)
 		}
 	}
 	for _, col := range s.Key {
@@ -273,16 +280,22 @@ func (s restStream) validate(at string, parentKey []string) error {
 		paged := p.PageParam != "" || p.PagePath != "" || p.TotalPages != ""
 		cursored := len(p.CursorParams) != 0 || p.HasMore != "" || p.AllowBoundaryOverlap
 		if s.CursorParam != "" || paged == cursored ||
-			paged && (p.PageParam == "" || !restResponsePath(p.PagePath) || !restResponsePath(p.TotalPages)) ||
-			cursored && (len(p.CursorParams) == 0 || !restResponsePath(p.HasMore)) {
+			paged && (p.PageParam == "" || p.PagePath == "" || p.TotalPages == "") ||
+			cursored && (len(p.CursorParams) == 0 || p.HasMore == "") {
 			return invalid("REST definition field %s.pagination needs one complete REST pagination mode: cursor_params with has_more, or page_param with page_path and total_pages", at)
 		}
 		if _, used := s.Query[p.PageParam]; paged && used {
 			return invalid("the REST page parameter must not also be in the fixed query")
 		}
+		if len(p.CursorParams) > restMaxCursors {
+			return invalid("REST definition field %s.pagination.cursor_params must name at most %d query parameters", at, restMaxCursors)
+		}
 		for name, path := range p.CursorParams {
-			if _, used := s.Query[name]; name == "" || !restResponsePath(path) || used {
-				return invalid("REST cursor parameters need unique non-fixed query names and response paths")
+			if _, used := s.Query[name]; name == "" || used {
+				return invalid("REST cursor parameters need unique non-fixed query names")
+			}
+			if !restResponsePath(path) {
+				return invalid("REST definition field %s.pagination.cursor_params must map each query name to a path of at most %d steps inside the response, such as next.id", at, restMaxSteps)
 			}
 		}
 	}
@@ -310,7 +323,18 @@ func (s restStream) columnNames() []string {
 // restResponsePath reports a path of field names and array indices that
 // restAt can follow.
 func restResponsePath(path string) bool {
-	return len(path) <= restMaxPath && !slices.Contains(strings.Split(path, "."), "")
+	steps := strings.Split(path, ".")
+	return len(path) <= restMaxPath && len(steps) <= restMaxSteps && !slices.Contains(steps, "")
+}
+
+// responsePaths are the paths s reads out of a page beside its rows' own.
+func (s restStream) responsePaths() []string {
+	paths := []string{s.Rows, s.CursorPath, s.TotalRows}
+	if p := s.Pagination; p != nil {
+		paths = append(paths, p.HasMore, p.PagePath, p.TotalPages)
+		paths = slices.AppendSeq(paths, maps.Values(p.CursorParams))
+	}
+	return paths
 }
 
 func restNames(names []string) bool {
@@ -829,14 +853,20 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 	case !json.Valid(response):
 		return page, restAgain(s.Name, "gave a page that is not complete JSON")
 	}
-	document := gjson.ParseBytes(response)
-	rows := restAt(document, s.Rows)
+	at, err := restAt(ctx, gjson.ParseBytes(response), s.responsePaths()...)
+	if err != nil {
+		return page, err
+	}
+	rows := at[s.Rows]
 	if !rows.IsArray() {
 		return page, r.misfit(s.Name, "gave a response without an array of rows where rows says")
 	}
 	paths := restPathsOf(s.Project)
 	projected := 0
 	rows.ForEach(func(_, item gjson.Result) bool {
+		if err = ctx.Err(); err != nil {
+			return false
+		}
 		page.rows++
 		var row restRow
 		if row, err = r.row(s, paths, item, &projected); err == nil {
@@ -847,11 +877,11 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 	if err != nil {
 		return page, err
 	}
-	if err := r.pagination(&page, s, document, number); err != nil {
+	if err := r.pagination(&page, s, at, number); err != nil {
 		return page, err
 	}
 	if s.TotalRows != "" {
-		page.totalRows = restCount(document, s.TotalRows)
+		page.totalRows = restCount(at[s.TotalRows])
 		if page.totalRows < 0 {
 			return page, r.misfit(s.Name, "gave no whole number where total_rows says")
 		}
@@ -929,11 +959,12 @@ func (r *restRead) row(s restStream, paths *restPaths, item gjson.Result, projec
 	return row, nil
 }
 
-func (r *restRead) pagination(page *restPage, s restStream, document gjson.Result, number int) error {
+// pagination reads what page says comes next, at being its response paths.
+func (r *restRead) pagination(page *restPage, s restStream, at map[string]gjson.Result, number int) error {
 	switch p := s.Pagination; {
 	case p != nil && p.PageParam != "":
-		echo := restCount(document, p.PagePath)
-		page.totalPages = restCount(document, p.TotalPages)
+		echo := restCount(at[p.PagePath])
+		page.totalPages = restCount(at[p.TotalPages])
 		if echo < 0 || page.totalPages < 0 {
 			return r.misfit(s.Name, "gave no whole numbers where page_path and total_pages say")
 		}
@@ -944,7 +975,7 @@ func (r *restRead) pagination(page *restPage, s restStream, document gjson.Resul
 		}
 		page.more = number < page.totalPages
 	case p != nil:
-		switch restAt(document, p.HasMore).Raw {
+		switch at[p.HasMore].Raw {
 		case "false":
 			return nil
 		case "true":
@@ -954,7 +985,7 @@ func (r *restRead) pagination(page *restPage, s restStream, document gjson.Resul
 		page.cursor = make(url.Values, len(p.CursorParams))
 		size := 0
 		for param, path := range p.CursorParams {
-			value := restScalar(json.RawMessage(restAt(document, path).Raw))
+			value := restScalar(json.RawMessage(at[path].Raw))
 			if value == "" || len(value) > 4096-size {
 				return r.misfit(s.Name, "gave no valid cursor in every configured field")
 			}
@@ -963,7 +994,7 @@ func (r *restRead) pagination(page *restPage, s restStream, document gjson.Resul
 		}
 		page.more = true
 	case s.CursorPath != "":
-		token := restAt(document, s.CursorPath).Raw
+		token := at[s.CursorPath].Raw
 		if token != "null" {
 			next := restScalar(json.RawMessage(token))
 			if next == "" || len(next) > 4096 {
@@ -977,8 +1008,8 @@ func (r *restRead) pagination(page *restPage, s restStream, document gjson.Resul
 }
 
 // Counts and page numbers are non-negative JSON integers, not strings or null.
-func restCount(document gjson.Result, path string) int {
-	raw := restAt(document, path).Raw
+func restCount(value gjson.Result) int {
+	raw := value.Raw
 	if len(raw) != 0 && raw[0] >= '0' && raw[0] <= '9' {
 		if n, err := strconv.Atoi(raw); err == nil {
 			return n
@@ -987,29 +1018,25 @@ func restCount(document gjson.Result, path string) int {
 	return -1
 }
 
-// restAt is the value at path, one with an empty Raw where there is none. It
-// steps over the answer in place: decoded, a page takes many times its size,
-// as much as its server cares to pack into it.
-func restAt(value gjson.Result, path string) gjson.Result {
-	if path == "" {
-		return value
+// restAt is the value at each path, one with an empty Raw where there is none
+// and the document itself at "". It steps over the answer in place: decoded, a
+// page takes many times its size, as much as its server cares to pack into it.
+// One pass finds every path, and ends once ctx does: a test runs in the API
+// process.
+func restAt(ctx context.Context, document gjson.Result, paths ...string) (map[string]gjson.Result, error) {
+	at, named := map[string]gjson.Result{"": document}, map[string]string{}
+	for _, path := range paths {
+		if path != "" {
+			named[path] = path
+		}
 	}
-	for segment := range strings.SplitSeq(path, ".") {
-		var found gjson.Result
-		value.ForEach(func(name, v gjson.Result) bool {
-			if name.String() != segment {
-				return true
-			}
-			found = v
-			return false
-		})
-		value = found
-	}
-	return value
+	restPathsOf(named).first(ctx, document, at)
+	return at, ctx.Err()
 }
 
 // restPaths are a projection's paths as a tree, so one pass over a row finds
-// every column however many there are.
+// every column however many there are, or a page's response paths (restAt), each
+// its own column.
 type restPaths struct {
 	columns []string
 	below   map[string]*restPaths
@@ -1056,6 +1083,26 @@ func (p *restPaths) read(value gjson.Result, found func(column string, value gjs
 		return more
 	})
 	return more
+}
+
+// first puts each path's value in value into at. Of a field the answer repeats
+// it takes the first, so it drops each from p as it finds it, and is done once
+// none is left.
+func (p *restPaths) first(ctx context.Context, value gjson.Result, at map[string]gjson.Result) {
+	if p == nil || len(p.below) == 0 || ctx.Err() != nil {
+		return
+	}
+	value.ForEach(func(name, v gjson.Result) bool {
+		segment := name.String()
+		if next := p.below[segment]; next != nil {
+			delete(p.below, segment)
+			for _, path := range next.columns {
+				at[path] = v
+			}
+			next.first(ctx, v, at)
+		}
+		return len(p.below) != 0 && ctx.Err() == nil
+	})
 }
 
 // Bounds replace whole values, never keys, substrings or fixed numbers in a

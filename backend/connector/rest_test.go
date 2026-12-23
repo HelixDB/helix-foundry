@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tidwall/gjson"
 )
 
 func TestRESTRejectsPrivateOrigin(t *testing.T) {
@@ -50,6 +53,16 @@ func TestRESTRejectsUnsafeDefinitions(t *testing.T) {
 		{`,"root":{"name":"root","path":"/rows","key":["c0"],"columns":["c0"` + manyRESTColumns(`"c%"`) + `]}`, "more than 200 columns"},
 		{`,"root":{"name":"root","path":"/rows","key":["c0"],"project":{"c0":"a"` + manyRESTColumns(`"c%":"a"`) + `}}`, "more than 200 columns"},
 		{`,"root":{"name":"root","path":"/rows","key":["id"],"project":{"id":"a..b"}}`, "root.project.id"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"rows":"` + restSteps(17) + `"}`, "root.rows must be a path of at most 16 steps"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"total_rows":"` + restSteps(17) + `"}`, "root.total_rows must be a path of at most 16 steps"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"cursor_param":"c","cursor_path":"` + restSteps(17) + `"}`, "root.cursor_path must be a path of at most 16 steps"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"project":{"id":"` + restSteps(17) + `"}}`, "root.project.id must be a path of at most 16 steps"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"pagination":{"cursor_params":{"c":"next"},"has_more":"` + restSteps(17) + `"}}`, "root.pagination.has_more must be a path of at most 16 steps"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"pagination":{"page_param":"p","page_path":"` + restSteps(17) + `","total_pages":"pages"}}`, "root.pagination.page_path must be a path of at most 16 steps"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"pagination":{"page_param":"p","page_path":"page","total_pages":"` + restSteps(17) + `"}}`, "root.pagination.total_pages must be a path of at most 16 steps"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"pagination":{"cursor_params":{"c":"` + restSteps(17) + `"},"has_more":"more"}}`, "root.pagination.cursor_params must map each query name to a path of at most 16 steps"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"pagination":{"cursor_params":{` + restCursorParams(9, "next") + `},"has_more":"more"}}`, "root.pagination.cursor_params must name at most 8 query parameters"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"]},"child":{"name":"items","path":"/rows/{id}","key":["id"],"rows":"` + restSteps(17) + `"}`, "child.rows must be a path of at most 16 steps"},
 		{`,"root":{"name":"root","path":"/rows","key":["id"],"rows":"` + strings.Repeat("a.", 200) + `a"}`, "root.rows"},
 	} {
 		definition := `{"url":"https://rows.example","auth":"bearer"` + tc.with + "}"
@@ -59,6 +72,35 @@ func TestRESTRejectsUnsafeDefinitions(t *testing.T) {
 		if _, err := kind.Prepare(Source{Settings: json.RawMessage(definition), Secret: "synthetic-read-key"}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("expected %q, got %v", tc.want, err)
 		}
+	}
+}
+
+// restSteps is a response path of n steps.
+func restSteps(n int) string { return strings.TrimSuffix(strings.Repeat("a.", n), ".") }
+
+// restCursorParams is n cursor_params, each of path.
+func restCursorParams(n int, path string) string {
+	params := make([]string, n)
+	for i := range params {
+		params[i] = `"c` + strconv.Itoa(i) + `":"` + path + `"`
+	}
+	return strings.Join(params, ",")
+}
+
+// The widest and deepest paths a definition may have are followed.
+func TestRESTReadsPathsAtTheirLimits(t *testing.T) {
+	deep := strings.Repeat(`{"a":`, 15) + `{"id":1,"a":"next"}` + strings.Repeat("}", 15)
+	kind, src := restPageSource(t, `{"data":[`+deep+`],"more":true,"a":`+strings.TrimSuffix(strings.TrimPrefix(deep, `{"a":`), "}")+`}`,
+		`"root":{"name":"rows","path":"/rows","rows":"data","key":["id"],"project":{"id":"`+restSteps(15)+`.id"},
+		  "pagination":{"cursor_params":{`+restCursorParams(8, restSteps(16))+`},"has_more":"more"}}`)
+	s, err := parseRESTSettings(src.Settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := kind.read(src, s)
+	page, err := r.page(t.Context(), s.Root, s.Root.Path, 1, nil, func(restRow) error { return nil })
+	if err != nil || page.rows != 1 || len(page.cursor) != 8 || page.cursor.Get("c7") != "next" {
+		t.Fatalf("page = %+v, %v", page, err)
 	}
 }
 
@@ -242,6 +284,56 @@ func TestRESTDiscoveryBoundsAPage(t *testing.T) {
 	d, err := kind.Discover(t.Context(), src)
 	if err != nil || len(d.Tables[0].Columns) != 1 {
 		t.Fatalf("a page of small rows: %v, %v", d.Tables, err)
+	}
+}
+
+// Someone who leaves a test, or a sync that stops, ends its work within a page.
+func TestRESTPageStopsWhenCancelled(t *testing.T) {
+	kind, src := restPageSource(t, `{"data":[{"id":1},{"id":2},{"id":3}],"next":null}`,
+		`"root":{"name":"rows","path":"/rows","rows":"data","key":["id"],"cursor_path":"next","cursor_param":"c"}`)
+	s, err := parseRESTSettings(src.Settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := kind.read(src, s)
+	ctx, cancel := context.WithCancel(t.Context())
+	rows := 0
+	if _, err := r.page(ctx, s.Root, s.Root.Path, 1, nil, func(restRow) error {
+		rows++
+		cancel()
+		return nil
+	}); !errors.Is(err, context.Canceled) || rows != 1 {
+		t.Fatalf("page = %v after %d rows, want it cancelled after 1", err, rows)
+	}
+	// Between the paths of an answer too.
+	document := gjson.Parse(`{"a":{"b":1},"c":2}`)
+	if at, err := restAt(ctx, document, "a.b", "c"); !errors.Is(err, context.Canceled) || at["c"].Exists() {
+		t.Fatalf("restAt = %v, %v, want it cancelled", at, err)
+	}
+}
+
+// Every path of an answer is found in one pass, each as if it were alone: the
+// first of a field the answer repeats, whatever the later ones hold.
+func TestRESTAtTakesTheFirstOfARepeatedField(t *testing.T) {
+	document := gjson.Parse(`{"data":[{"id":1}],"next":{"id":"a","id":"b"},"next":{"id":"c","at":"d"},
+		"more":false,"m\u006fre":true,"none":null,"text":"t","data":[]}`)
+	want := map[string]string{
+		"": document.Raw, "data": `[{"id":1}]`, "data.0": `{"id":1}`, "data.0.id": "1", "data.1": "", "next.id": `"a"`,
+		"next.at": "", "more": "false", "none": "null", "none.x": "", "text.t": "", "missing": "", "missing.x": "",
+	}
+	at, err := restAt(t.Context(), document, slices.Collect(maps.Keys(want))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, raw := range want {
+		if at[path].Raw != raw {
+			t.Errorf("%q = %s, want %s", path, at[path].Raw, raw)
+		}
+	}
+	for _, document := range []string{`[1]`, `"text"`, `null`, `{}`} {
+		if at, err := restAt(t.Context(), gjson.Parse(document), ""); err != nil || at[""].Raw != document {
+			t.Errorf("the document itself = %s, %v, want %s", at[""].Raw, err, document)
+		}
 	}
 }
 
