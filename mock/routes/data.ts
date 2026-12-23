@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type {
   Connector,
   ConnectorAccount,
@@ -467,6 +468,11 @@ function checkLeftOut(
   stored: readonly string[] = [],
 ): string[] | MockReply {
   if (!leftOut) return [...stored];
+  if (kind === "rest" && leftOut.length)
+    return fail(
+      "INVALID_ARGUMENT",
+      "REST chooses its related tables in its definition",
+    );
   const readable = (d.tables || []).map((t) => t.name),
     listed = new Set([
       ...readable,
@@ -875,6 +881,7 @@ export function queueEventSync(c: StoredConnector) {
 // The field of a kind's config that holds its secret, where a kept one goes
 // back in on an edit; apiKey for any other kind.
 const secretFields: Partial<Record<string, string>> = {
+  rest: "credential",
   postgres: "password",
   mysql: "password",
   sqlserver: "password",
@@ -960,6 +967,17 @@ function responseConfig(
       },
     };
   if ("apollo" in settings) return { apollo: { apiKey: "" } };
+  if ("rest" in settings)
+    // Indented, as rest.go's RESTDefinition writes it.
+    return {
+      rest: {
+        definitionJson: JSON.stringify(
+          JSON.parse(settings.rest.definitionJson || "{}"),
+          null,
+          2,
+        ),
+      },
+    };
   if ("convex" in settings)
     return { convex: { apiKey: "", tables: [], ...settings.convex } };
   if ("shopify" in settings)
@@ -970,6 +988,8 @@ function responseConfig(
         apiKey: "",
       },
     };
+  if ("tripleWhale" in settings)
+    return { tripleWhale: { ...settings.tripleWhale, apiKey: "" } };
   if ("klaviyo" in settings)
     return {
       klaviyo: {
@@ -2181,6 +2201,10 @@ export const dataRoutes: MockRoute[] = [
             const s: Record<string, any> = Object.values(settings)[0] || {};
             // DealHub's token goes to its host alone, whatever its client ID.
             if ("dealhub" in settings) return JSON.stringify([s.host]);
+            if ("rest" in settings) {
+              const { url, auth } = JSON.parse(s.definitionJson);
+              return JSON.stringify([new URL(url).origin, auth]);
+            }
             return JSON.stringify([
               s.workspaceUrl,
               s.deploymentUrl,
@@ -2204,6 +2228,32 @@ export const dataRoutes: MockRoute[] = [
                 : undefined,
             ]);
           };
+          if ("rest" in tested.source.settings && "rest" in c.source.settings) {
+            // Only what doesn't change a row (RESTWindowChanged).
+            const [next, previous] = [tested.source, c.source].map((source) => {
+              const { window, ...rest } = JSON.parse(
+                (source.settings as { rest: { definitionJson: string } }).rest
+                  .definitionJson,
+              );
+              return {
+                windowed: !!window,
+                rows: {
+                  ...rest,
+                  request_limit: 0,
+                  allow_empty: false,
+                  window: { ...window, days: 0 },
+                },
+              };
+            });
+            if (
+              (next!.windowed || previous!.windowed) &&
+              !isDeepStrictEqual(next, previous)
+            )
+              return fail(
+                "INVALID_ARGUMENT",
+                "a REST definition with a window can change only its request_limit, its allow_empty and the window's days; create a new REST connection for anything else",
+              );
+          }
           if (
             kept &&
             target(tested.source.settings) !== target(c.source.settings)

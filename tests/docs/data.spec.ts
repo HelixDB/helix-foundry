@@ -242,12 +242,14 @@ test("data: each connector's form", async ({ page }) => {
     "Amazon S3": "s3",
     "Cal.com": "calcom",
     "Google Workspace": "google",
+    "REST API": "rest",
     "SQL Server": "sqlserver",
     "Microsoft 365": "microsoft365",
     "Power BI": "powerbi",
     "Meta Ads": "meta_ads",
     "Google Ads": "google_ads",
     "Amazon Seller Central": "amazon_seller",
+    "Triple Whale": "triple_whale",
   };
   for (const [kind, fill] of [
     ["WorkOS", { "API key": "sk_live_DocsExample" }],
@@ -272,9 +274,24 @@ test("data: each connector's form", async ({ page }) => {
       "Amazon Seller Central",
       { "LWA client identifier": "amzn1.application-oa2-client.DocsExample" },
     ],
+    [
+      "Triple Whale",
+      {
+        "Shop ID": "example.myshopify.com",
+        "Reporting currency": "USD",
+        "Shop time zone": "America/New_York",
+      },
+    ],
     ["sevdesk", { "API token": "DocsExample" }],
     ["DealHub", { "Client ID": "DocsExampleId" }],
     ["Apollo", { "API key": "DocsExample" }],
+    [
+      "REST API",
+      {
+        "REST definition (JSON)":
+          '{\n  "url": "https://api.example.com",\n  "auth": "bearer",\n  "root": { "name": "tickets", "path": "/v1/tickets", "rows": "data", "key": ["id"] }\n}',
+      },
+    ],
     [
       "Atlassian",
       {

@@ -46,6 +46,8 @@ import {
   canLeaveTablesOut,
   cdcMethod,
   convexHost,
+  restTarget,
+  restWindowed,
   exclusionChoices,
   exclusionProblem,
   leftOutTables,
@@ -164,6 +166,7 @@ const keyFields: Record<
   | "granola"
   | "attio"
   | "hubspot"
+  | "triple_whale"
   | "sevdesk"
   | "apollo",
   [label: string, placeholder: string]
@@ -175,6 +178,7 @@ const keyFields: Record<
   granola: ["API key", "grn_…"],
   attio: ["Access token", "64 characters"],
   hubspot: ["Service key or access token", "pat-na1-…"],
+  triple_whale: ["API key", "From Data › APIs"],
   sevdesk: ["API token", "32 hexadecimal characters"],
   apollo: ["API key", "A scoped key, not a master key"],
 };
@@ -655,6 +659,12 @@ export function ConnectionForm({
       !!storedConvex &&
       convexHost(form.deploymentUrl) !==
         convexHost(storedConvex.deploymentUrl || "");
+  const restMoved =
+    form.kind === "rest" &&
+    stored &&
+    "rest" in stored &&
+    JSON.stringify(restTarget(form.definitionJson)) !==
+      JSON.stringify(restTarget(stored.rest.definitionJson || ""));
   // A Shopify secret is one app's on one store: another store or app takes
   // its own.
   const storedShopify =
@@ -694,6 +704,7 @@ export function ConnectionForm({
       (form.kind === "slack" && storedApp) ||
       databricksMoved ||
       convexMoved ||
+      restMoved ||
       shopifyMoved ||
       amazonMoved,
     // An OAuth grant's parts go together: once one is set, all are needed.
@@ -770,6 +781,7 @@ export function ConnectionForm({
           form.kind === "granola" ||
           form.kind === "attio" ||
           form.kind === "hubspot" ||
+          form.kind === "triple_whale" ||
           form.kind === "sevdesk" ||
           form.kind === "apollo") &&
           !noKey && (
@@ -1134,6 +1146,59 @@ export function ConnectionForm({
                 value={form.historyDays}
                 onChange={(e) => update("historyDays", e.target.value)}
               />
+            </label>
+          </>
+        )}
+        {form.kind === "triple_whale" && (
+          <>
+            <label>
+              Shop ID
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                value={form.shopId}
+                placeholder="example.myshopify.com"
+                onChange={(e) => update("shopId", e.target.value)}
+              />
+              <small className="muted">
+                In Triple Whale’s address, after shop-id=.
+              </small>
+            </label>
+            <label>
+              Reporting currency
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={3}
+                value={form.currency}
+                placeholder="USD"
+                onChange={(e) => update("currency", e.target.value)}
+              />
+            </label>
+            <label>
+              Shop time zone
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                value={form.timezone}
+                placeholder="America/New_York"
+                onChange={(e) => update("timezone", e.target.value)}
+              />
+            </label>
+            <label>
+              History start (optional)
+              <input
+                type="date"
+                min="2000-01-01"
+                value={form.historyStart}
+                onChange={(e) => update("historyStart", e.target.value)}
+              />
+              <small className="muted">
+                Leave blank for a year before today.
+              </small>
             </label>
           </>
         )}
@@ -2157,6 +2222,48 @@ export function ConnectionForm({
             onChange={change}
           />
         )}
+        {form.kind === "rest" && (
+          <>
+            <label className="span2">
+              REST definition (JSON)
+              <textarea
+                rows={10}
+                autoComplete="off"
+                spellCheck={false}
+                required
+                placeholder={
+                  '{"url":"https://api.example.com","auth":"bearer","root":{"name":"tickets","path":"/tickets","rows":"data","key":["id"]}}'
+                }
+                value={form.definitionJson}
+                onChange={(e) => update("definitionJson", e.target.value)}
+              />
+              <small className="muted">
+                {stored &&
+                "rest" in stored &&
+                restWindowed(stored.rest.definitionJson || "")
+                  ? "This definition has a window, so only its request_limit, its allow_empty and the window’s days can change. For anything else, make a new connection."
+                  : "The guide has an example to start from. Never put a credential here."}
+              </small>
+            </label>
+            <label className="span2">
+              Read-only credential
+              <input
+                type="password"
+                autoComplete="new-password"
+                required={!!credentialRequired}
+                placeholder={
+                  secretHint && !restMoved
+                    ? "Leave blank to keep the stored credential"
+                    : "Bearer token or username:password"
+                }
+                {...keyFocus}
+                value={form.apiKey}
+                onChange={(e) => update("apiKey", e.target.value)}
+              />
+            </label>
+          </>
+        )}
+
         {form.kind === "convex" && (
           <>
             <label className="span2">
@@ -3390,7 +3497,9 @@ export function ConnectionForm({
             <div className="table-selection">
               {leftOutChoices.map((name) => {
                 const t = tables.find((t) => t.name === name),
-                  held = connector?.tables?.find((t) => t.name === name);
+                  held = connector?.tables?.find((t) => t.name === name),
+                  // What the source counts, where it does (Triple Whale's).
+                  rows = discovered && t && tableRows(t, discovered.maxRows);
                 return (
                   <div
                     className={
@@ -3413,7 +3522,13 @@ export function ConnectionForm({
                             : held
                               ? `${Number(held.rowCount || 0).toLocaleString()} rows stored`
                               : "Left out"}
+                          {rows && !rows.over && ` · ${rows.text}`}
                         </small>
+                        {rows?.over && !leftOut.has(name) && (
+                          <small className="dc-problem">
+                            {rows.text}. A sync that includes it fails.
+                          </small>
+                        )}
                       </span>
                     </label>
                     {!!t?.preview?.length && <FileTableDetails table={t} />}

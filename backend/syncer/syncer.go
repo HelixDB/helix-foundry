@@ -1003,6 +1003,9 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			}
 			open = append(open, w)
 			writers[table.Name] = &passWriter{Writer: w, table: table.Name, key: table.PrimaryKey, progress: r.progress}
+			if table.Learned {
+				writers[table.Name].keptColumns = map[string]bool{}
+			}
 			rows[table.Name] = writers[table.Name]
 			if err := r.docs.begin(ctx, table.Name, readingFull); err != nil {
 				return err
@@ -1071,6 +1074,9 @@ type passWriter struct {
 	keptKeys map[[16]byte]struct{}
 	keptDone bool
 	keptErr  error
+	// keptColumns are the columns of those rows, for a table whose columns
+	// are known only from its rows (connector.Table.Learned); nil for others.
+	keptColumns map[string]bool
 	// progress notes each row the source gave (run.progress).
 	progress *progress
 }
@@ -1321,6 +1327,16 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 			columns = append(columns, connector.Column{Name: name})
 		}
 	}
+	if len(pw.keptColumns) > 0 {
+		for _, c := range columns {
+			delete(pw.keptColumns, c.Name)
+		}
+		columns = slices.Clone(columns)
+		for name := range pw.keptColumns {
+			columns = append(columns, connector.Column{Name: name})
+		}
+		slices.SortFunc(columns, func(a, b connector.Column) int { return strings.Compare(a.Name, b.Name) })
+	}
 	reconciled := s.now()
 	row := &model.ConnectorTable{
 		ID: id.New(), ConnectorID: r.sync.ConnectorID, WorkspaceID: r.sync.WorkspaceID, TableName: table.Name,
@@ -1400,7 +1416,14 @@ func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) erro
 		return retryable(fmt.Errorf("read the previous snapshot of %s: %w", table, err))
 	}
 	defer func() { _ = os.Remove(prevPath) }() // best-effort: scratch file
-	kept := func(fields map[string]json.RawMessage) { r.docs.keep(table, fields) }
+	kept := func(fields map[string]json.RawMessage) {
+		r.docs.keep(table, fields)
+		if pw.keptColumns != nil {
+			for name := range fields {
+				pw.keptColumns[name] = true
+			}
+		}
+	}
 	if pw.written != nil {
 		pw.keptKeys = map[[16]byte]struct{}{}
 		err = snapshot.KeepIf(prevPath, pw.key, pw.Writer, func(k [16]byte, fields map[string]json.RawMessage) (bool, error) {
