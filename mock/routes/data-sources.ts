@@ -8089,6 +8089,7 @@ const klaviyoObjects = [
       "metric_id",
       "message_id",
       "month",
+      "metric_month",
       "grouping",
       "count",
       "sum_value",
