@@ -630,6 +630,21 @@ func TestConnectorTables(t *testing.T) {
 		assert.Len(t, others, 1, "another connector's tables are left alone")
 	})
 
+	// The pairs either collation takes as one (utf8mb4_unicode_ci here,
+	// utf8mb4_0900_ai_ci where that is the database's), and none it holds apart.
+	t.Run("tells the names it can't hold together", func(t *testing.T) {
+		db := newStore(t)
+		names := []string{"Users", "cafe", "strasse", "orders", "order_items", "orderitems", "café", "users", "straße", "USERS", "orders", `it's "?" \\`}
+		twins, err := db.ConnectorTableTwins(context.Background(), names)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"café": "cafe", "users": "Users", "USERS": "Users", "straße": "strasse"}, twins)
+		for _, names := range [][]string{nil, {"orders"}} {
+			twins, err := db.ConnectorTableTwins(context.Background(), names)
+			require.NoError(t, err)
+			assert.Empty(t, twins)
+		}
+	})
+
 	// MySQL matches table names whatever their case and accents, so a table
 	// under another spelling meets the old one's row. It is a rename all the
 	// same: a load finds a table by its exact name (model.TableSourceID).

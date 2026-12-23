@@ -57,6 +57,7 @@ type store interface {
 	WorkspaceDeleting(ctx context.Context, id string) (bool, error)
 	GetConnector(ctx context.Context, workspaceID, id string) (*model.Connector, error)
 	ListConnectorTables(ctx context.Context, workspaceID, connectorID string) ([]*model.ConnectorTable, error)
+	ConnectorTableTwins(ctx context.Context, names []string) (map[string]string, error)
 	UpsertConnectorTable(ctx context.Context, t *model.ConnectorTable, batch *model.ConnectorChangeBatch, workerID string) error
 	TouchConnectorTable(ctx context.Context, connectorID, table, syncID string, reconciled bool, workerID string) error
 	SetConnectorTableReconciled(ctx context.Context, connectorID, table, syncID string, at *time.Time, workerID string) error
@@ -218,7 +219,7 @@ const releaseTimeout = 30 * time.Second
 //     Re-discover with it, which also proves it still works.
 //     A table in scope (chosen, or synced before when none is chosen) that the
 //     source now cannot read fails rather than vanishing, alone (failTable),
-//     as does one named as another it reads but for case.
+//     as does one whose name MySQL takes as another's it reads.
 //  4. Read in full or read changes (readMode); in full when a stream
 //     catches up on what a paused sync skipped (Allowances). A full read
 //     compares each table with its snapshot; a change read merges into it,
@@ -401,29 +402,33 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			}
 		}
 	}
-	// connector_tables takes names that differ by case alone as one, so of a
-	// source's tables named so (PostgreSQL's "Users" and "users") a connection
-	// holds one, the one it holds already or else the first listed, and each
-	// other fails alone: written too, it would take the held one's place.
-	held := map[string]string{}
-	for _, name := range r.synced { // the stored tables kept above
-		held[strings.ToLower(name)] = name
-	}
-	for _, t := range tables {
-		if name := strings.ToLower(t.Name); held[name] == "" || previous[t.Name] != nil {
-			held[name] = t.Name
+	// connector_tables takes some names spelled differently as one
+	// (ConnectorTableTwins), so of a source's tables named so (PostgreSQL's
+	// "Users" and "users") a connection holds one, the one it holds already or
+	// else the first listed, and each other fails alone: written too, it would
+	// take the held one's place.
+	names := slices.Clone(r.synced) // the stored tables kept above
+	for _, held := range []bool{true, false} {
+		for _, t := range tables {
+			if (previous[t.Name] != nil) == held {
+				names = append(names, t.Name)
+			}
 		}
 	}
+	twins, err := s.DB.ConnectorTableTwins(ctx, names)
+	if err != nil {
+		return res, retryable(err)
+	}
 	for _, t := range tables {
-		if name := held[strings.ToLower(t.Name)]; name != t.Name {
+		if held, ok := twins[t.Name]; ok {
 			if err := r.failTable(ctx, &tableFailure{table: t.Name, cause: tableUnreadable, message: fmt.Sprintf(
-				"table %s can't be synced: its name differs from table %s's by case alone, and a connection holds only one of them; leave one out",
-				t.Name, name)}); err != nil {
+				"table %s can't be synced: its name differs from table %s's by no more than case, accents or symbols, and a connection holds only one of them; leave one out",
+				t.Name, held)}); err != nil {
 				return res, err
 			}
 		}
 	}
-	tables = slices.DeleteFunc(tables, func(t connector.Table) bool { return held[strings.ToLower(t.Name)] != t.Name })
+	tables = slices.DeleteFunc(tables, func(t connector.Table) bool { _, twin := twins[t.Name]; return twin })
 	inScope := len(tables) + len(r.failed) + waiting
 	if r.docs, err = r.openDocuments(ctx, tables); err != nil {
 		return res, err

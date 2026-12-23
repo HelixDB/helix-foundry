@@ -556,6 +556,36 @@ WHERE workspace_id=? AND sync_id=? AND kind<>'drop' ORDER BY table_name`, worksp
 	return out, rows.Err()
 }
 
+// ConnectorTableTwins returns each of names that connector_tables can't hold
+// beside an earlier one, spelled otherwise, with that earlier one. Its
+// unique key takes names that differ by case or accents alone as one, and
+// some that differ by more, depending on the collation the database was
+// made with (ß and ss, or under utf8mb4_unicode_ci any two emoji), so MySQL
+// says which: in the union, names take table_name's collation.
+func (s *mysqlDB) ConnectorTableTwins(ctx context.Context, names []string) (map[string]string, error) {
+	var union strings.Builder
+	for i := range names {
+		fmt.Fprintf(&union, " UNION ALL SELECT %d, ?", i)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT place, MIN(place) OVER (PARTITION BY name) FROM (
+  SELECT 0 AS place, table_name AS name FROM connector_tables WHERE FALSE`+union.String()+`) n`, toAnySlice(names)...)
+	if err != nil {
+		return nil, fmt.Errorf("compare connector table names: %w", err)
+	}
+	defer rows.Close()
+	twins := map[string]string{}
+	for rows.Next() {
+		var place, first int
+		if err := rows.Scan(&place, &first); err != nil {
+			return nil, fmt.Errorf("scan connector table names: %w", err)
+		}
+		if names[place] != names[first] {
+			twins[names[place]] = names[first]
+		}
+	}
+	return twins, rows.Err()
+}
+
 // UpsertConnectorTable points the table at its newest snapshot, only while
 // workerID still holds t.SyncID's lease and the connector is live;
 // ErrNotFound means it lost the lease or the connector is deleted. It holds
@@ -564,9 +594,9 @@ WHERE workspace_id=? AND sync_id=? AND kind<>'drop' ORDER BY table_name`, worksp
 // replaced for the sweep and, with a batch, the table's next change batch,
 // setting batch.Seq and t.ChangeSeq.
 //
-// Its unique key takes names that differ by case or accents alone as one, so
-// a table under another spelling of its name (Tickets renamed tickets) meets
-// the old name's row. Every other reader goes by the exact name, which loads
+// A table under another spelling of its name (Tickets renamed tickets) meets
+// the old name's row, as the two are one to the unique key
+// (ConnectorTableTwins). Every other reader goes by the exact name, which loads
 // also hash into the table's source id, so it is a rename as any other: the
 // old name is dropped as PruneConnectorTables drops it, in the same write
 // since both rows can't be held at once, and the new one starts afresh, its

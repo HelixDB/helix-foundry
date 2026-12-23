@@ -170,6 +170,17 @@ func (m *memoryStore) ListConnectorTables(context.Context, string, string) ([]*m
 	return out, nil
 }
 
+// ConnectorTableTwins folds case alone, of what MySQL's collation does.
+func (m *memoryStore) ConnectorTableTwins(_ context.Context, names []string) (map[string]string, error) {
+	twins := map[string]string{}
+	for i, name := range names {
+		if first := names[slices.IndexFunc(names[:i+1], func(n string) bool { return strings.EqualFold(n, name) })]; first != name {
+			twins[name] = first
+		}
+	}
+	return twins, m.failStep("twins")
+}
+
 func (m *memoryStore) UpsertConnectorTable(_ context.Context, t *model.ConnectorTable, batch *model.ConnectorChangeBatch, workerID string) error {
 	if workerID != m.leaseOwner {
 		return foundrystore.ErrNotFound
@@ -834,7 +845,7 @@ func TestSyncerUnavailableTables(t *testing.T) {
 		run := func(f fixture, id, refused, holds string) {
 			t.Helper()
 			_, err := f.syncer.Run(context.Background(), newSync(id))
-			want := fmt.Sprintf("table %s can't be synced: its name differs from table %s's by case alone, and a connection holds only one of them; leave one out; the other tables synced", refused, holds)
+			want := fmt.Sprintf("table %s can't be synced: its name differs from table %s's by no more than case, accents or symbols, and a connection holds only one of them; leave one out; the other tables synced", refused, holds)
 			if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || fl.Message != want {
 				t.Fatalf("%s: failure = %+v", id, fl)
 			}
