@@ -44,6 +44,8 @@ type sevdeskAccount struct {
 	one map[string]map[string]any
 	// limited and failing answer the next requests 429 and 500.
 	limited, failing int
+	// nullBalance answers every balance null.
+	nullBalance bool
 	// before runs before each list answer, under the lock: a test edits the
 	// account mid-read there.
 	before func(path string, query url.Values)
@@ -142,6 +144,10 @@ func (a *sevdeskAccount) serve() string {
 					f, _ := strconv.ParseFloat(fmt.Sprint(row["amount"]), 64)
 					sum += f
 				}
+			}
+			if a.nullBalance {
+				answer(http.StatusOK, map[string]any{"objects": nil})
+				return
 			}
 			answer(http.StatusOK, map[string]any{"objects": strconv.FormatFloat(sum, 'f', -1, 64)})
 			return
@@ -611,6 +617,84 @@ func TestSevdeskDiscover(t *testing.T) {
 		}
 		if _, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"tables":1}`)}); err == nil {
 			t.Fatal("read settings it doesn't know")
+		}
+	})
+	t.Run("a late list that gives no answer is unavailable for now, and recorded nowhere", func(t *testing.T) {
+		balance := "/CheckAccount/1/getBalanceAtDate"
+		for name, tc := range map[string]struct {
+			path   string
+			status int
+			before func(a *sevdeskAccount)
+			table  string
+			reason string
+		}{
+			"a balance answering 500":  {path: balance, status: 500, table: "check_account_balances", reason: "sevdesk failed to answer; Helix will retry"},
+			"a balance answering 404":  {path: balance, status: 404, table: "check_account_balances", reason: "sevdesk answered HTTP 404 for a check account's balance; try again"},
+			"a balance answering null": {path: balance, table: "check_account_balances", reason: "its source gave no answer Helix could read; Helix will read it again"},
+			"documents answering 500":  {path: "/Document", status: 500, table: "documents", reason: "sevdesk failed to answer; Helix will retry"},
+			"rules answering 404":      {path: "/PrivateTransactionRule", status: 404, table: "private_transaction_rules", reason: "sevdesk answered HTTP 404 for /PrivateTransactionRule; try again"},
+		} {
+			for _, sync := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, sync %v", name, sync), func(t *testing.T) {
+					a := newSevdeskAccount(t)
+					sevdeskEveryList(a)
+					if a.status[tc.path] = tc.status; tc.status == 0 {
+						a.nullBalance = true
+					}
+					src := Source{Secret: sevdeskTestToken}
+					if sync {
+						src.ForSync, src.Settings = true, json.RawMessage(`{"unreadable":{"parts":"may not read parts"}}`)
+					}
+					d, err := sevdeskTestKind(t, a.serve()).Discover(ctx, src)
+					if err != nil {
+						t.Fatal(err)
+					}
+					want := []Unavailable{{tc.table, tc.reason}}
+					if sync {
+						want = append(want, Unavailable{"parts", "may not read parts"})
+					}
+					if !slices.Equal(d.Unavailable, want) || !slices.Equal(d.Passing, []string{tc.table}) {
+						t.Fatalf("unavailable = %v, passing %v", d.Unavailable, d.Passing)
+					}
+					var settings SevdeskSettings
+					if err := json.Unmarshal(d.Settings, &settings); err != nil || len(settings.Unreadable) != len(want)-1 {
+						t.Fatalf("settings = %s, %v", d.Settings, err)
+					}
+					if n := a.requests(tc.path); tc.status == 500 && n != 1+sevdeskServerRetries {
+						t.Fatalf("asked %s %d times", tc.path, n)
+					}
+				})
+			}
+		}
+	})
+	t.Run("an outage asks each late list after the first once, and a rate limit or a rejected token fails", func(t *testing.T) {
+		a := newSevdeskAccount(t)
+		sevdeskEveryList(a)
+		for _, t := range sevdeskTables {
+			if t.late && t.read != sevdeskBalances {
+				a.status[t.path] = http.StatusBadGateway
+			}
+		}
+		k := sevdeskTestKind(t, a.serve())
+		src := Source{Secret: sevdeskTestToken, ForSync: true, Settings: json.RawMessage(`{"unreadable":{"parts":"may not read parts"}}`)}
+		d, err := k.Discover(ctx, src)
+		if err != nil || len(d.Passing) != len(a.status) {
+			t.Fatalf("passing %v, %v", d.Passing, err)
+		}
+		asked := 0
+		for path := range a.status {
+			asked += a.requests(path)
+		}
+		if asked != len(a.status)+sevdeskServerRetries {
+			t.Fatalf("%d requests that failed, of %d lists", asked, len(a.status))
+		}
+		for _, status := range []int{http.StatusUnauthorized, http.StatusTooManyRequests} {
+			a = newSevdeskAccount(t)
+			sevdeskEveryList(a)
+			a.status["/Document"] = status
+			if _, err := sevdeskTestKind(t, a.serve()).Discover(ctx, src); err == nil {
+				t.Fatalf("HTTP %d passed", status)
+			}
 		}
 	})
 	t.Run("an official list answering an error fails the test", func(t *testing.T) {
@@ -1306,6 +1390,13 @@ func TestSevdeskBalances(t *testing.T) {
 	})
 }
 
+// brokenSink takes no row.
+type brokenSink struct{ rowSink }
+
+var errBrokenSink = errors.New("disk full")
+
+func (brokenSink) Write(map[string]any) error { return errBrokenSink }
+
 func TestSevdeskReferenced(t *testing.T) {
 	position := func(id int, fields map[string]any) map[string]any {
 		return sevdeskDoc("VoucherPos", id, 1_700_000_000, 1_700_000_000, fields)
@@ -1359,12 +1450,46 @@ func TestSevdeskReferenced(t *testing.T) {
 		}
 	})
 
-	t.Run("an account the token may not read fails the sync", func(t *testing.T) {
+	t.Run("an account the token may not read, or a failing one, fails its table alone", func(t *testing.T) {
 		a := account(t)
-		a.status["/AccountDatev/20"] = http.StatusForbidden
+		a.status["/AccountDatev/20"], a.status["/AccountingType/6"] = http.StatusForbidden, http.StatusInternalServerError
 		k := sevdeskTestKind(t, a.serve())
-		if _, err := sync(t, k, "datev_accounts", ""); err == nil || !strings.Contains(err.Error(), "may not read datev accounts") {
-			t.Fatalf("a forbidden account: %v", err)
+		for table, want := range map[string]string{"datev_accounts": "may not read datev accounts", "accounting_types": "sevdesk failed to answer"} {
+			var limit *TableLimitError
+			if _, err := sync(t, k, table, ""); !errors.As(err, &limit) || !limit.Passing || !strings.Contains(limit.Message, want) {
+				t.Fatalf("%s: %v", table, err)
+			}
+		}
+		// The list itself was synced before: its failure is the sync's.
+		a.status["/AccountingType"] = http.StatusInternalServerError
+		var limit *TableLimitError
+		if _, err := sync(t, k, "accounting_types", ""); err == nil || errors.As(err, &limit) {
+			t.Fatalf("the list: %v", err)
+		}
+	})
+
+	t.Run("a late list that fails fails alone, but not a rejected token, an ended read or a writer", func(t *testing.T) {
+		a := account(t)
+		a.put("/Document", sevdeskDoc("Document", 1, 1_700_000_000, 1_700_000_000, nil))
+		a.status["/Document"] = http.StatusConflict
+		k := sevdeskTestKind(t, a.serve())
+		var limit *TableLimitError
+		if _, err := sync(t, k, "documents", ""); !errors.As(err, &limit) || !limit.Passing {
+			t.Fatalf("a refused list: %v", err)
+		}
+		var auth *AuthError
+		a.status["/Document"] = http.StatusUnauthorized
+		if _, err := sync(t, k, "documents", ""); !errors.As(err, &auth) {
+			t.Fatalf("a rejected token: %v", err)
+		}
+		delete(a.status, "/Document")
+		ended, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := k.Sync(ended, Source{Secret: sevdeskTestToken}, Table{Name: "documents"}, &rowSink{}); !errors.Is(err, context.Canceled) || errors.As(err, &limit) {
+			t.Fatalf("an ended read: %v", err)
+		}
+		if _, err := k.Sync(context.Background(), Source{Secret: sevdeskTestToken}, Table{Name: "documents"}, &brokenSink{}); !errors.Is(err, errBrokenSink) || errors.As(err, &limit) {
+			t.Fatalf("a writer that broke: %v", err)
 		}
 	})
 }

@@ -30,6 +30,8 @@ type sevdeskBooks struct {
 	asked []string
 	// refuse answers a list's path with its status instead.
 	refuse map[string]int
+	// answers are paths' objects that are no list.
+	answers map[string]any
 }
 
 // sevdeskSettings record every table but contacts, invoices and their
@@ -93,6 +95,10 @@ func (b *sevdeskBooks) serve(t *testing.T) string {
 		if status := b.refuse[r.URL.Path]; status != 0 {
 			w.WriteHeader(status)
 			answer(map[string]any{"error": map[string]any{"message": "refused"}})
+			return
+		}
+		if objects, ok := b.answers[r.URL.Path]; ok {
+			answer(map[string]any{"objects": objects})
 			return
 		}
 		rows, ok := b.lists[r.URL.Path]
@@ -467,6 +473,73 @@ func TestSevdeskTaxRulesOfRecordedSettings(t *testing.T) {
 			}
 			if n := taxRuleAsks(b); n != 1 {
 				t.Fatalf("asked /TaxRule %d times", n)
+			}
+		})
+	}
+}
+
+// TestSevdeskBalanceWithoutAnswer syncs a connector whose settings a test
+// recorded before balances existed, while sevdesk gives none: the tables it
+// synced before sync as they did, and the balances join once sevdesk
+// answers and keep their rows when it stops again. Nothing is recorded.
+func TestSevdeskBalanceWithoutAnswer(t *testing.T) {
+	const balance = "/CheckAccount/3/getBalanceAtDate"
+	long := time.Date(2024, time.March, 1, 9, 0, 0, 0, time.FixedZone("CET", 3600))
+	for name, c := range map[string]struct {
+		status  int
+		objects any
+	}{"500": {status: http.StatusInternalServerError}, "404": {status: http.StatusNotFound}, "null": {}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := &sevdeskBooks{lists: map[string][]map[string]any{}, refuse: map[string]int{}, answers: map[string]any{}}
+			b.put("/Contact", sevdeskRecord("Contact", 5, long, long, map[string]any{"name": "Acme GmbH"}))
+			b.put("/Invoice", sevdeskRecord("Invoice", 101, long, long, map[string]any{"status": "200"}))
+			b.put("/InvoicePos", sevdeskRecord("InvoicePos", 201, long, long, map[string]any{"invoice": map[string]any{"id": "101", "objectName": "Invoice"}}))
+			b.put("/CheckAccount", sevdeskRecord("CheckAccount", 3, long, long, map[string]any{"currency": "EUR"}))
+			b.lists["/CheckAccountTransaction"] = nil
+			fail := func(on bool) {
+				b.mu.Lock()
+				defer b.mu.Unlock()
+				if b.refuse[balance], b.answers[balance] = c.status, c.objects; !on {
+					b.refuse[balance], b.answers[balance] = 0, "12.5"
+				}
+			}
+			var s connector.SevdeskSettings
+			if err := json.Unmarshal([]byte(sevdeskSettings(t)), &s); err != nil {
+				t.Fatal(err)
+			}
+			delete(s.Unreadable, "check_account_balances")
+			settings, err := json.Marshal(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := sevdeskFixtureOf(t, "pro", string(settings), b)
+			old := []string{"contacts", "invoice_positions", "invoices"}
+
+			fail(true)
+			for _, id := range []string{"sync-1", "sync-2"} {
+				if f.run(t, id); !slices.Equal(slices.Sorted(maps.Keys(f.store.tables)), old) {
+					t.Fatalf("%s: tables = %v", id, slices.Sorted(maps.Keys(f.store.tables)))
+				}
+			}
+			fail(false)
+			if f.run(t, "sync-3"); len(f.store.tables) != len(old)+1 || len(f.snapshotRows(t, "check_account_balances")) != 1 {
+				t.Fatalf("tables = %v", slices.Sorted(maps.Keys(f.store.tables)))
+			}
+			fail(true)
+			_, err = f.syncer.Run(context.Background(), newSync("sync-4"))
+			if fl := failure(t, err); !fl.TablesFailed || fl.Permanent || !strings.HasPrefix(fl.Message, "table check_account_balances can't be synced: ") {
+				t.Fatalf("%+v", fl)
+			}
+			if len(f.snapshotRows(t, "check_account_balances")) != 1 {
+				t.Fatal("the balances lost their rows")
+			}
+
+			// The only table synced: the outage is retried, not the connection paused.
+			f = sevdeskFixtureOf(t, "pro", `{"tables":["check_account_balances"],"unreadable":{"parts":"no"}}`, b)
+			_, err = f.syncer.Run(context.Background(), newSync("sync-1"))
+			if fl := failure(t, err); fl.TablesFailed || fl.Permanent {
+				t.Fatalf("%+v", fl)
 			}
 		})
 	}

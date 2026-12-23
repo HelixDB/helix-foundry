@@ -2,6 +2,7 @@ package connector
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -148,7 +149,10 @@ const (
 // nothing of: a sync of recorded settings that don't name it asks it for
 // one row first, so a list sevdesk refuses this account is unavailable, not
 // a failure of the whole sync. Settings say nothing of a readable table
-// either, so such a sync asks it each time: one request more.
+// either, so such a sync asks it each time: one request more. A connection
+// synced without it before, so nothing else waits for it: one sevdesk gives
+// no answer for fails alone (tableAlone), when it is asked and when it is
+// read.
 type sevdeskTable struct {
 	name, path  string
 	query       url.Values
@@ -345,8 +349,10 @@ const (
 // one sevdesk no longer serves, is unavailable, and the settings returned
 // record them beside the choice. A sync of recorded settings asks only the
 // late lists they don't name, for one row, and records what it found for
-// that sync alone (the syncer stores no settings). Accounts and tax rules
-// are unavailable on bookkeeping system 1.0, which a test warns of.
+// that sync alone (the syncer stores no settings). A late list that gives no
+// answer (oneTables) is unavailable for now, which says nothing lasting of
+// the token, so no settings record it. Accounts and tax rules are
+// unavailable on bookkeeping system 1.0, which a test warns of.
 func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	settings, err := sevdeskSettingsOf(src.Settings)
 	if err != nil {
@@ -365,6 +371,8 @@ func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	if probe {
 		unreadable = map[string]string{}
 	}
+	// unanswered are why the late lists that gave no answer didn't.
+	unanswered := map[string]string{}
 	limit := 5
 	if src.ForSync {
 		limit = 1
@@ -376,7 +384,13 @@ func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		}
 		asked = true
 		rows, reason, err := c.probe(ctx, t, limit)
+		noAnswer, alone := oneTables(ctx, err)
 		switch {
+		// A rate limit is the token's, so every list's.
+		case alone && t.late && !errors.Is(err, errSevdeskLimited):
+			// sevdesk may be down: the lists after this one are asked once each.
+			c.serverRetries = 0
+			unanswered[t.name] = noAnswer
 		case err != nil:
 			return Discovery{}, err
 		case reason != "":
@@ -394,7 +408,7 @@ func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		if t, _ := sevdeskTableNamed(name); legacy && t.system2 != "" {
 			return t.system2
 		}
-		return unreadable[name]
+		return cmp.Or(unreadable[name], unanswered[name])
 	}
 	d := saasDiscovery(objects, func(name string) bool {
 		_, out := unreadable[name]
@@ -402,6 +416,9 @@ func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	}, sevdeskForeignKeys)
 	for i, u := range d.Unavailable {
 		d.Unavailable[i].Reason = why(u.Name)
+		if unanswered[u.Name] != "" {
+			d.Passing = append(d.Passing, u.Name)
+		}
 	}
 	for i := range d.Tables {
 		if t, _ := sevdeskTableNamed(d.Tables[i].Name); strings.Contains(t.key, ",") {
@@ -431,24 +448,30 @@ func (k *sevdeskKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 	if err != nil {
 		return table, err
 	}
-	r := k.client(src).reader(t, w.Write)
-	if err := r.all(ctx); err != nil {
-		return table, err
-	}
-	if err := r.referenced(ctx, settings); err != nil {
-		return table, err
+	var stopped error // the writer's own failure, which is no answer of sevdesk's
+	r := k.client(src).reader(t, func(row map[string]any) error {
+		stopped = w.Write(row)
+		return stopped
+	})
+	alone := t.late
+	if err = r.all(ctx); err == nil {
+		// Rows beyond the list are the table's own extra, late or not.
+		alone, err = true, r.referenced(ctx, settings)
 	}
 	// Discover found rows here this sync; none now is a read gone wrong.
-	if t.fixed != "" && len(r.seen) == 0 {
-		return table, refused(fmt.Errorf("%s listed no rows", t.path), "sevdesk listed no %s; Helix will read them again", t.fixed)
+	if err == nil && t.fixed != "" && len(r.seen) == 0 {
+		err = refused(fmt.Errorf("%s listed no rows", t.path), "sevdesk listed no %s; Helix will read them again", t.fixed)
 	}
-	return table, nil
+	if alone && stopped == nil {
+		err = tableAlone(ctx, t.name, err)
+	}
+	return table, err
 }
 
 // client is a read of src's token, paced with every other read of it.
 func (k *sevdeskKind) client(src Source) *sevdeskClient {
 	key := strings.TrimSpace(src.Secret)
-	return &sevdeskClient{base: k.base, http: k.http, key: key, pace: k.pace(key)}
+	return &sevdeskClient{base: k.base, http: k.http, key: key, pace: k.pace(key), serverRetries: sevdeskServerRetries}
 }
 
 // pace is key's limiter, shared by every read of the key in this process
@@ -479,13 +502,19 @@ type sevdeskClient struct {
 	base, key string
 	http      *http.Client
 	pace      *rate.Limiter
+	// serverRetries is how often it asks a server error again.
+	serverRetries int
 }
+
+// errSevdeskLimited marks the refusal of a request sevdesk's rate limit
+// stopped.
+var errSevdeskLimited = errors.New("sevdesk limits the token's requests")
 
 // get sends one paced GET. A rejected token is an AuthError; a rate limit
 // is waited out (all of its Retry-After, else retryBackoff's doubling) up to
 // maxRetries times unless longWait says it asks too long, and then refused
-// with when it lifts; a server error is asked again sevdeskServerRetries
-// times, since sevdesk may block a token for the errors it causes. Any
+// with when it lifts; a server error is asked again serverRetries times,
+// since sevdesk may block a token for the errors it causes. Any
 // other answer comes back as it is.
 func (c *sevdeskClient) get(ctx context.Context, path string, query url.Values) (int, []byte, error) {
 	target := c.base + path
@@ -493,7 +522,7 @@ func (c *sevdeskClient) get(ctx context.Context, path string, query url.Values) 
 		target += "?" + query.Encode()
 	}
 	for attempt := 0; ; attempt++ {
-		if err := c.pace.Wait(ctx); err != nil {
+		if err := awaitTurn(ctx, c.pace); err != nil {
 			return 0, nil, err
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
@@ -521,10 +550,10 @@ func (c *sevdeskClient) get(ctx context.Context, path string, query url.Values) 
 			return 0, nil, rejectedCredential("sevdesk", nil, "sevdesk rejected the API token; copy the current one from Erweiterungen › API")
 		case status == http.StatusTooManyRequests:
 			if attempt >= maxRetries || longWait(ctx, retryAfter) {
-				return 0, nil, refused(rateLimitOf(res.Header), "sevdesk is limiting requests; Helix will try again when it allows more")
+				return 0, nil, refused(errors.Join(errSevdeskLimited, rateLimitOf(res.Header)), "sevdesk is limiting requests; Helix will try again when it allows more")
 			}
 		case status >= 500:
-			if attempt >= sevdeskServerRetries {
+			if attempt >= c.serverRetries {
 				return 0, nil, refused(fmt.Errorf("HTTP %d for %s", status, path), "sevdesk failed to answer; Helix will retry")
 			}
 			retryAfter = ""
@@ -903,23 +932,7 @@ var sevdeskMaxBalances = 3600
 // names no month, while its amount is in every balance sevdesk gives. An
 // account can so ask no more months than there are since sevdeskEpoch, and
 // a read of more than sevdeskMaxBalances is refused before it asks one.
-//
-// No other table waits for this one: a balance that can't be read fails it
-// alone (tableAlone).
 func (r *sevdeskReader) balances(ctx context.Context) error {
-	var stopped error
-	err := r.monthEnds(ctx, func(row map[string]any) error {
-		stopped = r.write(row)
-		return stopped
-	})
-	if stopped != nil {
-		return stopped
-	}
-	return tableAlone(ctx, r.t.name, err)
-}
-
-// monthEnds hands every row of balances to write.
-func (r *sevdeskReader) monthEnds(ctx context.Context, write func(map[string]any) error) error {
 	accountsTable, _ := sevdeskTableNamed("check_accounts")
 	type account struct {
 		id       string
@@ -978,7 +991,7 @@ func (r *sevdeskReader) monthEnds(ctx context.Context, write func(map[string]any
 					return sevdeskBalanceRefused(r.t, status)
 				}
 			}
-			if err := write(map[string]any{"check_account_id": a.id, "day": day, "balance": balance, "currency": a.currency}); err != nil {
+			if err := r.write(map[string]any{"check_account_id": a.id, "day": day, "balance": balance, "currency": a.currency}); err != nil {
 				return err
 			}
 		}
