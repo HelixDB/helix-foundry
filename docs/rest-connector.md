@@ -50,6 +50,10 @@ REST connections need Foundry Pro or Max on Helix Cloud.
   generated `parent_<key>` columns, which also link to the root. Child
   responses must not use those reserved names. A complete read removes
   missing children; IDs may repeat under different parents.
+- Renaming a table, by upper and lower case alone too, makes it a new one:
+  the next sync adds the new name and drops the old, so revise an ontology
+  version that maps the old name before its next load. A connection with a
+  `window` takes no rename (below).
 - `rows` selects the result array, or is empty for a top-level array. Rows
   are objects unless `columns` names the values of a positional array in order
   or `project` maps output columns to paths inside each row. Paths are

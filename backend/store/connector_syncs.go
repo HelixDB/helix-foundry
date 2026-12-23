@@ -556,6 +556,45 @@ WHERE workspace_id=? AND sync_id=? AND kind<>'drop' ORDER BY table_name`, worksp
 	return out, rows.Err()
 }
 
+// ConnectorTableTwins returns each of names that connector_tables can't hold
+// beside an earlier one, spelled otherwise, with that earlier one. Its
+// unique key takes names that differ by case or accents alone as one, and
+// some that differ by more, depending on the collation the database was
+// made with (ß and ss, or under utf8mb4_unicode_ci any two emoji), so MySQL
+// says which: in the union, names take table_name's collation. They go in as
+// one VALUES list, as a union of a SELECT each nests as deep as it has names:
+// several thousand overrun Vitess's stack. It gives back the twins alone,
+// since Vitess also caps the rows of an answer.
+func (s *mysqlDB) ConnectorTableTwins(ctx context.Context, names []string) (map[string]string, error) {
+	twins := map[string]string{}
+	if len(names) < 2 {
+		return twins, nil
+	}
+	places := make([]string, len(names))
+	for i := range names {
+		places[i] = fmt.Sprintf("ROW(%d, ?)", i)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT place, first FROM (
+  SELECT place, MIN(place) OVER (PARTITION BY name) AS first FROM (
+    SELECT 0 AS place, table_name AS name FROM connector_tables WHERE FALSE
+    UNION ALL VALUES `+strings.Join(places, ", ")+`) n) t
+WHERE place <> first`, toAnySlice(names)...)
+	if err != nil {
+		return nil, fmt.Errorf("compare connector table names: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var place, first int
+		if err := rows.Scan(&place, &first); err != nil {
+			return nil, fmt.Errorf("scan connector table names: %w", err)
+		}
+		if names[place] != names[first] {
+			twins[names[place]] = names[first]
+		}
+	}
+	return twins, rows.Err()
+}
+
 // UpsertConnectorTable points the table at its newest snapshot, only while
 // workerID still holds t.SyncID's lease and the connector is live;
 // ErrNotFound means it lost the lease or the connector is deleted. It holds
@@ -563,15 +602,24 @@ WHERE workspace_id=? AND sync_id=? AND kind<>'drop' ORDER BY table_name`, worksp
 // table behind it. In the same transaction it records the snapshot it
 // replaced for the sweep and, with a batch, the table's next change batch,
 // setting batch.Seq and t.ChangeSeq.
+//
+// A table under another spelling of its name (Tickets renamed tickets) meets
+// the old name's row, as the two are one to the unique key
+// (ConnectorTableTwins). Every other reader goes by the exact name, which loads
+// also hash into the table's source id, so it is a rename as any other: the
+// old name is dropped as PruneConnectorTables drops it, in the same write
+// since both rows can't be held at once, and the new one starts afresh, its
+// batches numbered on from the old one's drop.
 func (s *mysqlDB) UpsertConnectorTable(ctx context.Context, t *model.ConnectorTable, batch *model.ConnectorChangeBatch, workerID string) error {
 	return s.withConnectorSyncLease(ctx, t.SyncID, workerID, func(tx *sql.Tx) error {
 		if err := shareLiveConnector(ctx, tx, t.WorkspaceID, t.ConnectorID); err != nil {
 			return err
 		}
 		var previousKey sql.NullString
+		var stored string
 		var seq int64
-		err := tx.QueryRowContext(ctx, `SELECT s3_key, change_seq FROM connector_tables
-WHERE connector_id=? AND table_name=? FOR UPDATE`, t.ConnectorID, t.TableName).Scan(&previousKey, &seq)
+		err := tx.QueryRowContext(ctx, `SELECT table_name, s3_key, change_seq FROM connector_tables
+WHERE connector_id=? AND table_name=? FOR UPDATE`, t.ConnectorID, t.TableName).Scan(&stored, &previousKey, &seq)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			// A table dropped and chosen again keeps its batches until they
@@ -582,6 +630,11 @@ WHERE connector_id=? AND table_name=?`, t.ConnectorID, t.TableName).Scan(&seq); 
 			}
 		case err != nil:
 			return fmt.Errorf("lock connector table %s: %w", t.TableName, err)
+		case stored != t.TableName:
+			if _, err := dropConnectorTables(ctx, tx, t.WorkspaceID, t.ConnectorID, t.SyncID, func(table string) bool { return table == stored }); err != nil {
+				return err
+			}
+			previousKey, seq = sql.NullString{}, seq+1
 		}
 		t.ChangeSeq = seq
 		if batch != nil {

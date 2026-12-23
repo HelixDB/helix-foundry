@@ -369,6 +369,10 @@ func (u Unimplemented) RequeueConnectorSync(context.Context, string, string) err
 	u.unimplemented("RequeueConnectorSync")
 	return nil
 }
+func (u Unimplemented) ConnectorTableTwins(context.Context, []string) (map[string]string, error) {
+	u.unimplemented("ConnectorTableTwins")
+	return nil, nil
+}
 func (u Unimplemented) UpsertConnectorTable(context.Context, *model.ConnectorTable, *model.ConnectorChangeBatch, string) error {
 	u.unimplemented("UpsertConnectorTable")
 	return nil
