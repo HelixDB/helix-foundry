@@ -36,10 +36,10 @@ const ontologyPlanColumns = `id, workspace_id, ontology_id, state, revision, pla
        created_by_user_id, confirmed_at, expires_at, created_at, updated_at`
 
 // CreateOntologyPlan stores p as its ontology's proposed plan, written by a
-// person (Add, Redraft) over the newest version, under the ontology's lock.
-// A proposed plan the ontology already has is cancelled in the same
-// transaction; a running or holding one is ErrConflict. p.State must be
-// proposed (or unset); the store sets it, the revision (0) and the expiry
+// person (Add, Redraft) over the newest finished version, under the
+// ontology's lock. A proposed plan the ontology already has is cancelled in
+// the same transaction; a running or holding one is ErrConflict. p.State must
+// be proposed (or unset); the store sets it, the revision (0) and the expiry
 // (ProposedPlanTTL from now). ErrNotFound means the ontology is gone.
 // Validating the plan itself is package ontologyplan's.
 func (s *mysqlDB) CreateOntologyPlan(ctx context.Context, p *model.OntologyPlan) error {

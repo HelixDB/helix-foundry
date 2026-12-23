@@ -542,7 +542,7 @@ type OntologyScopeDependent struct {
 type ProposeKind string
 
 const (
-	// ProposeDraft proposes a plan for an ontology with no version; its
+	// ProposeDraft proposes a plan for an ontology with no finished version; its
 	// success makes the plan (OntologyGenerationOutcome.ProposedPlan).
 	ProposeDraft ProposeKind = "draft"
 	// ProposeSplit proposes a partition of a version into subgraphs; its
@@ -562,8 +562,10 @@ func (k *ProposeKind) UnmarshalJSON(raw []byte) error {
 // (OntologyGenerationInput.Propose). It succeeds without a version.
 type OntologyPropose struct {
 	Kind ProposeKind `json:"kind"`
-	// BaseVersionID is the newest version when it was asked; the plan a
-	// draft proposal makes is over it. Empty for none.
+	// BaseVersionID is the ontology's newest finished version when it was
+	// asked, which the plan a draft proposal makes is over. Empty for none, as
+	// in every proposal asked today: only an ontology with no finished version
+	// takes a draft proposal.
 	BaseVersionID string `json:"base_version_id,omitempty"`
 	// VersionID is the version a split proposal partitions.
 	VersionID string `json:"version_id,omitempty"`
