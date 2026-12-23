@@ -51,7 +51,9 @@ REST connections need Foundry Pro or Max on Helix Cloud.
   responses must not use those reserved names. A complete read removes
   missing children; IDs may repeat under different parents.
 - `rows` selects the result array, or is empty for a top-level array. Rows
-  are objects unless `columns` names the values of a positional array in order
+  are objects, which may leave fields out (an ontology can map a field only a
+  few rows hold, and what is inside it when it is an object), unless
+  `columns` names the values of a positional array in order
   or `project` maps output columns to paths inside each row. Paths are
   dot-separated object fields or zero-based array indices. A missing
   projected value fails the read; an explicit JSON `null` is preserved.
