@@ -825,6 +825,55 @@ func TestSyncerUnavailableTables(t *testing.T) {
 			t.Fatalf("tables = %v", f.store.tables)
 		}
 	})
+	// A connection holds one of the tables whose names differ by case alone
+	// (connector_tables' unique key): written too, the other would take its
+	// place at every sync.
+	t.Run("fails a table whose name differs from another's by case alone", func(t *testing.T) {
+		twins := connector.Discovery{Tables: []connector.Table{{Name: "Users"}, {Name: "orders"}, {Name: "users"}}}
+		both := map[string][]string{"Users": {`{"id":1}`}, "users": {`{"id":2}`}, "orders": {`{"id":1}`}}
+		run := func(f fixture, id, refused, holds string) {
+			t.Helper()
+			_, err := f.syncer.Run(context.Background(), newSync(id))
+			want := fmt.Sprintf("table %s can't be synced: its name differs from table %s's by case alone, and a connection holds only one of them; leave one out; the other tables synced", refused, holds)
+			if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || fl.Message != want {
+				t.Fatalf("%s: failure = %+v", id, fl)
+			}
+			if f.store.tables[holds] == nil || f.store.tables[refused] != nil || f.store.tables["orders"] == nil {
+				t.Fatalf("%s: tables = %v", id, f.store.tables)
+			}
+		}
+		f := newFakeFixture(t, &fakeKind{discovery: twins, rows: both}, `{}`)
+		run(f, "first", "users", "Users")
+		if got := f.snapshotRows(t, "Users"); !slices.Equal(got, both["Users"]) {
+			t.Fatalf("Users = %v", got)
+		}
+		before := f.published()
+		run(f, "second", "users", "Users")
+		if !slices.Equal(f.published(), before) {
+			t.Fatal("an unchanged read published new snapshots")
+		}
+		// The one held stays, whichever the source lists first.
+		f = newFakeFixture(t, &fakeKind{discovery: twins, rows: both}, `{}`)
+		f.store.tables["users"] = storedTable("users", "old-key", "sync-0")
+		run(f, "held", "Users", "users")
+		// So does one held that the source can't read now.
+		f = newFakeFixture(t, &fakeKind{discovery: connector.Discovery{Tables: []connector.Table{{Name: "orders"}, {Name: "users"}},
+			Unavailable: []connector.Unavailable{{Name: "Users", Reason: "permission denied"}}}, rows: both}, `{}`)
+		f.store.tables["Users"] = storedTable("Users", "old-key", "sync-0")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err == nil || f.store.tables["users"] != nil || f.store.tables["Users"].S3Key != "old-key" {
+			t.Fatalf("err = %v, tables = %v", err, f.store.tables)
+		}
+		// Left out or not chosen, the other one is no conflict.
+		for _, settings := range []string{`{}`, `{"tables":["users","orders"]}`} {
+			f = newFakeFixture(t, &fakeKind{discovery: twins, rows: both}, settings)
+			if settings == `{}` {
+				f.store.connectors["conn-1"].ExcludedTables = []string{"Users"}
+			}
+			if _, err := f.syncer.Run(context.Background(), f.sync); err != nil || f.store.tables["users"] == nil || f.store.tables["Users"] != nil {
+				t.Fatalf("%s: err = %v, tables = %v", settings, err, f.store.tables)
+			}
+		}
+	})
 	t.Run("ignores an unavailable table out of scope", func(t *testing.T) {
 		for _, settings := range []string{`{}`, `{"tables":["orders"]}`} {
 			f := newFakeFixture(t, &fakeKind{discovery: discovery, rows: rows}, settings)

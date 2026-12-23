@@ -217,7 +217,8 @@ const releaseTimeout = 30 * time.Second
 //     (accountFailure); a broker that can't be reached is retried.
 //     Re-discover with it, which also proves it still works.
 //     A table in scope (chosen, or synced before when none is chosen) that the
-//     source now cannot read fails rather than vanishing, alone (failTable).
+//     source now cannot read fails rather than vanishing, alone (failTable),
+//     as does one named as another it reads but for case.
 //  4. Read in full or read changes (readMode); in full when a stream
 //     catches up on what a paused sync skipped (Allowances). A full read
 //     compares each table with its snapshot; a change read merges into it,
@@ -400,6 +401,29 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			}
 		}
 	}
+	// connector_tables takes names that differ by case alone as one, so of a
+	// source's tables named so (PostgreSQL's "Users" and "users") a connection
+	// holds one, the one it holds already or else the first listed, and each
+	// other fails alone: written too, it would take the held one's place.
+	held := map[string]string{}
+	for _, name := range r.synced { // the stored tables kept above
+		held[strings.ToLower(name)] = name
+	}
+	for _, t := range tables {
+		if name := strings.ToLower(t.Name); held[name] == "" || previous[t.Name] != nil {
+			held[name] = t.Name
+		}
+	}
+	for _, t := range tables {
+		if name := held[strings.ToLower(t.Name)]; name != t.Name {
+			if err := r.failTable(ctx, &tableFailure{table: t.Name, cause: tableUnreadable, message: fmt.Sprintf(
+				"table %s can't be synced: its name differs from table %s's by case alone, and a connection holds only one of them; leave one out",
+				t.Name, name)}); err != nil {
+				return res, err
+			}
+		}
+	}
+	tables = slices.DeleteFunc(tables, func(t connector.Table) bool { return held[strings.ToLower(t.Name)] != t.Name })
 	inScope := len(tables) + len(r.failed) + waiting
 	if r.docs, err = r.openDocuments(ctx, tables); err != nil {
 		return res, err
