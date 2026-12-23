@@ -5,10 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -665,7 +670,8 @@ func TestNewWiresAPISourceExtraction(t *testing.T) {
 
 func TestSweepTemp(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{"foundry-s3-123/a.parquet", "foundry-snapshot-1.jsonl.gz", "foundry-pieces-1", "foundry-convex-1/table-0", "foundry-convex-page-2", "other/keep.txt"} {
+	for _, name := range []string{"foundry-s3-123/a.parquet", "foundry-snapshot-1.jsonl.gz", "foundry-pieces-1", "foundry-convex-1/table-0", "foundry-convex-page-2",
+		"foundry-posthog-1/events.parquet", "foundry-triple-whale-1", "foundry-read-1", "foundry-rows-1", "other/keep.txt"} {
 		path := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -678,8 +684,72 @@ func TestSweepTemp(t *testing.T) {
 	task.tempDir = dir
 	task.sweepTemp(context.Background())
 	entries, _ := os.ReadDir(dir)
-	if len(entries) != 1 || entries[0].Name() != "other" {
+	// The document worker's files are its own: it may be reading them.
+	if len(entries) != 3 || entries[0].Name() != "foundry-read-1" || entries[1].Name() != "foundry-rows-1" || entries[2].Name() != "other" {
 		t.Fatalf("left %v", entries)
+	}
+}
+
+// A sync's temp files are named across the packages it runs, so the sweep is
+// checked against every name they give one: a new connector's can't be
+// missed. document/read is left out, as the document worker runs it.
+func TestSweepTempCoversEverySyncFile(t *testing.T) {
+	dir := t.TempDir()
+	madeAt := map[string]string{} // the file's name, and the call that names files so
+	for _, pkg := range []string{"connector", "document", "events", "filesource", "snapshot", "syncer"} {
+		paths, err := filepath.Glob(filepath.Join("..", "..", pkg, "*.go"))
+		if err != nil || len(paths) == 0 {
+			t.Fatalf("no source of %s: %v", pkg, err)
+		}
+		for _, path := range paths {
+			if strings.HasSuffix(path, "_test.go") {
+				continue
+			}
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ast.Inspect(file, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if fn := types.ExprString(call.Fun); fn != "os.CreateTemp" && fn != "os.MkdirTemp" {
+					return true
+				}
+				at := fset.Position(call.Pos()).String()
+				name, ok := call.Args[1].(*ast.BasicLit)
+				if !ok {
+					t.Errorf("%s: name the temp file with a string literal, so this test can read it", at)
+					return true
+				}
+				pattern, err := strconv.Unquote(name.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f, err := os.CreateTemp(dir, pattern)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = f.Close()
+				madeAt[filepath.Base(f.Name())] = at
+				return true
+			})
+		}
+	}
+	if len(madeAt) == 0 {
+		t.Fatal("found no temp file in the packages a sync runs")
+	}
+	task := newTask(newQueue(), nil)
+	task.tempDir = dir
+	task.sweepTemp(context.Background())
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		t.Errorf("%s: sweepTemp leaves %s", madeAt[e.Name()], e.Name())
 	}
 }
 
