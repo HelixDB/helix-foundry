@@ -58,6 +58,12 @@ REST connections need Foundry Pro or Max on Helix Cloud.
   A table names at most 200 columns. Without `columns` or `project` its
   columns are the fields its rows held, at most 1,000 different ones.
   Each key value is a non-empty string or integer.
+- Values are stored as the source writes them, but for what a load can't
+  read: half an emoji (a lone surrogate) or bytes that aren't UTF-8 become
+  `�`, in field names too, and a number beyond a 64-bit float's range becomes
+  text. Integers keep every digit. A value nested more than 64 levels deep,
+  the row itself being the first, fails the read: use `project` to leave it
+  out.
 - Set fixed string query values with `query`. For one-token cursors use
   `cursor_path` and `cursor_param`; the final page must give explicit JSON
   `null`. For one or more cursor fields, `pagination.cursor_params` maps
@@ -209,7 +215,7 @@ A failed read leaves the last one in place. What happens next depends on why:
   a wrong page number, a date outside the window, or no rows.
 - **Automatic syncs pause until you change the connection** when only an edit
   fixes it: a rejected credential, a row without its key, projected column or
-  window date, or a `request_limit` the read outgrew.
+  window date, a value nested too deep, or a `request_limit` the read outgrew.
 
 Testing or saving a connection reads by its definition first and refuses one
 that doesn't match the response, so a later mismatch is taken for the source's.

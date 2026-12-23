@@ -15,7 +15,9 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
+	"github.com/helixdb/helix-foundry/backend/filesource"
 	"github.com/helixdb/helix-foundry/backend/snapshot"
 	"github.com/tidwall/gjson"
 )
@@ -868,7 +870,9 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 
 // row is one item of a page as the definition lays it out. projected counts
 // the bytes the page's projections took so far: columns may share a path, so
-// they can take many times what the server sent.
+// they can take many times what the server sent. Its names and values are as
+// the engine can read them (filesource.Normalize), so what is hashed, compared
+// and followed to a child is what is stored.
 func (r *restRead) row(s restStream, paths *restPaths, item gjson.Result, projected *int) (restRow, error) {
 	row := restRow{}
 	switch {
@@ -911,6 +915,11 @@ func (r *restRead) row(s restStream, paths *restPaths, item gjson.Result, projec
 			r.fields[s.Name] = fields
 		}
 		item.ForEach(func(name, value gjson.Result) bool {
+			if strings.Contains(name.Raw, `\u`) || !utf8.ValidString(name.Str) {
+				// gjson keeps invalid UTF-8, and drops the escape after a lone
+				// surrogate. encoding/json reads names as Normalize does values.
+				_ = json.Unmarshal([]byte(name.Raw), &name.Str) // the page is valid JSON
+			}
 			row[name.Str] = json.RawMessage(value.Raw)
 			if !fields[name.Str] {
 				fields[strings.Clone(name.Str)] = true // Str is a slice of the page.
@@ -924,6 +933,18 @@ func (r *restRead) row(s restStream, paths *restPaths, item gjson.Result, projec
 	for _, column := range s.Key {
 		if restScalar(row[column]) == "" {
 			return nil, invalid("REST table %s has a row without a usable key: %s must be non-empty text or a whole number", s.Name, column)
+		}
+	}
+	// After the keys: a number too large to keep as one is no key as text.
+	for column, value := range row {
+		var err error
+		if row[column], err = filesource.Normalize(value); err != nil {
+			// A plain object's name is the source's, and may be data itself.
+			where := "one of its fields"
+			if len(column) <= restMaxName && restName.MatchString(column) {
+				where = "its field " + column
+			}
+			return nil, invalid("REST table %s has a value %v in %s; name the fields to keep with project", s.Name, err, where)
 		}
 	}
 	return row, nil

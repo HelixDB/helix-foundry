@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -341,6 +343,131 @@ func TestRESTDiscoveryLearnsColumns(t *testing.T) {
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("%s columns = %v, want %v", d.Tables[i].Name, got, want)
+		}
+	}
+}
+
+// engineReads fails unless line is one record the engine's serde_json reads:
+// encoding/json lets through all it refuses.
+func engineReads(t *testing.T, line string) {
+	t.Helper()
+	// A surrogate pair is fine, and so is an escaped backslash before a u.
+	lone := regexp.MustCompile(`\\\\|\\ud[89ab][0-9a-f]{2}\\ud[c-f][0-9a-f]{2}`).ReplaceAllString(strings.ToLower(line), "")
+	if strings.ToValidUTF8(line, "") != line || strings.Contains(lone, `\ud8`) || regexp.MustCompile(`\\ud[89a-f]`).MatchString(lone) {
+		t.Errorf("the engine can't read the text of %q", line)
+	}
+	dec, depth := json.NewDecoder(strings.NewReader(line)), 0
+	dec.UseNumber()
+	for {
+		token, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return
+		}
+		if err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		switch v := token.(type) {
+		case json.Delim:
+			if v == '{' || v == '[' {
+				depth++
+			} else {
+				depth--
+			}
+			if depth > 127 {
+				t.Fatalf("the engine can't read %d levels", depth)
+			}
+		case json.Number:
+			if _, err := v.Float64(); err != nil {
+				t.Errorf("the engine can't read the number %.20s", v)
+			}
+		}
+	}
+}
+
+// Whatever its layout, a row is stored as the engine can read it: one it
+// can't read stops every load of the table.
+func TestRESTStoresWhatTheEngineReads(t *testing.T) {
+	deep := func(levels int) string { return strings.Repeat("[", levels) + strings.Repeat("]", levels) }
+	for _, layout := range []struct{ name, row, root string }{
+		{"objects", `{"id":1,"v":%}`, `"rows":""`},
+		{"columns", `[1,%]`, `"columns":["id","v"]`},
+		{"project", `{"id":1,"all":[{"v":%}]}`, `"project":{"id":"id","v":"all.0.v"}`},
+	} {
+		for _, tc := range []struct{ name, value, want string }{
+			{"a cut emoji", `"Thanks \ud83d"`, `"Thanks �"`},
+			{"the end of an emoji", `"\uDE00 thanks"`, `"� thanks"`},
+			{"a cut emoji before another escape", `"\ud83d\u0041\ud83d\n"`, `"�\u0041�\n"`},
+			{"a whole emoji", `"\ud83d\ude00 \\ud83d"`, `"\ud83d\ude00 \\ud83d"`},
+			{"bytes that are no UTF-8", "\"a\xff\xc3(\"", `"a��("`},
+			{"broken text and names further down", `{"\ud83d":["\udc00",{"\u00e9":"` + "\xff" + `"}]}`, `{"�":["�",{"\u00e9":"�"}]}`},
+			{"a number past float64", `1e400`, `"1e400"`},
+			{"a negative one further down", `[-1.5E+999, 1e308]`, `["-1.5E+999",1e308]`},
+			{"an integer past float64", strings.Repeat("9", 400), `"` + strings.Repeat("9", 400) + `"`},
+			{"integers past float64's digits", `[9007199254740993, -9223372036854775808, 18446744073709551616]`, `[9007199254740993,-9223372036854775808,18446744073709551616]`},
+			{"the deepest value", deep(63), deep(63)},
+			{"null", `null`, `null`},
+		} {
+			t.Run(layout.name+"/"+tc.name, func(t *testing.T) {
+				kind, src := restPageSource(t, "[ "+strings.Replace(layout.row, "%", tc.value, 1)+" ]", `"root":{"name":"rows","path":"/rows","key":["id"],`+layout.root+`}`)
+				var rows []string
+				if _, err := kind.Sync(t.Context(), src, Table{Name: "rows"}, rowsInto(&rows)); err != nil {
+					t.Fatal(err)
+				}
+				if want := `{"id":1,"v":` + tc.want + `}`; len(rows) != 1 || rows[0] != want {
+					t.Fatalf("stored %.200q, want %.200q", rows, want)
+				}
+				engineReads(t, rows[0])
+			})
+		}
+		// Only an edit of the definition gets such a table read.
+		for _, levels := range []int{64, 200} {
+			kind, src := restPageSource(t, "["+strings.Replace(layout.row, "%", deep(levels), 1)+"]", `"root":{"name":"rows","path":"/rows","key":["id"],`+layout.root+`}`)
+			_, tested := kind.Discover(t.Context(), src)
+			_, synced := kind.Sync(t.Context(), src, Table{Name: "rows"}, rowsInto(new([]string)))
+			for _, err := range []error{tested, synced} {
+				var fix *InvalidError
+				if !errors.As(err, &fix) || !strings.Contains(err.Error(), "REST table rows has a value nested more than 64 levels deep in its field v;") {
+					t.Errorf("%s, %d levels: %v", layout.name, levels, err)
+				}
+			}
+		}
+	}
+}
+
+// A plain object's names are the source's: they are stored, and listed as
+// columns, as the engine reads them, and one that may hold data isn't repeated.
+func TestRESTStoresNamesTheEngineReads(t *testing.T) {
+	kind, src := restPageSource(t, `[{"id":1,"a\ud83d\u0042":1,"b`+"\xff\xff"+`":2,"c\ud83d":3,"c\ud83e":4,"\u00e9\ud83d\ude00":5}]`, `"root":{"name":"rows","path":"/rows","key":["id"]}`)
+	var rows []string
+	table, err := kind.Sync(t.Context(), src, Table{Name: "rows", PrimaryKey: []string{"id"}, Learned: true}, rowsInto(&rows))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two names that read alike are one, whose last value stands.
+	if want := "{\"a�B\":1,\"b��\":2,\"c�\":4,\"id\":1,\"é😀\":5}"; len(rows) != 1 || rows[0] != want {
+		t.Fatalf("stored %q, want %q", rows, want)
+	}
+	engineReads(t, rows[0])
+	if want := restColumns([]string{"a�B", "b��", "c�", "id", "é😀"}); !reflect.DeepEqual(table.Columns, want) {
+		t.Errorf("columns = %+v, want %+v", table.Columns, want)
+	}
+
+	deep := strings.Repeat("[", 64) + strings.Repeat("]", 64)
+	for _, name := range []string{"someone@pasted-secret", strings.Repeat("a", 256), ""} {
+		kind, src := restPageSource(t, `[{"id":1,"`+name+`":`+deep+`}]`, `"root":{"name":"rows","path":"/rows","key":["id"]}`)
+		if _, err := kind.Discover(t.Context(), src); err == nil || strings.Contains(err.Error(), "its field ") {
+			t.Errorf("%.30q: %v", name, err)
+		}
+	}
+}
+
+// A key is judged as the source wrote it: text the engine reads in place of a
+// number that is no key doesn't make it one.
+func TestRESTRefusesNumbersThatAreNoKey(t *testing.T) {
+	for _, key := range []string{`1e400`, `1.5`, `null`, `""`} {
+		kind, src := restPageSource(t, `[{"id":`+key+`}]`, `"root":{"name":"rows","path":"/rows","key":["id"]}`)
+		if _, err := kind.Discover(t.Context(), src); err == nil || !strings.Contains(err.Error(), "without a usable key: id") {
+			t.Errorf("key %s: %v", key, err)
 		}
 	}
 }
