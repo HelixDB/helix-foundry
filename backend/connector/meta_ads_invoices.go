@@ -35,6 +35,13 @@ func metaAdsInvoiceTable() Table {
 	return t
 }
 
+func (a metaAdsAccount) invoiceBusiness() string {
+	if id := metaAdsText(metaAdsField(a.fields, "business.id")); metaAdsAccountRE.MatchString(id) {
+		return id
+	}
+	return ""
+}
+
 // Meta invoices at business scope. Keep one row per invoice, not one copy
 // of its total per account, and exclude documents that also bill unselected
 // accounts: the API does not allocate those totals to individual accounts.
@@ -43,7 +50,7 @@ func (c *metaAdsClient) invoices(ctx context.Context, accounts []metaAdsAccount,
 	selected := map[string]bool{}
 	for _, a := range accounts {
 		selected[a.id] = true
-		if id := metaAdsText(metaAdsField(a.fields, "business.id")); metaAdsAccountRE.MatchString(id) {
+		if id := a.invoiceBusiness(); id != "" {
 			businesses[id] = true
 		}
 	}

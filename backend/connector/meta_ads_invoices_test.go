@@ -16,7 +16,7 @@ func TestMetaAdsMonthlyInvoices(t *testing.T) {
 	f.accounts[1]["business"] = f.accounts[0]["business"]
 	const edge = "GET /77/business_invoices"
 	first := metaReply{status: http.StatusOK, body: `{"data":[{"id":"301","invoice_id":"INV-001","ad_account_ids":["1"],"invoice_date":"2026-11-30","billing_period":"NOV-2026","amount":"119.90","currency":"EUR","due_date":"2026-12-31","amount_due":{"amount":"0.00","currency":"EUR"}}],"paging":{"next":"ignored","cursors":{"after":"next-invoice"}}}`}
-	second := metaReply{status: http.StatusOK, body: `{"data":[{"id":"399","ad_account_ids":["1","3"],"amount":"99.99"}]}`}
+	second := metaReply{status: http.StatusOK, body: `{"data":[{"id":"399","ad_account_ids":["1","3"],"amount":"99.99"},{"id":"400","amount":"12.34"}]}`}
 	credit := metaReply{status: http.StatusOK, body: `{"data":[{"id":"302","invoice_id":"CM-001","ad_account_ids":["1","2"],"amount":"-10.00","currency":"EUR"}]}`}
 	k := f.serve()
 	f.replies[edge] = []metaReply{first, credit}
@@ -84,10 +84,14 @@ func TestMetaAdsMonthlyInvoices(t *testing.T) {
 	}
 
 	f.accounts[0]["business"], f.accounts[1]["business"] = nil, nil
-	d, err = k.Discover(ctx, src)
-	if err != nil || !slices.Contains(tableNames(d), "campaigns") || !slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool {
-		return u.Name == table.Name && strings.Contains(u.Reason, "linked to a business")
-	}) {
-		t.Fatalf("non-business accounts should still discover ad tables: %v, %v", d.Unavailable, err)
+	for _, forSync := range []bool{false, true} {
+		src.ForSync = forSync
+		d, err = k.Discover(ctx, src)
+		if err != nil || !slices.Contains(tableNames(d), "campaigns") || slices.Contains(tableNames(d), table.Name) ||
+			!slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool {
+				return u.Name == table.Name && strings.Contains(u.Reason, "linked to a business")
+			}) {
+			t.Fatalf("non-business accounts should still discover ad tables (ForSync=%t): %v, %v", forSync, d.Unavailable, err)
+		}
 	}
 }

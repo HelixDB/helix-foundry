@@ -752,7 +752,9 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	}
 	if s.MonthlyInvoices {
 		table := metaAdsInvoiceTable()
-		if !src.ForSync {
+		if !slices.ContainsFunc(accounts, func(a metaAdsAccount) bool { return a.invoiceBusiness() != "" }) {
+			d.Unavailable = append(d.Unavailable, Unavailable{Name: table.Name, Reason: errMetaAdsNoInvoiceBusiness.Error()})
+		} else if !src.ForSync {
 			err := c.invoices(ctx, accounts, start, true, func(row map[string]any) error {
 				if len(table.Preview) >= metaAdsPreviewRows {
 					return nil
@@ -766,7 +768,7 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			if err != nil {
 				var graph *metaAdsError
 				reason := c.refusal(err, "the monthly invoices")
-				if !errors.Is(err, errMetaAdsNoInvoiceBusiness) && (!errors.As(err, &graph) || !graph.denied()) {
+				if !errors.As(err, &graph) || !graph.denied() {
 					return Discovery{}, reason
 				}
 				d.Unavailable = append(d.Unavailable, Unavailable{Name: table.Name, Reason: reason.Error()})
