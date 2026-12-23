@@ -80,9 +80,13 @@ func (s *fakeStore) ListConnectors(context.Context, string) ([]*model.Connector,
 	return s.connectors, s.err["connectors"]
 }
 
-func (s *fakeStore) ListFoundryDocumentSets(context.Context, string) ([]*model.FoundryDocumentSet, error) {
+func (s *fakeStore) ListFoundryLiveDocumentSetIDs(context.Context, string) ([]string, error) {
 	s.asked["sets"]++
-	return s.sets, s.err["sets"]
+	var ids []string
+	for _, set := range s.sets {
+		ids = append(ids, set.ID)
+	}
+	return ids, s.err["sets"]
 }
 
 func (s *fakeStore) SourceSharingFor(_ context.Context, _ string, reader *connector.Email) ([]model.FoundrySourceSharing, error) {

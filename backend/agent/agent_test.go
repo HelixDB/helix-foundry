@@ -549,8 +549,14 @@ func (s *memStore) ListConnectors(_ context.Context, workspaceID string) ([]*mod
 	return out, nil
 }
 
-func (s *memStore) ListFoundryDocumentSets(_ context.Context, workspaceID string) ([]*model.FoundryDocumentSet, error) {
-	return slices.DeleteFunc(slices.Clone(s.sets), func(set *model.FoundryDocumentSet) bool { return set.WorkspaceID != workspaceID }), nil
+func (s *memStore) ListFoundryLiveDocumentSetIDs(_ context.Context, workspaceID string) ([]string, error) {
+	var ids []string
+	for _, set := range s.sets {
+		if set.WorkspaceID == workspaceID {
+			ids = append(ids, set.ID)
+		}
+	}
+	return ids, nil
 }
 
 func (s *memStore) GetFoundryDocumentSet(_ context.Context, workspaceID, id string) (*model.FoundryDocumentSet, error) {

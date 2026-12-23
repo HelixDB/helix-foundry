@@ -458,9 +458,12 @@ func (s *Service) ListFoundryAccess(ctx context.Context, req *foundryv1.ListFoun
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read the ontologies' subgraphs: %v", err)
 	}
-	live, err := sourceaccess.ReadLive(ctx, s.deps.DB, req.GetWorkspaceId())
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "read what is live: %v", err)
+	// Only what a split load's subgraphs give depends on what is live.
+	var live sourceaccess.Live
+	if slices.ContainsFunc(slices.Collect(maps.Values(splits)), func(o foundrymodel.FoundryOntologySplits) bool { return o.LoadSplit }) {
+		if live, err = snap.Live(ctx, s.deps.DB); err != nil {
+			return nil, status.Errorf(codes.Internal, "read what is live: %v", err)
+		}
 	}
 	teams, err := s.deps.DB.ListFoundryTeams(ctx, req.GetWorkspaceId())
 	if err != nil {

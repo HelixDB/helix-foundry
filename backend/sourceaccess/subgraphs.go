@@ -43,7 +43,7 @@ type TargetStore interface {
 	GetOntologyGeneration(ctx context.Context, ontologyID, id string) (*model.OntologyGeneration, error)
 	ListFoundryDocumentsByID(ctx context.Context, workspaceID string, ids []string) (map[string]*model.FoundryDocument, error)
 	ListConnectors(ctx context.Context, workspaceID string) ([]*model.Connector, error)
-	ListFoundryDocumentSets(ctx context.Context, workspaceID string) ([]*model.FoundryDocumentSet, error)
+	ListFoundryLiveDocumentSetIDs(ctx context.Context, workspaceID string) ([]string, error)
 }
 
 // Live are a workspace's live connectors and document sets, by id: what a
@@ -57,7 +57,7 @@ func ReadLive(ctx context.Context, db TargetStore, workspaceID string) (Live, er
 	if err != nil {
 		return Live{}, fmt.Errorf("read connectors: %w", err)
 	}
-	sets, err := db.ListFoundryDocumentSets(ctx, workspaceID)
+	sets, err := db.ListFoundryLiveDocumentSetIDs(ctx, workspaceID)
 	if err != nil {
 		return Live{}, fmt.Errorf("read document sets: %w", err)
 	}
@@ -65,8 +65,8 @@ func ReadLive(ctx context.Context, db TargetStore, workspaceID string) (Live, er
 	for _, c := range connectors {
 		out.connectors[c.ID] = true
 	}
-	for _, s := range sets {
-		out.sets[s.ID] = true
+	for _, id := range sets {
+		out.sets[id] = true
 	}
 	return out, nil
 }
@@ -295,6 +295,16 @@ func (s *Snapshot) clone() *Snapshot {
 		next.docs = map[string]*model.FoundryDocument{}
 	}
 	return &next
+}
+
+// Live is what was live as ReadSnapshot read s, itself read only for
+// subgraph grants: with none in s it is read from db now. For a snapshot as
+// read, not one a change leaves (With*).
+func (s *Snapshot) Live(ctx context.Context, db TargetStore) (Live, error) {
+	if len(s.rows) == 0 {
+		return ReadLive(ctx, db, s.workspaceID)
+	}
+	return s.live, nil
 }
 
 // Grants are the snapshot's source grants, as stored.

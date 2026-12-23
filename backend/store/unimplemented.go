@@ -670,6 +670,10 @@ func (u Unimplemented) ListFoundryDocumentSets(context.Context, string) ([]*mode
 	u.unimplemented("ListFoundryDocumentSets")
 	return nil, nil
 }
+func (u Unimplemented) ListFoundryLiveDocumentSetIDs(context.Context, string) ([]string, error) {
+	u.unimplemented("ListFoundryLiveDocumentSetIDs")
+	return nil, nil
+}
 func (u Unimplemented) GetFoundryDocument(context.Context, string, string) (*model.FoundryDocument, error) {
 	u.unimplemented("GetFoundryDocument")
 	return nil, nil

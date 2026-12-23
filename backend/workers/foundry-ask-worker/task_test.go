@@ -354,6 +354,10 @@ func (s *memStore) ListFoundryDocumentSets(_ context.Context, workspaceID string
 		Name: "Notes", Owner: &model.FoundryDocumentSetOwner{ConnectorID: "conn-1", ConnectorName: "Team Granola", Stream: "notes"}}}, nil
 }
 
+func (s *memStore) ListFoundryLiveDocumentSetIDs(context.Context, string) ([]string, error) {
+	return []string{"set-1", "set-notes"}, nil
+}
+
 // ListFoundryDocumentsByID knows one table file of set-1, orders.csv.
 func (s *memStore) ListFoundryDocumentsByID(_ context.Context, workspaceID string, ids []string) (map[string]*model.FoundryDocument, error) {
 	out := map[string]*model.FoundryDocument{}
