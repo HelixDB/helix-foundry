@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -760,7 +761,179 @@ func TestListReplacedSnapshotsKeepsPins(t *testing.T) {
 		_, err = testDB.Exec(`UPDATE connectors SET deleted_at=NOW(6) WHERE id=?`, f.segment)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"SP-eve1"}, replacedKeys(t, f.db), "the 600 kept ahead of it don't fill the page")
+
+		// Each call looks at one page and says where it stopped; the 600
+		// were all replaced at one instant, so their ids carry the cursor.
+		before := time.Now().Add(time.Minute)
+		listed, next, err := f.db.ListReplacedSnapshots(ctx, before, model.ReplacedSnapshotCursor{}, 250)
+		require.NoError(t, err)
+		assert.Empty(t, listed)
+		assert.Equal(t, id26("RP-SP-249"), next.ID)
+		listed, next, err = f.db.ListReplacedSnapshots(ctx, before, next, 250)
+		require.NoError(t, err)
+		assert.Empty(t, listed)
+		assert.Equal(t, id26("RP-SP-499"), next.ID)
+		listed, next, err = f.db.ListReplacedSnapshots(ctx, before, next, 250)
+		require.NoError(t, err)
+		require.Len(t, listed, 1)
+		assert.Equal(t, "SP-eve1", listed[0].S3Key)
+		assert.Zero(t, next, "a short page is the pass's last, so the next starts over")
+		// A pass that ends on a full page finds nothing more, then starts over.
+		_, next, err = f.db.ListReplacedSnapshots(ctx, before, model.ReplacedSnapshotCursor{}, 601)
+		require.NoError(t, err)
+		assert.Equal(t, listed[0].ID, next.ID)
+		listed, next, err = f.db.ListReplacedSnapshots(ctx, before, next, 601)
+		require.NoError(t, err)
+		assert.Empty(t, listed)
+		assert.Zero(t, next)
 	})
+	t.Run("another connector's pin at the same key keeps nothing", func(t *testing.T) {
+		f := newReloadFixture(t, "SO")
+		_, err := testDB.Exec(`INSERT INTO connector_replaced_snapshots (id, workspace_id, connector_id, s3_key, replaced_at)
+VALUES (?, ?, ?, 'SO-eve1', NOW(6) - INTERVAL 2 HOUR)`, id26("RP-SO"), f.ontology.WorkspaceID, f.stripe)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"SO-eve1"}, replacedKeys(t, f.db))
+	})
+}
+
+// insertRows inserts rows into table's columns, 500 a statement.
+func insertRows(t *testing.T, table, columns string, rows [][]any) {
+	t.Helper()
+	for chunk := range slices.Chunk(rows, 500) {
+		row := "(" + strings.TrimSuffix(strings.Repeat("?, ", len(chunk[0])), ", ") + ")"
+		var args []any
+		for _, r := range chunk {
+			args = append(args, r...)
+		}
+		_, err := testDB.Exec("INSERT INTO "+table+" ("+columns+") VALUES "+strings.TrimSuffix(strings.Repeat(row+", ", len(chunk)), ", "), args...)
+		require.NoError(t, err)
+	}
+}
+
+// snapshotFleet is a deployment for the sweep: workspaces of ontologies
+// each, every ontology with a current load of tables tables and every split
+// one of them split (0 for none), and replaced snapshots, two hours old. Of
+// pinned of those, the oldest, each is one a split ontology's load holds.
+type snapshotFleet struct{ workspaces, ontologies, split, tables, replaced, pinned int }
+
+func (f snapshotFleet) seed(t *testing.T) {
+	t.Helper()
+	truncateAll(t)
+	t.Cleanup(func() { truncateAll(t) })
+	var connectors, ontologies, versions, loads, sources, replaced [][]any
+	var held [][3]string
+	at := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Microsecond)
+	for w := range f.workspaces {
+		ws, c := id26(fmt.Sprintf("SF-WS-%05d", w)), id26(fmt.Sprintf("SF-CN-%05d", w))
+		connectors = append(connectors, []any{c, ws, "stripe", "Stripe", "{}", "sealed", "k1", "…1234"})
+		for i := range f.ontologies {
+			n := w*f.ontologies + i
+			tag := fmt.Sprintf("%06d", n)
+			o, v, l := id26("SF-ON-"+tag), id26("SF-VE-"+tag), id26("SF-LO-"+tag)
+			split := f.split > 0 && n%f.split == 0
+			var subgraphs any
+			if split {
+				subgraphs = `[{"name": "core"}]`
+			}
+			ontologies = append(ontologies, []any{o, ws, "Sales", id26("SF-PR"), id26("SF-TE-" + tag), l, tag, 1})
+			versions = append(versions, []any{v, ws, o, 1, "agent_bundle", "{}", "generated", subgraphs})
+			loads = append(loads, []any{l, ws, o, v, "ready", at})
+			for table := range f.tables {
+				key := fmt.Sprintf("ws/%s/connectors/%s/table-%03d/%s.jsonl.gz", ws, c, table, tag)
+				sources = append(sources, []any{l, c, fmt.Sprintf("table-%03d", table), key, id26("SF-SYNC"), 1})
+				if split {
+					held = append(held, [3]string{ws, c, key})
+				}
+			}
+		}
+	}
+	require.GreaterOrEqual(t, len(held), f.pinned, "the split ontologies' loads hold too few snapshots")
+	for i := range f.replaced {
+		w := i % f.workspaces
+		ws, c := id26(fmt.Sprintf("SF-WS-%05d", w)), id26(fmt.Sprintf("SF-CN-%05d", w))
+		key := fmt.Sprintf("ws/%s/connectors/%s/gone/%06d.jsonl.gz", ws, c, i)
+		if i < f.pinned {
+			ws, c, key = held[i][0], held[i][1], held[i][2]
+		}
+		replaced = append(replaced, []any{id26(fmt.Sprintf("SF-RE-%06d", i)), ws, c, key, at.Add(time.Duration(i) * time.Millisecond)})
+	}
+	insertRows(t, "connectors", "id, workspace_id, kind, name, config, secret_ciphertext, secret_key_id, secret_hint", connectors)
+	insertRows(t, "foundry_ontologies", "id, workspace_id, name, project_id, tenant_id, current_load_id, client_token, live_key", ontologies)
+	insertRows(t, "foundry_ontology_versions", "id, workspace_id, ontology_id, version, format, definition, source, subgraphs", versions)
+	insertRows(t, "foundry_loads", "id, workspace_id, ontology_id, version_id, status, finished_at", loads)
+	insertRows(t, "foundry_load_sources", "load_id, connector_id, table_name, s3_key, sync_id, change_seq", sources)
+	insertRows(t, "connector_replaced_snapshots", "id, workspace_id, connector_id, s3_key, replaced_at", replaced)
+	_, err := testDB.Exec(`ANALYZE TABLE connectors, foundry_ontologies, foundry_ontology_versions, foundry_loads, foundry_load_sources, connector_replaced_snapshots`)
+	require.NoError(t, err)
+}
+
+// oneConnStore is a store over a single connection to the test schema, and
+// that connection, whose session status counts what the store's reads cost.
+func oneConnStore(t *testing.T) (store.Store, *sql.DB) {
+	t.Helper()
+	conn, err := openWithRetry(testDSN, 1, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	conn.SetMaxOpenConns(1)
+	return store.NewMySQL(conn, hostWorkspaces{}), conn
+}
+
+// rowsRead is how many rows and index entries MySQL read for fn on conn.
+func rowsRead(t *testing.T, conn *sql.DB, fn func()) int {
+	t.Helper()
+	count := func() (n int) {
+		rows, err := conn.Query(`SHOW SESSION STATUS LIKE 'Handler_read%'`)
+		require.NoError(t, err)
+		defer rows.Close()
+		for rows.Next() {
+			var name string
+			var v int
+			require.NoError(t, rows.Scan(&name, &v))
+			n += v
+		}
+		require.NoError(t, rows.Err())
+		return n
+	}
+	was := count()
+	fn()
+	return count() - was
+}
+
+// A page of the sweep reads the ontologies of its workspaces once by key,
+// split or not: never every ontology for each snapshot, which a sweep every
+// minute on every replica can't afford.
+func TestListReplacedSnapshotsGoesByKey(t *testing.T) {
+	ctx := context.Background()
+	const page = 200
+	for name, test := range map[string]struct {
+		fleet snapshotFleet
+		// most is the most rows a page may read, and sweepable how many of
+		// the first page's snapshots it lists.
+		most, sweepable int
+	}{
+		// The page and an entry past it, then an ontology, its load and its
+		// version each: no source.
+		"no ontology is split": {snapshotFleet{workspaces: 20, ontologies: 40, tables: 5, replaced: 400}, 4_000, page},
+		// Beside those, five sources of each of the 200 split ontologies.
+		"a page of kept snapshots": {snapshotFleet{workspaces: 20, ontologies: 40, split: 4, tables: 5, replaced: 400, pinned: 300}, 6_000, 0},
+		// However many wait behind the page, it reads none of them.
+		"a long list": {snapshotFleet{workspaces: 1, ontologies: 1, tables: 5, replaced: 5_000}, 1_000, page},
+		// Only the page's workspaces' ontologies are read.
+		"ontologies of other workspaces": {snapshotFleet{workspaces: 800, ontologies: 1, split: 4, tables: 5, replaced: 200}, 2_500, page},
+	} {
+		t.Run(name, func(t *testing.T) {
+			test.fleet.seed(t)
+			db, conn := oneConnStore(t)
+			read := rowsRead(t, conn, func() {
+				replaced, _, err := db.ListReplacedSnapshots(ctx, time.Now(), model.ReplacedSnapshotCursor{}, page)
+				require.NoError(t, err)
+				assert.Len(t, replaced, test.sweepable)
+			})
+			t.Logf("read %d rows", read)
+			assert.LessOrEqual(t, read, test.most)
+			assert.Len(t, replacedKeys(t, db), test.fleet.replaced-test.fleet.pinned, "a whole pass lists every one no load holds")
+		})
+	}
 }
 
 // Where each subgraph of the current load stands.

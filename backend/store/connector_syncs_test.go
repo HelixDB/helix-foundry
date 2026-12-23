@@ -613,7 +613,7 @@ func TestConnectorTables(t *testing.T) {
 		removed, err := db.PruneConnectorTables(ctx, workspaceID, connectorID, []string{"charges"}, sync.ID, "worker-1")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"customers"}, removed)
-		replaced, err := db.ListReplacedSnapshots(ctx, time.Now().Add(time.Minute), 10)
+		replaced, _, err := db.ListReplacedSnapshots(ctx, time.Now().Add(time.Minute), model.ReplacedSnapshotCursor{}, 10)
 		require.NoError(t, err)
 		require.Len(t, replaced, 1, "the dropped table's snapshot waits for the sweep")
 		assert.Equal(t, "ws/customers/1.jsonl.gz", replaced[0].S3Key)
