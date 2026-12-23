@@ -178,14 +178,17 @@ the window. There is no automatic history backfill. A window with a child
 requires a single-column parent key.
 
 Editing a connection shows its definition indented, its fields in the order
-used here; a report body's own keys may come back in another order, which
-changes nothing. An edit of a windowed connection can change only
-`request_limit`, `allow_empty` and the window's `days`: any other change would
-mix new rows with the older ones it keeps, so create a new connection for it,
-as for a different upstream account. Rotate credentials in place only for the
-same read scope.
+used here; a report body's own keys may come back in another order and its
+decimals written another way (`1.50` as `1.5`), which changes nothing. An
+edit of a windowed connection can change only `request_limit`, `allow_empty`
+and the window's `days`: any other change would mix new rows with the older
+ones it keeps, so create a new connection for it, as for a different upstream
+account. Rotate credentials in place only for the same read scope.
 
 ## Limits and failures
+
+A definition holds at most 64 KiB, its indentation and line breaks aside; `<`,
+`>` and `&` count six bytes each. Shorten the longest lists of one that is over.
 
 Connection testing requests the first root page and at most one child page.
 A sync reads every page of the root, then each parent's children, and

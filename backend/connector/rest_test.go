@@ -1,7 +1,9 @@
 package connector
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -51,6 +53,10 @@ func TestRESTRejectsUnsafeDefinitions(t *testing.T) {
 		{`,"root":{"name":"root","path":"/rows","key":["c0"],"project":{"c0":"a"` + manyRESTColumns(`"c%":"a"`) + `}}`, "more than 200 columns"},
 		{`,"root":{"name":"root","path":"/rows","key":["id"],"project":{"id":"a..b"}}`, "root.project.id"},
 		{`,"root":{"name":"root","path":"/rows","key":["id"],"rows":"` + strings.Repeat("a.", 200) + `a"}`, "root.rows"},
+		{`,"root":{"name":"root","path":"/rows","key":["c0"` + strings.Repeat(manyRESTColumns(`"c%"`), 2) + `]}`, "root.key"},
+		{`,"root":{"name":"root","path":"/rows","key":["c0"` + manyRESTColumns(`"c%"`) + `]}`, "more than 200 columns"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"query":{"q":"` + strings.Repeat("a", 64<<10) + `"}}`, "over 64 KiB"},
+		{`,"root":{"name":"root","path":"/rows","key":[1` + strings.Repeat(",1", 8<<20) + `]}`, "over 64 KiB"},
 	} {
 		definition := `{"url":"https://rows.example","auth":"bearer"` + tc.with + "}"
 		if !strings.Contains(tc.with, `"root"`) {
@@ -202,6 +208,69 @@ func TestRESTDefinitionReadsAsWritten(t *testing.T) {
 	}
 	if _, err := RESTDefinition(json.RawMessage(`[]`)); err == nil {
 		t.Fatal("settings that are no definition were shown")
+	}
+}
+
+// Whatever Prepare takes reads again once the database wrote it its own way:
+// with spaces, sorted keys, plain text for escapes and numbers of its own.
+func TestRESTDefinitionSurvivesTheDatabase(t *testing.T) {
+	db, err := sql.Open("mysql", "root:helix@tcp("+testMySQLAddr+")/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	prepare := func(definition string) (json.RawMessage, error) {
+		return new(restKind).Prepare(Source{Settings: json.RawMessage(definition), Secret: "synthetic-read-key"})
+	}
+	for _, tc := range []struct{ name, body, want string }{
+		{"a list of ids", `"ids":[1000000` + strings.Repeat(",1000000", 7000) + `]`, `[1000000,`},
+		{"numbers written many ways", `"n":[0` + strings.Repeat(",1.50,0.10,1e14,1E+2,1.0,-0,-0.0,1e-7,12.5e3,1e-400,9007199254740993,-9223372036854775808,18446744073709551615,18446744073709551616", 200) + `]`,
+			"[0,1.5,0.1,100000000000000.0,100.0,1.0,0,-0.0,1e-7,12500.0,0.0,9007199254740993,-9223372036854775808,18446744073709551615,18446744073709552000.0,"},
+		{"text the encoder escapes", `"sql":"` + strings.Repeat("a<b && c>d é😀\u2028", 700) + `"`, `a\u003cb \u0026\u0026 c\u003ed é😀\u2028a`},
+		{"text sent as escapes", `"text":"` + strings.Repeat(`\u0041\u00e9\ud83d\ude00\/\u0000`, 3000) + `"`, `Aé😀/\u0000Aé`},
+		{"keys twice and in another order", `"zz":1,"b":{"y":1,"x":2},"a":[],"b":{"yy":1,"x":[{},null,true]}`, `"body":{"a":[],"b":{"x":[{},null,true],"yy":1},"pad":""`},
+	} {
+		for _, window := range []string{"", `,"window":{"days":7,"column":"day"}`} {
+			definition := func(pad int) string {
+				return `{"url":"https://ROWS.example/","auth":"bearer","root":{"name":"t","path":"/t","method":"REPORT_POST","key":["id"],` +
+					`"body":{"range":["{from}","{to}"],` + tc.body + `,"pad":"` + strings.Repeat("x", pad) + `"}}` + window + `}`
+			}
+			prepared, err := prepare(definition(0))
+			if err != nil || !strings.Contains(string(prepared), tc.want) {
+				t.Errorf("%s: prepared without %s: %v", tc.name, tc.want, err)
+				continue
+			}
+			pad := restConfigLimit - len(prepared)
+			if prepared, err = prepare(definition(pad)); err != nil || len(prepared) != restConfigLimit {
+				t.Errorf("%s: a definition of the most Helix takes, %d bytes: %v", tc.name, len(prepared), err)
+				continue
+			}
+			var fix *InvalidError
+			if _, err := prepare(definition(pad + 1)); !errors.As(err, &fix) || !strings.Contains(err.Error(), "64 KiB") {
+				t.Errorf("%s: a definition a byte over: %v", tc.name, err)
+			}
+
+			var stored json.RawMessage
+			if err := db.QueryRowContext(t.Context(), "SELECT CAST(? AS JSON)", string(prepared)).Scan(&stored); err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			if target, err := new(restKind).Target(stored); err != nil || target != "https://rows.example bearer" {
+				t.Errorf("%s: stored in %d bytes, its target is %q: %v", tc.name, len(stored), target, err)
+			}
+			if d, err := new(restKind).Discover(t.Context(), Source{Settings: stored, ForSync: true}); err != nil || len(d.Tables) != 1 {
+				t.Errorf("%s: stored in %d bytes, a sync finds tables %v: %v", tc.name, len(stored), d.Tables, err)
+			}
+			if RESTWindowChanged(stored, prepared) {
+				t.Errorf("%s: the stored definition reads as another", tc.name)
+			}
+			shown, err := RESTDefinition(stored)
+			if err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			if again, err := prepare(shown); err != nil || !bytes.Equal(again, prepared) {
+				t.Errorf("%s: saved again as it is shown, %d bytes: %v", tc.name, len(again), err)
+			}
+		}
 	}
 }
 

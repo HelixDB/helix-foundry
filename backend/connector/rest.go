@@ -112,8 +112,8 @@ func (*restKind) MinInterval(Source) time.Duration { return restMinInterval }
 
 func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 	var s restSettings
-	if len(raw) > restConfigLimit || !json.Valid(raw) {
-		return s, invalid("enter a valid REST definition (up to 64 KiB)")
+	if !json.Valid(raw) {
+		return s, invalid("enter a valid REST definition")
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
@@ -149,6 +149,11 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 			}
 		}
 	}
+	// The body is put one way, as the database keeps neither the order of its
+	// keys nor how its numbers were written: the same definition compares
+	// (RESTWindowChanged) and measures (Prepare) the same. Its bounds stay.
+	bounds := restBounds{from: "{from}", to: "{to}", through: "{through}"}
+	s.Root.Body = bounds.body(s.Root.Body)
 	if w := s.Window; w != nil {
 		columns := s.Root.columnNames()
 		if w.Days < 1 || w.Days > 366 || !restName.MatchString(w.Column) ||
@@ -163,13 +168,9 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 			}
 		}
 		// Demand both bounds in the request, not just in the response check.
-		bounds := restBounds{from: "{from}", to: "{to}", through: "{through}"}
 		for _, value := range s.Root.Query {
 			bounds.string(value)
 		}
-		// Its keys are put in order, as they come back from the database in
-		// another one than they went in (RESTWindowChanged).
-		s.Root.Body = bounds.body(s.Root.Body)
 		if !bounds.foundFrom || !bounds.foundTo {
 			return s, invalid("the REST root query or body needs {from} and {to} or {through} window bounds")
 		}
@@ -314,18 +315,36 @@ func restResponsePath(path string) bool {
 }
 
 func restNames(names []string) bool {
-	for i, name := range names {
-		if !restName.MatchString(name) || slices.Contains(names[:i], name) {
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		if !restName.MatchString(name) || seen[name] {
 			return false
 		}
+		seen[name] = true
 	}
 	return true
 }
 
+// Prepare alone measures a definition, as it writes it, so the same one
+// measures the same however it was typed. What reads stored settings never
+// refuses them for their size: the database spaces them out, so one that
+// just fit is longer there.
 func (*restKind) Prepare(src Source) (json.RawMessage, error) {
+	tooLarge := invalid("the REST definition is over 64 KiB; shorten its longest lists or texts, such as those in root.body")
+	// An escape spends six bytes on one, so text over that can't fit.
+	if len(src.Settings) > 6*restConfigLimit {
+		return nil, tooLarge
+	}
 	s, err := parseRESTSettings(src.Settings)
 	if err != nil {
 		return nil, err
+	}
+	settings, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	if len(settings) > restConfigLimit {
+		return nil, tooLarge
 	}
 	user, _, basic := strings.Cut(src.Secret, ":")
 	if src.Secret == "" || len(src.Secret) > 4096 || strings.ContainsFunc(src.Secret, unicode.IsControl) ||
@@ -333,7 +352,7 @@ func (*restKind) Prepare(src Source) (json.RawMessage, error) {
 		s.Auth == "bearer" && strings.ContainsFunc(src.Secret, unicode.IsSpace) {
 		return nil, invalid("enter a read-only bearer token or a basic username:password credential")
 	}
-	return json.Marshal(s)
+	return settings, nil
 }
 
 func (*restKind) Target(settings json.RawMessage) (string, error) {
@@ -1092,6 +1111,22 @@ func (b *restBounds) replace(value any) any {
 	case map[string]any:
 		for key, item := range v {
 			v[key] = b.replace(item)
+		}
+	case json.Number:
+		// As a database holds it: a whole number of 64 bits as it is, any
+		// other as a double, which keeps its point (1.50 is 1.5, 1e2 100.0).
+		if n, err := strconv.ParseInt(v.String(), 10, 64); err == nil {
+			return n
+		}
+		if n, err := strconv.ParseUint(v.String(), 10, 64); err == nil {
+			return n
+		}
+		if f, err := v.Float64(); err == nil {
+			number := string(encodeJSON(f))
+			if !strings.ContainsAny(number, ".e") {
+				number += ".0"
+			}
+			return json.Number(number)
 		}
 	}
 	return value
