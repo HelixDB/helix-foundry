@@ -318,6 +318,10 @@ type Table struct {
 	// Version names the column whose larger value marks the newer row: a
 	// change read never replaces or deletes a stored row with an older one.
 	Version string
+	// Learned is a table whose columns are known only from the rows read: its
+	// kind returns those of the rows it wrote, and the columns of the stored
+	// rows the read kept (WindowKeeper) are added to them.
+	Learned bool
 	// Dense is a table whose every row carries every column, null when
 	// absent: a change read's merge pads the stored rows to the columns the
 	// read declares (ColumnWriter), and stores those columns.
@@ -645,6 +649,8 @@ type Endpoints struct {
 	AmazonLWA    string
 	// Sevdesk is sevdesk's API root, for German and Austrian accounts alike.
 	Sevdesk string
+	// TripleWhale is Triple Whale's API root.
+	TripleWhale string
 	// Dealhub is a DealHub instance's root, "{host}" where its host goes;
 	// tests give one without it, which every host's requests reach.
 	Dealhub string
@@ -682,6 +688,7 @@ func DefaultEndpoints() Endpoints {
 		Meta:           "https://graph.facebook.com",
 		AmazonSeller:   "https://sellingpartnerapi-{region}.amazon.com",
 		AmazonLWA:      "https://api.amazon.com/auth/o2/token",
+		TripleWhale:    "https://api.triplewhale.com",
 		Sevdesk:        "https://my.sevdesk.de/api/v1",
 		Dealhub:        "https://{host}",
 		Apollo:         "https://api.apollo.io",
@@ -757,12 +764,14 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&googleAdsKind{base: endpoints.GoogleAds, tokenURL: endpoints.GoogleToken,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
 		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
+		&tripleWhaleKind{base: endpoints.TripleWhale, http: saas},
 		&sevdeskKind{base: endpoints.Sevdesk, http: saas},
 		// An instance's host is the customer's choice, so its requests go
 		// through guard; DealHub may generate a quote's PDF as it is asked.
 		&dealhubKind{base: endpoints.Dealhub,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
 		&apolloKind{base: endpoints.Apollo, http: saas},
+		&restKind{http: (Guard{Resolver: guard.Resolver}).HTTPClient()},
 		// Clay's rows arrive as an API source's pieces do, under its own name.
 		&eventsKind{EventsOptions: pushed, clay: true},
 		&eventsKind{EventsOptions: pushed},

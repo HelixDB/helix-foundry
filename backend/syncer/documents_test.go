@@ -1659,6 +1659,8 @@ func TestSyncerDocumentPause(t *testing.T) {
 type passKind struct {
 	*noteKind
 	passes [][]string
+	// failLast ends a pass once every table is read.
+	failLast error
 }
 
 func (k *passKind) SyncPass(ctx context.Context, _ connector.Source, tables []connector.Table, rows map[string]connector.RowWriter,
@@ -1681,7 +1683,7 @@ func (k *passKind) SyncPass(ctx context.Context, _ connector.Source, tables []co
 			}
 		}
 	}
-	return tables, nil
+	return tables, k.failLast
 }
 
 // newPassKind reads notes and calls, each carrying a stream, and people.
@@ -1740,6 +1742,20 @@ func TestSyncerPass(t *testing.T) {
 		}
 		if len(f.held(t, "calls")) != 3 || len(f.held(t, "notes")) != 2 {
 			t.Fatalf("calls = %v, notes = %v", f.held(t, "calls"), f.held(t, "notes"))
+		}
+	})
+	t.Run("publishes no table of a pass whose last one fails", func(t *testing.T) {
+		kind := newPassKind(connector.CaptureCursor)
+		f := newNoteFixture(t, kind)
+		f.run(t, "sync-1")
+		c := f.store.connectors["conn-1"]
+		cursor, people := string(c.ChangeCursor), f.store.tables["people"].S3Key
+		kind.rows["people"], kind.failLast = append(kind.rows["people"], `{"id":"p9"}`), errors.New("the source went away")
+		full := newSync("sync-2")
+		full.Mode = model.ConnectorSyncFull
+		if _, err := f.syncer.Run(context.Background(), full); err == nil || len(kind.passes) != 2 ||
+			f.store.tables["people"].S3Key != people || string(c.ChangeCursor) != cursor {
+			t.Fatalf("passes = %v, people = %s (was %s), cursor = %s (was %s), %v", kind.passes, f.store.tables["people"].S3Key, people, c.ChangeCursor, cursor, err)
 		}
 	})
 	// A table over a limit stops the pass, so nothing past the limit is
