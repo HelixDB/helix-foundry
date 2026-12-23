@@ -2,13 +2,16 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	gomysql "github.com/go-sql-driver/mysql"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -642,6 +645,36 @@ func TestConnectorTables(t *testing.T) {
 			twins, err := db.ConnectorTableTwins(context.Background(), names)
 			require.NoError(t, err)
 			assert.Empty(t, twins)
+		}
+	})
+
+	// Production's DSN sends arguments inline (cmd/foundry); a prepared
+	// statement carries as many here.
+	t.Run("tells them among 20,000 on MySQL and on Vitess", func(t *testing.T) {
+		names := make([]string, 20_000)
+		for i := range names {
+			names[i] = fmt.Sprintf("public.table_%d", i)
+		}
+		names[19_999] = "PUBLIC.table_7"
+		dbs := map[string]store.Store{"MySQL": newStore(t)}
+		// compose.test.yaml's vttestserver, as PlanetScale runs it.
+		if host := os.Getenv("HELIX_TEST_VITESS"); host != "" {
+			for _, inline := range []bool{true, false} {
+				mc := gomysql.NewConfig()
+				mc.User, mc.Net, mc.Addr, mc.DBName, mc.InterpolateParams = "root", "tcp", host+":33577", "foundry_vt", inline
+				vdb, err := sql.Open("mysql", mc.FormatDSN())
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = vdb.Close() })
+				_, err = vdb.Exec(`CREATE TABLE IF NOT EXISTS connector_tables (id CHAR(26) PRIMARY KEY, table_name VARCHAR(255) NOT NULL)`)
+				require.NoError(t, err)
+				t.Cleanup(func() { _, _ = vdb.Exec(`DROP TABLE IF EXISTS connector_tables`) })
+				dbs[fmt.Sprintf("Vitess, inline %t", inline)] = store.NewMySQL(vdb, hostWorkspaces{})
+			}
+		}
+		for name, db := range dbs {
+			twins, err := db.ConnectorTableTwins(context.Background(), names)
+			require.NoError(t, err, name)
+			assert.Equal(t, map[string]string{"PUBLIC.table_7": "public.table_7"}, twins, name)
 		}
 	})
 

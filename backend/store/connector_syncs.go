@@ -561,19 +561,28 @@ WHERE workspace_id=? AND sync_id=? AND kind<>'drop' ORDER BY table_name`, worksp
 // unique key takes names that differ by case or accents alone as one, and
 // some that differ by more, depending on the collation the database was
 // made with (ß and ss, or under utf8mb4_unicode_ci any two emoji), so MySQL
-// says which: in the union, names take table_name's collation.
+// says which: in the union, names take table_name's collation. They go in as
+// one VALUES list, as a union of a SELECT each nests as deep as it has names:
+// several thousand overrun Vitess's stack. It gives back the twins alone,
+// since Vitess also caps the rows of an answer.
 func (s *mysqlDB) ConnectorTableTwins(ctx context.Context, names []string) (map[string]string, error) {
-	var union strings.Builder
-	for i := range names {
-		fmt.Fprintf(&union, " UNION ALL SELECT %d, ?", i)
+	twins := map[string]string{}
+	if len(names) < 2 {
+		return twins, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT place, MIN(place) OVER (PARTITION BY name) FROM (
-  SELECT 0 AS place, table_name AS name FROM connector_tables WHERE FALSE`+union.String()+`) n`, toAnySlice(names)...)
+	places := make([]string, len(names))
+	for i := range names {
+		places[i] = fmt.Sprintf("ROW(%d, ?)", i)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT place, first FROM (
+  SELECT place, MIN(place) OVER (PARTITION BY name) AS first FROM (
+    SELECT 0 AS place, table_name AS name FROM connector_tables WHERE FALSE
+    UNION ALL VALUES `+strings.Join(places, ", ")+`) n) t
+WHERE place <> first`, toAnySlice(names)...)
 	if err != nil {
 		return nil, fmt.Errorf("compare connector table names: %w", err)
 	}
 	defer rows.Close()
-	twins := map[string]string{}
 	for rows.Next() {
 		var place, first int
 		if err := rows.Scan(&place, &first); err != nil {
