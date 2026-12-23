@@ -7,12 +7,12 @@
 // load whose card in the job dock offers its Review already (a card that
 // shows a job's progress on the load offers none, so the nudge does).
 import "../ontology/ontology.css";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { ListChecks } from "lucide-react";
 import { sizeBucket, trackEvent } from "../../analytics";
-import { formatNumber, plural, readStorage, writeStorage } from "../../kit";
+import { formatNumber, plural, useStoredState } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { ontologyQueries } from "../ontology/queries";
@@ -26,16 +26,16 @@ import {
   nudgeLater,
   nudgeShown,
   parseNudgeState,
-  type NudgeState,
 } from "./nudge-model";
 
 export function ReviewNudge() {
   const { id: ws, role, grantee } = useWorkspace(),
     { pathname } = useLocation();
-  const key = `foundry.review.nudge.v1:${ws}`;
-  const [state, setState] = useState<NudgeState>(() =>
-    parseNudgeState(readStorage(key, "{}")),
-  );
+  const [stored, setStored] = useStoredState(
+      `foundry.review.nudge.v1:${ws}`,
+      "{}",
+    ),
+    state = useMemo(() => parseNudgeState(stored), [stored]);
   const summary = useReviewSummary();
   const list = useQuery(ontologyQueries.list(ws));
   // The loads the job dock shows a card of: once one is current, with
@@ -92,11 +92,7 @@ export function ReviewNudge() {
   if (!visible || !shown) return null;
   const o = shown.ontologyId;
   const ontology = list.data?.ontologies?.find((x) => x.id === o);
-  const later = () => {
-    const next = nudgeLater(state, shown);
-    setState(next);
-    writeStorage(key, JSON.stringify(next));
-  };
+  const later = () => setStored(JSON.stringify(nudgeLater(state, shown)));
   return (
     <section className="on-job-card" aria-label="Cards to review" role="status">
       <span className="on-job-card-icon" aria-hidden>
