@@ -56,7 +56,8 @@ REST connections need Foundry Pro or Max on Helix Cloud.
   dot-separated object fields or zero-based array indices. A missing
   projected value fails the read; an explicit JSON `null` is preserved.
   A table names at most 200 columns. Without `columns` or `project` its
-  columns are the fields its rows held, at most 1,000 different ones.
+  columns are the fields its rows held, at most 1,000 different ones, each
+  name at most 255 bytes.
   Each key value is a non-empty string or integer.
 - Set fixed string query values with `query`. For one-token cursors use
   `cursor_path` and `cursor_param`; the final page must give explicit JSON

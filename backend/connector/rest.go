@@ -30,6 +30,9 @@ const (
 	// chooses those, and every name is kept in memory and stored.
 	restMaxColumns = 200
 	restMaxFields  = 1000
+	// restMaxFieldName bounds each of those names, in the bytes it is stored
+	// in: a count alone lets a few pages fill the sync worker's memory.
+	restMaxFieldName = 255
 	// restMaxName is connector_tables.table_name's length.
 	restMaxName = 255
 	// restMaxPath bounds a path inside a response, whose every step is
@@ -910,13 +913,20 @@ func (r *restRead) row(s restStream, paths *restPaths, item gjson.Result, projec
 			fields = map[string]bool{}
 			r.fields[s.Name] = fields
 		}
+		long := false
 		item.ForEach(func(name, value gjson.Result) bool {
 			row[name.Str] = json.RawMessage(value.Raw)
+			if long = len(name.Str) > restMaxFieldName; long {
+				return false
+			}
 			if !fields[name.Str] {
 				fields[strings.Clone(name.Str)] = true // Str is a slice of the page.
 			}
 			return len(fields) <= restMaxFields
 		})
+		if long {
+			return nil, invalid("REST table %s has a field name longer than %d bytes; name the fields to keep with project", s.Name, restMaxFieldName)
+		}
 		if len(fields) > restMaxFields {
 			return nil, invalid("REST table %s has more than %d different fields; name the ones to keep with project", s.Name, restMaxFields)
 		}
