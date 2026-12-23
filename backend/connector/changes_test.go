@@ -3,6 +3,7 @@ package connector
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 )
@@ -82,4 +83,33 @@ func TestKeepLastReset(t *testing.T) {
 			t.Fatal("a lost position is not ErrCursorExpired")
 		}
 	})
+}
+
+// TestFullReadTries keeps failed full reads in a cursor beside the kind's
+// own fields, and leaves a cursor that keeps none as it is.
+func TestFullReadTries(t *testing.T) {
+	at := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	tries := map[string]FullReadTry{"coupon_codes": {At: at, Soon: true}, "coupons": {At: at}}
+	for cursor, bare := range map[string]string{"": "", `{}`: "", `{"since":12345678901234567890}`: `{"since":12345678901234567890}`} {
+		kept := KeepFullReadTries(json.RawMessage(cursor), tries)
+		if got := FullReadTries(kept); !maps.Equal(got, tries) {
+			t.Fatalf("%q keeps %v", cursor, got)
+		}
+		if got := FullReadTries(KeepFullReadTries(kept, map[string]FullReadTry{"coupons": {At: at}})); len(got) != 1 {
+			t.Fatalf("%q keeps %v beside the new", cursor, got)
+		}
+		if got := KeepFullReadTries(kept, nil); string(got) != bare {
+			t.Fatalf("%q without them is %q", cursor, got)
+		}
+	}
+	for _, cursor := range []string{"", `{"since":1}`, `[1]`, `not json`, `{"full_read_tries":7,"since":1}`} {
+		if got := FullReadTries(json.RawMessage(cursor)); got == nil || len(got) != 0 {
+			t.Fatalf("%q keeps %v", cursor, got)
+		}
+	}
+	for _, cursor := range []string{"", `{ "since": 1 }`, `[1]`} {
+		if got := KeepFullReadTries(json.RawMessage(cursor), nil); string(got) != cursor {
+			t.Fatalf("%q became %q", cursor, got)
+		}
+	}
 }

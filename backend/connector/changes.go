@@ -217,10 +217,57 @@ type IntervalFloor interface {
 // FullReadSpacer is a ChangeReader with tables no change read follows that
 // cost too much to read in full on every sync, and change little between
 // two: a sync that reads changes keeps such a table as it is while its last
-// full read is younger than FullReadEvery (0: it is read every time).
+// full read is younger than FullReadEvery (0: it is read every time). A
+// full read that failed counts too (FullReadTry).
 type FullReadSpacer interface {
 	ChangeReader
 	FullReadEvery(table string) time.Duration
+}
+
+// FullReadTry is the last full read of a FullReadSpacer's table, when it
+// failed: at what time, and whether the next comes sooner than FullReadEvery.
+// The connector's change cursor keeps it, since a table that never synced
+// has no row of its own to say it was tried, and would be read up to its
+// limit again on every sync.
+type FullReadTry struct {
+	At   time.Time `json:"at"`
+	Soon bool      `json:"soon,omitempty"`
+}
+
+// fullReadTries is the field of a change cursor that holds them, by table. A
+// kind's own cursor never uses the name, and ignores it.
+const fullReadTries = "full_read_tries"
+
+// FullReadTries are the failed full reads cursor keeps, by table; empty for
+// a cursor that keeps none.
+func FullReadTries(cursor json.RawMessage) map[string]FullReadTry {
+	var c struct {
+		Tries map[string]FullReadTry `json:"full_read_tries"`
+	}
+	if json.Unmarshal(cursor, &c) != nil || c.Tries == nil {
+		return map[string]FullReadTry{}
+	}
+	return c.Tries
+}
+
+// KeepFullReadTries is cursor, a JSON object or none, keeping tries in
+// place of those it keeps. One left with nothing else is no cursor.
+func KeepFullReadTries(cursor json.RawMessage, tries map[string]FullReadTry) json.RawMessage {
+	fields := map[string]json.RawMessage{}
+	if len(cursor) > 0 && json.Unmarshal(cursor, &fields) != nil {
+		return cursor
+	}
+	_, kept := fields[fullReadTries]
+	delete(fields, fullReadTries)
+	switch {
+	case len(tries) > 0:
+		fields[fullReadTries] = encodeJSON(tries)
+	case !kept:
+		return cursor
+	case len(fields) == 0:
+		return nil
+	}
+	return encodeJSON(fields)
 }
 
 // ChangeOverlap is how far a time cursor reaches back before the read that

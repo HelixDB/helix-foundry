@@ -25,7 +25,7 @@ import (
 // klaviyoAccount is a Klaviyo account a test edits between syncs: its
 // profiles by id, one list holding the first, one Placed Order metric with
 // an event this week, the paths it refuses, and what it was asked for by
-// path: reports, and coupons' codes.
+// path: reports, coupons' codes, and what it refused.
 type klaviyoAccount struct {
 	mu       sync.Mutex
 	profiles map[string]klaviyoProfile
@@ -83,6 +83,7 @@ func (a *klaviyoAccount) serve(t *testing.T) string {
 		}
 		var data []resource
 		if a.refused[r.URL.Path] {
+			a.reports[r.URL.Path]++
 			w.WriteHeader(http.StatusConflict)
 			return
 		}
@@ -265,8 +266,21 @@ func TestKlaviyoSyncs(t *testing.T) {
 		}
 	})
 
+	const refusal = "table coupon_codes can't be synced: Klaviyo returned HTTP 409 for " + codes
 	t.Run("a new table Klaviyo won't give fails alone, whatever the plan, and spends no report", func(t *testing.T) {
-		for _, code := range []string{"free", "pro"} {
+		type step struct {
+			after   time.Duration
+			refused bool
+			reads   int // of the codes
+			stored  bool
+		}
+		for code, steps := range map[string][]step{
+			// Free reads every table on every sync.
+			"free": {{0, true, 1, false}, {time.Minute, true, 1, false}, {time.Minute, false, 1, true}},
+			// Pro tries it again an hour after one refusal, and once a day after more.
+			"pro": {{0, true, 1, false}, {30 * time.Minute, true, 0, false}, {31 * time.Minute, true, 1, false}, {2 * time.Hour, false, 0, false},
+				{23 * time.Hour, false, 1, true}, {time.Hour, true, 0, true}},
+		} {
 			t.Run(code, func(t *testing.T) {
 				t.Parallel()
 				a, f := account(), fixture{}
@@ -275,28 +289,160 @@ func TestKlaviyoSyncs(t *testing.T) {
 				} else {
 					f = klaviyoFixture(t, code, a)
 				}
-				a.refused = map[string]bool{codes: true}
-				for _, id := range []string{"sync-2", "sync-3"} {
+				at := time.Now()
+				f.syncer.Now = func() time.Time { return at }
+				for i, step := range steps {
+					at = at.Add(step.after)
+					a.mu.Lock()
+					a.refused = map[string]bool{codes: step.refused}
+					a.mu.Unlock()
 					a.took()
-					_, err := f.syncer.Run(context.Background(), newSync(id))
-					if fl := failure(t, err); !fl.TablesFailed || fl.Permanent || fl.Message != "table coupon_codes can't be synced: Klaviyo returned HTTP 409 for "+codes+"; the other tables synced" {
-						t.Fatalf("%s: %+v", id, fl)
+					_, err := f.syncer.Run(context.Background(), newSync(fmt.Sprint("sync-", i+2)))
+					if step.refused && step.reads > 0 {
+						if fl := failure(t, err); !fl.TablesFailed || fl.Permanent || fl.Message != refusal+"; the other tables synced" {
+							t.Fatalf("step %d: %+v", i, fl)
+						}
+					} else if err != nil {
+						t.Fatalf("step %d: %v", i, err)
 					}
-					if len(f.store.tables) != len(klaviyoTableNames)-1 {
-						t.Fatalf("%s: tables %v", id, slices.Sorted(maps.Keys(f.store.tables)))
+					want := len(klaviyoTableNames)
+					if !step.stored {
+						want--
+					}
+					if len(f.store.tables) != want {
+						t.Fatalf("step %d: tables %v", i, slices.Sorted(maps.Keys(f.store.tables)))
 					}
 					took := a.took()
+					if took[codes] != step.reads {
+						t.Fatalf("step %d: %d reads of the codes, want %d", i, took[codes], step.reads)
+					}
+					// The reports' own six hours have passed by the fifth.
 					for _, path := range reporting {
-						if most := map[string]int{"free": 1, "pro": 0}[code]; took[path] > most {
-							t.Fatalf("%s asked for %v", id, took)
+						if code == "free" && took[path] > 1 || code == "pro" && i < 4 && took[path] > 0 {
+							t.Fatalf("step %d asked for %v", i, took)
 						}
 					}
 				}
-				a.refused = nil
-				if f.run(t, "sync-4"); len(f.store.tables) != len(klaviyoTableNames) {
-					t.Fatalf("tables %v", slices.Sorted(maps.Keys(f.store.tables)))
-				}
 			})
+		}
+	})
+
+	t.Run("a new table over its share is read up to it once an interval, though it stored nothing", func(t *testing.T) {
+		t.Parallel()
+		_, f := before(t)
+		kind := &overShare{spacedPass: klaviyoOf(t, f), over: []string{"metric_message_monthly", "coupon_codes"}}
+		f.syncer.Catalog = connector.NewCatalogOf(kind)
+		at := time.Now()
+		f.syncer.Now = func() time.Time { return at }
+		for i, step := range []struct {
+			after time.Duration
+			mode  model.ConnectorSyncMode
+			tried []string
+		}{
+			{0, "", kind.over},
+			{time.Hour, "", nil},
+			{2 * time.Hour, "", nil},
+			{4 * time.Hour, "", []string{"metric_message_monthly"}},
+			// Settings that changed may have changed what they hold.
+			{time.Minute, model.ConnectorSyncFull, kind.over},
+			{time.Hour, "", nil},
+		} {
+			at, kind.tried = at.Add(step.after), nil
+			sync := newSync(fmt.Sprint("sync-", i+2))
+			sync.Mode = step.mode
+			_, err := f.syncer.Run(context.Background(), sync)
+			if len(step.tried) > 0 {
+				if fl := failure(t, err); !fl.TablesFailed || fl.Permanent {
+					t.Fatalf("step %d: %+v", i, fl)
+				}
+			} else if err != nil {
+				t.Fatalf("step %d: %v", i, err)
+			}
+			if !slices.Equal(kind.tried, step.tried) || len(f.store.tables) != len(klaviyoTableNames)-2 {
+				t.Fatalf("step %d tried %v, want %v; tables %v", i, kind.tried, step.tried, slices.Sorted(maps.Keys(f.store.tables)))
+			}
+		}
+		at, kind.over = at.Add(25*time.Hour), nil
+		if f.run(t, "sync-9"); len(f.store.tables) != len(klaviyoTableNames) {
+			t.Fatalf("tables %v", slices.Sorted(maps.Keys(f.store.tables)))
+		}
+		if tries := connector.FullReadTries(f.store.connectors["conn-1"].ChangeCursor); len(tries) != 0 {
+			t.Fatalf("the cursor still keeps %v", tries)
+		}
+	})
+
+	t.Run("a connection of the new tables alone", func(t *testing.T) {
+		// only is a Pro connection that leaves out every table but names.
+		only := func(t *testing.T, names ...string) (*klaviyoAccount, fixture) {
+			a := account()
+			f := klaviyoFixture(t, "pro", a)
+			f.store.connectors["conn-1"].ExcludedTables = slices.DeleteFunc(append([]string{"segment_members"}, klaviyoTableNames...),
+				func(name string) bool { return slices.Contains(names, name) })
+			return a, f
+		}
+		t.Run("is retried after a refusal that may pass, and paused by a limit", func(t *testing.T) {
+			t.Parallel()
+			a, f := only(t, "coupon_codes")
+			a.refused = map[string]bool{codes: true}
+			_, err := f.syncer.Run(context.Background(), newSync("sync-1"))
+			if fl := failure(t, err); fl.Permanent || fl.TablesFailed || fl.Message != refusal {
+				t.Fatalf("%+v", fl)
+			}
+			f.syncer.Catalog = connector.NewCatalogOf(&overShare{spacedPass: klaviyoOf(t, f), over: []string{"coupon_codes"}})
+			a.refused = nil
+			if _, err = f.syncer.Run(context.Background(), newSync("sync-2")); !failure(t, err).Permanent {
+				t.Fatalf("%v", err)
+			}
+		})
+		t.Run("spares the one that failed", func(t *testing.T) {
+			t.Parallel()
+			a, f := only(t, "coupons", "coupon_codes")
+			a.refused = map[string]bool{codes: true}
+			if _, err := f.syncer.Run(context.Background(), newSync("sync-1")); !failure(t, err).TablesFailed {
+				t.Fatalf("%v", err)
+			}
+			a.took()
+			// Its cursor holds that failure alone, which is no place to read changes from.
+			if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncFull || a.took()[codes] != 0 || len(f.store.tables) != 1 {
+				t.Fatalf("mode = %s, tables %v", res.Mode, slices.Sorted(maps.Keys(f.store.tables)))
+			}
+			a.refused = nil
+			sync := newSync("sync-3")
+			sync.Mode = model.ConnectorSyncFull
+			if _, err := f.syncer.Run(context.Background(), sync); err != nil || len(f.store.tables) != 2 || f.store.connectors["conn-1"].ChangeCursor != nil {
+				t.Fatalf("%v, tables %v, cursor %s", err, slices.Sorted(maps.Keys(f.store.tables)), f.store.connectors["conn-1"].ChangeCursor)
+			}
+		})
+	})
+
+	t.Run("a coupon listing that gives no answer fails no sync that wouldn't read it", func(t *testing.T) {
+		t.Parallel()
+		a, f := before(t)
+		at := time.Now()
+		f.syncer.Now = func() time.Time { return at }
+		refuse := func(refused bool) {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			a.refused = map[string]bool{"/api/coupons": refused}
+		}
+		refuse(true)
+		if f.run(t, "sync-2"); len(f.store.tables) != len(klaviyoTableNames)-2 {
+			t.Fatalf("tables %v", slices.Sorted(maps.Keys(f.store.tables)))
+		}
+		refuse(false)
+		f.run(t, "sync-3")
+		refuse(true)
+		at = at.Add(time.Hour)
+		if f.run(t, "sync-4"); len(f.store.tables) != len(klaviyoTableNames) {
+			t.Fatalf("tables %v", slices.Sorted(maps.Keys(f.store.tables)))
+		}
+		at = at.Add(6 * time.Hour)
+		_, err := f.syncer.Run(context.Background(), newSync("sync-5"))
+		if fl := failure(t, err); !fl.TablesFailed || !strings.HasPrefix(fl.Message, "table coupons can't be synced: ") || strings.Contains(fl.Message, "coupon_codes") {
+			t.Fatalf("%+v", fl)
+		}
+		if len(f.store.tables) != len(klaviyoTableNames) {
+			t.Fatalf("tables %v", slices.Sorted(maps.Keys(f.store.tables)))
 		}
 	})
 
@@ -330,6 +476,44 @@ func TestKlaviyoSyncs(t *testing.T) {
 			t.Fatalf("codes = %v", rows)
 		}
 	})
+}
+
+// spacedPass is a kind that reads its tables in one pass, follows changes
+// and spaces its full reads, as Klaviyo does.
+type spacedPass interface {
+	connector.PassKind
+	connector.FullReadSpacer
+}
+
+func klaviyoOf(t *testing.T, f fixture) spacedPass {
+	t.Helper()
+	kind, err := f.syncer.Catalog.Kind("klaviyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return kind.(spacedPass)
+}
+
+// overShare is a kind some of whose tables take more than their share of a
+// sync, whenever a pass tries them.
+type overShare struct {
+	spacedPass
+	over, tried []string
+}
+
+func (k *overShare) SyncPass(ctx context.Context, src connector.Source, tables []connector.Table, rows map[string]connector.RowWriter,
+	docs connector.DocumentWriter) ([]connector.Table, error) {
+	rows = maps.Clone(rows)
+	for _, name := range k.over {
+		if w := rows[name]; w != nil {
+			k.tried = append(k.tried, name)
+			if err := w.(connector.TableFailer).FailTable(&connector.TableLimitError{Message: "table " + name + " takes too many requests"}); err != nil {
+				return tables, err
+			}
+			delete(rows, name)
+		}
+	}
+	return k.spacedPass.SyncPass(ctx, src, tables, rows, docs)
 }
 
 // TestFailTable says which table a pass's FailTable stops: its own, unless

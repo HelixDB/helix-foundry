@@ -551,8 +551,8 @@ var klaviyoPreviewOf = map[klaviyoScope]struct {
 // that the metrics and segments chosen are the account's. A test (not a
 // sync) shows the first rows of each object's table, and none of a
 // report's: a test never spends the account's 225 reports a day. A listing
-// that only extra tables need and that fails in any other way makes those
-// unavailable too, rather than fail the test or the sync.
+// that only extra tables need and that gives no answer (oneTables) makes
+// those unavailable for now, rather than fail the test or the sync.
 func (k *klaviyoKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	s, err := klaviyoSettingsOf(src.Settings)
 	if err != nil {
@@ -592,17 +592,11 @@ func (k *klaviyoKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				var (
-					refusal *RefusedError
-					auth    *AuthError
-				)
-				if scope != klaviyoCoupons && scope != klaviyoCouponCodes || gctx.Err() != nil || errors.As(err, &auth) {
+				why, alone := oneTables(gctx, err)
+				if scope != klaviyoCoupons && scope != klaviyoCouponCodes || !alone {
 					return err
 				}
-				failed[scope] = "Klaviyo gave no answer Helix could read; Helix will ask again"
-				if errors.As(err, &refusal) {
-					failed[scope] = refusal.Message
-				}
+				failed[scope] = why
 				return nil
 			}
 			readable[scope], pages[scope] = true, page
@@ -630,15 +624,15 @@ func (k *klaviyoKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			return Discovery{}, refused(nil, "Klaviyo has no segment %s; choose segments this account has", s.SegmentIDs[i])
 		}
 	}
+	var d Discovery
 	reasons := klaviyoReasons(readable, s)
 	for _, t := range klaviyoTables {
 		for _, scope := range t.needs {
-			if why := failed[scope]; why != "" {
-				reasons[t.name] = why
+			if why := failed[scope]; why != "" && !slices.Contains(d.Passing, t.name) {
+				reasons[t.name], d.Passing = why, append(d.Passing, t.name)
 			}
 		}
 	}
-	var d Discovery
 	for _, t := range klaviyoTables {
 		if why := reasons[t.name]; why != "" {
 			d.Unavailable = append(d.Unavailable, Unavailable{Name: t.name, Reason: why})
@@ -773,9 +767,9 @@ func klaviyoListing(table string) string {
 // klaviyoExtra is a table a connection can do without, whose read grows
 // with the account past what one sync should spend on it. It is read whole
 // or not at all: no change read follows it (CaptureFull), a sync that reads
-// changes keeps it until every has passed since its last full read, and a
-// read that would take more than requests, or that Klaviyo refuses, fails
-// the table alone (tableAlone).
+// changes keeps it until every has passed since its last full read (one that
+// failed too: FullReadTry), and a read that would take more than requests,
+// or that Klaviyo refuses, fails the table alone (tableAlone).
 type klaviyoExtra struct {
 	name     string
 	every    time.Duration
@@ -789,7 +783,7 @@ type klaviyoExtra struct {
 var klaviyoExtras = []klaviyoExtra{
 	{"metric_channel_daily", klaviyoReportEvery, 1000},
 	{"metric_message_monthly", klaviyoReportEvery, 1000},
-	{"coupons", 0, 3000},
+	{"coupons", klaviyoReportEvery, 3000},
 	{"coupon_codes", 24 * time.Hour, 3000},
 }
 
@@ -817,12 +811,18 @@ func (a *klaviyoAllowance) spend() error {
 	case a == nil:
 		return nil
 	case !a.until.IsZero() && time.Now().After(a.until):
-		return tableLimit(nil, "table %s can't be synced: reading it takes longer than a sync has left after the other tables; leave it out in the connection's settings if you don't need it", a.extra.name)
+		return a.late()
 	case a.left == 0:
 		return tableLimit(nil, "table %s can't be synced: reading it takes more than %d requests to Klaviyo, the most one sync spends on it; leave it out in the connection's settings if you don't need it", a.extra.name, a.extra.requests)
 	}
 	a.left--
 	return nil
+}
+
+// late is the refusal of a read whose time is up. The other tables take
+// less another time, a first full read most of all, so it may pass.
+func (a *klaviyoAllowance) late() error {
+	return &TableLimitError{Passing: true, Message: fmt.Sprintf("table %s can't be synced: reading it takes longer than a sync has left after the other tables; leave it out in the connection's settings if you don't need it", a.extra.name)}
 }
 
 // SyncPass writes every row of each table: an object's every record, a
@@ -877,8 +877,8 @@ func (r klaviyoRead) extras(ctx context.Context) error {
 		}
 		r.allowance = &klaviyoAllowance{extra: extra, left: extra.requests, until: until}
 		err := r.full(spare, extra.name)
-		if err != nil && spare.Err() != nil {
-			err = cmp.Or(r.allowance.spend(), err) // in the allowance's words, once its time is up
+		if err != nil && ctx.Err() == nil && (spare.Err() != nil || errors.Is(err, errOutOfTime)) {
+			err = r.allowance.late()
 		}
 		if err = tableAlone(ctx, extra.name, err); err == nil {
 			continue
@@ -1960,7 +1960,7 @@ func (c *klaviyoClient) do(ctx context.Context, method, target string, body any)
 		payload = encodeJSON(body)
 	}
 	status, header, out, err := fetchWithHeader(ctx, c.k.http, func() (*http.Request, error) {
-		if err := c.pace[family].Wait(ctx); err != nil {
+		if err := awaitTurn(ctx, c.pace[family]); err != nil {
 			return nil, err
 		}
 		req, err := http.NewRequest(method, c.k.base+target, bytes.NewReader(payload))
@@ -1978,6 +1978,9 @@ func (c *klaviyoClient) do(ctx context.Context, method, target string, body any)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if errors.Is(err, errOutOfTime) {
+			return nil, err
 		}
 		return nil, refused(err, "could not reach Klaviyo; try again")
 	}

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 // klaviyoGroupPages answers metric aggregates by month over groups
@@ -198,6 +200,9 @@ func TestKlaviyoExtras(t *testing.T) {
 			t.Fatal(err)
 		}
 		onlyFailed(t, sinks, "coupon_codes", "takes more than 3 requests to Klaviyo")
+		if sinks["coupon_codes"].why.Passing {
+			t.Fatal("a limit the next read meets again may not pass")
+		}
 		allow(t, "coupon_codes", 4)
 		if sinks, err = pass(t, ctx, f); err != nil || sinks["coupon_codes"].why != nil || len(sinks["coupon_codes"].rows) != 250 {
 			t.Fatalf("%d codes, %v, %v", len(sinks["coupon_codes"].rows), sinks["coupon_codes"].why, err)
@@ -220,6 +225,9 @@ func TestKlaviyoExtras(t *testing.T) {
 			t.Fatal(err)
 		}
 		onlyFailed(t, sinks, "coupon_codes", "Klaviyo returned HTTP 409")
+		if !sinks["coupon_codes"].why.Passing {
+			t.Fatal("a refusal of one read is the table's for good")
+		}
 		if i := slices.IndexFunc(f.gets, func(g string) bool { return strings.HasPrefix(g, "/api/coupons") }); i < 0 ||
 			slices.ContainsFunc(f.gets[i:], func(g string) bool { return strings.HasPrefix(g, "/api/lists") }) {
 			t.Fatalf("gets = %v", f.gets)
@@ -267,12 +275,39 @@ func TestKlaviyoExtras(t *testing.T) {
 			t.Fatal(err, short.Err())
 		}
 		for _, name := range []string{"metric_message_monthly", "coupons", "coupon_codes"} {
-			if why := sinks[name].why; why == nil || !strings.Contains(why.Message, "takes longer than a sync has left") {
+			if why := sinks[name].why; why == nil || !why.Passing || !strings.Contains(why.Message, "takes longer than a sync has left") {
 				t.Fatalf("%s: %v", name, why)
 			}
 		}
 		if len(sinks["lists"].rows) == 0 || sinks["metric_channel_daily"].why != nil {
 			t.Fatalf("lists = %v, channels = %v", sinks["lists"].rows, sinks["metric_channel_daily"].why)
+		}
+	})
+	t.Run("a request whose turn comes after their time is up says so, not that Klaviyo is out of reach", func(t *testing.T) {
+		f := account(t)
+		k := f.kind()
+		saved := klaviyoPaces
+		t.Cleanup(func() { klaviyoPaces = saved })
+		klaviyoPaces[klaviyoCouponCalls] = rate.Every(time.Hour) // the coupons' page, then none
+		long, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		sinks, rows, tables := map[string]*failingSink{}, map[string]RowWriter{}, []Table{}
+		for _, name := range []string{"lists", "coupon_codes"} {
+			sinks[name] = &failingSink{}
+			rows[name], tables = sinks[name], append(tables, Table{Name: name})
+		}
+		if _, err := k.SyncPass(long, klaviyoSource(`{"history_start":"2026-05-01"}`), tables, rows, noDocuments{}); err != nil {
+			t.Fatal(err)
+		}
+		onlyFailed(t, sinks, "coupon_codes", "takes longer than a sync has left")
+		if !sinks["coupon_codes"].why.Passing {
+			t.Fatal("too little time left is the table's own limit")
+		}
+		// A table every sync waits for: the attempt's time ran out.
+		klaviyoPaces[klaviyoObjectCalls] = rate.Every(time.Hour)
+		tables, rows = []Table{{Name: "profiles"}, {Name: "lists"}}, map[string]RowWriter{"profiles": &rowSink{}, "lists": &rowSink{}}
+		if _, err := k.SyncPass(long, klaviyoSource(`{"history_start":"2026-05-01"}`), tables, rows, noDocuments{}); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v", err)
 		}
 	})
 	t.Run("a coupon listing that gives no answer leaves the test and the sync the rest", func(t *testing.T) {
@@ -283,8 +318,8 @@ func TestKlaviyoExtras(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(d.Unavailable) != 2 || d.Unavailable[0].Name != "coupons" || d.Unavailable[1].Name != "coupon_codes" ||
-			!strings.Contains(d.Unavailable[1].Reason, "Klaviyo returned HTTP 409") {
-			t.Fatalf("unavailable = %v", d.Unavailable)
+			!strings.Contains(d.Unavailable[1].Reason, "Klaviyo returned HTTP 409") || !slices.Equal(d.Passing, []string{"coupons", "coupon_codes"}) {
+			t.Fatalf("unavailable = %v, passing %v", d.Unavailable, d.Passing)
 		}
 		f.statuses["/api/lists"] = []int{http.StatusConflict}
 		if _, err := f.kind().Discover(ctx, klaviyoSource(`{"segment_ids":["S1"]}`)); err == nil {
