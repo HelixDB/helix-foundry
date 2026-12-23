@@ -225,6 +225,12 @@ A failed read leaves the last one in place. What happens next depends on why:
   fixes it: a rejected credential, a row without its key, projected column or
   window date, a value nested too deep, or a `request_limit` the read outgrew.
 
+A table over the size limit (the most rows or bytes one table may hold) keeps
+its last read, and the sync's failure names it and the limit. The other table
+still syncs, except the child of a windowed root, which keeps its older rows by
+the root's and so fails with it. When no table synced, automatic syncs pause
+until you change the connection.
+
 Testing or saving a connection reads by its definition first and refuses one
 that doesn't match the response, so a later mismatch is taken for the source's.
 If a sync keeps failing with the same mismatch, the API has changed, or the

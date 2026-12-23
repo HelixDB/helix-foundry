@@ -504,7 +504,14 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 		}
 		if child != nil {
 			if root == nil {
-				return nil, invalid("REST windowed child rows need the root table in the same read")
+				// The syncer reads again without a root that went over a table
+				// limit. The child keeps its older rows by the root's, so it
+				// fails alone too, and the sync's failure is the root's limit.
+				why := &TableLimitError{Message: "table " + s.Child.Name + " can't be synced without table " + s.Root.Name + ", whose window decides which older rows it keeps"}
+				if alone, ok := child.(TableFailer); ok {
+					return tables, alone.FailTable(why)
+				}
+				return nil, why
 			}
 			if err := keepUnwrittenOf(child, root, "parent_"+s.Root.Key[0]); err != nil {
 				return nil, err

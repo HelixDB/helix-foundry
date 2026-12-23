@@ -667,6 +667,25 @@ func TestRESTDiscoveryChecksChildRows(t *testing.T) {
 	}
 }
 
+// A windowed child asked for without its root, as once the root went over a
+// table limit, fails alone before a page is read.
+func TestRESTWindowedChildNeedsItsRoot(t *testing.T) {
+	k := &restKind{} // no HTTP client: a request would panic
+	src := Source{Secret: "synthetic-read-key", Settings: json.RawMessage(`{"url":"https://helpdesk.example","auth":"bearer",
+	  "root":{"name":"tickets","path":"/tickets","key":["id"],"query":{"start":"{from}","end":"{to}"}},
+	  "child":{"name":"messages","path":"/tickets/{id}/messages","key":["id"]},"window":{"days":1,"column":"date"}}`)}
+	tables := []Table{{Name: "messages"}}
+	const want = "table messages can't be synced without table tickets, whose window decides which older rows it keeps"
+	sink := &failingSink{}
+	if _, err := k.SyncPass(t.Context(), src, tables, map[string]RowWriter{"messages": sink}, nil); err != nil || sink.why == nil || sink.why.Message != want || sink.why.Passing {
+		t.Errorf("a writer that fails alone: %v, %+v", err, sink.why)
+	}
+	var limit *TableLimitError
+	if _, err := k.SyncPass(t.Context(), src, tables, map[string]RowWriter{"messages": &rowSink{}}, nil); !errors.As(err, &limit) || limit.Message != want {
+		t.Errorf("a writer that can't: %v", err)
+	}
+}
+
 func TestRESTBasicAndRateLimit(t *testing.T) {
 	for _, status := range []int{http.StatusOK, http.StatusUnauthorized, http.StatusTooManyRequests} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
