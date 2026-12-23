@@ -127,6 +127,8 @@ func TestRESTFailuresRetryOrPause(t *testing.T) {
 		{"a row without its key", numbered, numberedPages, []string{page(`{"name":"a"}`, 1, 1, 1)}, "without a usable key: id", true},
 		{"a later page with a field name past the limit", cursor, cursorPages, []string{cursorPages[0], `{"data":[{"id":2,"` + strings.Repeat("n", 256) + `":0}],"next":null}`}, "a field name longer than 255 bytes", true},
 		{"a row that is no object", numbered, numberedPages, []string{page(`[1]`, 1, 1, 1)}, "not a JSON object", true},
+		{"keys that read alike", numbered, numberedPages, []string{page(`{"id":"a\ud83d"},{"id":"a\ud83e"}`, 1, 1, 2)}, "repeats a row key", false},
+		{"a value nested too deep", numbered, numberedPages, []string{page(`{"id":1,"v":`+strings.Repeat("[", 64)+strings.Repeat("]", 64)+`}`, 1, 1, 1)}, "table tickets has a value nested more than 64 levels deep in its field v", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var pages atomic.Pointer[[]string]
@@ -366,6 +368,51 @@ func TestRESTCompositeCursorSync(t *testing.T) {
 	f.run(t, "missing")
 	if got := f.snapshotRows(t, "messages"); !reflect.DeepEqual(got, []string{`{"id":7,"parent_id":1}`}) {
 		t.Fatalf("missing child membership = %v", got)
+	}
+}
+
+// A key is hashed, followed to its children and stored as one and the same
+// text, whatever the source made of it.
+func TestRESTKeysAreStoredAsHashed(t *testing.T) {
+	long := strings.Repeat("9", 400)
+	f := restFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.EscapedPath() {
+		case "/tickets":
+			if r.URL.Query().Get("after") == "" {
+				fmt.Fprint(w, `{"data":[{"id":`+long+`},{"id":"a\ud83d","note":"b\ud83d","c\ud83d":1}],"next":2,"more":true}`)
+			} else {
+				fmt.Fprint(w, `{"data":[ {"id":"a\ud83d", "note":"b\ud83d", "c\ud83d":1} ],"more":false}`)
+			}
+		case "/tickets/" + long + "/messages":
+			fmt.Fprint(w, `[]`)
+		case "/tickets/a%EF%BF%BD/messages":
+			fmt.Fprint(w, `[{"id":"\ud83d"}]`)
+		default:
+			t.Errorf("unexpected path %s", r.URL.EscapedPath())
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}, `{
+	  "url":"https://helpdesk.example","auth":"bearer",
+	  "root":{"name":"tickets","path":"/tickets","rows":"data","key":["id"],
+	    "pagination":{"cursor_params":{"after":"next"},"has_more":"more","allow_boundary_overlap":true}},
+	  "child":{"name":"messages","path":"/tickets/{id}/messages","key":["id"]}
+	}`)
+	f.run(t, "first")
+	for table, want := range map[string][]string{
+		"tickets":  {"{\"c�\":1,\"id\":\"a�\",\"note\":\"b�\"}", `{"id":"` + long + `"}`},
+		"messages": {"{\"id\":\"�\",\"parent_id\":\"a�\"}"},
+	} {
+		if got := f.snapshotRows(t, table); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %q, want %q", table, got, want)
+		}
+	}
+	if got, want := f.storedColumns(t, "tickets"), []string{"c�", "id", "note"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("columns = %q, want %q", got, want)
+	}
+	before := f.published()
+	f.run(t, "replay")
+	if !reflect.DeepEqual(f.published(), before) {
+		t.Fatal("identical replay published new snapshots")
 	}
 }
 
