@@ -148,15 +148,17 @@ func TestTripleWhaleChangesPublication(t *testing.T) {
 		}
 	}
 	// After a long outage both tables are read in full again.
-	sizedOn(t, c, now.AddDate(0, 0, -94))
+	sizedAgo(t, c, 94)
 	if res, err := run("sync-outage"); err != nil || len(res.Changed) != 0 || string(c.ChangeCursor) != priorCursor ||
 		!slices.Equal(f.snapshotRows(t, "order_attribution"), rows) {
 		t.Fatalf("outage did not reread full history: %+v %v", res, err)
 	}
 }
 
-// sizedOn moves the day the connector's tables were sized, as time passing does.
-func sizedOn(t *testing.T, c *model.Connector, at time.Time) {
+// sizedAgo has the connector's tables sized some days ago, as time passing
+// does. The kind tells their age by the real clock, not the syncer's Now,
+// which a test may have moved into another day.
+func sizedAgo(t *testing.T, c *model.Connector, days int) {
 	t.Helper()
 	var cursor map[string]json.RawMessage
 	var sized map[string]map[string]any
@@ -166,8 +168,9 @@ func sizedOn(t *testing.T, c *model.Connector, at time.Time) {
 	if err := json.Unmarshal(cursor["sized"], &sized); err != nil {
 		t.Fatal(err)
 	}
+	day := time.Now().UTC().AddDate(0, 0, -days).Format(time.DateOnly)
 	for _, table := range sized {
-		table["day"] = at.Format(time.DateOnly)
+		table["day"] = day
 	}
 	cursor["sized"], _ = json.Marshal(sized) // maps of decoded JSON always encode
 	c.ChangeCursor, _ = json.Marshal(cursor) // as above
@@ -252,7 +255,7 @@ func testTripleWhaleOverLimit(t *testing.T, limits connector.Limits) {
 		}
 	}
 	// The shop grows through a long outage.
-	sizedOn(t, c, now.AddDate(0, 0, -100))
+	sizedAgo(t, c, 100)
 	orders[gapDay], orders[newDay] = 4, 1
 	f.syncer.MaxRows, f.syncer.MaxBytes = limits.MaxRows, limits.MaxBytes
 	for _, id := range []string{"sync-3", "sync-4"} {
@@ -274,7 +277,7 @@ func testTripleWhaleOverLimit(t *testing.T, limits connector.Limits) {
 		t.Fatalf("%d rows once it fits, want 24: %v", attributed(), err)
 	}
 	// Sized again the next day, it is followed.
-	sizedOn(t, c, now.AddDate(0, 0, -1))
+	sizedAgo(t, c, 1)
 	if _, err := run("sync-6"); err != nil || strings.Contains(string(c.ChangeCursor), `"fits":false`) {
 		t.Fatalf("after it fits: cursor %s, %v", c.ChangeCursor, err)
 	}
