@@ -594,6 +594,14 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         <code>catalog_management</code> too, and enter the catalog’s ID below.
       </li>
       <li>
+        If Meta bills your business by monthly invoice, tick{" "}
+        <strong>Monthly invoices</strong> to sync invoices and credit memos from
+        the configured history start. The token must have access to billing data
+        for the business. Foundry skips documents that also bill unselected ad
+        accounts, because Meta does not split the total by account. Card receipts
+        and PDFs are not included.
+      </li>
+      <li>
         Under <strong>Breakdowns</strong>, tick region, device or hour of day to
         sync each ad’s daily results by it too. Meta builds one report for each,
         so each one ticked makes syncs take longer.
