@@ -199,6 +199,7 @@ type ReadStore interface {
 	// Foundry document sets, documents and the Data layout, per workspace
 	GetFoundryDocumentSet(ctx context.Context, workspaceID, id string) (*model.FoundryDocumentSet, error)
 	ListFoundryDocumentSets(ctx context.Context, workspaceID string) ([]*model.FoundryDocumentSet, error)
+	ListFoundryLiveDocumentSetIDs(ctx context.Context, workspaceID string) ([]string, error)
 	GetFoundryDocument(ctx context.Context, workspaceID, id string) (*model.FoundryDocument, error)
 	CountFoundryDocuments(ctx context.Context, workspaceID string, pendingSince time.Time) (int, error)
 	CountFoundryDocumentsInSets(ctx context.Context, workspaceID string, setIDs []string) (int, error)
