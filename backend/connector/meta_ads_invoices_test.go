@@ -64,12 +64,15 @@ func TestMetaAdsMonthlyInvoices(t *testing.T) {
 		t.Fatalf("later page's refusal must fail the full read: %v", err)
 	}
 
-	f.replies[edge] = []metaReply{{status: http.StatusBadRequest, body: metaError(200, 0, "billing permission required")}}
-	d, err := k.Discover(ctx, src)
-	if err != nil || !slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool {
-		return u.Name == table.Name && strings.Contains(u.Reason, "billing permission required")
-	}) || slices.Contains(tableNames(d), table.Name) {
-		t.Fatalf("invoice permission should affect only the invoice table: %v, %v", d.Unavailable, err)
+	for _, forSync := range []bool{false, true} {
+		src.ForSync = forSync
+		f.replies[edge] = []metaReply{{status: http.StatusBadRequest, body: metaError(200, 0, "billing permission required")}}
+		d, err := k.Discover(ctx, src)
+		if err != nil || !slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool {
+			return u.Name == table.Name && strings.Contains(u.Reason, "billing permission required")
+		}) || slices.Contains(tableNames(d), table.Name) {
+			t.Fatalf("invoice permission should affect only the invoice table (ForSync=%t): %v, %v", forSync, d.Unavailable, err)
+		}
 	}
 
 	empty := metaReply{status: http.StatusOK, body: `{"data":[]}`}
@@ -86,7 +89,7 @@ func TestMetaAdsMonthlyInvoices(t *testing.T) {
 	f.accounts[0]["business"], f.accounts[1]["business"] = nil, nil
 	for _, forSync := range []bool{false, true} {
 		src.ForSync = forSync
-		d, err = k.Discover(ctx, src)
+		d, err := k.Discover(ctx, src)
 		if err != nil || !slices.Contains(tableNames(d), "campaigns") || slices.Contains(tableNames(d), table.Name) ||
 			!slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool {
 				return u.Name == table.Name && strings.Contains(u.Reason, "linked to a business")

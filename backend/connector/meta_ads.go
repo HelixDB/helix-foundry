@@ -752,29 +752,24 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	}
 	if s.MonthlyInvoices {
 		table := metaAdsInvoiceTable()
-		if !slices.ContainsFunc(accounts, func(a metaAdsAccount) bool { return a.invoiceBusiness() != "" }) {
-			d.Unavailable = append(d.Unavailable, Unavailable{Name: table.Name, Reason: errMetaAdsNoInvoiceBusiness.Error()})
-		} else if !src.ForSync {
-			err := c.invoices(ctx, accounts, start, true, func(row map[string]any) error {
-				if len(table.Preview) >= metaAdsPreviewRows {
-					return nil
-				}
-				data, err := json.Marshal(row)
-				if err == nil {
-					table.Preview = append(table.Preview, data)
-				}
-				return err
-			})
-			if err != nil {
-				var graph *metaAdsError
-				reason := c.refusal(err, "the monthly invoices")
-				if !errors.As(err, &graph) || !graph.denied() {
-					return Discovery{}, reason
-				}
-				d.Unavailable = append(d.Unavailable, Unavailable{Name: table.Name, Reason: reason.Error()})
+		err := c.invoices(ctx, accounts, start, true, func(row map[string]any) error {
+			if src.ForSync || len(table.Preview) >= metaAdsPreviewRows {
+				return nil
 			}
-		}
-		if !slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool { return u.Name == table.Name }) {
+			data, err := json.Marshal(row)
+			if err == nil {
+				table.Preview = append(table.Preview, data)
+			}
+			return err
+		})
+		if err != nil {
+			var graph *metaAdsError
+			reason := c.refusal(err, "the monthly invoices")
+			if !errors.Is(err, errMetaAdsNoInvoiceBusiness) && (!errors.As(err, &graph) || !graph.denied()) {
+				return Discovery{}, reason
+			}
+			d.Unavailable = append(d.Unavailable, Unavailable{Name: table.Name, Reason: reason.Error()})
+		} else {
 			d.Tables = append(d.Tables, table)
 			if !src.ForSync {
 				d.Warnings = append(d.Warnings, "monthly invoices without account IDs or with any unselected account are omitted; their totals cannot be allocated safely")
