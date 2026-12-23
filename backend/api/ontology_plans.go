@@ -29,8 +29,9 @@ import (
 
 // Subgraph plans (build spec L4, B4): an ordered list of subgraphs drafted
 // one at a time as scoped generations, each step's version the next one's
-// base. The agent proposes a plan for an ontology with no version
-// (ProposeOntologyPlan); a person writes one over a split version (Add or
+// base. A plan is made over the ontology's newest finished version
+// (planBase). The agent proposes a plan for an ontology with none
+// (ProposeOntologyPlan); a person writes one over a split one (Add or
 // Redraft a subgraph, CreateOntologyPlan), edits it while proposed, then
 // confirms, continues, pauses or cancels it (RunOntologyPlan). The run
 // sweep (foundry-ontology-worker) moves a running plan along between
@@ -91,17 +92,18 @@ func (s *Service) planDeps() ontologyplan.Deps {
 	}
 }
 
-// newestVersion is the ontology's newest version, with its definition; nil
-// when it has none.
-func (s *Service) newestVersion(ctx context.Context, ontologyID string) (*foundrymodel.OntologyVersion, error) {
-	versions, err := s.deps.DB.ListOntologyVersions(ctx, ontologyID, 1)
+// planBase is the version a plan of the ontology is made over, with its
+// definition: its newest finished one, since no step can build on a draft
+// that stopped early; nil when it has none.
+func (s *Service) planBase(ctx context.Context, ontologyID string) (*foundrymodel.OntologyVersion, error) {
+	id, err := s.deps.DB.NewestFinishedOntologyVersion(ctx, ontologyID)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list ontology versions: %v", err)
+		return nil, status.Errorf(codes.Internal, "find the ontology's newest finished version: %v", err)
 	}
-	if len(versions) == 0 {
+	if id == "" {
 		return nil, nil
 	}
-	return s.loadOntologyVersion(ctx, ontologyID, versions[0].ID)
+	return s.loadOntologyVersion(ctx, ontologyID, id)
 }
 
 // refuseRunningPlan is PLAN_LIVE while the ontology's plan runs or holds.
@@ -134,10 +136,11 @@ func (s *Service) enqueueRefusal(ws string, err error) error {
 }
 
 // ProposeOntologyPlan queues the agent's proposal of a plan for an ontology
-// with no version yet, from Generate's sources (resolved as GenerateOntology
+// with no finished version yet (every draft of it stopped early, if it has
+// any), from Generate's sources (resolved as GenerateOntology
 // resolves them) and goal: a counted generation (Input.Propose, kind draft)
 // that rides the draft lane and stores a proposed plan, not a version. An
-// ontology with a version is refused: an unsplit one is split first
+// ontology with a finished version is refused: an unsplit one is split first
 // (FOUNDRY_SUBGRAPH_BASE_UNSPLIT), a split one gets subgraphs added or
 // redrafted by hand (FOUNDRY_SUBGRAPH_BASE_SPLIT). load_when_done needs the
 // write scope GenerateOntology's load_when_ready needs.
@@ -163,7 +166,7 @@ func (s *Service) ProposeOntologyPlan(ctx context.Context, req *foundryv1.Propos
 	if req.GetNoConnectors() && len(req.GetConnectorIds()) > 0 {
 		return nil, status.Error(codes.InvalidArgument, "connector_ids must be empty with no_connectors")
 	}
-	switch v, err := s.newestVersion(ctx, o.ID); {
+	switch v, err := s.planBase(ctx, o.ID); {
 	case err != nil:
 		return nil, err
 	case v != nil && len(v.Subgraphs) == 0:
@@ -251,7 +254,7 @@ func (s *Service) ProposeOntologySubgraphs(ctx context.Context, req *foundryv1.P
 }
 
 // CreateOntologyPlan stores a person's plan (Add or Redraft a subgraph)
-// over the ontology's newest version, which must be split: expanded with
+// over the ontology's newest finished version, which must be split: expanded with
 // its dependents when it asks (ontologyplan.Expand), validated
 // (ontologyplan.Validate, INVALID_ARGUMENT in its words) and estimated at
 // the workspace's measured rates. It replaces a proposed plan, and is
@@ -273,12 +276,12 @@ func (s *Service) CreateOntologyPlan(ctx context.Context, req *foundryv1.CreateO
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.newestVersion(ctx, o.ID)
+	v, err := s.planBase(ctx, o.ID)
 	switch {
 	case err != nil:
 		return nil, err
 	case v == nil:
-		return nil, status.Error(codes.FailedPrecondition, "this ontology has no version yet: have the agent propose a plan, or draft it whole")
+		return nil, status.Error(codes.FailedPrecondition, "this ontology has no finished version yet: have the agent propose a plan, or draft it whole")
 	case len(v.Subgraphs) == 0:
 		return nil, foundryPrecondition(ws, reasonBaseUnsplit, "split this version into subgraphs first")
 	}
@@ -424,8 +427,8 @@ func (s *Service) UpdateOntologyPlan(ctx context.Context, req *foundryv1.UpdateO
 // RunOntologyPlan confirms, continues, pauses or cancels a plan at the
 // revision sent (FOUNDRY_SUBGRAPH_PLAN_STALE when it moved on):
 //   - confirm (proposed → running), an owner or admin's: refused while a
-//     generation of the ontology is live, or once a version newer than the
-//     plan's base exists; the caller drives it, its ceiling defaults to the
+//     generation of the ontology is live, or once the plan's base is no
+//     longer the newest finished version; the caller drives it, its ceiling defaults to the
 //     estimate's, and it reviews after its first entry unless told not to.
 //     Its first step is built (ontologyplan.Decide) and queued with it,
 //     counted: a full hour is RESOURCE_EXHAUSTED with Generate's words, a
@@ -529,9 +532,10 @@ func (s *Service) advancePlan(ctx context.Context, o *foundrymodel.FoundryOntolo
 	return status.Errorf(codes.Internal, "advance plan: %v", err)
 }
 
-// planBaseMovedMessage refuses a confirm over a base that is no longer
-// the ontology's newest version.
-const planBaseMovedMessage = "a newer version exists; reopen the plan on it"
+// planBaseMovedMessage refuses a confirm over a base that is no longer the
+// ontology's newest finished version: a newer one finished, or (a plan from
+// before bases had to be finished) the base's own draft stopped early.
+const planBaseMovedMessage = "this plan isn't over the newest finished version: start a new plan on that one"
 
 // confirmPlan is RunOntologyPlan's confirm.
 func (s *Service) confirmPlan(ctx context.Context, o *foundrymodel.FoundryOntology, plan *foundrymodel.OntologyPlan, userID string,
@@ -555,15 +559,11 @@ func (s *Service) confirmPlan(ctx context.Context, o *foundrymodel.FoundryOntolo
 	case !errors.Is(err, foundrystore.ErrNotFound):
 		return status.Errorf(codes.Internal, "get live ontology generation: %v", err)
 	}
-	newest, err := s.deps.DB.ListOntologyVersions(ctx, o.ID, 1)
+	newest, err := s.deps.DB.NewestFinishedOntologyVersion(ctx, o.ID)
 	if err != nil {
-		return status.Errorf(codes.Internal, "list ontology versions: %v", err)
+		return status.Errorf(codes.Internal, "find the ontology's newest finished version: %v", err)
 	}
-	newestID := ""
-	if len(newest) > 0 {
-		newestID = newest[0].ID
-	}
-	if base := plan.BaseVersionID; (base == nil) != (newestID == "") || base != nil && *base != newestID {
+	if !plan.BasedOn(newest) {
 		return status.Error(codes.FailedPrecondition, planBaseMovedMessage)
 	}
 	review := true

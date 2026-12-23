@@ -30,6 +30,7 @@ import {
   planBaseOf,
   type PlanBase,
 } from "../../src/web/areas/ontology/plan-model";
+import { versionFinished } from "../../src/web/areas/ontology/finished-base";
 import * as subgraphs from "../../src/web/areas/ontology/subgraphs";
 // A real ontology-agent result (its bench run on an orders fixture: a shop
 // database, a catalogue, returns and a warehouse export), its sources renamed
@@ -1981,9 +1982,13 @@ function subgraphSources(v: StoredVersion): Map<string, PlanSourceRef[]> {
   return by;
 }
 
-/** An ontology's newest version, for ./ontology-plans.ts: what a plan is made over. */
-export const newestVersionOf = (ontologyId: string) =>
-  ontologyVersions(ontologyId)[0];
+/**
+ * An ontology's newest finished version, for ./ontology-plans.ts: what a plan
+ * is made over. A draft that stopped early is no base, as the backend's
+ * NewestFinishedOntologyVersion has it; undefined with none finished.
+ */
+export const newestFinishedVersionOf = (ontologyId: string) =>
+  ontologyVersions(ontologyId).find(versionFinished);
 
 /** A version's subgraphs as a plan's base, with the sources each reads. */
 export function versionPlanBase(
