@@ -219,14 +219,14 @@ func amazonMessage(body []byte) string {
 	return strings.TrimSpace(strings.TrimSpace(e.Errors[0].Message) + " " + strings.TrimSpace(e.Errors[0].Details))
 }
 
-// do sends one call of op: a GET of path with query, or with body a POST
-// of it as JSON, under op's limiter and the account's access token. A
-// rate limit waits a token of the bucket, at least retryBackoff's
-// doubling, and a GET's server error is retried, each up to maxRetries; a wait
-// past longWait is refused with when the limit lifts. An access token
-// Amazon calls expired is exchanged once more; a client secret it calls
-// expired is refused as a rejected credential. Every other answer comes
-// back as it is.
+// do sends one call of op: a GET of path with query, or with body a POST of
+// it as JSON, under op's limiter and the account's access token. A rate
+// limit waits a token of the bucket, at least retryBackoff's doubling, and a
+// GET's server error or dropped connection (resend) is retried, each up to
+// maxRetries; a wait past longWait is refused with when the limit lifts. An
+// access token Amazon calls expired is exchanged once more; a client secret
+// it calls expired is refused as a rejected credential. Every other answer
+// comes back as it is.
 func (c *amazonClient) do(ctx context.Context, op, method, path string, query url.Values, body any) (int, []byte, error) {
 	target := c.base + path
 	if len(query) > 0 {
@@ -259,11 +259,17 @@ func (c *amazonClient) do(ctx context.Context, op, method, path string, query ur
 		}
 		res, err := c.k.http.Do(req)
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return 0, nil, refused(amazonStripURL(err), "could not reach Amazon's Selling Partner API; try again")
 		}
 		out, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
 		res.Body.Close()
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return 0, nil, refused(err, "could not read Amazon's answer; try again")
 		}
 		if limit, err := strconv.ParseFloat(res.Header.Get("X-Amzn-Ratelimit-Limit"), 64); err == nil && limit > 0 {

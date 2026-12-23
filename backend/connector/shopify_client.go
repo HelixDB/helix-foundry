@@ -225,14 +225,15 @@ func (e *shopifyUnsure) Error() string {
 	return fmt.Sprintf("shopify: HTTP %d to a mutation", e.status)
 }
 
-// graphql sends one query with its variables and decodes its data into
-// out. A throttled query (Shopify answers HTTP 200 THROTTLED, not 429)
-// waits until the cost it asked for is restored; a 429 or an outage is
-// retried, except an outage's answer to a mutation, which comes back as a
-// *shopifyUnsure in a refusal; a refused token is asked for again once (a
-// client credentials token may be revoked within its day); every other
-// HTTP refusal is worded with its fix. Errors in the answer come back as a
-// *shopifyQueryError in a refusal.
+// graphql sends one query with its variables and decodes its data into out.
+// A throttled query (Shopify answers HTTP 200 THROTTLED, not 429) waits
+// until the cost it asked for is restored; a 429 or an outage is retried,
+// except an outage's answer to a mutation, which comes back as a
+// *shopifyUnsure in a refusal; a connection that dropped is retried too
+// (resend), unless it carried a mutation; a refused token is asked for again
+// once (a client credentials token may be revoked within its day); every
+// other HTTP refusal is worded with its fix. Errors in the answer come back
+// as a *shopifyQueryError in a refusal.
 func (c *shopifyClient) graphql(ctx context.Context, query string, variables map[string]any, out any) error {
 	payload, err := json.Marshal(map[string]any{"query": query, "variables": variables})
 	if err != nil {
@@ -252,8 +253,14 @@ func (c *shopifyClient) graphql(ctx context.Context, query string, variables map
 		}
 		req.Header = http.Header{"X-Shopify-Access-Token": {token}, "Content-Type": {"application/json"},
 			"Accept": {"application/json"}}
+		if !mutation {
+			readOnly(req)
+		}
 		res, err := c.k.http.Do(req)
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -262,6 +269,9 @@ func (c *shopifyClient) graphql(ctx context.Context, query string, variables map
 		body, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
 		res.Body.Close()
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return refused(shopifyCause(err), "could not read Shopify's answer; Helix will retry")
 		}
 		if v := res.Header.Get("X-Shopify-API-Version"); v != "" && v != shopifyVersion && c.warned.CompareAndSwap(false, true) {

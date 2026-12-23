@@ -1713,8 +1713,9 @@ func (c *metaAdsClient) page(ctx context.Context, path string, query url.Values,
 // asks (X-Business-Use-Case-Usage's estimated_time_to_regain_access), else
 // metaAdsThrottleWait, and refused with when it lifts once that is longer
 // than a retry sleeps (longWait); a passing error and an outage are retried
-// (retryBackoff); a rejected token, a refusal and anything else come back
-// at once.
+// (retryBackoff), as is a GET whose connection dropped (resend), but not a
+// POST, which starts a report; a rejected token, a refusal and anything else
+// come back at once.
 func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.Values) ([]byte, error) {
 	target := c.k.base + "/" + metaAdsVersion + path
 	if method == http.MethodGet && len(query) > 0 {
@@ -1738,11 +1739,17 @@ func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.V
 		}
 		res, err := c.k.http.Do(req)
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return nil, refused(err, "could not reach Meta; try again")
 		}
 		out, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
 		res.Body.Close()
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return nil, refused(err, "could not read Meta's answer; try again")
 		}
 		regain := c.observe(res.Header)

@@ -1273,9 +1273,10 @@ func googleAdsShown(id string) string {
 
 // call sends one request for customer (the login customer goes with it)
 // and returns the answer whose status is 200, its body still to be read,
-// or an error. A 401 is sent again once under a new token; a 5xx, and a
-// quota or rate limit Google asks to wait out for no longer than a retry
-// sleeps, are retried; a longer one is refused with when it lifts.
+// or an error. A 401 is sent again once under a new token; a 5xx, a
+// connection dropped before the answer (resend), and a quota or rate limit
+// Google asks to wait out for no longer than a retry sleeps, are retried; a
+// longer one is refused with when it lifts. Every call only reads.
 func (c *googleAdsClient) call(ctx context.Context, method, path string, body any, customer string) (*http.Response, error) {
 	var payload []byte
 	if body != nil {
@@ -1303,11 +1304,15 @@ func (c *googleAdsClient) call(ctx context.Context, method, path string, body an
 		if c.login != "" && customer != "" {
 			req.Header.Set("login-customer-id", c.login)
 		}
+		readOnly(req)
 		res, err := c.kind.http.Do(req)
 		switch {
 		case ctx.Err() != nil:
 			return nil, ctx.Err()
 		case err != nil:
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return nil, refused(err, "could not reach Google Ads; try again")
 		case res.StatusCode == http.StatusOK:
 			return res, nil
@@ -1315,6 +1320,9 @@ func (c *googleAdsClient) call(ctx context.Context, method, path string, body an
 		out, err := io.ReadAll(io.LimitReader(res.Body, googleAdsErrorBytes))
 		res.Body.Close()
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return nil, refused(err, "could not read Google Ads' answer; try again")
 		}
 		e := googleAdsFailureOf(res.StatusCode, out)
