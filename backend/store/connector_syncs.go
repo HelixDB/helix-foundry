@@ -563,15 +563,24 @@ WHERE workspace_id=? AND sync_id=? AND kind<>'drop' ORDER BY table_name`, worksp
 // table behind it. In the same transaction it records the snapshot it
 // replaced for the sweep and, with a batch, the table's next change batch,
 // setting batch.Seq and t.ChangeSeq.
+//
+// Its unique key takes names that differ by case or accents alone as one, so
+// a table under another spelling of its name (Tickets renamed tickets) meets
+// the old name's row. Every other reader goes by the exact name, which loads
+// also hash into the table's source id, so it is a rename as any other: the
+// old name is dropped as PruneConnectorTables drops it, in the same write
+// since both rows can't be held at once, and the new one starts afresh, its
+// batches numbered on from the old one's drop.
 func (s *mysqlDB) UpsertConnectorTable(ctx context.Context, t *model.ConnectorTable, batch *model.ConnectorChangeBatch, workerID string) error {
 	return s.withConnectorSyncLease(ctx, t.SyncID, workerID, func(tx *sql.Tx) error {
 		if err := shareLiveConnector(ctx, tx, t.WorkspaceID, t.ConnectorID); err != nil {
 			return err
 		}
 		var previousKey sql.NullString
+		var stored string
 		var seq int64
-		err := tx.QueryRowContext(ctx, `SELECT s3_key, change_seq FROM connector_tables
-WHERE connector_id=? AND table_name=? FOR UPDATE`, t.ConnectorID, t.TableName).Scan(&previousKey, &seq)
+		err := tx.QueryRowContext(ctx, `SELECT table_name, s3_key, change_seq FROM connector_tables
+WHERE connector_id=? AND table_name=? FOR UPDATE`, t.ConnectorID, t.TableName).Scan(&stored, &previousKey, &seq)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			// A table dropped and chosen again keeps its batches until they
@@ -582,6 +591,11 @@ WHERE connector_id=? AND table_name=?`, t.ConnectorID, t.TableName).Scan(&seq); 
 			}
 		case err != nil:
 			return fmt.Errorf("lock connector table %s: %w", t.TableName, err)
+		case stored != t.TableName:
+			if _, err := dropConnectorTables(ctx, tx, t.WorkspaceID, t.ConnectorID, t.SyncID, func(table string) bool { return table == stored }); err != nil {
+				return err
+			}
+			previousKey, seq = sql.NullString{}, seq+1
 		}
 		t.ChangeSeq = seq
 		if batch != nil {

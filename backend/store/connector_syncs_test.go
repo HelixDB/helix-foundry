@@ -629,6 +629,75 @@ func TestConnectorTables(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, others, 1, "another connector's tables are left alone")
 	})
+
+	// MySQL matches table names whatever their case and accents, so a table
+	// under another spelling meets the old one's row. It is a rename all the
+	// same: a load finds a table by its exact name (model.TableSourceID).
+	for _, tc := range []struct{ name, from, to string }{
+		{"case", "Tickets", "tickets"},
+		{"an accent", "resume", "résumé"},
+	} {
+		t.Run("renames a table by "+tc.name+" alone as by any other change", func(t *testing.T) {
+			ctx := context.Background()
+			db := newStore(t)
+			replace := func(name, key string, sync *model.ConnectorSync) *model.ConnectorChangeBatch {
+				return &model.ConnectorChangeBatch{ID: id26("TBL-B-" + key), WorkspaceID: workspaceID, ConnectorID: connectorID, TableName: name,
+					SyncID: sync.ID, Kind: model.ConnectorReplaceBatch, Inserts: 3}
+			}
+			stored := func() []string {
+				t.Helper()
+				tables, err := db.ListConnectorTables(ctx, workspaceID, connectorID)
+				require.NoError(t, err)
+				var out []string
+				for _, tbl := range tables {
+					out = append(out, fmt.Sprintf("%s %s %d", tbl.TableName, tbl.S3Key, tbl.ChangeSeq))
+				}
+				return out
+			}
+			first := claim(t, db, "1", "worker-1", time.Minute)
+			old := table(tc.from, "1", first)
+			reconciled := time.Now()
+			old.ReconciledAt = &reconciled
+			require.NoError(t, db.UpsertConnectorTable(ctx, old, replace(tc.from, "1", first), "worker-1"))
+			require.NoError(t, db.UpsertConnectorTable(ctx, table("messages", "1", first), nil, "worker-1"))
+			require.NoError(t, db.FinishConnectorSync(ctx, first.ID, "worker-1", model.ConnectorSyncOutcome{Status: model.ConnectorSyncSucceeded}))
+
+			second := claim(t, db, "2", "worker-1", time.Minute)
+			renamed := table(tc.to, "2", second)
+			require.ErrorIs(t, db.UpsertConnectorTable(ctx, renamed, replace(tc.to, "2", second), "worker-2"), store.ErrNotFound)
+			messages := "messages ws/messages/1.jsonl.gz 0"
+			assert.ElementsMatch(t, []string{tc.from + " ws/" + tc.from + "/1.jsonl.gz 1", messages}, stored(), "a refused rename drops nothing")
+
+			require.NoError(t, db.UpsertConnectorTable(ctx, renamed, replace(tc.to, "2", second), "worker-1"))
+			assert.Equal(t, int64(3), renamed.ChangeSeq)
+			removed, err := db.PruneConnectorTables(ctx, workspaceID, connectorID, []string{tc.to, "messages"}, second.ID, "worker-1")
+			require.NoError(t, err)
+			assert.Empty(t, removed, "the old name went with the new one's write")
+			assert.ElementsMatch(t, []string{tc.to + " ws/" + tc.to + "/2.jsonl.gz 3", messages}, stored())
+			tables, err := db.ListConnectorTables(ctx, workspaceID, connectorID)
+			require.NoError(t, err)
+			for _, tbl := range tables {
+				assert.Nil(t, tbl.ReconciledAt, "the new table takes nothing of the old one's")
+			}
+			replaced, _, err := db.ListReplacedSnapshots(ctx, time.Now().Add(time.Minute), model.ReplacedSnapshotCursor{}, 10)
+			require.NoError(t, err)
+			require.Len(t, replaced, 1, "the old name's snapshot waits for the sweep")
+			assert.Equal(t, old.S3Key, replaced[0].S3Key)
+			// Both spellings share one numbering, as the batches' unique key does.
+			batches, err := db.ListConnectorChangeBatchesAfter(ctx, workspaceID, connectorID, tc.to, 0, 9)
+			require.NoError(t, err)
+			var log []string
+			for _, b := range batches {
+				log = append(log, fmt.Sprintf("%d %s %s", b.Seq, b.Kind, b.TableName))
+			}
+			assert.Equal(t, []string{"1 replace " + tc.from, "2 drop " + tc.from, "3 replace " + tc.to}, log)
+
+			// A retry of the sync writes the new name again: no second rename.
+			again := table(tc.to, "3", second)
+			require.NoError(t, db.UpsertConnectorTable(ctx, again, replace(tc.to, "3", second), "worker-1"))
+			assert.ElementsMatch(t, []string{tc.to + " ws/" + tc.to + "/3.jsonl.gz 4", messages}, stored())
+		})
+	}
 }
 
 func TestPushedConnectorSchedules(t *testing.T) {
