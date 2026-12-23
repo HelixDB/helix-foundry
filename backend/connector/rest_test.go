@@ -345,6 +345,69 @@ func manyRESTFields(n int) string {
 	return out.String()
 }
 
+// A field's name counts as it is stored: in bytes, with its escapes decoded.
+// One too long is refused before the read keeps it or looks at the rest of
+// the row, in words that don't repeat it.
+func TestRESTBoundsFieldNames(t *testing.T) {
+	const root = `"root":{"name":"tickets","path":"/tickets","key":["id"]}`
+	const child = `"child":{"name":"messages","path":"/tickets/{id}/messages","key":["id"]}`
+	for _, tc := range []struct{ name, field, stored string }{
+		{"255 letters", strings.Repeat("n", 255), strings.Repeat("n", 255)},
+		{"256 letters", strings.Repeat("n", 256), ""},
+		{"255 bytes of longer characters", strings.Repeat("é", 127) + "n", strings.Repeat("é", 127) + "n"},
+		{"128 characters of 256 bytes", strings.Repeat("é", 128), ""},
+		{"255 bytes once unescaped", strings.Repeat(`\u00e9`, 127) + "n", strings.Repeat("é", 127) + "n"},
+		{"256 bytes once unescaped", strings.Repeat(`\u00e9`, 128), ""},
+	} {
+		row := `{"id":1,"` + tc.field + `":0,"after":0}`
+		for at, table := range []string{"tickets", "messages"} {
+			t.Run(tc.name+" in "+table, func(t *testing.T) {
+				server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if strings.HasSuffix(r.URL.Path, "/"+table) {
+						_, _ = io.WriteString(w, "["+row+"]")
+						return
+					}
+					_, _ = io.WriteString(w, `[{"id":1}]`)
+				}))
+				defer server.Close()
+				kind := &restKind{http: server.Client()}
+				d, err := kind.Discover(t.Context(), Source{
+					Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"bearer",` + root + `,` + child + `}`), Secret: "synthetic-read-key"})
+				if tc.stored != "" {
+					if err != nil || !slices.ContainsFunc(d.Tables[at].Columns, func(c Column) bool { return c.Name == tc.stored }) {
+						t.Fatalf("Discover = %v, %v", d.Tables, err)
+					}
+					return
+				}
+				var fix *InvalidError
+				if !errors.As(err, &fix) || !strings.Contains(err.Error(), "REST table "+table+" has a field name longer than 255 bytes; name the fields to keep with project") {
+					t.Fatalf("Discover = %v", err)
+				}
+				if strings.Contains(err.Error(), "nn") || strings.Contains(err.Error(), "é") {
+					t.Fatalf("the error repeats the field name: %v", err)
+				}
+			})
+		}
+		if tc.stored != "" {
+			continue
+		}
+		t.Run(tc.name+" is not kept", func(t *testing.T) {
+			r := (&restKind{}).read(Source{}, restSettings{})
+			if _, err := r.row(restStream{Name: "tickets", Key: []string{"id"}}, nil, gjson.Parse(row), new(int)); err == nil {
+				t.Fatal("the row was read")
+			}
+			if got := slices.Sorted(maps.Keys(r.fields["tickets"])); !slices.Equal(got, []string{"id"}) {
+				t.Fatalf("kept %d fields, want id alone", len(got))
+			}
+		})
+	}
+	// project, which the error offers, reads such a row.
+	kind, src := restPageSource(t, `[{"id":1,"`+strings.Repeat("n", 256)+`":0}]`, `"root":{"name":"tickets","path":"/tickets","key":["id"],"project":{"id":"id"}}`)
+	if _, err := kind.Discover(t.Context(), src); err != nil {
+		t.Fatalf("a projected row beside a long field name: %v", err)
+	}
+}
+
 // A test judges the definition: a first page without what it names is for a
 // person to fix, and one page short of its total says so.
 func TestRESTDiscoveryNamesWhatDoesNotFit(t *testing.T) {

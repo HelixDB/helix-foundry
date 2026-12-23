@@ -125,6 +125,7 @@ func TestRESTFailuresRetryOrPause(t *testing.T) {
 		{"no total", numbered, numberedPages, []string{`{"data":[{"id":1}],"page":1,"pages":1}`}, "no whole number where total_rows says", false},
 		{"no cursor", cursor, cursorPages, []string{`{"data":[{"id":1}]}`}, "valid cursor or explicit null", false},
 		{"a row without its key", numbered, numberedPages, []string{page(`{"name":"a"}`, 1, 1, 1)}, "without a usable key: id", true},
+		{"a later page with a field name past the limit", cursor, cursorPages, []string{cursorPages[0], `{"data":[{"id":2,"` + strings.Repeat("n", 256) + `":0}],"next":null}`}, "a field name longer than 255 bytes", true},
 		{"a row that is no object", numbered, numberedPages, []string{page(`[1]`, 1, 1, 1)}, "not a JSON object", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
