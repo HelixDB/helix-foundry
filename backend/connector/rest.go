@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -345,6 +346,26 @@ func (*restKind) Prepare(src Source) (json.RawMessage, error) {
 	}
 	if len(settings) > restConfigLimit {
 		return nil, tooLarge
+	}
+	// The database refuses a number past a double, as a token read does, and
+	// more than 100 levels, which only the body, the third, can reach.
+	for d, depth := json.NewDecoder(bytes.NewReader(settings)), 0; ; {
+		token, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, invalid("REST definition field root.body holds a number too large to store; send it as text or use a smaller one")
+		}
+		switch token {
+		case json.Delim('{'), json.Delim('['):
+			depth++
+		case json.Delim('}'), json.Delim(']'):
+			depth--
+		}
+		if depth > 100 {
+			return nil, invalid("REST definition field root.body may nest its objects and lists at most 98 levels deep")
+		}
 	}
 	user, _, basic := strings.Cut(src.Secret, ":")
 	if src.Secret == "" || len(src.Secret) > 4096 || strings.ContainsFunc(src.Secret, unicode.IsControl) ||

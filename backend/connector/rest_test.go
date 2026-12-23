@@ -57,6 +57,11 @@ func TestRESTRejectsUnsafeDefinitions(t *testing.T) {
 		{`,"root":{"name":"root","path":"/rows","key":["c0"` + manyRESTColumns(`"c%"`) + `]}`, "more than 200 columns"},
 		{`,"root":{"name":"root","path":"/rows","key":["id"],"query":{"q":"` + strings.Repeat("a", 64<<10) + `"}}`, "over 64 KiB"},
 		{`,"root":{"name":"root","path":"/rows","key":[1` + strings.Repeat(",1", 8<<20) + `]}`, "over 64 KiB"},
+		{`,"root":{"name":"root","path":"/rows","method":"REPORT_POST","key":["id"],"body":{"n":[1e400]}}`, "root.body holds a number too large"},
+		{`,"root":{"name":"root","path":"/rows","method":"REPORT_POST","key":["id"],"body":{"n":-1e309}}`, "root.body holds a number too large"},
+		{`,"root":{"name":"root","path":"/rows","method":"REPORT_POST","key":["id"],"body":{"n":1` + strings.Repeat("0", 309) + `}}`, "root.body holds a number too large"},
+		{`,"root":{"name":"root","path":"/rows","method":"REPORT_POST","key":["id"],"body":{"n":` + strings.Repeat("[", 98) + strings.Repeat("]", 98) + `}}`, "root.body may nest"},
+		{`,"root":{"name":"root","path":"/rows","method":"REPORT_POST","key":["id"],"body":` + strings.Repeat(`{"n":`, 99) + "1" + strings.Repeat("}", 99) + `}`, "root.body may nest"},
 	} {
 		definition := `{"url":"https://rows.example","auth":"bearer"` + tc.with + "}"
 		if !strings.Contains(tc.with, `"root"`) {
@@ -228,6 +233,8 @@ func TestRESTDefinitionSurvivesTheDatabase(t *testing.T) {
 			"[0,1.5,0.1,100000000000000.0,100.0,1.0,0,-0.0,1e-7,12500.0,0.0,9007199254740993,-9223372036854775808,18446744073709551615,18446744073709552000.0,"},
 		{"text the encoder escapes", `"sql":"` + strings.Repeat("a<b && c>d é😀\u2028", 700) + `"`, `a\u003cb \u0026\u0026 c\u003ed é😀\u2028a`},
 		{"text sent as escapes", `"text":"` + strings.Repeat(`\u0041\u00e9\ud83d\ude00\/\u0000`, 3000) + `"`, `Aé😀/\u0000Aé`},
+		{"the largest numbers", `"n":[1.7976931348623157e308,-1.7976931348623157e308,1` + strings.Repeat("0", 308) + `]`, `[1.7976931348623157e+308,-1.7976931348623157e+308,1e+308]`},
+		{"lists as deep as it keeps", `"n":[` + strings.Repeat("[", 96) + "1" + strings.Repeat("]", 96) + `,[]]`, strings.Repeat("[", 97) + "1]"},
 		{"keys twice and in another order", `"zz":1,"b":{"y":1,"x":2},"a":[],"b":{"yy":1,"x":[{},null,true]}`, `"body":{"a":[],"b":{"x":[{},null,true],"yy":1},"pad":""`},
 	} {
 		for _, window := range []string{"", `,"window":{"days":7,"column":"day"}`} {

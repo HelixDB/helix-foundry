@@ -189,6 +189,8 @@ account. Rotate credentials in place only for the same read scope.
 
 A definition holds at most 64 KiB, its indentation and line breaks aside; `<`,
 `>` and `&` count six bytes each. Shorten the longest lists of one that is over.
+A report `body` nests at most 98 levels of objects and lists, itself included,
+and holds no number past what a 64-bit float does (about 1.8e308).
 
 Connection testing requests the first root page and at most one child page.
 A sync reads every page of the root, then each parent's children, and
