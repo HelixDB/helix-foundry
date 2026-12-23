@@ -53,15 +53,16 @@ REST connections need Foundry Pro or Max on Helix Cloud.
 - `rows` selects the result array, or is empty for a top-level array. Rows
   are objects unless `columns` names the values of a positional array in order
   or `project` maps output columns to paths inside each row. Paths are
-  dot-separated object fields or zero-based array indices. A missing
-  projected value fails the read; an explicit JSON `null` is preserved.
+  dot-separated object fields or zero-based array indices, at most 16 steps
+  in each, here and below. A missing projected value fails the read; an
+  explicit JSON `null` is preserved.
   A table names at most 200 columns. Without `columns` or `project` its
   columns are the fields its rows held, at most 1,000 different ones.
   Each key value is a non-empty string or integer.
 - Set fixed string query values with `query`. For one-token cursors use
   `cursor_path` and `cursor_param`; the final page must give explicit JSON
   `null`. For one or more cursor fields, `pagination.cursor_params` maps
-  query names to response paths. All values are required when the
+  up to 8 query names to response paths. All values are required when the
   `pagination.has_more` path returns `true`; `false` ends the read.
   Repeated cursors and duplicate keys fail. For APIs with inclusive
   cursors, `allow_boundary_overlap` accepts only an identical last row of
