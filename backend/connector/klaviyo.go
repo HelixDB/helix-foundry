@@ -1201,6 +1201,8 @@ func (r klaviyoRead) flows(ctx context.Context, filter string, changed bool) err
 
 // unlistedMessages writes, read by ID, the flow messages the flow report
 // named that no send action listed. One Klaviyo no longer has stays out.
+// A change read's report covers 30 days: older rows stored without their
+// message get it at the next full read, not by spending reports on one now.
 func (r klaviyoRead) unlistedMessages(ctx context.Context) error {
 	if r.write["flow_messages"] == nil {
 		return nil
