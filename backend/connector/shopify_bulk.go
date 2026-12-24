@@ -111,8 +111,8 @@ var shopifyOps = []shopifyOp{
 			children: []*shopifyLevel{{field: "lineItems", typename: "LineItem", table: "order_lines"},
 				{field: "shippingLines", args: "includeRemovals: true", typename: "ShippingLine", table: "shipping_lines"}}}},
 	// Shopify works an order's visits out after taking it, not always
-	// moving updated_at: orders of the last day before the cursor are read again.
-	{name: "order_journeys", bulk: true, since: shopifyAfter("updated_at", 24*time.Hour),
+	// moving updated_at: orders of the two days before the cursor are read again.
+	{name: "order_journeys", bulk: true, since: shopifyAfter("updated_at", 48*time.Hour),
 		root: &shopifyLevel{field: "orders", typename: "Order", table: "order_journeys"}},
 	// An order's adjustments: the sales of its refunds' and returns'
 	// agreements (refund_lines; its order agreements' sales are its own

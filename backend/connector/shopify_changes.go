@@ -151,9 +151,6 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 		}
 	}
 	write := func(table string, row map[string]any) error {
-		if !followed[table] || reset[table] {
-			return nil
-		}
 		// A changed order or product comes with all its rows of the same
 		// read: its stored ones go first, so one taken out (a line an edit
 		// removed, a deleted variant) goes too.
@@ -165,6 +162,9 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 					}
 				}
 			}
+		}
+		if !followed[table] || reset[table] {
+			return nil
 		}
 		return w.Upsert(table, row)
 	}

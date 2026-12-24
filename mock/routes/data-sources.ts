@@ -7563,6 +7563,13 @@ function prepareShopify(
 // "nopayments" is a store without Shopify Payments, "hidden" reads
 // customers without their names (a warning), and "nothing" has none of the
 // scopes Helix reads with.
+const shopifyProtectedTables = [
+  ...shopifyOrderTables,
+  "abandoned_checkouts",
+  "abandoned_checkout_lines",
+  "customers",
+];
+
 function discoverShopify(
   s: { shop?: string; clientId?: string },
   secret: string,
@@ -7603,13 +7610,7 @@ function discoverShopify(
     );
   }
   if (secret.includes("noprotected"))
-    lack(
-      SHOPIFY_PROTECTED,
-      ...shopifyOrderTables,
-      "abandoned_checkouts",
-      "abandoned_checkout_lines",
-      "customers",
-    );
+    lack(SHOPIFY_PROTECTED, ...shopifyProtectedTables);
   if (secret.includes("nopayments"))
     lack(
       "the store doesn't use Shopify Payments",

@@ -595,6 +595,52 @@ func (c *ChangeSet) spool(op spooled) error {
 	return c.buf.WriteByte('\n')
 }
 
+// Removes says which stored rows of a keyed table the set deletes, by their
+// key's identity (as KeyHash) or a column (DeleteWhere): those a full read in
+// the same pass must not keep.
+func (c *ChangeSet) Removes(key []string) (func(k [16]byte, fields map[string]json.RawMessage) (bool, error), error) {
+	if err := c.buf.Flush(); err != nil {
+		return nil, fmt.Errorf("flush change set: %w", err)
+	}
+	if _, err := c.file.Seek(0, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("rewind change set: %w", err)
+	}
+	gone := map[[16]byte]bool{}
+	scanner := bufio.NewScanner(c.file)
+	scanner.Buffer(make([]byte, 0, 1<<16), maxSpoolLine)
+	for scanner.Scan() {
+		var op spooled
+		if err := json.Unmarshal(scanner.Bytes(), &op); err != nil {
+			return nil, fmt.Errorf("decode change: %w", err)
+		}
+		if op.Op != "delete" {
+			continue
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(op.Key, &fields); err != nil {
+			return nil, fmt.Errorf("decode change: %w", err)
+		}
+		values, err := keyValues(fields, key)
+		if err != nil {
+			return nil, err
+		}
+		gone[hashKey(values)] = true
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read change set: %w", err)
+	}
+	var where columnValues
+	for _, dw := range c.where {
+		where.add(dw.column, dw.value)
+	}
+	return func(k [16]byte, fields map[string]json.RawMessage) (bool, error) {
+		if gone[k] {
+			return true, nil
+		}
+		return where.match(fields)
+	}, nil
+}
+
 // Empty reports a set no source change reached.
 func (c *ChangeSet) Empty() bool { return c.ops == 0 }
 

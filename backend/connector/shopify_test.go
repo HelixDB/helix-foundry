@@ -1001,7 +1001,7 @@ func TestShopifyChanges(t *testing.T) {
 		if got, want := slices.Sorted(slices.Values(s.filters)), []string{
 			"adjustments updated_at:>='" + stamp + "'", "balance_transactions processed_at:>='" + month + "'",
 			"customers updated_at:>='" + day + "'", "events action:'destroy' AND created_at:>='" + stamp + "'",
-			"order_journeys updated_at:>='" + at.Add(-24*time.Hour).Format(time.RFC3339) + "'", "orders updated_at:>='" + stamp + "'", "payouts issued_at:>='" + month + "'", "products updated_at:>='" + stamp + "'",
+			"order_journeys updated_at:>='" + at.Add(-48*time.Hour).Format(time.RFC3339) + "'", "orders updated_at:>='" + stamp + "'", "payouts issued_at:>='" + month + "'", "products updated_at:>='" + stamp + "'",
 		}; !slices.Equal(got, want) {
 			t.Fatalf("filters = %q, want %q", got, want)
 		}
@@ -1020,7 +1020,7 @@ func TestShopifyChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 		if w.resets["orders"] != "the table has no change cursor yet" || len(w.resets) != 1 ||
-			!slices.Equal(w.log, []string{"cascade order_lines order_id=gid://shopify/Order/3", "upsert order_lines gid://shopify/LineItem/21"}) {
+			!slices.Equal(w.log, []string{"cascade order_lines order_id=gid://shopify/Order/3", "cascade order_lines order_id=gid://shopify/Order/1", "upsert order_lines gid://shopify/LineItem/21"}) {
 			t.Fatalf("resets = %v, log = %q", w.resets, w.log)
 		}
 	})
@@ -1062,6 +1062,17 @@ func TestShopifyChanges(t *testing.T) {
 		}
 		if slices.Contains(w.log, "delete orders gid://shopify/Order/3") {
 			t.Fatalf("log = %q deletes from a table not followed", w.log)
+		}
+	})
+	t.Run("fulfillment lines alone lose those of a fulfillment that is gone", func(t *testing.T) {
+		s := shopifyChangedStore(t)
+		delete(s.fulfillmentLines, "gid://shopify/Fulfillment/41")
+		w := &shopifyChanges{}
+		if _, err := shopifyTestKind(t, s).Changes(ctx, shopifySource(s), shopifyTablesOf("fulfillment_lines"), cursorOf("gid://shopify/Shop/1", at, "fulfillment_lines"), w); err != nil {
+			t.Fatal(err)
+		}
+		if want := "cascade fulfillment_lines order_id=gid://shopify/Order/1"; !slices.Contains(w.log, want) {
+			t.Fatalf("log = %q, want %q", w.log, want)
 		}
 	})
 	t.Run("too many changes reset their tables", func(t *testing.T) {
