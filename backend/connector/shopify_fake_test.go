@@ -544,7 +544,7 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 	}
 	s.bulk["order_journeys"] = shopifyLines(
 		`{"__typename":"Order","id":"gid://shopify/Order/1","customerJourneySummary":{"ready":true,"firstVisit":`+
-			visit(`{"source":"newsletter","medium":"email","campaign":"autumn","content":null,"term":null}`)+`,"lastVisit":`+visit("null")+`}}`,
+			visit(`{"source":"newsletter","medium":"email","campaign":"autumn","content":null,"term":null}`)+`,"lastVisit":`+strings.Replace(visit(`{"source":"google"}`), "10-30", "10-31", 1)+`}}`,
 		`{"__typename":"Order","id":"gid://shopify/Order/2","customerJourneySummary":{"ready":false,"firstVisit":null,"lastVisit":null}}`,
 	)
 	s.paged["orders"] = []string{`{"orders":{"edges":[{"node":{"__typename":"Order","id":"gid://shopify/Order/1","name":"#1001",` +

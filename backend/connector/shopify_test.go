@@ -646,8 +646,8 @@ func TestShopifySync(t *testing.T) {
 			"total_price": "30.00", "presentment_total_price": "27.50", "tags": []any{"vip"}, "test": false, "cancelled_at": nil})
 		check("order_journeys", 0, map[string]any{"order_id": "gid://shopify/Order/1", "ready": true,
 			"first_visit_utm_source": "newsletter", "first_visit_utm_campaign": "autumn", "first_visit_utm_term": nil,
-			"last_visit_at": "2026-10-30T00:00:00Z", "last_visit_utm_source": nil})
-		check("order_journeys", 1, map[string]any{"ready": false, "first_visit_at": nil})
+			"first_visit_at": "2026-10-30T00:00:00Z", "last_visit_at": "2026-10-31T00:00:00Z", "last_visit_utm_source": "google"})
+		check("order_journeys", 1, map[string]any{"ready": false, "first_visit_at": nil, "last_visit_utm_source": nil})
 		check("order_lines", 0, map[string]any{"order_id": "gid://shopify/Order/1", "quantity": 2, "current_quantity": 1, "tax_total": "1.75",
 			"tax_lines":            []any{map[string]any{"title": "VAT", "rate": 0.2, "amount": "1.5"}, map[string]any{"title": "City", "rate": 0.01, "amount": "0.25"}},
 			"discount_allocations": []any{map[string]any{"amount": "2.00", "type": "DiscountCodeApplication", "code": "WELCOME", "title": nil}}})
@@ -979,7 +979,7 @@ func TestShopifyChanges(t *testing.T) {
 		if got, want := slices.Sorted(slices.Values(s.filters)), []string{
 			"adjustments updated_at:>='" + stamp + "'", "balance_transactions processed_at:>='" + month + "'",
 			"customers updated_at:>='" + day + "'", "events action:'destroy' AND created_at:>='" + stamp + "'",
-			"orders updated_at:>='" + stamp + "'", "payouts issued_at:>='" + month + "'", "products updated_at:>='" + stamp + "'",
+			"order_journeys updated_at:>='" + stamp + "'", "orders updated_at:>='" + stamp + "'", "payouts issued_at:>='" + month + "'", "products updated_at:>='" + stamp + "'",
 		}; !slices.Equal(got, want) {
 			t.Fatalf("filters = %q, want %q", got, want)
 		}
