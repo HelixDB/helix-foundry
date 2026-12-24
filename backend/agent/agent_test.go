@@ -1802,10 +1802,98 @@ func TestATurnPastTheWindowStopsBeforeTheCall(t *testing.T) {
 
 // A step that streamed no text writes nothing more: no text, no drop.
 func TestAStepWithoutTextShowsNothing(t *testing.T) {
-	h := newHarness(t, say(" "))
+	h := newHarness(t, say(" "), say("Hello."))
 	_, err := h.runner.Run(context.Background(), message("Hi"))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"started", "finished"}, h.db.eventTypes())
+	assert.Equal(t, []string{"started", "text", "finished"}, h.db.eventTypes(), "the second step's alone")
+}
+
+// thinkOnly is a reply of reasoning alone.
+func thinkOnly() []llm.Chunk {
+	return []llm.Chunk{llm.Reasoning{Writer: "w", Signature: "sig", Text: "hm"}, llm.Usage{In: 100, Out: 10}, llm.Stop{Reason: llm.StopEnd}}
+}
+
+// A reply that says nothing (reasoning alone, blank words, nothing at all)
+// never ends a turn as answered: the model is asked once more, told that it
+// said nothing, and the person reads that answer. Both calls are paid for.
+func TestAReplyThatSaysNothingIsAskedAgain(t *testing.T) {
+	for name, empty := range map[string][]llm.Chunk{
+		"reasoning alone": thinkOnly(),
+		"blank words":     say(" \n"),
+		"nothing":         {llm.Usage{In: 100, Out: 10}, llm.Stop{Reason: llm.StopEnd}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, call("toolu_1", "helix_foundry_list_ontologies", `{"workspace_id":"ws1"}`), empty, say("You have Sales graph."))
+			a, err := h.runner.Run(context.Background(), message("What ontologies do I have?"))
+			require.NoError(t, err)
+			assert.Equal(t, StopAnswered, a.Stop)
+			assert.Equal(t, 3, a.Steps)
+			assert.EqualValues(t, 3*(100*2000+10*10000)/1000, a.Spend.USDMicros)
+			assert.Equal(t, []string{"started", "tool_call", "tool_result", "text", "finished"}, h.db.eventTypes())
+			require.Len(t, h.model.requests, 3)
+			before, after := h.model.requests[1].Messages, h.model.requests[2].Messages
+			require.Len(t, after, len(before)+2)
+			assert.Equal(t, before, after[:len(before)], "nothing before it changes, so the cached prefix holds")
+			assert.Equal(t, []llm.Message{{Role: llm.Assistant, Content: []llm.Block{llm.Text{Text: saidNothing}}},
+				{Role: llm.User, Content: []llm.Block{llm.Text{Text: sayMore}}}}, after[len(before):])
+		})
+	}
+}
+
+// A second reply that says nothing fails the turn in words the person can
+// act on; the next attempt, or a retry, never loops on it.
+func TestTwoRepliesThatSayNothingFailTheTurn(t *testing.T) {
+	h := newHarness(t, thinkOnly(), thinkOnly(), say("never"))
+	a, err := h.runner.Run(context.Background(), message("Hi"))
+	var f *Failure
+	require.ErrorAs(t, err, &f)
+	assert.True(t, f.Permanent)
+	assert.Equal(t, "The model replied twice without saying anything. Ask again, or choose another model.", f.Message)
+	assert.Len(t, h.model.requests, 2)
+	assert.EqualValues(t, 2*(100*2000+10*10000)/1000, a.Spend.USDMicros, "both are charged")
+	assert.NotContains(t, h.db.eventTypes(), "finished")
+}
+
+// An attempt that takes over goes on from what the last one kept: one that
+// stopped after asking again has asked, and a reply of reasoning alone an
+// older worker kept is asked about, not taken as the answer, nor sent back.
+func TestAResumedTurnKnowsWhatWasSaid(t *testing.T) {
+	kept := func(h *harness, messages ...llm.Message) {
+		for i, m := range messages {
+			content, err := llm.MarshalBlocks(m.Content)
+			require.NoError(t, err)
+			h.db.messages = append(h.db.messages, model.FoundryAgentMessage{Seq: i + 1, TurnID: "turn1",
+				Role: model.FoundryAgentRole(m.Role), Content: content, EstTokens: 1})
+		}
+	}
+	question := llm.Message{Role: llm.User, Content: []llm.Block{llm.Text{Text: "Hi"}}}
+	mark := llm.Message{Role: llm.Assistant, Content: []llm.Block{llm.Text{Text: saidNothing}}}
+	ask := llm.Message{Role: llm.User, Content: []llm.Block{llm.Text{Text: sayMore}}}
+	turn := message("Hi")
+	turn.Attempts = 2
+
+	h := newHarness(t, thinkOnly(), say("never"))
+	kept(h, question, mark, ask)
+	_, err := h.runner.Run(context.Background(), turn)
+	var f *Failure
+	require.ErrorAs(t, err, &f, "asked already")
+	assert.True(t, f.Permanent)
+	assert.Len(t, h.model.requests, 1)
+
+	h = newHarness(t, say("Hello."))
+	kept(h, question, llm.Message{Role: llm.Assistant, Content: []llm.Block{llm.Reasoning{Writer: "w", Signature: "sig", Text: "hm"}}})
+	a, err := h.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	assert.Equal(t, StopAnswered, a.Stop)
+	require.Len(t, h.model.requests, 1)
+	assert.Equal(t, []llm.Message{question, mark, ask}, h.model.requests[0].Messages, "the kept reply isn't sent back")
+
+	h = newHarness(t, say("never"))
+	kept(h, question, llm.Message{Role: llm.Assistant, Content: []llm.Block{llm.Text{Text: "Hello."}}})
+	a, err = h.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	assert.Equal(t, StopAnswered, a.Stop, "words kept are the answer")
+	assert.Empty(t, h.model.requests)
 }
 
 func TestAFailedToolCheckRefusesTheTurn(t *testing.T) {

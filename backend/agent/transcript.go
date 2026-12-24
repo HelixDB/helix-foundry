@@ -1,6 +1,9 @@
 package agent
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -14,6 +17,12 @@ const earlierResult = "[An earlier result, left out to save room: call the tool 
 
 // notRun answers a tool call whose attempt stopped before running it.
 const notRun = "[Not run: the turn stopped before this call ran.]"
+
+// saidNothing stands in the transcript for a reply that says nothing
+// (saysNothing), and sayMore, after it, asks the model once more.
+const saidNothing = "[My reply had no words and no tool call.]"
+
+const sayMore = "[Your last reply had no words and no tool call, so the person saw nothing. Reply now: say what you found or what you did, or that you can't answer and why, or call the tool you still need.]"
 
 // entry is one transcript message and the turn that wrote it.
 type entry struct {
@@ -51,6 +60,19 @@ func toolUses(m llm.Message) []llm.ToolUse {
 	return out
 }
 
+// saysNothing reports a reply that gives the person nothing: no words and no
+// tool call, so empty, or reasoning alone. It is neither kept nor sent back:
+// providers refuse a message that ends in reasoning.
+func saysNothing(m llm.Message) bool {
+	return !slices.ContainsFunc(m.Content, func(b llm.Block) bool {
+		if text, ok := b.(llm.Text); ok {
+			return strings.TrimSpace(text.Text) != ""
+		}
+		_, called := b.(llm.ToolUse)
+		return called
+	})
+}
+
 // answers reports whether m answers every call of uses.
 func answers(m llm.Message, uses []llm.ToolUse) bool {
 	if m.Role != llm.User {
@@ -79,7 +101,9 @@ func answers(m llm.Message, uses []llm.ToolUse) bool {
 //  3. a call an earlier attempt or turn left unanswered is answered notRun,
 //     unless it ends the transcript: the loop runs that one;
 //  4. past budget, the oldest turns are left out, whole, but the first
-//     message stays.
+//     message stays;
+//  5. a reply that says nothing (saysNothing) is left out: an older worker
+//     kept some.
 func prompt(all []entry, turnID string, budget int) []llm.Message {
 	start := 0
 	for start < len(all) && !(all[start].msg.Role == llm.User && len(toolUses(all[start].msg)) == 0 && !hasResults(all[start].msg)) {
@@ -114,10 +138,10 @@ func prompt(all []entry, turnID string, budget int) []llm.Message {
 	}
 	out := make([]llm.Message, 0, len(kept))
 	for _, e := range kept {
-		// An earlier turn's message of reasoning alone sends nothing.
-		if len(e.msg.Content) > 0 {
-			out = append(out, e.msg)
+		if e.msg.Role == llm.Assistant && saysNothing(e.msg) {
+			continue
 		}
+		out = append(out, e.msg)
 	}
 	return out
 }

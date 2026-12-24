@@ -801,14 +801,20 @@ func (t *turnRun) loop(ctx context.Context) error {
 	for {
 		if last := t.all[len(t.all)-1]; last.turnID == t.turn.ID && last.msg.Role == llm.Assistant {
 			uses := toolUses(last.msg)
-			if len(uses) == 0 {
+			switch {
+			case len(uses) > 0:
+				if err := t.runTools(ctx, uses); err != nil {
+					return err
+				}
+				continue
+			case !saysNothing(last.msg) || t.reported():
 				// A stopped attempt committed the model's last word: the turn is done.
 				return t.finish(ctx, StopAnswered)
 			}
-			if err := t.runTools(ctx, uses); err != nil {
+			// An older worker kept a reply that says nothing, then stopped.
+			if err := t.askAgain(ctx); err != nil {
 				return err
 			}
-			continue
 		}
 		if t.asked {
 			// The person answers next: no call until then.
@@ -850,7 +856,8 @@ func (t *turnRun) loop(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if len(answer.Content) > 0 {
+		empty := saysNothing(answer)
+		if !empty {
 			if err := t.commit(ctx, answer, answer); err != nil {
 				return err
 			}
@@ -867,14 +874,56 @@ func (t *turnRun) loop(ctx context.Context) error {
 				return err
 			}
 		}
-		if len(answer.Content) == 0 {
-			// Nothing to keep: a refusal before any word, say.
-			return t.finish(ctx, stop)
+		if empty && stop == StopAnswered && len(dropped) == 0 && !t.reported() {
+			if err := t.askAgain(ctx); err != nil {
+				return err
+			}
+			continue
 		}
 		if stop != StopAnswered || len(toolUses(answer)) == 0 {
 			return t.finish(ctx, stop)
 		}
 	}
+}
+
+// askAgain asks the model to speak after a reply that says nothing, once: a
+// second such reply in a row fails the turn, saying so. The asking is kept in
+// the transcript, so an attempt after this one's worker stopped counts it.
+func (t *turnRun) askAgain(ctx context.Context) error {
+	ask := llm.Message{Role: llm.User, Content: []llm.Block{llm.Text{Text: sayMore}}}
+	if last := t.all[len(t.all)-1]; last.turnID == t.turn.ID && slices.Equal(last.msg.Content, ask.Content) {
+		return &Failure{Message: "The model replied twice without saying anything. Ask again, or choose another model.", Permanent: true}
+	}
+	// One write, so an attempt that resumes never reads the mark as the
+	// turn's last word, and a mark, since some servers want replies between
+	// the person's messages.
+	mark := llm.Message{Role: llm.Assistant, Content: []llm.Block{llm.Text{Text: saidNothing}}}
+	return t.commit(ctx, mark, mark, ask)
+}
+
+// reported says an automation's turn has given its report, which is its
+// answer: it owes no words after it.
+func (t *turnRun) reported() bool {
+	if t.automation == nil {
+		return false
+	}
+	reports := map[string]bool{}
+	for _, e := range t.all {
+		if e.turnID != t.turn.ID {
+			continue
+		}
+		for _, b := range e.msg.Content {
+			switch b := b.(type) {
+			case llm.ToolUse:
+				reports[b.ID] = b.Name == toolReport
+			case llm.ToolResult:
+				if reports[b.ToolUseID] && !b.IsError {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // outOfTime reports an attempt past the turn's wall time.
@@ -1204,14 +1253,17 @@ func cut(text string) string {
 // commit adds a message to the transcript, under the turn's lease: kept is
 // what the store keeps, and live what the rest of the attempt sends, the
 // same but for a Slack search's result, which only live holds (runTools).
-func (t *turnRun) commit(ctx context.Context, kept, live llm.Message) error {
-	content, err := llm.MarshalBlocks(kept.Content)
-	if err != nil {
-		return err
+// more follow it in the same write, kept and sent as they are.
+func (t *turnRun) commit(ctx context.Context, kept, live llm.Message, more ...llm.Message) error {
+	rows := make([]model.FoundryAgentMessage, 0, 1+len(more))
+	for _, m := range append([]llm.Message{kept}, more...) {
+		content, err := llm.MarshalBlocks(m.Content)
+		if err != nil {
+			return err
+		}
+		rows = append(rows, model.FoundryAgentMessage{TurnID: t.turn.ID, Role: model.FoundryAgentRole(m.Role), Content: content, EstTokens: estTokens(m)})
 	}
-	err = t.r.DB.AppendFoundryAgentMessages(ctx, t.turn.ID, t.r.WorkerID, []model.FoundryAgentMessage{
-		{TurnID: t.turn.ID, Role: model.FoundryAgentRole(kept.Role), Content: content, EstTokens: estTokens(kept)},
-	}, keepMessages)
+	err := t.r.DB.AppendFoundryAgentMessages(ctx, t.turn.ID, t.r.WorkerID, rows, keepMessages)
 	if errors.Is(err, foundrystore.ErrNotFound) {
 		return ErrLost
 	}
@@ -1219,6 +1271,9 @@ func (t *turnRun) commit(ctx context.Context, kept, live llm.Message) error {
 		return err
 	}
 	t.all = append(t.all, entry{turnID: t.turn.ID, msg: live})
+	for _, m := range more {
+		t.all = append(t.all, entry{turnID: t.turn.ID, msg: m})
+	}
 	return nil
 }
 
