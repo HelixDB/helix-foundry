@@ -879,6 +879,9 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 			return nil, err
 		}
 		req.Header.Set("Accept", "application/json")
+		// Some APIs' firewalls refuse Go's own name as a bot's, with the 403
+		// a rejected credential gets.
+		req.Header.Set("User-Agent", "Helix Foundry")
 		if method == http.MethodPost {
 			req.Header.Set("Content-Type", "application/json")
 			readOnly(req)
@@ -1124,8 +1127,15 @@ func (r *restRead) nextLink(value gjson.Result, path string) (url.Values, bool) 
 		list := value.Array()
 		value = gjson.Result{}
 		for _, link := range list {
-			if link.Get("rel").Str == "next" {
-				value = link.Get("href")
+			// A list of anything else, or a next without its href, is not the end.
+			rel := link.Get("rel")
+			if !rel.Exists() {
+				return nil, false
+			}
+			if rel.Str == "next" {
+				if value = link.Get("href"); value.Str == "" {
+					return nil, false
+				}
 				break
 			}
 		}

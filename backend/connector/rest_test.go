@@ -762,6 +762,35 @@ func TestRESTWindowedChildNeedsItsRoot(t *testing.T) {
 	}
 }
 
+// An API whose firewall refuses Go's default client reads as one that
+// rejected the credential, so every read says it is Foundry's.
+func TestRESTNamesItselfToTheAPI(t *testing.T) {
+	var agents []string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		agents = append(agents, r.UserAgent())
+		if strings.HasPrefix(r.UserAgent(), "Go-http-client") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = io.WriteString(w, `[{"id":1}]`)
+	}))
+	defer server.Close()
+	kind := &restKind{http: server.Client()}
+	for _, request := range []string{`"path":"/tickets"`, `"path":"/tickets","method":"REPORT_POST","body":{}`} {
+		_, err := kind.Discover(context.Background(), Source{
+			Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"bearer","root":{"name":"tickets","rows":"","key":["id"],` + request + `},` +
+				`"child":{"name":"notes","path":"/tickets/{id}/notes","rows":"","key":["id"]}}`),
+			Secret: "token",
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", request, err)
+		}
+	}
+	if want := slices.Repeat([]string{"Helix Foundry"}, 4); !slices.Equal(agents, want) {
+		t.Fatalf("user agents = %q, want %q", agents, want)
+	}
+}
+
 func TestRESTBasicAndRateLimit(t *testing.T) {
 	for _, status := range []int{http.StatusOK, http.StatusUnauthorized, http.StatusTooManyRequests} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
@@ -835,6 +864,10 @@ func TestRESTFollowsOffsetAndLinkedPages(t *testing.T) {
 			map[string]string{"": `{"data":[{"id":1}],"next":"https://elsewhere.example/rows?cursor=b"}`}, 1, "next_link"},
 		{"other path", `"pagination":{"next_link":"next"}`,
 			map[string]string{"": `{"data":[{"id":1}],"next":"/admin?cursor=b"}`}, 1, "next_link"},
+		{"next without href", `"pagination":{"next_link":"links"}`,
+			map[string]string{"": `{"data":[{"id":1}],"links":[{"rel":"next","url":"/rows?cursor=b"}]}`}, 1, "next_link"},
+		{"links without rel", `"pagination":{"next_link":"links"}`,
+			map[string]string{"": `{"data":[{"id":1}],"links":["/rows?cursor=b"]}`}, 1, "next_link"},
 		{"repeated link", `"pagination":{"next_link":"next"}`,
 			map[string]string{"": `{"data":[{"id":1}],"next":"/rows?cursor=b"}`, "cursor=b": `{"data":[{"id":2}],"next":"/rows?cursor=b"}`}, 2, "repeats a cursor"},
 	} {
@@ -861,5 +894,18 @@ func TestRESTFollowsOffsetAndLinkedPages(t *testing.T) {
 				t.Fatalf("rows = %d, err = %v", rows, err)
 			}
 		})
+	}
+}
+
+func TestRESTRefusesHalfAPaginationMode(t *testing.T) {
+	for _, extra := range []string{
+		`"pagination":{"offset_param":"offset"}`,
+		`"total_rows":"total","query":{"offset":"0"},"pagination":{"offset_param":"offset"}`,
+		`"total_rows":"total","pagination":{"offset_param":"offset","next_link":"next"}`,
+	} {
+		settings := `{"url":"https://source.example","auth":"bearer","root":{"name":"rows","path":"/rows","rows":"data","key":["id"],` + extra + `}}`
+		if _, err := parseRESTSettings(json.RawMessage(settings)); err == nil {
+			t.Errorf("accepted %s", extra)
+		}
 	}
 }
