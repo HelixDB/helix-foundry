@@ -1547,6 +1547,59 @@ export function ConnectionForm({
             </p>
           </>
         )}
+        {form.kind === "paypal" && (
+          <>
+            <label>
+              Client ID
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                value={form.clientId}
+                onChange={(e) => update("clientId", e.target.value)}
+              />
+            </label>
+            <label>
+              Client secret
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                value={form.clientSecret}
+                placeholder={
+                  editing ? "Leave blank to keep the stored one" : undefined
+                }
+                onChange={(e) => update("clientSecret", e.target.value)}
+              />
+            </label>
+            <label>
+              History start
+              <input
+                required
+                placeholder="2025-01-01T00:00:00Z"
+                spellCheck={false}
+                value={form.startDate}
+                onChange={(e) => update("startDate", e.target.value)}
+              />
+            </label>
+            <label>
+              History end (optional)
+              <input
+                placeholder="2025-02-01T00:00:00Z"
+                spellCheck={false}
+                value={form.endDate}
+                onChange={(e) => update("endDate", e.target.value)}
+              />
+            </label>
+            <p className="span2 muted small">
+              Use RFC 3339 with a time zone. PayPal retains three years of
+              transaction and balance data. Leave the end blank to read new
+              records as PayPal makes them available (up to three hours later).
+            </p>
+          </>
+        )}
         {form.kind === "amazon_seller" && (
           <>
             <label>

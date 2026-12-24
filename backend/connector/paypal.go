@@ -1,0 +1,287 @@
+package connector
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	paypalTransactions = "transactions"
+	paypalPageSize     = 500
+	paypalRowLimit     = 10_000
+)
+
+type paypalKind struct {
+	base string
+	http *http.Client
+}
+
+type PayPalSettings struct {
+	ClientID  string `json:"clientId"`
+	StartDate string `json:"startDate"`
+	EndDate   string `json:"endDate"`
+}
+
+func paypalSettings(raw json.RawMessage) (PayPalSettings, error) {
+	var s PayPalSettings
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return s, invalid("invalid PayPal settings")
+	}
+	s.ClientID = strings.TrimSpace(s.ClientID)
+	if s.ClientID == "" || strings.ContainsAny(s.ClientID, ":\r\n") {
+		return s, invalid("enter a PayPal app client ID")
+	}
+	start, end, err := s.window()
+	if err != nil {
+		return s, err
+	}
+	s.StartDate = start.Format(time.RFC3339)
+	if s.EndDate != "" {
+		s.EndDate = end.Format(time.RFC3339)
+	}
+	return s, nil
+}
+
+func (s PayPalSettings) window() (time.Time, time.Time, error) {
+	now := time.Now().UTC()
+	end := now.Add(-3 * time.Hour).Truncate(time.Second)
+	start, err := time.Parse(time.RFC3339, s.StartDate)
+	if err != nil || start.Nanosecond() != 0 || !start.After(now.AddDate(-3, 0, 0)) {
+		return start, end, invalid("enter a PayPal start date in RFC 3339 (whole seconds) within the last three years")
+	}
+	if s.EndDate != "" {
+		end, err = time.Parse(time.RFC3339, s.EndDate)
+	}
+	if err != nil || end.Nanosecond() != 0 || !end.After(start) || end.After(now.Add(-3*time.Hour)) {
+		return start, end, invalid("the PayPal end date must follow the start and be at least three hours ago")
+	}
+	return start.UTC(), end.UTC(), nil
+}
+
+func (*paypalKind) Name() string        { return "paypal" }
+func (*paypalKind) DisplayName() string { return "PayPal" }
+func (*paypalKind) Hint(string) string  { return "" }
+
+func (*paypalKind) Prepare(src Source) (json.RawMessage, error) {
+	if strings.TrimSpace(src.Secret) == "" {
+		return nil, invalid("enter the PayPal app client secret")
+	}
+	s, err := paypalSettings(src.Settings)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(s)
+}
+
+func (k *paypalKind) token(ctx context.Context, s PayPalSettings, secret string) (string, error) {
+	status, header, body, err := fetchWithHeader(ctx, k.http, func() (*http.Request, error) {
+		req, err := http.NewRequest(http.MethodPost, k.base+"/v1/oauth2/token", strings.NewReader("grant_type=client_credentials"))
+		if err != nil {
+			return nil, err
+		}
+		req.SetBasicAuth(s.ClientID, secret)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		readOnly(req)
+		return req, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if status == http.StatusTooManyRequests {
+		return "", paypalLimited(header)
+	}
+	if status == 401 || status == 400 {
+		return "", rejectedCredential("PayPal", nil, "check the PayPal app client ID and secret")
+	}
+	var token struct {
+		AccessToken string `json:"access_token"`
+	}
+	if status != 200 || json.Unmarshal(body, &token) != nil || token.AccessToken == "" {
+		return "", fmt.Errorf("PayPal did not issue an access token (HTTP %d)", status)
+	}
+	return token.AccessToken, nil
+}
+
+// paypalLimited keeps when PayPal said the rate limit lifts.
+func paypalLimited(header http.Header) error {
+	return refused(rateLimitOf(header), "PayPal rate limited the read")
+}
+
+func (k *paypalKind) fetch(ctx context.Context, path string, q url.Values, token string) (int, http.Header, []byte, error) {
+	return fetchWithHeader(ctx, k.http, func() (*http.Request, error) {
+		req, err := http.NewRequest(http.MethodGet, k.base+path+"?"+q.Encode(), nil)
+		if err == nil {
+			req.Header = paypalHeaders(token)
+		}
+		return req, err
+	})
+}
+
+type paypalPage struct {
+	Page         *int `json:"page"`
+	TotalItems   *int `json:"total_items"`
+	TotalPages   *int `json:"total_pages"`
+	Transactions []struct {
+		Info struct {
+			ID      string       `json:"transaction_id"`
+			Event   string       `json:"transaction_event_code"`
+			Updated string       `json:"transaction_updated_date"`
+			Status  string       `json:"transaction_status"`
+			Amount  paypalMoney  `json:"transaction_amount"`
+			Fee     *paypalMoney `json:"fee_amount"`
+		} `json:"transaction_info"`
+	} `json:"transaction_details"`
+}
+
+type paypalMoney struct {
+	Value    string `json:"value"`
+	Currency string `json:"currency_code"`
+}
+
+// PayPal sends money as decimal strings, including integer amounts for some
+// currencies. Keep the exact lexeme through row encoding, not a float64.
+var paypalNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
+var paypalCurrency = regexp.MustCompile(`^[A-Z]{3}$`)
+
+func (m paypalMoney) valid() bool {
+	return paypalNumber.MatchString(m.Value) && paypalCurrency.MatchString(m.Currency)
+}
+
+func (k *paypalKind) page(ctx context.Context, s PayPalSettings, token string, page, size int) (paypalPage, error) {
+	var result paypalPage
+	q := url.Values{
+		"start_date": {s.StartDate}, "end_date": {s.EndDate}, "fields": {"transaction_info"},
+		"balance_affecting_records_only": {"N"}, "page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(size)},
+	}
+	status, header, body, err := k.fetch(ctx, "/v1/reporting/transactions", q, token)
+	if err != nil {
+		return result, err
+	}
+	switch status {
+	case http.StatusTooManyRequests:
+		return result, paypalLimited(header)
+	case 401:
+		return result, rejectedCredential("PayPal", nil, "PayPal refused the reporting token")
+	case 403:
+		return result, refused(nil, "enable Transaction Search read permission for the PayPal app")
+	case 200:
+	default:
+		var failure struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(body, &failure) == nil && failure.Name == "RESULTSET_TOO_LARGE" {
+			return result, tableLimit(nil, "PayPal transactions exceed 10000 rows; choose a shorter window")
+		}
+		return result, fmt.Errorf("PayPal transactions page %d returned HTTP %d", page, status)
+	}
+	if json.Unmarshal(body, &result) != nil || result.TotalPages == nil || result.TotalItems == nil || *result.TotalItems < 0 {
+		return result, fmt.Errorf("PayPal transactions page %d has invalid pagination metadata", page)
+	}
+	total := *result.TotalItems
+	if total > paypalRowLimit {
+		return result, tableLimit(nil, "PayPal transactions exceed 10000 rows; choose a shorter window")
+	}
+	expectedPages := (total + size - 1) / size
+	expectedRows := min(size, max(0, total-(page-1)*size))
+	wrongPage := result.Page != nil && *result.Page != page && !(total == 0 && *result.Page == 0)
+	wrongPages := *result.TotalPages != expectedPages && !(total == 0 && *result.TotalPages == 1)
+	if wrongPage || wrongPages || len(result.Transactions) != expectedRows {
+		return result, fmt.Errorf("PayPal transactions page %d does not match the reported result size", page)
+	}
+	return result, nil
+}
+
+func paypalTransactionTable() Table {
+	return Table{Name: paypalTransactions, PrimaryKey: []string{"transaction_id", "transaction_event_code"}, Columns: []Column{
+		{Name: "transaction_id", Type: "string"},
+		{Name: "transaction_event_code", Type: "string"},
+		{Name: "transaction_updated_date", Type: "timestamp"},
+		{Name: "transaction_status", Type: "string", Nullable: true},
+		{Name: "amount", Type: "number"},
+		{Name: "currency_code", Type: "string"},
+		{Name: "fee", Type: "number", Nullable: true},
+		{Name: "fee_currency_code", Type: "string", Nullable: true},
+	}}
+}
+
+func (k *paypalKind) transactions(ctx context.Context, start, end time.Time, token string, w RowWriter) error {
+	// Inclusive windows overlap at their exact boundary. Only identical rows
+	// from successive windows may be collapsed.
+	var previous map[[2]string]string
+	for start.Before(end) {
+		stop := start.Add(31 * 24 * time.Hour)
+		if end.Before(stop) {
+			stop = end
+		}
+		seen := make(map[[2]string]string)
+		if err := k.transactionWindow(ctx, PayPalSettings{StartDate: start.Format(time.RFC3339), EndDate: stop.Format(time.RFC3339)}, token, w, previous, seen); err != nil {
+			return err
+		}
+		previous, start = seen, stop
+	}
+	return nil
+}
+
+func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, token string, w RowWriter, previous, seen map[[2]string]string) error {
+	total := 0
+	for n := 1; n <= paypalRowLimit/paypalPageSize; n++ {
+		page, err := k.page(ctx, s, token, n, paypalPageSize)
+		if err != nil {
+			return err
+		}
+		if n == 1 {
+			total = *page.TotalItems
+		}
+		if *page.TotalItems != total {
+			return fmt.Errorf("PayPal transactions page %d changed the reported result size", n)
+		}
+		for _, detail := range page.Transactions {
+			tx := detail.Info
+			updated, err := time.Parse(time.RFC3339, tx.Updated)
+			if tx.ID == "" || tx.Event == "" || err != nil || !tx.Amount.valid() || (tx.Fee != nil && !tx.Fee.valid()) {
+				return fmt.Errorf("PayPal transactions page %d has an invalid transaction", n)
+			}
+			key := [2]string{tx.ID, tx.Event}
+			if _, exists := seen[key]; exists {
+				return fmt.Errorf("PayPal transactions page %d repeated a transaction key", n)
+			}
+			row := map[string]any{
+				"transaction_id": tx.ID, "transaction_event_code": tx.Event,
+				"transaction_updated_date": updated.UTC().Format(time.RFC3339Nano),
+				"transaction_status":       nil, "amount": json.Number(tx.Amount.Value), "currency_code": tx.Amount.Currency,
+				"fee": nil, "fee_currency_code": nil,
+			}
+			if tx.Status != "" {
+				row["transaction_status"] = tx.Status
+			}
+			if tx.Fee != nil {
+				row["fee"], row["fee_currency_code"] = json.Number(tx.Fee.Value), tx.Fee.Currency
+			}
+			encoded, err := json.Marshal(row)
+			if err != nil {
+				return err
+			}
+			seen[key] = string(encoded)
+			if prior, ok := previous[key]; ok {
+				if prior != string(encoded) {
+					return fmt.Errorf("PayPal transaction changed between reporting windows")
+				}
+				continue
+			}
+			if err := w.Write(row); err != nil {
+				return err
+			}
+		}
+		if n >= *page.TotalPages {
+			return nil
+		}
+	}
+	return tableLimit(nil, "PayPal transactions exceed 10000 rows; choose a shorter window")
+}

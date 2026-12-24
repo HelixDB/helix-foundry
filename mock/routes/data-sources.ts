@@ -328,6 +328,7 @@ export const kinds: MockKind[] = [
     requiresPro: false,
   },
   { name: "triple_whale", displayName: "Triple Whale", requiresPro: false },
+  { name: "paypal", displayName: "PayPal", requiresPro: false },
   { name: "sevdesk", displayName: "sevdesk", requiresPro: false },
   { name: "dealhub", displayName: "DealHub", requiresPro: false },
   { name: "apollo", displayName: "Apollo", requiresPro: false },
@@ -10146,6 +10147,75 @@ function discoverTripleWhale(
   };
 }
 
+// ---------------------------------------------------------------- PayPal
+
+const paypalObjects: ApiObject[] = [
+  object(
+    "transactions",
+    ["transaction_id", "transaction_event_code"],
+    [
+      "transaction_updated_date",
+      "transaction_status",
+      "amount",
+      "currency_code",
+      "fee",
+      "fee_currency_code",
+    ],
+    3,
+  ),
+  object(
+    "balances",
+    ["as_of_time", "currency_code"],
+    [
+      "last_refresh_time",
+      "is_primary",
+      "total_balance",
+      "available_balance",
+      "withheld_balance",
+    ],
+    2,
+  ),
+  object(
+    "disputes",
+    "dispute_id",
+    [
+      "create_time",
+      "update_time",
+      "status",
+      "reason",
+      "dispute_state",
+      "lifecycle_stage",
+      "channel",
+      "amount",
+      "currency_code",
+      "asset_symbol",
+      "asset_quantity",
+      "seller_transaction_ids",
+      "outcome_code",
+      "amount_refunded",
+      "refund_currency_code",
+    ],
+    2,
+  ),
+  object(
+    "balance_net_summary",
+    ["from_date", "to_date"],
+    [
+      "last_refresh_date",
+      "reconciliation_passed",
+      "balance_summary",
+      "net_activity",
+    ],
+    1,
+  ),
+  object(
+    "daily_summary",
+    ["from_date", "to_date"],
+    ["currencies", "summaries"],
+    1,
+  ),
+];
+
 // ---------------------------------------------------------------- sevdesk
 
 // A sevdesk account's bookkeeping (sevdesk.go): its tables in
@@ -11956,6 +12026,54 @@ export function prepare(
       return prepareAmazonSeller(raw, workspaceId);
     case "triple_whale":
       return prepareTripleWhale(raw, workspaceId);
+    case "paypal": {
+      const clientId = String(raw.clientId || "").trim();
+      const secret = String(raw.clientSecret || "").trim();
+      const startDate = String(raw.startDate || "").trim();
+      const endDate = String(raw.endDate || "").trim();
+      if (!clientId || /[:\r\n]/.test(clientId))
+        return invalid("enter a PayPal app client ID");
+      if (!secret) return invalid("enter the PayPal app client secret");
+      const now = new Date();
+      const earliest = new Date(now);
+      earliest.setUTCFullYear(now.getUTCFullYear() - 3);
+      const latest = now.getTime() - 3 * 3600_000;
+      const start = Date.parse(startDate);
+      const end = endDate ? Date.parse(endDate) : latest;
+      const dateTime =
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/;
+      const iso = (time: number) =>
+        new Date(time).toISOString().replace(".000Z", "Z");
+      if (
+        !dateTime.test(startDate) ||
+        !Number.isFinite(start) ||
+        start <= earliest.getTime()
+      )
+        return invalid(
+          "enter a PayPal start date in RFC 3339 (whole seconds) within the last three years",
+        );
+      if (
+        (endDate && !dateTime.test(endDate)) ||
+        !Number.isFinite(end) ||
+        end <= start ||
+        end > latest
+      )
+        return invalid(
+          "the PayPal end date must follow the start and be at least three hours ago",
+        );
+      return {
+        kind: "paypal",
+        settings: {
+          paypal: {
+            clientId,
+            startDate: iso(start),
+            endDate: endDate ? iso(end) : "",
+          },
+        },
+        secret,
+        workspaceId,
+      };
+    }
     case "sevdesk": {
       // sevdesk.go's checks: 32 hexadecimal characters, and tables it has,
       // kept in its tables' order.
@@ -12377,6 +12495,19 @@ export function discover(
   }
   if ("googleAds" in s)
     return discoverGoogleAds(s.googleAds, src.secret, forSync);
+  if ("paypal" in s) {
+    if (src.secret.includes("bad"))
+      return refused(
+        "PayPal rejected the app credentials; check the client ID and secret",
+      );
+    const discovery = apiDiscovery(
+      paypalObjects,
+      {},
+      (name) => name !== "disputes" || !src.secret.includes("no-disputes"),
+      () => "enable PayPal seller disputes read permission for the app",
+    );
+    return { discovery, settings: s };
+  }
   if ("amazonSeller" in s) {
     const d = discoverAmazonSeller(s.amazonSeller, src.secret, forSync);
     return "code" in d ? d : { discovery: d, settings: s };
@@ -12824,6 +12955,7 @@ export function hint(src: Source) {
       ? `${src.secret.slice(0, bar)}|…${src.secret.slice(-4)}`
       : keyHint(src.secret, 0);
   }
+  if (src.kind === "paypal") return "";
   // The refresh token's prefix and last four characters, as
   // amazon_seller.go's Hint.
   if (src.kind === "amazon_seller") {
@@ -12997,6 +13129,7 @@ export function syncTables(
           powerbi: powerbiObjects(),
           hubspot: hubspotTables(),
           triple_whale: tripleWhaleObjects,
+          paypal: paypalObjects,
           sevdesk: sevdeskObjects,
           dealhub: dealhubObjects,
           apollo: apolloObjects,

@@ -1745,6 +1745,38 @@ func TestSevdeskConnectorConfig(t *testing.T) {
 	}
 }
 
+func TestPayPalConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	end := time.Now().UTC().Truncate(time.Hour).Add(-24 * time.Hour)
+	input := &foundryv1.PayPalConnectorConfig{
+		ClientId: "fixture-client", ClientSecret: "fixture-secret",
+		StartDate: end.Add(-31 * 24 * time.Hour).Format(time.RFC3339), EndDate: end.Format(time.RFC3339),
+	}
+	config := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Paypal{Paypal: input}}
+	kind, src, secretless, err := sourceFromProto(catalog, config)
+	if err != nil || kind.Name() != "paypal" || secretless || src.Secret != "fixture-secret" {
+		t.Fatalf("unexpected PayPal source: %v", err)
+	}
+	stored, err := kind.Prepare(src)
+	if err != nil || bytes.Contains(stored, []byte("fixture-secret")) {
+		t.Fatalf("invalid prepared settings: %v", err)
+	}
+	got, err := configToProto("paypal", stored)
+	input.ClientSecret = ""
+	if err != nil || !proto.Equal(got, config) {
+		t.Fatalf("stored PayPal config did not round-trip: %v", err)
+	}
+	input.StartDate = end.AddDate(-4, 0, 0).Format(time.RFC3339)
+	_, src, _, err = sourceFromProto(catalog, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.Secret = "fixture-secret"
+	if _, err := kind.Prepare(src); err == nil || !strings.Contains(err.Error(), "within the last three years") {
+		t.Fatalf("expected a window refusal, got %v", err)
+	}
+}
+
 // A DealHub connector stores its host and client ID; the client secret is
 // the credential, which never comes back, and a host off dealhub.io is refused.
 func TestDealhubConnectorConfig(t *testing.T) {

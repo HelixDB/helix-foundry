@@ -1686,6 +1686,28 @@ db.createUser({
       </>
     );
   },
+  paypal: () => (
+    <ol>
+      <li>
+        In the{" "}
+        <External href="https://developer.paypal.com/dashboard/applications/live">
+          PayPal developer dashboard
+        </External>
+        , create or open a live REST app for your merchant account.
+      </li>
+      <li>
+        Enable Transaction Search and seller Disputes read access. Balances,
+        daily summary and balance and net activity summary require their
+        respective reporting permissions. A connection test shows which tables
+        the app can read.
+      </li>
+      <li>
+        Copy the app’s client ID and secret. Choose a history start in the last
+        three years. Foundry reads only; it does not make payments or change
+        disputes.
+      </li>
+    </ol>
+  ),
   amazon_seller: () => (
     <ol>
       <li>
