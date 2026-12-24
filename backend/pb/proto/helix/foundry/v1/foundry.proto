@@ -1896,6 +1896,9 @@ message CreateConnectorRequest {
   // source pushes to (an API source, a Clay source, a SharePoint Server
   // connection, Slack through Helix's app) has no interval: INVALID_ARGUMENT.
   optional int64 sync_every_seconds = 4;
+  // As UpdateConnectorRequest's; not with sync_every_seconds. The first sync
+  // still runs at the scheduler's next tick.
+  optional string sync_daily_at = 5;
 }
 
 // ConnectorResponse carries discovery only when the call tested the credential.
@@ -1969,6 +1972,10 @@ message UpdateConnectorRequest {
   // 0 returns to the plan's interval, -1 turns automatic syncs off, and a
   // positive value syncs that often, never below the plan's shortest.
   optional int64 sync_every_seconds = 5;
+  // Syncs once a day at this time, "HH:MM Area/City" with an IANA time zone,
+  // such as "02:30 Europe/Berlin". Not with sync_every_seconds, which
+  // removes it again.
+  optional string sync_daily_at = 6;
 }
 message DeleteConnectorRequest {
   string workspace_id = 1;

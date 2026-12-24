@@ -146,11 +146,11 @@ func (s *Service) CreateConnector(ctx context.Context, req *foundryv1.CreateConn
 	app := req.GetConfig().GetSlack().GetHelixApp()
 	_, pushed := kind.(connector.Pushed)
 	var schedule *foundrymodel.ConnectorScheduleUpdate
-	if req.SyncEverySeconds != nil {
+	if req.SyncEverySeconds != nil || req.SyncDailyAt != nil {
 		if pushed || app != nil {
 			return nil, status.Error(codes.InvalidArgument, "this connection syncs as its source sends data: it has no sync interval to set")
 		}
-		if schedule, err = s.scheduleUpdate(ctx, req.GetWorkspaceId(), req.GetSyncEverySeconds()); err != nil {
+		if schedule, err = s.requestedSchedule(ctx, req.GetWorkspaceId(), req.SyncEverySeconds, req.SyncDailyAt); err != nil {
 			return nil, err
 		}
 	}
@@ -171,7 +171,7 @@ func (s *Service) CreateConnector(ctx context.Context, req *foundryv1.CreateConn
 		Config: settings, SecretHint: kind.Hint(src.Secret), ExcludedTables: excluded,
 	}
 	if schedule != nil {
-		c.SyncEverySeconds = schedule.SyncEverySeconds
+		c.SyncEverySeconds, c.SyncDailyAt = schedule.SyncEverySeconds, schedule.SyncDailyAt
 	}
 	// A new connector syncs at the scheduler's next tick, then on its
 	// interval, unless it is manual only; a pushed one (an event source, a
@@ -398,8 +398,11 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 			return nil, status.Errorf(codes.Internal, "seal connector credential: %v", err)
 		}
 	}
-	if req.SyncEverySeconds != nil {
-		schedule, err := s.scheduleUpdate(ctx, req.GetWorkspaceId(), req.GetSyncEverySeconds())
+	if req.SyncEverySeconds != nil || req.SyncDailyAt != nil {
+		if current.Pushed && req.SyncDailyAt != nil {
+			return nil, status.Error(codes.InvalidArgument, "this connection syncs as its source sends data: it has no sync time to set")
+		}
+		schedule, err := s.requestedSchedule(ctx, req.GetWorkspaceId(), req.SyncEverySeconds, req.SyncDailyAt)
 		if err != nil {
 			return nil, err
 		}
@@ -408,7 +411,7 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 		// Saving settings clears a pause. Changed settings queue a sync, which
 		// schedules the next; a new credential alone keeps the schedule, and
 		// resumes a paused connector at once.
-		update.Schedule = &foundrymodel.ConnectorScheduleUpdate{SyncEverySeconds: current.SyncEverySeconds}
+		update.Schedule = &foundrymodel.ConnectorScheduleUpdate{SyncEverySeconds: current.SyncEverySeconds, SyncDailyAt: current.SyncDailyAt}
 		manualOnly := current.SyncEverySeconds != nil && *current.SyncEverySeconds == 0
 		switch {
 		case settingsChanged || manualOnly:
@@ -420,7 +423,7 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 		}
 	}
 	if update.Name == nil && update.Config == nil && update.Schedule == nil {
-		return nil, status.Error(codes.InvalidArgument, "set a name, config or sync_every_seconds to update")
+		return nil, status.Error(codes.InvalidArgument, "set a name, config, sync_every_seconds or sync_daily_at to update")
 	}
 	if err := s.deps.DB.UpdateConnector(ctx, req.GetWorkspaceId(), req.GetId(), update); err != nil {
 		if errors.Is(err, foundrystore.ErrNotFound) {
@@ -1461,6 +1464,28 @@ func (s *Service) scheduleUpdate(ctx context.Context, workspaceID string, every 
 	return &foundrymodel.ConnectorScheduleUpdate{SyncEverySeconds: &seconds, NextSyncAt: &next}, nil
 }
 
+// requestedSchedule is scheduleUpdate's schedule for every, or one daily at
+// daily (model.NextDailySync); a request sets one of them.
+func (s *Service) requestedSchedule(ctx context.Context, workspaceID string, every *int64, daily *string) (*foundrymodel.ConnectorScheduleUpdate, error) {
+	switch {
+	case daily == nil:
+		return s.scheduleUpdate(ctx, workspaceID, *every)
+	case every != nil:
+		return nil, status.Error(codes.InvalidArgument, "set sync_every_seconds or sync_daily_at, not both")
+	}
+	next, err := foundrymodel.NextDailySync(*daily, time.Now())
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "sync_daily_at: %v", err)
+	}
+	seconds := int((24 * time.Hour) / time.Second)
+	schedule, err := s.scheduleUpdate(ctx, workspaceID, int64(seconds))
+	if err != nil {
+		return nil, err
+	}
+	schedule.SyncDailyAt, schedule.NextSyncAt = *daily, &next
+	return schedule, nil
+}
+
 // connectorSchedule is c's schedule on plan, after its kind's floor, and
 // whether its kind is pushed: it syncs as its source sends, with no interval.
 func (s *Service) connectorSchedule(c *foundrymodel.Connector, plan *foundryplan.Plan) (*foundryv1.ConnectorSchedule, bool) {
@@ -1494,6 +1519,7 @@ func scheduleToProto(c *foundrymodel.Connector, plan *foundryplan.Plan, floor ti
 		out.EverySeconds = int64(*choice)
 		out.EffectiveEverySeconds = int64(max(time.Duration(*choice)*time.Second, plan.Sync.Shortest, floor) / time.Second)
 	}
+	out.DailyAt = c.SyncDailyAt
 	if c.NextSyncAt != nil {
 		out.NextSyncAt = timestamppb.New(*c.NextSyncAt)
 	}

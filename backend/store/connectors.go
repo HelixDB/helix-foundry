@@ -22,7 +22,7 @@ func utcPtr(t *time.Time) any {
 }
 
 const connectorColumns = `id, workspace_id, kind, name, config, secret_ciphertext, secret_key_id,
-       secret_hint, created_by_user_id, created_at, updated_at, sync_every_seconds, next_sync_at, schedule_paused, change_cursor,
+       secret_hint, created_by_user_id, created_at, updated_at, sync_every_seconds, sync_daily_at, next_sync_at, schedule_paused, change_cursor,
        account_id, account_user_id, account_label, account_generation, account_broken, account_broken_at, account_checked_at,
        account_connected_at, account_identity, pushed, excluded_tables`
 
@@ -41,11 +41,11 @@ func (s *mysqlDB) CreateConnector(ctx context.Context, c *model.Connector) error
 		if _, err := tx.db.ExecContext(ctx, `
 INSERT INTO connectors
   (id, workspace_id, kind, name, config, secret_ciphertext, secret_key_id, secret_hint, created_by_user_id,
-   sync_every_seconds, next_sync_at, account_id, account_user_id, account_label, account_identity, account_generation,
+   sync_every_seconds, sync_daily_at, next_sync_at, account_id, account_user_id, account_label, account_identity, account_generation,
    account_checked_at, account_connected_at, pushed, excluded_tables)
-VALUES (?, ?, ?, ?, CAST(? AS JSON), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, `+connected+`, `+connected+`, ?, CAST(? AS JSON))`,
+VALUES (?, ?, ?, ?, CAST(? AS JSON), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, `+connected+`, `+connected+`, ?, CAST(? AS JSON))`,
 			c.ID, c.WorkspaceID, c.Kind, c.Name, string(c.Config), c.SecretCiphertext, c.SecretKeyID,
-			c.SecretHint, c.CreatedByUserID, c.SyncEverySeconds, utcPtr(c.NextSyncAt), accountID, accountUser, accountLabel, accountIdentity,
+			c.SecretHint, c.CreatedByUserID, c.SyncEverySeconds, sql.NullString{String: c.SyncDailyAt, Valid: c.SyncDailyAt != ""}, utcPtr(c.NextSyncAt), accountID, accountUser, accountLabel, accountIdentity,
 			generation, c.Pushed || model.TakesPieces(c.Kind), excludedTablesJSON(c.ExcludedTables),
 		); err != nil {
 			return err
@@ -114,8 +114,8 @@ func (s *mysqlDB) updateConnector(ctx context.Context, workspaceID, id string, u
 		args = append(args, *pushed)
 	}
 	if update.Schedule != nil {
-		assignments = append(assignments, "sync_every_seconds=?", "next_sync_at=?", "schedule_paused=NULL")
-		args = append(args, update.Schedule.SyncEverySeconds, utcPtr(update.Schedule.NextSyncAt))
+		assignments = append(assignments, "sync_every_seconds=?", "sync_daily_at=NULLIF(?, '')", "next_sync_at=?", "schedule_paused=NULL")
+		args = append(args, update.Schedule.SyncEverySeconds, update.Schedule.SyncDailyAt, utcPtr(update.Schedule.NextSyncAt))
 	}
 	if len(assignments) == 0 {
 		return fmt.Errorf("connector update is empty")
@@ -578,12 +578,13 @@ func scanConnector(scanner rowScanner) (*model.Connector, error) {
 	var createdBy, paused, cursor, excluded sql.NullString
 	var every sql.NullInt64
 	var next sql.NullTime
+	var daily sql.NullString
 	var accountID, accountUser, accountLabel, accountIdentity, broken sql.NullString
 	var generation int
 	var brokenAt, checkedAt, connectedAt sql.NullTime
 	if err := scanner.Scan(
 		&c.ID, &c.WorkspaceID, &c.Kind, &c.Name, &config, &c.SecretCiphertext, &c.SecretKeyID,
-		&c.SecretHint, &createdBy, &c.CreatedAt, &c.UpdatedAt, &every, &next, &paused, &cursor,
+		&c.SecretHint, &createdBy, &c.CreatedAt, &c.UpdatedAt, &every, &daily, &next, &paused, &cursor,
 		&accountID, &accountUser, &accountLabel, &generation, &broken, &brokenAt, &checkedAt, &connectedAt, &accountIdentity,
 		&c.Pushed, &excluded,
 	); err != nil {
@@ -601,6 +602,7 @@ func scanConnector(scanner rowScanner) (*model.Connector, error) {
 	if createdBy.Valid {
 		c.CreatedByUserID = &createdBy.String
 	}
+	c.SyncDailyAt = daily.String
 	if every.Valid {
 		seconds := int(every.Int64)
 		c.SyncEverySeconds = &seconds

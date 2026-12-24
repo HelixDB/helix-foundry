@@ -9378,6 +9378,10 @@
           "type": "string",
           "format": "int64",
           "description": "As UpdateConnectorRequest's, set with the connector so no scheduler tick\ncomes between: -1 is manual only (nothing syncs until a sync is asked\nfor), 0 or unset the plan's interval and a positive value that often,\neither first syncing at the scheduler's next tick. A connector its\nsource pushes to (an API source, a Clay source, a SharePoint Server\nconnection, Slack through Helix's app) has no interval: INVALID_ARGUMENT."
+        },
+        "syncDailyAt": {
+          "type": "string",
+          "description": "As UpdateConnectorRequest's; not with sync_every_seconds. The first sync\nstill runs at the scheduler's next tick."
         }
       }
     },
@@ -10300,6 +10304,10 @@
           "type": "string",
           "format": "int64",
           "description": "0 returns to the plan's interval, -1 turns automatic syncs off, and a\npositive value syncs that often, never below the plan's shortest."
+        },
+        "syncDailyAt": {
+          "type": "string",
+          "description": "Syncs once a day at this time, \"HH:MM Area/City\" with an IANA time zone,\nsuch as \"02:30 Europe/Berlin\". Not with sync_every_seconds, which\nremoves it again."
         }
       }
     },
@@ -11362,6 +11370,10 @@
         "pausedReason": {
           "type": "string",
           "description": "Why automatic syncs stopped; empty while they run."
+        },
+        "dailyAt": {
+          "type": "string",
+          "description": "The owner's daily sync time, \"HH:MM Area/City\"; empty for none."
         }
       },
       "description": "ConnectorSchedule is when a connector syncs by itself."

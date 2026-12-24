@@ -1265,6 +1265,8 @@ message ConnectorSchedule {
   google.protobuf.Timestamp next_sync_at = 3;
   // Why automatic syncs stopped; empty while they run.
   string paused_reason = 4;
+  // The owner's daily sync time, "HH:MM Area/City"; empty for none.
+  string daily_at = 5;
 }
 
 message ConnectorCDCStatus {

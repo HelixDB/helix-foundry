@@ -23,6 +23,9 @@ type Connector struct {
 	UpdatedAt       time.Time
 	// SyncEverySeconds is the owner's interval: nil is the plan's, 0 manual only.
 	SyncEverySeconds *int
+	// SyncDailyAt is the owner's daily time (NextDailySync), with
+	// SyncEverySeconds a day; empty for none.
+	SyncDailyAt string
 	// NextSyncAt is when the scheduler queues the next sync; nil when none is scheduled.
 	NextSyncAt *time.Time
 	// SchedulePaused is why automatic syncs stopped; nil while they run.
@@ -99,6 +102,7 @@ type ConnectorUpdate struct {
 // SyncEverySeconds returns to the plan's interval; NextSyncAt nil schedules nothing.
 type ConnectorScheduleUpdate struct {
 	SyncEverySeconds *int
+	SyncDailyAt      string
 	NextSyncAt       *time.Time
 }
 

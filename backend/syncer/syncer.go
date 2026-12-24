@@ -169,6 +169,8 @@ type Result struct {
 	Changed []string
 	// SyncEverySeconds is the connector's own interval: nil the plan's, 0 manual only.
 	SyncEverySeconds *int
+	// SyncDailyAt is its daily time, empty for none.
+	SyncDailyAt string
 	// AccountGeneration is the account generation the sync read the
 	// connector at (0 for a key); nil when it stopped before reading it.
 	AccountGeneration *int
@@ -263,6 +265,7 @@ func (s *Syncer) Run(ctx context.Context, sync *model.ConnectorSync) (res Result
 	if err != nil {
 		return res, retryable(fmt.Errorf("load connector: %w", err))
 	}
+	res.SyncDailyAt = c.SyncDailyAt
 	res.SyncEverySeconds, res.AccountGeneration, res.PushedConnector = c.SyncEverySeconds, AccountGeneration(c), c.Pushed
 	if err := s.dropExcluded(ctx, sync, c); err != nil {
 		return res, err

@@ -18,6 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
+	"github.com/stretchr/testify/assert"
+
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 
@@ -194,7 +198,7 @@ func (s *connectorStore) UpdateConnector(_ context.Context, workspaceID, id stri
 		c.Config, c.SecretCiphertext, c.SecretKeyID, c.SecretHint = u.Config, u.SecretCiphertext, u.SecretKeyID, u.SecretHint
 	}
 	if u.Schedule != nil {
-		c.SyncEverySeconds, c.NextSyncAt, c.SchedulePaused = u.Schedule.SyncEverySeconds, u.Schedule.NextSyncAt, nil
+		c.SyncEverySeconds, c.SyncDailyAt, c.NextSyncAt, c.SchedulePaused = u.Schedule.SyncEverySeconds, u.Schedule.SyncDailyAt, u.Schedule.NextSyncAt, nil
 	}
 	if u.ExcludedTables != nil {
 		c.ExcludedTables = *u.ExcludedTables
@@ -433,6 +437,31 @@ func TestFoundryConnectorRPCs(t *testing.T) {
 		if len(store.syncs) != 0 {
 			t.Fatalf("a credential-only update queued %d syncs", len(store.syncs))
 		}
+	})
+
+	t.Run("a daily sync time schedules at that time until an interval replaces it", func(t *testing.T) {
+		s, store, _ := connectorService(t, "http://unused", proPlan)
+		created, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Orders", Config: mysqlConfig("helix")})
+		require.NoError(t, err)
+		id := created.GetConnector().GetId()
+		daily, hourly := "02:30 Europe/Berlin", int64(3600)
+		resp, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, SyncDailyAt: &daily})
+		require.NoError(t, err)
+		want, err := foundrymodel.NextDailySync(daily, time.Now())
+		require.NoError(t, err)
+		assert.Equal(t, daily, resp.GetConnector().GetSchedule().GetDailyAt())
+		assert.True(t, store.rows[id].NextSyncAt.Equal(want))
+
+		bad := "02:30"
+		for _, req := range []*foundryv1.UpdateConnectorRequest{{SyncDailyAt: &bad}, {SyncDailyAt: &daily, SyncEverySeconds: &hourly}} {
+			req.WorkspaceId, req.Id = "ws-1", id
+			_, err = s.UpdateConnector(ctx, req)
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+		}
+
+		resp, err = s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, SyncEverySeconds: &hourly})
+		require.NoError(t, err)
+		assert.Empty(t, resp.GetConnector().GetSchedule().GetDailyAt())
 	})
 
 	// The old source's tables stay readable until a sync replaces them, so one is queued at once.

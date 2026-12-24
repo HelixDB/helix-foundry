@@ -796,6 +796,15 @@ func TestFoundrySyncSchedule(t *testing.T) {
 			t.Fatalf("schedule = %+v", got.Schedule)
 		}
 	})
+	// now is 12:00 UTC, so the next 02:30 is the day after.
+	t.Run("keeps an owner's daily time", func(t *testing.T) {
+		got := syncOnce(t, func(context.Context, *model.ConnectorSync) (syncer.Result, error) {
+			return syncer.Result{Plan: planNamed(t, "pro"), SyncEverySeconds: seconds(86400), SyncDailyAt: "02:30 UTC"}, nil
+		})
+		if !got.Schedule.NextSyncAt.Equal(time.Date(2026, time.October, 18, 2, 30, 0, 0, time.UTC)) {
+			t.Fatalf("schedule = %+v", got.Schedule)
+		}
+	})
 	// A downgrade lowers what an owner's choice may be; the plan's shortest wins.
 	t.Run("raises an interval below the plan's shortest", func(t *testing.T) {
 		got := syncOnce(t, result(planNamed(t, "free"), seconds(3600)))

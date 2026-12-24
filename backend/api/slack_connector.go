@@ -370,7 +370,7 @@ func (s *Service) updateSlackConnector(ctx context.Context, catalog *connector.C
 		}
 		update.Name = &name
 	}
-	if req.SyncEverySeconds != nil {
+	if req.SyncEverySeconds != nil || req.SyncDailyAt != nil {
 		return nil, status.Error(codes.InvalidArgument, "a Slack connection through Helix Foundry's app syncs when Slack sends messages: it has no interval")
 	}
 	idle := func() error {
@@ -407,7 +407,7 @@ func (s *Service) updateSlackConnector(ctx context.Context, catalog *connector.C
 		if update.SecretCiphertext, update.SecretKeyID, err = keyring.Seal([]byte(token), connector.SecretContext(current.ID)); err != nil {
 			return nil, status.Errorf(codes.Internal, "seal connector credential: %v", err)
 		}
-		update.Schedule = &model.ConnectorScheduleUpdate{SyncEverySeconds: current.SyncEverySeconds}
+		update.Schedule = &model.ConnectorScheduleUpdate{SyncEverySeconds: current.SyncEverySeconds, SyncDailyAt: current.SyncDailyAt}
 		return s.switchSlackConnector(ctx, current, update, model.SlackAppUnbind{}, &discovery, true)
 	}
 	if len(req.GetConfig().GetExcludedTables().GetTables()) > 0 {
@@ -486,7 +486,7 @@ func (s *Service) updateSlackConnector(ctx context.Context, catalog *connector.C
 			HistoryDays: prepared.HistoryDays}
 	}
 	secret := ""
-	update.Config, update.Schedule = settings, &model.ConnectorScheduleUpdate{SyncEverySeconds: current.SyncEverySeconds}
+	update.Config, update.Schedule = settings, &model.ConnectorScheduleUpdate{SyncEverySeconds: current.SyncEverySeconds, SyncDailyAt: current.SyncDailyAt}
 	var sw model.SlackAppSwitch = model.SlackAppBindNow{Bind: bind}
 	if staged {
 		// It syncs by its token, on its schedule, until the flip.

@@ -147,10 +147,10 @@ var auditRecorded = map[string]auditEntry{
 
 	// Connectors.
 	foundryv1.FoundryService_CreateConnector_FullMethodName: {action: audit.ActionConnectorCreated, durability: inTx,
-		resource: audit.ResourceTypeConnector, id: fromStore, name: fromStore, keep: []auditPath{rqCase("config.kind"), rq("sync_every_seconds")}},
+		resource: audit.ResourceTypeConnector, id: fromStore, name: fromStore, keep: []auditPath{rqCase("config.kind"), rq("sync_every_seconds"), rq("sync_daily_at")}},
 	foundryv1.FoundryService_UpdateConnector_FullMethodName: {action: audit.ActionConnectorUpdated, durability: inTx,
 		resource: audit.ResourceTypeConnector, id: rq("id"), name: rq("name"),
-		keep: []auditPath{rqCase("config.kind"), rq("sync_every_seconds")}, changed: []string{"name", "config", "sync_every_seconds"}},
+		keep: []auditPath{rqCase("config.kind"), rq("sync_every_seconds"), rq("sync_daily_at")}, changed: []string{"name", "config", "sync_every_seconds", "sync_daily_at"}},
 	foundryv1.FoundryService_DeleteConnector_FullMethodName: {action: audit.ActionConnectorDeleted, durability: inTx,
 		resource: audit.ResourceTypeConnector, id: rq("id"), name: readBefore},
 	foundryv1.FoundryService_SyncConnector_FullMethodName: {action: audit.ActionConnectorSyncStarted, durability: afterSuccess,

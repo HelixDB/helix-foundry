@@ -402,7 +402,7 @@ func (t *Task) process(ctx context.Context, sync *model.ConnectorSync) {
 			return
 		}
 		if c != nil {
-			result.SyncEverySeconds = c.SyncEverySeconds
+			result.SyncEverySeconds, result.SyncDailyAt = c.SyncEverySeconds, c.SyncDailyAt
 			result.AccountGeneration = syncer.AccountGeneration(c)
 			if c.ChangeCursor == nil && slices.Contains(t.releaseKinds, c.Kind) {
 				releaseCtx, cancel := context.WithTimeout(ctx, releaseTimeout)
@@ -665,8 +665,13 @@ func (t *Task) pushedNext(pushed *syncer.PushedResult) *model.ConnectorScheduleO
 // next is when the connector syncs again: the plan's interval or the owner's
 // longer one, never below the plan's shortest or the kind's own floor,
 // stretched by up to 5% so connectors created together spread out. Nil means
-// manual only.
+// manual only. A daily time is kept exactly.
 func (t *Task) next(result syncer.Result) *time.Time {
+	if result.SyncDailyAt != "" {
+		if at, err := model.NextDailySync(result.SyncDailyAt, t.now()); err == nil {
+			return &at
+		}
+	}
 	rules, choice := foundryplan.SyncRules{Every: unscheduledRetry}, result.SyncEverySeconds
 	if result.Plan != nil {
 		rules = result.Plan.Sync

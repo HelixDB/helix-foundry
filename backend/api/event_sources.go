@@ -950,7 +950,7 @@ func (s *Service) liveTokenSource(ctx context.Context, workspaceID, connectorID 
 // no discovery to answer: its table's columns are its sends'.
 func (s *Service) updateEventSource(ctx context.Context, catalog *connector.Catalog, current *foundrymodel.Connector, req *foundryv1.UpdateConnectorRequest) (
 	*foundryv1.ConnectorResponse, error) {
-	if req.SyncEverySeconds != nil {
+	if req.SyncEverySeconds != nil || req.SyncDailyAt != nil {
 		return nil, status.Error(codes.InvalidArgument, "this source syncs when pieces arrive; it has no sync interval to set")
 	}
 	var update foundrymodel.EventSourceUpdate
