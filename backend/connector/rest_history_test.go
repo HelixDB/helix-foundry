@@ -123,7 +123,9 @@ func TestRESTHistoryDefinition(t *testing.T) {
 	}
 	// Slices are told apart by the date, so the key must hold it.
 	_, other, _ := restHistory(t, "id", func(int) int { return http.StatusOK })
+	today := regexp.MustCompile(`"history_start":"[^"]*"`).ReplaceAllString(string(src.Settings), `"history_start":"`+time.Now().UTC().Format(time.DateOnly)+`"`)
 	for _, settings := range []string{
+		strings.Replace(today, `"completed_days":true`, `"completed_days":false`, 1),
 		string(other.Settings),
 		strings.Replace(string(src.Settings), `"history_start":"`, `"history_start":"x`, 1),
 		strings.Replace(string(src.Settings), `"history_start":"2`, `"history_start":"9`, 1),

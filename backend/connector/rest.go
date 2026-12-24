@@ -191,7 +191,7 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 		}
 		if w.HistoryStart != "" {
 			w.history, err = time.Parse(time.DateOnly, w.HistoryStart)
-			if err != nil || !w.history.Before(w.end()) || !slices.Contains(s.Root.Key, w.Column) {
+			if err != nil || !w.history.Before(w.today()) || !slices.Contains(s.Root.Key, w.Column) {
 				return s, invalid("set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key")
 			}
 		}
@@ -745,12 +745,17 @@ func (k *restKind) read(src Source, s restSettings) restRead {
 	return r
 }
 
+// today is the calendar date in the window's timezone, stored at UTC midnight
+// like the snapshot writer's date-only columns: the timezone picks the dates,
+// not the instants.
+func (w *restWindow) today() time.Time {
+	y, m, d := time.Now().In(w.location).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
 // end is the day after the last one a read asks for now.
 func (w *restWindow) end() time.Time {
-	y, m, d := time.Now().In(w.location).Date()
-	// Store calendar labels at UTC midnight, like the snapshot writer's
-	// date-only columns. The timezone picks the dates, not the instants.
-	end := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	end := w.today()
 	if !w.CompletedDays {
 		end = end.AddDate(0, 0, 1)
 	}
