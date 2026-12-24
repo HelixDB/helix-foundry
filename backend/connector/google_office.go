@@ -2,6 +2,7 @@ package connector
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/xml"
@@ -25,6 +26,12 @@ const (
 	googleOfficeMaxBytes = 10 << 20
 	// googleOfficePartMaxBytes bounds what is unpacked of one file.
 	googleOfficePartMaxBytes = 64 << 20
+	// googleOfficeKeptMaxBytes bounds what is held of a workbook's sheet
+	// list, strings and styles while its sheets are read.
+	googleOfficeKeptMaxBytes = 32 << 20
+	// googleXMLTokenBytes is the longest one tag or text of a part, which the
+	// decoder holds whole.
+	googleXMLTokenBytes = 1 << 20
 	// googleXMLDepth is the deepest elements nest in a part that is read.
 	googleXMLDepth = 256
 	// googleWordTableDepth is the deepest tables in a Word file are read.
@@ -120,6 +127,19 @@ func (o *officeOutput) write(s string) error {
 type officeFile struct {
 	z    *zip.Reader
 	left int64
+	kept int
+}
+
+// keep counts an entry held until the file is read, and its strings.
+func (o *officeFile) keep(s ...string) error {
+	o.kept += 32
+	for _, v := range s {
+		o.kept += len(v)
+	}
+	if o.kept > googleOfficeKeptMaxBytes {
+		return errOfficeFull
+	}
+	return nil
 }
 
 func newOfficeFile(z *zip.Reader) *officeFile {
@@ -135,7 +155,8 @@ func (o *officeFile) part(name string, each func(*xml.Decoder, xml.Token) error)
 	defer f.Close()
 	limited := &io.LimitedReader{R: f, N: o.left}
 	defer func() { o.left = limited.N }()
-	d := xml.NewTokenDecoder(&shallowXML{d: xml.NewDecoder(limited)})
+	reader := &tokenReader{r: bufio.NewReader(limited)}
+	d := xml.NewTokenDecoder(&shallowXML{d: xml.NewDecoder(reader), r: reader})
 	for {
 		token, err := d.Token()
 		if err == io.EOF {
@@ -154,10 +175,36 @@ func (o *officeFile) part(name string, each func(*xml.Decoder, xml.Token) error)
 // would otherwise keep a stack of.
 type shallowXML struct {
 	d     *xml.Decoder
+	r     *tokenReader
 	depth int
 }
 
+// tokenReader fails a tag or text longer than googleXMLTokenBytes: read is
+// what the current one took.
+type tokenReader struct {
+	r    *bufio.Reader
+	read int
+}
+
+func (t *tokenReader) ReadByte() (byte, error) {
+	if t.read++; t.read > googleXMLTokenBytes {
+		return 0, errors.New("google: a tag or text in the file is too long")
+	}
+	return t.r.ReadByte()
+}
+
+// Read makes tokenReader an io.Reader; the XML decoder reads by the byte.
+func (t *tokenReader) Read(p []byte) (int, error) {
+	b, err := t.ReadByte()
+	if err != nil || len(p) == 0 {
+		return 0, err
+	}
+	p[0] = b
+	return 1, nil
+}
+
 func (s *shallowXML) Token() (xml.Token, error) {
+	s.r.read = 0
 	token, err := s.d.Token()
 	switch token.(type) {
 	case xml.StartElement:
@@ -227,7 +274,18 @@ func wordText(z *zip.Reader, out *officeOutput) error {
 				if len(rows) == 0 {
 					return errors.New("google: a table cell outside a row")
 				}
-				row := append(rows[len(rows)-1], strings.TrimSpace(line.String()))
+				row := rows[len(rows)-1]
+				if len(row)+1+spans[len(spans)-1] > googleWordColumns {
+					return errors.New("google: a table row has too many cells")
+				}
+				row = append(row, strings.TrimSpace(line.String()))
+				size := 0
+				for _, cell := range row {
+					size += len(cell)
+				}
+				if size > googleOfficeMaxBytes {
+					return errOfficeFull
+				}
 				rows[len(rows)-1] = append(row, make([]string, spans[len(spans)-1])...)
 				spans = spans[:len(spans)-1]
 				line.Reset()
@@ -239,6 +297,9 @@ func wordText(z *zip.Reader, out *officeOutput) error {
 				rows = rows[:len(rows)-1]
 				if len(outer) > 0 { // a nested table's row stays in its cell
 					line.WriteString("(" + strings.Join(cells, ", ") + ") ")
+					if line.Len() > googleOfficeMaxBytes {
+						return errOfficeFull
+					}
 					return nil
 				}
 				return out.write(strings.Join(cells, " | ") + "\n")
@@ -248,21 +309,51 @@ func wordText(z *zip.Reader, out *officeOutput) error {
 	})
 }
 
-// officeString is a shared or inline string: its text and its runs', without
-// the phonetic ones.
-type officeString struct {
-	T    string   `xml:"t"`
-	Runs []string `xml:"r>t"`
+// officeElement reads the rest of a cell or shared string: its value, and the
+// text of its runs without the phonetic ones.
+func officeElement(d *xml.Decoder) (value, text string, err error) {
+	var v, t strings.Builder
+	for depth := 1; depth > 0; {
+		token, err := d.Token()
+		if err != nil {
+			return "", "", err
+		}
+		switch e := token.(type) {
+		case xml.StartElement:
+			var into *strings.Builder
+			switch e.Name.Local {
+			case "v":
+				into = &v
+			case "t":
+				into = &t
+			case "rPh":
+				if err := d.Skip(); err != nil {
+					return "", "", err
+				}
+				continue
+			default:
+				depth++
+				continue
+			}
+			var s string
+			if err := d.DecodeElement(&s, &e); err != nil {
+				return "", "", err
+			}
+			if into.Len()+len(s) > googleOfficeMaxBytes {
+				return "", "", errOfficeFull
+			}
+			into.WriteString(s)
+		case xml.EndElement:
+			depth--
+		}
+	}
+	return v.String(), t.String(), nil
 }
 
-func (s officeString) String() string { return s.T + strings.Join(s.Runs, "") }
-
 type officeCell struct {
-	Ref    string       `xml:"r,attr"`
-	Type   string       `xml:"t,attr"`
-	Style  int          `xml:"s,attr"`
-	Value  string       `xml:"v"`
-	Inline officeString `xml:"is"`
+	Ref, Type   string
+	Style       int
+	Value, Text string
 }
 
 // sheetText writes every sheet under its name, a row a line.
@@ -286,7 +377,9 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 		if t, ok := token.(xml.StartElement); ok {
 			switch t.Name.Local {
 			case "sheet":
-				sheets = append(sheets, [2]string{attr(t, "name"), attr(t, "id")})
+				name, id := attr(t, "name"), attr(t, "id")
+				sheets = append(sheets, [2]string{name, id})
+				return file.keep(name, id)
 			case "workbookPr":
 				if v := attr(t, "date1904"); v == "1" || v == "true" {
 					epoch = time.Date(1904, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -303,7 +396,9 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 			if !strings.HasPrefix(target, "/") {
 				target = path.Join("xl", target)
 			}
-			targets[attr(t, "Id")] = strings.TrimPrefix(target, "/")
+			id, target := attr(t, "Id"), strings.TrimPrefix(target, "/")
+			targets[id] = target
+			return file.keep(id, target)
 		}
 		return nil
 	}); err != nil {
@@ -315,10 +410,13 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 		if !ok || t.Name.Local != "si" {
 			return nil
 		}
-		var s officeString
-		err := d.DecodeElement(&s, &t)
-		shared = append(shared, officeClean(s.String()))
-		return err
+		_, text, err := officeElement(d)
+		if err != nil {
+			return err
+		}
+		text = officeClean(text)
+		shared = append(shared, text)
+		return file.keep(text)
 	})
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -331,11 +429,13 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 			switch t.Name.Local {
 			case "numFmt":
 				formats[id] = attr(t, "formatCode")
+				return file.keep(formats[id])
 			case "cellXfs":
 				inCellStyles = true
 			case "xf":
 				if inCellStyles {
 					styles = append(styles, id)
+					return file.keep()
 				}
 			}
 		case xml.EndElement:
@@ -356,7 +456,7 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 				return shared[i]
 			}
 		case "inlineStr":
-			return officeClean(c.Inline.String())
+			return officeClean(c.Text)
 		case "b":
 			if c.Value == "1" {
 				return "TRUE"
@@ -389,7 +489,7 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 				date = at.AddDate(0, 0, 1).Format(time.DateOnly)
 			}
 			switch {
-			case days == 0 && (epoch.Year() == 1899 || !officeHasDay(styles[c.Style], formats)):
+			case !officeHasDay(styles[c.Style], formats), days == 0 && epoch.Year() == 1899:
 				return at.Format(clock)
 			case part == 0:
 				return date
@@ -415,8 +515,10 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 				if t.Name.Local != "c" {
 					return nil
 				}
-				var c officeCell
-				if err := d.DecodeElement(&c, &t); err != nil {
+				c := officeCell{Ref: attr(t, "r"), Type: attr(t, "t")}
+				c.Style, _ = strconv.Atoi(attr(t, "s"))
+				var err error
+				if c.Value, c.Text, err = officeElement(d); err != nil {
 					return err
 				}
 				column := 0
@@ -427,10 +529,7 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 					column = column*26 + int(r-'A') + 1
 				}
 				text := value(c)
-				if text == "" { // an empty cell costs nothing, wherever it is
-					if c.Ref == "" {
-						cells = append(cells, "")
-					}
+				if text == "" && c.Ref != "" { // costs nothing, wherever it is
 					return nil
 				}
 				for len(cells) < min(column, googleSheetColumns)-1 {
@@ -482,8 +581,27 @@ func officeClean(s string) string {
 
 // officeHasDay reports a date format that shows a day or a year.
 func officeHasDay(id int, formats map[int]string) bool {
-	f := strings.ToLower(formats[id])
-	return id >= 14 && id <= 17 || id == 22 || strings.ContainsAny(f, "dy")
+	return id >= 14 && id <= 17 || id == 22 || strings.ContainsAny(officeLetters(formats[id]), "dy")
+}
+
+// officeLetters is a number format without its quoted and bracketed parts.
+func officeLetters(format string) string {
+	var b strings.Builder
+	quoted, bracketed := false, false
+	for _, r := range strings.ToLower(format) {
+		switch {
+		case r == '"':
+			quoted = !quoted
+		case quoted:
+		case r == '[':
+			bracketed = true
+		case r == ']':
+			bracketed = false
+		case !bracketed:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // officeElapsed reports a number format that shows a duration, as [h]:mm:ss.
@@ -499,24 +617,7 @@ func officeElapsed(id int, formats map[int]string) bool {
 }
 
 // officeDate reports a number format that shows a date or time: a built-in
-// one, or a custom one with a day or year outside quotes and brackets.
+// one, or a custom one with a day, year or hour.
 func officeDate(id int, formats map[int]string) bool {
-	if id >= 14 && id <= 22 || id >= 45 && id <= 47 {
-		return true
-	}
-	quoted, bracketed := false, false
-	for _, r := range strings.ToLower(formats[id]) {
-		switch {
-		case r == '"':
-			quoted = !quoted
-		case quoted:
-		case r == '[':
-			bracketed = true
-		case r == ']':
-			bracketed = false
-		case !bracketed && (r == 'd' || r == 'y' || r == 'h'):
-			return true
-		}
-	}
-	return false
+	return id >= 14 && id <= 22 || id >= 45 && id <= 47 || strings.ContainsAny(officeLetters(formats[id]), "dyh")
 }
