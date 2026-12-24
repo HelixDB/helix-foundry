@@ -44,8 +44,10 @@ func (r *restRead) signIn(ctx context.Context) error {
 		}
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("User-Agent", "Helix Foundry")
 		if t.ClientAuth == "basic" {
-			req.SetBasicAuth(id, secret)
+			// RFC 6749 2.3.1: form-encoded before the basic encoding.
+			req.SetBasicAuth(url.QueryEscape(id), url.QueryEscape(secret))
 		}
 		readOnly(req)
 		return req, nil

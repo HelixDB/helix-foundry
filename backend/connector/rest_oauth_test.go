@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -20,7 +21,7 @@ func TestRESTOAuth2(t *testing.T) {
 	}{
 		{"client credentials", `"grant":"client_credentials","scope":"orders"`, "app:synthetic",
 			`{"access_token":"t%d","expires_in":1800}`, 2, false},
-		{"refresh token", `"grant":"refresh_token","client_auth":"basic"`, "app:synthetic:v^1.1#a:b",
+		{"refresh token", `"grant":"refresh_token","client_auth":"basic"`, "app:syn+thetic:v^1.1#a:b",
 			`{"access_token":"t%d","expires_in":7200}`, 2, false},
 		{"rotating refresh token", `"grant":"refresh_token"`, "app:synthetic:old",
 			`{"access_token":"t%d","refresh_token":"new"}`, 1, true},
@@ -31,11 +32,20 @@ func TestRESTOAuth2(t *testing.T) {
 				if r.URL.Path == "/token" {
 					tokens++
 					user, password, basic := r.BasicAuth()
-					if !basic {
+					if basic {
+						password, _ = url.QueryUnescape(password)
+					} else {
 						user, password = r.PostFormValue("client_id"), r.PostFormValue("client_secret")
 					}
-					if r.Method != http.MethodPost || user != "app" || password != "synthetic" {
+					if r.Method != http.MethodPost || user != "app" || password != strings.Split(tc.secret, ":")[1] {
 						t.Error("unexpected token request")
+					}
+					grant, scope, asBasic := "refresh_token", "", strings.Contains(tc.token, `"client_auth":"basic"`)
+					if strings.Contains(tc.token, "client_credentials") {
+						grant, scope = "client_credentials", "orders"
+					}
+					if r.PostFormValue("grant_type") != grant || r.PostFormValue("scope") != scope || basic != asBasic {
+						t.Errorf("token request: grant %q, scope %q, basic %t", r.PostFormValue("grant_type"), r.PostFormValue("scope"), basic)
 					}
 					if parts := strings.SplitN(tc.secret, ":", 3); len(parts) == 3 && r.PostFormValue("refresh_token") != parts[2] {
 						t.Error("unexpected refresh token")

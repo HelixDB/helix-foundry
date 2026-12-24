@@ -6,8 +6,8 @@ as a string) and `config.rest.credential` separately. Set `auth` to `bearer`
 for a token, `basic` for `username:password` or `oauth2` (see
 [OAuth 2](#oauth-2)). Use a credential that can only
 read; it is encrypted and not returned. Do not put credentials in the
-definition, query, or body. Changing the origin or authentication mode requires
-entering the credential again. The connector uses public HTTPS only, blocks
+definition, query, or body. Changing the origin, authentication mode or OAuth
+token path or grant requires entering the credential again. The connector uses public HTTPS only, blocks
 private destinations even in local mode, and never follows redirects.
 REST connections need Foundry Pro or Max on Helix Cloud.
 
@@ -256,7 +256,8 @@ name the token endpoint, which must be on the origin in `url`:
 ```
 
 The credential is `client_id:client_secret` for `client_credentials` and
-`client_id:client_secret:refresh_token` for `refresh_token`. The client is sent
+`client_id:client_secret:refresh_token` for `refresh_token`; the client ID and
+secret must not contain a colon. The client is sent
 in the form body, or as HTTP basic authentication with `"client_auth": "basic"`.
 A sync renews the token before it expires, and once when a read answers 401.
 Providers that replace the refresh token on every use are not supported, and
