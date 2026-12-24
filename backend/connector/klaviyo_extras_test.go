@@ -180,6 +180,14 @@ func TestKlaviyoFlowMonthly(t *testing.T) {
 			t.Fatalf("posts = %v", f.posts)
 		}
 	})
+	t.Run("nine years of months fit one read", func(t *testing.T) {
+		klaviyoPin(t, time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
+		f := account(t)
+		rows, err := klaviyoSync(t, f, `{"history_start":"2018-01-01","conversion_metric_id":"MSHOP"}`, "flow_message_monthly")
+		if err != nil || len(rows) != 108 {
+			t.Fatalf("%d rows, %v", len(rows), err)
+		}
+	})
 	t.Run("more reports than its share fail the read", func(t *testing.T) {
 		saved := slices.Clone(klaviyoExtras)
 		t.Cleanup(func() { klaviyoExtras = saved })

@@ -795,8 +795,8 @@ type klaviyoExtra struct {
 var klaviyoExtras = []klaviyoExtra{
 	{"metric_channel_daily", klaviyoReportEvery, 1000},
 	{"metric_message_monthly", klaviyoReportEvery, 1000},
-	// One report a month of history, of the account's 225 a day.
-	{"flow_message_monthly", 24 * time.Hour, 100},
+	// One report a month of history: up to all of the account's 225 a day.
+	{"flow_message_monthly", 24 * time.Hour, 225},
 	{"coupons", klaviyoReportEvery, 3000},
 	{"coupon_codes", 24 * time.Hour, 3000},
 }
