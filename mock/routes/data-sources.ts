@@ -10982,7 +10982,7 @@ type RestDefinition = {
   allow_empty?: boolean;
   root: RestStream;
   child?: RestStream;
-  window?: { days: number; column: string };
+  window?: { days: number; column: string; history_start?: string };
 };
 
 // rest.go's restSettings and restStream, for its unknown fields.
@@ -10992,7 +10992,7 @@ const restFields = {
     "name path method rows key columns cursor_path cursor_param query body project pagination total_rows skip_missing".split(
       " ",
     ),
-  window: "days column timezone completed_days".split(" "),
+  window: "days column timezone completed_days history_start".split(" "),
 };
 const restColumnsOf = (t: RestStream) =>
   t.project && Object.keys(t.project).length
@@ -11073,6 +11073,16 @@ export function restDefinition(definitionJson = ""): RestDefinition | string {
   }
   if (d.child?.name.toLowerCase() === d.root.name.toLowerCase())
     return "REST root and child need different table names, and upper and lower case don't tell them apart";
+  const since = d.window?.history_start;
+  if (
+    since &&
+    !(
+      /^\d{4}-\d{2}-\d{2}$/.test(since) &&
+      since < new Date().toISOString().slice(0, 10) &&
+      d.root.key.includes(d.window!.column)
+    )
+  )
+    return "set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key";
   return d;
 }
 

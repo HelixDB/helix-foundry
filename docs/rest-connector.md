@@ -190,7 +190,7 @@ an explicit IANA `timezone`, use date-only output (YYYY-MM-DD); the default
 UTC mode also accepts RFC 3339 timestamps. Foundry keeps older rows outside
 the window. A window with a child requires a single-column parent key.
 
-For a history, set `history_start` (`"2024-12-01"`) in the window. Every sync
+For a history, set `history_start` (`"2023-01-01"`) in the window. Every sync
 then reads from that date on in requests of at most `days` days, and replaces
 the tables only once it has read them all; rows the source no longer returns
 are gone. The window column must be part of `root.key`. Lower `days` if one
