@@ -60,15 +60,11 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 				count = 4
 			case "spend":
 				spend = "43.125000001"
-			case "EUR tolerance":
-				spend = "43.125"
-			case "relative EUR tolerance":
-				spend = "200002"
-			case "non-EUR rounding":
+			case "rounding":
 				spend = "42.12500000000001"
-			case "non-EUR mismatch":
+			case "mismatch":
 				spend = "43.125"
-			case "non-EUR large total":
+			case "large total":
 				spend = "200000000"
 			case "impressions":
 				impressions = 21
@@ -84,9 +80,7 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 		default:
 			secondID, clicks, clickRows, channel, spend := "2", "0", "1", "facebook-ads", "42.125"
 			switch scenario {
-			case "relative EUR tolerance":
-				spend = "200000"
-			case "non-EUR large total":
+			case "large total":
 				spend = "200000000.000002"
 			case "duplicate":
 				secondID = "1"
@@ -132,7 +126,7 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 		}
 		wantRejected(t, coverage, day)
 	})
-	for _, name := range []string{"ok", "EUR tolerance", "relative EUR tolerance", "non-EUR rounding", "non-EUR large total", "non-EUR mismatch", "empty", "missing control", "source rows", "spend", "impressions", "clicks", "truncated", "duplicate", "unknown channel", "missing ID", "null metric", "partial null metric", "fractional count", "control HTTP 400", "grouped HTTP 400"} {
+	for _, name := range []string{"ok", "rounding", "large total", "mismatch", "empty", "missing control", "source rows", "spend", "impressions", "clicks", "truncated", "duplicate", "unknown channel", "missing ID", "null metric", "partial null metric", "fractional count", "control HTTP 400", "grouped HTTP 400"} {
 		t.Run(name, func(t *testing.T) {
 			scenario = name
 			if name == "truncated" {
@@ -141,20 +135,14 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 				defer func() { tripleWhalePage = saved }()
 			}
 			currency, spend := "EUR", "42.125000000"
-			if strings.HasPrefix(name, "non-EUR") {
-				currency = "USD"
-			}
-			if name == "relative EUR tolerance" {
-				spend = "200000.000000000"
-			}
-			if name == "non-EUR large total" {
+			if name == "large total" {
 				spend = "200000000.000002000"
 			}
 			src := Source{Settings: json.RawMessage(fmt.Sprintf(`{"shop_id":"test.example","currency":%q,"timezone":"UTC","history_start":"2026-01-02"}`, currency)), Secret: "fake-key"}
 			var rows, coverage whaleRows
 			err := k.read(context.Background(), src, time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), 0, map[string]RowWriter{table.Name: &rows, "campaign_days": &coverage})
 			switch name {
-			case "ok", "EUR tolerance", "relative EUR tolerance", "non-EUR rounding", "non-EUR large total":
+			case "ok", "rounding", "large total":
 				if err != nil || len(rows) != 2 || rows[0]["day"] != day || rows[0]["campaign_id"] != "1" ||
 					rows[1]["campaign_id"] != "2" || rows[0]["account_id"] != "42" ||
 					rows[0]["currency"] != currency || rows[0]["timezone"] != "UTC" ||

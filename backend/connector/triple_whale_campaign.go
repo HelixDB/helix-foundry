@@ -142,13 +142,10 @@ func (c *tripleWhaleClient) readCampaignDay(ctx context.Context,
 	}
 	// The vendor sums floats, so the two totals differ by the order of
 	// addition: compare them relative to their size.
-	part, floor := big.NewRat(1, 1_000_000_000), big.NewRat(1, 1_000_000_000)
-	if c.s.Currency == "EUR" {
-		part, floor = big.NewRat(1, 100_000), big.NewRat(1, 1)
-	}
-	tolerance := part.Mul(part, new(big.Rat).Abs(want.spend))
-	if tolerance.Cmp(floor) < 0 {
-		tolerance = floor
+	billionth := big.NewRat(1, 1_000_000_000)
+	tolerance := new(big.Rat).Mul(billionth, new(big.Rat).Abs(want.spend))
+	if tolerance.Cmp(billionth) < 0 {
+		tolerance = billionth
 	}
 	if got.counts != want.counts || new(big.Rat).Abs(got.spend.Sub(got.spend, want.spend)).Cmp(tolerance) > 0 {
 		return fmt.Errorf("campaign sums disagree with independent control")
