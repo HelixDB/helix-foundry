@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -47,39 +49,74 @@ var mollieTables = []mollieTable{
 	{name: "chargebacks", path: "/chargebacks", embedded: "chargebacks", scopes: "payments.read profiles.read", query: "limit=100&sort=desc", profileScoped: true},
 	{name: "balances", path: "/balances", embedded: "balances", scopes: "balances.read", query: "limit=100"},
 	{name: "balance_transactions", path: "/balances/%s/transactions", embedded: "balance_transactions", scopes: "balances.read", parent: "balances", parentKey: "balance_id", query: "limit=100"},
-	{name: "payouts", path: "/payouts", embedded: "payouts", scopes: "payouts.read", query: "limit=100"},
 	{name: "invoices", path: "/invoices", embedded: "invoices", scopes: "invoices.read", query: "limit=100"},
-	{name: "sales_invoices", path: "/sales-invoices", embedded: "invoices", scopes: "sales-invoices.read", query: "limit=100"},
-	{name: "payment_links", path: "/payment-links", embedded: "payment_links", scopes: "payment-links.read", query: "limit=100"},
-	{name: "payment_link_payments", path: "/payment-links/%s/payments", embedded: "payments", scopes: "payment-links.read payments.read", parent: "payment_links", parentKey: "payment_link_id", query: "limit=100"},
-	{name: "customers", path: "/customers", embedded: "customers", scopes: "customers.read", query: "limit=100"},
-	{name: "mandates", path: "/customers/%s/mandates", embedded: "mandates", scopes: "customers.read mandates.read", parent: "customers", parentKey: "customer_id", query: "limit=100"},
-	{name: "subscriptions", path: "/subscriptions", embedded: "subscriptions", scopes: "subscriptions.read profiles.read", query: "limit=100", profileScoped: true},
-	{name: "disputes", path: "/disputes", embedded: "disputes", scopes: "disputes.read", query: "limit=100"},
-	{name: "dispute_defenses", path: "/disputes/%s/defenses", embedded: "disputeDefenses", scopes: "disputes.read", parent: "disputes", parentKey: "dispute_id", query: "limit=100"},
-	{name: "files", path: "/files", embedded: "files", scopes: "files.read", query: "limit=100"},
-	{name: "terminals", path: "/terminals", embedded: "terminals", scopes: "terminals.read", query: "limit=100"},
-	{name: "profiles", path: "/profiles", embedded: "profiles", scopes: "profiles.read", query: "limit=100"},
-	{name: "payment_methods", path: "/methods/all", embedded: "methods", scopes: "payments.read profiles.read", profileScoped: true},
-	{name: "organizations", path: "/organizations/me", scopes: "organizations.read"},
-	{name: "onboarding", path: "/onboarding/me", scopes: "onboarding.read"},
-	{name: "connect_balance_transfers", path: "/connect/balance-transfers", embedded: "connect_balance_transfers", scopes: "balance-transfers.read", query: "limit=100"},
-	{name: "unmatched_credit_transfers", path: "/unmatched-credit-transfers", embedded: "unmatched-credit-transfers", scopes: "unmatched-credit-transfers.read", query: "limit=100"},
-	{name: "webhooks", path: "/webhooks", embedded: "webhooks", scopes: "webhooks.read", query: "limit=100"},
+}
+
+// Not a table: profile-scoped collections are read once per profile.
+var mollieProfiles = mollieTable{name: "profiles", path: "/profiles", embedded: "profiles", query: "limit=100"}
+
+const molliePaymentColumns = "mode status description method profile_id customer_id settlement_id subscription_id mandate_id payment_link_id created_at paid_at canceled_at " +
+	"amount settlement_amount amount_refunded amount_remaining amount_captured amount_charged_back"
+const mollieSettlementColumns = "status reference balance_id invoice_id created_at settled_at amount periods"
+const mollieMoveColumns = "mode status description payment_id settlement_id created_at amount settlement_amount"
+const mollieChargebackColumns = "payment_id settlement_id created_at reversed_at reason_code reason_description amount settlement_amount"
+
+// The columns beside id; a name containing "amount" stands for its value and currency.
+var mollieColumnNames = map[string]string{
+	"settlements":            mollieSettlementColumns,
+	"current_settlements":    mollieSettlementColumns + " observation observed_at",
+	"payments":               molliePaymentColumns,
+	"settlement_payments":    molliePaymentColumns + " payment_id",
+	"captures":               mollieMoveColumns,
+	"settlement_captures":    mollieMoveColumns + " method",
+	"refunds":                mollieMoveColumns + " profile_id",
+	"settlement_refunds":     mollieMoveColumns,
+	"chargebacks":            mollieChargebackColumns + " profile_id",
+	"settlement_chargebacks": mollieChargebackColumns,
+	"balances":               "mode status description currency created_at available_amount pending_amount",
+	"balance_transactions":   "type created_at balance_id payment_id capture_id refund_id chargeback_id settlement_id invoice_id transfer_id initial_amount result_amount deductions_amount deduction_details",
+	"invoices":               "reference status issued_at due_at paid_at net_amount vat_amount gross_amount",
+}
+
+func mollieColumns(t mollieTable) []Column {
+	columns := []Column{{Name: "id", Type: "string"}}
+	for _, name := range strings.Fields(mollieColumnNames[t.name]) {
+		required := name == t.parentKey || name == "profile_id" && t.profileScoped || name == "observation" || name == "observed_at"
+		add := func(name, typ string) {
+			columns = append(columns, Column{Name: name, Type: typ, Nullable: !required})
+		}
+		switch {
+		case strings.Contains(name, "amount"):
+			prefix := name
+			if name == "deductions_amount" {
+				prefix = "deductions"
+			}
+			add(prefix+"_value", "number")
+			add(prefix+"_currency", "string")
+		case t.name == "invoices" && strings.HasSuffix(name, "_at"):
+			add(name, "date")
+		case strings.HasSuffix(name, "_at"):
+			add(name, "timestamp")
+		case name == "periods" || name == "deduction_details":
+			add(name, "object")
+		default:
+			add(name, "string")
+		}
+	}
+	return columns
 }
 
 var mollieFields = []struct{ field, column string }{
-	{"resource", "resource"}, {"mode", "mode"}, {"status", "status"}, {"type", "type"},
+	{"mode", "mode"}, {"status", "status"}, {"type", "type"},
 	{"description", "description"}, {"reference", "reference"}, {"currency", "currency"},
 	{"createdAt", "created_at"}, {"settledAt", "settled_at"}, {"paidAt", "paid_at"},
-	{"reversedAt", "reversed_at"},
+	{"reversedAt", "reversed_at"}, {"canceledAt", "canceled_at"},
 	{"method", "method"}, {"balanceId", "balance_id"}, {"settlementId", "settlement_id"},
 	{"paymentId", "payment_id"}, {"profileId", "profile_id"}, {"invoiceId", "invoice_id"},
 	{"customerId", "customer_id"}, {"subscriptionId", "subscription_id"}, {"mandateId", "mandate_id"},
-	{"paymentLinkId", "payment_link_id"}, {"disputeId", "dispute_id"},
-	{"name", "name"}, {"filename", "filename"}, {"dueAt", "due_at"}, {"issuedAt", "issued_at"},
+	{"paymentLinkId", "payment_link_id"}, {"dueAt", "due_at"}, {"issuedAt", "issued_at"},
 	{"captureId", "capture_id"}, {"refundId", "refund_id"}, {"chargebackId", "chargeback_id"},
-	{"transferId", "transfer_id"}, {"completedAt", "completed_at"}, {"canceledAt", "canceled_at"},
+	{"transferId", "transfer_id"},
 }
 
 var mollieAmounts = []struct{ field, prefix string }{
@@ -87,18 +124,13 @@ var mollieAmounts = []struct{ field, prefix string }{
 	{"availableAmount", "available_amount"}, {"pendingAmount", "pending_amount"},
 	{"initialAmount", "initial_amount"}, {"resultAmount", "result_amount"}, {"deductions", "deductions"},
 	{"netAmount", "net_amount"}, {"vatAmount", "vat_amount"}, {"grossAmount", "gross_amount"},
-	{"amountDue", "amount_due"}, {"subtotalAmount", "subtotal_amount"}, {"totalAmount", "total_amount"},
-	{"totalVatAmount", "total_vat_amount"}, {"discountedSubtotalAmount", "discounted_subtotal_amount"},
 	{"amountRefunded", "amount_refunded"}, {"amountRemaining", "amount_remaining"},
 	{"amountCaptured", "amount_captured"}, {"amountChargedBack", "amount_charged_back"},
 }
 
 var mollieReferences = []struct{ column, table string }{
 	{"balance_id", "balances"}, {"settlement_id", "settlements"}, {"payment_id", "payments"},
-	{"profile_id", "profiles"}, {"invoice_id", "invoices"}, {"customer_id", "customers"},
-	{"subscription_id", "subscriptions"}, {"mandate_id", "mandates"},
-	{"payment_link_id", "payment_links"}, {"dispute_id", "disputes"},
-	{"capture_id", "captures"}, {"refund_id", "refunds"}, {"chargeback_id", "chargebacks"},
+	{"invoice_id", "invoices"}, {"capture_id", "captures"}, {"refund_id", "refunds"}, {"chargeback_id", "chargebacks"},
 }
 
 func (*mollieKind) Name() string                     { return "mollie" }
@@ -157,33 +189,9 @@ func (k *mollieKind) Discover(ctx context.Context, src Source) (Discovery, error
 		if !readable[t.name] {
 			continue
 		}
-		table := Table{Name: t.name, PrimaryKey: []string{"id"}, Columns: []Column{{Name: "id", Type: "string"}}}
-		if t.name == "payment_methods" {
-			table.PrimaryKey = append(table.PrimaryKey, "profile_id")
-		}
-		for _, f := range mollieFields {
-			table.Columns = append(table.Columns, Column{Name: f.column, Type: "string", Nullable: f.column != t.parentKey && !(t.profileScoped && f.column == "profile_id")})
-		}
-		for _, a := range mollieAmounts {
-			for _, suffix := range []string{"_value", "_currency"} {
-				table.Columns = append(table.Columns, Column{Name: a.prefix + suffix, Type: "string", Nullable: true})
-			}
-		}
-		if t.name == "settlements" || t.name == "current_settlements" {
-			table.Columns = append(table.Columns, Column{Name: "periods", Type: "string", Nullable: true})
-		}
-		if t.embedded == "chargebacks" {
-			table.Columns = append(table.Columns, Column{Name: "reason_code", Type: "string", Nullable: true},
-				Column{Name: "reason_description", Type: "string", Nullable: true})
-		}
-		if t.name == "balance_transactions" {
-			table.Columns = append(table.Columns, Column{Name: "deduction_details", Type: "string", Nullable: true})
-		}
-		if t.name == "current_settlements" {
-			table.Columns = append(table.Columns, Column{Name: "observation", Type: "string"}, Column{Name: "observed_at", Type: "string"})
-		}
+		table := Table{Name: t.name, PrimaryKey: []string{"id"}, Columns: mollieColumns(t)}
 		for _, ref := range mollieReferences {
-			if ref.table != t.name && readable[ref.table] && (ref.column == t.parentKey || ref.column == "profile_id" && t.profileScoped || mollieHasReference(t.name, ref.column)) {
+			if ref.table != t.name && readable[ref.table] && mollieHasColumn(table, ref.column) {
 				table.ForeignKeys = append(table.ForeignKeys, ForeignKey{Column: ref.column, ReferencedTable: ref.table, ReferencedColumn: "id"})
 			}
 		}
@@ -195,31 +203,8 @@ func (k *mollieKind) Discover(ctx context.Context, src Source) (Discovery, error
 	return d, nil
 }
 
-func mollieHasReference(table, column string) bool {
-	switch table {
-	case "settlements", "current_settlements":
-		return column == "balance_id" || column == "invoice_id"
-	case "payments", "settlement_payments", "payment_link_payments":
-		if table != "payments" && column == "payment_id" {
-			return true
-		}
-		return column == "profile_id" || column == "customer_id" || column == "settlement_id" ||
-			column == "subscription_id" || column == "mandate_id" || column == "payment_link_id"
-	case "captures", "refunds", "chargebacks", "settlement_captures", "settlement_refunds", "settlement_chargebacks":
-		return column == "payment_id" || column == "settlement_id"
-	case "subscriptions":
-		return column == "customer_id" || column == "mandate_id"
-	case "disputes":
-		return column == "payment_id"
-	case "payouts":
-		return column == "balance_id" || column == "settlement_id"
-	case "balance_transactions":
-		return column == "payment_id" || column == "capture_id" || column == "refund_id" ||
-			column == "chargeback_id" || column == "settlement_id" || column == "invoice_id"
-	case "payment_links", "terminals", "files":
-		return column == "profile_id"
-	}
-	return false
+func mollieHasColumn(t Table, name string) bool {
+	return slices.ContainsFunc(t.Columns, func(c Column) bool { return c.Name == name })
 }
 
 func mollieRow(o mollieObject) map[string]any {
@@ -241,7 +226,7 @@ func mollieRow(o mollieObject) map[string]any {
 		var amount mollieObject
 		if json.Unmarshal(o[a.field], &amount) == nil && amount != nil {
 			if v := amount.text("value"); v != "" {
-				row[a.prefix+"_value"] = v
+				row[a.prefix+"_value"] = json.Number(v)
 			}
 			if v := amount.text("currency"); v != "" {
 				row[a.prefix+"_currency"] = v
@@ -259,15 +244,14 @@ func (k *mollieKind) syncRows(ctx context.Context, src Source, t mollieTable, si
 	if t.name == "" {
 		return invalid("unknown Mollie table")
 	}
+	// A provider object has fields its table does not declare.
+	table, out := Table{Columns: mollieColumns(t)}, write
+	write = func(row map[string]any) error {
+		maps.DeleteFunc(row, func(name string, _ any) bool { return !mollieHasColumn(table, name) })
+		return out(row)
+	}
 	if t.name == "current_settlements" {
 		return k.current(ctx, src, write)
-	}
-	if t.embedded == "" {
-		o, err := k.object(ctx, src, t.path, false)
-		if err != nil {
-			return err
-		}
-		return write(mollieRow(o))
 	}
 	if t.parent == "" {
 		return k.readList(ctx, src, t, t.path, func(o mollieObject) error {
@@ -275,9 +259,6 @@ func (k *mollieKind) syncRows(ctx context.Context, src Source, t mollieTable, si
 				return errMollieOlder
 			}
 			row := mollieRow(o)
-			if t.name == "customers" {
-				delete(row, "name")
-			}
 			if t.name == "settlements" {
 				if err := mollieSettlementRow(o, row); err != nil {
 					return err
@@ -312,7 +293,7 @@ func (k *mollieKind) syncRows(ctx context.Context, src Source, t mollieTable, si
 			}
 			row[t.parentKey] = id
 			switch t.name {
-			case "settlement_payments", "payment_link_payments":
+			case "settlement_payments":
 				row["payment_id"] = row["id"]
 			case "balance_transactions":
 				var contextFields mollieObject
@@ -329,7 +310,7 @@ func (k *mollieKind) syncRows(ctx context.Context, src Source, t mollieTable, si
 					}
 				}
 				if data := o["deductionDetails"]; len(data) > 0 && string(data) != "null" {
-					row["deduction_details"] = string(data)
+					row["deduction_details"] = data
 				}
 			}
 			if t.name == "settlement_captures" {
@@ -390,7 +371,7 @@ func mollieSettlementRow(o mollieObject, row map[string]any) error {
 		return refused(nil, "Mollie returned an incomplete settlement")
 	}
 	if data := o["periods"]; len(data) > 0 && string(data) != "null" {
-		row["periods"] = string(data)
+		row["periods"] = data
 	}
 	return nil
 }
@@ -460,9 +441,6 @@ func (k *mollieKind) object(ctx context.Context, src Source, path string, option
 	if err := json.Unmarshal(body, &o); err != nil || o == nil {
 		return nil, refused(nil, "Mollie returned a malformed resource")
 	}
-	if path == "/onboarding/me" && o.text("status") != "" {
-		o["id"] = json.RawMessage(`"me"`)
-	}
 	if !mollieID(o.text("id")) {
 		return nil, refused(nil, "Mollie returned a resource without a valid id")
 	}
@@ -475,8 +453,7 @@ func (k *mollieKind) readList(ctx context.Context, src Source, t mollieTable, pa
 	if !t.profileScoped {
 		return k.list(ctx, src, t, path, write)
 	}
-	profiles := mollieTableOf("profiles")
-	return k.list(ctx, src, profiles, profiles.path, func(profile mollieObject) error {
+	return k.list(ctx, src, mollieProfiles, mollieProfiles.path, func(profile mollieObject) error {
 		id := profile.text("id")
 		q, err := url.ParseQuery(t.query)
 		if err != nil {

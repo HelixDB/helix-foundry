@@ -68,7 +68,7 @@ func TestMollieReadsEachPaymentProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(payments.rows) != 2 || payments.rows[0]["profile_id"] != "pfl_a" || payments.rows[1]["profile_id"] != "pfl_b" ||
-		payments.rows[0]["amount_refunded_value"] != "0.75" || payments.rows[0]["amount_refunded_currency"] != "EUR" {
+		payments.rows[0]["amount_refunded_value"] != json.Number("0.75") || payments.rows[0]["amount_refunded_currency"] != "EUR" {
 		t.Fatalf("payments: %#v", payments.rows)
 	}
 	captures := new(mollieTestRows)
@@ -165,12 +165,12 @@ func TestMollieSettlementRead(t *testing.T) {
 		return w.rows
 	}
 	rows := read("settlements")
-	if len(rows) != 2 || rows[1]["id"] != "stl_last" || rows[1]["amount_value"] != "11.00" {
+	if len(rows) != 2 || rows[1]["id"] != "stl_last" || rows[1]["amount_value"] != json.Number("11.00") {
 		t.Fatalf("settlements: %#v", rows)
 	}
 	if tx := read("balance_transactions"); len(tx) != 1 || tx[0]["balance_id"] != "bal_a" ||
 		tx[0]["capture_id"] != "cpt_1" || tx[0]["payment_id"] != "tr_k" ||
-		tx[0]["initial_amount_value"] != "6.01" || tx[0]["result_amount_value"] != "5.99" {
+		tx[0]["initial_amount_value"] != json.Number("6.01") || tx[0]["result_amount_value"] != json.Number("5.99") {
 		t.Fatalf("balance transactions: %#v", tx)
 	}
 	for range 2 {
@@ -180,7 +180,7 @@ func TestMollieSettlementRead(t *testing.T) {
 		for _, row := range captures {
 			pairs = append(pairs, row["method"], row["amount_value"])
 		}
-		if want := []any{"klarna", "6.01", "klarna", "6.02", "creditcard", "7.97"}; !reflect.DeepEqual(pairs, want) {
+		if want := []any{"klarna", json.Number("6.01"), "klarna", json.Number("6.02"), "creditcard", json.Number("7.97")}; !reflect.DeepEqual(pairs, want) {
 			t.Fatalf("captures: %#v", captures)
 		}
 		var payments []string

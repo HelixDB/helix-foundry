@@ -412,29 +412,11 @@ const mollieScopes = new Map([
   ["chargebacks", "payments.read profiles.read"],
   ["balances", "balances.read"],
   ["balance_transactions", "balances.read"],
-  ["payouts", "payouts.read"],
   ["invoices", "invoices.read"],
-  ["sales_invoices", "sales-invoices.read"],
-  ["payment_links", "payment-links.read"],
-  ["payment_link_payments", "payment-links.read payments.read"],
-  ["customers", "customers.read"],
-  ["mandates", "customers.read mandates.read"],
-  ["subscriptions", "subscriptions.read profiles.read"],
-  ["disputes", "disputes.read"],
-  ["dispute_defenses", "disputes.read"],
-  ["files", "files.read"],
-  ["terminals", "terminals.read"],
-  ["profiles", "profiles.read"],
-  ["payment_methods", "payments.read profiles.read"],
-  ["organizations", "organizations.read"],
-  ["onboarding", "onboarding.read"],
-  ["connect_balance_transfers", "balance-transfers.read"],
-  ["unmatched_credit_transfers", "unmatched-credit-transfers.read"],
-  ["webhooks", "webhooks.read"],
 ]);
 const mollieLinks: Record<string, string[]> = {
   settlements: ["balance_id", "invoice_id"],
-  payments: ["customer_id", "profile_id", "settlement_id"],
+  payments: ["settlement_id"],
   settlement_payments: ["settlement_id", "payment_id"],
   settlement_captures: ["settlement_id", "payment_id"],
   settlement_refunds: ["settlement_id", "payment_id"],
@@ -446,7 +428,7 @@ const mollieLinks: Record<string, string[]> = {
 };
 const mollieObjects: ApiObject[] = Array.from(mollieScopes.keys(), (name) => ({
   name,
-  key: name === "payment_methods" ? ["id", "profile_id"] : ["id"],
+  key: ["id"],
   columns: [
     "id",
     "status",
@@ -454,7 +436,6 @@ const mollieObjects: ApiObject[] = Array.from(mollieScopes.keys(), (name) => ({
     "amount_currency",
     ...new Set([
       ...(mollieLinks[name] ?? []),
-      ...(name === "payment_methods" ? ["profile_id"] : []),
       ...(name === "current_settlements" ? ["observation", "observed_at"] : []),
       ...(name === "settlement_captures" ? ["method"] : []),
     ]),
@@ -470,8 +451,6 @@ const mollieForeignKeys = Object.fromEntries(
         {
           balance_id: "balances",
           invoice_id: "invoices",
-          customer_id: "customers",
-          profile_id: "profiles",
           settlement_id: "settlements",
           payment_id: "payments",
         } as Record<string, string>
