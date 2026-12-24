@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -73,6 +74,23 @@ func TestMetaAdsMonthlyInvoices(t *testing.T) {
 		}) || slices.Contains(tableNames(d), table.Name) {
 			t.Fatalf("invoice permission should affect only the invoice table (ForSync=%t): %v, %v", forSync, d.Unavailable, err)
 		}
+	}
+
+	// An outage of the invoice API fails the invoices alone, for now.
+	outage := metaReply{status: http.StatusServiceUnavailable, body: metaError(2, 0, "service temporarily unavailable")}
+	down := slices.Repeat([]metaReply{outage}, 20)
+	for _, forSync := range []bool{false, true} {
+		src.ForSync = forSync
+		f.replies[edge] = down
+		d, err := k.Discover(ctx, src)
+		if err != nil || !slices.Contains(tableNames(d), "campaigns") || !slices.Contains(d.Passing, table.Name) {
+			t.Fatalf("invoice outage should affect only the invoice table (ForSync=%t): %v, %v", forSync, d.Passing, err)
+		}
+	}
+	f.replies[edge] = down
+	var limit *TableLimitError
+	if _, err := k.Sync(ctx, src, table, &rowSink{}); !errors.As(err, &limit) || !limit.Passing {
+		t.Fatalf("invoice outage in a sync: %v", err)
 	}
 
 	empty := metaReply{status: http.StatusOK, body: `{"data":[]}`}

@@ -765,8 +765,12 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		if err != nil {
 			var graph *metaAdsError
 			reason := c.refusal(err, "the monthly invoices")
-			if !errors.Is(err, errMetaAdsNoInvoiceBusiness) && (!errors.As(err, &graph) || !graph.denied()) {
-				return Discovery{}, reason
+			denied := errors.Is(err, errMetaAdsNoInvoiceBusiness) || (errors.As(err, &graph) && graph.denied())
+			if !denied {
+				if !metaAdsTableAlone(ctx, err) {
+					return Discovery{}, reason
+				}
+				d.Passing = append(d.Passing, table.Name)
 			}
 			d.Unavailable = append(d.Unavailable, Unavailable{Name: table.Name, Reason: reason.Error()})
 		} else {
@@ -955,7 +959,13 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 			return table, invalid("enable monthly invoices before syncing %q", table.Name)
 		}
 		if err := c.invoices(ctx, accounts, start, false, w.Write); err != nil {
-			return table, c.refusal(err, "the monthly invoices")
+			refusal := c.refusal(err, "the monthly invoices")
+			if !metaAdsTableAlone(ctx, err) {
+				return table, refusal
+			}
+			var graph *metaAdsError
+			return table, &TableLimitError{Err: refusal, Passing: !errors.As(err, &graph) || !graph.denied(),
+				Message: fmt.Sprintf("table %s can't be synced: %s", table.Name, refusal)}
 		}
 		return table, nil
 	}
@@ -1609,6 +1619,14 @@ func (c *metaAdsClient) refusal(err error, what string) error {
 		return refused(err, "Meta refused this access token %s: %s", what, e.Message)
 	}
 	return refused(err, "Meta refused reading %s: %s", what, cmp.Or(e.Message, "no reason given"))
+}
+
+// metaAdsTableAlone says an error of one table's own endpoint leaves the
+// other tables readable: not a rejected token, a blocked app or a sync that
+// is over.
+func metaAdsTableAlone(ctx context.Context, err error) bool {
+	var e *metaAdsError
+	return ctx.Err() == nil && (!errors.As(err, &e) || !e.rejected() && e.Code != 368)
 }
 
 // metaAdsTooMuchAtOnce is Meta refusing a synchronous read as too much to
