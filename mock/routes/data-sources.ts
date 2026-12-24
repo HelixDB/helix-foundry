@@ -8896,7 +8896,7 @@ function prepareMetaAds(
         ...(ids.length ? { adAccountIds: ids } : {}),
         historyStart,
         ...(raw.productInsights ? { productInsights: true } : {}),
-        monthlyInvoices: raw.monthlyInvoices || undefined,
+        monthlyInvoices: raw.monthlyInvoices,
         ...(months > 2 ? { productMonths: months } : {}),
         ...(breakdowns.length ? { breakdowns } : {}),
         ...(catalogs.length ? { catalogIds: catalogs } : {}),
