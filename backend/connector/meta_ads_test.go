@@ -750,9 +750,13 @@ func TestMetaAdsBreakdownWindows(t *testing.T) {
 					t.Errorf("%s = %v (present %v), want %v", column, v, ok, want)
 				}
 			}
-			columns := report.columns()
-			if len(got) != len(columns) {
-				t.Errorf("row has %d columns, the table %d", len(got), len(columns))
+			var declared []string
+			for _, c := range report.columns() {
+				declared = append(declared, c.Name)
+			}
+			slices.Sort(declared)
+			if written := slices.Sorted(maps.Keys(got)); !slices.Equal(written, declared) {
+				t.Errorf("row writes %v, the table declares %v", written, declared)
 			}
 		})
 	}
