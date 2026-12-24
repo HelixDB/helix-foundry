@@ -683,9 +683,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         scopes, leave the redirect URLs empty and click <strong>Release</strong>
         : <code>read_orders</code>, <code>read_returns</code>,{" "}
         <code>read_customers</code>, <code>read_products</code>,{" "}
-        <code>read_inventory</code>, <code>read_locations</code>,{" "}
-        <code>read_discounts</code> and, for Shopify Payments,{" "}
-        <code>read_shopify_payments_accounts</code>,{" "}
+        <code>read_inventory</code>, <code>read_inventory_purchase_orders</code>
+        , <code>read_locations</code>, <code>read_discounts</code> and, for
+        Shopify Payments, <code>read_shopify_payments_accounts</code>,{" "}
         <code>read_shopify_payments_payouts</code> and{" "}
         <code>read_shopify_payments_disputes</code> (
         <code>read_shopify_payments_bank_accounts</code> adds the last digits of

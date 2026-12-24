@@ -1426,6 +1426,18 @@ func TestShopifyPurchaseOrdersUnavailable(t *testing.T) {
 	}
 }
 
+func TestShopifyPurchaseOrderLaterPageFails(t *testing.T) {
+	for name, page := range map[string]string{"the order is gone": `{"node":null}`, "no answer": `{`} {
+		t.Run(name, func(t *testing.T) {
+			s := shopifyFullStore(t)
+			s.purchaseLines = page
+			if _, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), shopifyAllTables()...); err == nil {
+				t.Fatal("the sync kept a purchase order without all its lines")
+			}
+		})
+	}
+}
+
 func TestShopifyPurchaseOrderCost(t *testing.T) {
 	first := shopifyPurchasePage * (6 + 4*shopifyPurchaseLines)
 	if next := 3 + 4*shopifyPurchaseMore; first > 1000 || next > 1000 {

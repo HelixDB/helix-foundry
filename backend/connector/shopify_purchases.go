@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 )
 
@@ -81,7 +82,9 @@ func (c *shopifyClient) purchaseOrders(ctx context.Context, preview bool, each f
 				if err := c.graphqlAt(ctx, shopifyPurchaseVersion, next, map[string]any{"id": id, "after": cursor}, &rest); err != nil {
 					return err
 				}
-				conn = asNode(rest.Node["lineItems"])
+				if conn = asNode(rest.Node["lineItems"]); conn == nil {
+					return fmt.Errorf("shopify stopped returning the lines of purchase order %s; sync again", id)
+				}
 			}
 		}
 		if preview || !data.Orders.PageInfo.HasNextPage || data.Orders.PageInfo.EndCursor == "" {
