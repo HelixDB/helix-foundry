@@ -1426,7 +1426,12 @@ func TestShopifyFulfillmentLines(t *testing.T) {
 		t.Fatalf("rows = %q, want %q", rows, want)
 	}
 	s = fulfillmentLinesStore(t)
-	if _, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), "orders", "fulfillments"); err != nil || s.lineReads != 0 {
-		t.Fatalf("without fulfillment_lines: %d line reads, %v", s.lineReads, err)
+	if _, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), "orders", "fulfillments"); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lineReads != 0 {
+		t.Fatalf("without fulfillment_lines: %d line reads", s.lineReads)
 	}
 }

@@ -773,7 +773,6 @@ const (
 const shopifyFulfillmentLineFields = "{ nodes { id quantity lineItem { id } } pageInfo { hasNextPage endCursor } }"
 
 type shopifyFulfillmentLinePage struct {
-	ID    string `json:"id"`
 	Lines struct {
 		Nodes    []shopifyNode `json:"nodes"`
 		PageInfo struct {
@@ -788,9 +787,9 @@ type shopifyFulfillmentLinePage struct {
 func (c *shopifyClient) fulfillmentLines(ctx context.Context, fulfillments []shopifyFulfillment,
 	write func(table string, row map[string]any) error) error {
 	table := shopifyTableNamed("fulfillment_lines")
-	batchQuery := "query FulfillmentLines($ids: [ID!]!) { nodes(ids: $ids) { ... on Fulfillment { id fulfillmentLineItems(first: " +
+	batchQuery := "query FulfillmentLines($ids: [ID!]!) { nodes(ids: $ids) { ... on Fulfillment { fulfillmentLineItems(first: " +
 		strconv.Itoa(shopifyFulfillmentFirst) + ") " + shopifyFulfillmentLineFields + " } } }"
-	nextQuery := "query FulfillmentLinePage($id: ID!, $after: String) { fulfillment(id: $id) { id fulfillmentLineItems(first: " +
+	nextQuery := "query FulfillmentLinePage($id: ID!, $after: String) { fulfillment(id: $id) { fulfillmentLineItems(first: " +
 		strconv.Itoa(shopifyFulfillmentNext) + ", after: $after) " + shopifyFulfillmentLineFields + " } }"
 	for batch := range slices.Chunk(fulfillments, shopifyFulfillmentBatch) {
 		ids := make([]string, len(batch))
