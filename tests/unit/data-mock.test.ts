@@ -2298,6 +2298,7 @@ describe("testing and creating", () => {
     expect(Object.keys(keys(all))).toEqual([
       "shop",
       "orders",
+      "order_journeys",
       "order_lines",
       "shipping_lines",
       "order_transactions",
@@ -2363,6 +2364,7 @@ describe("testing and creating", () => {
     );
     expect(lacking("noprotected")).toEqual([
       "orders",
+      "order_journeys",
       "order_lines",
       "shipping_lines",
       "order_transactions",

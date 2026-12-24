@@ -460,6 +460,9 @@ func shopifyFakeName(q string) string {
 		if strings.Contains(q, "agreements") {
 			return "adjustments"
 		}
+		if strings.Contains(q, "customerJourneySummary") {
+			return "order_journeys"
+		}
 		return "orders"
 	case "inventoryItems":
 		return "inventory"
@@ -535,6 +538,14 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 			`"amount":{"amount":"30.00","currencyCode":"USD"},"fee":{"amount":"1.17"},"net":{"amount":"28.83"},"sourceOrderTransactionId":"11",` +
 			`"associatedOrder":{"id":"gid://shopify/Order/1"},"associatedPayout":{"id":"gid://shopify/ShopifyPaymentsPayout/401","status":"PAID"},` +
 			`"__parentId":"gid://shopify/ShopifyPaymentsAccount/1"}`,
+	)
+	visit := func(utm string) string {
+		return `{"occurredAt":"2026-10-30T00:00:00Z","utmParameters":` + utm + `}`
+	}
+	s.bulk["order_journeys"] = shopifyLines(
+		`{"__typename":"Order","id":"gid://shopify/Order/1","customerJourneySummary":{"ready":true,"firstVisit":`+
+			visit(`{"source":"newsletter","medium":"email","campaign":"autumn","content":null,"term":null}`)+`,"lastVisit":`+visit("null")+`}}`,
+		`{"__typename":"Order","id":"gid://shopify/Order/2","customerJourneySummary":{"ready":false,"firstVisit":null,"lastVisit":null}}`,
 	)
 	s.paged["orders"] = []string{`{"orders":{"edges":[{"node":{"__typename":"Order","id":"gid://shopify/Order/1","name":"#1001",` +
 		`"transactions":[{"id":"gid://shopify/OrderTransaction/11","kind":"SALE"}],"refunds":[],"fulfillments":[],` +

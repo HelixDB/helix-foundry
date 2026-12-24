@@ -7354,6 +7354,7 @@ const shopifyObjects: [
 ][] = [
   ["shop", 1, []],
   ["orders", 1240, [["customer_id", "customers"]]],
+  ["order_journeys", 1240, [["order_id", "orders"]]],
   [
     "order_lines",
     2875,
@@ -7431,6 +7432,7 @@ const shopifyTables = (): ApiObject[] =>
   shopifyObjects.map(([name, rows]) => object(name, "id", [], rows));
 const shopifyOrderTables = [
   "orders",
+  "order_journeys",
   "order_lines",
   "shipping_lines",
   "order_transactions",

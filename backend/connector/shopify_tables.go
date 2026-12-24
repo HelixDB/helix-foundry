@@ -291,9 +291,19 @@ func (t shopifyTree) String() string {
 	return strings.Join(parts, " ")
 }
 
+// shopifyVisit are the columns of an order's first or last visit.
+func shopifyVisit(which string) []shopifyColumn {
+	visit := "customerJourneySummary." + which + "Visit."
+	columns := []shopifyColumn{shopifyStr(which+"_visit_at", visit+"occurredAt")}
+	for _, p := range []string{"source", "medium", "campaign", "content", "term"} {
+		columns = append(columns, shopifyStr(which+"_visit_utm_"+p, visit+"utmParameters."+p))
+	}
+	return columns
+}
+
 // shopifyOrderTables are the tables read from the store's orders, which
 // read_orders gives for the last 60 days and read_all_orders for all.
-var shopifyOrderTables = []string{"orders", "order_lines", "shipping_lines", "order_transactions", "refunds", "fulfillments",
+var shopifyOrderTables = []string{"orders", "order_journeys", "order_lines", "shipping_lines", "order_transactions", "refunds", "fulfillments",
 	"refund_lines", "returns", "return_lines"}
 
 // shopifyTables are the tables, in the order Discover lists them. Ids are
@@ -322,6 +332,11 @@ var shopifyTables = []shopifyTable{
 			shopifyStr("billing_country_code", "billingAddress.countryCodeV2"),
 			shopifyStr("shipping_country_code", "shippingAddress.countryCodeV2"), shopifyStr("note", "note"),
 			shopifyStr("po_number", "poNumber"), shopifyStr("confirmation_number", "confirmationNumber")}},
+	// A table of its own, so a store that leaves it out reads no journeys. It
+	// takes no visitor ids, landing pages or referrer URLs.
+	{name: "order_journeys", fks: []ForeignKey{foreignKey("order_id", "orders", "id")},
+		columns: slices.Concat([]shopifyColumn{shopifyID, shopifyStr("order_id", "id"),
+			shopifyBool("ready", "customerJourneySummary.ready")}, shopifyVisit("first"), shopifyVisit("last"))},
 	{name: "order_lines", fks: []ForeignKey{foreignKey("order_id", "orders", "id"), foreignKey("product_id", "products", "id"),
 		foreignKey("variant_id", "product_variants", "id")},
 		columns: []shopifyColumn{shopifyID, shopifyParent("order_id"), shopifyStr("product_id", "product.id"),
