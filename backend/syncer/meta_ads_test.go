@@ -388,11 +388,6 @@ func TestMetaAdsProductLimitSyncs(t *testing.T) {
 	})
 }
 
-// TestMetaAdsLiveSyncs runs a real ad account through the syncer on Pro: a
-// full read, then a change read of the last 30 days, which Meta answers
-// with the same days. It runs only with FOUNDRY_LIVE_META_ADS, as the
-// connector's live test (connector/meta_ads_live_test.go) describes, and
-// edits nothing.
 // A full read cut short by the attempt's deadline keeps the insights tables
 // it published for the retry, unless the accounts it read changed.
 func TestMetaAdsResumesFullRead(t *testing.T) {
@@ -432,6 +427,11 @@ func TestMetaAdsResumesFullRead(t *testing.T) {
 	}
 }
 
+// TestMetaAdsLiveSyncs runs a real ad account through the syncer on Pro: a
+// full read, then a change read of the last 30 days, which Meta answers
+// with the same days. It runs only with FOUNDRY_LIVE_META_ADS, as the
+// connector's live test (connector/meta_ads_live_test.go) describes, and
+// edits nothing.
 func TestMetaAdsLiveSyncs(t *testing.T) {
 	raw := os.Getenv("FOUNDRY_LIVE_META_ADS")
 	if raw == "" {
