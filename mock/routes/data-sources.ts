@@ -7394,6 +7394,16 @@ const shopifyObjects: [
       ["line_item_id", "order_lines"],
     ],
   ],
+  ["abandoned_checkouts", 210, []],
+  [
+    "abandoned_checkout_lines",
+    388,
+    [
+      ["checkout_id", "abandoned_checkouts"],
+      ["product_id", "products"],
+      ["variant_id", "product_variants"],
+    ],
+  ],
   ["customers", 918, []],
   ["products", 46, []],
   [
@@ -7581,7 +7591,13 @@ function discoverShopify(
     );
   }
   if (secret.includes("noprotected"))
-    lack(SHOPIFY_PROTECTED, ...shopifyOrderTables, "customers");
+    lack(
+      SHOPIFY_PROTECTED,
+      ...shopifyOrderTables,
+      "abandoned_checkouts",
+      "abandoned_checkout_lines",
+      "customers",
+    );
   if (secret.includes("nopayments"))
     lack(
       "the store doesn't use Shopify Payments",

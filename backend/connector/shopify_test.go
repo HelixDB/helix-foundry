@@ -624,7 +624,8 @@ func TestShopifySync(t *testing.T) {
 		}
 		want := map[string]int{"shop": 1, "orders": 2, "order_lines": 1, "shipping_lines": 1, "order_transactions": 1, "refunds": 1,
 			"fulfillments": 1, "refund_lines": 1, "returns": 1, "return_lines": 1, "customers": 2, "products": 1, "product_variants": 1,
-			"inventory_items": 1, "inventory_levels": 1, "locations": 2, "discounts": 1, "payouts": 1, "balance_transactions": 1, "disputes": 1}
+			"inventory_items": 1, "inventory_levels": 1, "locations": 2, "discounts": 1, "payouts": 1, "balance_transactions": 1, "disputes": 1,
+			"abandoned_checkouts": 1, "abandoned_checkout_lines": 2}
 		if fmt.Sprint(counts) != fmt.Sprint(want) {
 			t.Fatalf("rows = %v, want %v", counts, want)
 		}
@@ -655,6 +656,10 @@ func TestShopifySync(t *testing.T) {
 		check("refund_lines", 0, map[string]any{"id": "gid://shopify/Sale/72", "order_id": "gid://shopify/Order/1", "refund_id": "gid://shopify/Refund/31",
 			"return_id": nil, "agreement_id": "gid://shopify/SalesAgreement/62", "agreement_reason": "REFUND", "happened_at": "2026-11-03T00:00:00Z",
 			"line_item_id": "gid://shopify/LineItem/21", "quantity": -1, "total_amount": "-10.00", "action_type": "RETURN"})
+		check("abandoned_checkouts", 0, map[string]any{"id": "gid://shopify/AbandonedCheckout/71", "completed_at": nil,
+			"total_price": "24.00", "currency_code": "USD"})
+		check("abandoned_checkout_lines", 0, map[string]any{"checkout_id": "gid://shopify/AbandonedCheckout/71",
+			"variant_id": "gid://shopify/ProductVariant/101", "quantity": 2})
 		check("returns", 0, map[string]any{"order_id": "gid://shopify/Order/1", "name": "#1001-R1", "total_quantity": 1})
 		check("return_lines", 0, map[string]any{"return_id": "gid://shopify/Return/81", "line_item_id": "gid://shopify/LineItem/21",
 			"return_reason": "size-too-small", "return_reason_name": "Size too small"})
@@ -675,7 +680,7 @@ func TestShopifySync(t *testing.T) {
 			started = append(started, fmt.Sprint(op.name, " ", op.group))
 		}
 		slices.Sort(started)
-		if want := []string{"adjustments true", "balance_transactions false", "customers false", "inventory false", "orders false",
+		if want := []string{"abandoned_checkouts false", "adjustments true", "balance_transactions false", "customers false", "inventory false", "orders false",
 			"products false"}; !slices.Equal(started, want) {
 			t.Fatalf("bulk reads = %v, want %v", started, want)
 		}
@@ -962,7 +967,8 @@ func TestShopifyChanges(t *testing.T) {
 					return
 				}
 			}
-		}); !slices.Equal(got, []string{"discounts: the table is read in full", "disputes: the table is read in full",
+		}); !slices.Equal(got, []string{"abandoned_checkout_lines: the table is read in full",
+			"abandoned_checkouts: the table is read in full", "discounts: the table is read in full", "disputes: the table is read in full",
 			"inventory_items: the table is read in full", "inventory_levels: the table is read in full",
 			"locations: the table is read in full", "shop: the table is read in full"}) {
 			t.Fatalf("resets = %q", got)
@@ -1385,4 +1391,22 @@ func TestShopifyBulkOff(t *testing.T) {
 			t.Fatalf("err = %v, probes = %d, tables = %v", err, s.probes, tableNames(d))
 		}
 	})
+}
+
+func TestShopifyAbandonedCheckoutsNeedPermission(t *testing.T) {
+	s := shopifyFullStore(t)
+	s.deniedCheckouts = true
+	d, err := shopifyTestKind(t, s).Discover(t.Context(), shopifySource(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unavailable []string
+	for _, u := range d.Unavailable {
+		if u.Reason == shopifyNoCheckouts {
+			unavailable = append(unavailable, u.Name)
+		}
+	}
+	if want := []string{"abandoned_checkouts", "abandoned_checkout_lines"}; !slices.Equal(unavailable, want) {
+		t.Fatalf("unavailable = %v, want %v", unavailable, want)
+	}
 }

@@ -234,6 +234,15 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			why[t] = shopifyFirst(why[t], reason)
 		}
 	}
+	if why["abandoned_checkouts"] == "" {
+		reason, err := c.checkouts(ctx)
+		if err != nil {
+			return Discovery{}, err
+		}
+		for _, t := range shopifyCheckoutTables {
+			why[t] = reason
+		}
+	}
 	var customer shopifyNode
 	if why["customers"] == "" {
 		reason, node, err := c.firstCustomer(ctx)
