@@ -12,7 +12,7 @@ func TestMetaAdsMonthlyInvoices(t *testing.T) {
 	metaClock(t)
 	ctx := context.Background()
 	f := newMetaFake(t)
-	src := metaSource(`{"history_start":"2024-12-01","ad_account_ids":["1","2"],"monthly_invoices":true}`)
+	src := metaSource(`{"history_start":"2025-01-01","ad_account_ids":["1","2"],"monthly_invoices":true}`)
 	f.accounts[1]["business"] = f.accounts[0]["business"]
 	const edge = "GET /77/business_invoices"
 	first := metaReply{status: http.StatusOK, body: `{"data":[{"id":"301","invoice_id":"INV-001","ad_account_ids":["1"],"invoice_date":"2026-11-30","billing_period":"NOV-2026","amount":"119.90","currency":"EUR","due_date":"2026-12-31","amount_due":{"amount":"0.00","currency":"EUR"}}],"paging":{"next":"ignored","cursors":{"after":"next-invoice"}}}`}
@@ -52,7 +52,7 @@ func TestMetaAdsMonthlyInvoices(t *testing.T) {
 	f.mu.Lock()
 	paged := slices.ContainsFunc(f.calls, func(call string) bool {
 		return strings.HasPrefix(call, edge+"?") && strings.Contains(call, "after=next-invoice") &&
-			strings.Contains(call, "issue_start_date=2024-12-01") && strings.Contains(call, "type=INV")
+			strings.Contains(call, "issue_start_date=2025-01-01") && strings.Contains(call, "type=INV")
 	})
 	f.mu.Unlock()
 	if !paged {
@@ -81,7 +81,7 @@ func TestMetaAdsMonthlyInvoices(t *testing.T) {
 	if _, err := k.Sync(ctx, src, table, &noRows); err != nil || len(noRows.rows) != 0 {
 		t.Fatalf("empty billing pages: %v, %v", noRows.rows, err)
 	}
-	if _, err := k.Sync(ctx, metaSource(`{"history_start":"2024-12-01"}`), table, &noRows); err == nil ||
+	if _, err := k.Sync(ctx, metaSource(`{"history_start":"2025-01-01"}`), table, &noRows); err == nil ||
 		!strings.Contains(err.Error(), "enable monthly invoices") {
 		t.Fatalf("invoice sync without opt-in must be rejected: %v", err)
 	}
