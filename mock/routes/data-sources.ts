@@ -11078,18 +11078,21 @@ export function restDefinition(definitionJson = ""): RestDefinition | string {
   }
   if (d.child?.name.toLowerCase() === d.root.name.toLowerCase())
     return "REST root and child need different table names, and upper and lower case don't tell them apart";
-  const since = d.window?.history_start;
-  if (
-    since &&
-    !(
-      /^\d{4}-\d{2}-\d{2}$/.test(since) &&
-      new Date(since + "T00:00Z").toJSON()?.startsWith(since) &&
-      since < (dayIn(d.window!.timezone || "UTC") || "") &&
-      d.root.key.includes(d.window!.column)
-    )
-  )
+  if (!restHistoryStartOk(d))
     return "set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key";
   return d;
+}
+
+// rest.go's checks of window.history_start.
+function restHistoryStartOk({ window, root }: RestDefinition) {
+  const since = window?.history_start;
+  if (!since) return true;
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(since) &&
+    !!new Date(since + "T00:00Z").toJSON()?.startsWith(since) &&
+    since < (dayIn(window.timezone || "UTC") || "") &&
+    root.key.includes(window.column)
+  );
 }
 
 // The fixture's tables: one row each, or none for an empty source.
