@@ -1656,7 +1656,11 @@ func TestGoogleTranscripts(t *testing.T) {
 			t.Fatalf("SyncPass = %v, rows = %d", err, len(sink.rows))
 		}
 		for _, row := range sink.rows {
-			if (row["document_exclusion"] == "too_large") != (row["file_id"] == "big") {
+			var want any
+			if row["file_id"] == "big" {
+				want = "too_large"
+			}
+			if row["document_exclusion"] != want {
 				t.Fatalf("exclusion of %v = %v", row["file_id"], row["document_exclusion"])
 			}
 		}
