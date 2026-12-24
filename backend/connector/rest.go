@@ -106,7 +106,10 @@ type restWindow struct {
 	Column        string `json:"column"`
 	Timezone      string `json:"timezone,omitempty"`
 	CompletedDays bool   `json:"completed_days,omitempty"`
-	location      *time.Location
+	// HistoryStart makes every sync read from this date on, days at a time.
+	HistoryStart string `json:"history_start,omitempty"`
+	history      time.Time
+	location     *time.Location
 }
 
 type restKind struct{ http *http.Client }
@@ -185,6 +188,12 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 		}
 		if s.Child != nil && len(s.Root.Key) != 1 {
 			return s, invalid("REST windows with a child table require a single parent key column")
+		}
+		if w.HistoryStart != "" {
+			w.history, err = time.Parse(time.DateOnly, w.HistoryStart)
+			if err != nil || !w.history.Before(time.Now().AddDate(0, 0, -1)) || !slices.Contains(s.Root.Key, w.Column) {
+				return s, invalid("set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key")
+			}
 		}
 	}
 	return s, nil
@@ -536,7 +545,8 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 		child = writers[s.Child.Name]
 	}
 	r := k.read(src, s)
-	if s.Window != nil {
+	// A read with a history_start holds all there is, so it keeps no older row.
+	if s.Window != nil && s.Window.HistoryStart == "" {
 		if root != nil {
 			if err := keepUnwrittenBefore(root, r.from, s.Window.Column); err != nil {
 				return nil, err
@@ -565,7 +575,7 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 		key  restRow
 	}
 	var parents []parentRow
-	err = r.walk(ctx, s.Root, s.Root.Path, func(row restRow) error {
+	err = r.walkRoot(ctx, func(row restRow) error {
 		if err := r.checkDate(row); err != nil {
 			return err
 		}
@@ -658,6 +668,8 @@ type restRead struct {
 	from, to time.Time
 	// budget is how many more pages the read may ask for.
 	budget int
+	// sliced is a read of a history in parts, any of which may hold no rows.
+	sliced bool
 	// testing is a test's read, which judges the definition (misfit).
 	testing bool
 	// fields holds the names the rows of each table of plain objects held
@@ -695,7 +707,7 @@ func restBudgetExhausted() error {
 // none), so an API that hides every row from a credential can't empty the
 // tables.
 func (r *restRead) checkEmpty(total int) error {
-	if total == 0 || r.settings.AllowEmpty {
+	if total == 0 || r.sliced || r.settings.AllowEmpty {
 		return nil
 	}
 	return refused(nil, "REST table %s came back with no rows; Helix keeps the last read and will read it again. Check the credential's read scope, or set allow_empty in the definition if no rows is a real answer", r.settings.Root.Name)
@@ -756,6 +768,34 @@ func (r *restRead) checkDate(row restRow) error {
 	}
 	if at.Before(r.from) || !at.Before(r.to) {
 		return restAgain(r.settings.Root.Name, "has a row dated outside the window it was asked for")
+	}
+	return nil
+}
+
+// walkRoot walks the root: at once, or from history_start on in parts of at
+// most the window's days.
+func (r *restRead) walkRoot(ctx context.Context, emit func(restRow) error) error {
+	s := r.settings
+	if s.Window == nil || s.Window.HistoryStart == "" {
+		return r.walk(ctx, s.Root, s.Root.Path, emit)
+	}
+	rows, end := 0, r.to
+	r.sliced = true
+	for start := s.Window.history; start.Before(end); start = r.to {
+		r.from, r.to = start, start.AddDate(0, 0, s.Window.Days)
+		if r.to.After(end) {
+			r.to = end
+		}
+		if err := r.walk(ctx, s.Root, s.Root.Path, func(row restRow) error {
+			rows++
+			return emit(row)
+		}); err != nil {
+			return err
+		}
+	}
+	r.sliced = false
+	if rows == 0 {
+		return r.checkEmpty(-1)
 	}
 	return nil
 }

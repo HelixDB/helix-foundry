@@ -1,0 +1,124 @@
+package connector
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+type historySink struct {
+	rowSink
+	dates []string
+	kept  bool
+}
+
+func (s *historySink) WriteJSON(data []byte) error {
+	var row struct{ Date string }
+	if err := json.Unmarshal(data, &row); err != nil {
+		return err
+	}
+	s.dates = append(s.dates, row.Date)
+	return nil
+}
+
+func (s *historySink) KeepUnwrittenBefore(time.Time, ...string) error { s.kept = true; return nil }
+func (s *historySink) KeepUnwrittenOf(RowWriter, string) error        { s.kept = true; return nil }
+
+// restHistory serves one row a day of each range asked for, but none of the
+// slices answer says to leave out or fail.
+func restHistory(t *testing.T, key string, answer func(slice int) int) (*restKind, Source, *int) {
+	t.Helper()
+	slice := 0
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Range []string `json:"date_range"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Range) != 2 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		n := slice
+		slice++
+		rows := []string{}
+		if status := answer(n); status == http.StatusOK {
+			from, _ := time.Parse(time.DateOnly, body.Range[0])
+			through, _ := time.Parse(time.DateOnly, body.Range[1])
+			for day := from; !day.After(through); day = day.AddDate(0, 0, 1) {
+				rows = append(rows, `{"date":"`+day.Format(time.DateOnly)+`"}`)
+			}
+		} else if status != http.StatusNoContent {
+			w.WriteHeader(status)
+			return
+		}
+		_, _ = io.WriteString(w, `{"results":[`+strings.Join(rows, ",")+`]}`)
+	}))
+	t.Cleanup(server.Close)
+	start := time.Now().UTC().AddDate(0, 0, -70).Format(time.DateOnly)
+	return &restKind{http: server.Client()}, Source{Secret: "synthetic-read-key", Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"bearer",
+	  "root":{"name":"visits","path":"/query","method":"REPORT_POST","rows":"results","key":["` + key + `"],"body":{"date_range":["{from}","{through}"]}},
+	  "window":{"days":30,"column":"date","completed_days":true,"history_start":"` + start + `"}}`)}, &slice
+}
+
+func TestRESTHistoryReadsEveryDayOnce(t *testing.T) {
+	for _, empty := range []int{-1, 1} {
+		kind, src, slices_ := restHistory(t, "date", func(n int) int {
+			if n == empty {
+				return http.StatusNoContent
+			}
+			return http.StatusOK
+		})
+		sink := &historySink{}
+		if _, err := kind.SyncPass(context.Background(), src, []Table{{Name: "visits"}}, map[string]RowWriter{"visits": sink}, nil); err != nil {
+			t.Fatal(err)
+		}
+		want := 70
+		if empty >= 0 {
+			want = 40
+		}
+		unique := slices.Compact(slices.Sorted(slices.Values(sink.dates)))
+		if *slices_ != 3 || len(sink.dates) != want || len(unique) != want || sink.kept {
+			t.Errorf("empty slice %d: %d requests, %d rows, %d days, kept older rows %v", empty, *slices_, len(sink.dates), len(unique), sink.kept)
+		}
+	}
+}
+
+func TestRESTHistoryFailsWhole(t *testing.T) {
+	for name, answer := range map[string]func(int) int{
+		"a later slice fails": func(n int) int {
+			if n >= 2 { // retries too
+				return http.StatusInternalServerError
+			}
+			return http.StatusOK
+		},
+		"no slice has a row": func(int) int { return http.StatusNoContent },
+	} {
+		kind, src, _ := restHistory(t, "date", answer)
+		if _, err := kind.SyncPass(context.Background(), src, []Table{{Name: "visits"}}, map[string]RowWriter{"visits": &historySink{}}, nil); err == nil {
+			t.Errorf("%s: published", name)
+		}
+	}
+}
+
+func TestRESTHistoryDefinition(t *testing.T) {
+	_, src, _ := restHistory(t, "date", func(int) int { return http.StatusOK })
+	if _, err := parseRESTSettings(src.Settings); err != nil {
+		t.Fatal(err)
+	}
+	// Slices are told apart by the date, so the key must hold it.
+	_, other, _ := restHistory(t, "id", func(int) int { return http.StatusOK })
+	for _, settings := range []string{
+		string(other.Settings),
+		strings.Replace(string(src.Settings), `"history_start":"`, `"history_start":"x`, 1),
+		strings.Replace(string(src.Settings), `"history_start":"2`, `"history_start":"9`, 1),
+	} {
+		if _, err := parseRESTSettings(json.RawMessage(settings)); err == nil || !strings.Contains(err.Error(), "history_start") {
+			t.Errorf("accepted: %v", err)
+		}
+	}
+}
