@@ -58,11 +58,6 @@ func TestPayPalSnapshot(t *testing.T) {
 			fmt.Fprint(w, `{"reconciliation_passed":true,"balance_summary":{"columns":[],"data":[]},"net_activity":{"currencies":[],"columns":[],"activities":[]}}`)
 		case "/v1/reporting/transactions":
 			q := r.URL.Query()
-			if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer fixture-token" || q.Get("fields") != "transaction_info" || q.Get("balance_affecting_records_only") != "N" || (q.Get("start_date") != start.Format(time.RFC3339) || q.Get("end_date") != boundary) && (q.Get("start_date") != boundary || q.Get("end_date") != end.Format(time.RFC3339)) {
-				t.Error("unexpected transaction search scope")
-				w.WriteHeader(400)
-				return
-			}
 			page, size := q.Get("page"), q.Get("page_size")
 			if mode.Load() == 4 {
 				w.WriteHeader(400)
@@ -75,6 +70,11 @@ func TestPayPalSnapshot(t *testing.T) {
 			}
 			if mode.Load() == 2 {
 				fmt.Fprint(w, `{"total_items":10001,"total_pages":10001,"page":1,"transaction_details":[]}`)
+				return
+			}
+			if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer fixture-token" || q.Get("fields") != "transaction_info" || q.Get("balance_affecting_records_only") != "N" || (q.Get("start_date") != start.Format(time.RFC3339) || q.Get("end_date") != boundary) && (q.Get("start_date") != boundary || q.Get("end_date") != end.Format(time.RFC3339)) {
+				t.Error("unexpected transaction search scope")
+				w.WriteHeader(400)
 				return
 			}
 			if size == "1" {

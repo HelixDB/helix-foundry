@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -16,6 +17,8 @@ const (
 	paypalTransactions = "transactions"
 	paypalPageSize     = 500
 	paypalRowLimit     = 10_000
+	// Balances take one request per day of history.
+	paypalMinInterval = 24 * time.Hour
 )
 
 type paypalKind struct {
@@ -38,11 +41,13 @@ func paypalSettings(raw json.RawMessage) (PayPalSettings, error) {
 	if s.ClientID == "" || strings.ContainsAny(s.ClientID, ":\r\n") {
 		return s, invalid("enter a PayPal app client ID")
 	}
-	start, end, err := s.window()
+	_, end, err := s.window()
 	if err != nil {
 		return s, err
 	}
-	s.StartDate = start.Format(time.RFC3339)
+	// Keep the start as entered: window moves it up at each read.
+	start, _ := time.Parse(time.RFC3339, s.StartDate)
+	s.StartDate = start.UTC().Format(time.RFC3339)
 	if s.EndDate != "" {
 		s.EndDate = end.Format(time.RFC3339)
 	}
@@ -53,8 +58,12 @@ func (s PayPalSettings) window() (time.Time, time.Time, error) {
 	now := time.Now().UTC()
 	end := now.Add(-3 * time.Hour).Truncate(time.Second)
 	start, err := time.Parse(time.RFC3339, s.StartDate)
-	if err != nil || start.Nanosecond() != 0 || !start.After(now.AddDate(-3, 0, 0)) {
-		return start, end, invalid("enter a PayPal start date in RFC 3339 (whole seconds) within the last three years")
+	if err != nil || start.Nanosecond() != 0 {
+		return start, end, invalid("enter a PayPal start date in RFC 3339 (whole seconds)")
+	}
+	// PayPal serves three years; a saved start that has aged out moves up with it.
+	if oldest := now.AddDate(-3, 0, 1).Truncate(time.Second); start.Before(oldest) {
+		start = oldest
 	}
 	if s.EndDate != "" {
 		end, err = time.Parse(time.RFC3339, s.EndDate)
@@ -77,8 +86,15 @@ func (*paypalKind) Prepare(src Source) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Age is checked on save only, so a connection outlives its start date.
+	if start, _ := time.Parse(time.RFC3339, s.StartDate); !start.After(time.Now().AddDate(-3, 0, 0)) {
+		return nil, invalid("enter a PayPal start date within the last three years")
+	}
 	return json.Marshal(s)
 }
+
+// MinInterval keeps every PayPal connector to one scheduled sync a day.
+func (*paypalKind) MinInterval(Source) time.Duration { return paypalMinInterval }
 
 func (k *paypalKind) token(ctx context.Context, s PayPalSettings, secret string) (string, error) {
 	status, header, body, err := fetchWithHeader(ctx, k.http, func() (*http.Request, error) {
@@ -130,12 +146,13 @@ type paypalPage struct {
 	TotalPages   *int `json:"total_pages"`
 	Transactions []struct {
 		Info struct {
-			ID      string       `json:"transaction_id"`
-			Event   string       `json:"transaction_event_code"`
-			Updated string       `json:"transaction_updated_date"`
-			Status  string       `json:"transaction_status"`
-			Amount  paypalMoney  `json:"transaction_amount"`
-			Fee     *paypalMoney `json:"fee_amount"`
+			ID        string       `json:"transaction_id"`
+			Initiated string       `json:"transaction_initiation_date"`
+			Event     string       `json:"transaction_event_code"`
+			Updated   string       `json:"transaction_updated_date"`
+			Status    string       `json:"transaction_status"`
+			Amount    paypalMoney  `json:"transaction_amount"`
+			Fee       *paypalMoney `json:"fee_amount"`
 		} `json:"transaction_info"`
 	} `json:"transaction_details"`
 }
@@ -202,6 +219,7 @@ func paypalTransactionTable() Table {
 	return Table{Name: paypalTransactions, PrimaryKey: []string{"transaction_id", "transaction_event_code"}, Columns: []Column{
 		{Name: "transaction_id", Type: "string"},
 		{Name: "transaction_event_code", Type: "string"},
+		{Name: "transaction_initiation_date", Type: "timestamp", Nullable: true},
 		{Name: "transaction_updated_date", Type: "timestamp"},
 		{Name: "transaction_status", Type: "string", Nullable: true},
 		{Name: "amount", Type: "number"},
@@ -215,16 +233,24 @@ func (k *paypalKind) transactions(ctx context.Context, start, end time.Time, tok
 	// Inclusive windows overlap at their exact boundary. Only identical rows
 	// from successive windows may be collapsed.
 	var previous map[[2]string]string
+	width := 31 * 24 * time.Hour
 	for start.Before(end) {
-		stop := start.Add(31 * 24 * time.Hour)
+		stop := start.Add(width)
 		if end.Before(stop) {
 			stop = end
 		}
 		seen := make(map[[2]string]string)
 		if err := k.transactionWindow(ctx, PayPalSettings{StartDate: start.Format(time.RFC3339), EndDate: stop.Format(time.RFC3339)}, token, w, previous, seen); err != nil {
-			return err
+			// Too many rows shows on the first page, before anything is written:
+			// read half the window instead.
+			var limit *TableLimitError
+			if !errors.As(err, &limit) || len(seen) > 0 || stop.Sub(start) < 2*time.Minute {
+				return err
+			}
+			width = (stop.Sub(start) / 2).Truncate(time.Second)
+			continue
 		}
-		previous, start = seen, stop
+		previous, start, width = seen, stop, 31*24*time.Hour
 	}
 	return nil
 }
@@ -255,7 +281,7 @@ func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, to
 			row := map[string]any{
 				"transaction_id": tx.ID, "transaction_event_code": tx.Event,
 				"transaction_updated_date": updated.UTC().Format(time.RFC3339Nano),
-				"transaction_status":       nil, "amount": json.Number(tx.Amount.Value), "currency_code": tx.Amount.Currency,
+				"transaction_status":       nil, "transaction_initiation_date": paypalOptional(paypalTime(tx.Initiated)), "amount": json.Number(tx.Amount.Value), "currency_code": tx.Amount.Currency,
 				"fee": nil, "fee_currency_code": nil,
 			}
 			if tx.Status != "" {

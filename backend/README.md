@@ -46,8 +46,10 @@ from the others:
 Set an RFC 3339 history start within PayPal’s rolling three-year transaction
 and balance retention. Omit the end to follow activity through three hours ago,
 the reporting delay. Foundry reads transactions in windows of no more than 31 days,
-500 per page. A window over PayPal’s 10,000-record limit fails the table without
-replacing its snapshot; use narrower connection date bounds. PayPal documents a
+500 per page. A window over PayPal’s 10,000-record limit is halved until it
+fits. A connection syncs at most once a day, and a start date that ages past
+three years moves up with PayPal’s retention, so older rows leave the snapshot.
+PayPal documents a
 180-day bound for dispute **update-time** filtering; Foundry uses creation bounds
 instead, re-reading detail so changes to listed disputes replace existing rows.
 PayPal does not promise the same three-year history for disputes or for the

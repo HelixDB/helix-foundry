@@ -10154,6 +10154,7 @@ const paypalObjects: ApiObject[] = [
     "transactions",
     ["transaction_id", "transaction_event_code"],
     [
+      "transaction_initiation_date",
       "transaction_updated_date",
       "transaction_status",
       "amount",

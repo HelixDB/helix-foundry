@@ -3554,6 +3554,7 @@ type ConnectorKind struct {
 	// google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
 	// hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
 	// meta_ads, google_ads, amazon_seller, paypal, triple_whale, sevdesk, dealhub,
+	// apollo, rest, clay or events.
 	Kind        string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	DisplayName string `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	RequiresPro bool   `protobuf:"varint,3,opt,name=requires_pro,json=requiresPro,proto3" json:"requires_pro,omitempty"`
@@ -8642,7 +8643,7 @@ type ConnectorConfig_Clay struct {
 }
 
 type ConnectorConfig_TripleWhale struct {
-	// 45 and 46 are taken by kinds that have yet to land.
+	// 46 is taken by a kind that has yet to land.
 	TripleWhale *TripleWhaleConnectorConfig `protobuf:"bytes,47,opt,name=triple_whale,json=tripleWhale,proto3,oneof"`
 }
 
