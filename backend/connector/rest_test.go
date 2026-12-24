@@ -812,3 +812,54 @@ func TestRESTBasicAndRateLimit(t *testing.T) {
 		})
 	}
 }
+
+// Offset and linked pages are followed to their end, and a link elsewhere
+// never gets the credential.
+func TestRESTFollowsOffsetAndLinkedPages(t *testing.T) {
+	for _, tc := range []struct {
+		name, pagination string
+		pages            map[string]string
+		rows             int
+		want             string
+	}{
+		{"offset", `"total_rows":"total","pagination":{"offset_param":"offset"}`,
+			map[string]string{"": `{"data":[{"id":1},{"id":2}],"total":3}`, "offset=2": `{"data":[{"id":3}],"total":3}`}, 3, ""},
+		{"offset runs dry", `"total_rows":"total","pagination":{"offset_param":"offset"}`,
+			map[string]string{"": `{"data":[{"id":1}],"total":2}`, "offset=1": `{"data":[],"total":2}`}, 1, "ran out of rows"},
+		{"next URL", `"pagination":{"next_link":"next"}`,
+			map[string]string{"": `{"data":[{"id":1}],"next":"/rows?cursor=b"}`, "cursor=b": `{"data":[{"id":2}]}`}, 2, ""},
+		{"link list", `"pagination":{"next_link":"links"}`,
+			map[string]string{"": `{"data":[{"id":1}],"links":[{"rel":"self","href":"/rows"},{"rel":"next","href":"/rows?cursor=b"}]}`,
+				"cursor=b": `{"data":[{"id":2}],"links":[]}`}, 2, ""},
+		{"other origin", `"pagination":{"next_link":"next"}`,
+			map[string]string{"": `{"data":[{"id":1}],"next":"https://elsewhere.example/rows?cursor=b"}`}, 1, "next_link"},
+		{"other path", `"pagination":{"next_link":"next"}`,
+			map[string]string{"": `{"data":[{"id":1}],"next":"/admin?cursor=b"}`}, 1, "next_link"},
+		{"repeated link", `"pagination":{"next_link":"next"}`,
+			map[string]string{"": `{"data":[{"id":1}],"next":"/rows?cursor=b"}`, "cursor=b": `{"data":[{"id":2}],"next":"/rows?cursor=b"}`}, 2, "repeats a cursor"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				page, ok := tc.pages[r.URL.RawQuery]
+				if !ok {
+					t.Errorf("unexpected query %q", r.URL.RawQuery)
+				}
+				_, _ = io.WriteString(w, page)
+			}))
+			defer server.Close()
+			kind := &restKind{http: server.Client()}
+			src := Source{Secret: "synthetic-read-key", Settings: json.RawMessage(`{"url":"` + server.URL +
+				`","auth":"bearer","root":{"name":"rows","path":"/rows","rows":"data","key":["id"],` + tc.pagination + `}}`)}
+			s, err := parseRESTSettings(src.Settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := kind.read(src, s)
+			rows := 0
+			err = r.walk(t.Context(), s.Root, s.Root.Path, func(restRow) error { rows++; return nil })
+			if rows != tc.rows || (tc.want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("rows = %d, err = %v", rows, err)
+			}
+		})
+	}
+}

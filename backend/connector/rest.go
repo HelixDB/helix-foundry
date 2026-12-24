@@ -99,6 +99,8 @@ type restPagination struct {
 	PageParam            string            `json:"page_param,omitempty"`
 	PagePath             string            `json:"page_path,omitempty"`
 	TotalPages           string            `json:"total_pages,omitempty"`
+	OffsetParam          string            `json:"offset_param,omitempty"`
+	NextLink             string            `json:"next_link,omitempty"`
 }
 
 type restWindow struct {
@@ -243,7 +245,7 @@ func (s restStream) validate(at string, parentKey []string) error {
 	}
 	fields := [][2]string{{"rows", s.Rows}, {"cursor_path", s.CursorPath}, {"total_rows", s.TotalRows}}
 	if p := s.Pagination; p != nil {
-		fields = append(fields, [2]string{"pagination.has_more", p.HasMore}, [2]string{"pagination.page_path", p.PagePath}, [2]string{"pagination.total_pages", p.TotalPages})
+		fields = append(fields, [2]string{"pagination.has_more", p.HasMore}, [2]string{"pagination.page_path", p.PagePath}, [2]string{"pagination.total_pages", p.TotalPages}, [2]string{"pagination.next_link", p.NextLink})
 	}
 	for _, field := range fields {
 		if field[1] != "" && !restResponsePath(field[1]) {
@@ -286,10 +288,20 @@ func (s restStream) validate(at string, parentKey []string) error {
 	if p := s.Pagination; p != nil {
 		paged := p.PageParam != "" || p.PagePath != "" || p.TotalPages != ""
 		cursored := len(p.CursorParams) != 0 || p.HasMore != "" || p.AllowBoundaryOverlap
-		if s.CursorParam != "" || paged == cursored ||
+		offset, linked := p.OffsetParam != "", p.NextLink != ""
+		modes := 0
+		for _, mode := range []bool{paged, cursored, offset, linked} {
+			if mode {
+				modes++
+			}
+		}
+		if s.CursorParam != "" || modes != 1 || offset && s.TotalRows == "" ||
 			paged && (p.PageParam == "" || p.PagePath == "" || p.TotalPages == "") ||
 			cursored && (len(p.CursorParams) == 0 || p.HasMore == "") {
-			return invalid("REST definition field %s.pagination needs one complete REST pagination mode: cursor_params with has_more, or page_param with page_path and total_pages", at)
+			return invalid("REST definition field %s.pagination needs one complete REST pagination mode: cursor_params with has_more, or page_param with page_path and total_pages, offset_param with total_rows, or next_link", at)
+		}
+		if _, used := s.Query[p.OffsetParam]; offset && used {
+			return invalid("the REST offset parameter must not also be in the fixed query")
 		}
 		if _, used := s.Query[p.PageParam]; paged && used {
 			return invalid("the REST page parameter must not also be in the fixed query")
@@ -338,7 +350,7 @@ func restResponsePath(path string) bool {
 func (s restStream) responsePaths() []string {
 	paths := []string{s.Rows, s.CursorPath, s.TotalRows}
 	if p := s.Pagination; p != nil {
-		paths = append(paths, p.HasMore, p.PagePath, p.TotalPages)
+		paths = append(paths, p.HasMore, p.PagePath, p.TotalPages, p.NextLink)
 		paths = slices.AppendSeq(paths, maps.Values(p.CursorParams))
 	}
 	return paths
@@ -929,7 +941,7 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 	if err != nil {
 		return page, err
 	}
-	if err := r.pagination(&page, s, at, number); err != nil {
+	if err := r.pagination(&page, s, at, number, path, cursor); err != nil {
 		return page, err
 	}
 	if s.TotalRows != "" {
@@ -1038,8 +1050,27 @@ func (r *restRead) row(s restStream, paths *restPaths, item gjson.Result, projec
 }
 
 // pagination reads what page says comes next, at being its response paths.
-func (r *restRead) pagination(page *restPage, s restStream, at map[string]gjson.Result, number int) error {
+func (r *restRead) pagination(page *restPage, s restStream, at map[string]gjson.Result, number int, path string, cursor url.Values) error {
 	switch p := s.Pagination; {
+	case p != nil && p.OffsetParam != "":
+		total := restCount(at[s.TotalRows])
+		if total < 0 {
+			return r.misfit(s.Name, "gave no whole number where total_rows says")
+		}
+		seen, _ := strconv.Atoi(cursor.Get(p.OffsetParam)) // absent on the first page
+		if seen += page.rows; seen < total {
+			if page.rows == 0 {
+				return restChanged(s.Name, "it ran out of rows before its total row count")
+			}
+			page.more = true
+			page.cursor = url.Values{p.OffsetParam: {strconv.Itoa(seen)}}
+		}
+	case p != nil && p.NextLink != "":
+		next, ok := r.nextLink(at[p.NextLink], path)
+		if !ok {
+			return r.misfit(s.Name, "gave a next_link that is not a link to the next page of the same path on this origin")
+		}
+		page.more, page.cursor = next != nil, next
 	case p != nil && p.PageParam != "":
 		echo := restCount(at[p.PagePath])
 		page.totalPages = restCount(at[p.TotalPages])
@@ -1083,6 +1114,38 @@ func (r *restRead) pagination(page *restPage, s restStream, at map[string]gjson.
 		}
 	}
 	return nil
+}
+
+// nextLink reads the query of the next page from a link, or from a list of
+// {rel, href} links. No link ends the read. Only the query is followed: the
+// credential goes to the definition's origin and path alone.
+func (r *restRead) nextLink(value gjson.Result, path string) (url.Values, bool) {
+	if value.IsArray() {
+		list := value.Array()
+		value = gjson.Result{}
+		for _, link := range list {
+			if link.Get("rel").Str == "next" {
+				value = link.Get("href")
+				break
+			}
+		}
+	}
+	if value.Raw == "" || value.Raw == "null" || value.Type == gjson.String && value.Str == "" {
+		return nil, true
+	}
+	if value.Type != gjson.String || len(value.Str) > restMaxTarget {
+		return nil, false
+	}
+	base, err := url.Parse(r.settings.URL + path)
+	if err != nil {
+		return nil, false
+	}
+	link, err := base.Parse(value.Str)
+	if err != nil || link.Scheme != "https" || !strings.EqualFold(link.Host, base.Host) || link.User != nil || link.EscapedPath() != base.EscapedPath() {
+		return nil, false
+	}
+	query, err := url.ParseQuery(link.RawQuery)
+	return query, err == nil && len(query) > 0
 }
 
 // Counts and page numbers are non-negative JSON integers, not strings or null.
