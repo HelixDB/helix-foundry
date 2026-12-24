@@ -49,9 +49,9 @@ the reporting delay. Foundry reads transactions in windows of no more than 31 da
 500 per page. A window over PayPal’s 10,000-record limit is halved until it
 fits. A connection syncs at most once a day, and a start date that ages past
 three years moves up with PayPal’s retention, so older rows leave the snapshot.
-PayPal documents a
-180-day bound for dispute **update-time** filtering; Foundry uses creation bounds
-instead, re-reading detail so changes to listed disputes replace existing rows.
+PayPal lists only disputes updated
+within the last 180 days and offers no parameter to reach further back, so older
+disputes are missing from the snapshot.
 PayPal does not promise the same three-year history for disputes or for the
 separately entitled summary APIs. Compare source coverage before relying on old dates.
 

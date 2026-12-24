@@ -408,7 +408,7 @@ func (k *paypalKind) report(ctx context.Context, token, name, from, to string) (
 		Currencies []string                                   `json:"currencies"`
 		Summaries  []struct{ Activity, Data json.RawMessage } `json:"summaries"`
 	}
-	if err := k.get(ctx, token, path, name, url.Values{"from_date": {from}, "to_date": {to}}, &out); err != nil {
+	if err := k.get(ctx, token, path, name, url.Values{"from_date": {from}, "to_date": {to}, "locale": {"en_US"}}, &out); err != nil {
 		return nil, err
 	}
 	row := map[string]any{"from_date": from, "to_date": to}

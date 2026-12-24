@@ -62,7 +62,7 @@ func (s PayPalSettings) window() (time.Time, time.Time, error) {
 		return start, end, invalid("enter a PayPal start date in RFC 3339 (whole seconds)")
 	}
 	// PayPal serves three years; a saved start that has aged out moves up with it.
-	if oldest := now.AddDate(-3, 0, 1).Truncate(time.Second); start.Before(oldest) {
+	if oldest := now.AddDate(-3, 0, 0).Add(time.Hour).Truncate(time.Second); start.Before(oldest) {
 		start = oldest
 	}
 	if s.EndDate != "" {
@@ -170,6 +170,23 @@ type paypalMoney struct {
 // currencies. Keep the exact lexeme through row encoding, not a float64.
 var paypalNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
 var paypalCurrency = regexp.MustCompile(`^[A-Z]{3}$`)
+
+var paypalDecimal = regexp.MustCompile(`^(-?)0*([0-9]*?)(\.[0-9]+)?$`)
+
+// UnmarshalJSON turns PayPal's decimals such as ".25" into JSON numbers.
+func (m *paypalMoney) UnmarshalJSON(data []byte) error {
+	type plain paypalMoney
+	if err := json.Unmarshal(data, (*plain)(m)); err != nil {
+		return err
+	}
+	if p := paypalDecimal.FindStringSubmatch(m.Value); p != nil && strings.ContainsAny(m.Value, "0123456789") {
+		if p[2] == "" {
+			p[2] = "0"
+		}
+		m.Value = p[1] + p[2] + p[3]
+	}
+	return nil
+}
 
 func (m paypalMoney) valid() bool {
 	return paypalNumber.MatchString(m.Value) && paypalCurrency.MatchString(m.Currency)
