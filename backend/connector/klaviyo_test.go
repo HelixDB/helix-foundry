@@ -629,14 +629,14 @@ func TestKlaviyoUnlistedFlowMessages(t *testing.T) {
 	if !slices.Equal(got, []string{"F1/FA1/FM1/Welcome 1", "F1/FA9/FM2/Removed step"}) {
 		t.Fatalf("flow messages = %v", got)
 	}
-	singles := 0
+	var singles []string
 	for _, get := range f.gets {
 		if strings.HasPrefix(get, "/api/flow-messages/") {
-			singles++
+			singles = append(singles, get)
 		}
 	}
-	if singles != 2 {
-		t.Fatalf("read %d messages by ID, want FM2 and GONE once each: %v", singles, f.gets)
+	if !slices.Equal(singles, []string{"/api/flow-messages/FM2?include=flow-action", "/api/flow-messages/GONE?include=flow-action"}) {
+		t.Fatalf("read by ID %v, want FM2 and GONE once each", singles)
 	}
 
 	f.statuses["/api/flow-messages/FM2"] = []int{http.StatusForbidden}
