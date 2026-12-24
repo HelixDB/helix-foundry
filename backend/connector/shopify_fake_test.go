@@ -69,11 +69,12 @@ type shopifyStore struct {
 	old map[string]bool
 	// bulkOff refuses the app bulk reads, as Shopify does until a Dev
 	// Dashboard app enables bulk queries; probes counts a test's probes.
-	bulkOff        bool
-	probes         int
-	noPayments     bool
-	deniedPayments bool
-	customer       string // the probe's customer node, JSON; "" for none
+	bulkOff         bool
+	probes          int
+	noPayments      bool
+	deniedPayments  bool
+	deniedCheckouts bool
+	customer        string // the probe's customer node, JSON; "" for none
 
 	// bulk are each read's file, full and changed (a read with a filter);
 	// ends how each of its next reads ends (COMPLETED once they run out),
@@ -223,6 +224,8 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 			return `{"customers":{"edges":[]}}`, ""
 		}
 		return `{"customers":{"edges":[{"node":` + s.customer + `}]}}`, ""
+	case s.deniedCheckouts && strings.HasPrefix(q, "query Probe { abandonedCheckouts("):
+		return `null`, `[{"message":"Access denied for abandonedCheckouts field.","extensions":{"code":"ACCESS_DENIED"}}]`
 	case strings.HasPrefix(q, "query Probe"):
 		field := strings.Fields(strings.TrimPrefix(q, "query Probe { "))[0]
 		field = field[:strings.IndexByte(field, '(')]
@@ -480,6 +483,8 @@ func shopifyFakeName(q string) string {
 		return "orders"
 	case "inventoryItems":
 		return "inventory"
+	case "abandonedCheckouts":
+		return "abandoned_checkouts"
 	case "balanceTransactions":
 		return "balance_transactions"
 	case "discountNodes":
@@ -555,6 +560,14 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 	)
 	s.fulfillmentLines = map[string][]string{"gid://shopify/Fulfillment/41": {
 		`{"nodes":[{"id":"gid://shopify/FulfillmentLineItem/45","quantity":2,"lineItem":{"id":"gid://shopify/LineItem/21"}}],"pageInfo":{"hasNextPage":false}}`}}
+	s.bulk["abandoned_checkouts"] = shopifyLines(
+		`{"__typename":"AbandonedCheckout","id":"gid://shopify/AbandonedCheckout/71","name":"#C1","createdAt":"2026-11-01T00:00:00Z",`+
+			`"updatedAt":"2026-11-02T00:00:00Z","completedAt":null,"totalPriceSet":{"shopMoney":{"amount":"24.00","currencyCode":"USD"}}}`,
+		`{"__typename":"AbandonedCheckoutLineItem","id":"gid://shopify/AbandonedCheckoutLineItem/72","quantity":2,`+
+			`"variant":{"id":"gid://shopify/ProductVariant/101"},"__parentId":"gid://shopify/AbandonedCheckout/71"}`,
+		`{"__typename":"AbandonedCheckoutLineItem","id":"gid://shopify/AbandonedCheckoutLineItem/73","quantity":1,`+
+			`"variant":null,"__parentId":"gid://shopify/AbandonedCheckout/71"}`,
+	)
 	s.paged["orders"] = []string{`{"orders":{"edges":[{"node":{"__typename":"Order","id":"gid://shopify/Order/1","name":"#1001",` +
 		`"transactions":[{"id":"gid://shopify/OrderTransaction/11","kind":"SALE"}],"refunds":[],"fulfillments":[],` +
 		`"lineItems":{"edges":[{"node":{"__typename":"LineItem","id":"gid://shopify/LineItem/21","sku":"MUG"}}]},` +

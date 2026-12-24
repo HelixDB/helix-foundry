@@ -107,6 +107,7 @@ func (s *shopifyFakeStore) file(t *testing.T, query string) string {
 				line(`{"__typename":"LineItem","id":"gid://shopify/LineItem/%d","quantity":1,"__parentId":"gid://shopify/Order/%d"}`, n, n)
 			}
 		})
+	case strings.HasPrefix(query, "{ abandonedCheckouts"):
 	case strings.HasPrefix(query, "{ customers"):
 		each(s.customers, func(n int, o shopifyObject) {
 			line(`{"__typename":"Customer","id":"gid://shopify/Customer/%d","firstName":%q,"updatedAt":%q}`, n, o.name, at(o))
@@ -154,6 +155,8 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 				`{"accessScopes":[{"handle":"read_orders"},` + all + `{"handle":"read_customers"},{"handle":"read_products"}]}}`
 		case strings.HasPrefix(q, "query Probe { orders"):
 			data = `{"orders":{"edges":[]}}`
+		case strings.HasPrefix(q, "query Probe { abandonedCheckouts"):
+			data = `{"abandonedCheckouts":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { customers"):
 			data = `{"customers":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Running"):
@@ -254,7 +257,7 @@ func TestShopifySyncs(t *testing.T) {
 				}
 			}
 		})
-		if want := []string{"customers", "fulfillment_lines", "fulfillments", "order_lines", "order_transactions", "orders", "product_variants", "products",
+		if want := []string{"abandoned_checkout_lines", "abandoned_checkouts", "customers", "fulfillment_lines", "fulfillments", "order_lines", "order_transactions", "orders", "product_variants", "products",
 			"refund_lines", "refunds", "shipping_lines", "shop"}; !slices.Equal(tables, want) {
 			t.Fatalf("tables = %v, want %v", tables, want)
 		}

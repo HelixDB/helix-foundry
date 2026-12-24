@@ -413,6 +413,7 @@ func (c *shopifyClient) access(shop shopifyNode) map[string]string {
 	need("read_orders", shopifyOrderTables...)
 	need("read_returns", "returns", "return_lines")
 	need("read_customers", "customers")
+	need("read_orders", shopifyCheckoutTables...)
 	need("read_products", "products", "product_variants")
 	need("read_inventory", "inventory_items", "inventory_levels")
 	need("read_locations", "locations")
@@ -433,6 +434,16 @@ func (c *shopifyClient) protected(ctx context.Context, query string) (string, er
 		return shopifyProtected, nil
 	}
 	return "", err
+}
+
+// checkouts is why the abandoned checkouts can't be read, or "": Shopify
+// asks a permission of the app's user for them besides read_orders.
+func (c *shopifyClient) checkouts(ctx context.Context) (string, error) {
+	reason, err := c.protected(ctx, "abandonedCheckouts(first: 1) { edges { node { id } } }")
+	if qe := (*shopifyQueryError)(nil); errors.As(err, &qe) && qe.has("ACCESS_DENIED", "") {
+		return shopifyNoCheckouts, nil
+	}
+	return reason, err
 }
 
 // firstCustomer reads one customer, a test's look at what Shopify gives of

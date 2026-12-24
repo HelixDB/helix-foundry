@@ -121,6 +121,10 @@ var shopifyOps = []shopifyOp{
 				children: []*shopifyLevel{{field: "returnLineItems", table: "return_lines"}}}}}},
 	{name: "customers", bulk: true, since: shopifyDayAfter("updated_at"),
 		root: &shopifyLevel{field: "customers", typename: "Customer", table: "customers"}},
+	// A checkout Shopify drops leaves no trace: read in full.
+	{name: "abandoned_checkouts", bulk: true, root: &shopifyLevel{field: "abandonedCheckouts", typename: "AbandonedCheckout",
+		table: "abandoned_checkouts", children: []*shopifyLevel{{field: "lineItems", typename: "AbandonedCheckoutLineItem",
+			table: "abandoned_checkout_lines"}}}},
 	{name: "products", bulk: true, since: shopifyAfter("updated_at", 0),
 		root: &shopifyLevel{field: "products", typename: "Product", table: "products",
 			children: []*shopifyLevel{{field: "variants", typename: "ProductVariant", table: "product_variants"}}}},

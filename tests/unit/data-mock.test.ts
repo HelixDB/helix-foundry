@@ -2307,6 +2307,8 @@ describe("testing and creating", () => {
       "refund_lines",
       "returns",
       "return_lines",
+      "abandoned_checkouts",
+      "abandoned_checkout_lines",
       "customers",
       "products",
       "product_variants",
@@ -2373,6 +2375,8 @@ describe("testing and creating", () => {
       "refund_lines",
       "returns",
       "return_lines",
+      "abandoned_checkouts",
+      "abandoned_checkout_lines",
       "customers",
     ]);
     expect(tested(app("nopayments")).discovery.unavailable).toEqual([

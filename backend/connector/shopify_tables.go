@@ -293,6 +293,13 @@ func (t shopifyTree) String() string {
 
 // shopifyOrderTables are the tables read from the store's orders, which
 // read_orders gives for the last 60 days and read_all_orders for all.
+var shopifyCheckoutTables = []string{"abandoned_checkouts", "abandoned_checkout_lines"}
+
+// shopifyNoCheckouts is why the checkout tables are unavailable when
+// Shopify denies them to an app with read_orders.
+const shopifyNoCheckouts = "Shopify denies this app the abandoned checkouts: the app's user needs the " +
+	"manage_abandoned_checkouts permission"
+
 var shopifyOrderTables = []string{"orders", "order_lines", "shipping_lines", "order_transactions", "refunds", "fulfillments",
 	"fulfillment_lines",
 	"refund_lines", "returns", "return_lines"}
@@ -393,6 +400,15 @@ var shopifyTables = []shopifyTable{
 			shopifyNum("quantity", "quantity"), shopifyStr("return_reason", "returnReasonDefinition.handle"),
 			shopifyStr("return_reason_name", "returnReasonDefinition.name"),
 			shopifyStr("return_reason_note", "returnReasonNote"), shopifyStr("customer_note", "customerNote")}},
+	{name: "abandoned_checkouts", columns: []shopifyColumn{shopifyID, shopifyStr("name", "name"),
+		shopifyStr("created_at", "createdAt"), shopifyStr("updated_at", "updatedAt"), shopifyStr("completed_at", "completedAt"),
+		shopifyMoney("total_price", "totalPriceSet"), shopifyStr("currency_code", "totalPriceSet.shopMoney.currencyCode")}},
+	{name: "abandoned_checkout_lines", fks: []ForeignKey{foreignKey("checkout_id", "abandoned_checkouts", "id"),
+		foreignKey("product_id", "products", "id"), foreignKey("variant_id", "product_variants", "id")},
+		columns: []shopifyColumn{shopifyID, shopifyParent("checkout_id"), shopifyStr("product_id", "product.id"),
+			shopifyStr("variant_id", "variant.id"), shopifyStr("sku", "sku"), shopifyStr("title", "title"),
+			shopifyStr("variant_title", "variantTitle"), shopifyNum("quantity", "quantity"),
+			shopifyMoney("original_unit_price", "originalUnitPriceSet")}},
 	{name: "customers", version: "updated_at",
 		columns: []shopifyColumn{shopifyID, shopifyLegacyID, shopifyStr("created_at", "createdAt"), shopifyStr("updated_at", "updatedAt"),
 			shopifyStr("first_name", "firstName"), shopifyStr("last_name", "lastName"),
