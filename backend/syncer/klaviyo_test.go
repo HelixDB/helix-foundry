@@ -394,6 +394,22 @@ func TestKlaviyoSyncs(t *testing.T) {
 				t.Fatalf("%v", err)
 			}
 		})
+		t.Run("is read once an interval after it worked", func(t *testing.T) {
+			t.Parallel()
+			a, f := only(t, "coupon_codes")
+			at := time.Now()
+			f.syncer.Now = func() time.Time { return at }
+			f.run(t, "sync-1")
+			a.took()
+			at = at.Add(time.Hour)
+			if f.run(t, "sync-2"); a.took()[codes] != 0 || len(f.store.tables) != 1 {
+				t.Fatalf("tables %v", slices.Sorted(maps.Keys(f.store.tables)))
+			}
+			at = at.Add(24 * time.Hour)
+			if f.run(t, "sync-3"); a.took()[codes] != 1 {
+				t.Fatal("not read once due")
+			}
+		})
 		t.Run("spares the one that failed", func(t *testing.T) {
 			t.Parallel()
 			a, f := only(t, "coupons", "coupon_codes")
