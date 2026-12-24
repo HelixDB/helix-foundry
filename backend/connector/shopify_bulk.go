@@ -110,6 +110,8 @@ var shopifyOps = []shopifyOp{
 			lists: []string{"order_transactions", "refunds", "fulfillments"}, after: []string{"fulfillment_lines"},
 			children: []*shopifyLevel{{field: "lineItems", typename: "LineItem", table: "order_lines"},
 				{field: "shippingLines", args: "includeRemovals: true", typename: "ShippingLine", table: "shipping_lines"}}}},
+	{name: "order_journeys", bulk: true, since: shopifyAfter("updated_at", 0),
+		root: &shopifyLevel{field: "orders", typename: "Order", table: "order_journeys"}},
 	// An order's adjustments: the sales of its refunds' and returns'
 	// agreements (refund_lines; its order agreements' sales are its own
 	// lines, left out), and its returns with their lines. Grouped, so an

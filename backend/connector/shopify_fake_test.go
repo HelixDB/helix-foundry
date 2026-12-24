@@ -480,6 +480,9 @@ func shopifyFakeName(q string) string {
 		if strings.Contains(q, "agreements") {
 			return "adjustments"
 		}
+		if strings.Contains(q, "customerJourneySummary") {
+			return "order_journeys"
+		}
 		return "orders"
 	case "inventoryItems":
 		return "inventory"
@@ -567,6 +570,14 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 			`"variant":{"id":"gid://shopify/ProductVariant/101"},"__parentId":"gid://shopify/AbandonedCheckout/71"}`,
 		`{"__typename":"AbandonedCheckoutLineItem","id":"gid://shopify/AbandonedCheckoutLineItem/73","quantity":1,`+
 			`"variant":null,"__parentId":"gid://shopify/AbandonedCheckout/71"}`,
+	)
+	visit := func(utm string) string {
+		return `{"occurredAt":"2026-10-30T00:00:00Z","utmParameters":` + utm + `}`
+	}
+	s.bulk["order_journeys"] = shopifyLines(
+		`{"__typename":"Order","id":"gid://shopify/Order/1","customerJourneySummary":{"ready":true,"firstVisit":`+
+			visit(`{"source":"newsletter","medium":"email","campaign":"autumn","content":null,"term":null}`)+`,"lastVisit":`+strings.Replace(visit(`{"source":"google"}`), "10-30", "10-31", 1)+`}}`,
+		`{"__typename":"Order","id":"gid://shopify/Order/2","customerJourneySummary":{"ready":false,"firstVisit":null,"lastVisit":null}}`,
 	)
 	s.paged["orders"] = []string{`{"orders":{"edges":[{"node":{"__typename":"Order","id":"gid://shopify/Order/1","name":"#1001",` +
 		`"transactions":[{"id":"gid://shopify/OrderTransaction/11","kind":"SALE"}],"refunds":[],"fulfillments":[],` +
