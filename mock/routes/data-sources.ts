@@ -3802,6 +3802,64 @@ export function slackAudiences(src: Source): MockAudiences | string {
   };
 }
 
+// Drive's files, as google.go reads them.
+function googleFileStreams(
+  keeps: ReturnType<typeof googleKeeps>,
+  syncedAt: string,
+) {
+  return [
+    {
+      stream: googleOfficeStream,
+      documents: googleOfficeFiles
+        .filter((f) => keeps(f.folder))
+        .map((f) => {
+          const url = `https://drive.google.com/file/d/${f.id}/view?usp=drivesdk`;
+          return {
+            externalId: f.id,
+            version: `1|${f.modifiedAt}|${f.driveVersion}|${sha(`${f.name}\0${f.owner}\0${url}`, 16)}`,
+            at: f.modifiedAt,
+            title: f.name,
+            url,
+            text: [
+              `# ${f.name}`,
+              "",
+              `Owner: ${f.owner}`,
+              `Last modified: ${f.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
+              `File id: ${f.id}`,
+              "",
+              f.content,
+              "",
+            ].join("\n"),
+          };
+        }),
+    },
+    {
+      stream: googlePdfStream,
+      documents: googlePdfs
+        .filter((p) => !p.withheld && keeps(p.folder))
+        .map((p) => {
+          const edited = p.name.includes("edited"),
+            at = edited ? syncedAt : p.modifiedAt;
+          return {
+            externalId: p.id,
+            // As a Doc's: "1|", the file's modified time, Drive's version
+            // and a hash of its name, owner and link.
+            version: `1|${at}|${p.driveVersion}|${sha(`${p.name}\0${p.owner}\0${p.link}`, 16)}`,
+            at,
+            title: p.name,
+            url: p.link,
+            // The file as Drive holds it.
+            text: textPdf(
+              edited
+                ? p.pages.map((page) => [...page, `Edited at ${at}.`])
+                : p.pages,
+            ),
+          };
+        }),
+    },
+  ];
+}
+
 /**
  * The streams `src`'s kind has, each with the documents a sync at `syncedAt`
  * reads into it, newest first, or null when its settings turn it off, or
@@ -3985,55 +4043,7 @@ export function documentStreams(
             ].join("\n"),
           })),
       },
-      {
-        stream: googleOfficeStream,
-        documents: googleOfficeFiles
-          .filter((f) => keeps(f.folder))
-          .map((f) => {
-            const url = `https://drive.google.com/file/d/${f.id}/view?usp=drivesdk`;
-            return {
-              externalId: f.id,
-              version: `1|${f.modifiedAt}|${f.driveVersion}|${sha(`${f.name}\0${f.owner}\0${url}`, 16)}`,
-              at: f.modifiedAt,
-              title: f.name,
-              url,
-              text: [
-                `# ${f.name}`,
-                "",
-                `Owner: ${f.owner}`,
-                `Last modified: ${f.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
-                `File id: ${f.id}`,
-                "",
-                f.content,
-                "",
-              ].join("\n"),
-            };
-          }),
-      },
-      {
-        stream: googlePdfStream,
-        documents: googlePdfs
-          .filter((p) => !p.withheld && keeps(p.folder))
-          .map((p) => {
-            const edited = p.name.includes("edited"),
-              at = edited ? syncedAt : p.modifiedAt;
-            return {
-              externalId: p.id,
-              // As a Doc's: "1|", the file's modified time, Drive's version
-              // and a hash of its name, owner and link.
-              version: `1|${at}|${p.driveVersion}|${sha(`${p.name}\0${p.owner}\0${p.link}`, 16)}`,
-              at,
-              title: p.name,
-              url: p.link,
-              // The file as Drive holds it.
-              text: textPdf(
-                edited
-                  ? p.pages.map((page) => [...page, `Edited at ${at}.`])
-                  : p.pages,
-              ),
-            };
-          }),
-      },
+      ...googleFileStreams(keeps, syncedAt),
     ];
   }
   if ("dealhub" in s)
