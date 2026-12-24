@@ -375,7 +375,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	}
 	choice := tableChoice(c.Config)
 	tables := slices.DeleteFunc(slices.Clone(selected(discovery, choice)), func(t connector.Table) bool { return slices.Contains(c.ExcludedTables, t.Name) })
-	r := &run{s: s, sync: sync, kind: kind, src: *src, previous: previous, progress: &progress{ctx: ctx, s: s, sync: sync}}
+	r := &run{s: s, sync: sync, kind: kind, src: *src, connector: c, generation: res.AccountGeneration, previous: previous, progress: &progress{ctx: ctx, s: s, sync: sync}}
 	if spacer, ok := kind.(connector.FullReadSpacer); ok && plan.Sync.ReconcileEvery > 0 {
 		r.spacer, r.tried, r.tries = spacer, connector.FullReadTries(c.ChangeCursor), map[string]connector.FullReadTry{}
 	}
@@ -693,7 +693,7 @@ func (s *Syncer) ReleaserKinds() []string {
 func (s *Syncer) readMode(sync *model.ConnectorSync, c *model.Connector, plan *foundryplan.Plan, tables []connector.Table,
 	previous map[string]*model.ConnectorTable, followed map[string]bool, pushed bool) model.ConnectorSyncMode {
 	// Tries alone (connector.FullReadTry) say nothing of where a change read starts.
-	if sync.Mode == model.ConnectorSyncFull || connector.KeepFullReadTries(c.ChangeCursor, nil) == nil || plan.Sync.ReconcileEvery <= 0 && !pushed {
+	if sync.Mode == model.ConnectorSyncFull || connector.KeepFullReadStart(connector.KeepFullReadTries(c.ChangeCursor, nil), connector.FullReadStart{}) == nil || plan.Sync.ReconcileEvery <= 0 && !pushed {
 		return model.ConnectorSyncFull
 	}
 	anyFollowed := false
@@ -788,10 +788,16 @@ func (s *Syncer) plan(ctx context.Context, workspaceID string, kind connector.Ki
 
 // run is one attempt's state: what it read, and the tables it wrote.
 type run struct {
-	s        *Syncer
-	sync     *model.ConnectorSync
-	kind     connector.Kind
-	src      connector.Source
+	s    *Syncer
+	sync *model.ConnectorSync
+	kind connector.Kind
+	src  connector.Source
+	// connector and generation are whose change cursor this attempt stores.
+	connector  *model.Connector
+	generation *int
+	// resumes says the followed tables an earlier attempt wrote may be kept
+	// (connector.Resumer).
+	resumes  bool
 	previous map[string]*model.ConnectorTable
 	docs     *documents
 	rows     int64
@@ -971,13 +977,47 @@ func (r *run) result(res Result) Result {
 	return res
 }
 
+// resume stores what the sync's full read starts from before it reads, and
+// returns the cursor to store once every table is in. A retry whose start
+// still matches the first attempt's keeps that attempt's followed tables and
+// its cursor, so the changes since are read; one that doesn't, or finds
+// tables of this sync without a stored start, keeps none for the rest of the
+// sync.
+func (r *run) resume(ctx context.Context, resumer connector.Resumer, now json.RawMessage) (json.RawMessage, error) {
+	began := connector.FullReadStartOf(r.connector.ChangeCursor)
+	if began.Sync != r.sync.ID {
+		began = connector.FullReadStart{Sync: r.sync.ID, Cursor: now}
+		for _, p := range r.previous {
+			if p.SyncID == r.sync.ID {
+				began.Cursor = nil
+			}
+		}
+	} else if began.Cursor != nil {
+		if cursor, ok := resumer.Resume(began.Cursor, now); ok {
+			r.resumes = true
+			return cursor, nil
+		}
+		began.Cursor = nil
+	}
+	stored := connector.KeepFullReadStart(r.connector.ChangeCursor, began)
+	if err := r.s.DB.UpdateConnectorCursor(ctx, r.connector.ID, *r.generation, stored, r.sync.ID, leaseOwner(r.sync)); err != nil {
+		return nil, published(err, "store what the full read started from")
+	}
+	r.connector.ChangeCursor = stored
+	return now, nil
+}
+
 // done reports a table this sync already wrote on an earlier attempt, which
-// is not read again. A followed table is always read again: this attempt's
+// is not read again. A followed table is read again unless the kind resumes
+// (resume): this attempt's
 // cursor is later than the one the earlier attempt read up to, so skipping
 // it would lose the changes in between. A table of a read at one snapshot
 // of its source is kept too, though it shows the earlier attempt's moment
 // rather than the rest's (readTables).
 func (r *run) done(table string, followed bool) bool {
+	if resumer, ok := r.kind.(connector.Resumer); followed && r.resumes && ok {
+		followed = !resumer.Keeps(table)
+	}
 	if p := r.previous[table]; !followed && p != nil && p.SyncID == r.sync.ID {
 		r.keep(p)
 		return true
@@ -1017,6 +1057,11 @@ func (r *run) readFull(ctx context.Context, reader connector.ChangeReader, table
 			defer start.Close()
 		}
 		cursor = start.Cursor
+		if resumer, ok := r.kind.(connector.Resumer); ok {
+			if cursor, err = r.resume(ctx, resumer, cursor); err != nil {
+				return nil, err
+			}
+		}
 		if start.Source != nil {
 			src = *start.Source
 		}
@@ -1421,6 +1466,9 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	}
 	if limit := r.limitFailure(table.Name, err, tableOverInFull); limit != nil && r.docs.err == nil {
 		return r.failTable(ctx, limit)
+	}
+	if errors.Is(err, context.DeadlineExceeded) && r.docs.err == nil {
+		return &Failure{Message: fmt.Sprintf("the sync took too long reading table %s; Helix will retry", table.Name), Err: err}
 	}
 	if err := r.readFailure(err); err != nil {
 		return err

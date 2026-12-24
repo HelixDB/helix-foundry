@@ -270,6 +270,62 @@ func KeepFullReadTries(cursor json.RawMessage, tries map[string]FullReadTry) jso
 	return encodeJSON(fields)
 }
 
+// Resumer is a ChangeReader whose followed tables a retry of a full read may
+// keep, so a full read longer than one attempt finishes across attempts.
+type Resumer interface {
+	ChangeReader
+	// Keeps says a change read after the returned cursor reads table's
+	// later changes again.
+	Keeps(table string) bool
+	// Resume is the cursor to store after a retry whose Start returned now
+	// keeps tables read by an attempt whose Start returned began; false when
+	// what was read then no longer matches.
+	Resume(began, now json.RawMessage) (json.RawMessage, bool)
+}
+
+// FullReadStart is the Start cursor of the full read a sync of a Resumer
+// began; none when its retries may keep nothing.
+type FullReadStart struct {
+	Sync   string          `json:"sync"`
+	Cursor json.RawMessage `json:"cursor,omitempty"`
+}
+
+// fullReadStart is the field of a change cursor that holds it. A kind's own
+// cursor never uses the name, and ignores it.
+const fullReadStart = "full_read_start"
+
+// FullReadStartOf is the FullReadStart cursor keeps, zero for none.
+func FullReadStartOf(cursor json.RawMessage) FullReadStart {
+	var c struct {
+		Start FullReadStart `json:"full_read_start"`
+	}
+	if json.Unmarshal(cursor, &c) != nil {
+		return FullReadStart{}
+	}
+	return c.Start
+}
+
+// KeepFullReadStart is cursor, a JSON object or none, keeping start in place
+// of the one it keeps, none for a zero start. One left with nothing else is
+// no cursor.
+func KeepFullReadStart(cursor json.RawMessage, start FullReadStart) json.RawMessage {
+	fields := map[string]json.RawMessage{}
+	if len(cursor) > 0 && json.Unmarshal(cursor, &fields) != nil {
+		return cursor
+	}
+	_, kept := fields[fullReadStart]
+	delete(fields, fullReadStart)
+	switch {
+	case start.Sync != "":
+		fields[fullReadStart] = encodeJSON(start)
+	case !kept:
+		return cursor
+	case len(fields) == 0:
+		return nil
+	}
+	return encodeJSON(fields)
+}
+
 // ChangeOverlap is how far a time cursor reaches back before the read that
 // set it: "updated after" filters and clocks are not exact, and a row read
 // twice changes nothing.

@@ -30,6 +30,10 @@ type metaAdsBusiness struct {
 	spend map[string]string
 	// products is how many catalog products an ad's day has, 2 when 0.
 	products int
+	// accounts is how many ad accounts the token reaches, 1 when 0; stall
+	// names a breakdown whose report never starts.
+	accounts int
+	stall    string
 	runs     []url.Values
 	reports  []string // "<breakdowns>|<since>..<until>", as started
 }
@@ -51,7 +55,16 @@ func (b *metaAdsBusiness) serve(t *testing.T) string {
 		case path == "/me/permissions":
 			list(`{"permission":"ads_read","status":"granted"}`)
 		case path == "/me/adaccounts":
-			list(`{"account_id":"1","id":"act_1","name":"Shop","currency":"EUR"}`)
+			accounts := []string{`{"account_id":"1","id":"act_1","name":"Shop","currency":"EUR"}`}
+			if b.accounts == 2 {
+				accounts = append(accounts, `{"account_id":"2","id":"act_2","name":"Outlet","currency":"EUR"}`)
+			}
+			list(accounts...)
+		case strings.HasPrefix(path, "/act_2/") && r.Method == http.MethodGet:
+			list()
+		case path == "/act_2/insights":
+			b.runs = append(b.runs, url.Values{"time_range": {`{}`}})
+			_, _ = fmt.Fprintf(w, `{"report_run_id":"%d"}`, 7000+len(b.runs))
 		case path == "/act_1/insights" && r.Method == http.MethodGet:
 			list()
 		case path == "/act_1/campaigns":
@@ -63,6 +76,12 @@ func (b *metaAdsBusiness) serve(t *testing.T) string {
 		case path == "/":
 			_, _ = w.Write([]byte(`{"cr1":{"id":"cr1","account_id":"1","name":"Hero","body":"Shop now"}}`))
 		case path == "/act_1/insights":
+			if b.stall != "" && r.PostForm.Get("breakdowns") == b.stall {
+				b.mu.Unlock()
+				<-r.Context().Done()
+				b.mu.Lock()
+				return
+			}
 			b.runs = append(b.runs, r.PostForm)
 			var span struct{ Since, Until string }
 			_ = json.Unmarshal([]byte(r.PostForm.Get("time_range")), &span)
@@ -374,6 +393,45 @@ func TestMetaAdsProductLimitSyncs(t *testing.T) {
 // with the same days. It runs only with FOUNDRY_LIVE_META_ADS, as the
 // connector's live test (connector/meta_ads_live_test.go) describes, and
 // edits nothing.
+// A full read cut short by the attempt's deadline keeps the insights tables
+// it published for the retry, unless the accounts it read changed.
+func TestMetaAdsResumesFullRead(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		accounts int
+	}{{"same accounts", 1}, {"an account added", 2}} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &metaAdsBusiness{spend: map[string]string{metaAdsDay(-1): "5"}, stall: "country"}
+			f := metaAdsFixture(t, "pro", fmt.Sprintf(`{"history_start":%q}`, metaAdsDay(-40)), b)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, err := f.syncer.Run(ctx, f.sync)
+			if fl := failure(t, err); !strings.Contains(fl.Message, "ad_insights_country_daily") {
+				t.Fatalf("failure = %q", fl.Message)
+			}
+			daily := func(reports []string) bool {
+				return slices.ContainsFunc(reports, func(r string) bool { return strings.HasPrefix(r, "age,gender|") })
+			}
+			if !daily(b.took()) || f.store.tables["ad_insights_daily"] == nil {
+				t.Fatal("the first attempt published no insights")
+			}
+			b.mu.Lock()
+			b.stall, b.accounts = "", tc.accounts
+			b.mu.Unlock()
+			f.sync.Attempts = 2
+			if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+				t.Fatal(err)
+			}
+			if again := daily(b.took()); again != (tc.accounts == 2) {
+				t.Fatalf("the retry read age and gender again: %v", again)
+			}
+			if cursor := f.store.connectors["conn-1"].ChangeCursor; bytes.Contains(cursor, []byte("full_read_start")) {
+				t.Fatalf("cursor = %s", cursor)
+			}
+		})
+	}
+}
+
 func TestMetaAdsLiveSyncs(t *testing.T) {
 	raw := os.Getenv("FOUNDRY_LIVE_META_ADS")
 	if raw == "" {
