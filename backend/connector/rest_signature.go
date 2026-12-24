@@ -44,6 +44,4 @@ func (s restSignature) sign(req *http.Request, body []byte, credential string, n
 	req.Header.Set(s.KeyHeader, key)
 	req.Header.Set(s.TimestampHeader, timestamp)
 	req.Header.Set(s.SignatureHeader, hex.EncodeToString(mac.Sum(nil)))
-	// Some APIs that sign requests also refuse a generic client name.
-	req.Header.Set("User-Agent", "Helix-Foundry")
 }

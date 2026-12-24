@@ -5776,6 +5776,7 @@ message RESTConnectorConfig {
   // A non-secret JSON definition (origin, auth mode, root table, optional
   // child and date window). See the REST API connector guide.
   string definition_json = 1;
-  // A read-only bearer token or basic username:password. Write-only.
+  // A read-only bearer token, basic username:password or signing
+  // key:secret. Write-only.
   string credential = 2;
 }

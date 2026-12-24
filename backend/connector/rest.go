@@ -400,9 +400,10 @@ func (*restKind) Prepare(src Source) (json.RawMessage, error) {
 			return nil, invalid("REST definition field root.body may nest its objects and lists at most 98 levels deep")
 		}
 	}
-	user, _, basic := strings.Cut(src.Secret, ":")
+	user, password, basic := strings.Cut(src.Secret, ":")
 	if src.Secret == "" || len(src.Secret) > 4096 || strings.ContainsFunc(src.Secret, unicode.IsControl) ||
 		(s.Auth == "basic" || s.Auth == "hmac_sha256") && (!basic || user == "") ||
+		s.Auth == "hmac_sha256" && password == "" ||
 		s.Auth == "bearer" && strings.ContainsFunc(src.Secret, unicode.IsSpace) {
 		return nil, invalid("enter a read-only bearer token, a basic username:password credential or a signing key:secret")
 	}
@@ -871,6 +872,9 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 			return nil, err
 		}
 		req.Header.Set("Accept", "application/json")
+		// Some APIs' firewalls refuse Go's own name as a bot's, with the 403
+		// a rejected credential gets.
+		req.Header.Set("User-Agent", "Helix Foundry")
 		if method == http.MethodPost {
 			req.Header.Set("Content-Type", "application/json")
 			readOnly(req)

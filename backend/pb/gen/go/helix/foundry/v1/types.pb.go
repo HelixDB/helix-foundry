@@ -30263,7 +30263,8 @@ type RESTConnectorConfig struct {
 	// A non-secret JSON definition (origin, auth mode, root table, optional
 	// child and date window). See the REST API connector guide.
 	DefinitionJson string `protobuf:"bytes,1,opt,name=definition_json,json=definitionJson,proto3" json:"definition_json,omitempty"`
-	// A read-only bearer token or basic username:password. Write-only.
+	// A read-only bearer token, basic username:password or signing
+	// key:secret. Write-only.
 	Credential string `protobuf:"bytes,2,opt,name=credential,proto3" json:"credential,omitempty"`
 }
 

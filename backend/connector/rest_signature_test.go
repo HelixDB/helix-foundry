@@ -23,6 +23,36 @@ func TestRESTSignatureMatchesPublishedExample(t *testing.T) {
 	}
 }
 
+// A report's POST body is part of what is signed.
+func TestRESTSignedPost(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mac := hmac.New(sha256.New, []byte("synthetic-secret"))
+		mac.Write([]byte("POST\n" + server.URL + r.URL.RequestURI() + "\n" + string(body) + "\n" + r.Header.Get("X-Time")))
+		if len(body) == 0 || r.Header.Get("X-Sign") != hex.EncodeToString(mac.Sum(nil)) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, `[{"id":1}]`)
+	}))
+	defer server.Close()
+	kind := &restKind{http: server.Client()}
+	src := Source{Secret: "client:synthetic-secret", Settings: json.RawMessage(`{"url":"` + server.URL +
+		`","auth":"hmac_sha256","signature":{"key_header":"X-Key","timestamp_header":"X-Time","signature_header":"X-Sign"},"root":{"name":"rows","path":"/rows","method":"REPORT_POST","body":{"report":"all"},"key":["id"]}}`)}
+	var err error
+	if src.Settings, err = kind.Prepare(src); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = kind.Discover(t.Context(), src); err != nil {
+		t.Fatal(err)
+	}
+	src.Secret = "client:"
+	if _, err := kind.Prepare(src); err == nil {
+		t.Error("an empty signing secret was taken")
+	}
+}
+
 // A read signs the URL it asks for, query included, and never sends the
 // secret.
 func TestRESTSignedRead(t *testing.T) {
