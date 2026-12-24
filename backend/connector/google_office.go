@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"math"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -107,6 +108,8 @@ func (e *googleExporter) officeContent(ctx context.Context, doc googleDoc) (cont
 		return "", "the file has more sheets, strings or styles than are read", nil
 	case errors.Is(err, errOfficeFull):
 		out.text.WriteString("\n\nContent cut: the rest is over 10 MiB of text.")
+	case errors.Is(err, errOfficeUnpacked):
+		out.text.WriteString("\n\nContent cut: the file unpacks to more than 64 MiB.")
 	case err != nil:
 		return "", "the file is damaged, password protected or not of its type", nil
 	}
@@ -115,7 +118,9 @@ func (e *googleExporter) officeContent(ctx context.Context, doc googleDoc) (cont
 
 var (
 	errOfficeFull = errors.New("google: the file's text is over the limit")
-	errOfficeHeld = errors.New("google: the file's sheets, strings and styles are over the limit")
+	// errOfficeUnpacked ends a file that unpacks past googleOfficePartMaxBytes.
+	errOfficeUnpacked = errors.New("google: the file unpacks to more than is read")
+	errOfficeHeld     = errors.New("google: the file's sheets, strings and styles are over the limit")
 )
 
 type officeOutput struct{ text strings.Builder }
@@ -159,12 +164,15 @@ func (o *officeFile) part(name string, each func(*xml.Decoder, xml.Token) error)
 		return err
 	}
 	defer f.Close()
-	limited := &io.LimitedReader{R: f, N: o.left}
-	defer func() { o.left = limited.N }()
+	limited := &io.LimitedReader{R: f, N: o.left + 1} // the byte past the limit tells it was passed
+	defer func() { o.left = max(0, limited.N-1) }()
 	reader := &tokenReader{r: bufio.NewReader(limited)}
 	d := xml.NewTokenDecoder(&shallowXML{d: xml.NewDecoder(reader), r: reader})
 	for {
 		token, err := d.Token()
+		if limited.N <= 0 {
+			return errOfficeUnpacked
+		}
 		if err == io.EOF {
 			return nil
 		}
@@ -239,6 +247,8 @@ func wordText(z *zip.Reader, out *officeOutput) error {
 					return err
 				}
 				line.WriteString(s)
+			case "Fallback": // an older form of the Choice before it, as a text box's
+				return d.Skip()
 			case "tabs": // a paragraph's tab stops, which are no text
 				return d.Skip()
 			case "tab", "br":
@@ -367,6 +377,7 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 	var sheets [][2]string // name, relation id
 	epoch := time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
 	targets := map[string]string{}
+	stringsPart, stylesPart := "xl/sharedStrings.xml", "xl/styles.xml"
 	var shared []string
 	formats := map[int]string{}
 	var styles []int // a cell style's number format
@@ -404,6 +415,12 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 			}
 			id, target := attr(t, "Id"), strings.TrimPrefix(target, "/")
 			targets[id] = target
+			switch kind := attr(t, "Type"); {
+			case strings.HasSuffix(kind, "/sharedStrings"):
+				stringsPart = target
+			case strings.HasSuffix(kind, "/styles"):
+				stylesPart = target
+			}
 			return file.keep(id, target)
 		}
 		return nil
@@ -411,7 +428,7 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 		return err
 	}
 	// A workbook without strings or styles has neither part.
-	err := file.part("xl/sharedStrings.xml", func(d *xml.Decoder, token xml.Token) error {
+	err := file.part(stringsPart, func(d *xml.Decoder, token xml.Token) error {
 		t, ok := token.(xml.StartElement)
 		if !ok || t.Name.Local != "si" {
 			return nil
@@ -428,7 +445,7 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 		return err
 	}
 	inCellStyles := false
-	err = file.part("xl/styles.xml", func(_ *xml.Decoder, token xml.Token) error {
+	err = file.part(stylesPart, func(_ *xml.Decoder, token xml.Token) error {
 		switch t := token.(type) {
 		case xml.StartElement:
 			id, _ := strconv.Atoi(attr(t, "numFmtId"))
@@ -534,6 +551,9 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 					}
 					column = column*26 + int(r-'A') + 1
 				}
+				if i, err := strconv.Atoi(c.Value); c.Type == "s" && c.Value != "" && (err != nil || i < 0 || i >= len(shared)) {
+					return errors.New("google: a cell's shared string is missing")
+				}
 				text := value(c)
 				if text == "" && c.Ref != "" { // costs nothing, wherever it is
 					return nil
@@ -590,15 +610,33 @@ func officeHasDay(id int, formats map[int]string) bool {
 	return id >= 14 && id <= 17 || id == 22 || strings.ContainsAny(officeLetters(formats[id]), "dy")
 }
 
-// officeLetters is a number format without its quoted and bracketed parts.
-func officeLetters(format string) string {
+// officeCode is a number format in lower case without its literals: quoted
+// text, and the character a \, _ or * takes.
+func officeCode(format string) string {
 	var b strings.Builder
-	quoted, bracketed := false, false
+	quoted, literal := false, false
 	for _, r := range strings.ToLower(format) {
 		switch {
+		case literal:
+			literal = false
 		case r == '"':
 			quoted = !quoted
 		case quoted:
+		case r == '\\' || r == '_' || r == '*':
+			literal = true
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// officeLetters is a number format without its literals and bracketed parts.
+func officeLetters(format string) string {
+	var b strings.Builder
+	bracketed := false
+	for _, r := range officeCode(format) {
+		switch {
 		case r == '[':
 			bracketed = true
 		case r == ']':
@@ -610,16 +648,12 @@ func officeLetters(format string) string {
 	return b.String()
 }
 
+// officeElapsedCode is a duration's bracket, and not a colour's as [magenta].
+var officeElapsedCode = regexp.MustCompile(`\[(h+|m+|s+)\]`)
+
 // officeElapsed reports a number format that shows a duration, as [h]:mm:ss.
 func officeElapsed(id int, formats map[int]string) bool {
-	var bare strings.Builder // the format without its quoted literals
-	for i, part := range strings.Split(strings.ToLower(formats[id]), `"`) {
-		if i%2 == 0 {
-			bare.WriteString(part)
-		}
-	}
-	f := bare.String()
-	return id == 46 || strings.Contains(f, "[h") || strings.Contains(f, "[m") || strings.Contains(f, "[s")
+	return id == 46 || officeElapsedCode.MatchString(officeCode(formats[id]))
 }
 
 // officeDate reports a number format that shows a date or time: a built-in

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"runtime"
 	"strings"
@@ -64,6 +65,7 @@ func TestGoogleOffice(t *testing.T) {
 		file("excel", googleExcelType, `"size":"900",`),
 		file("word", googleWordType, `"size":"900",`),
 		file("huge", googleExcelType, `"size":"10485761",`),
+		file("wide", googleSheetType, ""),
 		file("broken", googleWordType, `"size":"9",`),
 		file("old", "application/vnd.ms-excel", `"size":"9",`),
 		strings.Replace(file("renamed", googleWordType, `"size":"900",`), `"name":"renamed"`, `"name":"notes.vtt"`, 1),
@@ -75,10 +77,13 @@ func TestGoogleOffice(t *testing.T) {
 		"/drive/v3/files":               answer(files),
 		"/drive/v3/drives":              googleDrivesRoute(t, map[string]string{"": `{"drives":[]}`}),
 		"/drive/v3/files/gsheet/export": answer(book),
-		"/drive/v3/files/excel":         answer(book),
-		"/drive/v3/files/word":          answer(word),
-		"/drive/v3/files/broken":        answer("not a zip"),
-		"/drive/v3/files/renamed":       answer(word),
+		"/drive/v3/files/wide/export": func(*http.Request) (int, string) {
+			return http.StatusForbidden, `{"error":{"errors":[{"reason":"exportSizeLimitExceeded"}]}}`
+		},
+		"/drive/v3/files/excel":   answer(book),
+		"/drive/v3/files/word":    answer(word),
+		"/drive/v3/files/broken":  answer("not a zip"),
+		"/drive/v3/files/renamed": answer(word),
 	}}
 	docs := &granolaDocs{want: map[string]bool{"office": true}}
 	sink := &rowSink{}
@@ -97,6 +102,7 @@ func TestGoogleOffice(t *testing.T) {
 		"word":    "Delivery terms: 14 days\nSupplier | Days\nB | (net, 30)",
 		"renamed": "Delivery terms: 14 days\nSupplier | Days\nB | (net, 30)",
 		"huge":    "Content not read: the file is over 10 MiB.",
+		"wide":    "Content not read: the spreadsheet is over Drive's 10 MB export limit.",
 		"broken":  "Content not read: the file is damaged, password protected or not of its type.",
 		"old":     "Content not read: .xls and .doc files are not supported.",
 	} {
@@ -384,5 +390,78 @@ func TestGoogleOfficeManyStrings(t *testing.T) {
 	}
 	if !strings.HasSuffix(out.text.String(), "00849999\n") {
 		t.Error("the last row is missing")
+	}
+}
+
+func officeRead(t *testing.T, parts map[string]string, parse func(*zip.Reader, *officeOutput) error) (string, error) {
+	t.Helper()
+	book := officeZip(t, parts)
+	z, err := zip.NewReader(strings.NewReader(book), int64(len(book)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := &officeOutput{}
+	err = parse(z, out)
+	return strings.TrimSpace(out.text.String()), err
+}
+
+func officeBook(cell string, parts map[string]string) map[string]string {
+	book := map[string]string{
+		"xl/workbook.xml":            `<workbook><sheets><sheet name="S" id="rId1"/></sheets></workbook>`,
+		"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="s.xml"/></Relationships>`,
+		"xl/s.xml":                   "<worksheet><row>" + cell + "</row></worksheet>",
+	}
+	maps.Copy(book, parts)
+	return book
+}
+
+func TestGoogleOfficeSharedStrings(t *testing.T) {
+	if got, err := officeRead(t, officeBook(`<c t="s"><v>7</v></c>`, nil), sheetText); err == nil {
+		t.Errorf("an unresolved shared string read as %q", got)
+	}
+	got, err := officeRead(t, officeBook(`<c t="s"><v>0</v></c><c s="0"><v>46000</v></c>`, map[string]string{
+		"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="s.xml"/>
+			<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="text/words.xml"/>
+			<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="/xl/look.xml"/></Relationships>`,
+		"xl/text/words.xml": `<sst><si><t>found</t></si></sst>`,
+		"xl/look.xml":       `<styleSheet><cellXfs><xf numFmtId="14"/></cellXfs></styleSheet>`,
+	}), sheetText)
+	if want := "## S\n\nfound | 2025-12-09"; err != nil || got != want {
+		t.Errorf("got %q, %v, want %q", got, err, want)
+	}
+}
+
+func TestGoogleOfficeFormats(t *testing.T) {
+	for _, format := range []string{`[Magenta]0`, `[Color10]0`, `0\ \h`, `0\d`, `0_d`, `[$-de-DE]0`, `0" [h]"`} {
+		formats := map[int]string{164: format}
+		if officeElapsed(164, formats) || officeDate(164, formats) {
+			t.Errorf("%s read as a date or duration", format)
+		}
+	}
+	for _, format := range []string{`[h]:mm`, `[mm]:ss`, `[ss]`} {
+		if !officeElapsed(164, map[int]string{164: format}) {
+			t.Errorf("%s not read as a duration", format)
+		}
+	}
+}
+
+func TestGoogleOfficeUnpackedLimit(t *testing.T) {
+	book := officeBook(`<c t="inlineStr"><is><t>kept</t></is></c>`, map[string]string{
+		"xl/workbook.xml":            `<workbook><sheets><sheet name="S" id="rId1"/><sheet name="Big" id="rId2"/></sheets></workbook>`,
+		"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="s.xml"/><Relationship Id="rId2" Target="big.xml"/></Relationships>`,
+		"xl/big.xml":                 "<worksheet>" + strings.Repeat("<row/>", googleOfficePartMaxBytes/6+1) + "</worksheet>",
+	})
+	got, err := officeRead(t, book, sheetText)
+	if !errors.Is(err, errOfficeUnpacked) || !strings.Contains(got, "kept") {
+		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+func TestGoogleOfficeTextBox(t *testing.T) {
+	got, err := officeRead(t, map[string]string{"word/document.xml": `<d xmlns:mc="m"><p><mc:AlternateContent>
+		<mc:Choice><txbxContent><p><t>boxed</t></p></txbxContent></mc:Choice>
+		<mc:Fallback><txbxContent><p><t>boxed</t></p></txbxContent></mc:Fallback></mc:AlternateContent></p></d>`}, wordText)
+	if err != nil || strings.Count(got, "boxed") != 1 {
+		t.Errorf("got %q, %v", got, err)
 	}
 }
