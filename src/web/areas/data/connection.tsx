@@ -267,6 +267,10 @@ function details(
             : "Read for this month and the one before; earlier months kept",
       },
       {
+        label: "Monthly invoices",
+        value: config.metaAds.monthlyInvoices ? "Read" : "Not read",
+      },
+      {
         label: "Breakdowns",
         value:
           (config.metaAds.breakdowns || [])
