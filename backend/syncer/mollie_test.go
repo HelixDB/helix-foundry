@@ -48,7 +48,7 @@ func TestMollieReplaysNewAndRecentPayments(t *testing.T) {
 	}))
 	defer server.Close()
 	f := newFixture(t, "http://unused", "mollie", `{}`, plan{code: "pro"})
-	f.store.connectors["conn-1"].ExcludedTables = []string{"captures", "chargebacks", "payment_methods", "profiles"}
+	f.store.connectors["conn-1"].ExcludedTables = []string{"captures", "chargebacks"}
 	endpoints := connector.DefaultEndpoints()
 	endpoints.Mollie = server.URL + "/v2"
 	f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})

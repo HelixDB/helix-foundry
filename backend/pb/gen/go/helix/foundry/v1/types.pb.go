@@ -8643,7 +8643,7 @@ type ConnectorConfig_Clay struct {
 }
 
 type ConnectorConfig_TripleWhale struct {
-	// 45 and 46 are taken by kinds that have yet to land.
+	// 45 is taken by a kind that has yet to land.
 	TripleWhale *TripleWhaleConnectorConfig `protobuf:"bytes,47,opt,name=triple_whale,json=tripleWhale,proto3,oneof"`
 }
 

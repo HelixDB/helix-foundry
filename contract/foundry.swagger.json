@@ -11218,7 +11218,7 @@
         },
         "tripleWhale": {
           "$ref": "#/definitions/v1TripleWhaleConnectorConfig",
-          "description": "45 and 46 are taken by kinds that have yet to land."
+          "description": "45 is taken by a kind that has yet to land."
         },
         "rest": {
           "$ref": "#/definitions/v1RESTConnectorConfig"

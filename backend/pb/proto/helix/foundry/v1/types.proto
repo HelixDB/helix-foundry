@@ -1053,7 +1053,7 @@ message ConnectorConfig {
     DealhubConnectorConfig dealhub = 42;
     ApolloConnectorConfig apollo = 43;
     ClayConnectorConfig clay = 44;
-    // 45 and 46 are taken by kinds that have yet to land.
+    // 45 is taken by a kind that has yet to land.
     TripleWhaleConnectorConfig triple_whale = 47;
     RESTConnectorConfig rest = 48;
     MollieConnectorConfig mollie = 46;
