@@ -661,20 +661,23 @@ func waitPins(t *testing.T, c *SnapshotCache, n int) {
 
 // A retry that cannot read one of its pinned tables says which.
 func TestPinnedReadFailureNamesTable(t *testing.T) {
-	cache, snapshots, tables := newCacheFixture(t, 1, 1<<20)
+	cache, snapshots, tables := newCacheFixture(t, 2, 1<<20)
 	ctx := context.Background()
 	_, pins, err := cache.Pinned(ctx, "ws-1", tables, nil, nil, nil, func([]model.FoundryLoadSource) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	cache.WorkDir = t.TempDir() // the retry's worker holds no copy
-	snapshots.fail.Store(1)
+	if _, _, err = cache.Pinned(ctx, "ws-1", tables[:1], nil, nil, pins[:1], nil); err != nil {
+		t.Fatal(err)
+	}
+	snapshots.fail.Store(1) // only the second table's download is left
 	_, _, err = cache.Pinned(ctx, "ws-1", tables, nil, nil, pins, nil)
 	var failure *ontologygen.Failure
 	if !errors.As(err, &failure) || failure.Permanent {
 		t.Fatalf("err = %v, want a retryable failure", err)
 	}
-	want := "could not read the synced data of " + strconv.Quote(TableDisplayName("Stripe", "t0")) + "; Helix will retry"
+	want := "could not read the synced data of " + strconv.Quote(TableDisplayName("Stripe", "t1")) + "; Helix will retry"
 	if failure.Message != want {
 		t.Fatalf("message = %q, want %q", failure.Message, want)
 	}
