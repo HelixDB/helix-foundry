@@ -133,9 +133,9 @@ func officePart(z *zip.Reader, name string, each func(*xml.Decoder, xml.Token) e
 
 // wordText writes a paragraph a line, and a table row's cells on one line.
 func wordText(z *zip.Reader, out *officeOutput) error {
-	var cells []string
+	var rows [][]string // the cells of the open rows, a nested table's last
+	var outer []string  // the text of the open cells around the current one
 	var line strings.Builder
-	depth := 0 // of tables' cells
 	return officePart(z, "word/document.xml", func(d *xml.Decoder, token xml.Token) error {
 		switch t := token.(type) {
 		case xml.StartElement:
@@ -150,8 +150,11 @@ func wordText(z *zip.Reader, out *officeOutput) error {
 				return d.Skip()
 			case "tab", "br":
 				line.WriteByte(' ')
+			case "tr":
+				rows = append(rows, nil)
 			case "tc":
-				depth++
+				outer = append(outer, line.String())
+				line.Reset()
 			}
 			if line.Len() > googleOfficeMaxBytes {
 				return errOfficeFull
@@ -159,7 +162,7 @@ func wordText(z *zip.Reader, out *officeOutput) error {
 		case xml.EndElement:
 			switch t.Name.Local {
 			case "p":
-				if depth > 0 {
+				if len(outer) > 0 {
 					line.WriteByte(' ')
 					return nil
 				}
@@ -167,12 +170,17 @@ func wordText(z *zip.Reader, out *officeOutput) error {
 				line.Reset()
 				return out.write(s + "\n")
 			case "tc":
-				depth--
-				cells = append(cells, strings.TrimSpace(line.String()))
+				rows[len(rows)-1] = append(rows[len(rows)-1], strings.TrimSpace(line.String()))
 				line.Reset()
+				line.WriteString(outer[len(outer)-1])
+				outer = outer[:len(outer)-1]
 			case "tr":
-				s := strings.Join(cells, " | ")
-				cells = nil
+				s := strings.Join(rows[len(rows)-1], " | ")
+				rows = rows[:len(rows)-1]
+				if len(outer) > 0 { // a nested table's row stays in its cell
+					line.WriteString(s + " ")
+					return nil
+				}
 				return out.write(s + "\n")
 			}
 		}
@@ -294,18 +302,29 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 			return "FALSE"
 		case "", "n":
 			n, err := strconv.ParseFloat(c.Value, 64)
-			if err != nil || c.Style < 0 || c.Style >= len(styles) || !officeDate(styles[c.Style], formats) || n < 0 || n > 2958465 {
+			if err != nil || c.Style < 0 || c.Style >= len(styles) || n < 0 || n > 2958465 {
+				break
+			}
+			if officeElapsed(styles[c.Style], formats) {
+				s := int64(math.Round(n * 86400))
+				return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
+			}
+			if !officeDate(styles[c.Style], formats) {
 				break
 			}
 			days, part := math.Modf(n)
-			at := epoch.AddDate(0, 0, int(days)).Add(time.Duration(part * float64(24*time.Hour))).Round(time.Minute)
+			at := epoch.AddDate(0, 0, int(days)).Add(time.Duration(part * float64(24*time.Hour))).Round(time.Second)
+			clock := "15:04"
+			if at.Second() != 0 {
+				clock = "15:04:05"
+			}
 			switch {
 			case days == 0:
-				return at.Format("15:04")
+				return at.Format(clock)
 			case part == 0:
 				return at.Format(time.DateOnly)
 			}
-			return at.Format("2006-01-02 15:04")
+			return at.Format(time.DateOnly + " " + clock)
 		}
 		return c.Value
 	}
@@ -314,6 +333,7 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 			return err
 		}
 		var cells []string
+		size := 0 // of the row's text so far, checked before the row is joined
 		if err := officePart(z, targets[sheet[1]], func(d *xml.Decoder, token xml.Token) error {
 			switch t := token.(type) {
 			case xml.StartElement:
@@ -337,13 +357,20 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 				if len(cells) >= googleSheetColumns {
 					return errOfficeFull
 				}
-				cells = append(cells, strings.Join(strings.Fields(value(c)), " "))
+				text := strings.Join(strings.Fields(value(c)), " ")
+				if size += len(text) + len(" | "); out.text.Len()+size > googleOfficeMaxBytes {
+					return errOfficeFull
+				}
+				cells = append(cells, text)
 			case xml.EndElement:
 				if t.Name.Local != "row" {
 					return nil
 				}
-				line := strings.TrimRight(strings.Join(cells, " | "), " |")
-				cells = cells[:0]
+				for len(cells) > 0 && cells[len(cells)-1] == "" {
+					cells = cells[:len(cells)-1]
+				}
+				line := strings.Join(cells, " | ")
+				cells, size = cells[:0], 0
 				if line != "" {
 					return out.write(line + "\n")
 				}
@@ -354,6 +381,12 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 		}
 	}
 	return nil
+}
+
+// officeElapsed reports a number format that shows a duration, as [h]:mm:ss.
+func officeElapsed(id int, formats map[int]string) bool {
+	f := strings.ToLower(formats[id])
+	return id == 46 || strings.Contains(f, "[h") || strings.Contains(f, "[m") || strings.Contains(f, "[s")
 }
 
 // officeDate reports a number format that shows a date or time: a built-in

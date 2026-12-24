@@ -978,10 +978,10 @@ func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *g
 		doc.stream = googleDocsStream.Name
 	case f["mimeType"] == googlePDFType:
 		doc.stream = googlePDFsStream.Name
+	case googleOffice(f): // by its type, whatever its name ends in
+		doc.stream = googleOfficeStream.Name
 	case googleTranscript(f):
 		doc.stream = googleTranscriptsStream.Name
-	case googleOffice(f):
-		doc.stream = googleOfficeStream.Name
 	default:
 		return row, nil, nil
 	}
