@@ -1056,7 +1056,7 @@ message ConnectorConfig {
     // 45 and 46 are taken by kinds that have yet to land.
     TripleWhaleConnectorConfig triple_whale = 47;
     RESTConnectorConfig rest = 48;
-    MollieConnectorConfig mollie = 45;
+    MollieConnectorConfig mollie = 46;
   }
   // Tables the connector leaves out, for a kind whose settings don't choose
   // tables (one with `tables` chooses them there) and that Helix reads (not
