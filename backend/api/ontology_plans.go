@@ -953,7 +953,7 @@ func (s *Service) AdviseOntologyPlan(ctx context.Context, req *foundryv1.AdviseO
 		s.deps.Cfg.Foundry.Ontology.PlanAdvice); err != nil {
 		return oneDraft, nil
 	}
-	advice, cost, failure := llm.CallTool(ctx, m.binding, researchRequest(system, user, companyresearch.AdviceTool, companyresearch.AdviceToolDescription,
+	advice, cost, failure := llm.CallTool(ctx, m.binding, m.request(system, user, companyresearch.AdviceTool, companyresearch.AdviceToolDescription,
 		companyresearch.AdviceSchema, companyresearch.AdviceMaxOutput), companyresearch.AdviceTool, researchCalls, researchRetryWait,
 		companyresearch.ParseAdvice)
 	_ = s.finishResearch(ctx, row, nil, cost, failure)

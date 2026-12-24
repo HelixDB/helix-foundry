@@ -141,7 +141,7 @@ func (s *suggester) write(ctx context.Context, row *model.FoundryAutomationSugge
 	}
 	system, user := suggest.Prompt(in)
 	req := llm.Request{
-		System: system, MaxOutput: suggest.MaxOutputTokens,
+		System: system, MaxOutput: binding.Room(suggest.MaxOutputTokens),
 		Messages: []llm.Message{{Role: llm.User, Content: []llm.Block{llm.Text{Text: user}}}},
 		Tools:    []llm.Tool{{Name: suggest.ToolName, Description: suggest.ToolDescription, InputSchema: suggest.ToolSchema}},
 	}
@@ -152,7 +152,7 @@ func (s *suggester) write(ctx context.Context, row *model.FoundryAutomationSugge
 		return
 	}
 	prompt := int64((len(system)+len(user)+len(suggest.ToolSchema))/charsPerToken + 1)
-	worst := suggestionCalls * binding.Pricer.Micros(llm.Usage{In: prompt, Out: suggest.MaxOutputTokens})
+	worst := suggestionCalls * binding.Pricer.Micros(llm.Usage{In: prompt, Out: int64(req.MaxOutput)})
 	if spent+worst > s.monthly {
 		s.finish(ctx, row, model.FoundryAutomationSuggestionsEnd{Failure: "Founder's monthly budget is spent"})
 		return

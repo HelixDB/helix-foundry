@@ -164,7 +164,7 @@ func DeepPages(ctx context.Context, resolver *ai.Resolver, catalog *ai.Catalog, 
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", read.ErrNoDeepModel, err)
 	}
-	return read.ModelPages{Model: binding.Model, Pricer: binding.Pricer, MaxOutput: maxOutput}, nil
+	return read.ModelPages{Model: binding.Model, Pricer: binding.Pricer, MaxOutput: binding.Room(maxOutput)}, nil
 }
 
 func (t *Task) Name() string { return Name }
