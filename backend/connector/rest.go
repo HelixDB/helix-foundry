@@ -64,12 +64,13 @@ var (
 // restSettings are a declarative read from one HTTPS origin. Authentication
 // goes in Source.Secret, never in the definition.
 type restSettings struct {
-	URL          string      `json:"url"`
-	Auth         string      `json:"auth"`
-	Root         restStream  `json:"root"`
-	Child        *restStream `json:"child,omitempty"`
-	Window       *restWindow `json:"window,omitempty"`
-	RequestLimit int         `json:"request_limit,omitempty"`
+	URL          string         `json:"url"`
+	Auth         string         `json:"auth"`
+	Signature    *restSignature `json:"signature,omitempty"`
+	Root         restStream     `json:"root"`
+	Child        *restStream    `json:"child,omitempty"`
+	Window       *restWindow    `json:"window,omitempty"`
+	RequestLimit int            `json:"request_limit,omitempty"`
 	// AllowEmpty takes a root with no rows as the answer. Otherwise it is
 	// refused, since some APIs answer a credential that lost its scope so.
 	AllowEmpty bool `json:"allow_empty,omitempty"`
@@ -135,8 +136,11 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 		return s, invalid("REST definition field url must be an HTTPS origin without a path, query or credentials")
 	}
 	s.URL = "https://" + strings.ToLower(u.Host)
-	if s.Auth != "bearer" && s.Auth != "basic" {
-		return s, invalid("REST definition field auth must be bearer or basic")
+	if s.Auth != "bearer" && s.Auth != "basic" && s.Auth != "hmac_sha256" {
+		return s, invalid("REST definition field auth must be bearer, basic or hmac_sha256")
+	}
+	if (s.Auth == "hmac_sha256") != (s.Signature != nil) || s.Signature != nil && !s.Signature.valid() {
+		return s, invalid("REST definition field signature goes with auth hmac_sha256 and needs three different header names: key_header, timestamp_header and signature_header")
 	}
 	if s.RequestLimit < 0 || s.RequestLimit > restMaxPageBudget {
 		return s, invalid("REST request_limit must not exceed %d pages", restMaxPageBudget)
@@ -398,9 +402,9 @@ func (*restKind) Prepare(src Source) (json.RawMessage, error) {
 	}
 	user, _, basic := strings.Cut(src.Secret, ":")
 	if src.Secret == "" || len(src.Secret) > 4096 || strings.ContainsFunc(src.Secret, unicode.IsControl) ||
-		s.Auth == "basic" && (!basic || user == "") ||
+		(s.Auth == "basic" || s.Auth == "hmac_sha256") && (!basic || user == "") ||
 		s.Auth == "bearer" && strings.ContainsFunc(src.Secret, unicode.IsSpace) {
-		return nil, invalid("enter a read-only bearer token or a basic username:password credential")
+		return nil, invalid("enter a read-only bearer token, a basic username:password credential or a signing key:secret")
 	}
 	return settings, nil
 }
@@ -871,10 +875,17 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 			req.Header.Set("Content-Type", "application/json")
 			readOnly(req)
 		}
-		if r.settings.Auth == "basic" {
+		switch r.settings.Auth {
+		case "basic":
 			user, password, _ := strings.Cut(r.src.Secret, ":")
 			req.SetBasicAuth(user, password)
-		} else {
+		case "hmac_sha256":
+			var signed []byte
+			if method == http.MethodPost {
+				signed = body
+			}
+			r.settings.Signature.sign(req, signed, r.src.Secret, time.Now())
+		default:
 			req.Header.Set("Authorization", "Bearer "+r.src.Secret)
 		}
 		return req, nil

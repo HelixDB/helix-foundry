@@ -139,7 +139,7 @@ func TestRESTNamesTheFieldToFix(t *testing.T) {
 		`{"url":"https://rows.example","auth":"bearer","root":{"name":91.25}}`:                                                           "field root.name must be text",
 		`{"url":"https://rows.example","auth":"bearer","root":{"nmae":"pasted-secret"}}`:                                                 `unknown field "nmae"`,
 		`{"url":"https://pasted-secret@rows.example"}`:                                                                                   "field url must be an HTTPS origin",
-		`{"url":"https://rows.example","auth":"pasted-secret"}`:                                                                          "field auth must be bearer or basic",
+		`{"url":"https://rows.example","auth":"pasted-secret"}`:                                                                          "field auth must be bearer, basic or hmac_sha256",
 		`{"url":"https://rows.example","auth":"bearer","root":{"name":"t","path":"/t","key":["id"],"pagination":{"page_param":"page"}}}`: "field root.pagination needs one complete",
 	} {
 		_, err := kind.Prepare(Source{Settings: json.RawMessage(definition), Secret: "synthetic-read-key"})

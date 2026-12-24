@@ -2254,7 +2254,7 @@ export function ConnectionForm({
                 placeholder={
                   secretHint && !restMoved
                     ? "Leave blank to keep the stored credential"
-                    : "Bearer token or username:password"
+                    : "Token, username:password or key:secret"
                 }
                 {...keyFocus}
                 value={form.apiKey}
