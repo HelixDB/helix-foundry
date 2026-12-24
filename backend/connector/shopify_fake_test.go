@@ -73,10 +73,11 @@ type shopifyStore struct {
 	deniedPayments bool
 	// purchaseOrders are the pages of purchase orders, purchaseLines the
 	// second page of an order's lines.
-	purchaseOrders  []string
-	purchaseLines   string
-	deniedPurchases bool
-	customer        string // the probe's customer node, JSON; "" for none
+	purchaseOrders     []string
+	purchaseLines      string
+	deniedPurchases    bool
+	forbiddenPurchases bool
+	customer           string // the probe's customer node, JSON; "" for none
 
 	// bulk are each read's file, full and changed (a read with a filter);
 	// ends how each of its next reads ends (COMPLETED once they run out),
@@ -168,8 +169,7 @@ func (s *shopifyStore) graphql(w http.ResponseWriter, r *http.Request) {
 	}
 	q := body.Query
 	s.queries = append(s.queries, q)
-	purchases := strings.Contains(q, "PurchaseOrder") || strings.Contains(q, "inventoryPurchaseOrders")
-	if purchases != strings.Contains(r.URL.Path, shopifyPurchaseVersion) {
+	if strings.Contains(q, "PurchaseOrder") != strings.Contains(r.URL.Path, shopifyPurchaseVersion) {
 		s.t.Errorf("%s asked of %s", q, r.URL.Path)
 	}
 	w.Header().Set("X-Shopify-API-Version", strings.Split(r.URL.Path, "/")[3])
@@ -230,6 +230,8 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 			return `{"customers":{"edges":[]}}`, ""
 		}
 		return `{"customers":{"edges":[{"node":` + s.customer + `}]}}`, ""
+	case s.forbiddenPurchases && strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
+		return `null`, `[{"message":"Access denied","extensions":{"code":"ACCESS_DENIED"}}]`
 	case s.deniedPurchases && strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
 		return `null`, `[{"message":"Field 'inventoryPurchaseOrders' doesn't exist on type 'QueryRoot'","extensions":{"code":"undefinedField"}}]`
 	case strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
@@ -244,6 +246,9 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		}
 		return s.purchaseOrders[page], ""
 	case strings.HasPrefix(q, "query PurchaseOrderLines("):
+		if vars["id"] != "gid://shopify/InventoryPurchaseOrder/801" || vars["after"] != "l" {
+			s.t.Errorf("order lines asked with %v", vars)
+		}
 		return s.purchaseLines, ""
 	case strings.HasPrefix(q, "query Probe"):
 		field := strings.Fields(strings.TrimPrefix(q, "query Probe { "))[0]

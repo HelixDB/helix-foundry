@@ -1396,18 +1396,19 @@ func TestShopifyBulkOff(t *testing.T) {
 
 func TestShopifyPurchaseOrdersUnavailable(t *testing.T) {
 	for name, c := range map[string]struct {
-		denied bool
-		scopes []string
-		reason string
+		denied, forbidden bool
+		scopes            []string
+		reason            string
 	}{
-		"an API without them": {true, shopifyAllScopes, shopifyNoPurchaseOrders},
-		"no scope": {false, slices.DeleteFunc(slices.Clone(shopifyAllScopes), func(s string) bool {
+		"an API without them": {true, false, shopifyAllScopes, shopifyNoPurchaseOrders},
+		"a user without them": {false, true, shopifyAllScopes, shopifyNoPurchaseOrders},
+		"no scope": {false, false, slices.DeleteFunc(slices.Clone(shopifyAllScopes), func(s string) bool {
 			return s == "read_inventory_purchase_orders"
 		}), shopifyLacks("read_inventory_purchase_orders")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := shopifyFullStore(t)
-			s.deniedPurchases, s.scopes = c.denied, c.scopes
+			s.deniedPurchases, s.forbiddenPurchases, s.scopes = c.denied, c.forbidden, c.scopes
 			d, err := shopifyTestKind(t, s).Discover(t.Context(), shopifySource(s))
 			if err != nil {
 				t.Fatal(err)
