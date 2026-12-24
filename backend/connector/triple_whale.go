@@ -327,7 +327,8 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 		func(table string) bool { return staged[table] != nil && !staged[table].over() }); err != nil {
 		return err
 	}
-	if c.campaignErr != nil {
+	facts := staged["campaign_daily"]
+	if c.campaignErr != nil || facts != nil && facts.over() {
 		// campaign_daily keeps its last snapshot; campaign_days says no day of
 		// this sync was loaded, so none reads as zero.
 		if stage := staged["campaign_days"]; stage != nil {
@@ -345,7 +346,8 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 				}
 			}
 		}
-		if w := writers["campaign_daily"]; w != nil {
+		// Over its limit, campaign_daily's writer reports that itself.
+		if w := writers["campaign_daily"]; w != nil && c.campaignErr != nil {
 			failer, ok := w.(TableFailer)
 			if !ok {
 				return c.campaignErr
@@ -440,19 +442,23 @@ func (c *tripleWhaleClient) readRange(ctx context.Context, first, until time.Tim
 				return err
 			}
 		}
-		for day := start; day.Before(next) && c.campaignErr == nil && (wanted("campaign_daily") || wanted("campaign_days")); day = day.AddDate(0, 0, 1) {
-			err := c.readCampaignDay(ctx, day.Format(time.DateOnly), write, wanted)
-			var auth *AuthError
-			var limited *RateLimitError
-			switch {
-			case ctx.Err() != nil:
-				return ctx.Err()
-			case errors.As(err, &auth) || errors.As(err, &limited):
-				return err
-			}
-			c.campaignErr = err
-		}
 		start = next
+	}
+	// Only now, so a campaign report's rate limit costs no other table.
+	for day := first; day.Before(until) && (wanted("campaign_daily") || wanted("campaign_days")); day = day.AddDate(0, 0, 1) {
+		err := c.readCampaignDay(ctx, day.Format(time.DateOnly), write, wanted)
+		if err == nil {
+			continue
+		}
+		var auth *AuthError
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case errors.As(err, &auth):
+			return err
+		}
+		c.campaignErr = err
+		break
 	}
 	return ctx.Err()
 }

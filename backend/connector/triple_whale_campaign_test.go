@@ -79,8 +79,6 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 		switch scenario {
 		case "empty":
 			fmt.Fprint(w, "[]")
-		case "truncated":
-			fmt.Fprint(w, `[{"day":"2026-01-02","channel":"facebook-ads","account_id":"act_42","campaign_id":1,"spend":1,"impressions":2,"clicks":0}]`)
 		default:
 			secondID, clicks, clickRows, channel, spend := "2", "0", "1", "facebook-ads", "42.125"
 			switch scenario {
@@ -118,9 +116,26 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 	if !slices.Equal(table.PrimaryKey, []string{"shop_id", "day", "channel", "account_id", "campaign_id"}) {
 		t.Fatalf("wrong campaign key: %v", table.PrimaryKey)
 	}
+	// campaign_daily over its table limit keeps its last read, so no day is loaded.
+	t.Run("over the table limit", func(t *testing.T) {
+		scenario = "ok"
+		src := Source{Settings: json.RawMessage(`{"shop_id":"test.example","currency":"EUR","timezone":"UTC","history_start":"2026-01-02"}`), Secret: "fake-key"}
+		src.Limits.MaxRows = 1
+		var rows, coverage whaleRows
+		if err := k.read(context.Background(), src, time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), 0,
+			map[string]RowWriter{table.Name: &rows, "campaign_days": &coverage}); err != nil {
+			t.Fatal(err)
+		}
+		wantRejected(t, coverage, day)
+	})
 	for _, name := range []string{"ok", "EUR tolerance", "relative EUR tolerance", "non-EUR rounding", "non-EUR mismatch", "empty", "missing control", "source rows", "spend", "impressions", "clicks", "truncated", "duplicate", "unknown channel", "missing ID", "null metric", "partial null metric", "fractional count", "control HTTP 400", "grouped HTTP 400"} {
 		t.Run(name, func(t *testing.T) {
 			scenario = name
+			if name == "truncated" {
+				saved := tripleWhalePage
+				tripleWhalePage = 2
+				defer func() { tripleWhalePage = saved }()
+			}
 			currency, spend := "EUR", "42.125000000"
 			if strings.HasPrefix(name, "non-EUR") {
 				currency = "USD"
@@ -162,28 +177,52 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 	}
 }
 
+// Whatever stops the campaign report on a later day, spend and attribution
+// load and every day is marked rejected.
 func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
-	f := &fakeWhale{rows: map[string][]string{"First Click": {whaleTouch("2026-01-31", "o1", "a", "10.00", "1")}},
-		before: func(w http.ResponseWriter, r whaleRequest) bool {
-			if strings.Contains(r.Query, " FROM ads_table ") {
-				w.WriteHeader(http.StatusBadRequest)
+	for _, status := range []int{http.StatusBadRequest, http.StatusTooManyRequests} {
+		f := &fakeWhale{rows: map[string][]string{
+			"":            {whaleSpend("2026-01-31", "facebook-ads", "1", "5")},
+			"First Click": {whaleTouch("2026-01-31", "o1", "a", "10.00", "1")}},
+			before: func(w http.ResponseWriter, r whaleRequest) bool {
+				if !strings.Contains(r.Query, " FROM ads_table ") {
+					return false
+				}
+				switch {
+				case r.Period.StartDate == "2026-01-31":
+					w.Header().Set("Retry-After", "3600")
+					w.WriteHeader(status)
+				case strings.Contains(r.Query, "GROUP BY"):
+					fmt.Fprint(w, "[]")
+				default:
+					fmt.Fprint(w, `[{"source_rows":0,"spend":0,"impressions":0,"clicks":0,"spend_rows":0,"impression_rows":0,"click_rows":0}]`)
+				}
 				return true
-			}
-			return false
-		}}
-	k := f.kind(t)
-	var spend, attribution whaleRows
-	campaigns, days := &failedWhaleRows{}, &failedWhaleRows{}
-	err := k.read(context.Background(), whaleSource("2026-01-31"), time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), 0,
-		map[string]RowWriter{"daily_spend": &spend, "order_attribution": &attribution, "campaign_daily": campaigns, "campaign_days": days})
-	if err != nil || len(attribution) != 1 {
-		t.Fatalf("base tables: %d rows, %v", len(attribution), err)
+			}}
+		var spend, attribution whaleRows
+		campaigns, days := &failedWhaleRows{}, &failedWhaleRows{}
+		err := f.kind(t).read(context.Background(), whaleSource("2026-01-30"), time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), 0,
+			map[string]RowWriter{"daily_spend": &spend, "order_attribution": &attribution, "campaign_daily": campaigns, "campaign_days": days})
+		if err != nil || len(spend) != 1 || len(attribution) != 1 {
+			t.Fatalf("HTTP %d: base tables: %d and %d rows, %v", status, len(spend), len(attribution), err)
+		}
+		if campaigns.why == nil || len(campaigns.whaleRows) != 0 {
+			t.Errorf("HTTP %d: campaign_daily: why %v, %d rows", status, campaigns.why, len(campaigns.whaleRows))
+		}
+		wantRejected(t, days.whaleRows, "2026-01-30", "2026-01-31")
 	}
-	if campaigns.why == nil || !strings.Contains(campaigns.why.Error(), "HTTP 400") || len(campaigns.whaleRows) != 0 {
-		t.Errorf("campaign_daily: why %v, %d rows", campaigns.why, len(campaigns.whaleRows))
+}
+
+func wantRejected(t *testing.T, rows whaleRows, days ...string) {
+	t.Helper()
+	var got []string
+	for _, row := range rows {
+		if row["status"] == "rejected" {
+			got = append(got, row["day"].(string))
+		}
 	}
-	if days.why != nil || len(days.whaleRows) != 1 || days.whaleRows[0]["day"] != "2026-01-31" || days.whaleRows[0]["status"] != "rejected" {
-		t.Errorf("campaign_days: why %v, %v", days.why, days.whaleRows)
+	if len(rows) != len(days) || !slices.Equal(got, days) {
+		t.Errorf("campaign_days = %v, want %v rejected", rows, days)
 	}
 }
 
