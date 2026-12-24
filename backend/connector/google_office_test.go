@@ -135,3 +135,24 @@ func TestGoogleOfficeWideRow(t *testing.T) {
 		t.Errorf("allocated %d MiB", got>>20)
 	}
 }
+
+// A cell outside a row or tables nested past the limit make the file damaged, and a quoted
+// "[hours]" is a label, not a duration.
+func TestGoogleOfficeDamaged(t *testing.T) {
+	for name, body := range map[string]string{
+		"cell outside a row": `<d><tc><p><t>x</t></p></tc></d>`,
+		"deep tables":        `<d>` + strings.Repeat(`<tbl><tr><tc>`, 40) + strings.Repeat(`</tc></tr></tbl>`, 40) + `</d>`,
+	} {
+		book := officeZip(t, map[string]string{"word/document.xml": body})
+		z, err := zip.NewReader(strings.NewReader(book), int64(len(book)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := wordText(z, &officeOutput{}); err == nil {
+			t.Errorf("%s: read without an error", name)
+		}
+	}
+	if officeElapsed(164, map[int]string{164: `0" [hours]"`}) || !officeElapsed(164, map[int]string{164: `[hh]:mm`}) {
+		t.Error("elapsed formats")
+	}
+}

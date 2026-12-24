@@ -25,6 +25,8 @@ const (
 	googleOfficeMaxBytes = 10 << 20
 	// googleOfficePartMaxBytes bounds one unpacked part of a file.
 	googleOfficePartMaxBytes = 64 << 20
+	// googleWordTableDepth is the deepest tables in a Word file are read.
+	googleWordTableDepth = 16
 	// googleSheetColumns is the most columns a sheet can have.
 	googleSheetColumns = 16384
 )
@@ -153,6 +155,10 @@ func wordText(z *zip.Reader, out *officeOutput) error {
 			case "tr":
 				rows = append(rows, nil)
 			case "tc":
+				// Each level keeps a copy of its cells' text.
+				if len(outer) >= googleWordTableDepth {
+					return errors.New("google: the file's tables are nested too deep")
+				}
 				outer = append(outer, line.String())
 				line.Reset()
 			}
@@ -170,12 +176,16 @@ func wordText(z *zip.Reader, out *officeOutput) error {
 				line.Reset()
 				return out.write(s + "\n")
 			case "tc":
+				if len(rows) == 0 {
+					return errors.New("google: a table cell outside a row")
+				}
 				rows[len(rows)-1] = append(rows[len(rows)-1], strings.TrimSpace(line.String()))
 				line.Reset()
 				line.WriteString(outer[len(outer)-1])
 				outer = outer[:len(outer)-1]
 			case "tr":
 				s := strings.Join(rows[len(rows)-1], " | ")
+				rows[len(rows)-1] = nil
 				rows = rows[:len(rows)-1]
 				if len(outer) > 0 { // a nested table's row stays in its cell
 					line.WriteString(s + " ")
@@ -385,7 +395,13 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 
 // officeElapsed reports a number format that shows a duration, as [h]:mm:ss.
 func officeElapsed(id int, formats map[int]string) bool {
-	f := strings.ToLower(formats[id])
+	var bare strings.Builder // the format without its quoted literals
+	for i, part := range strings.Split(strings.ToLower(formats[id]), `"`) {
+		if i%2 == 0 {
+			bare.WriteString(part)
+		}
+	}
+	f := bare.String()
 	return id == 46 || strings.Contains(f, "[h") || strings.Contains(f, "[m") || strings.Contains(f, "[s")
 }
 
