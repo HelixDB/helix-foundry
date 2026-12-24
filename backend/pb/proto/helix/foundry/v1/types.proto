@@ -1006,6 +1006,9 @@ message TripleWhaleConnectorConfig {
   string timezone = 4;
   // The first shop day kept (YYYY-MM-DD); a year before today when empty.
   string history_start = 5;
+  // Also read spend, impressions and clicks by campaign and day, two
+  // requests a day of history at every sync.
+  bool campaigns = 6;
 }
 
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
