@@ -916,6 +916,11 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         at each sync; deletions show at the daily full read.
       </li>
       <li>
+        Archived bank accounts are synced too (status 0), but sevdesk’s list of
+        transactions leaves theirs out, so Foundry doesn’t have them: don’t read
+        bank transactions as complete history if you archived an account.
+      </li>
+      <li>
         Choose the tables to sync before you test, such as only vouchers and
         voucher positions: the test and syncs ask sevdesk for nothing else.
       </li>
