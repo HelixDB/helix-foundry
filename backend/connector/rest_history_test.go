@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -77,13 +78,14 @@ func TestRESTHistoryReadsEveryDayOnce(t *testing.T) {
 		if _, err := kind.SyncPass(context.Background(), src, []Table{{Name: "visits"}}, map[string]RowWriter{"visits": sink}, nil); err != nil {
 			t.Fatal(err)
 		}
-		want := 70
-		if empty >= 0 {
-			want = 40
+		var days []string
+		for i := range 70 {
+			if empty < 0 || i < 30 || i >= 60 {
+				days = append(days, time.Now().UTC().AddDate(0, 0, i-70).Format(time.DateOnly))
+			}
 		}
-		unique := slices.Compact(slices.Sorted(slices.Values(sink.dates)))
-		if *slices_ != 3 || len(sink.dates) != want || len(unique) != want || sink.kept {
-			t.Errorf("empty slice %d: %d requests, %d rows, %d days, kept older rows %v", empty, *slices_, len(sink.dates), len(unique), sink.kept)
+		if *slices_ != 3 || !slices.Equal(sink.dates, days) || sink.kept {
+			t.Errorf("empty slice %d: %d requests, days %v, kept older rows %v", empty, *slices_, sink.dates, sink.kept)
 		}
 	}
 }
@@ -107,8 +109,17 @@ func TestRESTHistoryFailsWhole(t *testing.T) {
 
 func TestRESTHistoryDefinition(t *testing.T) {
 	_, src, _ := restHistory(t, "date", func(int) int { return http.StatusOK })
-	if _, err := parseRESTSettings(src.Settings); err != nil {
-		t.Fatal(err)
+	// Yesterday is a completed day in every timezone, so also far east of UTC.
+	for _, zone := range []string{"Pacific/Kiritimati", "Pacific/Pago_Pago"} {
+		at, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		y := time.Now().In(at).AddDate(0, 0, -1).Format(time.DateOnly)
+		settings := regexp.MustCompile(`"history_start":"[^"]*"`).ReplaceAllString(string(src.Settings), `"history_start":"`+y+`","timezone":"`+zone+`"`)
+		if _, err := parseRESTSettings(json.RawMessage(settings)); err != nil {
+			t.Errorf("%s: %v", zone, err)
+		}
 	}
 	// Slices are told apart by the date, so the key must hold it.
 	_, other, _ := restHistory(t, "id", func(int) int { return http.StatusOK })
