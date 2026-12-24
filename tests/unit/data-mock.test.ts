@@ -1411,6 +1411,7 @@ describe("testing and creating", () => {
       list_members: "list_id+profile_id",
       campaign_message_stats: "campaign_message_id+send_channel",
       flow_message_daily: "flow_message_id+send_channel+date",
+      flow_message_monthly: "flow_message_id+send_channel+month",
       metric_daily: "metric_id+date",
       metric_channel_daily: "metric_id+date+channel",
       metric_message_monthly: "metric_id+message_id+month",
@@ -1439,6 +1440,7 @@ describe("testing and creating", () => {
       "segment_members: choose the segments whose members to read in the connection's settings",
       "campaign_message_stats: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
       "flow_message_daily: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
+      "flow_message_monthly: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
       "events: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
       "metric_channel_daily: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
     ]);

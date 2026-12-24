@@ -813,10 +813,10 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         variations, flows with their actions and messages, metrics, coupons and
         their codes, and the events of the metrics you choose (Placed Order
         unless you name others). It also reads statistics: each campaign
-        message’s, each flow message’s by day, each metric’s count and value by
-        day and by the channel it is attributed to, each message’s email metrics
-        and attributed orders by month (from two years back), and the chosen
-        segments’ membership by day.
+        message’s, each flow message’s by day and by month, each metric’s count
+        and value by day and by the channel it is attributed to, each message’s
+        email metrics and attributed orders by month (from two years back), and
+        the chosen segments’ membership by day.
       </li>
       <li>
         History starts two years back unless you pick a date, from 2012 on.

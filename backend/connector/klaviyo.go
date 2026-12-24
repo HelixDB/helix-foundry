@@ -232,6 +232,8 @@ func klaviyoRoute(path string) ([]klaviyoScope, klaviyoFamily) {
 		return []klaviyoScope{klaviyoFlows}, klaviyoFlowCalls
 	case "flow-series-reports":
 		return []klaviyoScope{klaviyoFlows}, klaviyoFlowReports
+	case "flow-values-reports":
+		return []klaviyoScope{klaviyoFlows}, klaviyoFlowReports
 	case "metrics":
 		return []klaviyoScope{klaviyoMetrics}, klaviyoMetricCalls
 	case "metric-aggregates":
@@ -351,6 +353,13 @@ var klaviyoTables = func() []klaviyoTable {
 		{"flow_message_daily", []string{"flow_message_id", "send_channel", "date"},
 			klaviyoColumns([]string{"flow_message_id", "send_channel", "date"}, append([]string{"flow_id"},
 				klaviyoNumbers(klaviyoStatistics)...)...), needs(klaviyoFlows),
+			[]ForeignKey{foreignKey("flow_message_id", "flow_messages", "id")}},
+		// The Flow Values report by calendar month in the account's time zone,
+		// each row with the window Klaviyo computed it over: a window's
+		// uniques are its own, never a sum of flow_message_daily's.
+		{"flow_message_monthly", []string{"flow_message_id", "send_channel", "month"},
+			klaviyoColumns([]string{"flow_message_id", "send_channel", "month"}, append([]string{"flow_id", "window_start",
+				"window_end", "conversion_metric_id"}, klaviyoNumbers(klaviyoStatistics)...)...), needs(klaviyoFlows),
 			[]ForeignKey{foreignKey("flow_message_id", "flow_messages", "id")}},
 		{"metrics", id, klaviyoColumns(id, "name", "integration_name", "integration_category", "metric_type", "created",
 			"updated"), needs(klaviyoMetrics), nil},
@@ -663,6 +672,9 @@ func (k *klaviyoKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	return d, nil
 }
 
+// klaviyoConversionTables are the reports that need a conversion metric.
+var klaviyoConversionTables = []string{"campaign_message_stats", "flow_message_daily", "flow_message_monthly"}
+
 // klaviyoReasons are why tables can't be read, by name: a scope the key
 // lacks, or a choice the settings need.
 func klaviyoReasons(readable map[klaviyoScope]bool, s KlaviyoSettings) map[string]string {
@@ -679,9 +691,9 @@ func klaviyoReasons(readable map[klaviyoScope]bool, s KlaviyoSettings) map[strin
 		case t.name == "events" && len(s.EventMetricIDs) == 0,
 			t.name == "metric_channel_daily" && len(klaviyoChannelMetrics(s)) == 0:
 			out[t.name] = "this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings"
-		case (t.name == "campaign_message_stats" || t.name == "flow_message_daily") && s.ConversionMetricID == "" && !readable[klaviyoMetrics]:
+		case (slices.Contains(klaviyoConversionTables, t.name)) && s.ConversionMetricID == "" && !readable[klaviyoMetrics]:
 			out[t.name] = "the key lacks Read access to Metrics (metrics:read), which finds the reports' conversion metric"
-		case (t.name == "campaign_message_stats" || t.name == "flow_message_daily") && s.ConversionMetricID == "":
+		case (slices.Contains(klaviyoConversionTables, t.name)) && s.ConversionMetricID == "":
 			out[t.name] = "this account has no Placed Order metric; choose a conversion metric in the connection's settings"
 		}
 	}
@@ -783,6 +795,8 @@ type klaviyoExtra struct {
 var klaviyoExtras = []klaviyoExtra{
 	{"metric_channel_daily", klaviyoReportEvery, 1000},
 	{"metric_message_monthly", klaviyoReportEvery, 1000},
+	// One report a month of history, of the account's 225 a day.
+	{"flow_message_monthly", 24 * time.Hour, 100},
 	{"coupons", klaviyoReportEvery, 3000},
 	{"coupon_codes", 24 * time.Hour, 3000},
 }
@@ -960,6 +974,8 @@ func (r klaviyoRead) full(ctx context.Context, table string) error {
 		return r.metricChannelDaily(ctx)
 	case "metric_message_monthly":
 		return r.messageMonthly(ctx)
+	case "flow_message_monthly":
+		return r.flowMonthly(ctx)
 	case "coupons":
 		return r.coupons(ctx, func(c klaviyoResource) error { return r.put("coupons", klaviyoCouponRow(c)) })
 	case "coupon_codes":
@@ -1272,6 +1288,14 @@ func klaviyoTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:0
 // klaviyoDay is a day as a report's timeframe or an aggregate's filter
 // takes it: its midnight, read in the account's time zone.
 func klaviyoDay(day time.Time) string { return day.Format("2006-01-02T00:00:00") }
+
+// klaviyoLater is the later of a and b.
+func klaviyoLater(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
 
 // klaviyoZone is the account's time zone, which Klaviyo reads its days and
 // months in (UTC when it names none Go knows).
@@ -1827,6 +1851,50 @@ func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 		messages = messages[n:]
 	}
 	return nil
+}
+
+// flowMonthly writes each flow message's statistics by channel and calendar
+// month in the account's time zone, from the history start to this month: a
+// report a month, as Klaviyo counts uniques within the window asked for. The
+// first window starts on the history start's day.
+func (r klaviyoRead) flowMonthly(ctx context.Context) error {
+	acct, err := r.c.account(ctx)
+	if err != nil {
+		return err
+	}
+	_, zone := klaviyoZone(acct)
+	now := r.now.In(zone)
+	_, end := r.days(r.s.start())
+	start := r.s.start()
+	for m := time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, time.UTC); ; m = m.AddDate(0, 1, 0) {
+		month := m.Format("2006-01")
+		if month > now.Format("2006-01") {
+			return nil
+		}
+		from, to := klaviyoDay(klaviyoLater(m, start)), klaviyoDay(klaviyoEarlier(m.AddDate(0, 1, 0), end))
+		attributes := map[string]any{"statistics": klaviyoStatistics,
+			"timeframe":            map[string]string{"start": from, "end": to},
+			"conversion_metric_id": r.s.ConversionMetricID}
+		err := r.c.report(ctx, "/api/flow-values-reports", "flow-values-report", attributes, func(out klaviyoReport) error {
+			if err := r.allowance.spend(); err != nil {
+				return err
+			}
+			for _, result := range out.Data.Attributes.Results {
+				row := map[string]any{"flow_message_id": klaviyoText(result.Groupings["flow_message_id"]),
+					"send_channel": klaviyoText(result.Groupings["send_channel"]), "month": month,
+					"flow_id": klaviyoNull(result.Groupings["flow_id"]), "window_start": from, "window_end": to,
+					"conversion_metric_id": r.s.ConversionMetricID}
+				klaviyoFill(row, klaviyoStatistics, func(name string) any { return result.Statistics[name] })
+				if err := r.put("flow_message_monthly", row); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
 }
 
 // flowDaily writes each flow message's statistics by channel and day, from

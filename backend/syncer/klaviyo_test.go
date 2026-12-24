@@ -115,7 +115,7 @@ func (a *klaviyoAccount) serve(t *testing.T) string {
 			data = []resource{{"coupon-code", "ABC-SPRING", map[string]any{"unique_code": "ABC", "status": "USED"},
 				map[string]any{"profile": map[string]any{"data": map[string]string{"type": "profile", "id": "P1"}}}}}
 		case "/api/segments", "/api/campaigns", "/api/campaign-messages", "/api/flows", "/api/coupon-codes":
-		case "/api/metric-aggregates", "/api/flow-series-reports", "/api/campaign-values-reports", "/api/segment-series-reports":
+		case "/api/metric-aggregates", "/api/flow-series-reports", "/api/campaign-values-reports", "/api/segment-series-reports", "/api/flow-values-reports":
 			a.reports[r.URL.Path]++
 			_, _ = w.Write([]byte(`{"data":{"attributes":{"dates":[],"date_times":[],"data":[],"results":[]}}}`))
 			return
@@ -161,7 +161,7 @@ func klaviyoFixture(t *testing.T, code string, account *klaviyoAccount) fixture 
 // klaviyoTableNames are the tables a key that reads everything stores
 // without chosen segments: segment_members waits for them.
 var klaviyoTableNames = []string{"account", "campaign_audiences", "campaign_message_stats", "campaign_messages", "campaign_variations",
-	"campaigns", "coupon_codes", "coupons", "events", "flow_actions", "flow_message_daily", "flow_messages", "flows", "list_members", "lists",
+	"campaigns", "coupon_codes", "coupons", "events", "flow_actions", "flow_message_daily", "flow_message_monthly", "flow_messages", "flows", "list_members", "lists",
 	"metric_channel_daily", "metric_daily", "metric_message_monthly", "metrics", "profiles", "segment_daily", "segments"}
 
 // TestKlaviyoSyncs runs Klaviyo through the syncer on each plan. Free reads
@@ -239,7 +239,7 @@ func TestKlaviyoSyncs(t *testing.T) {
 		}
 	})
 
-	extras := []string{"metric_channel_daily", "metric_message_monthly", "coupons", "coupon_codes"}
+	extras := []string{"metric_channel_daily", "metric_message_monthly", "flow_message_monthly", "coupons", "coupon_codes"}
 	const codes = "/api/coupons/SPRING/coupon-codes"
 	reporting := []string{"/api/flow-series-reports", "/api/campaign-values-reports", "/api/segment-series-reports"}
 	// before is a Pro connection that synced before Foundry read the extras.
