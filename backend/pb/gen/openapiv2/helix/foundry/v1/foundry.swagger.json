@@ -15139,6 +15139,11 @@
             "type": "string"
           },
           "description": "A reload's subgraphs, in name order; empty for every other kind."
+        },
+        "lastProgressAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When progress last counted a chunk or document: a running job's that\nstays far back may have stalled. Unset until it has counted one."
         }
       },
       "description": "FoundryGraphJob is one job on an ontology's database: a load job creates a\nload (whose id is its own) from a version's tables, then the documents; an\nextract adds documents to a load; a delete removes one."

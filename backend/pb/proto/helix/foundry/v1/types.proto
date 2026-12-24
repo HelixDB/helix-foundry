@@ -2667,6 +2667,9 @@ message FoundryGraphJob {
   string load_id = 12;
   // A reload's subgraphs, in name order; empty for every other kind.
   repeated string subgraphs = 13;
+  // When progress last counted a chunk or document: a running job's that
+  // stays far back may have stalled. Unset until it has counted one.
+  google.protobuf.Timestamp last_progress_at = 14;
 }
 
 // FoundryLoad is one write of an approved version into an ontology's
