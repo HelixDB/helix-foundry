@@ -22,6 +22,8 @@ var _ ChangeReader = (*googleKind)(nil)
 // drive's own change is of.
 const googleChangeFields = "nextPageToken,newStartPageToken,changes(changeType,removed,fileId,driveId,file(" + googleFileFieldList + ",trashed))"
 
+const googleCursorVersion = 1
+
 // googleCursor is where each followed API's next change read begins, and
 // the settings it was taken under: another user's feeds, another window of
 // events, or another folder scope, are not this read's. Files is null, and
@@ -29,6 +31,9 @@ const googleChangeFields = "nextPageToken,newStartPageToken,changes(changeType,r
 // left out when the settings have none, as a cursor from before folder
 // scopes has it.
 type googleCursor struct {
+	// Version is googleCursorVersion; an older cursor is read past once, in
+	// full, so a stream added since gets the files that did not change.
+	Version   int                `json:"version,omitempty"`
 	Subject   string             `json:"subject"`
 	EventDays int                `json:"event_days"`
 	Folders   *GoogleFolders     `json:"drive_folders,omitempty"`
@@ -81,7 +86,7 @@ func (k *googleKind) Start(ctx context.Context, src Source, tables []Table) (Sta
 	for _, t := range tables {
 		follow[t.Name] = true
 	}
-	cursor := googleCursor{Subject: c.settings.Subject, EventDays: c.settings.EventDays, Folders: c.settings.Folders}
+	cursor := googleCursor{Version: googleCursorVersion, Subject: c.settings.Subject, EventDays: c.settings.EventDays, Folders: c.settings.Folders}
 	if follow["files"] {
 		drives, err := c.drives(ctx)
 		if err != nil {
@@ -124,6 +129,9 @@ func (k *googleKind) Changes(ctx context.Context, src Source, tables []Table, cu
 	if err := json.Unmarshal(cursor, &prev); err != nil {
 		return nil, fmt.Errorf("decode google change cursor: %w", ErrCursorExpired)
 	}
+	if prev.Version != googleCursorVersion {
+		return nil, fmt.Errorf("the google change cursor is from an older release: %w", ErrCursorExpired)
+	}
 	c, err := k.client(src)
 	if err != nil {
 		return nil, err
@@ -141,7 +149,7 @@ func (k *googleKind) Changes(ctx context.Context, src Source, tables []Table, cu
 		}
 		follow[t.Name] = true
 	}
-	next := googleCursor{Subject: c.settings.Subject, EventDays: c.settings.EventDays, Folders: c.settings.Folders}
+	next := googleCursor{Version: googleCursorVersion, Subject: c.settings.Subject, EventDays: c.settings.EventDays, Folders: c.settings.Folders}
 	if follow["files"] {
 		if next.Files, err = c.fileChanges(ctx, prev.Files, w); err != nil {
 			return nil, err

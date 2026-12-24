@@ -4,11 +4,13 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func officeZip(t *testing.T, parts map[string]string) string {
@@ -87,12 +89,12 @@ func TestGoogleOffice(t *testing.T) {
 		_, body, _ := strings.Cut(string(put.doc.Text), "File id: "+put.doc.ExternalID+"\n\n")
 		got[put.doc.ExternalID] = strings.TrimSpace(body)
 	}
-	sheets := "## Terms\n\nSupplier A |  | 14 days\n2025-12-09 | 46000 | TRUE\n36:00:00 | 12:00:01 | A|\n\n## Notes\n\ninline note"
+	sheets := "## Terms\n\nSupplier A |  | 14 days\n2025-12-09 | 46000 | TRUE\n36:00:00 | 12:00:01 | A\\|\n\n## Notes\n\ninline note"
 	for id, want := range map[string]string{
 		"gsheet":  sheets,
 		"excel":   sheets,
-		"word":    "Delivery terms: 14 days\nSupplier | Days\nB | net | 30",
-		"renamed": "Delivery terms: 14 days\nSupplier | Days\nB | net | 30",
+		"word":    "Delivery terms: 14 days\nSupplier | Days\nB | (net, 30)",
+		"renamed": "Delivery terms: 14 days\nSupplier | Days\nB | (net, 30)",
 		"huge":    "Content not read: the file is over 10 MiB.",
 		"broken":  "Content not read: the file is damaged, password protected or not of its type.",
 		"old":     "Content not read: .xls and .doc files are not supported.",
@@ -154,5 +156,110 @@ func TestGoogleOfficeDamaged(t *testing.T) {
 	}
 	if officeElapsed(164, map[int]string{164: `0" [hours]"`}) || !officeElapsed(164, map[int]string{164: `[hh]:mm`}) {
 		t.Error("elapsed formats")
+	}
+}
+
+// Crafted files stay bounded: a row inside a row, endless nesting, one part
+// behind many sheets and a shared string of blanks.
+func TestGoogleOfficeBounded(t *testing.T) {
+	open := func(parts map[string]string) *zip.Reader {
+		book := officeZip(t, parts)
+		z, err := zip.NewReader(strings.NewReader(book), int64(len(book)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return z
+	}
+	for name, body := range map[string]string{
+		"row in a row": "<d><tbl>" + strings.Repeat("<tr>", 3) + strings.Repeat("</tr>", 3) + "</tbl></d>",
+		"deep xml":     "<d>" + strings.Repeat("<a>", 1000) + strings.Repeat("</a>", 1000) + "</d>",
+	} {
+		if err := wordText(open(map[string]string{"word/document.xml": body}), &officeOutput{}); err == nil {
+			t.Errorf("%s: read without an error", name)
+		}
+	}
+	out := &officeOutput{}
+	sheets := strings.Repeat(`<sheet name="S" id="rId1"/>`, 100)
+	if err := sheetText(open(map[string]string{
+		"xl/workbook.xml":            "<workbook><sheets>" + sheets + "</sheets></workbook>",
+		"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="s.xml"/></Relationships>`,
+		"xl/s.xml":                   `<worksheet><row><c t="inlineStr"><is><t>once</t></is></c></row></worksheet>`,
+	}), out); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(out.text.String(), "once"); got != 1 {
+		t.Errorf("a part behind 100 sheets was read %d times", got)
+	}
+	cells := strings.Repeat(`<c t="s"><v>0</v></c>`, 2000)
+	start := time.Now()
+	if err := sheetText(open(map[string]string{
+		"xl/workbook.xml":            `<workbook><sheets><sheet name="S" id="rId1"/></sheets></workbook>`,
+		"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="s.xml"/></Relationships>`,
+		"xl/sharedStrings.xml":       "<sst><si><t>" + strings.Repeat(" ", 4<<20) + "</t></si></sst>",
+		"xl/s.xml":                   "<worksheet><row>" + cells + "</row></worksheet>",
+	}), &officeOutput{}); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("a shared string of blanks was scanned per cell: %s", took)
+	}
+}
+
+// Early serial dates, a date system starting at 0, a pipe in a value, a cell
+// spanning columns and a nested table keep their meaning.
+func TestGoogleOfficeMeaning(t *testing.T) {
+	read := func(parts map[string]string, parse func(*zip.Reader, *officeOutput) error) string {
+		book := officeZip(t, parts)
+		z, err := zip.NewReader(strings.NewReader(book), int64(len(book)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := &officeOutput{}
+		if err := parse(z, out); err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(out.text.String())
+	}
+	sheet := func(pr, row string) string {
+		return read(map[string]string{
+			"xl/workbook.xml":            "<workbook>" + pr + `<sheets><sheet name="S" id="rId1"/></sheets></workbook>`,
+			"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="s.xml"/></Relationships>`,
+			"xl/styles.xml":              `<styleSheet><cellXfs><xf numFmtId="14"/><xf numFmtId="20"/></cellXfs></styleSheet>`,
+			"xl/s.xml":                   "<worksheet><row>" + row + "</row></worksheet>",
+		}, sheetText)
+	}
+	for _, c := range []struct{ got, want string }{
+		{sheet("", `<c s="0"><v>1</v></c><c s="0"><v>60</v></c><c s="0"><v>61</v></c><c s="1"><v>0</v></c>`), "## S\n\n1900-01-01 | 1900-02-29 | 1900-03-01 | 00:00"},
+		{sheet(`<workbookPr date1904="1"/>`, `<c s="0"><v>0</v></c><c t="inlineStr"><is><t>a | b</t></is></c>`), "## S\n\n1904-01-01 | a \\| b"},
+		{read(map[string]string{"word/document.xml": `<d><tbl><tr><tc><tcPr><gridSpan val="2"/></tcPr><p><t>wide</t></p></tc><tc><p><t>next</t></p></tc></tr></tbl></d>`}, wordText), "wide |  | next"},
+	} {
+		if c.got != c.want {
+			t.Errorf("got %q, want %q", c.got, c.want)
+		}
+	}
+}
+
+// A cursor from before the office stream is expired, so the next sync reads the files in full.
+func TestGoogleOfficeOldCursor(t *testing.T) {
+	_, err := googleAt(t, &googleWorkspace{}).Changes(context.Background(), googleSource(), []Table{{Name: "files"}},
+		json.RawMessage(`{"subject":"x","files":{"user":"1"}}`), nil)
+	if !errors.Is(err, ErrCursorExpired) || !strings.Contains(err.Error(), "older release") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// A .vtt name beats an old binary Office type, which was read as a transcript
+// before the office stream; a .xlsx or .docx type beats the name.
+func TestGoogleOfficeTranscriptName(t *testing.T) {
+	for mimeType, want := range map[string]string{
+		"application/msword":       googleTranscriptsStream.Name,
+		"application/vnd.ms-excel": googleTranscriptsStream.Name,
+		googleWordType:             googleOfficeStream.Name,
+	} {
+		_, doc, err := googleFile("f", map[string]any{"id": "f", "name": "call.vtt", "mimeType": mimeType,
+			"modifiedTime": "2025-12-09T10:00:00Z", "capabilities": map[string]any{"canDownload": true}}, nil)
+		if err != nil || doc == nil || doc.stream != want {
+			t.Errorf("%s: not in %s", mimeType, want)
+		}
 	}
 }

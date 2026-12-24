@@ -108,7 +108,7 @@ func TestGoogleFolderPaths(t *testing.T) {
 			t.Fatalf("log = %v, rows = %v", got.log, got.rows)
 		}
 		// Under a scope, up to the chosen folder.
-		scoped := json.RawMessage(`{"subject":"ada@acme.com","event_days":90,"drive_folders":{"folder_ids":["top"]},` +
+		scoped := json.RawMessage(`{"version":1,"subject":"ada@acme.com","event_days":90,"drive_folders":{"folder_ids":["top"]},` +
 			`"files":{"user":"100","drives":{"drv1":"200"},"kept":["deep","sub","top"]},"events":null}`)
 		got = changes(t, &googleWorkspace{routes: routes(t)}, googleScoped("top"), scoped, change("sub", googleFolderType, "top", "Renamed"))
 		if got.row("files", "pdfDeep")["folder_path"] != "Top/Renamed/Deep" || got.row("files", "sub")["folder_path"] != "Top" {

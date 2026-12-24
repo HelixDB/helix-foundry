@@ -247,7 +247,7 @@ func googleChangeFile(id, mimeType, modified, version, extra string) string {
 }
 
 // googleCursorHead opens a cursor taken under googleSource's settings.
-const googleCursorHead = `{"subject":"ada@acme.com","event_days":90,`
+const googleCursorHead = `{"version":1,"subject":"ada@acme.com","event_days":90,`
 
 func TestGoogleChanges(t *testing.T) {
 	ctx := context.Background()
@@ -962,7 +962,7 @@ func TestGoogleChanges(t *testing.T) {
 	})
 	// A settings change can race a sync queued before it.
 	t.Run("starts over on a cursor taken as another user or for another window", func(t *testing.T) {
-		for _, settings := range []string{`{"subject":"grace@acme.com","event_days":90}`, `{"subject":"ada@acme.com","event_days":30}`} {
+		for _, settings := range []string{`{"version":1,"subject":"grace@acme.com","event_days":90}`, `{"version":1,"subject":"ada@acme.com","event_days":30}`} {
 			other := src
 			other.Settings = json.RawMessage(settings)
 			w := &googleWorkspace{routes: unchanged()}
@@ -1013,7 +1013,7 @@ func TestGoogleChanges(t *testing.T) {
 func TestGoogleFolderChanges(t *testing.T) {
 	ctx := context.Background()
 	src := googleScoped("top")
-	const head = `{"subject":"ada@acme.com","event_days":90,"drive_folders":{"folder_ids":["top"]},`
+	const head = `{"version":1,"subject":"ada@acme.com","event_days":90,"drive_folders":{"folder_ids":["top"]},`
 	const fresh = head + `"files":{"user":"500","drives":{"drv1":"600"},"kept":["deep","sub","top"]},"events":null}`
 	cursor := json.RawMessage(head + `"files":{"user":"100","drives":{"drv1":"200"},"kept":["deep","sub","top"]},"events":null}`)
 	files := []Table{{Name: "files"}}
