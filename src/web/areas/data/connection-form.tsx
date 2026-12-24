@@ -210,6 +210,31 @@ const CDC_HINT = {
   wal: "Syncs follow the write-ahead log and read only the rows that changed. It needs wal_level logical, a publication of the chosen tables and a user with REPLICATION; the test checks them.",
 } as const;
 
+function MonthlyInvoicesField({
+  checked,
+  onChange,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className="checkbox">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span>
+        Monthly invoices
+        <small>
+          Read invoice and credit memo records for business-linked ad accounts.
+          Documents covering unselected accounts are omitted.
+        </small>
+      </span>
+    </label>
+  );
+}
+
 export function ConnectionForm({
   kind,
   connector,
@@ -1365,25 +1390,13 @@ export function ConnectionForm({
               </label>
             </div>
             <div className="span2 selection-row">
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={form.monthlyInvoices}
-                  onChange={(e) => {
-                    const monthlyInvoices = e.target.checked;
-                    setForm((f) => ({ ...f, monthlyInvoices }) as Form);
-                    setDirty(true);
-                  }}
-                />
-                <span>
-                  Monthly invoices
-                  <small>
-                    Read invoice and credit memo records for business-linked ad
-                    accounts. Documents covering unselected accounts are
-                    omitted.
-                  </small>
-                </span>
-              </label>
+              <MonthlyInvoicesField
+                checked={form.monthlyInvoices}
+                onChange={(monthlyInvoices) => {
+                  setForm((f) => ({ ...f, monthlyInvoices }) as Form);
+                  setDirty(true);
+                }}
+              />
             </div>
             {form.productInsights && (
               <label className="span2">

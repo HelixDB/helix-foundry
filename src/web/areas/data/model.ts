@@ -4088,7 +4088,7 @@ export function toConfig(
           adAccountIds: form.adAccountIds.split(/[\s,]+/).filter(Boolean),
           ...(historyStart ? { historyStart } : {}),
           ...(form.productInsights ? { productInsights: true } : {}),
-          ...(form.monthlyInvoices ? { monthlyInvoices: true } : {}),
+          monthlyInvoices: form.monthlyInvoices || undefined,
           ...(form.productInsights && Number(form.productMonths) > 2
             ? { productMonths: Number(form.productMonths) }
             : {}),

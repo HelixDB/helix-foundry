@@ -130,6 +130,8 @@ const crumbs = [{ label: "Connectors", to: paths.data() }];
 // The sync history's columns; Details takes what the panel has left.
 const COL = 108;
 
+const readOrNot = (on?: boolean) => (on ? "Read" : "Not read");
+
 // What a connector's settings say, never its credential: one connected by
 // signing in says whose access it reads with instead, and for GitHub where
 // Helix Foundry reads (`installUrl`, the app's install page). `onInstall`
@@ -268,7 +270,7 @@ function details(
       },
       {
         label: "Monthly invoices",
-        value: config.metaAds.monthlyInvoices ? "Read" : "Not read",
+        value: readOrNot(config.metaAds.monthlyInvoices),
       },
       {
         label: "Breakdowns",
