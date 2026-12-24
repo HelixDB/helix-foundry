@@ -83,9 +83,17 @@ func TestMetaAdsMonthlyInvoices(t *testing.T) {
 		src.ForSync = forSync
 		f.replies[edge] = down
 		d, err := k.Discover(ctx, src)
-		if err != nil || !slices.Contains(tableNames(d), "campaigns") || !slices.Contains(d.Passing, table.Name) {
-			t.Fatalf("invoice outage should affect only the invoice table (ForSync=%t): %v, %v", forSync, d.Passing, err)
+		// A sync still reads the table, to report its failure.
+		if err != nil || !slices.Contains(tableNames(d), "campaigns") || slices.Contains(tableNames(d), table.Name) != forSync {
+			t.Fatalf("invoice outage should affect only the invoice table (ForSync=%t): %v, %v", forSync, tableNames(d), err)
 		}
+	}
+	// Discovery spends none of the sync's time retrying the invoices.
+	src.ForSync = true
+	f.replies[edge] = down
+	before := f.called(edge)
+	if _, err := k.Discover(ctx, src); err != nil || f.called(edge)-before != 1 {
+		t.Fatalf("invoice probe: %d calls, %v", f.called(edge)-before, err)
 	}
 	f.replies[edge] = down
 	var limit *TableLimitError
@@ -115,4 +123,16 @@ func TestMetaAdsMonthlyInvoices(t *testing.T) {
 			t.Fatalf("non-business accounts should still discover ad tables (ForSync=%t): %v, %v", forSync, d.Unavailable, err)
 		}
 	}
+}
+
+// called counts the calls of an edge.
+func (f *metaFake) called(edge string) (n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, call := range f.calls {
+		if strings.HasPrefix(call, edge+"?") {
+			n++
+		}
+	}
+	return n
 }

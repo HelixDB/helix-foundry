@@ -752,7 +752,12 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	}
 	if s.MonthlyInvoices {
 		table := metaAdsInvoiceTable()
-		err := c.invoices(ctx, accounts, start, true, func(row map[string]any) error {
+		// Discovery can't tell whether the invoices are wanted, so they get
+		// one try and little time: retries would spend the sync's deadline.
+		probeCtx, cancel := context.WithTimeout(ctx, metaAdsInvoiceProbe)
+		defer cancel()
+		c.once = true
+		err := c.invoices(probeCtx, accounts, start, true, func(row map[string]any) error {
 			if src.ForSync || len(table.Preview) >= metaAdsPreviewRows {
 				return nil
 			}
@@ -762,17 +767,21 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			}
 			return err
 		})
+		c.once = false
 		if err != nil {
 			var graph *metaAdsError
 			reason := c.refusal(err, "the monthly invoices")
 			denied := errors.Is(err, errMetaAdsNoInvoiceBusiness) || (errors.As(err, &graph) && graph.denied())
-			if !denied {
-				if !metaAdsTableAlone(ctx, err) {
-					return Discovery{}, reason
-				}
-				d.Passing = append(d.Passing, table.Name)
+			if !denied && !metaAdsTableAlone(ctx, err) {
+				return Discovery{}, reason
 			}
-			d.Unavailable = append(d.Unavailable, Unavailable{Name: table.Name, Reason: reason.Error()})
+			// A sync keeps a table whose probe only failed for now: its read
+			// fails it alone, so even a first sync reports it.
+			if !denied && src.ForSync {
+				d.Tables = append(d.Tables, table)
+			} else {
+				d.Unavailable = append(d.Unavailable, Unavailable{Name: table.Name, Reason: reason.Error()})
+			}
 		} else {
 			d.Tables = append(d.Tables, table)
 			if !src.ForSync {
@@ -1548,6 +1557,8 @@ type metaAdsClient struct {
 	pace  *rate.Limiter
 	// tier is the app's Marketing API access tier, as Meta last said it.
 	tier string
+	// once sends each request once: a probe that must not wait out retries.
+	once bool
 }
 
 func (k *metaAdsKind) client(src Source) *metaAdsClient {
@@ -1620,6 +1631,8 @@ func (c *metaAdsClient) refusal(err error, what string) error {
 	}
 	return refused(err, "Meta refused reading %s: %s", what, cmp.Or(e.Message, "no reason given"))
 }
+
+const metaAdsInvoiceProbe = 30 * time.Second
 
 // metaAdsTableAlone says an error of one table's own endpoint leaves the
 // other tables readable: not a rejected token, a blocked app or a sync that
@@ -1808,11 +1821,11 @@ func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.V
 		switch {
 		case e.throttled():
 			wait = strconv.Itoa(int(max(regain, metaAdsThrottleWait).Seconds()))
-			if attempt >= maxRetries || longWait(ctx, wait) {
+			if c.once || attempt >= maxRetries || longWait(ctx, wait) {
 				return nil, refused(&RateLimitError{Until: time.Now().Add(max(regain, metaAdsThrottleWait))},
 					"Meta is rate limiting this app's reads of the ad account; Helix will retry")
 			}
-		case e.transient() && attempt < maxRetries:
+		case e.transient() && !c.once && attempt < maxRetries:
 		default:
 			return nil, e
 		}
