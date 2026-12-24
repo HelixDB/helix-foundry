@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -660,6 +661,15 @@ func TestShopifySync(t *testing.T) {
 			"total_price": "24.00", "currency_code": "USD"})
 		check("abandoned_checkout_lines", 0, map[string]any{"checkout_id": "gid://shopify/AbandonedCheckout/71",
 			"variant_id": "gid://shopify/ProductVariant/101", "quantity": 2})
+		// Neither contact details nor the recovery URL are read into the checkouts.
+		for table, want := range map[string]string{
+			"abandoned_checkouts":      "[completed_at created_at currency_code id name total_price updated_at]",
+			"abandoned_checkout_lines": "[checkout_id id original_unit_price product_id quantity sku title variant_id variant_title]",
+		} {
+			if columns := fmt.Sprint(slices.Sorted(maps.Keys(got[table][0]))); columns != want {
+				t.Errorf("%s's columns = %s, want %s", table, columns, want)
+			}
+		}
 		check("returns", 0, map[string]any{"order_id": "gid://shopify/Order/1", "name": "#1001-R1", "total_quantity": 1})
 		check("return_lines", 0, map[string]any{"return_id": "gid://shopify/Return/81", "line_item_id": "gid://shopify/LineItem/21",
 			"return_reason": "size-too-small", "return_reason_name": "Size too small"})
