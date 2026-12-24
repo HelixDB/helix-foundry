@@ -68,6 +68,8 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 				spend = "42.12500000000001"
 			case "non-EUR mismatch":
 				spend = "43.125"
+			case "non-EUR large total":
+				spend = "200000000"
 			case "impressions":
 				impressions = 21
 			case "clicks":
@@ -84,6 +86,8 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 			switch scenario {
 			case "relative EUR tolerance":
 				spend = "200000"
+			case "non-EUR large total":
+				spend = "200000000.000002"
 			case "duplicate":
 				secondID = "1"
 			case "unknown channel":
@@ -128,7 +132,7 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 		}
 		wantRejected(t, coverage, day)
 	})
-	for _, name := range []string{"ok", "EUR tolerance", "relative EUR tolerance", "non-EUR rounding", "non-EUR mismatch", "empty", "missing control", "source rows", "spend", "impressions", "clicks", "truncated", "duplicate", "unknown channel", "missing ID", "null metric", "partial null metric", "fractional count", "control HTTP 400", "grouped HTTP 400"} {
+	for _, name := range []string{"ok", "EUR tolerance", "relative EUR tolerance", "non-EUR rounding", "non-EUR large total", "non-EUR mismatch", "empty", "missing control", "source rows", "spend", "impressions", "clicks", "truncated", "duplicate", "unknown channel", "missing ID", "null metric", "partial null metric", "fractional count", "control HTTP 400", "grouped HTTP 400"} {
 		t.Run(name, func(t *testing.T) {
 			scenario = name
 			if name == "truncated" {
@@ -143,11 +147,14 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 			if name == "relative EUR tolerance" {
 				spend = "200000.000000000"
 			}
+			if name == "non-EUR large total" {
+				spend = "200000000.000002000"
+			}
 			src := Source{Settings: json.RawMessage(fmt.Sprintf(`{"shop_id":"test.example","currency":%q,"timezone":"UTC","history_start":"2026-01-02"}`, currency)), Secret: "fake-key"}
 			var rows, coverage whaleRows
 			err := k.read(context.Background(), src, time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), 0, map[string]RowWriter{table.Name: &rows, "campaign_days": &coverage})
 			switch name {
-			case "ok", "EUR tolerance", "relative EUR tolerance", "non-EUR rounding":
+			case "ok", "EUR tolerance", "relative EUR tolerance", "non-EUR rounding", "non-EUR large total":
 				if err != nil || len(rows) != 2 || rows[0]["day"] != day || rows[0]["campaign_id"] != "1" ||
 					rows[1]["campaign_id"] != "2" || rows[0]["account_id"] != "42" ||
 					rows[0]["currency"] != currency || rows[0]["timezone"] != "UTC" ||
@@ -181,7 +188,7 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 // load and every day is marked rejected.
 func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
 	// 0: the report stalls until the sync's time runs short.
-	for _, status := range []int{http.StatusBadRequest, http.StatusTooManyRequests, 0} {
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, 0} {
 		f := &fakeWhale{rows: map[string][]string{
 			"":            {whaleSpend("2026-01-31", "facebook-ads", "1", "5")},
 			"First Click": {whaleTouch("2026-01-31", "o1", "a", "10.00", "1")}},

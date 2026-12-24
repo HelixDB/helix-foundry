@@ -462,12 +462,10 @@ func (c *tripleWhaleClient) readRange(ctx context.Context, first, until time.Tim
 		if err == nil {
 			continue
 		}
-		var auth *AuthError
-		switch {
-		case ctx.Err() != nil:
+		// A refused key fails the reports before this one; here it costs
+		// only the campaign tables.
+		if ctx.Err() != nil {
 			return ctx.Err()
-		case errors.As(err, &auth):
-			return err
 		}
 		c.campaignErr = err
 		break

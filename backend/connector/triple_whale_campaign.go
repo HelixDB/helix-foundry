@@ -140,16 +140,17 @@ func (c *tripleWhaleClient) readCampaignDay(ctx context.Context,
 		rows[i] = totals.row(c.s, day)
 		rows[i]["channel"], rows[i]["account_id"], rows[i]["campaign_id"] = channel, account, campaign
 	}
-	spendMatches := got.spend.FloatString(tripleWhaleCampaignScale) == want.spend.FloatString(tripleWhaleCampaignScale)
+	// The vendor sums floats, so the two totals differ by the order of
+	// addition: compare them relative to their size.
+	part, floor := big.NewRat(1, 1_000_000_000), big.NewRat(1, 1_000_000_000)
 	if c.s.Currency == "EUR" {
-		tolerance := new(big.Rat).Abs(want.spend)
-		tolerance.Quo(tolerance, big.NewRat(100_000, 1))
-		if tolerance.Cmp(big.NewRat(1, 1)) < 0 {
-			tolerance.SetInt64(1)
-		}
-		spendMatches = new(big.Rat).Abs(got.spend.Sub(got.spend, want.spend)).Cmp(tolerance) <= 0
+		part, floor = big.NewRat(1, 100_000), big.NewRat(1, 1)
 	}
-	if got.counts != want.counts || !spendMatches {
+	tolerance := part.Mul(part, new(big.Rat).Abs(want.spend))
+	if tolerance.Cmp(floor) < 0 {
+		tolerance = floor
+	}
+	if got.counts != want.counts || new(big.Rat).Abs(got.spend.Sub(got.spend, want.spend)).Cmp(tolerance) > 0 {
 		return fmt.Errorf("campaign sums disagree with independent control")
 	}
 	if selected("campaign_daily") {
