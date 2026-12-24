@@ -1218,6 +1218,35 @@ func TestAmazonSellerSync(t *testing.T) {
 	})
 }
 
+// Amazon names Japan's marketplace, and its orders' sales channel,
+// Amazon.co.jp, but gives its domain as www.amazon.jp.
+func TestAmazonSellerOrderMarketplace(t *testing.T) {
+	const japan, australia = "A1VC38T7YXB528", "A39IBJ37TRP1C6"
+	jp := amazonMarketplace{ID: japan, Name: "Amazon.co.jp", Domain: "www.amazon.jp"}
+	au := amazonMarketplace{ID: australia, Name: "Amazon.com.au", Domain: "www.amazon.com.au"}
+	for name, c := range map[string]struct {
+		read    []amazonMarketplace
+		channel string
+		want    []string
+	}{
+		"Japan by its name":            {[]amazonMarketplace{jp, au}, "Amazon.co.jp", []string{japan}},
+		"Japan by its domain":          {[]amazonMarketplace{jp, au}, "Amazon.jp", []string{japan}},
+		"Australia":                    {[]amazonMarketplace{jp, au}, "Amazon.com.au", []string{australia}},
+		"Japan when it isn't read":     {[]amazonMarketplace{au}, "Amazon.co.jp", nil},
+		"a channel of no marketplace":  {[]amazonMarketplace{jp, au}, "Non-Amazon", []string{"<nil>"}},
+		"an order without any channel": {[]amazonMarketplace{jp, au}, "", []string{"<nil>"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &amazonRead{settings: AmazonSellerSettings{Region: string(amazonFE)}, marketplaces: c.read}
+			sink := &rowSink{}
+			err := r.orderRow(sink.Write)(amazonReportSpec{}, map[string]any{"amazon_order_id": "503-1", "sku": "SKU-1", "sales_channel": c.channel})
+			if got := amazonColumnOf(sink.rows, "marketplace_id"); err != nil || !slices.Equal(got, c.want) {
+				t.Fatalf("marketplaces = %v, %v; want %v", got, err, c.want)
+			}
+		})
+	}
+}
+
 func TestAmazonSellerRateLimits(t *testing.T) {
 	amazonNoPace(t)
 	t.Run("a rate limit or an outage is retried", func(t *testing.T) {
