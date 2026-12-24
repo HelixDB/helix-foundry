@@ -180,7 +180,8 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 // Whatever stops the campaign report on a later day, spend and attribution
 // load and every day is marked rejected.
 func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
-	for _, status := range []int{http.StatusBadRequest, http.StatusTooManyRequests} {
+	// 0: the report stalls until the sync's time runs short.
+	for _, status := range []int{http.StatusBadRequest, http.StatusTooManyRequests, 0} {
 		f := &fakeWhale{rows: map[string][]string{
 			"":            {whaleSpend("2026-01-31", "facebook-ads", "1", "5")},
 			"First Click": {whaleTouch("2026-01-31", "o1", "a", "10.00", "1")}},
@@ -189,19 +190,23 @@ func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
 					return false
 				}
 				switch {
+				case r.Period.StartDate == "2026-01-31" && status == 0:
+					time.Sleep(2 * time.Second)
 				case r.Period.StartDate == "2026-01-31":
 					w.Header().Set("Retry-After", "3600")
 					w.WriteHeader(status)
 				case strings.Contains(r.Query, "GROUP BY"):
-					fmt.Fprint(w, "[]")
+					fmt.Fprint(w, `[{"day":"2026-01-30","channel":"google-ads","account_id":"a","campaign_id":1,`+oneRow+`}]`)
 				default:
-					fmt.Fprint(w, `[{"source_rows":0,"spend":0,"impressions":0,"clicks":0,"spend_rows":0,"impression_rows":0,"click_rows":0}]`)
+					fmt.Fprint(w, `[{`+oneRow+`}]`)
 				}
 				return true
 			}}
 		var spend, attribution whaleRows
 		campaigns, days := &failedWhaleRows{}, &failedWhaleRows{}
-		err := f.kind(t).read(context.Background(), whaleSource("2026-01-30"), time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), 0,
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		err := f.kind(t).read(ctx, whaleSource("2026-01-30"), time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), 0,
 			map[string]RowWriter{"daily_spend": &spend, "order_attribution": &attribution, "campaign_daily": campaigns, "campaign_days": days})
 		if err != nil || len(spend) != 1 || len(attribution) != 1 {
 			t.Fatalf("HTTP %d: base tables: %d and %d rows, %v", status, len(spend), len(attribution), err)
@@ -210,8 +215,14 @@ func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
 			t.Errorf("HTTP %d: campaign_daily: why %v, %d rows", status, campaigns.why, len(campaigns.whaleRows))
 		}
 		wantRejected(t, days.whaleRows, "2026-01-30", "2026-01-31")
+		ads := func(r whaleRequest) bool { return strings.Contains(r.Query, " FROM ads_table ") }
+		if first := slices.IndexFunc(f.requests, ads); first < 0 || slices.ContainsFunc(f.requests[first:], func(r whaleRequest) bool { return !ads(r) }) {
+			t.Errorf("HTTP %d: campaigns were not read last", status)
+		}
 	}
 }
+
+const oneRow = `"source_rows":1,"spend":1,"impressions":1,"clicks":0,"spend_rows":1,"impression_rows":1,"click_rows":1`
 
 func wantRejected(t *testing.T, rows whaleRows, days ...string) {
 	t.Helper()

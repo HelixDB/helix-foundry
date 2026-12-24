@@ -444,9 +444,21 @@ func (c *tripleWhaleClient) readRange(ctx context.Context, first, until time.Tim
 		}
 		start = next
 	}
-	// Only now, so a campaign report's rate limit costs no other table.
+	// Only now, so a campaign report's rate limit costs no other table; and
+	// in three quarters of the time left, so a slow one leaves time to publish.
+	reading := ctx
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		reading, cancel = context.WithDeadline(ctx, deadline.Add(-time.Until(deadline)/4))
+		defer cancel()
+	}
+	facts := wanted("campaign_daily")
 	for day := first; day.Before(until) && (wanted("campaign_daily") || wanted("campaign_days")); day = day.AddDate(0, 0, 1) {
-		err := c.readCampaignDay(ctx, day.Format(time.DateOnly), write, wanted)
+		// Over its limit, campaign_daily is not published: read no further.
+		if facts && !wanted("campaign_daily") {
+			break
+		}
+		err := c.readCampaignDay(reading, day.Format(time.DateOnly), write, wanted)
 		if err == nil {
 			continue
 		}
