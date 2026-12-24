@@ -113,7 +113,8 @@ func (k *paypalKind) Discover(ctx context.Context, src Source) (Discovery, error
 		if err != nil {
 			var refusal *RefusedError
 			var auth *AuthError
-			if !errors.As(err, &refusal) || errors.As(err, &auth) {
+			var limit *RateLimitError
+			if !errors.As(err, &refusal) || errors.As(err, &auth) || errors.As(err, &limit) {
 				return Discovery{}, err
 			}
 			d.Unavailable = append(d.Unavailable, Unavailable{Name: t.Name, Reason: refusal.Message})
@@ -153,12 +154,18 @@ func (k *paypalKind) Sync(ctx context.Context, src Source, table Table, w RowWri
 		if at.After(end) {
 			at = end
 		}
+		written := map[any]bool{}
 		for ; !at.After(end); at = at.AddDate(0, 0, 1) {
 			rows, e := k.balanceRows(ctx, token, at)
 			if e != nil {
 				return table, e
 			}
+			// Lagging days answer with one and the same observation.
+			if len(rows) > 0 && written[rows[0]["as_of_time"]] {
+				continue
+			}
 			for _, row := range rows {
+				written[row["as_of_time"]] = true
 				if e = w.Write(row); e != nil {
 					return table, e
 				}
@@ -222,7 +229,9 @@ func (k *paypalKind) balanceRows(ctx context.Context, token string, at time.Time
 		return nil, err
 	}
 	asOf, refresh := paypalTime(out.AsOf), paypalTime(out.Refresh)
-	if asOf != at.Format(time.RFC3339Nano) || out.Balances == nil || (out.Refresh != "" && refresh == "") {
+	// Reporting that lags answers with the latest time it has, not the one asked.
+	observed, err := time.Parse(time.RFC3339Nano, asOf)
+	if err != nil || observed.After(at) || out.Balances == nil || (out.Refresh != "" && refresh == "") {
 		return nil, fmt.Errorf("PayPal did not provide balances for the requested observation time")
 	}
 	var rows []map[string]any

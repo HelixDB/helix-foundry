@@ -127,7 +127,11 @@ func (k *paypalKind) token(ctx context.Context, s PayPalSettings, secret string)
 
 // paypalLimited keeps when PayPal said the rate limit lifts.
 func paypalLimited(header http.Header) error {
-	return refused(rateLimitOf(header), "PayPal rate limited the read")
+	limit := rateLimitOf(header)
+	if limit == nil {
+		limit = &RateLimitError{Until: time.Now().Add(time.Minute)}
+	}
+	return refused(limit, "PayPal rate limited the read")
 }
 
 func (k *paypalKind) fetch(ctx context.Context, path string, q url.Values, token string) (int, http.Header, []byte, error) {
@@ -275,9 +279,6 @@ func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, to
 				return fmt.Errorf("PayPal transactions page %d has an invalid transaction", n)
 			}
 			key := [2]string{tx.ID, tx.Event}
-			if _, exists := seen[key]; exists {
-				return fmt.Errorf("PayPal transactions page %d repeated a transaction key", n)
-			}
 			row := map[string]any{
 				"transaction_id": tx.ID, "transaction_event_code": tx.Event,
 				"transaction_updated_date": updated.UTC().Format(time.RFC3339Nano),
@@ -293,6 +294,13 @@ func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, to
 			encoded, err := json.Marshal(row)
 			if err != nil {
 				return err
+			}
+			// PayPal can list one entry twice; only an identical one is collapsed.
+			if first, ok := seen[key]; ok {
+				if first != string(encoded) {
+					return fmt.Errorf("PayPal transactions page %d repeated a transaction key", n)
+				}
+				continue
 			}
 			seen[key] = string(encoded)
 			if prior, ok := previous[key]; ok {
