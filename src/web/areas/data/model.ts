@@ -102,6 +102,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "google_ads",
   "amazon_seller",
   "triple_whale",
+  "paypal",
   "sevdesk",
   "dealhub",
   "apollo",
@@ -1754,6 +1755,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "paypal",
+    "PayPal",
+    "Merchant transactions, balances, seller disputes and reconciliation reports",
+    "applications",
+  ],
+  [
     "sevdesk",
     "sevdesk",
     "Bookkeeping: contacts, invoices, vouchers, bank balances and transactions, and accounts",
@@ -2682,6 +2689,13 @@ export type ConnectionForm =
       recentDays: string;
     }
   | {
+      kind: "paypal";
+      clientId: string;
+      clientSecret: string;
+      startDate: string;
+      endDate: string;
+    }
+  | {
       kind: "amazon_seller";
       region: AmazonRegion;
       // Marketplace ids of the region; none reads every one the seller
@@ -2964,6 +2978,14 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       };
     case "salesforce":
       return { kind, myDomain: "", consumerKey: "", consumerSecret: "" };
+    case "paypal":
+      return {
+        kind,
+        clientId: "",
+        clientSecret: "",
+        startDate: "",
+        endDate: "",
+      };
     case "amazon_seller":
       return {
         kind,
@@ -3359,6 +3381,16 @@ export function formFromConfig(
         roleArn: ("role" in s && s.role?.roleArn) || "",
         accessKeyId: keys?.accessKeyId || "",
         endpoint: keys?.endpoint || "",
+      };
+    }
+    case "paypal": {
+      if (!("paypal" in config)) return form;
+      const p = config.paypal;
+      return {
+        ...form,
+        clientId: p.clientId || "",
+        startDate: p.startDate || "",
+        endDate: p.endDate || "",
       };
     }
     case "amazon_seller": {
@@ -4371,6 +4403,15 @@ export function toConfig(
       };
       return { s3 };
     }
+    case "paypal":
+      return {
+        paypal: {
+          clientId: form.clientId.trim(),
+          clientSecret: form.clientSecret.trim(),
+          startDate: form.startDate.trim(),
+          endDate: form.endDate.trim(),
+        },
+      };
     case "amazon_seller":
       return {
         amazonSeller: {
@@ -4524,6 +4565,8 @@ export function credentialName(form: ConnectionForm): string {
       return form.auth === "oauth"
         ? "the client secret and refresh token"
         : "the JSON key";
+    case "paypal":
+      return "the client secret";
     case "amazon_seller":
       return "the client secret and the refresh token";
     default:
@@ -4578,6 +4621,8 @@ export function hasCredential(form: ConnectionForm) {
       return !!form.serviceAccountKey.trim();
     case "salesforce":
       return !!form.consumerSecret.trim();
+    case "paypal":
+      return !!form.clientSecret.trim();
     case "amazon_seller":
       return !!form.clientSecret.trim() && !!form.refreshToken.trim();
     case "atlassian":
@@ -4761,6 +4806,8 @@ export function suggestedName(
     }
     case "salesforce":
       return "Salesforce";
+    case "paypal":
+      return "PayPal";
     case "amazon_seller":
       return `Amazon Seller Central (${form.region.toUpperCase()})`;
     case "microsoft365":
@@ -4838,6 +4885,7 @@ export function sourceSummary(c: Connector): string {
       .filter(Boolean)
       .join(" · ");
   }
+  if ("paypal" in config) return "PayPal";
   if ("amazonSeller" in config) return amazonSummary(config.amazonSeller);
   if ("tripleWhale" in config) return config.tripleWhale.shopId || "";
   if ("databricks" in config) {

@@ -61,8 +61,7 @@ message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
   // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
-  // meta_ads, google_ads, amazon_seller, triple_whale, sevdesk, dealhub,
-  // apollo, rest, clay or events.
+  // meta_ads, google_ads, amazon_seller, paypal, triple_whale, sevdesk, dealhub,
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -1056,6 +1055,7 @@ message ConnectorConfig {
     // 45 and 46 are taken by kinds that have yet to land.
     TripleWhaleConnectorConfig triple_whale = 47;
     RESTConnectorConfig rest = 48;
+    PayPalConnectorConfig paypal = 45;
   }
   // Tables the connector leaves out, for a kind whose settings don't choose
   // tables (one with `tables` chooses them there) and that Helix reads (not
@@ -5769,6 +5769,17 @@ enum FoundrySlackLinkRefusal {
   // guest, a bot, a deactivated account, or someone of another
   // organisation or workspace.
   FOUNDRY_SLACK_LINK_REFUSAL_NOT_A_MEMBER = 3;
+}
+
+// PayPalConnectorConfig reads a merchant app's reporting data and seller disputes.
+message PayPalConnectorConfig {
+  string client_id = 1;
+  // Only on input, kept with the connection credentials.
+  string client_secret = 2;
+  // RFC 3339 history start within the last three years.
+  string start_date = 3;
+  // Optional RFC 3339 end, at least three hours ago. Blank follows new data.
+  string end_date = 4;
 }
 
 // RESTConnectorConfig reads JSON from one public HTTPS origin.
