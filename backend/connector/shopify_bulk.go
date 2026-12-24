@@ -110,7 +110,9 @@ var shopifyOps = []shopifyOp{
 			lists: []string{"order_transactions", "refunds", "fulfillments"}, after: []string{"fulfillment_lines"},
 			children: []*shopifyLevel{{field: "lineItems", typename: "LineItem", table: "order_lines"},
 				{field: "shippingLines", args: "includeRemovals: true", typename: "ShippingLine", table: "shipping_lines"}}}},
-	{name: "order_journeys", bulk: true, since: shopifyAfter("updated_at", 0),
+	// Shopify works an order's visits out after taking it, not always
+	// moving updated_at: orders of the last day before the cursor are read again.
+	{name: "order_journeys", bulk: true, since: shopifyAfter("updated_at", 24*time.Hour),
 		root: &shopifyLevel{field: "orders", typename: "Order", table: "order_journeys"}},
 	// An order's adjustments: the sales of its refunds' and returns'
 	// agreements (refund_lines; its order agreements' sales are its own
@@ -827,6 +829,9 @@ func (c *shopifyClient) fulfillmentLines(ctx context.Context, fulfillments []sho
 				}
 				if err := c.graphql(ctx, nextQuery, map[string]any{"id": batch[i].id, "after": page.Lines.PageInfo.EndCursor}, &next); err != nil {
 					return err
+				}
+				if next.Fulfillment == nil {
+					return refused(nil, "Shopify dropped a fulfillment between its pages; Helix will retry")
 				}
 				page = next.Fulfillment
 			}

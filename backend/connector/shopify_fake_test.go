@@ -328,7 +328,10 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		return `{"nodes":[` + strings.Join(nodes, ",") + `]}`, ""
 	case strings.HasPrefix(q, "query FulfillmentLinePage("):
 		page, _ := strconv.Atoi(vars["after"].(string))
-		return `{"fulfillment":{"fulfillmentLineItems":` + s.fulfillmentLines[vars["id"].(string)][page] + `}}`, ""
+		if p := s.fulfillmentLines[vars["id"].(string)][page]; p != "" {
+			return `{"fulfillment":{"fulfillmentLineItems":` + p + `}}`, ""
+		}
+		return `{"fulfillment":null}`, ""
 	}
 	if !s.unexpected {
 		s.t.Errorf("unexpected query %s", q)

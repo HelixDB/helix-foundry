@@ -1001,7 +1001,7 @@ func TestShopifyChanges(t *testing.T) {
 		if got, want := slices.Sorted(slices.Values(s.filters)), []string{
 			"adjustments updated_at:>='" + stamp + "'", "balance_transactions processed_at:>='" + month + "'",
 			"customers updated_at:>='" + day + "'", "events action:'destroy' AND created_at:>='" + stamp + "'",
-			"order_journeys updated_at:>='" + stamp + "'", "orders updated_at:>='" + stamp + "'", "payouts issued_at:>='" + month + "'", "products updated_at:>='" + stamp + "'",
+			"order_journeys updated_at:>='" + at.Add(-24*time.Hour).Format(time.RFC3339) + "'", "orders updated_at:>='" + stamp + "'", "payouts issued_at:>='" + month + "'", "products updated_at:>='" + stamp + "'",
 		}; !slices.Equal(got, want) {
 			t.Fatalf("filters = %q, want %q", got, want)
 		}
@@ -1020,7 +1020,7 @@ func TestShopifyChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 		if w.resets["orders"] != "the table has no change cursor yet" || len(w.resets) != 1 ||
-			!slices.Equal(w.log, []string{"upsert order_lines gid://shopify/LineItem/21"}) {
+			!slices.Equal(w.log, []string{"cascade order_lines order_id=gid://shopify/Order/3", "upsert order_lines gid://shopify/LineItem/21"}) {
 			t.Fatalf("resets = %v, log = %q", w.resets, w.log)
 		}
 	})
@@ -1046,6 +1046,22 @@ func TestShopifyChanges(t *testing.T) {
 			if !errors.Is(err, ErrCursorExpired) {
 				t.Errorf("%s: error = %v, want ErrCursorExpired", name, err)
 			}
+		}
+	})
+	t.Run("a deleted order's rows go without the orders table", func(t *testing.T) {
+		s := shopifyChangedStore(t)
+		w := &shopifyChanges{}
+		names := []string{"order_journeys", "fulfillment_lines"}
+		if _, err := shopifyTestKind(t, s).Changes(ctx, shopifySource(s), shopifyTablesOf(names...), cursorOf("gid://shopify/Shop/1", at, names...), w); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"cascade order_journeys order_id=gid://shopify/Order/3", "cascade fulfillment_lines order_id=gid://shopify/Order/3"} {
+			if !slices.Contains(w.log, want) {
+				t.Fatalf("log = %q, want %q", w.log, want)
+			}
+		}
+		if slices.Contains(w.log, "delete orders gid://shopify/Order/3") {
+			t.Fatalf("log = %q deletes from a table not followed", w.log)
 		}
 	})
 	t.Run("too many changes reset their tables", func(t *testing.T) {
@@ -1472,6 +1488,11 @@ func TestShopifyFulfillmentLinesGoneAndFailing(t *testing.T) {
 	s.fulfillmentLines["gid://shopify/Fulfillment/42"][1] = `{"nodes":1}`
 	if _, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), "fulfillment_lines"); err == nil {
 		t.Fatal("a failing second page was accepted")
+	}
+	s = fulfillmentLinesStore(t)
+	s.fulfillmentLines["gid://shopify/Fulfillment/42"][1] = "" // gone between the pages
+	if _, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), "fulfillment_lines"); err == nil {
+		t.Fatal("half a fulfillment was accepted")
 	}
 }
 
