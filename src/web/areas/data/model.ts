@@ -102,6 +102,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "google_ads",
   "amazon_seller",
   "triple_whale",
+  "mollie",
   "sevdesk",
   "dealhub",
   "apollo",
@@ -1754,6 +1755,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "mollie",
+    "Mollie",
+    "Payments, settlements and balance transactions",
+    "applications",
+  ],
+  [
     "sevdesk",
     "sevdesk",
     "Bookkeeping: contacts, invoices, vouchers, bank balances and transactions, and accounts",
@@ -2346,6 +2353,7 @@ export type ConnectionForm =
         | "calcom"
         | "attio"
         | "hubspot"
+        | "mollie"
         | "sevdesk"
         | "apollo";
       apiKey: string;
@@ -2739,6 +2747,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "calcom":
     case "attio":
     case "hubspot":
+    case "mollie":
     case "sevdesk":
     case "apollo":
       return { kind, apiKey: "" };
@@ -3951,6 +3960,8 @@ export function toConfig(
   switch (form.kind) {
     case "stripe":
       return { stripe: { apiKey: form.apiKey.trim() } };
+    case "mollie":
+      return { mollie: { apiKey: form.apiKey.trim() } };
     case "workos":
       return { workos: { apiKey: form.apiKey.trim() } };
     case "linear":
@@ -4657,6 +4668,8 @@ export function suggestedName(
       return form.shopId.trim()
         ? `${form.shopId.trim()} (Triple Whale)`
         : "Triple Whale";
+    case "mollie":
+      return "Mollie";
     case "sevdesk":
       return "sevdesk";
     case "dealhub": {

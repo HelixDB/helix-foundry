@@ -58,7 +58,7 @@ message FoundryCatalogPlan {
 
 // ConnectorKind is one type of Helix Foundry data source.
 message ConnectorKind {
-  // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
+  // stripe, mollie, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
   // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
   // meta_ads, google_ads, amazon_seller, triple_whale, sevdesk, dealhub,
@@ -1056,6 +1056,7 @@ message ConnectorConfig {
     // 45 and 46 are taken by kinds that have yet to land.
     TripleWhaleConnectorConfig triple_whale = 47;
     RESTConnectorConfig rest = 48;
+    MollieConnectorConfig mollie = 45;
   }
   // Tables the connector leaves out, for a kind whose settings don't choose
   // tables (one with `tables` chooses them there) and that Helix reads (not
@@ -5769,6 +5770,12 @@ enum FoundrySlackLinkRefusal {
   // guest, a bot, a deactivated account, or someone of another
   // organisation or workspace.
   FOUNDRY_SLACK_LINK_REFUSAL_NOT_A_MEMBER = 3;
+}
+
+// MollieConnectorConfig reads an organization's payments and settlement data.
+message MollieConnectorConfig {
+  // Scoped advanced access token; write-only.
+  string api_key = 1;
 }
 
 // RESTConnectorConfig reads JSON from one public HTTPS origin.

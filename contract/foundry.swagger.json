@@ -11223,6 +11223,9 @@
         "rest": {
           "$ref": "#/definitions/v1RESTConnectorConfig"
         },
+        "mollie": {
+          "$ref": "#/definitions/v1MollieConnectorConfig"
+        },
         "excludedTables": {
           "$ref": "#/definitions/v1ConnectorExcludedTables",
           "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source, a Clay source or a SharePoint Server connection, nor\nSlack through Helix's Slack app, nor a REST connection, whose definition\nnames its tables): never read nor stored, and the next\nsync drops what a table held, with the documents written from it, and\nowes a refresh due now of each ontology with refresh on whose current\nload reads it, which takes its records out; one with refresh off keeps\nthem until its next load. Each name is one the connection's test lists, readable or not, or\none it leaves out already; at least one listed table stays. Tables only:\na table's columns can't be left out. On an update, unset keeps what is\nstored; set, even empty, replaces it, and a Slack connection's switch to\nHelix's Slack app clears it. A sign-in's start refuses it: leave tables\nout once it is connected."
@@ -11298,7 +11301,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, triple_whale, sevdesk, dealhub,\napollo, rest, clay or events."
+          "description": "stripe, mollie, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, triple_whale, sevdesk, dealhub,\napollo, rest, clay or events."
         },
         "displayName": {
           "type": "string"
@@ -19925,6 +19928,16 @@
         }
       },
       "description": "Microsoft365ConnectorConfig reads a Microsoft 365 tenant through Microsoft\nGraph as the customer's own Entra app registration, under its application\npermissions: its SharePoint sites' document libraries and lists, each\nuser's OneDrive when on, its users and groups, and, with Teams on, the\nteams its Teams app was added to. PDFs, Office files (as PDFs) and text\nfiles are also documents, and so is each channel's day of Teams messages."
+    },
+    "v1MollieConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "apiKey": {
+          "type": "string",
+          "description": "Scoped advanced access token; write-only."
+        }
+      },
+      "description": "MollieConnectorConfig reads an organization's payments and settlement data."
     },
     "v1MongoDBConnectorConfig": {
       "type": "object",

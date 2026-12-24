@@ -328,6 +328,7 @@ export const kinds: MockKind[] = [
     requiresPro: false,
   },
   { name: "triple_whale", displayName: "Triple Whale", requiresPro: false },
+  { name: "mollie", displayName: "Mollie", requiresPro: false },
   { name: "sevdesk", displayName: "sevdesk", requiresPro: false },
   { name: "dealhub", displayName: "DealHub", requiresPro: false },
   { name: "apollo", displayName: "Apollo", requiresPro: false },
@@ -397,6 +398,88 @@ const object = (
   columns,
   rows,
 });
+
+const mollieScopes = new Map([
+  ["settlements", "settlements.read"],
+  ["current_settlements", "settlements.read"],
+  ["settlement_payments", "settlements.read payments.read profiles.read"],
+  ["settlement_captures", "settlements.read payments.read"],
+  ["settlement_refunds", "settlements.read refunds.read"],
+  ["settlement_chargebacks", "settlements.read payments.read"],
+  ["payments", "payments.read profiles.read"],
+  ["captures", "payments.read profiles.read"],
+  ["refunds", "refunds.read profiles.read"],
+  ["chargebacks", "payments.read profiles.read"],
+  ["balances", "balances.read"],
+  ["balance_transactions", "balances.read"],
+  ["payouts", "payouts.read"],
+  ["invoices", "invoices.read"],
+  ["sales_invoices", "sales-invoices.read"],
+  ["payment_links", "payment-links.read"],
+  ["payment_link_payments", "payment-links.read payments.read"],
+  ["customers", "customers.read"],
+  ["mandates", "customers.read mandates.read"],
+  ["subscriptions", "subscriptions.read profiles.read"],
+  ["disputes", "disputes.read"],
+  ["dispute_defenses", "disputes.read"],
+  ["files", "files.read"],
+  ["terminals", "terminals.read"],
+  ["profiles", "profiles.read"],
+  ["payment_methods", "payments.read profiles.read"],
+  ["organizations", "organizations.read"],
+  ["onboarding", "onboarding.read"],
+  ["connect_balance_transfers", "balance-transfers.read"],
+  ["unmatched_credit_transfers", "unmatched-credit-transfers.read"],
+  ["webhooks", "webhooks.read"],
+]);
+const mollieLinks: Record<string, string[]> = {
+  settlements: ["balance_id", "invoice_id"],
+  payments: ["customer_id", "profile_id", "settlement_id"],
+  settlement_payments: ["settlement_id", "payment_id"],
+  settlement_captures: ["settlement_id", "payment_id"],
+  settlement_refunds: ["settlement_id", "payment_id"],
+  settlement_chargebacks: ["settlement_id", "payment_id"],
+  captures: ["payment_id"],
+  refunds: ["payment_id", "settlement_id"],
+  chargebacks: ["payment_id", "settlement_id"],
+  balance_transactions: ["balance_id"],
+};
+const mollieObjects: ApiObject[] = Array.from(mollieScopes.keys(), (name) => ({
+  name,
+  key: name === "payment_methods" ? ["id", "profile_id"] : ["id"],
+  columns: [
+    "id",
+    "status",
+    "amount_value",
+    "amount_currency",
+    ...new Set([
+      ...(mollieLinks[name] ?? []),
+      ...(name === "payment_methods" ? ["profile_id"] : []),
+      ...(name === "current_settlements" ? ["observation", "observed_at"] : []),
+      ...(name === "settlement_captures" ? ["method"] : []),
+    ]),
+  ],
+  rows: 2,
+}));
+const mollieForeignKeys = Object.fromEntries(
+  Object.entries(mollieLinks).map(([table, columns]) => [
+    table,
+    columns.map((column) => ({
+      column,
+      referencedTable: (
+        {
+          balance_id: "balances",
+          invoice_id: "invoices",
+          customer_id: "customers",
+          profile_id: "profiles",
+          settlement_id: "settlements",
+          payment_id: "payments",
+        } as Record<string, string>
+      )[column]!,
+      referencedColumn: "id",
+    })),
+  ]),
+);
 
 const stripeObjects = [
   object(
@@ -11213,6 +11296,11 @@ export function prepare(
   const kind = set[0]!,
     raw = c[field(kind)] || {};
   switch (kind) {
+    case "mollie": {
+      const key = String(raw.apiKey || "").trim();
+      if (!key) return invalid("enter a Mollie advanced access token");
+      return { kind, settings: { mollie: {} }, secret: key, workspaceId };
+    }
     case "stripe": {
       if (signIn) return signedIn(kind, { stripe: {} }, workspaceId);
       const key = String(raw.apiKey || "").trim();
@@ -12400,6 +12488,7 @@ export function discover(
       ...refused(
         (
           {
+            mollie: "Mollie rejected this access token",
             stripe: "Stripe rejected this key; check it and test again",
             workos: "WorkOS rejected this key; check it and test again",
             posthog:
@@ -12438,6 +12527,27 @@ export function discover(
       ),
       rejected: true,
     };
+  if ("mollie" in s) {
+    const readable = (name: string) =>
+      !src.secret.includes("settlements-only") ||
+      name === "settlements" ||
+      name === "current_settlements";
+    return {
+      discovery: apiDiscovery(
+        mollieObjects,
+        mollieForeignKeys,
+        readable,
+        (name) =>
+          "Mollie token needs " +
+          mollieScopes
+            .get(name)!
+            .split(" ")
+            .filter((scope) => scope !== "settlements.read")
+            .join(", "),
+      ),
+      settings: s,
+    };
+  }
   if ("stripe" in s)
     return {
       discovery: apiDiscovery(
@@ -12787,6 +12897,7 @@ export function hint(src: Source) {
   if (src.kind === "s3")
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
   if (src.kind === "redshift") return src.secret ? "password set" : "IAM role";
+  if (src.kind === "mollie") return "Mollie advanced access token";
   // An Attio token has no prefix: only its last four characters.
   if (
     src.kind === "attio" ||
@@ -12955,6 +13066,7 @@ export function syncTables(
     : (shops[src.kind] ??
       (
         {
+          mollie: mollieObjects,
           stripe: stripeObjects,
           workos: workosObjects,
           posthog: posthogObjects,
