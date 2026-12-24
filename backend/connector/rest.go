@@ -66,6 +66,7 @@ var (
 type restSettings struct {
 	URL          string      `json:"url"`
 	Auth         string      `json:"auth"`
+	Token        *restToken  `json:"token,omitempty"`
 	Root         restStream  `json:"root"`
 	Child        *restStream `json:"child,omitempty"`
 	Window       *restWindow `json:"window,omitempty"`
@@ -73,6 +74,29 @@ type restSettings struct {
 	// AllowEmpty takes a root with no rows as the answer. Otherwise it is
 	// refused, since some APIs answer a credential that lost its scope so.
 	AllowEmpty bool `json:"allow_empty,omitempty"`
+}
+
+// restToken is where and how oauth2 exchanges the credential for an access
+// token. It stays on the definition's origin.
+type restToken struct {
+	Path       string `json:"path"`
+	Grant      string `json:"grant"`
+	Scope      string `json:"scope,omitempty"`
+	ClientAuth string `json:"client_auth,omitempty"`
+}
+
+func (t restToken) valid() bool {
+	if t.Grant != "client_credentials" && t.Grant != "refresh_token" ||
+		t.ClientAuth != "" && t.ClientAuth != "basic" && t.ClientAuth != "body" ||
+		!strings.HasPrefix(t.Path, "/") || len(t.Path) > restMaxTarget {
+		return false
+	}
+	for _, segment := range strings.Split(t.Path[1:], "/") {
+		if !restPathSegment.MatchString(segment) || segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 type restStream struct {
@@ -135,8 +159,11 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 		return s, invalid("REST definition field url must be an HTTPS origin without a path, query or credentials")
 	}
 	s.URL = "https://" + strings.ToLower(u.Host)
-	if s.Auth != "bearer" && s.Auth != "basic" {
-		return s, invalid("REST definition field auth must be bearer or basic")
+	if s.Auth != "bearer" && s.Auth != "basic" && s.Auth != "oauth2" {
+		return s, invalid("REST definition field auth must be bearer, basic or oauth2")
+	}
+	if (s.Auth == "oauth2") != (s.Token != nil) || s.Token != nil && !s.Token.valid() {
+		return s, invalid("REST definition field token goes with auth oauth2 and needs a path on the origin in url, a grant of client_credentials or refresh_token and, optionally, client_auth basic or body")
 	}
 	if s.RequestLimit < 0 || s.RequestLimit > restMaxPageBudget {
 		return s, invalid("REST request_limit must not exceed %d pages", restMaxPageBudget)
@@ -402,12 +429,19 @@ func (*restKind) Prepare(src Source) (json.RawMessage, error) {
 		s.Auth == "bearer" && strings.ContainsFunc(src.Secret, unicode.IsSpace) {
 		return nil, invalid("enter a read-only bearer token or a basic username:password credential")
 	}
+	if s.Token != nil && !s.Token.takes(src.Secret) {
+		return nil, invalid("enter the oauth2 credential as client_id:client_secret, followed by :refresh_token for that grant")
+	}
 	return settings, nil
 }
 
 func (*restKind) Target(settings json.RawMessage) (string, error) {
 	s, err := parseRESTSettings(settings)
-	return s.URL + " " + s.Auth, err
+	target := s.URL + " " + s.Auth
+	if t := s.Token; t != nil {
+		target += " " + t.Path + " " + t.Grant
+	}
+	return target, err
 }
 
 // RESTWindowChanged reports whether next would mix its rows with those a
@@ -652,6 +686,8 @@ func restScalar(raw json.RawMessage) string {
 
 // restRead is one sync's or test's read of a definition.
 type restRead struct {
+	token    string // oauth2 only
+	renew    time.Time
 	k        *restKind
 	src      Source
 	settings restSettings
@@ -861,24 +897,42 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 			body = bounds.body(body)
 		}
 	}
-	status, header, response, err := fetchLimited(ctx, r.k.http, time.Minute, nil, func() (*http.Request, error) {
-		req, err := http.NewRequest(method, target, bytes.NewReader(body))
-		if err != nil {
-			return nil, err
+	send := func() (int, http.Header, []byte, error) {
+		return fetchLimited(ctx, r.k.http, time.Minute, nil, func() (*http.Request, error) {
+			req, err := http.NewRequest(method, target, bytes.NewReader(body))
+			if err != nil {
+				return nil, err
+			}
+			req.Header.Set("Accept", "application/json")
+			if method == http.MethodPost {
+				req.Header.Set("Content-Type", "application/json")
+				readOnly(req)
+			}
+			switch r.settings.Auth {
+			case "basic":
+				user, password, _ := strings.Cut(r.src.Secret, ":")
+				req.SetBasicAuth(user, password)
+			case "oauth2":
+				req.Header.Set("Authorization", "Bearer "+r.token)
+			default:
+				req.Header.Set("Authorization", "Bearer "+r.src.Secret)
+			}
+			return req, nil
+		})
+	}
+	if r.settings.Token != nil && !time.Now().Before(r.renew) {
+		if err := r.signIn(ctx); err != nil {
+			return page, err
 		}
-		req.Header.Set("Accept", "application/json")
-		if method == http.MethodPost {
-			req.Header.Set("Content-Type", "application/json")
-			readOnly(req)
+	}
+	status, header, response, err := send()
+	// A token can be revoked before it expires: sign in again, once.
+	if r.settings.Token != nil && err == nil && status == http.StatusUnauthorized {
+		if err := r.signIn(ctx); err != nil {
+			return page, err
 		}
-		if r.settings.Auth == "basic" {
-			user, password, _ := strings.Cut(r.src.Secret, ":")
-			req.SetBasicAuth(user, password)
-		} else {
-			req.Header.Set("Authorization", "Bearer "+r.src.Secret)
-		}
-		return req, nil
-	})
+		status, header, response, err = send()
+	}
 	switch {
 	case ctx.Err() != nil:
 		return page, ctx.Err()
