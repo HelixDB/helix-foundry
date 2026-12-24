@@ -28,10 +28,11 @@ const (
 	googleOfficePartMaxBytes = 64 << 20
 	// googleOfficeKeptMaxBytes bounds what is held of a workbook's sheet
 	// list, strings and styles while its sheets are read.
-	googleOfficeKeptMaxBytes = 32 << 20
+	googleOfficeKeptMaxBytes = 64 << 20
 	// googleXMLTokenBytes is the longest one tag or text of a part, which the
-	// decoder holds whole.
-	googleXMLTokenBytes = 1 << 20
+	// decoder holds whole, as it does a name space per xmlns attribute of
+	// every open element. An Excel cell has at most 32767 characters.
+	googleXMLTokenBytes = 128 << 10
 	// googleXMLDepth is the deepest elements nest in a part that is read.
 	googleXMLDepth = 256
 	// googleWordTableDepth is the deepest tables in a Word file are read.
@@ -102,6 +103,8 @@ func (e *googleExporter) officeContent(ctx context.Context, doc googleDoc) (cont
 		}
 	}
 	switch {
+	case errors.Is(err, errOfficeHeld):
+		return "", "the file has more sheets, strings or styles than are read", nil
 	case errors.Is(err, errOfficeFull):
 		out.text.WriteString("\n\nContent cut: the rest is over 10 MiB of text.")
 	case err != nil:
@@ -110,7 +113,10 @@ func (e *googleExporter) officeContent(ctx context.Context, doc googleDoc) (cont
 	return strings.TrimSpace(out.text.String()), "", nil
 }
 
-var errOfficeFull = errors.New("google: the file's text is over the limit")
+var (
+	errOfficeFull = errors.New("google: the file's text is over the limit")
+	errOfficeHeld = errors.New("google: the file's sheets, strings and styles are over the limit")
+)
 
 type officeOutput struct{ text strings.Builder }
 
@@ -137,7 +143,7 @@ func (o *officeFile) keep(s ...string) error {
 		o.kept += len(v)
 	}
 	if o.kept > googleOfficeKeptMaxBytes {
-		return errOfficeFull
+		return errOfficeHeld
 	}
 	return nil
 }

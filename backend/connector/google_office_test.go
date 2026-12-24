@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"runtime"
 	"strings"
@@ -119,7 +120,7 @@ func TestGoogleOfficeWideRow(t *testing.T) {
 	book := officeZip(t, map[string]string{
 		"xl/workbook.xml":            `<workbook><sheets><sheet name="Wide" id="rId1"/></sheets></workbook>`,
 		"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="sheet1.xml"/></Relationships>`,
-		"xl/sharedStrings.xml":       `<sst><si><t>` + strings.Repeat("x", 1<<19) + `</t></si></sst>`,
+		"xl/sharedStrings.xml":       `<sst><si><t>` + strings.Repeat("x", 1<<16) + `</t></si></sst>`,
 		"xl/sheet1.xml":              `<worksheet><sheetData><row>` + row.String() + `</row></sheetData></worksheet>`,
 	})
 	z, err := zip.NewReader(strings.NewReader(book), int64(len(book)))
@@ -195,7 +196,7 @@ func TestGoogleOfficeBounded(t *testing.T) {
 	if err := sheetText(open(map[string]string{
 		"xl/workbook.xml":            `<workbook><sheets><sheet name="S" id="rId1"/></sheets></workbook>`,
 		"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="s.xml"/></Relationships>`,
-		"xl/sharedStrings.xml":       "<sst><si><t>" + strings.Repeat(" ", 1<<19) + "</t></si></sst>",
+		"xl/sharedStrings.xml":       "<sst><si><t>" + strings.Repeat(" ", 1<<16) + "</t></si></sst>",
 		"xl/s.xml":                   "<worksheet><row>" + cells + "</row></worksheet>",
 	}), &officeOutput{}); err != nil {
 		t.Fatal(err)
@@ -293,7 +294,7 @@ func TestGoogleOfficeHeld(t *testing.T) {
 	for name, body := range map[string]string{
 		"spanned cells": "<d><tbl><tr>" + span + span + "</tr></tbl></d>",
 		"many cells":    "<d><tbl><tr>" + strings.Repeat("<tc/>", 64) + "</tr></tbl></d>",
-		"long tag":      "<d><p" + strings.Repeat(` a=""`, 1<<19) + "/></d>",
+		"long tag":      "<d><p" + strings.Repeat(` a=""`, 1<<15) + "/></d>",
 	} {
 		out, _, z := word(body)
 		if err := wordText(z, out); err == nil {
@@ -302,9 +303,9 @@ func TestGoogleOfficeHeld(t *testing.T) {
 	}
 	for name, err := range map[string]error{
 		"empty cells":    sheet("", strings.Repeat("<c/>", googleSheetColumns+1), "S"),
-		"shared strings": sheet(strings.Repeat("<si/>", 1<<21), "", "S"),
+		"shared strings": sheet(strings.Repeat("<si/>", 1<<21+1), "", "S"),
 	} {
-		if !errors.Is(err, errOfficeFull) {
+		if !errors.Is(err, errOfficeFull) && !errors.Is(err, errOfficeHeld) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
@@ -321,25 +322,29 @@ func TestGoogleOfficeHeldLists(t *testing.T) {
 		}
 		return parse(z, &officeOutput{})
 	}
-	many := func(s string) string { return strings.Repeat(s, 1<<20+1) }
-	run := "<r><t>" + strings.Repeat("y", 1<<19) + "</t></r>"
+	many := func(s string) string { return strings.Repeat(s, 1<<21+1) }
+	run := "<r><t>" + strings.Repeat("y", 1<<16) + "</t></r>"
 	for name, part := range map[string][2]string{
 		"sheets":        {"xl/workbook.xml", "<workbook><sheets>" + many(`<sheet name="a" id="b"/>`) + "</sheets></workbook>"},
 		"relationships": {"xl/_rels/workbook.xml.rels", "<r>" + many(`<Relationship Id="a"/>`) + "</r>"},
 		"formats":       {"xl/styles.xml", "<s>" + many(`<numFmt numFmtId="9"/>`) + "</s>"},
 		"styles":        {"xl/styles.xml", "<s><cellXfs>" + many("<xf/>") + "</cellXfs></s>"},
-		"runs":          {"xl/sharedStrings.xml", "<sst><si>" + strings.Repeat(run, 21) + "</si></sst>"},
+		"runs":          {"xl/sharedStrings.xml", "<sst><si>" + strings.Repeat(run, 170) + "</si></sst>"},
 	} {
 		parts := map[string]string{
 			"xl/workbook.xml":            "<workbook/>",
 			"xl/_rels/workbook.xml.rels": "<r/>",
 		}
 		parts[part[0]] = part[1]
-		if err := read(parts, sheetText); !errors.Is(err, errOfficeFull) {
+		want := errOfficeHeld
+		if name == "runs" {
+			want = errOfficeFull
+		}
+		if err := read(parts, sheetText); !errors.Is(err, want) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
-	cell := "<tc><p>" + strings.Repeat("<r><t>"+strings.Repeat("y", 1<<19)+"</t></r>", 11) + "</p></tc>"
+	cell := "<tc><p>" + strings.Repeat("<r><t>"+strings.Repeat("y", 1<<16)+"</t></r>", 88) + "</p></tc>"
 	for name, body := range map[string]string{
 		"row text":    "<d><tbl><tr>" + cell + cell + "</tr></tbl></d>",
 		"nested text": "<d><tbl><tr><tc><tbl><tr>" + cell + "</tr><tr>" + cell + "</tr></tbl></tc></tr></tbl></d>",
@@ -347,5 +352,37 @@ func TestGoogleOfficeHeldLists(t *testing.T) {
 		if err := read(map[string]string{"word/document.xml": body}, wordText); !errors.Is(err, errOfficeFull) {
 			t.Errorf("%s: err = %v", name, err)
 		}
+	}
+}
+
+// 85,000 rows of ten distinct IDs are read in full.
+func TestGoogleOfficeManyStrings(t *testing.T) {
+	var shared, rows strings.Builder
+	for i := range 850_000 {
+		fmt.Fprintf(&shared, "<si><t>%08d</t></si>", i)
+		if i%10 == 0 {
+			rows.WriteString("<row>")
+		}
+		fmt.Fprintf(&rows, `<c t="s"><v>%d</v></c>`, i)
+		if i%10 == 9 {
+			rows.WriteString("</row>")
+		}
+	}
+	book := officeZip(t, map[string]string{
+		"xl/workbook.xml":            `<workbook><sheets><sheet name="S" id="rId1"/></sheets></workbook>`,
+		"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="s.xml"/></Relationships>`,
+		"xl/sharedStrings.xml":       "<sst>" + shared.String() + "</sst>",
+		"xl/s.xml":                   "<worksheet>" + rows.String() + "</worksheet>",
+	})
+	z, err := zip.NewReader(strings.NewReader(book), int64(len(book)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := &officeOutput{}
+	if err := sheetText(z, out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(out.text.String(), "00849999\n") {
+		t.Error("the last row is missing")
 	}
 }
