@@ -1490,7 +1490,7 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 		}
 		for _, k := range resp.GetKinds() {
 			wantPlan, wantAvailable := "free", true
-			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex"}, k.GetKind()) {
+			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex", "rest"}, k.GetKind()) {
 				wantPlan, wantAvailable = "pro", false
 			}
 			if k.GetPlanCode() != wantPlan || k.GetAvailable() != wantAvailable || k.GetRequiresPro() != !wantAvailable {
@@ -1676,6 +1676,26 @@ func TestHubSpotConnectorConfig(t *testing.T) {
 	}
 	if _, err := kind.Prepare(connector.Source{Secret: "pat-na1-short", Settings: src.Settings}); err == nil {
 		t.Fatal("Prepare took a token that is no service key")
+	}
+}
+
+// A Triple Whale connector's settings are its shop, currency, time zone and
+// first day; its key never comes back.
+func TestTripleWhaleConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	config := &foundryv1.TripleWhaleConnectorConfig{ApiKey: "fake-test-token", ShopId: "example.myshopify.com", Currency: "USD", Timezone: "America/New_York", HistoryStart: "2025-01-01"}
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_TripleWhale{TripleWhale: config}})
+	if err != nil || kind.Name() != "triple_whale" || secretless || src.Secret != config.ApiKey {
+		t.Fatalf("invalid source for Triple Whale: %v", err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || strings.Contains(string(settings), config.ApiKey) {
+		t.Fatal("Triple Whale did not prepare secret-free settings")
+	}
+	got, err := configToProto("triple_whale", settings)
+	want := &foundryv1.TripleWhaleConnectorConfig{ShopId: config.ShopId, Currency: config.Currency, Timezone: config.Timezone, HistoryStart: config.HistoryStart}
+	if err != nil || !proto.Equal(got.GetTripleWhale(), want) {
+		t.Fatalf("Triple Whale settings did not roundtrip without the key: %v", err)
 	}
 }
 
@@ -1908,17 +1928,17 @@ func TestShopifyConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	secret := "fake-client-secret-0000"
 	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{
-		Shopify: &foundryv1.ShopifyConnectorConfig{Shop: " https://admin.shopify.com/store/Acme ", ClientId: " abc123 ", ApiKey: " " + secret + "\n", HistoryStart: " 2024-12-01 "}}})
+		Shopify: &foundryv1.ShopifyConnectorConfig{Shop: " https://admin.shopify.com/store/Acme ", ClientId: " abc123 ", ApiKey: " " + secret + "\n", HistoryStart: " 2025-01-01 "}}})
 	if err != nil || kind.Name() != "shopify" || kind.DisplayName() != "Shopify" || secretless || src.Secret != secret {
 		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
 	}
 	settings, err := kind.Prepare(src)
-	if err != nil || string(settings) != `{"shop":"acme.myshopify.com","client_id":"abc123","history_start":"2024-12-01"}` || kind.Hint(src.Secret) != "…0000" {
+	if err != nil || string(settings) != `{"shop":"acme.myshopify.com","client_id":"abc123","history_start":"2025-01-01"}` || kind.Hint(src.Secret) != "…0000" {
 		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
 	}
 	got, err := configToProto("shopify", settings)
 	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{Shopify: &foundryv1.ShopifyConnectorConfig{
-		Shop: "acme.myshopify.com", ClientId: "abc123", HistoryStart: "2024-12-01"}}}
+		Shop: "acme.myshopify.com", ClientId: "abc123", HistoryStart: "2025-01-01"}}}
 	if err != nil || !proto.Equal(got, want) || got.GetShopify().GetApiKey() != "" {
 		t.Fatalf("config = (%v, %v)", got, err)
 	}

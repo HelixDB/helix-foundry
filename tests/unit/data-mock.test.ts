@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import { compileTemplate, matchTemplate } from "@/shared/route-template";
@@ -166,9 +167,11 @@ describe("connector kinds", () => {
       "meta_ads:true",
       "google_ads:true",
       "amazon_seller:true",
+      "triple_whale:true",
       "sevdesk:true",
       "dealhub:true",
       "apollo:true",
+      "rest:true",
       "clay:true",
       "events:true",
       "sharepoint_server:true",
@@ -209,9 +212,11 @@ describe("connector kinds", () => {
       "meta_ads:true",
       "google_ads:true",
       "amazon_seller:true",
+      "triple_whale:true",
       "sevdesk:true",
       "dealhub:true",
       "apollo:true",
+      "rest:false",
       "clay:true",
       "events:true",
       "sharepoint_server:true",
@@ -275,6 +280,193 @@ describe("connector kinds", () => {
 });
 
 describe("testing and creating", () => {
+  const restConfig = (
+    definition: object | string,
+    credential = "synthetic-read-key",
+  ) => ({
+    rest: {
+      credential,
+      definitionJson:
+        typeof definition === "string"
+          ? definition
+          : JSON.stringify(definition),
+    },
+  });
+  const helpdesk = {
+    url: "https://helpdesk.example",
+    auth: "bearer",
+    root: { name: "tickets", path: "/tickets", key: ["id"] },
+    child: { name: "messages", path: "/tickets/{id}/messages", key: ["id"] },
+  };
+
+  it("says which part of a REST definition to fix, never what it holds", () => {
+    const { root, child } = helpdesk;
+    for (const [definition, message] of [
+      [
+        '{\n  "url": "https://helpdesk.example"\n  "auth": "pasted"\n}',
+        "the REST definition is not valid JSON; check line 3",
+      ],
+      ["", "the REST definition is not valid JSON; check line 1"],
+      ["[]", "a REST definition must be an object"],
+      [
+        { ...helpdesk, root: { ...root, rwos: "data" } },
+        'REST definition has an unknown field "rwos"; check its spelling and where it goes',
+      ],
+      [
+        { ...helpdesk, url: "https://helpdesk.example/api" },
+        "REST definition field url must be an HTTPS origin without a path, query or credentials",
+      ],
+      [
+        { ...helpdesk, auth: "oauth" },
+        "REST definition field auth must be bearer or basic",
+      ],
+      [
+        { ...helpdesk, child: { name: "messages", path: child.path } },
+        "REST definition field child.key must list one or more different column names",
+      ],
+      [
+        { ...helpdesk, child: { ...child, name: "Tickets" } },
+        "REST root and child need different table names, and upper and lower case don't tell them apart",
+      ],
+      [
+        { ...helpdesk, root: { ...root, project: { subject: "subject" } } },
+        "REST table tickets must have its key column id in columns or project",
+      ],
+      [
+        { ...helpdesk, request_limit: 1 },
+        "REST page budget exhausted before the read finished; raise request_limit (at most 10000) or read less",
+      ],
+    ] as const)
+      expect(
+        refusal(
+          call("POST", `${base()}/connectors:test`, {
+            config: restConfig(definition),
+          }),
+        ),
+      ).toEqual({ status: 400, message });
+  });
+
+  it("refuses a REST source that denies, limits or shows nothing", () => {
+    const test = (credential: string, definition: object = helpdesk) =>
+      call("POST", `${base()}/connectors:test`, {
+        config: restConfig(definition, credential),
+      });
+    expect(refusal(test("synthetic-bad")).message).toBe(
+      "REST source denied access; check the credential and read scope",
+    );
+    expect(refusal(test("synthetic-limited")).message).toBe(
+      "REST source rate limited the read",
+    );
+    expect(refusal(test("synthetic-empty")).message).toMatch(
+      /^REST table tickets came back with no rows; .* or set allow_empty in the definition/,
+    );
+    ok(test("synthetic-empty", { ...helpdesk, allow_empty: true }));
+    ok(
+      test("synthetic-empty", {
+        ...helpdesk,
+        root: { ...helpdesk.root, total_rows: "total" },
+      }),
+    );
+  });
+
+  it("syncs REST tables with their columns, and retries one that changed meanwhile", () => {
+    const synced = (credential: string) => {
+      const c = create(restConfig(helpdesk, credential));
+      syncOf(c.id);
+      vi.advanceTimersByTime(3000);
+      return ok<{ connector: Connector }>(
+        call("GET", `${base()}/connectors/${c.id}`),
+      ).connector;
+    };
+    const good = synced("synthetic-read-key");
+    expect(
+      good.tables!.map((t) => [
+        t.name,
+        t.rowCount,
+        t.columns!.map((col) => col.name),
+      ]),
+    ).toEqual([
+      ["messages", "1", ["id", "parent_id"]],
+      ["tickets", "1", ["id"]],
+    ]);
+    const changing = synced("synthetic-changing");
+    expect(changing.lastSync?.error).toBe(
+      "REST table tickets changed while Helix read it (it repeats a row key); Helix will read it again",
+    );
+    expect(changing.schedule?.pausedReason).toBe("");
+  });
+
+  it("keeps a REST credential for its origin and auth, and a window's rows for its definition", () => {
+    const edit = (id: string, definition: object, credential = "", more = {}) =>
+      call("PATCH", `${base()}/connectors/${id}`, {
+        config: { ...restConfig(definition, credential), ...more },
+      });
+    const { id, config } = create(restConfig(helpdesk));
+    // Given back indented, as the backend gives it, to be edited by hand.
+    expect(config).toEqual({
+      rest: { definitionJson: JSON.stringify(helpdesk, null, 2) },
+    });
+    for (const moved of [{ url: "https://other.example" }, { auth: "basic" }])
+      expect(refusal(edit(id, { ...helpdesk, ...moved })).status).toBe(400);
+    expect(
+      refusal(
+        edit(id, helpdesk, "", { excludedTables: { tables: ["messages"] } }),
+      ).message,
+    ).toBe("REST chooses its related tables in its definition");
+    ok(edit(id, { ...helpdesk, root: { ...helpdesk.root, rows: "data" } }));
+
+    const windowed = {
+      ...helpdesk,
+      window: { days: 7, column: "day" },
+      request_limit: 1000,
+    };
+    const rolling = create(restConfig(windowed)).id;
+    for (const changed of [
+      { ...windowed, allow_empty: true, url: "https://other.example" },
+      { ...windowed, window: { days: 7, column: "other" } },
+      helpdesk,
+    ])
+      expect(refusal(edit(rolling, changed)).message).toMatch(
+        /^a REST definition with a window can change only its request_limit, its allow_empty/,
+      );
+    ok(
+      edit(rolling, {
+        ...windowed,
+        request_limit: 5000,
+        allow_empty: true,
+        window: { ...windowed.window, days: 30 },
+      }),
+    );
+  });
+
+  it("discovers projected REST report columns", () => {
+    const body = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: {
+          rest: {
+            credential: "synthetic-read-key",
+            definitionJson: JSON.stringify({
+              url: "https://analytics.example",
+              auth: "bearer",
+              root: {
+                name: "daily",
+                path: "/api/v2/query",
+                method: "REPORT_POST",
+                rows: "results",
+                key: ["day"],
+                project: { day: "dimensions.0", visits: "metrics.0" },
+                body: { site_id: "site.example" },
+              },
+            }),
+          },
+        },
+      }),
+    );
+    expect(
+      body.discovery.tables[0].columns.map((col: { name: string }) => col.name),
+    ).toEqual(["day", "visits"]);
+  });
+
   it("tests a Stripe key without echoing it", () => {
     const reply = call("POST", `${base()}/connectors:test`, {
       config: { stripe: { apiKey: ` ${stripeKey} ` } },
@@ -1278,6 +1470,117 @@ describe("testing and creating", () => {
     ).not.toContain(key());
   });
 
+  it("checks a Triple Whale key and shop as the backend does, and lists its two tables", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    const tw = (extra: object = {}) => ({
+      tripleWhale: {
+        apiKey: "tw-test-key-a1b2",
+        shopId: "example.myshopify.com",
+        currency: "USD",
+        timezone: "America/New_York",
+        ...extra,
+      },
+    });
+    for (const [extra, message] of [
+      [{ apiKey: "" }, "enter a Triple Whale API key"],
+      [{ apiKey: "two words" }, "enter a Triple Whale API key"],
+      [
+        { shopId: "not a shop" },
+        "enter the shop ID as Triple Whale's address shows it after shop-id=, such as example.myshopify.com",
+      ],
+      [
+        { currency: "usd" },
+        "enter the reporting currency as a three-letter uppercase code, such as USD",
+      ],
+      [
+        { timezone: "Mars/Base" },
+        "enter the shop's IANA time zone (for example America/New_York)",
+      ],
+      ...["1999-12-31", "2999-01-01", "2025-02-30", "last year"].map(
+        (historyStart) => [
+          { historyStart },
+          "enter a Triple Whale history start between 2000-01-01 and today (YYYY-MM-DD)",
+        ],
+      ),
+      [
+        { apiKey: "tw-bad-key" },
+        "Triple Whale rejected the API key; check that it hasn't expired (keys last 90 days unless made otherwise) or been revoked under Data › APIs, and enter a current one",
+      ],
+      [
+        { apiKey: "tw-limited-key" },
+        "Triple Whale is limiting this account's requests; Helix will retry when the limit lifts",
+      ],
+      [
+        { shopId: "refused.myshopify.com" },
+        'Triple Whale refused the shop ID "refused.myshopify.com"; copy it from Triple Whale\'s address, after shop-id=, such as example.myshopify.com',
+      ],
+      [
+        { shopId: "missing.myshopify.com" },
+        expect.stringMatching(
+          /^Triple Whale failed its daily_spend report for \d{4}-\d{2}-\d{2} \(HTTP 500\); check that the shop ID "missing\.myshopify\.com" is a store this API key's account has connected, else Helix will retry$/,
+        ),
+      ],
+    ] as [object, unknown][])
+      expect(test(tw(extra)), JSON.stringify(extra)).toEqual({
+        status: 400,
+        message,
+      });
+
+    const found = tested(tw({ shopId: " example.myshopify.com " }));
+    expect(found.config.tripleWhale).toMatchObject({
+      apiKey: "",
+      shopId: "example.myshopify.com",
+      currency: "USD",
+      timezone: "America/New_York",
+      historyStart: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    });
+    expect(keys(found)).toEqual({
+      daily_spend: "shop_id+account_id+channel+day",
+      order_attribution: "shop_id+day+order_id+model+touch_key",
+    });
+    expect(
+      found.discovery.tables.map(
+        (t: { estimatedRows: string }) => t.estimatedRows,
+      ),
+    ).toEqual(["1460", "9840"]);
+
+    const made = create(tw(), "Example (Triple Whale)");
+    expect(made.secretHint).toBe("…a1b2");
+    syncOf(made.id);
+    vi.advanceTimersByTime(3000);
+    const { connector: synced } = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${made.id}`),
+    );
+    // The columns are the backend's (triple_whale.go's Discover).
+    const source = readFileSync("backend/connector/triple_whale.go", "utf8"),
+      discover = source.slice(
+        source.indexOf("func (k *tripleWhaleKind) Discover"),
+        source.indexOf("type tripleWhalePreview struct"),
+      ),
+      touches = source
+        .slice(source.indexOf("var tripleWhaleTouchFields"))
+        .split("\n")[0]!,
+      names = (text: string) =>
+        [...text.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]!);
+    const columns = synced.tables!.map((t) => t.columns!.map((c) => c.name));
+    for (const [i, table] of discover
+      .split('{Name: "')
+      .filter((t) => /^(daily_spend|order_attribution)"/.test(t))
+      .entries())
+      for (const key of names(table.slice(table.indexOf("PrimaryKey"))))
+        if (key !== "string") expect(columns[i]).toContain(key);
+    expect(columns[1]).toEqual(expect.arrayContaining(names(touches)));
+    for (const column of discover.matchAll(/\{Name: "([a-z_]+)", Type/g))
+      expect(columns.flat()).toContain(column[1]);
+    expect(columns.flat()).not.toContain("weight");
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain("tw-test-key-a1b2");
+  });
+
   it("checks a sevdesk token, lists its bookkeeping, and says what a token can't read", () => {
     const test = (config: unknown) =>
       refusal(call("POST", `${base()}/connectors:test`, { config }));
@@ -1919,7 +2222,7 @@ describe("testing and creating", () => {
         shop,
         clientId: "abc123",
         apiKey: secret(word),
-        historyStart: "2024-12-01",
+        historyStart: "2025-01-01",
       },
     });
     const domain =
@@ -1990,7 +2293,7 @@ describe("testing and creating", () => {
         shop: " https://admin.shopify.com/store/Acme/orders ",
         clientId: " abc123 ",
         apiKey: ` ${secret()}\n`,
-        historyStart: " 2024-12-01 ",
+        historyStart: " 2025-01-01 ",
       },
     });
     expect(all.config).toEqual({
@@ -1998,7 +2301,7 @@ describe("testing and creating", () => {
         shop: "acme.myshopify.com",
         clientId: "abc123",
         apiKey: "",
-        historyStart: "2024-12-01",
+        historyStart: "2025-01-01",
       },
     });
     expect(all.discovery.unavailable).toEqual([
@@ -2127,7 +2430,7 @@ describe("testing and creating", () => {
         shop: "acme.myshopify.com",
         clientId: "abc123",
         apiKey: "",
-        historyStart: "2024-12-01",
+        historyStart: "2025-01-01",
       },
     });
     syncOf(c.id, GLOBEX);

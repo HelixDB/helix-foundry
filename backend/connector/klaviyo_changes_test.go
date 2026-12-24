@@ -57,7 +57,7 @@ func (c *klaviyoChanges) Reset(table, _ string) { c.calls = append(c.calls, "res
 var klaviyoFollowed = func() []Table {
 	var out []Table
 	for _, t := range klaviyoTables {
-		if !slices.Contains(klaviyoWhole, t.name) {
+		if _, extra := klaviyoExtraOf(t.name); !extra && !slices.Contains(klaviyoWhole, t.name) {
 			out = append(out, Table{Name: t.name})
 		}
 	}
@@ -68,7 +68,7 @@ func TestKlaviyoCapture(t *testing.T) {
 	k := &klaviyoKind{}
 	for _, table := range klaviyoTables {
 		want := CaptureCursor
-		if slices.Contains(klaviyoWhole, table.name) {
+		if slices.Contains(klaviyoWhole, table.name) || slices.Contains([]string{"metric_channel_daily", "metric_message_monthly", "coupons", "coupon_codes"}, table.name) {
 			want = CaptureFull
 		}
 		if got := k.Capture(Source{}, table.name); got != want {
@@ -161,8 +161,6 @@ func TestKlaviyoChanges(t *testing.T) {
 			"upsert flow_messages FM1",
 			"upsert events E2",
 			"upsert metric_daily MAPI@" + day, "upsert metric_daily MSHOP@" + day, "upsert metric_daily MOPEN@" + day,
-			// The conversion metric by channel, and by message (none named) this month.
-			"upsert metric_channel_daily MSHOP@" + day, "upsert metric_message_monthly /MSHOP",
 			"upsert flow_message_daily F1/FM1@" + day,
 		}
 		if !slices.Equal(w.calls, want) {

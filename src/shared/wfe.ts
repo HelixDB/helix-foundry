@@ -1144,12 +1144,14 @@ export type ConnectorKindName =
   | "convex"
   | "shopify"
   | "klaviyo"
+  | "triple_whale"
   | "meta_ads"
   | "google_ads"
   | "amazon_seller"
   | "sevdesk"
   | "dealhub"
   | "apollo"
+  | "rest"
   | "clay";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
@@ -1345,6 +1347,24 @@ export type AttioConnectorConfig = {
 export type HubSpotConnectorConfig = {
   // Write-only.
   apiKey?: string;
+};
+/**
+ * v1TripleWhaleConnectorConfig: one Triple Whale shop's daily ad spend and
+ * order attribution, read with an API key through its SQL API up to
+ * yesterday, by the shop's own days.
+ */
+export type TripleWhaleConnectorConfig = {
+  // Write-only: any active API key made under Data › APIs.
+  apiKey?: string;
+  // The shop-id in Triple Whale's address, such as example.myshopify.com.
+  shopId?: string;
+  // ISO 4217 currency amounts are reported in, such as USD.
+  currency?: string;
+  // The shop's IANA time zone.
+  timezone?: string;
+  // First day kept, YYYY-MM-DD, from 2000-01-01; empty is a year before the
+  // connector was made.
+  historyStart?: string;
 };
 /**
  * v1SevdeskConnectorConfig: a sevdesk account's bookkeeping, read with an
@@ -1958,9 +1978,11 @@ export type ConnectorConfig = (
   | { redshift: RedshiftConnectorConfig }
   | { databricks: DatabricksConnectorConfig }
   | { sapHana: SapHanaConnectorConfig }
+  | { rest: { definitionJson?: string; credential?: string } }
   | { convex: ConvexConnectorConfig }
   | { shopify: ShopifyConnectorConfig }
   | { klaviyo: KlaviyoConnectorConfig }
+  | { tripleWhale: TripleWhaleConnectorConfig }
   | { metaAds: MetaAdsConnectorConfig }
   | { googleAds: GoogleAdsConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }
@@ -3328,15 +3350,15 @@ export type ListOntologiesResponse = {
 // each step's version the next one's base, every other subgraph frozen.
 // Routes under /v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}:
 // - POST .../plans:propose (ProposeOntologyPlanRequest): the agent proposes
-//   a plan for an ontology with no version. It answers its planning
-//   generation (OntologyGenerationResponse, `propose.kind` draft), whose
-//   success stores the plan, proposed (`propose.proposedPlanId`).
+//   a plan for an ontology with no finished version. It answers its
+//   planning generation (OntologyGenerationResponse, `propose.kind` draft),
+//   whose success stores the plan, proposed (`propose.proposedPlanId`).
 // - POST .../versions/{versionId}/subgraphs:propose (body {}): the agent
 //   proposes a split of a version; its generation's `proposal` holds the
 //   partition, which the split editor starts from.
 // - POST .../plans (CreateOntologyPlanRequest): a person's plan over the
-//   newest version, which must be split (Add or Redraft a subgraph). It
-//   replaces a proposed plan.
+//   newest finished version, which must be split (Add or Redraft a
+//   subgraph). It replaces a proposed plan.
 // - GET and PATCH .../plans/{planId} (UpdateOntologyPlanRequest, proposed
 //   only) and POST .../plans/{planId}:run (RunOntologyPlanRequest): each
 //   answers OntologyPlanResponse.
@@ -3355,9 +3377,10 @@ export type ListOntologiesResponse = {
  * which the site reads, never the words. `PLAN_LIVE`: a plan of the
  * ontology runs or holds, which refuses Generate, Revise, a new version, a
  * proposal and a new plan ("a subgraph plan is running on this ontology:
- * pause or cancel it first"). `BASE_UNSPLIT`: the newest version isn't
- * split (propose, create). `BASE_SPLIT`: a proposal for an ontology whose
- * newest version is split, which gets subgraphs added or redrafted by hand.
+ * pause or cancel it first"). `BASE_UNSPLIT`: the newest finished
+ * version isn't split (propose, create). `BASE_SPLIT`: a proposal for an
+ * ontology whose newest finished version is split, which gets subgraphs
+ * added or redrafted by hand.
  * `PLAN_STALE`: the plan moved on from the revision sent.
  */
 export type OntologyPlanReason =
@@ -3531,7 +3554,8 @@ export type OntologyPlan = {
   // Every write moves it on; writes name the one their caller read.
   revision?: number;
   plan?: DraftPlan | null;
-  // The newest version when the plan was made; empty for none.
+  // The newest finished version when the plan was made; empty for none. A
+  // confirm is refused once a newer one finished.
   baseVersionId?: string;
   // The proposal that made it; empty for a plan a person wrote.
   proposedByGenerationId?: string;
@@ -3609,10 +3633,10 @@ export type ProposeOntologyPlanRequest = Pick<
 export type ProposeOntologySubgraphsRequest = Record<string, never>;
 
 /**
- * FoundryServiceCreateOntologyPlanBody: a plan over the newest version,
- * validated (INVALID_ARGUMENT in the backend's words, e.g. "support uses
- * billing, which comes later in the plan: move billing first") and
- * estimated.
+ * FoundryServiceCreateOntologyPlanBody: a plan over the newest finished
+ * version, validated (INVALID_ARGUMENT in the backend's words, e.g.
+ * "support uses billing, which comes later in the plan: move billing
+ * first") and estimated.
  */
 export type CreateOntologyPlanRequest = { plan: DraftPlan };
 

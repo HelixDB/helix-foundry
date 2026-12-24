@@ -269,11 +269,10 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		d.Tables = append(d.Tables, table)
 	}
 	report := shopifySessionsTable()
-	reason := why[report.Name]
-	var unreadable *TableReadError
+	reason, passing := why[report.Name], false
 	if reason == "" {
 		last := shopifyLastCompleteDay(time.Now())
-		if err := c.sessions(ctx, last.AddDate(0, 0, -1), last, func(_ string, row map[string]any) error {
+		err := c.sessions(ctx, last.AddDate(0, 0, -1), last, func(_ string, row map[string]any) error {
 			if src.ForSync {
 				return nil
 			}
@@ -282,26 +281,26 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 				report.Preview = append(report.Preview, raw)
 			}
 			return err
-		}); err != nil {
-			if !errors.As(err, &unreadable) {
-				return Discovery{}, err
-			}
-			reason = unreadable.Reason
+		})
+		var unreadable *shopifyReportError
+		if errors.As(err, &unreadable) {
+			reason, passing = unreadable.Message, !shopifyReportDenied(unreadable)
+		} else if err != nil {
+			return Discovery{}, err
 		}
 	}
-	denied := unreadable != nil && shopifyReportDenied(unreadable)
-	switch {
-	case reason == "":
+	if reason == "" {
 		d.Tables = append(d.Tables, report)
-	case src.ForSync && unreadable != nil && !denied:
-		d.ReadErrors = append(d.ReadErrors, unreadable)
-	default:
+	} else {
 		d.Unavailable = append(d.Unavailable, Unavailable{Name: report.Name, Reason: reason})
+		if passing {
+			d.Passing = append(d.Passing, report.Name)
+		}
 	}
-	if len(d.Tables) == 1 && denied {
-		return Discovery{}, refused(nil, "%s", reason)
-	}
-	if len(d.Tables) == 1 && why[report.Name] != "" {
+	if len(d.Tables) == 1 {
+		if why[report.Name] == "" {
+			return Discovery{}, refused(nil, "%s", reason)
+		}
 		return Discovery{}, refused(nil, "this Shopify app has none of the access scopes Helix reads with; add read_orders, "+
 			"read_customers, read_products or read_reports to the app's version, release it, then test again")
 	}
@@ -445,7 +444,12 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		if err != nil {
 			return tables, err
 		}
-		if err := c.sessions(ctx, first, shopifyLastCompleteDay(now), write); err != nil {
+		err = c.sessions(ctx, first, shopifyLastCompleteDay(now), write)
+		var unreadable *shopifyReportError
+		if w, ok := rows[shopifySessions].(TableFailer); ok && errors.As(err, &unreadable) {
+			err = w.FailTable(&TableLimitError{Message: unreadable.Message, Passing: !shopifyReportDenied(unreadable)})
+		}
+		if err != nil {
 			return tables, err
 		}
 	}

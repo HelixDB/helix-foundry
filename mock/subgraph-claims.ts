@@ -14,11 +14,12 @@ import {
 // ontology O gives, of the version of O's current load, the tables S's
 // mappings read, the sets its table files are in now and the sets its routes
 // read, each only while every subgraph that reads it is held too, since the
-// engine shows a writer whenever its source is visible. A mapping or route
-// with no home claims nothing. People enrichment, a connector whole and the
-// workspace are never claimed. Pure: the caller gives the version's files,
-// its generation's tables and table files, its scope, and where each table
-// file is now.
+// engine shows a writer whenever its source is visible, and nothing of a
+// connector or set deleted since, though the load still holds it. A mapping
+// or route with no home claims nothing. People enrichment, a connector whole
+// and the workspace are never claimed. Pure: the caller gives the version's
+// files, its generation's tables and table files, its scope, what is live
+// and where each table file is now.
 
 /** What of a version a subgraph grant reads. */
 export type VersionFacts = {
@@ -134,43 +135,82 @@ export const targetKey = (t: FoundryAccessTarget) =>
     "\u001f",
   );
 
+/** One target subgraphs read (Claims' `by`). */
+type Claim = {
+  target: FoundryAccessTarget;
+  subgraphs: Set<string>;
+  // Whether a source not deleted is read in it: only such a target is given.
+  // One claimed only by table files deleted since is in no one's hands.
+  live: boolean;
+};
 /**
  * Each target a version's subgraphs read, with the subgraphs whose writers
  * read it; and, by subgraph, how many of its sources resolved to nothing
- * (a table its generation doesn't name, a table file gone).
+ * (a table its generation doesn't name, a connector, table file or set
+ * deleted).
  */
 export type Claims = {
-  by: Map<string, { target: FoundryAccessTarget; subgraphs: Set<string> }>;
+  by: Map<string, Claim>;
   unresolved: Map<string, number>;
 };
 
 /**
- * What a split version's subgraphs read: a mapping's table, the set a table
- * file is in (`moves`' set for one a change moves, else `setOf`, where it
- * is now: undefined for one deleted), a route's sets, and the scope for a
+ * What a workspace has of a version's sources now (sourceaccess.Live and its
+ * table files): its live connectors and sets, by id, and the set each table
+ * file is in, or was deleted in; undefined for one that never was.
+ */
+export type Live = {
+  connectors: ReadonlySet<string>;
+  sets: ReadonlySet<string>;
+  fileAt: (
+    documentId: string,
+  ) => { setId: string; deleted: boolean } | undefined;
+};
+
+/**
+ * What a split version's subgraphs read (versionReads.claims): a mapping's
+ * table, the set a table file is in (`moves`' set for one a change moves,
+ * else where it is now), a route's sets, and the scope's live sets for a
  * route reading every set. A source that resolves to nothing is counted
- * unresolved, and claims nothing.
+ * unresolved, and gives nothing. The set of a deleted table file stays its
+ * subgraph's all the same (Claims.ClaimDeleted): the load still holds the
+ * file's rows, which whoever is given the set reads.
  */
 export function claimsOf(
   split: Split,
-  setOf: (documentId: string) => string | undefined,
+  live: Live,
   moves: ReadonlyMap<string, string> = new Map(),
 ): Claims {
   const out: Claims = { by: new Map(), unresolved: new Map() };
   if (split.kind !== "split") return out;
-  const claim = (target: FoundryAccessTarget, subgraph: string) => {
+  const claim = (
+    target: FoundryAccessTarget,
+    subgraph: string,
+    isLive = true,
+  ) => {
     const k = targetKey(target),
-      entry = out.by.get(k) || { target, subgraphs: new Set<string>() };
+      entry = out.by.get(k) || {
+        target,
+        subgraphs: new Set<string>(),
+        live: false,
+      };
     entry.subgraphs.add(subgraph);
+    entry.live ||= isLive;
     out.by.set(k, entry);
   };
+  const unresolve = (subgraph: string) =>
+    out.unresolved.set(subgraph, (out.unresolved.get(subgraph) || 0) + 1);
+  const claimSet = (set: string, subgraph: string) =>
+    live.sets.has(set)
+      ? claim({ kind: "KIND_DOCUMENT_SET", documentSetId: set }, subgraph)
+      : unresolve(subgraph);
   const tables = new Map(split.tables.map((t) => [t.source, t])),
     files = new Set(split.files);
   for (const m of split.members) {
     for (const src of m.sources) {
       const table = tables.get(src),
-        set = moves.get(src) ?? setOf(src);
-      if (table)
+        file = files.has(src) ? live.fileAt(src) : undefined;
+      if (table && live.connectors.has(table.connectorId))
         claim(
           {
             kind: "KIND_TABLE",
@@ -179,12 +219,21 @@ export function claimsOf(
           },
           m.name,
         );
-      else if (files.has(src) && set)
-        claim({ kind: "KIND_DOCUMENT_SET", documentSetId: set }, m.name);
-      else out.unresolved.set(m.name, (out.unresolved.get(m.name) || 0) + 1);
+      else if (table || !file) unresolve(m.name);
+      else if (file.deleted) {
+        // It is in the set it was deleted in: nothing moves it.
+        claim(
+          { kind: "KIND_DOCUMENT_SET", documentSetId: file.setId },
+          m.name,
+          false,
+        );
+        unresolve(m.name);
+      } else claimSet(moves.get(src) ?? file.setId, m.name);
     }
-    for (const set of [...m.sets, ...(m.allSets ? split.scope : [])])
-      claim({ kind: "KIND_DOCUMENT_SET", documentSetId: set }, m.name);
+    for (const set of m.sets) claimSet(set, m.name);
+    if (m.allSets)
+      for (const set of split.scope)
+        if (live.sets.has(set)) claimSet(set, m.name);
   }
   return out;
 }
@@ -207,8 +256,8 @@ export const compareTargets = (
   (a.documentSetId || "").localeCompare(b.documentSetId || "");
 
 /**
- * What a holder of `held` reads (Claims.Expand): each target every
- * subgraph claiming it is held, sorted.
+ * What a holder of `held` reads (Claims.Expand): each target a source not
+ * deleted is read in, every subgraph claiming it held, sorted.
  *
  * @example
  * // invoices read by billing alone, customers by billing and core:
@@ -220,21 +269,13 @@ export function expand(
 ): FoundryAccessTarget[] {
   return [...claims.by.values()]
     .filter(
-      (e) => e.subgraphs.size > 0 && [...e.subgraphs].every((s) => held.has(s)),
+      (e) =>
+        e.live &&
+        e.subgraphs.size > 0 &&
+        [...e.subgraphs].every((s) => held.has(s)),
     )
     .map((e) => e.target)
     .sort(compareTargets);
-}
-
-/** `claims` without the targets `gone` says are gone (Claims.Without). */
-export function without(
-  claims: Claims,
-  gone: (t: FoundryAccessTarget) => boolean,
-): Claims {
-  return {
-    by: new Map([...claims.by].filter(([, e]) => !gone(e.target))),
-    unresolved: claims.unresolved,
-  };
 }
 
 /**
@@ -270,16 +311,16 @@ export const givesState = (state: FoundrySubgraphGrantState) =>
 /**
  * A split version's subgraphs as the access list shows them
  * (versionSubgraphAccess): in name order, each with what it reads alone and
- * what it reads with others.
+ * what it reads with others, of what grants give.
  */
 export function subgraphAccess(
   split: Split,
   claims: Claims,
 ): FoundryOntologySubgraphAccess[] {
   if (split.kind !== "split") return [];
-  const claimed = [...claims.by.values()].sort((a, b) =>
-    compareTargets(a.target, b.target),
-  );
+  const claimed = [...claims.by.values()]
+    .filter((e) => e.live)
+    .sort((a, b) => compareTargets(a.target, b.target));
   return split.members.map((m) => ({
     name: m.name,
     description: m.description,

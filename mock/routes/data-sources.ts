@@ -27,6 +27,7 @@ import type {
   KlaviyoConnectorConfig,
   ShopifyConnectorConfig,
   MetaAdsConnectorConfig,
+  TripleWhaleConnectorConfig,
   GoogleAdsConnectorConfig,
   AmazonSellerConnectorConfig,
   DealhubConnectorConfig,
@@ -120,6 +121,11 @@ import { layout, type Listed } from "./data-files";
 //   replacements is unavailable outside North America and India. A
 //   history start over two years back, or a first read longer than a sync
 //   attempt, is warned of as the backend warns.
+//   A Triple Whale shop (triple_whale.go) is any shop ID; one containing
+//   "missing" is a store the key's account hasn't connected (HTTP 500) and
+//   "refused" one Triple Whale won't take (403), and a key containing
+//   "limited" is past its rate limit: each fails the test. "bad" is
+//   rejected as above. Both tables' tests carry their rows.
 //   A sevdesk API token is 32 hexadecimal characters, so its trigger
 //   words are hexadecimal too ("bad" rejected as above): one containing
 //   "fee" is on a tariff without API access (the test fails), "decade" an
@@ -322,9 +328,11 @@ export const kinds: MockKind[] = [
     displayName: "Amazon Seller Central",
     requiresPro: false,
   },
+  { name: "triple_whale", displayName: "Triple Whale", requiresPro: false },
   { name: "sevdesk", displayName: "sevdesk", requiresPro: false },
   { name: "dealhub", displayName: "DealHub", requiresPro: false },
   { name: "apollo", displayName: "Apollo", requiresPro: false },
+  { name: "rest", displayName: "REST API", requiresPro: true },
   { name: "clay", displayName: "Clay", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
@@ -8127,6 +8135,7 @@ const klaviyoObjects = [
       "metric_id",
       "message_id",
       "month",
+      "metric_month",
       "grouping",
       "count",
       "sum_value",
@@ -10036,6 +10045,145 @@ function discoverAmazonSeller(
   return warnings.length ? { ...d, warnings } : d;
 }
 
+// ---------------------------------------------------------------- Triple Whale
+
+// triple_whale.go's Discover: its tables, keys and columns.
+const tripleWhaleObjects: ApiObject[] = [
+  object(
+    "daily_spend",
+    ["shop_id", "account_id", "channel", "day"],
+    [
+      "shop_id",
+      "account_id",
+      "channel",
+      "day",
+      "currency",
+      "timezone",
+      "amount",
+    ],
+    1_460,
+  ),
+  object(
+    "order_attribution",
+    ["shop_id", "day", "order_id", "model", "touch_key"],
+    [
+      "shop_id",
+      "day",
+      "order_id",
+      "model",
+      "touch_key",
+      "currency",
+      "timezone",
+      "channel",
+      "attributed_revenue",
+      "attributed_orders",
+      "full_order_revenue",
+      "order_currency",
+      "is_new_customer",
+      "campaign_id",
+      "adset_id",
+      "ad_id",
+      "campaign_name",
+      "adset_name",
+      "ad_name",
+      "click_ts",
+    ],
+    9_840,
+  ),
+];
+
+// A day in a time zone, YYYY-MM-DD, or undefined for no zone Intl knows.
+function dayIn(timeZone: string, daysAgo = 0) {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone }).format(
+      new Date(Date.now() - daysAgo * 86_400_000),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+// triple_whale.go's Prepare.
+function prepareTripleWhale(
+  raw: TripleWhaleConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const trimmed = (v?: string) => String(v || "").trim(),
+    secret = trimmed(raw.apiKey),
+    shopId = trimmed(raw.shopId),
+    currency = trimmed(raw.currency),
+    timezone = trimmed(raw.timezone);
+  if (!secret || /\s/.test(secret))
+    return invalid("enter a Triple Whale API key");
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/.test(shopId))
+    return invalid(
+      "enter the shop ID as Triple Whale's address shows it after shop-id=, such as example.myshopify.com",
+    );
+  if (!/^[A-Z]{3}$/.test(currency))
+    return invalid(
+      "enter the reporting currency as a three-letter uppercase code, such as USD",
+    );
+  const today = timezone && dayIn(timezone);
+  if (!today)
+    return invalid(
+      "enter the shop's IANA time zone (for example America/New_York)",
+    );
+  const [year, ...rest] = today.split("-"),
+    historyStart =
+      trimmed(raw.historyStart) ||
+      utcDay(new Date([Number(year) - 1, ...rest].join("-") + "T00:00:00Z"));
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(historyStart) ||
+    Number.isNaN(Date.parse(historyStart + "T00:00:00Z")) ||
+    utcDay(new Date(historyStart + "T00:00:00Z")) !== historyStart ||
+    historyStart < "2000-01-01" ||
+    historyStart > today
+  )
+    return invalid(
+      "enter a Triple Whale history start between 2000-01-01 and today (YYYY-MM-DD)",
+    );
+  return {
+    kind: "triple_whale",
+    settings: { tripleWhale: { shopId, currency, timezone, historyStart } },
+    secret,
+    workspaceId,
+  };
+}
+
+// triple_whale.go's Discover, which reads yesterday first and counts each
+// table's rows. A shop ID containing "missing" is a store the key's account
+// hasn't connected, "refused" one Triple Whale won't take, and a key
+// containing "limited" one past its rate limit: each fails the test, in the
+// backend's words.
+function discoverTripleWhale(
+  s: TripleWhaleConnectorConfig,
+  secret: string,
+): ConnectorDiscovery | SourceError {
+  const shop = s.shopId || "";
+  if (secret.includes("limited"))
+    return refused(
+      "Triple Whale is limiting this account's requests; Helix will retry when the limit lifts",
+    );
+  if (shop.includes("refused"))
+    return refused(
+      `Triple Whale refused the shop ID ${JSON.stringify(shop)}; copy it from Triple Whale's address, after shop-id=, such as example.myshopify.com`,
+    );
+  if (shop.includes("missing"))
+    return refused(
+      `Triple Whale failed its daily_spend report for ${dayIn(s.timezone!, 1)} (HTTP 500); check that the shop ID ${JSON.stringify(shop)} is a store this API key's account has connected, else Helix will retry`,
+    );
+  const d = apiDiscovery(tripleWhaleObjects, {}, () => true);
+  return {
+    ...d,
+    tables: d.tables!.map((t) => ({
+      ...t,
+      estimatedRows: String(
+        tripleWhaleObjects.find((o) => o.name === t.name)!.rows,
+      ),
+    })),
+  };
+}
+
 // ---------------------------------------------------------------- sevdesk
 
 // A sevdesk account's bookkeeping (sevdesk.go): its tables in
@@ -10858,6 +11006,176 @@ const apolloScopes: Record<string, string> = {
   tasks: "api/v1/tasks/search",
 };
 
+type RestStream = {
+  name: string;
+  key: string[];
+  columns?: string[];
+  project?: Record<string, string>;
+  total_rows?: string;
+};
+type RestDefinition = {
+  url: string;
+  auth: string;
+  request_limit?: number;
+  allow_empty?: boolean;
+  root: RestStream;
+  child?: RestStream;
+  window?: { days: number; column: string };
+};
+
+// rest.go's restSettings and restStream, for its unknown fields.
+const restFields = {
+  definition: "url auth root child window request_limit allow_empty".split(" "),
+  stream:
+    "name path method rows key columns cursor_path cursor_param query body project pagination total_rows skip_missing".split(
+      " ",
+    ),
+  window: "days column timezone completed_days".split(" "),
+};
+const restColumnsOf = (t: RestStream) =>
+  t.project && Object.keys(t.project).length
+    ? Object.keys(t.project).sort()
+    : t.columns || [];
+
+/**
+ * A REST definition as rest.go's parseRESTSettings checks it, in its words:
+ * the checks a person meets while writing one. The mock takes the rest (the
+ * paths, the paging and the window's bounds) as they come.
+ */
+export function restDefinition(definitionJson = ""): RestDefinition | string {
+  let d: RestDefinition;
+  try {
+    d = JSON.parse(definitionJson);
+  } catch (error) {
+    // The line only: the parser quotes what it read. It names no line for a
+    // stray word, which the mock then puts on the last.
+    const line =
+      /line (\d+)/.exec(String(error))?.[1] ??
+      definitionJson.split("\n").length;
+    return `the REST definition is not valid JSON; check line ${line}`;
+  }
+  const isObject = (v: unknown) =>
+    typeof v === "object" && v !== null && !Array.isArray(v);
+  if (!isObject(d)) return "a REST definition must be an object";
+  for (const [at, value, fields] of [
+    ["", d, restFields.definition],
+    ["root", d.root ?? {}, restFields.stream],
+    ["child", d.child ?? {}, restFields.stream],
+    ["window", d.window ?? {}, restFields.window],
+  ] as const) {
+    if (!isObject(value))
+      return `REST definition field ${at} must be an object`;
+    const unknown = Object.keys(value).find((name) => !fields.includes(name));
+    if (unknown)
+      return `REST definition has an unknown field "${unknown}"; check its spelling and where it goes`;
+  }
+  let url: URL | undefined;
+  try {
+    url = new URL(d.url);
+  } catch {
+    // Said below.
+  }
+  if (
+    url?.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  )
+    return "REST definition field url must be an HTTPS origin without a path, query or credentials";
+  if (!["bearer", "basic"].includes(d.auth))
+    return "REST definition field auth must be bearer or basic";
+  if ((d.request_limit ?? 0) < 0 || (d.request_limit ?? 0) > 10_000)
+    return "REST request_limit must not exceed 10000 pages";
+  const named = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+  for (const [at, t] of [
+    ["root", d.root ?? {}],
+    ...(d.child ? [["child", d.child] as const] : []),
+  ] as const) {
+    if (!named.test(t.name ?? "") || t.name.length > 255)
+      return `REST definition field ${at}.name must be a table name of letters, digits and underscores, at most 255`;
+    if (
+      !Array.isArray(t.key) ||
+      !t.key.length ||
+      new Set(t.key).size !== t.key.length ||
+      !t.key.every((k) => named.test(k))
+    )
+      return `REST definition field ${at}.key must list one or more different column names`;
+    const columns = restColumnsOf(t),
+      missing = t.key.find((k) => columns.length && !columns.includes(k));
+    if (columns.length > 200)
+      return `REST table ${t.name} names more than 200 columns`;
+    if (missing)
+      return `REST table ${t.name} must have its key column ${missing} in columns or project`;
+  }
+  if (d.child?.name.toLowerCase() === d.root.name.toLowerCase())
+    return "REST root and child need different table names, and upper and lower case don't tell them apart";
+  return d;
+}
+
+// The fixture's tables: one row each, or none for an empty source.
+function restTables(d: RestDefinition, rows = 1) {
+  const columns = (t: RestStream) => {
+      const named = restColumnsOf(t);
+      return named.length ? named : t.key;
+    },
+    parentKey = d.root.key.map((key) => "parent_" + key),
+    tables = [object(d.root.name, d.root.key, columns(d.root), rows)];
+  if (d.child)
+    tables.push(
+      object(
+        d.child.name,
+        [...parentKey, ...d.child.key],
+        [...columns(d.child), ...parentKey],
+        rows,
+      ),
+    );
+  return tables;
+}
+
+// rest.go's Discover, in its words. A credential containing "limited" is
+// rate limited, "empty" reads no rows (refused unless total_rows says so,
+// which the fixture's then does, or allow_empty takes it) and "changing"
+// reads an API whose rows move between pages, so its test passes and its
+// syncs fail until the next. A request_limit of 1 leaves none for a child.
+function discoverRest(
+  definitionJson: string | undefined,
+  secret: string,
+  forSync: boolean,
+): ConnectorDiscovery | SourceError {
+  const d = restDefinition(definitionJson);
+  if (typeof d === "string") return invalid(d);
+  if (secret.includes("limited"))
+    return refused("REST source rate limited the read");
+  if (secret.includes("empty") && !d.root.total_rows && !d.allow_empty)
+    return refused(
+      `REST table ${d.root.name} came back with no rows; Helix keeps the last read and will read it again. Check the credential's read scope, or set allow_empty in the definition if no rows is a real answer`,
+    );
+  if (d.child && d.request_limit === 1 && !secret.includes("empty"))
+    return invalid(
+      "REST page budget exhausted before the read finished; raise request_limit (at most 10000) or read less",
+    );
+  if (forSync && secret.includes("changing"))
+    return refused(
+      `REST table ${d.root.name} changed while Helix read it (it repeats a row key); Helix will read it again`,
+    );
+  return {
+    tables: restTables(d).map(({ name, key, columns }, i) => ({
+      name,
+      primaryKey: key,
+      columns: columns.map((name) => ({ name })),
+      foreignKeys: i
+        ? d.root.key.map((key) => ({
+            column: "parent_" + key,
+            referencedTable: d.root.name,
+            referencedColumn: key,
+          }))
+        : [],
+    })),
+  };
+}
+
 // apollo.go's Discover, in its words. A key containing "deactivated" is of
 // a workspace Apollo turned off (the test fails), "noplan" a team whose
 // plan Apollo serves no sequences or emails through its API, "noscope" a key that
@@ -11674,6 +11992,8 @@ export function prepare(
       return prepareGoogleAds(raw, workspaceId);
     case "amazon_seller":
       return prepareAmazonSeller(raw, workspaceId);
+    case "triple_whale":
+      return prepareTripleWhale(raw, workspaceId);
     case "sevdesk": {
       // sevdesk.go's checks: 32 hexadecimal characters, and tables it has,
       // kept in its tables' order.
@@ -11737,6 +12057,27 @@ export function prepare(
       return {
         kind,
         settings: { dealhub: { host, ...(clientId && { clientId }) } },
+        secret,
+        workspaceId,
+      };
+    }
+    case "rest": {
+      const secret = String(raw.credential || ""),
+        definitionJson = String(raw.definitionJson || ""),
+        definition = restDefinition(definitionJson);
+      if (typeof definition === "string") return invalid(definition);
+      if (
+        !secret ||
+        (definition.auth === "basic"
+          ? !/^[^:]+:.*$/.test(secret)
+          : /\s/.test(secret))
+      )
+        return invalid(
+          "enter a read-only bearer token or a basic username:password credential",
+        );
+      return {
+        kind,
+        settings: { rest: { definitionJson } },
         secret,
         workspaceId,
       };
@@ -12117,8 +12458,11 @@ export function discover(
               "Klaviyo rejected this private API key; check it and enter it again",
             meta_ads:
               "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again",
+            triple_whale:
+              "Triple Whale rejected the API key; check that it hasn't expired (keys last 90 days unless made otherwise) or been revoked under Data › APIs, and enter a current one",
             sevdesk:
               "sevdesk rejected the API token; copy the current one from Erweiterungen › API",
+            rest: "REST source denied access; check the credential and read scope",
             apollo:
               "Apollo rejected the API key; make a new one in Settings › Integrations › API Keys and enter it",
             salesforce:
@@ -12348,8 +12692,16 @@ export function discover(
   }
   if ("hubspot" in s)
     return { discovery: discoverHubSpot(src.secret), settings: s };
+  if ("tripleWhale" in s) {
+    const d = discoverTripleWhale(s.tripleWhale, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
   if ("sevdesk" in s) {
     const d = discoverSevdesk(src.secret, s.sevdesk.tables);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("rest" in s) {
+    const d = discoverRest(s.rest.definitionJson, src.secret, forSync);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   if ("apollo" in s) {
@@ -12478,6 +12830,7 @@ export function hint(src: Source) {
     src.kind === "attio" ||
     src.kind === "hubspot" ||
     src.kind === "meta_ads" ||
+    src.kind === "triple_whale" ||
     src.kind === "sevdesk" ||
     src.kind === "dealhub" ||
     src.kind === "apollo"
@@ -12488,6 +12841,7 @@ export function hint(src: Source) {
     return /^(dapi|dose)/.test(src.secret) && src.secret.length >= 12
       ? src.secret.slice(0, 4) + "…" + src.secret.slice(-4)
       : keyHint(src.secret, 0);
+  if (src.kind === "rest") return "Configured";
   if (src.kind === "mongodb")
     return src.secret ? "password set" : "no password";
   // A service account's email and its key id's last four characters, or
@@ -12680,9 +13034,16 @@ export function syncTables(
           microsoft365: [...m365Objects, ...m365TeamsObjects],
           powerbi: powerbiObjects(),
           hubspot: hubspotTables(),
+          triple_whale: tripleWhaleObjects,
           sevdesk: sevdeskObjects,
           dealhub: dealhubObjects,
           apollo: apolloObjects,
+          ...("rest" in s && {
+            rest: restTables(
+              restDefinition(s.rest.definitionJson) as RestDefinition,
+              src.secret.includes("empty") ? 0 : 1,
+            ),
+          }),
           mongodb: mongoShop.map((c) =>
             object(`shop.${c.name}`, "_id", [], c.rows),
           ),

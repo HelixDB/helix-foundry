@@ -51,9 +51,38 @@ const EGRESS_IPS = (process.env.NEXT_PUBLIC_HELIX_EGRESS_IPS || "")
   .map((ip) => ip.trim())
   .filter(Boolean);
 
+/** The guide to a REST connector's definition, in the public repository. */
+const REST_DOCS =
+  "https://github.com/helixdb/helix-foundry/blob/main/docs/rest-connector.md";
+/** Every part but the origin is as a real one: a root, its paging, a child. */
+const REST_EXAMPLE = `{
+  "url": "https://api.example.com",
+  "auth": "bearer",
+  "root": {
+    "name": "tickets",
+    "path": "/v1/tickets",
+    "rows": "data",
+    "key": ["id"],
+    "cursor_path": "next",
+    "cursor_param": "cursor"
+  },
+  "child": {
+    "name": "messages",
+    "path": "/v1/tickets/{id}/messages",
+    "rows": "data",
+    "key": ["id"]
+  }
+}`;
+
 // A guide's commands to run, with a Copy button in their corner: copying
 // them whole is what each step asks for.
-function Code({ children }: { children: string }) {
+function Code({
+  children,
+  what = "the commands",
+}: {
+  children: string;
+  what?: string;
+}) {
   return (
     <div className="dc-code">
       <pre>{children}</pre>
@@ -62,7 +91,7 @@ function Code({ children }: { children: string }) {
         variant="ghost"
         className="dc-code-copy"
         text={children}
-        what="the commands"
+        what={what}
       >
         Copy
       </CopyButton>
@@ -717,6 +746,49 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  triple_whale: () => (
+    <ol>
+      <li>
+        In Triple Whale, open <strong>Data → APIs</strong> and click{" "}
+        <strong>Generate API Key</strong> (
+        <External href="https://triplewhale.readme.io/reference/creating-and-managing-triple-whale-api-keys">
+          Triple Whale’s guide
+        </External>
+        ). Any scope works, so leave out <strong>Customer PII: Read</strong> and
+        every Write scope. Triple Whale shows the key once.
+      </li>
+      <li>
+        A key expires after 90 days unless you choose otherwise there. When it
+        does, syncs pause until you paste a new one in Edit connection.
+      </li>
+      <li>
+        Copy the shop ID from Triple Whale’s address, after{" "}
+        <code>shop-id=</code>. It looks like <code>example.myshopify.com</code>.
+      </li>
+      <li>
+        Enter the currency to report amounts in and the shop’s time zone, such
+        as <code>America/New_York</code>.
+      </li>
+      <li>
+        Foundry reads ad spend by day, and the orders each ad is credited with
+        under First Click, Last Click, Linear All and Triple Attribution, up to
+        yesterday. It reads no customer details.
+      </li>
+      <li>
+        The four models count the same orders, so compare them and never add
+        them together. Within one of the first three, add up{" "}
+        <code>attributed_revenue</code>. Triple Attribution repeats the whole
+        order on every row, as <code>full_order_revenue</code>, so its channels
+        add up to more than the shop’s revenue.
+      </li>
+      <li>
+        A year of history is read unless you choose a first day. Orders take at
+        least four rows each and a table holds at most 2,000,000, so a shop with
+        over about 1,300 orders a day needs a later first day. The test counts
+        the rows.
+      </li>
+    </ol>
+  ),
   klaviyo: () => (
     <ol>
       <li>
@@ -749,8 +821,8 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         unless you name others). It also reads statistics: each campaign
         message’s, each flow message’s by day, each metric’s count and value by
         day and by the channel it is attributed to, each message’s email metrics
-        and attributed orders by month, and the chosen segments’ membership by
-        day.
+        and attributed orders by month (from two years back), and the chosen
+        segments’ membership by day.
       </li>
       <li>
         History starts two years back unless you pick a date, from 2012 on.
@@ -1462,6 +1534,29 @@ db.createUser({
           options).
         </p>
       )}
+    </>
+  ),
+  rest: () => (
+    <>
+      <p>
+        The definition says where the API is and where its rows are. This one
+        reads <code>GET https://api.example.com/v1/tickets</code>, whose answer
+        holds the tickets in <code>data</code> and the next page’s cursor in{" "}
+        <code>next</code> (<code>null</code> on the last), and then each
+        ticket’s messages:
+      </p>
+      <Code what="the example">{REST_EXAMPLE}</Code>
+      <p>
+        <External href={REST_DOCS}>The REST API guide</External> has numbered
+        pages, reports, rows without names, date windows and every field.
+      </p>
+      <p>
+        Enter a credential that can only read, never in the definition:{" "}
+        <code>bearer</code> takes a token and <code>basic</code> a{" "}
+        <code>username:password</code>. Foundry sends it to that one public
+        HTTPS origin and never follows a redirect. It reads everything again at
+        most once an hour.
+      </p>
     </>
   ),
   convex: () => (

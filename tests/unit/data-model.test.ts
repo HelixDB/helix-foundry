@@ -8,6 +8,8 @@ import type {
   ListFoundryEventBatchesResponse,
 } from "@/shared/wfe";
 import {
+  restWindowed,
+  restTarget,
   AMAZON_MARKETPLACES,
   addableKinds,
   catalogSlug,
@@ -162,9 +164,11 @@ describe("kinds and roles", () => {
       "meta_ads",
       "google_ads",
       "amazon_seller",
+      "triple_whale",
       "sevdesk",
       "dealhub",
       "apollo",
+      "rest",
       "clay",
       "events",
       "sharepoint_server",
@@ -2573,14 +2577,14 @@ describe("credential forms", () => {
       shop: " https://admin.shopify.com/store/Acme ",
       clientId: " abc123 ",
       apiKey: " fake-client-secret-0000\n",
-      historyStart: " 2024-12-01 ",
+      historyStart: " 2025-01-01 ",
     } as ConnectionForm;
     expect(toConfig(form)).toEqual({
       shopify: {
         shop: "https://admin.shopify.com/store/Acme",
         clientId: "abc123",
         apiKey: "fake-client-secret-0000",
-        historyStart: "2024-12-01",
+        historyStart: "2025-01-01",
       },
     });
     const stored = {
@@ -2588,14 +2592,14 @@ describe("credential forms", () => {
         shop: "acme.myshopify.com",
         clientId: "abc123",
         apiKey: "",
-        historyStart: "2024-12-01",
+        historyStart: "2025-01-01",
       },
     };
     expect(formFromConfig("shopify", stored)).toEqual({
       ...emptyForm("shopify"),
       shop: "acme.myshopify.com",
       clientId: "abc123",
-      historyStart: "2024-12-01",
+      historyStart: "2025-01-01",
     });
     expect(formFromConfig("shopify", { shopify: {} })).toEqual(
       emptyForm("shopify"),
@@ -3610,6 +3614,66 @@ describe("credential forms", () => {
     ]);
   });
 
+  it("round-trips a Triple Whale form through its config", () => {
+    const empty = emptyForm("triple_whale");
+    expect(empty).toEqual({
+      kind: "triple_whale",
+      apiKey: "",
+      shopId: "",
+      currency: "",
+      timezone: "",
+      historyStart: "",
+    });
+    const form: ConnectionForm = {
+      kind: "triple_whale",
+      apiKey: " tw-key\n",
+      shopId: " example.myshopify.com ",
+      currency: " usd ",
+      timezone: " America/New_York ",
+      historyStart: "2025-01-01",
+    };
+    const stored = {
+      tripleWhale: {
+        apiKey: "",
+        shopId: "example.myshopify.com",
+        currency: "USD",
+        timezone: "America/New_York",
+        historyStart: "2025-01-01",
+      },
+    };
+    expect(toConfig(form)).toEqual({
+      tripleWhale: { ...stored.tripleWhale, apiKey: "tw-key" },
+    });
+    // No first day is the backend's to choose: a year back.
+    expect(toConfig({ ...form, historyStart: "" })).toEqual({
+      tripleWhale: {
+        apiKey: "tw-key",
+        shopId: "example.myshopify.com",
+        currency: "USD",
+        timezone: "America/New_York",
+      },
+    });
+    expect(formFromConfig("triple_whale", stored)).toEqual({
+      ...empty,
+      ...stored.tripleWhale,
+    });
+    expect(formFromConfig("triple_whale", { tripleWhale: {} })).toEqual(empty);
+    expect(hasCredential(empty)).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(empty)).toBe("Triple Whale");
+    expect(suggestedName(form)).toBe("example.myshopify.com (Triple Whale)");
+    expect(configKind(stored)).toBe("triple_whale");
+    expect(
+      sourceSummary(
+        connector({
+          kind: "triple_whale",
+          config: stored,
+          secretHint: "…-key",
+        }),
+      ),
+    ).toBe("example.myshopify.com");
+  });
+
   it("sends a sevdesk API token, trimmed, and the tables chosen", () => {
     const token = "0a1b".repeat(8);
     expect(emptyForm("sevdesk")).toEqual({ kind: "sevdesk", apiKey: "" });
@@ -3786,6 +3850,61 @@ describe("credential forms", () => {
         }),
       ),
     ).toBe("…4f2a");
+  });
+
+  it("sends a REST definition and its credential apart, and names it by its origin", () => {
+    const definitionJson = JSON.stringify({
+      url: "https://helpdesk.example",
+      auth: "bearer",
+      root: { name: "tickets", path: "/tickets", key: ["id"] },
+    });
+    const apiKey = "synthetic-read-key";
+    expect(emptyForm("rest")).toEqual({
+      kind: "rest",
+      definitionJson: "",
+      apiKey: "",
+    });
+    // A Basic password may end in a space, so the credential goes as typed.
+    expect(
+      toConfig({
+        kind: "rest",
+        definitionJson: ` ${definitionJson}\n`,
+        apiKey: "user:pass ",
+      }),
+    ).toEqual({ rest: { definitionJson, credential: "user:pass " } });
+    expect(
+      formFromConfig("rest", { rest: { definitionJson, credential: "" } }),
+    ).toEqual({ kind: "rest", definitionJson, apiKey: "" });
+    expect(hasCredential(emptyForm("rest"))).toBe(false);
+    expect(hasCredential({ kind: "rest", definitionJson, apiKey })).toBe(true);
+    expect(suggestedName({ kind: "rest", definitionJson, apiKey })).toBe(
+      "REST API",
+    );
+    expect(
+      signInConfig({ kind: "rest", definitionJson, apiKey }),
+    ).toBeUndefined();
+    expect(configKind({ rest: { definitionJson } })).toBe("rest");
+    // Its definition names its tables: there is nothing to leave out.
+    expect(canLeaveTablesOut("rest")).toBe(false);
+    expect(
+      sourceSummary(
+        connector({ kind: "rest", config: { rest: { definitionJson } } }),
+      ),
+    ).toBe("https://helpdesk.example");
+    expect(
+      sourceSummary(connector({ kind: "rest", config: { rest: {} } })),
+    ).toBe("");
+  });
+
+  it("tells a REST definition's origin, auth and window from its text", () => {
+    // A path, another case or a default port is the same server.
+    expect(
+      restTarget('{"url":"https://API.example.com:443/","auth":"basic"}'),
+    ).toEqual({ origin: "https://api.example.com", auth: "basic" });
+    for (const broken of ["", "{", '{"url":"nowhere"}'])
+      expect(restTarget(broken)).toBeUndefined();
+    expect(restWindowed('{"window":{"days":7,"column":"day"}}')).toBe(true);
+    for (const none of ["", "{", "{}"]) expect(restWindowed(none)).toBe(false);
   });
 
   it("sends an Atlassian site, account and token with the products on and their keys", () => {

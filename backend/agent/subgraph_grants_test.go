@@ -11,6 +11,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/sourceaccess"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -66,6 +67,7 @@ func TestASubgraphGranteesThreadHoldsItsExpansion(t *testing.T) {
 		h.db.versions = map[string]*model.OntologyVersion{}
 	}
 	h.db.versions[version.ID] = version
+	h.db.connectors = []*model.Connector{{ID: "conn-stripe", WorkspaceID: ws, Kind: "stripe", Name: "Stripe"}}
 	h.db.generations = append(h.db.generations, gen)
 	h.db.current = map[string]string{ontology: version.ID}
 	h.db.subgraphGrants = []model.FoundryAccessSubgraphGrant{{ID: "sg-1", WorkspaceID: ws, Principal: access.Principal{Kind: access.PrincipalUser, ID: user},
@@ -75,4 +77,11 @@ func TestASubgraphGranteesThreadHoldsItsExpansion(t *testing.T) {
 	granted := h.db.thread("thread1").Granted
 	require.NotNil(t, granted)
 	assert.Equal(t, []access.Target{access.TableTarget("conn-stripe", "invoices")}, granted.Targets)
+
+	// Stripe deleted: billing gives nothing of it, so the thread that read it
+	// is no longer hers to go on with.
+	h.db.connectors = nil
+	targets, _, err := sourceaccess.Targets(context.Background(), h.db, ws, []access.Principal{{Kind: access.PrincipalUser, ID: user}})
+	require.NoError(t, err)
+	assert.False(t, access.NewGrants(targets).Holds(granted.Targets))
 }

@@ -16,30 +16,28 @@ func shopifyReportDenied(err error) bool {
 	return errors.As(err, &qe) && (qe.has("ACCESS_DENIED", "") || qe.notApproved())
 }
 
-// Only report-specific failures invalidate the table. Transport and throttle
-// errors must keep the last reconcile so the sync can retry the same window.
+// Only report-specific failures fail the table alone. Transport and throttle
+// errors fail the read.
 func shopifyReportFailure(cause error, format string, args ...any) error {
 	reason := fmt.Sprintf(format, args...)
-	return &TableReadError{
-		Unavailable: Unavailable{Name: shopifySessions, Reason: reason},
-		Err:         &RefusedError{Message: reason, Err: cause},
-	}
+	return &shopifyReportError{&RefusedError{Message: reason, Err: cause}}
 }
+
+// shopifyReportError is a failure of the sessions report alone.
+type shopifyReportError struct{ *RefusedError }
+
+func (e *shopifyReportError) Unwrap() error { return e.RefusedError }
 
 func shopifySessionsTable() Table {
 	return Table{
 		Name: shopifySessions, PrimaryKey: []string{"day"}, Dense: true,
-		Columns:               []Column{{Name: "day", Type: "date"}, {Name: "sessions", Type: "integer"}},
-		ReconcileWithoutStart: true,
+		Columns: []Column{{Name: "day", Type: "date"}, {Name: "sessions", Type: "integer"}},
 	}
 }
 
 // Keep the ShopifyQL complexity and response size bounded independently of
-// the history length. Re-read two completed buckets for late corrections.
-const (
-	shopifySessionsWindow  = 31
-	shopifySessionsOverlap = 2
-)
+// the history length. Every sync reads the whole history again.
+const shopifySessionsWindow = 31
 
 func shopifyLastCompleteDay(now time.Time) time.Time {
 	return now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)

@@ -502,6 +502,7 @@ func accessService(t *testing.T) (*Service, *accessStore) {
 	t.Helper()
 	s, questions := questionService(t)
 	store := &accessStore{questionStore: questions, holding: map[string][]string{}, restricted: map[string][]string{}}
+	store.rows["conn-pg"] = &foundrymodel.Connector{ID: "conn-pg", WorkspaceID: "ws-1", Name: "People database", Kind: "postgres"}
 	payroll := "load-3"
 	store.ontologies["ont-3"] = &foundrymodel.FoundryOntology{ID: "ont-3", WorkspaceID: "ws-1", Name: "Payroll", ProjectID: "proj-1", TenantID: "tenant-9",
 		CurrentLoadID: &payroll, CreatedAt: time.Now().Add(-time.Hour)}

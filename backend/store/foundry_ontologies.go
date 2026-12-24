@@ -377,10 +377,12 @@ WHERE o.id=?`, ontologyID).Scan(&format, &raw, &input)
 		if !slices.Contains(mapped, model.TableSourceID(t.ConnectorID, t.Table)) {
 			continue
 		}
+		// By the exact name, as the source id has it: MySQL alone would take
+		// Tickets for tickets.
 		var synced bool
 		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM connector_tables t
 JOIN connectors c ON c.id = t.connector_id AND c.deleted_at IS NULL
-WHERE t.connector_id=? AND t.table_name=?)`, t.ConnectorID, t.Table).Scan(&synced); err != nil {
+WHERE t.connector_id=? AND t.table_name=? AND CAST(t.table_name AS BINARY)=CAST(? AS BINARY))`, t.ConnectorID, t.Table, t.Table).Scan(&synced); err != nil {
 			return nil, fmt.Errorf("read whether table %s of connector %s is synced: %w", t.Table, t.ConnectorID, err)
 		}
 		if !synced {
