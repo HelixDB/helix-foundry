@@ -168,7 +168,7 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 		}
 		return w.Upsert(table, row)
 	}
-	err = c.read(ctx, reads, write, func(r shopifyRead) {
+	err = c.read(ctx, reads, followed["fulfillment_lines"] && !reset["fulfillment_lines"], write, func(r shopifyRead) {
 		for _, t := range r.op.tables() {
 			if followed[t] {
 				reset[t] = true

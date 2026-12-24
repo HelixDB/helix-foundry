@@ -58,6 +58,8 @@ type shopifyLevel struct {
 	field, args, table, typename, sel string
 	lists                             []string
 	children                          []*shopifyLevel
+	// after are tables a later read fills from this level's rows.
+	after []string
 }
 
 // shopifyOp is one read of a group of tables: a bulk read, or a paged one
@@ -105,7 +107,7 @@ const shopifyAgreementFields = "happenedAt reason ... on RefundAgreement { refun
 var shopifyOps = []shopifyOp{
 	{name: "orders", bulk: true, since: shopifyAfter("updated_at", 0),
 		root: &shopifyLevel{field: "orders", typename: "Order", table: "orders",
-			lists: []string{"order_transactions", "refunds", "fulfillments"},
+			lists: []string{"order_transactions", "refunds", "fulfillments"}, after: []string{"fulfillment_lines"},
 			children: []*shopifyLevel{{field: "lineItems", typename: "LineItem", table: "order_lines"},
 				{field: "shippingLines", args: "includeRemovals: true", typename: "ShippingLine", table: "shipping_lines"}}}},
 	// An order's adjustments: the sales of its refunds' and returns'
@@ -146,6 +148,7 @@ func (op shopifyOp) tables() []string {
 			out = append(out, l.table)
 		}
 		out = append(out, l.lists...)
+		out = append(out, l.after...)
 		for _, c := range l.children {
 			walk(c)
 		}
@@ -249,8 +252,8 @@ func (r shopifyRead) filter() string {
 // read finishes. A full read whose bulk file holds nothing while the store
 // has something is refused (checkEmpty); a change read past
 // shopifyChangedCap objects writes nothing and is handed to tooMany.
-func (c *shopifyClient) read(ctx context.Context, reads []shopifyRead, write func(table string, row map[string]any) error,
-	tooMany func(shopifyRead)) error {
+func (c *shopifyClient) read(ctx context.Context, reads []shopifyRead, lines bool,
+	write func(table string, row map[string]any) error, tooMany func(shopifyRead)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type finished struct {
@@ -298,6 +301,7 @@ func (c *shopifyClient) read(ctx context.Context, reads []shopifyRead, write fun
 			continue
 		}
 		router := newShopifyRouter(f.read.op, write)
+		router.lines = lines
 		if err := c.download(ctx, f.read.op.name, f.bulk, router.route); err != nil {
 			return err
 		}
@@ -309,6 +313,9 @@ func (c *shopifyClient) read(ctx context.Context, reads []shopifyRead, write fun
 			if err := c.checkEmpty(ctx, f.read.op); err != nil {
 				return err
 			}
+		}
+		if err := c.fulfillmentLines(ctx, router.fulfillments, write); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -399,6 +406,9 @@ type shopifyRouter struct {
 	order      string
 	agreements map[string]shopifyNode
 	returns    map[string]bool
+	// lines set: fulfillments are kept, to read their lines.
+	lines        bool
+	fulfillments []shopifyFulfillment
 }
 
 func newShopifyRouter(op shopifyOp, write func(table string, row map[string]any) error) *shopifyRouter {
@@ -453,6 +463,9 @@ func (r *shopifyRouter) emit(table string, lists []string, n shopifyNode) error 
 				continue
 			}
 			m["__parentId"] = n["id"]
+			if r.lines && t.name == "fulfillments" {
+				r.fulfillments = append(r.fulfillments, shopifyFulfillment{id: shopifyString(m["id"]), order: shopifyString(n["id"])})
+			}
 			if err := r.write(t.name, t.row(m)); err != nil {
 				return err
 			}
@@ -744,4 +757,75 @@ func (c *shopifyClient) download(ctx context.Context, name string, b shopifyBulk
 			return refused(shopifyCause(readErr), "could not download the file of Shopify's bulk read of the store's %s; Helix will retry", name)
 		}
 	}
+}
+
+// shopifyFulfillment is a fulfillment whose lines are to be read.
+type shopifyFulfillment struct{ id, order string }
+
+// A request reads the first lines of shopifyFulfillmentBatch fulfillments,
+// shopifyFulfillmentFirst each, which keeps its cost under Shopify's 1,000.
+const (
+	shopifyFulfillmentBatch = 10
+	shopifyFulfillmentFirst = 25
+	shopifyFulfillmentNext  = 100
+)
+
+const shopifyFulfillmentLineFields = "{ nodes { id quantity lineItem { id } } pageInfo { hasNextPage endCursor } }"
+
+type shopifyFulfillmentLinePage struct {
+	ID    string `json:"id"`
+	Lines struct {
+		Nodes    []shopifyNode `json:"nodes"`
+		PageInfo struct {
+			HasNextPage bool   `json:"hasNextPage"`
+			EndCursor   string `json:"endCursor"`
+		} `json:"pageInfo"`
+	} `json:"fulfillmentLineItems"`
+}
+
+// fulfillmentLines writes the fulfillment_lines rows of the fulfillments. One
+// deleted since its order was read has none.
+func (c *shopifyClient) fulfillmentLines(ctx context.Context, fulfillments []shopifyFulfillment,
+	write func(table string, row map[string]any) error) error {
+	table := shopifyTableNamed("fulfillment_lines")
+	batchQuery := "query FulfillmentLines($ids: [ID!]!) { nodes(ids: $ids) { ... on Fulfillment { id fulfillmentLineItems(first: " +
+		strconv.Itoa(shopifyFulfillmentFirst) + ") " + shopifyFulfillmentLineFields + " } } }"
+	nextQuery := "query FulfillmentLinePage($id: ID!, $after: String) { fulfillment(id: $id) { id fulfillmentLineItems(first: " +
+		strconv.Itoa(shopifyFulfillmentNext) + ", after: $after) " + shopifyFulfillmentLineFields + " } }"
+	for batch := range slices.Chunk(fulfillments, shopifyFulfillmentBatch) {
+		ids := make([]string, len(batch))
+		for i, f := range batch {
+			ids[i] = f.id
+		}
+		var data struct {
+			Nodes []*shopifyFulfillmentLinePage `json:"nodes"`
+		}
+		if err := c.graphql(ctx, batchQuery, map[string]any{"ids": ids}, &data); err != nil {
+			return err
+		}
+		if len(data.Nodes) != len(batch) {
+			return refused(nil, "Shopify answered %d of %d fulfillments; Helix will retry", len(data.Nodes), len(batch))
+		}
+		for i, page := range data.Nodes {
+			for page != nil {
+				for _, n := range page.Lines.Nodes {
+					n["__parentId"], n["__orderId"] = batch[i].id, batch[i].order
+					if err := write(table.name, table.row(n)); err != nil {
+						return err
+					}
+				}
+				if !page.Lines.PageInfo.HasNextPage || page.Lines.PageInfo.EndCursor == "" {
+					break
+				}
+				var next struct {
+					Fulfillment *shopifyFulfillmentLinePage `json:"fulfillment"`
+				}
+				if err := c.graphql(ctx, nextQuery, map[string]any{"id": batch[i].id, "after": page.Lines.PageInfo.EndCursor}, &next); err != nil {
+					return err
+				}
+				page = next.Fulfillment
+			}
+		}
+	}
+	return nil
 }

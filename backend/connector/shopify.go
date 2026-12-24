@@ -396,7 +396,7 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			reads = append(reads, shopifyRead{op: op})
 		}
 	}
-	return tables, c.read(ctx, reads, write, nil)
+	return tables, c.read(ctx, reads, asked["fulfillment_lines"], write, nil)
 }
 
 // shopifyOrdersWindow is how far back an app without read_all_orders sees

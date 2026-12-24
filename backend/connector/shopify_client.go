@@ -503,7 +503,11 @@ func (c *shopifyClient) previews(ctx context.Context, tables []Table, shop shopi
 			continue
 		}
 		r := newShopifyRouter(op, add)
+		_, r.lines = index["fulfillment_lines"]
 		if err := c.paged(ctx, op, "", true, r.route); err != nil {
+			return err
+		}
+		if err := c.fulfillmentLines(ctx, r.fulfillments, add); err != nil {
 			return err
 		}
 	}

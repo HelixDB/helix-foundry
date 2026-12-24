@@ -730,7 +730,7 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
       <li>
         Foundry only reads: orders with their lines, shipping lines,
-        transactions, refunds, returns and fulfillments; customers; products,
+        transactions, refunds, returns, fulfillments and their lines; customers; products,
         variants and inventory; discounts; locations; and Shopify Payments
         payouts, balance transactions and disputes. It doesn’t read sessions
         reports (ShopifyQL) or fulfillment orders’ lines yet. A table holds up

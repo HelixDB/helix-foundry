@@ -294,6 +294,7 @@ func (t shopifyTree) String() string {
 // shopifyOrderTables are the tables read from the store's orders, which
 // read_orders gives for the last 60 days and read_all_orders for all.
 var shopifyOrderTables = []string{"orders", "order_lines", "shipping_lines", "order_transactions", "refunds", "fulfillments",
+	"fulfillment_lines",
 	"refund_lines", "returns", "return_lines"}
 
 // shopifyTables are the tables, in the order Discover lists them. Ids are
@@ -362,6 +363,12 @@ var shopifyTables = []shopifyTable{
 			shopifyStr("delivered_at", "deliveredAt"), shopifyStr("estimated_delivery_at", "estimatedDeliveryAt"),
 			shopifyStr("location_id", "location.id"), shopifyStr("service", "service.serviceName"),
 			{name: "tracking", path: "trackingInfo", sel: "trackingInfo { company number url }"}}},
+	// Read apart from the orders, by fulfillment id: a bulk read can't nest
+	// a connection inside the fulfillments list (fulfillmentLines).
+	{name: "fulfillment_lines", parent: "order_id", fks: []ForeignKey{foreignKey("order_id", "orders", "id"),
+		foreignKey("fulfillment_id", "fulfillments", "id"), foreignKey("line_item_id", "order_lines", "id")},
+		columns: []shopifyColumn{shopifyID, shopifyParent("fulfillment_id"), shopifyStr("order_id", "__orderId"),
+			shopifyStr("line_item_id", "lineItem.id"), shopifyNum("quantity", "quantity")}},
 	// A refund line is a sale of a refund's or a return's agreement:
 	// written with its agreement's columns (shopifyAdjustments).
 	{name: "refund_lines", fks: []ForeignKey{foreignKey("order_id", "orders", "id"), foreignKey("refund_id", "refunds", "id"),

@@ -254,7 +254,7 @@ func TestShopifySyncs(t *testing.T) {
 				}
 			}
 		})
-		if want := []string{"customers", "fulfillments", "order_lines", "order_transactions", "orders", "product_variants", "products",
+		if want := []string{"customers", "fulfillment_lines", "fulfillments", "order_lines", "order_transactions", "orders", "product_variants", "products",
 			"refund_lines", "refunds", "shipping_lines", "shop"}; !slices.Equal(tables, want) {
 			t.Fatalf("tables = %v, want %v", tables, want)
 		}

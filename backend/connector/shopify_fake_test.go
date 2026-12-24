@@ -42,6 +42,9 @@ type shopifyStore struct {
 	t   *testing.T
 	mu  sync.Mutex
 	url string
+	// fulfillmentLines are each fulfillment's pages of line items.
+	fulfillmentLines map[string][]string
+	lineReads        int
 
 	// clientID set: it takes client credentials and gives token; else it
 	// takes token as a custom app's.
@@ -309,6 +312,20 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 			return shopifyFakeEmpty(name), ""
 		}
 		return pages[page], ""
+	case strings.HasPrefix(q, "query FulfillmentLines("):
+		s.lineReads++
+		var nodes []string
+		for _, id := range vars["ids"].([]any) {
+			page := "null"
+			if pages := s.fulfillmentLines[id.(string)]; len(pages) > 0 {
+				page = fmt.Sprintf(`{"id":%q,"fulfillmentLineItems":%s}`, id, pages[0])
+			}
+			nodes = append(nodes, page)
+		}
+		return `{"nodes":[` + strings.Join(nodes, ",") + `]}`, ""
+	case strings.HasPrefix(q, "query FulfillmentLinePage("):
+		page, _ := strconv.Atoi(vars["after"].(string))
+		return `{"fulfillment":{"fulfillmentLineItems":` + s.fulfillmentLines[vars["id"].(string)][page] + `}}`, ""
 	}
 	if !s.unexpected {
 		s.t.Errorf("unexpected query %s", q)
@@ -536,6 +553,8 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 			`"associatedOrder":{"id":"gid://shopify/Order/1"},"associatedPayout":{"id":"gid://shopify/ShopifyPaymentsPayout/401","status":"PAID"},` +
 			`"__parentId":"gid://shopify/ShopifyPaymentsAccount/1"}`,
 	)
+	s.fulfillmentLines = map[string][]string{"gid://shopify/Fulfillment/41": {
+		`{"nodes":[{"id":"gid://shopify/FulfillmentLineItem/45","quantity":2,"lineItem":{"id":"gid://shopify/LineItem/21"}}],"pageInfo":{"hasNextPage":false}}`}}
 	s.paged["orders"] = []string{`{"orders":{"edges":[{"node":{"__typename":"Order","id":"gid://shopify/Order/1","name":"#1001",` +
 		`"transactions":[{"id":"gid://shopify/OrderTransaction/11","kind":"SALE"}],"refunds":[],"fulfillments":[],` +
 		`"lineItems":{"edges":[{"node":{"__typename":"LineItem","id":"gid://shopify/LineItem/21","sku":"MUG"}}]},` +

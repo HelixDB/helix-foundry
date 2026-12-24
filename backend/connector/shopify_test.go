@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -623,7 +624,7 @@ func TestShopifySync(t *testing.T) {
 			counts[name] = len(rows)
 		}
 		want := map[string]int{"shop": 1, "orders": 2, "order_lines": 1, "shipping_lines": 1, "order_transactions": 1, "refunds": 1,
-			"fulfillments": 1, "refund_lines": 1, "returns": 1, "return_lines": 1, "customers": 2, "products": 1, "product_variants": 1,
+			"fulfillments": 1, "fulfillment_lines": 1, "refund_lines": 1, "returns": 1, "return_lines": 1, "customers": 2, "products": 1, "product_variants": 1,
 			"inventory_items": 1, "inventory_levels": 1, "locations": 2, "discounts": 1, "payouts": 1, "balance_transactions": 1, "disputes": 1}
 		if fmt.Sprint(counts) != fmt.Sprint(want) {
 			t.Fatalf("rows = %v, want %v", counts, want)
@@ -898,7 +899,7 @@ func TestShopifyChanges(t *testing.T) {
 		for _, table := range all {
 			want := CaptureFull
 			if slices.Contains([]string{"orders", "order_lines", "shipping_lines", "order_transactions", "refunds", "fulfillments",
-				"refund_lines", "returns", "return_lines", "customers", "products", "product_variants", "payouts",
+				"fulfillment_lines", "refund_lines", "returns", "return_lines", "customers", "products", "product_variants", "payouts",
 				"balance_transactions"}, table) {
 				want = CaptureCursor
 			}
@@ -933,6 +934,7 @@ func TestShopifyChanges(t *testing.T) {
 			"delete orders gid://shopify/Order/3", "cascade order_lines order_id=gid://shopify/Order/3",
 			"cascade shipping_lines order_id=gid://shopify/Order/3", "cascade order_transactions order_id=gid://shopify/Order/3",
 			"cascade refunds order_id=gid://shopify/Order/3", "cascade fulfillments order_id=gid://shopify/Order/3",
+			"cascade fulfillment_lines order_id=gid://shopify/Order/3",
 			"cascade refund_lines order_id=gid://shopify/Order/3", "cascade returns order_id=gid://shopify/Order/3",
 			"delete customers gid://shopify/Customer/9"}
 		if len(w.log) < len(deletes) || !slices.Equal(w.log[:len(deletes)], deletes) {
@@ -940,6 +942,7 @@ func TestShopifyChanges(t *testing.T) {
 		}
 		upserts := slices.Sorted(slices.Values(w.log[len(deletes):]))
 		if want := []string{
+			"cascade fulfillment_lines order_id=gid://shopify/Order/1",
 			"cascade fulfillments order_id=gid://shopify/Order/1", "cascade order_lines order_id=gid://shopify/Order/1",
 			"cascade order_transactions order_id=gid://shopify/Order/1", "cascade product_variants product_id=gid://shopify/Product/100",
 			"cascade refunds order_id=gid://shopify/Order/1", "cascade shipping_lines order_id=gid://shopify/Order/1",
@@ -1385,4 +1388,45 @@ func TestShopifyBulkOff(t *testing.T) {
 			t.Fatalf("err = %v, probes = %d, tables = %v", err, s.probes, tableNames(d))
 		}
 	})
+}
+
+// fulfillmentLinesStore is an order whose two fulfillments ship lines 21 and
+// 22 apart: one of 21 first, then one of 21 and, on a second page, one of 22.
+func fulfillmentLinesStore(t *testing.T) *shopifyStore {
+	s := shopifyFullStore(t)
+	s.bulk["orders"] = shopifyLines(`{"__typename":"Order","id":"gid://shopify/Order/1","updatedAt":"2026-12-02T00:00:00Z",` +
+		`"transactions":[],"refunds":[],"fulfillments":[{"id":"gid://shopify/Fulfillment/41"},{"id":"gid://shopify/Fulfillment/42"}]}`)
+	line := func(id, item int) string {
+		return fmt.Sprintf(`{"id":"gid://shopify/FulfillmentLineItem/%d","quantity":1,"lineItem":{"id":"gid://shopify/LineItem/%d"}}`, id, item)
+	}
+	page := func(node, next string) string {
+		return `{"nodes":[` + node + `],"pageInfo":{"hasNextPage":` + strconv.FormatBool(next != "") + `,"endCursor":"` + next + `"}}`
+	}
+	s.fulfillmentLines = map[string][]string{
+		"gid://shopify/Fulfillment/41": {page(line(1, 21), "")},
+		"gid://shopify/Fulfillment/42": {page(line(2, 21), "1"), page(line(3, 22), "")},
+	}
+	return s
+}
+
+func TestShopifyFulfillmentLines(t *testing.T) {
+	s := fulfillmentLinesStore(t)
+	got, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), "fulfillment_lines")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for _, r := range got["fulfillment_lines"] {
+		rows = append(rows, fmt.Sprintf("%v %v %v %v %v", r["id"], r["fulfillment_id"], r["order_id"], r["line_item_id"], r["quantity"]))
+	}
+	row := func(id, fulfillment, item int) string {
+		return fmt.Sprintf("gid://shopify/FulfillmentLineItem/%d gid://shopify/Fulfillment/%d gid://shopify/Order/1 gid://shopify/LineItem/%d 1", id, fulfillment, item)
+	}
+	if want := []string{row(1, 41, 21), row(2, 42, 21), row(3, 42, 22)}; !slices.Equal(rows, want) {
+		t.Fatalf("rows = %q, want %q", rows, want)
+	}
+	s = fulfillmentLinesStore(t)
+	if _, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), "orders", "fulfillments"); err != nil || s.lineReads != 0 {
+		t.Fatalf("without fulfillment_lines: %d line reads, %v", s.lineReads, err)
+	}
 }
