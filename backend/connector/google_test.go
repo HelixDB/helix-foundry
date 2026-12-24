@@ -1655,6 +1655,11 @@ func TestGoogleTranscripts(t *testing.T) {
 		if err != nil || len(sink.rows) != 6 {
 			t.Fatalf("SyncPass = %v, rows = %d", err, len(sink.rows))
 		}
+		for _, row := range sink.rows {
+			if (row["document_exclusion"] == "too_large") != (row["file_id"] == "big") {
+				t.Fatalf("exclusion of %v = %v", row["file_id"], row["document_exclusion"])
+			}
+		}
 		if fmt.Sprint(docs.offers) != "[transcripts call2 1|2026-11-05T09:30:00Z|2|482284250ee8a251 "+
 			"transcripts fake 1|2026-11-04T08:00:00Z|1|bfe0d4797327ff7f transcripts call1 1|2026-11-03T10:00:00Z|5|454f1a88afac850f]" {
 			t.Fatalf("offers = %q", docs.offers)
