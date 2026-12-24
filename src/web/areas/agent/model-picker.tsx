@@ -96,8 +96,8 @@ export function ModelPicker({
             {DEFAULT_EFFORT_NAMES[model.defaultEffort]}
           </MenuItem>
           {model.efforts
-            // Low is the OpenAI wires' default: the item above, in no
-            // pick's 8k room.
+            // Low is the default of the OpenAI wires (in no pick's 8k
+            // room) and of a Claude that always thinks: the item above.
             .filter(
               (e) =>
                 !(

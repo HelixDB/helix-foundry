@@ -208,7 +208,8 @@ func ParseFoundryAgentSurface(s string) (FoundryAgentSurface, error) {
 
 // FoundryAgentEffort is how hard a turn's model reasons, as its person
 // picked it: a closed set. The zero value is no pick, the provider's own
-// default (Claude doesn't think; the OpenAI wires reason low), stored NULL.
+// default (Claude doesn't think, or as little as its model can; the OpenAI
+// wires reason low), stored NULL.
 type FoundryAgentEffort uint8
 
 const (

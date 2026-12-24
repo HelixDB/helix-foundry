@@ -61,7 +61,8 @@ describe("founderChoices on Foundry's worker", () => {
           label: "claude-opus-5-5",
           vendor: "claude",
           efforts: [...ALL],
-          defaultEffort: "off",
+          // It always thinks: with no effort picked, at low.
+          defaultEffort: "low",
           // $4 + $20 over $2 + $10.
           price: 2,
         },
@@ -265,7 +266,8 @@ describe("founderChoices beside the default", () => {
           vendor: "claude",
           provider: "Claude",
           efforts: [...ALL],
-          defaultEffort: "off",
+          // It always thinks: with no effort picked, at low.
+          defaultEffort: "low",
           price: 2,
         },
         {

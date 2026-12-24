@@ -12687,7 +12687,7 @@
         "FOUNDRY_AGENT_EFFORT_HIGH"
       ],
       "default": "FOUNDRY_AGENT_EFFORT_UNSPECIFIED",
-      "description": "FoundryAgentEffort is how hard a turn's model reasons, as its person\npicked it.\n\n - FOUNDRY_AGENT_EFFORT_UNSPECIFIED: No pick: the model's default. Foundry's worker runs Claude without\nthinking and the OpenAI wires (OpenAI, Azure OpenAI, an\nOpenAI-compatible server) at low; a helper runs its CLI's default."
+      "description": "FoundryAgentEffort is how hard a turn's model reasons, as its person\npicked it.\n\n - FOUNDRY_AGENT_EFFORT_UNSPECIFIED: No pick: the model's default. Foundry's worker runs Claude without\nthinking (a Claude model that always thinks, at low) and the OpenAI\nwires (OpenAI, Azure OpenAI, an OpenAI-compatible server) at low; a\nhelper runs its CLI's default."
     },
     "v1FoundryAgentEvent": {
       "type": "object",
