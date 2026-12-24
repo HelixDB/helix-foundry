@@ -11084,10 +11084,7 @@ export function restDefinition(definitionJson = ""): RestDefinition | string {
     !(
       /^\d{4}-\d{2}-\d{2}$/.test(since) &&
       new Date(since + "T00:00Z").toJSON()?.startsWith(since) &&
-      since <
-        new Date().toLocaleDateString("en-CA", {
-          timeZone: d.window!.timezone || "UTC",
-        }) &&
+      since < (dayIn(d.window!.timezone || "UTC") || "") &&
       d.root.key.includes(d.window!.column)
     )
   )
