@@ -706,29 +706,3 @@ func TestMergeBatches(t *testing.T) {
 		}
 	})
 }
-
-func TestChangeSetRemoves(t *testing.T) {
-	set, err := NewChangeSet(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = set.Close() }()
-	for _, err := range []error{set.Delete(map[string]any{"id": "a"}), set.DeleteWhere("order_id", "o1")} {
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	removes, err := set.Removes([]string{"id"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for line, want := range map[string]bool{`{"id":"a","order_id":"o2"}`: true, `{"id":"b","order_id":"o1"}`: true, `{"id":"b","order_id":"o2"}`: false} {
-		pair, fields, err := pairOf([]byte(line), []string{"id"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got, err := removes(pair.Key, fields); err != nil || got != want {
-			t.Errorf("%s: removed = %v, %v", line, got, err)
-		}
-	}
-}

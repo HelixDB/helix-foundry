@@ -151,6 +151,9 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 		}
 	}
 	write := func(table string, row map[string]any) error {
+		if !followed[table] || reset[table] {
+			return nil
+		}
 		// A changed order or product comes with all its rows of the same
 		// read: its stored ones go first, so one taken out (a line an edit
 		// removed, a deleted variant) goes too.
@@ -162,9 +165,6 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 					}
 				}
 			}
-		}
-		if !followed[table] || reset[table] {
-			return nil
 		}
 		return w.Upsert(table, row)
 	}
@@ -220,24 +220,11 @@ func (c *shopifyClient) deletes(ctx context.Context, since time.Time, followed m
 	type deleted struct{ table, id string }
 	var gone []deleted
 	counts := map[string]int{}
-	// holders are table and the tables whose rows go with its, followed or
-	// not: a child is followed without its parent too. live says one of them
-	// still takes deletes.
-	holders := func(table string) []string {
-		names := []string{table}
-		for _, with := range shopifyWith(table) {
-			names = append(names, with[0])
-		}
-		return names
-	}
-	live := func(table string) bool {
-		return slices.ContainsFunc(holders(table), func(t string) bool { return followed[t] && !reset[t] })
-	}
 	// open says a followed table of deletes isn't reset yet: once none is,
 	// the events have nothing more to say.
 	open := func() bool {
 		for _, table := range shopifyDeleted {
-			if live(table) {
+			if followed[table] && !reset[table] {
 				return true
 			}
 		}
@@ -269,7 +256,7 @@ func (c *shopifyClient) deletes(ctx context.Context, since time.Time, followed m
 		}
 		for _, e := range data.Events.Edges {
 			table, ok := shopifyDeleted[e.Node.SubjectType]
-			if !ok || e.Node.SubjectID == "" || !live(table) {
+			if !ok || !followed[table] || reset[table] || e.Node.SubjectID == "" {
 				continue
 			}
 			if counts[table]++; counts[table] <= shopifyDeletesCap {
@@ -277,7 +264,7 @@ func (c *shopifyClient) deletes(ctx context.Context, since time.Time, followed m
 				continue
 			}
 			op, _ := shopifyOpOf(table)
-			for _, t := range append(holders(table), op.tables()...) {
+			for _, t := range op.tables() {
 				if followed[t] && !reset[t] {
 					reset[t] = true
 					w.Reset(t, fmt.Sprintf("more than %d of the store's %s were deleted since the last sync", shopifyDeletesCap, table))
@@ -291,10 +278,8 @@ func (c *shopifyClient) deletes(ctx context.Context, since time.Time, followed m
 		after = data.Events.PageInfo.EndCursor
 	}
 	for _, d := range gone {
-		if followed[d.table] && !reset[d.table] {
-			if err := w.Delete(d.table, map[string]any{"id": d.id}); err != nil {
-				return nil, err
-			}
+		if err := w.Delete(d.table, map[string]any{"id": d.id}); err != nil {
+			return nil, err
 		}
 		for _, with := range shopifyWith(d.table) {
 			if !followed[with[0]] || reset[with[0]] {

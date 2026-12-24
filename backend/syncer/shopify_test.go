@@ -399,28 +399,6 @@ func TestShopifyRecentOrdersSyncs(t *testing.T) {
 			t.Fatalf("orders = %v", got)
 		}
 	})
-	t.Run("a reconcile of lines alone drops those of a destroyed order", func(t *testing.T) {
-		s := store()
-		s.recent = true
-		f := shopifyFixture(t, "pro", s)
-		for _, name := range []string{"shop", "orders", "order_journeys", "shipping_lines", "order_transactions", "refunds", "fulfillments",
-			"fulfillment_lines", "refund_lines", "returns", "return_lines", "customers", "products", "product_variants"} {
-			f.store.connectors["conn-1"].ExcludedTables = append(f.store.connectors["conn-1"].ExcludedTables, name)
-		}
-		f.run(t, "sync-1")
-		s.mu.Lock()
-		delete(s.orders, 2)
-		s.events = []string{"ORDER 2"}
-		s.mu.Unlock()
-		longAgo := time.Now().Add(-30 * 24 * time.Hour)
-		f.store.tables["order_lines"].ReconciledAt = &longAgo
-		if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges {
-			t.Fatalf("mode = %s", res.Mode)
-		}
-		if got := rows(t, f, "order_lines", "order_id"); !slices.Equal(got, []string{"gid://shopify/Order/1"}) {
-			t.Fatalf("order_lines = %v", got)
-		}
-	})
 	// A snapshot stored under another key can't be matched row for row: a
 	// full read without the scope keeps none of it, and the orders Shopify
 	// no longer shows leave until a read with the scope.

@@ -803,9 +803,6 @@ type run struct {
 	failed []*tableFailure
 	// followed are the tables a change read follows; nil before they are known.
 	followed map[string]bool
-	// pending are the change read's sets by table, whose deletes the full
-	// reads that follow it apply to the rows they keep.
-	pending map[string]*snapshot.ChangeSet
 	// spacer is the kind when it spaces its tables' full reads and the plan
 	// follows changes, else nil. tried are the full reads that failed as the
 	// connector's cursor keeps them, and tries those the next cursor keeps:
@@ -1366,7 +1363,6 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 			return nil, err
 		}
 	}
-	r.pending = w.sets
 	if err := r.readTables(ctx, r.src, full, followed); err != nil {
 		return nil, err
 	}
@@ -1566,20 +1562,10 @@ func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) erro
 		}
 	}
 	if pw.written != nil {
-		// What the change read before this full read saw deleted doesn't stay.
-		removed := func([16]byte, map[string]json.RawMessage) (bool, error) { return false, nil }
-		if set := r.pending[table]; set != nil {
-			if removed, err = set.Removes(pw.key); err != nil {
-				return retryable(fmt.Errorf("read the changes of %s: %w", table, err))
-			}
-		}
 		pw.keptKeys = map[[16]byte]struct{}{}
 		err = snapshot.KeepIf(prevPath, pw.key, pw.Writer, func(k [16]byte, fields map[string]json.RawMessage) (bool, error) {
 			if _, ok := pw.written[k]; ok {
 				return false, nil
-			}
-			if gone, err := removed(k, fields); err != nil || gone {
-				return false, err
 			}
 			keep, err := pw.unseen(fields)
 			if keep {

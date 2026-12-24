@@ -1020,7 +1020,7 @@ func TestShopifyChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 		if w.resets["orders"] != "the table has no change cursor yet" || len(w.resets) != 1 ||
-			!slices.Equal(w.log, []string{"cascade order_lines order_id=gid://shopify/Order/3", "cascade order_lines order_id=gid://shopify/Order/1", "upsert order_lines gid://shopify/LineItem/21"}) {
+			!slices.Equal(w.log, []string{"upsert order_lines gid://shopify/LineItem/21"}) {
 			t.Fatalf("resets = %v, log = %q", w.resets, w.log)
 		}
 	})
@@ -1046,33 +1046,6 @@ func TestShopifyChanges(t *testing.T) {
 			if !errors.Is(err, ErrCursorExpired) {
 				t.Errorf("%s: error = %v, want ErrCursorExpired", name, err)
 			}
-		}
-	})
-	t.Run("a deleted order's rows go without the orders table", func(t *testing.T) {
-		s := shopifyChangedStore(t)
-		w := &shopifyChanges{}
-		names := []string{"order_journeys", "fulfillment_lines"}
-		if _, err := shopifyTestKind(t, s).Changes(ctx, shopifySource(s), shopifyTablesOf(names...), cursorOf("gid://shopify/Shop/1", at, names...), w); err != nil {
-			t.Fatal(err)
-		}
-		for _, want := range []string{"cascade order_journeys order_id=gid://shopify/Order/3", "cascade fulfillment_lines order_id=gid://shopify/Order/3"} {
-			if !slices.Contains(w.log, want) {
-				t.Fatalf("log = %q, want %q", w.log, want)
-			}
-		}
-		if slices.Contains(w.log, "delete orders gid://shopify/Order/3") {
-			t.Fatalf("log = %q deletes from a table not followed", w.log)
-		}
-	})
-	t.Run("fulfillment lines alone lose those of a fulfillment that is gone", func(t *testing.T) {
-		s := shopifyChangedStore(t)
-		delete(s.fulfillmentLines, "gid://shopify/Fulfillment/41")
-		w := &shopifyChanges{}
-		if _, err := shopifyTestKind(t, s).Changes(ctx, shopifySource(s), shopifyTablesOf("fulfillment_lines"), cursorOf("gid://shopify/Shop/1", at, "fulfillment_lines"), w); err != nil {
-			t.Fatal(err)
-		}
-		if want := "cascade fulfillment_lines order_id=gid://shopify/Order/1"; !slices.Contains(w.log, want) {
-			t.Fatalf("log = %q, want %q", w.log, want)
 		}
 	})
 	t.Run("too many changes reset their tables", func(t *testing.T) {
