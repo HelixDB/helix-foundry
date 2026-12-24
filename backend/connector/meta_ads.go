@@ -319,8 +319,9 @@ var metaAdsWindows = []string{"1d_click", "7d_click", "28d_click", "1d_view"}
 // breakdowns, which key it after ad_id and date. actions is
 // ad_actions_daily's, a row per action type of each ad's day; products is
 // ad_insights_product_daily's, a connector's choice (product_insights),
-// which also carries the ad set's attribution setting and each
-// metaAdsFromActions metric by attribution window; option names the
+// which also carries the ad set's attribution setting; a report with
+// breakdowns carries each metaAdsFromActions metric by attribution window,
+// as it has no ad_actions_daily rows; option names the
 // breakdowns choice that reads the report, "" for one every connector
 // reads.
 type metaAdsReport struct {
@@ -440,7 +441,7 @@ func (r metaAdsReport) columns() []Column {
 	for _, a := range metaAdsFromActions {
 		columns = append(columns, number(a.column))
 	}
-	if r.products {
+	if len(r.breakdowns) > 0 {
 		for _, a := range metaAdsFromActions {
 			for _, w := range metaAdsWindows {
 				columns = append(columns, number(a.column+"_"+w))
@@ -1406,6 +1407,8 @@ func metaAdsReportRows(r metaAdsReport, raw map[string]any, from, to time.Time, 
 	if r.products {
 		row["product_item_id"] = metaAdsProductItem(raw["product_id"])
 		row["attribution_setting"] = metaAdsTextOrNil(raw["attribution_setting"])
+	}
+	if len(r.breakdowns) > 0 {
 		for _, a := range metaAdsFromActions {
 			for _, w := range metaAdsWindows {
 				row[a.column+"_"+w] = metaAdsActionOf(raw[a.list], a.actionType, w)

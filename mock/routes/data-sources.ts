@@ -8364,8 +8364,8 @@ const META_ADS_BREAKDOWN_OPTIONS = [
 // meta_ads.go's probed object tables: those a token containing "nopixels"
 // may not read.
 const META_ADS_PIXEL_TABLES = ["ads_pixels", "ads_pixel_stats"];
-// meta_ads.go's metaAdsFromActions, in its order: a product row carries
-// each, then each by attribution window.
+// meta_ads.go's metaAdsFromActions, in its order: a row of a breakdown
+// carries each, then each by attribution window.
 const META_ADS_PRODUCT_ACTIONS = [
   "purchases",
   "purchase_value",
@@ -8373,6 +8373,9 @@ const META_ADS_PRODUCT_ACTIONS = [
   "initiate_checkout",
   "landing_page_views",
 ];
+const META_ADS_WINDOW_COLUMNS = META_ADS_PRODUCT_ACTIONS.flatMap((m) =>
+  ["1d_click", "7d_click", "28d_click", "1d_view"].map((w) => `${m}_${w}`),
+);
 // Who and which day every insights row is, as meta_ads.go's
 // metaAdsIDColumns: account_month is the account and the day's month.
 const META_ADS_ID_COLUMNS = [
@@ -8651,6 +8654,7 @@ const metaAdsObjects = [
         "add_to_cart",
         "initiate_checkout",
         "landing_page_views",
+        ...(breakdowns.length ? META_ADS_WINDOW_COLUMNS : []),
         ...(breakdowns.length
           ? []
           : [
@@ -8704,11 +8708,7 @@ const metaAdsObjects = [
       "cpc",
       "ctr",
       ...META_ADS_PRODUCT_ACTIONS,
-      ...META_ADS_PRODUCT_ACTIONS.flatMap((m) =>
-        ["1d_click", "7d_click", "28d_click", "1d_view"].map(
-          (w) => `${m}_${w}`,
-        ),
-      ),
+      ...META_ADS_WINDOW_COLUMNS,
     ],
     61_240,
   ),
@@ -8730,6 +8730,7 @@ const metaAdsObjects = [
         "cpc",
         "ctr",
         ...META_ADS_PRODUCT_ACTIONS,
+        ...META_ADS_WINDOW_COLUMNS,
       ],
       rows,
     ),
