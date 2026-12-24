@@ -492,7 +492,18 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		}
 	}
 	if len(r.failed) > 0 && len(r.failed) == inScope {
-		return r.result(res), r.tablesFailure(true)
+		failure := r.tablesFailure(true)
+		// Spaced tables that may pass wait their interval: the try is stored
+		// before the worker would read them again.
+		untried := func(f *tableFailure) bool { _, ok := r.tries[f.table]; return !ok }
+		if !failure.Permanent && !slices.ContainsFunc(r.failed, untried) {
+			if err := s.DB.UpdateConnectorCursor(ctx, c.ID, *res.AccountGeneration,
+				connector.KeepFullReadTries(c.ChangeCursor, r.tries), sync.ID, leaseOwner(sync)); err != nil {
+				return r.result(res), published(err, "store the change cursor")
+			}
+			failure.TablesFailed = true
+		}
+		return r.result(res), failure
 	}
 	if r.spacer != nil {
 		cursor = connector.KeepFullReadTries(cursor, r.tries)

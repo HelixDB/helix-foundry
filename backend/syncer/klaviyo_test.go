@@ -380,14 +380,21 @@ func TestKlaviyoSyncs(t *testing.T) {
 				func(name string) bool { return slices.Contains(names, name) })
 			return a, f
 		}
-		t.Run("is retried after a refusal that may pass, and paused by a limit", func(t *testing.T) {
+		t.Run("waits after a refusal that may pass, and is paused by a limit", func(t *testing.T) {
 			t.Parallel()
 			a, f := only(t, "coupon_codes")
+			at := time.Now()
+			f.syncer.Now = func() time.Time { return at }
 			a.refused = map[string]bool{codes: true}
 			_, err := f.syncer.Run(context.Background(), newSync("sync-1"))
-			if fl := failure(t, err); fl.Permanent || fl.TablesFailed || fl.Message != refusal {
+			// TablesFailed: the worker doesn't retry, and the try is stored.
+			if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || fl.Message != refusal {
 				t.Fatalf("%+v", fl)
 			}
+			if tries := connector.FullReadTries(f.store.connectors["conn-1"].ChangeCursor); !tries["coupon_codes"].Soon {
+				t.Fatalf("tries %v", tries)
+			}
+			at = at.Add(time.Hour)
 			f.syncer.Catalog = connector.NewCatalogOf(&overShare{spacedPass: klaviyoOf(t, f), over: []string{"coupon_codes"}})
 			a.refused = nil
 			if _, err = f.syncer.Run(context.Background(), newSync("sync-2")); !failure(t, err).Permanent {

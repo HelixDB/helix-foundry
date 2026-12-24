@@ -180,11 +180,11 @@ func TestKlaviyoFlowMonthly(t *testing.T) {
 			t.Fatalf("posts = %v", f.posts)
 		}
 	})
-	t.Run("nine years of months fit one read", func(t *testing.T) {
+	t.Run("a long history reads its latest 36 months", func(t *testing.T) {
 		klaviyoPin(t, time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
 		f := account(t)
 		rows, err := klaviyoSync(t, f, `{"history_start":"2018-01-01","conversion_metric_id":"MSHOP"}`, "flow_message_monthly")
-		if err != nil || len(rows) != 108 {
+		if err != nil || len(rows) != 36 || rows[0]["month"] != "2024-01" || rows[0]["window_start"] != "2024-01-01T00:00:00" {
 			t.Fatalf("%d rows, %v", len(rows), err)
 		}
 	})

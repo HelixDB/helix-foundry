@@ -788,6 +788,11 @@ type klaviyoExtra struct {
 	requests int
 }
 
+// klaviyoMonths are the months flow_message_monthly reads, the latest ones:
+// at two reports a minute a longer history would not fit a sync attempt, and
+// every attempt starts over at its first month.
+const klaviyoMonths = 36
+
 // klaviyoExtras are those tables, in the order they are read, after every
 // other. At the pace Klaviyo allows, the aggregates' 1,000 requests take 19
 // minutes each and the coupons' 3,000, of 100 records, under 5. Tests lower
@@ -795,8 +800,8 @@ type klaviyoExtra struct {
 var klaviyoExtras = []klaviyoExtra{
 	{"metric_channel_daily", klaviyoReportEvery, 1000},
 	{"metric_message_monthly", klaviyoReportEvery, 1000},
-	// One report a month of history: up to all of the account's 225 a day.
-	{"flow_message_monthly", 24 * time.Hour, 225},
+	// One report a month (klaviyoMonths), of the account's 225 a day.
+	{"flow_message_monthly", 24 * time.Hour, 100},
 	{"coupons", klaviyoReportEvery, 3000},
 	{"coupon_codes", 24 * time.Hour, 3000},
 }
@@ -1854,9 +1859,10 @@ func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 }
 
 // flowMonthly writes each flow message's statistics by channel and calendar
-// month in the account's time zone, from the history start to this month: a
-// report a month, as Klaviyo counts uniques within the window asked for. The
-// first window starts on the history start's day.
+// month in the account's time zone, from the history start to this month but
+// no more than klaviyoMonths: a report a month, as Klaviyo counts uniques
+// within the window asked for. A first window in the history start's month
+// starts on its day.
 func (r klaviyoRead) flowMonthly(ctx context.Context) error {
 	acct, err := r.c.account(ctx)
 	if err != nil {
@@ -1865,7 +1871,7 @@ func (r klaviyoRead) flowMonthly(ctx context.Context) error {
 	_, zone := klaviyoZone(acct)
 	now := r.now.In(zone)
 	_, end := r.days(r.s.start())
-	start := r.s.start()
+	start := klaviyoLater(r.s.start(), time.Date(now.Year(), now.Month()-klaviyoMonths+1, 1, 0, 0, 0, 0, time.UTC))
 	for m := time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, time.UTC); ; m = m.AddDate(0, 1, 0) {
 		month := m.Format("2006-01")
 		if month > now.Format("2006-01") {
