@@ -54,7 +54,9 @@ type shopifyStore struct {
 	// statuses answer the next GraphQL calls with these HTTP statuses.
 	statuses []int
 	// throttled answers the next n GraphQL calls THROTTLED.
-	throttled         int
+	throttled int
+	// reportThrottled answers every ShopifyQL call THROTTLED.
+	reportThrottled   bool
 	retryAfterSeconds int
 	// restore is the throttle status's restore rate (points a second).
 	restore float64
@@ -212,6 +214,9 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 	case strings.Contains(q, "shopifyqlQuery"):
 		if !slices.Contains(s.scopes, "read_reports") {
 			s.t.Error("ShopifyQL was called without read_reports")
+		}
+		if s.reportThrottled {
+			return `{"shopifyqlQuery":null}`, `[{"message":"Throttled","extensions":{"code":"THROTTLED"}}]`
 		}
 		if s.reportParseError {
 			return `{"shopifyqlQuery":{"parseErrors":["unsupported query"],"tableData":null}}`, ""

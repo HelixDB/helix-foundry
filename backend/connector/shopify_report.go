@@ -16,8 +16,8 @@ func shopifyReportDenied(err error) bool {
 	return errors.As(err, &qe) && (qe.has("ACCESS_DENIED", "") || qe.notApproved())
 }
 
-// Only report-specific failures fail the table alone. Transport and throttle
-// errors fail the read.
+// Report-specific failures, and a rate limit on the report's own query, fail
+// the table alone. Transport errors fail the read.
 func shopifyReportFailure(cause error, format string, args ...any) error {
 	reason := fmt.Sprintf(format, args...)
 	return &shopifyReportError{&RefusedError{Message: reason, Err: cause}}
@@ -99,6 +99,10 @@ func (c *shopifyClient) sessionsWindow(ctx context.Context, from, until time.Tim
 	}`, map[string]any{"query": query}, &response); err != nil {
 		if shopifyReportDenied(err) {
 			return nil, shopifyReportFailure(err, "%s", shopifyReportAccess)
+		}
+		var limit *RateLimitError
+		if errors.As(err, &limit) {
+			return nil, shopifyReportFailure(err, "Shopify's API rate limit kept the daily sessions report from being read; Helix will retry")
 		}
 		return nil, err
 	}

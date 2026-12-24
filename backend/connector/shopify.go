@@ -289,13 +289,12 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			return Discovery{}, err
 		}
 	}
-	if reason == "" {
+	// A sync keeps a report that only failed for now: its read fails it
+	// alone, so even a first sync reports it.
+	if reason == "" || passing && src.ForSync {
 		d.Tables = append(d.Tables, report)
 	} else {
 		d.Unavailable = append(d.Unavailable, Unavailable{Name: report.Name, Reason: reason})
-		if passing {
-			d.Passing = append(d.Passing, report.Name)
-		}
 	}
 	if len(d.Tables) == 1 {
 		if why[report.Name] == "" {

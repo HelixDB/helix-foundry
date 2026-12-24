@@ -640,6 +640,19 @@ func TestShopifyAnswers(t *testing.T) {
 			t.Fatalf("error = %v, calls = %d, want a RateLimitError three minutes away after one call", err, len(s.queries))
 		}
 	})
+	t.Run("a sessions report that stays throttled fails alone", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.reportThrottled, s.scopes = true, append(s.scopes, "read_reports")
+		for _, forSync := range []bool{false, true} {
+			src := shopifySource(s)
+			src.ForSync = forSync
+			d, err := shopifyTestKind(t, s).Discover(ctx, src)
+			// A sync still reads the table, to report its failure.
+			if err != nil || !slices.Contains(tableNames(d), "orders") || slices.Contains(tableNames(d), "daily_sessions") != forSync {
+				t.Fatalf("ForSync=%t: %v, %v", forSync, tableNames(d), err)
+			}
+		}
+	})
 	t.Run("a store that can't be reached", func(t *testing.T) {
 		for _, s := range []*shopifyStore{shopifyFullStore(t), shopifyFullStore(t).clientCredentials()} {
 			k := shopifyTestKind(t, s)
