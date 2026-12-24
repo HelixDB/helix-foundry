@@ -15,11 +15,12 @@ var shopifyPurchaseTables = []string{"purchase_orders", "purchase_order_lines"}
 const shopifyNoPurchaseOrders = "Shopify doesn't give this app the purchase orders: they need the Admin API " +
 	shopifyPurchaseVersion + " and an app user who may view purchase orders"
 
-// A query's cost is its pages' product: a few orders a page keeps it under
-// Shopify's 1,000.
+// Shopify charges a point per object a query asks for, and takes at most
+// 1,000: an order with its destination and origin is 6 with its lines'
+// connection, a line with its item and costs 4.
 const (
 	shopifyPurchasePage  = 10
-	shopifyPurchaseLines = 50
+	shopifyPurchaseLines = 20
 	shopifyPurchaseMore  = 100
 )
 

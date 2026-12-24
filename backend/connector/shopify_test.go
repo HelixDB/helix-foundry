@@ -1424,3 +1424,10 @@ func TestShopifyPurchaseOrdersUnavailable(t *testing.T) {
 		})
 	}
 }
+
+func TestShopifyPurchaseOrderCost(t *testing.T) {
+	first := shopifyPurchasePage * (6 + 4*shopifyPurchaseLines)
+	if next := 3 + 4*shopifyPurchaseMore; first > 1000 || next > 1000 {
+		t.Fatalf("requested costs %d and %d, over Shopify's 1,000", first, next)
+	}
+}
