@@ -1002,6 +1002,32 @@ test("connects sevdesk with an API token and says what a token can't read", asyn
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
+test("connects Mollie with settlement-only read access", async ({ page }) => {
+  const token = "synthetic-settlements-only";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=mollie");
+  await addData(page).getByLabel("Advanced access token").fill(token);
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
+  await expect(
+    addData(page).getByRole("checkbox", { name: /^current_settlements/ }),
+  ).toBeChecked();
+  await expect(addData(page).locator(".dc-unavailable")).toContainText(
+    "payments.read",
+  );
+  await addData(page)
+    .getByRole("checkbox", { name: /^settlements/ })
+    .uncheck();
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  const tables = page.getByRole("list", { name: "Synced tables" });
+  await expect(tables.getByRole("listitem")).toHaveCount(1);
+  await expect(tables).toContainText("current_settlements");
+  for (const body of bodies) expect(body).not.toContain(token);
+});
+
 test("syncs sevdesk's tax rules beside vouchers, so a voucher position resolves its rule by id", async ({
   page,
 }) => {

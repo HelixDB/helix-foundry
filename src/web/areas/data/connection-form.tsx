@@ -167,6 +167,7 @@ const keyFields: Record<
   | "attio"
   | "hubspot"
   | "triple_whale"
+  | "mollie"
   | "sevdesk"
   | "apollo",
   [label: string, placeholder: string]
@@ -179,6 +180,7 @@ const keyFields: Record<
   attio: ["Access token", "64 characters"],
   hubspot: ["Service key or access token", "pat-na1-…"],
   triple_whale: ["API key", "From Data › APIs"],
+  mollie: ["Advanced access token", "Paste a read-only token"],
   sevdesk: ["API token", "32 hexadecimal characters"],
   apollo: ["API key", "A scoped key, not a master key"],
 };
@@ -782,6 +784,7 @@ export function ConnectionForm({
           form.kind === "attio" ||
           form.kind === "hubspot" ||
           form.kind === "triple_whale" ||
+          form.kind === "mollie" ||
           form.kind === "sevdesk" ||
           form.kind === "apollo") &&
           !noKey && (

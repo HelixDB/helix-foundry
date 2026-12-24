@@ -1,0 +1,217 @@
+package connector
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"testing"
+	"time"
+)
+
+type mollieTestRows struct{ rows []map[string]any }
+
+func (w *mollieTestRows) Write(row map[string]any) error {
+	w.rows = append(w.rows, row)
+	return nil
+}
+
+func (w *mollieTestRows) WriteJSON(row []byte) error {
+	var v map[string]any
+	if err := json.Unmarshal(row, &v); err != nil {
+		return err
+	}
+	return w.Write(v)
+}
+
+func TestMollieReadsEachPaymentProfile(t *testing.T) {
+	ctx := context.Background()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/permissions":
+			fmt.Fprint(w, `{"_embedded":{"permissions":[{"id":"payments.read","granted":true},{"id":"profiles.read","granted":true}]},"_links":{}}`)
+		case "/v2/profiles":
+			fmt.Fprint(w, `{"_embedded":{"profiles":[{"id":"pfl_a"},{"id":"pfl_b"}]},"_links":{"next":null}}`)
+		case "/v2/payments":
+			p := r.URL.Query().Get("profileId")
+			if p != "pfl_a" && p != "pfl_b" {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				return
+			}
+			captureMode := ""
+			if p == "pfl_a" {
+				captureMode = `,"captureMode":"manual"`
+			}
+			fmt.Fprintf(w, `{"_embedded":{"payments":[{"id":"tr_%s","profileId":%q,"method":"creditcard","amountRefunded":{"value":"0.75","currency":"EUR"}%s}]},"_links":{"next":null}}`, p, p, captureMode)
+		case "/v2/payments/tr_pfl_a/captures":
+			fmt.Fprint(w, `{"_embedded":{"captures":[{"id":"cpt_a","paymentId":"tr_pfl_a","amount":{"value":"1.00","currency":"EUR"}}]},"_links":{"next":null}}`)
+		default:
+			t.Errorf("unexpected Mollie path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	k := kindOf(t, NewCatalog(Endpoints{Mollie: server.URL + "/v2"}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mollie")
+	src := Source{Secret: "synthetic"}
+	d, err := k.Discover(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables := map[string]Table{}
+	for _, table := range d.Tables {
+		tables[table.Name] = table
+	}
+	payments := new(mollieTestRows)
+	if _, err := k.Sync(ctx, src, tables["payments"], payments); err != nil {
+		t.Fatal(err)
+	}
+	if len(payments.rows) != 2 || payments.rows[0]["profile_id"] != "pfl_a" || payments.rows[1]["profile_id"] != "pfl_b" ||
+		payments.rows[0]["amount_refunded_value"] != "0.75" || payments.rows[0]["amount_refunded_currency"] != "EUR" {
+		t.Fatalf("payments: %#v", payments.rows)
+	}
+	captures := new(mollieTestRows)
+	if _, err := k.Sync(ctx, src, tables["captures"], captures); err != nil {
+		t.Fatal(err)
+	}
+	if len(captures.rows) != 1 || captures.rows[0]["payment_id"] != "tr_pfl_a" {
+		t.Fatalf("captures: %#v", captures.rows)
+	}
+}
+
+func TestMollieSettlementRead(t *testing.T) {
+	ctx := context.Background()
+	failNext := false
+	paid := false
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.URL.Path)
+		if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer synthetic" {
+			t.Errorf("unexpected method or authorization at %s", r.URL.Path)
+		}
+		page := func(key, rows, next string) {
+			fmt.Fprintf(w, `{"_embedded":{"%s":[%s]},"_links":{"next":%s}}`, key, rows, next)
+		}
+		switch r.URL.Path {
+		case "/v2/permissions":
+			page("permissions", `{"id":"settlements.read","granted":true},{"id":"payments.read","granted":true},{"id":"refunds.read","granted":false},{"id":"balances.read","granted":true}`, "null")
+		case "/v2/settlements":
+			switch r.URL.Query().Get("from") {
+			case "":
+				page("settlements", `{"id":"stl_first","status":"paidout","balanceId":"bal_a","amount":{"value":"20.00","currency":"EUR"}}`, `{"href":"?from=stl_last&limit=2"}`)
+			case "stl_last":
+				if failNext {
+					http.Error(w, "permission changed", http.StatusForbidden)
+					return
+				}
+				page("settlements", `{"id":"stl_last","status":"paidout","amount":{"value":"11.00","currency":"EUR"}}`, "null")
+			default:
+				t.Errorf("unexpected cursor")
+			}
+		case "/v2/settlements/open", "/v2/settlements/next":
+			if paid && r.URL.Path == "/v2/settlements/next" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			fmt.Fprint(w, `{"id":"stl_last","status":"pending","amount":{"value":"11.00","currency":"EUR"}}`)
+		case "/v2/settlements/stl_last/chargebacks":
+			page("chargebacks", "", "null")
+		case "/v2/settlements/stl_first/chargebacks":
+			page("chargebacks", `{"id":"chb_a","paymentId":"tr_k","reason":{"code":"AC01","description":"Account identifier incorrect"},"reversedAt":"2026-03-21T09:13:37+00:00","amount":{"value":"6.01","currency":"EUR"}}`, "null")
+		case "/v2/balances":
+			page("balances", `{"id":"bal_a","availableAmount":{"value":"19.40","currency":"EUR"},"pendingAmount":{"value":"0.00","currency":"EUR"}}`, "null")
+		case "/v2/balances/bal_a/transactions":
+			page("balance_transactions", `{"id":"baltr_a","type":"capture","resultAmount":{"value":"5.99","currency":"EUR"},"initialAmount":{"value":"6.01","currency":"EUR"},"context":{"paymentId":"tr_k","captureId":"cpt_1"}}`, "null")
+		case "/v2/settlements/stl_first/captures":
+			if got := r.URL.Query().Get("embed"); got != "payment" {
+				t.Errorf("embed = %q", got)
+			}
+			page("captures", `{"id":"cpt_1","paymentId":"tr_k","amount":{"value":"6.01","currency":"EUR"}},{"id":"cpt_2","paymentId":"tr_k","amount":{"value":"6.02","currency":"EUR"}},{"id":"cpt_3","paymentId":"tr_c","amount":{"value":"7.97","currency":"EUR"},"_embedded":{"payment":{"id":"tr_c","method":"creditcard","amount":{"value":"50.00","currency":"EUR"}}}}`, "null")
+		case "/v2/settlements/stl_last/captures":
+			page("captures", "", "null")
+		case "/v2/payments/tr_k":
+			fmt.Fprint(w, `{"id":"tr_k","method":"klarna","amount":{"value":"100.00","currency":"EUR"}}`)
+		default:
+			t.Errorf("unexpected read %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	k := kindOf(t, NewCatalog(Endpoints{Mollie: server.URL + "/v2"}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mollie")
+	src := Source{Secret: "synthetic"}
+	var err error
+	src.Settings, err = k.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := k.Discover(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables := map[string]Table{}
+	for _, table := range d.Tables {
+		tables[table.Name] = table
+	}
+	if _, ok := tables["refunds"]; ok {
+		t.Fatal("advertised a table without refunds.read")
+	}
+	read := func(name string) []map[string]any {
+		t.Helper()
+		w := new(mollieTestRows)
+		if _, err := k.Sync(ctx, src, tables[name], w); err != nil {
+			t.Fatal(err)
+		}
+		return w.rows
+	}
+	rows := read("settlements")
+	if len(rows) != 2 || rows[1]["id"] != "stl_last" || rows[1]["amount_value"] != "11.00" {
+		t.Fatalf("settlements: %#v", rows)
+	}
+	if tx := read("balance_transactions"); len(tx) != 1 || tx[0]["balance_id"] != "bal_a" ||
+		tx[0]["capture_id"] != "cpt_1" || tx[0]["payment_id"] != "tr_k" ||
+		tx[0]["initial_amount_value"] != "6.01" || tx[0]["result_amount_value"] != "5.99" {
+		t.Fatalf("balance transactions: %#v", tx)
+	}
+	for range 2 {
+		start := len(seen)
+		captures := read("settlement_captures")
+		var pairs []any
+		for _, row := range captures {
+			pairs = append(pairs, row["method"], row["amount_value"])
+		}
+		if want := []any{"klarna", "6.01", "klarna", "6.02", "creditcard", "7.97"}; !reflect.DeepEqual(pairs, want) {
+			t.Fatalf("captures: %#v", captures)
+		}
+		var payments []string
+		for _, path := range seen[start:] {
+			if path == "/v2/payments/tr_k" || path == "/v2/payments/tr_c" {
+				payments = append(payments, path)
+			}
+		}
+		if want := []string{"/v2/payments/tr_k"}; !reflect.DeepEqual(payments, want) {
+			t.Fatalf("payment requests: %v", payments)
+		}
+	}
+	if chargebacks := read("settlement_chargebacks"); len(chargebacks) != 1 ||
+		chargebacks[0]["reversed_at"] != "2026-03-21T09:13:37+00:00" || chargebacks[0]["reason_code"] != "AC01" ||
+		chargebacks[0]["reason_description"] != "Account identifier incorrect" {
+		t.Fatalf("chargeback reversal: %#v", chargebacks)
+	}
+	current := read("current_settlements")
+	if len(current) != 1 || current[0]["id"] != "stl_last" || current[0]["observation"] != "open,next" {
+		t.Fatalf("overlap: %#v", current)
+	}
+	observed, _ := current[0]["observed_at"].(string)
+	if _, err := time.Parse(time.RFC3339, observed); err != nil {
+		t.Fatalf("invalid observation time: %q", observed)
+	}
+	paid = true
+	if current := read("current_settlements"); len(current) != 1 || current[0]["observation"] != "open" {
+		t.Fatalf("transition: %#v", current)
+	}
+	failNext = true
+	if _, err := k.Sync(ctx, src, tables["settlements"], new(mollieTestRows)); err == nil {
+		t.Fatal("later page permission failure accepted")
+	}
+}

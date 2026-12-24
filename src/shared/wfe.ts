@@ -1148,6 +1148,7 @@ export type ConnectorKindName =
   | "meta_ads"
   | "google_ads"
   | "amazon_seller"
+  | "mollie"
   | "sevdesk"
   | "dealhub"
   | "apollo"
@@ -1984,6 +1985,7 @@ export type ConnectorConfig = (
   | { metaAds: MetaAdsConnectorConfig }
   | { googleAds: GoogleAdsConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }
+  | { mollie: { apiKey?: string } }
   | { sevdesk: SevdeskConnectorConfig }
   | { dealhub: DealhubConnectorConfig }
   | { apollo: ApolloConnectorConfig }
