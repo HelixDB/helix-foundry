@@ -31,8 +31,8 @@ type shopifyPurchasePageInfo struct {
 
 // purchaseOrders reads every purchase order, each followed by its lines.
 func (c *shopifyClient) purchaseOrders(ctx context.Context, preview bool, each func(shopifyNode) error) error {
-	orders := shopifyTableNamed("purchase_orders").selection(c.granted)
-	lines := "{ nodes { " + shopifyTableNamed("purchase_order_lines").selection(c.granted) +
+	orders := "id " + shopifyTableNamed("purchase_orders").selection(c.granted)
+	lines := "{ nodes { id " + shopifyTableNamed("purchase_order_lines").selection(c.granted) +
 		" } pageInfo { hasNextPage endCursor } }"
 	page, first := shopifyPurchasePage, shopifyPurchaseLines
 	if preview {

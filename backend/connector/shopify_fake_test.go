@@ -237,6 +237,9 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 	case strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
 		return `{"inventoryPurchaseOrders":{"nodes":[]}}`, ""
 	case strings.HasPrefix(q, "query PurchaseOrders("):
+		if strings.Count(q, "nodes { id ") != 2 {
+			s.t.Errorf("purchase orders and lines asked without their ids: %s", q)
+		}
 		page := 0
 		if after, ok := vars["after"].(string); ok {
 			page, _ = strconv.Atoi(after)
@@ -246,6 +249,9 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		}
 		return s.purchaseOrders[page], ""
 	case strings.HasPrefix(q, "query PurchaseOrderLines("):
+		if !strings.Contains(q, "nodes { id ") {
+			s.t.Errorf("order lines asked without their ids: %s", q)
+		}
 		if vars["id"] != "gid://shopify/InventoryPurchaseOrder/801" || vars["after"] != "l" {
 			s.t.Errorf("order lines asked with %v", vars)
 		}
