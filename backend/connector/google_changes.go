@@ -301,7 +301,7 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 		if doc != nil {
 			docs = append(docs, *doc)
 		}
-		for _, stream := range []string{googleTranscriptsStream.Name, googlePDFsStream.Name} {
+		for _, stream := range []string{googleTranscriptsStream.Name, googlePDFsStream.Name, googleOfficeStream.Name} {
 			if _, held := w.Held(stream, id); held && (doc == nil || doc.stream != stream) {
 				docs = append(docs, googleDoc{stream: stream, id: id, version: googleNotOfStream, withheld: true})
 			}

@@ -85,8 +85,8 @@ func TestGoogleFolderPaths(t *testing.T) {
 	}
 	t.Run("looks up a changed file's folders once each, as a full read names them", func(t *testing.T) {
 		w := &googleWorkspace{routes: routes(t)}
-		user := change("sheetNew", "application/vnd.google-apps.spreadsheet", "deep", "Q4") + "," +
-			change("sheetToo", "application/vnd.google-apps.spreadsheet", "sub", "Q5")
+		user := change("sheetNew", "application/vnd.google-apps.presentation", "deep", "Q4") + "," +
+			change("sheetToo", "application/vnd.google-apps.presentation", "sub", "Q5")
 		got := changes(t, w, googleSource(), cursor, user)
 		if got.row("files", "sheetNew")["folder_path"] != unscoped["pdfDeep"] || got.row("files", "sheetToo")["folder_path"] != unscoped["deep"] ||
 			len(got.resets) != 0 {
@@ -120,7 +120,7 @@ func TestGoogleFolderPaths(t *testing.T) {
 		googleFolderLookups = 2
 		t.Cleanup(func() { googleFolderLookups = saved })
 		w := &googleWorkspace{routes: routes(t)}
-		got := changes(t, w, googleSource(), cursor, change("sheetNew", "application/vnd.google-apps.spreadsheet", "deep", "Q4"))
+		got := changes(t, w, googleSource(), cursor, change("sheetNew", "application/vnd.google-apps.presentation", "deep", "Q4"))
 		if got.resets["files"] != "more than 2 folders would be looked up for the files' folder paths" || len(got.log) != 0 {
 			t.Fatalf("log = %v, resets = %v", got.log, got.resets)
 		}

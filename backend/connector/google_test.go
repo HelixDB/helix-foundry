@@ -324,9 +324,9 @@ func TestGoogleConnector(t *testing.T) {
 			t.Fatalf("Hint = %q, DisplayName = %q", hint, kind.DisplayName())
 		}
 	})
-	t.Run("keeps every Doc, transcript and PDF in sets of the files table", func(t *testing.T) {
+	t.Run("keeps every Doc, transcript, PDF and office file in sets of the files table", func(t *testing.T) {
 		streams := kind.(DocumentKind).Streams(Source{Settings: googleSettings})
-		if len(streams) != 3 || streams[0].Name != "docs" || streams[0].Table != "files" || streams[0].Title != "Docs" ||
+		if len(streams) != 4 || streams[0].Name != "docs" || streams[0].Table != "files" || streams[0].Title != "Docs" ||
 			streams[0].Format != Markdown || streams[0].Keep != (Keep{}) || streams[0].Problem() != "" {
 			t.Fatalf("streams = %+v", streams)
 		}
@@ -337,6 +337,9 @@ func TestGoogleConnector(t *testing.T) {
 		if s := streams[2]; s.Name != "pdfs" || s.Table != "files" || s.Title != "PDFs" || s.Format != PDF ||
 			s.Format.MediaType() != "application/pdf" || s.Keep != (Keep{}) || s.Problem() != "" {
 			t.Fatalf("streams[2] = %+v", s)
+		}
+		if s := streams[3]; s.Name != "office" || s.Table != "files" || s.Format != Markdown || s.Problem() != "" {
+			t.Fatalf("streams[3] = %+v", s)
 		}
 	})
 
@@ -676,7 +679,7 @@ var googleFiles = map[string]func(*http.Request) (int, string){
 		"createdTime":"2026-09-01T09:00:00Z","modifiedTime":"2026-09-01T09:00:00Z","webViewLink":"https://drive.google.com/drive/folders/fold1",
 		"starred":true,"version":"1"},
 	` + googlePDF + `,
-	{"id":"sheet1","name":"Budget","mimeType":"application/vnd.google-apps.spreadsheet","owners":[{"emailAddress":"ada@acme.com"}],
+	{"id":"sheet1","name":"Budget","mimeType":"application/vnd.google-apps.presentation","owners":[{"emailAddress":"ada@acme.com"}],
 		"createdTime":"2026-09-02T10:00:00Z","modifiedTime":"2026-10-27T10:00:00Z","webViewLink":"https://docs.google.com/spreadsheets/d/sheet1/edit",
 		"version":"9"}],"incompleteSearch":false}`
 	},
@@ -849,7 +852,7 @@ func TestGoogleSync(t *testing.T) {
 				"modified_at": "2026-08-02T10:00:00Z", "size": "52341", "md5_checksum": "5f2b9c1d0e8a7b6c4d3e2f1a0b9c8d7e",
 				"web_view_link": "https://drive.google.com/file/d/pdf1/view", "shared": false, "starred": false},
 			// No parent, no folder_path.
-			{"file_id": "sheet1", "name": "Budget", "mime_type": "application/vnd.google-apps.spreadsheet", "drive_id": nil, "parent_id": nil,
+			{"file_id": "sheet1", "name": "Budget", "mime_type": "application/vnd.google-apps.presentation", "drive_id": nil, "parent_id": nil,
 				"folder_path": nil, "owner_email": "ada@acme.com", "last_modifying_user_email": nil, "created_at": "2026-09-02T10:00:00Z",
 				"modified_at": "2026-10-27T10:00:00Z", "size": nil, "md5_checksum": nil, "web_view_link": "https://docs.google.com/spreadsheets/d/sheet1/edit",
 				"shared": false, "starred": false},
@@ -1292,7 +1295,7 @@ func TestGoogleSync(t *testing.T) {
 var googleDocFiles = map[string]string{
 	"": `{"files":[{"id":"doc1","name":"Q3  plan","mimeType":"application/vnd.google-apps.document","owners":[{"emailAddress":"Ada@acme.com"}],
 		"modifiedTime":"2026-10-20T15:30:00.250Z","webViewLink":"https://docs.google.com/document/d/doc1/edit","version":"42"},
-		{"id":"sheet1","name":"Budget","mimeType":"application/vnd.google-apps.spreadsheet","modifiedTime":"2026-10-28T10:00:00Z","version":"9"},
+		{"id":"sheet1","name":"Budget","mimeType":"application/vnd.google-apps.presentation","modifiedTime":"2026-10-28T10:00:00Z","version":"9"},
 		{"id":"doc2","name":"","mimeType":"application/vnd.google-apps.document","driveId":"drv1","modifiedTime":"2026-10-25T08:00:00Z",
 		"webViewLink":"https://docs.google.com/document/d/doc2/edit","version":"7"}],"nextPageToken":"f1"}`,
 	"f1": `{"files":[{"id":"doc3","name":"Notes","mimeType":"application/vnd.google-apps.document","owners":[{"emailAddress":"grace@acme.com"}],
@@ -1612,7 +1615,7 @@ const googleTranscriptFiles = `{"files":[
 	{"id":"big","name":"all-hands.vtt","mimeType":"text/vtt","size":"20000000","modifiedTime":"2026-11-06T08:00:00Z","version":"1"},
 	{"id":"locked","name":"1-1.vtt","mimeType":"text/vtt","size":"90","modifiedTime":"2026-11-07T08:00:00Z","version":"1",
 		"capabilities":{"canDownload":false}},
-	{"id":"sheet1","name":"Budget.vtt","mimeType":"application/vnd.google-apps.spreadsheet","modifiedTime":"2026-11-08T10:00:00Z","version":"9"}]}`
+	{"id":"sheet1","name":"Budget.vtt","mimeType":"application/vnd.google-apps.presentation","modifiedTime":"2026-11-08T10:00:00Z","version":"9"}]}`
 
 // googleTranscriptBodies are what downloading each transcript gives.
 var googleTranscriptBodies = map[string]string{
@@ -1873,12 +1876,12 @@ var googleTree = map[string][]string{
 		`{"id":"docTop","name":"Plan","mimeType":"` + googleDocType + `","parents":["top"],"modifiedTime":"2026-10-20T10:00:00Z","version":"4"}`,
 		`{"id":"pdfDeep","name":"terms.pdf","mimeType":"application/pdf","parents":["deep"],"modifiedTime":"2026-10-21T10:00:00Z","size":"9","version":"2"}`,
 		`{"id":"docOther","name":"Diary","mimeType":"` + googleDocType + `","parents":["other"],"modifiedTime":"2026-10-22T10:00:00Z","version":"8"}`,
-		`{"id":"sheetLone","name":"Budget","mimeType":"application/vnd.google-apps.spreadsheet","parents":["lone"]}`,
+		`{"id":"sheetLone","name":"Budget","mimeType":"application/vnd.google-apps.presentation","parents":["lone"]}`,
 	},
 	"drv1": {
 		`{"id":"legal","name":"Legal","mimeType":"` + googleFolderType + `","driveId":"drv1","parents":["drv1"]}`,
 		`{"id":"contracts","name":"Contracts","mimeType":"` + googleFolderType + `","driveId":"drv1","parents":["legal"]}`,
-		`{"id":"sheetC","name":"Renewals","mimeType":"application/vnd.google-apps.spreadsheet","driveId":"drv1","parents":["contracts"]}`,
+		`{"id":"sheetC","name":"Renewals","mimeType":"application/vnd.google-apps.presentation","driveId":"drv1","parents":["contracts"]}`,
 		`{"id":"deckD","name":"Pitch","mimeType":"application/vnd.google-apps.presentation","driveId":"drv1","parents":["drv1"]}`,
 	},
 }
@@ -2194,7 +2197,7 @@ func TestGoogleFolders(t *testing.T) {
 			id := fmt.Sprintf("f%d", i)
 			ids = append(ids, id)
 			folder := `{"id":"` + id + `","name":"F","mimeType":"` + googleFolderType + `","parents":["0Amy"]}`
-			tree = append(tree, folder, `{"id":"s`+id+`","name":"S","mimeType":"application/vnd.google-apps.spreadsheet","parents":["`+id+`"]}`)
+			tree = append(tree, folder, `{"id":"s`+id+`","name":"S","mimeType":"application/vnd.google-apps.presentation","parents":["`+id+`"]}`)
 			routes["/drive/v3/files/"+id] = googleFolderRoute(t, folder)
 		}
 		routes["/drive/v3/files"] = googleTreeRoute(t, map[string][]string{"user": tree})

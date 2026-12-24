@@ -400,7 +400,7 @@ func TestGoogleChanges(t *testing.T) {
 			// drv9, which the user is not in, changed: no file of it is read.
 			"": {
 				"100": `{"changes":[{"changeType":"file","fileId":"doc1","file":` + edited + `},
-					{"changeType":"file","fileId":"sheet1","file":` + googleChangeFile("sheet1", "application/vnd.google-apps.spreadsheet",
+					{"changeType":"file","fileId":"sheet1","file":` + googleChangeFile("sheet1", "application/vnd.google-apps.presentation",
 					"2026-10-29T08:00:00Z", "10", `,"trashed":true`) + `},
 					{"changeType":"drive","driveId":"drv9","drive":{"id":"drv9","name":"Legal"}}],"nextPageToken":"100b"}`,
 				"100b": `{"changes":[{"changeType":"file","fileId":"fold1","removed":true},
@@ -476,7 +476,7 @@ func TestGoogleChanges(t *testing.T) {
 	t.Run("takes a file's last change in a feed", func(t *testing.T) {
 		routes := unchanged()
 		sheet := func(id string) string {
-			return `{"fileId":"` + id + `","file":` + googleChangeFile(id, "application/vnd.google-apps.spreadsheet", "2026-10-29T08:00:00Z", "10", "") + `}`
+			return `{"fileId":"` + id + `","file":` + googleChangeFile(id, "application/vnd.google-apps.presentation", "2026-10-29T08:00:00Z", "10", "") + `}`
 		}
 		routes["/drive/v3/changes"] = googleFeedRoute(t, map[string]map[string]string{
 			"": {"100": `{"changes":[` + sheet("sheet1") + `,{"fileId":"sheet2","removed":true}],"nextPageToken":"100b"}`,
@@ -937,7 +937,7 @@ func TestGoogleChanges(t *testing.T) {
 	t.Run("stops at the writer's error", func(t *testing.T) {
 		routes := unchanged()
 		routes["/drive/v3/changes"] = googleFeedRoute(t, map[string]map[string]string{
-			"": {"100": `{"changes":[{"fileId":"sheet1","file":` + googleChangeFile("sheet1", "application/vnd.google-apps.spreadsheet",
+			"": {"100": `{"changes":[{"fileId":"sheet1","file":` + googleChangeFile("sheet1", "application/vnd.google-apps.presentation",
 				"2026-10-29T08:00:00Z", "10", "") + `},{"fileId":"fold1","removed":true}],"newStartPageToken":"101"}`},
 			"drv1": {"200": `{"changes":[{"fileId":"deck1","removed":true}],"newStartPageToken":"201"}`}})
 		routes["/calendar/v3/calendars/ada@acme.com/events"] = googleEventFeed(t, 90, adaChanges)
@@ -1094,7 +1094,7 @@ func TestGoogleFolderChanges(t *testing.T) {
 			// Shared with the user without a parent they can read.
 			change("docShared", googleDocType, "", ""),
 		}, ",")
-		w := &googleWorkspace{routes: routes(t, user, change("sheetC", "application/vnd.google-apps.spreadsheet", "contracts", ""))}
+		w := &googleWorkspace{routes: routes(t, user, change("sheetC", "application/vnd.google-apps.presentation", "contracts", ""))}
 		got, next := read(t, w, cursor, map[string]string{"pdfs pdfDeep": "1|old"})
 		want := "[upsert files docTop delete files pdfDeep delete files docNew delete files docShared delete files sheetC]"
 		if fmt.Sprint(got.log) != want || len(got.resets) != 0 {
@@ -1146,7 +1146,7 @@ func TestGoogleFolderChanges(t *testing.T) {
 			// Other, with its Doc, moved into Deep.
 			change("other", googleFolderType, "deep", ""),
 			// A Sheet new in Other, kept from then on.
-			change("sheetOther", "application/vnd.google-apps.spreadsheet", "other", ""),
+			change("sheetOther", "application/vnd.google-apps.presentation", "other", ""),
 		}, ",")
 		w := &googleWorkspace{routes: routes(t, user, "")}
 		got, next := read(t, w, cursor, nil)

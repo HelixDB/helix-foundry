@@ -277,7 +277,7 @@ func (w *googleTestWorkspace) serve(t *testing.T) string {
 			// A Sheet in My Drive is a row and never a document.
 			var files []string
 			if drive == "" {
-				files = append(files, `{"id":"sheet1","name":"Budget","mimeType":"application/vnd.google-apps.spreadsheet","modifiedTime":"2026-10-01T09:00:00Z"}`)
+				files = append(files, `{"id":"sheet1","name":"Budget","mimeType":"application/vnd.google-apps.presentation","modifiedTime":"2026-10-01T09:00:00Z"}`)
 			}
 			for _, id := range slices.Sorted(maps.Keys(w.docs)) {
 				if doc := w.docs[id]; doc.drive == drive && (!doc.trashed || q.Get("q") != "trashed=false") {

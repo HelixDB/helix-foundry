@@ -4964,7 +4964,7 @@ type GoogleWorkspaceConnectorConfig struct {
 	EventDays int32 `protobuf:"varint,3,opt,name=event_days,json=eventDays,proto3" json:"event_days,omitempty"`
 	// The Drive folders whose files are read, with every folder under them;
 	// unset reads every file the user can open. It scopes the files table and
-	// the Docs, transcripts and PDFs made of it, not Calendar or the
+	// the documents made of it, not Calendar or the
 	// Directory.
 	DriveFolders *GoogleDriveFolders `protobuf:"bytes,4,opt,name=drive_folders,json=driveFolders,proto3" json:"drive_folders,omitempty"`
 }

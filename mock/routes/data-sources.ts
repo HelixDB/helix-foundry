@@ -1826,6 +1826,27 @@ const googlePdfs = [
   };
 });
 
+// The Sheets and Office files in Drive, as google.go writes their text.
+const googleOfficeFiles = [
+  {
+    name: "Supplier terms.xlsx",
+    content: "## Terms\n\nSupplier | Payment days\nGlobex | 14",
+  },
+  {
+    name: "Delivery terms.docx",
+    content: "Globex delivers within 14 days.",
+  },
+].map((f, i) => ({
+  ...f,
+  id: `1mockOffice${String(i + 1).padStart(4, "0")}aBcDeFgHiJkLmNoPq`,
+  folder: GOOGLE_LEGAL,
+  owner: "ada@example.com",
+  modifiedAt: new Date(
+    Date.parse("2026-11-04T09:00:00.000Z") - i * 41 * 3_600_000,
+  ).toISOString(),
+  driveVersion: String(2 + i),
+}));
+
 // ---------------------------------------------------------------- Documents
 
 /**
@@ -1998,6 +2019,17 @@ const googlePdfStream: MockStream = {
     "its text is read once, page by page, as an uploaded PDF's is (up to 150 pages). A scan with no text layer, or an " +
     "encrypted or damaged PDF, is kept but has no text to read.",
   mediaType: "application/pdf",
+};
+const googleOfficeStream: MockStream = {
+  name: "office",
+  table: "files",
+  title: "Sheets and Office files",
+  description:
+    "Each Google Sheet, Excel (.xlsx) and Word (.docx) file that the connection's user can open and download " +
+    "in Drive, as text: every sheet's cells row by row, or the document's paragraphs and table rows, without headers, " +
+    "footnotes or images. A file over 10 MiB, a .xls or .doc file, or a damaged or protected one says that its " +
+    "content was not read.",
+  mediaType: "text/markdown",
 };
 
 const clock = (at: number) => new Date(at).toISOString().slice(11, 16);
@@ -3952,6 +3984,31 @@ export function documentStreams(
               ]),
             ].join("\n"),
           })),
+      },
+      {
+        stream: googleOfficeStream,
+        documents: googleOfficeFiles
+          .filter((f) => keeps(f.folder))
+          .map((f) => {
+            const url = `https://drive.google.com/file/d/${f.id}/view?usp=drivesdk`;
+            return {
+              externalId: f.id,
+              version: `1|${f.modifiedAt}|${f.driveVersion}|${sha(`${f.name}\0${f.owner}\0${url}`, 16)}`,
+              at: f.modifiedAt,
+              title: f.name,
+              url,
+              text: [
+                `# ${f.name}`,
+                "",
+                `Owner: ${f.owner}`,
+                `Last modified: ${f.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
+                `File id: ${f.id}`,
+                "",
+                f.content,
+                "",
+              ].join("\n"),
+            };
+          }),
       },
       {
         stream: googlePdfStream,

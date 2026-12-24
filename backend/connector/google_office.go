@@ -1,0 +1,380 @@
+package connector
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"math"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	googleSheetType = "application/vnd.google-apps.spreadsheet"
+	googleExcelType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	googleWordType  = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	// googleOfficeMaxBytes is the largest Excel or Word file downloaded, as
+	// large as Drive's export of a Sheet, and the most text kept of one.
+	googleOfficeMaxBytes = 10 << 20
+	// googleOfficePartMaxBytes bounds one unpacked part of a file.
+	googleOfficePartMaxBytes = 64 << 20
+	// googleSheetColumns is the most columns a sheet can have.
+	googleSheetColumns = 16384
+)
+
+// googleOfficeTypes are the types of the office stream. The old binary
+// formats are listed so that their document says they are not read.
+var googleOfficeTypes = map[string]bool{googleSheetType: true, googleExcelType: true, googleWordType: true,
+	"application/vnd.ms-excel": false, "application/msword": false}
+
+// googleOfficeStream is every Google Sheet, Excel and Word file in the
+// files table that the user may download.
+var googleOfficeStream = Stream{Name: "office", Table: "files", Title: "Sheets and Office files", Format: Markdown,
+	Description: "Each Google Sheet, Excel (.xlsx) and Word (.docx) file that the connection's user can open and download " +
+		"in Drive, as text: every sheet's cells row by row, or the document's paragraphs and table rows, without headers, " +
+		"footnotes or images. A file over 10 MiB, a .xls or .doc file, or a damaged or protected one says that its " +
+		"content was not read."}
+
+// officeText is a Sheet's, Excel or Word file's document.
+func (e *googleExporter) officeText(ctx context.Context, doc googleDoc) ([]byte, error) {
+	content, skipped, err := e.officeContent(ctx, doc)
+	if err != nil {
+		return nil, err
+	}
+	if skipped != "" {
+		content = "Content not read: " + skipped + "."
+	}
+	var text strings.Builder
+	fmt.Fprintf(&text, "# %s\n\n", strings.Join(strings.Fields(doc.name), " "))
+	if doc.owner != "" {
+		fmt.Fprintf(&text, "Owner: %s\n", doc.owner)
+	}
+	fmt.Fprintf(&text, "Last modified: %s\nFile id: %s\n\n%s\n", doc.modified.UTC().Format("2006-01-02 15:04 UTC"), doc.id, content)
+	return []byte(text.String()), nil
+}
+
+// officeContent is the file's text, or why it has none.
+func (e *googleExporter) officeContent(ctx context.Context, doc googleDoc) (content, skipped string, err error) {
+	var body []byte
+	switch {
+	case doc.mimeType == googleSheetType:
+		body, err = e.c.exportSheet(ctx, doc.id)
+		if errors.Is(err, errExportTooLarge) {
+			return "", "the spreadsheet is over Drive's 10 MB export limit", nil
+		}
+	case !googleOfficeTypes[doc.mimeType]:
+		return "", ".xls and .doc files are not supported", nil
+	case doc.size > googleOfficeMaxBytes:
+		return "", "the file is over 10 MiB", nil
+	default:
+		body, err = e.c.download(ctx, doc.id)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	out := &officeOutput{}
+	z, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err == nil {
+		if doc.mimeType == googleWordType {
+			err = wordText(z, out)
+		} else {
+			err = sheetText(z, out)
+		}
+	}
+	switch {
+	case errors.Is(err, errOfficeFull):
+		out.text.WriteString("\n\nContent cut: the rest is over 10 MiB of text.")
+	case err != nil:
+		return "", "the file is damaged, password protected or not of its type", nil
+	}
+	return strings.TrimSpace(out.text.String()), "", nil
+}
+
+var errOfficeFull = errors.New("google: the file's text is over the limit")
+
+type officeOutput struct{ text strings.Builder }
+
+func (o *officeOutput) write(s string) error {
+	if o.text.Len()+len(s) > googleOfficeMaxBytes {
+		return errOfficeFull
+	}
+	o.text.WriteString(s)
+	return nil
+}
+
+// officePart calls each for every token of a part.
+func officePart(z *zip.Reader, name string, each func(*xml.Decoder, xml.Token) error) error {
+	f, err := z.Open(name)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	d := xml.NewDecoder(io.LimitReader(f, googleOfficePartMaxBytes))
+	for {
+		token, err := d.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := each(d, token); err != nil {
+			return err
+		}
+	}
+}
+
+// wordText writes a paragraph a line, and a table row's cells on one line.
+func wordText(z *zip.Reader, out *officeOutput) error {
+	var cells []string
+	var line strings.Builder
+	depth := 0 // of tables' cells
+	return officePart(z, "word/document.xml", func(d *xml.Decoder, token xml.Token) error {
+		switch t := token.(type) {
+		case xml.StartElement:
+			switch t.Name.Local {
+			case "t":
+				var s string
+				if err := d.DecodeElement(&s, &t); err != nil {
+					return err
+				}
+				line.WriteString(s)
+			case "tabs": // a paragraph's tab stops, which are no text
+				return d.Skip()
+			case "tab", "br":
+				line.WriteByte(' ')
+			case "tc":
+				depth++
+			}
+			if line.Len() > googleOfficeMaxBytes {
+				return errOfficeFull
+			}
+		case xml.EndElement:
+			switch t.Name.Local {
+			case "p":
+				if depth > 0 {
+					line.WriteByte(' ')
+					return nil
+				}
+				s := line.String()
+				line.Reset()
+				return out.write(s + "\n")
+			case "tc":
+				depth--
+				cells = append(cells, strings.TrimSpace(line.String()))
+				line.Reset()
+			case "tr":
+				s := strings.Join(cells, " | ")
+				cells = nil
+				return out.write(s + "\n")
+			}
+		}
+		return nil
+	})
+}
+
+// officeString is a shared or inline string: its text and its runs', without
+// the phonetic ones.
+type officeString struct {
+	T    string   `xml:"t"`
+	Runs []string `xml:"r>t"`
+}
+
+func (s officeString) String() string { return s.T + strings.Join(s.Runs, "") }
+
+type officeCell struct {
+	Ref    string       `xml:"r,attr"`
+	Type   string       `xml:"t,attr"`
+	Style  int          `xml:"s,attr"`
+	Value  string       `xml:"v"`
+	Inline officeString `xml:"is"`
+}
+
+// sheetText writes every sheet under its name, a row a line.
+func sheetText(z *zip.Reader, out *officeOutput) error {
+	var sheets [][2]string // name, relation id
+	epoch := time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
+	targets := map[string]string{}
+	var shared []string
+	formats := map[int]string{}
+	var styles []int // a cell style's number format
+	attr := func(t xml.StartElement, name string) string {
+		for _, a := range t.Attr {
+			if a.Name.Local == name {
+				return a.Value
+			}
+		}
+		return ""
+	}
+	if err := officePart(z, "xl/workbook.xml", func(_ *xml.Decoder, token xml.Token) error {
+		if t, ok := token.(xml.StartElement); ok {
+			switch t.Name.Local {
+			case "sheet":
+				sheets = append(sheets, [2]string{attr(t, "name"), attr(t, "id")})
+			case "workbookPr":
+				if v := attr(t, "date1904"); v == "1" || v == "true" {
+					epoch = time.Date(1904, 1, 1, 0, 0, 0, 0, time.UTC)
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := officePart(z, "xl/_rels/workbook.xml.rels", func(_ *xml.Decoder, token xml.Token) error {
+		if t, ok := token.(xml.StartElement); ok && t.Name.Local == "Relationship" {
+			target := attr(t, "Target")
+			if !strings.HasPrefix(target, "/") {
+				target = path.Join("xl", target)
+			}
+			targets[attr(t, "Id")] = strings.TrimPrefix(target, "/")
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	// A workbook without strings or styles has neither part.
+	err := officePart(z, "xl/sharedStrings.xml", func(d *xml.Decoder, token xml.Token) error {
+		t, ok := token.(xml.StartElement)
+		if !ok || t.Name.Local != "si" {
+			return nil
+		}
+		var s officeString
+		err := d.DecodeElement(&s, &t)
+		shared = append(shared, s.String())
+		return err
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	inCellStyles := false
+	err = officePart(z, "xl/styles.xml", func(_ *xml.Decoder, token xml.Token) error {
+		switch t := token.(type) {
+		case xml.StartElement:
+			id, _ := strconv.Atoi(attr(t, "numFmtId"))
+			switch t.Name.Local {
+			case "numFmt":
+				formats[id] = attr(t, "formatCode")
+			case "cellXfs":
+				inCellStyles = true
+			case "xf":
+				if inCellStyles {
+					styles = append(styles, id)
+				}
+			}
+		case xml.EndElement:
+			if t.Name.Local == "cellXfs" {
+				inCellStyles = false
+			}
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	value := func(c officeCell) string {
+		switch c.Type {
+		case "s":
+			if i, err := strconv.Atoi(c.Value); err == nil && i >= 0 && i < len(shared) {
+				return shared[i]
+			}
+		case "inlineStr":
+			return c.Inline.String()
+		case "b":
+			if c.Value == "1" {
+				return "TRUE"
+			}
+			return "FALSE"
+		case "", "n":
+			n, err := strconv.ParseFloat(c.Value, 64)
+			if err != nil || c.Style < 0 || c.Style >= len(styles) || !officeDate(styles[c.Style], formats) || n < 0 || n > 2958465 {
+				break
+			}
+			days, part := math.Modf(n)
+			at := epoch.AddDate(0, 0, int(days)).Add(time.Duration(part * float64(24*time.Hour))).Round(time.Minute)
+			switch {
+			case days == 0:
+				return at.Format("15:04")
+			case part == 0:
+				return at.Format(time.DateOnly)
+			}
+			return at.Format("2006-01-02 15:04")
+		}
+		return c.Value
+	}
+	for _, sheet := range sheets {
+		if err := out.write("\n## " + sheet[0] + "\n\n"); err != nil {
+			return err
+		}
+		var cells []string
+		if err := officePart(z, targets[sheet[1]], func(d *xml.Decoder, token xml.Token) error {
+			switch t := token.(type) {
+			case xml.StartElement:
+				if t.Name.Local != "c" {
+					return nil
+				}
+				var c officeCell
+				if err := d.DecodeElement(&c, &t); err != nil {
+					return err
+				}
+				column := 0
+				for _, r := range c.Ref {
+					if r < 'A' || r > 'Z' || column > googleSheetColumns {
+						break
+					}
+					column = column*26 + int(r-'A') + 1
+				}
+				for len(cells) < min(column, googleSheetColumns)-1 {
+					cells = append(cells, "")
+				}
+				if len(cells) >= googleSheetColumns {
+					return errOfficeFull
+				}
+				cells = append(cells, strings.Join(strings.Fields(value(c)), " "))
+			case xml.EndElement:
+				if t.Name.Local != "row" {
+					return nil
+				}
+				line := strings.TrimRight(strings.Join(cells, " | "), " |")
+				cells = cells[:0]
+				if line != "" {
+					return out.write(line + "\n")
+				}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// officeDate reports a number format that shows a date or time: a built-in
+// one, or a custom one with a day or year outside quotes and brackets.
+func officeDate(id int, formats map[int]string) bool {
+	if id >= 14 && id <= 22 || id >= 45 && id <= 47 {
+		return true
+	}
+	quoted, bracketed := false, false
+	for _, r := range strings.ToLower(formats[id]) {
+		switch {
+		case r == '"':
+			quoted = !quoted
+		case quoted:
+		case r == '[':
+			bracketed = true
+		case r == ']':
+			bracketed = false
+		case !bracketed && (r == 'd' || r == 'y' || r == 'h'):
+			return true
+		}
+	}
+	return false
+}
