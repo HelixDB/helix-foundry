@@ -9,7 +9,7 @@ import {
 } from "../../mock/fixtures/subgraphs";
 import { routes } from "../../mock/routes";
 import { seedOntology } from "../../mock/routes/ontologies";
-import { ontologyVersion } from "../../mock/routes/ontology";
+import { draftsEnded, ontologyVersion } from "../../mock/routes/ontology";
 import {
   proposePlan,
   proposeSplit,
@@ -227,6 +227,8 @@ describe("proposing a plan", () => {
     expect(done.status).toBe("ONTOLOGY_GENERATION_STATUS_SUCCEEDED");
     expect(done.resultVersionId).toBe("");
     const planId = done.propose!.proposedPlanId!;
+    // It drafted nothing, so no agent waiting on a draft fires.
+    expect(draftsEnded(FRESH)).toEqual([]);
     expect(planId).not.toBe("");
     const proposal = JSON.parse(done.proposal!) as wfe.AgentPlanResult;
     expect(contractErrors("plan_result", proposal)).toEqual([]);
@@ -509,7 +511,7 @@ describe("a person's plan over a split version", () => {
     ]);
   });
 
-  it("refuses a plan the checks refuse, a missing plan, and an ontology without a split newest version", async () => {
+  it("refuses a plan the checks refuse, a missing plan, and an ontology without a split newest finished version", async () => {
     expect((await call("POST", `${A}/plans`, {})).body.message).toBe(
       "plan is required",
     );
@@ -523,7 +525,7 @@ describe("a person's plan over a split version", () => {
     seedFresh();
     expect((await call("POST", `${F}/plans`, add())).body).toMatchObject({
       code: 9,
-      message: expect.stringContaining("no version yet"),
+      message: expect.stringContaining("no finished version yet"),
     });
     expect(
       (await call("POST", `${O}/plans`, add())).body.details[0].reason,
@@ -921,7 +923,82 @@ describe("running a plan", () => {
     expect((await get(plan.id)).state).toBe("proposed");
   });
 
-  it("refuses a confirm once a version newer than its base exists", async () => {
+  it("passes over a newer draft that stopped early", async () => {
+    // None finished: the agent still proposes a plan, from the sources.
+    const stopEarly = async () => {
+      Object.assign(config, { ontologyStepMs: 0, ontologyStopsEarly: true });
+      const g = (
+        await call("POST", `${F}:generate`, {
+          connectorIds: ["conn_acme_stripe"],
+        })
+      ).body.generation as wfe.OntologyGeneration;
+      await generation(F, g.id);
+      Object.assign(config, { ontologyStopsEarly: false });
+      const v = await newest();
+      expect(ontologyVersion(FRESH, v.id)!.definition.status).toBe(
+        "budget_exhausted",
+      );
+      return v;
+    };
+    const stopped = await stopEarly();
+    expect((await call("POST", `${F}/plans`, { plan: TWO })).body.message).toBe(
+      "this ontology has no finished version yet: have the agent propose a plan, or draft it whole",
+    );
+    // Tables whose drafts leave no question open, so every step finishes.
+    const first = await proposed(
+      {},
+      {
+        goal: TWO.goal,
+        entries: [
+          { ...TWO.entries[0]!, sources: [stripe("customers")] },
+          {
+            name: "promos",
+            description: "Coupons.",
+            sources: [stripe("coupons")],
+            mode: "draft",
+          },
+        ],
+      },
+    );
+    expect(first.baseVersionId).toBe("");
+    const confirm = (p: wfe.OntologyPlan) =>
+      run(p.id, { confirm: { reviewAfterFirst: false } }, p.revision!);
+    expect((await confirm(first)).status).toBe(200);
+    expect((await get(first.id)).state).toBe("done");
+    const split = await newest();
+    expect(split.version).toBeGreaterThan(stopped.version!);
+
+    // A whole draft that stops early leaves the split one the plans' base.
+    expect((await stopEarly()).version).toBeGreaterThan(split.version!);
+    expect(
+      (await call("POST", `${F}/plans:propose`, { goal: "More." })).body
+        .details[0].reason,
+    ).toBe("FOUNDRY_SUBGRAPH_BASE_SPLIT" satisfies wfe.OntologyPlanReason);
+    const add = await call("POST", `${F}/plans`, {
+      plan: {
+        goal: "Codes.",
+        entries: [
+          {
+            name: "codes",
+            description: "Promotion codes.",
+            uses: ["core", "promos"],
+            sources: [stripe("promotion_codes")],
+            mode: "draft",
+          },
+        ],
+      },
+    } satisfies wfe.CreateOntologyPlanRequest);
+    expect(add.body.plan.baseVersionId).toBe(split.id);
+    expect((await confirm(add.body.plan)).status).toBe(200);
+    expect((await get(add.body.plan.id)).state).toBe("done");
+    expect((await newest()).subgraphs!.map((g) => g.name).sort()).toEqual([
+      "codes",
+      "core",
+      "promos",
+    ]);
+  });
+
+  it("refuses a confirm once a finished version newer than its base exists", async () => {
     const plan = await proposed();
     const g = (
       await call("POST", `${F}:generate`, {
@@ -931,7 +1008,9 @@ describe("running a plan", () => {
     await generation(F, g.id);
     expect(
       (await run(plan.id, { confirm: {} }, plan.revision!)).body.message,
-    ).toBe("a newer version exists; reopen the plan on it");
+    ).toBe(
+      "this plan isn't over the newest finished version: start a new plan on that one",
+    );
   });
 
   it("pauses after its live step, and continues", async () => {

@@ -1,4 +1,12 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type SetStateAction,
+} from "react";
 import { readStorage, writeStorage } from "./util";
 
 // The kit's React hooks, apart from ./util so its pure helpers import on the
@@ -13,13 +21,32 @@ import { readStorage, writeStorage } from "./util";
 export const PreviewContext = createContext(false);
 export const usePreview = () => useContext(PreviewContext);
 
+/**
+ * State kept in localStorage under `key`, `fallback` while nothing is. The
+ * value always belongs to the key given now: under another one (the shell
+ * stays as the workspace switches) it is that key's own from the first render
+ * on, and none is ever written under a key it wasn't read from or set for. A
+ * setter kept from an earlier key changes nothing.
+ */
 export function useStoredState(key: string, fallback: string) {
   const preview = usePreview();
-  const [value, setValue] = useState(() => readStorage(key, fallback));
+  const read = () => ({ key, value: readStorage(key, fallback) });
+  const [held, setHeld] = useState(read);
+  let now = held;
+  if (held.key !== key) setHeld((now = read()));
   useEffect(() => {
-    if (!preview) writeStorage(key, value);
-  }, [key, value, preview]);
-  return [value, setValue] as const;
+    if (!preview) writeStorage(held.key, held.value);
+  }, [held, preview]);
+  const setValue = useCallback(
+    (next: SetStateAction<string>) =>
+      setHeld((h) => {
+        if (h.key !== key) return h;
+        const value = typeof next === "function" ? next(h.value) : next;
+        return value === h.value ? h : { key, value };
+      }),
+    [key],
+  );
+  return [now.value, setValue] as const;
 }
 // Told about every page title; the shell uses it for "recently visited".
 export const PageVisitContext = createContext<(title: string) => void>(

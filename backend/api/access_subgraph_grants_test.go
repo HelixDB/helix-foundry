@@ -356,6 +356,19 @@ func TestListFoundryAccessReads(t *testing.T) {
 	assert.Contains(t, listed(), "ont-3")
 	assert.Equal(t, 1, store.splitsRead, "one read of every ontology's subgraphs")
 	assert.Zero(t, store.versionReads["ver-3"], "ont-3's load's version declares none: its definition isn't read")
+	assert.Equal(t, 1, store.liveSetsRead, "what is live, for ont-1's subgraphs, though no subgraph is granted")
+	store.subgraphGrants = []foundrymodel.FoundryAccessSubgraphGrant{
+		{ID: "sg-1", WorkspaceID: "ws-1", Principal: user7, Ref: foundrymodel.SubgraphRef{OntologyID: "ont-1", Subgraph: "billing"}},
+	}
+	store.liveSetsRead = 0
+	listed()
+	assert.Equal(t, 1, store.liveSetsRead, "once for the grants and the ontologies together")
+	store.subgraphGrants, store.liveSetsRead = nil, 0
+	split := store.inputs["ont-1"]
+	delete(store.inputs, "ont-1")
+	listed()
+	assert.Zero(t, store.liveSetsRead, "nothing split, nothing depends on it")
+	store.inputs["ont-1"] = split
 	gone := time.Now()
 	store.ontologies["ont-3"].DeletedAt = &gone
 	assert.NotContains(t, listed(), "ont-3")

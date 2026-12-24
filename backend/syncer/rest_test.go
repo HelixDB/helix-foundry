@@ -6,16 +6,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/connector"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // Route the synthetic public HTTPS origin to the local TLS fixture, without
@@ -125,7 +129,10 @@ func TestRESTFailuresRetryOrPause(t *testing.T) {
 		{"no total", numbered, numberedPages, []string{`{"data":[{"id":1}],"page":1,"pages":1}`}, "no whole number where total_rows says", false},
 		{"no cursor", cursor, cursorPages, []string{`{"data":[{"id":1}]}`}, "valid cursor or explicit null", false},
 		{"a row without its key", numbered, numberedPages, []string{page(`{"name":"a"}`, 1, 1, 1)}, "without a usable key: id", true},
+		{"a later page with a field name past the limit", cursor, cursorPages, []string{cursorPages[0], `{"data":[{"id":2,"` + strings.Repeat("n", 256) + `":0}],"next":null}`}, "a field name longer than 255 bytes", true},
 		{"a row that is no object", numbered, numberedPages, []string{page(`[1]`, 1, 1, 1)}, "not a JSON object", true},
+		{"keys that read alike", numbered, numberedPages, []string{page(`{"id":"a\ud83d"},{"id":"a\ud83e"}`, 1, 1, 2)}, "repeats a row key", false},
+		{"a value nested too deep", numbered, numberedPages, []string{page(`{"id":1,"v":`+strings.Repeat("[", 64)+strings.Repeat("]", 64)+`}`, 1, 1, 1)}, "table tickets has a value nested more than 64 levels deep in its field v", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var pages atomic.Pointer[[]string]
@@ -368,6 +375,51 @@ func TestRESTCompositeCursorSync(t *testing.T) {
 	}
 }
 
+// A key is hashed, followed to its children and stored as one and the same
+// text, whatever the source made of it.
+func TestRESTKeysAreStoredAsHashed(t *testing.T) {
+	long := strings.Repeat("9", 400)
+	f := restFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.EscapedPath() {
+		case "/tickets":
+			if r.URL.Query().Get("after") == "" {
+				fmt.Fprint(w, `{"data":[{"id":`+long+`},{"id":"a\ud83d","note":"b\ud83d","c\ud83d":1}],"next":2,"more":true}`)
+			} else {
+				fmt.Fprint(w, `{"data":[ {"id":"a\ud83d", "note":"b\ud83d", "c\ud83d":1} ],"more":false}`)
+			}
+		case "/tickets/" + long + "/messages":
+			fmt.Fprint(w, `[]`)
+		case "/tickets/a%EF%BF%BD/messages":
+			fmt.Fprint(w, `[{"id":"\ud83d"}]`)
+		default:
+			t.Errorf("unexpected path %s", r.URL.EscapedPath())
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}, `{
+	  "url":"https://helpdesk.example","auth":"bearer",
+	  "root":{"name":"tickets","path":"/tickets","rows":"data","key":["id"],
+	    "pagination":{"cursor_params":{"after":"next"},"has_more":"more","allow_boundary_overlap":true}},
+	  "child":{"name":"messages","path":"/tickets/{id}/messages","key":["id"]}
+	}`)
+	f.run(t, "first")
+	for table, want := range map[string][]string{
+		"tickets":  {"{\"c�\":1,\"id\":\"a�\",\"note\":\"b�\"}", `{"id":"` + long + `"}`},
+		"messages": {"{\"id\":\"�\",\"parent_id\":\"a�\"}"},
+	} {
+		if got := f.snapshotRows(t, table); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %q, want %q", table, got, want)
+		}
+	}
+	if got, want := f.storedColumns(t, "tickets"), []string{"c�", "id", "note"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("columns = %q, want %q", got, want)
+	}
+	before := f.published()
+	f.run(t, "replay")
+	if !reflect.DeepEqual(f.published(), before) {
+		t.Fatal("identical replay published new snapshots")
+	}
+}
+
 func TestRESTNumberedPagesAndChildBudget(t *testing.T) {
 	var phase, children atomic.Int32
 	f := restFixture(t, func(w http.ResponseWriter, r *http.Request) {
@@ -495,6 +547,122 @@ func TestRESTProjectedCalendarReportSync(t *testing.T) {
 	}
 }
 
+// A table over a limit keeps its last snapshot and names itself and the
+// limit. The other table goes on, except a windowed root's child, which keeps
+// its older rows by the root's: it fails with the root.
+func TestRESTTableOverALimit(t *testing.T) {
+	now := time.Now().UTC()
+	today, yesterday := now.Format(time.DateOnly), now.AddDate(0, 0, -1).Format(time.DateOnly)
+	ticket := func(id int, date, note string) string {
+		return fmt.Sprintf(`{"date":%q,"id":%d,"note":%q}`, date, id, note)
+	}
+	message := func(parent int, note string) string {
+		return fmt.Sprintf(`{"id":7,"note":%q,"parent_id":%d}`, note, parent)
+	}
+	long := strings.Repeat("x", 300)
+	const (
+		bytes = " holds more than 300 bytes, the most one table may hold"
+		rows  = " has more than 2 rows, the most one table may hold"
+		child = "; table messages can't be synced without table tickets, whose window decides which older rows it keeps"
+	)
+	old := map[string][]string{
+		"tickets":  {ticket(1, yesterday, "old"), ticket(2, today, "old")},
+		"messages": {message(1, "old"), message(2, "old")},
+	}
+	for _, tc := range []struct {
+		name            string
+		windowed, first bool // first is a connection's first sync
+		// What the source answers next: its tickets, and the note of each message.
+		tickets []string
+		note    string
+		// The whole failure, and the tables that published all the same.
+		want      string
+		published []string
+	}{
+		{"a windowed root over the byte limit", true, false, []string{ticket(2, today, long)}, "new", "table tickets" + bytes + child, nil},
+		{"a windowed root over the row limit", true, false, []string{ticket(2, today, "new"), ticket(3, today, "new"), ticket(4, today, "new")}, "new", "table tickets" + rows + child, nil},
+		{"a windowed root over the limit at its first sync", true, true, []string{ticket(2, today, long)}, "new", "table tickets" + bytes + child, nil},
+		{"a windowed root's child over the limit", true, false, []string{ticket(2, today, "new")}, long, "table messages" + bytes, []string{"tickets"}},
+		{"a root over the limit without a window", false, false, []string{ticket(2, today, long)}, "new", "table tickets" + bytes, []string{"messages"}},
+		{"a child over the limit without a window", false, false, []string{ticket(2, today, "new")}, long, "table messages" + bytes, []string{"tickets"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var next atomic.Bool
+			next.Store(tc.first)
+			query, window := "", ""
+			if tc.windowed {
+				query, window = `,"query":{"start":"{from}","end":"{to}"}`, `,"window":{"days":2,"column":"date"}`
+			}
+			f := restFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				tickets, note := old["tickets"], "old"
+				if next.Load() {
+					tickets, note = tc.tickets, tc.note
+				}
+				if r.URL.Path == "/tickets" {
+					fmt.Fprintf(w, "[%s]", strings.Join(tickets, ","))
+				} else {
+					fmt.Fprintf(w, `[{"id":7,"note":%q}]`, note)
+				}
+			}, `{"url":"https://helpdesk.example","auth":"bearer",
+			  "root":{"name":"tickets","path":"/tickets","key":["id"]`+query+`},
+			  "child":{"name":"messages","path":"/tickets/{id}/messages","key":["id"]}`+window+`}`)
+			held := func() map[string][]string {
+				tables := map[string][]string{}
+				for table := range f.store.tables {
+					tables[table] = f.snapshotRows(t, table)
+				}
+				return tables
+			}
+			want := map[string][]string{}
+			if !tc.first {
+				f.run(t, "good")
+				want = maps.Clone(old)
+			}
+			// What the source answers next is of today alone, as is the window.
+			next.Store(true)
+			cfg := f.store.connectors["conn-1"]
+			cfg.Config = json.RawMessage(strings.Replace(string(cfg.Config), `"days":2`, `"days":1`, 1))
+			read := map[string][]string{"tickets": slices.Clone(tc.tickets)}
+			for _, row := range tc.tickets {
+				var parent struct{ ID int }
+				if err := json.Unmarshal([]byte(row), &parent); err != nil {
+					t.Fatal(err)
+				}
+				read["messages"] = append(read["messages"], message(parent.ID, tc.note))
+			}
+			for table := range read {
+				if tc.windowed && !tc.first {
+					read[table] = append(read[table], old[table][0])
+				}
+				slices.Sort(read[table])
+			}
+			for _, table := range tc.published {
+				want[table] = read[table]
+			}
+
+			maxRows, maxBytes := f.syncer.MaxRows, f.syncer.MaxBytes
+			f.syncer.MaxRows, f.syncer.MaxBytes = 2, 300
+			_, err := f.syncer.Run(context.Background(), newSync("over"))
+			fl := failure(t, err)
+			if message, other := strings.CutSuffix(fl.Message, "; the other tables synced"); message != tc.want || other != (tc.published != nil) {
+				t.Errorf("failure = %q, want %q", fl.Message, tc.want)
+			}
+			// A sync that published nothing pauses the connection.
+			if fl.Permanent != (tc.published == nil) || fl.TablesFailed != (tc.published != nil) {
+				t.Errorf("permanent = %t, tables failed = %t", fl.Permanent, fl.TablesFailed)
+			}
+			if got := held(); !reflect.DeepEqual(got, want) {
+				t.Errorf("after the limit = %v, want %v", got, want)
+			}
+			f.syncer.MaxRows, f.syncer.MaxBytes = maxRows, maxBytes
+			f.run(t, "under")
+			if got := held(); !reflect.DeepEqual(got, read) {
+				t.Errorf("once under the limit = %v, want %v", got, read)
+			}
+		})
+	}
+}
+
 func TestRESTReportSync(t *testing.T) {
 	now := time.Now().UTC()
 	today, yesterday := now.Format(time.DateOnly), now.AddDate(0, 0, -1).Format(time.DateOnly)
@@ -543,6 +711,103 @@ func TestRESTReportSync(t *testing.T) {
 	}
 	if got := f.snapshotRows(t, "daily"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("report = %v, want %v", got, want)
+	}
+}
+
+// The ontology engine learns a file's columns, and which hold objects, from
+// its first ontologyagent.CatalogRows records, so a table of plain objects
+// starts with rows that hold the fields its first ones leave out.
+func TestRESTSparseFields(t *testing.T) {
+	var served []map[string]any
+	for i := range ontologyagent.CatalogRows + 1 {
+		served = append(served, map[string]any{"id": i + 1})
+	}
+	served[4]["closed"] = nil
+	served[ontologyagent.CatalogRows]["closed"] = map[string]any{"reason": "fixed"}
+	f := restFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(served)
+	}, `{"url":"https://helpdesk.example","auth":"bearer","allow_empty":true,"root":{"name":"tickets","path":"/tickets","key":["id"]}}`)
+	// The table is as large as one may be.
+	f.syncer.MaxRows, f.syncer.MaxBytes = int64(len(served)), 0
+	for _, row := range served {
+		line, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.syncer.MaxBytes += int64(len(line)) + 1
+	}
+	rows := func() []string { return lines(t, f.snapshots.objects[f.store.tables["tickets"].S3Key]) }
+	batches := func() []*model.ConnectorChangeBatch { return f.store.batches["tickets"] }
+
+	f.run(t, "initial")
+	if got, want := rows()[:3], []string{`{"id":1}`, `{"closed":{"reason":"fixed"},"id":1001}`, `{"id":2}`}; !slices.Equal(got, want) {
+		t.Fatalf("first rows = %s, want %s", got, want)
+	}
+	if n := len(rows()); n != ontologyagent.CatalogRows+1 || f.store.tables["tickets"].RowCount != int64(n) {
+		t.Fatalf("rows = %d, recorded as %d", n, f.store.tables["tickets"].RowCount)
+	}
+
+	// The same rows again, and in another order, are no change.
+	before := f.published()
+	f.run(t, "replay")
+	slices.Reverse(served)
+	f.run(t, "reordered")
+	if !slices.Equal(f.published(), before) || len(batches()) != 1 {
+		t.Fatal("unchanged rows published a new snapshot")
+	}
+
+	// A new field of the last row updates that row alone, as the snapshot
+	// writes it.
+	f.syncer.MaxBytes += int64(len(`,"owner":"ada"`))
+	served[ontologyagent.CatalogRows]["owner"] = "ada"
+	f.run(t, "new-field")
+	if got, want := rows()[:3], []string{`{"closed":{"reason":"fixed"},"id":1001}`, `{"id":1,"owner":"ada"}`, `{"id":1000}`}; !slices.Equal(got, want) {
+		t.Fatalf("first rows = %s, want %s", got, want)
+	}
+	b := batches()[1]
+	if b.Kind != model.ConnectorChangesBatch || b.Inserts != 0 || b.Updates != 1 || b.Deletes != 0 {
+		t.Fatalf("a new field's batch = %+v", b)
+	}
+	if got, want := lines(t, f.snapshots.objects[*b.S3Key]), []string{`{"op":"upsert","key":{"id":1},"row":{"id":1,"owner":"ada"}}`}; !slices.Equal(got, want) {
+		t.Fatalf("a new field's changes = %v, want %v", got, want)
+	}
+
+	served = []map[string]any{}
+	f.run(t, "emptied")
+	if got := f.storedColumns(t, "tickets"); f.store.tables["tickets"].RowCount != 0 || !slices.Equal(got, []string{"id"}) {
+		t.Fatalf("an emptied table = %+v, columns %v", f.store.tables["tickets"], got)
+	}
+}
+
+// The stored rows a window keeps go last, and may alone hold a field.
+func TestRESTSparseFieldsOfKeptRows(t *testing.T) {
+	now := time.Now().UTC()
+	today, yesterday := now.Format(time.DateOnly), now.AddDate(0, 0, -1).Format(time.DateOnly)
+	f := restFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		served := []map[string]any{{"id": 0, "date": yesterday, "legacy": map[string]any{"code": 7}}}
+		if r.URL.Query().Get("start") != yesterday {
+			served = nil
+			for i := range ontologyagent.CatalogRows {
+				served = append(served, map[string]any{"id": i + 1, "date": today})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(served)
+	}, `{"url":"https://helpdesk.example","auth":"bearer","window":{"days":2,"column":"date"},
+	  "root":{"name":"tickets","path":"/tickets","key":["id"],"query":{"start":"{from}","end":"{to}"}}}`)
+	f.syncer.MaxRows = ontologyagent.CatalogRows + 1
+	f.run(t, "initial")
+	cfg := f.store.connectors["conn-1"]
+	cfg.Config = json.RawMessage(strings.Replace(string(cfg.Config), `"days":2`, `"days":1`, 1))
+	f.run(t, "reread")
+	rows := lines(t, f.snapshots.objects[f.store.tables["tickets"].S3Key])
+	want := []string{fmt.Sprintf(`{"date":%q,"id":1}`, today), fmt.Sprintf(`{"date":%q,"id":0,"legacy":{"code":7}}`, yesterday)}
+	if len(rows) != ontologyagent.CatalogRows+1 || !slices.Equal(rows[:2], want) {
+		t.Fatalf("%d rows, the first %s, want %s", len(rows), rows[:2], want)
+	}
+	before := f.published()
+	f.run(t, "replay")
+	if !slices.Equal(f.published(), before) {
+		t.Fatal("an identical read of the window published a new snapshot")
 	}
 }
 

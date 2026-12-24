@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -15,7 +16,9 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
+	"github.com/helixdb/helix-foundry/backend/filesource"
 	"github.com/helixdb/helix-foundry/backend/snapshot"
 	"github.com/tidwall/gjson"
 )
@@ -30,13 +33,19 @@ const (
 	// chooses those, and every name is kept in memory and stored.
 	restMaxColumns = 200
 	restMaxFields  = 1000
+	// restMaxFieldName bounds each of those names, in the bytes it is stored
+	// in: a count alone lets a few pages fill the sync worker's memory.
+	restMaxFieldName = 255
 	// restMaxName is connector_tables.table_name's length.
 	restMaxName = 255
-	// restMaxPath bounds a path inside a response, whose every step is
-	// another pass over the page, and restMaxTarget a child's path, held
-	// with its parent's key until the root is read.
+	// restMaxPath bounds a path inside a response, and restMaxTarget a
+	// child's path, held with its parent's key until the root is read.
 	restMaxPath   = 255
 	restMaxTarget = 8 << 10
+	// restMaxSteps bounds the fields a response path goes through, each
+	// another pass over the page, and restMaxCursors a page's cursor_params.
+	restMaxSteps   = 16
+	restMaxCursors = 8
 	// restMinInterval is the least time between two scheduled syncs: each
 	// reads the whole definition again, on a quota the customer's other
 	// tools share.
@@ -112,8 +121,8 @@ func (*restKind) MinInterval(Source) time.Duration { return restMinInterval }
 
 func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 	var s restSettings
-	if len(raw) > restConfigLimit || !json.Valid(raw) {
-		return s, invalid("enter a valid REST definition (up to 64 KiB)")
+	if !json.Valid(raw) {
+		return s, invalid("enter a valid REST definition")
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
@@ -149,6 +158,11 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 			}
 		}
 	}
+	// The body is put one way, as the database keeps neither the order of its
+	// keys nor how its numbers were written: the same definition compares
+	// (RESTWindowChanged) and measures (Prepare) the same. Its bounds stay.
+	bounds := restBounds{from: "{from}", to: "{to}", through: "{through}"}
+	s.Root.Body = bounds.body(s.Root.Body)
 	if w := s.Window; w != nil {
 		columns := s.Root.columnNames()
 		if w.Days < 1 || w.Days > 366 || !restName.MatchString(w.Column) ||
@@ -163,13 +177,9 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 			}
 		}
 		// Demand both bounds in the request, not just in the response check.
-		bounds := restBounds{from: "{from}", to: "{to}", through: "{through}"}
 		for _, value := range s.Root.Query {
 			bounds.string(value)
 		}
-		// Its keys are put in order, as they come back from the database in
-		// another one than they went in (RESTWindowChanged).
-		s.Root.Body = bounds.body(s.Root.Body)
 		if !bounds.foundFrom || !bounds.foundTo {
 			return s, invalid("the REST root query or body needs {from} and {to} or {through} window bounds")
 		}
@@ -228,12 +238,16 @@ func (s restStream) validate(at string, parentKey []string) error {
 	}
 	for _, column := range slices.Sorted(maps.Keys(s.Project)) {
 		if !restResponsePath(s.Project[column]) {
-			return invalid("REST definition field %s.project.%s must be a path inside a response row, such as metrics.0", at, column)
+			return invalid("REST definition field %s.project.%s must be a path of at most %d steps inside a response row, such as metrics.0", at, column, restMaxSteps)
 		}
 	}
-	for _, field := range [][2]string{{"rows", s.Rows}, {"cursor_path", s.CursorPath}, {"total_rows", s.TotalRows}} {
+	fields := [][2]string{{"rows", s.Rows}, {"cursor_path", s.CursorPath}, {"total_rows", s.TotalRows}}
+	if p := s.Pagination; p != nil {
+		fields = append(fields, [2]string{"pagination.has_more", p.HasMore}, [2]string{"pagination.page_path", p.PagePath}, [2]string{"pagination.total_pages", p.TotalPages})
+	}
+	for _, field := range fields {
 		if field[1] != "" && !restResponsePath(field[1]) {
-			return invalid("REST definition field %s.%s must be a path inside the response, such as data.items", at, field[0])
+			return invalid("REST definition field %s.%s must be a path of at most %d steps inside the response, such as data.items", at, field[0], restMaxSteps)
 		}
 	}
 	for _, col := range s.Key {
@@ -273,16 +287,22 @@ func (s restStream) validate(at string, parentKey []string) error {
 		paged := p.PageParam != "" || p.PagePath != "" || p.TotalPages != ""
 		cursored := len(p.CursorParams) != 0 || p.HasMore != "" || p.AllowBoundaryOverlap
 		if s.CursorParam != "" || paged == cursored ||
-			paged && (p.PageParam == "" || !restResponsePath(p.PagePath) || !restResponsePath(p.TotalPages)) ||
-			cursored && (len(p.CursorParams) == 0 || !restResponsePath(p.HasMore)) {
+			paged && (p.PageParam == "" || p.PagePath == "" || p.TotalPages == "") ||
+			cursored && (len(p.CursorParams) == 0 || p.HasMore == "") {
 			return invalid("REST definition field %s.pagination needs one complete REST pagination mode: cursor_params with has_more, or page_param with page_path and total_pages", at)
 		}
 		if _, used := s.Query[p.PageParam]; paged && used {
 			return invalid("the REST page parameter must not also be in the fixed query")
 		}
+		if len(p.CursorParams) > restMaxCursors {
+			return invalid("REST definition field %s.pagination.cursor_params must name at most %d query parameters", at, restMaxCursors)
+		}
 		for name, path := range p.CursorParams {
-			if _, used := s.Query[name]; name == "" || !restResponsePath(path) || used {
-				return invalid("REST cursor parameters need unique non-fixed query names and response paths")
+			if _, used := s.Query[name]; name == "" || used {
+				return invalid("REST cursor parameters need unique non-fixed query names")
+			}
+			if !restResponsePath(path) {
+				return invalid("REST definition field %s.pagination.cursor_params must map each query name to a path of at most %d steps inside the response, such as next.id", at, restMaxSteps)
 			}
 		}
 	}
@@ -310,22 +330,71 @@ func (s restStream) columnNames() []string {
 // restResponsePath reports a path of field names and array indices that
 // restAt can follow.
 func restResponsePath(path string) bool {
-	return len(path) <= restMaxPath && !slices.Contains(strings.Split(path, "."), "")
+	steps := strings.Split(path, ".")
+	return len(path) <= restMaxPath && len(steps) <= restMaxSteps && !slices.Contains(steps, "")
+}
+
+// responsePaths are the paths s reads out of a page beside its rows' own.
+func (s restStream) responsePaths() []string {
+	paths := []string{s.Rows, s.CursorPath, s.TotalRows}
+	if p := s.Pagination; p != nil {
+		paths = append(paths, p.HasMore, p.PagePath, p.TotalPages)
+		paths = slices.AppendSeq(paths, maps.Values(p.CursorParams))
+	}
+	return paths
 }
 
 func restNames(names []string) bool {
-	for i, name := range names {
-		if !restName.MatchString(name) || slices.Contains(names[:i], name) {
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		if !restName.MatchString(name) || seen[name] {
 			return false
 		}
+		seen[name] = true
 	}
 	return true
 }
 
+// Prepare alone measures a definition, as it writes it, so the same one
+// measures the same however it was typed. What reads stored settings never
+// refuses them for their size: the database spaces them out, so one that
+// just fit is longer there.
 func (*restKind) Prepare(src Source) (json.RawMessage, error) {
+	tooLarge := invalid("the REST definition is over 64 KiB; shorten its longest lists or texts, such as those in root.body")
+	// An escape spends six bytes on one, so text over that can't fit.
+	if len(src.Settings) > 6*restConfigLimit {
+		return nil, tooLarge
+	}
 	s, err := parseRESTSettings(src.Settings)
 	if err != nil {
 		return nil, err
+	}
+	settings, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	if len(settings) > restConfigLimit {
+		return nil, tooLarge
+	}
+	// The database refuses a number past a double, as a token read does, and
+	// more than 100 levels, which only the body, the third, can reach.
+	for d, depth := json.NewDecoder(bytes.NewReader(settings)), 0; ; {
+		token, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, invalid("REST definition field root.body holds a number too large to store; send it as text or use a smaller one")
+		}
+		switch token {
+		case json.Delim('{'), json.Delim('['):
+			depth++
+		case json.Delim('}'), json.Delim(']'):
+			depth--
+		}
+		if depth > 100 {
+			return nil, invalid("REST definition field root.body may nest its objects and lists at most 98 levels deep")
+		}
 	}
 	user, _, basic := strings.Cut(src.Secret, ":")
 	if src.Secret == "" || len(src.Secret) > 4096 || strings.ContainsFunc(src.Secret, unicode.IsControl) ||
@@ -333,7 +402,7 @@ func (*restKind) Prepare(src Source) (json.RawMessage, error) {
 		s.Auth == "bearer" && strings.ContainsFunc(src.Secret, unicode.IsSpace) {
 		return nil, invalid("enter a read-only bearer token or a basic username:password credential")
 	}
-	return json.Marshal(s)
+	return settings, nil
 }
 
 func (*restKind) Target(settings json.RawMessage) (string, error) {
@@ -475,7 +544,14 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 		}
 		if child != nil {
 			if root == nil {
-				return nil, invalid("REST windowed child rows need the root table in the same read")
+				// The syncer reads again without a root that went over a table
+				// limit. The child keeps its older rows by the root's, so it
+				// fails alone too, and the sync's failure is the root's limit.
+				why := &TableLimitError{Message: "table " + s.Child.Name + " can't be synced without table " + s.Root.Name + ", whose window decides which older rows it keeps"}
+				if alone, ok := child.(TableFailer); ok {
+					return tables, alone.FailTable(why)
+				}
+				return nil, why
 			}
 			if err := keepUnwrittenOf(child, root, "parent_"+s.Root.Key[0]); err != nil {
 				return nil, err
@@ -791,6 +867,9 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 			return nil, err
 		}
 		req.Header.Set("Accept", "application/json")
+		// Some APIs' firewalls refuse Go's own name as a bot's, with the 403
+		// a rejected credential gets.
+		req.Header.Set("User-Agent", "Helix Foundry")
 		if method == http.MethodPost {
 			req.Header.Set("Content-Type", "application/json")
 			readOnly(req)
@@ -829,14 +908,20 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 	case !json.Valid(response):
 		return page, restAgain(s.Name, "gave a page that is not complete JSON")
 	}
-	document := gjson.ParseBytes(response)
-	rows := restAt(document, s.Rows)
+	at, err := restAt(ctx, gjson.ParseBytes(response), s.responsePaths()...)
+	if err != nil {
+		return page, err
+	}
+	rows := at[s.Rows]
 	if !rows.IsArray() {
 		return page, r.misfit(s.Name, "gave a response without an array of rows where rows says")
 	}
 	paths := restPathsOf(s.Project)
 	projected := 0
 	rows.ForEach(func(_, item gjson.Result) bool {
+		if err = ctx.Err(); err != nil {
+			return false
+		}
 		page.rows++
 		var row restRow
 		if row, err = r.row(s, paths, item, &projected); err == nil {
@@ -847,11 +932,11 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 	if err != nil {
 		return page, err
 	}
-	if err := r.pagination(&page, s, document, number); err != nil {
+	if err := r.pagination(&page, s, at, number); err != nil {
 		return page, err
 	}
 	if s.TotalRows != "" {
-		page.totalRows = restCount(document, s.TotalRows)
+		page.totalRows = restCount(at[s.TotalRows])
 		if page.totalRows < 0 {
 			return page, r.misfit(s.Name, "gave no whole number where total_rows says")
 		}
@@ -868,7 +953,9 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 
 // row is one item of a page as the definition lays it out. projected counts
 // the bytes the page's projections took so far: columns may share a path, so
-// they can take many times what the server sent.
+// they can take many times what the server sent. Its names and values are as
+// the engine can read them (filesource.Normalize), so what is hashed, compared
+// and followed to a child is what is stored.
 func (r *restRead) row(s restStream, paths *restPaths, item gjson.Result, projected *int) (restRow, error) {
 	row := restRow{}
 	switch {
@@ -910,13 +997,25 @@ func (r *restRead) row(s restStream, paths *restPaths, item gjson.Result, projec
 			fields = map[string]bool{}
 			r.fields[s.Name] = fields
 		}
+		long := false
 		item.ForEach(func(name, value gjson.Result) bool {
+			if strings.Contains(name.Raw, `\u`) || !utf8.ValidString(name.Str) {
+				// gjson keeps invalid UTF-8, and drops the escape after a lone
+				// surrogate. encoding/json reads names as Normalize does values.
+				_ = json.Unmarshal([]byte(name.Raw), &name.Str) // the page is valid JSON
+			}
 			row[name.Str] = json.RawMessage(value.Raw)
+			if long = len(name.Str) > restMaxFieldName; long {
+				return false
+			}
 			if !fields[name.Str] {
 				fields[strings.Clone(name.Str)] = true // Str is a slice of the page.
 			}
 			return len(fields) <= restMaxFields
 		})
+		if long {
+			return nil, invalid("REST table %s has a field name longer than %d bytes; name the fields to keep with project", s.Name, restMaxFieldName)
+		}
 		if len(fields) > restMaxFields {
 			return nil, invalid("REST table %s has more than %d different fields; name the ones to keep with project", s.Name, restMaxFields)
 		}
@@ -926,14 +1025,27 @@ func (r *restRead) row(s restStream, paths *restPaths, item gjson.Result, projec
 			return nil, invalid("REST table %s has a row without a usable key: %s must be non-empty text or a whole number", s.Name, column)
 		}
 	}
+	// After the keys: a number too large to keep as one is no key as text.
+	for column, value := range row {
+		var err error
+		if row[column], err = filesource.Normalize(value); err != nil {
+			// A plain object's name is the source's, and may be data itself.
+			where := "one of its fields"
+			if len(column) <= restMaxName && restName.MatchString(column) {
+				where = "its field " + column
+			}
+			return nil, invalid("REST table %s has a value %v in %s; name the fields to keep with project", s.Name, err, where)
+		}
+	}
 	return row, nil
 }
 
-func (r *restRead) pagination(page *restPage, s restStream, document gjson.Result, number int) error {
+// pagination reads what page says comes next, at being its response paths.
+func (r *restRead) pagination(page *restPage, s restStream, at map[string]gjson.Result, number int) error {
 	switch p := s.Pagination; {
 	case p != nil && p.PageParam != "":
-		echo := restCount(document, p.PagePath)
-		page.totalPages = restCount(document, p.TotalPages)
+		echo := restCount(at[p.PagePath])
+		page.totalPages = restCount(at[p.TotalPages])
 		if echo < 0 || page.totalPages < 0 {
 			return r.misfit(s.Name, "gave no whole numbers where page_path and total_pages say")
 		}
@@ -944,7 +1056,7 @@ func (r *restRead) pagination(page *restPage, s restStream, document gjson.Resul
 		}
 		page.more = number < page.totalPages
 	case p != nil:
-		switch restAt(document, p.HasMore).Raw {
+		switch at[p.HasMore].Raw {
 		case "false":
 			return nil
 		case "true":
@@ -954,7 +1066,7 @@ func (r *restRead) pagination(page *restPage, s restStream, document gjson.Resul
 		page.cursor = make(url.Values, len(p.CursorParams))
 		size := 0
 		for param, path := range p.CursorParams {
-			value := restScalar(json.RawMessage(restAt(document, path).Raw))
+			value := restScalar(json.RawMessage(at[path].Raw))
 			if value == "" || len(value) > 4096-size {
 				return r.misfit(s.Name, "gave no valid cursor in every configured field")
 			}
@@ -963,7 +1075,7 @@ func (r *restRead) pagination(page *restPage, s restStream, document gjson.Resul
 		}
 		page.more = true
 	case s.CursorPath != "":
-		token := restAt(document, s.CursorPath).Raw
+		token := at[s.CursorPath].Raw
 		if token != "null" {
 			next := restScalar(json.RawMessage(token))
 			if next == "" || len(next) > 4096 {
@@ -977,8 +1089,8 @@ func (r *restRead) pagination(page *restPage, s restStream, document gjson.Resul
 }
 
 // Counts and page numbers are non-negative JSON integers, not strings or null.
-func restCount(document gjson.Result, path string) int {
-	raw := restAt(document, path).Raw
+func restCount(value gjson.Result) int {
+	raw := value.Raw
 	if len(raw) != 0 && raw[0] >= '0' && raw[0] <= '9' {
 		if n, err := strconv.Atoi(raw); err == nil {
 			return n
@@ -987,29 +1099,25 @@ func restCount(document gjson.Result, path string) int {
 	return -1
 }
 
-// restAt is the value at path, one with an empty Raw where there is none. It
-// steps over the answer in place: decoded, a page takes many times its size,
-// as much as its server cares to pack into it.
-func restAt(value gjson.Result, path string) gjson.Result {
-	if path == "" {
-		return value
+// restAt is the value at each path, one with an empty Raw where there is none
+// and the document itself at "". It steps over the answer in place: decoded, a
+// page takes many times its size, as much as its server cares to pack into it.
+// One pass finds every path, and ends once ctx does: a test runs in the API
+// process.
+func restAt(ctx context.Context, document gjson.Result, paths ...string) (map[string]gjson.Result, error) {
+	at, named := map[string]gjson.Result{"": document}, map[string]string{}
+	for _, path := range paths {
+		if path != "" {
+			named[path] = path
+		}
 	}
-	for segment := range strings.SplitSeq(path, ".") {
-		var found gjson.Result
-		value.ForEach(func(name, v gjson.Result) bool {
-			if name.String() != segment {
-				return true
-			}
-			found = v
-			return false
-		})
-		value = found
-	}
-	return value
+	restPathsOf(named).first(ctx, document, at)
+	return at, ctx.Err()
 }
 
 // restPaths are a projection's paths as a tree, so one pass over a row finds
-// every column however many there are.
+// every column however many there are, or a page's response paths (restAt), each
+// its own column.
 type restPaths struct {
 	columns []string
 	below   map[string]*restPaths
@@ -1058,6 +1166,26 @@ func (p *restPaths) read(value gjson.Result, found func(column string, value gjs
 	return more
 }
 
+// first puts each path's value in value into at. Of a field the answer repeats
+// it takes the first, so it drops each from p as it finds it, and is done once
+// none is left.
+func (p *restPaths) first(ctx context.Context, value gjson.Result, at map[string]gjson.Result) {
+	if p == nil || len(p.below) == 0 || ctx.Err() != nil {
+		return
+	}
+	value.ForEach(func(name, v gjson.Result) bool {
+		segment := name.String()
+		if next := p.below[segment]; next != nil {
+			delete(p.below, segment)
+			for _, path := range next.columns {
+				at[path] = v
+			}
+			next.first(ctx, v, at)
+		}
+		return len(p.below) != 0 && ctx.Err() == nil
+	})
+}
+
 // Bounds replace whole values, never keys, substrings or fixed numbers in a
 // report. The same walk validates that the prepared request uses both bounds.
 type restBounds struct {
@@ -1092,6 +1220,22 @@ func (b *restBounds) replace(value any) any {
 	case map[string]any:
 		for key, item := range v {
 			v[key] = b.replace(item)
+		}
+	case json.Number:
+		// As a database holds it: a whole number of 64 bits as it is, any
+		// other as a double, which keeps its point (1.50 is 1.5, 1e2 100.0).
+		if n, err := strconv.ParseInt(v.String(), 10, 64); err == nil {
+			return n
+		}
+		if n, err := strconv.ParseUint(v.String(), 10, 64); err == nil {
+			return n
+		}
+		if f, err := v.Float64(); err == nil {
+			number := string(encodeJSON(f))
+			if !strings.ContainsAny(number, ".e") {
+				number += ".0"
+			}
+			return json.Number(number)
 		}
 	}
 	return value

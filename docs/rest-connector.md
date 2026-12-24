@@ -50,18 +50,32 @@ REST connections need Foundry Pro or Max on Helix Cloud.
   generated `parent_<key>` columns, which also link to the root. Child
   responses must not use those reserved names. A complete read removes
   missing children; IDs may repeat under different parents.
+- Renaming a table, by upper and lower case alone too, makes it a new one:
+  the next sync adds the new name and drops the old, so revise an ontology
+  version that maps the old name before its next load. A connection with a
+  `window` takes no rename (below).
 - `rows` selects the result array, or is empty for a top-level array. Rows
-  are objects unless `columns` names the values of a positional array in order
+  are objects, which may leave fields out (an ontology can map a field only a
+  few rows hold, and what is inside it when it is an object), unless
+  `columns` names the values of a positional array in order
   or `project` maps output columns to paths inside each row. Paths are
-  dot-separated object fields or zero-based array indices. A missing
-  projected value fails the read; an explicit JSON `null` is preserved.
+  dot-separated object fields or zero-based array indices, at most 16 steps
+  in each, here and below. A missing projected value fails the read; an
+  explicit JSON `null` is preserved.
   A table names at most 200 columns. Without `columns` or `project` its
-  columns are the fields its rows held, at most 1,000 different ones.
+  columns are the fields its rows held, at most 1,000 different ones, each
+  name at most 255 bytes.
   Each key value is a non-empty string or integer.
+- Values are stored as the source writes them, but for what a load can't
+  read: half an emoji (a lone surrogate) or bytes that aren't UTF-8 become
+  `�`, in field names too, and a number beyond a 64-bit float's range becomes
+  text. Integers keep every digit. A value nested more than 64 levels deep,
+  the row itself being the first, fails the read: use `project` to leave it
+  out.
 - Set fixed string query values with `query`. For one-token cursors use
   `cursor_path` and `cursor_param`; the final page must give explicit JSON
   `null`. For one or more cursor fields, `pagination.cursor_params` maps
-  query names to response paths. All values are required when the
+  up to 8 query names to response paths. All values are required when the
   `pagination.has_more` path returns `true`; `false` ends the read.
   Repeated cursors and duplicate keys fail. For APIs with inclusive
   cursors, `allow_boundary_overlap` accepts only an identical last row of
@@ -178,14 +192,19 @@ the window. There is no automatic history backfill. A window with a child
 requires a single-column parent key.
 
 Editing a connection shows its definition indented, its fields in the order
-used here; a report body's own keys may come back in another order, which
-changes nothing. An edit of a windowed connection can change only
-`request_limit`, `allow_empty` and the window's `days`: any other change would
-mix new rows with the older ones it keeps, so create a new connection for it,
-as for a different upstream account. Rotate credentials in place only for the
-same read scope.
+used here; a report body's own keys may come back in another order and its
+decimals written another way (`1.50` as `1.5`), which changes nothing. An
+edit of a windowed connection can change only `request_limit`, `allow_empty`
+and the window's `days`: any other change would mix new rows with the older
+ones it keeps, so create a new connection for it, as for a different upstream
+account. Rotate credentials in place only for the same read scope.
 
 ## Limits and failures
+
+A definition holds at most 64 KiB, its indentation and line breaks aside; `<`,
+`>` and `&` count six bytes each. Shorten the longest lists of one that is over.
+A report `body` nests at most 98 levels of objects and lists, itself included,
+and holds no number past what a 64-bit float does (about 1.8e308).
 
 Connection testing requests the first root page and at most one child page.
 A sync reads every page of the root, then each parent's children, and
@@ -209,7 +228,13 @@ A failed read leaves the last one in place. What happens next depends on why:
   a wrong page number, a date outside the window, or no rows.
 - **Automatic syncs pause until you change the connection** when only an edit
   fixes it: a rejected credential, a row without its key, projected column or
-  window date, or a `request_limit` the read outgrew.
+  window date, a value nested too deep, or a `request_limit` the read outgrew.
+
+A table over the size limit (the most rows or bytes one table may hold) keeps
+its last read, and the sync's failure names it and the limit. The other table
+still syncs, except the child of a windowed root, which keeps its older rows by
+the root's and so fails with it. When no table synced, automatic syncs pause
+until you change the connection.
 
 Testing or saving a connection reads by its definition first and refuses one
 that doesn't match the response, so a later mismatch is taken for the source's.

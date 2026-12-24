@@ -54,6 +54,28 @@ func TestClaimsExpand(t *testing.T) {
 	assert.Nil(t, unclaimed.Expand(access.Subgraphs("billing")), "a target claimed by no subgraph is in none")
 }
 
+// A deleted source keeps its set shared with its subgraph, and gives the set
+// to no one: only a live source of it does, whichever is claimed first.
+func TestClaimsClaimDeleted(t *testing.T) {
+	for name, claim := range map[string]func(c *access.Claims){
+		"the deleted one first": func(c *access.Claims) { c.ClaimDeleted(contracts, "core"); c.Claim(contracts, "billing") },
+		"the live one first":    func(c *access.Claims) { c.Claim(contracts, "billing"); c.ClaimDeleted(contracts, "core") },
+	} {
+		var c access.Claims
+		claim(&c)
+		assert.Nil(t, c.Expand(access.Subgraphs("billing")), "%s: billing alone", name)
+		assert.Nil(t, c.Expand(access.Subgraphs("core")), "%s: core alone", name)
+		assert.Equal(t, []access.Target{contracts}, c.Expand(access.Subgraphs("core", "billing")), "%s: both", name)
+		assert.Equal(t, access.Subgraphs("core", "billing"), c.By[contracts], "%s: shared by both", name)
+	}
+	var only access.Claims
+	only.ClaimDeleted(contracts, "core")
+	assert.Nil(t, only.Expand(access.Subgraphs("core")), "a set only a deleted file was read in")
+	assert.Equal(t, access.SubgraphUnresolved{Sources: 1}, only.StateOf("core"))
+	only.Claim(contracts, "core")
+	assert.Equal(t, []access.Target{contracts}, only.Expand(access.Subgraphs("core")), "another file of its own there still gives it")
+}
+
 func TestClaimsStateOf(t *testing.T) {
 	c := acmeClaims()
 	c.Unresolve("billing")
@@ -97,20 +119,17 @@ func ExampleClaims_StateOf() {
 	// Output: {} {1}
 }
 
-// Deleting a connector takes its tables out of what every subgraph reads.
-func ExampleClaims_Without() {
+// Core's table file of the set billing's route reads is deleted: the load
+// still holds its rows, so billing alone reads no more than before.
+func ExampleClaims_ClaimDeleted() {
 	var c access.Claims
-	c.Claim(access.TableTarget("stripe", "invoices"), "billing")
-	c.Claim(access.DocumentSetTarget("set-1"), "billing")
-	c.Unresolve("billing")
-	left := c.Without(func(t access.Target) bool { return t.ConnectorID() == "stripe" })
-	for _, t := range left.Expand(access.Subgraphs("billing")) {
-		fmt.Println(t.DocumentSetID())
-	}
-	fmt.Println(left.StateOf("billing"))
+	c.Claim(access.DocumentSetTarget("general"), "billing")
+	c.ClaimDeleted(access.DocumentSetTarget("general"), "core")
+	fmt.Println(len(c.Expand(access.Subgraphs("billing"))), len(c.Expand(access.Subgraphs("billing", "core"))))
+	fmt.Println(c.StateOf("billing"), c.StateOf("core"))
 	// Output:
-	// set-1
-	// {1}
+	// 0 1
+	// {} {1}
 }
 
 // Only an active grant, or one that applies in part, gives anything.

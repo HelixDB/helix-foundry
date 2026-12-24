@@ -37,9 +37,9 @@ type documentRows struct {
 	clock time.Time
 	// fail, when set, fails the steps it returns an error for: "reserve",
 	// "publish" (one that adds or updates), "remove" (one that only
-	// removes), "table" (UpsertConnectorTable), "spend"
-	// (FoundryDocumentSetSpend), "graph" (SumFoundryGraphJobSpend), "mark"
-	// and "clear" (of a set's skip).
+	// removes), "twins" (ConnectorTableTwins), "table"
+	// (UpsertConnectorTable), "spend" (FoundryDocumentSetSpend), "graph"
+	// (SumFoundryGraphJobSpend), "mark" and "clear" (of a set's skip).
 	fail func(step string) error
 	// ensures counts the set writes; publishes are the publishes written,
 	// fanned the documents they fanned out, and owed how many owed refreshes.
@@ -977,7 +977,7 @@ func TestSyncerDocumentCrashes(t *testing.T) {
 	}{
 		{
 			// n4 is new, n3 replaced and n2 gone.
-			steps:  []string{"reserve", "put", "publish", "late", "remove", "table", "prune"},
+			steps:  []string{"reserve", "put", "publish", "late", "remove", "twins", "table", "prune"},
 			source: []note{n4, edited(n3, "changed"), n1},
 			change: func(k *noteKind) func(connector.ChangeWriter) error {
 				upsert := k.upsert("notes", n4, edited(n3, "changed"))

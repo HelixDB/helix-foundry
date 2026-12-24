@@ -95,6 +95,8 @@ type agent interface {
 type Draft struct {
 	Models TurnModels
 	Key    ModelKey
+	// Rates are what the agent charges Models.Draft's tokens at.
+	Rates Rates
 	// Failure is the attempt's *ontologygen.Failure for a turn whose model
 	// calls failed with f.
 	Failure func(ctx context.Context, f ModelFailure) error
@@ -102,6 +104,10 @@ type Draft struct {
 	// progress a person reads while the attempt goes on ("" says nothing).
 	CallFailure func(FailedCall) string
 }
+
+// Rates are a model's price in nano-USD per token, uncached; both 0 for one
+// that is free.
+type Rates struct{ Input, Output uint64 }
 
 // drafter resolves what each attempt drafts on; *ai.Resolver is one.
 type drafter interface {

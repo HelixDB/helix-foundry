@@ -1,17 +1,24 @@
 package connector
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tidwall/gjson"
 )
 
 func TestRESTRejectsPrivateOrigin(t *testing.T) {
@@ -50,7 +57,26 @@ func TestRESTRejectsUnsafeDefinitions(t *testing.T) {
 		{`,"root":{"name":"root","path":"/rows","key":["c0"],"columns":["c0"` + manyRESTColumns(`"c%"`) + `]}`, "more than 200 columns"},
 		{`,"root":{"name":"root","path":"/rows","key":["c0"],"project":{"c0":"a"` + manyRESTColumns(`"c%":"a"`) + `}}`, "more than 200 columns"},
 		{`,"root":{"name":"root","path":"/rows","key":["id"],"project":{"id":"a..b"}}`, "root.project.id"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"rows":"` + restSteps(17) + `"}`, "root.rows must be a path of at most 16 steps"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"total_rows":"` + restSteps(17) + `"}`, "root.total_rows must be a path of at most 16 steps"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"cursor_param":"c","cursor_path":"` + restSteps(17) + `"}`, "root.cursor_path must be a path of at most 16 steps"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"project":{"id":"` + restSteps(17) + `"}}`, "root.project.id must be a path of at most 16 steps"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"pagination":{"cursor_params":{"c":"next"},"has_more":"` + restSteps(17) + `"}}`, "root.pagination.has_more must be a path of at most 16 steps"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"pagination":{"page_param":"p","page_path":"` + restSteps(17) + `","total_pages":"pages"}}`, "root.pagination.page_path must be a path of at most 16 steps"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"pagination":{"page_param":"p","page_path":"page","total_pages":"` + restSteps(17) + `"}}`, "root.pagination.total_pages must be a path of at most 16 steps"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"pagination":{"cursor_params":{"c":"` + restSteps(17) + `"},"has_more":"more"}}`, "root.pagination.cursor_params must map each query name to a path of at most 16 steps"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"pagination":{"cursor_params":{` + restCursorParams(9, "next") + `},"has_more":"more"}}`, "root.pagination.cursor_params must name at most 8 query parameters"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"]},"child":{"name":"items","path":"/rows/{id}","key":["id"],"rows":"` + restSteps(17) + `"}`, "child.rows must be a path of at most 16 steps"},
 		{`,"root":{"name":"root","path":"/rows","key":["id"],"rows":"` + strings.Repeat("a.", 200) + `a"}`, "root.rows"},
+		{`,"root":{"name":"root","path":"/rows","key":["c0"` + strings.Repeat(manyRESTColumns(`"c%"`), 2) + `]}`, "root.key"},
+		{`,"root":{"name":"root","path":"/rows","key":["c0"` + manyRESTColumns(`"c%"`) + `]}`, "more than 200 columns"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"query":{"q":"` + strings.Repeat("a", 64<<10) + `"}}`, "over 64 KiB"},
+		{`,"root":{"name":"root","path":"/rows","key":[1` + strings.Repeat(",1", 8<<20) + `]}`, "over 64 KiB"},
+		{`,"root":{"name":"root","path":"/rows","method":"REPORT_POST","key":["id"],"body":{"n":[1e400]}}`, "root.body holds a number too large"},
+		{`,"root":{"name":"root","path":"/rows","method":"REPORT_POST","key":["id"],"body":{"n":-1e309}}`, "root.body holds a number too large"},
+		{`,"root":{"name":"root","path":"/rows","method":"REPORT_POST","key":["id"],"body":{"n":1` + strings.Repeat("0", 309) + `}}`, "root.body holds a number too large"},
+		{`,"root":{"name":"root","path":"/rows","method":"REPORT_POST","key":["id"],"body":{"n":` + strings.Repeat("[", 98) + strings.Repeat("]", 98) + `}}`, "root.body may nest"},
+		{`,"root":{"name":"root","path":"/rows","method":"REPORT_POST","key":["id"],"body":` + strings.Repeat(`{"n":`, 99) + "1" + strings.Repeat("}", 99) + `}`, "root.body may nest"},
 	} {
 		definition := `{"url":"https://rows.example","auth":"bearer"` + tc.with + "}"
 		if !strings.Contains(tc.with, `"root"`) {
@@ -59,6 +85,35 @@ func TestRESTRejectsUnsafeDefinitions(t *testing.T) {
 		if _, err := kind.Prepare(Source{Settings: json.RawMessage(definition), Secret: "synthetic-read-key"}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("expected %q, got %v", tc.want, err)
 		}
+	}
+}
+
+// restSteps is a response path of n steps.
+func restSteps(n int) string { return strings.TrimSuffix(strings.Repeat("a.", n), ".") }
+
+// restCursorParams is n cursor_params, each of path.
+func restCursorParams(n int, path string) string {
+	params := make([]string, n)
+	for i := range params {
+		params[i] = `"c` + strconv.Itoa(i) + `":"` + path + `"`
+	}
+	return strings.Join(params, ",")
+}
+
+// The widest and deepest paths a definition may have are followed.
+func TestRESTReadsPathsAtTheirLimits(t *testing.T) {
+	deep := strings.Repeat(`{"a":`, 15) + `{"id":1,"a":"next"}` + strings.Repeat("}", 15)
+	kind, src := restPageSource(t, `{"data":[`+deep+`],"more":true,"a":`+strings.TrimSuffix(strings.TrimPrefix(deep, `{"a":`), "}")+`}`,
+		`"root":{"name":"rows","path":"/rows","rows":"data","key":["id"],"project":{"id":"`+restSteps(15)+`.id"},
+		  "pagination":{"cursor_params":{`+restCursorParams(8, restSteps(16))+`},"has_more":"more"}}`)
+	s, err := parseRESTSettings(src.Settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := kind.read(src, s)
+	page, err := r.page(t.Context(), s.Root, s.Root.Path, 1, nil, func(restRow) error { return nil })
+	if err != nil || page.rows != 1 || len(page.cursor) != 8 || page.cursor.Get("c7") != "next" {
+		t.Fatalf("page = %+v, %v", page, err)
 	}
 }
 
@@ -205,6 +260,71 @@ func TestRESTDefinitionReadsAsWritten(t *testing.T) {
 	}
 }
 
+// Whatever Prepare takes reads again once the database wrote it its own way:
+// with spaces, sorted keys, plain text for escapes and numbers of its own.
+func TestRESTDefinitionSurvivesTheDatabase(t *testing.T) {
+	db, err := sql.Open("mysql", "root:helix@tcp("+testMySQLAddr+")/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	prepare := func(definition string) (json.RawMessage, error) {
+		return new(restKind).Prepare(Source{Settings: json.RawMessage(definition), Secret: "synthetic-read-key"})
+	}
+	for _, tc := range []struct{ name, body, want string }{
+		{"a list of ids", `"ids":[1000000` + strings.Repeat(",1000000", 7000) + `]`, `[1000000,`},
+		{"numbers written many ways", `"n":[0` + strings.Repeat(",1.50,0.10,1e14,1E+2,1.0,-0,-0.0,1e-7,12.5e3,1e-400,9007199254740993,-9223372036854775808,18446744073709551615,18446744073709551616", 200) + `]`,
+			"[0,1.5,0.1,100000000000000.0,100.0,1.0,0,-0.0,1e-7,12500.0,0.0,9007199254740993,-9223372036854775808,18446744073709551615,18446744073709552000.0,"},
+		{"text the encoder escapes", `"sql":"` + strings.Repeat("a<b && c>d é😀\u2028", 700) + `"`, `a\u003cb \u0026\u0026 c\u003ed é😀\u2028a`},
+		{"text sent as escapes", `"text":"` + strings.Repeat(`\u0041\u00e9\ud83d\ude00\/\u0000`, 3000) + `"`, `Aé😀/\u0000Aé`},
+		{"the largest numbers", `"n":[1.7976931348623157e308,-1.7976931348623157e308,1` + strings.Repeat("0", 308) + `]`, `[1.7976931348623157e+308,-1.7976931348623157e+308,1e+308]`},
+		{"lists as deep as it keeps", `"n":[` + strings.Repeat("[", 96) + "1" + strings.Repeat("]", 96) + `,[]]`, strings.Repeat("[", 97) + "1]"},
+		{"keys twice and in another order", `"zz":1,"b":{"y":1,"x":2},"a":[],"b":{"yy":1,"x":[{},null,true]}`, `"body":{"a":[],"b":{"x":[{},null,true],"yy":1},"pad":""`},
+	} {
+		for _, window := range []string{"", `,"window":{"days":7,"column":"day"}`} {
+			definition := func(pad int) string {
+				return `{"url":"https://ROWS.example/","auth":"bearer","root":{"name":"t","path":"/t","method":"REPORT_POST","key":["id"],` +
+					`"body":{"range":["{from}","{to}"],` + tc.body + `,"pad":"` + strings.Repeat("x", pad) + `"}}` + window + `}`
+			}
+			prepared, err := prepare(definition(0))
+			if err != nil || !strings.Contains(string(prepared), tc.want) {
+				t.Errorf("%s: prepared without %s: %v", tc.name, tc.want, err)
+				continue
+			}
+			pad := restConfigLimit - len(prepared)
+			if prepared, err = prepare(definition(pad)); err != nil || len(prepared) != restConfigLimit {
+				t.Errorf("%s: a definition of the most Helix takes, %d bytes: %v", tc.name, len(prepared), err)
+				continue
+			}
+			var fix *InvalidError
+			if _, err := prepare(definition(pad + 1)); !errors.As(err, &fix) || !strings.Contains(err.Error(), "64 KiB") {
+				t.Errorf("%s: a definition a byte over: %v", tc.name, err)
+			}
+
+			var stored json.RawMessage
+			if err := db.QueryRowContext(t.Context(), "SELECT CAST(? AS JSON)", string(prepared)).Scan(&stored); err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			if target, err := new(restKind).Target(stored); err != nil || target != "https://rows.example bearer" {
+				t.Errorf("%s: stored in %d bytes, its target is %q: %v", tc.name, len(stored), target, err)
+			}
+			if d, err := new(restKind).Discover(t.Context(), Source{Settings: stored, ForSync: true}); err != nil || len(d.Tables) != 1 {
+				t.Errorf("%s: stored in %d bytes, a sync finds tables %v: %v", tc.name, len(stored), d.Tables, err)
+			}
+			if RESTWindowChanged(stored, prepared) {
+				t.Errorf("%s: the stored definition reads as another", tc.name)
+			}
+			shown, err := RESTDefinition(stored)
+			if err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			if again, err := prepare(shown); err != nil || !bytes.Equal(again, prepared) {
+				t.Errorf("%s: saved again as it is shown, %d bytes: %v", tc.name, len(again), err)
+			}
+		}
+	}
+}
+
 // restPageSource is a source whose every page is body, read by a definition
 // of url, auth and more.
 func restPageSource(t *testing.T, body, more string) (*restKind, Source) {
@@ -245,12 +365,125 @@ func TestRESTDiscoveryBoundsAPage(t *testing.T) {
 	}
 }
 
+// Someone who leaves a test, or a sync that stops, ends its work within a page.
+func TestRESTPageStopsWhenCancelled(t *testing.T) {
+	kind, src := restPageSource(t, `{"data":[{"id":1},{"id":2},{"id":3}],"next":null}`,
+		`"root":{"name":"rows","path":"/rows","rows":"data","key":["id"],"cursor_path":"next","cursor_param":"c"}`)
+	s, err := parseRESTSettings(src.Settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := kind.read(src, s)
+	ctx, cancel := context.WithCancel(t.Context())
+	rows := 0
+	if _, err := r.page(ctx, s.Root, s.Root.Path, 1, nil, func(restRow) error {
+		rows++
+		cancel()
+		return nil
+	}); !errors.Is(err, context.Canceled) || rows != 1 {
+		t.Fatalf("page = %v after %d rows, want it cancelled after 1", err, rows)
+	}
+	// Between the paths of an answer too.
+	document := gjson.Parse(`{"a":{"b":1},"c":2}`)
+	if at, err := restAt(ctx, document, "a.b", "c"); !errors.Is(err, context.Canceled) || at["c"].Exists() {
+		t.Fatalf("restAt = %v, %v, want it cancelled", at, err)
+	}
+}
+
+// Every path of an answer is found in one pass, each as if it were alone: the
+// first of a field the answer repeats, whatever the later ones hold.
+func TestRESTAtTakesTheFirstOfARepeatedField(t *testing.T) {
+	document := gjson.Parse(`{"data":[{"id":1}],"next":{"id":"a","id":"b"},"next":{"id":"c","at":"d"},
+		"more":false,"m\u006fre":true,"none":null,"text":"t","data":[]}`)
+	want := map[string]string{
+		"": document.Raw, "data": `[{"id":1}]`, "data.0": `{"id":1}`, "data.0.id": "1", "data.1": "", "next.id": `"a"`,
+		"next.at": "", "more": "false", "none": "null", "none.x": "", "text.t": "", "missing": "", "missing.x": "",
+	}
+	at, err := restAt(t.Context(), document, slices.Collect(maps.Keys(want))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, raw := range want {
+		if at[path].Raw != raw {
+			t.Errorf("%q = %s, want %s", path, at[path].Raw, raw)
+		}
+	}
+	for _, document := range []string{`[1]`, `"text"`, `null`, `{}`} {
+		if at, err := restAt(t.Context(), gjson.Parse(document), ""); err != nil || at[""].Raw != document {
+			t.Errorf("the document itself = %s, %v, want %s", at[""].Raw, err, document)
+		}
+	}
+}
+
 func manyRESTFields(n int) string {
 	var out strings.Builder
 	for i := range n {
 		out.WriteString(`,"f` + strconv.Itoa(i) + `":1`)
 	}
 	return out.String()
+}
+
+// A field's name counts as it is stored: in bytes, with its escapes decoded.
+// One too long is refused before the read keeps it or looks at the rest of
+// the row, in words that don't repeat it.
+func TestRESTBoundsFieldNames(t *testing.T) {
+	const root = `"root":{"name":"tickets","path":"/tickets","key":["id"]}`
+	const child = `"child":{"name":"messages","path":"/tickets/{id}/messages","key":["id"]}`
+	for _, tc := range []struct{ name, field, stored string }{
+		{"255 letters", strings.Repeat("n", 255), strings.Repeat("n", 255)},
+		{"256 letters", strings.Repeat("n", 256), ""},
+		{"255 bytes of longer characters", strings.Repeat("é", 127) + "n", strings.Repeat("é", 127) + "n"},
+		{"128 characters of 256 bytes", strings.Repeat("é", 128), ""},
+		{"255 bytes once unescaped", strings.Repeat(`\u00e9`, 127) + "n", strings.Repeat("é", 127) + "n"},
+		{"256 bytes once unescaped", strings.Repeat(`\u00e9`, 128), ""},
+	} {
+		row := `{"id":1,"` + tc.field + `":0,"after":0}`
+		for at, table := range []string{"tickets", "messages"} {
+			t.Run(tc.name+" in "+table, func(t *testing.T) {
+				server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if strings.HasSuffix(r.URL.Path, "/"+table) {
+						_, _ = io.WriteString(w, "["+row+"]")
+						return
+					}
+					_, _ = io.WriteString(w, `[{"id":1}]`)
+				}))
+				defer server.Close()
+				kind := &restKind{http: server.Client()}
+				d, err := kind.Discover(t.Context(), Source{
+					Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"bearer",` + root + `,` + child + `}`), Secret: "synthetic-read-key"})
+				if tc.stored != "" {
+					if err != nil || !slices.ContainsFunc(d.Tables[at].Columns, func(c Column) bool { return c.Name == tc.stored }) {
+						t.Fatalf("Discover = %v, %v", d.Tables, err)
+					}
+					return
+				}
+				var fix *InvalidError
+				if !errors.As(err, &fix) || !strings.Contains(err.Error(), "REST table "+table+" has a field name longer than 255 bytes; name the fields to keep with project") {
+					t.Fatalf("Discover = %v", err)
+				}
+				if strings.Contains(err.Error(), "nn") || strings.Contains(err.Error(), "é") {
+					t.Fatalf("the error repeats the field name: %v", err)
+				}
+			})
+		}
+		if tc.stored != "" {
+			continue
+		}
+		t.Run(tc.name+" is not kept", func(t *testing.T) {
+			r := (&restKind{}).read(Source{}, restSettings{})
+			if _, err := r.row(restStream{Name: "tickets", Key: []string{"id"}}, nil, gjson.Parse(row), new(int)); err == nil {
+				t.Fatal("the row was read")
+			}
+			if got := slices.Sorted(maps.Keys(r.fields["tickets"])); !slices.Equal(got, []string{"id"}) {
+				t.Fatalf("kept %d fields, want id alone", len(got))
+			}
+		})
+	}
+	// project, which the error offers, reads such a row.
+	kind, src := restPageSource(t, `[{"id":1,"`+strings.Repeat("n", 256)+`":0}]`, `"root":{"name":"tickets","path":"/tickets","key":["id"],"project":{"id":"id"}}`)
+	if _, err := kind.Discover(t.Context(), src); err != nil {
+		t.Fatalf("a projected row beside a long field name: %v", err)
+	}
 }
 
 // A test judges the definition: a first page without what it names is for a
@@ -345,6 +578,131 @@ func TestRESTDiscoveryLearnsColumns(t *testing.T) {
 	}
 }
 
+// engineReads fails unless line is one record the engine's serde_json reads:
+// encoding/json lets through all it refuses.
+func engineReads(t *testing.T, line string) {
+	t.Helper()
+	// A surrogate pair is fine, and so is an escaped backslash before a u.
+	lone := regexp.MustCompile(`\\\\|\\ud[89ab][0-9a-f]{2}\\ud[c-f][0-9a-f]{2}`).ReplaceAllString(strings.ToLower(line), "")
+	if strings.ToValidUTF8(line, "") != line || strings.Contains(lone, `\ud8`) || regexp.MustCompile(`\\ud[89a-f]`).MatchString(lone) {
+		t.Errorf("the engine can't read the text of %q", line)
+	}
+	dec, depth := json.NewDecoder(strings.NewReader(line)), 0
+	dec.UseNumber()
+	for {
+		token, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return
+		}
+		if err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		switch v := token.(type) {
+		case json.Delim:
+			if v == '{' || v == '[' {
+				depth++
+			} else {
+				depth--
+			}
+			if depth > 127 {
+				t.Fatalf("the engine can't read %d levels", depth)
+			}
+		case json.Number:
+			if _, err := v.Float64(); err != nil {
+				t.Errorf("the engine can't read the number %.20s", v)
+			}
+		}
+	}
+}
+
+// Whatever its layout, a row is stored as the engine can read it: one it
+// can't read stops every load of the table.
+func TestRESTStoresWhatTheEngineReads(t *testing.T) {
+	deep := func(levels int) string { return strings.Repeat("[", levels) + strings.Repeat("]", levels) }
+	for _, layout := range []struct{ name, row, root string }{
+		{"objects", `{"id":1,"v":%}`, `"rows":""`},
+		{"columns", `[1,%]`, `"columns":["id","v"]`},
+		{"project", `{"id":1,"all":[{"v":%}]}`, `"project":{"id":"id","v":"all.0.v"}`},
+	} {
+		for _, tc := range []struct{ name, value, want string }{
+			{"a cut emoji", `"Thanks \ud83d"`, `"Thanks �"`},
+			{"the end of an emoji", `"\uDE00 thanks"`, `"� thanks"`},
+			{"a cut emoji before another escape", `"\ud83d\u0041\ud83d\n"`, `"�\u0041�\n"`},
+			{"a whole emoji", `"\ud83d\ude00 \\ud83d"`, `"\ud83d\ude00 \\ud83d"`},
+			{"bytes that are no UTF-8", "\"a\xff\xc3(\"", `"a��("`},
+			{"broken text and names further down", `{"\ud83d":["\udc00",{"\u00e9":"` + "\xff" + `"}]}`, `{"�":["�",{"\u00e9":"�"}]}`},
+			{"a number past float64", `1e400`, `"1e400"`},
+			{"a negative one further down", `[-1.5E+999, 1e308]`, `["-1.5E+999",1e308]`},
+			{"an integer past float64", strings.Repeat("9", 400), `"` + strings.Repeat("9", 400) + `"`},
+			{"integers past float64's digits", `[9007199254740993, -9223372036854775808, 18446744073709551616]`, `[9007199254740993,-9223372036854775808,18446744073709551616]`},
+			{"the deepest value", deep(63), deep(63)},
+			{"null", `null`, `null`},
+		} {
+			t.Run(layout.name+"/"+tc.name, func(t *testing.T) {
+				kind, src := restPageSource(t, "[ "+strings.Replace(layout.row, "%", tc.value, 1)+" ]", `"root":{"name":"rows","path":"/rows","key":["id"],`+layout.root+`}`)
+				var rows []string
+				if _, err := kind.Sync(t.Context(), src, Table{Name: "rows"}, rowsInto(&rows)); err != nil {
+					t.Fatal(err)
+				}
+				if want := `{"id":1,"v":` + tc.want + `}`; len(rows) != 1 || rows[0] != want {
+					t.Fatalf("stored %.200q, want %.200q", rows, want)
+				}
+				engineReads(t, rows[0])
+			})
+		}
+		// Only an edit of the definition gets such a table read.
+		for _, levels := range []int{64, 200} {
+			kind, src := restPageSource(t, "["+strings.Replace(layout.row, "%", deep(levels), 1)+"]", `"root":{"name":"rows","path":"/rows","key":["id"],`+layout.root+`}`)
+			_, tested := kind.Discover(t.Context(), src)
+			_, synced := kind.Sync(t.Context(), src, Table{Name: "rows"}, rowsInto(new([]string)))
+			for _, err := range []error{tested, synced} {
+				var fix *InvalidError
+				if !errors.As(err, &fix) || !strings.Contains(err.Error(), "REST table rows has a value nested more than 64 levels deep in its field v;") {
+					t.Errorf("%s, %d levels: %v", layout.name, levels, err)
+				}
+			}
+		}
+	}
+}
+
+// A plain object's names are the source's: they are stored, and listed as
+// columns, as the engine reads them, and one that may hold data isn't repeated.
+func TestRESTStoresNamesTheEngineReads(t *testing.T) {
+	kind, src := restPageSource(t, `[{"id":1,"a\ud83d\u0042":1,"b`+"\xff\xff"+`":2,"c\ud83d":3,"c\ud83e":4,"\u00e9\ud83d\ude00":5}]`, `"root":{"name":"rows","path":"/rows","key":["id"]}`)
+	var rows []string
+	table, err := kind.Sync(t.Context(), src, Table{Name: "rows", PrimaryKey: []string{"id"}, Learned: true}, rowsInto(&rows))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two names that read alike are one, whose last value stands.
+	if want := "{\"a�B\":1,\"b��\":2,\"c�\":4,\"id\":1,\"é😀\":5}"; len(rows) != 1 || rows[0] != want {
+		t.Fatalf("stored %q, want %q", rows, want)
+	}
+	engineReads(t, rows[0])
+	if want := restColumns([]string{"a�B", "b��", "c�", "id", "é😀"}); !reflect.DeepEqual(table.Columns, want) {
+		t.Errorf("columns = %+v, want %+v", table.Columns, want)
+	}
+
+	deep := strings.Repeat("[", 64) + strings.Repeat("]", 64)
+	for _, name := range []string{"someone@pasted-secret", strings.Repeat("a", 256), ""} {
+		kind, src := restPageSource(t, `[{"id":1,"`+name+`":`+deep+`}]`, `"root":{"name":"rows","path":"/rows","key":["id"]}`)
+		if _, err := kind.Discover(t.Context(), src); err == nil || strings.Contains(err.Error(), "its field ") {
+			t.Errorf("%.30q: %v", name, err)
+		}
+	}
+}
+
+// A key is judged as the source wrote it: text the engine reads in place of a
+// number that is no key doesn't make it one.
+func TestRESTRefusesNumbersThatAreNoKey(t *testing.T) {
+	for _, key := range []string{`1e400`, `1.5`, `null`, `""`} {
+		kind, src := restPageSource(t, `[{"id":`+key+`}]`, `"root":{"name":"rows","path":"/rows","key":["id"]}`)
+		if _, err := kind.Discover(t.Context(), src); err == nil || !strings.Contains(err.Error(), "without a usable key: id") {
+			t.Errorf("key %s: %v", key, err)
+		}
+	}
+}
+
 func TestRESTDiscoveryIndexesTopLevelArray(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "\n  "+`[{"data":[{"values":[1]}]}]`)
@@ -382,6 +740,54 @@ func TestRESTDiscoveryChecksChildRows(t *testing.T) {
 	}
 	if _, err := kind.Discover(t.Context(), src); err == nil || !strings.Contains(err.Error(), "reserved parent column") {
 		t.Fatalf("child row uses an existing parent column: %v", err)
+	}
+}
+
+// A windowed child asked for without its root, as once the root went over a
+// table limit, fails alone before a page is read.
+func TestRESTWindowedChildNeedsItsRoot(t *testing.T) {
+	k := &restKind{} // no HTTP client: a request would panic
+	src := Source{Secret: "synthetic-read-key", Settings: json.RawMessage(`{"url":"https://helpdesk.example","auth":"bearer",
+	  "root":{"name":"tickets","path":"/tickets","key":["id"],"query":{"start":"{from}","end":"{to}"}},
+	  "child":{"name":"messages","path":"/tickets/{id}/messages","key":["id"]},"window":{"days":1,"column":"date"}}`)}
+	tables := []Table{{Name: "messages"}}
+	const want = "table messages can't be synced without table tickets, whose window decides which older rows it keeps"
+	sink := &failingSink{}
+	if _, err := k.SyncPass(t.Context(), src, tables, map[string]RowWriter{"messages": sink}, nil); err != nil || sink.why == nil || sink.why.Message != want || sink.why.Passing {
+		t.Errorf("a writer that fails alone: %v, %+v", err, sink.why)
+	}
+	var limit *TableLimitError
+	if _, err := k.SyncPass(t.Context(), src, tables, map[string]RowWriter{"messages": &rowSink{}}, nil); !errors.As(err, &limit) || limit.Message != want {
+		t.Errorf("a writer that can't: %v", err)
+	}
+}
+
+// An API whose firewall refuses Go's default client reads as one that
+// rejected the credential, so every read says it is Foundry's.
+func TestRESTNamesItselfToTheAPI(t *testing.T) {
+	var agents []string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		agents = append(agents, r.UserAgent())
+		if strings.HasPrefix(r.UserAgent(), "Go-http-client") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = io.WriteString(w, `[{"id":1}]`)
+	}))
+	defer server.Close()
+	kind := &restKind{http: server.Client()}
+	for _, request := range []string{`"path":"/tickets"`, `"path":"/tickets","method":"REPORT_POST","body":{}`} {
+		_, err := kind.Discover(context.Background(), Source{
+			Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"bearer","root":{"name":"tickets","rows":"","key":["id"],` + request + `},` +
+				`"child":{"name":"notes","path":"/tickets/{id}/notes","rows":"","key":["id"]}}`),
+			Secret: "token",
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", request, err)
+		}
+	}
+	if want := slices.Repeat([]string{"Helix Foundry"}, 4); !slices.Equal(agents, want) {
+		t.Fatalf("user agents = %q, want %q", agents, want)
 	}
 }
 

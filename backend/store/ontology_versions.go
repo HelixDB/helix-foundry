@@ -311,6 +311,22 @@ FROM foundry_ontology_versions WHERE ontology_id=? ORDER BY version DESC LIMIT ?
 	return scanAll(rows, scanOntologyVersion)
 }
 
+// NewestFinishedOntologyVersion is the id of an ontology's newest finished
+// version, the one a subgraph plan is made over; "" when it has none. A
+// draft that stopped early (its definition's status isn't done) is no
+// finished version: no step can build on it, so a plan starts from the
+// finished one before it. A hand-written version is finished as it is.
+func (s *mysqlDB) NewestFinishedOntologyVersion(ctx context.Context, ontologyID string) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM foundry_ontology_versions
+WHERE ontology_id=? AND (format<>? OR JSON_UNQUOTE(JSON_EXTRACT(definition, '$.status'))='done') ORDER BY version DESC LIMIT 1`,
+		ontologyID, string(model.OntologyFormatAgentBundle)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
 // SetCurrentOntologyVersion points the workspace's live ontology at
 // versionID if it still points at expected (nil: no version), and in the
 // same transaction, under the ontology's lock, drops the review decisions
