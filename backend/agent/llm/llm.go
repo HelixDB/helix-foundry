@@ -221,6 +221,22 @@ type Binding struct {
 	Pricer    Pricer
 	MaxOutput int
 	Window    int
+	// thinks is a model that thinks at low effort though no effort was
+	// picked, since it always does (claudeLeast).
+	thinks bool
+}
+
+// Room is the most a call for an answer of at most answer tokens may write:
+// the answer, and on a model that always thinks, as much beside it as Low
+// gives a turn's thinking, which counts toward the same bound. A caller with
+// a bound of its own asks for it here, and reserves its price.
+//
+//	Binding{}.Room(200) // 200
+func (b Binding) Room(answer int) int {
+	if b.thinks {
+		return answer + EffortLow.MaxOutput() - EffortDefault.MaxOutput()
+	}
+	return answer
 }
 
 // New is the model a Founder turn runs on: pick's, as Offered checks it
@@ -230,7 +246,8 @@ type Binding struct {
 // to the ask model unless the setting's probe found it refuses the knob, so
 // a picked model whose row doesn't reason (one at the owner's rates, say)
 // is sent none: at the picked effort, or with none picked at the wire's
-// default (none for Claude, low for the OpenAI wires).
+// default (low for the OpenAI wires; for Claude no thinking, or the least
+// its model takes).
 func New(r ai.Resolved, catalog *ai.Catalog, pick Pick) (Binding, error) {
 	offer, err := Offered(r, catalog, pick)
 	if err != nil {
@@ -283,9 +300,10 @@ func reasons(r ai.Resolved) bool {
 }
 
 // bind is m on r's provider, priced, given effort's room, reasoning at
-// effort where reasoning allows it (the OpenAI wires sent low with none
-// picked, in no pick's room), and on Ollama
-// loaded in window: an exhaustive switch over the kinds, so a kind added
+// effort where reasoning allows it (with none picked, the OpenAI wires sent
+// low in no pick's room, and Claude told not to think, or, a model that
+// always does, to think at low effort in Low's room), and on Ollama loaded
+// in window: an exhaustive switch over the kinds, so a kind added
 // to ai fails to build here until it is called.
 func bind(r ai.Resolved, catalog *ai.Catalog, m ai.Model, reasoning bool, effort Effort, window int) (Binding, error) {
 	kind := r.Settings.Provider.Kind()
@@ -296,9 +314,13 @@ func bind(r ai.Resolved, catalog *ai.Catalog, m ai.Model, reasoning bool, effort
 	// The room follows the effort picked: no pick is EffortDefault's 8192,
 	// what CheckTools asks for, so a small-context server that passes the
 	// check runs every unpicked turn. The OpenAI wires' knob, as the engine
-	// sends it, is the effort picked, else low; Claude thinks only at an
-	// effort picked.
+	// sends it, is the effort picked, else low. Claude is told not to think
+	// without a pick; a model that always does thinks at low effort, so it
+	// has Low's room.
 	out := Binding{Pricer: pricer, MaxOutput: effort.MaxOutput()}
+	if claude := kind == ai.KindAnthropic || kind == ai.KindBedrock; claude && effort == EffortDefault && claudeThinkingOf(m.Name) == claudeLeast {
+		out.thinks, out.MaxOutput = true, EffortLow.MaxOutput()
+	}
 	if row, ok := rowOf(catalog, kind, m); ok && row.MaxOutput > 0 {
 		out.MaxOutput = min(out.MaxOutput, row.MaxOutput)
 	}

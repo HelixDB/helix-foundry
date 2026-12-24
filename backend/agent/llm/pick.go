@@ -9,9 +9,10 @@ import (
 )
 
 // Effort is how hard a Founder turn's model reasons, as its person picked
-// it: a closed set. EffortDefault is no pick: Claude doesn't think, and a
-// model the OpenAI wires send the knob is sent low (bind), as before picks,
-// in no pick's room (8192), not Low's.
+// it: a closed set. EffortDefault is no pick: Claude doesn't think, but for
+// the models that always do, which think as little as they take, in Low's
+// room (claudeThinkingOf); and a model the OpenAI wires send the knob is sent
+// low (bind), as before picks, in no pick's room (8192), not Low's.
 type Effort uint8
 
 const (
