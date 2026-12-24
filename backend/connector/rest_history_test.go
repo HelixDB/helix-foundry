@@ -120,6 +120,10 @@ func TestRESTHistoryDefinition(t *testing.T) {
 		if _, err := parseRESTSettings(json.RawMessage(settings)); err != nil {
 			t.Errorf("%s: %v", zone, err)
 		}
+		settings = strings.Replace(settings, y, time.Now().In(at).Format(time.DateOnly), 1)
+		if _, err := parseRESTSettings(json.RawMessage(settings)); err == nil {
+			t.Errorf("%s: today was taken", zone)
+		}
 	}
 	// Slices are told apart by the date, so the key must hold it.
 	_, other, _ := restHistory(t, "id", func(int) int { return http.StatusOK })

@@ -10982,7 +10982,12 @@ type RestDefinition = {
   allow_empty?: boolean;
   root: RestStream;
   child?: RestStream;
-  window?: { days: number; column: string; history_start?: string };
+  window?: {
+    days: number;
+    column: string;
+    timezone?: string;
+    history_start?: string;
+  };
 };
 
 // rest.go's restSettings and restStream, for its unknown fields.
@@ -11078,7 +11083,11 @@ export function restDefinition(definitionJson = ""): RestDefinition | string {
     since &&
     !(
       /^\d{4}-\d{2}-\d{2}$/.test(since) &&
-      since < new Date().toISOString().slice(0, 10) &&
+      new Date(since + "T00:00Z").toJSON()?.startsWith(since) &&
+      since <
+        new Date().toLocaleDateString("en-CA", {
+          timeZone: d.window!.timezone || "UTC",
+        }) &&
       d.root.key.includes(d.window!.column)
     )
   )
