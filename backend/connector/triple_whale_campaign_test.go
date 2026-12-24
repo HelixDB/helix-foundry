@@ -1,0 +1,198 @@
+package connector
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestTripleWhaleCampaignDaily(t *testing.T) {
+	const day = "2026-01-02"
+	scenario := "ok"
+	grouped := "GROUP BY event_date, channel, account_id, campaign_id"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Query  string
+			Period struct{ StartDate, EndDate string }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil ||
+			req.Period.StartDate != day || req.Period.EndDate != day ||
+			!strings.Contains(req.Query, "FROM ads_table WHERE event_date BETWEEN @startDate AND @endDate") ||
+			strings.Contains(req.Query, "breakdown") {
+			t.Errorf("unexpected campaign query: %+v, %v", req, err)
+			w.WriteHeader(400)
+			return
+		}
+		for _, sql := range []string{"SUM(ads_table.spend)", "SUM(ads_table.impressions)", "SUM(ads_table.clicks)", "COUNT(*) AS source_rows", "COUNT(ads_table.spend)", "COUNT(ads_table.impressions)", "COUNT(ads_table.clicks)"} {
+			if !strings.Contains(req.Query, sql) {
+				t.Errorf("campaign query lacks %s", sql)
+			}
+		}
+		isGrouped := strings.Contains(req.Query, grouped)
+		switch {
+		case !isGrouped && scenario == "control HTTP 400":
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"success":false,"message":"Missing fields: query, startDate, endDate"}`)
+			return
+		case isGrouped && scenario == "grouped HTTP 400":
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"success":false,"message":"Code: 62. vendor echo fake-key test.example"}`)
+			return
+		}
+		if !isGrouped {
+			if strings.Contains(req.Query, "GROUP BY") || strings.Contains(req.Query, "LIMIT") {
+				t.Errorf("control is not ungrouped: %s", req.Query)
+			}
+			count, spend, impressions, clicks := 3, "42.125", 20, 0
+			switch scenario {
+			case "empty":
+				count, spend, impressions = 0, "0", 0
+			case "missing control":
+				fmt.Fprint(w, `{"success":true,"data":[]}`)
+				return
+			case "source rows":
+				count = 4
+			case "spend":
+				spend = "43.125000001"
+			case "EUR tolerance":
+				spend = "43.125"
+			case "relative EUR tolerance":
+				spend = "200002"
+			case "non-EUR rounding":
+				spend = "42.12500000000001"
+			case "non-EUR mismatch":
+				spend = "43.125"
+			case "impressions":
+				impressions = 21
+			case "clicks":
+				clicks = 1
+			}
+			fmt.Fprintf(w, `{"success":true,"data":[{"source_rows":%d,"spend":%s,"impressions":%d,"clicks":%d,"spend_rows":%d,"impression_rows":%d,"click_rows":%d}]}`, count, spend, impressions, clicks, count, count, count)
+			return
+		}
+		switch scenario {
+		case "empty":
+			fmt.Fprint(w, "[]")
+		case "truncated":
+			fmt.Fprint(w, `[{"day":"2026-01-02","channel":"facebook-ads","account_id":"act_42","campaign_id":1,"spend":1,"impressions":2,"clicks":0}]`)
+		default:
+			secondID, clicks, clickRows, channel, spend := "2", "0", "1", "facebook-ads", "42.125"
+			switch scenario {
+			case "relative EUR tolerance":
+				spend = "200000"
+			case "duplicate":
+				secondID = "1"
+			case "unknown channel":
+				channel = "not-a-vendor-channel"
+			case "missing ID":
+				secondID = "null"
+			case "null metric":
+				clicks = "null"
+			case "partial null metric":
+				clickRows = "0"
+			case "fractional count":
+				clicks = "0.5"
+			}
+			fmt.Fprintf(w, `[{"day":"2026-01-02","channel":"facebook-ads","account_id":"act_42","campaign_id":1,"spend":%s,"impressions":20,"clicks":0,"source_rows":2,"spend_rows":2,"impression_rows":2,"click_rows":2},
+				{"day":"2026-01-02","channel":%q,"account_id":"act_42","campaign_id":%s,"spend":0,"impressions":0,"clicks":%s,"source_rows":1,"spend_rows":1,"impression_rows":1,"click_rows":%s}]`, spend, channel, secondID, clicks, clickRows)
+		}
+	}))
+	defer server.Close()
+	k := tripleWhaleKind{base: server.URL, http: server.Client()}
+	plain, err := k.Discover(context.Background(), Source{ForSync: true, Settings: json.RawMessage(`{}`)})
+	if err != nil || len(plain.Tables) != 2 {
+		t.Fatalf("campaign tables without the setting: %v, %v", plain.Tables, err)
+	}
+	discovery, err := k.Discover(context.Background(), Source{ForSync: true, Settings: json.RawMessage(`{"campaigns":true}`)})
+	idx := slices.IndexFunc(discovery.Tables, func(t Table) bool { return t.Name == "campaign_daily" })
+	if err != nil || idx < 0 {
+		t.Fatalf("campaign_daily not discoverable: %v", err)
+	}
+	table := discovery.Tables[idx]
+	if !slices.Equal(table.PrimaryKey, []string{"shop_id", "day", "channel", "account_id", "campaign_id"}) {
+		t.Fatalf("wrong campaign key: %v", table.PrimaryKey)
+	}
+	for _, name := range []string{"ok", "EUR tolerance", "relative EUR tolerance", "non-EUR rounding", "non-EUR mismatch", "empty", "missing control", "source rows", "spend", "impressions", "clicks", "truncated", "duplicate", "unknown channel", "missing ID", "null metric", "partial null metric", "fractional count", "control HTTP 400", "grouped HTTP 400"} {
+		t.Run(name, func(t *testing.T) {
+			scenario = name
+			currency, spend := "EUR", "42.125000000"
+			if strings.HasPrefix(name, "non-EUR") {
+				currency = "USD"
+			}
+			if name == "relative EUR tolerance" {
+				spend = "200000.000000000"
+			}
+			src := Source{Settings: json.RawMessage(fmt.Sprintf(`{"shop_id":"test.example","currency":%q,"timezone":"UTC","history_start":"2026-01-02"}`, currency)), Secret: "fake-key"}
+			var rows, coverage whaleRows
+			err := k.read(context.Background(), src, time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), 0, map[string]RowWriter{table.Name: &rows, "campaign_days": &coverage})
+			switch name {
+			case "ok", "EUR tolerance", "relative EUR tolerance", "non-EUR rounding":
+				if err != nil || len(rows) != 2 || rows[0]["day"] != day || rows[0]["campaign_id"] != "1" ||
+					rows[1]["campaign_id"] != "2" || rows[0]["account_id"] != "42" ||
+					rows[0]["currency"] != currency || rows[0]["timezone"] != "UTC" ||
+					rows[0]["spend"] != json.Number(spend) || rows[0]["impressions"] != json.Number("20") ||
+					rows[0]["clicks"] != json.Number("0") || rows[0]["source_rows"] != json.Number("2") ||
+					rows[0]["click_rows"] != nil || len(coverage) != 1 || coverage[0]["source_rows"] != json.Number("3") || coverage[0]["status"] != "loaded" {
+					t.Fatalf("campaign rows = %v, error = %v", rows, err)
+				}
+			case "empty":
+				if err != nil || len(rows) != 0 || len(coverage) != 1 || coverage[0]["source_rows"] != json.Number("0") {
+					t.Fatalf("empty rows = %v, error = %v", rows, err)
+				}
+			case "control HTTP 400", "grouped HTTP 400":
+				want := "campaign independent totals (HTTP 400, Missing fields: query, startDate, endDate)"
+				if name == "grouped HTTP 400" {
+					want = "campaign grouped report (HTTP 400, code 62)"
+				}
+				if err == nil || !strings.HasSuffix(err.Error(), want) || len(rows)+len(coverage) != 0 {
+					t.Fatalf("want safe diagnostic %q and no writes, got %v, %d facts, %d coverage rows", want, err, len(rows), len(coverage))
+				}
+			default:
+				if err == nil || len(rows)+len(coverage) != 0 {
+					t.Fatalf("invalid response published rows = %v, error = %v", rows, err)
+				}
+			}
+		})
+	}
+}
+
+func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
+	f := &fakeWhale{rows: map[string][]string{"First Click": {whaleTouch("2026-01-31", "o1", "a", "10.00", "1")}},
+		before: func(w http.ResponseWriter, r whaleRequest) bool {
+			if strings.Contains(r.Query, " FROM ads_table ") {
+				w.WriteHeader(http.StatusBadRequest)
+				return true
+			}
+			return false
+		}}
+	k := f.kind(t)
+	var spend, attribution whaleRows
+	campaigns, days := &failedWhaleRows{}, &failedWhaleRows{}
+	err := k.read(context.Background(), whaleSource("2026-01-31"), time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), 0,
+		map[string]RowWriter{"daily_spend": &spend, "order_attribution": &attribution, "campaign_daily": campaigns, "campaign_days": days})
+	if err != nil || len(attribution) != 1 {
+		t.Fatalf("base tables: %d rows, %v", len(attribution), err)
+	}
+	if campaigns.why == nil || !strings.Contains(campaigns.why.Error(), "HTTP 400") || len(campaigns.whaleRows) != 0 {
+		t.Errorf("campaign_daily: why %v, %d rows", campaigns.why, len(campaigns.whaleRows))
+	}
+	if days.why != nil || len(days.whaleRows) != 1 || days.whaleRows[0]["day"] != "2026-01-31" || days.whaleRows[0]["status"] != "rejected" {
+		t.Errorf("campaign_days: why %v, %v", days.why, days.whaleRows)
+	}
+}
+
+type failedWhaleRows struct {
+	whaleRows
+	why *TableLimitError
+}
+
+func (w *failedWhaleRows) FailTable(why *TableLimitError) error {
+	w.why = why
+	return nil
+}

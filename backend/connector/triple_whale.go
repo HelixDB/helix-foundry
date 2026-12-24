@@ -87,6 +87,8 @@ const (
 )
 
 var tripleWhaleShop = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$`)
+var tripleWhaleVendorCode = regexp.MustCompile(`^Code: ([0-9]{1,4})\.`)
+var tripleWhaleMissingFields = regexp.MustCompile(`^Missing fields: (shopId|query|period|startDate|endDate|currency)(, (shopId|query|period|startDate|endDate|currency)){0,5}$`)
 var tripleWhaleCurrency = regexp.MustCompile(`^[A-Z]{3}$`)
 
 type TripleWhaleSettings struct {
@@ -94,6 +96,8 @@ type TripleWhaleSettings struct {
 	Currency     string `json:"currency"`
 	Timezone     string `json:"timezone"`
 	HistoryStart string `json:"history_start"`
+	// Campaigns adds the campaign tables, read in full at every sync.
+	Campaigns bool `json:"campaigns,omitempty"`
 }
 
 type tripleWhaleKind struct {
@@ -157,6 +161,13 @@ func (k *tripleWhaleKind) Discover(ctx context.Context, src Source) (Discovery, 
 	for _, name := range tripleWhaleTouchFields {
 		tables[1].Columns = append(tables[1].Columns, Column{Name: name, Type: "string", Nullable: true})
 	}
+	var settings TripleWhaleSettings
+	if err := json.Unmarshal(orEmpty(src.Settings), &settings); err != nil {
+		return Discovery{}, err
+	}
+	if settings.Campaigns {
+		tables = append(tables, tripleWhaleCampaignTables()...)
+	}
 	for i, t := range tables {
 		var key []Column
 		for _, name := range t.PrimaryKey {
@@ -182,6 +193,9 @@ func (k *tripleWhaleKind) Discover(ctx context.Context, src Source) (Discovery, 
 		defer cancel()
 		for i := range tables {
 			// A hint only: the reads above proved the connection.
+			if strings.HasPrefix(tables[i].Name, tripleWhaleCampaignPrefix) {
+				continue
+			}
 			if rows, err := c.tableRows(counting, tables[i].Name, first, today); err == nil {
 				tables[i].EstimatedRows = &rows
 			}
@@ -307,10 +321,41 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 		defer file.Close()
 		staged[name] = &tripleWhaleStage{limits: src.Limits, file: file, buffer: bufio.NewWriter(file)}
 	}
-	if err := k.client(src, s).readRange(ctx, first, today,
+	c := k.client(src, s)
+	if err := c.readRange(ctx, first, today,
 		func(table string, row map[string]any) error { return staged[table].write(row) },
 		func(table string) bool { return staged[table] != nil && !staged[table].over() }); err != nil {
 		return err
+	}
+	if c.campaignErr != nil {
+		// campaign_daily keeps its last snapshot; campaign_days says no day of
+		// this sync was loaded, so none reads as zero.
+		if stage := staged["campaign_days"]; stage != nil {
+			stage.buffer.Reset(stage.file)
+			if err := stage.file.Truncate(0); err != nil {
+				return err
+			}
+			if _, err := stage.file.Seek(0, io.SeekStart); err != nil {
+				return err
+			}
+			stage.rows, stage.size = 0, 0
+			for day := first; day.Before(today); day = day.AddDate(0, 0, 1) {
+				if err := stage.write(map[string]any{"shop_id": s.ShopID, "day": day.Format(time.DateOnly), "status": "rejected"}); err != nil {
+					return err
+				}
+			}
+		}
+		if w := writers["campaign_daily"]; w != nil {
+			failer, ok := w.(TableFailer)
+			if !ok {
+				return c.campaignErr
+			}
+			delete(staged, "campaign_daily")
+			if err := failer.FailTable(&TableLimitError{Message: "Triple Whale's campaign report can't be read, so Helix kept what table campaign_daily had",
+				Err: c.campaignErr, Passing: true}); err != nil {
+				return err
+			}
+		}
 	}
 	for name, stage := range staged {
 		if err := stage.buffer.Flush(); err != nil {
@@ -373,6 +418,8 @@ type tripleWhaleClient struct {
 	http      *http.Client
 	pacer     *rate.Limiter
 	s         TripleWhaleSettings
+	// campaignErr ends the campaign report alone: the other tables go on.
+	campaignErr error
 }
 
 func (k *tripleWhaleKind) client(src Source, s TripleWhaleSettings) *tripleWhaleClient {
@@ -392,6 +439,18 @@ func (c *tripleWhaleClient) readRange(ctx context.Context, first, until time.Tim
 			if err := c.readWindow(ctx, report, start, next, write, wanted); err != nil {
 				return err
 			}
+		}
+		for day := start; day.Before(next) && c.campaignErr == nil && (wanted("campaign_daily") || wanted("campaign_days")); day = day.AddDate(0, 0, 1) {
+			err := c.readCampaignDay(ctx, day.Format(time.DateOnly), write, wanted)
+			var auth *AuthError
+			var limited *RateLimitError
+			switch {
+			case ctx.Err() != nil:
+				return ctx.Err()
+			case errors.As(err, &auth) || errors.As(err, &limited):
+				return err
+			}
+			c.campaignErr = err
 		}
 		start = next
 	}
@@ -692,9 +751,15 @@ func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql st
 		var reply struct {
 			Message string `json:"message"`
 		}
-		// ClickHouse's code for a column it doesn't know is all that is said of the answer.
-		if json.Unmarshal(raw, &reply) == nil && strings.Contains(reply.Message, "Code: 47.") {
-			why += ", code 47"
+		// Vendor text can echo SQL, shop identifiers or credentials.
+		if json.Unmarshal(raw, &reply) == nil {
+			if code := tripleWhaleVendorCode.FindStringSubmatch(reply.Message); code != nil {
+				why += ", code " + code[1]
+			} else if strings.Contains(reply.Message, "Code: 47.") {
+				why += ", code 47"
+			} else if status == http.StatusBadRequest && tripleWhaleMissingFields.MatchString(reply.Message) {
+				why += ", " + reply.Message
+			}
 		}
 		return nil, refused(nil, "Triple Whale refused Helix's query for its %s (%s)", what, why)
 	}
