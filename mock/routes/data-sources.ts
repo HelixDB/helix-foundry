@@ -7413,6 +7413,15 @@ const shopifyObjects: [
       ["location_id", "locations"],
     ],
   ],
+  ["purchase_orders", 31, [["location_id", "locations"]]],
+  [
+    "purchase_order_lines",
+    164,
+    [
+      ["purchase_order_id", "purchase_orders"],
+      ["inventory_item_id", "inventory_items"],
+    ],
+  ],
   ["locations", 2, []],
   ["discounts", 12, []],
   ["payouts", 180, []],

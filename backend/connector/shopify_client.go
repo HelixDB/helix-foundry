@@ -234,6 +234,11 @@ func (e *shopifyUnsure) Error() string {
 // HTTP refusal is worded with its fix. Errors in the answer come back as a
 // *shopifyQueryError in a refusal.
 func (c *shopifyClient) graphql(ctx context.Context, query string, variables map[string]any, out any) error {
+	return c.graphqlAt(ctx, shopifyVersion, query, variables, out)
+}
+
+// graphqlAt is graphql at another version of the API.
+func (c *shopifyClient) graphqlAt(ctx context.Context, version, query string, variables map[string]any, out any) error {
 	payload, err := json.Marshal(map[string]any{"query": query, "variables": variables})
 	if err != nil {
 		return err
@@ -245,7 +250,7 @@ func (c *shopifyClient) graphql(ctx context.Context, query string, variables map
 		if err != nil {
 			return err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/admin/api/"+shopifyVersion+"/graphql.json",
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/admin/api/"+version+"/graphql.json",
 			bytes.NewReader(payload))
 		if err != nil {
 			return err
@@ -264,8 +269,8 @@ func (c *shopifyClient) graphql(ctx context.Context, query string, variables map
 		if err != nil {
 			return refused(shopifyCause(err), "could not read Shopify's answer; Helix will retry")
 		}
-		if v := res.Header.Get("X-Shopify-API-Version"); v != "" && v != shopifyVersion && c.warned.CompareAndSwap(false, true) {
-			log.From(ctx).Warn("shopify: the store answered with another API version than asked", "asked", shopifyVersion, "served", v)
+		if v := res.Header.Get("X-Shopify-API-Version"); v != "" && v != version && c.warned.CompareAndSwap(false, true) {
+			log.From(ctx).Warn("shopify: the store answered with another API version than asked", "asked", version, "served", v)
 		}
 		retryAfter := res.Header.Get("Retry-After")
 		switch status := res.StatusCode; {
@@ -416,6 +421,7 @@ func (c *shopifyClient) access(shop shopifyNode) map[string]string {
 	need("read_products", "products", "product_variants")
 	need("read_inventory", "inventory_items", "inventory_levels")
 	need("read_locations", "locations")
+	need("read_inventory_purchase_orders", shopifyPurchaseTables...)
 	need("read_discounts", "discounts")
 	if !c.granted("read_shopify_payments") {
 		need("read_shopify_payments_accounts", "payouts", "balance_transactions", "disputes")
@@ -431,6 +437,16 @@ func (c *shopifyClient) protected(ctx context.Context, query string) (string, er
 	err := c.graphql(ctx, "query Probe { "+query+" }", nil, nil)
 	if qe := (*shopifyQueryError)(nil); errors.As(err, &qe) && qe.notApproved() {
 		return shopifyProtected, nil
+	}
+	return "", err
+}
+
+// purchaseOrderAccess is why the purchase orders can't be read, or "".
+func (c *shopifyClient) purchaseOrderAccess(ctx context.Context) (string, error) {
+	err := c.graphqlAt(ctx, shopifyPurchaseVersion, "query Probe { inventoryPurchaseOrders(first: 1) { nodes { id } } }", nil, nil)
+	if qe := (*shopifyQueryError)(nil); errors.As(err, &qe) &&
+		(qe.has("ACCESS_DENIED", "") || qe.has("undefinedField", "doesn't exist on type")) {
+		return shopifyNoPurchaseOrders, nil
 	}
 	return "", err
 }

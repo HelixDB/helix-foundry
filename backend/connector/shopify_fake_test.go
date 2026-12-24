@@ -26,7 +26,8 @@ var (
 // shopifyAllScopes are every scope the kind reads with.
 var shopifyAllScopes = []string{"read_orders", "read_all_orders", "read_returns", "read_customers", "write_products",
 	"read_inventory", "read_locations", "read_discounts", "read_shopify_payments_accounts", "read_shopify_payments_payouts",
-	"read_shopify_payments_disputes", "read_shopify_payments_bank_accounts"}
+	"read_shopify_payments_disputes", "read_shopify_payments_bank_accounts",
+	"read_inventory_purchase_orders"}
 
 // shopifyFakeOp is a bulk read the fake store started: its read's name
 // (shopifyOp.name), text, grouping and the answers it gives in turn.
@@ -70,7 +71,12 @@ type shopifyStore struct {
 	probes         int
 	noPayments     bool
 	deniedPayments bool
-	customer       string // the probe's customer node, JSON; "" for none
+	// purchaseOrders are the pages of purchase orders, purchaseLines the
+	// second page of an order's lines.
+	purchaseOrders  []string
+	purchaseLines   string
+	deniedPurchases bool
+	customer        string // the probe's customer node, JSON; "" for none
 
 	// bulk are each read's file, full and changed (a read with a filter);
 	// ends how each of its next reads ends (COMPLETED once they run out),
@@ -143,7 +149,7 @@ func (s *shopifyStore) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	case strings.HasPrefix(r.URL.Path, "/bulk/"):
 		s.download(w, r)
-	case r.URL.Path == "/admin/api/"+shopifyVersion+"/graphql.json":
+	case r.URL.Path == "/admin/api/"+shopifyVersion+"/graphql.json", r.URL.Path == "/admin/api/"+shopifyPurchaseVersion+"/graphql.json":
 		s.graphql(w, r)
 	default:
 		s.t.Errorf("unexpected request %s %s", r.Method, r.URL)
@@ -162,7 +168,11 @@ func (s *shopifyStore) graphql(w http.ResponseWriter, r *http.Request) {
 	}
 	q := body.Query
 	s.queries = append(s.queries, q)
-	w.Header().Set("X-Shopify-API-Version", shopifyVersion)
+	purchases := strings.Contains(q, "PurchaseOrder") || strings.Contains(q, "inventoryPurchaseOrders")
+	if purchases != strings.Contains(r.URL.Path, shopifyPurchaseVersion) {
+		s.t.Errorf("%s asked of %s", q, r.URL.Path)
+	}
+	w.Header().Set("X-Shopify-API-Version", strings.Split(r.URL.Path, "/")[3])
 	if r.Header.Get("X-Shopify-Access-Token") != s.token || s.unauthorized > 0 {
 		s.unauthorized = max(s.unauthorized-1, 0)
 		w.WriteHeader(http.StatusUnauthorized)
@@ -220,6 +230,21 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 			return `{"customers":{"edges":[]}}`, ""
 		}
 		return `{"customers":{"edges":[{"node":` + s.customer + `}]}}`, ""
+	case s.deniedPurchases && strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
+		return `null`, `[{"message":"Field 'inventoryPurchaseOrders' doesn't exist on type 'QueryRoot'","extensions":{"code":"undefinedField"}}]`
+	case strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
+		return `{"inventoryPurchaseOrders":{"nodes":[]}}`, ""
+	case strings.HasPrefix(q, "query PurchaseOrders("):
+		page := 0
+		if after, ok := vars["after"].(string); ok {
+			page, _ = strconv.Atoi(after)
+		}
+		if page >= len(s.purchaseOrders) {
+			return `{"inventoryPurchaseOrders":{"nodes":[],"pageInfo":{"hasNextPage":false}}}`, ""
+		}
+		return s.purchaseOrders[page], ""
+	case strings.HasPrefix(q, "query PurchaseOrderLines("):
+		return s.purchaseLines, ""
 	case strings.HasPrefix(q, "query Probe"):
 		field := strings.Fields(strings.TrimPrefix(q, "query Probe { "))[0]
 		field = field[:strings.IndexByte(field, '(')]
@@ -536,6 +561,18 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 			`"associatedOrder":{"id":"gid://shopify/Order/1"},"associatedPayout":{"id":"gid://shopify/ShopifyPaymentsPayout/401","status":"PAID"},` +
 			`"__parentId":"gid://shopify/ShopifyPaymentsAccount/1"}`,
 	)
+	line := func(id, quantity int) string {
+		return fmt.Sprintf(`{"id":"gid://shopify/InventoryPurchaseOrderLineItem/%d","totalQuantity":%d,`+
+			`"inventoryItem":{"id":"gid://shopify/InventoryItem/201"}}`, id, quantity)
+	}
+	order := func(id int, lines string, moreLines bool, next string) string {
+		return fmt.Sprintf(`{"inventoryPurchaseOrders":{"nodes":[{"id":"gid://shopify/InventoryPurchaseOrder/%d","status":"ORDERED",`+
+			`"estimatedArrival":"2026-12-01","destination":{"location":{"id":"gid://shopify/Location/5"}},"origin":null,`+
+			`"lineItems":{"nodes":[%s],"pageInfo":{"hasNextPage":%t,"endCursor":"l"}}}],"pageInfo":{"hasNextPage":%t,"endCursor":%q}}}`,
+			id, lines, moreLines, next != "", next)
+	}
+	s.purchaseOrders = []string{order(801, line(1, 4), true, "1"), order(802, line(3, 6), false, "")}
+	s.purchaseLines = `{"node":{"lineItems":{"nodes":[` + line(2, 5) + `],"pageInfo":{"hasNextPage":false}}}}`
 	s.paged["orders"] = []string{`{"orders":{"edges":[{"node":{"__typename":"Order","id":"gid://shopify/Order/1","name":"#1001",` +
 		`"transactions":[{"id":"gid://shopify/OrderTransaction/11","kind":"SALE"}],"refunds":[],"fulfillments":[],` +
 		`"lineItems":{"edges":[{"node":{"__typename":"LineItem","id":"gid://shopify/LineItem/21","sku":"MUG"}}]},` +
