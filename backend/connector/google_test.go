@@ -837,26 +837,26 @@ func TestGoogleSync(t *testing.T) {
 		want := []map[string]any{
 			{"file_id": "doc1", "name": "Q3  plan", "mime_type": "application/vnd.google-apps.document", "drive_id": nil, "parent_id": "fold1",
 				"folder_path": "My Drive/Plans", "owner_email": "ada@acme.com", "last_modifying_user_email": "grace@acme.com",
-				"created_at": "2026-09-01T10:00:00Z", "modified_at": "2026-10-20T15:30:00Z", "size": nil, "md5_checksum": nil,
+				"created_at": "2026-09-01T10:00:00Z", "modified_at": "2026-10-20T15:30:00Z", "size": nil, "md5_checksum": nil, "document_exclusion": nil,
 				"web_view_link": "https://docs.google.com/document/d/doc1/edit", "shared": true, "starred": false},
 			{"file_id": "fold1", "name": "Plans", "mime_type": "application/vnd.google-apps.folder", "drive_id": nil, "parent_id": "myroot",
 				"folder_path": "My Drive", "owner_email": "ada@acme.com", "last_modifying_user_email": nil, "created_at": "2026-09-01T09:00:00Z",
-				"modified_at": "2026-09-01T09:00:00Z", "size": nil, "md5_checksum": nil, "web_view_link": "https://drive.google.com/drive/folders/fold1",
+				"modified_at": "2026-09-01T09:00:00Z", "size": nil, "md5_checksum": nil, "document_exclusion": nil, "web_view_link": "https://drive.google.com/drive/folders/fold1",
 				"shared": false, "starred": true},
 			// A shared drive's file has no owner; a file with bytes of its own has Drive's MD5 of them.
 			{"file_id": "pdf1", "name": "contract.pdf", "mime_type": "application/pdf", "drive_id": "drv1", "parent_id": "drv1",
 				"folder_path": "Legal", "owner_email": nil, "last_modifying_user_email": "alan@acme.com", "created_at": "2026-08-01T09:00:00Z",
-				"modified_at": "2026-08-02T10:00:00Z", "size": "52341", "md5_checksum": "5f2b9c1d0e8a7b6c4d3e2f1a0b9c8d7e",
+				"modified_at": "2026-08-02T10:00:00Z", "size": "52341", "md5_checksum": "5f2b9c1d0e8a7b6c4d3e2f1a0b9c8d7e", "document_exclusion": nil,
 				"web_view_link": "https://drive.google.com/file/d/pdf1/view", "shared": false, "starred": false},
 			// No parent, no folder_path.
 			{"file_id": "sheet1", "name": "Budget", "mime_type": "application/vnd.google-apps.spreadsheet", "drive_id": nil, "parent_id": nil,
 				"folder_path": nil, "owner_email": "ada@acme.com", "last_modifying_user_email": nil, "created_at": "2026-09-02T10:00:00Z",
-				"modified_at": "2026-10-27T10:00:00Z", "size": nil, "md5_checksum": nil, "web_view_link": "https://docs.google.com/spreadsheets/d/sheet1/edit",
+				"modified_at": "2026-10-27T10:00:00Z", "size": nil, "md5_checksum": nil, "document_exclusion": nil, "web_view_link": "https://docs.google.com/spreadsheets/d/sheet1/edit",
 				"shared": false, "starred": false},
 			// drv1's PDF was listed with the user's files; its deck is drv1's alone.
 			{"file_id": "deck1", "name": "Pitch", "mime_type": "application/vnd.google-apps.presentation", "drive_id": "drv1", "parent_id": "drv1",
 				"folder_path": "Legal", "owner_email": nil, "last_modifying_user_email": nil, "created_at": "2026-10-01T10:00:00Z",
-				"modified_at": "2026-10-02T10:00:00Z", "size": nil, "md5_checksum": nil, "web_view_link": "https://docs.google.com/presentation/d/deck1/edit",
+				"modified_at": "2026-10-02T10:00:00Z", "size": nil, "md5_checksum": nil, "document_exclusion": nil, "web_view_link": "https://docs.google.com/presentation/d/deck1/edit",
 				"shared": false, "starred": false},
 		}
 		w := &googleWorkspace{routes: googleRoutes(t, 90)}
@@ -1799,6 +1799,16 @@ func TestGooglePDFs(t *testing.T) {
 		}
 		if string(docs.puts[0].doc.Text) != googlePDFBodies["scan"] {
 			t.Fatalf("scan = %q", docs.puts[0].doc.Text)
+		}
+		// Only the file over the cap says why its row has no document.
+		excluded := map[any]any{}
+		for _, row := range sink.rows {
+			if row["document_exclusion"] != nil {
+				excluded[row["file_id"]] = row["document_exclusion"]
+			}
+		}
+		if fmt.Sprint(excluded) != "map[big:too_large]" {
+			t.Fatalf("exclusions = %v", excluded)
 		}
 		for _, id := range []string{"locked", "nosize", "big"} {
 			if asked := w.requested("/drive/v3/files/" + id); len(asked) != 0 {
