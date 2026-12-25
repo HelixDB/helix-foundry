@@ -618,11 +618,33 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 	if err != nil {
 		return nil, err
 	}
-	// A child that asks by date has rows in any part of a history.
-	end, sliced := r.to, s.Window != nil && s.Window.HistoryStart != "" && s.Child != nil && s.Child.dated()
+	// A child that asks for a range has rows in any part of a history. With one
+	// bound or none it is asked once, over all of it: parts would repeat rows.
+	history := s.Window != nil && s.Window.HistoryStart != ""
+	sliced := history && s.Child != nil && s.Child.ranged()
+	end := r.to
+	if history && !sliced {
+		r.from = s.Window.history
+	}
 	for _, parent := range parents {
+		// The keys of this parent's rows, across the parts.
+		seen := map[[16]byte]bool{}
 		walk := func() error {
 			return r.walk(ctx, *s.Child, parent.path, func(item restRow) error {
+				if sliced {
+					values := make(map[string]any, len(s.Child.Key))
+					for _, column := range s.Child.Key {
+						values[column] = item[column]
+					}
+					key, err := snapshot.KeyHash(s.Child.Key, values)
+					if err != nil {
+						return invalid("REST response has an invalid key")
+					}
+					if seen[key] {
+						return restChanged(s.Child.Name, "it repeats a row key")
+					}
+					seen[key] = true
+				}
 				if err := item.withParent(s.Root.Key, parent.key); err != nil {
 					return err
 				}
@@ -765,6 +787,10 @@ func (k *restKind) read(src Source, s restSettings) restRead {
 	if s.Window != nil {
 		r.to = s.Window.end()
 		r.from = r.to.AddDate(0, 0, -s.Window.Days)
+		// A history holds nothing older, and an API may refuse to be asked.
+		if s.Window.HistoryStart != "" && r.from.Before(s.Window.history) {
+			r.from = s.Window.history
+		}
 	}
 	return r
 }
@@ -847,14 +873,14 @@ func (r *restRead) parts(end time.Time, read func() error) error {
 	return nil
 }
 
-// dated says whether a stream's request holds a window bound.
-func (s restStream) dated() bool {
+// ranged says whether a stream's request holds both window bounds.
+func (s restStream) ranged() bool {
 	var bounds restBounds
 	for _, value := range s.Query {
 		bounds.string(value)
 	}
 	bounds.body(s.Body)
-	return bounds.foundFrom || bounds.foundTo
+	return bounds.foundFrom && bounds.foundTo
 }
 
 func (r *restRead) walk(ctx context.Context, stream restStream, path string, emit func(restRow) error) error {

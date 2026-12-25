@@ -187,3 +187,58 @@ func TestRESTHistoryReadsChildrenOfEveryPart(t *testing.T) {
 		t.Fatalf("child rows = %d, want 1", len(lines.rows))
 	}
 }
+
+// A test asks for nothing before history_start, which the API may refuse.
+func TestRESTHistoryDiscoveryStartsAtHistoryStart(t *testing.T) {
+	start := time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("from") < start {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, `[{"date":"`+start+`"}]`)
+	}))
+	defer server.Close()
+	kind := &restKind{http: server.Client()}
+	src := Source{Secret: "synthetic-read-key", Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"bearer",
+	  "root":{"name":"orders","path":"/orders","key":["date"],"query":{"from":"{from}","through":"{through}"}},
+	  "window":{"days":30,"column":"date","completed_days":true,"history_start":"` + start + `"}}`)}
+	if _, err := kind.Discover(t.Context(), src); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A child endpoint may give a row again in a later part of a history.
+func TestRESTHistoryWritesAChildRowOnce(t *testing.T) {
+	start := time.Now().UTC().AddDate(0, 0, -70).Format(time.DateOnly)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path != "/orders":
+			_, _ = io.WriteString(w, `[{"line":1}]`)
+		case r.URL.Query().Get("from") == start:
+			_, _ = io.WriteString(w, `[{"date":"`+start+`"}]`)
+		default:
+			_, _ = io.WriteString(w, `[]`)
+		}
+	}))
+	defer server.Close()
+	kind := &restKind{http: server.Client()}
+	for name, tc := range map[string]struct {
+		query string
+		fails bool
+	}{
+		"one upper bound": {`{"through":"{through}"}`, false},
+		"one lower bound": {`{"from":"{from}"}`, false},
+		"both bounds":     {`{"from":"{from}","through":"{through}"}`, true},
+	} {
+		src := Source{Secret: "synthetic-read-key", Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"bearer",
+		  "root":{"name":"orders","path":"/orders","key":["date"],"query":{"from":"{from}","through":"{through}"}},
+		  "child":{"name":"lines","path":"/orders/{date}/lines","key":["line"],"query":` + tc.query + `},
+		  "window":{"days":30,"column":"date","completed_days":true,"history_start":"` + start + `"}}`)}
+		lines := &rowSink{}
+		_, err := kind.SyncPass(t.Context(), src, []Table{{Name: "orders"}, {Name: "lines"}}, map[string]RowWriter{"orders": &rowSink{}, "lines": lines}, nil)
+		if (err != nil) != tc.fails || !tc.fails && len(lines.rows) != 1 {
+			t.Errorf("%s: rows = %d, err = %v", name, len(lines.rows), err)
+		}
+	}
+}
