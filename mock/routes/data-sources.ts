@@ -460,6 +460,42 @@ const mollieForeignKeys = Object.fromEntries(
   ]),
 );
 
+function prepareMollie(
+  raw: { apiKey?: string },
+  workspaceId: string,
+): Source | SourceError {
+  const key = String(raw.apiKey || "").trim();
+  if (!key) return invalid("enter a Mollie advanced access token");
+  return {
+    kind: "mollie",
+    settings: { mollie: {} },
+    secret: key,
+    workspaceId,
+  };
+}
+
+function discoverMollie(s: { mollie: { apiKey?: string } }, secret: string) {
+  const readable = (name: string) =>
+    !secret.includes("settlements-only") ||
+    name === "settlements" ||
+    name === "current_settlements";
+  return {
+    discovery: apiDiscovery(
+      mollieObjects,
+      mollieForeignKeys,
+      readable,
+      (name) =>
+        "Mollie token needs " +
+        mollieScopes
+          .get(name)!
+          .split(" ")
+          .filter((scope) => scope !== "settlements.read")
+          .join(", "),
+    ),
+    settings: s,
+  };
+}
+
 const stripeObjects = [
   object(
     "customers",
@@ -11275,11 +11311,8 @@ export function prepare(
   const kind = set[0]!,
     raw = c[field(kind)] || {};
   switch (kind) {
-    case "mollie": {
-      const key = String(raw.apiKey || "").trim();
-      if (!key) return invalid("enter a Mollie advanced access token");
-      return { kind, settings: { mollie: {} }, secret: key, workspaceId };
-    }
+    case "mollie":
+      return prepareMollie(raw, workspaceId);
     case "stripe": {
       if (signIn) return signedIn(kind, { stripe: {} }, workspaceId);
       const key = String(raw.apiKey || "").trim();
@@ -12506,27 +12539,7 @@ export function discover(
       ),
       rejected: true,
     };
-  if ("mollie" in s) {
-    const readable = (name: string) =>
-      !src.secret.includes("settlements-only") ||
-      name === "settlements" ||
-      name === "current_settlements";
-    return {
-      discovery: apiDiscovery(
-        mollieObjects,
-        mollieForeignKeys,
-        readable,
-        (name) =>
-          "Mollie token needs " +
-          mollieScopes
-            .get(name)!
-            .split(" ")
-            .filter((scope) => scope !== "settlements.read")
-            .join(", "),
-      ),
-      settings: s,
-    };
-  }
+  if ("mollie" in s) return discoverMollie(s, src.secret);
   if ("stripe" in s)
     return {
       discovery: apiDiscovery(
