@@ -10218,40 +10218,47 @@ const paypalObjects: ApiObject[] = [
   ),
 ];
 
+const paypalDateTime =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/;
+const paypalISO = (time: number) =>
+  new Date(time).toISOString().replace(".000Z", "Z");
+
+function paypalStart(value: string): number | null {
+  const earliest = new Date();
+  earliest.setUTCFullYear(earliest.getUTCFullYear() - 3);
+  const start = Date.parse(value);
+  return paypalDateTime.test(value) && start > earliest.getTime()
+    ? start
+    : null;
+}
+
+// An empty end means "up to the latest PayPal serves".
+function paypalEnd(value: string, start: number): number | null {
+  const latest = Date.now() - 3 * 3600_000;
+  if (value && !paypalDateTime.test(value)) return null;
+  const end = value ? Date.parse(value) : latest;
+  return end > start && end <= latest ? end : null;
+}
+
 function preparePaypal(
   raw: PayPalConnectorConfig,
   workspaceId: string,
 ): Source | SourceError {
-  const clientId = String(raw.clientId || "").trim();
-  const secret = String(raw.clientSecret || "").trim();
-  const startDate = String(raw.startDate || "").trim();
-  const endDate = String(raw.endDate || "").trim();
+  const trimmed = (v?: string) => String(v || "").trim(),
+    clientId = trimmed(raw.clientId),
+    secret = trimmed(raw.clientSecret),
+    startDate = trimmed(raw.startDate),
+    endDate = trimmed(raw.endDate);
   if (!clientId || /[:\r\n]/.test(clientId))
     return invalid("enter a PayPal app client ID");
   if (!secret) return invalid("enter the PayPal app client secret");
-  const now = new Date();
-  const earliest = new Date(now);
-  earliest.setUTCFullYear(now.getUTCFullYear() - 3);
-  const latest = now.getTime() - 3 * 3600_000;
-  const start = Date.parse(startDate);
-  const end = endDate ? Date.parse(endDate) : latest;
-  const dateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/;
-  const iso = (time: number) =>
-    new Date(time).toISOString().replace(".000Z", "Z");
-  if (
-    !dateTime.test(startDate) ||
-    !Number.isFinite(start) ||
-    start <= earliest.getTime()
-  )
+  const start = paypalStart(startDate);
+  if (start === null)
     return invalid(
       "enter a PayPal start date in RFC 3339 (whole seconds) within the last three years",
     );
-  if (
-    (endDate && !dateTime.test(endDate)) ||
-    !Number.isFinite(end) ||
-    end <= start ||
-    end > latest
-  )
+  const end = paypalEnd(endDate, start);
+  if (end === null)
     return invalid(
       "the PayPal end date must follow the start and be at least three hours ago",
     );
@@ -10260,8 +10267,8 @@ function preparePaypal(
     settings: {
       paypal: {
         clientId,
-        startDate: iso(start),
-        endDate: endDate ? iso(end) : "",
+        startDate: paypalISO(start),
+        endDate: endDate ? paypalISO(end) : "",
       },
     },
     secret,
