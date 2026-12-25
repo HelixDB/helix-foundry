@@ -499,7 +499,7 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 			`"taxLines":[{"title":"VAT","rate":0.2,"priceSet":{"shopMoney":{"amount":"1.5"}}},{"title":"City","rate":0.01,"priceSet":{"shopMoney":{"amount":"0.25"}}}],`+
 			`"discountAllocations":[{"allocatedAmountSet":{"shopMoney":{"amount":"2.00"}},"discountApplication":{"__typename":"DiscountCodeApplication","code":"WELCOME"}}],`+
 			`"__parentId":"gid://shopify/Order/1"}`,
-		`{"__typename":"ShippingLine","id":"gid://shopify/ShippingLine/51","title":"Standard","isRemoved":false,"taxLines":[],"__parentId":"gid://shopify/Order/1"}`,
+		`{"__typename":"ShippingLine","id":"gid://shopify/ShippingLine/51","title":"Standard","isRemoved":false,"taxLines":[{"title":"VAT","rate":0.2,"priceSet":{"shopMoney":{"amount":"1.50"}}},{"title":"City","rate":0.05,"priceSet":{"shopMoney":{"amount":"0.25"}}}],"__parentId":"gid://shopify/Order/1"}`,
 		`{"__typename":"Order","id":"gid://shopify/Order/2","name":"#1002","updatedAt":"2026-12-02T00:00:00Z","transactions":[],"refunds":[],"fulfillments":[]}`,
 	)
 	s.bulk["adjustments"] = shopifyLines(

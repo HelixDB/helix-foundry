@@ -646,7 +646,8 @@ func TestShopifySync(t *testing.T) {
 		check("order_lines", 0, map[string]any{"order_id": "gid://shopify/Order/1", "quantity": 2, "current_quantity": 1, "tax_total": "1.75",
 			"tax_lines":            []any{map[string]any{"title": "VAT", "rate": 0.2, "amount": "1.5"}, map[string]any{"title": "City", "rate": 0.01, "amount": "0.25"}},
 			"discount_allocations": []any{map[string]any{"amount": "2.00", "type": "DiscountCodeApplication", "code": "WELCOME", "title": nil}}})
-		check("shipping_lines", 0, map[string]any{"order_id": "gid://shopify/Order/1", "tax_total": nil, "is_removed": false})
+		check("shipping_lines", 0, map[string]any{"order_id": "gid://shopify/Order/1", "tax_total": "1.75", "is_removed": false,
+			"tax_lines": []any{map[string]any{"title": "VAT", "rate": 0.2, "amount": "1.50"}, map[string]any{"title": "City", "rate": 0.05, "amount": "0.25"}}})
 		check("order_transactions", 0, map[string]any{"id": "gid://shopify/OrderTransaction/11", "order_id": "gid://shopify/Order/1",
 			"legacy_id": "11", "amount": "30.00", "currency_code": "USD", "kind": "SALE", "payment_id": "pay-11", "authorization_code": "AUTH-11"})
 		check("refunds", 0, map[string]any{"order_id": "gid://shopify/Order/1", "total_refunded": "10.00", "return_id": nil})
