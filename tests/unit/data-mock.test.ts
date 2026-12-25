@@ -318,7 +318,7 @@ describe("testing and creating", () => {
       ],
       [
         { ...helpdesk, auth: "oauth" },
-        "REST definition field auth must be bearer or basic",
+        "REST definition field auth must be bearer, basic or oauth2",
       ],
       [
         { ...helpdesk, child: { name: "messages", path: child.path } },

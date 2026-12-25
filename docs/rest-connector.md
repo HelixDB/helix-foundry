@@ -3,10 +3,11 @@
 Use **Connectors → REST API** when there is no dedicated connector for a JSON
 API. On the Foundry API, send `config.rest.definitionJson` (the JSON below
 as a string) and `config.rest.credential` separately. Set `auth` to `bearer`
-for a token or `basic` for `username:password`. Use a credential that can only
+for a token, `basic` for `username:password` or `oauth2` (see
+[OAuth 2](#oauth-2)). Use a credential that can only
 read; it is encrypted and not returned. Do not put credentials in the
-definition, query, or body. Changing the origin or authentication mode requires
-entering the credential again. The connector uses public HTTPS only, blocks
+definition, query, or body. Changing the origin, authentication mode or OAuth
+token path or grant requires entering the credential again. The connector uses public HTTPS only, blocks
 private destinations even in local mode, and never follows redirects.
 REST connections need Foundry Pro or Max on Helix Cloud.
 
@@ -180,8 +181,8 @@ Configure numbered returns in a separate connection:
 GET is the default. Use `REPORT_POST` only for documented query-only root
 endpoints, with a read-only credential: Foundry cannot infer the semantics
 of an arbitrary server's POST. It sends a fixed JSON object, not scripts
-or executable expressions. No other methods, OAuth, or request signing
-are supported.
+or executable expressions. No other methods or request signing are
+supported.
 
 This report follows [Plausible Stats API v2](https://plausible.io/docs/stats-api).
 Set `timezone` to the site's reporting timezone. Use one connection per
@@ -253,3 +254,22 @@ test met no parent row to read the child table by: correct the definition.
 
 Errors name the field of the definition to fix, never the values it or the
 source holds.
+
+## OAuth 2
+
+For APIs that issue short-lived access tokens, set `auth` to `oauth2` and
+name the token endpoint, which must be on the origin in `url`:
+
+```json
+"auth": "oauth2",
+"token": { "path": "/v1/token", "grant": "client_credentials", "scope": "orders returns" }
+```
+
+The credential is `client_id:client_secret` for `client_credentials` and
+`client_id:client_secret:refresh_token` for `refresh_token`; the client ID and
+secret must not contain a colon. The client is sent
+in the form body, or as HTTP basic authentication with `"client_auth": "basic"`.
+A sync renews the token before it expires, and once when a read answers 401.
+Providers that replace the refresh token on every use are not supported, and
+interactive consent is not part of the connector: obtain the refresh token
+from the provider. A refresh token that expires has to be entered again.
