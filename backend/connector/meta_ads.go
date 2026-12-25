@@ -1223,14 +1223,6 @@ func (c *metaAdsClient) report(ctx context.Context, account string, r metaAdsRep
 	for day := from; !day.After(to); day = day.AddDate(0, 0, chunk) {
 		queue = append(queue, &metaAdsJob{from: day, to: slices.MinFunc([]time.Time{day.AddDate(0, 0, chunk-1), to}, time.Time.Compare)})
 	}
-	// A read cut short names the days it was on.
-	named := func(job *metaAdsJob, err error) error {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("meta ads %s of act_%s, %s to %s: %w", r.name, account,
-				job.from.Format(time.DateOnly), job.to.Format(time.DateOnly), err)
-		}
-		return err
-	}
 	for len(queue) > 0 {
 		batch := queue[:min(len(queue), metaAdsJobsAtOnce)]
 		queue = queue[len(batch):]
@@ -1247,7 +1239,7 @@ func (c *metaAdsClient) report(ctx context.Context, account string, r metaAdsRep
 			if err != nil {
 				jobs, err := c.retry(r, job, err, account)
 				if err != nil {
-					return named(job, err)
+					return err
 				}
 				again = append(again, jobs...)
 				continue
@@ -1265,7 +1257,7 @@ func (c *metaAdsClient) report(ctx context.Context, account string, r metaAdsRep
 			case err != nil && (r.products || r.option != ""):
 				return c.optionRefusal(err, account, r)
 			case err != nil:
-				return named(job, c.accountRefusal(err, account, "the insights of "))
+				return c.accountRefusal(err, account, "the insights of ")
 			}
 		}
 		queue = append(again, queue...)

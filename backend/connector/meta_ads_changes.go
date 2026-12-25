@@ -40,27 +40,6 @@ func metaAdsCursorAt(tables []Table, accounts []metaAdsAccount, s MetaAdsSetting
 	return json.Marshal(c)
 }
 
-// Keeps the insights tables, which change reads read again, but not catalog
-// product insights, which they never do.
-func (k *metaAdsKind) Keeps(table string) bool {
-	r, ok := metaAdsReportOf(table)
-	return ok && !r.products
-}
-
-// Resume keeps the day of the first attempt's cursor, so the next change
-// read reaches back to it, as long as the accounts and history start are the
-// same.
-func (k *metaAdsKind) Resume(began, now json.RawMessage) (json.RawMessage, bool) {
-	var first, next metaAdsCursor
-	if json.Unmarshal(began, &first) != nil || json.Unmarshal(now, &next) != nil ||
-		first.HistoryStart != next.HistoryStart || !slices.Equal(first.Accounts, next.Accounts) {
-		return nil, false
-	}
-	next.Since = first.Since
-	cursor, err := json.Marshal(next)
-	return cursor, err == nil
-}
-
 // Capture follows the insights tables by date; the object tables are small,
 // and Meta lists no changes to them, so they are read in full.
 func (k *metaAdsKind) Capture(_ Source, table string) Capture {
