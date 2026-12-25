@@ -88,11 +88,15 @@ REST connections need Foundry Pro or Max on Helix Cloud.
 - For offset pages set `pagination.offset_param` and `total_rows`; the
   offset is the number of rows read so far. Set the page size in `query`.
 - For linked pages set `pagination.next_link` to the response path of the next
-  page's URL, or of a list of `{"rel", "href"}` links whose `rel` is `next`.
+  page's URL, or of a list of `{"rel", "href"}` links, of which the one whose
+  `rel` is `next`, or a list holding `next`, in upper or lower case, is
+  followed. A `rel` that is neither text nor a list of texts fails the read.
   A missing, empty or `null` link ends the read (a `next` entry in a list must
   have a non-empty `href`), so a mistyped `next_link`
   path ends it after the first page and counts as success unless `total_rows`
-  is set. The link must stay on the same origin and path; only its query is
+  is set. Testing the connection warns when a table's first page has no field
+  there and `total_rows` isn't set: ignore it if that page is the only one.
+  The link must stay on the same origin and path; only its query is
   followed. A link that gives a parameter of the definition's `query`
   another value fails the read.
 - `total_rows` optionally reads a response path containing the exact

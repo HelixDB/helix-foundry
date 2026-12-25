@@ -860,6 +860,18 @@ func TestRESTFollowsOffsetAndLinkedPages(t *testing.T) {
 		{"link list", `"pagination":{"next_link":"links"}`,
 			map[string]string{"": `{"data":[{"id":1}],"links":[{"rel":"self","href":"/rows"},{"rel":"next","href":"/rows?cursor=b"}]}`,
 				"cursor=b": `{"data":[{"id":2}],"links":[]}`}, 2, ""},
+		{"a list of relations", `"pagination":{"next_link":"links"}`,
+			map[string]string{"": `{"data":[{"id":1}],"links":[{"rel":[],"href":"/"},{"rel":["self"],"href":"/rows"},{"rel":["page","next"],"href":"/rows?cursor=b"}]}`,
+				"cursor=b": `{"data":[{"id":2}],"links":[{"rel":["prev"],"href":"/rows"}]}`}, 2, ""},
+		{"a relation in another case", `"pagination":{"next_link":"links"}`,
+			map[string]string{"": `{"data":[{"id":1}],"links":[{"rel":"Next","href":"/rows?cursor=b"}]}`,
+				"cursor=b": `{"data":[{"id":2}],"links":[{"rel":["NEXT"],"href":"/rows?cursor=c"}]}`, "cursor=c": `{"data":[{"id":3}],"links":[]}`}, 3, ""},
+		{"a relation that is a number", `"pagination":{"next_link":"links"}`,
+			map[string]string{"": `{"data":[{"id":1}],"links":[{"rel":1,"href":"/rows?cursor=b"}]}`}, 1, "next_link"},
+		{"a relation that is null", `"pagination":{"next_link":"links"}`,
+			map[string]string{"": `{"data":[{"id":1}],"links":[{"rel":null,"href":"/rows?cursor=b"}]}`}, 1, "next_link"},
+		{"a list of relations with an object", `"pagination":{"next_link":"links"}`,
+			map[string]string{"": `{"data":[{"id":1}],"links":[{"rel":[{"name":"next"}],"href":"/rows?cursor=b"}]}`}, 1, "next_link"},
 		{"other origin", `"pagination":{"next_link":"next"}`,
 			map[string]string{"": `{"data":[{"id":1}],"next":"https://elsewhere.example/rows?cursor=b"}`}, 1, "next_link"},
 		{"other path", `"pagination":{"next_link":"next"}`,
@@ -896,6 +908,44 @@ func TestRESTFollowsOffsetAndLinkedPages(t *testing.T) {
 			err = r.walk(t.Context(), s.Root, s.Root.Path, func(restRow) error { rows++; return nil })
 			if rows != tc.rows || (tc.want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("rows = %d, err = %v", rows, err)
+			}
+		})
+	}
+}
+
+// A first page without the field next_link names may be the last or the path
+// mistyped, so a test takes it and says so, for either table.
+func TestRESTDiscoveryWarnsOfNoNextLink(t *testing.T) {
+	const linked = `"pagination":{"next_link":"links.next"}`
+	for _, tc := range []struct {
+		name, body, root, child string
+		want                    []string
+	}{
+		{"no field", `{"data":[{"id":1}],"links":{"nxt":"/rows?page=2"}}`, linked, "", []string{"table rows has no field where next_link says"}},
+		{"nor what holds it", `{"data":[{"id":1}]}`, linked, "", []string{"table rows has no field where next_link says"}},
+		{"in either table", `{"data":[{"id":1}]}`, linked, linked, []string{"table rows has", "table lines has"}},
+		{"in the child alone", `{"data":[{"id":1}]}`, `"query":{}`, linked, []string{"table lines has"}},
+		{"null", `{"data":[{"id":1}],"links":{"next":null}}`, linked, linked, nil},
+		{"empty", `{"data":[{"id":1}],"links":{"next":""}}`, linked, "", nil},
+		{"a list without a next", `{"data":[{"id":1}],"links":{"next":[{"rel":"self","href":"/rows"}]}}`, linked, "", nil},
+		{"a link", `{"data":[{"id":1}],"links":{"next":"/rows?page=2"}}`, linked, "", nil},
+		{"a total that says it is all", `{"data":[{"id":1}],"total":1}`, linked + `,"total_rows":"total"`, "", nil},
+		{"no linked pages", `{"data":[{"id":1}]}`, `"query":{}`, "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			definition := `"root":{"name":"rows","path":"/rows","rows":"data","key":["id"],` + tc.root + `}`
+			if tc.child != "" {
+				definition += `,"child":{"name":"lines","path":"/rows/{id}/lines","rows":"data","key":["id"],` + tc.child + `}`
+			}
+			kind, src := restPageSource(t, tc.body, definition)
+			d, err := kind.Discover(t.Context(), src)
+			if err != nil || len(d.Warnings) != len(tc.want) {
+				t.Fatalf("Discover = %q, %v, want %q", d.Warnings, err, tc.want)
+			}
+			for i, want := range tc.want {
+				if !strings.Contains(d.Warnings[i], want) || strings.Contains(d.Warnings[i], "nxt") {
+					t.Errorf("warning %q, want %q", d.Warnings[i], want)
+				}
 			}
 		})
 	}

@@ -566,18 +566,21 @@ func (k *restKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 			return Discovery{}, err
 		}
 	}
+	warnings := page.unlinkedWarnings(s.Root.Name)
 	if parent != nil && s.Child != nil {
 		target, err := restChildPath(*s.Child, s.Root.Key, parent)
 		if err != nil {
 			return Discovery{}, err
 		}
-		if _, err := r.page(ctx, *s.Child, target, 1, nil, func(row restRow) error {
+		page, err := r.page(ctx, *s.Child, target, 1, nil, func(row restRow) error {
 			return row.withParent(s.Root.Key, parent)
-		}); err != nil {
+		})
+		if err != nil {
 			return Discovery{}, err
 		}
+		warnings = append(warnings, page.unlinkedWarnings(s.Child.Name)...)
 	}
-	return Discovery{Tables: r.withFields(tables)}, nil
+	return Discovery{Tables: r.withFields(tables), Warnings: warnings}, nil
 }
 
 func (*restKind) Streams(Source) []Stream { return nil }
@@ -998,6 +1001,19 @@ type restPage struct {
 	more       bool
 	totalRows  int
 	totalPages int
+	// unlinked is a page without the field next_link names, with no total to
+	// say whether it is the last or the path is mistyped.
+	unlinked bool
+}
+
+// unlinkedWarnings are a test's of the first page of table: many APIs leave the
+// link out of a last page, so a sync takes one without it as the whole table.
+func (p restPage) unlinkedWarnings(table string) []string {
+	if !p.unlinked {
+		return nil
+	}
+	return []string{"the first page of REST table " + table + " has no field where next_link says, so a sync would store that page as the whole table; " +
+		"if there are more pages, correct the path, and set total_rows if the API gives a total, so a short read fails"}
 }
 
 // page asks for one page and gives emit its rows one at a time, so a page
@@ -1259,6 +1275,7 @@ func (r *restRead) pagination(page *restPage, s restStream, at map[string]gjson.
 			return r.misfit(s.Name, "gave a next_link that is not a link to the next page of the same path on this origin")
 		}
 		page.more, page.cursor = next != nil, next
+		page.unlinked = s.TotalRows == "" && !at[p.NextLink].Exists()
 	case p != nil && p.PageParam != "":
 		echo := restCount(at[p.PagePath])
 		page.totalPages = restCount(at[p.TotalPages])
@@ -1305,19 +1322,23 @@ func (r *restRead) pagination(page *restPage, s restStream, at map[string]gjson.
 }
 
 // nextLink reads the query of the next page from a link, or from a list of
-// {rel, href} links. No link ends the read. Only the query is followed: the
-// credential goes to the definition's origin and path alone.
+// {rel, href} links, a rel being one relation or a list of them, in any case.
+// No link ends the read. Only the query is followed: the credential goes to
+// the definition's origin and path alone.
 func (r *restRead) nextLink(value gjson.Result, path string) (url.Values, bool) {
 	if value.IsArray() {
 		list := value.Array()
 		value = gjson.Result{}
 		for _, link := range list {
 			// A list of anything else, or a next without its href, is not the end.
-			rel := link.Get("rel")
-			if !rel.Exists() {
+			rels := []gjson.Result{link.Get("rel")}
+			if rels[0].IsArray() {
+				rels = rels[0].Array()
+			}
+			if slices.ContainsFunc(rels, func(rel gjson.Result) bool { return rel.Type != gjson.String }) {
 				return nil, false
 			}
-			if rel.Str == "next" {
+			if slices.ContainsFunc(rels, func(rel gjson.Result) bool { return strings.EqualFold(rel.Str, "next") }) {
 				if value = link.Get("href"); value.Str == "" {
 					return nil, false
 				}
