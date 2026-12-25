@@ -867,6 +867,9 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 			return nil, err
 		}
 		req.Header.Set("Accept", "application/json")
+		// Some APIs' firewalls refuse Go's own name as a bot's, with the 403
+		// a rejected credential gets.
+		req.Header.Set("User-Agent", "Helix Foundry")
 		if method == http.MethodPost {
 			req.Header.Set("Content-Type", "application/json")
 			readOnly(req)

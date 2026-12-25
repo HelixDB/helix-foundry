@@ -439,7 +439,7 @@ func TestGoogleChanges(t *testing.T) {
 		row := got.rows["files"][0]
 		if fmt.Sprint(row) != fmt.Sprint(map[string]any{"file_id": "doc1", "name": "File doc1", "mime_type": googleDocType, "drive_id": nil,
 			"parent_id": nil, "folder_path": nil, "owner_email": "ada@acme.com", "last_modifying_user_email": nil, "created_at": nil,
-			"modified_at": "2026-10-29T08:00:00Z", "size": nil, "md5_checksum": nil, "web_view_link": "https://docs.google.com/document/d/doc1/edit", "shared": false, "starred": false}) {
+			"modified_at": "2026-10-29T08:00:00Z", "size": nil, "md5_checksum": nil, "document_exclusion": nil, "web_view_link": "https://docs.google.com/document/d/doc1/edit", "shared": false, "starred": false}) {
 			t.Fatalf("row = %v", row)
 		}
 		if len(got.puts) != 2 || got.puts[1].ExternalID != "doc1" || !strings.HasPrefix(got.puts[1].Version, "1|2026-10-29T08:00:00Z|43|") ||

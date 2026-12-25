@@ -161,7 +161,8 @@ var googleTranscriptsStream = Stream{Name: "transcripts", Table: "files", Title:
 var googlePDFsStream = Stream{Name: "pdfs", Table: "files", Title: "PDFs", Format: PDF,
 	Description: "Each PDF of at most 3 MiB that the connection's user can open and download in Drive, as the file itself: " +
 		"its text is read once, page by page, as an uploaded PDF's is (up to 150 pages). A scan with no text layer, or an " +
-		"encrypted or damaged PDF, is kept but has no text to read."}
+		"encrypted or damaged PDF, is kept but has no text to read. A larger PDF gets no document, and its files row " +
+		"says too_large in document_exclusion."}
 
 var (
 	// errUnreadable is an API the connection can't read; its refusal's
@@ -955,6 +956,8 @@ func googleOffice(f map[string]any) bool {
 // MD5 of the file's bytes, which Drive keeps for files with content of
 // their own (a PDF, an upload): null for a folder or a Google Doc, Sheet
 // or Slides file, so files with the same bytes share it wherever they are.
+// document_exclusion is too_large for a transcript or PDF over its cap,
+// which gets no document, and null otherwise.
 func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *googleDoc, error) {
 	owner, _ := firstOf(f["owners"]).(map[string]any)
 	modifier, _ := f["lastModifyingUser"].(map[string]any)
@@ -971,6 +974,7 @@ func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *g
 		"last_modifying_user_email": googleEmail(modifier["emailAddress"]), "created_at": googleTime(f["createdTime"]),
 		"modified_at": googleTime(f["modifiedTime"]), "size": size, "md5_checksum": md5,
 		"web_view_link": f["webViewLink"], "shared": f["shared"] == true, "starred": f["starred"] == true,
+		"document_exclusion": nil,
 	}
 	doc := &googleDoc{id: id}
 	switch {
@@ -1003,9 +1007,13 @@ func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *g
 	sizeBytes, _ := strconv.ParseInt(listed, 10, 64)
 	doc.mimeType, _ = f["mimeType"].(string)
 	doc.size = sizeBytes
+	tooLarge := doc.stream == googleTranscriptsStream.Name && sizeBytes > googleTranscriptMaxBytes ||
+		doc.stream == googlePDFsStream.Name && sizeBytes > googlePDFMaxBytes
+	if tooLarge {
+		row["document_exclusion"] = "too_large"
+	}
 	if capabilities, _ := f["capabilities"].(map[string]any); capabilities["canDownload"] == false ||
-		doc.stream == googleTranscriptsStream.Name && sizeBytes > googleTranscriptMaxBytes ||
-		doc.stream == googlePDFsStream.Name && (sizeBytes < 1 || sizeBytes > googlePDFMaxBytes) {
+		tooLarge || doc.stream == googlePDFsStream.Name && sizeBytes < 1 {
 		doc.withheld = true
 		return row, doc, nil
 	}
