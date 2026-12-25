@@ -132,7 +132,10 @@ type restWindow struct {
 	Column        string `json:"column"`
 	Timezone      string `json:"timezone,omitempty"`
 	CompletedDays bool   `json:"completed_days,omitempty"`
-	location      *time.Location
+	// HistoryStart makes every sync read from this date on, days at a time.
+	HistoryStart string `json:"history_start,omitempty"`
+	history      time.Time
+	location     *time.Location
 }
 
 type restKind struct{ http *http.Client }
@@ -214,6 +217,12 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 		}
 		if s.Child != nil && len(s.Root.Key) != 1 {
 			return s, invalid("REST windows with a child table require a single parent key column")
+		}
+		if w.HistoryStart != "" {
+			w.history, err = time.Parse(time.DateOnly, w.HistoryStart)
+			if err != nil || !w.history.Before(w.today()) || !slices.Contains(s.Root.Key, w.Column) {
+				return s, invalid("set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key")
+			}
 		}
 	}
 	return s, nil
@@ -529,12 +538,26 @@ func (k *restKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 	r := k.read(src, s)
 	r.testing = true
 	var parent restRow
-	page, err := r.page(ctx, s.Root, s.Root.Path, 1, nil, func(row restRow) error {
-		if parent == nil {
-			parent = row
+	probe := func() (restPage, error) {
+		return r.page(ctx, s.Root, s.Root.Path, 1, nil, func(row restRow) error {
+			if parent == nil {
+				parent = row
+			}
+			return r.checkDate(row)
+		})
+	}
+	page, err := probe()
+	// The newest rows of a history may lie in any of its parts.
+	if w := s.Window; w != nil && w.HistoryStart != "" {
+		for err == nil && page.rows == 0 && !page.more && r.from.After(w.history) {
+			r.to = r.from
+			if r.from = r.to.AddDate(0, 0, -w.Days); r.from.Before(w.history) {
+				r.from = w.history
+			}
+			page, err = probe()
 		}
-		return r.checkDate(row)
-	})
+		page.totalRows = -1
+	}
 	if err != nil {
 		return Discovery{}, err
 	}
@@ -582,7 +605,8 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 		child = writers[s.Child.Name]
 	}
 	r := k.read(src, s)
-	if s.Window != nil {
+	// A read with a history_start holds all there is, so it keeps no older row.
+	if s.Window != nil && s.Window.HistoryStart == "" {
 		if root != nil {
 			if err := keepUnwrittenBefore(root, r.from, s.Window.Column); err != nil {
 				return nil, err
@@ -611,7 +635,7 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 		key  restRow
 	}
 	var parents []parentRow
-	err = r.walk(ctx, s.Root, s.Root.Path, func(row restRow) error {
+	err = r.walkRoot(ctx, func(row restRow) error {
 		if err := r.checkDate(row); err != nil {
 			return err
 		}
@@ -640,13 +664,45 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 	if err != nil {
 		return nil, err
 	}
+	// A child that asks for a range has rows in any part of a history. With one
+	// bound or none it is asked once, over all of it: parts would repeat rows.
+	history := s.Window != nil && s.Window.HistoryStart != ""
+	sliced := history && s.Child != nil && s.Child.ranged()
+	end := r.to
+	if history && !sliced {
+		r.from = s.Window.history
+	}
 	for _, parent := range parents {
-		if err := r.walk(ctx, *s.Child, parent.path, func(item restRow) error {
-			if err := item.withParent(s.Root.Key, parent.key); err != nil {
-				return err
-			}
-			return writeRESTRow(child, item)
-		}); err != nil {
+		// The keys of this parent's rows, across the parts.
+		seen := map[[16]byte]bool{}
+		walk := func() error {
+			return r.walk(ctx, *s.Child, parent.path, func(item restRow) error {
+				if sliced {
+					values := make(map[string]any, len(s.Child.Key))
+					for _, column := range s.Child.Key {
+						values[column] = item[column]
+					}
+					key, err := snapshot.KeyHash(s.Child.Key, values)
+					if err != nil {
+						return invalid("REST response has an invalid key")
+					}
+					if seen[key] {
+						return restChanged(s.Child.Name, "it repeats a row key")
+					}
+					seen[key] = true
+				}
+				if err := item.withParent(s.Root.Key, parent.key); err != nil {
+					return err
+				}
+				return writeRESTRow(child, item)
+			})
+		}
+		if sliced {
+			err = r.parts(end, walk)
+		} else {
+			err = walk()
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -706,6 +762,8 @@ type restRead struct {
 	from, to time.Time
 	// budget is how many more pages the read may ask for.
 	budget int
+	// sliced is a read of a history in parts, any of which may hold no rows.
+	sliced bool
 	// testing is a test's read, which judges the definition (misfit).
 	testing bool
 	// fields holds the names the rows of each table of plain objects held
@@ -743,7 +801,7 @@ func restBudgetExhausted() error {
 // none), so an API that hides every row from a credential can't empty the
 // tables.
 func (r *restRead) checkEmpty(total int) error {
-	if total == 0 || r.settings.AllowEmpty {
+	if total == 0 || r.sliced || r.settings.AllowEmpty {
 		return nil
 	}
 	return refused(nil, "REST table %s came back with no rows; Helix keeps the last read and will read it again. Check the credential's read scope, or set allow_empty in the definition if no rows is a real answer", r.settings.Root.Name)
@@ -775,16 +833,31 @@ func (k *restKind) read(src Source, s restSettings) restRead {
 		r.budget = restPageBudget
 	}
 	if s.Window != nil {
-		y, m, d := time.Now().In(s.Window.location).Date()
-		// Store calendar labels at UTC midnight, like the snapshot writer's
-		// date-only columns. The timezone picks the dates, not the instants.
-		r.to = time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-		if !s.Window.CompletedDays {
-			r.to = r.to.AddDate(0, 0, 1)
-		}
+		r.to = s.Window.end()
 		r.from = r.to.AddDate(0, 0, -s.Window.Days)
+		// A history holds nothing older, and an API may refuse to be asked.
+		if s.Window.HistoryStart != "" && r.from.Before(s.Window.history) {
+			r.from = s.Window.history
+		}
 	}
 	return r
+}
+
+// today is the calendar date in the window's timezone, stored at UTC midnight
+// like the snapshot writer's date-only columns: the timezone picks the dates,
+// not the instants.
+func (w *restWindow) today() time.Time {
+	y, m, d := time.Now().In(w.location).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+// end is the day after the last one a read asks for now.
+func (w *restWindow) end() time.Time {
+	end := w.today()
+	if !w.CompletedDays {
+		end = end.AddDate(0, 0, 1)
+	}
+	return end
 }
 
 // checkDate checks a root row's date under a window: the read keeps older
@@ -806,6 +879,56 @@ func (r *restRead) checkDate(row restRow) error {
 		return restAgain(r.settings.Root.Name, "has a row dated outside the window it was asked for")
 	}
 	return nil
+}
+
+// walkRoot walks the root: at once, or from history_start on in parts of at
+// most the window's days.
+func (r *restRead) walkRoot(ctx context.Context, emit func(restRow) error) error {
+	s := r.settings
+	if s.Window == nil || s.Window.HistoryStart == "" {
+		return r.walk(ctx, s.Root, s.Root.Path, emit)
+	}
+	rows, end := 0, r.to
+	r.sliced = true
+	if err := r.parts(end, func() error {
+		return r.walk(ctx, s.Root, s.Root.Path, func(row restRow) error {
+			rows++
+			return emit(row)
+		})
+	}); err != nil {
+		return err
+	}
+	r.sliced = false
+	if rows == 0 {
+		return r.checkEmpty(-1)
+	}
+	return nil
+}
+
+// parts calls read for each span of at most window.days days from
+// history_start up to end.
+func (r *restRead) parts(end time.Time, read func() error) error {
+	w := r.settings.Window
+	for start := w.history; start.Before(end); start = r.to {
+		r.from, r.to = start, start.AddDate(0, 0, w.Days)
+		if r.to.After(end) {
+			r.to = end
+		}
+		if err := read(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ranged says whether a stream's request holds both window bounds.
+func (s restStream) ranged() bool {
+	var bounds restBounds
+	for _, value := range s.Query {
+		bounds.string(value)
+	}
+	bounds.body(s.Body)
+	return bounds.foundFrom && bounds.foundTo
 }
 
 func (r *restRead) walk(ctx context.Context, stream restStream, path string, emit func(restRow) error) error {
