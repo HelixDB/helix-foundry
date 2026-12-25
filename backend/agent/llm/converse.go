@@ -234,12 +234,13 @@ func (m *converseModel) stream(ctx context.Context, r Request) iter.Seq2[Chunk, 
 		}
 		reason := StopEnd
 		switch {
+		case stop == "content_filtered" || stop == "guardrail_intervened":
+			// Whatever it holds: a call it was writing isn't one to run.
+			reason = StopRefusal
 		case called || stop == "tool_use":
 			reason = StopToolUse
 		case stop == "max_tokens":
 			reason = StopMaxTokens
-		case stop == "content_filtered" || stop == "guardrail_intervened":
-			reason = StopRefusal
 		case stop == "model_context_window_exceeded":
 			reason = StopContext
 		}

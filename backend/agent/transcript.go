@@ -18,6 +18,11 @@ const earlierResult = "[An earlier result, left out to save room: call the tool 
 // notRun answers a tool call whose attempt stopped before running it.
 const notRun = "[Not run: the turn stopped before this call ran.]"
 
+// Declined is what a turn says when its model declines (StopRefused), in place
+// of anything of that reply: the words the site and Slack have for that end,
+// which they then show once.
+const Declined = "The model declined to answer."
+
 // saidNothing stands in the transcript for a reply that says nothing
 // (saysNothing), and sayMore, after it, asks the model once more; saidUnread
 // and callAgain do where the reply held a tool call whose input wasn't JSON.

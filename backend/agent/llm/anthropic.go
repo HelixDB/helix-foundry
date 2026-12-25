@@ -115,7 +115,11 @@ func (m *anthropicModel) stream(ctx context.Context, r Request) iter.Seq2[Chunk,
 		if !yield(usage(), nil) {
 			return
 		}
-		yield(Stop{Reason: anthropicStop(message.StopReason)}, nil)
+		stop := Stop{Reason: anthropicStop(message.StopReason)}
+		if stop.Reason == StopRefusal {
+			stop.Refusal = anthropicRefusal(message.StopDetails.Category)
+		}
+		yield(stop, nil)
 	}
 }
 
@@ -205,6 +209,16 @@ func anthropicStop(reason anthropic.StopReason) StopReason {
 		return StopContext
 	default:
 		return StopEnd
+	}
+}
+
+// anthropicRefusal is the category the API gives a refusal, which may be null.
+func anthropicRefusal(category anthropic.RefusalStopDetailsCategory) Refusal {
+	switch known := Refusal(category); known {
+	case "", RefusalCyber, RefusalBio, RefusalFrontierLLM, RefusalReasoningExtraction, RefusalGeneralHarms:
+		return known
+	default:
+		return RefusalOther
 	}
 }
 

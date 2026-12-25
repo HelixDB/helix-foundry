@@ -10,6 +10,7 @@
 package foundryagentworker
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -260,6 +261,9 @@ func (t *Task) process(ctx context.Context, turn *model.FoundryAgentTurn) {
 	stopRenewing()
 	steps.Add(float64(a.Steps))
 	spend.Add(float64(a.Spend.USDMicros))
+	if err == nil && a.Stop == agent.StopRefused {
+		refusals.WithLabelValues(cmp.Or(string(a.Refusal), "none")).Inc()
+	}
 	spent := model.FoundryAgentTurnOutcome{Spend: a.Spend, Steps: a.Steps}
 	switch {
 	case lost.get() || errors.Is(err, agent.ErrLost):

@@ -171,8 +171,28 @@ const (
 	StopContext StopReason = "context"
 )
 
-// Stop ends a stream.
-type Stop struct{ Reason StopReason }
+// Refusal is the policy a provider named for a reply its model declined
+// (StopRefusal): a closed set, its category alone, never the provider's words;
+// empty where it named none.
+type Refusal string
+
+const (
+	RefusalCyber               Refusal = "cyber"
+	RefusalBio                 Refusal = "bio"
+	RefusalFrontierLLM         Refusal = "frontier_llm"
+	RefusalReasoningExtraction Refusal = "reasoning_extraction"
+	RefusalGeneralHarms        Refusal = "general_harms"
+	// RefusalOther is a category this build doesn't know.
+	RefusalOther Refusal = "other"
+)
+
+// Stop ends a stream. Refusal is set with StopRefusal alone. What a stream
+// that ends so yielded before it is part of a reply its model didn't finish:
+// nothing of it is kept, run or sent back.
+type Stop struct {
+	Reason  StopReason
+	Refusal Refusal
+}
 
 func (Text) block()       {}
 func (Image) block()      {}

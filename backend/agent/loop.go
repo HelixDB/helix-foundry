@@ -178,6 +178,9 @@ type Attempt struct {
 	Steps int
 	// Stop is why the turn ended; empty for an attempt that failed.
 	Stop StopReason
+	// Refusal is the category the provider gave the reply its model declined
+	// (StopRefused), if any: for the log and the metric, never the person.
+	Refusal llm.Refusal
 }
 
 // Reach is how much of its workspace a turn acts on, read each attempt
@@ -802,6 +805,8 @@ func (t *turnRun) loop(ctx context.Context) error {
 		if last := t.all[len(t.all)-1]; last.turnID == t.turn.ID && last.msg.Role == llm.Assistant {
 			uses := toolUses(last.msg)
 			switch {
+			case slices.Equal(last.msg.Content, []llm.Block{llm.Text{Text: Declined}}):
+				return t.finish(ctx, StopRefused)
 			case len(uses) > 0:
 				if err := t.runTools(ctx, uses); err != nil {
 					return err
@@ -855,6 +860,9 @@ func (t *turnRun) loop(ctx context.Context) error {
 		answer, stop, dropped, streamed, err := t.call(ctx, messages, room)
 		if err != nil {
 			return err
+		}
+		if stop == StopRefused {
+			return t.refused(ctx, streamed)
 		}
 		empty := saysNothing(answer)
 		if !empty {
@@ -1002,7 +1010,7 @@ func (t *turnRun) call(ctx context.Context, messages []llm.Message, room int) (l
 			case llm.StopMaxTokens:
 				stop = StopMaxTokens
 			case llm.StopRefusal:
-				stop = StopRefused
+				stop, t.out.Refusal = StopRefused, c.Refusal
 			case llm.StopContext:
 				stop = StopContext
 			}
@@ -1019,6 +1027,22 @@ func (t *turnRun) call(ctx context.Context, messages []llm.Message, room int) (l
 		})
 	}
 	return answer, stop, dropped, streamed, nil
+}
+
+// refused ends the turn on a reply the model declined to finish. Nothing of
+// that reply is kept or run: it broke off, maybe within a call's input or its
+// thinking, and its providers say to discard it. The turn's last word is
+// Foundry's own (Declined), which replaces what of the reply was shown live.
+func (t *turnRun) refused(ctx context.Context, streamed bool) error {
+	log.From(ctx).Warn("the model declined a call of the turn", "turn", t.turn.ID, "step", t.step(), "category", cmp.Or(string(t.out.Refusal), "none given"))
+	word := llm.Message{Role: llm.Assistant, Content: []llm.Block{llm.Text{Text: Declined}}}
+	if err := t.commit(ctx, word, word); err != nil {
+		return err
+	}
+	if err := t.said(ctx, word, streamed); err != nil {
+		return err
+	}
+	return t.finish(ctx, StopRefused)
 }
 
 // said shows the person the text of the step's answer, as it is final, and

@@ -180,6 +180,8 @@ func TestConverseStopsAndFailures(t *testing.T) {
 		"length": {frames: []frame{event("messageStop", `{"stopReason":"max_tokens"}`), event("metadata", `{"usage":{"inputTokens":1,"outputTokens":1}}`)}, stop: StopMaxTokens},
 		"guarded": {frames: []frame{event("messageStop", `{"stopReason":"guardrail_intervened"}`), event("metadata", `{"usage":{"inputTokens":1,"outputTokens":1}}`)},
 			stop: StopRefusal},
+		"guarded in a call": {frames: []frame{event("contentBlockStart", `{"contentBlockIndex":0,"start":{"toolUse":{"toolUseId":"t","name":"run"}}}`),
+			event("messageStop", `{"stopReason":"content_filtered"}`), event("metadata", `{"usage":{"inputTokens":1,"outputTokens":1}}`)}, stop: StopRefusal},
 		"window": {frames: []frame{event("messageStop", `{"stopReason":"model_context_window_exceeded"}`), event("metadata", `{"usage":{"inputTokens":1,"outputTokens":1}}`)},
 			stop: StopContext},
 		"throttled":  {frames: []frame{event("messageStart", `{}`), {"exception", "throttlingException", `{"message":"Too many tokens"}`}}, fail: ErrRateLimited, words: "Too many tokens"},
