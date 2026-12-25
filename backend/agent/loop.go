@@ -583,7 +583,7 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 	if err != nil {
 		return out, &Failure{Message: "The thread's transcript can't be read", Permanent: true, Err: err}
 	}
-	t.all = all
+	t.all = asStored(all, turn.ID)
 	if t.tools, err = modelTools(offered); err != nil {
 		return out, err
 	}
@@ -812,7 +812,7 @@ func (t *turnRun) loop(ctx context.Context) error {
 				return t.finish(ctx, StopAnswered)
 			}
 			// An older worker kept a reply that says nothing, then stopped.
-			if err := t.askAgain(ctx); err != nil {
+			if err := t.askAgain(ctx, false); err != nil {
 				return err
 			}
 		}
@@ -874,8 +874,8 @@ func (t *turnRun) loop(ctx context.Context) error {
 				return err
 			}
 		}
-		if empty && stop == StopAnswered && len(dropped) == 0 && !t.reported() {
-			if err := t.askAgain(ctx); err != nil {
+		if empty && stop == StopAnswered && !t.reported() {
+			if err := t.askAgain(ctx, len(dropped) > 0); err != nil {
 				return err
 			}
 			continue
@@ -886,18 +886,24 @@ func (t *turnRun) loop(ctx context.Context) error {
 	}
 }
 
-// askAgain asks the model to speak after a reply that says nothing, once: a
-// second such reply in a row fails the turn, saying so. The asking is kept in
-// the transcript, so an attempt after this one's worker stopped counts it.
-func (t *turnRun) askAgain(ctx context.Context) error {
-	ask := llm.Message{Role: llm.User, Content: []llm.Block{llm.Text{Text: sayMore}}}
-	if last := t.all[len(t.all)-1]; last.turnID == t.turn.ID && slices.Equal(last.msg.Content, ask.Content) {
-		return &Failure{Message: "The model replied twice without saying anything. Ask again, or choose another model.", Permanent: true}
+// askAgain asks the model to speak after a reply that says nothing, or holds
+// but a call that can't be read (unread), once: a second such reply in a row
+// fails the turn, saying so. The asking is kept in the transcript, so an
+// attempt after this one's worker stopped counts it.
+func (t *turnRun) askAgain(ctx context.Context, unread bool) error {
+	said, note, failed := saidNothing, sayMore, "The model replied twice without saying anything."
+	if unread {
+		said, note, failed = saidUnread, callAgain, "The model replied twice without saying anything: its tool call couldn't be read."
 	}
+	if last := t.all[len(t.all)-1]; last.turnID == t.turn.ID && last.msg.Role == llm.User &&
+		(slices.Equal(last.msg.Content, []llm.Block{llm.Text{Text: sayMore}}) || slices.Equal(last.msg.Content, []llm.Block{llm.Text{Text: callAgain}})) {
+		return &Failure{Message: failed + " Ask again, or choose another model.", Permanent: true}
+	}
+	ask := llm.Message{Role: llm.User, Content: []llm.Block{llm.Text{Text: note}}}
 	// One write, so an attempt that resumes never reads the mark as the
 	// turn's last word, and a mark, since some servers want replies between
 	// the person's messages.
-	mark := llm.Message{Role: llm.Assistant, Content: []llm.Block{llm.Text{Text: saidNothing}}}
+	mark := llm.Message{Role: llm.Assistant, Content: []llm.Block{llm.Text{Text: said}}}
 	return t.commit(ctx, mark, mark, ask)
 }
 

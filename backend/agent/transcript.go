@@ -19,8 +19,13 @@ const earlierResult = "[An earlier result, left out to save room: call the tool 
 const notRun = "[Not run: the turn stopped before this call ran.]"
 
 // saidNothing stands in the transcript for a reply that says nothing
-// (saysNothing), and sayMore, after it, asks the model once more.
+// (saysNothing), and sayMore, after it, asks the model once more; saidUnread
+// and callAgain do where the reply held a tool call whose input wasn't JSON.
 const saidNothing = "[My reply had no words and no tool call.]"
+
+const saidUnread = "[My reply had no words, and its tool call's input wasn't valid JSON.]"
+
+const callAgain = "[The input of your last tool call wasn't valid JSON, so it didn't run, and the person saw nothing. Make the call again with valid JSON, or reply now with what you have.]"
 
 const sayMore = "[Your last reply had no words and no tool call, so the person saw nothing. Reply now: say what you found or what you did, or that you can't answer and why, or call the tool you still need.]"
 
@@ -101,7 +106,9 @@ func answers(m llm.Message, uses []llm.ToolUse) bool {
 //  3. a call an earlier attempt or turn left unanswered is answered notRun,
 //     unless it ends the transcript: the loop runs that one;
 //  4. past budget, the oldest turns are left out, whole, but the first
-//     message stays;
+//     message stays, and with them the reasoning of the replies the turn
+//     running wrote before the last of them went: a model may refuse to take
+//     its thinking back after anything but the words it followed;
 //  5. a reply that says nothing (saysNothing) is left out: an older worker
 //     kept some.
 func prompt(all []entry, turnID string, budget int) []llm.Message {
@@ -124,17 +131,33 @@ func prompt(all []entry, turnID string, budget int) []llm.Message {
 			kept = append(kept, entry{turnID: e.turnID, msg: llm.Message{Role: llm.User, Content: results}})
 		}
 	}
-	total := 0
-	for _, e := range kept {
+	// Drop whole turns after the first message, oldest first, never the turn
+	// running: as many as its transcript up to each of its messages takes, so
+	// what each of its replies followed is known.
+	total, gone := 0, 1
+	cut := func() {
+		for total > budget && gone < len(kept) && kept[gone].turnID != turnID {
+			for drop := kept[gone].turnID; gone < len(kept) && kept[gone].turnID == drop; gone++ {
+				total -= estTokens(kept[gone].msg)
+			}
+		}
+	}
+	followed := make([]int, len(kept)) // gone, as each of the turn's replies was written
+	for i, e := range kept {
+		if e.turnID == turnID {
+			cut()
+			followed[i] = gone
+		}
 		total += estTokens(e.msg)
 	}
-	// Drop whole turns after the first message, oldest first, never the turn running.
-	for total > budget && len(kept) > 1 && kept[1].turnID != turnID {
-		drop := kept[1].turnID
-		for len(kept) > 1 && kept[1].turnID == drop {
-			total -= estTokens(kept[1].msg)
-			kept = append(kept[:1], kept[2:]...)
+	cut()
+	if gone > 1 {
+		for i, e := range kept {
+			if e.turnID == turnID && followed[i] != gone {
+				kept[i].msg = unreasoned(e.msg)
+			}
 		}
+		kept = slices.Delete(kept, 1, gone)
 	}
 	out := make([]llm.Message, 0, len(kept))
 	for _, e := range kept {
@@ -153,6 +176,35 @@ func hasResults(m llm.Message) bool {
 		}
 	}
 	return false
+}
+
+// unreasoned is m without its model's reasoning.
+func unreasoned(m llm.Message) llm.Message {
+	return llm.Message{Role: m.Role, Content: slices.DeleteFunc(slices.Clone(m.Content), func(b llm.Block) bool {
+		_, ok := b.(llm.Reasoning)
+		return ok
+	})}
+}
+
+// asStored is all as an attempt of turnID that goes on from it sends it: the
+// replies the turn wrote after a Slack search lose their reasoning, which
+// followed what the search returned, and the transcript keeps its summary
+// alone (slackResultsNotKept).
+func asStored(all []entry, turnID string) []entry {
+	searched := false
+	for i, e := range all {
+		if e.turnID != turnID {
+			continue
+		}
+		if searched {
+			all[i].msg = unreasoned(e.msg)
+		}
+		searched = searched || slices.ContainsFunc(e.msg.Content, func(b llm.Block) bool {
+			r, ok := b.(llm.ToolResult)
+			return ok && strings.HasPrefix(r.Content, slackResultsNotKept)
+		})
+	}
+	return all
 }
 
 // earlier is an earlier turn's message as later turns send it.
