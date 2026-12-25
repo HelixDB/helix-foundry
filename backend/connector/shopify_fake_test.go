@@ -56,7 +56,10 @@ type shopifyStore struct {
 	// throttled answers the next n GraphQL calls THROTTLED.
 	throttled int
 	// reportThrottled answers every ShopifyQL call THROTTLED.
-	reportThrottled   bool
+	reportThrottled bool
+	// reportFails answers every ShopifyQL call with these GraphQL errors, or
+	// HTTP 502 when it is "502".
+	reportFails       string
 	retryAfterSeconds int
 	// restore is the throttle status's restore rate (points a second).
 	restore float64
@@ -217,6 +220,9 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		}
 		if s.reportThrottled {
 			return `{"shopifyqlQuery":null}`, `[{"message":"Throttled","extensions":{"code":"THROTTLED"}}]`
+		}
+		if s.reportFails != "" {
+			return `{"shopifyqlQuery":null}`, s.reportFails
 		}
 		if s.reportParseError {
 			return `{"shopifyqlQuery":{"parseErrors":["unsupported query"],"tableData":null}}`, ""

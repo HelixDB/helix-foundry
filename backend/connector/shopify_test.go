@@ -653,6 +653,44 @@ func TestShopifyAnswers(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a sessions report Shopify gives no answer for fails alone", func(t *testing.T) {
+		noBackoff(t)
+		for _, fails := range []string{"502", `[{"message":"Internal error","extensions":{"code":"INTERNAL_SERVER_ERROR"}}]`, `"unavailable"`} {
+			s := shopifyFullStore(t)
+			s.reportFails, s.scopes = fails, append(slices.Clone(s.scopes), "read_reports")
+			for _, forSync := range []bool{false, true} {
+				src := shopifySource(s)
+				src.ForSync = forSync
+				d, err := shopifyTestKind(t, s).Discover(ctx, src)
+				if err != nil || !slices.Contains(tableNames(d), "orders") || slices.Contains(tableNames(d), "daily_sessions") != forSync ||
+					!forSync && !slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool {
+						return u.Name == "daily_sessions" && strings.HasPrefix(u.Reason, "Shopify ")
+					}) {
+					t.Fatalf("%s, ForSync=%t: %v, %v, %v", fails, forSync, tableNames(d), d.Unavailable, err)
+				}
+			}
+		}
+	})
+	t.Run("a sessions report's writer that fails, or a token refused, is not the report's alone", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.scopes = append(slices.Clone(s.scopes), "read_reports")
+		c, err := shopifyTestKind(t, s).client(shopifySource(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.scopes = s.scopes
+		last := shopifyLastCompleteDay(time.Now())
+		var alone *TableLimitError
+		full := errors.New("disk full")
+		if err := c.sessions(ctx, last.AddDate(0, 0, -1), last, func(string, map[string]any) error { return full }); !errors.Is(err, full) || errors.As(err, &alone) {
+			t.Fatalf("a failed write = %v", err)
+		}
+		s.unauthorized = 1
+		var auth *AuthError
+		if err := c.sessions(ctx, last.AddDate(0, 0, -1), last, func(string, map[string]any) error { return nil }); !errors.As(err, &auth) || errors.As(err, &alone) {
+			t.Fatalf("a refused token = %v", err)
+		}
+	})
 	t.Run("a store that can't be reached", func(t *testing.T) {
 		for _, s := range []*shopifyStore{shopifyFullStore(t), shopifyFullStore(t).clientCredentials()} {
 			k := shopifyTestKind(t, s)

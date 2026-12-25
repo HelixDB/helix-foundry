@@ -16,17 +16,11 @@ func shopifyReportDenied(err error) bool {
 	return errors.As(err, &qe) && (qe.has("ACCESS_DENIED", "") || qe.notApproved())
 }
 
-// Report-specific failures, and a rate limit on the report's own query, fail
-// the table alone. Transport errors fail the read.
+// shopifyReportFailure is a failure of the sessions report alone, which may
+// well be gone at the next read unless Shopify denied the report.
 func shopifyReportFailure(cause error, format string, args ...any) error {
-	reason := fmt.Sprintf(format, args...)
-	return &shopifyReportError{&RefusedError{Message: reason, Err: cause}}
+	return &TableLimitError{Message: fmt.Sprintf(format, args...), Err: cause, Passing: !shopifyReportDenied(cause)}
 }
-
-// shopifyReportError is a failure of the sessions report alone.
-type shopifyReportError struct{ *RefusedError }
-
-func (e *shopifyReportError) Unwrap() error { return e.RefusedError }
 
 func shopifySessionsTable() Table {
 	return Table{
@@ -56,6 +50,9 @@ func (s ShopifySettings) sessionsStart(now time.Time) (time.Time, error) {
 	return start, nil
 }
 
+// sessions writes a row for each day from first to last. Whatever keeps the
+// report from being read is the table's alone (tableAlone); an error of write
+// is not.
 func (c *shopifyClient) sessions(ctx context.Context, first, last time.Time, write func(string, map[string]any) error) error {
 	if !c.granted("read_reports") {
 		return refused(nil, "%s", shopifyLacks("read_reports"))
@@ -104,7 +101,7 @@ func (c *shopifyClient) sessionsWindow(ctx context.Context, from, until time.Tim
 		if errors.As(err, &limit) {
 			return nil, shopifyReportFailure(err, "Shopify's API rate limit kept the daily sessions report from being read; Helix will retry")
 		}
-		return nil, err
+		return nil, tableAlone(ctx, shopifySessions, err)
 	}
 	result := response.ShopifyQL
 	if result != nil && len(result.ParseErrors) != 0 {

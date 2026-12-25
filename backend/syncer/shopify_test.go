@@ -49,8 +49,9 @@ type shopifyFakeStore struct {
 	// lineless are orders an edit took their line out of.
 	lineless map[int]bool
 	// reports grants read_reports; broken fails the sessions report.
-	reports, broken bool
-	reportQueries   int
+	// down answers its history's read with HTTP 400, no answer of the report's.
+	reports, broken, down bool
+	reportQueries         int
 }
 
 // shopifySince is the time a read's filter starts at, zero for none.
@@ -168,6 +169,10 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			fields := strings.Fields(span)
 			first, _ := time.Parse(time.DateOnly, fields[0])
 			last, _ := time.Parse(time.DateOnly, fields[2])
+			if s.down && last.Sub(first) > 48*time.Hour {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			// The report breaks past its discovery probe, in the history's read.
 			for day := first; !day.After(last); day = day.AddDate(0, 0, 1) {
 				if s.broken && last.Sub(first) > 48*time.Hour {
@@ -730,5 +735,16 @@ func TestShopifySessionsFailAlone(t *testing.T) {
 	}
 	if got := f.store.tables["orders"].RowCount; got != 2 {
 		t.Fatalf("orders = %d rows", got)
+	}
+	// So does a report Shopify gives no answer for.
+	s.mu.Lock()
+	s.broken, s.down = false, true
+	s.orders[3] = shopifyObject{"#1003", long}
+	s.mu.Unlock()
+	if _, err := f.syncer.Run(context.Background(), newSync("sync-3")); err == nil || !strings.Contains(err.Error(), "daily_sessions") {
+		t.Fatalf("sync-3 = %v, want the report's failure", err)
+	}
+	if days, orders := f.store.tables["daily_sessions"].RowCount, f.store.tables["orders"].RowCount; days != 40 || orders != 3 {
+		t.Fatalf("daily_sessions = %d rows, orders = %d", days, orders)
 	}
 }

@@ -282,9 +282,9 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			}
 			return err
 		})
-		var unreadable *shopifyReportError
-		if errors.As(err, &unreadable) {
-			reason, passing = unreadable.Message, !shopifyReportDenied(unreadable)
+		var alone *TableLimitError
+		if errors.As(err, &alone) {
+			reason, passing = strings.TrimPrefix(alone.Message, "table "+report.Name+" can't be synced: "), alone.Passing
 		} else if err != nil {
 			return Discovery{}, err
 		}
@@ -444,9 +444,9 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			return tables, err
 		}
 		err = c.sessions(ctx, first, shopifyLastCompleteDay(now), write)
-		var unreadable *shopifyReportError
-		if w, ok := rows[shopifySessions].(TableFailer); ok && errors.As(err, &unreadable) {
-			err = w.FailTable(&TableLimitError{Message: unreadable.Message, Passing: !shopifyReportDenied(unreadable)})
+		var alone *TableLimitError
+		if w, ok := rows[shopifySessions].(TableFailer); ok && errors.As(err, &alone) {
+			err = w.FailTable(alone)
 		}
 		if err != nil {
 			return tables, err
