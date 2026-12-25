@@ -1603,6 +1603,7 @@ const googleObjects = [
       "web_view_link",
       "shared",
       "starred",
+      "document_exclusion",
     ],
     312,
   ),
@@ -1996,7 +1997,8 @@ const googlePdfStream: MockStream = {
   description:
     "Each PDF of at most 3 MiB that the connection's user can open and download in Drive, as the file itself: " +
     "its text is read once, page by page, as an uploaded PDF's is (up to 150 pages). A scan with no text layer, or an " +
-    "encrypted or damaged PDF, is kept but has no text to read.",
+    "encrypted or damaged PDF, is kept but has no text to read. A larger PDF gets no document, and its files row " +
+    "says too_large in document_exclusion.",
   mediaType: "application/pdf",
 };
 
