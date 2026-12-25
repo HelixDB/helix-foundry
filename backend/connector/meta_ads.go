@@ -1748,35 +1748,48 @@ func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.V
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
 		// one slow page must not end a read of hours
-		again := func(err error) bool {
+		again := func(err *error, wait string) bool {
 			var timeout net.Error
 			if waiting || method != http.MethodGet || attempt >= maxRetries || ctx.Err() != nil ||
-				!errors.As(err, &timeout) || !timeout.Timeout() {
+				!errors.As(*err, &timeout) || !timeout.Timeout() {
 				return false
 			}
 			select {
 			case <-ctx.Done():
+				*err = ctx.Err()
 				return false
-			case <-time.After(retryBackoff(attempt, "")):
+			case <-time.After(retryBackoff(attempt, wait)):
 				return true
 			}
 		}
 		res, err := client.Do(req)
 		if err != nil {
-			if again(err) {
+			if again(&err, "") {
 				continue
 			}
 			return nil, refused(err, "could not reach Meta; try again")
 		}
+		regain := c.observe(res.Header)
+		limited := func() error {
+			return refused(&RateLimitError{Until: time.Now().Add(max(regain, metaAdsThrottleWait))},
+				"Meta is rate limiting this app's reads of the ad account; Helix will retry")
+		}
 		out, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
 		res.Body.Close()
 		if err != nil {
-			if again(err) {
+			// the headers may name a limit the lost body would have
+			var wait string
+			if regain > 0 {
+				wait = strconv.Itoa(int(regain.Seconds()))
+				if longWait(ctx, wait) {
+					return nil, limited()
+				}
+			}
+			if again(&err, wait) {
 				continue
 			}
 			return nil, refused(err, "could not read Meta's answer; try again")
 		}
-		regain := c.observe(res.Header)
 		if res.StatusCode < 300 {
 			return out, nil
 		}
@@ -1786,8 +1799,7 @@ func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.V
 		case e.throttled():
 			wait = strconv.Itoa(int(max(regain, metaAdsThrottleWait).Seconds()))
 			if attempt >= maxRetries || longWait(ctx, wait) {
-				return nil, refused(&RateLimitError{Until: time.Now().Add(max(regain, metaAdsThrottleWait))},
-					"Meta is rate limiting this app's reads of the ad account; Helix will retry")
+				return nil, limited()
 			}
 		case e.transient() && attempt < maxRetries:
 		default:
