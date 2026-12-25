@@ -951,6 +951,14 @@ func TestRESTDiscoveryWarnsOfNoNextLink(t *testing.T) {
 	}
 }
 
+// A page without rows says nothing of its next link.
+func TestRESTDiscoveryOfNoRowsWarnsOfNoLink(t *testing.T) {
+	kind, src := restPageSource(t, `{"data":[]}`, `"allow_empty":true,"root":{"name":"rows","path":"/rows","rows":"data","key":["id"],"pagination":{"next_link":"next"}}`)
+	if d, err := kind.Discover(t.Context(), src); err != nil || len(d.Warnings) != 0 {
+		t.Fatalf("Discover = %q, %v", d.Warnings, err)
+	}
+}
+
 func TestRESTRefusesHalfAPaginationMode(t *testing.T) {
 	for _, extra := range []string{
 		`"pagination":{"offset_param":"offset"}`,

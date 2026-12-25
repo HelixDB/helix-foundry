@@ -164,6 +164,7 @@ func TestRESTHistoryDiscoversOlderRows(t *testing.T) {
 type restDays struct {
 	days, asked int
 	takes       time.Duration
+	limit       int // the requests it takes before it answers 429; 0 for any
 }
 
 func (h *restDays) first() string {
@@ -179,6 +180,9 @@ func (h *restDays) RoundTrip(r *http.Request) (*http.Response, error) {
 	case <-r.Context().Done():
 		return nil, r.Context().Err()
 	case <-time.After(h.takes):
+	}
+	if h.limit > 0 && h.asked > h.limit {
+		return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"60"}}, Body: http.NoBody, Request: r}, nil
 	}
 	body := `[]`
 	if r.URL.Query().Get("from") == h.first() {
@@ -252,6 +256,28 @@ func TestRESTHistoryNeedsARequestAPart(t *testing.T) {
 			t.Errorf("request_limit %s: a sync = %v", limit, err)
 		}
 	}
+}
+
+// A source that limits its rate part way through a look back is not refused
+// for it, as one that takes no request at all is.
+func TestRESTHistoryDiscoveryMeetsARateLimit(t *testing.T) {
+	for _, limit := range []int{10, 1} {
+		synctest.Test(t, func(t *testing.T) {
+			kind, src := (&restDays{days: 20, limit: limit}).source("")
+			d, err := kind.Discover(Interactive(t.Context()), src)
+			if err != nil || len(d.Warnings) != 1 || !strings.Contains(d.Warnings[0], "no rows in the newest part of its history") {
+				t.Fatalf("limit %d: Discover = %q, %v", limit, d.Warnings, err)
+			}
+		})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		h := &restDays{days: 20, limit: 1, asked: 1}
+		kind, src := h.source("")
+		var limited *RateLimitError
+		if _, err := kind.Discover(Interactive(t.Context()), src); !errors.As(err, &limited) {
+			t.Fatalf("Discover = %v, want the rate limit", err)
+		}
+	})
 }
 
 // A test its caller gave up on, or ran out of time for, is not one that saw

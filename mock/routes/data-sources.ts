@@ -11184,7 +11184,7 @@ function discoverRest(
     })),
     ...(unseen && {
       warnings: [
-        `REST table ${d.root.name} has no rows in the newest part of its history, all a test has time for; a sync reads from history_start on and checks its rows, and any child table, only then. To test more of it, raise the window's days`,
+        `REST table ${d.root.name} has no rows in the newest part of its history, all this test could read; a sync reads from history_start on and checks its rows, and any child table, only then. To test more of it, raise the window's days`,
       ],
     }),
   };

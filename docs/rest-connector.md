@@ -219,7 +219,7 @@ two parts fails the read. With one bound it is asked once, from
 Testing a history looks for its newest rows part by part, back from today, in
 at most 24 requests and about 30 seconds. If it has read back to
 `history_start` without a row, the connection is refused unless `allow_empty`
-is set. If it stopped before that, the connection is taken with a warning, whatever
+is set. If it stopped before that, or the API limited its rate part way, the connection is taken with a warning, whatever
 `allow_empty` says, since the rows may be older: the first sync reads the whole
 history, checks its rows and the child table only then, and still refuses one
 without a row unless `allow_empty` is set. Raise `days` for a test to look

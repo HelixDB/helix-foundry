@@ -562,7 +562,7 @@ func (k *restKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 	defer stop()
 	page, err := probe(ctx)
 	// The newest rows of a history may lie in any of its parts.
-	unseen := false
+	unseen, looked := false, err == nil
 	if w := s.Window; w != nil && w.HistoryStart != "" {
 		seen := r.from
 		for probes := 1; probes < restHistoryProbes && err == nil && page.rows == 0 && !page.more && seen.After(w.history); probes++ {
@@ -574,7 +574,10 @@ func (k *restKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 				seen = r.from
 			}
 		}
-		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		// Time that ran out, or a source that takes no more requests for now,
+		// ends the look and not the test: earlier parts were read.
+		var limited *RateLimitError
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil || looked && errors.As(err, &limited) {
 			err = nil
 		}
 		page.totalRows = -1
@@ -591,7 +594,7 @@ func (k *restKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 		// it all, and refuses one without a row unless allow_empty takes it.
 		// Refusing here would only have allow_empty set to get past the test,
 		// which ends that refusal too.
-		warnings = append(warnings, "REST table "+s.Root.Name+" has no rows in the newest part of its history, all a test has time for; "+
+		warnings = append(warnings, "REST table "+s.Root.Name+" has no rows in the newest part of its history, all this test could read; "+
 			"a sync reads from history_start on and checks its rows, and any child table, only then. To test more of it, raise the window's days")
 	default:
 		if err := r.checkEmpty(page.totalRows); err != nil {
@@ -1032,7 +1035,7 @@ type restPage struct {
 	more       bool
 	totalRows  int
 	totalPages int
-	// unlinked is a page without the field next_link names, with no total to
+	// unlinked is a page of rows without the field next_link names, with no total to
 	// say whether it is the last or the path is mistyped.
 	unlinked bool
 }
@@ -1306,7 +1309,7 @@ func (r *restRead) pagination(page *restPage, s restStream, at map[string]gjson.
 			return r.misfit(s.Name, "gave a next_link that is not a link to the next page of the same path on this origin")
 		}
 		page.more, page.cursor = next != nil, next
-		page.unlinked = s.TotalRows == "" && !at[p.NextLink].Exists()
+		page.unlinked = page.rows > 0 && s.TotalRows == "" && !at[p.NextLink].Exists()
 	case p != nil && p.PageParam != "":
 		echo := restCount(at[p.PagePath])
 		page.totalPages = restCount(at[p.TotalPages])
