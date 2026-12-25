@@ -136,7 +136,8 @@ export type DefaultEffort = "off" | "low" | "default";
  * a tool call as text when it doesn't, as the backend knows them (llm's
  * claudeThinkingOf).
  */
-const THINKS_UNASKED = /^claude-(opus-5(-5)?|(fable|mythos)-5(-[12])?)(-\d{8})?$/;
+const THINKS_UNASKED =
+  /^claude-(opus-5(-5)?|(fable|mythos)-5(-[12])?)(-\d{8})?$/;
 
 /** A model a Founder message may pick, as the composer offers it. */
 export type FounderModel = {
