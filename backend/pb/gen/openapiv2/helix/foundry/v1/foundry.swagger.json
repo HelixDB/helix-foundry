@@ -19129,7 +19129,7 @@
         },
         "driveFolders": {
           "$ref": "#/definitions/v1GoogleDriveFolders",
-          "description": "The Drive folders whose files are read, with every folder under them;\nunset reads every file the user can open. It scopes the files table and\nthe Docs, transcripts and PDFs made of it, not Calendar or the\nDirectory."
+          "description": "The Drive folders whose files are read, with every folder under them;\nunset reads every file the user can open. It scopes the files table and\nthe documents made of it, not Calendar or the\nDirectory."
         }
       },
       "description": "GoogleWorkspaceConnectorConfig reads Drive, Calendar and the Directory\nas one Workspace user, through a service account with domain-wide\ndelegation."

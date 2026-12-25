@@ -247,7 +247,7 @@ func googleChangeFile(id, mimeType, modified, version, extra string) string {
 }
 
 // googleCursorHead opens a cursor taken under googleSource's settings.
-const googleCursorHead = `{"subject":"ada@acme.com","event_days":90,`
+const googleCursorHead = `{"version":1,"subject":"ada@acme.com","event_days":90,`
 
 func TestGoogleChanges(t *testing.T) {
 	ctx := context.Background()
@@ -400,7 +400,7 @@ func TestGoogleChanges(t *testing.T) {
 			// drv9, which the user is not in, changed: no file of it is read.
 			"": {
 				"100": `{"changes":[{"changeType":"file","fileId":"doc1","file":` + edited + `},
-					{"changeType":"file","fileId":"sheet1","file":` + googleChangeFile("sheet1", "application/vnd.google-apps.spreadsheet",
+					{"changeType":"file","fileId":"sheet1","file":` + googleChangeFile("sheet1", "application/vnd.google-apps.presentation",
 					"2026-10-29T08:00:00Z", "10", `,"trashed":true`) + `},
 					{"changeType":"drive","driveId":"drv9","drive":{"id":"drv9","name":"Legal"}}],"nextPageToken":"100b"}`,
 				"100b": `{"changes":[{"changeType":"file","fileId":"fold1","removed":true},
@@ -476,7 +476,7 @@ func TestGoogleChanges(t *testing.T) {
 	t.Run("takes a file's last change in a feed", func(t *testing.T) {
 		routes := unchanged()
 		sheet := func(id string) string {
-			return `{"fileId":"` + id + `","file":` + googleChangeFile(id, "application/vnd.google-apps.spreadsheet", "2026-10-29T08:00:00Z", "10", "") + `}`
+			return `{"fileId":"` + id + `","file":` + googleChangeFile(id, "application/vnd.google-apps.presentation", "2026-10-29T08:00:00Z", "10", "") + `}`
 		}
 		routes["/drive/v3/changes"] = googleFeedRoute(t, map[string]map[string]string{
 			"": {"100": `{"changes":[` + sheet("sheet1") + `,{"fileId":"sheet2","removed":true}],"nextPageToken":"100b"}`,
@@ -625,6 +625,24 @@ func TestGoogleChanges(t *testing.T) {
 		got, _ := changes(t, &googleWorkspace{routes: routes}, []Table{{Name: "files"}}, cursor, nil)
 		if fmt.Sprint(got.log) != "[upsert files doc1]" || len(got.puts) != 0 || len(got.drops) != 0 {
 			t.Fatalf("log = %v, puts = %v, drops = %v", got.log, got.puts, got.drops)
+		}
+	})
+	t.Run("downloads a changed Excel file, and skips every Sheet Drive fails to export", func(t *testing.T) {
+		noBackoff(t)
+		routes := unchanged()
+		feed := []string{`{"fileId":"book","file":` + googleChangeFile("book", googleExcelType, "2026-10-20T08:00:00Z", "43", `,"size":"900"`) + `}`}
+		for _, id := range []string{"sheet1", "sheet2", "sheet3", "sheet4"} {
+			feed = append(feed, `{"fileId":"`+id+`","file":`+googleChangeFile(id, googleSheetType, "2026-10-29T08:00:00Z", "43", "")+`}`)
+			routes["/drive/v3/files/"+id+"/export"] = func(*http.Request) (int, string) { return http.StatusBadGateway, `` }
+		}
+		routes["/drive/v3/changes"] = googleFeedRoute(t, map[string]map[string]string{
+			"":     {"100": `{"changes":[` + strings.Join(feed, ",") + `],"newStartPageToken":"101"}`},
+			"drv1": {"200": `{"newStartPageToken":"201"}`}})
+		book := officeZip(t, officeBook(`<c t="inlineStr"><is><t>edited</t></is></c>`, nil))
+		routes["/drive/v3/files/book"] = func(*http.Request) (int, string) { return http.StatusOK, book }
+		got, _ := changes(t, &googleWorkspace{routes: routes}, []Table{{Name: "files"}}, cursor, map[string]string{"office book": "1|old", "office sheet1": "1|old"})
+		if len(got.puts) != 1 || got.puts[0].ExternalID != "book" || !strings.Contains(string(got.puts[0].Text), "edited") || len(got.drops) != 0 {
+			t.Fatalf("puts = %v, drops = %v", got.puts, got.drops)
 		}
 	})
 	// Drive refuses a token it no longer takes with a 400 naming the parameter.
@@ -937,7 +955,7 @@ func TestGoogleChanges(t *testing.T) {
 	t.Run("stops at the writer's error", func(t *testing.T) {
 		routes := unchanged()
 		routes["/drive/v3/changes"] = googleFeedRoute(t, map[string]map[string]string{
-			"": {"100": `{"changes":[{"fileId":"sheet1","file":` + googleChangeFile("sheet1", "application/vnd.google-apps.spreadsheet",
+			"": {"100": `{"changes":[{"fileId":"sheet1","file":` + googleChangeFile("sheet1", "application/vnd.google-apps.presentation",
 				"2026-10-29T08:00:00Z", "10", "") + `},{"fileId":"fold1","removed":true}],"newStartPageToken":"101"}`},
 			"drv1": {"200": `{"changes":[{"fileId":"deck1","removed":true}],"newStartPageToken":"201"}`}})
 		routes["/calendar/v3/calendars/ada@acme.com/events"] = googleEventFeed(t, 90, adaChanges)
@@ -962,7 +980,7 @@ func TestGoogleChanges(t *testing.T) {
 	})
 	// A settings change can race a sync queued before it.
 	t.Run("starts over on a cursor taken as another user or for another window", func(t *testing.T) {
-		for _, settings := range []string{`{"subject":"grace@acme.com","event_days":90}`, `{"subject":"ada@acme.com","event_days":30}`} {
+		for _, settings := range []string{`{"version":1,"subject":"grace@acme.com","event_days":90}`, `{"version":1,"subject":"ada@acme.com","event_days":30}`} {
 			other := src
 			other.Settings = json.RawMessage(settings)
 			w := &googleWorkspace{routes: unchanged()}
@@ -1013,7 +1031,7 @@ func TestGoogleChanges(t *testing.T) {
 func TestGoogleFolderChanges(t *testing.T) {
 	ctx := context.Background()
 	src := googleScoped("top")
-	const head = `{"subject":"ada@acme.com","event_days":90,"drive_folders":{"folder_ids":["top"]},`
+	const head = `{"version":1,"subject":"ada@acme.com","event_days":90,"drive_folders":{"folder_ids":["top"]},`
 	const fresh = head + `"files":{"user":"500","drives":{"drv1":"600"},"kept":["deep","sub","top"]},"events":null}`
 	cursor := json.RawMessage(head + `"files":{"user":"100","drives":{"drv1":"200"},"kept":["deep","sub","top"]},"events":null}`)
 	files := []Table{{Name: "files"}}
@@ -1094,7 +1112,7 @@ func TestGoogleFolderChanges(t *testing.T) {
 			// Shared with the user without a parent they can read.
 			change("docShared", googleDocType, "", ""),
 		}, ",")
-		w := &googleWorkspace{routes: routes(t, user, change("sheetC", "application/vnd.google-apps.spreadsheet", "contracts", ""))}
+		w := &googleWorkspace{routes: routes(t, user, change("sheetC", "application/vnd.google-apps.presentation", "contracts", ""))}
 		got, next := read(t, w, cursor, map[string]string{"pdfs pdfDeep": "1|old"})
 		want := "[upsert files docTop delete files pdfDeep delete files docNew delete files docShared delete files sheetC]"
 		if fmt.Sprint(got.log) != want || len(got.resets) != 0 {
@@ -1146,7 +1164,7 @@ func TestGoogleFolderChanges(t *testing.T) {
 			// Other, with its Doc, moved into Deep.
 			change("other", googleFolderType, "deep", ""),
 			// A Sheet new in Other, kept from then on.
-			change("sheetOther", "application/vnd.google-apps.spreadsheet", "other", ""),
+			change("sheetOther", "application/vnd.google-apps.presentation", "other", ""),
 		}, ",")
 		w := &googleWorkspace{routes: routes(t, user, "")}
 		got, next := read(t, w, cursor, nil)

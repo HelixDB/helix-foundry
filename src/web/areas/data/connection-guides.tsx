@@ -1105,8 +1105,8 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       <li>
         Paste the JSON key below, and an admin’s email as Acts as. Foundry reads
         Drive and Calendar as that user, and each Google Doc, meeting transcript
-        (.vtt file) and PDF (up to 3 MiB) they can open and download becomes a
-        document.
+        (.vtt file), PDF (up to 3 MiB), Google Sheet, Excel and Word file (up to
+        10 MiB) they can open and download becomes a document.
       </li>
       <li>
         To read only a shared drive, skip domain-wide delegation: add the
@@ -2673,7 +2673,8 @@ const signInGuides: Record<SignInKind, (installUrl?: string) => ReactNode> = {
         Click <strong>Connect with Google</strong> and allow Helix Foundry to
         read your Drive and Calendar. Signed in, it reads as you: the files and
         calendars you can see, and each Google Doc, meeting transcript (.vtt
-        file) and PDF (up to 3 MiB) you can open becomes a document.
+        file), PDF (up to 3 MiB), Google Sheet, Excel and Word file (up to 10
+        MiB) you can open and download becomes a document.
       </li>
       <li>
         The directory of your organization’s people needs an admin to sign in;
@@ -3306,8 +3307,8 @@ const providerGuides: Record<
         <strong>
           {form.kind === "postgres" ? "PostgreSQL" : "MYSQL/Aurora"}
         </strong>{" "}
-        and Source <strong>Custom</strong>, then <strong>Save rules</strong>
-        . Allow <HelixAddresses cidr />
+        and Source <strong>Custom</strong>, then <strong>Save rules</strong>.
+        Allow <HelixAddresses cidr />
       </li>
       <li>
         RDS signs its certificates with Amazon’s RDS CA. Download{" "}
