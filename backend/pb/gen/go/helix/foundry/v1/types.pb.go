@@ -4964,7 +4964,7 @@ type GoogleWorkspaceConnectorConfig struct {
 	EventDays int32 `protobuf:"varint,3,opt,name=event_days,json=eventDays,proto3" json:"event_days,omitempty"`
 	// The Drive folders whose files are read, with every folder under them;
 	// unset reads every file the user can open. It scopes the files table and
-	// the Docs, transcripts and PDFs made of it, not Calendar or the
+	// the documents made of it, not Calendar or the
 	// Directory.
 	DriveFolders *GoogleDriveFolders `protobuf:"bytes,4,opt,name=drive_folders,json=driveFolders,proto3" json:"drive_folders,omitempty"`
 }
@@ -30263,8 +30263,9 @@ type RESTConnectorConfig struct {
 	// A non-secret JSON definition (origin, auth mode, root table, optional
 	// child and date window). See the REST API connector guide.
 	DefinitionJson string `protobuf:"bytes,1,opt,name=definition_json,json=definitionJson,proto3" json:"definition_json,omitempty"`
-	// A read-only bearer token, basic username:password or OAuth 2
-	// client_id:client_secret, with :refresh_token for that grant. Write-only.
+	// A read-only bearer token, basic username:password, signing key:secret or
+	// OAuth 2 client_id:client_secret, with :refresh_token for that grant.
+	// Write-only.
 	Credential string `protobuf:"bytes,2,opt,name=credential,proto3" json:"credential,omitempty"`
 }
 

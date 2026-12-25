@@ -302,7 +302,7 @@ message GoogleWorkspaceConnectorConfig {
   int32 event_days = 3;
   // The Drive folders whose files are read, with every folder under them;
   // unset reads every file the user can open. It scopes the files table and
-  // the Docs, transcripts and PDFs made of it, not Calendar or the
+  // the documents made of it, not Calendar or the
   // Directory.
   GoogleDriveFolders drive_folders = 4;
 }
@@ -5776,7 +5776,8 @@ message RESTConnectorConfig {
   // A non-secret JSON definition (origin, auth mode, root table, optional
   // child and date window). See the REST API connector guide.
   string definition_json = 1;
-  // A read-only bearer token, basic username:password or OAuth 2
-  // client_id:client_secret, with :refresh_token for that grant. Write-only.
+  // A read-only bearer token, basic username:password, signing key:secret or
+  // OAuth 2 client_id:client_secret, with :refresh_token for that grant.
+  // Write-only.
   string credential = 2;
 }

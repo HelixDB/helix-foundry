@@ -3,8 +3,9 @@
 Use **Connectors → REST API** when there is no dedicated connector for a JSON
 API. On the Foundry API, send `config.rest.definitionJson` (the JSON below
 as a string) and `config.rest.credential` separately. Set `auth` to `bearer`
-for a token, `basic` for `username:password` or `oauth2` (see
-[OAuth 2](#oauth-2)). Use a credential that can only
+for a token, `basic` for `username:password`, `oauth2` (see
+[OAuth 2](#oauth-2)) or `hmac_sha256` (see
+[Signed requests](#signed-requests)). Use a credential that can only
 read; it is encrypted and not returned. Do not put credentials in the
 definition, query, or body. Changing the origin, authentication mode or OAuth
 token path or grant requires entering the credential again. The connector uses public HTTPS only, blocks
@@ -185,8 +186,7 @@ Configure numbered returns in a separate connection:
 GET is the default. Use `REPORT_POST` only for documented query-only root
 endpoints, with a read-only credential: Foundry cannot infer the semantics
 of an arbitrary server's POST. It sends a fixed JSON object, not scripts
-or executable expressions. No other methods or request signing are
-supported.
+or executable expressions. No other methods are supported.
 
 This report follows [Plausible Stats API v2](https://plausible.io/docs/stats-api).
 Set `timezone` to the site's reporting timezone. Use one connection per
@@ -305,3 +305,23 @@ provider's answer, so testing the connection has used the token by the time it
 is refused, and it may no longer work anywhere else. Get a new one from the
 provider for whatever else needs it, and never share one refresh token between
 Helix and another tool: whichever uses it first can end it for the other.
+
+## Signed requests
+
+For APIs that take an HMAC-SHA256 signature of each request, set `auth` to
+`hmac_sha256`, enter the credential as `key:secret` and name the headers:
+
+```json
+"auth": "hmac_sha256",
+"signature": {
+  "key_header": "Shop-Client-Key",
+  "timestamp_header": "Shop-Timestamp",
+  "signature_header": "Shop-Signature"
+}
+```
+
+The signature is the hex HMAC-SHA256, keyed by the secret, of the method, the
+full URL, the body (empty for GET) and the Unix time in seconds, joined by
+newlines, as the
+[Kaufland Seller API](https://sellerapi.kaufland.com/?page=rest-api) defines
+it. Other signing schemes are not supported.
