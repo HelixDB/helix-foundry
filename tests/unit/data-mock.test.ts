@@ -2218,7 +2218,12 @@ describe("testing and creating", () => {
       [prefix, word + "x".repeat(28 - word.length) + "4f2a"].join("_");
     const token = (word = "") => secret(word, "shp" + "at");
     const app = (word = "", shop = "acme") => ({
-      shopify: { shop, clientId: "abc123", apiKey: secret(word) },
+      shopify: {
+        shop,
+        clientId: "abc123",
+        apiKey: secret(word),
+        historyStart: "2025-01-01",
+      },
     });
     const domain =
       "enter the store's myshopify.com domain, such as acme.myshopify.com (Settings › Domains), not a custom domain";
@@ -2288,12 +2293,22 @@ describe("testing and creating", () => {
         shop: " https://admin.shopify.com/store/Acme/orders ",
         clientId: " abc123 ",
         apiKey: ` ${secret()}\n`,
+        historyStart: " 2025-01-01 ",
       },
     });
     expect(all.config).toEqual({
-      shopify: { shop: "acme.myshopify.com", clientId: "abc123", apiKey: "" },
+      shopify: {
+        shop: "acme.myshopify.com",
+        clientId: "abc123",
+        apiKey: "",
+        historyStart: "2025-01-01",
+      },
     });
-    expect(all.discovery.unavailable ?? []).toEqual([]);
+    expect(all.discovery.unavailable).toEqual([
+      expect.stringContaining(
+        "daily_sessions: the app lacks the read_reports scope",
+      ),
+    ]);
     expect(all.discovery.warnings ?? []).toEqual([]);
     expect(Object.keys(keys(all))).toEqual([
       "shop",
@@ -2333,7 +2348,12 @@ describe("testing and creating", () => {
       tested({ shopify: { shop: "acme.myshopify.com", apiKey: token() } })
         .config,
     ).toEqual({
-      shopify: { shop: "acme.myshopify.com", clientId: "", apiKey: "" },
+      shopify: {
+        shop: "acme.myshopify.com",
+        clientId: "",
+        apiKey: "",
+        historyStart: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      },
     });
 
     const lacking = (word: string) =>
@@ -2342,7 +2362,9 @@ describe("testing and creating", () => {
       );
     // Without read_all_orders the order tables are read, and the test warns
     // that Shopify gives only 60 days of them.
-    expect(lacking("noall")).toEqual([]);
+    expect(lacking("noall")).toEqual(["daily_sessions"]);
+    expect(keys(tested(app("withreports"))).daily_sessions).toBe("day");
+    expect(lacking("withreports-noprotected")).toContain("daily_sessions");
     expect(tested(app("noall")).discovery.warnings).toEqual([
       expect.stringContaining("only the orders of the last 60 days"),
     ]);
@@ -2357,6 +2379,7 @@ describe("testing and creating", () => {
       "inventory_levels",
       "payouts",
       "balance_transactions",
+      "daily_sessions",
     ]);
     expect(tested(app("noscope")).discovery.unavailable).toContain(
       "payouts: the app lacks the read_shopify_payments_payouts scope: add it to the app's version in the Dev Dashboard, release it, and approve it on the store",
@@ -2372,11 +2395,15 @@ describe("testing and creating", () => {
       "returns",
       "return_lines",
       "customers",
+      "daily_sessions",
     ]);
     expect(tested(app("nopayments")).discovery.unavailable).toEqual([
       "payouts: the store doesn't use Shopify Payments",
       "balance_transactions: the store doesn't use Shopify Payments",
       "disputes: the store doesn't use Shopify Payments",
+      expect.stringContaining(
+        "daily_sessions: the app lacks the read_reports scope",
+      ),
     ]);
     // A table it can't read takes the links to it away.
     expect(links(tested(app("noprotected")), "balance_transactions")).toEqual([
@@ -2399,7 +2426,12 @@ describe("testing and creating", () => {
     const c = create(app(), "Shopify", GLOBEX);
     expect(c.secretHint).toBe("shpss…4f2a");
     expect(c.config).toEqual({
-      shopify: { shop: "acme.myshopify.com", clientId: "abc123", apiKey: "" },
+      shopify: {
+        shop: "acme.myshopify.com",
+        clientId: "abc123",
+        apiKey: "",
+        historyStart: "2025-01-01",
+      },
     });
     syncOf(c.id, GLOBEX);
     vi.advanceTimersByTime(3000);

@@ -805,6 +805,9 @@ message ShopifyConnectorConfig {
   // The Dev Dashboard app's Client secret when client_id is set, else the
   // custom app's Admin API access token (shpat_…); write-only.
   string api_key = 3;
+  // First UTC day of daily_sessions, YYYY-MM-DD. Blank defaults to two years
+  // before the day the connector is saved. It does not bound other tables.
+  string history_start = 4;
 }
 
 // KlaviyoConnectorConfig reads a Klaviyo account with a private API key: its
