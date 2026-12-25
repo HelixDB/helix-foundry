@@ -40,6 +40,17 @@ const (
 	googleWordTableDepth = 16
 	// googleWordColumns is the most columns a table in a Word file has.
 	googleWordColumns = 63
+	// googleSheetRetries is how often a Sheet's export is tried again after a
+	// 5xx: one Drive can't make fails each time, after minutes.
+	googleSheetRetries = 1
+	// googleSheetStalled is how long a read spends on Sheets Drive fails to
+	// export before it asks for each one left once, for at most
+	// googleSheetHurriedTimeout: the others still get their turn. Past
+	// googleSheetGivenUp it asks for no more, so that Sheets' exports alone
+	// being down leaves the read time for everything else.
+	googleSheetStalled        = 10 * time.Minute
+	googleSheetGivenUp        = 30 * time.Minute
+	googleSheetHurriedTimeout = 20 * time.Second
 	// googleSheetColumns is the most columns a sheet can have.
 	googleSheetColumns = 16384
 )
@@ -80,7 +91,7 @@ func (e *googleExporter) officeContent(ctx context.Context, doc googleDoc) (cont
 	var body []byte
 	switch {
 	case doc.mimeType == googleSheetType:
-		body, err = e.c.exportSheet(ctx, doc.id)
+		body, err = e.c.exportSheet(ctx, doc.id, e.stalled >= googleSheetStalled)
 		if errors.Is(err, errExportTooLarge) {
 			return "", "the spreadsheet is over Drive's 10 MB export limit", nil
 		}
@@ -98,12 +109,14 @@ func (e *googleExporter) officeContent(ctx context.Context, doc googleDoc) (cont
 	z, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
 	if err == nil {
 		if doc.mimeType == googleWordType {
-			err = wordText(z, out)
+			err = wordText(ctx, z, out)
 		} else {
-			err = sheetText(z, out)
+			err = sheetText(ctx, z, out)
 		}
 	}
 	switch {
+	case ctx.Err() != nil: // the read ended, which says nothing of the file
+		return "", "", ctx.Err()
 	case errors.Is(err, errOfficeHeld):
 		return "", "the file has more sheets, strings or styles than are read", nil
 	case errors.Is(err, errOfficeFull):
@@ -136,9 +149,11 @@ func (o *officeOutput) write(s string) error {
 // officeFile is an Excel or Word file being read: its parts and how many more
 // bytes of them may be unpacked, counted over all of them.
 type officeFile struct {
-	z    *zip.Reader
+	ctx  context.Context // ends the reading of a part
 	left int64
 	kept int
+	// names are the file's parts by name in lower case.
+	names map[string]*zip.File
 }
 
 // keep counts an entry held until the file is read, and its strings.
@@ -153,13 +168,66 @@ func (o *officeFile) keep(s ...string) error {
 	return nil
 }
 
-func newOfficeFile(z *zip.Reader) *officeFile {
-	return &officeFile{z: z, left: googleOfficePartMaxBytes}
+func newOfficeFile(ctx context.Context, z *zip.Reader) *officeFile {
+	names := make(map[string]*zip.File, len(z.File))
+	for _, f := range z.File {
+		names[strings.ToLower(officeSlashes(f.Name))] = f
+	}
+	return &officeFile{ctx: ctx, left: googleOfficePartMaxBytes, names: names}
 }
 
-// part calls each for every token of a part.
+// officeSlashes is a part's name as Office takes it, with either slash.
+func officeSlashes(name string) string { return strings.ReplaceAll(name, `\`, "/") }
+
+// relationships calls each for every relationship of the part name, with the
+// part it targets.
+func (o *officeFile) relationships(name string, each func(id, kind, target string) error) error {
+	dir, base := path.Split(name)
+	return o.part(dir+"_rels/"+base+".rels", func(_ *xml.Decoder, token xml.Token) error {
+		t, ok := token.(xml.StartElement)
+		if !ok || t.Name.Local != "Relationship" {
+			return nil
+		}
+		target := officeSlashes(officeAttr(t, "Target"))
+		if !strings.HasPrefix(target, "/") {
+			target = "/" + dir + target
+		}
+		return each(officeAttr(t, "Id"), officeAttr(t, "Type"), strings.TrimPrefix(path.Clean(target), "/"))
+	})
+}
+
+// main is the part that holds the document, as the file names it: some
+// programs write it elsewhere than usual, where Office does.
+func (o *officeFile) main(usual string) (string, error) {
+	name := usual
+	err := o.relationships("", func(_, kind, target string) error {
+		if strings.HasSuffix(kind, "/officeDocument") {
+			name = target
+		}
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	return name, err
+}
+
+func officeAttr(t xml.StartElement, name string) string {
+	for _, a := range t.Attr {
+		if a.Name.Local == name {
+			return a.Value
+		}
+	}
+	return ""
+}
+
+// part calls each for every token of a part, whose name's case is no matter.
 func (o *officeFile) part(name string, each func(*xml.Decoder, xml.Token) error) error {
-	f, err := o.z.Open(name)
+	entry := o.names[strings.ToLower(name)]
+	if entry == nil {
+		return fmt.Errorf("google: the file has no part %s: %w", name, fs.ErrNotExist)
+	}
+	f, err := entry.Open()
 	if err != nil {
 		return err
 	}
@@ -167,7 +235,7 @@ func (o *officeFile) part(name string, each func(*xml.Decoder, xml.Token) error)
 	limited := &io.LimitedReader{R: f, N: o.left + 1} // the byte past the limit tells it was passed
 	defer func() { o.left = max(0, limited.N-1) }()
 	reader := &tokenReader{r: bufio.NewReader(limited)}
-	d := xml.NewTokenDecoder(&shallowXML{d: xml.NewDecoder(reader), r: reader})
+	d := xml.NewTokenDecoder(&shallowXML{ctx: o.ctx, d: xml.NewDecoder(reader), r: reader})
 	for {
 		token, err := d.Token()
 		if limited.N <= 0 {
@@ -186,8 +254,9 @@ func (o *officeFile) part(name string, each func(*xml.Decoder, xml.Token) error)
 }
 
 // shallowXML fails elements nested past googleXMLDepth, which the decoder
-// would otherwise keep a stack of.
+// would otherwise keep a stack of, and every token once ctx ends.
 type shallowXML struct {
+	ctx   context.Context
 	d     *xml.Decoder
 	r     *tokenReader
 	depth int
@@ -218,6 +287,9 @@ func (t *tokenReader) Read(p []byte) (int, error) {
 }
 
 func (s *shallowXML) Token() (xml.Token, error) {
+	if err := s.ctx.Err(); err != nil {
+		return nil, err
+	}
 	s.r.read = 0
 	token, err := s.d.Token()
 	switch token.(type) {
@@ -232,12 +304,17 @@ func (s *shallowXML) Token() (xml.Token, error) {
 }
 
 // wordText writes a paragraph a line, and a table row's cells on one line.
-func wordText(z *zip.Reader, out *officeOutput) error {
+func wordText(ctx context.Context, z *zip.Reader, out *officeOutput) error {
+	file := newOfficeFile(ctx, z)
+	document, err := file.main("word/document.xml")
+	if err != nil {
+		return err
+	}
 	var rows [][]string // the cells of the open rows, a nested table's last
 	var outer []string  // the text of the open cells around the current one
 	var line strings.Builder
 	var spans []int // the columns each open cell takes beyond its first
-	return newOfficeFile(z).part("word/document.xml", func(d *xml.Decoder, token xml.Token) error {
+	return file.part(document, func(d *xml.Decoder, token xml.Token) error {
 		switch t := token.(type) {
 		case xml.StartElement:
 			switch t.Name.Local {
@@ -373,32 +450,29 @@ type officeCell struct {
 }
 
 // sheetText writes every sheet under its name, a row a line.
-func sheetText(z *zip.Reader, out *officeOutput) error {
+func sheetText(ctx context.Context, z *zip.Reader, out *officeOutput) error {
+	file := newOfficeFile(ctx, z)
+	workbook, err := file.main("xl/workbook.xml")
+	if err != nil {
+		return err
+	}
 	var sheets [][2]string // name, relation id
 	epoch := time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
 	targets := map[string]string{}
-	stringsPart, stylesPart := "xl/sharedStrings.xml", "xl/styles.xml"
+	stringsPart, stylesPart := path.Join(path.Dir(workbook), "sharedStrings.xml"), path.Join(path.Dir(workbook), "styles.xml")
 	var shared []string
 	formats := map[int]string{}
-	var styles []int // a cell style's number format
-	file := newOfficeFile(z)
-	attr := func(t xml.StartElement, name string) string {
-		for _, a := range t.Attr {
-			if a.Name.Local == name {
-				return a.Value
-			}
-		}
-		return ""
-	}
-	if err := file.part("xl/workbook.xml", func(_ *xml.Decoder, token xml.Token) error {
+	var styles []int               // a cell style's number format
+	shows := map[int]officeShows{} // a number format's, once a cell has it
+	if err := file.part(workbook, func(_ *xml.Decoder, token xml.Token) error {
 		if t, ok := token.(xml.StartElement); ok {
 			switch t.Name.Local {
 			case "sheet":
-				name, id := attr(t, "name"), attr(t, "id")
+				name, id := officeAttr(t, "name"), officeAttr(t, "id")
 				sheets = append(sheets, [2]string{name, id})
 				return file.keep(name, id)
 			case "workbookPr":
-				if v := attr(t, "date1904"); v == "1" || v == "true" {
+				if v := officeAttr(t, "date1904"); v == "1" || v == "true" {
 					epoch = time.Date(1904, 1, 1, 0, 0, 0, 0, time.UTC)
 				}
 			}
@@ -407,28 +481,20 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 	}); err != nil {
 		return err
 	}
-	if err := file.part("xl/_rels/workbook.xml.rels", func(_ *xml.Decoder, token xml.Token) error {
-		if t, ok := token.(xml.StartElement); ok && t.Name.Local == "Relationship" {
-			target := attr(t, "Target")
-			if !strings.HasPrefix(target, "/") {
-				target = path.Join("xl", target)
-			}
-			id, target := attr(t, "Id"), strings.TrimPrefix(target, "/")
-			targets[id] = target
-			switch kind := attr(t, "Type"); {
-			case strings.HasSuffix(kind, "/sharedStrings"):
-				stringsPart = target
-			case strings.HasSuffix(kind, "/styles"):
-				stylesPart = target
-			}
-			return file.keep(id, target)
+	if err := file.relationships(workbook, func(id, kind, target string) error {
+		targets[id] = target
+		switch {
+		case strings.HasSuffix(kind, "/sharedStrings"):
+			stringsPart = target
+		case strings.HasSuffix(kind, "/styles"):
+			stylesPart = target
 		}
-		return nil
+		return file.keep(id, target)
 	}); err != nil {
 		return err
 	}
 	// A workbook without strings or styles has neither part.
-	err := file.part(stringsPart, func(d *xml.Decoder, token xml.Token) error {
+	err = file.part(stringsPart, func(d *xml.Decoder, token xml.Token) error {
 		t, ok := token.(xml.StartElement)
 		if !ok || t.Name.Local != "si" {
 			return nil
@@ -448,10 +514,10 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 	err = file.part(stylesPart, func(_ *xml.Decoder, token xml.Token) error {
 		switch t := token.(type) {
 		case xml.StartElement:
-			id, _ := strconv.Atoi(attr(t, "numFmtId"))
+			id, _ := strconv.Atoi(officeAttr(t, "numFmtId"))
 			switch t.Name.Local {
 			case "numFmt":
-				formats[id] = attr(t, "formatCode")
+				formats[id] = officeAttr(t, "formatCode")
 				return file.keep(formats[id])
 			case "cellXfs":
 				inCellStyles = true
@@ -490,11 +556,16 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 			if err != nil || c.Style < 0 || c.Style >= len(styles) || n < 0 || n > 2958465 {
 				break
 			}
-			if officeElapsed(styles[c.Style], formats) {
+			show, known := shows[styles[c.Style]]
+			if !known {
+				show = officeShowsOf(styles[c.Style], formats)
+				shows[styles[c.Style]] = show
+			}
+			if show.elapsed {
 				s := int64(math.Round(n * 86400))
 				return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
 			}
-			if !officeDate(styles[c.Style], formats) {
+			if !show.date {
 				break
 			}
 			days, part := math.Modf(n)
@@ -512,7 +583,7 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 				date = at.AddDate(0, 0, 1).Format(time.DateOnly)
 			}
 			switch {
-			case !officeHasDay(styles[c.Style], formats), days == 0 && epoch.Year() == 1899:
+			case !show.day, days == 0 && epoch.Year() == 1899:
 				return at.Format(clock)
 			case part == 0:
 				return date
@@ -538,8 +609,8 @@ func sheetText(z *zip.Reader, out *officeOutput) error {
 				if t.Name.Local != "c" {
 					return nil
 				}
-				c := officeCell{Ref: attr(t, "r"), Type: attr(t, "t")}
-				c.Style, _ = strconv.Atoi(attr(t, "s"))
+				c := officeCell{Ref: officeAttr(t, "r"), Type: officeAttr(t, "t")}
+				c.Style, _ = strconv.Atoi(officeAttr(t, "s"))
 				var err error
 				if c.Value, c.Text, err = officeElement(d); err != nil {
 					return err
@@ -603,6 +674,14 @@ func officeClean(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// officeShows is what a number format shows a number as: a duration, a date
+// or time, and if that has a day.
+type officeShows struct{ elapsed, date, day bool }
+
+func officeShowsOf(id int, formats map[int]string) officeShows {
+	return officeShows{elapsed: officeElapsed(id, formats), date: officeDate(id, formats), day: officeHasDay(id, formats)}
 }
 
 // officeHasDay reports a date format that shows a day or a year.

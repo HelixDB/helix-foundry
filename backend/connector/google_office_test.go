@@ -135,7 +135,7 @@ func TestGoogleOfficeWideRow(t *testing.T) {
 	}
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	err = sheetText(z, &officeOutput{})
+	err = sheetText(context.Background(), z, &officeOutput{})
 	runtime.ReadMemStats(&after)
 	if !errors.Is(err, errOfficeFull) {
 		t.Fatalf("err = %v, want the text limit", err)
@@ -157,7 +157,7 @@ func TestGoogleOfficeDamaged(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := wordText(z, &officeOutput{}); err == nil {
+		if err := wordText(context.Background(), z, &officeOutput{}); err == nil {
 			t.Errorf("%s: read without an error", name)
 		}
 	}
@@ -181,13 +181,13 @@ func TestGoogleOfficeBounded(t *testing.T) {
 		"row in a row": "<d><tbl>" + strings.Repeat("<tr>", 3) + strings.Repeat("</tr>", 3) + "</tbl></d>",
 		"deep xml":     "<d>" + strings.Repeat("<a>", 1000) + strings.Repeat("</a>", 1000) + "</d>",
 	} {
-		if err := wordText(open(map[string]string{"word/document.xml": body}), &officeOutput{}); err == nil {
+		if err := wordText(context.Background(), open(map[string]string{"word/document.xml": body}), &officeOutput{}); err == nil {
 			t.Errorf("%s: read without an error", name)
 		}
 	}
 	out := &officeOutput{}
 	sheets := strings.Repeat(`<sheet name="S" id="rId1"/>`, 100)
-	if err := sheetText(open(map[string]string{
+	if err := sheetText(context.Background(), open(map[string]string{
 		"xl/workbook.xml":            "<workbook><sheets>" + sheets + "</sheets></workbook>",
 		"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="s.xml"/></Relationships>`,
 		"xl/s.xml":                   `<worksheet><row><c t="inlineStr"><is><t>once</t></is></c></row></worksheet>`,
@@ -199,7 +199,7 @@ func TestGoogleOfficeBounded(t *testing.T) {
 	}
 	cells := strings.Repeat(`<c t="s"><v>0</v></c>`, 2000)
 	start := time.Now()
-	if err := sheetText(open(map[string]string{
+	if err := sheetText(context.Background(), open(map[string]string{
 		"xl/workbook.xml":            `<workbook><sheets><sheet name="S" id="rId1"/></sheets></workbook>`,
 		"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="s.xml"/></Relationships>`,
 		"xl/sharedStrings.xml":       "<sst><si><t>" + strings.Repeat(" ", 1<<16) + "</t></si></sst>",
@@ -215,14 +215,14 @@ func TestGoogleOfficeBounded(t *testing.T) {
 // Early serial dates, a date system starting at 0, a pipe in a value, a cell
 // spanning columns and a nested table keep their meaning.
 func TestGoogleOfficeMeaning(t *testing.T) {
-	read := func(parts map[string]string, parse func(*zip.Reader, *officeOutput) error) string {
+	read := func(parts map[string]string, parse func(context.Context, *zip.Reader, *officeOutput) error) string {
 		book := officeZip(t, parts)
 		z, err := zip.NewReader(strings.NewReader(book), int64(len(book)))
 		if err != nil {
 			t.Fatal(err)
 		}
 		out := &officeOutput{}
-		if err := parse(z, out); err != nil {
+		if err := parse(context.Background(), z, out); err != nil {
 			t.Fatal(err)
 		}
 		return strings.TrimSpace(out.text.String())
@@ -294,7 +294,7 @@ func TestGoogleOfficeHeld(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return sheetText(z, &officeOutput{})
+		return sheetText(context.Background(), z, &officeOutput{})
 	}
 	span := `<tc><tcPr><gridSpan val="63"/></tcPr></tc>`
 	for name, body := range map[string]string{
@@ -303,7 +303,7 @@ func TestGoogleOfficeHeld(t *testing.T) {
 		"long tag":      "<d><p" + strings.Repeat(` a=""`, 1<<15) + "/></d>",
 	} {
 		out, _, z := word(body)
-		if err := wordText(z, out); err == nil {
+		if err := wordText(context.Background(), z, out); err == nil {
 			t.Errorf("%s: read without an error", name)
 		}
 	}
@@ -320,13 +320,13 @@ func TestGoogleOfficeHeld(t *testing.T) {
 // The other lists a file fills are bounded too: sheets, relationships, number
 // formats, styles, a string of many runs, and the text of a Word row.
 func TestGoogleOfficeHeldLists(t *testing.T) {
-	read := func(parts map[string]string, parse func(*zip.Reader, *officeOutput) error) error {
+	read := func(parts map[string]string, parse func(context.Context, *zip.Reader, *officeOutput) error) error {
 		book := officeZip(t, parts)
 		z, err := zip.NewReader(strings.NewReader(book), int64(len(book)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return parse(z, &officeOutput{})
+		return parse(context.Background(), z, &officeOutput{})
 	}
 	many := func(s string) string { return strings.Repeat(s, 1<<21+1) }
 	run := "<r><t>" + strings.Repeat("y", 1<<16) + "</t></r>"
@@ -385,7 +385,7 @@ func TestGoogleOfficeManyStrings(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := &officeOutput{}
-	if err := sheetText(z, out); err != nil {
+	if err := sheetText(context.Background(), z, out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasSuffix(out.text.String(), "00849999\n") {
@@ -393,7 +393,7 @@ func TestGoogleOfficeManyStrings(t *testing.T) {
 	}
 }
 
-func officeRead(t *testing.T, parts map[string]string, parse func(*zip.Reader, *officeOutput) error) (string, error) {
+func officeRead(t *testing.T, parts map[string]string, parse func(context.Context, *zip.Reader, *officeOutput) error) (string, error) {
 	t.Helper()
 	book := officeZip(t, parts)
 	z, err := zip.NewReader(strings.NewReader(book), int64(len(book)))
@@ -401,7 +401,7 @@ func officeRead(t *testing.T, parts map[string]string, parse func(*zip.Reader, *
 		t.Fatal(err)
 	}
 	out := &officeOutput{}
-	err = parse(z, out)
+	err = parse(context.Background(), z, out)
 	return strings.TrimSpace(out.text.String()), err
 }
 
@@ -463,5 +463,137 @@ func TestGoogleOfficeTextBox(t *testing.T) {
 		<mc:Fallback><txbxContent><p><t>boxed</t></p></txbxContent></mc:Fallback></mc:AlternateContent></p></d>`}, wordText)
 	if err != nil || strings.Count(got, "boxed") != 1 {
 		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+// Sheets Drive can't export never fail the sync, however many: the Sheets,
+// Docs and Office files after them are still read, and what the stream holds
+// of the failed ones stays.
+func TestGoogleOfficeSheetsDriveFails(t *testing.T) {
+	noBackoff(t)
+	book := officeZip(t, officeBook(`<c t="inlineStr"><is><t>kept</t></is></c>`, nil))
+	bad := func(*http.Request) (int, string) { return http.StatusInternalServerError, `{}` }
+	var files []string
+	routes := map[string]func(*http.Request) (int, string){
+		"/drive/v3/drives":            googleDrivesRoute(t, map[string]string{"": `{"drives":[]}`}),
+		"/drive/v3/files/good/export": func(*http.Request) (int, string) { return http.StatusOK, book },
+		"/drive/v3/files/doc/export":  func(*http.Request) (int, string) { return http.StatusOK, "text" },
+	}
+	for i := range 5 {
+		id := fmt.Sprintf("bad%d", i)
+		files = append(files, googleChangeFile(id, googleSheetType, fmt.Sprintf("2026-11-0%dT08:00:00Z", 9-i), "1", ""))
+		routes["/drive/v3/files/"+id+"/export"] = bad
+	}
+	files = append(files, googleChangeFile("good", googleSheetType, "2026-10-02T08:00:00Z", "1", ""),
+		googleChangeFile("doc", googleDocType, "2026-10-01T08:00:00Z", "1", ""))
+	routes["/drive/v3/files"] = func(*http.Request) (int, string) {
+		return http.StatusOK, `{"files":[` + strings.Join(files, ",") + `]}`
+	}
+	w := &googleWorkspace{routes: routes}
+	docs := &granolaDocs{want: map[string]bool{"office": true, "docs": true}}
+	_, err := googleAt(t, w).SyncPass(context.Background(), googleSource(), []Table{{Name: "files"}}, map[string]RowWriter{"files": &rowSink{}}, docs)
+	if err != nil || fmt.Sprint(docs.putNames()) != "[office good docs doc]" || len(docs.drops) != 0 {
+		t.Fatalf("SyncPass = %v, puts = %v, drops = %v", err, docs.putNames(), docs.drops)
+	}
+	if exports := len(w.requested("/drive/v3/files/bad0/export")); exports != 1+googleSheetRetries {
+		t.Errorf("exported a failing Sheet %d times", exports)
+	}
+}
+
+// Once failing Sheets took their time, each one left is asked for once and
+// briefly, and one Drive can export is still read.
+func TestGoogleOfficeHurriedSheets(t *testing.T) {
+	noBackoff(t)
+	book := officeZip(t, officeBook(`<c t="inlineStr"><is><t>kept</t></is></c>`, nil))
+	w := &googleWorkspace{routes: map[string]func(*http.Request) (int, string){
+		"/drive/v3/files/bad/export":  func(*http.Request) (int, string) { return http.StatusBadGateway, `` },
+		"/drive/v3/files/good/export": func(*http.Request) (int, string) { return http.StatusOK, book },
+	}}
+	c, err := googleAt(t, w).client(googleSource())
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs := &granolaDocs{want: map[string]bool{"office": true}}
+	e := googleExporter{c: c, docs: docs, stalled: googleSheetStalled}
+	for _, id := range []string{"bad", "good"} {
+		if err := e.offer(context.Background(), googleDoc{stream: "office", id: id, mimeType: googleSheetType}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fmt.Sprint(docs.putNames()) != "[office good]" || len(w.requested("/drive/v3/files/bad/export")) != 1 || e.stalled <= googleSheetStalled || e.failed != 0 {
+		t.Fatalf("puts = %v, exports = %d, stalled = %s, failed = %d", docs.putNames(), len(w.requested("/drive/v3/files/bad/export")), e.stalled, e.failed)
+	}
+	// Past the most they may take, no Sheet is asked for; other files are.
+	e.stalled = googleSheetGivenUp
+	docs.puts = nil
+	for _, doc := range []googleDoc{{stream: "office", id: "good", mimeType: googleSheetType}, {stream: "office", id: "old", mimeType: "application/msword"}} {
+		if err := e.offer(context.Background(), doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fmt.Sprint(docs.putNames()) != "[office old]" || len(w.requested("/drive/v3/files/good/export")) != 1 {
+		t.Fatalf("puts = %v, exports = %v", docs.putNames(), w.requested("/drive/v3/files/good/export"))
+	}
+	if c.exports.Timeout != googleExportTimeout {
+		t.Errorf("the client's own timeout became %s", c.exports.Timeout)
+	}
+}
+
+// A file names its main part, which some programs write elsewhere than Office
+// does; the parts beside it are found from there.
+func TestGoogleOfficeMainPart(t *testing.T) {
+	rel := func(target string) string {
+		return `<Relationships><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="` + target + `"/></Relationships>`
+	}
+	for _, target := range []string{"word/document2.xml", "/word/document2.xml", "./word/x/../document2.xml", `word\document2.xml`, "/Word/Document2.xml"} {
+		got, err := officeRead(t, map[string]string{"_rels/.rels": rel(target), "word/document2.xml": `<d><p><t>moved</t></p></d>`}, wordText)
+		if err != nil || got != "moved" {
+			t.Errorf("%s: got %q, %v", target, got, err)
+		}
+	}
+	got, err := officeRead(t, map[string]string{
+		"_rels/.rels":                rel("book/main.xml"),
+		"book/main.xml":              `<workbook><sheets><sheet name="S" id="rId1"/></sheets></workbook>`,
+		"book/_rels/main.xml.rels":   `<Relationships><Relationship Id="rId1" Target="s.xml"/></Relationships>`,
+		"book/SharedStrings.xml":     `<sst><si><t>moved</t></si></sst>`,
+		"book/s.xml":                 `<worksheet><row><c t="s"><v>0</v></c></row></worksheet>`,
+		"xl/workbook.xml":            `<workbook/>`,
+		"xl/_rels/workbook.xml.rels": `<Relationships/>`,
+	}, sheetText)
+	if err != nil || got != "## S\n\nmoved" {
+		t.Errorf("got %q, %v", got, err)
+	}
+	if _, err := officeRead(t, map[string]string{"_rels/.rels": rel("word/gone.xml"), "word/document.xml": `<d/>`}, wordText); err == nil {
+		t.Error("read a file whose main part is missing")
+	}
+}
+
+// A long number format is read once, not for every cell that has it.
+func TestGoogleOfficeFormatOnce(t *testing.T) {
+	start := time.Now()
+	got, err := officeRead(t, officeBook(strings.Repeat(`<c s="0"><v>1.5</v></c>`, 16000), map[string]string{
+		"xl/styles.xml": `<styleSheet><numFmts><numFmt numFmtId="164" formatCode="yyyy` + strings.Repeat("-", 100<<10) + `"/></numFmts><cellXfs><xf numFmtId="164"/></cellXfs></styleSheet>`,
+	}), sheetText)
+	if err != nil || strings.Count(got, "1899-12-31") != 0 || !strings.Contains(got, "1900-01-01 12:00 | 1900-01-01 12:00") {
+		t.Fatalf("got %.80q, %v", got, err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("a number format was read per cell: %s", took)
+	}
+}
+
+// A read that ends stops at the file it is reading, and stores nothing of it.
+func TestGoogleOfficeStops(t *testing.T) {
+	book := officeZip(t, officeBook(`<c><v>1</v></c>`, nil))
+	z, err := zip.NewReader(strings.NewReader(book), int64(len(book)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for name, parse := range map[string]func(context.Context, *zip.Reader, *officeOutput) error{"sheet": sheetText, "word": wordText} {
+		if err := parse(ctx, z, &officeOutput{}); name == "sheet" && !errors.Is(err, context.Canceled) || err == nil {
+			t.Errorf("%s: err = %v", name, err)
+		}
 	}
 }

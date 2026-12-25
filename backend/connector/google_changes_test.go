@@ -627,6 +627,24 @@ func TestGoogleChanges(t *testing.T) {
 			t.Fatalf("log = %v, puts = %v, drops = %v", got.log, got.puts, got.drops)
 		}
 	})
+	t.Run("downloads a changed Excel file, and skips every Sheet Drive fails to export", func(t *testing.T) {
+		noBackoff(t)
+		routes := unchanged()
+		feed := []string{`{"fileId":"book","file":` + googleChangeFile("book", googleExcelType, "2026-10-20T08:00:00Z", "43", `,"size":"900"`) + `}`}
+		for _, id := range []string{"sheet1", "sheet2", "sheet3", "sheet4"} {
+			feed = append(feed, `{"fileId":"`+id+`","file":`+googleChangeFile(id, googleSheetType, "2026-10-29T08:00:00Z", "43", "")+`}`)
+			routes["/drive/v3/files/"+id+"/export"] = func(*http.Request) (int, string) { return http.StatusBadGateway, `` }
+		}
+		routes["/drive/v3/changes"] = googleFeedRoute(t, map[string]map[string]string{
+			"":     {"100": `{"changes":[` + strings.Join(feed, ",") + `],"newStartPageToken":"101"}`},
+			"drv1": {"200": `{"newStartPageToken":"201"}`}})
+		book := officeZip(t, officeBook(`<c t="inlineStr"><is><t>edited</t></is></c>`, nil))
+		routes["/drive/v3/files/book"] = func(*http.Request) (int, string) { return http.StatusOK, book }
+		got, _ := changes(t, &googleWorkspace{routes: routes}, []Table{{Name: "files"}}, cursor, map[string]string{"office book": "1|old", "office sheet1": "1|old"})
+		if len(got.puts) != 1 || got.puts[0].ExternalID != "book" || !strings.Contains(string(got.puts[0].Text), "edited") || len(got.drops) != 0 {
+			t.Fatalf("puts = %v, drops = %v", got.puts, got.drops)
+		}
+	})
 	// Drive refuses a token it no longer takes with a 400 naming the parameter.
 	t.Run("reads files in full, from new tokens for every feed, when Drive no longer takes a page token", func(t *testing.T) {
 		routes := unchanged()
