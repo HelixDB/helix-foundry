@@ -93,3 +93,21 @@ func TestRESTOAuth2RefusesDefinitions(t *testing.T) {
 		}
 	}
 }
+
+// A limited token endpoint is waited for, not taken as a rejected credential.
+func TestRESTOAuth2TokenRateLimit(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "300")
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	kind := &restKind{http: server.Client()}
+	src := Source{Secret: "a:b", Settings: json.RawMessage(`{"url":"` + server.URL +
+		`","auth":"oauth2","token":{"path":"/token","grant":"client_credentials"},"root":{"name":"rows","path":"/rows","key":["id"]}}`)}
+	_, err := kind.Discover(t.Context(), src)
+	var limit *RateLimitError
+	var auth *AuthError
+	if !errors.As(err, &limit) || errors.As(err, &auth) {
+		t.Fatalf("err = %v", err)
+	}
+}

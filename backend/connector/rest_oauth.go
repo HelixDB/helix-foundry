@@ -57,7 +57,7 @@ func (r *restRead) signIn(ctx context.Context) error {
 		return ctx.Err()
 	case err != nil:
 		return refused(nil, "REST token request could not be completed")
-	case status == http.StatusTooManyRequests:
+	case status == http.StatusTooManyRequests || status == http.StatusForbidden && (header.Get("Retry-After") != "" || spent(header)):
 		lift := rateLimitOf(header)
 		if lift == nil {
 			lift = &RateLimitError{Until: time.Now().Add(time.Minute)}
