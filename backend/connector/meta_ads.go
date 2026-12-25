@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"math/big"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -1722,7 +1723,7 @@ func (c *metaAdsClient) page(ctx context.Context, path string, query url.Values,
 // metaAdsThrottleWait, and refused with when it lifts once that is longer
 // than a retry sleeps (longWait); a passing error and an outage are retried
 // (retryBackoff); a rejected token, a refusal and anything else come back
-// at once.
+// at once. A GET that times out is sent again the same way.
 func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.Values) ([]byte, error) {
 	target := c.k.base + "/" + metaAdsVersion + path
 	if method == http.MethodGet && len(query) > 0 {
@@ -1744,13 +1745,33 @@ func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.V
 		if method != http.MethodGet {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
+		// one slow page must not end a read of hours
+		again := func(err error) bool {
+			var timeout net.Error
+			if method != http.MethodGet || attempt >= maxRetries || ctx.Err() != nil ||
+				!errors.As(err, &timeout) || !timeout.Timeout() {
+				return false
+			}
+			select {
+			case <-ctx.Done():
+				return false
+			case <-time.After(retryBackoff(attempt, "")):
+				return true
+			}
+		}
 		res, err := c.k.http.Do(req)
 		if err != nil {
+			if again(err) {
+				continue
+			}
 			return nil, refused(err, "could not reach Meta; try again")
 		}
 		out, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
 		res.Body.Close()
 		if err != nil {
+			if again(err) {
+				continue
+			}
 			return nil, refused(err, "could not read Meta's answer; try again")
 		}
 		regain := c.observe(res.Header)
