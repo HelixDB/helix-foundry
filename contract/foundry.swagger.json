@@ -21306,7 +21306,7 @@
         },
         "credential": {
           "type": "string",
-          "description": "A read-only bearer token, basic username:password or signing\nkey:secret. Write-only."
+          "description": "A read-only bearer token, basic username:password, signing key:secret or\nOAuth 2 client_id:client_secret, with :refresh_token for that grant.\nWrite-only."
         }
       },
       "description": "RESTConnectorConfig reads JSON from one public HTTPS origin."

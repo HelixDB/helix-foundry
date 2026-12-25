@@ -1603,6 +1603,7 @@ const googleObjects = [
       "web_view_link",
       "shared",
       "starred",
+      "document_exclusion",
     ],
     312,
   ),
@@ -1996,7 +1997,8 @@ const googlePdfStream: MockStream = {
   description:
     "Each PDF of at most 3 MiB that the connection's user can open and download in Drive, as the file itself: " +
     "its text is read once, page by page, as an uploaded PDF's is (up to 150 pages). A scan with no text layer, or an " +
-    "encrypted or damaged PDF, is kept but has no text to read.",
+    "encrypted or damaged PDF, is kept but has no text to read. A larger PDF gets no document, and its files row " +
+    "says too_large in document_exclusion.",
   mediaType: "application/pdf",
 };
 
@@ -8364,8 +8366,8 @@ const META_ADS_BREAKDOWN_OPTIONS = [
 // meta_ads.go's probed object tables: those a token containing "nopixels"
 // may not read.
 const META_ADS_PIXEL_TABLES = ["ads_pixels", "ads_pixel_stats"];
-// meta_ads.go's metaAdsFromActions, in its order: a product row carries
-// each, then each by attribution window.
+// meta_ads.go's metaAdsFromActions, in its order: a row of a breakdown
+// carries each, then each by attribution window.
 const META_ADS_PRODUCT_ACTIONS = [
   "purchases",
   "purchase_value",
@@ -8373,6 +8375,9 @@ const META_ADS_PRODUCT_ACTIONS = [
   "initiate_checkout",
   "landing_page_views",
 ];
+const META_ADS_WINDOW_COLUMNS = META_ADS_PRODUCT_ACTIONS.flatMap((m) =>
+  ["1d_click", "7d_click", "28d_click", "1d_view"].map((w) => `${m}_${w}`),
+);
 // Who and which day every insights row is, as meta_ads.go's
 // metaAdsIDColumns: account_month is the account and the day's month.
 const META_ADS_ID_COLUMNS = [
@@ -8651,6 +8656,7 @@ const metaAdsObjects = [
         "add_to_cart",
         "initiate_checkout",
         "landing_page_views",
+        ...(breakdowns.length ? META_ADS_WINDOW_COLUMNS : []),
         ...(breakdowns.length
           ? []
           : [
@@ -8704,11 +8710,7 @@ const metaAdsObjects = [
       "cpc",
       "ctr",
       ...META_ADS_PRODUCT_ACTIONS,
-      ...META_ADS_PRODUCT_ACTIONS.flatMap((m) =>
-        ["1d_click", "7d_click", "28d_click", "1d_view"].map(
-          (w) => `${m}_${w}`,
-        ),
-      ),
+      ...META_ADS_WINDOW_COLUMNS,
     ],
     61_240,
   ),
@@ -8730,6 +8732,7 @@ const metaAdsObjects = [
         "cpc",
         "ctr",
         ...META_ADS_PRODUCT_ACTIONS,
+        ...META_ADS_WINDOW_COLUMNS,
       ],
       rows,
     ),
@@ -10982,18 +10985,25 @@ type RestDefinition = {
   allow_empty?: boolean;
   root: RestStream;
   child?: RestStream;
-  window?: { days: number; column: string };
+  window?: {
+    days: number;
+    column: string;
+    timezone?: string;
+    history_start?: string;
+  };
 };
 
 // rest.go's restSettings and restStream, for its unknown fields.
 const restFields = {
   definition:
-    "url auth signature root child window request_limit allow_empty".split(" "),
+    "url auth token signature root child window request_limit allow_empty".split(
+      " ",
+    ),
   stream:
     "name path method rows key columns cursor_path cursor_param query body project pagination total_rows skip_missing".split(
       " ",
     ),
-  window: "days column timezone completed_days".split(" "),
+  window: "days column timezone completed_days history_start".split(" "),
 };
 const restColumnsOf = (t: RestStream) =>
   t.project && Object.keys(t.project).length
@@ -11047,8 +11057,8 @@ export function restDefinition(definitionJson = ""): RestDefinition | string {
     url.hash
   )
     return "REST definition field url must be an HTTPS origin without a path, query or credentials";
-  if (!["bearer", "basic", "hmac_sha256"].includes(d.auth))
-    return "REST definition field auth must be bearer, basic or hmac_sha256";
+  if (!["bearer", "basic", "oauth2", "hmac_sha256"].includes(d.auth))
+    return "REST definition field auth must be bearer, basic, oauth2 or hmac_sha256";
   if ((d.request_limit ?? 0) < 0 || (d.request_limit ?? 0) > 10_000)
     return "REST request_limit must not exceed 10000 pages";
   const named = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
@@ -11072,9 +11082,27 @@ export function restDefinition(definitionJson = ""): RestDefinition | string {
     if (missing)
       return `REST table ${t.name} must have its key column ${missing} in columns or project`;
   }
+  return restTablesError(d) ?? d;
+}
+
+// rest.go's checks across the tables and the window.
+function restTablesError(d: RestDefinition) {
   if (d.child?.name.toLowerCase() === d.root.name.toLowerCase())
     return "REST root and child need different table names, and upper and lower case don't tell them apart";
-  return d;
+  if (!restHistoryStartOk(d))
+    return "set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key";
+}
+
+// rest.go's checks of window.history_start.
+function restHistoryStartOk({ window, root }: RestDefinition) {
+  const since = window?.history_start;
+  if (!since) return true;
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(since) &&
+    !!new Date(since + "T00:00Z").toJSON()?.startsWith(since) &&
+    since < (dayIn(window.timezone || "UTC") || "") &&
+    root.key.includes(window.column)
+  );
 }
 
 // The fixture's tables: one row each, or none for an empty source.
@@ -12033,10 +12061,12 @@ export function prepare(
         !secret ||
         (definition.auth === "basic"
           ? !/^[^:]+:.*$/.test(secret)
-          : /\s/.test(secret))
+          : definition.auth === "hmac_sha256"
+            ? !/^[^:]+:.+$/.test(secret)
+            : /\s/.test(secret))
       )
         return invalid(
-          "enter a read-only bearer token or a basic username:password credential",
+          "enter a read-only bearer token, a basic username:password credential or a signing key:secret",
         );
       return {
         kind,

@@ -916,6 +916,11 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         at each sync; deletions show at the daily full read.
       </li>
       <li>
+        Archived bank accounts are synced too (status 0), but sevdesk’s list of
+        transactions leaves theirs out, so Foundry doesn’t have them: don’t read
+        bank transactions as complete history if you archived an account.
+      </li>
+      <li>
         Choose the tables to sync before you test, such as only vouchers and
         voucher positions: the test and syncs ask sevdesk for nothing else.
       </li>
@@ -1546,10 +1551,13 @@ db.createUser({
       </p>
       <p>
         Enter a credential that can only read, never in the definition:{" "}
-        <code>bearer</code> takes a token and <code>basic</code> a{" "}
-        <code>username:password</code>. Foundry sends it to that one public
-        HTTPS origin and never follows a redirect. It reads everything again at
-        most once an hour.
+        <code>bearer</code> takes a token, <code>basic</code> a{" "}
+        <code>username:password</code>, <code>oauth2</code> a{" "}
+        <code>client_id:client_secret</code> (then <code>:refresh_token</code>{" "}
+        for that grant) and <code>hmac_sha256</code>, which signs each request,
+        a <code>key:secret</code> whose secret is never sent. Foundry uses it
+        with that one public HTTPS origin only and never follows a redirect. It
+        reads everything again at most once an hour.
       </p>
     </>
   ),

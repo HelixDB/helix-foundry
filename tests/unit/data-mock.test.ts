@@ -318,7 +318,7 @@ describe("testing and creating", () => {
       ],
       [
         { ...helpdesk, auth: "oauth" },
-        "REST definition field auth must be bearer, basic or hmac_sha256",
+        "REST definition field auth must be bearer, basic, oauth2 or hmac_sha256",
       ],
       [
         { ...helpdesk, child: { name: "messages", path: child.path } },

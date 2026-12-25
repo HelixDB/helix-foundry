@@ -1,0 +1,244 @@
+package connector
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+type historySink struct {
+	rowSink
+	dates []string
+	kept  bool
+}
+
+func (s *historySink) WriteJSON(data []byte) error {
+	var row struct{ Date string }
+	if err := json.Unmarshal(data, &row); err != nil {
+		return err
+	}
+	s.dates = append(s.dates, row.Date)
+	return nil
+}
+
+func (s *historySink) KeepUnwrittenBefore(time.Time, ...string) error { s.kept = true; return nil }
+func (s *historySink) KeepUnwrittenOf(RowWriter, string) error        { s.kept = true; return nil }
+
+// restHistory serves one row a day of each range asked for, but none of the
+// slices answer says to leave out or fail.
+func restHistory(t *testing.T, key string, answer func(slice int) int) (*restKind, Source, *int) {
+	t.Helper()
+	slice := 0
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Range []string `json:"date_range"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Range) != 2 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		n := slice
+		slice++
+		rows := []string{}
+		if status := answer(n); status == http.StatusOK {
+			from, _ := time.Parse(time.DateOnly, body.Range[0])
+			through, _ := time.Parse(time.DateOnly, body.Range[1])
+			for day := from; !day.After(through); day = day.AddDate(0, 0, 1) {
+				rows = append(rows, `{"date":"`+day.Format(time.DateOnly)+`"}`)
+			}
+		} else if status != http.StatusNoContent {
+			w.WriteHeader(status)
+			return
+		}
+		_, _ = io.WriteString(w, `{"results":[`+strings.Join(rows, ",")+`]}`)
+	}))
+	t.Cleanup(server.Close)
+	start := time.Now().UTC().AddDate(0, 0, -70).Format(time.DateOnly)
+	return &restKind{http: server.Client()}, Source{Secret: "synthetic-read-key", Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"bearer",
+	  "root":{"name":"visits","path":"/query","method":"REPORT_POST","rows":"results","key":["` + key + `"],"body":{"date_range":["{from}","{through}"]}},
+	  "window":{"days":30,"column":"date","completed_days":true,"history_start":"` + start + `"}}`)}, &slice
+}
+
+func TestRESTHistoryReadsEveryDayOnce(t *testing.T) {
+	for _, empty := range []int{-1, 1} {
+		kind, src, slices_ := restHistory(t, "date", func(n int) int {
+			if n == empty {
+				return http.StatusNoContent
+			}
+			return http.StatusOK
+		})
+		sink := &historySink{}
+		if _, err := kind.SyncPass(context.Background(), src, []Table{{Name: "visits"}}, map[string]RowWriter{"visits": sink}, nil); err != nil {
+			t.Fatal(err)
+		}
+		var days []string
+		for i := range 70 {
+			if empty < 0 || i < 30 || i >= 60 {
+				days = append(days, time.Now().UTC().AddDate(0, 0, i-70).Format(time.DateOnly))
+			}
+		}
+		if *slices_ != 3 || !slices.Equal(sink.dates, days) || sink.kept {
+			t.Errorf("empty slice %d: %d requests, days %v, kept older rows %v", empty, *slices_, sink.dates, sink.kept)
+		}
+	}
+}
+
+func TestRESTHistoryFailsWhole(t *testing.T) {
+	for name, answer := range map[string]func(int) int{
+		"a later slice fails": func(n int) int {
+			if n >= 2 { // retries too
+				return http.StatusInternalServerError
+			}
+			return http.StatusOK
+		},
+		"no slice has a row": func(int) int { return http.StatusNoContent },
+	} {
+		kind, src, _ := restHistory(t, "date", answer)
+		if _, err := kind.SyncPass(context.Background(), src, []Table{{Name: "visits"}}, map[string]RowWriter{"visits": &historySink{}}, nil); err == nil {
+			t.Errorf("%s: published", name)
+		}
+	}
+}
+
+func TestRESTHistoryDefinition(t *testing.T) {
+	_, src, _ := restHistory(t, "date", func(int) int { return http.StatusOK })
+	// Yesterday is a completed day in every timezone, so also far east of UTC.
+	for _, zone := range []string{"Pacific/Kiritimati", "Pacific/Pago_Pago"} {
+		at, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		y := time.Now().In(at).AddDate(0, 0, -1).Format(time.DateOnly)
+		settings := regexp.MustCompile(`"history_start":"[^"]*"`).ReplaceAllString(string(src.Settings), `"history_start":"`+y+`","timezone":"`+zone+`"`)
+		if _, err := parseRESTSettings(json.RawMessage(settings)); err != nil {
+			t.Errorf("%s: %v", zone, err)
+		}
+		settings = strings.Replace(settings, y, time.Now().In(at).Format(time.DateOnly), 1)
+		if _, err := parseRESTSettings(json.RawMessage(settings)); err == nil {
+			t.Errorf("%s: today was taken", zone)
+		}
+	}
+	// Slices are told apart by the date, so the key must hold it.
+	_, other, _ := restHistory(t, "id", func(int) int { return http.StatusOK })
+	today := regexp.MustCompile(`"history_start":"[^"]*"`).ReplaceAllString(string(src.Settings), `"history_start":"`+time.Now().UTC().Format(time.DateOnly)+`"`)
+	for _, settings := range []string{
+		strings.Replace(today, `"completed_days":true`, `"completed_days":false`, 1),
+		string(other.Settings),
+		strings.Replace(string(src.Settings), `"history_start":"`, `"history_start":"x`, 1),
+		strings.Replace(string(src.Settings), `"history_start":"2`, `"history_start":"9`, 1),
+	} {
+		if _, err := parseRESTSettings(json.RawMessage(settings)); err == nil || !strings.Contains(err.Error(), "history_start") {
+			t.Errorf("accepted: %v", err)
+		}
+	}
+}
+
+// A history whose rows all lie before the last part is still one to connect.
+func TestRESTHistoryDiscoversOlderRows(t *testing.T) {
+	kind, src, _ := restHistory(t, "date", func(n int) int {
+		if n < 2 {
+			return http.StatusNoContent // the two newest parts, probed first
+		}
+		return http.StatusOK
+	})
+	if _, err := kind.Discover(t.Context(), src); err != nil {
+		t.Fatal(err)
+	}
+	kind, src, asked := restHistory(t, "date", func(int) int { return http.StatusNoContent })
+	if _, err := kind.Discover(t.Context(), src); err == nil || *asked != 3 {
+		t.Fatalf("an empty history: %d requests, err = %v", *asked, err)
+	}
+}
+
+// A child that filters by the window is asked for every part of the history.
+func TestRESTHistoryReadsChildrenOfEveryPart(t *testing.T) {
+	start := time.Now().UTC().AddDate(0, 0, -70)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		from, to := r.URL.Query().Get("from"), r.URL.Query().Get("through")
+		rows := []string{}
+		// One parent on the first day, with one child row forty days later.
+		if r.URL.Path == "/orders" {
+			if day := start.Format(time.DateOnly); day >= from && day <= to {
+				rows = append(rows, `{"date":"`+day+`","id":"a"}`)
+			}
+		} else if day := start.AddDate(0, 0, 40).Format(time.DateOnly); day >= from && day <= to {
+			rows = append(rows, `{"line":1}`)
+		}
+		_, _ = io.WriteString(w, `[`+strings.Join(rows, ",")+`]`)
+	}))
+	defer server.Close()
+	kind := &restKind{http: server.Client()}
+	src := Source{Secret: "synthetic-read-key", Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"bearer",
+	  "root":{"name":"orders","path":"/orders","key":["date"],"query":{"from":"{from}","through":"{through}"}},
+	  "child":{"name":"lines","path":"/orders/{date}/lines","key":["line"],"query":{"from":"{from}","through":"{through}"}},
+	  "window":{"days":30,"column":"date","completed_days":true,"history_start":"` + start.Format(time.DateOnly) + `"}}`)}
+	lines := &rowSink{}
+	if _, err := kind.SyncPass(t.Context(), src, []Table{{Name: "orders"}, {Name: "lines"}}, map[string]RowWriter{"orders": &rowSink{}, "lines": lines}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(lines.rows) != 1 {
+		t.Fatalf("child rows = %d, want 1", len(lines.rows))
+	}
+}
+
+// A test asks for nothing before history_start, which the API may refuse.
+func TestRESTHistoryDiscoveryStartsAtHistoryStart(t *testing.T) {
+	start := time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("from") < start {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, `[{"date":"`+start+`"}]`)
+	}))
+	defer server.Close()
+	kind := &restKind{http: server.Client()}
+	src := Source{Secret: "synthetic-read-key", Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"bearer",
+	  "root":{"name":"orders","path":"/orders","key":["date"],"query":{"from":"{from}","through":"{through}"}},
+	  "window":{"days":30,"column":"date","completed_days":true,"history_start":"` + start + `"}}`)}
+	if _, err := kind.Discover(t.Context(), src); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A child endpoint may give a row again in a later part of a history.
+func TestRESTHistoryWritesAChildRowOnce(t *testing.T) {
+	start := time.Now().UTC().AddDate(0, 0, -70).Format(time.DateOnly)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path != "/orders":
+			_, _ = io.WriteString(w, `[{"line":1}]`)
+		case r.URL.Query().Get("from") == start:
+			_, _ = io.WriteString(w, `[{"date":"`+start+`"}]`)
+		default:
+			_, _ = io.WriteString(w, `[]`)
+		}
+	}))
+	defer server.Close()
+	kind := &restKind{http: server.Client()}
+	for name, tc := range map[string]struct {
+		query string
+		fails bool
+	}{
+		"one upper bound": {`{"through":"{through}"}`, false},
+		"one lower bound": {`{"from":"{from}"}`, false},
+		"both bounds":     {`{"from":"{from}","through":"{through}"}`, true},
+	} {
+		src := Source{Secret: "synthetic-read-key", Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"bearer",
+		  "root":{"name":"orders","path":"/orders","key":["date"],"query":{"from":"{from}","through":"{through}"}},
+		  "child":{"name":"lines","path":"/orders/{date}/lines","key":["line"],"query":` + tc.query + `},
+		  "window":{"days":30,"column":"date","completed_days":true,"history_start":"` + start + `"}}`)}
+		lines := &rowSink{}
+		_, err := kind.SyncPass(t.Context(), src, []Table{{Name: "orders"}, {Name: "lines"}}, map[string]RowWriter{"orders": &rowSink{}, "lines": lines}, nil)
+		if (err != nil) != tc.fails || !tc.fails && len(lines.rows) != 1 {
+			t.Errorf("%s: rows = %d, err = %v", name, len(lines.rows), err)
+		}
+	}
+}
