@@ -868,6 +868,10 @@ func TestRESTFollowsOffsetAndLinkedPages(t *testing.T) {
 			map[string]string{"": `{"data":[{"id":1}],"links":[{"rel":"next","url":"/rows?cursor=b"}]}`}, 1, "next_link"},
 		{"links without rel", `"pagination":{"next_link":"links"}`,
 			map[string]string{"": `{"data":[{"id":1}],"links":["/rows?cursor=b"]}`}, 1, "next_link"},
+		{"link changes a fixed filter", `"query":{"status":"open"},"pagination":{"next_link":"next"}`,
+			map[string]string{"status=open": `{"data":[{"id":1}],"next":"/rows?status=closed&page=2"}`, "page=2&status=closed": `{"data":[{"id":9}]}`}, 1, "next_link"},
+		{"link repeats a fixed filter", `"query":{"status":"open"},"pagination":{"next_link":"next"}`,
+			map[string]string{"status=open": `{"data":[{"id":1}],"next":"/rows?status=open&page=2"}`, "page=2&status=open": `{"data":[{"id":2}]}`}, 2, ""},
 		{"repeated link", `"pagination":{"next_link":"next"}`,
 			map[string]string{"": `{"data":[{"id":1}],"next":"/rows?cursor=b"}`, "cursor=b": `{"data":[{"id":2}],"next":"/rows?cursor=b"}`}, 2, "repeats a cursor"},
 	} {

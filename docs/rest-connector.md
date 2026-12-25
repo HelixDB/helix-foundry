@@ -92,7 +92,8 @@ REST connections need Foundry Pro or Max on Helix Cloud.
   have a non-empty `href`), so a mistyped `next_link`
   path ends it after the first page and counts as success unless `total_rows`
   is set. The link must stay on the same origin and path; only its query is
-  followed.
+  followed. A link that gives a parameter of the definition's `query`
+  another value fails the read.
 - `total_rows` optionally reads a response path containing the exact
   integer count for the whole result, not the current page; Foundry checks
   it against the unique rows read. A single page with fewer rows than its

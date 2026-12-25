@@ -947,6 +947,14 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 	if err := r.pagination(&page, s, at, number, path, cursor); err != nil {
 		return page, err
 	}
+	// A linked page must not ask for other rows than the definition does.
+	if p := s.Pagination; p != nil && p.NextLink != "" {
+		for name := range s.Query {
+			if next, ok := page.cursor[name]; ok && !slices.Equal(next, q[name]) {
+				return page, r.misfit(s.Name, "gave a next_link that changes a parameter of the definition's query")
+			}
+		}
+	}
 	if s.TotalRows != "" {
 		page.totalRows = restCount(at[s.TotalRows])
 		if page.totalRows < 0 {
