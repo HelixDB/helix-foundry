@@ -11094,6 +11094,7 @@ type RestDefinition = {
     days: number;
     column: string;
     timezone?: string;
+    completed_days?: boolean;
     history_start?: string;
   };
 };
@@ -11210,6 +11211,14 @@ function restHistoryStartOk({ window, root }: RestDefinition) {
   );
 }
 
+// How many requests a sync reads a history in; none without history_start.
+function restHistoryParts({ window }: RestDefinition) {
+  if (!window?.history_start) return 0;
+  const today = Date.parse(dayIn(window.timezone || "UTC") || ""),
+    days = (today - Date.parse(window.history_start)) / 86_400_000;
+  return Math.ceil((days + (window.completed_days ? 0 : 1)) / window.days);
+}
+
 // The fixture's tables: one row each, or none for an empty source.
 function restTables(d: RestDefinition, rows = 1) {
   const columns = (t: RestStream) => {
@@ -11232,7 +11241,9 @@ function restTables(d: RestDefinition, rows = 1) {
 
 // rest.go's Discover, in its words. A credential containing "limited" is
 // rate limited, "empty" reads no rows (refused unless total_rows says so,
-// which the fixture's then does, or allow_empty takes it) and "changing"
+// which the fixture's then does, or allow_empty takes it; a test of a history
+// looks at its newest 24 parts alone, so it takes a longer one with a warning,
+// and its syncs fail) and "changing"
 // reads an API whose rows move between pages, so its test passes and its
 // syncs fail until the next. A request_limit of 1 leaves none for a child.
 function discoverRest(
@@ -11242,16 +11253,25 @@ function discoverRest(
 ): ConnectorDiscovery | SourceError {
   const d = restDefinition(definitionJson);
   if (typeof d === "string") return invalid(d);
+  const parts = restHistoryParts(d),
+    unseen = secret.includes("empty") && !forSync && parts > 24,
+    outOfPages = invalid(
+      "REST page budget exhausted before the read finished; raise request_limit (at most 10000) or read less",
+    );
+  if (parts > (d.request_limit || 1000)) return outOfPages;
   if (secret.includes("limited"))
     return refused("REST source rate limited the read");
-  if (secret.includes("empty") && !d.root.total_rows && !d.allow_empty)
+  if (
+    secret.includes("empty") &&
+    !unseen &&
+    !d.root.total_rows &&
+    !d.allow_empty
+  )
     return refused(
       `REST table ${d.root.name} came back with no rows; Helix keeps the last read and will read it again. Check the credential's read scope, or set allow_empty in the definition if no rows is a real answer`,
     );
   if (d.child && d.request_limit === 1 && !secret.includes("empty"))
-    return invalid(
-      "REST page budget exhausted before the read finished; raise request_limit (at most 10000) or read less",
-    );
+    return outOfPages;
   if (forSync && secret.includes("changing"))
     return refused(
       `REST table ${d.root.name} changed while Helix read it (it repeats a row key); Helix will read it again`,
@@ -11269,6 +11289,11 @@ function discoverRest(
           }))
         : [],
     })),
+    ...(unseen && {
+      warnings: [
+        `REST table ${d.root.name} has no rows in the newest part of its history, all this test could read; a sync reads from history_start on and checks its rows, and any child table, only then. To test more of it, raise the window's days`,
+      ],
+    }),
   };
 }
 

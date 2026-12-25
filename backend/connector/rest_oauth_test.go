@@ -23,8 +23,10 @@ func TestRESTOAuth2(t *testing.T) {
 			`{"access_token":"t%d","expires_in":1800}`, 2, false},
 		{"refresh token", `"grant":"refresh_token","client_auth":"basic"`, "app:syn+thetic:v^1.1#a:b",
 			`{"access_token":"t%d","expires_in":7200}`, 2, false},
-		{"rotating refresh token", `"grant":"refresh_token"`, "app:synthetic:old",
-			`{"access_token":"t%d","refresh_token":"new"}`, 1, true},
+		{"rotating refresh token", `"grant":"refresh_token"`, "app:synthetic:pasted-rt",
+			`{"access_token":"t%d","refresh_token":"replaced-rt"}`, 1, true},
+		{"refresh token given back", `"grant":"refresh_token"`, "app:synthetic:pasted-rt",
+			`{"access_token":"t%d","refresh_token":"pasted-rt"}`, 2, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tokens := 0
@@ -73,7 +75,46 @@ func TestRESTOAuth2(t *testing.T) {
 			if errors.As(err, &auth) != tc.auth || (err != nil) != tc.auth || tokens != tc.tokens {
 				t.Fatalf("tokens = %d, err = %v", tokens, err)
 			}
+			if err == nil {
+				return
+			}
+			// The pasted token is spent by then, and no token is shown.
+			for _, want := range []string{"has now been used", "get a new one", "never share one"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("err = %v, want %q", err, want)
+				}
+			}
+			for _, secret := range []string{"pasted-rt", "replaced-rt", "synthetic", "t1"} {
+				if strings.Contains(err.Error(), secret) {
+					t.Errorf("err shows a credential: %v", err)
+				}
+			}
 		})
+	}
+}
+
+// Django OAuth Toolkit's token path ends in a slash, and is asked with it.
+func TestRESTOAuth2TokenPathKeepsItsSlash(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/o/token/":
+			_, _ = io.WriteString(w, `{"access_token":"t"}`)
+		case "/rows":
+			_, _ = io.WriteString(w, `[{"id":1}]`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	kind := &restKind{http: server.Client()}
+	src := Source{Secret: "a:b", Settings: json.RawMessage(`{"url":"` + server.URL +
+		`","auth":"oauth2","token":{"path":"/o/token/","grant":"client_credentials"},"root":{"name":"rows","path":"/rows","key":["id"]}}`)}
+	var err error
+	if src.Settings, err = kind.Prepare(src); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kind.Discover(t.Context(), src); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -84,6 +125,10 @@ func TestRESTOAuth2RefusesDefinitions(t *testing.T) {
 		{`"auth":"bearer","token":{"path":"/t","grant":"client_credentials"}`, "a"},
 		{`"auth":"oauth2","token":{"path":"https://elsewhere.example/t","grant":"client_credentials"}`, "a:b"},
 		{`"auth":"oauth2","token":{"path":"/../t","grant":"client_credentials"}`, "a:b"},
+		{`"auth":"oauth2","token":{"path":"/","grant":"client_credentials"}`, "a:b"},
+		{`"auth":"oauth2","token":{"path":"/t//","grant":"client_credentials"}`, "a:b"},
+		{`"auth":"oauth2","token":{"path":"/o//t","grant":"client_credentials"}`, "a:b"},
+		{`"auth":"oauth2","token":{"path":"/../","grant":"client_credentials"}`, "a:b"},
 		{`"auth":"oauth2","token":{"path":"/t","grant":"password"}`, "a:b"},
 		{`"auth":"oauth2","token":{"path":"/t","grant":"refresh_token"}`, "a:b"},
 	} {

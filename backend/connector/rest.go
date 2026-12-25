@@ -50,6 +50,11 @@ const (
 	// reads the whole definition again, on a quota the customer's other
 	// tools share.
 	restMinInterval = time.Hour
+	// restHistoryProbes and restHistoryProbeTime bound how far back a test
+	// looks for a history's first row: a person waits on it, and the site
+	// gives up on its answer after a minute, the child's page included.
+	restHistoryProbes    = 24
+	restHistoryProbeTime = 30 * time.Second
 )
 
 var (
@@ -92,7 +97,8 @@ func (t restToken) valid() bool {
 		!strings.HasPrefix(t.Path, "/") || len(t.Path) > restMaxTarget {
 		return false
 	}
-	for _, segment := range strings.Split(t.Path[1:], "/") {
+	// As in a table's path, a trailing slash is significant.
+	for _, segment := range strings.Split(strings.TrimSuffix(t.Path[1:], "/"), "/") {
 		if !restPathSegment.MatchString(segment) || segment == "." || segment == ".." {
 			return false
 		}
@@ -542,8 +548,14 @@ func (k *restKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 	// Probe one root page and (if there is a parent) one child page.
 	r := k.read(src, s)
 	r.testing = true
+	// A sync asks for every part of a history, more than a test looks at.
+	if w := s.Window; w != nil && w.HistoryStart != "" {
+		if days := int(r.to.Sub(w.history) / (24 * time.Hour)); (days+w.Days-1)/w.Days > r.budget {
+			return Discovery{}, restBudgetExhausted()
+		}
+	}
 	var parent restRow
-	probe := func() (restPage, error) {
+	probe := func(ctx context.Context) (restPage, error) {
 		return r.page(ctx, s.Root, s.Root.Path, 1, nil, func(row restRow) error {
 			if parent == nil {
 				parent = row
@@ -551,22 +563,45 @@ func (k *restKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 			return r.checkDate(row)
 		})
 	}
-	page, err := probe()
+	looking, stop := context.WithTimeout(ctx, restHistoryProbeTime)
+	defer stop()
+	page, err := probe(ctx)
 	// The newest rows of a history may lie in any of its parts.
+	unseen, looked := false, err == nil
 	if w := s.Window; w != nil && w.HistoryStart != "" {
-		for err == nil && page.rows == 0 && !page.more && r.from.After(w.history) {
-			r.to = r.from
+		seen := r.from
+		for probes := 1; probes < restHistoryProbes && err == nil && page.rows == 0 && !page.more && seen.After(w.history); probes++ {
+			r.to = seen
 			if r.from = r.to.AddDate(0, 0, -w.Days); r.from.Before(w.history) {
 				r.from = w.history
 			}
-			page, err = probe()
+			if page, err = probe(looking); err == nil {
+				seen = r.from
+			}
+		}
+		// Time that ran out, or a source that takes no more requests for now,
+		// ends the look and not the test: earlier parts were read.
+		var limited *RateLimitError
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil || looked && errors.As(err, &limited) {
+			err = nil
 		}
 		page.totalRows = -1
+		unseen = seen.After(w.history)
 	}
 	if err != nil {
 		return Discovery{}, err
 	}
-	if page.rows == 0 && !page.more {
+	warnings := page.unlinkedWarnings(s.Root.Name)
+	switch {
+	case page.rows > 0 || page.more:
+	case unseen:
+		// Not the whole history, so no word on whether it is empty: a sync reads
+		// it all, and refuses one without a row unless allow_empty takes it.
+		// Refusing here would only have allow_empty set to get past the test,
+		// which ends that refusal too.
+		warnings = append(warnings, "REST table "+s.Root.Name+" has no rows in the newest part of its history, all this test could read; "+
+			"a sync reads from history_start on and checks its rows, and any child table, only then. To test more of it, raise the window's days")
+	default:
 		if err := r.checkEmpty(page.totalRows); err != nil {
 			return Discovery{}, err
 		}
@@ -576,13 +611,15 @@ func (k *restKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 		if err != nil {
 			return Discovery{}, err
 		}
-		if _, err := r.page(ctx, *s.Child, target, 1, nil, func(row restRow) error {
+		page, err := r.page(ctx, *s.Child, target, 1, nil, func(row restRow) error {
 			return row.withParent(s.Root.Key, parent)
-		}); err != nil {
+		})
+		if err != nil {
 			return Discovery{}, err
 		}
+		warnings = append(warnings, page.unlinkedWarnings(s.Child.Name)...)
 	}
-	return Discovery{Tables: r.withFields(tables)}, nil
+	return Discovery{Tables: r.withFields(tables), Warnings: warnings}, nil
 }
 
 func (*restKind) Streams(Source) []Stream { return nil }
@@ -1003,6 +1040,19 @@ type restPage struct {
 	more       bool
 	totalRows  int
 	totalPages int
+	// unlinked is a page of rows without the field next_link names, with no total to
+	// say whether it is the last or the path is mistyped.
+	unlinked bool
+}
+
+// unlinkedWarnings are a test's of the first page of table: many APIs leave the
+// link out of a last page, so a sync takes one without it as the whole table.
+func (p restPage) unlinkedWarnings(table string) []string {
+	if !p.unlinked {
+		return nil
+	}
+	return []string{"the first page of REST table " + table + " has no field where next_link says, so a sync would store that page as the whole table; " +
+		"if there are more pages, correct the path, and set total_rows if the API gives a total, so a short read fails"}
 }
 
 // page asks for one page and gives emit its rows one at a time, so a page
@@ -1270,6 +1320,7 @@ func (r *restRead) pagination(page *restPage, s restStream, at map[string]gjson.
 			return r.misfit(s.Name, "gave a next_link that is not a link to the next page of the same path on this origin")
 		}
 		page.more, page.cursor = next != nil, next
+		page.unlinked = page.rows > 0 && s.TotalRows == "" && !at[p.NextLink].Exists()
 	case p != nil && p.PageParam != "":
 		echo := restCount(at[p.PagePath])
 		page.totalPages = restCount(at[p.TotalPages])
@@ -1316,19 +1367,23 @@ func (r *restRead) pagination(page *restPage, s restStream, at map[string]gjson.
 }
 
 // nextLink reads the query of the next page from a link, or from a list of
-// {rel, href} links. No link ends the read. Only the query is followed: the
-// credential goes to the definition's origin and path alone.
+// {rel, href} links, a rel being one relation or a list of them, in any case.
+// No link ends the read. Only the query is followed: the credential goes to
+// the definition's origin and path alone.
 func (r *restRead) nextLink(value gjson.Result, path string) (url.Values, bool) {
 	if value.IsArray() {
 		list := value.Array()
 		value = gjson.Result{}
 		for _, link := range list {
 			// A list of anything else, or a next without its href, is not the end.
-			rel := link.Get("rel")
-			if !rel.Exists() {
+			rels := []gjson.Result{link.Get("rel")}
+			if rels[0].IsArray() {
+				rels = rels[0].Array()
+			}
+			if slices.ContainsFunc(rels, func(rel gjson.Result) bool { return rel.Type != gjson.String }) {
 				return nil, false
 			}
-			if rel.Str == "next" {
+			if slices.ContainsFunc(rels, func(rel gjson.Result) bool { return strings.EqualFold(rel.Str, "next") }) {
 				if value = link.Get("href"); value.Str == "" {
 					return nil, false
 				}
