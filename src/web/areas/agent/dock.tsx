@@ -99,9 +99,9 @@ import {
   MAX_QUEUED,
   NOT_RUN_TEXT,
   STARTS_WORK,
-  STOP_TEXT,
   stepLabel,
   stepTime,
+  stopNote,
   turnCopy,
   agentRefusal,
   answerBlocks,
@@ -780,10 +780,7 @@ function TurnView({
     stream.ended?.status === "failed" || turn.status === "failed"
       ? stream.ended?.error || turn.error || "it failed"
       : "";
-  const stop =
-    stream.ended && stream.ended.status === "done"
-      ? STOP_TEXT[stream.ended.reason]
-      : null;
+  const stop = stopNote(stream);
   // The step whose text the model is writing, and where its text will
   // show: once the step's text arrives (the turn's last block) it goes on
   // being revealed there to its end, rather than landing at once, then

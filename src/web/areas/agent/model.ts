@@ -770,6 +770,17 @@ export const EMPTY_STREAM: TurnStream = {
 };
 
 /**
+ * What to say under a turn of how it ended, if anything: nothing where its
+ * last words say it already, as a turn whose model declined does
+ * (agent.Declined).
+ */
+export function stopNote({ ended, blocks }: TurnStream): string | null {
+  const note = ended?.status === "done" ? STOP_TEXT[ended.reason] : null,
+    last = blocks.at(-1);
+  return last?.kind === "text" && last.text === note ? null : note;
+}
+
+/**
  * Folds a page of polled events into the stream, in seq order. An event at
  * or before `lastSeq` was folded already (a poll that overlapped) and is
  * skipped. A later attempt resumes what the earlier committed, so its
